@@ -147,6 +147,15 @@ describe("OtherHostsWorktrees", () => {
     expect(screen.queryAllByTestId("other-host-worktree-row")).toHaveLength(0);
   });
 
+  it("says a host with nothing open and nothing unread has no open projects", async () => {
+    listWorktrees.mockResolvedValueOnce({ entries: [], unread: [] });
+    render(<OtherHostsWorktrees onNavigate={() => {}} />);
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "All hosts" }));
+    });
+    expect(await screen.findByText("No open projects")).toBeTruthy();
+  });
+
   it("renders nothing without another host", () => {
     hostList.hosts = [];
     const { container } = render(<OtherHostsWorktrees onNavigate={() => {}} />);

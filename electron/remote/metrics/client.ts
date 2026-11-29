@@ -580,7 +580,11 @@ export class HostMetricsClient {
 
   async listWorktrees(payload: unknown): Promise<HostWorktreeReport> {
     const hostId = this.hostIdOf(payload);
-    if (isLocalHostId(hostId)) return this.options.local.listWorktrees();
+    if (isLocalHostId(hostId)) {
+      const report = await this.options.local.listWorktrees();
+      this.localWorktrees?.heard(report);
+      return report;
+    }
     const connection = this.connection(hostId);
     let answer: unknown;
     try {

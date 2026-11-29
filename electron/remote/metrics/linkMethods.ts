@@ -256,9 +256,16 @@ export const WorktreeReportSchema = z
             projectName: name,
             observed: z
               .array(
-                z.object({ band: z.enum(FLEET_BANDS), count: z.number().int().min(1) }).strip()
+                z
+                  .object({
+                    band: z.enum(FLEET_BANDS),
+                    count: z.number().int().min(1).max(1_000_000),
+                  })
+                  .strip()
               )
-              .max(FLEET_BANDS.length),
+              .max(FLEET_BANDS.length)
+              // One count per band, as the host sends them, so a sum never counts a band twice.
+              .refine((counts) => new Set(counts.map((c) => c.band)).size === counts.length),
           })
           .strip()
       )

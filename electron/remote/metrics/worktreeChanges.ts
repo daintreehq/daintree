@@ -81,6 +81,20 @@ export class WorktreeChangeWatch {
     }, this.options.delayMs ?? WORKTREES_CHANGED_DELAY_MS);
   }
 
+  /**
+   * A list someone read directly, outside this watch. What it shows that the
+   * watch hadn't heard is a change to tell, and the new baseline: otherwise a
+   * read failing and recovering between two of the watch's own reads would
+   * leave its reader on the failure.
+   */
+  heard(report: HostWorktreeReport): void {
+    if (this.disposed || this.last === null) return;
+    const signature = worktreesSignature(report);
+    if (signature === this.last) return;
+    this.last = signature;
+    this.options.changed();
+  }
+
   dispose(): void {
     this.disposed = true;
     if (this.timer !== null) clearTimeout(this.timer);

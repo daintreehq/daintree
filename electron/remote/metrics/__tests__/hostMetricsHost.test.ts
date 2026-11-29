@@ -720,6 +720,11 @@ describe("installHostMetricsHostWith", () => {
     poke();
     await waitFor(() => heardA === 2 && heardB === 2);
 
+    // A list one Shell read directly that the watch hadn't heard is news to every Shell.
+    current = [entry];
+    await a.client.call(MetricsLinkMethod.LIST_WORKTREE_REPORT, null);
+    await waitFor(() => heardA === 3 && heardB === 3);
+
     dispose();
   });
 

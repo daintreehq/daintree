@@ -103,9 +103,16 @@ function readsPartially(host: ProjectHost): boolean {
 }
 
 /** "4 worktrees · active 2 minutes ago", or "in 2 checkouts" when the project is checked out twice there. */
-function describeWhere(host: ProjectHost, summary: HostProjectSummary, now: number): string {
+function describeWhere(
+  host: ProjectHost,
+  summary: HostProjectSummary,
+  now: number,
+  checkouts = true
+): string {
   const parts = [pluralize(summary.worktreeCount, "worktree")];
-  if (host.projectIds.length > 1) parts[0] += ` in ${host.projectIds.length} checkouts`;
+  if (checkouts && host.projectIds.length > 1) {
+    parts[0] += ` in ${host.projectIds.length} checkouts`;
+  }
   if (summary.latestActivityAt !== null) {
     parts.push(`active ${formatRelativeTime(summary.latestActivityAt, now)}`);
   }
@@ -132,10 +139,15 @@ export function hostRowTooltip(
         ? "No agents observed"
         : `${describeObserved(summary.observed, " · ")} (observed)`
     );
+    // Only the checkouts it read listed worktrees, so they aren't said to be in the rest.
+    const failed =
+      host.projectIds.length > 1
+        ? `couldn't read ${host.unread.length} of ${host.projectIds.length} checkouts`
+        : "couldn't read its worktrees";
     lines.push(
       summary.worktreeCount === 0
-        ? "Couldn't read its worktrees"
-        : `${describeWhere(host, summary, now)} · couldn't read ${pluralize(host.unread.length, "checkout")}`
+        ? failed.charAt(0).toUpperCase() + failed.slice(1)
+        : `${describeWhere(host, summary, now, false)} · ${failed}`
     );
   } else if (summary.worktreeCount === 0) lines.push("No worktrees listed");
   else {

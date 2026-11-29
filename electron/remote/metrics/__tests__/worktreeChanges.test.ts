@@ -188,13 +188,56 @@ describe("WorktreeChangeWatch", () => {
       )
     );
     expect(changed).toHaveBeenCalledTimes(3);
-    await step(report([]));
+    // One more agent in a band it already had.
+    await step(
+      report(
+        [],
+        [
+          unread([
+            { band: "needs-you", count: 1 },
+            { band: "running", count: 8 },
+          ]),
+        ]
+      )
+    );
     expect(changed).toHaveBeenCalledTimes(4);
+    await step(report([]));
+    expect(changed).toHaveBeenCalledTimes(5);
     // A failed read with nothing observed still differs from an empty list.
     await step(report([], [unread([])]));
-    expect(changed).toHaveBeenCalledTimes(5);
+    expect(changed).toHaveBeenCalledTimes(6);
     await step(report([], [unread([])]));
-    expect(changed).toHaveBeenCalledTimes(5);
+    expect(changed).toHaveBeenCalledTimes(6);
+    watch.dispose();
+    vi.useRealTimers();
+  });
+
+  it("tells of a failure only a direct read saw, so its recovery is heard too", async () => {
+    vi.useFakeTimers();
+    const healthy = report([entry("a")]);
+    const failing = report([], [{ projectId: "p1", projectName: "app", observed: [] }]);
+    const changed = vi.fn();
+    const watch = new WorktreeChangeWatch({
+      list: async () => healthy,
+      active: () => true,
+      changed,
+      delayMs: 10,
+    });
+    // Nothing heard yet: a direct read sets no baseline, the watch's own first read does.
+    watch.heard(failing);
+    expect(changed).not.toHaveBeenCalled();
+    watch.poke();
+    await vi.advanceTimersByTimeAsync(10);
+    expect(changed).toHaveBeenCalledTimes(1);
+
+    watch.heard(healthy);
+    expect(changed).toHaveBeenCalledTimes(1);
+    // A Shell read the list mid-failure; the workspace recovered before the watch read it.
+    watch.heard(failing);
+    expect(changed).toHaveBeenCalledTimes(2);
+    watch.poke();
+    await vi.advanceTimersByTimeAsync(10);
+    expect(changed).toHaveBeenCalledTimes(3);
     watch.dispose();
     vi.useRealTimers();
   });

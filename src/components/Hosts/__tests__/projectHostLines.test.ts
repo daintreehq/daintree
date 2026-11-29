@@ -194,7 +194,7 @@ describe("hostRowTooltip", () => {
     expect(summary.counts).toEqual({ asking: 1, quiet: 0, review: 0, running: 7 });
     expect(hostRowTooltip(host, summary, "Cmd", NOW).lines).toEqual([
       "1 waiting · 7 working · 1 finished (observed)",
-      "2 worktrees in 2 checkouts · active 4 minutes ago · couldn't read 1 checkout",
+      "2 worktrees · active 4 minutes ago · couldn't read 1 of 2 checkouts",
     ]);
   });
 

@@ -992,6 +992,23 @@ describe("HostMetricsClient", () => {
     await expect(h.client.listWorktrees({ hostId: "new" })).rejects.toThrow(
       "sent an invalid worktree list"
     );
+    // A band counted twice would be summed twice.
+    h.hook.call = async () => ({
+      entries: [],
+      unread: [
+        {
+          projectId: "p1",
+          projectName: "app",
+          observed: [
+            { band: "running", count: 1 },
+            { band: "running", count: 1 },
+          ],
+        },
+      ],
+    });
+    await expect(h.client.listWorktrees({ hostId: "new" })).rejects.toThrow(
+      "sent an invalid worktree list"
+    );
     h.hook.call = async () => {
       throw Object.assign(new Error("Link closed"), { code: "DISCONNECTED" });
     };
@@ -1025,6 +1042,7 @@ describe("HostMetricsClient", () => {
     const {
       entries: [entry],
     } = await h.client.listWorktrees({ hostId: "new" });
+    expect(entry?.hostId).toBe("new");
     expect(entry?.runs).toEqual([
       { terminalId: "t2", band: "needs-you", agentState: "waiting" },
       { terminalId: "t1", band: "running", agentState: "working" },

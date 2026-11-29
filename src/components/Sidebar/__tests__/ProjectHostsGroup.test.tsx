@@ -651,7 +651,7 @@ describe("ProjectHostsGroup", () => {
     unreads.linux = [
       { projectId: "remote-p", projectName: "helios", observed: [{ band: "running", count: 8 }] },
       // Another project it couldn't read is not this one's.
-      { projectId: "someone-else", projectName: "x", observed: [{ band: "needs-you", count: 3 }] },
+      { projectId: "another-p", projectName: "x", observed: [{ band: "needs-you", count: 3 }] },
     ];
     await act(async () => {
       emit({ type: "worktrees", hostId: "linux" });
