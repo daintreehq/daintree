@@ -19,6 +19,8 @@ vi.mock("@/services/ActionService", () => ({ actionService: { dispatch: vi.fn() 
 let portReady = false;
 let readyCallbacks: Array<() => void> = [];
 let disconnectCallbacks: Array<() => void> = [];
+let fatalCallbacks: Array<() => void> = [];
+let held: Array<{ resolve: (v: unknown) => void; reject: (e: Error) => void }> | null = null;
 let hostAnswers = true;
 let seq = 0;
 let retryProjectLoad: ReturnType<typeof vi.fn<() => Promise<void>>>;
@@ -43,6 +45,8 @@ beforeEach(() => {
   portReady = true;
   readyCallbacks = [];
   disconnectCallbacks = [];
+  fatalCallbacks = [];
+  held = null;
   hostAnswers = true;
   seq = 0;
   // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion -- only the fields this suite reads
@@ -62,10 +66,15 @@ beforeEach(() => {
   (globalThis as unknown as { window: Window }).window.electron = {
     worktreePort: {
       isReady: () => portReady,
-      request: (_name: string) =>
-        hostAnswers
+      request: (_name: string) => {
+        if (held) {
+          const queue = held;
+          return new Promise((resolve, reject) => queue.push({ resolve, reject }));
+        }
+        return hostAnswers
           ? Promise.resolve(snapshotResponse())
-          : Promise.reject(new Error("Worktree host is not connected")),
+          : Promise.reject(new Error("Worktree host is not connected"));
+      },
       onEvent: (_name: string, _cb: (data: unknown) => void) => () => {},
       onReady: (cb: () => void) => {
         readyCallbacks.push(cb);
@@ -79,7 +88,12 @@ beforeEach(() => {
           disconnectCallbacks = disconnectCallbacks.filter((entry) => entry !== cb);
         };
       },
-      onFatalDisconnect: (_cb: () => void) => () => {},
+      onFatalDisconnect: (cb: () => void) => {
+        fatalCallbacks.push(cb);
+        return () => {
+          fatalCallbacks = fatalCallbacks.filter((entry) => entry !== cb);
+        };
+      },
     },
     worktree: {
       getAllIssueAssociations: () => Promise.resolve({}),
@@ -175,6 +189,51 @@ describe("WorktreeStoreProvider — stalled reconnect recovery (#14313)", () => 
     expect(retryProjectLoad).not.toHaveBeenCalled();
     expect(store.getState().isReconnecting).toBe(true);
     expect(store.getState().reconnectRecovery).toBe("idle");
+    unmount();
+  });
+});
+
+describe("WorktreeStoreProvider — a remote view's host gives up (#18293)", () => {
+  async function giveUpDuringSnapshot() {
+    const rendered = await renderProvider();
+    held = [];
+    await act(async () => {
+      readyCallbacks.forEach((cb) => cb());
+    });
+    expect(held).toHaveLength(1);
+    await act(async () => {
+      fatalCallbacks.forEach((cb) => cb());
+    });
+    return { ...rendered, inFlight: held[0]! };
+  }
+
+  it("stays on the failure when the snapshot in flight then fails", async () => {
+    const { store, unmount, inFlight } = await giveUpDuringSnapshot();
+    await act(async () => {
+      inFlight.reject(new Error("[BrokerError|HOST_EXITED] Workspace host gave up"));
+    });
+    await flush();
+
+    expect(store.getState().error).toContain("Restart the service");
+    expect(store.getState().isReconnecting).toBe(false);
+    unmount();
+  });
+
+  it("stays on the failure when the snapshot in flight then lands, until a fresh port hydrates", async () => {
+    const { store, unmount, inFlight } = await giveUpDuringSnapshot();
+    await act(async () => {
+      inFlight.resolve(snapshotResponse());
+    });
+    await flush();
+    expect(store.getState().error).toContain("Restart the service");
+
+    held = null;
+    await act(async () => {
+      readyCallbacks.forEach((cb) => cb());
+    });
+    await flush();
+    expect(store.getState().error).toBeNull();
+    expect(store.getState().isInitialized).toBe(true);
     unmount();
   });
 });

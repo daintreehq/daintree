@@ -15,7 +15,11 @@ import { resolve as pathResolve } from "path";
 import { CHANNELS } from "../ipc/channels.js";
 import { formatErrorMessage } from "../../shared/utils/errorMessage.js";
 import { BrokerError } from "./rpc/RequestResponseBroker.js";
-import { type ProcessEntry, sendToEntryWindows } from "./workspace-client/types.js";
+import {
+  type ProcessEntry,
+  type WorkspaceHostDownState,
+  sendToEntryWindows,
+} from "./workspace-client/types.js";
 import {
   WorkspaceHostPool,
   WorkspaceHostEventRouter,
@@ -221,6 +225,14 @@ export class WorkspaceClient extends EventEmitter {
 
   getHostForProject(projectPath: string): WorkspaceHostProcess | undefined {
     return this.pool.getHostForProject(projectPath);
+  }
+
+  getHostDownState(projectPath: string): WorkspaceHostDownState | undefined {
+    return this.pool.getHostDownState(projectPath);
+  }
+
+  isProjectHostLoaded(projectPath: string): boolean {
+    return this.pool.isProjectHostLoaded(projectPath);
   }
 
   getHostForWindow(windowId: number): WorkspaceHostProcess | undefined {

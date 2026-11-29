@@ -1200,6 +1200,9 @@ export function WorktreeStoreProvider({ children }: { children: ReactNode }) {
         // initial-connection watchdog's, so retire the watchdog rather than
         // letting it overwrite this later.
         clearInitialPortTimer();
+        // A snapshot still in flight would clear the failure, or its rejection
+        // would put the view back to reconnecting.
+        generation += 1;
         store
           .getState()
           .setFatalError(

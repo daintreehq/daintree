@@ -315,7 +315,9 @@ export function registerWorktreeLifecycleHandlers(deps: HandlerDependencies): ()
       const project = remote.projectId ? projectStore.getProjectById(remote.projectId) : null;
       const host = project ? deps.worktreeService.getHostForProject(project.path) : undefined;
       if (!host) {
-        console.warn("[worktree.restart-service] No workspace host for the remote view's project");
+        // A host that failed while first loading the project leaves none to
+        // restart: start one as Retry does, so the view's one recovery works.
+        await retryProjectLoadForRemoteView(deps, remote);
         return;
       }
       host.manualRestart();

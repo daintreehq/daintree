@@ -170,4 +170,38 @@ describe("connectWorktreePortClient", () => {
     ipc.emit("worktree:host-disconnected", {}, { fatal: true });
     expect(fatal).toHaveBeenCalledTimes(1);
   });
+
+  it("lets a still-held port go on a fatal signal without reading as a reconnect (#18293)", async () => {
+    vi.spyOn(console, "log").mockImplementation(() => {});
+    const client = new WorktreePortClient();
+    const port = new FakePort();
+    client.attach(asPort(port));
+    const pending = client.request("get-all-states");
+    const disconnected = vi.fn();
+    const fatal = vi.fn();
+    client.onDisconnected(disconnected);
+    client.onFatalDisconnect(fatal);
+
+    client._handleFatal();
+    // The relayed port's close arriving after the fatal signal changes nothing.
+    port.fireClose();
+    expect(fatal).toHaveBeenCalledTimes(1);
+    expect(disconnected).not.toHaveBeenCalled();
+    expect(client.isReady()).toBe(false);
+    await expect(pending).rejects.toThrow("HOST_EXITED");
+  });
+
+  it("tells a fatal subscriber that arrives after the signal, until a fresh port lands (#18293)", () => {
+    vi.spyOn(console, "log").mockImplementation(() => {});
+    const client = new WorktreePortClient();
+    client._handleFatal();
+    const late = vi.fn();
+    client.onFatalDisconnect(late);
+    expect(late).toHaveBeenCalledTimes(1);
+
+    client.attach(asPort(new FakePort()));
+    const afterRecovery = vi.fn();
+    client.onFatalDisconnect(afterRecovery);
+    expect(afterRecovery).not.toHaveBeenCalled();
+  });
 });
