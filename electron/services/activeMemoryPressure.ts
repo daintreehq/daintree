@@ -6,10 +6,9 @@ import { SWAP_PRESSURE_STALE_MS } from "./systemSwapPressure.js";
  * Leaf module with no runtime imports beyond a constant, for the same reason as
  * `systemSwapPressure.ts`.
  *
- * Stricter than the watchdog's reading on purpose: swap occupancy alone stays
- * high on a Mac for days after an episode (#18273), so "active" means a kernel
- * warning or worse, or swap the monitor sees as a cause right now (growing on
- * Darwin, over its hysteresis band elsewhere).
+ * Stricter than the watchdog's reading on purpose: swap stays occupied for
+ * days after an episode (#18273), on Linux as on a Mac, so "active" means a
+ * kernel warning or worse, or swap measured growing between two samples.
  */
 export const ACTIVE_PRESSURE_STALE_MS = SWAP_PRESSURE_STALE_MS;
 

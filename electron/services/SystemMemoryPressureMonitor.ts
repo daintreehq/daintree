@@ -132,11 +132,12 @@ export interface SystemMemoryPressureMonitorDeps {
   onWatchdogPressure?: (elevated: boolean | null, sampledAt: number) => void;
   /**
    * Called with every sample's verdict on pressure happening now (#18295): true
-   * on a kernel warning or worse, or while swap is a cause by the episode's own
-   * test (growing on Darwin); false when the kernel level (on Darwin) and swap
-   * both read clear; null when a failed or unmeasurable reading leaves it
-   * undecided. Old swap occupancy alone never counts. `sampledAt` is the
-   * wall-clock start of the sample.
+   * on a kernel warning or worse, or swap growing at
+   * {@link SWAP_GROWTH_HOLD_MB_PER_MIN} or more on any platform; false when the
+   * kernel level (on Darwin) reads clear and swap growth was measured below
+   * that; null when a failed reading or unmeasured growth leaves it undecided.
+   * Swap occupancy never counts. `sampledAt` is the wall-clock start of the
+   * sample.
    */
   onActivePressure?: (active: boolean | null, sampledAt: number) => void;
   now?: () => number;
@@ -392,22 +393,27 @@ export function createSystemMemoryPressureMonitor(
     // open an episode or hold back a recovery from another cause; while swap
     // holds the episode it is unknown, since it cannot show the growth stopped.
     let swapCause: boolean | null;
+    // Measured on every platform for the active verdict; only Darwin's episode
+    // test reads it.
+    let swapGrowth: number | null = null;
     if (swap === null) {
       swapBaseline = null;
       swapCause = null;
-    } else if (deps.isDarwin) {
-      const growth = measureSwapGrowth(swap, startedAt, startedMono);
-      swapCause =
-        growth === null
-          ? swapHoldsEpisode
-            ? null
-            : false
-          : growth >=
-            (swapHoldsEpisode ? SWAP_GROWTH_HOLD_MB_PER_MIN : SWAP_GROWTH_OPEN_MB_PER_MIN);
     } else {
-      swapCause =
-        swapUsedPercent !== null &&
-        swapUsedPercent > (swapHoldsEpisode ? SWAP_CLEAR_PERCENT : SWAP_USED_PERCENT_THRESHOLD);
+      swapGrowth = measureSwapGrowth(swap, startedAt, startedMono);
+      if (deps.isDarwin) {
+        swapCause =
+          swapGrowth === null
+            ? swapHoldsEpisode
+              ? null
+              : false
+            : swapGrowth >=
+              (swapHoldsEpisode ? SWAP_GROWTH_HOLD_MB_PER_MIN : SWAP_GROWTH_OPEN_MB_PER_MIN);
+      } else {
+        swapCause =
+          swapUsedPercent !== null &&
+          swapUsedPercent > (swapHoldsEpisode ? SWAP_CLEAR_PERCENT : SWAP_USED_PERCENT_THRESHOLD);
+      }
     }
     const swapOver = swapCause === true;
     const fseventsdOver = fseventsdRssMb !== null && fseventsdRssMb > FSEVENTSD_RSS_THRESHOLD_MB;
@@ -424,9 +430,16 @@ export function createSystemMemoryPressureMonitor(
       );
     }
     if (deps.onActivePressure) {
+      // Growth, not occupancy, on every platform: swap stays occupied long
+      // after an episode on Linux as on Darwin. Unmeasured growth (no baseline,
+      // a probe across a sleep) leaves the sample undecided.
       const kernelObserved = !deps.isDarwin || kernelPressureLevel !== null;
       deps.onActivePressure(
-        kernelOver || swapOver ? true : swapCause !== null && kernelObserved ? false : null,
+        kernelOver || (swapGrowth !== null && swapGrowth >= SWAP_GROWTH_HOLD_MB_PER_MIN)
+          ? true
+          : swapGrowth !== null && kernelObserved
+            ? false
+            : null,
         startedAt
       );
     }

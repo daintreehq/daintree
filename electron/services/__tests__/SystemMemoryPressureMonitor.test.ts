@@ -1077,6 +1077,7 @@ describe("createSystemMemoryPressureMonitor", () => {
       isDarwin?: boolean;
       swap: () => SwapUsage | null;
       kernelPressureLevel?: () => KernelPressureLevel | null;
+      fseventsdRssMb?: () => number | null;
       samples: number;
     }) {
       const onActivePressure = vi.fn();
@@ -1085,6 +1086,7 @@ describe("createSystemMemoryPressureMonitor", () => {
         isDarwin: opts.isDarwin,
         swap: opts.swap,
         kernelPressureLevel: opts.kernelPressureLevel,
+        fseventsdRssMb: opts.fseventsdRssMb,
         onActivePressure,
         onWatchdogPressure,
       });
@@ -1104,62 +1106,97 @@ describe("createSystemMemoryPressureMonitor", () => {
     it("reads a Mac carrying old swap at normal kernel pressure as clear, though the watchdog stays elevated", async () => {
       const { active, watchdog } = await verdicts({
         swap: () => ({ usedMb: BIG_SWAP_TOTAL_MB * 0.96, totalMb: BIG_SWAP_TOTAL_MB }),
+        fseventsdRssMb: () => FSEVENTSD_RSS_THRESHOLD_MB * 2,
         samples: 3,
       });
       expect(watchdog).toEqual([true, true, true]);
-      expect(active).toEqual([false, false, false]);
+      // The first sample has no growth to measure, so it decides nothing.
+      expect(active).toEqual([null, false, false]);
     });
 
-    it("reads a kernel warning as active on any sample", async () => {
-      const levels: Array<KernelPressureLevel | null> = [1, 2, 4, 1];
+    it("reads a kernel warning as active on any sample, measured growth or not", async () => {
+      const levels: Array<KernelPressureLevel | null> = [2, 1, 4, 1];
       let read = 0;
       const { active } = await verdicts({
         swap: () => HEALTHY_SWAP,
         kernelPressureLevel: () => levels[read++] ?? 1,
         samples: levels.length,
       });
-      expect(active).toEqual([false, true, true, false]);
+      expect(active).toEqual([true, false, true, false]);
     });
 
-    it("reads growing swap on Darwin as active once there is a baseline to measure from", async () => {
-      let usedMb = 1024;
-      const { active } = await verdicts({
-        swap: () => {
-          usedMb += SWAP_GROWTH_OPEN_MB_PER_MIN;
-          return { usedMb, totalMb: 16 * 1024 };
-        },
-        samples: 3,
-      });
-      expect(active).toEqual([false, true, true]);
+    it("reads growing swap as active once there is a baseline, even when the kernel probe fails", async () => {
+      for (const kernelPressureLevel of [() => 1 as const, () => null]) {
+        let usedMb = 1024;
+        const { active } = await verdicts({
+          swap: () => {
+            usedMb += SWAP_GROWTH_HOLD_MB_PER_MIN;
+            return { usedMb, totalMb: 16 * 1024 };
+          },
+          kernelPressureLevel,
+          samples: 3,
+        });
+        expect(active).toEqual([null, true, true]);
+      }
     });
 
-    it("leaves a sample undecided when a reading it needs failed", async () => {
-      const kernel = await verdicts({
+    it("leaves a sample undecided when a reading it needs failed or growth went unmeasured", async () => {
+      const kernelFailed = await verdicts({
         swap: () => HEALTHY_SWAP,
         kernelPressureLevel: () => null,
-        samples: 1,
+        samples: 3,
       });
-      expect(kernel.active).toEqual([null]);
-      const swap = await verdicts({ swap: () => null, samples: 1 });
-      expect(swap.active).toEqual([null]);
+      expect(kernelFailed.active).toEqual([null, null, null]);
+
+      const swapFailed = await verdicts({ swap: () => null, samples: 2 });
+      expect(swapFailed.active).toEqual([null, null]);
+
       const swapFailedUnderWarning = await verdicts({
         swap: () => null,
         kernelPressureLevel: () => 2,
         samples: 1,
       });
       expect(swapFailedUnderWarning.active).toEqual([true]);
+
+      // A swap reading after a failed one only rebaselines.
+      const readings: Array<SwapUsage | null> = [HEALTHY_SWAP, null, HEALTHY_SWAP, HEALTHY_SWAP];
+      const gap = await verdicts({ swap: sequence(readings, HEALTHY_SWAP), samples: 4 });
+      expect(gap.active).toEqual([null, null, null, false]);
     });
 
-    it("uses the swap episode's hysteresis band off Darwin", async () => {
-      const percents = [50, SWAP_USED_PERCENT_THRESHOLD + 5, 50];
+    it("reads a probe that outlived its timeout (it spanned a sleep) as undecided", async () => {
       let read = 0;
       const { active } = await verdicts({
-        isDarwin: false,
-        swap: () => swapAt(percents[read++] ?? 50),
-        kernelPressureLevel: () => null,
-        samples: percents.length,
+        swap: () => {
+          read++;
+          if (read === 2) now += 60_000;
+          return HEALTHY_SWAP;
+        },
+        samples: 3,
       });
-      expect(active).toEqual([false, true, false]);
+      expect(active).toEqual([null, null, null]);
+    });
+
+    it("uses growth, not occupancy, off Darwin too", async () => {
+      const flat = await verdicts({
+        isDarwin: false,
+        swap: () => swapAt(SWAP_USED_PERCENT_THRESHOLD + 10),
+        kernelPressureLevel: () => null,
+        samples: 3,
+      });
+      expect(flat.active).toEqual([null, false, false]);
+
+      let usedMb = 0;
+      const growing = await verdicts({
+        isDarwin: false,
+        swap: () => {
+          usedMb += SWAP_GROWTH_HOLD_MB_PER_MIN;
+          return { usedMb, totalMb: 16 * 1024 };
+        },
+        kernelPressureLevel: () => null,
+        samples: 3,
+      });
+      expect(growing.active).toEqual([null, true, true]);
     });
 
     it("stamps each verdict with the start of its own sample", async () => {
@@ -1569,6 +1606,8 @@ describe("createDefaultSystemMemoryPressureMonitor", () => {
 
   it("feeds the watchdog's pressure reading from each Darwin sample's kernel level", async () => {
     setPlatform("darwin");
+    // Swap growth divides by the wall gap too, so it runs on the same clock.
+    vi.spyOn(Date, "now").mockImplementation(() => clock);
     const kernelLevels = ["2\n", null, "1\n"];
     let kernelReads = 0;
     vi.mocked(execFile).mockImplementation(((
@@ -1604,6 +1643,7 @@ describe("createDefaultSystemMemoryPressureMonitor", () => {
     expect(readings).toEqual([true, true, false]);
     // A workspace host waiting to retry must not count it as clear (#18295).
     expect(active).toEqual([true, null, false]);
+    expect(readActiveMemoryPressure()?.sampledAt).toBe(clock - SAMPLE_INTERVAL_MS);
   });
 
   it("probes Darwin with sysctl and an rss-first ucomm ps, and publishes what they show", async () => {

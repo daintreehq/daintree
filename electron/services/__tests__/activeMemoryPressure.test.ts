@@ -25,6 +25,7 @@ describe("activeMemoryPressure", () => {
 
   it("lets an undecided sample replace the reading, so it breaks a run of clear ones", () => {
     recordActiveMemoryPressure(false, 1_000);
+    expect(readActiveMemoryPressure(1_000)?.active).toBe(false);
     recordActiveMemoryPressure(null, 61_000);
     expect(readActiveMemoryPressure(61_000)).toBeNull();
   });
@@ -32,5 +33,7 @@ describe("activeMemoryPressure", () => {
   it("has no reading once the clock steps back past the sample", () => {
     recordActiveMemoryPressure(true, 30_000);
     expect(readActiveMemoryPressure(29_999)).toBeNull();
+    // Dropped, not just hidden: the original clock no longer finds it.
+    expect(readActiveMemoryPressure(30_000)).toBeNull();
   });
 });
