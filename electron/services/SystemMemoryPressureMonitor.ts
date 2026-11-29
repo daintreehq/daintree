@@ -8,6 +8,7 @@ import {
   recordKernelPressureLevel,
 } from "./systemKernelPressure.js";
 import { recordWatchdogMemoryPressure } from "./watchdogMemoryPressure.js";
+import { recordActiveMemoryPressure } from "./activeMemoryPressure.js";
 import type {
   SystemMemoryPressurePayload,
   SystemMemoryWorkloads,
@@ -129,6 +130,15 @@ export interface SystemMemoryPressureMonitorDeps {
    * deadline. `sampledAt` is the wall-clock start of the sample.
    */
   onWatchdogPressure?: (elevated: boolean | null, sampledAt: number) => void;
+  /**
+   * Called with every sample's verdict on pressure happening now (#18295): true
+   * on a kernel warning or worse, or while swap is a cause by the episode's own
+   * test (growing on Darwin); false when the kernel level (on Darwin) and swap
+   * both read clear; null when a failed or unmeasurable reading leaves it
+   * undecided. Old swap occupancy alone never counts. `sampledAt` is the
+   * wall-clock start of the sample.
+   */
+  onActivePressure?: (active: boolean | null, sampledAt: number) => void;
   now?: () => number;
   /**
    * Wall clock for the swap-pressure run. The monotonic `now` stops while the
@@ -410,6 +420,13 @@ export function createSystemMemoryPressureMonitor(
       const observedAll = swap !== null && (!deps.isDarwin || kernelPressureLevel !== null);
       deps.onWatchdogPressure(
         kernelOver || heavySwap ? true : observedAll ? false : null,
+        startedAt
+      );
+    }
+    if (deps.onActivePressure) {
+      const kernelObserved = !deps.isDarwin || kernelPressureLevel !== null;
+      deps.onActivePressure(
+        kernelOver || swapOver ? true : swapCause !== null && kernelObserved ? false : null,
         startedAt
       );
     }
@@ -753,5 +770,6 @@ export function createDefaultSystemMemoryPressureMonitor(
     onSwapPressure: (confirmed) => recordSwapPressure(confirmed),
     onKernelPressureLevel: (level) => recordKernelPressureLevel(level),
     onWatchdogPressure: (elevated, sampledAt) => recordWatchdogMemoryPressure(elevated, sampledAt),
+    onActivePressure: (active, sampledAt) => recordActiveMemoryPressure(active, sampledAt),
   });
 }

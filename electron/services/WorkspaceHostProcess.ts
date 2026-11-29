@@ -27,6 +27,8 @@ import type { ForgeProviderMatcher } from "../../shared/utils/forgeHostnames.js"
 import type { WorkspacePollingPolicy } from "../../shared/types/powerPolicy.js";
 import { getTerminationIntent, noteTerminationIntent } from "./processTerminationIntent.js";
 import { noteChildProcessFatalError } from "./childProcessExitReport.js";
+import { readWatchdogMemoryPressure } from "./watchdogMemoryPressure.js";
+import { readActiveMemoryPressure } from "./activeMemoryPressure.js";
 
 const logger = createLogger("main:WorkspaceHost");
 const logInfo = (msg: string, ctx?: Record<string, unknown>) =>
@@ -124,6 +126,17 @@ export const CRASH_WINDOW_MS = 30 * 60 * 1000;
 const OOM_LOOP_INTERVAL_MS = 20 * 60 * 1000;
 const OOM_LOOP_THRESHOLD = 2;
 
+// A machine swapping hard can page a healthy host out for longer than the
+// heartbeat watchdog allows, and every restart misses its heartbeats again, so
+// the guards above give it up (#18295). Those kills still count — respawning
+// into a stalled machine only adds load — but a give-up caused by one waits for
+// the pressure to clear and tries again. The retry needs this many distinct,
+// fresh monitor samples taken after the give-up and showing no active pressure,
+// so it can come no faster than the monitor samples (60s, up to 300s when no
+// window is visible).
+export const PRESSURE_RECOVERY_CLEAR_SAMPLES = 2;
+const PRESSURE_RECOVERY_POLL_MS = 30_000;
+
 export class WorkspaceHostProcess extends EventEmitter {
   private child: UtilityProcess | null = null;
   private config: Required<WorkspaceClientConfig>;
@@ -160,6 +173,14 @@ export class WorkspaceHostProcess extends EventEmitter {
    * the loop persists within a single session, so it needs no disk backing.
    */
   private consecutiveShortCrashIntervals = 0;
+  /**
+   * The child the heartbeat watchdog last killed, and whether the system was
+   * reporting memory pressure when it did. Read by that child's exit handler,
+   * so a kill is never attributed to a later child.
+   */
+  private watchdogKill: { child: UtilityProcess; underPressure: boolean } | null = null;
+  /** Polls for the end of a pressure episode after a give-up it caused (#18295). */
+  private pressureRecoveryTimer: NodeJS.Timeout | null = null;
   /**
    * Authoritative crash reason captured from `app.on("child-process-gone")`.
    * Consumed by the next `exit` handler via `setImmediate` deferral, since the
@@ -562,6 +583,10 @@ export class WorkspaceHostProcess extends EventEmitter {
     this.consecutiveShortCrashIntervals = 0;
 
     console.log(`[WorkspaceHost:${this.serviceName}] Manual restart initiated`);
+    this.respawnAfterGiveUp();
+  }
+
+  private respawnAfterGiveUp(): void {
     this.startHost();
 
     // Only signal "restarted" when the fork actually produced a child —
@@ -571,6 +596,52 @@ export class WorkspaceHostProcess extends EventEmitter {
     // never resolve.
     if (this.child !== null) {
       this.emit("restarted");
+    }
+  }
+
+  /**
+   * After a give-up caused by a watchdog kill under memory pressure, wait for
+   * fresh samples showing the pressure has cleared, then start the host again.
+   * The crash budget stays spent: one more kill gives up again at once (and,
+   * under pressure, waits for the next clearance), so a host that truly hangs
+   * is not respawned in a loop.
+   */
+  private armPressureRecovery(givenUpAt: number): void {
+    this.cancelPressureRecovery();
+    let clearSamples = 0;
+    let lastClearSampleAt = givenUpAt;
+    const poll = () => {
+      this.pressureRecoveryTimer = null;
+      if (this.isDisposed || this.child !== null) return;
+      const reading = readActiveMemoryPressure();
+      if (reading === null || reading.active) {
+        clearSamples = 0;
+      } else if (reading.sampledAt > lastClearSampleAt) {
+        clearSamples++;
+        lastClearSampleAt = reading.sampledAt;
+      }
+      if (clearSamples < PRESSURE_RECOVERY_CLEAR_SAMPLES) {
+        this.pressureRecoveryTimer = setTimeout(poll, PRESSURE_RECOVERY_POLL_MS);
+        this.pressureRecoveryTimer.unref?.();
+        return;
+      }
+      logInfo(
+        `[WorkspaceHost:${this.serviceName}] Memory pressure has cleared; restarting the host given up after a watchdog kill under memory pressure`,
+        {
+          clearSamples,
+          givenUpForMs: Date.now() - givenUpAt,
+        }
+      );
+      this.respawnAfterGiveUp();
+    };
+    this.pressureRecoveryTimer = setTimeout(poll, PRESSURE_RECOVERY_POLL_MS);
+    this.pressureRecoveryTimer.unref?.();
+  }
+
+  private cancelPressureRecovery(): void {
+    if (this.pressureRecoveryTimer) {
+      clearTimeout(this.pressureRecoveryTimer);
+      this.pressureRecoveryTimer = null;
     }
   }
 
@@ -612,6 +683,7 @@ export class WorkspaceHostProcess extends EventEmitter {
       clearTimeout(this.restartTimer);
       this.restartTimer = null;
     }
+    this.cancelPressureRecovery();
     if (this.handshakeTimeout) {
       clearTimeout(this.handshakeTimeout);
       this.handshakeTimeout = null;
@@ -827,6 +899,8 @@ export class WorkspaceHostProcess extends EventEmitter {
   private startHost(): void {
     if (this.isDisposed) return;
 
+    this.cancelPressureRecovery();
+
     if (this.restartTimer) {
       clearTimeout(this.restartTimer);
       this.restartTimer = null;
@@ -1016,6 +1090,9 @@ export class WorkspaceHostProcess extends EventEmitter {
         );
         if (disposedDuringDefer) return;
 
+        const watchdogKill = this.watchdogKill?.child === launchedChild ? this.watchdogKill : null;
+        if (watchdogKill) this.watchdogKill = null;
+
         // If `manualRestart()` or some other path already spawned a new host
         // during the defer window, don't schedule a second auto-restart — it
         // would orphan that host.
@@ -1063,12 +1140,27 @@ export class WorkspaceHostProcess extends EventEmitter {
           }, delay);
           this.restartTimer.unref?.();
         } else {
+          // A watchdog kill is Daintree's own SIGKILL of a host that stopped
+          // answering, not an out-of-memory death, whatever the cadence says.
+          const lastCrash = watchdogKill
+            ? watchdogKill.underPressure
+              ? "last was a watchdog kill under memory pressure"
+              : "last was a watchdog kill"
+            : "likely OOM";
           const cause = slowOomLoop
-            ? `slow crash-loop (${this.consecutiveShortCrashIntervals + 1} crashes under ${OOM_LOOP_INTERVAL_MS / 60_000}min apart — likely OOM)`
-            : `${CRASH_THRESHOLD} crashes in ${CRASH_WINDOW_MS / 60_000}min`;
+            ? `slow crash-loop (${this.consecutiveShortCrashIntervals + 1} crashes under ${OOM_LOOP_INTERVAL_MS / 60_000}min apart — ${lastCrash})`
+            : `${CRASH_THRESHOLD} crashes in ${CRASH_WINDOW_MS / 60_000}min${watchdogKill ? ` — ${lastCrash}` : ""}`;
+          const recoverAfterPressure = watchdogKill?.underPressure === true;
           logWarn(
-            `[WorkspaceHost:${this.serviceName}] Max restart attempts reached (${cause}), giving up`
+            `[WorkspaceHost:${this.serviceName}] Max restart attempts reached (${cause}), ${
+              recoverAfterPressure ? "giving up until memory pressure clears" : "giving up"
+            }`
           );
+          // Armed before the event so a listener that restarts the host
+          // synchronously cancels it.
+          if (recoverAfterPressure) {
+            this.armPressureRecovery(crashAt);
+          }
           this.emit("host-crash", reportedCode);
         }
       });
@@ -1096,6 +1188,11 @@ export class WorkspaceHostProcess extends EventEmitter {
           `[WorkspaceHost:${this.serviceName}] Watchdog: unresponsive for ${missedMs}ms. Force killing.`
         );
 
+        this.watchdogKill = {
+          child: this.child,
+          underPressure:
+            readWatchdogMemoryPressure() === true || readActiveMemoryPressure()?.active === true,
+        };
         if (this.child.pid) {
           noteTerminationIntent({ serviceName: this.serviceName }, "unresponsive to health checks");
           try {
