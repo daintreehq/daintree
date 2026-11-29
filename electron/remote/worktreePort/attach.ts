@@ -301,6 +301,7 @@ export async function redeliverClientWorktreePortForHost(
   const broker = getWorktreePortBrokerRef();
   const wc = resolveLiveWebContents(webContentsId);
   if (!entry || entry.hostId !== hostId || !entry.relay.isAttached || !broker || !wc) return false;
+  entry.relay.hostRecovered();
   if (!broker.brokerPort(entry.host, wc, { force: true })) return false;
   return broker.waitForConfirmation(webContentsId, timeoutMs);
 }

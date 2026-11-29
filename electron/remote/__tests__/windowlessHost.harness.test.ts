@@ -446,6 +446,36 @@ describe("host handlers with no window here, over the real link", () => {
   );
 
   it(
+    "a worktree Retry after the give-up still hands the remote view a working port (#18293)",
+    async () => {
+      const r = await harness();
+      const { client, state, giveUp } = gatedWorkspace(r);
+      state.failLoads = false;
+      cleanups.push(
+        registerWorktreeLifecycleHandlers({
+          worktreeService: client,
+          worktreePortBroker: getWorktreePortBrokerRef()!,
+        } as unknown as HandlerDependencies)
+      );
+      const view = r.addView(VIEW_A, "proj-1");
+      const ports = ackWorktreePorts(r, view);
+      await r.openStreams(view);
+      await waitUntil(() => view.hasWorktreePort, "the view's relayed worktree port");
+
+      // The host gave up and its entry went with it: no "ready" will follow.
+      giveUp("proj-1");
+      await waitUntil(() => !view.hasWorktreePort, "the view's port closed with its host");
+      const portsBefore = ports.received();
+
+      data(await r.invoke(CHANNELS.WORKTREE_RETRY_PROJECT_LOAD, view));
+      expect(ports.received()).toBe(portsBefore + 1);
+      const answer = await view.worktreeRequest("after", "get-all-states");
+      expect(answer.result).toMatchObject({ epoch: "epoch-1" });
+    },
+    TEST_TIMEOUT_MS
+  );
+
+  it(
     "help: a remote view's assistant is provisioned on the host for the view's own project and pinned to its endpoint",
     async () => {
       const r = await harness();

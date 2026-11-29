@@ -152,9 +152,12 @@ export class WorktreePortHostBridge {
   setProject(projectId: string | null): void {
     if (this.disposed || projectId === this.projectId) return;
     this.projectId = projectId;
-    // Another project's host says nothing about this one's; the open that
-    // follows reports this one's if it is down.
-    this.hostState = "ready";
+    // Another project's host says nothing about this one's: settle on what the
+    // Shell was told, and let the open that follows report this one's, down or
+    // connected.
+    this.hostState = this.session ? this.shellSees : "ready";
+    this.downOwed = false;
+    this.stopHostStateRetry();
     if (this.session) this.reopen();
   }
 
@@ -197,9 +200,13 @@ export class WorktreePortHostBridge {
   private reportHostState(): void {
     for (;;) {
       const session = this.session;
-      // A refused down state still goes ahead of the recovery: without it the
-      // Shell keeps the view's port to the dead host and never refreshes it.
-      const state = this.hostState === "ready" && this.downOwed ? "recovering" : this.hostState;
+      // A refused down state still goes ahead of the recovery when the Shell
+      // never heard the host go down: without it the Shell keeps the view's
+      // port to the dead host and never refreshes it.
+      const state =
+        this.hostState === "ready" && this.downOwed && this.shellSees === "ready"
+          ? "recovering"
+          : this.hostState;
       if (!session || this.shellSees === state) {
         this.stopHostStateRetry();
         return;
@@ -214,7 +221,7 @@ export class WorktreePortHostBridge {
         return;
       }
       this.shellSees = state;
-      if (state !== "ready") this.downOwed = false;
+      this.downOwed = false;
     }
   }
 
@@ -324,6 +331,15 @@ export class WorktreePortClientRelay {
 
   get isAttached(): boolean {
     return this.session !== null;
+  }
+
+  /**
+   * The host says the view's project is loaded for it again (a Retry, a host
+   * re-spawned under it) and is about to ask for a fresh port: take it.
+   */
+  hostRecovered(): void {
+    this.hostState = "ready";
+    this.owesPort = false;
   }
 
   /**

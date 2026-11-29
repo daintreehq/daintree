@@ -711,4 +711,83 @@ describe("the workspace host going down under a remote view (#18293)", () => {
     ]);
     await snapshotRoundTrip(h);
   });
+
+  const oneFrameLane = {
+    laneLimits: {
+      ...DEFAULT_LANE_LIMITS,
+      [Lane.INTERACTIVE]: { ...DEFAULT_LANE_LIMITS[Lane.INTERACTIVE], maxFrames: 1 },
+    },
+  };
+  const fillLane = (h: Awaited<ReturnType<typeof setup>>) =>
+    expect(
+      h.hostSession().post({
+        lane: Lane.INTERACTIVE,
+        kind: InteractiveKind.WORKTREE_PORT,
+        body: { endpointId: "ep-other", message: event("filler") },
+      })
+    ).not.toBe("refused");
+  const hostStates = (frames: unknown[]) =>
+    frames.filter((m) => (m as { type?: unknown }).type === "host-state");
+
+  it("still sends the recovery when the give-up the Shell never heard was refused after a restart notice", async () => {
+    const h = await setup();
+    await h.connect({}, oneFrameLane);
+    const t = tap(h);
+    const firstRenderer = h.renderer();
+    h.workspace().close();
+    h.bridge.setHostState("recovering");
+    await waitFor(() => hostStates(t.shellFrames).length === 1);
+
+    fillLane(h);
+    h.bridge.setHostState("fatal");
+    h.restartWorkspace();
+    h.bridge.setHostState("ready");
+
+    await waitFor(() => h.renderer() !== firstRenderer);
+    expect(hostStates(t.shellFrames)).toEqual([
+      { type: "host-state", state: "recovering" },
+      { type: "host-state", state: "ready" },
+    ]);
+    await snapshotRoundTrip(h);
+  });
+
+  it("holds a recovery the link refused for the old project once the endpoint moves to another", async () => {
+    const h = await setup();
+    await h.connect({}, oneFrameLane);
+    const t = tap(h);
+    let drained = false;
+    h.clientSession().on(Lane.INTERACTIVE, InteractiveKind.WORKTREE_PORT, (body) => {
+      if (body.endpointId === "ep-other") drained = true;
+    });
+    h.bridge.setHostState("fatal");
+    await waitFor(() => hostStates(t.shellFrames).length === 1);
+
+    fillLane(h);
+    h.bridge.setHostState("ready");
+    h.bridge.setProject("project-b");
+    await waitFor(() => drained);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(hostStates(t.shellFrames)).toEqual([{ type: "host-state", state: "fatal" }]);
+
+    // The new project's endpoint connected: now the Shell hears it.
+    h.bridge.setHostState("ready");
+    await waitFor(() => hostStates(t.shellFrames).length === 2);
+  });
+
+  it("takes the port the host asks it to post after reloading the view's project", async () => {
+    const h = await setup();
+    await h.connect();
+    h.workspace().close();
+    h.bridge.setHostState("fatal");
+    await waitFor(() => h.fatals() === 1);
+    h.redeliver();
+    expect(h.fatals()).toBe(2);
+
+    // A Retry reloaded the project on the host and asks for a fresh port.
+    h.restartWorkspace();
+    h.relay.hostRecovered();
+    h.redeliver();
+    await snapshotRoundTrip(h);
+    expect(h.fatals()).toBe(2);
+  });
 });

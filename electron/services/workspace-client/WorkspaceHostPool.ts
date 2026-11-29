@@ -470,6 +470,13 @@ export class WorkspaceHostPool {
       this.emit("host-spawned", { projectPath: entry.projectPath, host: entry.host });
     } catch (error) {
       console.error("[WorkspaceClient] A host-spawned listener failed:", error);
+    } // A view that saw the host it replaces go down (a crash during its first
+    // load leaves that entry deleted, never recovered) learns it is back.
+    entry.hostDown = undefined;
+    try {
+      this.announceHostState(entry, "ready");
+    } catch (error) {
+      console.error("[WorkspaceClient] A project-host-state listener failed:", error);
     }
   }
 

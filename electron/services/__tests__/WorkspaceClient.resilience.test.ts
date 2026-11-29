@@ -701,6 +701,15 @@ describe("WorkspaceClient multi-process manager", () => {
       expect(client.getHostDownState("/project-a")).toBe("recovering");
     });
 
+    it("announces a freshly spawned host for its project, so a view that saw its predecessor fail learns it is back", async () => {
+      const states = recordStates();
+      const load = client.loadProject("/project-a", 1);
+      await readyAndResolveLoad(0);
+      await load;
+      expect(states).toEqual([{ projectPath: A, state: "ready" }]);
+      expect(client.getHostDownState("/project-a")).toBeUndefined();
+    });
+
     it("announces nothing when a host restarts that was never reported down", async () => {
       const load = client.loadProject("/project-a", 1);
       await readyAndResolveLoad(0);
