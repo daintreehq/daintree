@@ -1220,7 +1220,11 @@ export class WorkspaceHostProcess extends EventEmitter {
           // A watchdog kill is Daintree's own SIGKILL of a host that stopped
           // answering, not an out-of-memory death, whatever the cadence says.
           const pressureSeen =
-            watchdogKill !== null && this.pressureSeenAroundKill(watchdogKill, crashAt);
+            watchdogKill !== null &&
+            this.pressureSeenAroundKill(
+              watchdogKill,
+              Math.min(crashAt, watchdogKill.killedAt + ACTIVE_PRESSURE_STALE_MS)
+            );
           const lastCrash = watchdogKill
             ? pressureSeen
               ? "last was a watchdog kill under memory pressure"

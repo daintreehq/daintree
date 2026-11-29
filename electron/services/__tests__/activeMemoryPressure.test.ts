@@ -55,4 +55,11 @@ describe("activeMemoryPressure", () => {
     expect(wasMemoryPressureActiveBetween(0, 10_000)).toBe(false);
     expect(wasMemoryPressureActiveBetween(0, 10_000 + ACTIVE_PRESSURE_HISTORY_MS + 1)).toBe(true);
   });
+
+  it("keeps an active sample when the clock steps back before the next one", () => {
+    recordActiveMemoryPressure(true, 100_000);
+    recordActiveMemoryPressure(true, 40_000);
+    expect(wasMemoryPressureActiveBetween(100_000, 100_000)).toBe(true);
+    expect(wasMemoryPressureActiveBetween(40_000, 40_000)).toBe(true);
+  });
 });

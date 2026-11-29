@@ -32,9 +32,8 @@ export function recordActiveMemoryPressure(
 ): void {
   reading = active === null ? null : { active, sampledAt };
   if (active !== true) return;
-  activeSampleTimes = activeSampleTimes.filter(
-    (t) => t <= sampledAt && sampledAt - t <= ACTIVE_PRESSURE_HISTORY_MS
-  );
+  // By age only: a clock that stepped back must not erase what was seen.
+  activeSampleTimes = activeSampleTimes.filter((t) => sampledAt - t <= ACTIVE_PRESSURE_HISTORY_MS);
   activeSampleTimes.push(sampledAt);
 }
 
