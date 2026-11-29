@@ -1,6 +1,7 @@
 import { stat } from "fs/promises";
 import type { TerminalInfo } from "./types.js";
 import type { ExactPromptGuard, TerminalSubmitGuard } from "../../../shared/types/pty-host.js";
+import type { TerminalEnterHoldCause } from "../../../shared/types/terminalSubmission.js";
 import {
   ASSISTANT_SEND_GATE,
   evaluateWakeGate,
@@ -33,7 +34,11 @@ import {
 } from "./terminalInput.js";
 import { formatWithBracketedPaste } from "../../../shared/utils/terminalInputProtocol.js";
 import type { SerializedTerminalSnapshot } from "../../../shared/types/terminal.js";
-import { showsSelectorAtEnter } from "./guardedEnterScreen.js";
+import {
+  composerHoldsExactly,
+  composerShowsEmpty,
+  showsSelectorAtEnter,
+} from "./guardedEnterScreen.js";
 import { markPromptUnseen, restartsRunInPlace } from "./promptUnseen.js";
 import {
   keysReachPrompt,
@@ -53,6 +58,39 @@ const IMAGE_STAT_TIMEOUT_MS = 1000;
  * bound only decides when a slow read is given up on.
  */
 const ENTER_SCREEN_READ_TIMEOUT_MS = 1000;
+
+/**
+ * How long after it was queued a notice line whose Enter a screen check held
+ * may still have that Enter written (#18300). Main withdraws a line it hasn't
+ * seen end 30 s after submitting it, so the wait ends early enough for its
+ * last look to read the outcome.
+ */
+const HELD_ENTER_DEADLINE_MS = 25_000;
+/** How often that wait looks at the output. */
+const HELD_ENTER_POLL_MS = 250;
+/** How long the output stays still before the screen is read for that proof. */
+const HELD_ENTER_QUIET_MS = 1_000;
+/**
+ * The holds a later screen can lift: a read that couldn't be made or was
+ * overtaken, or a selector that may close. Typing and withdrawal are the
+ * person's or the requester's say, a mirror that lost output can't vouch for
+ * any later read, and a line's own veto is its own.
+ */
+const LIFTABLE_HOLDS: ReadonlySet<TerminalEnterHoldCause> = new Set([
+  "reads-paused",
+  "screen-unreadable",
+  "output-during-read",
+  "selector",
+]);
+
+/**
+ * The screen read just before a guarded Enter (#17984): the check that held
+ * it, or a re-check, run again right before the Enter, naming what has
+ * happened since the read if anything has.
+ */
+type EnterScreenCheck =
+  | { held: TerminalEnterHoldCause }
+  | { held?: undefined; changedSince: () => TerminalEnterHoldCause | undefined };
 
 /**
  * A carriage return in `data` between `from` and `to` that isn't the second
@@ -491,7 +529,8 @@ export class TerminalInputController {
     token?: string,
     onPtyWritten?: () => void,
     guard?: TerminalSubmitGuard,
-    imagePaths?: readonly string[]
+    imagePaths?: readonly string[],
+    readsPaused?: () => boolean
   ): void {
     // A choice dialog on screen would take the line (#16209): refused before
     // the monitor is told of a submission, which would clear the very reading
@@ -529,14 +568,14 @@ export class TerminalInputController {
     const admit =
       guard === "settled-prompt-strict"
         ? () => this.admitStrict(ASSISTANT_SEND_GATE)
-        : guard === "settled-prompt"
+        : guard === "settled-prompt" || guard === "settled-prompt-notice"
           ? () =>
               !this.isInputLocked &&
               evaluateWakeGate(
                 wakeGateSnapshot(this.host.terminalInfo),
                 wakeGateOptionsFor(this.host.terminalInfo.detectedAgentId)
               ).kind === "ready"
-          : guard !== undefined && guard !== "no-choice-dialog"
+          : typeof guard === "object"
             ? this.admitExact(guard)
             : undefined;
     // A Claude Code update's `/restart` (#17908) waits a submit delay between
@@ -555,7 +594,10 @@ export class TerminalInputController {
       admit,
       imagePaths,
       atChoice,
-      holdsAtEnter
+      holdsAtEnter,
+      guard === "settled-prompt-notice"
+        ? { ...(readsPaused !== undefined ? { readsPaused } : {}) }
+        : undefined
     );
   }
 
@@ -736,11 +778,11 @@ export class TerminalInputController {
         const typedBefore = terminal.lastTypedInputAt;
         const screen = await this.readScreenAtEnter(observedAtAdmission, ctx.holdsAtScreen);
         if (
-          screen === null ||
+          screen.held !== undefined ||
           !this.isStillOwnedBy(generation, owner) ||
           this.host.terminalInfo.lastTypedInputAt !== typedBefore ||
           ctx.isWithdrawn?.() === true ||
-          !screen.unchanged()
+          screen.changedSince() !== undefined
         ) {
           // Nothing reached the prompt, so a strict line after this one still
           // finds it settled.
@@ -814,6 +856,10 @@ export class TerminalInputController {
     if (!bodyWritten) {
       return;
     }
+    // Every input write counts, the person's and any staged text alike, where
+    // the draft stamp below moves nothing: a held Enter is written later only
+    // if nothing at all was written after the body.
+    const inputAtBodyWrite = this.inputCount;
     const typedAtBodyWrite = carriesImages ? typedBeforeBody : terminal.lastTypedInputAt;
 
     if (this.isInputLocked || this.inputGeneration !== generation) {
@@ -839,7 +885,11 @@ export class TerminalInputController {
       !this.isStillOwnedBy(generation, owner);
     const screen =
       ctx?.abandonEnterOnInput === true && !enterStopped()
-        ? await this.readScreenAtEnter(observedAtAdmission, ctx.holdsAtScreen)
+        ? await this.readScreenAtEnter(
+            observedAtAdmission,
+            ctx.holdsAtScreen,
+            ctx.completesHeldEnter?.readsPaused
+          )
         : undefined;
 
     if (!this.host.terminalInfo.ptyProcess) {
@@ -858,7 +908,7 @@ export class TerminalInputController {
       ctx?.abandonEnterOnInput === true &&
       this.host.terminalInfo.lastTypedInputAt !== typedAtBodyWrite
     ) {
-      ctx.markEnterHeld?.();
+      ctx.markEnterHeld?.("typed-input");
       return;
     }
     // Its requester took it back — the user stopped the pane's notices, or
@@ -866,6 +916,7 @@ export class TerminalInputController {
     // (#17908), while the body waited for its Enter. The body stays in the
     // composer unsent, which is a draft from here on, as a staged line is.
     if (ctx?.isWithdrawn?.() === true) {
+      ctx.noteEnterHold?.("withdrawn");
       // Another incarnation in the pty starts with an empty composer; short of
       // that the body still counts as a draft, even while detection blinks.
       if (this.host.terminalInfo.agentIncarnation === owner.incarnation) {
@@ -884,10 +935,37 @@ export class TerminalInputController {
     // A dialog the agent drew while the body waited (#17984) isn't in the
     // state the guard reads until a quiet spell later, and would take the
     // Enter as a pick. Held, the body stays in the composer as a draft.
-    if (screen !== undefined && (screen === null || !screen.unchanged())) {
+    const heldBy = screen === undefined ? undefined : (screen.held ?? screen.changedSince());
+    let afterHold = false;
+    if (heldBy !== undefined) {
       leaveDraft();
-      ctx?.markEnterHeld?.();
-      return;
+      ctx?.markEnterHeld?.(heldBy);
+      // A notice line is still written once a quiet screen shows its body
+      // alone in the composer (#18300): an idle pane takes no turn that would
+      // ever submit it, and nobody may be watching.
+      const completion = ctx?.completesHeldEnter;
+      if (completion === undefined || !LIFTABLE_HOLDS.has(heldBy)) return;
+      let lastRead = "other" as "empty" | "other";
+      const stillProven = await this.awaitHeldEnterProof(body, {
+        generation,
+        owner,
+        inputSequence: inputAtBodyWrite,
+        observedAtAdmission,
+        isWithdrawn: () => ctx?.isWithdrawn?.() === true,
+        readsPaused: completion.readsPaused ?? (() => false),
+        deadline: completion.queuedAt + HELD_ENTER_DEADLINE_MS,
+        onRead: (empty) => {
+          lastRead = empty ? "empty" : "other";
+        },
+      });
+      // Run in the same turn as the Enter below, so nothing lands between.
+      if (stillProven === null || !stillProven()) {
+        // Still a draft, whatever state changes were published while it
+        // waited, unless the last look found the composer cleared.
+        if (lastRead !== "empty") leaveDraft();
+        return;
+      }
+      afterHold = true;
     }
 
     identityWatcher.armSuppressSignal();
@@ -895,7 +973,17 @@ export class TerminalInputController {
     // shell command that would replace the agent's identity.
     if (identityWatcher.agentOwnsInput) identityWatcher.discardCapturedInput();
     else identityWatcher.onShellSubmit(body);
-    if (this.writeStrict(enterSuffix)) {
+    let enterWritten = false;
+    try {
+      enterWritten = this.writeStrict(enterSuffix);
+    } finally {
+      // Settles may have been published while it waited: still a draft.
+      if (afterHold && !enterWritten) leaveDraft();
+    }
+    if (enterWritten) {
+      // The turn this starts came after any settle seen while the line waited,
+      // so a strict line still waits for it.
+      if (afterHold) this.laneSubmittedAt = Date.now();
       // Before the lane takes its next line, which must wait for the new
       // process's own prompt (#18018).
       if (restartsRunInPlace(owner.agentId, body)) {
@@ -906,44 +994,143 @@ export class TerminalInputController {
   }
 
   /**
-   * The screen just before a guarded line's Enter (#17984): null when the
-   * Enter must be held, otherwise a check, run again right before the Enter,
-   * that nothing has reached the terminal since. Held when the read shows a
-   * choice selector, can't show it saw every byte that came in (a mirror
-   * that lost output since the line took the lane, a read that failed, timed
-   * out or was overtaken by output), or comes back empty. A pass says only
-   * what the screen showed: output still in the pty, or a frame the agent
-   * hasn't flushed, can't be seen from here.
+   * The screen just before a guarded line's Enter (#17984): the check that
+   * held the Enter, or a re-check, run again right before the Enter, that
+   * nothing has reached the terminal since. Held when the read shows a choice
+   * selector, can't show it saw every byte that came in (a mirror that lost
+   * output since the line took the lane, a read that failed, timed out or was
+   * overtaken by output), or comes back empty. A pass says only what the
+   * screen showed: output still in the pty, or a frame the agent hasn't
+   * flushed, can't be seen from here.
    */
   private async readScreenAtEnter(
     observedAtAdmission: number | null,
-    holdsAtScreen?: (serialized: string) => boolean
-  ): Promise<{ unchanged: () => boolean } | null> {
-    if (observedAtAdmission === null) return null;
+    holdsAtScreen?: (serialized: string) => boolean,
+    readsPaused?: () => boolean
+  ): Promise<EnterScreenCheck> {
+    if (observedAtAdmission === null) return { held: "mirror-gap" };
     const mark = this.host.outputMark();
-    const unchanged = () =>
-      this.host.outputMark() === mark && this.host.analysis.observedSince() === observedAtAdmission;
+    const changedSince = (): TerminalEnterHoldCause | undefined =>
+      this.host.analysis.observedSince() !== observedAtAdmission
+        ? "mirror-gap"
+        : this.host.outputMark() !== mark
+          ? "output-during-read"
+          : readsPaused?.() === true
+            ? "reads-paused"
+            : undefined;
+    try {
+      const snapshot = await this.serializeScreenWithin();
+      const changed = changedSince();
+      if (changed !== undefined) return { held: changed };
+      if (snapshot === null) return { held: "screen-unreadable" };
+      if (showsSelectorAtEnter(snapshot.data, this.host.terminalInfo.detectedAgentId)) {
+        return { held: "selector" };
+      }
+      if (holdsAtScreen !== undefined && !holdsAtScreen(snapshot.data)) {
+        return { held: "screen-veto" };
+      }
+      return { changedSince };
+    } catch {
+      return { held: "screen-unreadable" };
+    }
+  }
+
+  /** The visible screen, or null when the read failed or took too long. */
+  private async serializeScreenWithin(): Promise<SerializedTerminalSnapshot | null> {
     let timer: ReturnType<typeof setTimeout> | undefined;
     const timeout = new Promise<null>((resolve) => {
       timer = setTimeout(() => resolve(null), ENTER_SCREEN_READ_TIMEOUT_MS);
       timer.unref?.();
     });
     try {
-      const snapshot = await Promise.race([
+      return await Promise.race([
         Promise.resolve()
           .then(() => this.host.serializeScreen())
           .catch(() => null),
         timeout,
       ]);
-      if (snapshot === null || !unchanged()) return null;
-      if (showsSelectorAtEnter(snapshot.data, this.host.terminalInfo.detectedAgentId)) return null;
-      if (holdsAtScreen !== undefined && !holdsAtScreen(snapshot.data)) return null;
-      return { unchanged };
-    } catch {
-      return null;
     } finally {
       clearTimeout(timer);
     }
+  }
+
+  /**
+   * Wait for proof that a notice line's held Enter may be written after all
+   * (#18300): output still for a while, then a screen read in that stillness
+   * showing the body alone in the agent's input box, with no selector. The
+   * proof is void once anything at all is written to the pty, the line is
+   * withdrawn or locked out, its run is replaced, or the mirror loses output;
+   * it waits while the pty's reads are paused or the turn ended on a question.
+   * Returns a re-check to run right before the Enter, or null when the hold
+   * stands. The line keeps the lane while it waits, so no other line can be
+   * typed on top of its body; the wait ends {@link HELD_ENTER_DEADLINE_MS}
+   * after the line was queued.
+   */
+  private async awaitHeldEnterProof(
+    body: string,
+    line: {
+      generation: number;
+      owner: AgentOwner;
+      inputSequence: number;
+      observedAtAdmission: number | null;
+      isWithdrawn: () => boolean;
+      readsPaused: () => boolean;
+      deadline: number;
+      /** Told after each proof read whether it found the composer empty. */
+      onRead: (empty: boolean) => void;
+    }
+  ): Promise<(() => boolean) | null> {
+    // Counted in polls as well as by the clock, so a clock stepped back
+    // can't stretch the wait past main's last look.
+    let polls = Math.ceil((line.deadline - Date.now()) / HELD_ENTER_POLL_MS);
+    const stillHeld = () =>
+      polls > 0 &&
+      Date.now() < line.deadline &&
+      this.inputCount === line.inputSequence &&
+      !line.isWithdrawn() &&
+      this.isStillOwnedBy(line.generation, line.owner) &&
+      line.observedAtAdmission !== null &&
+      this.host.analysis.observedSince() === line.observedAtAdmission;
+    // A prose question the turn ended on would take the line as its answer,
+    // which a notice line is never admitted as; a turn still published as
+    // working may be one whose question isn't classified yet.
+    const notAtPrompt = () =>
+      this.host.terminalInfo.agentState === "working" ||
+      this.host.terminalInfo.waitingReason === "question";
+    let mark = this.host.outputMark();
+    let quietSince = Date.now();
+    // What a read already found wanting was read at: the same output and the
+    // same published state read the same again.
+    let readAt: string | undefined;
+    const readKey = () =>
+      `${mark}:${this.host.terminalInfo.agentState}:${this.host.terminalInfo.waitingReason}`;
+    while (stillHeld()) {
+      await delay(HELD_ENTER_POLL_MS);
+      polls--;
+      if (!stillHeld()) return null;
+      const now = this.host.outputMark();
+      // Unread bytes may change the screen without moving the mark.
+      if (now !== mark || line.readsPaused()) {
+        mark = now;
+        quietSince = Date.now();
+        readAt = undefined;
+        continue;
+      }
+      if (Date.now() - quietSince < HELD_ENTER_QUIET_MS || readAt === readKey()) continue;
+      const key = readKey();
+      const snapshot = await this.serializeScreenWithin();
+      if (!stillHeld()) return null;
+      if (snapshot === null || this.host.outputMark() !== mark || line.readsPaused()) continue;
+      readAt = key;
+      const agentId = this.host.terminalInfo.detectedAgentId;
+      // Read even away from the prompt, so a composer found cleared isn't left a draft.
+      line.onRead(composerShowsEmpty(snapshot.data, agentId));
+      if (notAtPrompt() || !composerHoldsExactly(snapshot.data, agentId, body)) continue;
+      const proven = mark;
+      return () =>
+        stillHeld() && this.host.outputMark() === proven && !line.readsPaused() && !notAtPrompt();
+    }
+    return null;
   }
 
   /**

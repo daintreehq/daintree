@@ -1,6 +1,6 @@
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
-import { showsSelectorAtEnter } from "../guardedEnterScreen.js";
+import { composerHoldsExactly, showsSelectorAtEnter } from "../guardedEnterScreen.js";
 import { endsOnChoiceSelector } from "../WaitingReasonClassifier.js";
 import {
   inputSuggestionRuleFor,
@@ -128,6 +128,116 @@ describe("showsSelectorAtEnter (#17984)", () => {
     );
     expect(
       showsSelectorAtEnter(await serializeCastAt(CODEX_COMPOSER, "numbered-draft"), "codex")
+    ).toBe(false);
+  });
+});
+
+describe("composerHoldsExactly (#18300)", () => {
+  /** Claude Code at its prompt, its composer drawn as `composer` rows. */
+  function claudePrompt(...composer: string[]): Promise<string> {
+    return frame([
+      "⏺ Done.",
+      RULE,
+      `❯ ${composer[0]}`,
+      ...composer.slice(1),
+      RULE,
+      "  ? for shortcuts",
+    ]);
+  }
+
+  it("takes the body alone in the composer", async () => {
+    expect(composerHoldsExactly(await claudePrompt("wake up"), "claude", "wake up")).toBe(true);
+  });
+
+  it("takes a body over 200 characters the composer wrapped onto several rows", async () => {
+    const words = Array.from({ length: 50 }, (_, i) => `word${i}`);
+    const body = words.join(" ");
+    expect(body.length).toBeGreaterThan(200);
+    const rows = [words.slice(0, 17), words.slice(17, 34), words.slice(34)].map((w) => w.join(" "));
+    const screen = await claudePrompt(rows[0]!, `  ${rows[1]}`, `  ${rows[2]}`);
+    expect(composerHoldsExactly(screen, "claude", body)).toBe(true);
+    expect(composerHoldsExactly(screen, "claude", `${body} more`)).toBe(false);
+  });
+
+  it("takes a body the composer wrapped mid-word", async () => {
+    const screen = await claudePrompt("please review the pull reque", "  st before merging");
+    expect(
+      composerHoldsExactly(screen, "claude", "please review the pull request before merging")
+    ).toBe(true);
+  });
+
+  it("refuses spacing inside a row that differs from the body's", async () => {
+    expect(composerHoldsExactly(await claudePrompt("wakeup"), "claude", "wake up")).toBe(false);
+    expect(composerHoldsExactly(await claudePrompt("wake up"), "claude", "wakeup")).toBe(false);
+  });
+
+  it.each([
+    ["more text after the body", "wake up and more"],
+    ["only part of the body", "wake"],
+    ["other text", "stop"],
+  ])("refuses %s", async (_label, shown) => {
+    expect(composerHoldsExactly(await claudePrompt(shown), "claude", "wake up")).toBe(false);
+  });
+
+  it("refuses an empty composer", async () => {
+    expect(composerHoldsExactly(await frame(["⏺ Done.", RULE, "❯ ", RULE]), "claude", "x")).toBe(
+      false
+    );
+  });
+
+  it("refuses a composer with a selector drawn under it", async () => {
+    expect(
+      composerHoldsExactly(await frame(["⏺ Done.", RULE, "❯ wake", RULE]), "claude", "wake")
+    ).toBe(true);
+    const screen = await frame(["⏺ Done.", RULE, "❯ wake", RULE, " ❯ 1. Allow", "   2. Deny"]);
+    expect(composerHoldsExactly(screen, "claude", "wake")).toBe(false);
+  });
+
+  it("refuses a frame the run left above the shell line that relaunched it", async () => {
+    const screen = await frame(["⏺ Done.", RULE, "❯ wake", RULE, "", "~/project % claude"]);
+    expect(composerHoldsExactly(screen, "claude", "wake")).toBe(false);
+  });
+
+  it("refuses the alternate screen", async () => {
+    const screen = await serializeOutput(
+      "\x1b[?1049h" + ["⏺ Done.", RULE, "❯ wake", RULE].join("\r\n"),
+      80,
+      24
+    );
+    expect(composerHoldsExactly(screen, "claude", "wake")).toBe(false);
+  });
+
+  it("refuses an agent whose input box it can't find", async () => {
+    expect(composerHoldsExactly(await claudePrompt("wake"), undefined, "wake")).toBe(false);
+  });
+
+  it("takes Claude Code's collapsed paste only alone and with a count that fits the body", async () => {
+    const body = "one\ntwo\nthree\nfour";
+    for (const [shown, holds] of [
+      ["[Pasted text #1 +3 lines]", true],
+      ["[Pasted text #4 +4 lines]", true],
+      ["[Pasted text #1 +5 lines]", false],
+      ["[Pasted text #1 +3 lines] and also", false],
+    ] as const) {
+      expect(composerHoldsExactly(await claudePrompt(shown), "claude", body), shown).toBe(holds);
+    }
+    // A one-line body is never collapsed to a line count.
+    expect(
+      composerHoldsExactly(await claudePrompt("[Pasted text #1 +0 lines]"), "claude", "x")
+    ).toBe(false);
+  });
+
+  it("takes Codex's collapsed paste with the body's character count, in code points", async () => {
+    const screen = await serializeCastAt(CODEX_COMPOSER, "pasted");
+    expect(composerHoldsExactly(screen, "codex", "😀".repeat(1439))).toBe(true);
+    expect(composerHoldsExactly(screen, "codex", "😀".repeat(1438))).toBe(false);
+    expect(composerHoldsExactly(screen, "codex", "x".repeat(1440))).toBe(false);
+  });
+
+  it("takes a placeholder only from the CLI that draws it", async () => {
+    const body = "x".repeat(1439);
+    expect(
+      composerHoldsExactly(await claudePrompt("[Pasted Content 1439 chars]"), "claude", body)
     ).toBe(false);
   });
 });

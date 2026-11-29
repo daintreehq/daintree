@@ -73,6 +73,31 @@ export type TerminalSubmissionPhase =
  */
 export type TerminalSubmissionStop = "admission" | "enter";
 
+/**
+ * Which check held a guarded line's Enter back (#18300), so a spurious hold
+ * can be told from a real one in the log.
+ *
+ * - `typed-input`: something was typed into the pane after the body.
+ * - `withdrawn`: its requester took it back, or its own hold at the Enter said no.
+ * - `mirror-gap`: the host's mirror lost output since the line took the lane,
+ *   so no screen read can account for everything that came in.
+ * - `reads-paused`: the pty's reads were paused, or had only just resumed, so
+ *   bytes the screen doesn't show yet may be waiting (notice lines only).
+ * - `screen-unreadable`: the screen read failed, timed out or came back empty.
+ * - `output-during-read`: output arrived during the read or between it and the Enter.
+ * - `selector`: the screen showed a choice selector, which would take the Enter as a pick.
+ * - `screen-veto`: the line's own check of the screen said no.
+ */
+export type TerminalEnterHoldCause =
+  | "typed-input"
+  | "withdrawn"
+  | "mirror-gap"
+  | "reads-paused"
+  | "screen-unreadable"
+  | "output-during-read"
+  | "selector"
+  | "screen-veto";
+
 /** One submission's correlation record, as `terminal.getStatus` publishes it. */
 export interface TerminalSubmissionRecord {
   token: string;
@@ -85,6 +110,12 @@ export interface TerminalSubmissionRecord {
    * it out.
    */
   cancelledAt?: TerminalSubmissionStop;
+  /**
+   * The check that held its Enter back, when one did (#18300): on a
+   * `cancelled` record the reason it ended, on a `pty_written` one the hold
+   * its Enter was written after. Host-internal, as `cancelledAt` is.
+   */
+  enterHeldBy?: TerminalEnterHoldCause;
   /**
    * `pty_written` only: epoch milliseconds of the terminal's latest viewport
    * change, when that change was stamped more than one progress sample after

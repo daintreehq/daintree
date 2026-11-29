@@ -796,7 +796,8 @@ export class PtyManager extends EventEmitter {
     imagePaths?: readonly string[],
     firstPrompt?: FirstPromptCandidate,
     handbackInstruction?: "run",
-    promptOwner?: string
+    promptOwner?: string,
+    readsPaused?: () => boolean
   ): void {
     const terminal = this.registry.get(id);
     if (!terminal) {
@@ -815,7 +816,8 @@ export class PtyManager extends EventEmitter {
       imagePaths,
       firstPrompt,
       handbackInstruction,
-      promptOwner
+      promptOwner,
+      readsPaused
     );
   }
 

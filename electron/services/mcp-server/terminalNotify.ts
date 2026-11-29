@@ -613,6 +613,8 @@ interface DeliveryState {
   confirmed?: boolean;
   /** The pane finished a turn after the outstanding line was queued. */
   settledSinceDelivery?: boolean;
+  /** When the latest such turn ended, by the pane's own clock (#18300). */
+  settledAt?: number;
   /**
    * The failed line carried a Decisions answer and the host held its Enter
    * (#18157): answers may follow it, as they follow a written line, since each
@@ -2421,6 +2423,7 @@ export class TerminalNotifyService {
         this.settleOutstanding(owner);
       } else {
         delivery.settledSinceDelivery = true;
+        delivery.settledAt = Math.max(delivery.settledAt ?? 0, payload.timestamp);
       }
       return;
     }
@@ -2751,7 +2754,7 @@ export class TerminalNotifyService {
               : { acceptWorking: true as const }),
             ...(decisionsOnly ? { acceptQuestion: true as const } : {}),
           }
-        : "settled-prompt";
+        : "settled-prompt-notice";
     // The host re-checks the gate when the line reaches the lane, and drops
     // its Enter if anyone types before it lands.
     try {
@@ -2833,8 +2836,20 @@ export class TerminalNotifyService {
       if (!stillHeld()) return;
       // Only this line's own record speaks for it.
       const phase = info?.submission?.token === token ? info.submission.phase : undefined;
+      // Which check held its Enter, when one did (#18300): a line written
+      // after a hold was completed once the screen showed its body alone.
+      const heldBy = phase !== undefined ? info?.submission?.enterHeldBy : undefined;
+      // A line the host held may have ended long after a turn that finished
+      // while it waited (#18300): that turn neither took nor submitted it.
+      const settledBeforeEnd = () =>
+        heldBy !== undefined &&
+        info?.submission?.at !== undefined &&
+        (owner.delivery.settledAt ?? 0) <= info.submission.at;
       if (phase === "pty_written") {
-        logger.info("Notice line written", { pane: owner.terminalId });
+        logger.info("Notice line written", {
+          pane: owner.terminalId,
+          ...(heldBy !== undefined ? { heldBy } : {}),
+        });
         owner.inHost = undefined;
         for (const entry of owner.fired) if (entry.wakeToken === token) this.noteTold(entry.notice);
         owner.fired = owner.fired.filter((entry) => entry.wakeToken !== token);
@@ -2846,6 +2861,8 @@ export class TerminalNotifyService {
         );
         if (owner.delivery.token === token) {
           owner.delivery.confirmed = true;
+          // The Enter starts a turn of its own: that one ends later, or the release does.
+          if (settledBeforeEnd()) delete owner.delivery.settledSinceDelivery;
           if (owner.delivery.settledSinceDelivery === true) {
             this.settleOutstanding(owner);
             return;
@@ -2858,7 +2875,12 @@ export class TerminalNotifyService {
       }
       if (phase === "failed" || phase === "cancelled" || phase === "unknown") {
         const stoppedAt = phase === "cancelled" ? info?.submission?.cancelledAt : undefined;
-        logger.warn("Notice line not written", { pane: owner.terminalId, phase, stoppedAt });
+        logger.warn("Notice line not written", {
+          pane: owner.terminalId,
+          phase,
+          stoppedAt,
+          ...(heldBy !== undefined ? { heldBy } : {}),
+        });
         const follows = owner.inHost?.follows;
         // Answers may follow a line that carried one and was held at its Enter (#18157).
         const answersMayFollow = stoppedAt === "enter" && this.carriesDecision(owner, token);
