@@ -724,6 +724,10 @@ describe("installHostMetricsHostWith", () => {
     current = [entry];
     await a.client.call(MetricsLinkMethod.LIST_WORKTREE_REPORT, null);
     await waitFor(() => heardA === 3 && heardB === 3);
+    // The older Shell's list is a direct read too.
+    current = [{ ...entry, branch: "feature/b" }];
+    await b.client.call(MetricsLinkMethod.LIST_WORKTREES, null);
+    await waitFor(() => heardA === 4 && heardB === 4);
 
     dispose();
   });

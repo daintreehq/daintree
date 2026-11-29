@@ -216,28 +216,60 @@ describe("WorktreeChangeWatch", () => {
     vi.useFakeTimers();
     const healthy = report([entry("a")]);
     const failing = report([], [{ projectId: "p1", projectName: "app", observed: [] }]);
+    const list = vi.fn(async () => healthy);
     const changed = vi.fn();
-    const watch = new WorktreeChangeWatch({
-      list: async () => healthy,
-      active: () => true,
-      changed,
-      delayMs: 10,
-    });
-    // Nothing heard yet: a direct read sets no baseline, the watch's own first read does.
+    const watch = new WorktreeChangeWatch({ list, active: () => true, changed, delayMs: 10 });
+    // Nothing heard yet: the watch's own first read is news anyway.
     watch.heard(failing);
-    expect(changed).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(10);
+    expect(list).not.toHaveBeenCalled();
     watch.poke();
     await vi.advanceTimersByTimeAsync(10);
     expect(changed).toHaveBeenCalledTimes(1);
 
+    // A direct read of what the watch already heard asks nothing more.
     watch.heard(healthy);
-    expect(changed).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(10);
+    expect(list).toHaveBeenCalledTimes(1);
     // A Shell read the list mid-failure; the workspace recovered before the watch read it.
     watch.heard(failing);
+    watch.heard(failing);
+    expect(changed).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(10);
+    expect(list).toHaveBeenCalledTimes(2);
     expect(changed).toHaveBeenCalledTimes(2);
+    watch.dispose();
+    vi.useRealTimers();
+  });
+
+  it("lets only its own reads set what it last heard, even with one still running", async () => {
+    vi.useFakeTimers();
+    const stale = deferred<HostWorktreeReport>();
+    const fresh = report([entry("b")]);
+    const list = vi
+      .fn<() => Promise<HostWorktreeReport>>()
+      .mockResolvedValueOnce(report([entry("a")]))
+      .mockReturnValueOnce(stale.promise)
+      .mockResolvedValue(fresh);
+    const changed = vi.fn();
+    const watch = new WorktreeChangeWatch({ list, active: () => true, changed, delayMs: 10 });
     watch.poke();
     await vi.advanceTimersByTimeAsync(10);
-    expect(changed).toHaveBeenCalledTimes(3);
+    expect(changed).toHaveBeenCalledTimes(1);
+    watch.poke();
+    await vi.advanceTimersByTimeAsync(10);
+    // A direct read lands the fresh list while the watch's read of the old one is out.
+    watch.heard(fresh);
+    stale.resolve(report([entry("a")]));
+    await vi.advanceTimersByTimeAsync(10);
+    await vi.advanceTimersByTimeAsync(10);
+    expect(list).toHaveBeenCalledTimes(3);
+    const told = changed.mock.calls.length;
+    // Settled on the fresh list: reading it again, directly or not, tells nobody.
+    watch.heard(fresh);
+    watch.poke();
+    await vi.advanceTimersByTimeAsync(10);
+    expect(changed).toHaveBeenCalledTimes(told);
     watch.dispose();
     vi.useRealTimers();
   });

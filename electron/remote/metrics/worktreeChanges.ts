@@ -82,17 +82,16 @@ export class WorktreeChangeWatch {
   }
 
   /**
-   * A list someone read directly, outside this watch. What it shows that the
-   * watch hadn't heard is a change to tell, and the new baseline: otherwise a
-   * read failing and recovering between two of the watch's own reads would
-   * leave its reader on the failure.
+   * A list someone read directly, outside this watch. One that shows what
+   * the watch hadn't heard makes its next read news whatever it finds, so a
+   * failure only a direct read saw still has its recovery told. Only the
+   * watch's own reads, one at a time, set what it last heard.
    */
   heard(report: HostWorktreeReport): void {
     if (this.disposed || this.last === null) return;
-    const signature = worktreesSignature(report);
-    if (signature === this.last) return;
-    this.last = signature;
-    this.options.changed();
+    if (worktreesSignature(report) === this.last) return;
+    this.last = null;
+    this.poke();
   }
 
   dispose(): void {
