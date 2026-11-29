@@ -2550,6 +2550,28 @@ describe("lane wakes (#13333)", () => {
     expect(h.client.withdrawn).toEqual([]);
   });
 
+  it("waits for the turn a held line's late Enter starts, not one that ended while it was held (#18300)", async () => {
+    const h = setup();
+    const first = fakeWake("task-1");
+    h.service.enqueueWake(PANE, PROJECT, first.wake);
+    h.client.linePhase = "writing";
+    await flushWake();
+    expect(h.client.submitted).toHaveLength(1);
+    const token = h.client.submitted[0].token!;
+
+    // A turn ends while the host holds the line's Enter.
+    h.settle(OWN);
+    h.client.records.set(token, { phase: "pty_written", at: Date.now(), enterHeldBy: "selector" });
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(first.outcomes).toEqual([{ kind: "delivered" }]);
+    expect(h.service.getPaneState(OWN)?.delivery.status).toBe("outstanding");
+
+    const second = fakeWake("task-2");
+    h.service.enqueueWake(PANE, PROJECT, second.wake);
+    await flushWake();
+    expect(h.client.submitted).toHaveLength(1);
+  });
+
   it("types an approval line once, however many times the user allowed it (#14995)", async () => {
     const h = setup();
     const grantCache = new GrantCache({ sweepIntervalMs: 0 });

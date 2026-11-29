@@ -2852,6 +2852,9 @@ export class TerminalNotifyService {
         );
         if (owner.delivery.token === token) {
           owner.delivery.confirmed = true;
+          // A turn that ended while the host held the Enter isn't the one the
+          // Enter started (#18300): that one ends later, or the release does.
+          if (heldBy !== undefined) delete owner.delivery.settledSinceDelivery;
           if (owner.delivery.settledSinceDelivery === true) {
             this.settleOutstanding(owner);
             return;
