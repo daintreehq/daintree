@@ -130,8 +130,9 @@ const OOM_LOOP_THRESHOLD = 2;
 // the guards above give it up (#18295). Those kills still count — respawning
 // into a stalled machine only adds load — but a give-up caused by one waits for
 // the pressure to clear and tries again. The kill counts as caused by pressure
-// when the monitor's active-pressure reading said so at the kill, or, since
-// samples can be five minutes apart, when the first sample after it does. The
+// when the monitor's active-pressure reading said so at it or at an earlier
+// kill in the crash window, or, since samples can be five minutes apart, when
+// the first newer sample, taken no later than a reading stays fresh, does. The
 // retry needs this many consecutive monitor samples taken after the give-up and
 // showing no active pressure, so it comes no faster than the monitor samples
 // (60s, up to 300s when no window is visible).
@@ -141,13 +142,17 @@ const PRESSURE_RECOVERY_POLL_MS = 30_000;
 // before its next retry, doubling each time, so a host whose own startup brings
 // the pressure back is not respawned every few minutes.
 export const PRESSURE_RECOVERY_BACKOFF_BASE_MS = 5 * 60_000;
-const PRESSURE_RECOVERY_BACKOFF_MAX_MS = 60 * 60_000;
+// Capped below the slow-loop interval, so a retry still lands while the last
+// crashes hold the budget spent and one more kill gives up at once.
+const PRESSURE_RECOVERY_BACKOFF_MAX_MS = 15 * 60_000;
 
 interface WatchdogKill {
   child: UtilityProcess;
   killedAt: number;
-  /** The active-pressure reading at the kill said pressure. */
-  activeAtKill: boolean;
+  /** When the active-pressure reading seen at the kill was sampled; null if none. */
+  readingAt: number | null;
+  /** That reading, or one at an earlier kill in the crash window, said pressure. */
+  underPressure: boolean;
 }
 
 export class WorkspaceHostProcess extends EventEmitter {
@@ -198,6 +203,8 @@ export class WorkspaceHostProcess extends EventEmitter {
   private lastPressureRecoveryAt: number | null = null;
   /** Give-ups in a row, each within the crash window of the recovery before it. */
   private pressureRecoveryRepeats = 0;
+  /** The last watchdog kill whose active-pressure reading said pressure. */
+  private lastPressureKillAt: number | null = null;
   /**
    * Authoritative crash reason captured from `app.on("child-process-gone")`.
    * Consumed by the next `exit` handler via `setImmediate` deferral, since the
@@ -600,6 +607,7 @@ export class WorkspaceHostProcess extends EventEmitter {
     this.consecutiveShortCrashIntervals = 0;
     this.lastPressureRecoveryAt = null;
     this.pressureRecoveryRepeats = 0;
+    this.lastPressureKillAt = null;
 
     console.log(`[WorkspaceHost:${this.serviceName}] Manual restart initiated`);
     this.respawnAfterGiveUp();
@@ -641,7 +649,7 @@ export class WorkspaceHostProcess extends EventEmitter {
             PRESSURE_RECOVERY_BACKOFF_BASE_MS * 2 ** (this.pressureRecoveryRepeats - 1),
             PRESSURE_RECOVERY_BACKOFF_MAX_MS
           );
-    let confirmed = kill.activeAtKill;
+    let confirmed = kill.underPressure;
     let clearSamples = 0;
     let lastClearSampleAt = givenUpAt;
     const poll = () => {
@@ -650,7 +658,13 @@ export class WorkspaceHostProcess extends EventEmitter {
       const now = Date.now();
       const reading = readActiveMemoryPressure(now);
       if (!confirmed) {
-        if (reading !== null && reading.sampledAt > kill.killedAt) {
+        // Stamped at the start of its probe, so a sample begun just before the
+        // kill can land after it: newer than the one the kill saw is enough.
+        if (
+          reading !== null &&
+          reading.sampledAt > (kill.readingAt ?? Number.NEGATIVE_INFINITY) &&
+          reading.sampledAt <= kill.killedAt + ACTIVE_PRESSURE_STALE_MS
+        ) {
           if (!reading.active) {
             logInfo(`${tag} No memory pressure after the watchdog kill; staying given up`);
             return;
@@ -687,7 +701,7 @@ export class WorkspaceHostProcess extends EventEmitter {
           this.respawnAfterGiveUp();
           // A failed fork leaves no child whose exit would arm this again.
           if (!this.isDisposed && this.child === null && this.pressureRecoveryTimer === null) {
-            this.armPressureRecovery({ ...kill, activeAtKill: true }, now);
+            this.armPressureRecovery({ ...kill, underPressure: true }, now);
           }
           return;
         }
@@ -1204,7 +1218,7 @@ export class WorkspaceHostProcess extends EventEmitter {
           // A watchdog kill is Daintree's own SIGKILL of a host that stopped
           // answering, not an out-of-memory death, whatever the cadence says.
           const lastCrash = watchdogKill
-            ? watchdogKill.activeAtKill
+            ? watchdogKill.underPressure
               ? "last was a watchdog kill under memory pressure"
               : "last was a watchdog kill"
             : "likely OOM";
@@ -1213,7 +1227,7 @@ export class WorkspaceHostProcess extends EventEmitter {
             : `${CRASH_THRESHOLD} crashes in ${CRASH_WINDOW_MS / 60_000}min${watchdogKill ? ` — ${lastCrash}` : ""}`;
           logWarn(
             `[WorkspaceHost:${this.serviceName}] Max restart attempts reached (${cause}), ${
-              watchdogKill?.activeAtKill ? "giving up until memory pressure clears" : "giving up"
+              watchdogKill?.underPressure ? "giving up until memory pressure clears" : "giving up"
             }`
           );
           // Armed before the event so a listener that restarts the host
@@ -1251,10 +1265,16 @@ export class WorkspaceHostProcess extends EventEmitter {
           noteTerminationIntent({ serviceName: this.serviceName }, "unresponsive to health checks");
           try {
             process.kill(child.pid, "SIGKILL");
+            const killedAt = Date.now();
+            const reading = readActiveMemoryPressure(killedAt);
+            if (reading?.active) this.lastPressureKillAt = killedAt;
             this.watchdogKill = {
               child,
-              killedAt: Date.now(),
-              activeAtKill: readActiveMemoryPressure()?.active === true,
+              killedAt,
+              readingAt: reading?.sampledAt ?? null,
+              underPressure:
+                this.lastPressureKillAt !== null &&
+                killedAt - this.lastPressureKillAt < CRASH_WINDOW_MS,
             };
           } catch {
             // Process may have already exited

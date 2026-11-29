@@ -2230,6 +2230,9 @@ describe("WorkspaceHostProcess heartbeat kills under memory pressure (#18295)", 
       watchdogPressure.recordWatchdogMemoryPressure(pressure.watchdog, Date.now());
       activePressure.recordActiveMemoryPressure(pressure.active, Date.now());
     };
+    /** A sample whose probe started at `at`, as the monitor stamps it. */
+    const sampleStartedAt = (active: boolean, at: number) =>
+      activePressure.recordActiveMemoryPressure(active, at);
     const underPressure = () => sample({ watchdog: true, active: true });
     const clear = () => sample({ watchdog: false, active: false });
 
@@ -2275,6 +2278,7 @@ describe("WorkspaceHostProcess heartbeat kills under memory pressure (#18295)", 
       crashSpy,
       restartedSpy,
       sample,
+      sampleStartedAt,
       underPressure,
       clear,
       hangUntilWatchdogKill,
@@ -2704,6 +2708,58 @@ describe("WorkspaceHostProcess heartbeat kills under memory pressure (#18295)", 
     await samplesEveryMinute(t.clear, PRESSURE_RECOVERY_BACKOFF_BASE_MS / 60_000 + 1);
     expect(forkMock.mock.calls.length).toBe(forksAtGiveUp + 2);
     expect(mockChildren).toHaveLength(forksAtGiveUp + 1);
+
+    t.host.dispose();
+  });
+
+  it("confirms from a sample begun before the kill but published after it", async () => {
+    const t = await setup();
+    await killThreeTimes(t, t.clear);
+    const killedAt = Date.now();
+    const forksAtGiveUp = forkMock.mock.calls.length;
+
+    // Its probe started 2s before the kill, after the clear one the kill saw.
+    t.sampleStartedAt(true, killedAt - 2_000);
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(t.logged("Memory pressure reported after the watchdog kill")).toBe(true);
+    await samplesEveryMinute(t.clear, 2);
+    expect(forkMock.mock.calls.length).toBe(forksAtGiveUp + 1);
+
+    t.host.dispose();
+  });
+
+  it("counts pressure seen at an earlier kill in the same crash loop", async () => {
+    const t = await setup();
+    await t.hangUntilWatchdogKill(t.underPressure);
+    await t.awaitRestart();
+    await t.hangUntilWatchdogKill(t.underPressure);
+    await t.awaitRestart();
+    // A clear sample lands just before the last kill.
+    await t.hangUntilWatchdogKill(t.clear);
+
+    expect(t.giveUpLog()?.message).toContain("giving up until memory pressure clears");
+    const forksAtGiveUp = forkMock.mock.calls.length;
+    await samplesEveryMinute(t.clear, 2);
+    expect(forkMock.mock.calls.length).toBe(forksAtGiveUp + 1);
+
+    t.host.dispose();
+  });
+
+  it("does not take pressure sampled long after the kill (a sleep) for the kill's cause", async () => {
+    const t = await setup();
+    await killThreeTimes(t, t.clear);
+    const killedAt = Date.now();
+    const forksAtGiveUp = forkMock.mock.calls.length;
+
+    // Asleep before the first poll; the machine wakes into unrelated pressure.
+    vi.setSystemTime(killedAt + 20 * 60_000);
+    t.underPressure();
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(t.logged("No memory pressure sample after the watchdog kill; staying given up")).toBe(
+      true
+    );
+    await samplesEveryMinute(t.clear, 3);
+    expect(forkMock.mock.calls.length).toBe(forksAtGiveUp);
 
     t.host.dispose();
   });

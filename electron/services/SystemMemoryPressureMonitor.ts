@@ -133,7 +133,8 @@ export interface SystemMemoryPressureMonitorDeps {
   /**
    * Called with every sample's verdict on pressure happening now (#18295): true
    * on a kernel warning or worse, or swap growing at
-   * {@link SWAP_GROWTH_HOLD_MB_PER_MIN} or more on any platform; false when the
+   * {@link SWAP_GROWTH_HOLD_MB_PER_MIN} or more (off Darwin, while over
+   * {@link SWAP_USED_PERCENT_THRESHOLD} too); false when the
    * kernel level (on Darwin) reads clear and swap growth was measured below
    * that; null when a failed reading or unmeasured growth leaves it undecided.
    * Swap occupancy never counts. `sampledAt` is the wall-clock start of the
@@ -430,16 +431,18 @@ export function createSystemMemoryPressureMonitor(
       );
     }
     if (deps.onActivePressure) {
-      // Growth, not occupancy, on every platform: swap stays occupied long
-      // after an episode on Linux as on Darwin. Unmeasured growth (no baseline,
-      // a probe across a sleep) leaves the sample undecided.
+      // Growth, not occupancy alone: swap stays occupied long after an episode
+      // on Linux as on Darwin. Off Darwin growth also needs occupancy over the
+      // threshold, since the Windows figure is commit charge, which grows with
+      // any ordinary allocation. Unmeasured growth (no baseline, a probe across
+      // a sleep) leaves the sample undecided.
       const kernelObserved = !deps.isDarwin || kernelPressureLevel !== null;
+      const swapGrowing =
+        swapGrowth !== null &&
+        swapGrowth >= SWAP_GROWTH_HOLD_MB_PER_MIN &&
+        (deps.isDarwin || swapPercentOver);
       deps.onActivePressure(
-        kernelOver || (swapGrowth !== null && swapGrowth >= SWAP_GROWTH_HOLD_MB_PER_MIN)
-          ? true
-          : swapGrowth !== null && kernelObserved
-            ? false
-            : null,
+        kernelOver || swapGrowing ? true : swapGrowth !== null && kernelObserved ? false : null,
         startedAt
       );
     }

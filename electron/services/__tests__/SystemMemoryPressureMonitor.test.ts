@@ -1186,17 +1186,32 @@ describe("createSystemMemoryPressureMonitor", () => {
       });
       expect(flat.active).toEqual([null, false, false]);
 
-      let usedMb = 0;
+      const totalMb = 16 * 1024;
+      let usedMb = totalMb * 0.85;
       const growing = await verdicts({
         isDarwin: false,
         swap: () => {
           usedMb += SWAP_GROWTH_HOLD_MB_PER_MIN;
-          return { usedMb, totalMb: 16 * 1024 };
+          return { usedMb, totalMb };
         },
         kernelPressureLevel: () => null,
         samples: 3,
       });
       expect(growing.active).toEqual([null, true, true]);
+    });
+
+    it("off Darwin, growth with headroom left is not pressure (Windows reports commit charge)", async () => {
+      let usedMb = 1024;
+      const { active } = await verdicts({
+        isDarwin: false,
+        swap: () => {
+          usedMb += SWAP_GROWTH_HOLD_MB_PER_MIN * 4;
+          return { usedMb, totalMb: 32 * 1024 };
+        },
+        kernelPressureLevel: () => null,
+        samples: 3,
+      });
+      expect(active).toEqual([null, false, false]);
     });
 
     it("stamps each verdict with the start of its own sample", async () => {
