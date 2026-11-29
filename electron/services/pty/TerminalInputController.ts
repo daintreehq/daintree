@@ -945,7 +945,7 @@ export class TerminalInputController {
       // ever submit it, and nobody may be watching.
       const completion = ctx?.completesHeldEnter;
       if (completion === undefined || !LIFTABLE_HOLDS.has(heldBy)) return;
-      let lastRead: "empty" | "other" = "other";
+      let lastRead = "other" as "empty" | "other";
       const stillProven = await this.awaitHeldEnterProof(body, {
         generation,
         owner,
@@ -1099,7 +1099,11 @@ export class TerminalInputController {
       this.host.terminalInfo.waitingReason === "question";
     let mark = this.host.outputMark();
     let quietSince = Date.now();
-    let readAtMark: number | undefined;
+    // What a read already found wanting was read at: the same output and the
+    // same published state read the same again.
+    let readAt: string | undefined;
+    const readKey = () =>
+      `${mark}:${this.host.terminalInfo.agentState}:${this.host.terminalInfo.waitingReason}`;
     while (stillHeld()) {
       await delay(HELD_ENTER_POLL_MS);
       polls--;
@@ -1109,19 +1113,19 @@ export class TerminalInputController {
       if (now !== mark || line.readsPaused()) {
         mark = now;
         quietSince = Date.now();
-        readAtMark = undefined;
+        readAt = undefined;
         continue;
       }
-      // A screen already read and found wanting reads the same until output moves.
-      if (Date.now() - quietSince < HELD_ENTER_QUIET_MS || readAtMark === mark) continue;
-      if (notAtPrompt()) continue;
+      if (Date.now() - quietSince < HELD_ENTER_QUIET_MS || readAt === readKey()) continue;
+      const key = readKey();
       const snapshot = await this.serializeScreenWithin();
       if (!stillHeld()) return null;
       if (snapshot === null || this.host.outputMark() !== mark || line.readsPaused()) continue;
-      readAtMark = mark;
+      readAt = key;
       const agentId = this.host.terminalInfo.detectedAgentId;
+      // Read even away from the prompt, so a composer found cleared isn't left a draft.
       line.onRead(composerShowsEmpty(snapshot.data, agentId));
-      if (!composerHoldsExactly(snapshot.data, agentId, body)) continue;
+      if (notAtPrompt() || !composerHoldsExactly(snapshot.data, agentId, body)) continue;
       const proven = mark;
       return () =>
         stillHeld() && this.host.outputMark() === proven && !line.readsPaused() && !notAtPrompt();

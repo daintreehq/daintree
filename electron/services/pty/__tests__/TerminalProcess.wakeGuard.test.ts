@@ -1791,6 +1791,19 @@ describe("TerminalProcess screen read before a guarded Enter (#17984)", () => {
       expect(written()).toEqual(["wake", "\r"]);
     });
 
+    it("leaves no draft over a composer cleared under a question, which an answer would find held", async () => {
+      const terminal = submitGuarded(NOTICE);
+      ptyOutput!(CLEAR + PERMISSION_DIALOG);
+      await vi.advanceTimersByTimeAsync(5_000);
+      info(terminal).waitingReason = "question";
+      ptyOutput!(prompt(""));
+      info(terminal).lastStateChange = Date.now();
+      await vi.advanceTimersByTimeAsync(30_000);
+
+      expect(written()).toEqual(["wake"]);
+      expect(info(terminal).lastTypedInputAt!).toBeLessThan(info(terminal).lastStateChange!);
+    });
+
     it("waits while the turn is still published as working", async () => {
       const terminal = await heldByFailedRead();
       info(terminal).agentState = "working";
