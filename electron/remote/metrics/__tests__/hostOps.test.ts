@@ -314,7 +314,7 @@ describe("listLocalWorktrees", () => {
     workspace.runs = [
       ...Array.from({ length: 8 }, (_, i) => run({ runId: `w${i}`, worktreeId: `/repo/${i % 3}` })),
       // An agent with no worktree is still the project's.
-      run({ runId: "a1", agentState: "waiting", waitingReason: "approval" }),
+      run({ runId: "a1", agentState: "waiting", waitingReason: "error" }),
       run({ runId: "s1", workspaceId: "p2", worktreeId: "/site" }),
       run({ runId: "x1", workspaceId: "p9", worktreeId: "/other" }),
     ];
@@ -329,7 +329,7 @@ describe("listLocalWorktrees", () => {
         projectId: "p1",
         projectName: "builder",
         observed: [
-          { band: "needs-you", count: 1 },
+          { band: "blocked", count: 1 },
           { band: "running", count: 8 },
         ],
       },

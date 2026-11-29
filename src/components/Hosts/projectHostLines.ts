@@ -39,7 +39,7 @@ export function hostRowStatus(
   }
   if (host.readFailed) return { kind: "note", text: "Couldn't read" };
   if (!summary) return { kind: "checking" };
-  if (host.unread.length > 0) {
+  if (readsPartially(host)) {
     // The read failing is the story, with whatever agents the host still observes beside it.
     return ROW_BANDS.some((band) => summary.counts[band] > 0)
       ? { kind: "counts", note: "Couldn't read" }
@@ -98,17 +98,8 @@ export interface HostTooltip {
  * Whether the host listed this project but couldn't read some of its
  * checkouts' worktrees, as opposed to failing the whole read.
  */
-function readsPartially(
-  host: ProjectHost,
-  summary: HostProjectSummary | null
-): summary is HostProjectSummary {
-  return (
-    summary !== null &&
-    !host.away &&
-    host.presence === "has" &&
-    !host.readFailed &&
-    host.unread.length > 0
-  );
+function readsPartially(host: ProjectHost): boolean {
+  return !host.away && host.presence === "has" && !host.readFailed && host.unread.length > 0;
 }
 
 /** "4 worktrees · active 2 minutes ago", or "in 2 checkouts" when the project is checked out twice there. */
@@ -135,7 +126,7 @@ export function hostRowTooltip(
   else if (host.presence === "unknown") lines.push("Couldn't check for this project");
   else if (host.readFailed) lines.push("Couldn't read this host's worktrees");
   else if (host.presence === "pending" || !summary) lines.push("Checking for this project…");
-  else if (readsPartially(host, summary)) {
+  else if (readsPartially(host)) {
     lines.push(
       summary.observed.size === 0
         ? "No agents observed"
@@ -169,7 +160,7 @@ export function hostRowLabel(host: ProjectHost, summary: HostProjectSummary | nu
   const name = host.isCurrent ? `${host.hostName}, this window` : host.hostName;
   const status = hostRowStatus(host, summary);
   if (status.kind === "checking") return `${name}, checking`;
-  if (readsPartially(host, summary)) {
+  if (summary && readsPartially(host)) {
     return summary.observed.size === 0
       ? `${name}, couldn't read its worktrees`
       : `${name}: ${describeObserved(summary.observed)} (observed), couldn't read its worktrees`;

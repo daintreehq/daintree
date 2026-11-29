@@ -660,7 +660,7 @@ describe("ProjectHostsGroup", () => {
     expect(count(rowFor("linux"), "asking")).toBeUndefined();
     expect(rowFor("linux").dataset.status).toBe("counts");
     expect(rowFor("linux").textContent).toContain("Couldn't read");
-    expect(spoken("linux")).toBe("linux: 8 working (observed), couldn't read its worktrees");
+    expect(spoken("linux")).toBe("name-linux: 8 working (observed), couldn't read its worktrees");
 
     // Read again once it recovers: the note goes, and its worktrees count instead.
     lists.linux = [worktree("remote-p", "feature/c", [working("t1")])];
@@ -679,7 +679,7 @@ describe("ProjectHostsGroup", () => {
     await waitFor(() => expect(rowFor("linux").textContent).toContain("Couldn't read"));
     expect(rowFor("linux").dataset.status).toBe("note");
     expect(countsShown(rowFor("linux"))).toBe("");
-    expect(spoken("linux")).toBe("linux, couldn't read its worktrees");
+    expect(spoken("linux")).toBe("name-linux, couldn't read its worktrees");
   });
 
   it("never counts a host's agents for a project it no longer matches", async () => {
