@@ -2598,32 +2598,6 @@ describe("lane wakes (#13333)", () => {
       expect(h.service.getPaneState(OWN)?.delivery.status).not.toBe("outstanding");
       expect(await nextLineGoes(h)).toBe(true);
     });
-
-    it("keeps a held notice line failed when the only turn that ended did so while it was held", async () => {
-      const h = setup();
-      h.client.linePhase = "writing";
-      await h.service.whenIdle(PANE, { terminalId: "t-a" });
-      h.settle("t-a");
-      await flushNotice();
-      expect(h.client.submitted).toHaveLength(1);
-      const token = h.client.submitted[0].token!;
-      h.settle(OWN);
-      await vi.advanceTimersByTimeAsync(2_000);
-      h.client.records.set(token, {
-        phase: "cancelled",
-        at: Date.now(),
-        cancelledAt: "enter",
-        enterHeldBy: "selector",
-      });
-      await vi.advanceTimersByTimeAsync(10_000);
-      expect(h.service.getPaneState(OWN)).toMatchObject({ delivery: { status: "failed" } });
-
-      // The body may still be in the composer: the next notice waits for a turn.
-      await h.service.whenIdle(PANE, { terminalId: "t-b" });
-      h.settle("t-b");
-      await vi.advanceTimersByTimeAsync(60_000);
-      expect(h.client.submitted).toHaveLength(1);
-    });
   });
 
   it("types an approval line once, however many times the user allowed it (#14995)", async () => {

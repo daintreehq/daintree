@@ -34,7 +34,11 @@ import {
 } from "./terminalInput.js";
 import { formatWithBracketedPaste } from "../../../shared/utils/terminalInputProtocol.js";
 import type { SerializedTerminalSnapshot } from "../../../shared/types/terminal.js";
-import { composerHoldsExactly, showsSelectorAtEnter } from "./guardedEnterScreen.js";
+import {
+  composerHoldsExactly,
+  composerShowsEmpty,
+  showsSelectorAtEnter,
+} from "./guardedEnterScreen.js";
 import { markPromptUnseen, restartsRunInPlace } from "./promptUnseen.js";
 import {
   keysReachPrompt,
@@ -73,6 +77,7 @@ const HELD_ENTER_QUIET_MS = 1_000;
  * any later read, and a line's own veto is its own.
  */
 const LIFTABLE_HOLDS: ReadonlySet<TerminalEnterHoldCause> = new Set([
+  "reads-paused",
   "screen-unreadable",
   "output-during-read",
   "selector",
@@ -880,7 +885,11 @@ export class TerminalInputController {
       !this.isStillOwnedBy(generation, owner);
     const screen =
       ctx?.abandonEnterOnInput === true && !enterStopped()
-        ? await this.readScreenAtEnter(observedAtAdmission, ctx.holdsAtScreen)
+        ? await this.readScreenAtEnter(
+            observedAtAdmission,
+            ctx.holdsAtScreen,
+            ctx.completesHeldEnter?.readsPaused
+          )
         : undefined;
 
     if (!this.host.terminalInfo.ptyProcess) {
@@ -936,6 +945,7 @@ export class TerminalInputController {
       // ever submit it, and nobody may be watching.
       const completion = ctx?.completesHeldEnter;
       if (completion === undefined || !LIFTABLE_HOLDS.has(heldBy)) return;
+      let lastRead: "empty" | "other" = "other";
       const stillProven = await this.awaitHeldEnterProof(body, {
         generation,
         owner,
@@ -944,11 +954,15 @@ export class TerminalInputController {
         isWithdrawn: () => ctx?.isWithdrawn?.() === true,
         readsPaused: completion.readsPaused ?? (() => false),
         deadline: completion.queuedAt + HELD_ENTER_DEADLINE_MS,
+        onRead: (empty) => {
+          lastRead = empty ? "empty" : "other";
+        },
       });
       // Run in the same turn as the Enter below, so nothing lands between.
       if (stillProven === null || !stillProven()) {
-        // Still a draft, whatever state changes were published while it waited.
-        leaveDraft();
+        // Still a draft, whatever state changes were published while it
+        // waited, unless the last look found the composer cleared.
+        if (lastRead !== "empty") leaveDraft();
         return;
       }
       afterHold = true;
@@ -959,7 +973,14 @@ export class TerminalInputController {
     // shell command that would replace the agent's identity.
     if (identityWatcher.agentOwnsInput) identityWatcher.discardCapturedInput();
     else identityWatcher.onShellSubmit(body);
-    if (this.writeStrict(enterSuffix)) {
+    let enterWritten = false;
+    try {
+      enterWritten = this.writeStrict(enterSuffix);
+    } finally {
+      // Settles may have been published while it waited: still a draft.
+      if (afterHold && !enterWritten) leaveDraft();
+    }
+    if (enterWritten) {
       // The turn this starts came after any settle seen while the line waited,
       // so a strict line still waits for it.
       if (afterHold) this.laneSubmittedAt = Date.now();
@@ -984,7 +1005,8 @@ export class TerminalInputController {
    */
   private async readScreenAtEnter(
     observedAtAdmission: number | null,
-    holdsAtScreen?: (serialized: string) => boolean
+    holdsAtScreen?: (serialized: string) => boolean,
+    readsPaused?: () => boolean
   ): Promise<EnterScreenCheck> {
     if (observedAtAdmission === null) return { held: "mirror-gap" };
     const mark = this.host.outputMark();
@@ -993,7 +1015,9 @@ export class TerminalInputController {
         ? "mirror-gap"
         : this.host.outputMark() !== mark
           ? "output-during-read"
-          : undefined;
+          : readsPaused?.() === true
+            ? "reads-paused"
+            : undefined;
     try {
       const snapshot = await this.serializeScreenWithin();
       const changed = changedSince();
@@ -1052,9 +1076,15 @@ export class TerminalInputController {
       isWithdrawn: () => boolean;
       readsPaused: () => boolean;
       deadline: number;
+      /** Told after each proof read whether it found the composer empty. */
+      onRead: (empty: boolean) => void;
     }
   ): Promise<(() => boolean) | null> {
+    // Counted in polls as well as by the clock, so a clock stepped back
+    // can't stretch the wait past main's last look.
+    let polls = Math.ceil((line.deadline - Date.now()) / HELD_ENTER_POLL_MS);
     const stillHeld = () =>
+      polls > 0 &&
       Date.now() < line.deadline &&
       this.inputCount === line.inputSequence &&
       !line.isWithdrawn() &&
@@ -1062,13 +1092,17 @@ export class TerminalInputController {
       line.observedAtAdmission !== null &&
       this.host.analysis.observedSince() === line.observedAtAdmission;
     // A prose question the turn ended on would take the line as its answer,
-    // which a notice line is never admitted as.
-    const atQuestion = () => this.host.terminalInfo.waitingReason === "question";
+    // which a notice line is never admitted as; a turn still published as
+    // working may be one whose question isn't classified yet.
+    const notAtPrompt = () =>
+      this.host.terminalInfo.agentState === "working" ||
+      this.host.terminalInfo.waitingReason === "question";
     let mark = this.host.outputMark();
     let quietSince = Date.now();
     let readAtMark: number | undefined;
     while (stillHeld()) {
       await delay(HELD_ENTER_POLL_MS);
+      polls--;
       if (!stillHeld()) return null;
       const now = this.host.outputMark();
       // Unread bytes may change the screen without moving the mark.
@@ -1080,17 +1114,17 @@ export class TerminalInputController {
       }
       // A screen already read and found wanting reads the same until output moves.
       if (Date.now() - quietSince < HELD_ENTER_QUIET_MS || readAtMark === mark) continue;
-      if (atQuestion()) continue;
+      if (notAtPrompt()) continue;
       const snapshot = await this.serializeScreenWithin();
       if (!stillHeld()) return null;
       if (snapshot === null || this.host.outputMark() !== mark || line.readsPaused()) continue;
       readAtMark = mark;
-      if (!composerHoldsExactly(snapshot.data, this.host.terminalInfo.detectedAgentId, body)) {
-        continue;
-      }
+      const agentId = this.host.terminalInfo.detectedAgentId;
+      line.onRead(composerShowsEmpty(snapshot.data, agentId));
+      if (!composerHoldsExactly(snapshot.data, agentId, body)) continue;
       const proven = mark;
       return () =>
-        stillHeld() && this.host.outputMark() === proven && !line.readsPaused() && !atQuestion();
+        stillHeld() && this.host.outputMark() === proven && !line.readsPaused() && !notAtPrompt();
     }
     return null;
   }

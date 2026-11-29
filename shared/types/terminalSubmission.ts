@@ -81,6 +81,8 @@ export type TerminalSubmissionStop = "admission" | "enter";
  * - `withdrawn`: its requester took it back, or its own hold at the Enter said no.
  * - `mirror-gap`: the host's mirror lost output since the line took the lane,
  *   so no screen read can account for everything that came in.
+ * - `reads-paused`: the pty's reads were paused, or had only just resumed, so
+ *   bytes the screen doesn't show yet may be waiting (notice lines only).
  * - `screen-unreadable`: the screen read failed, timed out or came back empty.
  * - `output-during-read`: output arrived during the read or between it and the Enter.
  * - `selector`: the screen showed a choice selector, which would take the Enter as a pick.
@@ -90,6 +92,7 @@ export type TerminalEnterHoldCause =
   | "typed-input"
   | "withdrawn"
   | "mirror-gap"
+  | "reads-paused"
   | "screen-unreadable"
   | "output-during-read"
   | "selector"

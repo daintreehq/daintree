@@ -1,6 +1,7 @@
 import {
   inputSuggestionRuleFor,
   readInputBoxScreen,
+  observeInputLine,
   readTypedComposer,
 } from "../../../shared/utils/terminalInputLine.js";
 import { endsOnChoiceSelector } from "./WaitingReasonClassifier.js";
@@ -65,6 +66,13 @@ function collapsedAs(shown: string, agentId: string | undefined, body: string): 
     return match !== null && Number(match[1]) === Array.from(body).length;
   }
   return false;
+}
+
+/** Whether the agent's input box on `serialized` is drawn empty, a suggestion at most. */
+export function composerShowsEmpty(serialized: string, agentId: string | undefined): boolean {
+  if (serialized.includes(ALT_SCREEN_ENTER)) return false;
+  const state = observeInputLine(serialized, inputSuggestionRuleFor(agentId)).inputLine.state;
+  return state === "empty" || state === "suggestion";
 }
 
 /**

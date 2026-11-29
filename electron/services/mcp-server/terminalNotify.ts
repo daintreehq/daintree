@@ -2844,7 +2844,7 @@ export class TerminalNotifyService {
       const settledBeforeEnd = () =>
         heldBy !== undefined &&
         info?.submission?.at !== undefined &&
-        (owner.delivery.settledAt ?? 0) < info.submission.at;
+        (owner.delivery.settledAt ?? 0) <= info.submission.at;
       if (phase === "pty_written") {
         logger.info("Notice line written", {
           pane: owner.terminalId,
@@ -2922,11 +2922,7 @@ export class TerminalNotifyService {
         // Part of the line may be sitting in the composer, and an unclassified
         // stop looks the same from here. Neither makes sending again safe.
         if (owner.delivery.token === token) {
-          // Not a turn that ended while the host still held this line's Enter:
-          // its body was in the composer then, and may be there still (#18300).
-          const turnEnded =
-            owner.delivery.settledSinceDelivery === true &&
-            !(stoppedAt === "enter" && !answersMayFollow && settledBeforeEnd());
+          const turnEnded = owner.delivery.settledSinceDelivery === true;
           this.failDelivery(owner, phase === "failed" ? "unknown" : phase);
           if (answersMayFollow) owner.delivery.answersMayFollow = true;
           // …unless the pane already finished a turn since the line was queued:

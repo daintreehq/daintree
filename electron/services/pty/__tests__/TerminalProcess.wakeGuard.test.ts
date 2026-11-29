@@ -1612,34 +1612,32 @@ describe("TerminalProcess screen read before a guarded Enter (#17984)", () => {
       });
     });
 
-    it.each<[string, string]>([
-      ["other text", "wake and something else"],
-      ["an empty composer", ""],
-    ])(
-      "leaves the line a draft when the dialog closes onto %s, typing no Enter",
-      async (_label, composer) => {
-        const terminal = submitGuarded(NOTICE);
-        const read = vi.spyOn(analysisOf(terminal), "serializeScreen");
-        ptyOutput!(CLEAR + PERMISSION_DIALOG);
-        await vi.advanceTimersByTimeAsync(5_000);
-        expect(terminal.getSubmission("tok-1")).toMatchObject({ phase: "writing" });
-        const before = read.mock.calls.length;
-        ptyOutput!(prompt(composer));
-        // The agent published a settle while the line waited.
-        info(terminal).lastStateChange = Date.now();
-        await vi.advanceTimersByTimeAsync(30_000);
+    it.each<[string, string, boolean]>([
+      ["other text", "wake and something else", true],
+      ["an empty composer", "", false],
+    ])("types no Enter when the dialog closes onto %s", async (_label, composer, draft) => {
+      const terminal = submitGuarded(NOTICE);
+      const read = vi.spyOn(analysisOf(terminal), "serializeScreen");
+      ptyOutput!(CLEAR + PERMISSION_DIALOG);
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(terminal.getSubmission("tok-1")).toMatchObject({ phase: "writing" });
+      const before = read.mock.calls.length;
+      ptyOutput!(prompt(composer));
+      // The agent published a settle while the line waited.
+      info(terminal).lastStateChange = Date.now();
+      await vi.advanceTimersByTimeAsync(30_000);
 
-        expect(read.mock.calls.length).toBeGreaterThan(before);
-        expect(written()).toEqual(["wake"]);
-        // Its body stays a draft to the next guarded line, that settle notwithstanding.
-        expect(info(terminal).lastTypedInputAt).toBeGreaterThan(info(terminal).lastStateChange!);
-        expect(terminal.getSubmission("tok-1")).toMatchObject({
-          phase: "cancelled",
-          cancelledAt: "enter",
-          enterHeldBy: "selector",
-        });
-      }
-    );
+      expect(read.mock.calls.length).toBeGreaterThan(before);
+      expect(written()).toEqual(["wake"]);
+      // Text left in the composer stays a draft to the next guarded line,
+      // that settle notwithstanding; a composer seen cleared doesn't.
+      expect(info(terminal).lastTypedInputAt! > info(terminal).lastStateChange!).toBe(draft);
+      expect(terminal.getSubmission("tok-1")).toMatchObject({
+        phase: "cancelled",
+        cancelledAt: "enter",
+        enterHeldBy: "selector",
+      });
+    });
 
     it("never completes a line withdrawn while it waits", async () => {
       const terminal = await heldByFailedRead();
@@ -1765,6 +1763,58 @@ describe("TerminalProcess screen read before a guarded Enter (#17984)", () => {
       paused = false;
       await vi.advanceTimersByTimeAsync(3_000);
       expect(written()).toEqual(["wake", "\r"]);
+      expect(terminal.getSubmission("tok-1")).toMatchObject({ enterHeldBy: "reads-paused" });
+    });
+
+    it("holds the Enter at the first check while the pty's reads are paused, on a screen that passes", async () => {
+      const terminal = createTerminal();
+      settleAtPrompt(terminal, Date.now() - 5_000);
+      ptyOutput!(prompt("wake"));
+      let paused = true;
+      terminal.submit(
+        "wake",
+        "tok-1",
+        undefined,
+        NOTICE,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        () => paused
+      );
+      await vi.advanceTimersByTimeAsync(enterDelayOf(terminal) + 10);
+      expect(written()).toEqual(["wake"]);
+      expect(terminal.getSubmission("tok-1")).toMatchObject({ phase: "writing" });
+
+      paused = false;
+      await vi.advanceTimersByTimeAsync(3_000);
+      expect(written()).toEqual(["wake", "\r"]);
+    });
+
+    it("waits while the turn is still published as working", async () => {
+      const terminal = await heldByFailedRead();
+      info(terminal).agentState = "working";
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(written()).toEqual(["wake"]);
+
+      info(terminal).agentState = "waiting";
+      await vi.advanceTimersByTimeAsync(3_000);
+      expect(written()).toEqual(["wake", "\r"]);
+    });
+
+    it("leaves the body a draft when its late Enter can't be written", async () => {
+      const terminal = await heldByFailedRead();
+      info(terminal).lastStateChange = Date.now();
+      ptyWriteMock.mockImplementation((data: string) => {
+        if (data === "\r") throw new Error("pty gone");
+      });
+      await vi.advanceTimersByTimeAsync(3_000);
+
+      expect(terminal.getSubmission("tok-1")).toMatchObject({
+        phase: "failed",
+        enterHeldBy: "screen-unreadable",
+      });
+      expect(info(terminal).lastTypedInputAt).toBeGreaterThan(info(terminal).lastStateChange!);
     });
 
     it("gives up 25 s after the line was queued, so its requester reads the outcome", async () => {
