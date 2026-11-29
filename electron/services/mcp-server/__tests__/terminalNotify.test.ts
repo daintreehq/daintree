@@ -2531,6 +2531,25 @@ describe("lane wakes (#13333)", () => {
     expect(w.outcomes).toEqual([{ kind: "delivered" }]);
   });
 
+  it("follows a line whose held Enter the host completes, and records its wake delivered (#18300)", async () => {
+    const h = setup();
+    const w = fakeWake();
+    h.service.enqueueWake(PANE, PROJECT, w.wake);
+    h.client.linePhase = "writing";
+    await flushWake();
+    expect(h.client.submitted).toHaveLength(1);
+    const token = h.client.submitted[0].token!;
+    // The host holds the line on its lane while it looks for the body alone on screen.
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(w.outcomes).toEqual([]);
+
+    h.client.records.set(token, { phase: "pty_written", at: Date.now(), enterHeldBy: "selector" });
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(w.outcomes).toEqual([{ kind: "delivered" }]);
+    expect(h.client.submitted).toHaveLength(1);
+    expect(h.client.withdrawn).toEqual([]);
+  });
+
   it("types an approval line once, however many times the user allowed it (#14995)", async () => {
     const h = setup();
     const grantCache = new GrantCache({ sweepIntervalMs: 0 });
