@@ -1,7 +1,7 @@
 import type {
   HostFleetTargetList,
   HostLinkActivity,
-  HostWorktreeEntry,
+  HostWorktreeReport,
   RemoteProcessInventory,
 } from "../../../shared/types/ipc/hostMetrics.js";
 import type { ProcessInventorySnapshot } from "../../../shared/types/processes.js";
@@ -75,7 +75,7 @@ export interface MetricsHostDeps {
     caller: FleetCaller,
     opId: string | null
   ): Promise<void>;
-  listWorktrees(): Promise<HostWorktreeEntry[]>;
+  listWorktrees(): Promise<HostWorktreeReport>;
   /** This host's terminals and running operations: what a restart would end here. */
   restartTerminals(): Promise<LocalRestartTerminals>;
   /**
@@ -266,8 +266,17 @@ export function installHostMetricsHostWith(
         return null;
       }
     );
+    // An older Shell asks only for the worktrees it can show.
     session.registerCallHandler(MetricsLinkMethod.LIST_WORKTREES, EmptyPayloadSchema, async () =>
-      (await deps.listWorktrees()).map(stripHostId)
+      (await deps.listWorktrees()).entries.map(stripHostId)
+    );
+    session.registerCallHandler(
+      MetricsLinkMethod.LIST_WORKTREE_REPORT,
+      EmptyPayloadSchema,
+      async () => {
+        const { entries, unread } = await deps.listWorktrees();
+        return { entries: entries.map(stripHostId), unread };
+      }
     );
     session.registerCallHandler(
       MetricsLinkMethod.RESTART_IMPACT,

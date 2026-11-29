@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { ChevronRight } from "lucide-react";
-import type { HostWorktreeEntry } from "@shared/types/ipc/hostMetrics";
+import type { HostUnreadProject, HostWorktreeEntry } from "@shared/types/ipc/hostMetrics";
 import { LOCAL_HOST_ID, type HostId } from "@shared/types/remoteHosts";
 import { getViewHostId } from "@/hooks/useHostConnection";
 import { isRemoteShellSupported } from "@/lib/remoteHosts";
@@ -14,7 +14,13 @@ import { isLive } from "./overviewModel";
 import { clientErrorText } from "@/utils/clientAppError";
 
 type HostWorktrees =
-  | { hostId: HostId; name: string; kind: "loaded"; entries: HostWorktreeEntry[] }
+  | {
+      hostId: HostId;
+      name: string;
+      kind: "loaded";
+      entries: HostWorktreeEntry[];
+      unread: HostUnreadProject[];
+    }
   | { hostId: HostId; name: string; kind: "failed"; message: string }
   | { hostId: HostId; name: string; kind: "unreachable"; status: string };
 
@@ -35,8 +41,10 @@ export async function loadOtherHostsWorktrees(
           };
         }
         try {
-          const entries = await window.electron.hostMetrics.listWorktrees({ hostId: row.hostId });
-          return { hostId: row.hostId, name: row.name, kind: "loaded", entries };
+          const { entries, unread } = await window.electron.hostMetrics.listWorktrees({
+            hostId: row.hostId,
+          });
+          return { hostId: row.hostId, name: row.name, kind: "loaded", entries, unread };
         } catch (error) {
           return {
             hostId: row.hostId,
@@ -132,9 +140,17 @@ export function OtherHostsWorktrees({ onNavigate }: OtherHostsWorktreesProps) {
                 {host.kind === "failed" && (
                   <p className="px-3 text-xs text-text-secondary">{host.message}</p>
                 )}
-                {host.kind === "loaded" && host.entries.length === 0 && (
-                  <p className="px-3 text-xs text-text-secondary">No open projects</p>
-                )}
+                {host.kind === "loaded" &&
+                  host.unread.map((project) => (
+                    <p key={project.projectId} className="px-3 text-xs text-text-secondary">
+                      Couldn't read {project.projectName}'s worktrees
+                    </p>
+                  ))}
+                {host.kind === "loaded" &&
+                  host.entries.length === 0 &&
+                  host.unread.length === 0 && (
+                    <p className="px-3 text-xs text-text-secondary">No open projects</p>
+                  )}
                 {host.kind === "loaded" && host.entries.length > 0 && (
                   <ul>
                     {host.entries.map((entry) => (

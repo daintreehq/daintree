@@ -11,7 +11,7 @@ import type {
   HostLinkActivityResult,
   HostMetricsSnapshot,
   HostProcessInventoryResult,
-  HostWorktreeEntry,
+  HostWorktreeReport,
 } from "../../../shared/types/ipc/hostMetrics.js";
 
 const setFollowingSchema = z.object({ following: z.boolean() }).strict();
@@ -81,7 +81,7 @@ export const hostMetricsNamespace = defineIpcNamespace({
     ),
     listWorktrees: op(
       HOST_METRICS_METHOD_CHANNELS.listWorktrees,
-      async (payload: { hostId: string }): Promise<HostWorktreeEntry[]> =>
+      async (payload: { hostId: string }): Promise<HostWorktreeReport> =>
         requireRemoteService("hostMetrics").listWorktrees(payload)
     ),
     linkActivity: op(

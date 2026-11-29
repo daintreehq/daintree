@@ -1,4 +1,4 @@
-import type { HostWorktreeEntry } from "@shared/types/ipc/hostMetrics";
+import type { HostUnreadProject, HostWorktreeEntry } from "@shared/types/ipc/hostMetrics";
 import { FLEET_BANDS, type FleetBand } from "@shared/utils/fleetBands";
 import { bandLabel } from "@/lib/fleetAttention";
 
@@ -34,22 +34,33 @@ function runsOf(entry: HostWorktreeEntry) {
   return entry.observed ? [entry.observed] : [];
 }
 
-/** What a host observed of this project's agents: agents, not worktrees, since one worktree may hold several. */
-export function summarizeHostProject(entries: readonly HostWorktreeEntry[]): HostProjectSummary {
+/**
+ * What a host observed of this project's agents: agents, not worktrees, since
+ * one worktree may hold several. A checkout whose worktrees it couldn't read
+ * still counts the agents it observed there.
+ */
+export function summarizeHostProject(
+  entries: readonly HostWorktreeEntry[],
+  unread: readonly HostUnreadProject[] = []
+): HostProjectSummary {
   const counts: Record<RowBand, number> = { asking: 0, quiet: 0, review: 0, running: 0 };
   const observed = new Map<FleetBand, number>();
   let blocked = false;
   let latestActivityAt: number | null = null;
+  const add = (band: FleetBand, n: number) => {
+    observed.set(band, (observed.get(band) ?? 0) + n);
+    if (band === "blocked") blocked = true;
+    const row = rowBandOf(band);
+    if (row) counts[row] += n;
+  };
   for (const entry of entries) {
     if (entry.lastActivityAt !== null && entry.lastActivityAt > (latestActivityAt ?? -Infinity)) {
       latestActivityAt = entry.lastActivityAt;
     }
-    for (const run of runsOf(entry)) {
-      observed.set(run.band, (observed.get(run.band) ?? 0) + 1);
-      if (run.band === "blocked") blocked = true;
-      const band = rowBandOf(run.band);
-      if (band) counts[band] += 1;
-    }
+    for (const run of runsOf(entry)) add(run.band, 1);
+  }
+  for (const project of unread) {
+    for (const { band, count } of project.observed) add(band, count);
   }
   const ordered = new Map(
     FLEET_BANDS.filter((band) => observed.has(band)).map((band) => [band, observed.get(band)!])

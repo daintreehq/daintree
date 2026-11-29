@@ -122,6 +122,30 @@ export interface HostWorktreeEntry {
   runs?: HostWorktreeRun[];
 }
 
+/**
+ * An open project whose worktrees the host couldn't read, with the agents its
+ * fleet still observes there, counted by band, so a failed read doesn't read
+ * as an idle project.
+ */
+export interface HostUnreadProject {
+  projectId: string;
+  projectName: string;
+  /** Each band with at least one agent, in `FLEET_BANDS` order. */
+  observed: HostBandCount[];
+}
+
+export interface HostBandCount {
+  band: FleetBand;
+  count: number;
+}
+
+/** A host's worktrees, and the open projects whose worktrees it couldn't read. */
+export interface HostWorktreeReport {
+  entries: HostWorktreeEntry[];
+  /** Always empty from a host from before it could say. */
+  unread: HostUnreadProject[];
+}
+
 export interface HostWorktreeObservation {
   band: FleetBand;
   agentState: AgentState | null;

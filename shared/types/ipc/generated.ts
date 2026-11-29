@@ -2792,7 +2792,7 @@ export interface GeneratedIpcInvokeMap {
   };
   "host-metrics:list-worktrees": {
     args: [payload: { hostId: string }];
-    result: import("./hostMetrics.js").HostWorktreeEntry[];
+    result: import("./hostMetrics.js").HostWorktreeReport;
   };
   "host-metrics:process-inventory": {
     args: [payload: { hostId: string }];
