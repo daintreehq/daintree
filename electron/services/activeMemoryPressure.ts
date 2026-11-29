@@ -18,7 +18,12 @@ export interface ActiveMemoryPressureReading {
   sampledAt: number;
 }
 
+/** How long the start times of active samples are kept for {@link wasMemoryPressureActiveBetween}. */
+export const ACTIVE_PRESSURE_HISTORY_MS = 60 * 60_000;
+
 let reading: ActiveMemoryPressureReading | null = null;
+/** Start times of recent samples that said active, oldest first. */
+let activeSampleTimes: number[] = [];
 
 /** Null is an undecided sample: it replaces the reading, so it breaks a clear run. */
 export function recordActiveMemoryPressure(
@@ -26,6 +31,19 @@ export function recordActiveMemoryPressure(
   sampledAt: number = Date.now()
 ): void {
   reading = active === null ? null : { active, sampledAt };
+  if (active !== true) return;
+  activeSampleTimes = activeSampleTimes.filter(
+    (t) => t <= sampledAt && sampledAt - t <= ACTIVE_PRESSURE_HISTORY_MS
+  );
+  activeSampleTimes.push(sampledAt);
+}
+
+/**
+ * Whether any sample started within `[from, to]` said active. Later clear
+ * samples don't erase one, so a crash loop can ask what its whole span saw.
+ */
+export function wasMemoryPressureActiveBetween(from: number, to: number): boolean {
+  return activeSampleTimes.some((t) => t >= from && t <= to);
 }
 
 /**
@@ -45,4 +63,5 @@ export function readActiveMemoryPressure(
 
 export function resetActiveMemoryPressureForTesting(): void {
   reading = null;
+  activeSampleTimes = [];
 }

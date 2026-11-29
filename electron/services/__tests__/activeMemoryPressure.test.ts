@@ -1,9 +1,11 @@
 import { afterEach, describe, expect, it } from "vitest";
 import {
+  ACTIVE_PRESSURE_HISTORY_MS,
   ACTIVE_PRESSURE_STALE_MS,
   readActiveMemoryPressure,
   recordActiveMemoryPressure,
   resetActiveMemoryPressureForTesting,
+  wasMemoryPressureActiveBetween,
 } from "../activeMemoryPressure.js";
 
 describe("activeMemoryPressure", () => {
@@ -35,5 +37,22 @@ describe("activeMemoryPressure", () => {
     expect(readActiveMemoryPressure(29_999)).toBeNull();
     // Dropped, not just hidden: the original clock no longer finds it.
     expect(readActiveMemoryPressure(30_000)).toBeNull();
+  });
+
+  it("remembers active samples through later clear and undecided ones", () => {
+    recordActiveMemoryPressure(true, 10_000);
+    recordActiveMemoryPressure(false, 70_000);
+    recordActiveMemoryPressure(null, 130_000);
+    expect(wasMemoryPressureActiveBetween(0, 200_000)).toBe(true);
+    expect(wasMemoryPressureActiveBetween(10_000, 10_000)).toBe(true);
+    expect(wasMemoryPressureActiveBetween(10_001, 200_000)).toBe(false);
+    expect(wasMemoryPressureActiveBetween(0, 9_999)).toBe(false);
+  });
+
+  it("forgets active samples older than the history window", () => {
+    recordActiveMemoryPressure(true, 10_000);
+    recordActiveMemoryPressure(true, 10_000 + ACTIVE_PRESSURE_HISTORY_MS + 1);
+    expect(wasMemoryPressureActiveBetween(0, 10_000)).toBe(false);
+    expect(wasMemoryPressureActiveBetween(0, 10_000 + ACTIVE_PRESSURE_HISTORY_MS + 1)).toBe(true);
   });
 });

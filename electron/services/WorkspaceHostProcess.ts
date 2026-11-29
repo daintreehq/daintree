@@ -27,7 +27,11 @@ import type { ForgeProviderMatcher } from "../../shared/utils/forgeHostnames.js"
 import type { WorkspacePollingPolicy } from "../../shared/types/powerPolicy.js";
 import { getTerminationIntent, noteTerminationIntent } from "./processTerminationIntent.js";
 import { noteChildProcessFatalError } from "./childProcessExitReport.js";
-import { ACTIVE_PRESSURE_STALE_MS, readActiveMemoryPressure } from "./activeMemoryPressure.js";
+import {
+  ACTIVE_PRESSURE_STALE_MS,
+  readActiveMemoryPressure,
+  wasMemoryPressureActiveBetween,
+} from "./activeMemoryPressure.js";
 
 const logger = createLogger("main:WorkspaceHost");
 const logInfo = (msg: string, ctx?: Record<string, unknown>) =>
@@ -130,9 +134,9 @@ const OOM_LOOP_THRESHOLD = 2;
 // the guards above give it up (#18295). Those kills still count — respawning
 // into a stalled machine only adds load — but a give-up caused by one waits for
 // the pressure to clear and tries again. The kill counts as caused by pressure
-// when the monitor's active-pressure reading said so at it or at an earlier
-// kill in the crash window, or, since samples can be five minutes apart, when
-// the first newer sample, taken no later than a reading stays fresh, does. The
+// when any monitor sample started in the crash window before it, or within the
+// stale window after it (samples can be five minutes apart), said pressure was
+// active; pressure from before the host's last recovery doesn't count. The
 // retry needs this many consecutive monitor samples taken after the give-up and
 // showing no active pressure, so it comes no faster than the monitor samples
 // (60s, up to 300s when no window is visible).
@@ -142,17 +146,11 @@ const PRESSURE_RECOVERY_POLL_MS = 30_000;
 // before its next retry, doubling each time, so a host whose own startup brings
 // the pressure back is not respawned every few minutes.
 export const PRESSURE_RECOVERY_BACKOFF_BASE_MS = 5 * 60_000;
-// Capped below the slow-loop interval, so a retry still lands while the last
-// crashes hold the budget spent and one more kill gives up at once.
 const PRESSURE_RECOVERY_BACKOFF_MAX_MS = 15 * 60_000;
 
 interface WatchdogKill {
   child: UtilityProcess;
   killedAt: number;
-  /** When the active-pressure reading seen at the kill was sampled; null if none. */
-  readingAt: number | null;
-  /** That reading, or one at an earlier kill in the crash window, said pressure. */
-  underPressure: boolean;
 }
 
 export class WorkspaceHostProcess extends EventEmitter {
@@ -203,8 +201,6 @@ export class WorkspaceHostProcess extends EventEmitter {
   private lastPressureRecoveryAt: number | null = null;
   /** Give-ups in a row, each within the crash window of the recovery before it. */
   private pressureRecoveryRepeats = 0;
-  /** The last watchdog kill whose active-pressure reading said pressure. */
-  private lastPressureKillAt: number | null = null;
   /**
    * Authoritative crash reason captured from `app.on("child-process-gone")`.
    * Consumed by the next `exit` handler via `setImmediate` deferral, since the
@@ -607,7 +603,6 @@ export class WorkspaceHostProcess extends EventEmitter {
     this.consecutiveShortCrashIntervals = 0;
     this.lastPressureRecoveryAt = null;
     this.pressureRecoveryRepeats = 0;
-    this.lastPressureKillAt = null;
 
     console.log(`[WorkspaceHost:${this.serviceName}] Manual restart initiated`);
     this.respawnAfterGiveUp();
@@ -627,58 +622,65 @@ export class WorkspaceHostProcess extends EventEmitter {
   }
 
   /**
-   * After a give-up whose last crash was a watchdog kill: confirm the kill came
-   * under memory pressure, wait for samples showing the pressure has cleared,
-   * then start the host again. Without pressure at or just after the kill it
-   * stays given up. The crash budget stays spent: one more kill gives up again
-   * at once (and, under pressure, waits for the next clearance), so a host that
-   * truly hangs is not respawned in a loop.
+   * Whether a monitor sample said pressure was active from the crash window
+   * before the kill (but not before the last pressure recovery) to `until`.
    */
-  private armPressureRecovery(kill: WatchdogKill, givenUpAt: number): void {
+  private pressureSeenAroundKill(kill: WatchdogKill, until: number): boolean {
+    const from = Math.max(
+      kill.killedAt - CRASH_WINDOW_MS,
+      this.lastPressureRecoveryAt ?? Number.NEGATIVE_INFINITY
+    );
+    return wasMemoryPressureActiveBetween(from, until);
+  }
+
+  /**
+   * After a give-up whose last crash was a watchdog kill: wait to see whether
+   * pressure was active around the kill (up to the stale window after it, since
+   * samples can be minutes apart), then for samples showing it has cleared, and
+   * start the host again. Without pressure around the kill the host stays given
+   * up. The retry keeps whatever crash history is still in the guards' windows,
+   * so a host killed again soon after gives up at once.
+   */
+  private armPressureRecovery(kill: WatchdogKill, givenUpAt: number, confirmed: boolean): void {
     this.cancelPressureRecovery();
     const tag = `[WorkspaceHost:${this.serviceName}]`;
-    this.pressureRecoveryRepeats =
-      this.lastPressureRecoveryAt !== null &&
-      givenUpAt - this.lastPressureRecoveryAt < CRASH_WINDOW_MS
-        ? this.pressureRecoveryRepeats + 1
-        : 0;
-    const backoffMs =
-      this.pressureRecoveryRepeats === 0
-        ? 0
-        : Math.min(
-            PRESSURE_RECOVERY_BACKOFF_BASE_MS * 2 ** (this.pressureRecoveryRepeats - 1),
-            PRESSURE_RECOVERY_BACKOFF_MAX_MS
-          );
-    let confirmed = kill.underPressure;
+    const confirmBy = kill.killedAt + ACTIVE_PRESSURE_STALE_MS;
+    let backoffMs = 0;
+    const settleBackoff = () => {
+      this.pressureRecoveryRepeats =
+        this.lastPressureRecoveryAt !== null &&
+        givenUpAt - this.lastPressureRecoveryAt < CRASH_WINDOW_MS
+          ? this.pressureRecoveryRepeats + 1
+          : 0;
+      backoffMs =
+        this.pressureRecoveryRepeats === 0
+          ? 0
+          : Math.min(
+              PRESSURE_RECOVERY_BACKOFF_BASE_MS * 2 ** (this.pressureRecoveryRepeats - 1),
+              PRESSURE_RECOVERY_BACKOFF_MAX_MS
+            );
+    };
+    if (confirmed) settleBackoff();
     let clearSamples = 0;
     let lastClearSampleAt = givenUpAt;
     const poll = () => {
       this.pressureRecoveryTimer = null;
       if (this.isDisposed || this.child !== null) return;
       const now = Date.now();
-      const reading = readActiveMemoryPressure(now);
       if (!confirmed) {
-        // Stamped at the start of its probe, so a sample begun just before the
-        // kill can land after it: newer than the one the kill saw is enough.
-        if (
-          reading !== null &&
-          reading.sampledAt > (kill.readingAt ?? Number.NEGATIVE_INFINITY) &&
-          reading.sampledAt <= kill.killedAt + ACTIVE_PRESSURE_STALE_MS
-        ) {
-          if (!reading.active) {
-            logInfo(`${tag} No memory pressure after the watchdog kill; staying given up`);
-            return;
-          }
+        if (this.pressureSeenAroundKill(kill, confirmBy)) {
           confirmed = true;
+          settleBackoff();
           logInfo(
-            `${tag} Memory pressure reported after the watchdog kill; restarting once it clears`
+            `${tag} Memory pressure reported around the watchdog kill; restarting once it clears`
           );
-        } else if (now - kill.killedAt > ACTIVE_PRESSURE_STALE_MS) {
-          logInfo(`${tag} No memory pressure sample after the watchdog kill; staying given up`);
+        } else if (now > confirmBy) {
+          logInfo(`${tag} No memory pressure around the watchdog kill; staying given up`);
           return;
         }
       }
       if (confirmed) {
+        const reading = readActiveMemoryPressure(now);
         if (reading === null || reading.active) {
           clearSamples = 0;
         } else if (reading.sampledAt > lastClearSampleAt) {
@@ -701,7 +703,7 @@ export class WorkspaceHostProcess extends EventEmitter {
           this.respawnAfterGiveUp();
           // A failed fork leaves no child whose exit would arm this again.
           if (!this.isDisposed && this.child === null && this.pressureRecoveryTimer === null) {
-            this.armPressureRecovery({ ...kill, underPressure: true }, now);
+            this.armPressureRecovery(kill, now, true);
           }
           return;
         }
@@ -1217,8 +1219,10 @@ export class WorkspaceHostProcess extends EventEmitter {
         } else {
           // A watchdog kill is Daintree's own SIGKILL of a host that stopped
           // answering, not an out-of-memory death, whatever the cadence says.
+          const pressureSeen =
+            watchdogKill !== null && this.pressureSeenAroundKill(watchdogKill, crashAt);
           const lastCrash = watchdogKill
-            ? watchdogKill.underPressure
+            ? pressureSeen
               ? "last was a watchdog kill under memory pressure"
               : "last was a watchdog kill"
             : "likely OOM";
@@ -1227,12 +1231,12 @@ export class WorkspaceHostProcess extends EventEmitter {
             : `${CRASH_THRESHOLD} crashes in ${CRASH_WINDOW_MS / 60_000}min${watchdogKill ? ` — ${lastCrash}` : ""}`;
           logWarn(
             `[WorkspaceHost:${this.serviceName}] Max restart attempts reached (${cause}), ${
-              watchdogKill?.underPressure ? "giving up until memory pressure clears" : "giving up"
+              pressureSeen ? "giving up until memory pressure clears" : "giving up"
             }`
           );
           // Armed before the event so a listener that restarts the host
           // synchronously cancels it.
-          if (watchdogKill) this.armPressureRecovery(watchdogKill, crashAt);
+          if (watchdogKill) this.armPressureRecovery(watchdogKill, crashAt, pressureSeen);
           this.emit("host-crash", reportedCode);
         }
       });
@@ -1265,17 +1269,7 @@ export class WorkspaceHostProcess extends EventEmitter {
           noteTerminationIntent({ serviceName: this.serviceName }, "unresponsive to health checks");
           try {
             process.kill(child.pid, "SIGKILL");
-            const killedAt = Date.now();
-            const reading = readActiveMemoryPressure(killedAt);
-            if (reading?.active) this.lastPressureKillAt = killedAt;
-            this.watchdogKill = {
-              child,
-              killedAt,
-              readingAt: reading?.sampledAt ?? null,
-              underPressure:
-                this.lastPressureKillAt !== null &&
-                killedAt - this.lastPressureKillAt < CRASH_WINDOW_MS,
-            };
+            this.watchdogKill = { child, killedAt: Date.now() };
           } catch {
             // Process may have already exited
           }
