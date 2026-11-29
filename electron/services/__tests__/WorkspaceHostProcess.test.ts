@@ -2314,6 +2314,21 @@ describe("WorkspaceHostProcess heartbeat kills under memory pressure (#18295)", 
     await t.hangUntilWatchdogKill(beforeKill);
   }
 
+  it("logs the watchdog kill through the file logger with how long the host went unanswered", async () => {
+    const t = await setup();
+    const child = mockChildren[0] as MockUtilityChild;
+
+    await t.hangUntilWatchdogKill();
+
+    const killLog = loggerCalls.find((c) => c.message.includes("Watchdog: unresponsive"));
+    expect(killLog?.level).toBe("warn");
+    expect(killLog?.context).toMatchObject({
+      pid: child.pid,
+      unresponsiveMs: 3 * HEALTH_CHECK_MS,
+    });
+    t.host.dispose();
+  });
+
   it("gives up after kills under pressure without calling them OOM, and retries once the pressure clears", async () => {
     const t = await setup();
 

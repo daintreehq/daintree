@@ -1264,11 +1264,12 @@ export class WorkspaceHostProcess extends EventEmitter {
 
       if (this.missedHeartbeats >= this.MAX_MISSED_HEARTBEATS) {
         const missedMs = this.missedHeartbeats * this.config.healthCheckIntervalMs;
-        console.error(
-          `[WorkspaceHost:${this.serviceName}] Watchdog: unresponsive for ${missedMs}ms. Force killing.`
+        const child = this.child;
+        logWarn(
+          `[WorkspaceHost:${this.serviceName}] Watchdog: unresponsive for ${missedMs}ms. Force killing.`,
+          { pid: child.pid, missedHeartbeats: this.missedHeartbeats, unresponsiveMs: missedMs }
         );
 
-        const child = this.child;
         if (child.pid) {
           noteTerminationIntent({ serviceName: this.serviceName }, "unresponsive to health checks");
           try {
