@@ -790,4 +790,22 @@ describe("the workspace host going down under a remote view (#18293)", () => {
     await snapshotRoundTrip(h);
     expect(h.fatals()).toBe(2);
   });
+
+  it("refreshes a port a stale redeliver posted during the give-up once the host is back", async () => {
+    const h = await setup();
+    await h.connect();
+    h.workspace().close();
+    h.bridge.setHostState("fatal");
+    await waitFor(() => h.fatals() === 1);
+
+    // A re-spawn's redeliver, queued before the give-up, lands after it.
+    h.relay.hostRecovered();
+    h.redeliver();
+    const stale = h.renderer();
+
+    h.restartWorkspace();
+    h.bridge.setHostState("ready");
+    await waitFor(() => h.renderer() !== stale);
+    await snapshotRoundTrip(h);
+  });
 });

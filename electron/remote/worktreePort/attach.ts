@@ -126,8 +126,11 @@ export function attachWorktreePortBridge(
       const host = projectPath ? client?.getHostForProject(projectPath) : null;
       if (!host) return false;
       const connected = broker.connectEndpointPort(host, handle);
-      // Only a connected endpoint is back: the Shell refetches on hearing it.
-      if (connected && !down) bridge.setHostState("ready");
+      // Only a connected endpoint of a loaded host is back: the Shell refetches
+      // on hearing it. A host still loading announces itself when it is done.
+      if (connected && !down && projectPath && client?.isProjectHostLoaded(projectPath)) {
+        bridge.setHostState("ready");
+      }
       return connected;
     };
     const open = (projectId: string) => {

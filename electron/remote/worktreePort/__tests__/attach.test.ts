@@ -27,6 +27,7 @@ const m = vi.hoisted(() => {
     broker,
     workspaceHost: null as unknown,
     hostDown: undefined as string | undefined,
+    hostLoaded: true,
     projects: new Map<string, { path: string }>([
       ["p1", { path: "/srv/p1" }],
       ["p2", { path: "/srv/p2" }],
@@ -34,11 +35,14 @@ const m = vi.hoisted(() => {
     client: null as unknown as InstanceType<typeof EventEmitter> & {
       getHostForProject(path: string): unknown;
       getHostDownState(path: string): string | undefined;
+      isProjectHostLoaded(path: string): boolean;
     },
   };
   state.client = Object.assign(new EventEmitter(), {
     getHostForProject: (path: string) => (path === "/srv/p1" ? state.workspaceHost : undefined),
     getHostDownState: (path: string) => (path === "/srv/p1" ? state.hostDown : undefined),
+    isProjectHostLoaded: (path: string) =>
+      path === "/srv/p1" && state.hostLoaded && state.hostDown === undefined,
   });
   return state;
 });
@@ -92,6 +96,7 @@ beforeEach(() => {
   vi.useFakeTimers();
   m.workspaceHost = null;
   m.hostDown = undefined;
+  m.hostLoaded = true;
   vi.clearAllMocks();
   m.broker.brokerEndpointPort.mockImplementation(() => true);
 });
@@ -318,5 +323,23 @@ describe("workspace host state for remote endpoints (#18293)", () => {
     onFrame({ endpointId: "view-11", message: { type: "host-state", state: "fatal" } });
     expect(wc.send).toHaveBeenCalledTimes(1);
     expect(wc.send).toHaveBeenCalledWith("worktree:host-disconnected", { fatal: true });
+  });
+
+  it("tells the Shell the host is back only once it has the project loaded", () => {
+    m.workspaceHost = { projectPath: "/srv/p1" };
+    m.hostDown = "fatal";
+    const session = fakeSession();
+    attachWorktreePortBridge(session, fakeEndpoint("remote:s1:view-11"), retry);
+
+    // The replacement is up and takes the port, but is still loading.
+    m.hostDown = undefined;
+    m.hostLoaded = false;
+    vi.advanceTimersByTime(10_000);
+    announce("p1", "ready");
+    expect(hostStates(session)).toEqual(["fatal"]);
+
+    m.hostLoaded = true;
+    announce("p1", "ready");
+    expect(hostStates(session)).toEqual(["fatal", "ready"]);
   });
 });

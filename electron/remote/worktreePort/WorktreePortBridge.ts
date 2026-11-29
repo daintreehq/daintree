@@ -426,12 +426,14 @@ export class WorktreePortClientRelay {
 
   private onHostState(state: WorktreeHostState): void {
     if (state === "ready") {
-      if (this.hostState === "ready") return;
+      // The host sends this only after telling this Shell the host went down,
+      // so even a port the view holds (one a stale redeliver posted while the
+      // host was failing) is refreshed: its ready handling is what refetches
+      // the view's worktrees. A view cached meanwhile gets its port when it is
+      // shown again.
       this.hostState = "ready";
-      const owed = this.owesPort;
+      const owed = this.owesPort || this.port !== null;
       this.owesPort = false;
-      // The fresh port's ready handling is what refetches the view's worktrees.
-      // A view cached meanwhile gets its port when it is shown again.
       if (owed && !this.opts.isCached?.()) this.opts.deliver();
       return;
     }

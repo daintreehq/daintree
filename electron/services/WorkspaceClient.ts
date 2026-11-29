@@ -231,6 +231,10 @@ export class WorkspaceClient extends EventEmitter {
     return this.pool.getHostDownState(projectPath);
   }
 
+  isProjectHostLoaded(projectPath: string): boolean {
+    return this.pool.isProjectHostLoaded(projectPath);
+  }
+
   getHostForWindow(windowId: number): WorkspaceHostProcess | undefined {
     return this.pool.getHostForWindow(windowId);
   }

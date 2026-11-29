@@ -25,6 +25,12 @@ export interface ProcessEntry {
    * that attaches meanwhile reads it, since it missed the announcement.
    */
   hostDown?: WorkspaceHostDownState;
+  /**
+   * The current host has the project loaded. A host accepts worktree ports as
+   * soon as its process is up, before `load-project` finishes, so a view told
+   * the host is back before this would refetch an empty list.
+   */
+  loaded?: boolean;
 }
 
 export type WorkspaceHostDownState = "recovering" | "fatal";

@@ -197,6 +197,12 @@ export class WorkspaceHostPool {
     return this.entries.get(this.normalizeProjectPath(projectPath))?.hostDown;
   }
 
+  /** Whether the project's current host is up with the project loaded. */
+  isProjectHostLoaded(projectPath: string): boolean {
+    const entry = this.entries.get(this.normalizeProjectPath(projectPath));
+    return entry?.loaded === true && entry.hostDown === undefined;
+  }
+
   getHostForWindow(windowId: number): WorkspaceHostProcess | undefined {
     return this.resolveHostForWindow(windowId);
   }
@@ -470,9 +476,11 @@ export class WorkspaceHostPool {
       this.emit("host-spawned", { projectPath: entry.projectPath, host: entry.host });
     } catch (error) {
       console.error("[WorkspaceClient] A host-spawned listener failed:", error);
-    } // A view that saw the host it replaces go down (a crash during its first
+    }
+    // A view that saw the host it replaces go down (a crash during its first
     // load leaves that entry deleted, never recovered) learns it is back.
     entry.hostDown = undefined;
+    entry.loaded = true;
     try {
       this.announceHostState(entry, "ready");
     } catch (error) {
@@ -820,6 +828,7 @@ export class WorkspaceHostPool {
     entry.host = host;
     entry.initPromise = initPromise;
     entry.currentReadyPromise = initPromise;
+    entry.loaded = false;
     this.wireHostEvents(entry);
     oldHost.dispose(reason);
 
@@ -827,7 +836,11 @@ export class WorkspaceHostPool {
       if (this.entries.get(entry.projectPath) !== entry || entry.host !== host) return;
       this.backgroundIfDormant(entry.projectPath, entry);
       this.emit("host-restarted", { projectPath: entry.projectPath, host });
-      this.announceHostUp(entry);
+      entry.loaded = true;
+      // Announced even when nothing went down: an endpoint that connected to
+      // the replacement before it had the project loaded is re-run on it.
+      entry.hostDown = undefined;
+      this.announceHostState(entry, "ready");
     });
   }
 
@@ -866,7 +879,10 @@ export class WorkspaceHostPool {
     });
     // After the re-broker above, so a remote view refetching on this finds
     // its endpoint already connected to the replacement.
-    if (entry.host === host) this.announceHostUp(entry);
+    if (entry.host === host) {
+      entry.loaded = true;
+      this.announceHostUp(entry);
+    }
   }
 
   private announceHostState(entry: ProcessEntry, state: ProjectHostStateEvent["state"]): void {

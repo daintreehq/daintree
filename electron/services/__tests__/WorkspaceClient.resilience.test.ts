@@ -710,6 +710,23 @@ describe("WorkspaceClient multi-process manager", () => {
       expect(client.getHostDownState("/project-a")).toBeUndefined();
     });
 
+    it("reports the project's host loaded only once it has the project, and not while it is down", async () => {
+      const load = client.loadProject("/project-a", 1);
+      expect(client.isProjectHostLoaded("/project-a")).toBe(false);
+      await readyAndResolveLoad(0);
+      await load;
+      expect(client.isProjectHostLoaded("/project-a")).toBe(true);
+
+      h(0).emit("host-recovering", 1);
+      expect(client.isProjectHostLoaded("/project-a")).toBe(false);
+      h(0).emit("restarted");
+      await tick();
+      expect(client.isProjectHostLoaded("/project-a")).toBe(false);
+      h(0).resolveRequest(h(0).getLastRequest()!.requestId);
+      await tick();
+      expect(client.isProjectHostLoaded("/project-a")).toBe(true);
+    });
+
     it("announces nothing when a host restarts that was never reported down", async () => {
       const load = client.loadProject("/project-a", 1);
       await readyAndResolveLoad(0);
