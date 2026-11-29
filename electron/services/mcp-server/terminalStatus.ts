@@ -328,7 +328,11 @@ function buildEntry(record: TerminalRecord, submissionToken?: string): TerminalS
       entry.submission = { token: submissionToken, phase: "unknown" };
     } else {
       // Main's own reading of a guarded line (#18157), not part of this surface.
-      const { cancelledAt: _cancelledAt, ...submission } = record.submission;
+      const {
+        cancelledAt: _cancelledAt,
+        enterHeldBy: _enterHeldBy,
+        ...submission
+      } = record.submission;
       entry.submission = submission;
     }
   }

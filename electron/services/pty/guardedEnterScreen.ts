@@ -1,6 +1,7 @@
 import {
   inputSuggestionRuleFor,
   readInputBoxScreen,
+  readTypedComposer,
 } from "../../../shared/utils/terminalInputLine.js";
 import { endsOnChoiceSelector } from "./WaitingReasonClassifier.js";
 
@@ -25,4 +26,44 @@ export function showsSelectorAtEnter(serialized: string, agentId: string | undef
   let end = rows.length;
   while (end > from && rows[end - 1]!.trim() === "") end--;
   return end > from && endsOnChoiceSelector(rows.slice(from, end), undefined, agentId);
+}
+
+const ALT_SCREEN_ENTER = "\x1b[?1049h";
+
+/** Claude Code's collapsed paste; whether its count is the newlines or the lines isn't documented. */
+const CLAUDE_PASTE = /^\[Pasted text #\d+ \+(\d+) lines?\]$/;
+/** Codex's collapsed paste, counting Unicode scalar values. */
+const CODEX_PASTE = /^\[Pasted Content (\d+) chars\]$/;
+
+/**
+ * Whether the agent's input box on a quiet screen holds `body` and nothing
+ * else (#18300): the proof a held line's Enter needs before it is written
+ * after all. Whitespace is ignored, since the box wraps and indents the text
+ * as it draws it. A paste the CLI collapsed matches only its own placeholder,
+ * alone in the box, with a count that fits `body`: what is behind it can't be
+ * read, so this leans on nothing else having been typed since the body went
+ * in. A box this agent's rule can't find, a selector under it, or the
+ * alternate screen proves nothing.
+ */
+export function composerHoldsExactly(
+  serialized: string,
+  agentId: string | undefined,
+  body: string
+): boolean {
+  if (serialized.includes(ALT_SCREEN_ENTER)) return false;
+  if (showsSelectorAtEnter(serialized, agentId)) return false;
+  const typed = readTypedComposer(serialized, inputSuggestionRuleFor(agentId));
+  if (typed === null) return false;
+  const squash = (text: string) => text.replace(/\s+/gu, "");
+  if (squash(typed).length > 0 && squash(typed) === squash(body)) return true;
+  const shown = typed.trim();
+  const claude = CLAUDE_PASTE.exec(shown);
+  if (claude !== null) {
+    const newlines = body.split("\n").length - 1;
+    const count = Number(claude[1]);
+    return newlines > 0 && (count === newlines || count === newlines + 1);
+  }
+  const codex = CODEX_PASTE.exec(shown);
+  if (codex !== null) return Number(codex[1]) === Array.from(body).length;
+  return false;
 }

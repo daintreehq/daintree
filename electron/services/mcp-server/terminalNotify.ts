@@ -2833,8 +2833,14 @@ export class TerminalNotifyService {
       if (!stillHeld()) return;
       // Only this line's own record speaks for it.
       const phase = info?.submission?.token === token ? info.submission.phase : undefined;
+      // Which check held its Enter, when one did (#18300): a line written
+      // after a hold was completed once the screen showed its body alone.
+      const heldBy = phase !== undefined ? info?.submission?.enterHeldBy : undefined;
       if (phase === "pty_written") {
-        logger.info("Notice line written", { pane: owner.terminalId });
+        logger.info("Notice line written", {
+          pane: owner.terminalId,
+          ...(heldBy !== undefined ? { heldBy } : {}),
+        });
         owner.inHost = undefined;
         for (const entry of owner.fired) if (entry.wakeToken === token) this.noteTold(entry.notice);
         owner.fired = owner.fired.filter((entry) => entry.wakeToken !== token);
@@ -2858,7 +2864,12 @@ export class TerminalNotifyService {
       }
       if (phase === "failed" || phase === "cancelled" || phase === "unknown") {
         const stoppedAt = phase === "cancelled" ? info?.submission?.cancelledAt : undefined;
-        logger.warn("Notice line not written", { pane: owner.terminalId, phase, stoppedAt });
+        logger.warn("Notice line not written", {
+          pane: owner.terminalId,
+          phase,
+          stoppedAt,
+          ...(heldBy !== undefined ? { heldBy } : {}),
+        });
         const follows = owner.inHost?.follows;
         // Answers may follow a line that carried one and was held at its Enter (#18157).
         const answersMayFollow = stoppedAt === "enter" && this.carriesDecision(owner, token);

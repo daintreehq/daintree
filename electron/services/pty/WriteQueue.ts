@@ -3,6 +3,7 @@ import {
   MAX_RETAINED_SUBMISSIONS,
   type TerminalSubmissionPhase,
   type TerminalSubmissionRecord,
+  type TerminalEnterHoldCause,
   type TerminalSubmissionStop,
 } from "../../../shared/types/terminalSubmission.js";
 import { OUTPUT_PROGRESS_SAMPLE_MS } from "./OutputProgressTracker.js";
@@ -61,7 +62,18 @@ export interface SubmitExecutionContext {
    * A guarded submission's body is in the composer whole and its own Enter
    * was held back (#18157): the record says so if it ends `cancelled`.
    */
-  markEnterHeld?: () => void;
+  markEnterHeld?: (cause?: TerminalEnterHoldCause) => void;
+  /**
+   * Which check held the Enter back (#18300), for a hold that doesn't make
+   * the line's stop `enter`, such as a withdrawal.
+   */
+  noteEnterHold?: (cause: TerminalEnterHoldCause) => void;
+  /**
+   * Set for a notice line (#18300): an Enter a screen check held may still be
+   * written once the screen shows the body alone in the composer, nothing
+   * having been typed since.
+   */
+  completesHeldEnter?: boolean;
   /**
    * Image paths the composer attached, in document order (#12792). Whether
    * they are delivered as attachments is `performSubmit`'s decision.
@@ -101,6 +113,8 @@ interface SubmitJob {
    * one (#18192).
    */
   holdsAtEnter?: (screenAtEnter?: string) => boolean;
+  /** See {@link SubmitExecutionContext.completesHeldEnter}. */
+  completesHeldEnter?: boolean;
 }
 
 /**
@@ -240,7 +254,8 @@ export class WriteQueue {
     admit?: () => boolean,
     imagePaths?: readonly string[],
     refuse?: () => boolean,
-    holdsAtEnter?: (screenAtEnter?: string) => boolean
+    holdsAtEnter?: (screenAtEnter?: string) => boolean,
+    completesHeldEnter?: boolean
   ): void {
     if (this.disposed) {
       // A tracked submit into a disposed queue is answered rather than
@@ -273,6 +288,7 @@ export class WriteQueue {
       imagePaths,
       ...(refuse !== undefined ? { refuse } : {}),
       ...(holdsAtEnter !== undefined ? { holdsAtEnter } : {}),
+      ...(completesHeldEnter === true ? { completesHeldEnter } : {}),
     });
   }
 
@@ -386,10 +402,11 @@ export class WriteQueue {
   private finalizeIfPending(
     token: string,
     phase: TerminalSubmissionPhase,
-    cancelledAt?: TerminalSubmissionStop
+    cancelledAt?: TerminalSubmissionStop,
+    enterHeldBy?: TerminalEnterHoldCause
   ): void {
     if (this.pendingSubmissions.delete(token) === false) return;
-    this.retainFinalized(token, phase, cancelledAt);
+    this.retainFinalized(token, phase, cancelledAt, enterHeldBy);
   }
 
   /**
@@ -400,7 +417,8 @@ export class WriteQueue {
   private retainFinalized(
     token: string,
     phase: TerminalSubmissionPhase,
-    cancelledAt?: TerminalSubmissionStop
+    cancelledAt?: TerminalSubmissionStop,
+    enterHeldBy?: TerminalEnterHoldCause
   ): void {
     const existing = this.finalizedSubmissions.findIndex((record) => record.token === token);
     if (existing !== -1) this.finalizedSubmissions.splice(existing, 1);
@@ -409,6 +427,7 @@ export class WriteQueue {
       phase,
       at: Date.now(),
       ...(phase === "cancelled" && cancelledAt !== undefined ? { cancelledAt } : {}),
+      ...(enterHeldBy !== undefined ? { enterHeldBy } : {}),
     });
     while (this.finalizedSubmissions.length > MAX_RETAINED_SUBMISSIONS) {
       this.finalizedSubmissions.shift();
@@ -586,6 +605,7 @@ export class WriteQueue {
         if (token !== undefined) this.advanceSubmission(token, "writing");
         const guarded = next.admit !== undefined;
         let enterHeld = false;
+        let enterHeldBy: TerminalEnterHoldCause | undefined;
         if (guarded) {
           this.inFlightGuardedToken = token;
           this.inFlightGuardedWithdrawn = false;
@@ -596,7 +616,9 @@ export class WriteQueue {
           const startedAt = Date.now();
           const work = this.options.performSubmit(next.text, {
             markPtyWritten: () => {
-              if (token !== undefined) this.finalizeIfPending(token, "pty_written");
+              if (token !== undefined) {
+                this.finalizeIfPending(token, "pty_written", undefined, enterHeldBy);
+              }
               next.onPtyWritten?.();
             },
             ...(guarded
@@ -605,9 +627,14 @@ export class WriteQueue {
                   isWithdrawn: () =>
                     (this.inFlightGuardedToken === token && this.inFlightGuardedWithdrawn) ||
                     next.holdsAtEnter?.() === false,
-                  markEnterHeld: () => {
+                  markEnterHeld: (cause?: TerminalEnterHoldCause) => {
                     enterHeld = true;
+                    if (cause !== undefined) enterHeldBy = cause;
                   },
+                  noteEnterHold: (cause: TerminalEnterHoldCause) => {
+                    enterHeldBy = cause;
+                  },
+                  ...(next.completesHeldEnter === true ? { completesHeldEnter: true } : {}),
                   ...(next.holdsAtEnter !== undefined
                     ? { holdsAtScreen: (serialized: string) => next.holdsAtEnter!(serialized) }
                     : {}),
@@ -627,7 +654,12 @@ export class WriteQueue {
           // `markPtyWritten` never fired, so the submission was dropped rather
           // than handed over (#12337).
           if (token !== undefined) {
-            this.finalizeIfPending(token, "cancelled", enterHeld ? "enter" : undefined);
+            this.finalizeIfPending(
+              token,
+              "cancelled",
+              enterHeld ? "enter" : undefined,
+              enterHeldBy
+            );
           }
         } catch (error) {
           // A rejected submit is over — it will never write again — so the lane
