@@ -291,8 +291,8 @@ function gatedWorkspace(r: RemoteHarness) {
     resumeProject: () => undefined,
     unregisterWindow: () => undefined,
     isWindowAttached: (_residentId: number, projectPath: string) => loaded.has(projectPath),
-    on: (event: string, listener: (...args: never[]) => void) => events.on(event, listener),
-    off: (event: string, listener: (...args: never[]) => void) => events.off(event, listener),
+    on: (...args: Parameters<EventEmitter["on"]>) => events.on(...args),
+    off: (...args: Parameters<EventEmitter["off"]>) => events.off(...args),
     prewarmProject: () => undefined,
     waitForReady: async () => undefined,
     isWorktreeOwnedByProject: async () => null,
@@ -417,7 +417,10 @@ describe("host handlers with no window here, over the real link", () => {
       const ports = ackWorktreePorts(r, view);
       await r.openStreams(view);
       await r.openStreams(other);
-      await waitUntil(() => view.hasWorktreePort, "the view's relayed worktree port");
+      await waitUntil(
+        () => view.hasWorktreePort && other.hasWorktreePort,
+        "both views' relayed worktree ports"
+      );
       await waitUntil(() => state.loads.length >= 2, "both projects activated on the host");
       expect((await view.worktreeRequest("up", "get-all-states")).result).toBeDefined();
 
@@ -427,8 +430,9 @@ describe("host handlers with no window here, over the real link", () => {
         "the fatal signal on the remote view"
       );
       expect(eventsOn(view, CHANNELS.WORKTREE_HOST_DISCONNECTED)).toEqual([[{ fatal: true }]]);
-      expect(view.hasWorktreePort).toBe(false);
+      await waitUntil(() => !view.hasWorktreePort, "the view's port closed with its host");
       expect(eventsOn(other, CHANNELS.WORKTREE_HOST_DISCONNECTED)).toEqual([]);
+      expect(other.hasWorktreePort).toBe(true);
       const portsBefore = ports.received();
 
       data(await r.invoke(CHANNELS.WORKTREE_RESTART_SERVICE, view));

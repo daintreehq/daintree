@@ -72,6 +72,7 @@ async function setup(projectRoot: string | null = PROJECT_ROOT, mayDrive?: () =>
     ...(mayDrive ? { mayDrive } : {}),
   });
   let delivers = true;
+  let cached = false;
   const deliver = () => {
     if (!delivers) return;
     renderer?.close();
@@ -88,6 +89,7 @@ async function setup(projectRoot: string | null = PROJECT_ROOT, mayDrive?: () =>
     fatal: () => {
       fatals++;
     },
+    isCached: () => cached,
   });
   bridge.setProject("project-a");
   cleanups.push(() => {
@@ -116,14 +118,21 @@ async function setup(projectRoot: string | null = PROJECT_ROOT, mayDrive?: () =>
     },
     /** Post the view a fresh port, as a cached view's reactivation does. */
     redeliver: deliver,
+    /** Mark the view cached, as parking it does. */
+    setCached(value: boolean) {
+      cached = value;
+    },
     /** Deliver no port from now on, as when the view is gone or the broker refuses it. */
     failDelivery() {
       delivers = false;
     },
     hostSession: () => host!,
     clientSession: () => client!,
-    async connect(clientOptions: Parameters<typeof openSessionPair>[2] = {}) {
-      const pair = await openSessionPair(dir, {}, clientOptions);
+    async connect(
+      clientOptions: Parameters<typeof openSessionPair>[2] = {},
+      hostOptions: Parameters<typeof openSessionPair>[1] = {}
+    ) {
+      const pair = await openSessionPair(dir, hostOptions, clientOptions);
       host = pair.host;
       client = pair.client;
       cleanups.push(() => {
@@ -626,5 +635,80 @@ describe("the workspace host going down under a remote view (#18293)", () => {
     h.workspace().post(event("worktree-tick"));
     await waitFor(() => h.renderer().received.length === 1);
     expect(h.renderer().received).toEqual([event("worktree-tick")]);
+  });
+
+  it("refuses a reloaded view a port while the host is down, tells it again, and gives it one when back", async () => {
+    const h = await setup();
+    await h.connect();
+    h.workspace().close();
+    h.bridge.setHostState("fatal");
+    await waitFor(() => h.fatals() === 1);
+
+    // The view reloads: its new document asks for a port.
+    h.redeliver();
+    expect(h.fatals()).toBe(2);
+    const refused = h.renderer();
+    refused.post({ id: "lost", action: "refresh" });
+
+    h.restartWorkspace();
+    h.bridge.setHostState("ready");
+    await waitFor(() => h.renderer() !== refused);
+    await snapshotRoundTrip(h);
+    expect(h.workspace().received.map((m) => m.id)).toEqual(["snap"]);
+  });
+
+  it("leaves a view cached during the outage to take its port when it is shown", async () => {
+    const h = await setup();
+    await h.connect();
+    const t = tap(h);
+    h.workspace().close();
+    h.bridge.setHostState("recovering");
+    await waitFor(() => h.closedViews() === 1);
+    const lost = h.renderer();
+    h.setCached(true);
+
+    h.restartWorkspace();
+    h.bridge.setHostState("ready");
+    await waitFor(() => t.shellFrames.length === 2);
+    expect(h.renderer()).toBe(lost);
+
+    h.setCached(false);
+    h.redeliver();
+    await snapshotRoundTrip(h);
+  });
+
+  it("still tells the Shell of a restart whose down notice the full link refused", async () => {
+    const h = await setup();
+    await h.connect(
+      {},
+      {
+        laneLimits: {
+          ...DEFAULT_LANE_LIMITS,
+          [Lane.INTERACTIVE]: { ...DEFAULT_LANE_LIMITS[Lane.INTERACTIVE], maxFrames: 1 },
+        },
+      }
+    );
+    const t = tap(h);
+    const firstRenderer = h.renderer();
+
+    // Another endpoint's frame fills the lane, so the down notice is refused.
+    expect(
+      h.hostSession().post({
+        lane: Lane.INTERACTIVE,
+        kind: InteractiveKind.WORKTREE_PORT,
+        body: { endpointId: "ep-other", message: event("filler") },
+      })
+    ).not.toBe("refused");
+    h.workspace().close();
+    h.bridge.setHostState("recovering");
+    h.restartWorkspace();
+    h.bridge.setHostState("ready");
+
+    await waitFor(() => h.renderer() !== firstRenderer);
+    expect(t.shellFrames.filter((m) => (m as { type?: unknown }).type === "host-state")).toEqual([
+      { type: "host-state", state: "recovering" },
+      { type: "host-state", state: "ready" },
+    ]);
+    await snapshotRoundTrip(h);
   });
 });

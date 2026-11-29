@@ -4,7 +4,10 @@ import { getEndpointRegistry } from "../../ipc/endpointRegistry.js";
 import { projectStore } from "../../services/ProjectStore.js";
 import type { WorktreePortHost } from "../../services/WorktreePortBroker.js";
 import { getWorkspaceClientRef, getWorktreePortBrokerRef } from "../../window/serviceRefs.js";
-import { resolveLiveWebContents } from "../../window/webContentsRegistry.js";
+import {
+  isCachedViewWebContents,
+  resolveLiveWebContents,
+} from "../../window/webContentsRegistry.js";
 import { onWebContentsDestroyed } from "../../window/webContentsDestroyed.js";
 import { WORKTREE_PORT_REDELIVER_METHOD } from "../../ipc/endpoint.js";
 import { registerReverseRequestMethod } from "../client/reverseRequests.js";
@@ -14,6 +17,8 @@ import { wrapMainPort } from "../terminal/ports.js";
 import { WorktreePortClientRelay, WorktreePortHostBridge } from "./WorktreePortBridge.js";
 import { getDriveLeaseService } from "../../services/DriveLeaseService.js";
 import { CHANNELS } from "../../ipc/channels.js";
+import { createLogger } from "../../utils/logger.js";
+import { formatErrorMessage } from "../../../shared/utils/errorMessage.js";
 import {
   PROJECT_HOST_STATE_EVENT,
   type ProjectHostStateEvent,
@@ -29,12 +34,16 @@ import {
 interface HostBridgeEntry {
   bridge: WorktreePortHostBridge;
   endpoint: RemoteStreamEndpoint;
+  /** Connect the endpoint to its project's workspace host, retrying until it is up. */
+  open: (projectId: string) => void;
   cleanup: () => void;
 }
 
 const hostBridges = new Map<string, HostBridgeEntry>();
 
 let stopHostStateRelay: (() => void) | null = null;
+
+const logger = createLogger("main:worktreePortAttach");
 
 /**
  * Pass each workspace host's down and back announcements to the bridges of its
@@ -46,15 +55,25 @@ function ensureHostStateRelay(): void {
   const client = getWorkspaceClientRef();
   if (!client) return;
   const listener = (event: ProjectHostStateEvent) => {
-    for (const { bridge, endpoint } of hostBridges.values()) {
+    for (const { bridge, endpoint, open } of hostBridges.values()) {
       if (endpoint.isClosed() || endpoint.projectId !== event.projectId) continue;
-      if (event.state === "ready") {
-        // An endpoint whose own open retries ran out while the host was down
-        // is still waiting for a port the restart's re-broker never knew of.
-        const host = client.getHostForProject(event.projectPath);
-        if (host) getWorktreePortBrokerRef()?.connectEndpointPort(host, endpoint.handle);
+      try {
+        if (event.state !== "ready") {
+          bridge.setHostState(event.state);
+        } else if (bridge.isOpen) {
+          // Connected again before the Shell hears it is back: an endpoint
+          // whose open retries ran out while the host was down is waiting for
+          // a port the restart's re-broker never knew of.
+          open(event.projectId);
+        } else {
+          bridge.setHostState("ready");
+        }
+      } catch (error) {
+        logger.warn("Workspace host state not relayed to a remote endpoint", {
+          endpointId: endpoint.endpointId,
+          error: formatErrorMessage(error, "Host state relay failed"),
+        });
       }
-      bridge.setHostState(event.state);
     }
   };
   client.on(PROJECT_HOST_STATE_EVENT, listener);
@@ -98,32 +117,38 @@ export function attachWorktreePortBridge(
       // Recorded before the host is looked for, so a Retry that brings the
       // project's host up can connect this endpoint without its next attempt.
       broker.expectEndpointPort(handle, (port) => bridge.setPort(wrapMainPort(port)));
+      ensureHostStateRelay();
       const projectPath = projectStore.getProjectById(projectId)?.path;
       const client = getWorkspaceClientRef();
       // An endpoint attaching while the host is down missed its announcement.
-      bridge.setHostState((projectPath && client?.getHostDownState(projectPath)) || "ready");
+      const down = projectPath ? client?.getHostDownState(projectPath) : undefined;
+      if (down) bridge.setHostState(down);
       const host = projectPath ? client?.getHostForProject(projectPath) : null;
       if (!host) return false;
-      return broker.connectEndpointPort(host, handle);
+      const connected = broker.connectEndpointPort(host, handle);
+      // Only a connected endpoint is back: the Shell refetches on hearing it.
+      if (connected && !down) bridge.setHostState("ready");
+      return connected;
+    };
+    const open = (projectId: string) => {
+      cancelRetry();
+      if (tryOpen(projectId)) return;
+      let delay = overrides.retryInitialMs ?? OPEN_RETRY_INITIAL_MS;
+      let attempts = overrides.retryAttempts ?? OPEN_RETRY_ATTEMPTS;
+      const retry = () => {
+        retryTimer = setTimeout(() => {
+          retryTimer = null;
+          if (tryOpen(projectId) || --attempts <= 0) return;
+          delay = Math.min(delay * 2, overrides.retryMaxMs ?? OPEN_RETRY_MAX_MS);
+          retry();
+        }, delay);
+        retryTimer.unref?.();
+      };
+      retry();
     };
     const bridge: WorktreePortHostBridge = new WorktreePortHostBridge({
       endpointId: endpoint.clientEndpointId,
-      open: (projectId) => {
-        cancelRetry();
-        if (tryOpen(projectId)) return;
-        let delay = overrides.retryInitialMs ?? OPEN_RETRY_INITIAL_MS;
-        let attempts = overrides.retryAttempts ?? OPEN_RETRY_ATTEMPTS;
-        const retry = () => {
-          retryTimer = setTimeout(() => {
-            retryTimer = null;
-            if (tryOpen(projectId) || --attempts <= 0) return;
-            delay = Math.min(delay * 2, overrides.retryMaxMs ?? OPEN_RETRY_MAX_MS);
-            retry();
-          }, delay);
-          retryTimer.unref?.();
-        };
-        retry();
-      },
+      open,
       // The bridge releases before every reopen and on detach, so a pending
       // retry never outlives the project or session it was for.
       release: () => {
@@ -142,6 +167,7 @@ export function attachWorktreePortBridge(
     entry = {
       bridge,
       endpoint,
+      open,
       cleanup: () => {
         cancelRetry();
         closeSub.dispose();
@@ -191,6 +217,7 @@ export function attachClientWorktreeRelay(
   }
   if (!entry) {
     const relay: WorktreePortClientRelay = new WorktreePortClientRelay({
+      isCached: () => isCachedViewWebContents(wcId),
       endpointId,
       deliver: () => {
         if (!viewWebContents.isDestroyed()) {
@@ -209,10 +236,7 @@ export function attachClientWorktreeRelay(
     // transferred to a local host.
     const host: WorktreePortHost = {
       projectPath: `remote-endpoint:${hostId}:${endpointId}`,
-      attachWorktreePort: (port) => {
-        relay.setRendererPort(wrapMainPort(port));
-        return true;
-      },
+      attachWorktreePort: (port) => relay.setRendererPort(wrapMainPort(port)),
     };
     entry = {
       relay,

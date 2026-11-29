@@ -639,6 +639,8 @@ describe("WorkspaceClient multi-process manager", () => {
   });
 
   describe("project host state for remote views (#18293)", () => {
+    const A = path.resolve("/project-a");
+
     function recordStates() {
       const states: Array<{ projectPath: string; state: string }> = [];
       client.on("project-host-state", (e: { projectPath: string; state: string }) =>
@@ -659,8 +661,8 @@ describe("WorkspaceClient multi-process manager", () => {
       h(0).emit("host-recovering", 1);
       h(0).emit("host-crash", 1);
       expect(states).toEqual([
-        { projectPath: "/project-a", state: "recovering" },
-        { projectPath: "/project-a", state: "fatal" },
+        { projectPath: A, state: "recovering" },
+        { projectPath: A, state: "fatal" },
       ]);
       expect(client.getHostDownState("/project-a")).toBe("fatal");
       expect(client.getHostDownState("/project-b")).toBeUndefined();
@@ -678,7 +680,7 @@ describe("WorkspaceClient multi-process manager", () => {
       client.on("project-host-state", () => order.push("project-host-state"));
       h(0).resolveRequest(reloadReq.requestId);
       await tick();
-      expect(states.at(-1)).toEqual({ projectPath: "/project-a", state: "ready" });
+      expect(states.at(-1)).toEqual({ projectPath: A, state: "ready" });
       // The re-broker on host-restarted runs before views are told to refetch.
       expect(order).toEqual(["host-restarted", "project-host-state"]);
       expect(client.getHostDownState("/project-a")).toBeUndefined();

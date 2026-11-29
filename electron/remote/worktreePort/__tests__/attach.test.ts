@@ -99,6 +99,7 @@ beforeEach(() => {
 afterEach(() => {
   detachWorktreePortBridge("remote:s1:view-11");
   detachWorktreePortBridge("remote:s1:view-12");
+  detachWorktreePortBridge("remote:s1:view-13");
   disposeAllClientWorktreeRelays();
   vi.useRealTimers();
 });
@@ -209,18 +210,31 @@ describe("workspace host state for remote endpoints (#18293)", () => {
       state,
     });
 
-  it("passes a give-up and the recovery to the project's endpoints only", () => {
+  it("passes a give-up and the recovery to every endpoint of the project, and no other", () => {
     m.workspaceHost = { projectPath: "/srv/p1" };
     const s1 = fakeSession();
     const s2 = fakeSession();
+    const s3 = fakeSession();
     attachWorktreePortBridge(s1, fakeEndpoint("remote:s1:view-11"), retry);
     attachWorktreePortBridge(s2, fakeEndpoint("remote:s1:view-12", "p2", -6), retry);
+    attachWorktreePortBridge(s3, fakeEndpoint("remote:s1:view-13", "p1", -7), retry);
 
     announce("p1", "recovering");
     announce("p1", "fatal");
+    announce("p2", "recovering");
     announce("p1", "ready");
     expect(hostStates(s1)).toEqual(["recovering", "fatal", "ready"]);
-    expect(hostStates(s2)).toEqual([]);
+    expect(hostStates(s3)).toEqual(["recovering", "fatal", "ready"]);
+    expect(hostStates(s2)).toEqual(["recovering"]);
+    detachWorktreePortBridge("remote:s1:view-13");
+  });
+
+  it("replays a restart in progress to an endpoint that attaches during it", () => {
+    m.workspaceHost = { projectPath: "/srv/p1" };
+    m.hostDown = "recovering";
+    const session = fakeSession();
+    attachWorktreePortBridge(session, fakeEndpoint("remote:s1:view-11"), retry);
+    expect(hostStates(session)).toEqual(["recovering"]);
   });
 
   it("tells an endpoint that attaches while its host is down", () => {
@@ -243,11 +257,38 @@ describe("workspace host state for remote endpoints (#18293)", () => {
     vi.advanceTimersByTime(10_000);
     const attempts = m.broker.brokerEndpointPort.mock.calls.length;
 
-    m.broker.brokerEndpointPort.mockReturnValue(true);
+    const order: string[] = [];
+    m.broker.brokerEndpointPort.mockImplementation(() => {
+      order.push("connected");
+      return true;
+    });
+    (session.post as unknown as ReturnType<typeof vi.fn>).mockImplementation(
+      (frame: { body: { message: { type?: string } } }) => {
+        if (frame.body.message.type === "host-state") order.push("told");
+        return "queued";
+      }
+    );
     m.hostDown = undefined;
     announce("p1", "ready");
     expect(m.broker.brokerEndpointPort).toHaveBeenCalledTimes(attempts + 1);
     expect(m.broker.brokerEndpointPort.mock.calls.at(-1)?.[1]).toBe(-5);
+    expect(hostStates(session)).toEqual(["fatal", "ready"]);
+    // The Shell refetches on hearing it, so the port has to be there first.
+    expect(order).toEqual(["connected", "told"]);
+  });
+
+  it("holds the recovery back from an endpoint the host refuses, until it connects", () => {
+    m.workspaceHost = { projectPath: "/srv/p1" };
+    m.hostDown = "fatal";
+    const session = fakeSession();
+    attachWorktreePortBridge(session, fakeEndpoint("remote:s1:view-11"), retry);
+    m.hostDown = undefined;
+    m.broker.brokerEndpointPort.mockReturnValue(false);
+    announce("p1", "ready");
+    expect(hostStates(session)).toEqual(["fatal"]);
+
+    m.broker.brokerEndpointPort.mockReturnValue(true);
+    vi.advanceTimersByTime(10);
     expect(hostStates(session)).toEqual(["fatal", "ready"]);
   });
 
@@ -275,6 +316,7 @@ describe("workspace host state for remote endpoints (#18293)", () => {
     onFrame({ endpointId: "view-12", message: { type: "host-state", state: "fatal" } });
     expect(wc.send).not.toHaveBeenCalled();
     onFrame({ endpointId: "view-11", message: { type: "host-state", state: "fatal" } });
+    expect(wc.send).toHaveBeenCalledTimes(1);
     expect(wc.send).toHaveBeenCalledWith("worktree:host-disconnected", { fatal: true });
   });
 });
