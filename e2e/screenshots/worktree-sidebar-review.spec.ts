@@ -320,9 +320,13 @@ async function stubHosts(app: ElectronApplication, fixture: HostsFixture): Promi
         ipcMain.handle("host-metrics:list-worktrees", async (_e, payload: { hostId: string }) => {
           const entries = g.__sidebarHosts!.worktrees[payload.hostId] ?? [];
           // This machine's rows carry the open project's real id, which the section matches on.
-          return payload.hostId === "local" && g.__sidebarLocalProjectId
-            ? entries.map((e) => ({ ...e, projectId: g.__sidebarLocalProjectId! }))
-            : entries;
+          return {
+            entries:
+              payload.hostId === "local" && g.__sidebarLocalProjectId
+                ? entries.map((e) => ({ ...e, projectId: g.__sidebarLocalProjectId! }))
+                : entries,
+            unread: [],
+          };
         });
       }
     },

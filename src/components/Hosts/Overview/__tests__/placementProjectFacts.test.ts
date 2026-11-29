@@ -34,6 +34,7 @@ function hostFor(overrides: Partial<ProjectHost> = {}): ProjectHost {
     presence: "has",
     projectIds: ["p-remote"],
     entries: null,
+    unread: [],
     readFailed: false,
     ...overrides,
   };

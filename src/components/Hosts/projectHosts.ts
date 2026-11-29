@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import type { HostWorktreeEntry } from "@shared/types/ipc/hostMetrics";
+import type { HostUnreadProject, HostWorktreeEntry } from "@shared/types/ipc/hostMetrics";
 import { LOCAL_HOST_ID, type HostId, type HostPlatform } from "@shared/types/remoteHosts";
 import { isScratchWorkspaceId } from "@shared/utils/workspaceIds";
 import { getViewHostId } from "@/hooks/useHostConnection";
@@ -38,6 +38,11 @@ export interface ProjectHost {
   projectIds: readonly string[];
   /** Null until the host's first list lands, and while it is away. */
   entries: readonly HostWorktreeEntry[] | null;
+  /**
+   * This project's checkouts there whose worktrees the host couldn't read,
+   * with the agents it observes in them. Empty while `entries` is null.
+   */
+  unread: readonly HostUnreadProject[];
   /** The host's list couldn't be read, and no earlier read of this match is there to keep showing. */
   readFailed: boolean;
 }
@@ -50,6 +55,7 @@ export interface ProjectHost {
 interface Read {
   ids: string;
   entries: readonly HostWorktreeEntry[] | null;
+  unread: readonly HostUnreadProject[];
 }
 
 interface Remembered {
@@ -189,13 +195,18 @@ export function useProjectHosts(projectId: string | null): ProjectHost[] {
       latest.set(hostId, seq);
       api
         .listWorktrees({ hostId })
-        .then((entries) => {
+        .then((report) => {
           if (!live || latest.get(hostId) !== seq) return;
-          const mine = entries.filter((entry) => projectIds.has(entry.projectId));
+          const mine = report.entries.filter((entry) => projectIds.has(entry.projectId));
+          const unread = report.unread.filter((project) => projectIds.has(project.projectId));
           // Nothing of this project listed means it isn't open there; whether
           // it is still there is the host's projects to say, not its worktrees.
           setLists((previous) =>
-            new Map(previous).set(hostId, { ids: [...projectIds].join(","), entries: mine })
+            new Map(previous).set(hostId, {
+              ids: [...projectIds].join(","),
+              entries: mine,
+              unread,
+            })
           );
         })
         .catch((error: unknown) => {
@@ -207,7 +218,7 @@ export function useProjectHosts(projectId: string | null): ProjectHost[] {
           setLists((previous) => {
             const shown = previous.get(hostId);
             if (shown?.ids === ids && shown.entries) return previous;
-            return new Map(previous).set(hostId, { ids, entries: null });
+            return new Map(previous).set(hostId, { ids, entries: null, unread: [] });
           });
         });
     };
@@ -258,6 +269,7 @@ export function useProjectHosts(projectId: string | null): ProjectHost[] {
       presence: state,
       projectIds,
       entries,
+      unread: entries ? (ownRead?.unread ?? []) : [],
       readFailed: ownRead !== null && ownRead.entries === null,
     };
   });

@@ -1,4 +1,4 @@
-import type { HostWorktreeEntry } from "../../../shared/types/ipc/hostMetrics.js";
+import type { HostWorktreeReport } from "../../../shared/types/ipc/hostMetrics.js";
 import { createLogger } from "../../utils/logger.js";
 import { createKeyedLogLimiter } from "../../utils/keyedLogLimiter.js";
 
@@ -13,10 +13,12 @@ export const WORKTREES_CHANGED_DELAY_MS = 500;
 
 /**
  * What a sidebar shows of the list, and nothing else: change counts and
- * activity times move constantly and never warrant a re-read.
+ * activity times move constantly and never warrant a re-read. An unread
+ * project counts too, with its agents, so a read failing or recovering, or
+ * an agent moving while it fails, is heard.
  */
-export function worktreesSignature(entries: readonly HostWorktreeEntry[]): string {
-  return entries
+export function worktreesSignature({ entries, unread }: HostWorktreeReport): string {
+  const listed = entries
     .map((entry) =>
       [
         entry.projectId,
@@ -32,10 +34,20 @@ export function worktreesSignature(entries: readonly HostWorktreeEntry[]): strin
       ].join("\t")
     )
     .join("\n");
+  const failed = unread
+    .map((project) =>
+      [
+        project.projectId,
+        project.projectName,
+        project.observed.map(({ band, count }) => `${band}:${count}`).join(","),
+      ].join("\t")
+    )
+    .join("\n");
+  return `${listed}\n\n${failed}`;
 }
 
 export interface WorktreeChangeWatchOptions {
-  list(): Promise<HostWorktreeEntry[]>;
+  list(): Promise<HostWorktreeReport>;
   /** Whether anyone would hear a change now; while nobody would, nothing is read. */
   active(): boolean;
   /** What the list shows moved since it was last read. */
@@ -67,6 +79,19 @@ export class WorktreeChangeWatch {
       this.timer = null;
       void this.read();
     }, this.options.delayMs ?? WORKTREES_CHANGED_DELAY_MS);
+  }
+
+  /**
+   * A list someone read directly, outside this watch. One that shows what
+   * the watch hadn't heard makes its next read news whatever it finds, so a
+   * failure only a direct read saw still has its recovery told. Only the
+   * watch's own reads, one at a time, set what it last heard.
+   */
+  heard(report: HostWorktreeReport): void {
+    if (this.disposed || this.last === null) return;
+    if (worktreesSignature(report) === this.last) return;
+    this.last = null;
+    this.poke();
   }
 
   dispose(): void {

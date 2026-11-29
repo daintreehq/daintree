@@ -2,7 +2,11 @@
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { HostConnectionState, HostListEntry } from "@shared/types/remoteHosts";
-import type { HostMetricsEvent, HostWorktreeEntry } from "@shared/types/ipc/hostMetrics";
+import type {
+  HostMetricsEvent,
+  HostUnreadProject,
+  HostWorktreeEntry,
+} from "@shared/types/ipc/hostMetrics";
 import type { HostProjectPresence } from "@shared/types/ipc/hostSwitch";
 import { HANDSHAKE, makeSummary } from "@/components/Hosts/Overview/__tests__/fixtures";
 
@@ -104,6 +108,7 @@ const finished = (terminalId: string) =>
   ({ terminalId, band: "done", agentState: "completed" }) as const;
 
 let lists: Record<string, HostWorktreeEntry[]>;
+let unreads: Record<string, HostUnreadProject[]>;
 let presence: HostProjectPresence[];
 const eventListeners = new Set<(event: HostMetricsEvent) => void>();
 const emit = (event: HostMetricsEvent) => {
@@ -137,13 +142,17 @@ beforeEach(() => {
       worktree("someone-else", "other/x", [waiting("t9")]),
     ],
   };
+  unreads = {};
   presence = [has("linux")];
   Object.defineProperty(window, "electron", {
     configurable: true,
     writable: true,
     value: {
       hostMetrics: {
-        listWorktrees,
+        listWorktrees: async (payload: { hostId: string }) => ({
+          entries: await listWorktrees(payload),
+          unread: unreads[payload.hostId] ?? [],
+        }),
         onEvent: (listener: (event: HostMetricsEvent) => void) => {
           eventListeners.add(listener);
           return () => {
@@ -631,6 +640,46 @@ describe("ProjectHostsGroup", () => {
     });
     await waitFor(() => expect(spoken("linux")).toContain("no worktrees"));
     expect(locate).toHaveBeenCalledTimes(1);
+  });
+
+  it("counts the agents a host observes for a project it couldn't read, saying it couldn't read it", async () => {
+    render(<ProjectHostsGroup projectId={PROJECT} />);
+    await waitFor(() => expect(count(rowFor("linux"), "running")).toBe("2"));
+
+    // The host's workspace for the project gave up; its fleet still sees eight agents working.
+    lists.linux = [worktree("someone-else", "other/x")];
+    unreads.linux = [
+      { projectId: "remote-p", projectName: "helios", observed: [{ band: "running", count: 8 }] },
+      // Another project it couldn't read is not this one's.
+      { projectId: "another-p", projectName: "x", observed: [{ band: "needs-you", count: 3 }] },
+    ];
+    await act(async () => {
+      emit({ type: "worktrees", hostId: "linux" });
+    });
+    await waitFor(() => expect(count(rowFor("linux"), "running")).toBe("8"));
+    expect(count(rowFor("linux"), "asking")).toBeUndefined();
+    expect(rowFor("linux").dataset.status).toBe("counts");
+    expect(rowFor("linux").textContent).toContain("Couldn't read");
+    expect(spoken("linux")).toBe("name-linux: 8 working (observed), couldn't read its worktrees");
+
+    // Read again once it recovers: the note goes, and its worktrees count instead.
+    lists.linux = [worktree("remote-p", "feature/c", [working("t1")])];
+    unreads.linux = [];
+    await act(async () => {
+      emit({ type: "worktrees", hostId: "linux" });
+    });
+    await waitFor(() => expect(count(rowFor("linux"), "running")).toBe("1"));
+    expect(rowFor("linux").textContent).not.toContain("Couldn't read");
+  });
+
+  it("says a project it couldn't read with no agents observed couldn't be read, never quiet", async () => {
+    lists.linux = [];
+    unreads.linux = [{ projectId: "remote-p", projectName: "helios", observed: [] }];
+    render(<ProjectHostsGroup projectId={PROJECT} />);
+    await waitFor(() => expect(rowFor("linux").textContent).toContain("Couldn't read"));
+    expect(rowFor("linux").dataset.status).toBe("note");
+    expect(countsShown(rowFor("linux"))).toBe("");
+    expect(spoken("linux")).toBe("name-linux, couldn't read its worktrees");
   });
 
   it("never counts a host's agents for a project it no longer matches", async () => {

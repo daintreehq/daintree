@@ -1,13 +1,16 @@
 import { createHash } from "node:crypto";
 import type {
   HostFleetTarget,
+  HostBandCount,
   HostFleetTargetList,
+  HostUnreadProject,
   HostWorktreeEntry,
+  HostWorktreeReport,
   HostWorktreeObservation,
   HostWorktreeRun,
 } from "../../../shared/types/ipc/hostMetrics.js";
 import type { FleetRunRow } from "../../../shared/types/ipc/fleet.js";
-import { FLEET_BANDS, bandForRun } from "../../../shared/utils/fleetBands.js";
+import { FLEET_BANDS, bandForRun, type FleetBand } from "../../../shared/utils/fleetBands.js";
 import { getAgentConfig } from "../../../shared/config/agentRegistry.js";
 import { LOCAL_HOST_ID } from "../../../shared/types/remoteHosts.js";
 import { isSessionEndpoint } from "../../ipc/endpoint.js";
@@ -16,6 +19,7 @@ import { peekDriveLeaseService } from "../../services/DriveLeaseService.js";
 import { projectStore } from "../../services/ProjectStore.js";
 import { events } from "../../services/events.js";
 import { classifyRun } from "../../services/projectAgentCounts.js";
+import type { WorkspaceStatesResult } from "../../services/WorkspaceClient.js";
 import { AppError } from "../../utils/errorTypes.js";
 import {
   getFleetSnapshotServiceRef,
@@ -30,6 +34,7 @@ import {
   MAX_HOST_WORKTREES,
   MAX_RESTART_IDS,
   MAX_RESTART_PROJECTS,
+  MAX_UNREAD_PROJECTS,
   MAX_WORKTREE_RUNS,
   normalizeFleetOpId,
 } from "./linkMethods.js";
@@ -350,23 +355,57 @@ export function onLocalProjectsChanged(listener: () => void): () => void {
   return projectStore.onProjectRegistryChanged(listener);
 }
 
-/** Every worktree of this host's open projects. */
-export async function listLocalWorktrees(): Promise<HostWorktreeEntry[]> {
+/** Each band the fleet observed for a project, wherever its agents are, in band order. */
+function projectBandCounts(runs: readonly FleetRunRow[], projectId: string): HostBandCount[] {
+  const counts = new Map<FleetBand, number>();
+  for (const run of runs) {
+    if (run.workspaceId !== projectId) continue;
+    const band = bandForRun(run);
+    counts.set(band, (counts.get(band) ?? 0) + 1);
+  }
+  return FLEET_BANDS.filter((band) => counts.has(band)).map((band) => ({
+    band,
+    count: counts.get(band)!,
+  }));
+}
+
+/**
+ * Every worktree of this host's open projects, and the open projects whose
+ * worktrees it couldn't read, with the agents its fleet observes there: those
+ * are observations the host has whatever state its workspace host is in.
+ */
+export async function listLocalWorktrees(): Promise<HostWorktreeReport> {
   const client = getWorkspaceClientRef();
-  if (!client) return [];
   const runs = getFleetSnapshotServiceRef()?.getLastBroadcast()?.runs ?? [];
   const observed = observeWorktreeRuns(runs);
-  const out: HostWorktreeEntry[] = [];
+  const entries: HostWorktreeEntry[] = [];
+  const unread: HostUnreadProject[] = [];
   for (const project of openProjects()) {
-    let states;
+    let result: WorkspaceStatesResult | "failed" | null = null;
     try {
-      states = await client.getAllStatesForProjectAsync(project.path, project.id);
+      if (client) result = await client.getAllStatesForProjectResultAsync(project.path, project.id);
     } catch {
+      result = "failed";
+    }
+    if (result === null || result === "failed" || result.status !== "ok") {
+      const bands = projectBandCounts(runs, project.id);
+      // A project with no workspace here (never opened since the host started,
+      // or set aside while idle) and no agents has nothing to show either way;
+      // a workspace that broke, or one that is gone while agents run, does.
+      const broken =
+        result === "failed" ||
+        (result !== null &&
+          result.status === "unavailable" &&
+          result.reason === "workspace-unavailable");
+      if ((broken || bands.length > 0) && unread.length < MAX_UNREAD_PROJECTS) {
+        unread.push({ projectId: project.id, projectName: project.name, observed: bands });
+      }
       continue;
     }
-    for (const state of states) {
+    for (const state of result.states) {
+      if (entries.length >= MAX_HOST_WORKTREES) break;
       const held = observed.get(worktreeKey(project.id, state.id)) ?? [];
-      out.push({
+      entries.push({
         hostId: LOCAL_HOST_ID,
         projectId: project.id,
         projectName: project.name,
@@ -381,8 +420,7 @@ export async function listLocalWorktrees(): Promise<HostWorktreeEntry[]> {
         observed: observationOf(held[0]),
         runs: held.slice(0, MAX_WORKTREE_RUNS),
       });
-      if (out.length >= MAX_HOST_WORKTREES) return out;
     }
   }
-  return out;
+  return { entries, unread };
 }

@@ -6,10 +6,16 @@ const pty = vi.hoisted(() => ({
   submit: vi.fn(),
 }));
 const lease = vi.hoisted(() => ({ holder: null as null | Record<string, unknown> }));
+const workspace = vi.hoisted(() => ({
+  client: null as null | { getAllStatesForProjectResultAsync: ReturnType<typeof vi.fn> },
+  projects: [] as Array<{ id: string; name: string; path: string }>,
+  runs: [] as unknown[],
+}));
 
 vi.mock("../../../window/serviceRefs.js", () => ({
   getPtyClient: () => pty,
-  getWorkspaceClientRef: () => null,
+  getWorkspaceClientRef: () => workspace.client,
+  getFleetSnapshotServiceRef: () => ({ getLastBroadcast: () => ({ runs: workspace.runs }) }),
 }));
 vi.mock("../../../services/AgentAvailabilityStore.js", () => ({
   getAgentAvailabilityStore: () => ({ isHelpTerminal: () => false }),
@@ -22,13 +28,14 @@ vi.mock("../../../services/ProjectStore.js", () => ({
   projectStore: { getProjectById: () => null },
 }));
 vi.mock("../../../services/projectAgentCounts.js", () => ({ classifyRun: () => null }));
-vi.mock("../hostSources.js", () => ({ openProjects: () => [] }));
+vi.mock("../hostSources.js", () => ({ openProjects: () => workspace.projects }));
 
 import {
   FLEET_SUBMIT_MAX_RETAINED,
   FleetSubmitLedger,
   callerDrives,
   listLocalFleetTargets,
+  listLocalWorktrees,
   observeWorktreeRuns,
   submitLocalFleet,
 } from "../hostOps.js";
@@ -52,6 +59,9 @@ function holder(endpointId: string, overrides: Record<string, unknown> = {}) {
 }
 
 beforeEach(() => {
+  workspace.client = null;
+  workspace.projects = [];
+  workspace.runs = [];
   pty.getTerminalAsync.mockReset().mockResolvedValue({ id: "t1", projectId: "p1", hasPty: true });
   pty.submit.mockReset();
   lease.holder = null;
@@ -275,5 +285,89 @@ describe("observeWorktreeRuns", () => {
       { terminalId: "t1", band: "review", agentState: "waiting" },
       { terminalId: "t2", band: "idle", agentState: "waiting" },
     ]);
+  });
+});
+
+describe("listLocalWorktrees", () => {
+  function run(overrides: Partial<FleetRunRow>): FleetRunRow {
+    return {
+      runId: "t1",
+      workspaceId: "p1",
+      spawnedAt: 0,
+      cwd: "/repo",
+      agentState: "working",
+      ...overrides,
+    };
+  }
+
+  const state = (id: string) => ({ id, name: id, branch: "main", path: id, isMainWorktree: true });
+
+  function useClient(read: (path: string, id: string) => Promise<unknown>) {
+    workspace.client = { getAllStatesForProjectResultAsync: vi.fn(read) };
+  }
+
+  it("keeps a project it couldn't read, with every agent its fleet observes there", async () => {
+    workspace.projects = [
+      { id: "p1", name: "builder", path: "/repo" },
+      { id: "p2", name: "site", path: "/site" },
+    ];
+    workspace.runs = [
+      ...Array.from({ length: 8 }, (_, i) => run({ runId: `w${i}`, worktreeId: `/repo/${i % 3}` })),
+      // An agent with no worktree is still the project's.
+      run({ runId: "a1", agentState: "waiting", waitingReason: "error" }),
+      run({ runId: "s1", workspaceId: "p2", worktreeId: "/site" }),
+      run({ runId: "x1", workspaceId: "p9", worktreeId: "/other" }),
+    ];
+    useClient(async (path) => {
+      if (path === "/repo") throw new Error("workspace host gave up");
+      return { status: "ok", projectId: "p2", states: [state("/site")] };
+    });
+
+    const { entries, unread } = await listLocalWorktrees();
+    expect(unread).toEqual([
+      {
+        projectId: "p1",
+        projectName: "builder",
+        observed: [
+          { band: "blocked", count: 1 },
+          { band: "running", count: 8 },
+        ],
+      },
+    ]);
+    // Nothing is made up for the project it couldn't read; its sibling lists as before.
+    expect(entries.map((entry) => [entry.projectId, entry.worktreeId])).toEqual([["p2", "/site"]]);
+    expect(entries[0]?.runs).toEqual([
+      { terminalId: "s1", band: "running", agentState: "working" },
+    ]);
+  });
+
+  it("says a workspace that never became ready couldn't be read, even with no agents", async () => {
+    workspace.projects = [{ id: "p1", name: "builder", path: "/repo" }];
+    useClient(async () => ({ status: "unavailable", reason: "workspace-unavailable" }));
+    expect(await listLocalWorktrees()).toEqual({
+      entries: [],
+      unread: [{ projectId: "p1", projectName: "builder", observed: [] }],
+    });
+  });
+
+  it("lists a project with no workspace here only when its fleet observes agents there", async () => {
+    workspace.projects = [
+      { id: "p1", name: "builder", path: "/repo" },
+      { id: "p2", name: "site", path: "/site" },
+    ];
+    workspace.runs = [run({ workspaceId: "p2", worktreeId: "/site" })];
+    useClient(async () => ({ status: "unavailable", reason: "project-unavailable" }));
+    expect(await listLocalWorktrees()).toEqual({
+      entries: [],
+      unread: [{ projectId: "p2", projectName: "site", observed: [{ band: "running", count: 1 }] }],
+    });
+    workspace.client = null;
+    expect((await listLocalWorktrees()).unread.map((project) => project.projectId)).toEqual(["p2"]);
+  });
+
+  it("keeps an open project with genuinely no worktrees out of the unread list", async () => {
+    workspace.projects = [{ id: "p1", name: "builder", path: "/repo" }];
+    useClient(async () => ({ status: "ok", projectId: "p1", states: [] }));
+    expect(await listLocalWorktrees()).toEqual({ entries: [], unread: [] });
   });
 });

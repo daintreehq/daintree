@@ -1649,7 +1649,7 @@ describe("remote session wiring", () => {
       loop: { subscribe: () => () => {}, latest: () => summary },
       listFleetTargets: async () => ({ targets: [], complete: true }),
       submitFleet: async () => {},
-      listWorktrees: async () => [],
+      listWorktrees: async () => ({ entries: [], unread: [] }),
       onWorktreesMaybeChanged: () => () => {},
       onProjectsChanged: () => () => {},
       restartTerminals: async () => ({
