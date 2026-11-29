@@ -1,5 +1,9 @@
 import { describe, expect, it, vi } from "vitest";
-import type { HostWorktreeEntry } from "../../../../shared/types/ipc/hostMetrics.js";
+import type {
+  HostUnreadProject,
+  HostWorktreeEntry,
+  HostWorktreeReport,
+} from "../../../../shared/types/ipc/hostMetrics.js";
 import { WorktreeChangeWatch } from "../worktreeChanges.js";
 
 function entry(branch: string): HostWorktreeEntry {
@@ -18,6 +22,13 @@ function entry(branch: string): HostWorktreeEntry {
   };
 }
 
+function report(
+  entries: HostWorktreeEntry[],
+  unread: HostUnreadProject[] = []
+): HostWorktreeReport {
+  return { entries, unread };
+}
+
 function deferred<T>() {
   let resolve!: (value: T) => void;
   const promise = new Promise<T>((r) => (resolve = r));
@@ -27,11 +38,11 @@ function deferred<T>() {
 describe("WorktreeChangeWatch", () => {
   it("reads once more after a read that a poke arrived during", async () => {
     vi.useFakeTimers();
-    const first = deferred<HostWorktreeEntry[]>();
+    const first = deferred<HostWorktreeReport>();
     const list = vi
-      .fn<() => Promise<HostWorktreeEntry[]>>()
+      .fn<() => Promise<HostWorktreeReport>>()
       .mockReturnValueOnce(first.promise)
-      .mockResolvedValue([entry("b")]);
+      .mockResolvedValue(report([entry("b")]));
     const changed = vi.fn();
     const watch = new WorktreeChangeWatch({ list, active: () => true, changed, delayMs: 10 });
 
@@ -39,7 +50,7 @@ describe("WorktreeChangeWatch", () => {
     await vi.advanceTimersByTimeAsync(10);
     expect(list).toHaveBeenCalledTimes(1);
     watch.poke();
-    first.resolve([entry("a")]);
+    first.resolve(report([entry("a")]));
     await vi.advanceTimersByTimeAsync(10);
     expect(list).toHaveBeenCalledTimes(2);
     expect(changed).toHaveBeenCalledTimes(2);
@@ -52,7 +63,7 @@ describe("WorktreeChangeWatch", () => {
     let current = [entry("a")];
     const changed = vi.fn();
     const watch = new WorktreeChangeWatch({
-      list: async () => current,
+      list: async () => report(current),
       active: () => true,
       changed,
       delayMs: 10,
@@ -100,7 +111,7 @@ describe("WorktreeChangeWatch", () => {
   it("reads nothing while nobody listens, and tells the next listener even an unchanged list", async () => {
     vi.useFakeTimers();
     let listening = true;
-    const list = vi.fn(async () => [entry("a")]);
+    const list = vi.fn(async () => report([entry("a")]));
     const changed = vi.fn();
     const watch = new WorktreeChangeWatch({ list, active: () => listening, changed, delayMs: 10 });
 
@@ -124,7 +135,7 @@ describe("WorktreeChangeWatch", () => {
 
   it("tells nobody once disposed, even of a read already running", async () => {
     vi.useFakeTimers();
-    const read = deferred<HostWorktreeEntry[]>();
+    const read = deferred<HostWorktreeReport>();
     const changed = vi.fn();
     const watch = new WorktreeChangeWatch({
       list: () => read.promise,
@@ -135,9 +146,56 @@ describe("WorktreeChangeWatch", () => {
     watch.poke();
     await vi.advanceTimersByTimeAsync(10);
     watch.dispose();
-    read.resolve([entry("a")]);
+    read.resolve(report([entry("a")]));
     await vi.advanceTimersByTimeAsync(10);
     expect(changed).not.toHaveBeenCalled();
+    vi.useRealTimers();
+  });
+
+  it("hears a project's read failing, its agents moving while it fails, and it recovering", async () => {
+    vi.useFakeTimers();
+    let current = report([]);
+    const changed = vi.fn();
+    const watch = new WorktreeChangeWatch({
+      list: async () => current,
+      active: () => true,
+      changed,
+      delayMs: 10,
+    });
+    const step = async (next: HostWorktreeReport) => {
+      current = next;
+      watch.poke();
+      await vi.advanceTimersByTimeAsync(10);
+    };
+    const unread = (observed: HostUnreadProject["observed"]): HostUnreadProject => ({
+      projectId: "p1",
+      projectName: "app",
+      observed,
+    });
+    await step(report([]));
+    expect(changed).toHaveBeenCalledTimes(1);
+    await step(report([], [unread([{ band: "running", count: 8 }])]));
+    expect(changed).toHaveBeenCalledTimes(2);
+    await step(
+      report(
+        [],
+        [
+          unread([
+            { band: "needs-you", count: 1 },
+            { band: "running", count: 7 },
+          ]),
+        ]
+      )
+    );
+    expect(changed).toHaveBeenCalledTimes(3);
+    await step(report([]));
+    expect(changed).toHaveBeenCalledTimes(4);
+    // A failed read with nothing observed still differs from an empty list.
+    await step(report([], [unread([])]));
+    expect(changed).toHaveBeenCalledTimes(5);
+    await step(report([], [unread([])]));
+    expect(changed).toHaveBeenCalledTimes(5);
+    watch.dispose();
     vi.useRealTimers();
   });
 });

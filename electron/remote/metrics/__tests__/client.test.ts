@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type {
   HostAttentionEvent,
   HostMetricsEvent,
-  HostWorktreeEntry,
+  HostWorktreeReport,
 } from "../../../../shared/types/ipc/hostMetrics.js";
 import type {
   HostConnectionState,
@@ -111,7 +111,7 @@ function harness(hosts: HostDescriptor[], extra: Partial<HostMetricsClientOption
   const local = {
     listFleetTargets: vi.fn(async () => ({ targets: [], complete: true })),
     submitFleet: vi.fn(async () => {}),
-    listWorktrees: vi.fn(async (): Promise<HostWorktreeEntry[]> => []),
+    listWorktrees: vi.fn(async (): Promise<HostWorktreeReport> => ({ entries: [], unread: [] })),
     processInventory: vi.fn(async (): Promise<ProcessInventorySnapshot> => ({
       terminals: [],
       closedTerminalProcesses: [],
@@ -235,6 +235,10 @@ function harness(hosts: HostDescriptor[], extra: Partial<HostMetricsClientOption
       for (const listener of sessionListeners) listener(hostId, session);
     },
   };
+}
+
+function unknownMethod(): Error {
+  return Object.assign(new Error("Unknown method"), { code: "UNSUPPORTED" });
 }
 
 describe("HostMetricsClient", () => {
@@ -934,47 +938,93 @@ describe("HostMetricsClient", () => {
 
   it("reads a host's worktrees from before observations as observing nothing, never idle", async () => {
     const h = harness([descriptor("old")]);
-    h.hook.call = async () => [
-      {
-        projectId: "p1",
-        projectName: "app",
-        worktreeId: "/srv/app",
-        name: "app",
-        branch: "main",
-        path: "/srv/app",
-        isMainWorktree: true,
-        modifiedCount: null,
-        lastActivityAt: null,
-      },
-    ];
-    const entries = await h.client.listWorktrees({ hostId: "old" });
+    h.hook.call = async (_hostId, method) => {
+      if (method === MetricsLinkMethod.LIST_WORKTREE_REPORT) throw unknownMethod();
+      return [
+        {
+          projectId: "p1",
+          projectName: "app",
+          worktreeId: "/srv/app",
+          name: "app",
+          branch: "main",
+          path: "/srv/app",
+          isMainWorktree: true,
+          modifiedCount: null,
+          lastActivityAt: null,
+        },
+      ];
+    };
+    const { entries, unread } = await h.client.listWorktrees({ hostId: "old" });
     expect(entries).toEqual([
       expect.objectContaining({ hostId: "old", worktreeId: "/srv/app", observed: null }),
     ]);
     expect(entries[0]).not.toHaveProperty("runs");
+    // A host from before it could say which projects it couldn't read says none.
+    expect(unread).toEqual([]);
+    expect(h.calls.map((call) => call.method)).toEqual([
+      MetricsLinkMethod.LIST_WORKTREE_REPORT,
+      MetricsLinkMethod.LIST_WORKTREES,
+    ]);
+  });
+
+  it("keeps the projects a host couldn't read, with the agents it observes there", async () => {
+    const h = harness([descriptor("new")]);
+    h.hook.call = async () => ({
+      entries: [],
+      unread: [
+        {
+          projectId: "p1",
+          projectName: "app",
+          observed: [{ band: "running", count: 8, extra: "dropped" }],
+        },
+      ],
+    });
+    expect(await h.client.listWorktrees({ hostId: "new" })).toEqual({
+      entries: [],
+      unread: [{ projectId: "p1", projectName: "app", observed: [{ band: "running", count: 8 }] }],
+    });
+    expect(h.calls.map((call) => call.method)).toEqual([MetricsLinkMethod.LIST_WORKTREE_REPORT]);
+  });
+
+  it("falls back to the older list only for a host that doesn't know the report", async () => {
+    const h = harness([descriptor("new")]);
+    h.hook.call = async () => ({ entries: [], unread: [{ projectId: "p1" }] });
+    await expect(h.client.listWorktrees({ hostId: "new" })).rejects.toThrow(
+      "sent an invalid worktree list"
+    );
+    h.hook.call = async () => {
+      throw Object.assign(new Error("Link closed"), { code: "DISCONNECTED" });
+    };
+    await expect(h.client.listWorktrees({ hostId: "new" })).rejects.toThrow("Link closed");
+    expect(h.calls.map((call) => call.method)).not.toContain(MetricsLinkMethod.LIST_WORKTREES);
   });
 
   it("keeps each agent a host observed in a worktree, with the terminal a switch can focus", async () => {
     const h = harness([descriptor("new")]);
-    h.hook.call = async () => [
-      {
-        projectId: "p1",
-        projectName: "app",
-        worktreeId: "/srv/app",
-        name: "app",
-        branch: "main",
-        path: "/srv/app",
-        isMainWorktree: true,
-        modifiedCount: null,
-        lastActivityAt: null,
-        observed: { band: "needs-you", agentState: "waiting" },
-        runs: [
-          { terminalId: "t2", band: "needs-you", agentState: "waiting", extra: "dropped" },
-          { terminalId: "t1", band: "running", agentState: "working" },
-        ],
-      },
-    ];
-    const [entry] = await h.client.listWorktrees({ hostId: "new" });
+    h.hook.call = async () => ({
+      unread: [],
+      entries: [
+        {
+          projectId: "p1",
+          projectName: "app",
+          worktreeId: "/srv/app",
+          name: "app",
+          branch: "main",
+          path: "/srv/app",
+          isMainWorktree: true,
+          modifiedCount: null,
+          lastActivityAt: null,
+          observed: { band: "needs-you", agentState: "waiting" },
+          runs: [
+            { terminalId: "t2", band: "needs-you", agentState: "waiting", extra: "dropped" },
+            { terminalId: "t1", band: "running", agentState: "working" },
+          ],
+        },
+      ],
+    });
+    const {
+      entries: [entry],
+    } = await h.client.listWorktrees({ hostId: "new" });
     expect(entry?.runs).toEqual([
       { terminalId: "t2", band: "needs-you", agentState: "waiting" },
       { terminalId: "t1", band: "running", agentState: "working" },

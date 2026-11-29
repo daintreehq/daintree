@@ -55,7 +55,7 @@ describe("with no host added", () => {
       local: {
         listFleetTargets: async () => ({ targets: [], complete: true }),
         submitFleet: async () => {},
-        listWorktrees: async () => [],
+        listWorktrees: async () => ({ entries: [], unread: [] }),
       },
     });
     client.start();

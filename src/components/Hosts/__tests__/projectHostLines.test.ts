@@ -21,6 +21,7 @@ function projectHost(row: Partial<HostMenuRow> = {}, rest: Partial<ProjectHost> 
     presence: "has",
     projectIds: ["p"],
     entries: null,
+    unread: [],
     readFailed: false,
     ...rest,
   };
@@ -153,6 +154,68 @@ describe("hostRowTooltip", () => {
     expect(hostRowTooltip(host, null, "Cmd", NOW).lines).toEqual([
       "Couldn't read this host's worktrees",
     ]);
+  });
+
+  it("counts the agents observed in a checkout it couldn't read, beside saying so", () => {
+    const unread = [
+      {
+        projectId: "p",
+        projectName: "daintree",
+        observed: [
+          { band: "running" as const, count: 8 },
+          { band: "done" as const, count: 1 },
+        ],
+      },
+    ];
+    const host = projectHost({}, { entries: [], unread });
+    const summary = summarizeHostProject([], unread);
+    expect(summary.counts.running).toBe(8);
+    expect(summary.worktreeCount).toBe(0);
+    expect(hostRowStatus(host, summary)).toEqual({ kind: "counts", note: "Couldn't read" });
+    expect(hostRowLabel(host, summary)).toBe(
+      "studio-01: 8 working, 1 finished (observed), couldn't read its worktrees"
+    );
+    expect(hostRowTooltip(host, summary, "Cmd", NOW).lines).toEqual([
+      "8 working · 1 finished (observed)",
+      "Couldn't read its worktrees",
+    ]);
+  });
+
+  it("adds a checkout it couldn't read to the worktrees another checkout listed", () => {
+    const unread = [
+      {
+        projectId: "p2",
+        projectName: "daintree",
+        observed: [{ band: "running" as const, count: 6 }],
+      },
+    ];
+    const host = projectHost({}, { projectIds: ["p", "p2"], entries, unread });
+    const summary = summarizeHostProject(entries, unread);
+    expect(summary.counts).toEqual({ asking: 1, quiet: 0, review: 0, running: 7 });
+    expect(hostRowTooltip(host, summary, "Cmd", NOW).lines).toEqual([
+      "1 waiting · 7 working · 1 finished (observed)",
+      "2 worktrees in 2 checkouts · active 4 minutes ago · couldn't read 1 checkout",
+    ]);
+  });
+
+  it("says a project it couldn't read with only settled agents couldn't be read, rather than quiet", () => {
+    const unread = [
+      { projectId: "p", projectName: "daintree", observed: [{ band: "done" as const, count: 2 }] },
+    ];
+    const host = projectHost({}, { entries: [], unread });
+    const summary = summarizeHostProject([], unread);
+    expect(hostRowStatus(host, summary)).toEqual({ kind: "note", text: "Couldn't read" });
+    expect(hostRowLabel(host, summary)).toBe(
+      "studio-01: 2 finished (observed), couldn't read its worktrees"
+    );
+  });
+
+  it("keeps a project with genuinely no worktrees quiet", () => {
+    const host = projectHost({}, { entries: [] });
+    expect(hostRowStatus(host, summarizeHostProject([]))).toEqual({
+      kind: "quiet",
+      text: "No worktrees",
+    });
   });
 
   it("says a host is being checked while its answer is out", () => {

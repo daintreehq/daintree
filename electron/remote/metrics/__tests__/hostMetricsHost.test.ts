@@ -125,7 +125,7 @@ function deps(overrides: Partial<MetricsHostDeps> = {}): MetricsHostDeps & {
     loop: { subscribe: () => () => {}, latest: () => null },
     listFleetTargets: async () => ({ targets: [], complete: true }),
     submitFleet: async () => {},
-    listWorktrees: async () => [],
+    listWorktrees: async () => ({ entries: [], unread: [] }),
     onWorktreesMaybeChanged: () => () => {},
     onProjectsChanged: () => () => {},
     restartTerminals: async () => ({
@@ -635,6 +635,40 @@ describe("installHostMetricsHostWith", () => {
     dispose();
   });
 
+  it("tells a Shell which projects it couldn't read, and an older Shell only the worktrees", async () => {
+    const server = new FakeServer();
+    const entry: HostWorktreeEntry = {
+      hostId: "local",
+      projectId: "p1",
+      projectName: "app",
+      worktreeId: "/srv/app",
+      name: "app",
+      branch: "main",
+      path: "/srv/app",
+      isMainWorktree: true,
+      modifiedCount: null,
+      lastActivityAt: null,
+      observed: null,
+      runs: [],
+    };
+    const unread = [
+      { projectId: "p2", projectName: "site", observed: [{ band: "running" as const, count: 8 }] },
+    ];
+    const dispose = installHostMetricsHostWith(
+      server,
+      deps({ listWorktrees: async () => ({ entries: [entry], unread }) })
+    );
+    const p = await pair();
+    server.attach(p.host, "shell");
+    const { hostId: _hostId, ...listed } = entry;
+    expect(await p.client.call(MetricsLinkMethod.LIST_WORKTREE_REPORT, null)).toEqual({
+      entries: [listed],
+      unread,
+    });
+    expect(await p.client.call(MetricsLinkMethod.LIST_WORKTREES, null)).toEqual([listed]);
+    dispose();
+  });
+
   it("tells every Shell once per burst of changes to what its worktree list shows", async () => {
     const server = new FakeServer();
     const entry: HostWorktreeEntry = {
@@ -655,7 +689,7 @@ describe("installHostMetricsHostWith", () => {
     const dispose = installHostMetricsHostWith(
       server,
       deps({
-        listWorktrees: async () => current,
+        listWorktrees: async () => ({ entries: current, unread: [] }),
         onWorktreesMaybeChanged: (listener) => {
           poke = listener;
           return () => (poke = () => {});
@@ -696,7 +730,7 @@ describe("installHostMetricsHostWith", () => {
     const dispose = installHostMetricsHostWith(
       server,
       deps({
-        listWorktrees: async () => [],
+        listWorktrees: async () => ({ entries: [], unread: [] }),
         onWorktreesMaybeChanged: (listener) => {
           worktreesChanged = listener;
           return () => (worktreesChanged = () => {});
@@ -748,7 +782,7 @@ describe("installHostMetricsHostWith", () => {
           },
           latest: () => null,
         },
-        listWorktrees: async () => current,
+        listWorktrees: async () => ({ entries: current, unread: [] }),
         worktreesChangedDelayMs: 5,
       })
     );

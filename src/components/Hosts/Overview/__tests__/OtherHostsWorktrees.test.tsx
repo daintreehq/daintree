@@ -2,7 +2,7 @@
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { HostListEntry } from "@shared/types/remoteHosts";
-import type { HostWorktreeEntry } from "@shared/types/ipc/hostMetrics";
+import type { HostWorktreeEntry, HostWorktreeReport } from "@shared/types/ipc/hostMetrics";
 import { HANDSHAKE, makeSummary } from "./fixtures";
 
 const { hostList, switchToHost } = vi.hoisted(() => ({
@@ -57,8 +57,11 @@ const worktree: HostWorktreeEntry = {
   observed: null,
 };
 
-const listWorktrees = vi.fn(async ({ hostId }: { hostId: string }) =>
-  hostId === "studio-01" ? [worktree] : []
+const listWorktrees = vi.fn(
+  async ({ hostId }: { hostId: string }): Promise<HostWorktreeReport> => ({
+    entries: hostId === "studio-01" ? [worktree] : [],
+    unread: [],
+  })
 );
 
 beforeEach(() => {
@@ -100,16 +103,19 @@ describe("OtherHostsWorktrees", () => {
   });
 
   it("focuses the most urgent agent's terminal, and lands on the worktree without runs", async () => {
-    listWorktrees.mockResolvedValueOnce([
-      {
-        ...worktree,
-        runs: [
-          { band: "needs-you", agentState: "waiting", terminalId: "t-urgent" },
-          { band: "running", agentState: "working", terminalId: "t-other" },
-        ],
-      },
-      { ...worktree, worktreeId: "/srv/other", runs: [] },
-    ]);
+    listWorktrees.mockResolvedValueOnce({
+      entries: [
+        {
+          ...worktree,
+          runs: [
+            { band: "needs-you", agentState: "waiting", terminalId: "t-urgent" },
+            { band: "running", agentState: "working", terminalId: "t-other" },
+          ],
+        },
+        { ...worktree, worktreeId: "/srv/other", runs: [] },
+      ],
+      unread: [],
+    });
     render(<OtherHostsWorktrees onNavigate={() => {}} />);
     await act(async () => {
       fireEvent.click(screen.getByRole("button", { name: "All hosts" }));
@@ -123,6 +129,22 @@ describe("OtherHostsWorktrees", () => {
     expect(switchToHost).toHaveBeenLastCalledWith("studio-01", false, "p-remote", {
       focusIntent: { intent: "focus-worktree", worktreeId: "/srv/other" },
     });
+  });
+
+  it("names a project whose worktrees the host couldn't read, never as no open projects", async () => {
+    listWorktrees.mockResolvedValueOnce({
+      entries: [],
+      unread: [
+        { projectId: "p-remote", projectName: "helios", observed: [{ band: "running", count: 8 }] },
+      ],
+    });
+    render(<OtherHostsWorktrees onNavigate={() => {}} />);
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "All hosts" }));
+    });
+    expect(await screen.findByText("Couldn't read helios's worktrees")).toBeTruthy();
+    expect(screen.queryByText("No open projects")).toBeNull();
+    expect(screen.queryAllByTestId("other-host-worktree-row")).toHaveLength(0);
   });
 
   it("renders nothing without another host", () => {
