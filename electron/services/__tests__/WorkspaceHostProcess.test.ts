@@ -2192,7 +2192,16 @@ describe("WorkspaceHostProcess heartbeat kills under memory pressure (#18295)", 
     mockChildren.length = 0;
     loggerCalls.length = 0;
     appMock.removeAllListeners();
-    forkMock.mockImplementation(() => new MockUtilityChild());
+    // Hosts disposed by earlier suites keep real 1.5s dispose backstops that
+    // SIGKILL their pid-42 children after those tests end. On a slow runner
+    // they land here, so each child gets its own pid and only kills sent to it
+    // are counted.
+    let nextPid = 10_000;
+    forkMock.mockImplementation(() => {
+      const child = new MockUtilityChild();
+      child.pid = nextPid++;
+      return child;
+    });
     vi.useFakeTimers({
       toFake: [
         "setTimeout",
@@ -2240,12 +2249,11 @@ describe("WorkspaceHostProcess heartbeat kills under memory pressure (#18295)", 
     const hangUntilWatchdogKill = async (beforeKill?: () => void) => {
       const child = mockChildren[mockChildren.length - 1] as MockUtilityChild;
       child.emit("message", { type: "ready" });
-      const killsBefore = killSpy.mock.calls.length;
+      const killsOfChild = () => killSpy.mock.calls.filter(([pid]: unknown[]) => pid === child.pid);
       await vi.advanceTimersByTimeAsync(3 * HEALTH_CHECK_MS);
       beforeKill?.();
       await vi.advanceTimersByTimeAsync(HEALTH_CHECK_MS);
-      expect(killSpy.mock.calls.length).toBe(killsBefore + 1);
-      expect(killSpy).toHaveBeenLastCalledWith(child.pid, "SIGKILL");
+      expect(killsOfChild()).toEqual([[child.pid, "SIGKILL"]]);
       child.emit("exit", 0);
       appMock.emit(
         "child-process-gone",
@@ -2683,7 +2691,7 @@ describe("WorkspaceHostProcess heartbeat kills under memory pressure (#18295)", 
     child.emit("message", { type: "ready" });
     t.underPressure();
     await vi.advanceTimersByTimeAsync(4 * HEALTH_CHECK_MS);
-    expect(killSpy).toHaveBeenCalled();
+    expect(killSpy).toHaveBeenCalledWith(child.pid, "SIGKILL");
     expect((t.host as any).watchdogKill).toBeNull();
 
     t.host.dispose();
