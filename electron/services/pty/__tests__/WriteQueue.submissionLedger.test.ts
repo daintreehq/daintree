@@ -142,7 +142,7 @@ describe("WriteQueue submission ledger", () => {
           ctx.noteEnterHold?.("withdrawn");
           return;
         }
-        ctx.markEnterHeld?.("selector");
+        ctx.markEnterHeld?.(text === "completed" ? "output-during-read" : "selector");
         if (text === "completed") ctx.markPtyWritten();
       });
       const wq = new WriteQueue(h.options);
@@ -156,7 +156,7 @@ describe("WriteQueue submission ledger", () => {
         undefined,
         undefined,
         undefined,
-        true
+        {}
       );
       wq.submit("withdrawn", "tok-withdrawn", undefined, () => true);
       await vi.runAllTimersAsync();
@@ -170,7 +170,7 @@ describe("WriteQueue submission ledger", () => {
         token: "tok-completed",
         phase: "pty_written",
         at: expect.any(Number),
-        enterHeldBy: "selector",
+        enterHeldBy: "output-during-read",
       });
       // A withdrawal names its cause without making the stop `enter`.
       expect(wq.getSubmission("tok-withdrawn")).toEqual({
@@ -181,15 +181,35 @@ describe("WriteQueue submission ledger", () => {
       });
     });
 
+    it("dates a line that may complete a held Enter from when it was queued, not when it ran (#18300)", async () => {
+      const h = makeHarness();
+      h.performSubmit.mockImplementation(async (text) => {
+        if (text === "slow") await new Promise((resolve) => setTimeout(resolve, 7_000));
+      });
+      const wq = new WriteQueue(h.options);
+      const queuedAt = Date.now();
+
+      wq.submit("slow", "tok-0");
+      wq.submit("notice", "tok-1", undefined, () => true, undefined, undefined, undefined, {});
+      await vi.runAllTimersAsync();
+
+      expect(h.performSubmit.mock.calls[1]?.[1]).toMatchObject({
+        completesHeldEnter: { queuedAt },
+      });
+      expect(Date.now() - queuedAt).toBeGreaterThanOrEqual(7_000);
+    });
+
     it("asks performSubmit to complete a held Enter only for a line that opted in (#18300)", async () => {
       const h = makeHarness();
       const wq = new WriteQueue(h.options);
 
-      wq.submit("notice", "tok-1", undefined, () => true, undefined, undefined, undefined, true);
+      wq.submit("notice", "tok-1", undefined, () => true, undefined, undefined, undefined, {});
       wq.submit("exact", "tok-2", undefined, () => true);
       await vi.runAllTimersAsync();
 
-      expect(h.performSubmit.mock.calls[0]?.[1]).toMatchObject({ completesHeldEnter: true });
+      expect(h.performSubmit.mock.calls[0]?.[1]).toMatchObject({
+        completesHeldEnter: { queuedAt: expect.any(Number) },
+      });
       expect(h.performSubmit.mock.calls[1]?.[1]).not.toHaveProperty("completesHeldEnter");
     });
 

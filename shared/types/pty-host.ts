@@ -1704,6 +1704,10 @@ export type TerminalSubmitStatusState = "slow" | "stalled" | "settled" | "failed
  * {@link ExactPromptGuard} is the strict check without that allowance, for
  * the run the line was meant for.
  *
+ * `settled-prompt-notice` (#18300) is `settled-prompt` for a notice line: an
+ * Enter a screen check held is still written once a quiet screen shows the
+ * body alone in the composer, with nothing written to the pty since it.
+ *
  * `no-choice-dialog` (#16209) is a caller's own prompt, sent as an unguarded
  * line is, refused only while the terminal's agent is observed waiting on a
  * choice dialog (`isAtChoiceDialog`), when it reaches the lane as well as when
@@ -1711,7 +1715,11 @@ export type TerminalSubmitStatusState = "slow" | "stalled" | "settled" | "failed
  * as before.
  */
 export type TerminalSubmitGuard =
-  "settled-prompt" | "settled-prompt-strict" | "no-choice-dialog" | ExactPromptGuard;
+  | "settled-prompt"
+  | "settled-prompt-notice"
+  | "settled-prompt-strict"
+  | "no-choice-dialog"
+  | ExactPromptGuard;
 
 /**
  * `settled-prompt-exact` (#16015): only an agent waiting at its own prompt,

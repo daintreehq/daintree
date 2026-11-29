@@ -454,7 +454,7 @@ describe("TerminalNotifyService", () => {
       // A notice is nobody's prompt, so it never becomes the pane's first one (#15521).
       expect(h.client.submitted[0]).toMatchObject({
         id: OWN,
-        guard: "settled-prompt",
+        guard: "settled-prompt-notice",
         promptAsWritten: null,
       });
       expect(h.client.submitted[0].text).toBe(
@@ -872,7 +872,7 @@ describe("TerminalNotifyService", () => {
       await flushNotice();
 
       expect(h.client.submitted).toHaveLength(1);
-      expect(h.client.submitted[0]).toMatchObject({ id: OWN, guard: "settled-prompt" });
+      expect(h.client.submitted[0]).toMatchObject({ id: OWN, guard: "settled-prompt-notice" });
     });
 
     it("still holds a working pane whose CLI is not known to queue input", async () => {
@@ -2524,52 +2524,106 @@ describe("lane wakes (#13333)", () => {
       expect.objectContaining({
         id: OWN,
         text: RETIRED_LINE,
-        guard: "settled-prompt",
+        guard: "settled-prompt-notice",
       }),
     ]);
     expect(w.reserved).toEqual(["task-1"]);
     expect(w.outcomes).toEqual([{ kind: "delivered" }]);
   });
 
-  it("follows a line whose held Enter the host completes, and records its wake delivered (#18300)", async () => {
-    const h = setup();
-    const w = fakeWake();
-    h.service.enqueueWake(PANE, PROJECT, w.wake);
-    h.client.linePhase = "writing";
-    await flushWake();
-    expect(h.client.submitted).toHaveLength(1);
-    const token = h.client.submitted[0].token!;
-    // The host holds the line on its lane while it looks for the body alone on screen.
-    await vi.advanceTimersByTimeAsync(5_000);
-    expect(w.outcomes).toEqual([]);
+  describe("a notice line whose Enter the host held (#18300)", () => {
+    /** A line out on the host, its record `writing` until a test says otherwise. */
+    async function heldLine() {
+      const h = setup();
+      const first = fakeWake("task-1");
+      h.service.enqueueWake(PANE, PROJECT, first.wake);
+      h.client.linePhase = "writing";
+      await flushWake();
+      expect(h.client.submitted).toHaveLength(1);
+      const token = h.client.submitted[0].token!;
+      return { h, first, token };
+    }
 
-    h.client.records.set(token, { phase: "pty_written", at: Date.now(), enterHeldBy: "selector" });
-    await vi.advanceTimersByTimeAsync(10_000);
-    expect(w.outcomes).toEqual([{ kind: "delivered" }]);
-    expect(h.client.submitted).toHaveLength(1);
-    expect(h.client.withdrawn).toEqual([]);
-  });
+    /** Whether another wake's line goes out. */
+    async function nextLineGoes(h: ReturnType<typeof setup>): Promise<boolean> {
+      const second = fakeWake("task-2");
+      h.service.enqueueWake(PANE, PROJECT, second.wake);
+      await flushWake();
+      return h.client.submitted.length > 1;
+    }
 
-  it("waits for the turn a held line's late Enter starts, not one that ended while it was held (#18300)", async () => {
-    const h = setup();
-    const first = fakeWake("task-1");
-    h.service.enqueueWake(PANE, PROJECT, first.wake);
-    h.client.linePhase = "writing";
-    await flushWake();
-    expect(h.client.submitted).toHaveLength(1);
-    const token = h.client.submitted[0].token!;
+    it("follows the line through its wait, and records its wake delivered once written", async () => {
+      const { h, first, token } = await heldLine();
+      // Past the 10 s look, still on the host's lane.
+      await vi.advanceTimersByTimeAsync(15_000);
+      expect(first.outcomes).toEqual([]);
+      h.client.records.set(token, {
+        phase: "pty_written",
+        at: Date.now(),
+        enterHeldBy: "selector",
+      });
+      await vi.advanceTimersByTimeAsync(15_000);
 
-    // A turn ends while the host holds the line's Enter.
-    h.settle(OWN);
-    h.client.records.set(token, { phase: "pty_written", at: Date.now(), enterHeldBy: "selector" });
-    await vi.advanceTimersByTimeAsync(10_000);
-    expect(first.outcomes).toEqual([{ kind: "delivered" }]);
-    expect(h.service.getPaneState(OWN)?.delivery.status).toBe("outstanding");
+      expect(first.outcomes).toEqual([{ kind: "delivered" }]);
+      expect(h.client.withdrawn).toEqual([]);
+    });
 
-    const second = fakeWake("task-2");
-    h.service.enqueueWake(PANE, PROJECT, second.wake);
-    await flushWake();
-    expect(h.client.submitted).toHaveLength(1);
+    it("waits for the turn the late Enter starts, not one that ended before it", async () => {
+      const { h, first, token } = await heldLine();
+      h.settle(OWN);
+      await vi.advanceTimersByTimeAsync(2_000);
+      h.client.records.set(token, {
+        phase: "pty_written",
+        at: Date.now(),
+        enterHeldBy: "selector",
+      });
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(first.outcomes).toEqual([{ kind: "delivered" }]);
+      expect(h.service.getPaneState(OWN)?.delivery.status).toBe("outstanding");
+
+      expect(await nextLineGoes(h)).toBe(false);
+    });
+
+    it("counts a turn that ended after the late Enter, seen before the line was confirmed", async () => {
+      const { h, token } = await heldLine();
+      h.client.records.set(token, {
+        phase: "pty_written",
+        at: Date.now(),
+        enterHeldBy: "selector",
+      });
+      await vi.advanceTimersByTimeAsync(10);
+      h.settle(OWN);
+      await vi.advanceTimersByTimeAsync(10_000);
+
+      expect(h.service.getPaneState(OWN)?.delivery.status).not.toBe("outstanding");
+      expect(await nextLineGoes(h)).toBe(true);
+    });
+
+    it("keeps a held notice line failed when the only turn that ended did so while it was held", async () => {
+      const h = setup();
+      h.client.linePhase = "writing";
+      await h.service.whenIdle(PANE, { terminalId: "t-a" });
+      h.settle("t-a");
+      await flushNotice();
+      expect(h.client.submitted).toHaveLength(1);
+      const token = h.client.submitted[0].token!;
+      h.settle(OWN);
+      await vi.advanceTimersByTimeAsync(2_000);
+      h.client.records.set(token, {
+        phase: "cancelled",
+        at: Date.now(),
+        cancelledAt: "enter",
+        enterHeldBy: "selector",
+      });
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(h.service.getPaneState(OWN)).toMatchObject({ delivery: { status: "failed" } });
+
+      // The body may still be in the composer: the next notice waits for a turn.
+      await h.service.whenIdle(PANE, { terminalId: "t-b" });
+      h.settle("t-b");
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(h.client.submitted).toHaveLength(1);
+    });
   });
 
   it("types an approval line once, however many times the user allowed it (#14995)", async () => {
@@ -2593,7 +2647,7 @@ describe("lane wakes (#13333)", () => {
       expect.objectContaining({
         id: OWN,
         text: formatAssistantApprovalLine(approval),
-        guard: "settled-prompt",
+        guard: "settled-prompt-notice",
       }),
     ]);
     grantCache.dispose();
@@ -2943,7 +2997,7 @@ describe("wake scopes (#15999)", () => {
 
     await flushWake();
     expect(h.client.submitted).toEqual([
-      expect.objectContaining({ id: OWN, text: RETIRED_LINE, guard: "settled-prompt" }),
+      expect.objectContaining({ id: OWN, text: RETIRED_LINE, guard: "settled-prompt-notice" }),
     ]);
     expect(scoped.outcomes).toEqual([{ kind: "delivered" }]);
   });
@@ -3535,7 +3589,7 @@ describe("decision wakes (#16015)", () => {
 
     await flushWake();
     expect(h.client.submitted).toEqual([
-      expect.objectContaining({ text: RETIRED_LINE, guard: "settled-prompt" }),
+      expect.objectContaining({ text: RETIRED_LINE, guard: "settled-prompt-notice" }),
     ]);
     expect(other.outcomes).toEqual([{ kind: "delivered" }]);
     expect(decision.outcomes).toEqual([{ outcome: { kind: "held", reason: "working" } }]);

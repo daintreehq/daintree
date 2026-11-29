@@ -1442,7 +1442,8 @@ export class TerminalProcess {
     imagePaths?: readonly string[],
     firstPrompt?: FirstPromptCandidate,
     handbackInstruction?: "run",
-    promptOwner?: string
+    promptOwner?: string,
+    readsPaused?: () => boolean
   ): void {
     const tracker =
       handbackCode !== undefined ? this.ensureHandbackTracker() : this.terminalInfo.handbackTracker;
@@ -1466,7 +1467,7 @@ export class TerminalProcess {
         });
       }
     };
-    this.inputController.submit(text, token, onPtyWritten, guard, imagePaths);
+    this.inputController.submit(text, token, onPtyWritten, guard, imagePaths, readsPaused);
   }
 
   private startSubmissionCapture(token: string, text: string): void {

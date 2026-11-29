@@ -1268,12 +1268,7 @@ describe("TerminalProcess screen read before a guarded Enter (#17984)", () => {
     return terminal;
   }
 
-  /**
-   * A notice line's held Enter waits up to 20 s for proof it may still be
-   * written (#18300); none of these screens gives it, so its hold stands.
-   */
-  async function expectHeld(terminal: TerminalProcess): Promise<void> {
-    await vi.advanceTimersByTimeAsync(21_000);
+  function expectHeld(terminal: TerminalProcess): void {
     expect(written()).toEqual(["wake"]);
     expect(terminal.getSubmission("tok-1")).toMatchObject({
       phase: "cancelled",
@@ -1292,7 +1287,7 @@ describe("TerminalProcess screen read before a guarded Enter (#17984)", () => {
 
       // The published reading never caught up with the dialog.
       expect(info(terminal)).toMatchObject({ agentState: "waiting", waitingReason: "prompt" });
-      await expectHeld(terminal);
+      expectHeld(terminal);
     }
   );
 
@@ -1303,7 +1298,7 @@ describe("TerminalProcess screen read before a guarded Enter (#17984)", () => {
     ptyOutput!(CLEAR + PERMISSION_DIALOG);
     await vi.advanceTimersByTimeAsync(3_000);
 
-    await expectHeld(terminal);
+    expectHeld(terminal);
   });
 
   it("holds a guarded bare Enter at a dialog, leaving nothing typed", async () => {
@@ -1371,7 +1366,7 @@ describe("TerminalProcess screen read before a guarded Enter (#17984)", () => {
     ptyOutput!(CLEAR + ["⏺ Done.", RULE, "❯ wake", RULE, " ❯ 1. Allow", "   2. Deny"].join("\r\n"));
     await vi.advanceTimersByTimeAsync(3_000);
 
-    await expectHeld(terminal);
+    expectHeld(terminal);
   });
 
   it.each<[string, (terminal: TerminalProcess) => void]>([
@@ -1453,7 +1448,7 @@ describe("TerminalProcess screen read before a guarded Enter (#17984)", () => {
     arrange(terminal);
     await vi.advanceTimersByTimeAsync(3_000);
 
-    await expectHeld(terminal);
+    expectHeld(terminal);
   });
 
   it("holds the Enter when the read takes too long, and ignores its late answer", async () => {
@@ -1467,7 +1462,7 @@ describe("TerminalProcess screen read before a guarded Enter (#17984)", () => {
     expect(terminal.getSubmission("tok-1")).toMatchObject({ phase: "writing" });
     await vi.advanceTimersByTimeAsync(150);
 
-    await expectHeld(terminal);
+    expectHeld(terminal);
     expect(terminal.hasPendingSubmission()).toBe(false);
     answer({ data: "", cols: 80, rows: 24 });
     await vi.advanceTimersByTimeAsync(1_000);
@@ -1526,9 +1521,12 @@ describe("TerminalProcess screen read before a guarded Enter (#17984)", () => {
   });
 
   describe("a notice line whose Enter a screen check held (#18300)", () => {
+    const NOTICE: TerminalSubmitGuard = "settled-prompt-notice";
     /** Claude Code at its prompt, its composer holding `composer`. */
     const prompt = (composer: string) =>
       CLEAR + ["⏺ Done.", RULE, `❯ ${composer}`, RULE, "  ? for shortcuts"].join("\r\n");
+
+    let reads: ReturnType<typeof failFirstRead>;
 
     /** The first screen read comes back empty; later ones read the mirror. */
     function failFirstRead(terminal: TerminalProcess) {
@@ -1542,8 +1540,8 @@ describe("TerminalProcess screen read before a guarded Enter (#17984)", () => {
 
     /** A notice line held at its Enter by a failed read, its body on screen. */
     async function heldByFailedRead(): Promise<TerminalProcess> {
-      const terminal = submitGuarded();
-      failFirstRead(terminal);
+      const terminal = submitGuarded(NOTICE);
+      reads = failFirstRead(terminal);
       ptyOutput!(prompt("wake"));
       await vi.advanceTimersByTimeAsync(enterDelayOf(terminal) + 10);
       expect(written()).toEqual(["wake"]);
@@ -1571,6 +1569,8 @@ describe("TerminalProcess screen read before a guarded Enter (#17984)", () => {
         await vi.advanceTimersByTimeAsync(500);
       }
       expect(written()).toEqual(["wake"]);
+      // Only the read that held the Enter: none for proof while output ran.
+      expect(reads).toHaveBeenCalledTimes(1);
       await vi.advanceTimersByTimeAsync(3_000);
 
       expect(written()).toEqual(["wake", "\r"]);
@@ -1596,7 +1596,7 @@ describe("TerminalProcess screen read before a guarded Enter (#17984)", () => {
     });
 
     it("types nothing into a dialog, and completes the line once the dialog closes onto its body", async () => {
-      const terminal = submitGuarded();
+      const terminal = submitGuarded(NOTICE);
       ptyOutput!(CLEAR + PERMISSION_DIALOG);
       await vi.advanceTimersByTimeAsync(10_000);
       expect(written()).toEqual(["wake"]);
@@ -1615,20 +1615,31 @@ describe("TerminalProcess screen read before a guarded Enter (#17984)", () => {
     it.each<[string, string]>([
       ["other text", "wake and something else"],
       ["an empty composer", ""],
-    ])("leaves the line a draft when the dialog closes onto %s", async (_label, composer) => {
-      const terminal = submitGuarded();
-      ptyOutput!(CLEAR + PERMISSION_DIALOG);
-      await vi.advanceTimersByTimeAsync(5_000);
-      ptyOutput!(prompt(composer));
-      await vi.advanceTimersByTimeAsync(30_000);
+    ])(
+      "leaves the line a draft when the dialog closes onto %s, typing no Enter",
+      async (_label, composer) => {
+        const terminal = submitGuarded(NOTICE);
+        const read = vi.spyOn(analysisOf(terminal), "serializeScreen");
+        ptyOutput!(CLEAR + PERMISSION_DIALOG);
+        await vi.advanceTimersByTimeAsync(5_000);
+        expect(terminal.getSubmission("tok-1")).toMatchObject({ phase: "writing" });
+        const before = read.mock.calls.length;
+        ptyOutput!(prompt(composer));
+        // The agent published a settle while the line waited.
+        info(terminal).lastStateChange = Date.now();
+        await vi.advanceTimersByTimeAsync(30_000);
 
-      expect(written()).toEqual(["wake"]);
-      expect(terminal.getSubmission("tok-1")).toMatchObject({
-        phase: "cancelled",
-        cancelledAt: "enter",
-        enterHeldBy: "selector",
-      });
-    });
+        expect(read.mock.calls.length).toBeGreaterThan(before);
+        expect(written()).toEqual(["wake"]);
+        // Its body stays a draft to the next guarded line, that settle notwithstanding.
+        expect(info(terminal).lastTypedInputAt).toBeGreaterThan(info(terminal).lastStateChange!);
+        expect(terminal.getSubmission("tok-1")).toMatchObject({
+          phase: "cancelled",
+          cancelledAt: "enter",
+          enterHeldBy: "selector",
+        });
+      }
+    );
 
     it("never completes a line withdrawn while it waits", async () => {
       const terminal = await heldByFailedRead();
@@ -1659,16 +1670,126 @@ describe("TerminalProcess screen read before a guarded Enter (#17984)", () => {
         const terminal = createTerminal();
         settleAtPrompt(terminal, Date.now() - 5_000);
         failFirstRead(terminal);
-        terminal.submit(body, "tok-1", undefined, "settled-prompt");
+        terminal.submit(body, "tok-1", undefined, NOTICE);
         ptyOutput!(prompt(placeholder));
         await vi.advanceTimersByTimeAsync(30_000);
 
-        expect(written().at(-1) === "\r").toBe(completes);
+        const paste = `\x1b[200~${body.replace(/\n/g, "\r")}\x1b[201~`;
+        expect(written()).toEqual(completes ? [paste, "\r"] : [paste]);
         expect(terminal.getSubmission("tok-1")).toMatchObject({
           phase: completes ? "pty_written" : "cancelled",
         });
       }
     );
+
+    it("completes a line held by output during its read once the output stops", async () => {
+      const terminal = submitGuarded(NOTICE);
+      const analysis = analysisOf(terminal);
+      const read = analysis.serializeScreen.bind(analysis);
+      let calls = 0;
+      vi.spyOn(analysis, "serializeScreen").mockImplementation(async () => {
+        const screen = await read();
+        if (calls++ === 0) ptyOutput!("\x1b[1;1H.");
+        return screen;
+      });
+      ptyOutput!(prompt("wake"));
+      await vi.advanceTimersByTimeAsync(5_000);
+
+      expect(written()).toEqual(["wake", "\r"]);
+      expect(terminal.getSubmission("tok-1")).toMatchObject({
+        phase: "pty_written",
+        enterHeldBy: "output-during-read",
+      });
+    });
+
+    it.each<[string, (terminal: TerminalProcess) => void]>([
+      ["a key", (terminal) => terminal.write("x")],
+      ["a withdrawal", (terminal) => terminal.withdrawGuardedSubmission("tok-1")],
+      [
+        "another run",
+        (terminal) => {
+          info(terminal).agentIncarnation = (info(terminal).agentIncarnation ?? 0) + 1;
+        },
+      ],
+    ])("writes nothing when %s lands while its proof is read", async (_label, intervene) => {
+      const terminal = submitGuarded(NOTICE);
+      const analysis = analysisOf(terminal);
+      const read = analysis.serializeScreen.bind(analysis);
+      let calls = 0;
+      vi.spyOn(analysis, "serializeScreen").mockImplementation(async () => {
+        calls++;
+        if (calls === 1) return null;
+        const screen = await read();
+        if (calls === 2) intervene(terminal);
+        return screen;
+      });
+      ptyOutput!(prompt("wake"));
+      await vi.advanceTimersByTimeAsync(30_000);
+
+      expect(calls).toBeGreaterThanOrEqual(2);
+      expect(written().filter((data) => data === "\r")).toEqual([]);
+      expect(terminal.getSubmission("tok-1")).toMatchObject({ phase: "cancelled" });
+    });
+
+    it("waits out a turn that ended on a question, and completes once it is a prompt again", async () => {
+      const terminal = await heldByFailedRead();
+      info(terminal).waitingReason = "question";
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(written()).toEqual(["wake"]);
+
+      info(terminal).waitingReason = "prompt";
+      await vi.advanceTimersByTimeAsync(3_000);
+      expect(written()).toEqual(["wake", "\r"]);
+    });
+
+    it("waits while the pty's reads are paused, and completes once they resume", async () => {
+      const terminal = createTerminal();
+      settleAtPrompt(terminal, Date.now() - 5_000);
+      failFirstRead(terminal);
+      let paused = true;
+      terminal.submit(
+        "wake",
+        "tok-1",
+        undefined,
+        NOTICE,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        () => paused
+      );
+      ptyOutput!(prompt("wake"));
+      await vi.advanceTimersByTimeAsync(8_000);
+      expect(written()).toEqual(["wake"]);
+
+      paused = false;
+      await vi.advanceTimersByTimeAsync(3_000);
+      expect(written()).toEqual(["wake", "\r"]);
+    });
+
+    it("gives up 25 s after the line was queued, so its requester reads the outcome", async () => {
+      const terminal = submitGuarded(NOTICE);
+      ptyOutput!(CLEAR + PERMISSION_DIALOG);
+      await vi.advanceTimersByTimeAsync(25_500);
+      expect(terminal.getSubmission("tok-1")).toMatchObject({ phase: "cancelled" });
+
+      ptyOutput!(prompt("wake"));
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(written()).toEqual(["wake"]);
+    });
+
+    it("never completes a plain settled-prompt line", async () => {
+      const terminal = submitGuarded("settled-prompt");
+      failFirstRead(terminal);
+      ptyOutput!(prompt("wake"));
+      await vi.advanceTimersByTimeAsync(30_000);
+
+      expect(written()).toEqual(["wake"]);
+      expect(terminal.getSubmission("tok-1")).toMatchObject({
+        phase: "cancelled",
+        enterHeldBy: "screen-unreadable",
+      });
+    });
 
     it("leaves an exact line's held Enter as it was", async () => {
       const terminal = submitGuarded({ kind: "settled-prompt-exact" });
@@ -1715,10 +1836,10 @@ describe("TerminalProcess screen read before a guarded Enter (#17984)", () => {
       arrange(terminal);
       await vi.advanceTimersByTimeAsync(3_000);
 
-      expect(terminal.getSubmission("tok-1")).toMatchObject({
-        phase: "cancelled",
-        enterHeldBy: cause,
-      });
+      const record = terminal.getSubmission("tok-1");
+      expect(record).toMatchObject({ phase: "cancelled", enterHeldBy: cause });
+      // A withdrawal names its cause without becoming an `enter` stop.
+      if (cause === "withdrawn") expect(record).not.toHaveProperty("cancelledAt");
     });
   });
 });

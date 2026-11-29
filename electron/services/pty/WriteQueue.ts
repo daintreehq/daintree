@@ -71,9 +71,9 @@ export interface SubmitExecutionContext {
   /**
    * Set for a notice line (#18300): an Enter a screen check held may still be
    * written once the screen shows the body alone in the composer, nothing
-   * having been typed since.
+   * having been written to the pty since.
    */
-  completesHeldEnter?: boolean;
+  completesHeldEnter?: HeldEnterCompletion;
   /**
    * Image paths the composer attached, in document order (#12792). Whether
    * they are delivered as attachments is `performSubmit`'s decision.
@@ -84,6 +84,14 @@ export interface SubmitExecutionContext {
    * (#18192): false holds the Enter back, as a selector there does.
    */
   holdsAtScreen?: (serialized: string) => boolean;
+}
+
+/** What a notice line that may complete a held Enter carries (#18300). */
+export interface HeldEnterCompletion {
+  /** When the line was queued: its requester gives up on it a fixed time after. */
+  queuedAt: number;
+  /** True while the PTY's unread bytes may hold what the screen doesn't show yet. */
+  readsPaused?: () => boolean;
 }
 
 /** One queued submission plus the caller's optional correlation token. */
@@ -114,7 +122,7 @@ interface SubmitJob {
    */
   holdsAtEnter?: (screenAtEnter?: string) => boolean;
   /** See {@link SubmitExecutionContext.completesHeldEnter}. */
-  completesHeldEnter?: boolean;
+  completesHeldEnter?: HeldEnterCompletion;
 }
 
 /**
@@ -255,7 +263,7 @@ export class WriteQueue {
     imagePaths?: readonly string[],
     refuse?: () => boolean,
     holdsAtEnter?: (screenAtEnter?: string) => boolean,
-    completesHeldEnter?: boolean
+    completesHeldEnter?: { readsPaused?: () => boolean }
   ): void {
     if (this.disposed) {
       // A tracked submit into a disposed queue is answered rather than
@@ -288,7 +296,9 @@ export class WriteQueue {
       imagePaths,
       ...(refuse !== undefined ? { refuse } : {}),
       ...(holdsAtEnter !== undefined ? { holdsAtEnter } : {}),
-      ...(completesHeldEnter === true ? { completesHeldEnter } : {}),
+      ...(completesHeldEnter !== undefined
+        ? { completesHeldEnter: { ...completesHeldEnter, queuedAt: Date.now() } }
+        : {}),
     });
   }
 
@@ -634,7 +644,9 @@ export class WriteQueue {
                   noteEnterHold: (cause: TerminalEnterHoldCause) => {
                     enterHeldBy = cause;
                   },
-                  ...(next.completesHeldEnter === true ? { completesHeldEnter: true } : {}),
+                  ...(next.completesHeldEnter !== undefined
+                    ? { completesHeldEnter: next.completesHeldEnter }
+                    : {}),
                   ...(next.holdsAtEnter !== undefined
                     ? { holdsAtScreen: (serialized: string) => next.holdsAtEnter!(serialized) }
                     : {}),
@@ -667,7 +679,9 @@ export class WriteQueue {
           // It still surfaces, because the body may already be sitting in the
           // composer with no Enter behind it.
           this.emitSubmitStatus("failed");
-          if (token !== undefined) this.finalizeIfPending(token, "failed");
+          if (token !== undefined) {
+            this.finalizeIfPending(token, "failed", undefined, enterHeldBy);
+          }
           this.options.onWriteError?.(error, { operation: "performSubmit" });
         } finally {
           this.clearSubmitStatusTimer();

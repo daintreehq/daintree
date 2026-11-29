@@ -865,7 +865,15 @@ describe("buildViewlessTerminalStatus submission correlation (#12337)", () => {
     const d = deps([record()], {
       owners,
       submissions: {
-        "t-1": { "tok-1": { token: "tok-1", phase: "cancelled", at: 4242, cancelledAt: "enter" } },
+        "t-1": {
+          "tok-1": {
+            token: "tok-1",
+            phase: "cancelled",
+            at: 4242,
+            cancelledAt: "enter",
+            enterHeldBy: "selector",
+          },
+        },
       },
     });
 

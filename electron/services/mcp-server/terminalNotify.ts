@@ -613,6 +613,8 @@ interface DeliveryState {
   confirmed?: boolean;
   /** The pane finished a turn after the outstanding line was queued. */
   settledSinceDelivery?: boolean;
+  /** When the latest such turn ended, by the pane's own clock (#18300). */
+  settledAt?: number;
   /**
    * The failed line carried a Decisions answer and the host held its Enter
    * (#18157): answers may follow it, as they follow a written line, since each
@@ -2421,6 +2423,7 @@ export class TerminalNotifyService {
         this.settleOutstanding(owner);
       } else {
         delivery.settledSinceDelivery = true;
+        delivery.settledAt = Math.max(delivery.settledAt ?? 0, payload.timestamp);
       }
       return;
     }
@@ -2751,7 +2754,7 @@ export class TerminalNotifyService {
               : { acceptWorking: true as const }),
             ...(decisionsOnly ? { acceptQuestion: true as const } : {}),
           }
-        : "settled-prompt";
+        : "settled-prompt-notice";
     // The host re-checks the gate when the line reaches the lane, and drops
     // its Enter if anyone types before it lands.
     try {
@@ -2836,6 +2839,12 @@ export class TerminalNotifyService {
       // Which check held its Enter, when one did (#18300): a line written
       // after a hold was completed once the screen showed its body alone.
       const heldBy = phase !== undefined ? info?.submission?.enterHeldBy : undefined;
+      // A line the host held may have ended long after a turn that finished
+      // while it waited (#18300): that turn neither took nor submitted it.
+      const settledBeforeEnd = () =>
+        heldBy !== undefined &&
+        info?.submission?.at !== undefined &&
+        (owner.delivery.settledAt ?? 0) < info.submission.at;
       if (phase === "pty_written") {
         logger.info("Notice line written", {
           pane: owner.terminalId,
@@ -2852,9 +2861,8 @@ export class TerminalNotifyService {
         );
         if (owner.delivery.token === token) {
           owner.delivery.confirmed = true;
-          // A turn that ended while the host held the Enter isn't the one the
-          // Enter started (#18300): that one ends later, or the release does.
-          if (heldBy !== undefined) delete owner.delivery.settledSinceDelivery;
+          // The Enter starts a turn of its own: that one ends later, or the release does.
+          if (settledBeforeEnd()) delete owner.delivery.settledSinceDelivery;
           if (owner.delivery.settledSinceDelivery === true) {
             this.settleOutstanding(owner);
             return;
@@ -2914,7 +2922,11 @@ export class TerminalNotifyService {
         // Part of the line may be sitting in the composer, and an unclassified
         // stop looks the same from here. Neither makes sending again safe.
         if (owner.delivery.token === token) {
-          const turnEnded = owner.delivery.settledSinceDelivery === true;
+          // Not a turn that ended while the host still held this line's Enter:
+          // its body was in the composer then, and may be there still (#18300).
+          const turnEnded =
+            owner.delivery.settledSinceDelivery === true &&
+            !(stoppedAt === "enter" && !answersMayFollow && settledBeforeEnd());
           this.failDelivery(owner, phase === "failed" ? "unknown" : phase);
           if (answersMayFollow) owner.delivery.answersMayFollow = true;
           // …unless the pane already finished a turn since the line was queued:
