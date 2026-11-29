@@ -1,6 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const m = vi.hoisted(() => {
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const { EventEmitter } = require("events") as typeof import("events");
   const broker = {
     override: null as ((wcId: number) => unknown) | null,
     setHostOverride: vi.fn((fn: (wcId: number) => unknown) => {
@@ -21,18 +23,29 @@ const m = vi.hoisted(() => {
     brokerPort: vi.fn(() => true),
     closePortsForView: vi.fn(),
   };
-  return {
+  const state = {
     broker,
     workspaceHost: null as unknown,
-    projects: new Map<string, { path: string }>([["p1", { path: "/srv/p1" }]]),
+    hostDown: undefined as string | undefined,
+    projects: new Map<string, { path: string }>([
+      ["p1", { path: "/srv/p1" }],
+      ["p2", { path: "/srv/p2" }],
+    ]),
+    client: null as unknown as InstanceType<typeof EventEmitter> & {
+      getHostForProject(path: string): unknown;
+      getHostDownState(path: string): string | undefined;
+    },
   };
+  state.client = Object.assign(new EventEmitter(), {
+    getHostForProject: (path: string) => (path === "/srv/p1" ? state.workspaceHost : undefined),
+    getHostDownState: (path: string) => (path === "/srv/p1" ? state.hostDown : undefined),
+  });
+  return state;
 });
 
 vi.mock("../../../window/serviceRefs.js", () => ({
   getWorktreePortBrokerRef: () => m.broker,
-  getWorkspaceClientRef: () => ({
-    getHostForProject: (path: string) => (path === "/srv/p1" ? m.workspaceHost : undefined),
-  }),
+  getWorkspaceClientRef: () => m.client,
 }));
 vi.mock("../../../services/ProjectStore.js", () => ({
   projectStore: { getProjectById: (id: string) => m.projects.get(id) ?? null },
@@ -52,13 +65,24 @@ import {
 import type { RemoteStreamEndpoint } from "../../terminal/hostAttach.js";
 import type { WorktreePortHost } from "../../../services/WorktreePortBroker.js";
 import { fakeSession, fakeWebContents } from "../../terminal/__tests__/fakeSession.js";
+import type { LinkSession } from "../../link/session.js";
+import { Lane } from "../../link/frames.js";
+import { InteractiveKind } from "../../link/messages.js";
 
-function fakeEndpoint(endpointId: string): RemoteStreamEndpoint {
+/** What the bridge told the Shell about its workspace host over this session. */
+function hostStates(session: LinkSession): string[] {
+  return (session.post as unknown as ReturnType<typeof vi.fn>).mock.calls
+    .map(([frame]) => (frame as { body: { message: { type?: string; state?: string } } }).body)
+    .filter((body) => body.message.type === "host-state")
+    .map((body) => body.message.state!);
+}
+
+function fakeEndpoint(endpointId: string, projectId = "p1", handle = -5): RemoteStreamEndpoint {
   return {
     endpointId,
     clientEndpointId: endpointId.split(":").at(-1)!,
-    handle: -5,
-    projectId: "p1",
+    handle,
+    projectId,
     isClosed: () => false,
     onClose: () => ({ dispose: () => {} }),
   } as unknown as RemoteStreamEndpoint;
@@ -67,11 +91,14 @@ function fakeEndpoint(endpointId: string): RemoteStreamEndpoint {
 beforeEach(() => {
   vi.useFakeTimers();
   m.workspaceHost = null;
+  m.hostDown = undefined;
   vi.clearAllMocks();
+  m.broker.brokerEndpointPort.mockImplementation(() => true);
 });
 
 afterEach(() => {
   detachWorktreePortBridge("remote:s1:view-11");
+  detachWorktreePortBridge("remote:s1:view-12");
   disposeAllClientWorktreeRelays();
   vi.useRealTimers();
 });
@@ -171,5 +198,83 @@ describe("client worktree port override", () => {
     redeliverClientWorktreePort(wc);
     expect(m.broker.brokerPort).not.toHaveBeenCalled();
     uninstall();
+  });
+});
+
+describe("workspace host state for remote endpoints (#18293)", () => {
+  const announce = (projectId: string, state: string) =>
+    m.client.emit("project-host-state", {
+      projectPath: m.projects.get(projectId)!.path,
+      projectId,
+      state,
+    });
+
+  it("passes a give-up and the recovery to the project's endpoints only", () => {
+    m.workspaceHost = { projectPath: "/srv/p1" };
+    const s1 = fakeSession();
+    const s2 = fakeSession();
+    attachWorktreePortBridge(s1, fakeEndpoint("remote:s1:view-11"), retry);
+    attachWorktreePortBridge(s2, fakeEndpoint("remote:s1:view-12", "p2", -6), retry);
+
+    announce("p1", "recovering");
+    announce("p1", "fatal");
+    announce("p1", "ready");
+    expect(hostStates(s1)).toEqual(["recovering", "fatal", "ready"]);
+    expect(hostStates(s2)).toEqual([]);
+  });
+
+  it("tells an endpoint that attaches while its host is down", () => {
+    m.workspaceHost = { projectPath: "/srv/p1" };
+    m.hostDown = "fatal";
+    const session = fakeSession();
+    attachWorktreePortBridge(session, fakeEndpoint("remote:s1:view-11"), retry);
+    expect(hostStates(session)).toEqual(["fatal"]);
+  });
+
+  it("connects an endpoint whose open retries ran out while its host was down", () => {
+    m.workspaceHost = { projectPath: "/srv/p1" };
+    m.hostDown = "fatal";
+    m.broker.brokerEndpointPort.mockReturnValue(false);
+    const session = fakeSession();
+    attachWorktreePortBridge(session, fakeEndpoint("remote:s1:view-11"), {
+      ...retry,
+      retryAttempts: 2,
+    });
+    vi.advanceTimersByTime(10_000);
+    const attempts = m.broker.brokerEndpointPort.mock.calls.length;
+
+    m.broker.brokerEndpointPort.mockReturnValue(true);
+    m.hostDown = undefined;
+    announce("p1", "ready");
+    expect(m.broker.brokerEndpointPort).toHaveBeenCalledTimes(attempts + 1);
+    expect(m.broker.brokerEndpointPort.mock.calls.at(-1)?.[1]).toBe(-5);
+    expect(hostStates(session)).toEqual(["fatal", "ready"]);
+  });
+
+  it("stops listening once the last endpoint is gone", () => {
+    attachWorktreePortBridge(fakeSession(), fakeEndpoint("remote:s1:view-11"), retry);
+    expect(m.client.listenerCount("project-host-state")).toBe(1);
+    attachWorktreePortBridge(fakeSession(), fakeEndpoint("remote:s1:view-12", "p2", -6), retry);
+    expect(m.client.listenerCount("project-host-state")).toBe(1);
+    detachWorktreePortBridge("remote:s1:view-11");
+    expect(m.client.listenerCount("project-host-state")).toBe(1);
+    detachWorktreePortBridge("remote:s1:view-12");
+    expect(m.client.listenerCount("project-host-state")).toBe(0);
+  });
+
+  it("gives a Shell view the fatal signal a local window gets", () => {
+    const session = fakeSession();
+    const wc = Object.assign(fakeWebContents(11), { send: vi.fn() });
+    attachClientWorktreeRelay(session, wc, "view-11", "studio-01");
+    const onFrame = (session.on as unknown as ReturnType<typeof vi.fn>).mock.calls.find(
+      ([lane, kind]) => lane === Lane.INTERACTIVE && kind === InteractiveKind.WORKTREE_PORT
+    )![2] as (body: { endpointId: string; message: unknown }) => void;
+
+    onFrame({ endpointId: "view-11", message: { type: "host-state", state: "recovering" } });
+    expect(wc.send).not.toHaveBeenCalled();
+    onFrame({ endpointId: "view-12", message: { type: "host-state", state: "fatal" } });
+    expect(wc.send).not.toHaveBeenCalled();
+    onFrame({ endpointId: "view-11", message: { type: "host-state", state: "fatal" } });
+    expect(wc.send).toHaveBeenCalledWith("worktree:host-disconnected", { fatal: true });
   });
 });

@@ -54,6 +54,7 @@ async function setup(projectRoot: string | null = PROJECT_ROOT, mayDrive?: () =>
   const opened: string[] = [];
   let released = 0;
   let closedViews = 0;
+  let fatals = 0;
 
   const bridge: WorktreePortHostBridge = new WorktreePortHostBridge({
     endpointId: "ep-1",
@@ -84,6 +85,9 @@ async function setup(projectRoot: string | null = PROJECT_ROOT, mayDrive?: () =>
       closedViews++;
       renderer?.close();
     },
+    fatal: () => {
+      fatals++;
+    },
   });
   bridge.setProject("project-a");
   cleanups.push(() => {
@@ -103,6 +107,13 @@ async function setup(projectRoot: string | null = PROJECT_ROOT, mayDrive?: () =>
     opened,
     released: () => released,
     closedViews: () => closedViews,
+    fatals: () => fatals,
+    /** The workspace host's replacement comes up and the endpoint is re-brokered to it. */
+    restartWorkspace() {
+      workspace?.close();
+      workspace = new FakePeer();
+      bridge.setPort(workspace.port);
+    },
     /** Post the view a fresh port, as a cached view's reactivation does. */
     redeliver: deliver,
     /** Deliver no port from now on, as when the view is gone or the broker refuses it. */
@@ -510,5 +521,110 @@ describe("worktree requests from a remote endpoint", () => {
       action: "delete-worktree",
       payload: { worktreeId: "/repos/wt", force: true },
     });
+  });
+});
+
+describe("the workspace host going down under a remote view (#18293)", () => {
+  async function snapshotRoundTrip(h: Awaited<ReturnType<typeof setup>>) {
+    const asked = h.workspace().received.length;
+    h.renderer().post({ id: "snap", action: "get-all-states", payload: {} });
+    await waitFor(() => h.workspace().received.length === asked + 1);
+    h.workspace().post({ id: "snap", result: { states: [{ id: "w1" }] } });
+    await waitFor(() => h.renderer().received.some((m) => m.id === "snap"));
+  }
+
+  it("tells the view its workspace host gave up, and gives it a fresh port once it is back", async () => {
+    const h = await setup();
+    await h.connect();
+    const t = tap(h);
+    const firstRenderer = h.renderer();
+
+    h.workspace().close();
+    h.bridge.setHostState("recovering");
+    await waitFor(() => h.closedViews() === 1);
+    expect(h.fatals()).toBe(0);
+    h.bridge.setHostState("fatal");
+    await waitFor(() => h.fatals() === 1);
+
+    // Restarted from the Shell: the replacement loads and the endpoint is re-brokered.
+    h.restartWorkspace();
+    h.bridge.setHostState("ready");
+    await waitFor(() => h.renderer() !== firstRenderer);
+    await snapshotRoundTrip(h);
+    expect(h.renderer().received).toEqual([{ id: "snap", result: { states: [{ id: "w1" }] } }]);
+    expect(t.shellFrames.filter((m) => (m as { type?: unknown }).type === "host-state")).toEqual([
+      { type: "host-state", state: "recovering" },
+      { type: "host-state", state: "fatal" },
+      { type: "host-state", state: "ready" },
+    ]);
+    expect(h.fatals()).toBe(1);
+  });
+
+  it("keeps a transient restart to a lost port, with no fatal signal", async () => {
+    const h = await setup();
+    await h.connect();
+    const firstRenderer = h.renderer();
+
+    h.workspace().close();
+    h.bridge.setHostState("recovering");
+    await waitFor(() => h.closedViews() === 1);
+    h.restartWorkspace();
+    h.bridge.setHostState("ready");
+    await waitFor(() => h.renderer() !== firstRenderer);
+    await snapshotRoundTrip(h);
+    expect(h.fatals()).toBe(0);
+  });
+
+  it("tells a Shell that attaches after the give-up", async () => {
+    const h = await setup();
+    h.bridge.setHostState("fatal");
+    await h.connect();
+    await waitFor(() => h.fatals() === 1);
+    const shown = h.renderer();
+
+    h.restartWorkspace();
+    h.bridge.setHostState("ready");
+    await waitFor(() => h.renderer() !== shown);
+    await snapshotRoundTrip(h);
+  });
+
+  it("does not post a cached view a port when the host comes back", async () => {
+    const h = await setup();
+    await h.connect();
+    const t = tap(h);
+    h.renderer().close();
+    await waitFor(() => t.hostHeard.some(isViewPort(false)));
+    const cached = h.renderer();
+
+    h.bridge.setHostState("recovering");
+    h.restartWorkspace();
+    h.bridge.setHostState("ready");
+    await waitFor(() => t.shellFrames.length === 2);
+    expect(h.renderer()).toBe(cached);
+    expect(h.closedViews()).toBe(0);
+  });
+
+  it("says nothing to the Shell while the host stays up", async () => {
+    const h = await setup();
+    await h.connect();
+    const t = tap(h);
+    h.bridge.setHostState("ready");
+    h.workspace().post(event("worktree-tick"));
+    await waitFor(() => h.renderer().received.length === 1);
+    expect(t.shellFrames).toEqual([event("worktree-tick")]);
+  });
+
+  it("never hands the host-state message to the view as a reply or event", async () => {
+    const h = await setup();
+    await h.connect();
+    h.clientSession().on(Lane.INTERACTIVE, InteractiveKind.WORKTREE_PORT, () => {});
+    h.hostSession().post({
+      lane: Lane.INTERACTIVE,
+      kind: InteractiveKind.WORKTREE_PORT,
+      body: { endpointId: "ep-1", message: { type: "host-state", state: "ready" } },
+    });
+    h.workspace().post(event("worktree-tick"));
+    await waitFor(() => h.renderer().received.length === 1);
+    expect(h.renderer().received).toEqual([event("worktree-tick")]);
   });
 });

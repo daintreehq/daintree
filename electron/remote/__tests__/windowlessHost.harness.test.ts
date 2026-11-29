@@ -1,3 +1,4 @@
+import { EventEmitter } from "node:events";
 import { afterEach, describe, expect, it, vi, beforeEach } from "vitest";
 
 vi.mock("electron", async () => (await import("./harness/fakeElectron.js")).electronMock);
@@ -194,6 +195,7 @@ beforeEach(async () => {
 });
 
 const VIEW_A = 11; // studio-01:proj-1
+const VIEW_B = 12; // studio-01:proj-2
 const TEST_TIMEOUT_MS = 60_000;
 
 let h: RemoteHarness | null = null;
@@ -256,14 +258,30 @@ function gatedWorkspace(r: RemoteHarness) {
     failLoads: true,
     loads: [] as Array<[string, number]>,
     restarts: [] as string[],
+    /** Projects whose workspace host has given up, as the pool records it. */
+    down: new Set<string>(),
   };
+  const announce = (projectPath: string, hostState: string) => {
+    const projectId = [...r.projects].find(([, p]) => p.path === projectPath)![0];
+    events.emit("project-host-state", { projectPath, projectId, state: hostState });
+  };
+  const events = new EventEmitter();
   const client = {
     getHostForProject: (projectPath: string) => {
       const host = loaded.has(projectPath) ? byPath.get(projectPath) : undefined;
       return host
-        ? Object.assign(host, { manualRestart: () => state.restarts.push(projectPath) })
+        ? Object.assign(host, {
+            manualRestart: () => {
+              state.restarts.push(projectPath);
+              if (!state.down.delete(projectPath)) return;
+              // The pool announces the host back once the replacement has
+              // reloaded the project, after its re-broker.
+              queueMicrotask(() => announce(projectPath, "ready"));
+            },
+          })
         : undefined;
     },
+    getHostDownState: (projectPath: string) => (state.down.has(projectPath) ? "fatal" : undefined),
     async loadProject(projectPath: string, residentId: number) {
       state.loads.push([projectPath, residentId]);
       if (state.failLoads) throw new Error("workspace host failed to start");
@@ -273,14 +291,20 @@ function gatedWorkspace(r: RemoteHarness) {
     resumeProject: () => undefined,
     unregisterWindow: () => undefined,
     isWindowAttached: (_residentId: number, projectPath: string) => loaded.has(projectPath),
-    on: () => undefined,
-    off: () => undefined,
+    on: (event: string, listener: (...args: never[]) => void) => events.on(event, listener),
+    off: (event: string, listener: (...args: never[]) => void) => events.off(event, listener),
     prewarmProject: () => undefined,
     waitForReady: async () => undefined,
     isWorktreeOwnedByProject: async () => null,
   };
   setWorkspaceClientRef(client as unknown as WorkspaceClient);
-  return { client, state };
+  const giveUp = (projectId: string) => {
+    const projectPath = r.projects.get(projectId)!.path;
+    state.down.add(projectPath);
+    announce(projectPath, "recovering");
+    announce(projectPath, "fatal");
+  };
+  return { client, state, giveUp };
 }
 
 describe("host handlers with no window here, over the real link", () => {
@@ -372,6 +396,47 @@ describe("host handlers with no window here, over the real link", () => {
 
       data(await r.invoke(CHANNELS.WORKTREE_RESTART_SERVICE, view));
       expect(state.restarts).toEqual([r.projects.get("proj-1")!.path]);
+    },
+    TEST_TIMEOUT_MS
+  );
+
+  it(
+    "a remote view hears that its project's workspace host gave up, and hydrates again once restarted from it (#18293)",
+    async () => {
+      const r = await harness();
+      const { client, state, giveUp } = gatedWorkspace(r);
+      state.failLoads = false;
+      cleanups.push(
+        registerWorktreeLifecycleHandlers({
+          worktreeService: client,
+          worktreePortBroker: getWorktreePortBrokerRef()!,
+        } as unknown as HandlerDependencies)
+      );
+      const view = r.addView(VIEW_A, "proj-1");
+      const other = r.addView(VIEW_B, "proj-2");
+      const ports = ackWorktreePorts(r, view);
+      await r.openStreams(view);
+      await r.openStreams(other);
+      await waitUntil(() => view.hasWorktreePort, "the view's relayed worktree port");
+      await waitUntil(() => state.loads.length >= 2, "both projects activated on the host");
+      expect((await view.worktreeRequest("up", "get-all-states")).result).toBeDefined();
+
+      giveUp("proj-1");
+      await waitUntil(
+        () => eventsOn(view, CHANNELS.WORKTREE_HOST_DISCONNECTED).length > 0,
+        "the fatal signal on the remote view"
+      );
+      expect(eventsOn(view, CHANNELS.WORKTREE_HOST_DISCONNECTED)).toEqual([[{ fatal: true }]]);
+      expect(view.hasWorktreePort).toBe(false);
+      expect(eventsOn(other, CHANNELS.WORKTREE_HOST_DISCONNECTED)).toEqual([]);
+      const portsBefore = ports.received();
+
+      data(await r.invoke(CHANNELS.WORKTREE_RESTART_SERVICE, view));
+      expect(state.restarts).toEqual([r.projects.get("proj-1")!.path]);
+      await waitUntil(() => ports.received() === portsBefore + 1, "a fresh port after the restart");
+      const answer = await view.worktreeRequest("after", "get-all-states");
+      expect(answer.result).toMatchObject({ epoch: "epoch-1" });
+      expect(eventsOn(view, CHANNELS.WORKTREE_HOST_DISCONNECTED)).toHaveLength(1);
     },
     TEST_TIMEOUT_MS
   );

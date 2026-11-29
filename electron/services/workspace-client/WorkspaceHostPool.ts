@@ -8,7 +8,13 @@ import { store } from "../../store.js";
 import { computeDefaultWarmWorkspaceHosts } from "../../utils/warmWorkspaceHosts.js";
 import { CHANNELS } from "../../ipc/channels.js";
 import { isValidLogOverrideLevel } from "../../utils/logger.js";
-import { type ProcessEntry, sendToEntryWindows } from "./types.js";
+import {
+  PROJECT_HOST_STATE_EVENT,
+  type ProcessEntry,
+  type ProjectHostStateEvent,
+  type WorkspaceHostDownState,
+  sendToEntryWindows,
+} from "./types.js";
 import type { WorkspaceClientConfig } from "../../../shared/types/workspace-host.js";
 import type { ForgeProviderMatcher } from "../../../shared/utils/forgeHostnames.js";
 import { projectStore } from "../ProjectStore.js";
@@ -184,6 +190,11 @@ export class WorkspaceHostPool {
   getHostForProject(projectPath: string): WorkspaceHostProcess | undefined {
     const normalized = this.normalizeProjectPath(projectPath);
     return this.entries.get(normalized)?.host;
+  }
+
+  /** Whether the project's current host is down, and how; undefined while it is up. */
+  getHostDownState(projectPath: string): WorkspaceHostDownState | undefined {
+    return this.entries.get(this.normalizeProjectPath(projectPath))?.hostDown;
   }
 
   getHostForWindow(windowId: number): WorkspaceHostProcess | undefined {
@@ -809,6 +820,7 @@ export class WorkspaceHostPool {
       if (this.entries.get(entry.projectPath) !== entry || entry.host !== host) return;
       this.backgroundIfDormant(entry.projectPath, entry);
       this.emit("host-restarted", { projectPath: entry.projectPath, host });
+      this.announceHostUp(entry);
     });
   }
 
@@ -845,6 +857,24 @@ export class WorkspaceHostPool {
       projectPath: entry.projectPath,
       host,
     });
+    // After the re-broker above, so a remote view refetching on this finds
+    // its endpoint already connected to the replacement.
+    if (entry.host === host) this.announceHostUp(entry);
+  }
+
+  private announceHostState(entry: ProcessEntry, state: ProjectHostStateEvent["state"]): void {
+    const event: ProjectHostStateEvent = {
+      projectPath: entry.projectPath,
+      projectId: entry.projectId,
+      state,
+    };
+    this.emit(PROJECT_HOST_STATE_EVENT, event);
+  }
+
+  private announceHostUp(entry: ProcessEntry): void {
+    if (entry.hostDown === undefined) return;
+    entry.hostDown = undefined;
+    this.announceHostState(entry, "ready");
   }
 
   // ── Event wiring ──
@@ -865,6 +895,8 @@ export class WorkspaceHostPool {
       sendToEntryWindows(entry, CHANNELS.WORKTREE_HOST_DISCONNECTED, {
         fatal: false,
       });
+      entry.hostDown = "recovering";
+      this.announceHostState(entry, "recovering");
     });
 
     host.on("host-crash", (code: number) => {
@@ -872,6 +904,8 @@ export class WorkspaceHostPool {
       sendToEntryWindows(entry, CHANNELS.WORKTREE_HOST_DISCONNECTED, {
         fatal: true,
       });
+      entry.hostDown = "fatal";
+      this.announceHostState(entry, "fatal");
       this.emit("host-crash", code);
     });
 

@@ -13,6 +13,11 @@ import type { RemoteStreamEndpoint } from "../terminal/hostAttach.js";
 import { wrapMainPort } from "../terminal/ports.js";
 import { WorktreePortClientRelay, WorktreePortHostBridge } from "./WorktreePortBridge.js";
 import { getDriveLeaseService } from "../../services/DriveLeaseService.js";
+import { CHANNELS } from "../../ipc/channels.js";
+import {
+  PROJECT_HOST_STATE_EVENT,
+  type ProjectHostStateEvent,
+} from "../../services/workspace-client/types.js";
 
 /**
  * Production wiring for worktree ports over the link: on the host, a bridge
@@ -21,7 +26,42 @@ import { getDriveLeaseService } from "../../services/DriveLeaseService.js";
  * as that view's workspace host.
  */
 
-const hostBridges = new Map<string, { bridge: WorktreePortHostBridge; cleanup: () => void }>();
+interface HostBridgeEntry {
+  bridge: WorktreePortHostBridge;
+  endpoint: RemoteStreamEndpoint;
+  cleanup: () => void;
+}
+
+const hostBridges = new Map<string, HostBridgeEntry>();
+
+let stopHostStateRelay: (() => void) | null = null;
+
+/**
+ * Pass each workspace host's down and back announcements to the bridges of its
+ * project: the local broadcast reaches only views on this machine. Held only
+ * while some remote endpoint is attached.
+ */
+function ensureHostStateRelay(): void {
+  if (stopHostStateRelay) return;
+  const client = getWorkspaceClientRef();
+  if (!client) return;
+  const listener = (event: ProjectHostStateEvent) => {
+    for (const { bridge, endpoint } of hostBridges.values()) {
+      if (endpoint.isClosed() || endpoint.projectId !== event.projectId) continue;
+      if (event.state === "ready") {
+        // An endpoint whose own open retries ran out while the host was down
+        // is still waiting for a port the restart's re-broker never knew of.
+        const host = client.getHostForProject(event.projectPath);
+        if (host) getWorktreePortBrokerRef()?.connectEndpointPort(host, endpoint.handle);
+      }
+      bridge.setHostState(event.state);
+    }
+  };
+  client.on(PROJECT_HOST_STATE_EVENT, listener);
+  stopHostStateRelay = () => {
+    client.off(PROJECT_HOST_STATE_EVENT, listener);
+  };
+}
 
 /**
  * A remote endpoint usually opens before its project is resident on this
@@ -59,7 +99,10 @@ export function attachWorktreePortBridge(
       // project's host up can connect this endpoint without its next attempt.
       broker.expectEndpointPort(handle, (port) => bridge.setPort(wrapMainPort(port)));
       const projectPath = projectStore.getProjectById(projectId)?.path;
-      const host = projectPath ? getWorkspaceClientRef()?.getHostForProject(projectPath) : null;
+      const client = getWorkspaceClientRef();
+      // An endpoint attaching while the host is down missed its announcement.
+      bridge.setHostState((projectPath && client?.getHostDownState(projectPath)) || "ready");
+      const host = projectPath ? client?.getHostForProject(projectPath) : null;
       if (!host) return false;
       return broker.connectEndpointPort(host, handle);
     };
@@ -98,6 +141,7 @@ export function attachWorktreePortBridge(
     });
     entry = {
       bridge,
+      endpoint,
       cleanup: () => {
         cancelRetry();
         closeSub.dispose();
@@ -106,6 +150,7 @@ export function attachWorktreePortBridge(
     };
     hostBridges.set(endpoint.endpointId, entry);
   }
+  ensureHostStateRelay();
   entry.bridge.setProject(endpoint.projectId);
   entry.bridge.attach(session);
   return entry.bridge;
@@ -117,6 +162,10 @@ export function detachWorktreePortBridge(endpointId: string): void {
   hostBridges.delete(endpointId);
   entry.cleanup();
   entry.bridge.dispose();
+  if (hostBridges.size === 0) {
+    stopHostStateRelay?.();
+    stopHostStateRelay = null;
+  }
 }
 
 interface ClientEntry {
@@ -149,6 +198,11 @@ export function attachClientWorktreeRelay(
         }
       },
       close: () => getWorktreePortBrokerRef()?.closePortsForView(wcId),
+      fatal: () => {
+        if (!viewWebContents.isDestroyed()) {
+          viewWebContents.send(CHANNELS.WORKTREE_HOST_DISCONNECTED, { fatal: true });
+        }
+      },
     });
     // Stands in for the workspace host on the other machine: the broker posts
     // the view its end as usual and gives this relay the end it would have

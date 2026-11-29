@@ -20,6 +20,11 @@ import { checkRemoteWorktreePortRequest, requiresDriving } from "./requestSchema
  * host with a {@link ViewPortStateSchema} message and the host stops sending
  * it events; the view refetches when its next port arrives. An older host
  * fails the message's request check without an id and ignores it.
+ *
+ * The host tells the Shell when the project's workspace host goes down or
+ * comes back with a {@link HostStateSchema} message, which the Shell turns into
+ * what a local view gets: a lost port, the fatal signal, a fresh port. An older
+ * Shell finds neither an id nor an event in it and drops it.
  */
 
 const requestId = z.union([z.string().min(1).max(256), z.number().int().min(0)]);
@@ -40,6 +45,14 @@ const ViewPortStateSchema = z.strictObject({
   type: z.literal("view-port"),
   open: z.boolean(),
 });
+
+/** Host → Shell: the project's workspace host went down, gave up, or came back. Never reaches the view. */
+const HostStateSchema = z.strictObject({
+  type: z.literal("host-state"),
+  state: z.enum(["recovering", "fatal", "ready"]),
+});
+
+export type WorktreeHostState = z.infer<typeof HostStateSchema>["state"];
 
 const HOST_UNAVAILABLE = "Worktree host is not connected";
 
@@ -95,6 +108,10 @@ export class WorktreePortHostBridge {
   private disposed = false;
   /** Starts true on every session, so a Shell that never reports gets every event. */
   private viewHasPort = true;
+  private hostState: WorktreeHostState = "ready";
+  /** What this session's Shell was last told; it assumes a live host at the start. */
+  private shellSees: WorktreeHostState = "ready";
+  private offWritable: (() => void) | null = null;
 
   constructor(options: WorktreePortHostBridgeOptions) {
     this.opts = options;
@@ -128,7 +145,17 @@ export class WorktreePortHostBridge {
   setProject(projectId: string | null): void {
     if (this.disposed || projectId === this.projectId) return;
     this.projectId = projectId;
+    // Another project's host says nothing about this one's; the open that
+    // follows reports this one's if it is down.
+    this.hostState = "ready";
     if (this.session) this.reopen();
+  }
+
+  /** The endpoint's workspace host went down, gave up, or came back. */
+  setHostState(state: WorktreeHostState): void {
+    if (this.disposed) return;
+    this.hostState = state;
+    this.reportHostState();
   }
 
   attach(session: LinkSession): void {
@@ -136,6 +163,7 @@ export class WorktreePortHostBridge {
     this.detach();
     this.session = session;
     this.viewHasPort = true;
+    this.shellSees = "ready";
     this.sessionCleanup = [
       session.on(Lane.INTERACTIVE, InteractiveKind.WORKTREE_PORT, (body) => {
         if (body.endpointId === this.endpointId) this.onClientMessage(body.message);
@@ -145,6 +173,7 @@ export class WorktreePortHostBridge {
       }),
     ];
     this.reopen();
+    this.reportHostState();
   }
 
   /** Nobody is listening: let the workspace host drop this endpoint's port. */
@@ -152,7 +181,31 @@ export class WorktreePortHostBridge {
     if (!this.session) return;
     this.session = null;
     for (const cleanup of this.sessionCleanup.splice(0)) cleanup();
+    this.stopHostStateRetry();
     this.closePort();
+  }
+
+  /** Tell the Shell the workspace host's state, when it differs from what it was last told. */
+  private reportHostState(): void {
+    const session = this.session;
+    const state = this.hostState;
+    if (!session || this.shellSees === state) {
+      this.stopHostStateRetry();
+      return;
+    }
+    if (postWorktree(session, this.endpointId, { type: "host-state", state })) {
+      this.shellSees = state;
+      this.stopHostStateRetry();
+    } else if (!this.offWritable && session.isOpen) {
+      // A full lane refused it: a lost fatal leaves the view reconnecting for
+      // good, and a lost recovery leaves it showing the failure.
+      this.offWritable = session.onWritable(() => this.reportHostState());
+    }
+  }
+
+  private stopHostStateRetry(): void {
+    this.offWritable?.();
+    this.offWritable = null;
   }
 
   dispose(): void {
@@ -225,6 +278,11 @@ export interface WorktreePortClientRelayOptions {
   deliver(): void;
   /** Close the view's worktree port, failing its pending requests. */
   close(): void;
+  /**
+   * The project's workspace host gave up: tell the view, as a local one is
+   * told, so it shows the failure and offers the restart.
+   */
+  fatal(): void;
 }
 
 /** Client side: one remote view's worktree port, relayed to its host. */
@@ -238,6 +296,9 @@ export class WorktreePortClientRelay {
   /** What the host was last told, as the host bridge assumes at each session's start. */
   private hostSeesPort = true;
   private offWritable: (() => void) | null = null;
+  private hostDown = false;
+  /** The view held a port when its workspace host went down, so it gets a fresh one when it is back. */
+  private owesPort = false;
 
   constructor(options: WorktreePortClientRelayOptions) {
     this.opts = options;
@@ -256,6 +317,9 @@ export class WorktreePortClientRelay {
     }
     const previous = this.port;
     this.port = port;
+    // A port taken while the workspace host is down (a cached view coming
+    // back) has nothing behind it yet.
+    if (this.hostDown) this.owesPort = true;
     port.onMessage((message) => {
       if (this.port === port) this.onRendererMessage(message);
     });
@@ -276,6 +340,11 @@ export class WorktreePortClientRelay {
     this.sessionCleanup = [
       session.on(Lane.INTERACTIVE, InteractiveKind.WORKTREE_PORT, (body) => {
         if (body.endpointId !== this.endpointId) return;
+        const hostState = HostStateSchema.safeParse(body.message);
+        if (hostState.success) {
+          this.onHostState(hostState.data.state);
+          return;
+        }
         if (!WorktreePortReplySchema.safeParse(body.message).success) return;
         safePost(this.port, body.message);
       }),
@@ -284,6 +353,10 @@ export class WorktreePortClientRelay {
       }),
     ];
     this.hostSeesPort = true;
+    // The host reports a down workspace host afresh on every session, and the
+    // port delivered here is the fresh one a recovery would have owed.
+    this.hostDown = false;
+    this.owesPort = false;
     this.opts.deliver();
     this.reportPort();
   }
@@ -308,6 +381,30 @@ export class WorktreePortClientRelay {
     const port = this.port;
     this.port = null;
     port?.close();
+  }
+
+  private onHostState(state: WorktreeHostState): void {
+    if (state === "ready") {
+      if (!this.hostDown) return;
+      this.hostDown = false;
+      const owed = this.owesPort;
+      this.owesPort = false;
+      // The fresh port's ready handling is what refetches the view's worktrees.
+      if (owed) this.opts.deliver();
+      return;
+    }
+    this.hostDown = true;
+    // What a local view sees when its workspace host dies: its port closes,
+    // failing pending requests and showing it reconnecting.
+    const port = this.port;
+    if (port) {
+      this.owesPort = true;
+      this.port = null;
+      port.close();
+      this.opts.close();
+      this.reportPort();
+    }
+    if (state === "fatal") this.opts.fatal();
   }
 
   /** Tell the host whether the view holds a port, when that differs from what it was last told. */
