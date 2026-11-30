@@ -105,6 +105,13 @@ export interface ProjectGroup {
   /** How this group orders its own projects. */
   sortMode: ProjectListSortMode;
   createdAt: number;
+  /**
+   * Left out of the switcher's bands while it has no projects, listed under
+   * Hidden groups instead. Only an empty group can be hidden, and filing any
+   * project into it clears the flag, so it comes back in its own slot.
+   * Absent reads as shown.
+   */
+  hidden?: boolean;
 }
 
 /** Longest group name the host accepts, after trimming. */

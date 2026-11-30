@@ -9,7 +9,7 @@
  * buttons would pass even if a trigger were never wired to its menu.
  */
 import { describe, it, expect, vi, beforeAll, afterAll, beforeEach } from "vitest";
-import { render, screen, fireEvent, waitFor } from "@testing-library/react";
+import { act, render, screen, fireEvent, waitFor } from "@testing-library/react";
 
 const originalScrollIntoView = Element.prototype.scrollIntoView;
 beforeAll(() => {
@@ -152,6 +152,8 @@ import type {
 } from "@/hooks/useProjectSwitcherPalette";
 import { usePreferencesStore } from "@/store/preferencesStore";
 import { useProjectGroupsStore } from "@/store/projectGroupsStore";
+import { useProjectStore } from "@/store/projectStore";
+import type { Project } from "@shared/types";
 import { DEFAULT_OTHER_PROJECTS_SORT_MODE } from "@/lib/projectSort";
 import { primeRadix } from "@/components/ui/radix-loader";
 
@@ -245,9 +247,27 @@ function renderGroups({
   );
 }
 
+/** A registered project filed under Crisp Vector, so the group is not empty. */
+function fileMember(overrides: Partial<Project> = {}) {
+  useProjectStore.setState({
+    projects: [
+      {
+        id: "web",
+        name: "web",
+        path: "/repo/web",
+        emoji: "🌲",
+        lastOpened: 0,
+        groupId: GROUP.id,
+        ...overrides,
+      },
+    ],
+  });
+}
+
 describe("project group bands", () => {
   beforeEach(() => {
     useProjectGroupsStore.setState({ groups: [GROUP], dialog: null });
+    fileMember();
   });
 
   it("names a group's band with the group and draws Other projects after it", () => {
@@ -322,6 +342,174 @@ describe("project group bands", () => {
     const rename = await screen.findByText("Rename group…");
     fireEvent.click(rename);
     expect(useProjectGroupsStore.getState().dialog).toEqual({ kind: "rename", groupId: "crisp" });
+  });
+
+  it("offers to hide a group with no projects at all, right on its empty band", () => {
+    const setGroupHidden = vi.fn(() => Promise.resolve());
+    useProjectGroupsStore.setState({ setGroupHidden });
+    useProjectStore.setState({ projects: [] });
+    renderGroups({ groupRows: [] });
+    fireEvent.click(screen.getByTestId("empty-group-hide-crisp"));
+    expect(setGroupHidden).toHaveBeenCalledWith("crisp", true);
+  });
+
+  it("doesn't offer to hide a group whose only project is archived", () => {
+    fileMember({ archivedAt: 1 });
+    renderGroups({ groupRows: [] });
+    expect(screen.queryByTestId("empty-group-hide-crisp")).toBeNull();
+  });
+
+  it("puts Hide group first in an empty group's header menu, and only there", async () => {
+    useProjectStore.setState({ projects: [] });
+    const { unmount } = renderGroups({ groupRows: [] });
+    fireEvent.contextMenu(document.getElementById("band-option-group-crisp")!);
+    await waitFor(() =>
+      expect(screen.getAllByRole("menuitem")[0]!.textContent?.trim()).toBe("Hide group")
+    );
+    unmount();
+
+    fileMember();
+    renderGroups({ groupRows: [] });
+    fireEvent.contextMenu(document.getElementById("band-option-group-crisp")!);
+    await screen.findByText("Rename group…");
+    expect(screen.queryByText("Hide group")).toBeNull();
+  });
+});
+
+describe("hidden groups", () => {
+  const HIDDEN = {
+    id: "old",
+    name: "Old Client",
+    position: 1,
+    sortMode: "mostUsed" as const,
+    createdAt: 2,
+    hidden: true,
+  };
+
+  beforeEach(() => {
+    useProjectGroupsStore.setState({ groups: [GROUP, HIDDEN], dialog: null });
+    fileMember();
+  });
+
+  it("lists hidden groups last, folded, and shows one again from the keyboard", () => {
+    const setGroupHidden = vi.fn(() => Promise.resolve());
+    useProjectGroupsStore.setState({ setGroupHidden });
+    renderGroups({
+      groupRows: [makeProject({ id: "web", section: "group:crisp", groupId: "crisp" })],
+    });
+
+    const section = screen.getByTestId("project-switcher-hidden-groups");
+    const other = document.getElementById("project-section-other")!;
+    expect(other.compareDocumentPosition(section) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    const header = document.getElementById("band-option-hidden-groups")!;
+    expect(header.textContent).toContain("Hidden groups");
+    expect(document.getElementById("hidden-group-option-old")).toBeNull();
+    expect(document.getElementById("project-section-group-old")).toBeNull();
+
+    const input = screen.getByTestId("palette-input");
+    fireEvent.keyDown(input, { key: "End" });
+    expect(input.getAttribute("aria-activedescendant")).toBe("band-option-hidden-groups");
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(input.getAttribute("aria-activedescendant")).toBe("hidden-group-option-old");
+    expect(document.getElementById("hidden-group-option-old")!.textContent).toContain("Old Client");
+    expect(input.getAttribute("aria-controls")).toContain("project-switcher-hidden-groups-list");
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(setGroupHidden).toHaveBeenCalledWith("old", false);
+    // The band hasn't arrived (the mock never shows it): the cursor waits on the
+    // group's own row, so a second Enter can't open whatever workspace is selected.
+    expect(input.getAttribute("aria-activedescendant")).toBe("hidden-group-option-old");
+  });
+
+  it("stops holding the cursor on a shown group's row once the Show has settled", async () => {
+    usePreferencesStore.setState({ projectSwitcherCollapsedBands: { "hidden-groups": false } });
+    let settle!: () => void;
+    useProjectGroupsStore.setState({
+      setGroupHidden: vi.fn(() => new Promise<void>((resolve) => (settle = resolve))),
+    });
+    renderGroups({
+      groupRows: [makeProject({ id: "web", section: "group:crisp", groupId: "crisp" })],
+    });
+    const input = screen.getByTestId("palette-input");
+    fireEvent.keyDown(input, { key: "End" });
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(input.getAttribute("aria-activedescendant")).toBe("hidden-group-option-old");
+    // Settled while the group is still listed here (as if hidden again from
+    // another window): the row no longer holds the cursor.
+    await act(async () => settle());
+    expect(input.getAttribute("aria-activedescendant")).not.toBe("hidden-group-option-old");
+  });
+
+  it("shows a hidden group again from a click on its row", () => {
+    const setGroupHidden = vi.fn(() => Promise.resolve());
+    useProjectGroupsStore.setState({ setGroupHidden });
+    usePreferencesStore.setState({ projectSwitcherCollapsedBands: { "hidden-groups": false } });
+    renderGroups({ groupRows: [] });
+    fireEvent.click(document.getElementById("hidden-group-option-old")!);
+    expect(setGroupHidden).toHaveBeenCalledWith("old", false);
+  });
+
+  it("leaves out a hidden group that holds a project, even an archived one", () => {
+    useProjectStore.setState({
+      projects: [
+        { id: "web", name: "web", path: "/repo/web", emoji: "🌲", lastOpened: 0, groupId: "crisp" },
+        {
+          id: "gone",
+          name: "gone",
+          path: "/repo/gone",
+          emoji: "🌲",
+          lastOpened: 0,
+          groupId: "old",
+          archivedAt: 1,
+        },
+      ],
+    });
+    useProjectGroupsStore.setState({
+      groups: [GROUP, HIDDEN, { ...HIDDEN, id: "spare", name: "Spare", position: 2 }],
+    });
+    usePreferencesStore.setState({ projectSwitcherCollapsedBands: { "hidden-groups": false } });
+    renderGroups({ groupRows: [] });
+    expect(document.getElementById("hidden-group-option-old")).toBeNull();
+    expect(document.getElementById("hidden-group-option-spare")).not.toBeNull();
+  });
+
+  it("leaves a hidden group out of the list once it draws a band of its own", () => {
+    render(
+      <ProjectSwitcherPalette
+        isOpen
+        mode="modal"
+        query=""
+        results={[makeProject({ id: "new", section: "group:old", groupId: "old" })]}
+        browseBands={[
+          { key: "group:old", label: HIDDEN.name, itemCount: 1, collapsed: false, group: HIDDEN },
+        ]}
+        selectedIndex={0}
+        onQueryChange={vi.fn()}
+        onSelectPrevious={vi.fn()}
+        onSelectNext={vi.fn()}
+        onSelect={vi.fn()}
+        onClose={vi.fn()}
+      />
+    );
+    expect(screen.queryByTestId("project-switcher-hidden-groups")).toBeNull();
+  });
+
+  it("stays out of a search", () => {
+    render(
+      <ProjectSwitcherPalette
+        isOpen
+        mode="modal"
+        query="web"
+        results={[makeProject({ id: "web" })]}
+        rankedSearch
+        selectedIndex={0}
+        onQueryChange={vi.fn()}
+        onSelectPrevious={vi.fn()}
+        onSelectNext={vi.fn()}
+        onSelect={vi.fn()}
+        onClose={vi.fn()}
+      />
+    );
+    expect(screen.queryByTestId("project-switcher-hidden-groups")).toBeNull();
   });
 });
 

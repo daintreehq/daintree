@@ -3967,6 +3967,10 @@ export interface GeneratedIpcInvokeMap {
     args: [projectId: string, archived: boolean];
     result: import("../project.js").Project;
   };
+  "project-groups:set-hidden": {
+    args: [groupId: string, hidden: boolean];
+    result: import("../project.js").ProjectGroup[];
+  };
   "project-groups:set-membership": {
     args: [projectId: string, groupId: string | null];
     result: import("../project.js").Project;

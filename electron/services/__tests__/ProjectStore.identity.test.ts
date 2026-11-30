@@ -341,6 +341,16 @@ describe("project identity across folder moves", () => {
       expect(store.getProjectById(created.id)?.groupId).toBe("g2");
     });
 
+    it("shows the chosen group again when it was hidden", async () => {
+      writeProjectGroups([
+        { id: "g1", name: "A", position: 0, sortMode: "mostUsed", createdAt: 0, hidden: true },
+      ]);
+      const created = await store.addProject(await makeDir("fresh"), { groupId: "g1" });
+
+      expect(created.groupId).toBe("g1");
+      expect(readProjectGroups()[0]).not.toHaveProperty("hidden");
+    });
+
     it("applies the group alongside the identity without either displacing the other", async () => {
       seedGroups("g1");
       const dir = await makeDir("fresh");

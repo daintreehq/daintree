@@ -1,6 +1,7 @@
 import { useMemo, useRef, useState } from "react";
 import { ChevronRight, Ellipsis, FolderUp, Pencil, Trash2 } from "lucide-react";
-import { FolderClosed } from "@/components/icons";
+import { EyeOff, FolderClosed } from "@/components/icons";
+import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { AppPaletteDialog, PaletteNoMatchHint } from "@/components/ui/AppPaletteDialog";
 import { PALETTE_ROW_CLASS, PALETTE_SECTION_LABEL_CLASS } from "@/components/ui/paletteRowStyles";
@@ -36,7 +37,11 @@ import {
 import { groupBandKey, isGroupBandKey } from "@/lib/projectGroupBands";
 import { useProjectGroupsStore } from "@/store/projectGroupsStore";
 import type { ProjectGroup } from "@shared/types/project";
-import { ProjectGroupContextMenuItems, ProjectGroupDropdownMenuItems } from "./ProjectGroupMenus";
+import {
+  ProjectGroupContextMenuItems,
+  ProjectGroupDropdownMenuItems,
+  useIsGroupEmpty,
+} from "./ProjectGroupMenus";
 import { usePreferencesStore } from "@/store/preferencesStore";
 import {
   isOtherProjectsSortMode,
@@ -579,8 +584,15 @@ function SortableBandHeader({
  * What an open group with nothing to show says instead of looking abandoned.
  * Hidden from assistive tech: it is not an option, it sits inside a listbox
  * that may only hold options, and the band's header already names the group.
+ *
+ * A group with no projects at all also offers to hide itself, right where the
+ * empty band is noticed. The pointer's shortcut only: the keyboard reaches the
+ * same Hide group from the header's menu (Shift+F10), and nothing inside the
+ * listbox may take focus.
  */
-function EmptyGroupHint({ liftedCount }: { liftedCount: number }) {
+function EmptyGroupHint({ group, liftedCount }: { group: ProjectGroup; liftedCount: number }) {
+  const isEmpty = useIsGroupEmpty(group.id);
+  const setGroupHidden = useProjectGroupsStore((state) => state.setGroupHidden);
   // Laid out on a row's own frame — the border, inset, status slot and tile
   // slot it would have — so the sentence starts on the column the project
   // names start on and reads as this group's content, not a stray note.
@@ -592,11 +604,27 @@ function EmptyGroupHint({ liftedCount }: { liftedCount: number }) {
     >
       <span className="w-2 shrink-0" />
       <span className="w-8 shrink-0" />
-      <span className="min-w-0 truncate">
+      <span className="min-w-0 flex-1 truncate">
         {liftedCount > 0
           ? `${pluralize(liftedCount, "project")} shown above`
           : "Right-click a project and choose Move to group"}
       </span>
+      {isEmpty && (
+        <Button
+          variant="ghost"
+          size="xs"
+          tabIndex={-1}
+          className="-my-1 shrink-0"
+          data-testid={`empty-group-hide-${group.id}`}
+          onClick={(event) => {
+            event.stopPropagation();
+            void setGroupHidden(group.id, true);
+          }}
+        >
+          <EyeOff aria-hidden="true" />
+          Hide group
+        </Button>
+      )}
     </div>
   );
 }
@@ -1106,7 +1134,10 @@ export function ProjectListContent({
                   <div id={listId}>
                     {section.items.map(renderItem)}
                     {section.group && !section.collapsed && section.items.length === 0 && (
-                      <EmptyGroupHint liftedCount={section.liftedCount ?? 0} />
+                      <EmptyGroupHint
+                        group={section.group}
+                        liftedCount={section.liftedCount ?? 0}
+                      />
                     )}
                   </div>
                 </div>

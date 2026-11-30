@@ -70,6 +70,7 @@ vi.mock("../ProjectStore.js", () => {
 });
 
 const { ProjectGroupStore } = await import("../ProjectGroupStore.js");
+const { onProjectGroupsChanged, revealProjectGroup } = await import("../projectGroupsDocument.js");
 
 function addProject(id: string, groupId: string | null = null): void {
   db.insert(schema.projects)
@@ -208,5 +209,114 @@ describe("ProjectGroupStore", () => {
     ]);
     const { groups } = store.create("Fourth");
     expect(groups.map((g) => g.name)).toEqual(["First", "Third", "Fourth"]);
+  });
+  it("hides an empty group and shows it again, keeping its name, place and order", () => {
+    const a = store.create("A").group;
+    const b = store.create("B").group;
+    store.setSortMode(b.id, "alphabetical");
+
+    const hidden = store.setHidden(b.id, true);
+    expect(hidden.find((g) => g.id === b.id)?.hidden).toBe(true);
+    // A fresh read is what a restart sees.
+    expect(new ProjectGroupStore().list().map((g) => [g.id, g.hidden ?? false])).toEqual([
+      [a.id, false],
+      [b.id, true],
+    ]);
+
+    const shown = store.setHidden(b.id, false);
+    // Shown is stored as no flag at all, the same as a group never hidden.
+    expect(shown[1]).toEqual({
+      id: b.id,
+      name: "B",
+      position: 1,
+      sortMode: "alphabetical",
+      createdAt: b.createdAt,
+    });
+  });
+
+  it("refuses to hide a group that holds any project, archived ones included", () => {
+    const { group } = store.create("A");
+    addProject("p1", group.id);
+    db.update(schema.projects).set({ archivedAt: 1 }).where(eq(schema.projects.id, "p1")).run();
+    expect(() => store.setHidden(group.id, true)).toThrow("Only an empty group can be hidden");
+    expect(store.list()[0]!.hidden).toBeUndefined();
+    expect(() => store.setHidden(group.id, "yes")).toThrow("Invalid hidden state");
+    expect(() => store.setHidden("nope", false)).toThrow("no longer exists");
+  });
+
+  it("keeps hidden groups in a reorder's permutation", () => {
+    const a = store.create("A").group;
+    const b = store.create("B").group;
+    store.setHidden(a.id, true);
+    expect(store.reorder([b.id, a.id]).map((g) => [g.name, g.hidden ?? false])).toEqual([
+      ["B", false],
+      ["A", true],
+    ]);
+  });
+
+  it("reads a group stored before the flag existed, or with a malformed one, as shown", () => {
+    db.insert(schema.appState)
+      .values({
+        key: "projectGroups",
+        value: JSON.stringify({
+          version: 1,
+          groups: [
+            { id: "g1", name: "Old", position: 0, sortMode: "recent", createdAt: 1 },
+            { id: "g2", name: "Odd", position: 1, sortMode: "recent", createdAt: 2, hidden: "y" },
+          ],
+        }),
+      })
+      .run();
+    expect(store.list().map((g) => [g.id, "hidden" in g])).toEqual([
+      ["g1", false],
+      ["g2", false],
+    ]);
+  });
+
+  it("reveals a hidden group when a project is filed into it, and says so once", () => {
+    const a = store.create("A").group;
+    const b = store.create("B").group;
+    store.setHidden(a.id, true);
+    const seen: string[][] = [];
+    const stop = onProjectGroupsChanged((groups) =>
+      seen.push(groups.filter((g) => g.hidden).map((g) => g.id))
+    );
+    try {
+      revealProjectGroup(b.id);
+      revealProjectGroup("gone");
+      expect(seen).toEqual([]);
+      revealProjectGroup(a.id);
+      revealProjectGroup(a.id);
+      expect(seen).toEqual([[]]);
+      expect(store.list().map((g) => g.position)).toEqual([0, 1]);
+      expect(store.list()[0]!.hidden).toBeUndefined();
+    } finally {
+      stop();
+    }
+  });
+
+  it("reads a hidden group that holds a project as shown, and writes it so on the next reveal", () => {
+    const a = store.create("A").group;
+    const b = store.create("B").group;
+    store.setHidden(a.id, true);
+    store.setHidden(b.id, true);
+    // A project written into A without the reveal that should follow it: a
+    // crash between the two commits, or an older version filing it.
+    addProject("p1", a.id);
+    expect(store.list()[0]).not.toHaveProperty("hidden");
+
+    // Filing into B reveals it, and the list that goes out says A is shown
+    // too rather than repeating A's stale stored flag.
+    const seen: boolean[][] = [];
+    const stop = onProjectGroupsChanged((groups) =>
+      seen.push(groups.map((g) => g.hidden ?? false))
+    );
+    try {
+      addProject("p2", b.id);
+      revealProjectGroup(b.id);
+      expect(seen).toEqual([[false, false]]);
+    } finally {
+      stop();
+    }
   });
 });

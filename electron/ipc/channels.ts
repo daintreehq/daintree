@@ -1192,6 +1192,7 @@ export const CHANNELS = {
   PROJECT_GROUPS_SET_SORT_MODE: "project-groups:set-sort-mode",
   PROJECT_GROUPS_SET_MEMBERSHIP: "project-groups:set-membership",
   PROJECT_GROUPS_SET_ARCHIVED: "project-groups:set-archived",
+  PROJECT_GROUPS_SET_HIDDEN: "project-groups:set-hidden",
 
   // Run history channels — durable recipe/fleet automation outcomes (#9949).
   // Dedicated `run-history:*` prefix so codegen produces a `runHistory`
