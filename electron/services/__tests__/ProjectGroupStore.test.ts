@@ -70,9 +70,7 @@ vi.mock("../ProjectStore.js", () => {
 });
 
 const { ProjectGroupStore } = await import("../ProjectGroupStore.js");
-const { onProjectGroupsChanged, revealProjectGroup } = await import(
-  "../projectGroupsDocument.js"
-);
+const { onProjectGroupsChanged, revealProjectGroup } = await import("../projectGroupsDocument.js");
 
 function addProject(id: string, groupId: string | null = null): void {
   db.insert(schema.projects)
@@ -239,10 +237,7 @@ describe("ProjectGroupStore", () => {
   it("refuses to hide a group that holds any project, archived ones included", () => {
     const { group } = store.create("A");
     addProject("p1", group.id);
-    db.update(schema.projects)
-      .set({ archivedAt: 1 })
-      .where(eq(schema.projects.id, "p1"))
-      .run();
+    db.update(schema.projects).set({ archivedAt: 1 }).where(eq(schema.projects.id, "p1")).run();
     expect(() => store.setHidden(group.id, true)).toThrow("Only an empty group can be hidden");
     expect(store.list()[0]!.hidden).toBeUndefined();
     expect(() => store.setHidden(group.id, "yes")).toThrow("Invalid hidden state");

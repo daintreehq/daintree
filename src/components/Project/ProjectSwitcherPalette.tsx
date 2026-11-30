@@ -651,8 +651,7 @@ function ProjectPaletteInner({
   const hiddenGroups = isRankedSearch
     ? []
     : projectGroups.filter(
-        (group) =>
-          group.hidden && !viewBands?.some((band) => band.key === groupBandKey(group.id))
+        (group) => group.hidden && !viewBands?.some((band) => band.key === groupBandKey(group.id))
       );
   const hiddenGroupsCollapsed = isHiddenGroupsCollapsed(collapsedBands[HIDDEN_GROUPS_BAND_KEY]);
 
@@ -1006,10 +1005,10 @@ function ProjectPaletteInner({
         : cursor.kind === "hidden-group"
           ? hiddenGroupOptionId(cursor.group.id)
           : cursor.kind === "scratch"
-          ? scratchOptionId(cursor.scratch.id)
-          : cursor.kind === "scratch-create"
-            ? SCRATCH_CREATE_OPTION_ID
-            : otherHostOptionId(cursor.option);
+            ? scratchOptionId(cursor.scratch.id)
+            : cursor.kind === "scratch-create"
+              ? SCRATCH_CREATE_OPTION_ID
+              : otherHostOptionId(cursor.option);
   const resultsCursor = cursor?.kind === "row" ? viewResults.indexOf(cursor.row) : -1;
   const [createRequest, setCreateRequest] = useState(0);
 

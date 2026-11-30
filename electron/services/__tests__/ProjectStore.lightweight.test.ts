@@ -164,7 +164,10 @@ describe("opening a folder without git (#11405)", () => {
       { id: "g1", name: "Daintree", position: 0, sortMode: "mostUsed", createdAt: 0, hidden: true },
       { id: "g2", name: "Clients", position: 1, sortMode: "mostUsed", createdAt: 1, hidden: true },
     ]);
-    const hiddenIds = () => readProjectGroups().filter((g) => g.hidden).map((g) => g.id);
+    const hiddenIds = () =>
+      readProjectGroups()
+        .filter((g) => g.hidden)
+        .map((g) => g.id);
 
     const project = await store.addProject(await makeDir("downloads"), {
       gitBacked: false,

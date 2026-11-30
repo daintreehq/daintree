@@ -142,7 +142,9 @@ export function revealProjectGroup(groupId: string): void {
   const groups = readProjectGroups();
   const group = groups.find((g) => g.id === groupId);
   if (!group?.hidden) return;
-  const saved = writeProjectGroups(groups.map((g) => (g.id === groupId ? { ...g, hidden: false } : g)));
+  const saved = writeProjectGroups(
+    groups.map((g) => (g.id === groupId ? { ...g, hidden: false } : g))
+  );
   for (const listener of listeners) {
     try {
       listener(saved);
