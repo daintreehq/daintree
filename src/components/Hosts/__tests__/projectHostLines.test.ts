@@ -246,6 +246,10 @@ describe("hostRowTooltip", () => {
     const host = projectHost({}, { entries: [], unread });
     const summary = summarizeHostProject([], unread);
     expect(hostRowStatus(host, summary)).toEqual({ kind: "quiet", text: "2 agents" });
+    expect(hostRowTooltip(host, summary, "Cmd", NOW).lines).toEqual([
+      "2 finished (observed)",
+      "Worktrees not loaded",
+    ]);
     expect(hostRowLabel(host, summary)).toBe(
       "studio-01: 2 finished (observed), worktrees not loaded"
     );
@@ -274,7 +278,7 @@ describe("hostRowTooltip", () => {
       "Couldn't read 1 of 2 checkouts · 1 of 2 checkouts not loaded",
     ]);
     expect(hostRowLabel(host, summary)).toBe(
-      "studio-01: 3 working (observed), couldn't read its worktrees, 1 of 2 checkouts not loaded"
+      "studio-01: 3 working (observed), couldn't read 1 of 2 checkouts, 1 of 2 checkouts not loaded"
     );
   });
 
@@ -294,6 +298,9 @@ describe("hostRowTooltip", () => {
       "1 waiting · 7 working · 1 finished (observed)",
       "2 worktrees · active 4 minutes ago · 1 of 2 checkouts not loaded",
     ]);
+    expect(hostRowLabel(host, summary)).toBe(
+      "studio-01: 1 waiting, 7 working, 1 finished (observed), 1 of 2 checkouts not loaded"
+    );
   });
 
   it("keeps a project with genuinely no worktrees quiet", () => {

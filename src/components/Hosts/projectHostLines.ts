@@ -119,6 +119,16 @@ function readsPartially(host: ProjectHost): boolean {
 }
 
 /**
+ * "couldn't read its worktrees", or "couldn't read 1 of 2 checkouts": only the
+ * checkouts it read listed worktrees, so they aren't said to be in the rest.
+ */
+function describeFailedReads(host: ProjectHost): string {
+  return host.projectIds.length > 1
+    ? `couldn't read ${failedReads(host).length} of ${host.projectIds.length} checkouts`
+    : "couldn't read its worktrees";
+}
+
+/**
  * "worktrees not loaded", or "1 of 2 checkouts not loaded": what the host
  * says of a checkout whose workspace isn't loaded there, without a count of
  * worktrees it never read. Null when every checkout was loaded.
@@ -174,11 +184,7 @@ export function hostRowTooltip(
   else if (host.presence === "pending" || !summary) lines.push("Checking for this project…");
   else if (readsPartially(host)) {
     lines.push(observedLine(summary));
-    // Only the checkouts it read listed worktrees, so they aren't said to be in the rest.
-    const failed =
-      host.projectIds.length > 1
-        ? `couldn't read ${failedReads(host).length} of ${host.projectIds.length} checkouts`
-        : "couldn't read its worktrees";
+    const failed = describeFailedReads(host);
     // A checkout that just isn't loaded is said beside the failure, never folded into it.
     const said = [failed, describeNotLoaded(host)].filter((part) => part !== null).join(" · ");
     lines.push(
@@ -215,7 +221,7 @@ export function hostRowLabel(host: ProjectHost, summary: HostProjectSummary | nu
   if (status.kind === "checking") return `${name}, checking`;
   const unloaded = status.kind === "away" ? null : describeNotLoaded(host);
   if (summary && (readsPartially(host) || unloaded !== null)) {
-    const said = [readsPartially(host) ? "couldn't read its worktrees" : null, unloaded]
+    const said = [readsPartially(host) ? describeFailedReads(host) : null, unloaded]
       .filter((part) => part !== null)
       .join(", ");
     return summary.observed.size === 0
