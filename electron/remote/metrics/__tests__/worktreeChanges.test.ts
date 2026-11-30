@@ -208,6 +208,12 @@ describe("WorktreeChangeWatch", () => {
     expect(changed).toHaveBeenCalledTimes(6);
     await step(report([], [unread([])]));
     expect(changed).toHaveBeenCalledTimes(6);
+    // A host that said nothing of why meant a failure, so saying so changes nothing.
+    await step(report([], [{ ...unread([]), reason: "failed" }]));
+    expect(changed).toHaveBeenCalledTimes(6);
+    // The same agents, with the workspace set aside rather than broken, is news.
+    await step(report([], [{ ...unread([]), reason: "not-loaded" }]));
+    expect(changed).toHaveBeenCalledTimes(7);
     watch.dispose();
     vi.useRealTimers();
   });

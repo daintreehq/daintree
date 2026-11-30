@@ -269,8 +269,11 @@ describe("hostRowTooltip", () => {
     expect(hostRowStatus(host, summary)).toEqual({ kind: "counts", note: "Couldn't read" });
     expect(hostRowTooltip(host, summary, "Cmd", NOW).lines).toEqual([
       "3 working (observed)",
-      "Couldn't read 1 of 2 checkouts",
+      "Couldn't read 1 of 2 checkouts · 1 of 2 checkouts not loaded",
     ]);
+    expect(hostRowLabel(host, summary)).toBe(
+      "studio-01: 3 working (observed), couldn't read its worktrees, 1 of 2 checkouts not loaded"
+    );
   });
 
   it("adds a checkout with no workspace loaded to the worktrees another checkout listed", () => {

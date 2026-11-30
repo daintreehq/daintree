@@ -393,6 +393,8 @@ export async function listLocalWorktrees(): Promise<HostWorktreeReport> {
       // A project with no workspace here (never opened since the host started,
       // or set aside while idle) and no agents has nothing to show either way;
       // a workspace that broke, or one that is gone while agents run, does.
+      // Only a missing workspace is "not loaded": with no workspace client at
+      // all there is nothing to tell an idle project from a broken one.
       const broken =
         result === "failed" ||
         (result !== null &&
@@ -403,7 +405,7 @@ export async function listLocalWorktrees(): Promise<HostWorktreeReport> {
           projectId: project.id,
           projectName: project.name,
           observed: bands,
-          reason: broken ? "failed" : "not-loaded",
+          reason: broken || result === null ? "failed" : "not-loaded",
         });
       }
       continue;

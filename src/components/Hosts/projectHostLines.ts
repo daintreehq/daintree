@@ -179,10 +179,12 @@ export function hostRowTooltip(
       host.projectIds.length > 1
         ? `couldn't read ${failedReads(host).length} of ${host.projectIds.length} checkouts`
         : "couldn't read its worktrees";
+    // A checkout that just isn't loaded is said beside the failure, never folded into it.
+    const said = [failed, describeNotLoaded(host)].filter((part) => part !== null).join(" · ");
     lines.push(
       summary.worktreeCount === 0
-        ? upperFirst(failed)
-        : `${describeWhere(host, summary, now, false)} · ${failed}`
+        ? upperFirst(said)
+        : `${describeWhere(host, summary, now, false)} · ${said}`
     );
   } else if (describeNotLoaded(host) !== null) {
     lines.push(observedLine(summary));
@@ -211,16 +213,14 @@ export function hostRowLabel(host: ProjectHost, summary: HostProjectSummary | nu
   const name = host.isCurrent ? `${host.hostName}, this window` : host.hostName;
   const status = hostRowStatus(host, summary);
   if (status.kind === "checking") return `${name}, checking`;
-  if (summary && readsPartially(host)) {
-    return summary.observed.size === 0
-      ? `${name}, couldn't read its worktrees`
-      : `${name}: ${describeObserved(summary.observed)} (observed), couldn't read its worktrees`;
-  }
   const unloaded = status.kind === "away" ? null : describeNotLoaded(host);
-  if (summary && unloaded !== null) {
+  if (summary && (readsPartially(host) || unloaded !== null)) {
+    const said = [readsPartially(host) ? "couldn't read its worktrees" : null, unloaded]
+      .filter((part) => part !== null)
+      .join(", ");
     return summary.observed.size === 0
-      ? `${name}, ${unloaded}`
-      : `${name}: ${describeObserved(summary.observed)} (observed), ${unloaded}`;
+      ? `${name}, ${said}`
+      : `${name}: ${describeObserved(summary.observed)} (observed), ${said}`;
   }
   // Whatever the row shows for its agents, the spoken name gives every band observed.
   if (status.kind !== "away" && summary && summary.worktreeCount > 0) {

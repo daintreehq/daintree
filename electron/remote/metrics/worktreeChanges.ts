@@ -14,8 +14,9 @@ export const WORKTREES_CHANGED_DELAY_MS = 500;
 /**
  * What a sidebar shows of the list, and nothing else: change counts and
  * activity times move constantly and never warrant a re-read. An unread
- * project counts too, with its agents, so a read failing or recovering, or
- * an agent moving while it fails, is heard.
+ * project counts too, with its agents and why it went unlisted, so a read
+ * failing or recovering, a workspace set aside or loaded again, or an agent
+ * moving meanwhile, is heard.
  */
 export function worktreesSignature({ entries, unread }: HostWorktreeReport): string {
   const listed = entries
@@ -40,7 +41,7 @@ export function worktreesSignature({ entries, unread }: HostWorktreeReport): str
         project.projectId,
         project.projectName,
         project.observed.map(({ band, count }) => `${band}:${count}`).join(","),
-        project.reason ?? "",
+        project.reason ?? "failed",
       ].join("\t")
     )
     .join("\n");

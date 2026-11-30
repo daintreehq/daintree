@@ -370,10 +370,11 @@ describe("listLocalWorktrees", () => {
         },
       ],
     });
+    // With no workspace client at all, nothing says the project is merely idle.
     workspace.client = null;
     expect(
       (await listLocalWorktrees()).unread.map((project) => [project.projectId, project.reason])
-    ).toEqual([["p2", "not-loaded"]]);
+    ).toEqual([["p2", "failed"]]);
   });
 
   it("keeps an open project with genuinely no worktrees out of the unread list", async () => {
