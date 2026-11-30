@@ -6,8 +6,12 @@
  * `plural` defaults to `${singular}s`; pass it for irregular nouns ("patch" →
  * "patches") or for a phrase whose verb agrees too ("terminal is" → "terminals are").
  */
-export function pluralize(count: number, singular: string, plural = `${singular}s`): string {
-  return count === 1 ? `1 ${singular}` : `${count.toLocaleString()} ${plural}`;
+export function pluralize(
+  count: number | bigint,
+  singular: string,
+  plural = `${singular}s`
+): string {
+  return count === 1 || count === 1n ? `1 ${singular}` : `${count.toLocaleString()} ${plural}`;
 }
 
 /** The noun alone, for sentences that place the count themselves. */

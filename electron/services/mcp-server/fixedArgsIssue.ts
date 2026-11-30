@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { pluralize } from "../../../shared/utils/pluralize.js";
 
 /** Most accepted values a refusal lists before it stops. */
 const MAX_LISTED_VALUES = 8;
@@ -96,10 +97,6 @@ function typeName(expected: string): string {
   }
 }
 
-function plural(count: number | bigint, one: string): string {
-  return `${count} ${one}${Number(count) === 1 ? "" : "s"}`;
-}
-
 /** A bound as the schema states it: never the value that missed it. */
 function bound(
   issue: { origin: string; inclusive?: boolean },
@@ -109,9 +106,9 @@ function bound(
   switch (issue.origin) {
     case "array":
     case "set":
-      return `should have at ${side} ${plural(limit, "item")}`;
+      return `should have at ${side} ${pluralize(limit, "item")}`;
     case "string":
-      return `should be at ${side} ${plural(limit, "character")} long`;
+      return `should be at ${side} ${pluralize(limit, "character")} long`;
     default: {
       const inclusive = issue.inclusive !== false;
       const word = side === "least" ? "less" : "more";
@@ -136,7 +133,7 @@ function predicateFor(issue: z.core.$ZodIssue, present: boolean, plainSubject: b
       const listed = issue.values
         .slice(0, MAX_LISTED_VALUES)
         .map((value) => (typeof value === "string" ? JSON.stringify(value) : String(value)));
-      const more = issue.values.length > MAX_LISTED_VALUES ? ", ..." : "";
+      const more = issue.values.length > MAX_LISTED_VALUES ? ", …" : "";
       return listed.length === 1
         ? `should be ${listed[0]}`
         : `should be one of ${listed.join(", ")}${more}`;

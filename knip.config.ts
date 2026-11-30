@@ -209,6 +209,8 @@ const baseConfig: KnipConfig = {
     "ditto",
     "du",
     "gnome-control-center",
+    // Host-key fixtures and the Homebrew release test invoke system tools.
+    "jq",
     "mkfifo",
     "osascript",
     "pgrep",
@@ -216,6 +218,7 @@ const baseConfig: KnipConfig = {
     "reg",
     "say",
     "sips",
+    "ssh-keygen",
     "taskkill.exe",
     "top",
     "vmmap",

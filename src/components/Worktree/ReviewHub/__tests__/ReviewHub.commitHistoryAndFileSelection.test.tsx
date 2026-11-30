@@ -2494,7 +2494,11 @@ describe("ReviewHub", () => {
       const { rerender } = render(
         <ReviewHubContent isOpen={true} worktreePath={WORKTREE_PATH} onClose={vi.fn()} />
       );
-      await waitFor(() => screen.getByTestId("review-hub-diff-mode-base-branch"));
+      await waitFor(() =>
+        expect(
+          screen.getByTestId("review-hub-diff-mode-base-branch").hasAttribute("disabled")
+        ).toBe(false)
+      );
       fireEvent.click(screen.getByTestId("review-hub-diff-mode-base-branch"));
       await waitFor(() => expect(compareWorktreesMock).toHaveBeenCalledTimes(1));
 
@@ -2513,6 +2517,11 @@ describe("ReviewHub", () => {
         branch2: "feature/test",
         files: [{ status: "M", path: "src/only-in-second.ts" }],
       });
+      await waitFor(() =>
+        expect(
+          screen.getByTestId("review-hub-diff-mode-base-branch").hasAttribute("disabled")
+        ).toBe(false)
+      );
       fireEvent.click(screen.getByTestId("review-hub-diff-mode-base-branch"));
       await waitFor(() => screen.getByText("only-in-second.ts"));
       expect(compareWorktreesMock).toHaveBeenLastCalledWith(

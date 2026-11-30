@@ -26,7 +26,15 @@ export default defineConfig(({ mode }) => {
       setupFiles: ["./vitest.integration.setup.ts"],
       // Only include integration tests
       include: ["**/*.integration.test.{js,ts}"],
-      exclude: ["node_modules", "dist", "dist-electron", "dist-typecheck", "build", "release"],
+      exclude: [
+        "node_modules",
+        "dist",
+        "dist-electron",
+        "dist-typecheck",
+        "build",
+        "release",
+        "**/.tmp/**",
+      ],
       // Higher timeout for API calls (60 seconds per test)
       testTimeout: 60000,
       // Hook timeout for setup/teardown

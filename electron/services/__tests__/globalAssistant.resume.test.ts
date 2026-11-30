@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import path from "node:path";
 import type { HelpPastSessionsListing } from "../../../shared/types/ipc/help.js";
 
 vi.mock("electron", () => ({ app: { getPath: () => "/user-data" } }));
@@ -153,9 +154,10 @@ describe("listGlobalAssistantPastSessions (#18169)", () => {
     expect(result).toMatchObject({ slot: 0, agentId: "claude" });
     expect(result.sessions.map((row) => row.sessionId)).toEqual(["conv-a", "conv-c"]);
     const [paths, , options] = lister.listHelpPastSessions.mock.calls[0]!;
+    const globalFolder = path.join("/user-data", "global-assistant");
     expect(paths).toEqual({
-      claude: "/user-data/global-assistant#h",
-      codex: ["/user-data/global-assistant#h.codex", "/user-data/global-assistant#h"],
+      claude: `${globalFolder}#h`,
+      codex: [`${globalFolder}#h.codex`, `${globalFolder}#h`],
     });
     expect(options.agentId).toBe("claude");
     expect([...options.exclude].sort()).toEqual(["conv-b", "conv-other"]);

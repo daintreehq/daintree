@@ -396,13 +396,18 @@ test.describe("Presets: custom preset CRUD", () => {
     });
 
     test("34. Edit persists across Settings close/reopen", async () => {
-      await addNamedPreset("Persistent Name");
+      const id = await addNamedPreset("Persistent Name");
       await closeSettings(ctx.window);
 
       await goToClaudeSettings();
+      expect(await getPresetOptionLabels(ctx.window)).toContain("Persistent Name");
+      await getPresetRowByName(ctx.window, "Persistent Name");
       await expect(section().locator("span", { hasText: "Persistent Name" }).first()).toBeVisible({
         timeout: T_SHORT,
       });
+      expect((await readCustomPresets(ctx.window)).find((preset) => preset.id === id)?.name).toBe(
+        "Persistent Name"
+      );
     });
 
     test("98. A name with < or > is refused; shell metacharacters are stored verbatim", async () => {

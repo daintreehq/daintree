@@ -23,6 +23,7 @@ import { DropdownMenuItem, DropdownMenuSeparator } from "@/components/ui/dropdow
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 import { AppDialog } from "@/components/ui/AppDialog";
 import { Button } from "@/components/ui/button";
+import { FactSeparator } from "@/components/ui/FactSeparator";
 import { pluralize } from "@/lib/pluralize";
 import type { ProjectGroup } from "@shared/types/project";
 import { ProjectGroupNameDialog } from "./ProjectGroupNameDialog";
@@ -458,7 +459,12 @@ function ManageGroupsDialog({
                   <div className="truncate text-sm font-medium text-text-primary">{group.name}</div>
                   <div className="text-xs text-text-secondary">
                     {pluralize(memberCount(group.id), "project")}
-                    {group.hidden && " · Hidden in switcher"}
+                    {group.hidden && (
+                      <>
+                        {" "}
+                        <FactSeparator /> Hidden in switcher
+                      </>
+                    )}
                   </div>
                 </div>
                 <Button
