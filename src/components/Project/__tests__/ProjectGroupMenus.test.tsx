@@ -28,8 +28,8 @@ vi.stubGlobal(
 
 const { clientMock } = vi.hoisted(() => ({
   clientMock: {
-    list: vi.fn(() => Promise.resolve([])),
-    onUpdate: vi.fn(() => () => {}),
+    list: vi.fn((): Promise<ProjectGroup[]> => Promise.resolve([])),
+    onUpdate: vi.fn((_callback: (groups: ProjectGroup[]) => void) => () => {}),
     create: vi.fn(),
     rename: vi.fn(),
     delete: vi.fn(),
@@ -186,7 +186,10 @@ describe("project group dialogs", () => {
     expect(hiddenNow()).toEqual([false, true]);
     expect(clientMock.setHidden).toHaveBeenCalledWith("b", true);
     await act(async () => {
-      answer([{ ...group("a", 0), hidden: true }, { ...group("b", 1), hidden: true }]);
+      answer([
+        { ...group("a", 0), hidden: true },
+        { ...group("b", 1), hidden: true },
+      ]);
       await hiding;
     });
     expect(hiddenNow()).toEqual([true, true]);
@@ -215,7 +218,10 @@ describe("project group dialogs", () => {
     // Another window files a project into B; the host's push shows it again.
     act(() => push([group("a", 0), group("b", 1)]));
     await act(async () => {
-      answer([{ ...group("a", 0), sortMode: "alphabetical" }, { ...group("b", 1), hidden: true }]);
+      answer([
+        { ...group("a", 0), sortMode: "alphabetical" },
+        { ...group("b", 1), hidden: true },
+      ]);
       await sorting;
     });
     expect(useProjectGroupsStore.getState().groups.map((g) => g.hidden ?? false)).toEqual([
