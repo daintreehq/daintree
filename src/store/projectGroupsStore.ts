@@ -85,6 +85,17 @@ async function withRetry(title: string, operation: () => Promise<unknown>): Prom
 
 export const useProjectGroupsStore = create<ProjectGroupsState>((set, get) => {
   const applyGroups = (groups: ProjectGroup[]) => set({ groups: sortProjectGroups(groups) });
+  /**
+   * Applies a mutation's answer unless a push landed while it was in flight.
+   * The push is at least as new — it may carry another window's change, such
+   * as a hidden group shown again by a project filed into it — and an older
+   * answer applied over it would put that change back.
+   */
+  const reply = async (request: Promise<ProjectGroup[]>) => {
+    const startedAt = pushSeq;
+    const groups = await request;
+    if (pushSeq === startedAt) applyGroups(groups);
+  };
 
   return {
     groups: [],
@@ -141,12 +152,12 @@ export const useProjectGroupsStore = create<ProjectGroupsState>((set, get) => {
     },
 
     renameGroup: async (groupId, name) => {
-      applyGroups(await projectGroupsClient.rename(groupId, name));
+      await reply(projectGroupsClient.rename(groupId, name));
     },
 
     deleteGroup: (groupId) =>
       withRetry("Couldn't delete group", async () => {
-        applyGroups(await projectGroupsClient.delete(groupId));
+        await reply(projectGroupsClient.delete(groupId));
       }),
 
     moveGroup: (groupId, delta, among = "shown") =>
@@ -162,17 +173,29 @@ export const useProjectGroupsStore = create<ProjectGroupsState>((set, get) => {
         // are, so each one comes back in the slot it was hidden from.
         const ids = groups.map((g) => g.id);
         [ids[from], ids[to]] = [ids[to]!, ids[from]!];
-        applyGroups(await projectGroupsClient.reorder(ids));
+        await reply(projectGroupsClient.reorder(ids));
       }),
 
     setGroupSortMode: (groupId, sortMode) =>
       withRetry("Couldn't change sort order", async () => {
-        applyGroups(await projectGroupsClient.setSortMode(groupId, sortMode));
+        await reply(projectGroupsClient.setSortMode(groupId, sortMode));
       }),
 
     setGroupHidden: (groupId, hidden) =>
       withRetry(hidden ? "Couldn't hide group" : "Couldn't show group", async () => {
-        applyGroups(await projectGroupsClient.setHidden(groupId, hidden));
+        // Applied before the host answers, in the same tick as the click or
+        // keypress: the band (or its Hidden groups row) is on screen for the
+        // switcher's cursor to land on at once, rather than a beat later, when
+        // a second Enter would already have gone to whatever sat there.
+        applyGroups(get().groups.map((g) => (g.id === groupId ? { ...g, hidden } : g)));
+        try {
+          await reply(projectGroupsClient.setHidden(groupId, hidden));
+        } catch (error) {
+          // The host's list is the truth again: refused (a project arrived
+          // first) or never reached.
+          await reply(projectGroupsClient.list()).catch(() => {});
+          throw error;
+        }
       }),
 
     setProjectGroup: (projectId, groupId) =>

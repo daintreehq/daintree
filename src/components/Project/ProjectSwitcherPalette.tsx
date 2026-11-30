@@ -47,6 +47,7 @@ import {
 } from "@/components/Hosts/OtherHostsSection";
 import { isNewWindowClick } from "@/components/Hosts/hostSwitching";
 import { useProjectGroupsStore } from "@/store/projectGroupsStore";
+import { useProjectStore } from "@/store/projectStore";
 import { groupBandKey } from "@/lib/projectGroupBands";
 import type { ProjectGroup } from "@shared/types/project";
 import {
@@ -644,14 +645,19 @@ function ProjectPaletteInner({
   const liftedScratchCount = lifted ? lifted.liftedIds.size : 0;
 
   // Browse only: a search ranks workspaces, and a hidden group holds none. A
-  // hidden group already drawing a band — a project just filed into it, ahead
-  // of the host's push that clears the flag — is shown there, not here too.
+  // hidden group that holds any project — filed in ahead of the host's push
+  // that clears the flag, or archived — is drawn as a group again, the way
+  // `buildBrowseBands` draws it, not listed here.
   const projectGroups = useProjectGroupsStore((state) => state.groups);
   const setGroupHidden = useProjectGroupsStore((state) => state.setGroupHidden);
+  const registeredProjects = useProjectStore((state) => state.projects);
   const hiddenGroups = isRankedSearch
     ? []
     : projectGroups.filter(
-        (group) => group.hidden && !viewBands?.some((band) => band.key === groupBandKey(group.id))
+        (group) =>
+          group.hidden &&
+          !registeredProjects.some((project) => project.groupId === group.id) &&
+          !viewBands?.some((band) => band.key === groupBandKey(group.id))
       );
   const hiddenGroupsCollapsed = isHiddenGroupsCollapsed(collapsedBands[HIDDEN_GROUPS_BAND_KEY]);
 

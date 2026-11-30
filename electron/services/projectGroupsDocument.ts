@@ -1,7 +1,7 @@
-import { eq } from "drizzle-orm";
+import { eq, isNotNull } from "drizzle-orm";
 import { isProjectListSortMode, type ProjectGroup } from "../../shared/types/project.js";
 import { getSharedDb } from "./persistence/db.js";
-import { appState as appStateTable } from "./persistence/schema.js";
+import { appState as appStateTable, projects as projectsTable } from "./persistence/schema.js";
 import { logError } from "../utils/logger.js";
 
 /**
@@ -50,6 +50,29 @@ function normalizeHidden(group: ProjectGroup): ProjectGroup {
   return rest;
 }
 
+/**
+ * A hidden group that holds a project reads as shown. Filing a project into a
+ * group writes the project row and then clears the flag, as two commits; a
+ * crash or a failed write between them, or an older version filing into a
+ * group it didn't know was hidden, would otherwise leave a project in a group
+ * the switcher neither draws nor offers to show. Checked only while something
+ * is hidden, so the common read costs nothing extra.
+ */
+function showGroupsWithMembers(groups: ProjectGroup[]): ProjectGroup[] {
+  if (!groups.some((group) => group.hidden)) return groups;
+  const filed = new Set(
+    getSharedDb()
+      .selectDistinct({ groupId: projectsTable.groupId })
+      .from(projectsTable)
+      .where(isNotNull(projectsTable.groupId))
+      .all()
+      .map((row) => row.groupId)
+  );
+  return groups.map((group) =>
+    group.hidden && filed.has(group.id) ? normalizeHidden({ ...group, hidden: false }) : group
+  );
+}
+
 /** Position, then creation time, then id — total, so two equal slots never flip. */
 function sortGroups(groups: ProjectGroup[]): ProjectGroup[] {
   return [...groups].sort(
@@ -70,6 +93,11 @@ function renumber(groups: ProjectGroup[]): ProjectGroup[] {
  * the moment a new row is written, so both read one definition of a group.
  */
 export function readProjectGroups(): ProjectGroup[] {
+  return showGroupsWithMembers(readStoredGroups());
+}
+
+/** The document as stored, before {@link showGroupsWithMembers}. */
+function readStoredGroups(): ProjectGroup[] {
   const row = getSharedDb()
     .select()
     .from(appStateTable)
@@ -133,18 +161,26 @@ export function onProjectGroupsChanged(listener: ProjectGroupsListener): () => v
 }
 
 /**
- * Shows a hidden group again because a project was just filed into it. Called
- * right after the project row is written, with no await between, so no other
- * write can land in between. A group that is already shown, or gone, is left
+ * Shows a hidden group again because a project was just filed into it, and
+ * tells every listener so each window draws its band again. Called right after
+ * the project row is written. A group that is already shown, or gone, is left
  * alone and nobody is told.
+ *
+ * Never throws: the project write it follows has committed, and failing the
+ * caller would report a move or a creation that happened as one that didn't.
+ * A failed write here is healed by the next read, which shows a hidden group
+ * that holds a project.
  */
 export function revealProjectGroup(groupId: string): void {
-  const groups = readProjectGroups();
-  const group = groups.find((g) => g.id === groupId);
-  if (!group?.hidden) return;
-  const saved = writeProjectGroups(
-    groups.map((g) => (g.id === groupId ? { ...g, hidden: false } : g))
-  );
+  let saved: ProjectGroup[];
+  try {
+    const stored = readStoredGroups();
+    if (!stored.find((g) => g.id === groupId)?.hidden) return;
+    saved = writeProjectGroups(stored.map((g) => (g.id === groupId ? { ...g, hidden: false } : g)));
+  } catch (error) {
+    logError("Failed to show project group", error);
+    return;
+  }
   for (const listener of listeners) {
     try {
       listener(saved);

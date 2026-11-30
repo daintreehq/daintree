@@ -294,4 +294,22 @@ describe("ProjectGroupStore", () => {
       stop();
     }
   });
+
+  it("reads a hidden group that holds a project as shown, and still says so when revealed", () => {
+    const a = store.create("A").group;
+    store.setHidden(a.id, true);
+    // A project written into the group without the reveal that should follow
+    // it: a crash between the two commits, or an older version filing it.
+    addProject("p1", a.id);
+    expect(store.list()[0]).not.toHaveProperty("hidden");
+
+    const seen: boolean[] = [];
+    const stop = onProjectGroupsChanged((groups) => seen.push(groups[0]!.hidden ?? false));
+    try {
+      revealProjectGroup(a.id);
+      expect(seen).toEqual([false]);
+    } finally {
+      stop();
+    }
+  });
 });

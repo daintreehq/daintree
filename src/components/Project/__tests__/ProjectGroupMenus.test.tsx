@@ -178,13 +178,49 @@ describe("project group dialogs", () => {
     await waitFor(() => expect(clientMock.reorder).toHaveBeenCalledWith(["h", "a"]));
   });
 
-  it("hides a group through the host and applies the list it answers with", async () => {
-    clientMock.setHidden.mockResolvedValue([group("a", 0), { ...group("b", 1), hidden: true }]);
-    await act(() => useProjectGroupsStore.getState().setGroupHidden("b", true));
+  it("hides a group at once, before the host answers, and keeps the host's answer", async () => {
+    let answer!: (groups: ProjectGroup[]) => void;
+    clientMock.setHidden.mockReturnValue(new Promise((resolve) => (answer = resolve)));
+    const hiding = useProjectGroupsStore.getState().setGroupHidden("b", true);
+    const hiddenNow = () => useProjectGroupsStore.getState().groups.map((g) => g.hidden ?? false);
+    expect(hiddenNow()).toEqual([false, true]);
     expect(clientMock.setHidden).toHaveBeenCalledWith("b", true);
+    await act(async () => {
+      answer([{ ...group("a", 0), hidden: true }, { ...group("b", 1), hidden: true }]);
+      await hiding;
+    });
+    expect(hiddenNow()).toEqual([true, true]);
+  });
+
+  it("goes back to the host's list when a hide is refused", async () => {
+    clientMock.setHidden.mockRejectedValue(new Error("Only an empty group can be hidden"));
+    clientMock.list.mockResolvedValue([group("a", 0), group("b", 1)]);
+    await act(() => useProjectGroupsStore.getState().setGroupHidden("b", true));
+    expect(clientMock.list).toHaveBeenCalled();
+    expect(useProjectGroupsStore.getState().groups.some((g) => g.hidden)).toBe(false);
+  });
+
+  it("drops a mutation's answer when a newer push landed while it was in flight", async () => {
+    let push!: (groups: ProjectGroup[]) => void;
+    clientMock.onUpdate.mockImplementation((callback: (groups: ProjectGroup[]) => void) => {
+      push = callback;
+      return () => {};
+    });
+    useProjectGroupsStore.getState().init();
+    let answer!: (groups: ProjectGroup[]) => void;
+    clientMock.setSortMode.mockReturnValue(new Promise((resolve) => (answer = resolve)));
+    useProjectGroupsStore.setState({ groups: [group("a", 0), { ...group("b", 1), hidden: true }] });
+
+    const sorting = useProjectGroupsStore.getState().setGroupSortMode("a", "alphabetical");
+    // Another window files a project into B; the host's push shows it again.
+    act(() => push([group("a", 0), group("b", 1)]));
+    await act(async () => {
+      answer([{ ...group("a", 0), sortMode: "alphabetical" }, { ...group("b", 1), hidden: true }]);
+      await sorting;
+    });
     expect(useProjectGroupsStore.getState().groups.map((g) => g.hidden ?? false)).toEqual([
       false,
-      true,
+      false,
     ]);
   });
 

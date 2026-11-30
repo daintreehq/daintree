@@ -12,8 +12,34 @@ const group = (id: string, position: number, hidden?: boolean): ProjectGroup => 
   ...(hidden ? { hidden } : {}),
 });
 
-function row(id: string, section: SearchableProject["section"], groupId?: string) {
-  return { id, section, groupId, activeAgentCount: 0 } as SearchableProject;
+function row(
+  id: string,
+  section: SearchableProject["section"],
+  groupId?: string
+): SearchableProject {
+  return {
+    id,
+    name: id,
+    path: `/repo/${id}`,
+    emoji: "🌲",
+    lastOpened: 0,
+    status: "closed",
+    frecencyScore: 1,
+    section,
+    groupId,
+    isActive: false,
+    isBackground: false,
+    isMissing: false,
+    isPinned: false,
+    activeAgentCount: 0,
+    waitingAgentCount: 0,
+    blockedAgentCount: 0,
+    completedAgentCount: 0,
+    unacknowledgedCompletedAgentCount: 0,
+    snoozedAgentCount: 0,
+    processCount: 0,
+    displayPath: `/repo/${id}`,
+  };
 }
 
 function bandKeys(projects: SearchableProject[], groups: ProjectGroup[]): string[] {
@@ -30,6 +56,17 @@ describe("browse bands and hidden groups", () => {
   it("draws no empty band for a hidden group, and every other group keeps its slot", () => {
     const groups = [group("a", 0), group("h", 1, true), group("b", 2)];
     expect(bandKeys([row("loose", "other")], groups)).toEqual(["group:a", "group:b", "other"]);
+  });
+
+  it("draws an empty band for a hidden group whose only project is drawn elsewhere", () => {
+    const groups = [group("a", 0), group("h", 1, true), group("b", 2)];
+    expect(bandKeys([row("loose", "other"), row("old", "archived", "h")], groups)).toEqual([
+      "group:a",
+      "group:h",
+      "group:b",
+      "other",
+      "archived",
+    ]);
   });
 
   it("draws a hidden group's band in its own slot once a project lands in it", () => {

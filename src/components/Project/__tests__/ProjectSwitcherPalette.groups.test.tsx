@@ -426,6 +426,25 @@ describe("hidden groups", () => {
     expect(setGroupHidden).toHaveBeenCalledWith("old", false);
   });
 
+  it("leaves out a hidden group that holds a project, even an archived one", () => {
+    useProjectStore.setState({
+      projects: [
+        { id: "web", name: "web", path: "/repo/web", emoji: "🌲", lastOpened: 0, groupId: "crisp" },
+        {
+          id: "gone",
+          name: "gone",
+          path: "/repo/gone",
+          emoji: "🌲",
+          lastOpened: 0,
+          groupId: "old",
+          archivedAt: 1,
+        },
+      ],
+    });
+    renderGroups({ groupRows: [] });
+    expect(screen.queryByTestId("project-switcher-hidden-groups")).toBeNull();
+  });
+
   it("leaves a hidden group out of the list once it draws a band of its own", () => {
     render(
       <ProjectSwitcherPalette
