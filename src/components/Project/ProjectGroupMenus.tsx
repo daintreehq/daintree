@@ -26,7 +26,8 @@ import { Button } from "@/components/ui/button";
 import { pluralize } from "@/lib/pluralize";
 import type { ProjectGroup } from "@shared/types/project";
 import { ProjectGroupNameDialog } from "./ProjectGroupNameDialog";
-import { neighbourIndex, useProjectGroupsStore } from "@/store/projectGroupsStore";
+import { neighbourIndex } from "@/lib/projectGroupBands";
+import { useProjectGroupsStore } from "@/store/projectGroupsStore";
 import { useProjectStore } from "@/store/projectStore";
 
 const ICON_CLASS = "w-3.5 h-3.5 mr-2";

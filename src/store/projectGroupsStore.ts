@@ -1,7 +1,7 @@
 import { create } from "zustand";
 import type { ProjectGroup, ProjectListSortMode } from "@shared/types/project";
 import { projectGroupsClient } from "@/clients/projectGroupsClient";
-import { sortProjectGroups } from "@/lib/projectGroupBands";
+import { neighbourIndex, sortProjectGroups, type GroupMoveScope } from "@/lib/projectGroupBands";
 import { notify } from "@/lib/notify";
 import { distinctDetail, formatErrorMessage } from "@shared/utils/errorMessage";
 import { logError } from "@/utils/logger";
@@ -81,27 +81,6 @@ async function withRetry(title: string, operation: () => Promise<unknown>): Prom
       context: { eventKind: "settings" },
     });
   }
-}
-
-/** Which groups a move steps among: those the switcher shows, or every one. */
-export type GroupMoveScope = "shown" | "all";
-
-/**
- * The nearest group the switcher shows above (-1) or below (+1) the one at
- * `from`, or -1 when there is none. A group shown in its own right is never
- * hidden; `from` itself may be, when it is moved from Manage groups.
- */
-export function neighbourIndex(
-  groups: readonly ProjectGroup[],
-  from: number,
-  delta: -1 | 1,
-  among: GroupMoveScope = "shown"
-): number {
-  if (from === -1) return -1;
-  for (let i = from + delta; i >= 0 && i < groups.length; i += delta) {
-    if (among === "all" || !groups[i]!.hidden) return i;
-  }
-  return -1;
 }
 
 export const useProjectGroupsStore = create<ProjectGroupsState>((set, get) => {

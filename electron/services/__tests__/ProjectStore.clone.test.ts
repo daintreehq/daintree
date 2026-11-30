@@ -97,6 +97,7 @@ vi.mock("../projectQuarantineCleanup.js", () => ({
 }));
 
 import { ProjectStore } from "../ProjectStore.js";
+import { readProjectGroups, writeProjectGroups } from "../projectGroupsDocument.js";
 
 async function makeDir(name: string): Promise<string> {
   const dir = path.join(tmpRoot, name);
@@ -122,6 +123,19 @@ describe("a project registered before its clone finished (#16352)", () => {
   afterEach(() => {
     sqlite.close();
     fs.rmSync(tmpRoot, { recursive: true, force: true });
+  });
+
+  it("shows a hidden group again as soon as a clone is registered into it", () => {
+    writeProjectGroups([
+      { id: "g1", name: "A", position: 0, sortMode: "mostUsed", createdAt: 0, hidden: true },
+    ]);
+    const project = store.insertCloningProject(path.join(tmpRoot, "widgets"), {
+      groupId: "g1",
+      job,
+    });
+
+    expect(project.groupId).toBe("g1");
+    expect(readProjectGroups()[0]).not.toHaveProperty("hidden");
   });
 
   it("registers the project with the dialog's identity before the folder exists", () => {

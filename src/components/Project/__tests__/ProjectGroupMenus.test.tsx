@@ -37,6 +37,7 @@ const { clientMock } = vi.hoisted(() => ({
     setSortMode: vi.fn(),
     setMembership: vi.fn(),
     setArchived: vi.fn(),
+    setHidden: vi.fn(),
   },
 }));
 vi.mock("@/clients/projectGroupsClient", () => ({ projectGroupsClient: clientMock }));
@@ -140,6 +141,51 @@ describe("project group dialogs", () => {
     useProjectGroupsStore.setState({ groups: [group("a", 0), group("b", 1), group("c", 2)] });
     await act(() => useProjectGroupsStore.getState().moveGroup("b", -1));
     expect(clientMock.reorder).toHaveBeenLastCalledWith(["b", "a", "c"]);
+  });
+
+  it("steps a switcher move over hidden groups, which keep their slots", async () => {
+    clientMock.reorder.mockImplementation((ids: string[]) =>
+      Promise.resolve(ids.map((id, position) => group(id, position)))
+    );
+    useProjectGroupsStore.setState({
+      groups: [group("a", 0), { ...group("h", 1), hidden: true }, group("b", 2)],
+    });
+    await act(() => useProjectGroupsStore.getState().moveGroup("b", -1));
+    expect(clientMock.reorder).toHaveBeenLastCalledWith(["b", "h", "a"]);
+    // Nothing shown above B any more: a further move up does nothing.
+    clientMock.reorder.mockClear();
+    useProjectGroupsStore.setState({
+      groups: [{ ...group("h", 0), hidden: true }, group("b", 1)],
+    });
+    await act(() => useProjectGroupsStore.getState().moveGroup("b", -1));
+    expect(clientMock.reorder).not.toHaveBeenCalled();
+  });
+
+  it("moves across hidden groups one slot at a time in Manage groups, and marks them", async () => {
+    clientMock.reorder.mockImplementation((ids: string[]) =>
+      Promise.resolve(ids.map((id, position) => group(id, position)))
+    );
+    useProjectGroupsStore.setState({
+      groups: [group("a", 0), { ...group("h", 1), hidden: true }],
+      dialog: { kind: "manage" },
+    });
+    useProjectStore.setState({ projects: [] });
+    render(<ProjectGroupDialogs />);
+    const rows = screen.getAllByRole("listitem");
+    expect(rows[0]!.textContent).not.toContain("Hidden in switcher");
+    expect(rows[1]!.textContent).toContain("0 projects · Hidden in switcher");
+    fireEvent.click(screen.getByRole("button", { name: "Move A down" }));
+    await waitFor(() => expect(clientMock.reorder).toHaveBeenCalledWith(["h", "a"]));
+  });
+
+  it("hides a group through the host and applies the list it answers with", async () => {
+    clientMock.setHidden.mockResolvedValue([group("a", 0), { ...group("b", 1), hidden: true }]);
+    await act(() => useProjectGroupsStore.getState().setGroupHidden("b", true));
+    expect(clientMock.setHidden).toHaveBeenCalledWith("b", true);
+    expect(useProjectGroupsStore.getState().groups.map((g) => g.hidden ?? false)).toEqual([
+      false,
+      true,
+    ]);
   });
 
   it("keeps focus on the moved group when its button disables at an end", async () => {

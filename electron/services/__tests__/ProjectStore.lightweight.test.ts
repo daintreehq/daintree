@@ -159,6 +159,38 @@ describe("opening a folder without git (#11405)", () => {
     expect(store.getProjectById(project.id)?.groupId).toBe("g1");
   });
 
+  it("shows a hidden group again when a folder is adopted into it, or a project moved into it", async () => {
+    writeProjectGroups([
+      { id: "g1", name: "Daintree", position: 0, sortMode: "mostUsed", createdAt: 0, hidden: true },
+      { id: "g2", name: "Clients", position: 1, sortMode: "mostUsed", createdAt: 1, hidden: true },
+    ]);
+    const hiddenIds = () => readProjectGroups().filter((g) => g.hidden).map((g) => g.id);
+
+    const project = await store.addProject(await makeDir("downloads"), {
+      gitBacked: false,
+      groupId: "g1",
+    });
+    expect(hiddenIds()).toEqual(["g2"]);
+
+    // Ungrouping never touches a hidden group; filing into one shows it.
+    store.updateProject(project.id, { groupId: null });
+    expect(hiddenIds()).toEqual(["g2"]);
+    store.updateProject(project.id, { groupId: "g2" });
+    expect(hiddenIds()).toEqual([]);
+
+    // Shown for good: emptying it again leaves it shown until hidden by hand.
+    store.updateProject(project.id, { groupId: null });
+    expect(hiddenIds()).toEqual([]);
+  });
+
+  it("leaves a hidden group hidden when a move names a project that doesn't exist", () => {
+    writeProjectGroups([
+      { id: "g1", name: "Daintree", position: 0, sortMode: "mostUsed", createdAt: 0, hidden: true },
+    ]);
+    expect(() => store.updateProject("missing", { groupId: "g1" })).toThrow("Project not found");
+    expect(readProjectGroups()[0]!.hidden).toBe(true);
+  });
+
   it("adopts the folder ungrouped when its group no longer exists", async () => {
     const folder = await makeDir("downloads");
 
