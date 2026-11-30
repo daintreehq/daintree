@@ -13,7 +13,8 @@ import { describeObserved, ROW_BANDS, type HostProjectSummary } from "./projectH
  * a dimmed name rather than words, since the same phrase down every idle host
  * outweighed the live ones; "checking" is a lookup or a read still out. Counts
  * carry a note when some of them come from a checkout whose worktrees the host
- * couldn't read.
+ * couldn't read; a checkout with no workspace loaded there is no failure, and
+ * its agents count without one.
  */
 export type HostRowStatus =
   | { kind: "counts"; note?: string }
@@ -47,7 +48,9 @@ export function hostRowStatus(
   }
   // What the host listed, said as listed: a host also lists nothing for a
   // project it couldn't read, so an empty list is not "closed there".
-  if (summary.worktreeCount === 0) return { kind: "quiet", text: "No worktrees" };
+  if (summary.worktreeCount === 0 && notLoaded(host).length === 0) {
+    return { kind: "quiet", text: "No worktrees" };
+  }
   if (summary.observed.size === 0) return { kind: "quiet", text: "No agents" };
   if (ROW_BANDS.every((band) => summary.counts[band] === 0)) {
     // Every agent in a band the row doesn't count (finished, parked, idle…):
@@ -95,11 +98,57 @@ export interface HostTooltip {
 }
 
 /**
+ * The checkouts whose worktrees the host couldn't read. A host from before it
+ * said why sends no reason, and is taken at its word as before.
+ */
+function failedReads(host: ProjectHost) {
+  return host.unread.filter((project) => project.reason !== "not-loaded");
+}
+
+/** The checkouts with no workspace loaded there: their agents run, their worktrees aren't listed. */
+function notLoaded(host: ProjectHost) {
+  return host.unread.filter((project) => project.reason === "not-loaded");
+}
+
+/**
  * Whether the host listed this project but couldn't read some of its
  * checkouts' worktrees, as opposed to failing the whole read.
  */
 function readsPartially(host: ProjectHost): boolean {
-  return !host.away && host.presence === "has" && !host.readFailed && host.unread.length > 0;
+  return !host.away && host.presence === "has" && !host.readFailed && failedReads(host).length > 0;
+}
+
+/**
+ * "couldn't read its worktrees", or "couldn't read 1 of 2 checkouts": only the
+ * checkouts it read listed worktrees, so they aren't said to be in the rest.
+ */
+function describeFailedReads(host: ProjectHost): string {
+  return host.projectIds.length > 1
+    ? `couldn't read ${failedReads(host).length} of ${host.projectIds.length} checkouts`
+    : "couldn't read its worktrees";
+}
+
+/**
+ * "worktrees not loaded", or "1 of 2 checkouts not loaded": what the host
+ * says of a checkout whose workspace isn't loaded there, without a count of
+ * worktrees it never read. Null when every checkout was loaded.
+ */
+function describeNotLoaded(host: ProjectHost): string | null {
+  const unloaded = notLoaded(host).length;
+  if (unloaded === 0) return null;
+  return host.projectIds.length > 1
+    ? `${unloaded} of ${host.projectIds.length} checkouts not loaded`
+    : "worktrees not loaded";
+}
+
+function upperFirst(text: string): string {
+  return text.charAt(0).toUpperCase() + text.slice(1);
+}
+
+function observedLine(summary: HostProjectSummary): string {
+  return summary.observed.size === 0
+    ? "No agents observed"
+    : `${describeObserved(summary.observed, " · ")} (observed)`;
 }
 
 /** "4 worktrees · active 2 minutes ago", or "in 2 checkouts" when the project is checked out twice there. */
@@ -134,28 +183,26 @@ export function hostRowTooltip(
   else if (host.readFailed) lines.push("Couldn't read this host's worktrees");
   else if (host.presence === "pending" || !summary) lines.push("Checking for this project…");
   else if (readsPartially(host)) {
-    lines.push(
-      summary.observed.size === 0
-        ? "No agents observed"
-        : `${describeObserved(summary.observed, " · ")} (observed)`
-    );
-    // Only the checkouts it read listed worktrees, so they aren't said to be in the rest.
-    const failed =
-      host.projectIds.length > 1
-        ? `couldn't read ${host.unread.length} of ${host.projectIds.length} checkouts`
-        : "couldn't read its worktrees";
+    lines.push(observedLine(summary));
+    const failed = describeFailedReads(host);
+    // A checkout that just isn't loaded is said beside the failure, never folded into it.
+    const said = [failed, describeNotLoaded(host)].filter((part) => part !== null).join(" · ");
     lines.push(
       summary.worktreeCount === 0
-        ? failed.charAt(0).toUpperCase() + failed.slice(1)
-        : `${describeWhere(host, summary, now, false)} · ${failed}`
+        ? upperFirst(said)
+        : `${describeWhere(host, summary, now, false)} · ${said}`
+    );
+  } else if (describeNotLoaded(host) !== null) {
+    lines.push(observedLine(summary));
+    const unloaded = describeNotLoaded(host)!;
+    lines.push(
+      summary.worktreeCount === 0
+        ? upperFirst(unloaded)
+        : `${describeWhere(host, summary, now, false)} · ${unloaded}`
     );
   } else if (summary.worktreeCount === 0) lines.push("No worktrees listed");
   else {
-    lines.push(
-      summary.observed.size === 0
-        ? "No agents observed"
-        : `${describeObserved(summary.observed, " · ")} (observed)`
-    );
+    lines.push(observedLine(summary));
     lines.push(describeWhere(host, summary, now));
   }
   const action = opensSetup ? "Click to open it there" : "Click to switch";
@@ -172,10 +219,14 @@ export function hostRowLabel(host: ProjectHost, summary: HostProjectSummary | nu
   const name = host.isCurrent ? `${host.hostName}, this window` : host.hostName;
   const status = hostRowStatus(host, summary);
   if (status.kind === "checking") return `${name}, checking`;
-  if (summary && readsPartially(host)) {
+  const unloaded = status.kind === "away" ? null : describeNotLoaded(host);
+  if (summary && (readsPartially(host) || unloaded !== null)) {
+    const said = [readsPartially(host) ? describeFailedReads(host) : null, unloaded]
+      .filter((part) => part !== null)
+      .join(", ");
     return summary.observed.size === 0
-      ? `${name}, couldn't read its worktrees`
-      : `${name}: ${describeObserved(summary.observed)} (observed), couldn't read its worktrees`;
+      ? `${name}, ${said}`
+      : `${name}: ${describeObserved(summary.observed)} (observed), ${said}`;
   }
   // Whatever the row shows for its agents, the spoken name gives every band observed.
   if (status.kind !== "away" && summary && summary.worktreeCount > 0) {

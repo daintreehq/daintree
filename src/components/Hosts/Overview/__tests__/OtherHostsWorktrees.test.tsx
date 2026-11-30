@@ -147,6 +147,27 @@ describe("OtherHostsWorktrees", () => {
     expect(screen.queryAllByTestId("other-host-worktree-row")).toHaveLength(0);
   });
 
+  it("says a project with no workspace loaded there isn't loaded, not that it couldn't be read", async () => {
+    listWorktrees.mockResolvedValueOnce({
+      entries: [],
+      unread: [
+        {
+          projectId: "p-remote",
+          projectName: "helios",
+          observed: [{ band: "running", count: 2 }],
+          reason: "not-loaded",
+        },
+      ],
+    });
+    render(<OtherHostsWorktrees onNavigate={() => {}} />);
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "All hosts" }));
+    });
+    expect(await screen.findByText("helios's worktrees aren't loaded there")).toBeTruthy();
+    expect(screen.queryByText(/Couldn't read/)).toBeNull();
+    expect(screen.queryByText("No open projects")).toBeNull();
+  });
+
   it("says a host with nothing open and nothing unread has no open projects", async () => {
     listWorktrees.mockResolvedValueOnce({ entries: [], unread: [] });
     render(<OtherHostsWorktrees onNavigate={() => {}} />);

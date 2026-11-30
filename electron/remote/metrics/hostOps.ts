@@ -371,8 +371,9 @@ function projectBandCounts(runs: readonly FleetRunRow[], projectId: string): Hos
 
 /**
  * Every worktree of this host's open projects, and the open projects whose
- * worktrees it couldn't read, with the agents its fleet observes there: those
- * are observations the host has whatever state its workspace host is in.
+ * worktrees it couldn't list, with the agents its fleet observes there and
+ * why: those are observations the host has whatever state its workspace host
+ * is in.
  */
 export async function listLocalWorktrees(): Promise<HostWorktreeReport> {
   const client = getWorkspaceClientRef();
@@ -392,13 +393,20 @@ export async function listLocalWorktrees(): Promise<HostWorktreeReport> {
       // A project with no workspace here (never opened since the host started,
       // or set aside while idle) and no agents has nothing to show either way;
       // a workspace that broke, or one that is gone while agents run, does.
+      // Only a missing workspace is "not loaded": with no workspace client at
+      // all there is nothing to tell an idle project from a broken one.
       const broken =
         result === "failed" ||
         (result !== null &&
           result.status === "unavailable" &&
           result.reason === "workspace-unavailable");
       if ((broken || bands.length > 0) && unread.length < MAX_UNREAD_PROJECTS) {
-        unread.push({ projectId: project.id, projectName: project.name, observed: bands });
+        unread.push({
+          projectId: project.id,
+          projectName: project.name,
+          observed: bands,
+          reason: broken || result === null ? "failed" : "not-loaded",
+        });
       }
       continue;
     }

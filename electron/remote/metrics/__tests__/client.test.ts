@@ -986,6 +986,31 @@ describe("HostMetricsClient", () => {
     expect(h.calls.map((call) => call.method)).toEqual([MetricsLinkMethod.LIST_WORKTREE_REPORT]);
   });
 
+  it("keeps why a host didn't list a project, and treats a host that didn't say as before", async () => {
+    const h = harness([descriptor("new")]);
+    h.hook.call = async () => ({
+      entries: [],
+      unread: [
+        { projectId: "p1", projectName: "app", observed: [], reason: "failed" },
+        { projectId: "p2", projectName: "site", observed: [], reason: "not-loaded" },
+        { projectId: "p3", projectName: "docs", observed: [] },
+      ],
+    });
+    const { unread } = await h.client.listWorktrees({ hostId: "new" });
+    expect(unread.map((project) => [project.projectId, project.reason])).toEqual([
+      ["p1", "failed"],
+      ["p2", "not-loaded"],
+      ["p3", undefined],
+    ]);
+    h.hook.call = async () => ({
+      entries: [],
+      unread: [{ projectId: "p1", projectName: "app", observed: [], reason: "asleep" }],
+    });
+    await expect(h.client.listWorktrees({ hostId: "new" })).rejects.toThrow(
+      "sent an invalid worktree list"
+    );
+  });
+
   it("falls back to the older list only for a host that doesn't know the report", async () => {
     const h = harness([descriptor("new")]);
     h.hook.call = async () => ({ entries: [], unread: [{ projectId: "p1" }] });
