@@ -1,4 +1,3 @@
-// @vitest-environment jsdom
 import { describe, it, expect, beforeEach, vi } from "vitest";
 import type { HydrateResult } from "@shared/types/ipc/app";
 import type { TerminalConfig } from "@shared/types/ipc/config";

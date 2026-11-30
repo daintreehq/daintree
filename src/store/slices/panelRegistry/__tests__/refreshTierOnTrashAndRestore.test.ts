@@ -1,4 +1,3 @@
-// @vitest-environment jsdom
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { PtyPanelData, TabGroup } from "@shared/types/panel";
 import { TerminalRefreshTier } from "@/types";

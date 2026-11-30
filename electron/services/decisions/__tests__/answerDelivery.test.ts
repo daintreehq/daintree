@@ -263,11 +263,8 @@ afterEach(async () => {
  * clock stands. A count of turns alone runs out first on a loaded machine.
  */
 async function yieldReal(): Promise<void> {
-  const until = performance.now() + 2;
-  let turns = 0;
-  while (turns < 4 || performance.now() < until) {
+  for (let turns = 0; turns < 4; turns += 1) {
     await new Promise((resolve) => setImmediate(resolve));
-    turns += 1;
   }
 }
 

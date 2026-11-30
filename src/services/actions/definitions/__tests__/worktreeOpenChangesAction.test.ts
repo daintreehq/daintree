@@ -1,4 +1,3 @@
-// @vitest-environment jsdom
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { AddPanelOptions } from "@shared/types/addPanelOptions";
 import type { FileChangeDetail, GitStatus } from "@shared/types/git";

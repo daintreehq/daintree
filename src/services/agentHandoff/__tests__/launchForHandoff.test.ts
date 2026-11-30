@@ -1,4 +1,3 @@
-// @vitest-environment jsdom
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { ActionDispatchResult, ActionId } from "@shared/types/actions";
 import type { PluginSendToAgentRefusalReason, PluginSendToAgentResult } from "@shared/types/plugin";

@@ -1,4 +1,3 @@
-// @vitest-environment jsdom
 import { afterEach, describe, expect, it } from "vitest";
 import { withResumeDisplayChoices } from "../HelpSessionController";
 import { setAgentSettingsEntryAccessor } from "@/store/storeAccessors";

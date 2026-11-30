@@ -1,4 +1,3 @@
-// @vitest-environment jsdom
 import { describe, it, expect, beforeEach, vi } from "vitest";
 import type { FleetSavedScope } from "@shared/types";
 import type { PtyPanelData } from "@shared/types/panel";

@@ -26,22 +26,11 @@ if (new Intl.NumberFormat().resolvedOptions().locale !== TEST_LOCALE) {
   installTestLocale(TEST_LOCALE);
 }
 
-// Tests render Radix wrappers synchronously, but our production wrappers
-// dynamic-import the Radix primitive chunk on demand. Prime the loader once
-// at setup so the module-level cache is populated and wrappers render Radix
-// content synchronously throughout the suite.
-//
-// Only in DOM environments, and via a dynamic import so the loader module (and
-// through it React) never enters a node-environment worker's graph.
-// `radix-deferred` pulls in five @radix-ui packages and their react-dom
-// dependency graph, and setup files re-run per test file under the isolated
-// forks pool — so priming it in the node-environment suites (the majority, and
-// none of which can render a Radix primitive at all) paid that import on every
-// one of them for nothing.
+// Only install DOM builtins in DOM environments. Radix priming moved to a
+// Vitest-only transform in vitest.config.ts so only jsdom files that actually
+// import radix-loader pay the 5-package @radix-ui import cost.
 if (typeof document !== "undefined") {
   afterAll(installDomBuiltinModules());
-  const { primeRadix } = await import("./src/components/ui/radix-loader");
-  await primeRadix();
 }
 
 // jsdom does not implement Trusted Types. The renderer policy module

@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { whenPluginUiReady } from "@daintreehq/plugin-ui";
 import type { ReactNode } from "react";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { GitHubSettingsTab } from "../components/GitHubSettingsTab";
 import { GitHubEnterpriseSection } from "../components/GitHubEnterpriseSection";
 import { SettingsValidationProvider } from "@/components/Settings/SettingsValidationRegistry";
@@ -396,15 +396,21 @@ describe("gh sign-in from the github.com token save", () => {
   it("keeps a result past the save confirmation's timer", async () => {
     ghStatus = { ok: false, reason: "cli-not-found" };
     renderTab();
-    saveToken(true);
-    await screen.findByText(MISSING_GH);
-    expect(screen.getByText("Checked and saved")).toBeTruthy();
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      saveToken(true);
+      await vi.waitFor(() => expect(screen.getByText(MISSING_GH)).toBeTruthy());
+      expect(screen.getByText("Checked and saved")).toBeTruthy();
 
-    await waitFor(() => expect(screen.queryByText("Checked and saved")).toBeNull(), {
-      timeout: 6000,
-    });
-    expect(screen.getByText(MISSING_GH)).toBeTruthy();
-  }, 10_000);
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(6000);
+      });
+      expect(screen.queryByText("Checked and saved")).toBeNull();
+      expect(screen.getByText(MISSING_GH)).toBeTruthy();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });
 
 function renderEnterprise() {
