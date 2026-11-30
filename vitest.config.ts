@@ -50,20 +50,27 @@ for (let i = 0; i < process.argv.length; i++) {
   }
 }
 
-// Renderer files that mutate process-wide state (e.g. process.env.TZ) require
-// OS-process isolation (forks) rather than worker_threads.
-const RENDERER_FORKS_TESTS = [
-  "src/components/Decisions/__tests__/decisionsInvolvementModel.test.ts",
-];
+// `scenarioLiveness.test.ts` spawns a child process per perf scenario (~8.5m on
+// CI) and runs in its own dedicated job in `stabilize.yml` and `release-*.yml`.
+// Only include it when explicitly named on the command line so a full-suite PR
+// run (e.g. after touching `vitest.config.ts`) doesn't blow its 50m job budget.
+const EXPLICIT_LIVENESS = process.argv.some(
+  (arg, idx) =>
+    arg.includes("scenarioLiveness") &&
+    !arg.startsWith("--exclude=") &&
+    process.argv[idx - 1] !== "--exclude"
+);
 
-// Perf harness unit tests (except scenarioLiveness.test.ts, which stabilize.yml
-// and release-*.yml invoke directly in its own job, and scripts/perf/renderer/
-// which covers PERF-247/248) and *.bench.test.* micro-benchmarks are opt-in and
-// excluded from the default unit suite.
+// Perf harness unit tests (except `scripts/perf/renderer/` which covers
+// PERF-247/248, and `scenarioLiveness.test.ts` when invoked directly),
+// `*.bench.test.*` micro-benchmarks, and visual Tour scene suites are opt-in
+// and excluded from the default unit suite.
 const OPT_IN_PERF_AND_BENCH_EXCLUDES = [
   "scripts/perf/scenarios/**",
   "scripts/perf/lib/**",
-  "scripts/perf/__tests__/!(scenarioLiveness.test.ts)",
+  ...(EXPLICIT_LIVENESS
+    ? ["scripts/perf/__tests__/!(scenarioLiveness.test.ts)"]
+    : ["scripts/perf/__tests__/**"]),
   "**/*.bench.test.{js,ts,jsx,tsx}",
   "src/components/Tour/__tests__/**",
 ];
@@ -190,31 +197,20 @@ export default defineConfig({
       {
         extends: true,
         test: {
-          name: "renderer",
-          // Renderer tests never load @parcel/watcher or other non-context-aware
-          // native addons, so worker_threads avoid OS fork overhead while keeping
-          // full per-file isolation for vi.mock and Zustand stores.
-          pool: "threads",
-          isolate: true,
-          include: ["src/**/*.{test,spec}.{js,ts,jsx,tsx}"],
-          exclude: [...COMMON_EXCLUDES, ...RENDERER_FORKS_TESTS],
-        },
-      },
-      {
-        extends: true,
-        test: {
-          name: "main",
-          // Forks give each worker its own OS process for @parcel/watcher,
-          // better-sqlite3, node-pty, and process.chdir.
+          name: "isolated",
+          // Single forks pool shared by renderer and main so workers never
+          // oversubscribe 4-core CI runners or share one V8 heap across
+          // concurrent jsdom threads, while isolating @parcel/watcher,
+          // better-sqlite3, node-pty, process.env.TZ, and vi.mock.
           pool: "forks",
           isolate: true,
           include: [
             "electron/**/*.{test,spec}.{js,ts}",
+            "src/**/*.{test,spec}.{js,ts,jsx,tsx}",
             "scripts/**/*.{test,spec}.{js,ts,mjs,tsx}",
             "plugins/**/*.{test,spec}.{js,ts,jsx,tsx}",
             "packages/**/*.{test,spec}.{js,ts,jsx,tsx}",
             ...SHARED_ISOLATED_TESTS,
-            ...RENDERER_FORKS_TESTS,
           ],
           exclude: [
             ...COMMON_EXCLUDES,
