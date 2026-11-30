@@ -246,7 +246,9 @@ describe("hostRowTooltip", () => {
     const host = projectHost({}, { entries: [], unread });
     const summary = summarizeHostProject([], unread);
     expect(hostRowStatus(host, summary)).toEqual({ kind: "quiet", text: "2 agents" });
-    expect(hostRowLabel(host, summary)).toBe("studio-01: 2 finished (observed), worktrees not loaded");
+    expect(hostRowLabel(host, summary)).toBe(
+      "studio-01: 2 finished (observed), worktrees not loaded"
+    );
   });
 
   it("keeps a real failure's note beside a checkout that just isn't loaded", () => {
