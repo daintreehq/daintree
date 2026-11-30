@@ -466,6 +466,13 @@ interface CursorClaim {
   key: string;
   /** Placed for an empty result list rather than moved to; local results take it back. */
   auto?: boolean;
+  /**
+   * Where the cursor sits while `key` names nothing on screen. Showing a hidden
+   * group claims its band, which a push still in flight can take away again for
+   * a moment; the cursor waits on the group's Hidden groups row meanwhile
+   * rather than falling back to a workspace the next Enter would open.
+   */
+  fallback?: string;
 }
 
 /** A claim the next render resolves to the first stop of a band just unfolded. */
@@ -770,12 +777,16 @@ function ProjectPaletteInner({
     return stops.findIndex((stop) => stop.section === section);
   };
   const claimLive = claim !== null && claim.query === query && !(claim.auto && results.length > 0);
-  const claimedIndex =
+  const primaryClaimIndex =
     claim === null || !claimLive
       ? -1
       : claim.key.startsWith(FIRST_OF_PREFIX)
         ? firstStopOf(claim.key.slice(FIRST_OF_PREFIX.length))
         : stops.findIndex((stop) => stop.key === claim.key);
+  const claimedIndex =
+    primaryClaimIndex >= 0 || !claimLive || claim?.fallback === undefined
+      ? primaryClaimIndex
+      : stops.findIndex((stop) => stop.key === claim.fallback);
   // Nothing local matched: the first project another host offers is what Enter
   // opens, the way the first result is when there are results. A search that
   // named only a host lands on that host's own row instead.
@@ -850,14 +861,14 @@ function ProjectPaletteInner({
   // An unfold's "first row" is resolved once and then held by key, so a row
   // that arrives above it afterwards can't take Enter from the one landed on.
   const resolvedFirstKey =
-    claim !== null && claim.key.startsWith(FIRST_OF_PREFIX) && claimedIndex >= 0
-      ? stops[claimedIndex]!.key
+    claim !== null && claim.key.startsWith(FIRST_OF_PREFIX) && primaryClaimIndex >= 0
+      ? stops[primaryClaimIndex]!.key
       : null;
   useEffect(() => {
     if (resolvedFirstKey === null) return;
     setClaim((prev) =>
       prev !== null && prev.key.startsWith(FIRST_OF_PREFIX)
-        ? { query: prev.query, key: resolvedFirstKey }
+        ? { query: prev.query, key: resolvedFirstKey, fallback: prev.fallback }
         : prev
     );
   }, [resolvedFirstKey]);
@@ -989,12 +1000,15 @@ function ProjectPaletteInner({
     setClaim({ query, key: `${FIRST_OF_PREFIX}${bandKey}` });
   };
 
-  // The cursor follows the group back to its own band, whose header is its
-  // only stop while it is empty; if that band is folded or gone, the claim
-  // resolves to nothing and the cursor falls back to the hook's selection.
+  // The cursor follows the group back to its own band: to its header while it
+  // is empty, or to its first row if a project landed in it meanwhile.
   const showGroup = (groupId: string) => {
     void setGroupHidden(groupId, false);
-    setClaim({ query, key: `band:${groupBandKey(groupId)}` });
+    setClaim({
+      query,
+      key: `${FIRST_OF_PREFIX}${groupBandKey(groupId)}`,
+      fallback: `hidden-group:${groupId}`,
+    });
   };
 
   const activeHostOption = cursor?.kind === "host" ? cursor.option : undefined;

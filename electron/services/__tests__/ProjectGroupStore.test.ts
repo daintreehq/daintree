@@ -295,7 +295,7 @@ describe("ProjectGroupStore", () => {
     }
   });
 
-  it("reads a hidden group that holds a project as shown, and still says so when revealed", () => {
+  it("reads a hidden group that holds a project as shown, and writes it so on the next reveal", () => {
     const a = store.create("A").group;
     store.setHidden(a.id, true);
     // A project written into the group without the reveal that should follow
@@ -303,11 +303,18 @@ describe("ProjectGroupStore", () => {
     addProject("p1", a.id);
     expect(store.list()[0]).not.toHaveProperty("hidden");
 
-    const seen: boolean[] = [];
-    const stop = onProjectGroupsChanged((groups) => seen.push(groups[0]!.hidden ?? false));
+    // B is hidden and empty; filing into it reveals it, and the list that goes
+    // out says A is shown too rather than repeating its stale flag.
+    const b = store.create("B").group;
+    store.setHidden(b.id, true);
+    const seen: boolean[][] = [];
+    const stop = onProjectGroupsChanged((groups) =>
+      seen.push(groups.map((g) => g.hidden ?? false))
+    );
     try {
-      revealProjectGroup(a.id);
-      expect(seen).toEqual([false]);
+      addProject("p2", b.id);
+      revealProjectGroup(b.id);
+      expect(seen).toEqual([[false, false]]);
     } finally {
       stop();
     }

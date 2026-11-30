@@ -176,7 +176,12 @@ export function revealProjectGroup(groupId: string): void {
   try {
     const stored = readStoredGroups();
     if (!stored.find((g) => g.id === groupId)?.hidden) return;
-    saved = writeProjectGroups(stored.map((g) => (g.id === groupId ? { ...g, hidden: false } : g)));
+    // Written healed, so another group a missed reveal left hidden with a
+    // project in it is written down as shown too, rather than sent back to
+    // every window as hidden.
+    saved = writeProjectGroups(
+      showGroupsWithMembers(stored).map((g) => (g.id === groupId ? { ...g, hidden: false } : g))
+    );
   } catch (error) {
     logError("Failed to show project group", error);
     return;

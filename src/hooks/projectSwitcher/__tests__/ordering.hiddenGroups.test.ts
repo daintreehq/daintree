@@ -15,7 +15,8 @@ const group = (id: string, position: number, hidden?: boolean): ProjectGroup => 
 function row(
   id: string,
   section: SearchableProject["section"],
-  groupId?: string
+  groupId?: string,
+  overrides: Partial<SearchableProject> = {}
 ): SearchableProject {
   return {
     id,
@@ -39,6 +40,7 @@ function row(
     snoozedAgentCount: 0,
     processCount: 0,
     displayPath: `/repo/${id}`,
+    ...overrides,
   };
 }
 
@@ -60,13 +62,9 @@ describe("browse bands and hidden groups", () => {
 
   it("draws an empty band for a hidden group whose only project is drawn elsewhere", () => {
     const groups = [group("a", 0), group("h", 1, true), group("b", 2)];
-    expect(bandKeys([row("loose", "other"), row("old", "archived", "h")], groups)).toEqual([
-      "group:a",
-      "group:h",
-      "group:b",
-      "other",
-      "archived",
-    ]);
+    expect(
+      bandKeys([row("loose", "other"), row("old", "archived", "h", { isArchived: true })], groups)
+    ).toEqual(["group:a", "group:h", "group:b", "other", "archived"]);
   });
 
   it("draws a hidden group's band in its own slot once a project lands in it", () => {

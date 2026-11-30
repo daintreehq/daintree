@@ -415,6 +415,9 @@ describe("hidden groups", () => {
     expect(input.getAttribute("aria-controls")).toContain("project-switcher-hidden-groups-list");
     fireEvent.keyDown(input, { key: "Enter" });
     expect(setGroupHidden).toHaveBeenCalledWith("old", false);
+    // The band hasn't arrived (the mock never shows it): the cursor waits on the
+    // group's own row, so a second Enter can't open whatever workspace is selected.
+    expect(input.getAttribute("aria-activedescendant")).toBe("hidden-group-option-old");
   });
 
   it("shows a hidden group again from a click on its row", () => {
@@ -441,8 +444,13 @@ describe("hidden groups", () => {
         },
       ],
     });
+    useProjectGroupsStore.setState({
+      groups: [GROUP, HIDDEN, { ...HIDDEN, id: "spare", name: "Spare", position: 2 }],
+    });
+    usePreferencesStore.setState({ projectSwitcherCollapsedBands: { "hidden-groups": false } });
     renderGroups({ groupRows: [] });
-    expect(screen.queryByTestId("project-switcher-hidden-groups")).toBeNull();
+    expect(document.getElementById("hidden-group-option-old")).toBeNull();
+    expect(document.getElementById("hidden-group-option-spare")).not.toBeNull();
   });
 
   it("leaves a hidden group out of the list once it draws a band of its own", () => {
