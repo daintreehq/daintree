@@ -1032,6 +1032,7 @@ export const CHANNEL_LOCALITY = {
   "project-groups:rename": "host",
   "project-groups:reorder": "host",
   "project-groups:set-archived": "host",
+  "project-groups:set-hidden": "host",
   "project-groups:set-membership": "host",
   "project-groups:set-sort-mode": "host",
   "project-history:peek": "shell",

@@ -76,7 +76,7 @@ import { rewriteProjectStatePaths } from "./projectPathStateRewrite.js";
 import { rewriteAgentSessionPathsForProject } from "./pty/agentSessionHistory.js";
 import { getPendingHelpHibernationStore } from "./PendingHelpHibernationStore.js";
 import { repairMovedSubmodulePaths } from "./git/submodulePathRepair.js";
-import { readProjectGroups } from "./projectGroupsDocument.js";
+import { readProjectGroups, revealProjectGroup } from "./projectGroupsDocument.js";
 
 export { DEFAULT_PROJECT_EMOJI } from "../../shared/utils/projectEmoji.js";
 import { DEFAULT_PROJECT_EMOJI } from "../../shared/utils/projectEmoji.js";
@@ -865,6 +865,7 @@ export class ProjectStore {
         groupId: project.groupId ?? null,
       })
       .run();
+    if (project.groupId) revealProjectGroup(project.groupId);
     this.notifyRegistryListeners();
     options?.onCreated?.();
 
@@ -967,6 +968,7 @@ export class ProjectStore {
         groupId: project.groupId ?? null,
       })
       .run();
+    if (project.groupId) revealProjectGroup(project.groupId);
     this.notifyRegistryListeners();
 
     return project;
@@ -1014,6 +1016,7 @@ export class ProjectStore {
         cloneJob: JSON.stringify(options.job),
       })
       .run();
+    if (project.groupId) revealProjectGroup(project.groupId);
     this.notifyRegistryListeners();
 
     return project;
@@ -1336,6 +1339,8 @@ export class ProjectStore {
 
     const row = db.select().from(projectsTable).where(eq(projectsTable.id, projectId)).get();
     if (!row) throw new Error(`Project not found: ${projectId}`);
+    // Filing a project into a hidden group is what brings the group back.
+    if (set.groupId) revealProjectGroup(set.groupId);
     return rowToProject(row);
   }
 

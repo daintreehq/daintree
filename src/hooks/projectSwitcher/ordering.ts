@@ -559,7 +559,8 @@ export function buildScratchResults(
  * Every group gets a band even when no row lands in it — one just created, or
  * one whose every project is lifted above by live work — so the header that
  * names it, folds it and reorders it never disappears out from under the user.
- * Its rows say why it is empty.
+ * Its rows say why it is empty. A group the user hid is the exception: it is
+ * listed under Hidden groups instead, until a row lands in it again.
  */
 export function buildBrowseBands(
   browseOrdered: SearchableProject[],
@@ -596,7 +597,7 @@ export function buildBrowseBands(
   const present = new Set(bands.map((band) => band.key));
   for (const group of sortProjectGroups(projectGroups)) {
     const key = groupBandKey(group.id);
-    if (present.has(key)) continue;
+    if (present.has(key) || group.hidden) continue;
     const rank = bandRank(bandRanks, key);
     const at = bands.findIndex((band) => bandRank(bandRanks, band.key) > rank);
     bands.splice(at === -1 ? bands.length : at, 0, bandFor(key));

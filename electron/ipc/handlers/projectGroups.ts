@@ -1,5 +1,6 @@
 import type { Project, ProjectGroup, ProjectListSortMode } from "../../../shared/types/project.js";
 import { projectGroupStore } from "../../services/ProjectGroupStore.js";
+import { onProjectGroupsChanged } from "../../services/projectGroupsDocument.js";
 import { CHANNELS } from "../channels.js";
 import { broadcastToRenderer } from "../utils.js";
 import { defineIpcNamespace, op } from "../define.js";
@@ -69,6 +70,14 @@ export const projectGroupsNamespace = defineIpcNamespace({
         return groups;
       }
     ),
+    setHidden: op(
+      PROJECT_GROUPS_METHOD_CHANNELS.setHidden,
+      async (groupId: string, hidden: boolean): Promise<ProjectGroup[]> => {
+        const groups = projectGroupStore.setHidden(groupId, hidden);
+        broadcastGroups(groups);
+        return groups;
+      }
+    ),
     setMembership: op(
       PROJECT_GROUPS_METHOD_CHANNELS.setMembership,
       async (projectId: string, groupId: string | null): Promise<Project> => {
@@ -89,5 +98,13 @@ export const projectGroupsNamespace = defineIpcNamespace({
 });
 
 export function registerProjectGroupsHandlers(): () => void {
-  return projectGroupsNamespace.register();
+  const unregister = projectGroupsNamespace.register();
+  // A hidden group comes back when any path files a project into it — Move to
+  // group, project settings, or a creation dialog — and every window has to
+  // draw its band again.
+  const unsubscribe = onProjectGroupsChanged(broadcastGroups);
+  return () => {
+    unsubscribe();
+    unregister();
+  };
 }

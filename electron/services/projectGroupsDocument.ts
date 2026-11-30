@@ -39,6 +39,17 @@ function isProjectGroup(value: unknown): value is ProjectGroup {
   );
 }
 
+/**
+ * Stored as `hidden: true` or not at all, so a document written before the
+ * flag existed and one where nothing is hidden read the same, and a malformed
+ * flag shows the group rather than dropping it.
+ */
+function normalizeHidden(group: ProjectGroup): ProjectGroup {
+  if (group.hidden === true || !("hidden" in group)) return group;
+  const { hidden: _hidden, ...rest } = group;
+  return rest;
+}
+
 /** Position, then creation time, then id — total, so two equal slots never flip. */
 function sortGroups(groups: ProjectGroup[]): ProjectGroup[] {
   return [...groups].sort(
@@ -73,11 +84,14 @@ export function readProjectGroups(): ProjectGroup[] {
     // id keeps its first entry, or no reorder could ever name each group
     // once, and a rename would rename both.
     const seen = new Set<string>();
-    const valid = parsed.groups.filter(isProjectGroup).filter((group) => {
-      if (seen.has(group.id)) return false;
-      seen.add(group.id);
-      return true;
-    });
+    const valid = parsed.groups
+      .filter(isProjectGroup)
+      .filter((group) => {
+        if (seen.has(group.id)) return false;
+        seen.add(group.id);
+        return true;
+      })
+      .map(normalizeHidden);
     return renumber(sortGroups(valid));
   } catch (error) {
     logError("Failed to read project groups", error);
@@ -90,7 +104,7 @@ export function writeProjectGroups(
   groups: ProjectGroup[],
   writer: ProjectGroupsWriter = getSharedDb()
 ): ProjectGroup[] {
-  const ordered = renumber(sortGroups(groups));
+  const ordered = renumber(sortGroups(groups.map(normalizeHidden)));
   const value = JSON.stringify({
     version: DOCUMENT_VERSION,
     groups: ordered,
@@ -101,4 +115,39 @@ export function writeProjectGroups(
     .onConflictDoUpdate({ target: appStateTable.key, set: { value } })
     .run();
   return ordered;
+}
+
+type ProjectGroupsListener = (groups: ProjectGroup[]) => void;
+const listeners = new Set<ProjectGroupsListener>();
+
+/**
+ * Follows group changes made outside the project-groups IPC — today only a
+ * hidden group revealed by a project being filed into it — so the handler that
+ * owns the broadcast can tell every window.
+ */
+export function onProjectGroupsChanged(listener: ProjectGroupsListener): () => void {
+  listeners.add(listener);
+  return () => {
+    listeners.delete(listener);
+  };
+}
+
+/**
+ * Shows a hidden group again because a project was just filed into it. Called
+ * right after the project row is written, with no await between, so no other
+ * write can land in between. A group that is already shown, or gone, is left
+ * alone and nobody is told.
+ */
+export function revealProjectGroup(groupId: string): void {
+  const groups = readProjectGroups();
+  const group = groups.find((g) => g.id === groupId);
+  if (!group?.hidden) return;
+  const saved = writeProjectGroups(groups.map((g) => (g.id === groupId ? { ...g, hidden: false } : g)));
+  for (const listener of listeners) {
+    try {
+      listener(saved);
+    } catch (error) {
+      logError("Project groups listener failed", error);
+    }
+  }
 }

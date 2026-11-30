@@ -40,9 +40,16 @@ interface ProjectGroupsState {
   /** Rejects with the host's message, for the same reason as {@link createGroup}. */
   renameGroup: (groupId: string, name: string) => Promise<void>;
   deleteGroup: (groupId: string) => Promise<void>;
-  /** Moves a group one place up (-1) or down (+1). A move off either end does nothing. */
-  moveGroup: (groupId: string, delta: -1 | 1) => Promise<void>;
+  /**
+   * Moves a group one place up (-1) or down (+1). A move off either end does
+   * nothing. By default it moves among the groups the switcher shows, stepping
+   * over hidden ones, which keep their slots; `"all"` moves across every slot,
+   * for Manage groups, which lists hidden groups too.
+   */
+  moveGroup: (groupId: string, delta: -1 | 1, among?: GroupMoveScope) => Promise<void>;
   setGroupSortMode: (groupId: string, sortMode: ProjectListSortMode) => Promise<void>;
+  /** Hides an empty group from the switcher's bands, or shows it again. */
+  setGroupHidden: (groupId: string, hidden: boolean) => Promise<void>;
   /** Files a project under a group, or back into Other projects with `null`. */
   setProjectGroup: (projectId: string, groupId: string | null) => Promise<void>;
   setProjectArchived: (projectId: string, archived: boolean) => Promise<void>;
@@ -74,6 +81,27 @@ async function withRetry(title: string, operation: () => Promise<unknown>): Prom
       context: { eventKind: "settings" },
     });
   }
+}
+
+/** Which groups a move steps among: those the switcher shows, or every one. */
+export type GroupMoveScope = "shown" | "all";
+
+/**
+ * The nearest group the switcher shows above (-1) or below (+1) the one at
+ * `from`, or -1 when there is none. A group shown in its own right is never
+ * hidden; `from` itself may be, when it is moved from Manage groups.
+ */
+export function neighbourIndex(
+  groups: readonly ProjectGroup[],
+  from: number,
+  delta: -1 | 1,
+  among: GroupMoveScope = "shown"
+): number {
+  if (from === -1) return -1;
+  for (let i = from + delta; i >= 0 && i < groups.length; i += delta) {
+    if (among === "all" || !groups[i]!.hidden) return i;
+  }
+  return -1;
 }
 
 export const useProjectGroupsStore = create<ProjectGroupsState>((set, get) => {
@@ -142,22 +170,30 @@ export const useProjectGroupsStore = create<ProjectGroupsState>((set, get) => {
         applyGroups(await projectGroupsClient.delete(groupId));
       }),
 
-    moveGroup: (groupId, delta) =>
+    moveGroup: (groupId, delta, among = "shown") =>
       // The order is worked out inside each attempt, from the list as it is
       // then: a retry after another window added a group must send the new
       // whole order, not repeat the one the host already refused.
       withRetry("Couldn't move group", async () => {
-        const ids = get().groups.map((g) => g.id);
-        const from = ids.indexOf(groupId);
-        const to = from + delta;
-        if (from === -1 || to < 0 || to >= ids.length) return;
-        ids.splice(to, 0, ids.splice(from, 1)[0]!);
+        const groups = get().groups;
+        const from = groups.findIndex((g) => g.id === groupId);
+        const to = neighbourIndex(groups, from, delta, among);
+        if (from === -1 || to === -1) return;
+        // A swap, not a splice: the hidden groups in between stay where they
+        // are, so each one comes back in the slot it was hidden from.
+        const ids = groups.map((g) => g.id);
+        [ids[from], ids[to]] = [ids[to]!, ids[from]!];
         applyGroups(await projectGroupsClient.reorder(ids));
       }),
 
     setGroupSortMode: (groupId, sortMode) =>
       withRetry("Couldn't change sort order", async () => {
         applyGroups(await projectGroupsClient.setSortMode(groupId, sortMode));
+      }),
+
+    setGroupHidden: (groupId, hidden) =>
+      withRetry(hidden ? "Couldn't hide group" : "Couldn't show group", async () => {
+        applyGroups(await projectGroupsClient.setHidden(groupId, hidden));
       }),
 
     setProjectGroup: (projectId, groupId) =>

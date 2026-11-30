@@ -41,6 +41,9 @@ export const projectGroupsClient = {
   async setSortMode(groupId: string, sortMode: ProjectListSortMode): Promise<ProjectGroup[]> {
     return required().setSortMode(groupId, sortMode);
   },
+  async setHidden(groupId: string, hidden: boolean): Promise<ProjectGroup[]> {
+    return required().setHidden(groupId, hidden);
+  },
   async setMembership(projectId: string, groupId: string | null): Promise<Project> {
     return required().setMembership(projectId, groupId);
   },

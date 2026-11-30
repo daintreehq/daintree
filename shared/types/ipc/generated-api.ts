@@ -1984,6 +1984,9 @@ export interface GeneratedElectronAPI {
     setArchived(
       ...args: IpcInvokeMap["project-groups:set-archived"]["args"]
     ): Promise<IpcInvokeMap["project-groups:set-archived"]["result"]>;
+    setHidden(
+      ...args: IpcInvokeMap["project-groups:set-hidden"]["args"]
+    ): Promise<IpcInvokeMap["project-groups:set-hidden"]["result"]>;
     setMembership(
       ...args: IpcInvokeMap["project-groups:set-membership"]["args"]
     ): Promise<IpcInvokeMap["project-groups:set-membership"]["result"]>;

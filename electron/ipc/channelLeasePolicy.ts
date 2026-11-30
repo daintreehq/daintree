@@ -656,6 +656,7 @@ export const CHANNEL_LEASE_POLICY = {
   "project-groups:rename": "free",
   "project-groups:reorder": "free",
   "project-groups:set-archived": "free",
+  "project-groups:set-hidden": "free",
   "project-groups:set-membership": "free",
   "project-groups:set-sort-mode": "free",
   "project-match:find": "free",
