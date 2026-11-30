@@ -297,16 +297,16 @@ describe("ProjectGroupStore", () => {
 
   it("reads a hidden group that holds a project as shown, and writes it so on the next reveal", () => {
     const a = store.create("A").group;
+    const b = store.create("B").group;
     store.setHidden(a.id, true);
-    // A project written into the group without the reveal that should follow
-    // it: a crash between the two commits, or an older version filing it.
+    store.setHidden(b.id, true);
+    // A project written into A without the reveal that should follow it: a
+    // crash between the two commits, or an older version filing it.
     addProject("p1", a.id);
     expect(store.list()[0]).not.toHaveProperty("hidden");
 
-    // B is hidden and empty; filing into it reveals it, and the list that goes
-    // out says A is shown too rather than repeating its stale flag.
-    const b = store.create("B").group;
-    store.setHidden(b.id, true);
+    // Filing into B reveals it, and the list that goes out says A is shown
+    // too rather than repeating A's stale stored flag.
     const seen: boolean[][] = [];
     const stop = onProjectGroupsChanged((groups) =>
       seen.push(groups.map((g) => g.hidden ?? false))

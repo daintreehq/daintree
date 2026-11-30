@@ -1002,13 +1002,17 @@ function ProjectPaletteInner({
 
   // The cursor follows the group back to its own band: to its header while it
   // is empty, or to its first row if a project landed in it meanwhile.
+  // The fallback lasts only while this Show is in flight: kept past it, a
+  // later Hide from another window would pull the cursor back onto the row,
+  // and the next Enter would undo that Hide.
   const showGroup = (groupId: string) => {
-    void setGroupHidden(groupId, false);
-    setClaim({
-      query,
-      key: `${FIRST_OF_PREFIX}${groupBandKey(groupId)}`,
-      fallback: `hidden-group:${groupId}`,
-    });
+    const fallback = `hidden-group:${groupId}`;
+    void setGroupHidden(groupId, false).finally(() =>
+      setClaim((prev) =>
+        prev?.fallback === fallback ? { query: prev.query, key: prev.key, auto: prev.auto } : prev
+      )
+    );
+    setClaim({ query, key: `${FIRST_OF_PREFIX}${groupBandKey(groupId)}`, fallback });
   };
 
   const activeHostOption = cursor?.kind === "host" ? cursor.option : undefined;

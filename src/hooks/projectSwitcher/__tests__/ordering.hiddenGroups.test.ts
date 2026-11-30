@@ -67,6 +67,15 @@ describe("browse bands and hidden groups", () => {
     ).toEqual(["group:a", "group:h", "group:b", "other", "archived"]);
   });
 
+  it("draws an empty band for a hidden group whose only project is pinned above it", () => {
+    const groups = [group("a", 0), group("h", 1, true)];
+    expect(bandKeys([row("star", "pinned", "h", { isPinned: true })], groups)).toEqual([
+      "pinned",
+      "group:a",
+      "group:h",
+    ]);
+  });
+
   it("draws a hidden group's band in its own slot once a project lands in it", () => {
     const groups = [group("a", 0), group("h", 1, true), group("b", 2)];
     expect(bandKeys([row("p", "group:h", "h"), row("loose", "other")], groups)).toEqual([

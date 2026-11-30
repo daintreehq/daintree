@@ -9,7 +9,7 @@
  * buttons would pass even if a trigger were never wired to its menu.
  */
 import { describe, it, expect, vi, beforeAll, afterAll, beforeEach } from "vitest";
-import { render, screen, fireEvent, waitFor } from "@testing-library/react";
+import { act, render, screen, fireEvent, waitFor } from "@testing-library/react";
 
 const originalScrollIntoView = Element.prototype.scrollIntoView;
 beforeAll(() => {
@@ -418,6 +418,25 @@ describe("hidden groups", () => {
     // The band hasn't arrived (the mock never shows it): the cursor waits on the
     // group's own row, so a second Enter can't open whatever workspace is selected.
     expect(input.getAttribute("aria-activedescendant")).toBe("hidden-group-option-old");
+  });
+
+  it("stops holding the cursor on a shown group's row once the Show has settled", async () => {
+    usePreferencesStore.setState({ projectSwitcherCollapsedBands: { "hidden-groups": false } });
+    let settle!: () => void;
+    useProjectGroupsStore.setState({
+      setGroupHidden: vi.fn(() => new Promise<void>((resolve) => (settle = resolve))),
+    });
+    renderGroups({
+      groupRows: [makeProject({ id: "web", section: "group:crisp", groupId: "crisp" })],
+    });
+    const input = screen.getByTestId("palette-input");
+    fireEvent.keyDown(input, { key: "End" });
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(input.getAttribute("aria-activedescendant")).toBe("hidden-group-option-old");
+    // Settled while the group is still listed here (as if hidden again from
+    // another window): the row no longer holds the cursor.
+    await act(async () => settle());
+    expect(input.getAttribute("aria-activedescendant")).not.toBe("hidden-group-option-old");
   });
 
   it("shows a hidden group again from a click on its row", () => {
