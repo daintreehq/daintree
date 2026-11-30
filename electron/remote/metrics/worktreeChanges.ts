@@ -40,6 +40,7 @@ export function worktreesSignature({ entries, unread }: HostWorktreeReport): str
         project.projectId,
         project.projectName,
         project.observed.map(({ band, count }) => `${band}:${count}`).join(","),
+        project.reason ?? "",
       ].join("\t")
     )
     .join("\n");

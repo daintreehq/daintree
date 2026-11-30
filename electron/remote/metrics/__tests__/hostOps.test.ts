@@ -332,6 +332,7 @@ describe("listLocalWorktrees", () => {
           { band: "blocked", count: 1 },
           { band: "running", count: 8 },
         ],
+        reason: "failed",
       },
     ]);
     // Nothing is made up for the project it couldn't read; its sibling lists as before.
@@ -346,7 +347,7 @@ describe("listLocalWorktrees", () => {
     useClient(async () => ({ status: "unavailable", reason: "workspace-unavailable" }));
     expect(await listLocalWorktrees()).toEqual({
       entries: [],
-      unread: [{ projectId: "p1", projectName: "builder", observed: [] }],
+      unread: [{ projectId: "p1", projectName: "builder", observed: [], reason: "failed" }],
     });
   });
 
@@ -357,12 +358,22 @@ describe("listLocalWorktrees", () => {
     ];
     workspace.runs = [run({ workspaceId: "p2", worktreeId: "/site" })];
     useClient(async () => ({ status: "unavailable", reason: "project-unavailable" }));
+    // No workspace loaded is not a failed read: its agents still count, said as not loaded.
     expect(await listLocalWorktrees()).toEqual({
       entries: [],
-      unread: [{ projectId: "p2", projectName: "site", observed: [{ band: "running", count: 1 }] }],
+      unread: [
+        {
+          projectId: "p2",
+          projectName: "site",
+          observed: [{ band: "running", count: 1 }],
+          reason: "not-loaded",
+        },
+      ],
     });
     workspace.client = null;
-    expect((await listLocalWorktrees()).unread.map((project) => project.projectId)).toEqual(["p2"]);
+    expect(
+      (await listLocalWorktrees()).unread.map((project) => [project.projectId, project.reason])
+    ).toEqual([["p2", "not-loaded"]]);
   });
 
   it("keeps an open project with genuinely no worktrees out of the unread list", async () => {

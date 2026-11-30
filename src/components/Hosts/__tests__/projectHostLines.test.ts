@@ -210,6 +210,87 @@ describe("hostRowTooltip", () => {
     );
   });
 
+  it("counts the agents of a checkout with no workspace loaded there, with no failure", () => {
+    const unread = [
+      {
+        projectId: "p",
+        projectName: "daintree",
+        observed: [
+          { band: "running" as const, count: 3 },
+          { band: "done" as const, count: 1 },
+        ],
+        reason: "not-loaded" as const,
+      },
+    ];
+    const host = projectHost({}, { entries: [], unread });
+    const summary = summarizeHostProject([], unread);
+    expect(hostRowStatus(host, summary)).toEqual({ kind: "counts" });
+    expect(hostRowLabel(host, summary)).toBe(
+      "studio-01: 3 working, 1 finished (observed), worktrees not loaded"
+    );
+    expect(hostRowTooltip(host, summary, "Cmd", NOW).lines).toEqual([
+      "3 working · 1 finished (observed)",
+      "Worktrees not loaded",
+    ]);
+  });
+
+  it("says a checkout with no workspace loaded and only settled agents is quiet, not failed", () => {
+    const unread = [
+      {
+        projectId: "p",
+        projectName: "daintree",
+        observed: [{ band: "done" as const, count: 2 }],
+        reason: "not-loaded" as const,
+      },
+    ];
+    const host = projectHost({}, { entries: [], unread });
+    const summary = summarizeHostProject([], unread);
+    expect(hostRowStatus(host, summary)).toEqual({ kind: "quiet", text: "2 agents" });
+    expect(hostRowLabel(host, summary)).toBe("studio-01: 2 finished (observed), worktrees not loaded");
+  });
+
+  it("keeps a real failure's note beside a checkout that just isn't loaded", () => {
+    const unread = [
+      {
+        projectId: "p",
+        projectName: "daintree",
+        observed: [{ band: "running" as const, count: 2 }],
+        reason: "failed" as const,
+      },
+      {
+        projectId: "p2",
+        projectName: "daintree",
+        observed: [{ band: "running" as const, count: 1 }],
+        reason: "not-loaded" as const,
+      },
+    ];
+    const host = projectHost({}, { projectIds: ["p", "p2"], entries: [], unread });
+    const summary = summarizeHostProject([], unread);
+    expect(hostRowStatus(host, summary)).toEqual({ kind: "counts", note: "Couldn't read" });
+    expect(hostRowTooltip(host, summary, "Cmd", NOW).lines).toEqual([
+      "3 working (observed)",
+      "Couldn't read 1 of 2 checkouts",
+    ]);
+  });
+
+  it("adds a checkout with no workspace loaded to the worktrees another checkout listed", () => {
+    const unread = [
+      {
+        projectId: "p2",
+        projectName: "daintree",
+        observed: [{ band: "running" as const, count: 6 }],
+        reason: "not-loaded" as const,
+      },
+    ];
+    const host = projectHost({}, { projectIds: ["p", "p2"], entries, unread });
+    const summary = summarizeHostProject(entries, unread);
+    expect(hostRowStatus(host, summary)).toEqual({ kind: "counts" });
+    expect(hostRowTooltip(host, summary, "Cmd", NOW).lines).toEqual([
+      "1 waiting · 7 working · 1 finished (observed)",
+      "2 worktrees · active 4 minutes ago · 1 of 2 checkouts not loaded",
+    ]);
+  });
+
   it("keeps a project with genuinely no worktrees quiet", () => {
     const host = projectHost({}, { entries: [] });
     expect(hostRowStatus(host, summarizeHostProject([]))).toEqual({

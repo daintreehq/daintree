@@ -39,8 +39,9 @@ export interface ProjectHost {
   /** Null until the host's first list lands, and while it is away. */
   entries: readonly HostWorktreeEntry[] | null;
   /**
-   * This project's checkouts there whose worktrees the host couldn't read,
-   * with the agents it observes in them. Empty while `entries` is null.
+   * This project's checkouts there whose worktrees the host didn't list
+   * (couldn't read, or has no workspace loaded for), with the agents it
+   * observes in them. Empty while `entries` is null.
    */
   unread: readonly HostUnreadProject[];
   /** The host's list couldn't be read, and no earlier read of this match is there to keep showing. */

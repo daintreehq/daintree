@@ -371,8 +371,9 @@ function projectBandCounts(runs: readonly FleetRunRow[], projectId: string): Hos
 
 /**
  * Every worktree of this host's open projects, and the open projects whose
- * worktrees it couldn't read, with the agents its fleet observes there: those
- * are observations the host has whatever state its workspace host is in.
+ * worktrees it couldn't list, with the agents its fleet observes there and
+ * why: those are observations the host has whatever state its workspace host
+ * is in.
  */
 export async function listLocalWorktrees(): Promise<HostWorktreeReport> {
   const client = getWorkspaceClientRef();
@@ -398,7 +399,12 @@ export async function listLocalWorktrees(): Promise<HostWorktreeReport> {
           result.status === "unavailable" &&
           result.reason === "workspace-unavailable");
       if ((broken || bands.length > 0) && unread.length < MAX_UNREAD_PROJECTS) {
-        unread.push({ projectId: project.id, projectName: project.name, observed: bands });
+        unread.push({
+          projectId: project.id,
+          projectName: project.name,
+          observed: bands,
+          reason: broken ? "failed" : "not-loaded",
+        });
       }
       continue;
     }

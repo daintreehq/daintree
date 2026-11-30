@@ -266,6 +266,7 @@ export const WorktreeReportSchema = z
               .max(FLEET_BANDS.length)
               // One count per band, as the host sends them, so a sum never counts a band twice.
               .refine((counts) => new Set(counts.map((c) => c.band)).size === counts.length),
+            reason: z.enum(["failed", "not-loaded"]).optional(),
           })
           .strip()
       )

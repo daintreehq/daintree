@@ -143,7 +143,9 @@ export function OtherHostsWorktrees({ onNavigate }: OtherHostsWorktreesProps) {
                 {host.kind === "loaded" &&
                   host.unread.map((project) => (
                     <p key={project.projectId} className="px-3 text-xs text-text-secondary">
-                      Couldn't read {project.projectName}'s worktrees
+                      {project.reason === "not-loaded"
+                        ? `${project.projectName}'s worktrees aren't loaded there`
+                        : `Couldn't read ${project.projectName}'s worktrees`}
                     </p>
                   ))}
                 {host.kind === "loaded" &&
