@@ -159,6 +159,21 @@ export function useHelpSessionLanes({
     )
   );
 
+  // The id MCP tools address each lane by, only while its terminal is up and its
+  // agent hasn't exited (#18308): a launching, failed or stopped lane has none.
+  const laneCopyableTerminalIds = usePanelStore(
+    useShallow((s: ReturnType<typeof usePanelStore.getState>) =>
+      laneTerminalIds.map((laneTerminalId, index) => {
+        if (!laneTerminalId || !laneIsLive[index]) return null;
+        const panel = s.panelsById[laneTerminalId];
+        if (!panel || !isPtyPanel(panel)) return null;
+        return panel.spawnStatus === "ready" && panel.agentState !== "exited"
+          ? laneTerminalId
+          : null;
+      })
+    )
+  );
+
   // The agent's own name for each lane, through the same composition every other
   // title surface uses — identity echoes ("Claude Code"), user-locked titles and exited
   // agents all come back null and fall through to `Session N`. Selected as strings so
@@ -197,9 +212,18 @@ export function useHelpSessionLanes({
           agentId: laneAgentIds[index] ?? null,
           canRestart: laneIsLive[index] || pausedLane?.slot === slot,
           isLive: laneIsLive[index],
+          terminalId: laneCopyableTerminalIds[index] ?? null,
         };
       }),
-    [openSlots, laneAgentStates, laneTaskTitles, laneAgentIds, laneIsLive, pausedLane]
+    [
+      openSlots,
+      laneAgentStates,
+      laneTaskTitles,
+      laneAgentIds,
+      laneIsLive,
+      laneCopyableTerminalIds,
+      pausedLane,
+    ]
   );
 
   // The tabs discovery opened for a running assistant nobody had opened (#16495),

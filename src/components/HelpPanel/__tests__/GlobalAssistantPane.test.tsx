@@ -35,6 +35,11 @@ const stream = vi.hoisted(() => ({
 const dispatchAction = vi.hoisted(() => vi.fn(() => Promise.resolve({ ok: true })));
 
 vi.mock("@/services/ActionService", () => ({ actionService: { dispatch: dispatchAction } }));
+const copyTerminalId = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/terminalIdCopy", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/terminalIdCopy")>()),
+  copyTerminalId,
+}));
 vi.mock("@/clients/agentDefaultsClient", () => ({ agentDefaultsClient: { set: vi.fn() } }));
 vi.mock("@/hooks/useHostConnection", () => ({ getViewHostId: () => host.id }));
 vi.mock("@/store/canopyStore", () => ({
@@ -1305,6 +1310,7 @@ describe("GlobalAssistantPane (#14454)", () => {
         "Clear conversation",
         "—",
         "Resume an earlier conversation…",
+        "Copy terminal ID…g1",
         "Open docs",
         "—",
         "Hand this run on…",
@@ -1576,6 +1582,39 @@ describe("GlobalAssistantPane (#14454)", () => {
       fireEvent.click(await screen.findByRole("button", { name: "Stop session 2" }));
       await flush();
       expect(help.discardGlobalAssistant).toHaveBeenCalledWith(3, 1, true);
+    });
+
+    it("copies another session's terminal id from its tab without switching to it (#18308)", async () => {
+      copyTerminalId.mockClear();
+      installHelp(running());
+      help.listGlobalAssistantSessions.mockResolvedValue([
+        running(),
+        second({ subject: { ...subject, terminalId: "global-term-0123456789" } }),
+      ]);
+      renderPane();
+      await flush();
+
+      fireEvent.contextMenu(screen.getAllByRole("tab")[1]!);
+      const copy = await screen.findByTestId("help-global-copy-id-1");
+      expect(copy.textContent).toContain("…456789");
+      fireEvent.click(copy);
+      expect(copyTerminalId).toHaveBeenCalledExactlyOnceWith("global-term-0123456789");
+      await flush();
+      expect(useHelpPanelStore.getState().globalSlot).toBe(0);
+    });
+
+    it("offers no copy on the tab of a session that isn't running (#18308)", async () => {
+      installHelp(running());
+      help.listGlobalAssistantSessions.mockResolvedValue([
+        running(),
+        second({ phase: "launching", subject: null }),
+      ]);
+      renderPane();
+      await flush();
+
+      fireEvent.contextMenu(screen.getAllByRole("tab")[1]!);
+      await flush();
+      expect(screen.queryByTestId("help-global-copy-id-1")).toBeNull();
     });
 
     it("keeps the session on screen running across restarts from its menu, checked as main holds it (#18177)", async () => {

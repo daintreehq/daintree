@@ -16,6 +16,12 @@ const menuCloseHook = vi.hoisted(() => ({
   current: undefined as ((event: Event) => void) | undefined,
 }));
 
+const copyTerminalId = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/terminalIdCopy", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/terminalIdCopy")>()),
+  copyTerminalId,
+}));
+
 vi.mock("@/components/ui/context-menu", () => {
   const Passthrough = ({ children }: { children?: React.ReactNode }) => <div>{children}</div>;
   const Item = ({
@@ -1526,6 +1532,18 @@ describe("TerminalContextMenu — grouped into submenus (#15526)", () => {
     collectEligibleIds.mockClear();
   });
 
+  it("copies the panel's raw terminal id from beside its info (#18308)", () => {
+    copyTerminalId.mockClear();
+    renderMenu({ ...agentPane, id: "terminal-0123456789abcdef" });
+
+    const row = screen.getByText((_, node) =>
+      node?.tagName === "BUTTON" && (node.textContent ?? "").startsWith("Copy terminal ID")
+    );
+    expect(row.textContent).toBe("Copy terminal ID…abcdef");
+    fireEvent.click(row);
+    expect(copyTerminalId).toHaveBeenCalledWith("terminal-0123456789abcdef");
+  });
+
   it("keeps an agent pane's top level short, with everyday rows a click away", () => {
     fleetEligible.current = true;
     snapshotState.current = { runs: [{ runId: "panel-1", handBack: {} }] };
@@ -1553,6 +1571,7 @@ describe("TerminalContextMenu — grouped into submenus (#15526)", () => {
       "Rename",
       "Duplicate",
       "View terminal info",
+      "Copy terminal ID…anel-1",
       "---",
       "Trash",
       "Kill terminal…",

@@ -492,6 +492,9 @@ async function handlePeekPendingHibernation(
   // #13360: the lane's assistant is still running, detached from the view that
   // went; the renderer takes it over rather than resuming a transcript.
   live?: boolean;
+  // #18308: the running lane's terminal, so its tab can copy the id before
+  // the view takes it over.
+  terminalId?: string;
 } | null> {
   if (typeof projectId !== "string" || !projectId) return null;
   // Same cross-project guard as the take handler below: a pending entry holds

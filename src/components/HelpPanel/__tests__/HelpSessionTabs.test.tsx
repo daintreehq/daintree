@@ -29,6 +29,8 @@ const dispatchAction = vi.hoisted(() =>
   vi.fn((_actionId: string, _args?: unknown, _options?: unknown) => Promise.resolve({ ok: true }))
 );
 vi.mock("@/services/ActionService", () => ({ actionService: { dispatch: dispatchAction } }));
+const copyWithToast = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/copyWithToast", () => ({ copyWithToast }));
 
 const CLOSE_SETTLE_MS = 250;
 
@@ -777,5 +779,75 @@ describe("HelpSessionTabs plugin assistant items (#18138)", () => {
     seedContributions();
     render(strip({ tabs: lanes(2), activeSlot: 0, activeTerminalId: "help-term-0" }));
     expect(structure(await openPicker())).toEqual(["—", "Close session"]);
+  });
+});
+
+describe("HelpSessionTabs terminal ID (#18308)", () => {
+  afterEach(() => copyWithToast.mockClear());
+
+  const rowFor = (menu: HTMLElement, name: string) =>
+    within(menu).getByRole("menuitemradio", { name: new RegExp(name) });
+
+  it("copies a lane's full id from its own row without selecting it", async () => {
+    const onSelect = vi.fn();
+    const tabs = lanes(2, (slot) => ({ terminalId: `help-terminal-abcdef-${slot}12345` }));
+    render(strip({ tabs, activeSlot: 1, onSelect }));
+    const menu = await openPicker();
+
+    fireEvent.contextMenu(rowFor(menu, "Session 1"));
+    const copy = await screen.findByTestId("assistant-session-copy-id-0");
+    expect(copy.textContent).toContain("Copy terminal ID");
+    expect(copy.textContent).toContain("…012345");
+    fireEvent.click(copy);
+
+    await waitFor(() =>
+      expect(copyWithToast).toHaveBeenCalledWith("Terminal ID", "help-terminal-abcdef-012345")
+    );
+    expect(onSelect).not.toHaveBeenCalled();
+    expect(picker().getAttribute("aria-label")).toBe("Session 2");
+  });
+
+  it("reads the id of a lane a schedule started that this view hasn't taken over", async () => {
+    const peekPendingHibernation = vi.fn(async (_workspaceId: string, slot: number) =>
+      slot === 0
+        ? {
+            agentId: "claude",
+            agentSessionId: "",
+            cwd: "/p",
+            panelWasOpen: false,
+            live: true,
+            terminalId: "help-term-scheduled-a1b2c3",
+          }
+        : null
+    );
+    const previous = (window as { electron?: unknown }).electron;
+    (window as { electron?: unknown }).electron = { help: { peekPendingHibernation } };
+    try {
+      const tabs = lanes(2, (slot) => ({ terminalId: slot === 1 ? "help-term-1" : null }));
+      render(strip({ tabs, activeSlot: 1, workspaceId: "project-1" }));
+      const menu = await openPicker();
+
+      fireEvent.contextMenu(rowFor(menu, "Session 1"));
+      const copy = await screen.findByTestId("assistant-session-copy-id-0");
+      expect(peekPendingHibernation).toHaveBeenCalledWith("project-1", 0);
+      expect(copy.textContent).toContain("…a1b2c3");
+      fireEvent.click(copy);
+      await waitFor(() =>
+        expect(copyWithToast).toHaveBeenCalledWith("Terminal ID", "help-term-scheduled-a1b2c3")
+      );
+    } finally {
+      (window as { electron?: unknown }).electron = previous;
+    }
+  });
+
+  it("offers nothing for a lane with no live terminal", async () => {
+    const tabs = lanes(2, (slot) => ({ terminalId: slot === 0 ? null : "help-terminal-live" }));
+    render(strip({ tabs, activeSlot: 1 }));
+    const menu = await openPicker();
+
+    fireEvent.contextMenu(rowFor(menu, "Session 1"));
+    await act(async () => {});
+    expect(screen.queryByTestId("assistant-session-copy-id-0")).toBeNull();
+    expect(screen.queryByText("Copy terminal ID")).toBeNull();
   });
 });
