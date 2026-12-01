@@ -1,5 +1,99 @@
 # Changelog
 
+## [0.53.0] - 2026-12-01
+
+Agent CLIs on a Remote Host can be signed in from this computer: Sign in on each agent in Settings › Hosts opens that CLI's own login in a terminal on the host. Agent 37 machines come in Europe and India and as VM or Performance instances up to 8 vCPU / 64 GB, Assistant lanes and sessions can come back by themselves after a restart, Claude Code panes can continue when their usage limit resets, Settings › Hosts shows each host's SSH host keys, and a GitHub token saved in Code forge can sign in `gh` as well.
+
+### Breaking Changes
+
+- A plugin agent tool's `caller` is now `PluginMcpLaunchCaller | PluginMcpGlobalAssistantCaller`: the global Assistant can call plugin agent tools and arrives as `consumer: "global-assistant"` with no `terminalId`, so check `caller.consumer` before reading `caller.terminalId` (#18272)
+
+### Features
+
+**Remote Hosts**
+
+- Each agent CLI in a host's details under Settings › Hosts has Sign in, which opens a terminal on that host running the CLI's own sign-in (`claude auth login`, `codex login`, `copilot login`, `goose configure`; a CLI without one opens with what to type shown, such as `/login`): links open on this computer, loopback callbacks such as `codex login`'s are forwarded from the host, no project has to be open there, and closing the dialog ends the terminal. Assistants can open the same dialog with `host.startAgentSignIn`. The host must run this version (#18206, #18222)
+- Agent 37 machines can be created in Europe and India as well as the United States, and as VM (runs Docker) or Performance (dedicated cores) instances up to 8 vCPU / 64 GB: Add cloud host and New worktree's machine rows price each size at its type's rate, mark sizes the region can't run ("Not offered in Europe") or that exceed the workspace's memory limit as unavailable, and remember size and region per account; cloud provider plugins can tie a size to regions with `locations` (#18220)
+- Settings › Hosts shows a host's SSH host keys: the SHA256 fingerprints and public keys its sshd presents, read on the host by its own Daintree rather than over the connection being trusted, with copy buttons, what this computer's trust in the server rests on, and Before and After fingerprints when the keys changed since the last reading (Linux hosts). MCP callers read the same with `host.sshHostKeys`, including the pinned fingerprint and whether each key matches it (#18269, #18270, #18271)
+- Create a cloud machine has Turn on its MCP server (ticked for a new machine), which turns the host's MCP server on at 127.0.0.1 at its first connection so the global Assistant's `host.call` and `host.status` work there without opening Settings on the host; an inbox notice names the host when it couldn't confirm (#18213)
+- A cloud machine setup failure with a known fix shows the command and where it runs: Agent 37's `npm install -g agent37` and `agent37 ssh setup` with Copy and Open in a terminal (typed, never run), and a Host's missing Linux packages as one `apt-get` line to run as root on the host; cloud provider plugins can declare their tunnel's `installCommand` and `signInCommand` (#18223)
+
+**Assistant**
+
+- Keep running across restarts, in the project Assistant menu and a global session's menu, brings that lane or session back on the next launch after a quit, relaunch, update or crash, reopening the conversation it was on rather than starting fresh; Stop or closing the session clears it, and crash-loop safe mode keeps such lanes down (#18217)
+- More actions › Resume an earlier conversation… on a global Assistant session reopens one of its earlier Claude Code or Codex conversations, keeping the current one to switch back to and moving the workers it launched to the reopened conversation; plugins can ask for the same with `help.resumeGlobalConversation` (#18219)
+- The two global Assistant sessions can message each other: the coordinating session takes the fleet's notices and passes the conversation session only what needs you, the roles swap on a handover, and project lanes reach only the coordinating session (#18289)
+- When one of this machine's workers stops on an approval or a question no pane asked to hear about, its project's lowest-numbered running Assistant lane is told once (or the coordinating global Assistant when the project has none), naming terminal, project, worktree and reason without screen contents; a global `host.watch agentsWaiting` naming no project now skips projects that run their own Assistant (#18290)
+- The global Assistant can list and call the plugin agent tools you allowed for a project's Assistant (`host.call` with `plugin.tools` and `plugin.callTool`) with no project Assistant running, and on another machine with Let other machines' assistants work here on it can call that host's plugin agent tools and its `assistantReach: "confirm-only"` plugin actions, confirmed in a window on that host (#18266, #18268, #18272)
+- Project Assistant lanes know their siblings: `assistant.list` marks the calling lane as `self` with its slot and agent, and a message from a sibling lane arrives stamped with that lane's number and agent as a peer, where it read as an orchestrator's brief (#18281, #18282)
+- An Assistant can keep an agent pane it launched from resuming on restart with `terminal.setHoldOnRestartOwned`, and `agent.launch` and `agent.launchInNewWorktree` take `holdOnRestart` to start a pane held, for plugins too (#18203)
+
+**Terminals and agents**
+
+- Claude Code panes can be armed with Continue when usage limit resets, from the pane's right-click menu or a preset, as Codex panes are: Claude's own "continuing automatically" countdown is left alone and Daintree continues the pane only once that wait is gone, and an Escape you pressed to cancel Claude's wait keeps the pane stopped. An armed pane stopped on a limit when Daintree quit is continued at the reset after a cold restart, or once its resumed conversation has redrawn if the reset passed while Daintree was closed (#18226, #18240)
+- Copy terminal ID sits beside View terminal info on every terminal panel and tab menu, on each project Assistant session row and global Assistant session tab, and in the global Assistant's More actions, copying the MCP terminal id to paste into a conversation or tool argument (#18309)
+
+**MCP Server**
+
+- An agent at its CLI's folder-trust prompt (Claude Code's "Yes, I trust this folder", Codex's "Trust this folder?") reports `approvalKind: "trust"` beside `waitingReason: "approval"` in `terminal.getStatus`, agent notices and `host.watch`, so a caller can tell it from a tool approval (#18209)
+- `terminal.closeOwned`, the in-app Assistant's `terminal.close` and each `terminal.closeMany` item return the closed agent's `worktree` facts (unpushed commits, changed and untracked paths) for agents the caller launched too, read after the close so git never delays it (#18214)
+
+**Code forge**
+
+- Saving a GitHub token in Settings › Code forge can also sign in the GitHub CLI with it: tick "Also sign in GitHub CLI (gh) on {machine}" and that machine's `gh` gets the token and `gh auth setup-git`, asking before replacing a sign-in `gh` already holds, without pasting the token into a terminal (#18221)
+- Code forge › GitHub offers Create fine-grained token beside Create classic token, opening GitHub's fine-grained token page pre-filled with the permissions Code forge uses, so a token can be limited to one owner's chosen repositories; GitHub Enterprise Server keeps the classic link (#18215)
+
+**Projects**
+
+- An empty project group can be hidden from the project switcher with Hide group and shown again from the folded Hidden groups section, keeping its name, position and sort order; filing a project into a hidden group shows it again (#18304)
+
+### Bug Fixes
+
+**Remote Hosts**
+
+- Creating an Agent 37 machine without the `agent37` command installed no longer creates and bills the machine before failing: the command is checked first, Create and connect stays unavailable with Check again until it's found, and a tunnel that closes before login is named as `agent37` not being signed in (#18207)
+- A Linux Host missing the libraries Daintree needs (every new Agent 37 machine, which exited with `libnspr4.so` missing) is checked before each start: the start is refused naming every missing library and the `apt-get` line to run, and on an Agent 37 machine Daintree created the packages are installed first, again after each Agent 37 update resets them (#18205)
+- Bring back (`host.bringBack`) starts a cloud machine its provider reports asleep, such as a sleeping Agent 37 instance, and keeps dialling for the full 2 minutes instead of giving up on the first failed dial; background reconnects still never wake or bill a sleeping machine (#18208)
+- A host made through Create a cloud machine, or imported from a cloud account, now gets the one-time Copy settings offer at its first connection, also when the dialog was closed while the machine booted (#18198)
+- A Remote Host parked as Host mode off now connects as soon as setup starts Daintree there, where it stayed parked unless a window was showing the host (#18199)
+- A window showing a Remote Host's project whose workspace host gave up after repeated crashes showed Reconnecting… forever; it now shows the error with Restart service…, as a local window does (#18298)
+- A project's across-hosts row and Hosts Overview no longer go quiet for a host that couldn't read the project's worktrees, hiding its running agents: its agents are counted with a "Couldn't read" note, a workspace only set aside for idleness reads "worktrees not loaded", and All hosts names each such project instead of saying No open projects (#18296, #18306)
+- An Agent 37 host's details no longer claim keep-awake holds the machine awake: they say when the host's last keep-awake request arrived and when Agent 37 put the machine to sleep relative to it ("Agent 37 put it to sleep at 14:02, 3 minutes after the host's last request this device heard of.") (#18265)
+
+**Assistant**
+
+- A Daintree Assistant running with no window (started by `assistant.start`, a hand-off or a schedule) is taken over by its project's window on this machine when Host mode is off, where every change was refused "with no window open" and closes failed with "No Daintree window is pinned to this session" (#18200, #18218)
+- A notice typed into an idle Assistant whose Enter was held back (a busy screen, a selector showing) is submitted once the input box holds exactly that line, instead of sitting unsent in the composer and stalling the fleet until you pressed Enter (#18302)
+
+**Terminals and agents**
+
+- `gh auth login` and other programs that query the terminal no longer fail in a shell pane with "unexpected escape sequence from terminal" and a stray `1R` at the prompt: each query is answered once, by the window showing the terminal or by Daintree itself when none is, Remote Host shells included (#18202)
+- Resuming a saved agent session through `agent.resumeOwned` or Decisions' Try resume brings it back on the account and preset it launched on, where it came back on the default login and Claude Code refused the exact resume; a missing account or preset refuses with `missing-account` or `missing-preset`. `agent.resumeOwned` also says why a pane didn't start: `no-conversation` naming the store it looked in, or `spawn-failed` with the host's error code (#18204, #18212)
+- Codex's "Giving this request a little extra thought" picker no longer reads as an agent waiting on an approval: the pane stays working with no waiting alert, and messages sent to it are held until the picker closes (#18210)
+- After a restart, a restored Claude Code pane redrawing its conversation no longer reports an old "You've hit your weekly limit" line as a fresh reading, so `agent.readQuota` and the Usage section stop showing a limit whose reset passed hours ago (#18264)
+
+**MCP Server**
+
+- `terminal.sendCommandOwned` honours `whenBusy` for a worker the caller launched or was handed: `queue` holds the line until the worker is at its prompt and `refuse` sends nothing, where both typed the text mid-turn while answering "Submission queued" (#18225)
+- `terminal.getStatus` answers for a pane a restore held, with `hasPty: false` and the same `restored` disposition `terminal.list` gives, instead of "Terminal not found or status unavailable" (#18201)
+- An Assistant calling a tool id no Tool set has (a typo, or a removed tool such as `portal.*`) gets `NOT_FOUND` with a pointer to `actions.search`, instead of a "Tool not permitted" banner with nothing to press and a strike toward the abuse limit (#18216)
+- `host.*` tools tell an Assistant session that can't call them what it lacks (no window of its project on this machine, its terminal stopped) before checking arguments, and a malformed call names the first field that failed (`'targets' is required.`) instead of a bare `INVALID_ARGS` (#18211)
+
+**Settings**
+
+- Picking a preset to edit in Settings › Agents no longer makes it the agent's launch default: the picker splits into Launch preset, which sets what new sessions use, and Edit preset, which picks the preset the rows below edit; Add and Duplicate no longer make the new preset the default (#18288)
+
+**Memory and stability**
+
+- A window showing a Remote Host's project showed this computer's memory notice as the host's; each window now shows the notice of the machine its project runs on, naming the host ("On Studio, swap is 85% full.") (#18286)
+- A dismissed memory notice no longer comes back on every project switch, reload or reopened project view: it shows once per memory episode across all project views (#18284)
+- On macOS the memory notice no longer opens for hours just because swap is over 80% full while the kernel reports normal pressure: swap counts only while it grows (128 MB a minute); on Windows and Linux a swap episode stays open until swap falls to 70%, so readings near 80% no longer flap (#18285)
+- A project's workspace host killed for missed heartbeats while the machine swapped hard was given up for good as "likely OOM", leaving its worktrees dead until a manual Restart service; it now restarts once the memory pressure has cleared, and the message names the watchdog kill (#18297, #18301)
+
+**Windows**
+
+- A running agent whose output drew a line shaped like a shell prompt (Antigravity quoting `PS C:\dev\…>`) was taken for exited, and a Daintree Assistant session on it was revoked and its process killed; while the agent's process is still running such a line is ignored (#18292)
+
 ## [0.52.0] - 2026-11-24
 
 Decisions comes to the desktop: an inbox lists every question your agents and Remote Hosts have asked, and you can answer, decline or follow up on the computer instead of the phone. Cloud machines join Remote Hosts across five providers (Boat, AWS, Google Cloud, DigitalOcean, Agent 37) and stop themselves when idle, the Portal dock gives way to a toolbar Links launcher, quitting can keep agents running, `Cmd+Z` reopens a closed panel, dictation can run on device, `daintree call` drives the MCP server from scripts, and Codex panes can continue when their usage limit resets.
