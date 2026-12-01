@@ -103,6 +103,9 @@ vi.mock("@/components/ui/dropdown-menu", () => ({
 // The session tabs' per-lane menu is incidental here, and the real primitive
 // drags the keybinding graph in behind these suites' partial mocks.
 vi.mock("@/components/ui/context-menu", () => ({
+  ContextMenuMeta: ({ children }: { children?: unknown }) => (
+    <span aria-hidden="true">{children as never}</span>
+  ),
   ContextMenu: ({ children }: { children?: unknown }) => <>{children as never}</>,
   ContextMenuTrigger: ({ children }: { children?: unknown }) => <>{children as never}</>,
   ContextMenuContent: () => null,

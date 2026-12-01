@@ -886,7 +886,11 @@ describe("TerminalContextMenu — plugin panels (#11228)", () => {
       expect(labels).toContain("Kill terminal…");
       const info = labels.indexOf("View terminal info");
       expect(info).toBeGreaterThan(-1);
-      expect(labels.slice(info + 1, info + 3)).toEqual(["Restart server", "Tail logs"]);
+      expect(labels.slice(info + 1, info + 4)).toEqual([
+        "Copy terminal ID…anel-1",
+        "Restart server",
+        "Tail logs",
+      ]);
 
       findRow("Tail logs")!.click();
       await closeMenu();

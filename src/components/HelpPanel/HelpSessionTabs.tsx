@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useRef, useState, type ReactNode } from "react";
 import { ChevronsUpDown, Eraser, Plus, SquareTerminal, X } from "lucide-react";
 import { SpinnerCircle, InteractingCircle } from "@/components/icons";
 import { BrandMark } from "@/components/icons/BrandMark";
@@ -23,6 +23,8 @@ import type { AgentState } from "@/types";
 import { STATE_COLORS, STATE_ICONS, STATE_LABELS } from "@/components/Worktree/terminalStateConfig";
 import { getTerminalAgentDisplayState } from "@/utils/terminalAgentDisplayState";
 import { AssistantPluginMenuItems } from "@/components/Plugin/AssistantPluginMenuItems";
+import { peekLiveLaneTerminalId } from "./keptLanes";
+import { TerminalIdContextMenu } from "./TerminalIdContextMenu";
 import {
   NewSessionWithAgentLabel,
   SessionCeilingReason,
@@ -151,6 +153,33 @@ function SessionStateGlyph({ state }: { state: AgentState | undefined }) {
   );
 }
 
+/** A lane row's own right-click menu (#18308), with a lane a schedule started read from main. */
+function LaneCopyIdMenu({
+  tab,
+  workspaceId,
+  children,
+}: {
+  tab: HelpSessionTab;
+  workspaceId: string | null;
+  children: ReactNode;
+}) {
+  // A lane this view hasn't taken over has no terminal bound here; one still
+  // launching here has none yet, and gets nothing.
+  const resolve =
+    !tab.terminalId && !tab.isLive && workspaceId
+      ? () => peekLiveLaneTerminalId(workspaceId, tab.slot)
+      : undefined;
+  return (
+    <TerminalIdContextMenu
+      terminalId={tab.terminalId ?? null}
+      resolve={resolve}
+      testId={`assistant-session-copy-id-${tab.slot}`}
+    >
+      {children}
+    </TerminalIdContextMenu>
+  );
+}
+
 export interface HelpSessionTab {
   slot: number;
   /** What the lane is called: the agent's trimmed task title, or `Session N`. */
@@ -171,6 +200,8 @@ export interface HelpSessionTab {
   canRestart?: boolean;
   /** A terminal and an agent are bound, so a lane at its prompt reads as ready. */
   isLive?: boolean;
+  /** The lane's MCP terminal id while its terminal is up; absent for a vacant or stopped lane. */
+  terminalId?: string | null;
 }
 
 /**
@@ -449,36 +480,37 @@ export function HelpSessionTabs({
               const itemAgent = showAgent && tab.agentId ? agentDisplayName(tab.agentId) : null;
               const itemTitle = tab.fullTitle ?? tab.label;
               return (
-                <DropdownMenuRadioItem
-                  key={tab.slot}
-                  value={String(tab.slot)}
-                  textValue={itemTitle}
-                  // Glyphs and the check sit on a wrapped title's first line, not
-                  // between its lines.
-                  className="items-start [&>span:first-child]:top-[7px]"
-                >
-                  <span className="flex min-w-0 flex-1 items-start gap-1.5">
-                    {showAgent && (
-                      <span className="mt-px flex shrink-0">
-                        {tab.agentId ? (
-                          <TabAgentMark agentId={tab.agentId} />
-                        ) : (
-                          <span className="size-3.5" />
-                        )}
-                      </span>
-                    )}
-                    {stateColumn && (
-                      <span className="mt-px flex size-3.5 shrink-0">
-                        <SessionStateGlyph state={itemState} />
-                      </span>
-                    )}
-                    {/* Wrapped, never truncated: this list is where a title is read whole. */}
-                    <span className="min-w-0 whitespace-normal break-words">{itemTitle}</span>
-                    {itemAgent && <span className="sr-only">, {itemAgent}</span>}
-                    {itemMarker && <span className="sr-only">, {itemMarker}</span>}
-                  </span>
-                  {itemAgent && <DropdownMenuMeta>{itemAgent}</DropdownMenuMeta>}
-                </DropdownMenuRadioItem>
+                <LaneCopyIdMenu key={tab.slot} tab={tab} workspaceId={workspaceId ?? null}>
+                  <DropdownMenuRadioItem
+                    value={String(tab.slot)}
+                    textValue={itemTitle}
+                    // Glyphs and the check sit on a wrapped title's first line, not
+                    // between its lines.
+                    className="items-start [&>span:first-child]:top-[7px]"
+                  >
+                    <span className="flex min-w-0 flex-1 items-start gap-1.5">
+                      {showAgent && (
+                        <span className="mt-px flex shrink-0">
+                          {tab.agentId ? (
+                            <TabAgentMark agentId={tab.agentId} />
+                          ) : (
+                            <span className="size-3.5" />
+                          )}
+                        </span>
+                      )}
+                      {stateColumn && (
+                        <span className="mt-px flex size-3.5 shrink-0">
+                          <SessionStateGlyph state={itemState} />
+                        </span>
+                      )}
+                      {/* Wrapped, never truncated: this list is where a title is read whole. */}
+                      <span className="min-w-0 whitespace-normal break-words">{itemTitle}</span>
+                      {itemAgent && <span className="sr-only">, {itemAgent}</span>}
+                      {itemMarker && <span className="sr-only">, {itemMarker}</span>}
+                    </span>
+                    {itemAgent && <DropdownMenuMeta>{itemAgent}</DropdownMenuMeta>}
+                  </DropdownMenuRadioItem>
+                </LaneCopyIdMenu>
               );
             })}
           </DropdownMenuRadioGroup>

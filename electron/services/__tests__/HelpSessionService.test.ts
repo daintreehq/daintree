@@ -728,6 +728,8 @@ describe("HelpSessionService", () => {
           cwd: expect.any(String),
           panelWasOpen: true,
           live: true,
+          // The running lane's terminal, so its tab can copy the id (#18308).
+          terminalId: "term-remote",
         });
         expect(service.listPendingHibernationSlots("proj-1", { isTerminalLive: live })).toEqual([
           0,

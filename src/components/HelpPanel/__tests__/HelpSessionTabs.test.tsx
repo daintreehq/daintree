@@ -29,6 +29,8 @@ const dispatchAction = vi.hoisted(() =>
   vi.fn((_actionId: string, _args?: unknown, _options?: unknown) => Promise.resolve({ ok: true }))
 );
 vi.mock("@/services/ActionService", () => ({ actionService: { dispatch: dispatchAction } }));
+const copyWithToast = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/copyWithToast", () => ({ copyWithToast }));
 
 const CLOSE_SETTLE_MS = 250;
 
@@ -777,5 +779,167 @@ describe("HelpSessionTabs plugin assistant items (#18138)", () => {
     seedContributions();
     render(strip({ tabs: lanes(2), activeSlot: 0, activeTerminalId: "help-term-0" }));
     expect(structure(await openPicker())).toEqual(["—", "Close session"]);
+  });
+});
+
+describe("HelpSessionTabs terminal ID (#18308)", () => {
+  afterEach(() => copyWithToast.mockClear());
+
+  const rowFor = (menu: HTMLElement, name: string) =>
+    within(menu).getByRole("menuitemradio", { name: new RegExp(name) });
+
+  it("copies a lane's full id from its own row without selecting it", async () => {
+    const onSelect = vi.fn();
+    const tabs = lanes(2, (slot) => ({ terminalId: `help-terminal-abcdef-${slot}12345` }));
+    render(strip({ tabs, activeSlot: 1, onSelect }));
+    const menu = await openPicker();
+
+    fireEvent.contextMenu(rowFor(menu, "Session 1"));
+    const copy = await screen.findByTestId("assistant-session-copy-id-0");
+    expect(copy.textContent).toContain("Copy terminal ID");
+    expect(copy.textContent).toContain("…012345");
+    fireEvent.click(copy);
+
+    await waitFor(() =>
+      expect(copyWithToast).toHaveBeenCalledExactlyOnceWith(
+        "Terminal ID",
+        "help-terminal-abcdef-012345"
+      )
+    );
+    expect(onSelect).not.toHaveBeenCalled();
+    expect(picker().getAttribute("aria-label")).toBe("Session 2");
+  });
+
+  it("reads the id of a lane a schedule started that this view hasn't taken over", async () => {
+    const peekPendingHibernation = vi.fn(async (_workspaceId: string, slot: number) =>
+      slot === 1
+        ? {
+            agentId: "claude",
+            agentSessionId: "",
+            cwd: "/p",
+            panelWasOpen: false,
+            live: true,
+            terminalId: "help-term-scheduled-a1b2c3",
+          }
+        : null
+    );
+    const previous = (window as { electron?: unknown }).electron;
+    (window as { electron?: unknown }).electron = { help: { peekPendingHibernation } };
+    try {
+      const tabs = lanes(2, (slot) => ({ terminalId: slot === 0 ? "help-term-0" : null }));
+      render(strip({ tabs, activeSlot: 0, workspaceId: "project-1" }));
+      const menu = await openPicker();
+
+      fireEvent.contextMenu(rowFor(menu, "Session 2"));
+      const copy = await screen.findByTestId("assistant-session-copy-id-1");
+      expect(peekPendingHibernation).toHaveBeenCalledExactlyOnceWith("project-1", 1);
+      expect(copy.textContent).toContain("…a1b2c3");
+      fireEvent.click(copy);
+      await waitFor(() =>
+        expect(copyWithToast).toHaveBeenCalledExactlyOnceWith(
+          "Terminal ID",
+          "help-term-scheduled-a1b2c3"
+        )
+      );
+    } finally {
+      (window as { electron?: unknown }).electron = previous;
+    }
+  });
+
+  it("offers nothing for a lane with no live terminal", async () => {
+    const tabs = lanes(2, (slot) => ({ terminalId: slot === 0 ? null : "help-terminal-live" }));
+    render(strip({ tabs, activeSlot: 1 }));
+    const menu = await openPicker();
+
+    fireEvent.contextMenu(rowFor(menu, "Session 1"));
+    await act(async () => {});
+    expect(screen.queryByTestId("assistant-session-copy-id-0")).toBeNull();
+    expect(screen.queryByText("Copy terminal ID")).toBeNull();
+  });
+
+  it("offers nothing for a lane main says isn't running, and asks again on the next right-click", async () => {
+    const peekPendingHibernation = vi.fn(async () => ({
+      agentId: "claude",
+      agentSessionId: "s",
+      cwd: "/p",
+      panelWasOpen: false,
+      live: false,
+      terminalId: "help-term-stale",
+    }));
+    const previous = (window as { electron?: unknown }).electron;
+    (window as { electron?: unknown }).electron = { help: { peekPendingHibernation } };
+    try {
+      const tabs = lanes(2, (slot) => ({ terminalId: slot === 0 ? "help-term-0" : null }));
+      render(strip({ tabs, activeSlot: 0, workspaceId: "project-1" }));
+      const menu = await openPicker();
+
+      fireEvent.contextMenu(rowFor(menu, "Session 2"));
+      await act(async () => {});
+      fireEvent.contextMenu(rowFor(menu, "Session 2"));
+      await act(async () => {});
+      expect(peekPendingHibernation).toHaveBeenCalledTimes(2);
+      expect(screen.queryByTestId("assistant-session-copy-id-1")).toBeNull();
+    } finally {
+      (window as { electron?: unknown }).electron = previous;
+    }
+  });
+
+  it("closes only its own menu on Escape, leaving the picker open", async () => {
+    const hidePanel = vi.fn();
+    const panel = registerEscape(hidePanel);
+    try {
+      const tabs = lanes(2, (slot) => ({ terminalId: `help-term-${slot}` }));
+      render(strip({ tabs, activeSlot: 1 }));
+      const menu = await openPicker();
+      fireEvent.contextMenu(rowFor(menu, "Session 1"));
+      await screen.findByTestId("assistant-session-copy-id-0");
+
+      act(() => {
+        dispatchEscape();
+      });
+      await waitFor(() => expect(screen.queryByTestId("assistant-session-copy-id-0")).toBeNull());
+      expect(menu.isConnected).toBe(true);
+      expect(hidePanel).not.toHaveBeenCalled();
+    } finally {
+      panel.unregister();
+    }
+  });
+
+  it("drops a read that answers after the lane was bound here", async () => {
+    let answer: (value: unknown) => void = () => {};
+    const peekPendingHibernation = vi.fn(
+      () =>
+        new Promise((resolve) => {
+          answer = resolve;
+        })
+    );
+    const previous = (window as { electron?: unknown }).electron;
+    (window as { electron?: unknown }).electron = { help: { peekPendingHibernation } };
+    try {
+      const unbound = lanes(2, (slot) => ({ terminalId: slot === 0 ? "help-term-0" : null }));
+      const { rerender } = render(
+        strip({ tabs: unbound, activeSlot: 0, workspaceId: "project-1" })
+      );
+      const menu = await openPicker();
+      fireEvent.contextMenu(rowFor(menu, "Session 2"));
+      expect(peekPendingHibernation).toHaveBeenCalledTimes(1);
+
+      // Bound, still launching: no id of its own yet.
+      const launching = unbound.map((tab) => (tab.slot === 1 ? { ...tab, isLive: true } : tab));
+      rerender(strip({ tabs: launching, activeSlot: 0, workspaceId: "project-1" }));
+      await act(async () => {
+        answer({
+          agentId: "claude",
+          agentSessionId: "",
+          cwd: "/p",
+          panelWasOpen: false,
+          live: true,
+          terminalId: "help-term-old",
+        });
+      });
+      expect(screen.queryByTestId("assistant-session-copy-id-1")).toBeNull();
+    } finally {
+      (window as { electron?: unknown }).electron = previous;
+    }
   });
 });

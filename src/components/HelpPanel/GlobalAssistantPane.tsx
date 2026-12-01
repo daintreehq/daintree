@@ -4,12 +4,14 @@ import {
   ArrowLeftRight,
   CircleHelp,
   CircleStop,
+  Copy,
   Ellipsis,
   Eraser,
   Globe,
   History,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { copyTerminalId, terminalIdTail } from "@/lib/terminalIdCopy";
 import { Callout } from "@/components/ui/Callout";
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 import {
@@ -516,6 +518,19 @@ export function GlobalAssistantPane({
                   >
                     <History className="mr-2 h-3.5 w-3.5" aria-hidden="true" />
                     Resume an earlier conversation…
+                  </DropdownMenuItem>
+                )}
+                {/* The run on screen, as its tab's own menu offers it (#18308). */}
+                {active && shown && (
+                  <DropdownMenuItem
+                    onSelect={() => copyTerminalId(shown.terminalId)}
+                    data-testid="help-global-copy-id"
+                  >
+                    <Copy className="mr-2 h-3.5 w-3.5" aria-hidden="true" />
+                    Copy terminal ID
+                    <DropdownMenuMeta className="font-mono">
+                      …{terminalIdTail(shown.terminalId)}
+                    </DropdownMenuMeta>
                   </DropdownMenuItem>
                 )}
                 <DropdownMenuItem onSelect={onOpenDocs}>

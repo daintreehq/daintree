@@ -2716,6 +2716,7 @@ export interface GeneratedIpcInvokeMap {
       cwd: string;
       panelWasOpen: boolean;
       live?: boolean | undefined;
+      terminalId?: string | undefined;
     } | null;
   };
   "help:provision-session": {

@@ -1995,6 +1995,7 @@ export class HelpSessionService {
     cwd: string;
     panelWasOpen: boolean;
     live?: boolean;
+    terminalId?: string;
   } | null {
     // A remote view asking about a lane whose assistant outlived its last view
     // (#13360) is told it is running, ahead of any conversation pointer: what
@@ -2007,12 +2008,14 @@ export class HelpSessionService {
         this.findDetachedLane(projectId, slot, options.isTerminalLive) ??
         this.findLaneHeldFor(projectId, slot, options.viewHandle, options.isTerminalLive);
       if (detached) {
+        const terminalId = this.terminalBySessionId.get(detached.sessionId);
         return {
           agentId: detached.agentId,
           agentSessionId: detached.agentSessionId ?? "",
           cwd: detached.sessionPath,
           panelWasOpen: detached.panelOpenAtDetach === true,
           live: true,
+          ...(terminalId ? { terminalId } : {}),
         };
       }
     }

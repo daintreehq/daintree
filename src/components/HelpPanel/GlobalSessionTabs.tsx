@@ -8,6 +8,7 @@ import {
   type GlobalAssistantSlot,
 } from "@shared/config/globalAssistantSessions";
 import type { GlobalAssistantView } from "@shared/types/ipc/help";
+import { TerminalIdContextMenu } from "./TerminalIdContextMenu";
 import { TabAgentMark } from "./HelpSessionTabs";
 
 /** The panel every tab here controls: the global pane's body below the strip. */
@@ -47,8 +48,18 @@ export function GlobalSessionTabs({
     .map((session) => {
       const agentId = session.agentId;
       const coordinates = both && session.coordinating;
+      // Only a running session's terminal is one MCP can address (#18308).
+      const terminalId = session.phase === "running" ? (session.subject?.terminalId ?? null) : null;
       return {
         id: String(session.slot),
+        wrap: (tab) => (
+          <TerminalIdContextMenu
+            terminalId={terminalId}
+            testId={`help-global-copy-id-${session.slot}`}
+          >
+            {tab}
+          </TerminalIdContextMenu>
+        ),
         label: `Session ${globalAssistantSessionNumber(session.slot)}`,
         ...(agentId ? { renderIcon: () => <TabAgentMark agentId={agentId} /> } : {}),
         ...(agentId || coordinates
