@@ -68,14 +68,15 @@ jobs:
         run: npm run check
 
   unit-tests:
-    name: Unit Tests (macOS ${{ matrix.shard }}/2)
+    name: Unit Tests (macOS ${{ matrix.shard }}/3)
     runs-on: macos-15
     timeout-minutes: 40
-    # The suite outgrew one runner at v0.47.0 (4,191 files, 38 min on Linux).
+    # The suite outgrew one runner at v0.47.0 (4,191 files, 38 min on Linux),
+    # and two macOS shards reached 34 of 40 minutes by v0.52.0.
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2]
+        shard: [1, 2, 3]
     steps:
       - name: Check out repository
         uses: actions/checkout@v6
@@ -89,7 +90,7 @@ jobs:
           node_version: ${{ env.NODE_VERSION }}
 
       - name: Test
-        run: npm run test -- --shard=${{ matrix.shard }}/2 --exclude scripts/perf/__tests__/scenarioLiveness.test.ts
+        run: npm run test -- --shard=${{ matrix.shard }}/3 --exclude scripts/perf/__tests__/scenarioLiveness.test.ts
 
   # Spawns a child per perf scenario and takes 6-8 minutes on its own, so it
   # runs beside the unit suite instead of setting its tail (ci.yml does the same).
