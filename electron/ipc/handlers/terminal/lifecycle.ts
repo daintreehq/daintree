@@ -21,6 +21,7 @@ import { getRemoteService } from "../../../remote/runtime.js";
 import { peekDriveLeaseService } from "../../../services/DriveLeaseService.js";
 import { isAssistantTerminalRecord } from "../../../services/assistantTerminal.js";
 import {
+  describeClaudeProjectsRoot,
   findUntouchedClaudeSession,
   rememberClaudePaneStore,
   resolvePaneClaudeProjectsRoot,
@@ -194,22 +195,6 @@ function wireAssistantPluginActivity(mcpServerService: McpServerSingleton): void
 }
 
 /** An Assistant's pane, by its binding; none is bound before the service loads. */
-/**
- * Whether a Claude launch forks the conversation it reopens into a new one
- * (`--fork-session`), as a user's own launch flags may ask: the run is then
- * another conversation, whatever id it was resumed by (#17919). Read from the
- * flags themselves, so a prompt that only mentions the flag is no fork.
- */
-function forksClaudeConversation(
-  flags: readonly string[] | undefined,
-  agentId: string | undefined
-): boolean {
-  return (
-    agentId === "claude" &&
-    (flags ?? []).some((flag) => flag === "--fork-session" || flag.startsWith("--fork-session="))
-  );
-}
-
 function isBoundHelpTerminal(terminalId: string): boolean {
   return loadedHelpSessionService()?.isHelpTerminal(terminalId) ?? false;
 }
@@ -313,6 +298,7 @@ import { getLifecycleLedger } from "../../../services/pty/lifecycleLedger.js";
 import { attributeClose } from "../../../services/pty/closeAttribution.js";
 import type { WorkspaceClient } from "../../../services/WorkspaceClient.js";
 import { getDefaultShell, waitForWindowsShell } from "../../../services/pty/terminalShell.js";
+import { forksClaudeConversation } from "../../../services/assistants/forkedConversation.js";
 import {
   filterEnvironment,
   hasEnvVar,
@@ -337,6 +323,7 @@ import {
   relayRemovalEnv,
 } from "./commandLaunch.js";
 import { scheduledRunForRecord } from "../../../../shared/utils/scheduledRunProvenance.js";
+import { launchChoiceForRecord } from "../../../../shared/utils/sessionLaunchChoice.js";
 import { admitScheduledSpawn } from "../../../services/scheduledRuns/scheduledRunAdmission.js";
 import { isHostThrowawayWorkspaceId } from "../../../../shared/config/hostThrowaway.js";
 import {
@@ -870,11 +857,16 @@ export function registerTerminalLifecycleHandlers(deps: HandlerDependencies): ()
           projectsRoot: claudePaneStore ?? null,
         }).catch(() => undefined);
     // A caller resuming one exact conversation would otherwise get an empty
-    // one wearing its id (#16019). Refused before anything is minted or armed.
+    // one wearing its id (#16019). Refused before anything is minted or armed,
+    // naming where it looked, so a caller can tell this from a failed start (#18190).
     if (untouchedSessionId && exactResume) {
-      throw new Error(
-        `Terminal ${id.slice(0, 8)} has no Claude conversation to resume; refusing a fresh one under its id`
-      );
+      const store = claudePaneStore
+        ? `${describeClaudeProjectsRoot(claudePaneStore)}, the store this launch reads`
+        : "the store this launch reads";
+      throw new AppError({
+        code: "CLAUDE_CONVERSATION_NOT_FOUND",
+        message: `No Claude conversation for this session is in ${store}; a fresh one isn't started under its id.`,
+      });
     }
     if (claudePaneStore !== undefined) {
       rememberClaudePaneStore(id, claudePaneStore, reopenedConversation);
@@ -1472,6 +1464,9 @@ export function registerTerminalLifecycleHandlers(deps: HandlerDependencies): ()
       !isBoundHelpTerminal(id)
         ? await import("../../../services/codexLimitContinuation/codexLimitContinuationLive.js")
         : null;
+    // What the previous run saved for the pane is read before the spawn goes
+    // out, however soon the host answers it (#18193).
+    await continuationLive?.prepareContinuationLaunch();
 
     // Main can't see a Windows pane's Claude store (its PowerShell profile may
     // move it), so the lookup above stays unsure there and an untouched pane
@@ -1653,6 +1648,7 @@ export function registerTerminalLifecycleHandlers(deps: HandlerDependencies): ()
         agentPresetColor: validatedOptions.agentPresetColor,
         originalAgentPresetId:
           validatedOptions.originalAgentPresetId ?? validatedOptions.agentPresetId,
+        agentAccountId: validatedOptions.agentAccountId,
         fallbackChainIndex: validatedOptions.fallbackChainIndex,
         handbackCode: validatedOptions.handbackCode,
         // Only the spawn that registered a scheduled run reports for it
@@ -1690,6 +1686,19 @@ export function registerTerminalLifecycleHandlers(deps: HandlerDependencies): ()
             presetId: validatedOptions.agentPresetId,
             originalPresetId:
               validatedOptions.originalAgentPresetId ?? validatedOptions.agentPresetId,
+            // A restore may pick up the stop saved with the pane (#18193), only
+            // on the conversation it was in: not a fork of it, and not under a
+            // Windows launch script that may start afresh and can't say which.
+            ...(validatedOptions.restore === true && {
+              restore: {
+                agentId: launchAgentId,
+                sessionId: spawnAgentSessionId,
+                startsFresh:
+                  startsFreshConversation ||
+                  windowsClaudeResume !== undefined ||
+                  forksClaudeConversation(validatedOptions.agentLaunchFlags, launchAgentId),
+              },
+            }),
           });
         } else {
           noteContinuationSpawn(id, projectId, launchGeneration);
@@ -1720,9 +1729,16 @@ export function registerTerminalLifecycleHandlers(deps: HandlerDependencies): ()
           : startsFreshConversation
             ? ({ freshConversation: true } as const)
             : undefined;
+        // A spawn PtyClient refused without sending it never ran, so a lane
+        // kept running across restarts isn't marked running by it (#18177).
+        const spawnRefused =
+          launchGeneration === undefined || launchGeneration === generationBeforeSpawn;
+        const options = spawnRefused
+          ? ({ ...laneLaunch, spawnRefused: true } as const)
+          : laneLaunch;
         try {
-          (laneLaunch
-            ? helpSessions.recordLaneLaunchForToken(helpToken, spawnAgentSessionId, laneLaunch)
+          (options
+            ? helpSessions.recordLaneLaunchForToken(helpToken, spawnAgentSessionId, options)
             : helpSessions.recordLaneLaunchForToken(helpToken, spawnAgentSessionId)
           ).catch((err) => {
             console.warn("[TerminalSpawn] Failed to record assistant lane pointer:", err);
@@ -1818,6 +1834,7 @@ export function registerTerminalLifecycleHandlers(deps: HandlerDependencies): ()
           cwd: info.cwd ?? undefined,
           branch,
           ...scheduledRunForRecord(info),
+          ...launchChoiceForRecord(info),
           // A pane in the trash was the user's close, whatever ended it here.
           ...attributeClose(info, cause),
         },
@@ -2092,6 +2109,7 @@ export function registerTerminalLifecycleHandlers(deps: HandlerDependencies): ()
           branch,
           bookmark,
           ...scheduledRunForRecord(info),
+          ...launchChoiceForRecord(info),
           ...attributeClose(info, "bookmark"),
         },
         { terminalId, generation }

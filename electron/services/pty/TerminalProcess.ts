@@ -45,7 +45,11 @@ import { resolveLaunchCodexHome } from "../codex/codexLaunchHome.js";
 import { PreservedSnapshotCapture } from "./PreservedSnapshotCapture.js";
 import { events } from "../events.js";
 import { hasRateLimitMessage } from "./WaitingReasonClassifier.js";
-import { resolveResetsAt, scanClaudeUsageMessages } from "./ClaudeUsageWarnings.js";
+import {
+  locateClaudeUsageMessages,
+  resolveResetsAt,
+  scanClaudeUsageMessages,
+} from "./ClaudeUsageWarnings.js";
 import { hasClaudeComposer, scanClaudeUpdateFooter } from "./ClaudeUpdateFooter.js";
 import {
   clearUpdateInstalled,
@@ -63,15 +67,25 @@ import {
 } from "./CodexUsageLimit.js";
 import type {
   CodexLimitAnswer,
+  CodexLimitCheckpoint,
   CodexLimitQuery,
+  CodexLimitReset,
   CodexLimitUnknownReason,
 } from "../../../shared/types/codexLimitReset.js";
-import type {
-  CodexLimitContinueResult,
-  CodexLimitContinueSkipReason,
-  CodexLimitStopRef,
+import {
+  canContinueAtLimitReset,
+  type CodexLimitContinueResult,
+  type CodexLimitContinueSkipReason,
+  type CodexLimitStopRef,
 } from "../../../shared/types/codexLimitContinuation.js";
-import { codexStopContext, judgeCodexLimitScreen } from "./codexLimitContinueScreen.js";
+import {
+  codexStopContext,
+  judgeCodexLimitScreen,
+  type CodexLimitScreenVerdict,
+} from "./codexLimitContinueScreen.js";
+import { ClaudeLimitStopTracker, type LimitStopGuard } from "./ClaudeLimitStop.js";
+import { judgeClaudeLimitScreen, showsClaudeStop } from "./claudeLimitStopScreen.js";
+import { limitStopIdentity } from "./limitStopIdentity.js";
 import type { ClaudeUsageWindow } from "../../../shared/types/ipc/agentQuota.js";
 import { AgentSpawnedSchema } from "../../schemas/agent.js";
 import { destroyPty, type PooledPtyDataHandoff, type PtyPool } from "../PtyPool.js";
@@ -124,14 +138,65 @@ import {
   type VisibleContentSnapshot,
 } from "./SustainedChangeTracker.js";
 
-/** What has happened to a pane since its Codex stop first showed (#17909). */
-interface CodexStopGuard {
-  /** The banner it was for, and the history rows just above it. */
-  key: string;
-  /** The terminal's input count when it first showed: any later write is input since the stop. */
-  inputSeq: number;
-  /** A choice dialog was observed since, whatever the screen shows now. */
-  dialogSeen: boolean;
+/** What has happened to a pane since its Codex stop first showed (#17909); `key` is the banner and the history rows just above it. */
+type CodexStopGuard = LimitStopGuard;
+
+/** The stop an armed pane's live agent holds, in the shape the report and the checks at the reset read (#18192). */
+interface HeldLimitStop {
+  seq: number;
+  /** The banner's digest, which a stop saved before a cold restart is matched on (#18193). */
+  identity: string;
+  /** First seen in a restored process before it took any input: a redraw of resumed history (#18193). */
+  replay: boolean;
+  /** The redraw of the stop saved before a cold restart: input counts from the launch, and no verdict at the redraw refuses it (#18193). */
+  restored: boolean;
+  incarnation: number;
+  observedSince: number | null;
+  /** The latest look showed it. */
+  shown: boolean;
+  /** Why it can't be continued while it isn't shown. */
+  goneReason: CodexLimitContinueSkipReason;
+  guard: LimitStopGuard;
+  /** Whether a serialized screen is still the one the stop left, and the line that continues it. */
+  judge(serialized: string, cols: number | undefined): CodexLimitScreenVerdict;
+  /** Asked again right before the line's Enter, and of the screen read then, where the agent can still say no. */
+  holdsAtEnter?: (screenAtEnter?: string) => boolean;
+  /** The stop isn't Daintree's to continue, whatever the screen shows. */
+  refusal?: CodexLimitContinueSkipReason;
+}
+
+const PASTE_START = "\x1b[200~";
+const PASTE_END = "\x1b[201~";
+
+/**
+ * Follows a pane's bracketed pastes across writes (#18193): a paste's body can
+ * come in writes of its own, and its Enters are text.
+ */
+class PromptSendTracker {
+  /** The agent run a paste opened in and hasn't closed: one whose agent went never closes. */
+  private pasteOpenIn: number | null = null;
+
+  /**
+   * Whether this write sends something to the agent: an Enter (CR) outside a
+   * paste and not a soft newline (an Escape before it). A bare LF is the
+   * newline a CLI's Shift+Enter writes.
+   */
+  sends(data: string, incarnation: number): boolean {
+    if (this.pasteOpenIn !== incarnation) this.pasteOpenIn = null;
+    let sends = false;
+    for (let i = 0; i < data.length; i++) {
+      if (data.startsWith(PASTE_START, i)) {
+        this.pasteOpenIn = incarnation;
+        i += PASTE_START.length - 1;
+      } else if (data.startsWith(PASTE_END, i)) {
+        this.pasteOpenIn = null;
+        i += PASTE_END.length - 1;
+      } else if (this.pasteOpenIn === null && data[i] === "\r" && data[i - 1] !== "\x1b") {
+        sends = true;
+      }
+    }
+    return sends;
+  }
 }
 
 /** Minimum gap between two rate-limit observations from one pane (#12797). */
@@ -220,6 +285,14 @@ export interface TerminalProcessDependencies {
    * legacy in-thread path (the DAINTREE_DISABLE_ANALYSIS_WORKERS fallback).
    */
   analysisWorkerPool?: AnalysisWorkerPool | null;
+  /**
+   * Whether a view is parsing this terminal's live output, so its xterm.js
+   * answers the program's queries itself. The headless mirror's replies then
+   * stay off the PTY (#18185): with two responders every query is answered
+   * twice, and the host's faster reply breaks the order a program fences its
+   * queries in. Absent, no view ever answers and the mirror always does.
+   */
+  hasAnsweringView?: (terminalId: string) => boolean;
 }
 
 /**
@@ -309,8 +382,21 @@ export class TerminalProcess {
    */
   private readonly claudeUsageSeen = new Map<
     ClaudeUsageWindow,
-    { key: string; visible: boolean; lastSeenAt: number }
+    {
+      key: string;
+      visible: boolean;
+      lastSeenAt: number;
+      /** When it was observed: when the pane showed what it says. */
+      observedAt: number;
+    }
   >();
+  /**
+   * Usage rows a restored process drew before its first prompt (#18166), by
+   * limit and text: history it resumed, never a reading, until it has been off
+   * screen for the cooldown since `hiddenSince`. A row of the same text drawn
+   * while one is held is taken for the same row.
+   */
+  private readonly claudeUsageReplayed = new Map<string, { hiddenSince: number | null }>();
   /**
    * The Codex stop banner on screen (#17906), held from its first sighting,
    * which fixes the day a bare time is read on, for as long as it stays.
@@ -329,6 +415,10 @@ export class TerminalProcess {
     hiddenSince: number | null;
     /** What has happened to the pane since this stop first showed (#17909). */
     guard: CodexStopGuard;
+    /** {@link HeldLimitStop.identity}. */
+    identity: string;
+    /** {@link HeldLimitStop.replay}. */
+    replay: boolean;
   } | null = null;
   /**
    * The guard of the stop last seen, kept for a redisplay of it after it was
@@ -362,6 +452,29 @@ export class TerminalProcess {
    * here runs.
    */
   private codexContinueArmed = false;
+  /** An armed Claude Code pane's stop, once Claude's own wait for the reset is gone (#18192). */
+  private readonly claudeLimitStop = new ClaudeLimitStopTracker(() => ++this.codexLimitSeq);
+  /**
+   * Spawned by a restore (#18193): until input reaches it, what its agent
+   * shows is the history it resumed, so a stop drawn then is never a limit it
+   * hit.
+   */
+  private readonly restoredLaunch: boolean;
+  /** The input count once the host's own launch input was written: input since a restore counts from here. */
+  private launchInputSeq = 0;
+  private launchInputDone = false;
+  /**
+   * A prompt was sent to the restored process since its launch: a limit after
+   * it can be one it hit, so its screen is no longer only resumed history.
+   * Keys that edit or leave the composer (an erased draft, an Escape) aren't.
+   */
+  private submittedSinceRestore = false;
+  private readonly promptSends = new PromptSendTracker();
+  /** The stop saved before a cold restart that this restored process may redraw, by identity (#18193). */
+  private restoreCandidate: string | null = null;
+  /** The sighting reported as that redraw, and the identity it had: a replayed redraw of it later is the same stop. */
+  private restoredSeq: number | null = null;
+  private restoredIdentity: string | null = null;
   private codexStopReportedSeq: number | null = null;
   private codexStopSettleTimer: NodeJS.Timeout | null = null;
   /** True only while the exit path settles the mirror's last frame. */
@@ -476,6 +589,7 @@ export class TerminalProcess {
     const { shell, args: spawnArgs } = spawnContext;
     const spawnedAt = Date.now();
     this.launchTz = spawnContext.env.TZ;
+    this.restoredLaunch = options.restore === true;
 
     // Launch hint: the agent this terminal was asked to run, if any. Not an
     // identity — never drives chrome or capability — see
@@ -536,6 +650,7 @@ export class TerminalProcess {
       agentPresetId: options.agentPresetId,
       agentPresetColor: options.agentPresetColor,
       originalAgentPresetId: options.originalAgentPresetId ?? options.agentPresetId,
+      agentAccountId: options.agentAccountId,
       fallbackChainIndex: options.fallbackChainIndex,
       launchGeneration: options.launchGeneration,
       spawnArgs,
@@ -646,6 +761,7 @@ export class TerminalProcess {
       logWriteError: (error, context) => self.logWriteError(error, context),
       serializeScreen: () => self.analysis.serializeScreen(),
       outputMark: () => self.emittedBytes + self.receivedChunks,
+      noteInput: (data, owner) => self.noteLimitStopInput(data, owner),
     });
     this.ptyDataPipeline = new PtyDataPipeline({
       get terminalInfo() {
@@ -824,14 +940,7 @@ export class TerminalProcess {
         this.handleAnalysisActivityState(spawnedAt, state, metadata),
       onWaitingTimeout: (spawnedAt) => this.handleAnalysisWaitingTimeout(spawnedAt),
       onBootComplete: (timestamp) => this.recordBootComplete(timestamp),
-      onPtyResponse: (data) => {
-        if (this.terminalInfo.wasKilled) return;
-        try {
-          this.terminalInfo.ptyProcess.write(data);
-        } catch (error) {
-          this.logWriteError(error, { operation: "write(headless-responder)" });
-        }
-      },
+      onPtyResponse: (data) => this.writeHeadlessReply(data, "write(headless-responder)"),
       onViewport: (lines) => this.noteOutputProgress(lines),
       onOutputPromotion: () => {
         this.flushAgentOutput();
@@ -869,6 +978,7 @@ export class TerminalProcess {
     if (t.agentState !== "waiting" || t.waitingReason !== "approval") return;
     if (this.codexLimit) this.codexLimit.guard.dialogSeen = true;
     if (this.codexStopGuard) this.codexStopGuard.dialogSeen = true;
+    this.claudeLimitStop.noteDialog();
     this.withdrawCodexContinue();
   }
 
@@ -892,6 +1002,21 @@ export class TerminalProcess {
     );
   }
 
+  /**
+   * A reply the headless mirror made to a query in this terminal's output.
+   * Decided when the reply is ready rather than when the responder was
+   * installed, since views come and go for the terminal's whole life.
+   */
+  private writeHeadlessReply(data: string, operation: string): void {
+    if (this.terminalInfo.wasKilled) return;
+    if (this.deps.hasAnsweringView?.(this.id)) return;
+    try {
+      this.terminalInfo.ptyProcess.write(data);
+    } catch (error) {
+      this.logWriteError(error, { operation });
+    }
+  }
+
   private createWorkerAnalysisDelegate(): WorkerAnalysisDelegate {
     return {
       onActivityState: (spawnedAt, state, metadata) =>
@@ -899,12 +1024,8 @@ export class TerminalProcess {
       onWaitingTimeout: (spawnedAt) => this.handleAnalysisWaitingTimeout(spawnedAt),
       onBootComplete: (timestamp) => this.recordBootComplete(timestamp),
       onPtyResponse: (data) => {
-        if (this.terminalInfo.wasKilled || !this.lifecycle.isAlive) return;
-        try {
-          this.terminalInfo.ptyProcess.write(data);
-        } catch (error) {
-          this.logWriteError(error, { operation: "write(analysis-responder)" });
-        }
+        if (!this.lifecycle.isAlive) return;
+        this.writeHeadlessReply(data, "write(analysis-responder)");
       },
       getProcessState: () => {
         const validator = createProcessStateValidator(
@@ -1045,6 +1166,7 @@ export class TerminalProcess {
     clearUpdateInstalled(this.terminalInfo, Date.now());
     this.codexLimit = null;
     this.codexLimitLook = "none";
+    this.claudeLimitStop.clear();
 
     if (this.ptyDataDisposable) {
       try {
@@ -1149,8 +1271,10 @@ export class TerminalProcess {
       isExited,
       agentState: t.agentState,
       waitingReason: t.waitingReason,
+      approvalKind: t.approvalKind,
       lastStateChange: t.lastStateChange,
       promptUnseen: t.promptUnseen,
+      workingDialogVisible: t.workingDialogVisible,
       lastOutputChangeAt: t.lastOutputChangeAt,
       traceId: t.traceId,
       analysisEnabled: t.analysisEnabled,
@@ -1186,6 +1310,7 @@ export class TerminalProcess {
       agentPresetId: t.agentPresetId,
       agentPresetColor: t.agentPresetColor,
       originalAgentPresetId: t.originalAgentPresetId,
+      agentAccountId: t.agentAccountId,
     };
   }
 
@@ -1317,7 +1442,8 @@ export class TerminalProcess {
     imagePaths?: readonly string[],
     firstPrompt?: FirstPromptCandidate,
     handbackInstruction?: "run",
-    promptOwner?: string
+    promptOwner?: string,
+    readsPaused?: () => boolean
   ): void {
     const tracker =
       handbackCode !== undefined ? this.ensureHandbackTracker() : this.terminalInfo.handbackTracker;
@@ -1341,7 +1467,7 @@ export class TerminalProcess {
         });
       }
     };
-    this.inputController.submit(text, token, onPtyWritten, guard, imagePaths);
+    this.inputController.submit(text, token, onPtyWritten, guard, imagePaths, readsPaused);
   }
 
   private startSubmissionCapture(token: string, text: string): void {
@@ -1765,6 +1891,13 @@ export class TerminalProcess {
       hasAgentProcess: (agentId) => tp.hasAgentProcess(agentId),
       onProcessTreeRefresh: (listener) =>
         tp.deps.processTreeCache?.onRefresh(listener) ?? (() => {}),
+      getProcessTreeSample: () => {
+        const cache = tp.deps.processTreeCache;
+        return cache
+          ? { startedAt: cache.getLastSweepStartedAt(), finishedAt: cache.getLastRefreshTime() }
+          : undefined;
+      },
+      requestProcessTreeRefresh: () => tp.deps.processTreeCache?.requestRefresh(),
       readForegroundProcessGroupSnapshot: () => tp.readForegroundProcessGroupSnapshot(),
       handleAgentDetection: (result, cbSpawnedAt) => tp.handleAgentDetection(result, cbSpawnedAt),
     };
@@ -2110,6 +2243,7 @@ export class TerminalProcess {
     this.observeClaudeUsage(lines, now);
     this.observeUpdateFooter(lines, now);
     this.observeCodexUsageLimit(lines, now);
+    this.observeClaudeLimitStop(lines, now);
     this.observeHandback(now);
   }
 
@@ -2220,14 +2354,17 @@ export class TerminalProcess {
     const isClaude =
       getLiveAgentId(this.terminalInfo) === "claude" &&
       (this.isAgentLive || this.samplingFinalFrame);
+    const replayed = this.claudeUsageReplayed;
     if (!isClaude) {
       if (seen.size > 0) seen.clear();
+      if (replayed.size > 0) replayed.clear();
       return;
     }
     const visible = new Set<ClaudeUsageWindow>();
     // Read off the PTY itself: it keeps its width after exit, where the
     // geometry read answers null, and the final frame is read after exit.
     const cols = readPtyDimension(() => this.terminalInfo.ptyProcess.cols, null) ?? undefined;
+    this.noteReplayedUsage(lines, cols, now);
     for (const message of scanClaudeUsageMessages(lines, cols)) {
       visible.add(message.window);
       const key = `${message.statement}|${message.usedPercent}|${message.resetText}`;
@@ -2236,8 +2373,14 @@ export class TerminalProcess {
         last === undefined ||
         last.key !== key ||
         (!last.visible && now - last.lastSeenAt >= RATE_LIMIT_OBSERVATION_COOLDOWN_MS);
-      seen.set(message.window, { key, visible: true, lastSeenAt: now });
-      if (!fresh) continue;
+      seen.set(message.window, {
+        key,
+        visible: true,
+        lastSeenAt: now,
+        observedAt: fresh || last === undefined ? now : last.observedAt,
+      });
+      // A resumed conversation redraws rows printed before the restart (#18166).
+      if (!fresh || replayed.has(`${message.window}|${key}`)) continue;
       events.emit("agent:claude-usage-observed", {
         terminalId: this.id,
         window: message.window,
@@ -2252,6 +2395,46 @@ export class TerminalProcess {
     }
     for (const [window, last] of seen) {
       if (!visible.has(window)) last.visible = false;
+    }
+  }
+
+  /**
+   * Hold the usage rows a restored process draws before its first prompt
+   * (#18166). Every row, not just each limit's lowest: a resumed row a later
+   * one hides becomes its limit's reading again when that one clears. Nothing
+   * runs once none is held.
+   */
+  private noteReplayedUsage(lines: readonly string[], cols: number | undefined, now: number): void {
+    const replayed = this.claudeUsageReplayed;
+    const replaying = this.isReplaying();
+    if (!replaying && replayed.size === 0) return;
+    const shown = new Set(
+      locateClaudeUsageMessages(lines, cols).map(
+        (row) => `${row.window}|${row.statement}|${row.usedPercent}|${row.resetText}`
+      )
+    );
+    for (const [text, held] of replayed) {
+      if (shown.has(text)) {
+        // Off screen for the cooldown, it is let go: drawn now, it is a
+        // sighting of its own.
+        if (
+          held.hiddenSince !== null &&
+          now - held.hiddenSince >= RATE_LIMIT_OBSERVATION_COOLDOWN_MS
+        ) {
+          replayed.delete(text);
+        } else {
+          held.hiddenSince = null;
+        }
+      } else if (held.hiddenSince === null) {
+        held.hiddenSince = now;
+      } else if (now - held.hiddenSince >= RATE_LIMIT_OBSERVATION_COOLDOWN_MS) {
+        replayed.delete(text);
+      }
+    }
+    if (replaying) {
+      for (const text of shown) {
+        if (!replayed.has(text)) replayed.set(text, { hiddenSince: null });
+      }
     }
   }
 
@@ -2341,6 +2524,8 @@ export class TerminalProcess {
     this.codexLimit = {
       key,
       seq: ++this.codexLimitSeq,
+      identity: limitStopIdentity("codex", key),
+      replay: this.isReplaying(),
       incarnation,
       observedSince,
       lastSeenAt: now,
@@ -2372,6 +2557,10 @@ export class TerminalProcess {
    * been replaced unseen.
    */
   answerCodexLimit(query: CodexLimitQuery, observedSince: number | null): CodexLimitAnswer {
+    if (query.checkpoint === true) return { checkpoint: this.limitCheckpoint(observedSince) };
+    if (getLiveAgentId(this.terminalInfo) === "claude") {
+      return this.answerClaudeLimit(query, observedSince);
+    }
     const held = this.codexLimit;
     const t = this.terminalInfo;
     const unknown = (reason: CodexLimitUnknownReason): CodexLimitAnswer => ({
@@ -2392,7 +2581,24 @@ export class TerminalProcess {
       return unknown("not-observed");
     }
     const { observation } = held;
-    const stamp = { seq: held.seq, run: this.codexLimitRun, observedAt: observation.observedAt };
+    const stamp = {
+      seq: held.seq,
+      run: this.codexLimitRun,
+      observedAt: observation.observedAt,
+      identity: held.identity,
+    };
+    // The saved stop's redraw: its reset is the one saved, so nothing read now
+    // is asked for, and what the banner reads as now is no substitute.
+    if (this.isRestoredStop(held)) {
+      if (query.seq !== undefined && (query.seq !== held.seq || query.run !== this.codexLimitRun)) {
+        return unknown("banner-changed");
+      }
+      return {
+        reset: resolveCodexLimitReset(observation, null, Date.now()),
+        stamp,
+        restored: true,
+      };
+    }
     if (query.seq === undefined) {
       const { banner, candidates } = observation;
       // A printed minute already begun is answered as it stands: no reading
@@ -2429,13 +2635,274 @@ export class TerminalProcess {
    * after the stop, the stop already on screen is reported as first seen once
    * it has settled; disarmed, nothing more is reported.
    */
-  setCodexLimitContinueArmed(armed: boolean): void {
-    if (armed === this.codexContinueArmed) return;
+  setCodexLimitContinueArmed(armed: boolean, restoreIdentity?: string | null): void {
+    // A restored process may redraw the stop saved before a cold restart
+    // (#18193); only that redraw stands in for it.
+    if (!armed || restoreIdentity === null) this.restoreCandidate = null;
+    else if (restoreIdentity !== undefined) this.restoreCandidate = restoreIdentity;
+    if (armed === this.codexContinueArmed) {
+      if (restoreIdentity !== undefined) this.trackCodexStop();
+      return;
+    }
     this.codexContinueArmed = armed;
     this.codexContinueArmGeneration++;
     if (!armed) this.withdrawCodexContinue();
     this.codexStopReportedSeq = null;
+    // A Claude stop is kept across a disarm, with what happened since it
+    // showed; arming asks for it to be continued, and one already on screen is
+    // looked at now rather than when the pane next prints.
+    if (armed) {
+      const tick = performance.now();
+      this.claudeLimitStop.arm(tick);
+      if (getLiveAgentId(this.terminalInfo) === "claude") {
+        const rows = readPtyDimension(() => this.terminalInfo.ptyProcess.rows, null) ?? 24;
+        this.observeClaudeLimitStop(this.analysis.getViewportLines(rows), Date.now(), tick);
+      }
+    }
     this.trackCodexStop();
+  }
+
+  /**
+   * The host has written its own launch input, if any (#18193): in a restored
+   * process, anything written after this is input since the restore.
+   */
+  markLaunchInputDone(): void {
+    this.launchInputSeq = this.inputController.inputSequence;
+    this.launchInputDone = true;
+  }
+
+  /** A restored process no prompt has been sent to since its launch: it shows only history it resumed. */
+  private isReplaying(): boolean {
+    return this.restoredLaunch && !this.submittedSinceRestore;
+  }
+
+  /** Whether `held` is the restored process's redraw of the stop saved before the restart. */
+  private isRestoredStop(held: { seq: number; identity: string; replay: boolean }): boolean {
+    return (
+      held.seq === this.restoredSeq ||
+      (held.replay && this.restoredIdentity !== null && held.identity === this.restoredIdentity)
+    );
+  }
+
+  /** The input count a stop's guard compares against: a restored stop's counts from the launch. */
+  private guardInputSeq(held: HeldLimitStop): number {
+    return held.restored ? this.launchInputSeq : held.guard.inputSeq;
+  }
+
+  /**
+   * Whether a held stop may be reported: never a redraw of resumed history,
+   * unless it is the redraw of the stop saved before the restart.
+   */
+  private reportsStop(held: HeldLimitStop): boolean {
+    return !held.replay || held.restored || held.identity === this.restoreCandidate;
+  }
+
+  /**
+   * What this armed pane holds for a cold restore as Daintree quits (#18193):
+   * the stop it is still at with nothing written or shown since, or Claude
+   * Code's own wait, which ends with its process.
+   */
+  private limitCheckpoint(observedSince: number | null): CodexLimitCheckpoint | null {
+    const t = this.terminalInfo;
+    if (!this.codexContinueArmed || !this.isAgentLive || !this.lifecycle.isAlive || t.isExited) {
+      return null;
+    }
+    const agentId = getLiveAgentId(t);
+    if (!canContinueAtLimitReset(agentId)) return null;
+    const incarnation = t.agentIncarnation ?? 0;
+    const inputSeq = this.inputController.inputSequence;
+    // Output read without a gap up to now: a pane held unread may have moved on.
+    if (observedSince === null) return null;
+    // A restore that hasn't drawn the saved stop yet is still owed it while
+    // nothing has been written to it.
+    if (this.restoreCandidate !== null) {
+      return inputSeq === this.launchInputSeq ? { kind: "replaying" } : null;
+    }
+    const held = this.heldLimitStop();
+    if (
+      held !== null &&
+      held.shown &&
+      held.incarnation === incarnation &&
+      (held.restored || held.refusal === undefined) &&
+      !held.guard.dialogSeen &&
+      inputSeq === this.guardInputSeq(held) &&
+      observedSince === held.observedSince
+    ) {
+      return { kind: "stop", seq: held.seq, run: this.codexLimitRun, identity: held.identity };
+    }
+    const own = agentId === "claude" ? this.claudeLimitStop.ownWait() : null;
+    if (
+      own !== null &&
+      own.shown &&
+      own.incarnation === incarnation &&
+      own.inputSeq === inputSeq &&
+      "resetsAt" in own.reset
+    ) {
+      return { kind: "own-wait", identity: own.identity, resetsAt: own.reset.resetsAt };
+    }
+    return null;
+  }
+
+  /** Input as the pty host takes it, kept only for an armed Claude Code pane (#18192). */
+  private noteLimitStopInput(data: string, owner: string | undefined): void {
+    // A prompt sent to a restored process ends its replay; the saved stop's
+    // redraw can no longer be told from a limit the prompt hit.
+    const armedClaude = this.codexContinueArmed && getLiveAgentId(this.terminalInfo) === "claude";
+    const followsSends = (this.restoredLaunch && this.launchInputDone) || armedClaude;
+    const sends =
+      followsSends && this.promptSends.sends(data, this.terminalInfo.agentIncarnation ?? 0);
+    if (this.restoredLaunch && this.launchInputDone && !this.submittedSinceRestore && sends) {
+      this.submittedSinceRestore = true;
+      this.restoreCandidate = null;
+      // A Codex banner held from the resumed history, other than the saved
+      // stop's redraw, is let go: drawn again after the prompt, it is a sighting
+      // of its own that can be reported.
+      if (this.codexLimit?.replay && this.codexLimit.seq !== this.restoredSeq) {
+        this.codexLimit = null;
+      }
+    }
+    if (this.codexContinueArmed && getLiveAgentId(this.terminalInfo) === "claude") {
+      this.claudeLimitStop.noteInput(data, owner, performance.now(), sends);
+    }
+  }
+
+  /**
+   * Follow an armed Claude Code pane's stop (#18192). Nothing here runs for a
+   * pane that isn't armed, and leaving Claude, or its run ending, drops it.
+   */
+  private observeClaudeLimitStop(
+    lines: readonly string[],
+    now: number,
+    tick = performance.now()
+  ): void {
+    const t = this.terminalInfo;
+    const held = this.claudeLimitStop.held();
+    if (
+      this.samplingFinalFrame ||
+      getLiveAgentId(t) !== "claude" ||
+      !this.isAgentLive ||
+      !this.lifecycle.isAlive
+    ) {
+      if (held !== null || this.codexContinueArmed) {
+        this.claudeLimitStop.hide();
+        if (held !== null) this.trackCodexStop();
+      }
+      return;
+    }
+    // Disarmed, the stop is held as it was for an arming again to pick up.
+    if (!this.codexContinueArmed) return;
+    const seen = this.claudeUsageSeen;
+    this.claudeLimitStop.observe(lines, {
+      now,
+      tick,
+      cols: readPtyDimension(() => t.ptyProcess.cols, null) ?? undefined,
+      inputSeq: this.inputController.inputSequence,
+      incarnation: t.agentIncarnation ?? 0,
+      observedSince: this.analysis.observedSince(),
+      replay: this.isReplaying(),
+      shownAt: (window, resetText) => {
+        const last = seen.get(window);
+        return last?.key === `reached|null|${resetText}` ? last.observedAt : null;
+      },
+    });
+    // A dialog on screen as the stop first shows marks it at once.
+    this.noteCodexStopState();
+    this.trackCodexStop();
+  }
+
+  /** {@link answerCodexLimit} for a Claude Code pane's stop, read off its banner alone (#18192). */
+  private answerClaudeLimit(
+    query: CodexLimitQuery,
+    observedSince: number | null
+  ): CodexLimitAnswer {
+    const t = this.terminalInfo;
+    const held = this.claudeLimitStop.held();
+    const unknown = (reason: CodexLimitUnknownReason): CodexLimitAnswer => ({
+      reset: { status: "unknown", reason },
+    });
+    if (
+      !this.codexContinueArmed ||
+      !this.isAgentLive ||
+      !this.lifecycle.isAlive ||
+      held === null ||
+      !held.shown ||
+      held.incarnation !== (t.agentIncarnation ?? 0)
+    ) {
+      return unknown("no-banner");
+    }
+    if (observedSince === null || observedSince !== held.observedSince) {
+      return unknown("not-observed");
+    }
+    if (query.seq !== undefined && (query.seq !== held.seq || query.run !== this.codexLimitRun)) {
+      return unknown("banner-changed");
+    }
+    const stamp = {
+      seq: held.seq,
+      run: this.codexLimitRun,
+      observedAt: held.observedAt,
+      identity: held.identity,
+    };
+    const reset: CodexLimitReset =
+      "resetsAt" in held.reset
+        ? {
+            status: "known",
+            resetsAt: held.reset.resetsAt,
+            precision: "minute",
+            source: "banner",
+            observedAt: held.observedAt,
+          }
+        : { status: "unknown", reason: held.reset.reason, observedAt: held.observedAt };
+    // The saved stop's redraw: the reset is the one saved, and a cancel notice
+    // redrawn with it was judged before the restart (#18193).
+    if (this.isRestoredStop(held)) return { reset, stamp, restored: true };
+    return held.skipAtStop === null
+      ? { reset, stamp }
+      : { reset, stamp, skipAtStop: held.skipAtStop };
+  }
+
+  /** The stop the live agent's screen holds, for the report and the checks at the reset. */
+  private heldLimitStop(): HeldLimitStop | null {
+    if (getLiveAgentId(this.terminalInfo) === "claude") {
+      const held = this.claudeLimitStop.held();
+      if (held === null) return null;
+      return {
+        seq: held.seq,
+        identity: held.identity,
+        replay: held.replay,
+        restored: this.isRestoredStop(held),
+        incarnation: held.incarnation,
+        observedSince: held.observedSince,
+        shown: held.shown,
+        goneReason: held.ownWait ? "own-wait" : "banner-gone",
+        guard: held.guard,
+        judge: (serialized, cols) => judgeClaudeLimitScreen(serialized, cols, held.bannerKey),
+        // Claude can draw its own wait again between the line and its Enter.
+        holdsAtEnter: (screenAtEnter) =>
+          this.claudeLimitStop.held() === held &&
+          held.shown &&
+          (screenAtEnter === undefined ||
+            showsClaudeStop(
+              screenAtEnter,
+              readPtyDimension(() => this.terminalInfo.ptyProcess.cols, null) ?? undefined,
+              held.bannerKey
+            )),
+        ...(held.skipAtStop !== null && { refusal: held.skipAtStop }),
+      };
+    }
+    const held = this.codexLimit;
+    if (held === null) return null;
+    return {
+      seq: held.seq,
+      identity: held.identity,
+      replay: held.replay,
+      restored: this.isRestoredStop(held),
+      incarnation: held.incarnation,
+      observedSince: held.observedSince,
+      shown: this.codexLimitLook === "banner" && held.hiddenSince === null,
+      goneReason: "banner-gone",
+      guard: held.guard,
+      judge: (serialized, cols) => judgeCodexLimitScreen(serialized, cols, held.key),
+    };
   }
 
   /**
@@ -2445,14 +2912,14 @@ export class TerminalProcess {
    * prompt is a new stop.
    */
   private trackCodexStop(): void {
-    const held = this.codexLimit;
+    const held = this.codexContinueArmed ? this.heldLimitStop() : null;
     if (
       !this.codexContinueArmed ||
       this.samplingFinalFrame ||
       held === null ||
-      this.codexLimitLook !== "banner" ||
-      held.hiddenSince !== null ||
-      held.seq === this.codexStopReportedSeq
+      !held.shown ||
+      held.seq === this.codexStopReportedSeq ||
+      !this.reportsStop(held)
     ) {
       this.cancelCodexStopSettle();
       return;
@@ -2477,17 +2944,17 @@ export class TerminalProcess {
   }
 
   private settleCodexStop(): void {
-    const held = this.codexLimit;
+    const held = this.heldLimitStop();
     const t = this.terminalInfo;
     if (
       !this.codexContinueArmed ||
       held === null ||
-      this.codexLimitLook !== "banner" ||
-      held.hiddenSince !== null ||
+      !held.shown ||
       held.seq === this.codexStopReportedSeq ||
+      !this.reportsStop(held) ||
       !this.isAgentLive ||
       t.isExited ||
-      getLiveAgentId(t) !== "codex"
+      !canContinueAtLimitReset(getLiveAgentId(t))
     ) {
       return;
     }
@@ -2503,6 +2970,13 @@ export class TerminalProcess {
       return;
     }
     this.codexStopReportedSeq = held.seq;
+    // The redraw of the stop saved before the restart is reported as that
+    // stop, once: a later sighting with the same words is a limit of its own.
+    if (!held.restored && held.replay && held.identity === this.restoreCandidate) {
+      this.restoredSeq = held.seq;
+      this.restoredIdentity = held.identity;
+      this.restoreCandidate = null;
+    }
     events.emit("agent:codex-limit-stopped", {
       terminalId: this.id,
       run: this.codexLimitRun,
@@ -2529,19 +3003,20 @@ export class TerminalProcess {
     hostBlocker: () => CodexLimitContinueSkipReason | null
   ): CodexLimitContinueSkipReason | null {
     const t = this.terminalInfo;
-    const held = this.codexLimit;
     if (stop.run !== this.codexLimitRun) return "process-changed";
     // Disarmed since main asked: the disarm reaches the host ahead of the write.
     if (!this.codexContinueArmed) return "disarmed";
     if (!this.lifecycle.isAlive || t.isExited || !this.isAgentLive) return "agent-gone";
-    if (getLiveAgentId(t) !== "codex") return "agent-gone";
+    if (!canContinueAtLimitReset(getLiveAgentId(t))) return "agent-gone";
+    const held = this.heldLimitStop();
     if (held === null || held.seq !== stop.seq || held.incarnation !== (t.agentIncarnation ?? 0)) {
       return "banner-changed";
     }
-    if (this.codexLimitLook !== "banner" || held.hiddenSince !== null) return "banner-gone";
+    if (!held.shown) return held.goneReason;
+    if (!held.restored && held.refusal !== undefined) return held.refusal;
     // A banner seen before a gap in the read may have been replaced unseen.
     if (this.analysis.observedSince() !== held.observedSince) return "not-observed";
-    if (this.inputController.inputSequence !== held.guard.inputSeq) return "input-since";
+    if (this.inputController.inputSequence !== this.guardInputSeq(held)) return "input-since";
     if (held.guard.dialogSeen || (t.agentState === "waiting" && t.waitingReason === "approval")) {
       return "dialog-since";
     }
@@ -2583,9 +3058,9 @@ export class TerminalProcess {
     if (this.emittedBytes !== streamOffset) return skipped("output-since");
     if (snapshot?.continuation?.streamOffset !== streamOffset) return skipped("unreadable-screen");
     const cols = readPtyDimension(() => this.terminalInfo.ptyProcess.cols, null) ?? undefined;
-    const held = this.codexLimit;
+    const held = this.heldLimitStop();
     if (held === null) return skipped("banner-changed");
-    const verdict = judgeCodexLimitScreen(snapshot.data, cols, held.key);
+    const verdict = held.judge(snapshot.data, cols);
     if ("skip" in verdict) return skipped(verdict.skip);
     const { line } = verdict;
     return new Promise<CodexLimitContinueResult>((resolve) => {
@@ -2614,7 +3089,15 @@ export class TerminalProcess {
         return false;
       };
       this.codexContinueToken = token;
-      this.writeQueue.submit(line, token, () => settle({ status: "continued", line }), admit);
+      this.writeQueue.submit(
+        line,
+        token,
+        () => settle({ status: "continued", line }),
+        admit,
+        undefined,
+        undefined,
+        held.holdsAtEnter
+      );
       // Runs once the lane is past the line, however it ended: refused,
       // abandoned before its Enter, or written (already settled).
       this.writeQueue.stage(() => settle(skipped("not-delivered")));

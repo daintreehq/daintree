@@ -134,6 +134,40 @@ export class ProjectGroupStore {
     return { groups: saved, releasedProjects };
   }
 
+  /**
+   * Hides a group from the switcher's bands, or shows it again. Only an empty
+   * group can be hidden — archived members count, since a band that vanished
+   * while it still held projects would leave them filed somewhere no header
+   * names. The membership check and the write share one transaction, so a
+   * project filed in from another window either lands first and refuses the
+   * hide, or lands after and reveals the group again.
+   */
+  setHidden(groupId: unknown, hidden: unknown): ProjectGroup[] {
+    if (typeof hidden !== "boolean") throw new Error("Invalid hidden state");
+    const db = getSharedDb();
+    let saved: ProjectGroup[] = [];
+    db.transaction(
+      (tx) => {
+        const groups = this.list();
+        const group = this.require(groups, groupId);
+        if (hidden) {
+          const member = tx
+            .select({ id: projectsTable.id })
+            .from(projectsTable)
+            .where(eq(projectsTable.groupId, group.id))
+            .get();
+          if (member) throw new Error("Only an empty group can be hidden");
+        }
+        saved = this.save(
+          groups.map((g) => (g.id === group.id ? { ...g, hidden } : g)),
+          tx
+        );
+      },
+      { behavior: "immediate" }
+    );
+    return saved;
+  }
+
   /** Files a project under a group, or back into Other projects with `null`. */
   setMembership(projectId: unknown, groupId: unknown): Project {
     if (typeof projectId !== "string" || projectId.length === 0) {

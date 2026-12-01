@@ -204,6 +204,53 @@ describe("telling a relayed assistant which tier an action needs (#16764)", () =
     expect(body.error?.code).toBe("TIER_NOT_PERMITTED");
     expect(body.unavailable?.minimumTier).toBe("full");
   });
+
+  // A call draws the line where the lookup does (#18163).
+  it("tells the global Assistant's core relay a call it never sends isn't there", async () => {
+    const recordDenial = vi.fn(() => ({ tripped: false }));
+    const notifyTierMismatch = vi.fn(() => true);
+    const relay = await relayed("core", { relay: GLOBAL_RELAY, recordDenial, notifyTierMismatch });
+
+    const called = await relay.client.callTool({
+      name: "agentSessionHistory.resume",
+      arguments: {},
+      _meta: { [RELAY_CALL_ID_META_KEY]: "call-miss" },
+    });
+
+    expect(errorCode(called as { content: unknown })).toBe("NOT_FOUND");
+    expect(recordDenial).not.toHaveBeenCalled();
+    expect(notifyTierMismatch).not.toHaveBeenCalled();
+    expect(relay.deps.dispatchAction).not.toHaveBeenCalled();
+    // One record, a lookup miss rather than a refusal, still naming the Shell's call.
+    expect(relay.deps.appendAuditRecord).toHaveBeenCalledTimes(1);
+    expect(relay.deps.appendAuditRecord).toHaveBeenCalledWith(
+      expect.objectContaining({
+        toolId: "agentSessionHistory.resume",
+        relayCallId: "call-miss",
+        outcome: {
+          kind: "result",
+          value: expect.objectContaining({
+            ok: false,
+            error: expect.objectContaining({ code: "NOT_FOUND" }),
+          }),
+        },
+      })
+    );
+  });
+
+  it("refuses the same call to a project assistant's core relay as a tier gap", async () => {
+    const recordDenial = vi.fn(() => ({ tripped: false }));
+    const relay = await relayed("core", { recordDenial });
+
+    const called = await relay.client.callTool({
+      name: "agentSessionHistory.resume",
+      arguments: {},
+    });
+
+    expect(errorCode(called as { content: unknown })).toBe("TIER_NOT_PERMITTED");
+    expect(recordDenial).toHaveBeenCalledWith("relay-session", "tierMismatch");
+    expect(relay.deps.dispatchAction).not.toHaveBeenCalled();
+  });
 });
 
 describe("waiting on a relayed close (#15728)", () => {
@@ -311,8 +358,9 @@ describe("a relayed session (#13493)", () => {
     const relay = await relayed("full");
     const result = await relay.client.callTool({ name: "host.switch", arguments: {} });
 
+    // No tier gives a relay one, so it isn't there for it (#18163).
     expect(result.isError).toBe(true);
-    expect(errorCode(result as { content: unknown })).toBe("TIER_NOT_PERMITTED");
+    expect(errorCode(result as { content: unknown })).toBe("NOT_FOUND");
     expect(relay.deps.dispatchAction).not.toHaveBeenCalled();
   });
 
@@ -1053,7 +1101,7 @@ describe("a relayed session for the calling Shell's global Assistant", () => {
 
 // #18153: this machine's global Assistant reaches a project's plugin actions
 // that opted into `assistantReach`, through `host.call`; no other relay does.
-describe("plugin actions for this machine's global Assistant", () => {
+describe("plugin actions for a global Assistant (#18153, #18255)", () => {
   const REACH = "acme.stages.resume";
   const PLUGIN_MANIFEST = [
     ...MANIFEST,
@@ -1110,11 +1158,21 @@ describe("plugin actions for this machine's global Assistant", () => {
     return { probe, dispatchAction, dispatchedReach };
   }
 
-  it.each(["core", "full"] as const)(
-    "lists, finds and dispatches it unconfirmed, so the project's view asks, at %s",
-    async (tier) => {
+  it.each(
+    (["core", "full"] as const).flatMap((tier) =>
+      (
+        [
+          ["this machine's global Assistant", { global: true as const, local: true as const }],
+          // Reaching here at all means this host lets other machines' assistants work here.
+          ["another machine's global Assistant", { global: true as const }],
+        ] as const
+      ).map(([label, caller]) => [label, tier, caller] as const)
+    )
+  )(
+    "lists, finds and dispatches it unconfirmed for %s, so the project's view asks, at %s",
+    async (_label, tier, caller) => {
       install();
-      const session = await open(tier, { global: true, local: true });
+      const session = await open(tier, caller);
       const { listed, searched, called } = await session.probe("call-1");
       expect(listed).toContain(REACH);
       expect(searched).toContain(REACH);
@@ -1133,7 +1191,6 @@ describe("plugin actions for this machine's global Assistant", () => {
     (["core", "full"] as const).flatMap((tier) =>
       (
         [
-          ["another machine's global Assistant", { global: true as const }],
           ["one of this machine's project assistants", { local: true as const }],
           ["another machine's project assistant", {}],
         ] as const
@@ -1146,7 +1203,7 @@ describe("plugin actions for this machine's global Assistant", () => {
     expect(listed).not.toContain(REACH);
     expect(searched).not.toContain(REACH);
     expect(called.isError).toBe(true);
-    expect(errorCode(called)).toBe("TIER_NOT_PERMITTED");
+    expect(errorCode(called)).toBe("NOT_FOUND");
     expect(session.dispatchedReach()).toBe(0);
   });
 
@@ -1160,7 +1217,7 @@ describe("plugin actions for this machine's global Assistant", () => {
     expect(listed).not.toContain(REACH);
     expect(searched).not.toContain(REACH);
     expect(called.isError).toBe(true);
-    expect(errorCode(called)).toBe("TIER_NOT_PERMITTED");
+    expect(errorCode(called)).toBe("NOT_FOUND");
     expect(session.dispatchedReach()).toBe(1);
   });
 });

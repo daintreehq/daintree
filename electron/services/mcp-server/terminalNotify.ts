@@ -1,8 +1,10 @@
 import { randomUUID } from "node:crypto";
 import { McpError, ErrorCode } from "@modelcontextprotocol/sdk/types.js";
+import { isGlobalPluginToolOperation } from "../../../shared/config/globalAssistant.js";
 import type { ActionErrorCode } from "../../../shared/types/actions.js";
-import type { AgentState, WaitingReason } from "../../../shared/types/agent.js";
+import type { AgentState, ApprovalKind, WaitingReason } from "../../../shared/types/agent.js";
 import type { TerminalHandback } from "../../../shared/types/handback.js";
+import type { HostWatchAgent } from "../../../shared/types/hostControl.js";
 import type { TerminalSubmitGuard } from "../../../shared/types/pty-host.js";
 import type {
   TerminalSubmissionRecord,
@@ -35,6 +37,7 @@ import {
   formatHostWatchLine,
   formatNoticeLine,
   formatRetiredExchangesLine,
+  formatWorkerWaitLine,
   type AssistantApproval,
   type FiredNotice,
   type HostWatchNotice,
@@ -150,9 +153,12 @@ export interface NotifyTerminalInfo {
   projectId?: string;
   agentState?: AgentState;
   waitingReason?: WaitingReason;
+  approvalKind?: ApprovalKind;
   lastStateChange?: number;
   /** Its agent run hasn't been observed at its prompt yet: starting up, not in a turn (#18014). */
   promptUnseen?: true;
+  /** Working, with a menu over its turn that would take a typed line (#18167). */
+  workingDialogVisible?: true;
   lastTypedInputAt?: number;
   detectedAgentId?: string;
   launchAgentId?: string;
@@ -204,6 +210,8 @@ export interface NotifyStateChange {
   previousState: AgentState;
   timestamp: number;
   waitingReason?: WaitingReason;
+  /** Which selector an `approval` wait shows, when the screen named it (#18170). */
+  approvalKind?: ApprovalKind;
   lastHandback?: TerminalHandback;
 }
 
@@ -364,9 +372,21 @@ export interface LaneWake {
    * {@link LaneWake.decision}; `steer` carries a global Assistant's prompt
    * held for this pane's next prompt (#16187), in {@link LaneWake.steer};
    * `composer` carries what the pane's own composer sent while the pane had no
-   * line to take it (#16379, #16872), in {@link LaneWake.composer}.
+   * line to take it (#16379, #16872), in {@link LaneWake.composer};
+   * `worker-wait` says which of the project's workers were seen waiting, for
+   * the Assistant that receives them unasked (#18279), in
+   * {@link LaneWake.workerWaits}.
    */
-  kind: "notice" | "retired" | "lost" | "watch" | "approval" | "decision" | "steer" | "composer";
+  kind:
+    | "notice"
+    | "retired"
+    | "lost"
+    | "watch"
+    | "approval"
+    | "decision"
+    | "steer"
+    | "composer"
+    | "worker-wait";
   /**
    * A `notice`'s observation. Only the host's name as this Shell knows it and
    * the host's observations: the line is still Daintree's own wording.
@@ -378,6 +398,12 @@ export interface LaneWake {
   lostNotices?: { hostName: string; terminalIds: readonly string[] };
   /** A `watch` line's fixed facts. */
   hostWatch?: HostWatchNotice;
+  /**
+   * A `worker-wait` line's agents, as seen, and whether its receiver is the
+   * global Assistant, which reads them through `host.status`. Its `recheck`
+   * keeps only those still waiting.
+   */
+  workerWaits?: { agents: readonly HostWatchAgent[]; global: boolean };
   /** An `approval` line's tool or tier. */
   approval?: AssistantApproval;
   /**
@@ -526,6 +552,7 @@ interface Notice {
   settling?: {
     state: AgentState;
     waitingReason?: WaitingReason;
+    approvalKind?: ApprovalKind;
     /** When the target left `working`, by the event's own clock. */
     startedAt: number;
     /** When it entered `state`: later than `startedAt` once the settle moved between states. */
@@ -586,6 +613,8 @@ interface DeliveryState {
   confirmed?: boolean;
   /** The pane finished a turn after the outstanding line was queued. */
   settledSinceDelivery?: boolean;
+  /** When the latest such turn ended, by the pane's own clock (#18300). */
+  settledAt?: number;
   /**
    * The failed line carried a Decisions answer and the host held its Enter
    * (#18157): answers may follow it, as they follow a written line, since each
@@ -669,6 +698,14 @@ export class TerminalNotifyService {
   private readonly ownersByTerminal = new Map<string, PaneOwner>();
   /** Target terminal → the panes waiting on it. */
   private readonly watchersByTarget = new Map<string, Set<PaneOwner>>();
+  /**
+   * The latest wait a requested notice told for each target, once its line was
+   * written or handed to its relay, by its transition into the state reported,
+   * so a standing route can tell that wait was told (#18279).
+   */
+  private readonly waitReportedAt = new Map<string, number>();
+  /** When the person last stopped each pane's notices: a standing route never undoes it. */
+  private readonly paneStoppedAt = new Map<string, number>();
   /** A restart's hold → the reply wait's hold it took over (#14369). */
   private readonly restartTakeovers = new Map<NoticeHold, NoticeHold>();
   /** Terminal id → exit epoch and code, for exits that land while a call awaits. */
@@ -725,6 +762,7 @@ export class TerminalNotifyService {
           terminalId: args.terminalId,
           ...(target.agentState !== undefined ? { state: target.agentState } : {}),
           ...(target.waitingReason !== undefined ? { waitingReason: target.waitingReason } : {}),
+          ...approvalKindOf(target),
         };
       }
       const notice = this.addNotice(
@@ -1128,6 +1166,64 @@ export class TerminalNotifyService {
     return [...ids];
   }
 
+  /**
+   * What a pane's requested notice says of the wait `terminalId` was in at
+   * `since` (#18279): `told` once a line carrying it went out; `pending`
+   * while one is settling on it, fired and undelivered, or waiting on its
+   * send's write to start counting, and `pending-here` when that notice is
+   * `receiverPane`'s own, which hears it whenever it can take a line; null
+   * when none will. One armed that this wait never settles, such as a target
+   * that went from idle straight to waiting, or one that reported an earlier
+   * stop, says nothing of it.
+   */
+  coversStop(
+    terminalId: string,
+    since: number,
+    receiverPane?: string
+  ): "told" | "pending" | "pending-here" | null {
+    const toldAt = this.waitReportedAt.get(terminalId);
+    if (toldAt !== undefined && toldAt >= since) return "told";
+    let pending = false;
+    const holds = (owner: PaneOwner): "pending-here" | undefined => {
+      pending = true;
+      return owner.terminalId === receiverPane ? "pending-here" : undefined;
+    };
+    for (const owner of this.ownersByKey.values()) {
+      // A pane whose line failed holds its notices until a turn it may never finish.
+      if (owner.delivery.status === "failed") continue;
+      if (owner.fired.some((entry) => reportsWait(entry.notice, terminalId, since))) {
+        if (holds(owner) !== undefined) return "pending-here";
+      }
+    }
+    for (const owner of this.watchersByTarget.get(terminalId) ?? []) {
+      const notice = owner.notices.get(terminalId);
+      if (notice === undefined) continue;
+      const settling = notice.settling;
+      if (
+        notice.since === undefined ||
+        (settling?.state === "waiting" && settling.lastTransitionAt >= since)
+      ) {
+        if (holds(owner) !== undefined) return "pending-here";
+      }
+    }
+    return pending ? "pending" : null;
+  }
+
+  /** Whether the person stopped `terminalId`'s notices at or after `since` (#18279). */
+  stoppedSince(terminalId: string, since: number): boolean {
+    const at = this.paneStoppedAt.get(terminalId);
+    return at !== undefined && at >= since;
+  }
+
+  /** A requested notice on a wait went out: a standing route won't tell it again. */
+  private noteTold(notice: FiredNotice): void {
+    if (!reportsWait(notice, notice.terminalId, Number.NEGATIVE_INFINITY)) return;
+    const at = notice.lastTransitionAt as number;
+    // Lines confirm out of order across panes: an older wait never hides a newer one told.
+    const known = this.waitReportedAt.get(notice.terminalId);
+    if (known === undefined || at > known) remember(this.waitReportedAt, notice.terminalId, at);
+  }
+
   getPaneState(terminalId: string): PaneNotifyState | null {
     const owner = this.ownersByTerminal.get(terminalId);
     return owner === undefined ? null : this.paneState(owner);
@@ -1135,6 +1231,7 @@ export class TerminalNotifyService {
 
   /** The user's "stop" on the pane: every notice it has pending goes. */
   stopPane(terminalId: string): void {
+    remember(this.paneStoppedAt, terminalId, this.now());
     this.markTeardown(`terminal\u0000${terminalId}`);
     const owner = this.ownersByTerminal.get(terminalId);
     if (owner !== undefined) this.disposeOwner(owner);
@@ -1613,15 +1710,16 @@ export class TerminalNotifyService {
     for (const entry of owner.fired) if (entry.wakeToken === token) entry.wakeToken = undefined;
     // A wake is never typed twice: part of its line may have landed. Only
     // where the host saw the line stop does a wake hear more (#18157): a
-    // Decisions answer refused before any of it was written ended untyped,
-    // and its sink types it again; one whose Enter the host held is left to
-    // its sink to find on the screen.
+    // Decisions answer or a worker's wait (#18279) refused before any of it
+    // was written ended untyped, and its sink offers it again; one whose Enter
+    // the host held is left to its sink to find on the screen.
     for (const [id, entry] of owner.wakes) {
       if (entry.token !== token) continue;
       owner.wakes.delete(id);
       reportWake(
         entry.wake,
-        stoppedAt === "admission" && entry.wake.kind === "decision"
+        stoppedAt === "admission" &&
+          (entry.wake.kind === "decision" || entry.wake.kind === "worker-wait")
           ? { kind: "unavailable", reason: LINE_REFUSED }
           : { kind: "ambiguous", reason: stoppedAt === "enter" ? ENTER_HELD : "unconfirmed" }
       );
@@ -1970,7 +2068,10 @@ export class TerminalNotifyService {
     );
     // Only a process that ended frees the id for a new pane. A pane closed to
     // the trash can come back, still inside its interval.
-    if (kind === "exit") this.lastDeliveryAt.delete(terminalId);
+    if (kind === "exit") {
+      this.lastDeliveryAt.delete(terminalId);
+      this.waitReportedAt.delete(terminalId);
+    }
 
     const own = this.ownersByTerminal.get(terminalId);
     if (own !== undefined) this.disposeOwner(own);
@@ -2048,6 +2149,7 @@ export class TerminalNotifyService {
           kind: "state",
           state: change.state,
           ...(change.waitingReason !== undefined ? { waitingReason: change.waitingReason } : {}),
+          ...approvalKindOf(change),
           handback: true,
         },
         change.timestamp
@@ -2072,6 +2174,7 @@ export class TerminalNotifyService {
     if (notice.settling !== undefined) {
       notice.settling.state = change.state;
       notice.settling.waitingReason = change.waitingReason;
+      notice.settling.approvalKind = approvalKindOf(change).approvalKind;
       notice.settling.lastTransitionAt = change.timestamp;
       return;
     }
@@ -2080,6 +2183,7 @@ export class TerminalNotifyService {
     notice.settling = {
       state: change.state,
       ...(change.waitingReason !== undefined ? { waitingReason: change.waitingReason } : {}),
+      ...approvalKindOf(change),
       startedAt: change.timestamp,
       lastTransitionAt: change.timestamp,
       timer: setTimeout(() => this.fireSettled(owner, notice), delay),
@@ -2098,6 +2202,7 @@ export class TerminalNotifyService {
         kind: "state",
         state: settling.state,
         ...(settling.waitingReason !== undefined ? { waitingReason: settling.waitingReason } : {}),
+        ...approvalKindOf(settling),
         handback: notice.handbackSeen,
       },
       settling.lastTransitionAt,
@@ -2318,6 +2423,7 @@ export class TerminalNotifyService {
         this.settleOutstanding(owner);
       } else {
         delivery.settledSinceDelivery = true;
+        delivery.settledAt = Math.max(delivery.settledAt ?? 0, payload.timestamp);
       }
       return;
     }
@@ -2580,6 +2686,13 @@ export class TerminalNotifyService {
           : []
       ),
       ...wakes.flatMap(({ wake }) =>
+        wake.kind === "worker-wait" &&
+        wake.workerWaits !== undefined &&
+        wake.workerWaits.agents.length > 0
+          ? [formatWorkerWaitLine(wake.workerWaits.agents, wake.workerWaits.global)]
+          : []
+      ),
+      ...wakes.flatMap(({ wake }) =>
         wake.kind === "approval" && wake.approval !== undefined
           ? [formatAssistantApprovalLine(wake.approval)]
           : []
@@ -2622,6 +2735,9 @@ export class TerminalNotifyService {
     // agent without a respawn. The host holds the whole line to that.
     const promptOnLine = wakes.some(({ wake }) => isHeldPrompt(wake));
     const decisionOnLine = wakes.some(({ wake }) => wake.kind === "decision");
+    // A held steer is pinned the same way (#18172), so a swap after its
+    // recheck can't hand it to another agent.
+    const steerOnLine = wakes.some(({ wake }) => wake.kind === "steer");
     const guard: TerminalSubmitGuard =
       promptOnLine || decisionOnLine
         ? {
@@ -2630,7 +2746,7 @@ export class TerminalNotifyService {
               ? { agentIncarnation: info.agentIncarnation }
               : {}),
             ...(info.agentSessionId !== undefined ? { agentSessionId: info.agentSessionId } : {}),
-            ...(decisionOnLine && info.detectedAgentId !== undefined
+            ...((decisionOnLine || steerOnLine) && info.detectedAgentId !== undefined
               ? { agentId: info.detectedAgentId }
               : {}),
             ...(promptOnLine || (!decisionsOnly && holdsPrompt(owner))
@@ -2638,7 +2754,7 @@ export class TerminalNotifyService {
               : { acceptWorking: true as const }),
             ...(decisionsOnly ? { acceptQuestion: true as const } : {}),
           }
-        : "settled-prompt";
+        : "settled-prompt-notice";
     // The host re-checks the gate when the line reaches the lane, and drops
     // its Enter if anyone types before it lands.
     try {
@@ -2720,9 +2836,22 @@ export class TerminalNotifyService {
       if (!stillHeld()) return;
       // Only this line's own record speaks for it.
       const phase = info?.submission?.token === token ? info.submission.phase : undefined;
+      // Which check held its Enter, when one did (#18300): a line written
+      // after a hold was completed once the screen showed its body alone.
+      const heldBy = phase !== undefined ? info?.submission?.enterHeldBy : undefined;
+      // A line the host held may have ended long after a turn that finished
+      // while it waited (#18300): that turn neither took nor submitted it.
+      const settledBeforeEnd = () =>
+        heldBy !== undefined &&
+        info?.submission?.at !== undefined &&
+        (owner.delivery.settledAt ?? 0) <= info.submission.at;
       if (phase === "pty_written") {
-        logger.info("Notice line written", { pane: owner.terminalId });
+        logger.info("Notice line written", {
+          pane: owner.terminalId,
+          ...(heldBy !== undefined ? { heldBy } : {}),
+        });
         owner.inHost = undefined;
+        for (const entry of owner.fired) if (entry.wakeToken === token) this.noteTold(entry.notice);
         owner.fired = owner.fired.filter((entry) => entry.wakeToken !== token);
         this.finishWakes(
           owner,
@@ -2732,6 +2861,8 @@ export class TerminalNotifyService {
         );
         if (owner.delivery.token === token) {
           owner.delivery.confirmed = true;
+          // The Enter starts a turn of its own: that one ends later, or the release does.
+          if (settledBeforeEnd()) delete owner.delivery.settledSinceDelivery;
           if (owner.delivery.settledSinceDelivery === true) {
             this.settleOutstanding(owner);
             return;
@@ -2744,7 +2875,12 @@ export class TerminalNotifyService {
       }
       if (phase === "failed" || phase === "cancelled" || phase === "unknown") {
         const stoppedAt = phase === "cancelled" ? info?.submission?.cancelledAt : undefined;
-        logger.warn("Notice line not written", { pane: owner.terminalId, phase, stoppedAt });
+        logger.warn("Notice line not written", {
+          pane: owner.terminalId,
+          phase,
+          stoppedAt,
+          ...(heldBy !== undefined ? { heldBy } : {}),
+        });
         const follows = owner.inHost?.follows;
         // Answers may follow a line that carried one and was held at its Enter (#18157).
         const answersMayFollow = stoppedAt === "enter" && this.carriesDecision(owner, token);
@@ -2817,6 +2953,7 @@ export class TerminalNotifyService {
   private handOff(owner: PaneOwner, relay: Pick<RelayNoticeRoute, "deliver">): void {
     const ready = owner.fired.filter((entry) => isDeliverable(entry));
     owner.fired = owner.fired.filter((entry) => !isDeliverable(entry));
+    for (const entry of ready) this.noteTold(entry.notice);
     owner.droppedCount = 0;
     owner.recheckMs = undefined;
     this.setDelivery(owner, { status: "idle" });
@@ -2935,6 +3072,15 @@ export class TerminalNotifyService {
   }
 }
 
+/** An approval wait's kind, as a field to spread: only beside the reason it qualifies (#18170). */
+function approvalKindOf(reading: { waitingReason?: WaitingReason; approvalKind?: ApprovalKind }): {
+  approvalKind?: ApprovalKind;
+} {
+  return reading.waitingReason === "approval" && reading.approvalKind !== undefined
+    ? { approvalKind: reading.approvalKind }
+    : {};
+}
+
 /** The wake gate's inputs, for a log line. Times are epoch ms. */
 function gateDiagnostics(info: NotifyTerminalInfo): Record<string, unknown> {
   return {
@@ -2942,6 +3088,7 @@ function gateDiagnostics(info: NotifyTerminalInfo): Record<string, unknown> {
     waitingReason: info.waitingReason,
     lastStateChange: info.lastStateChange,
     promptUnseen: info.promptUnseen,
+    workingDialogVisible: info.workingDialogVisible,
     lastTypedInputAt: info.lastTypedInputAt,
     detectedAgentId: info.detectedAgentId,
     hasPty: info.hasPty,
@@ -3019,6 +3166,17 @@ function handbackMatches(notice: Notice, handback: TerminalHandback): boolean {
 }
 
 /** Insert as newest, dropping the oldest entry once the map holds too many. */
+/** A notice reporting `terminalId` waiting, entered at or after `since`. */
+function reportsWait(notice: FiredNotice, terminalId: string, since: number): boolean {
+  return (
+    notice.terminalId === terminalId &&
+    notice.observation.kind === "state" &&
+    notice.observation.state === "waiting" &&
+    typeof notice.lastTransitionAt === "number" &&
+    notice.lastTransitionAt >= since
+  );
+}
+
 function remember<V>(map: Map<string, V>, key: string, value: V, prune = true): void {
   map.delete(key);
   map.set(key, value);
@@ -3047,6 +3205,8 @@ export const TERMINAL_NOTIFY_WHEN_IDLE_TOOL = "terminal.notifyWhenIdle";
  * it, so a host that has no record of it later is one that lost its notices.
  */
 export function relayCallArmsNotice(tool: string, args: Record<string, unknown>): boolean {
+  // A plugin tool operation's own arguments arm nothing, whatever they hold (#18256).
+  if (isGlobalPluginToolOperation(tool)) return false;
   return tool === TERMINAL_NOTIFY_WHEN_IDLE_TOOL || args.notify === true;
 }
 

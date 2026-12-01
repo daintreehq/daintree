@@ -37,6 +37,7 @@ import {
   WorkspaceBindingError,
 } from "./rendererBridge.js";
 import { relayWriteStanding } from "./relayWriteRule.js";
+import { isMcpHostRoutingEnabled } from "./driveTarget.js";
 import { getGlobalAssistantBaseManifest, getViewlessHelpBaseManifest } from "./baseManifest.js";
 import { isRemoteEndpointHandle, NO_VIEW_HANDLE } from "../../ipc/endpoint.js";
 import { isProjectWorkspaceId } from "../../../shared/utils/workspaceIds.js";
@@ -288,12 +289,15 @@ export interface SessionServerDepsSource {
   /** The Claude Code usage messages this machine's panes showed, as `agent.readQuota` reports them. */
   readClaudeUsage?: import("./sessionServer.js").SessionServerDeps["readClaudeUsage"];
   claudeUpdate?: import("./sessionServer.js").SessionServerDeps["claudeUpdate"];
+  ownedSend?: import("./sessionServer.js").SessionServerDeps["ownedSend"];
   isTerminalIdInUse: (terminalId: string) => boolean;
   readTerminalCloseContext?: import("./sessionServer.js").SessionServerDeps["readTerminalCloseContext"];
   readClosedPanelProcess?: import("./sessionServer.js").SessionServerDeps["readClosedPanelProcess"];
   readTerminalProcesses?: import("./sessionServer.js").SessionServerDeps["readTerminalProcesses"];
   readWorktreeGit?: import("./sessionServer.js").SessionServerDeps["readWorktreeGit"];
   readCloseWorktrees?: import("./sessionServer.js").SessionServerDeps["readCloseWorktrees"];
+  readClosingAgentPane?: import("./sessionServer.js").SessionServerDeps["readClosingAgentPane"];
+  readClosedPaneWorktrees?: import("./sessionServer.js").SessionServerDeps["readClosedPaneWorktrees"];
   waitForClosedPanelExits?: import("./sessionServer.js").SessionServerDeps["waitForClosedPanelExits"];
   terminalGenerationOf?: import("./sessionServer.js").SessionServerDeps["terminalGenerationOf"];
   trackedTerminalIds?: import("./sessionServer.js").SessionServerDeps["trackedTerminalIds"];
@@ -959,14 +963,23 @@ export function createSessionServerDeps(
       }
       const holdUntil =
         callDeadline !== undefined ? callDeadline - MCP_REMOTE_CONFIRM_MARGIN_MS : undefined;
-      // A plugin's opted-in action (#18153) runs only in this machine's own
-      // view, where its dialog is asked, so even a query never counts as a
-      // read another machine's driving view could answer.
+      // A plugin's opted-in action (#18153, #18255) runs only in this
+      // machine's own view, where its dialog is asked, so even a query never
+      // counts as a read another machine's driving view could answer, and the
+      // Shell is never asked in its place.
       const relayPluginAction = relay !== undefined && isPluginAssistantReachAction(actionId);
+      // No relayed caller reaches a plugin's action but through its opt-in, so
+      // one dropped since the call was admitted (#18255) runs nothing, rather
+      // than whatever its replacement now counts as.
+      if (relay !== undefined && !relayPluginAction && relayEntry?.pluginId !== undefined) {
+        return Promise.reject(
+          new Error(`${actionId} is no longer offered to the assistant, so nothing was run`)
+        );
+      }
       const relayOptions: WorkspaceDispatchOptions | undefined = relay
         ? {
             ...(holdUntil !== undefined ? { holdUntil } : {}),
-            ...(relay.local === true && relay.global === true
+            ...(relay.global === true && (relay.local === true || relayPluginAction)
               ? { callerOrigin: "global-assistant" as const }
               : {}),
             relay: {
@@ -976,10 +989,17 @@ export function createSessionServerDeps(
                 relayEntry !== undefined &&
                 buildAnnotations(relayEntry).readOnlyHint === true,
               ...(relay.local === true ? { local: true as const } : {}),
+              ...(relayPluginAction ? { pluginAction: true as const } : {}),
+              ...(relayPluginAction && relay.stillAccepted
+                ? { stillAccepted: relay.stillAccepted }
+                : {}),
+              ...(relayPluginAction && relay.callDeadline && relayCallId !== undefined
+                ? { callLive: () => relay.callDeadline?.(relayCallId) !== undefined }
+                : {}),
               ...(relayCallId !== undefined
                 ? { call: { callId: relayCallId, helpSessionId: relay.helpSessionId } }
                 : {}),
-              ...(askShell !== undefined && relayCallId !== undefined
+              ...(askShell !== undefined && relayCallId !== undefined && !relayPluginAction
                 ? {
                     requestApproval: (ask) =>
                       askShell({
@@ -1103,6 +1123,31 @@ export function createSessionServerDeps(
       : undefined;
 
   /**
+   * Why no window can ask about a close (#18176). A project assistant running
+   * with no view gets a window to ask in only once one of its project's
+   * windows takes it over, so it is told how that happens: on its own (the
+   * one window here with Host mode off, the window with control with it on;
+   * two windows here take it over on neither's say), or by opening it in a
+   * window's Assistant panel, which with Host mode on only works while no
+   * window has control. Any other session without a pin has lost the window
+   * it was given.
+   */
+  const noCloseApprovalWindow = (): string => {
+    const viewless =
+      viewlessProjectId !== null &&
+      !isGlobalAssistantId(viewlessProjectId) &&
+      deps.sessionStore.sessionViewlessHelpMap.get(sessionId) === viewlessProjectId;
+    if (!viewless) return "No Daintree window is pinned to this session to ask the user.";
+    const takeOver = isMcpHostRoutingEnabled()
+      ? "The window that has control of this project takes it over once it's ready, or, while no window has control, opening this assistant in the project's Assistant panel in a window here does."
+      : "Opening the project in one window here takes it over, and so does opening this assistant in the project's Assistant panel in a window here.";
+    return (
+      "This assistant isn't attached to a window of this project, so nobody can be asked to approve this close. " +
+      `${takeOver} Retry once it's attached.`
+    );
+  };
+
+  /**
    * Ask the user whether Daintree's own assistant may close panels it did not
    * open, or whose agent is busy, without closing anything yet (#12881).
    * Routed to the window the session is pinned to, where the close would
@@ -1113,9 +1158,7 @@ export function createSessionServerDeps(
     (actionId, args) => {
       const id = deps.sessionStore.sessionWebContentsMap.get(sessionId);
       if (id === undefined || !pinnedDispatch) {
-        return Promise.reject(
-          new Error("No Daintree window is pinned to this session to ask the user.")
-        );
+        return Promise.reject(new Error(noCloseApprovalWindow()));
       }
       return pinnedDispatch(
         id,
@@ -1206,6 +1249,12 @@ export function createSessionServerDeps(
     ...(deps.readCloseWorktrees !== undefined
       ? { readCloseWorktrees: deps.readCloseWorktrees }
       : {}),
+    ...(deps.readClosingAgentPane !== undefined
+      ? { readClosingAgentPane: deps.readClosingAgentPane }
+      : {}),
+    ...(deps.readClosedPaneWorktrees !== undefined
+      ? { readClosedPaneWorktrees: deps.readClosedPaneWorktrees }
+      : {}),
     ...(deps.waitForClosedPanelExits !== undefined
       ? { waitForClosedPanelExits: deps.waitForClosedPanelExits }
       : {}),
@@ -1218,9 +1267,11 @@ export function createSessionServerDeps(
     isTerminalInPinnedWorkspace,
     ...(deps.replyWaiter !== undefined ? { replyWaiter: deps.replyWaiter } : {}),
     ...(deps.terminalNotify !== undefined ? { terminalNotify: deps.terminalNotify } : {}),
-    // Only a relayed session holds any: a global Assistant's for a worker
-    // (#16187), or any assistant's for another assistant (#16620).
-    ...(deps.workerSteerQueue !== undefined && relay !== undefined
+    // Only a relayed session or an agent pane holds any: a global Assistant's
+    // for a worker (#16187), any assistant's for another assistant (#16620),
+    // or either's for its own worker (#18172). Each answers to a principal
+    // whose end drops what it held; an api-key client has none.
+    ...(deps.workerSteerQueue !== undefined && (relay !== undefined || role === "agent-pane")
       ? { workerSteerQueue: deps.workerSteerQueue }
       : {}),
     // A relayed session is never this machine's assistant: no lane, and no
@@ -1342,6 +1393,7 @@ export function createSessionServerDeps(
     ...(deps.readCodexQuota !== undefined ? { readCodexQuota: deps.readCodexQuota } : {}),
     ...(deps.readClaudeUsage !== undefined ? { readClaudeUsage: deps.readClaudeUsage } : {}),
     ...(deps.claudeUpdate !== undefined ? { claudeUpdate: deps.claudeUpdate } : {}),
+    ...(deps.ownedSend !== undefined ? { ownedSend: deps.ownedSend } : {}),
     // A pane bearer's own terminal is fixed for the bearer's life and was
     // resolved at handshake; a help lane's is read per call, because its
     // binding follows the PTY that currently serves it.

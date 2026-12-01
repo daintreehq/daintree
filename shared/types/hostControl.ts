@@ -7,6 +7,7 @@ import {
 } from "./hostSettings.js";
 import { HostThrowawayCallSchema } from "./hostThrowaway.js";
 import { HostBringBackAnswerSchema } from "./hostWake.js";
+import { SshHostKeyGapSchema, SshListenerGapSchema } from "./hostSshHostKeys.js";
 import { TerminalStatusEntrySchema, TerminalStatusResultSchema } from "./terminalStatusSchemas.js";
 
 /**
@@ -81,6 +82,23 @@ export const HOST_BRING_BACK_TOOL = "host.bringBack";
  */
 export const HOST_STATUS_TOOL = "host.status";
 
+/**
+ * Opens an agent CLI's own sign-in on a connected host (#18197), as the Sign
+ * in on that CLI's row in Settings → Hosts does, in the window showing the
+ * calling assistant. The assistant only starts it: the terminal is the
+ * person's to read and type into, and nothing it answers says whether the
+ * sign-in worked.
+ */
+export const HOST_START_AGENT_SIGN_IN_TOOL = "host.startAgentSignIn";
+
+/**
+ * Reads one connected host's SSH host public keys over the link (#18258), as
+ * the Host sees them on its machine, never by scanning the network. Each
+ * answer names the trust the link's own ssh connection rests on, since the
+ * reading is worth no more than that, and marks the key Daintree pins for it.
+ */
+export const HOST_SSH_HOST_KEYS_TOOL = "host.sshHostKeys";
+
 export const HOST_CONTROL_TOOL_IDS: ReadonlySet<string> = new Set([
   HOST_LIST_TOOL,
   HOST_CALL_TOOL,
@@ -89,6 +107,8 @@ export const HOST_CONTROL_TOOL_IDS: ReadonlySet<string> = new Set([
   HOST_WATCH_TOOL,
   HOST_BRING_BACK_TOOL,
   HOST_STATUS_TOOL,
+  HOST_START_AGENT_SIGN_IN_TOOL,
+  HOST_SSH_HOST_KEYS_TOOL,
 ]);
 
 /** Most projects `host.list` names for one host in one answer: a page. */
@@ -312,9 +332,6 @@ export type HostListEntry = z.infer<typeof HostListEntrySchema>;
 export const HostListResultSchema = z.object({ hosts: z.array(HostListEntrySchema) });
 export type HostListResult = z.infer<typeof HostListResultSchema>;
 
-/** The longest tool id a host's link carries. */
-const MAX_LINK_TOOL_ID_CHARS = 128;
-
 /** A call names exactly one target: one of the host's projects, or a throwaway agent (#14444). */
 function namesOneTarget(args: { projectId?: string; throwaway?: true }): boolean {
   return (args.projectId === undefined) !== (args.throwaway === undefined);
@@ -330,8 +347,8 @@ export const HostCallArgsSchema = z
       .describe(
         "Instead of projectId: a short-lived agent this session owns, in a host folder. Tools: throwaway.launch, status, output, sendCommand, sendKeys, close."
       ),
-    // Longer on this machine, where a project plugin's action id carries its
-    // 64-character project id (#18153); a host's link still takes 128.
+    // A project plugin's action id carries its 64-character project id
+    // (#18153), on this machine or another one (#18255).
     tool: z
       .string()
       .min(1)
@@ -348,14 +365,20 @@ export const HostCallArgsSchema = z
       ),
   })
   // A caller-chosen id names a first send, a callId a resend: one call is never both (#14240).
-  .refine((args) => args.callId === undefined || args.newCallId === undefined)
-  .refine(namesOneTarget)
-  .refine((args) => args.hostId === "local" || args.tool.length <= MAX_LINK_TOOL_ID_CHARS)
+  // Each rule's `reason` is the fixed text a refusal names it by (#18164).
+  .refine((args) => args.callId === undefined || args.newCallId === undefined, {
+    path: ["newCallId"],
+    params: { reason: "can't be sent with callId" },
+  })
+  .refine(namesOneTarget, {
+    params: { reason: "should name one target: a projectId, or throwaway: true" },
+  })
   // A throwaway target takes only its own tools, with their own arguments.
   .refine(
     (args) =>
       args.throwaway === undefined ||
-      HostThrowawayCallSchema.safeParse({ tool: args.tool, args: args.args ?? {} }).success
+      HostThrowawayCallSchema.safeParse({ tool: args.tool, args: args.args ?? {} }).success,
+    { params: { reason: "should name a throwaway tool with only its own args" } }
   );
 export type HostCallArgs = z.infer<typeof HostCallArgsSchema>;
 
@@ -672,6 +695,8 @@ export const HostWatchAgentSchema = z.object({
   agentIncarnation: z.number().nullable(),
   /** Null from a host too old to say why. */
   waitingReason: waitingReasonSchema.nullable(),
+  /** Which selector an approval wait showed, when its screen named it (#18170); absent otherwise. */
+  approvalKind: z.literal("trust").optional(),
   /** When it was seen waiting, by that host's own clock; null when the host didn't say. */
   seenAt: z.number().nullable(),
 });
@@ -815,6 +840,109 @@ export const HostBringBackResultSchema = z.object({
 });
 export type HostBringBackResult = z.infer<typeof HostBringBackResultSchema>;
 
+export const HostStartAgentSignInArgsSchema = z.object({
+  hostId: hostIdSchema,
+  agentId: z.string().min(1).max(256).describe("Installed CLI id from the host list."),
+});
+export type HostStartAgentSignInArgs = z.infer<typeof HostStartAgentSignInArgsSchema>;
+
+/** `ok` when the window showing the assistant opened the sign-in's terminal; never that it worked. */
+export const HostStartAgentSignInResultSchema = z.object({ ...outcomeFields });
+export type HostStartAgentSignInResult = z.infer<typeof HostStartAgentSignInResultSchema>;
+
+export const HostSshHostKeysArgsSchema = z.object({ hostId: hostIdSchema });
+export type HostSshHostKeysArgs = z.infer<typeof HostSshHostKeysArgsSchema>;
+
+/**
+ * What the link's own ssh connection to the host rests on (#18188): the
+ * person's ssh config and known_hosts for a host added by hand, a pin
+ * Daintree keeps for a cloud machine (the provider's key, the one the person
+ * confirmed, or either where the provider may give one), the provider's
+ * tunnel, or `wsl.exe` on this machine. `unknown` when it can't be told.
+ */
+export const HOST_SSH_TRUST_BASES = [
+  "own-ssh-config",
+  "provider-pin",
+  "person-confirmed-pin",
+  "provider-or-person-pin",
+  "provider-tunnel",
+  "local-wsl",
+  "unknown",
+] as const;
+export type HostSshTrustBasis = (typeof HOST_SSH_TRUST_BASES)[number];
+
+export const HostSshTrustSchema = z.object({
+  basis: z.enum(HOST_SSH_TRUST_BASES),
+  /** The cloud provider's id; null for a host added by hand or a WSL distro. */
+  providerId: z.string().nullable(),
+  /** `SHA256:…`, the key Daintree pins for the link; null when it pins none. */
+  pinnedFingerprint: z.string().nullable(),
+});
+export type HostSshTrust = z.infer<typeof HostSshTrustSchema>;
+
+export const HostSshHostKeySchema = z.discriminatedUnion("outcome", [
+  z.object({
+    outcome: z.literal("read"),
+    type: z.string(),
+    /** `type base64`, as a known_hosts line takes it. */
+    publicKey: z.string(),
+    /** `SHA256:…`, as `ssh-keygen -lf` prints it. */
+    fingerprint: z.string(),
+    /** Null when Daintree pins no key for the link. */
+    matchesPin: z.boolean().nullable(),
+  }),
+  z.object({
+    outcome: SshHostKeyGapSchema,
+    publicKeyPath: z.string(),
+  }),
+]);
+export type HostSshHostKey = z.infer<typeof HostSshHostKeySchema>;
+
+export const HostSshListenerSchema = z.object({
+  /** Stable across restarts; null when it can't be told apart. */
+  listenerId: z.string().nullable(),
+  complete: z.boolean(),
+  gaps: z.array(SshListenerGapSchema),
+  listenAddresses: z.array(z.string()),
+  keys: z.array(HostSshHostKeySchema),
+});
+export type HostSshListener = z.infer<typeof HostSshListenerSchema>;
+
+/**
+ * The Host's own answer, with each key it read held against Daintree's pin;
+ * any other status is the Host saying why it read none.
+ */
+/** Why the Host read no keys, in its own answer's words. */
+export const HOST_SSH_UNREAD_STATUSES = [
+  "no-sshd-visible",
+  "discovery-failed",
+  "timed-out",
+  "unsupported-platform",
+] as const;
+export const HOST_SSH_READING_STATUSES = ["reading", ...HOST_SSH_UNREAD_STATUSES] as const;
+
+export const HostSshReadingSchema = z.discriminatedUnion("status", [
+  z.object({
+    status: z.literal("reading"),
+    complete: z.boolean(),
+    /** Listeners or keys were left out, by the Host or to fit this answer. */
+    truncated: z.boolean(),
+    listeners: z.array(HostSshListenerSchema),
+  }),
+  z.object({
+    status: z.enum(HOST_SSH_UNREAD_STATUSES),
+  }),
+]);
+export type HostSshReading = z.infer<typeof HostSshReadingSchema>;
+
+/** `ok` carries the Host's reading and the link's trust; every other outcome carries neither. */
+export const HostSshHostKeysResultSchema = z.object({
+  ...outcomeFields,
+  trust: HostSshTrustSchema.nullable(),
+  reading: HostSshReadingSchema.nullable(),
+});
+export type HostSshHostKeysResult = z.infer<typeof HostSshHostKeysResultSchema>;
+
 /** Most projects one `host.status` reads, across every host. */
 export const HOST_STATUS_TARGETS_MAX = 64;
 /** Most terminals one project's read names: `terminal.getStatus`'s own bound. */
@@ -856,14 +984,20 @@ export const HostStatusArgsSchema = z.object({
     .refine(
       (targets) =>
         new Set(targets.map(({ hostId, projectId }) => `${hostId}\u0000${projectId}`)).size ===
-        targets.length
+        targets.length,
+      { params: { reason: "should name each project once" } }
     )
     .refine(
       (targets) =>
         targets.reduce(
           (sum, { hostId, projectId }) => sum + jsonBytes(hostId) + jsonBytes(projectId),
           0
-        ) <= HOST_STATUS_TARGET_ID_BYTES_MAX
+        ) <= HOST_STATUS_TARGET_ID_BYTES_MAX,
+      {
+        params: {
+          reason: `should name at most ${HOST_STATUS_TARGET_ID_BYTES_MAX} bytes of host and project ids`,
+        },
+      }
     )
     .describe("1-64 projects, each named once, on any hosts."),
   includeOutput: z
@@ -938,7 +1072,9 @@ export type HostControlToolResult =
   | HostSettingsResult
   | HostWatchResult
   | HostBringBackResult
-  | HostStatusResult;
+  | HostStatusResult
+  | HostStartAgentSignInResult
+  | HostSshHostKeysResult;
 
 export type HostControlOutcome<T> =
   { ok: true; value: T } | { ok: false; code: HostControlRefusalCode; message: string };

@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import type { HostMetricsSummary } from "@shared/types/remoteHosts";
 import type {
   CloudHostStatus,
@@ -37,6 +37,9 @@ vi.mock("@/clients/cloudHostsClient", () => ({
   cloudHostsClient: {
     retryCreate: vi.fn(),
     setLifetime: vi.fn(),
+    chooseOffer: vi.fn(async () => {}),
+    cancelOrder: vi.fn(async () => {}),
+    refreshOffers: vi.fn(async () => {}),
     trustHostKey,
     retryWorktreeCleanup,
     dismissWorktreeCleanup,
@@ -47,10 +50,18 @@ vi.mock("@/clients/remoteHostsClient", () => ({
 }));
 const { openExternal } = vi.hoisted(() => ({ openExternal: vi.fn(async () => {}) }));
 vi.mock("@/clients/systemClient", () => ({ systemClient: { openExternal } }));
+const { openInTerminal } = vi.hoisted(() => ({ openInTerminal: vi.fn() }));
+vi.mock("@/hooks/terminal/useInstallCommandRunner", () => ({
+  useInstallCommandRunner: () => openInTerminal,
+}));
 
 import { CloudMachineSection } from "../CloudMachineSection";
 import { cloudHostsClient } from "@/clients/cloudHostsClient";
-import { BOAT_PROVIDER, provider } from "@/components/Hosts/cloud/__tests__/cloudProviderFixtures";
+import {
+  BOAT_PROVIDER,
+  DELETE_ONLY_PROVIDER,
+  provider,
+} from "@/components/Hosts/cloud/__tests__/cloudProviderFixtures";
 import { clockTime, dayTime, IDLE_STOP_UNKNOWN } from "@/components/Hosts/cloud/cloudHostLabels";
 import { ClientAppError } from "@/utils/clientAppError";
 
@@ -128,6 +139,7 @@ afterEach(() => {
   cleanup();
   trustHostKey.mockReset();
   connect.mockReset();
+  openInTerminal.mockReset();
 });
 
 describe("CloudMachineSection created-for row", () => {
@@ -432,6 +444,83 @@ describe("CloudMachineSection SSH identity", () => {
     expect(screen.getByRole("alert").closest("[id]")?.contains(get)).toBe(true);
     fireEvent.click(get);
     expect(openExternal).toHaveBeenCalledWith("https://acme.test/cli");
+  });
+
+  it("shows the declared install and sign-in lines beside the missing command, in place of the page", () => {
+    const message = "Acme machines are reached through its acme command, which isn't installed.";
+    const declared = tunnelProvider("provider-tunnel", true);
+    declared.capabilities.tunnel = {
+      ...declared.capabilities.tunnel!,
+      installCommand: "npm install -g acme",
+      signInCommand: "acme ssh setup",
+    };
+    show(running({ lastError: { code: "ssh-tunnel-command-missing", message, at: 1 } }), [
+      declared,
+    ]);
+    expect(screen.getByRole("alert").textContent).toBe(message);
+    expect(screen.queryByRole("button", { name: "Get acme" })).toBeNull();
+    const install = screen.getByTestId("tunnel-install-command");
+    const signIn = screen.getByTestId("tunnel-sign-in-command");
+    expect(install.textContent).toContain("Install acme on this device");
+    expect(install.textContent).toContain("npm install -g acme");
+    expect(signIn.textContent).toContain("Then sign in to acme on this device");
+    expect(signIn.textContent).toContain("acme ssh setup");
+    // Install first, then sign in.
+    expect(install.compareDocumentPosition(signIn) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(within(signIn).getByLabelText("Copy command to clipboard")).toBeTruthy();
+    // Each opens on its own, typed and not run; nothing re-checks either.
+    fireEvent.click(within(signIn).getByLabelText("Open command in a new terminal"));
+    expect(openInTerminal).toHaveBeenLastCalledWith("acme ssh setup", { kind: "manual" });
+    fireEvent.click(within(install).getByLabelText("Open command in a new terminal"));
+    expect(openInTerminal).toHaveBeenLastCalledWith("npm install -g acme", { kind: "manual" });
+    expect(openInTerminal).toHaveBeenCalledTimes(2);
+  });
+
+  it("shows no setup lines while the tunnel works, or beside another error", () => {
+    const declared = tunnelProvider("provider-tunnel", true);
+    declared.capabilities.tunnel = {
+      ...declared.capabilities.tunnel!,
+      installCommand: "npm install -g acme",
+      signInCommand: "acme ssh setup",
+    };
+    show(running(), [declared]);
+    expect(screen.queryByTestId("tunnel-setup-commands")).toBeNull();
+    cleanup();
+    show(running({ lastError: { code: "refused", message: "Acme turned this down.", at: 1 } }), [
+      declared,
+    ]);
+    expect(screen.getByRole("alert").textContent).toBe("Acme turned this down.");
+    expect(screen.queryByTestId("tunnel-setup-commands")).toBeNull();
+  });
+
+  it("offers the page beside a Retry refused for the missing command (#18180)", async () => {
+    const message = "Acme machines are reached through its acme command, which isn't installed.";
+    const refused = status({
+      operation: null,
+      lastError: { code: "refused", message: "Acme turned this down.", at: 1 },
+    });
+    vi.mocked(cloudHostsClient.retryCreate).mockRejectedValueOnce(
+      Object.assign(new Error("refused"), {
+        name: "AppError",
+        code: "VALIDATION",
+        userMessage: message,
+      })
+    );
+    const view = show(refused, [tunnelProvider("provider-tunnel", true)]);
+    expect(screen.queryByRole("button", { name: "Get acme" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    await screen.findByText(message);
+    // Main recorded the same words on the host as it refused.
+    cloud.snapshot = {
+      providers: [tunnelProvider("provider-tunnel", true)],
+      accounts: [],
+      hosts: [{ ...refused, lastError: { code: "ssh-tunnel-command-missing", message, at: 2 } }],
+    };
+    view.rerender(
+      <CloudMachineSection hostId="build" hostName="build" connected={false} liveSummary={null} />
+    );
+    expect(screen.getByRole("alert").textContent).toBe(message);
+    expect(screen.getByRole("button", { name: "Get acme" })).toBeTruthy();
   });
 
   it("offers no install page while the tunnel works or another error is shown", () => {
@@ -933,7 +1022,8 @@ describe("CloudMachineSection's Idle after row says what its idle time ending do
     expect(idleRow()).toContain("The host's idle time is in charge while this device is connected");
     expect(idleRow()).not.toContain("keeps its own idle timer");
 
-    // With no device connected, the host's hold on it and when that runs out (#17918).
+    // With no device connected, what the host sends, when the last reached it, when the link
+    // runs out (#17918, #17976), and a sleep Agent 37 reported.
     cleanup();
     show(
       sleeper({
@@ -942,13 +1032,22 @@ describe("CloudMachineSection's Idle after row says what its idle time ending do
           expiresAt: Date.UTC(2026, 10, 26, 15),
           confirmedAt: Date.UTC(2026, 10, 19, 15),
           reached: true,
+          lastRequestAt: Date.UTC(2026, 10, 19, 14, 59),
+          sleep: {
+            sleptAt: Date.UTC(2026, 10, 19, 15, 2),
+            lastRequestAt: Date.UTC(2026, 10, 19, 14, 59),
+          },
         },
       }),
       [agent37]
     );
     expect(idleRow()).toContain(
-      `With no device connected, the host sends requests through a link from Daintree to keep the machine awake while it sees work, and holds that link until ${dayTime(Date.UTC(2026, 10, 26, 15))} (as the host said ${dayTime(Date.UTC(2026, 10, 19, 15))}).`
+      `With no device connected, the host sends requests through a link from Daintree while it sees work (as the host said ${dayTime(Date.UTC(2026, 10, 19, 15))}). Its last request reached it ${dayTime(Date.UTC(2026, 10, 19, 14, 59))}. The link expires ${dayTime(Date.UTC(2026, 10, 26, 15))}.`
     );
+    expect(idleRow()).toContain(
+      `Agent 37 put it to sleep ${dayTime(Date.UTC(2026, 10, 19, 15, 2))}, 3 minutes after the host's last request this device heard of.`
+    );
+    expect(idleRow()).not.toContain("keep the machine awake");
     expect(idleRow()).not.toContain("is in charge while no device is connected");
     cleanup();
     show(sleeper({ keepAwake: { kind: "expired", expiredAt: Date.UTC(2026, 10, 26, 15) } }), [
@@ -1021,5 +1120,240 @@ describe("CloudMachineSection's Idle after row says what its idle time ending do
     show(running("boat"), [BOAT_PROVIDER]);
     expect(idleRow()).toContain(IDLE_STOP_UNKNOWN);
     expect(idleRow()).not.toContain("stops by itself");
+  });
+});
+
+describe("CloudMachineSection with an order waiting on a choice (#18231)", () => {
+  const AKASH: CloudProviderInfo = {
+    ...BOAT_PROVIDER,
+    id: "akash",
+    name: "Akash",
+    createMode: "offers",
+  };
+  const europlots = {
+    id: "a",
+    hourlyDollars: 0.036,
+    bidder: { id: "akash1a", name: "Europlots", region: "eu-west" },
+    choosable: true as const,
+    reason: null,
+  };
+  const order = (id = "dseq-7") => ({
+    kind: "awaiting-offer" as const,
+    order: { id },
+    waitingSince: Date.now(),
+    offers: [europlots],
+    offersReadAt: Date.now(),
+  });
+  // Facts that would otherwise offer Start: a choice still waiting outranks them.
+  const waiting = (overrides: Partial<CloudHostStatus> = {}) =>
+    status({
+      providerId: "akash",
+      resourceId: "dseq-7",
+      machine: "stopped",
+      operation: null,
+      pendingCreate: order(),
+      ...overrides,
+    });
+  const section = () => (
+    <CloudMachineSection hostId="build" hostName="build" connected={false} liveSummary={null} />
+  );
+
+  afterEach(() => {
+    vi.mocked(cloudHostsClient.chooseOffer).mockClear();
+    vi.mocked(cloudHostsClient.cancelOrder).mockClear();
+  });
+
+  it("offers the choice in place of the machine's state and controls", () => {
+    show(waiting(), [AKASH]);
+    expect(screen.getByRole("radio", { name: "Europlots" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Lease offer" })).toBeTruthy();
+    expect(screen.getByText(/^Choose an offer: bidders answer the order/)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Start" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Check status" })).toBeNull();
+    expect(screen.queryByTestId("cloud-machine-state")).toBeNull();
+    // A settings group's rows, not a card per offer inside the group's card.
+    expect(screen.getByText("Offers").className).toContain("sr-only");
+  });
+
+  it("shows what last went wrong beside the choice, never a Retry that would order again", () => {
+    show(
+      waiting({
+        resourceId: null,
+        machine: "not-created",
+        lastError: { code: "refused", message: "The last order was closed.", at: 1 },
+      }),
+      [AKASH]
+    );
+    expect(screen.getByText("The last order was closed.")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
+  });
+
+  it("says why the provider can't be reached rather than only the last error", () => {
+    show(
+      waiting({
+        providerUnavailable: "Akash isn't available in this version of Daintree.",
+        lastError: { code: "refused", message: "The last order was closed.", at: 1 },
+      }),
+      [AKASH]
+    );
+    expect(screen.getByText("Akash isn't available in this version of Daintree.")).toBeTruthy();
+  });
+
+  it("leases or cancels the order from here", async () => {
+    show(waiting(), [AKASH]);
+    fireEvent.click(screen.getByRole("radio", { name: "Europlots" }));
+    fireEvent.click(screen.getByRole("button", { name: "Lease offer" }));
+    await act(async () => {});
+    expect(cloudHostsClient.chooseOffer).toHaveBeenCalledWith("build", "dseq-7", "a", 0.036);
+    expect(cloudHostsClient.chooseOffer).toHaveBeenCalledTimes(1);
+
+    cleanup();
+    show(waiting(), [AKASH]);
+    fireEvent.click(screen.getByRole("button", { name: "Cancel order" }));
+    await act(async () => {});
+    expect(cloudHostsClient.cancelOrder).toHaveBeenCalledWith("build", "dseq-7");
+    expect(cloudHostsClient.cancelOrder).toHaveBeenCalledTimes(1);
+  });
+
+  it("starts a new order's choice afresh, even for the same bidder at the same price", async () => {
+    const view = show(waiting(), [AKASH]);
+    fireEvent.click(screen.getByRole("radio", { name: "Europlots" }));
+    cloud.snapshot = { ...cloud.snapshot, hosts: [waiting({ pendingCreate: order("dseq-8") })] };
+    view.rerender(section());
+    const radio = screen.getByRole("radio", { name: "Europlots" }) as HTMLInputElement;
+    expect(radio.checked).toBe(false);
+    fireEvent.click(radio);
+    fireEvent.click(screen.getByRole("button", { name: "Lease offer" }));
+    await act(async () => {});
+    expect(cloudHostsClient.chooseOffer).toHaveBeenLastCalledWith("build", "dseq-8", "a", 0.036);
+  });
+
+  it("goes back to the machine on the same page once the choice is made", () => {
+    const view = show(
+      waiting({
+        resourceId: null,
+        machine: "not-created",
+        operation: { id: "op", kind: "creating", startedAt: 0, stage: "Waiting for Akash" },
+      }),
+      [AKASH]
+    );
+    expect(screen.getByRole("radio", { name: "Europlots" })).toBeTruthy();
+    expect(screen.queryByTestId("cloud-machine-state")).toBeNull();
+
+    cloud.snapshot = {
+      ...cloud.snapshot,
+      hosts: [
+        waiting({
+          pendingCreate: null,
+          machine: "not-created",
+          operation: { id: "op", kind: "creating", startedAt: 0, stage: "Waiting for Akash" },
+        }),
+      ],
+    };
+    view.rerender(section());
+    expect(screen.queryByRole("radio")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Cancel order" })).toBeNull();
+    expect(screen.queryByText(/^Choose an offer: bidders answer the order/)).toBeNull();
+    expect(screen.getByTestId("cloud-machine-state").textContent).toContain("Waiting for Akash");
+
+    cloud.snapshot = {
+      ...cloud.snapshot,
+      hosts: [waiting({ pendingCreate: null, machine: "running", observedAt: Date.now() })],
+    };
+    view.rerender(section());
+    expect(screen.getByTestId("cloud-machine-state").textContent).toContain("Running");
+  });
+});
+
+describe("CloudMachineSection for a machine whose provider has no stop (#18229)", () => {
+  const leasy = (overrides: Partial<CloudHostStatus> = {}) =>
+    status({
+      providerId: DELETE_ONLY_PROVIDER.id,
+      resourceId: "dseq-4242",
+      machine: "running",
+      operation: null,
+      hourlyDollars: 0.036,
+      lifetime: { kind: "none" },
+      lifetimeSeconds: null,
+      autoStopAt: null,
+      observedAt: Date.now(),
+      ...overrides,
+    });
+  const pageText = () => document.body.textContent ?? "";
+
+  it("offers no Stop while it runs, and says it runs, and bills, until it's deleted", () => {
+    // The same reading on Boat has its Stop, so the absence below is the provider's.
+    show({ ...leasy(), providerId: BOAT_PROVIDER.id }, [BOAT_PROVIDER]);
+    expect(screen.getByRole("button", { name: "Stop" })).toBeTruthy();
+    cleanup();
+    show(leasy(), [DELETE_ONLY_PROVIDER]);
+    expect(screen.queryByRole("button", { name: "Stop" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Start" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Check status" })).toBeTruthy();
+    expect(screen.getByTestId("cloud-machine-state").textContent).toContain(
+      "Running · $0.036/h · runs until deleted"
+    );
+    expect(screen.getByTestId("cloud-machine-lifetime").textContent).toBe(
+      "Leasy has no stop: a machine runs, and bills, until it's deleted."
+    );
+    expect(screen.queryByTestId("cloud-machine-stopped-billing")).toBeNull();
+  });
+
+  it("says deleting it loses everything on it, and never promises a kept disk", () => {
+    show({ ...leasy(), providerId: BOAT_PROVIDER.id }, [BOAT_PROVIDER]);
+    expect(pageText()).toContain(
+      "Files in its home folder are saved when it stops and kept at least 14 days while it's stopped"
+    );
+    expect(pageText()).not.toContain("Kept only while the machine exists");
+    cleanup();
+    show(leasy(), [DELETE_ONLY_PROVIDER]);
+    expect(pageText()).toContain(
+      "Kept only while the machine exists. Deleting it loses everything on it, its disk included."
+    );
+    expect(pageText()).not.toMatch(/kept (for )?at least|saved when it stops|No completed save/);
+    expect(pageText()).not.toContain("until you stop it");
+  });
+
+  it("offers no Start for one that reports stopped or an error", () => {
+    for (const machine of ["stopped", "error"] as const) {
+      show({ ...leasy({ machine }), providerId: BOAT_PROVIDER.id }, [BOAT_PROVIDER]);
+      expect(screen.getByRole("button", { name: "Start" })).toBeTruthy();
+      cleanup();
+      show(leasy({ machine }), [DELETE_ONLY_PROVIDER]);
+      expect(screen.queryByRole("button", { name: "Start" })).toBeNull();
+      expect(screen.queryByRole("button", { name: "Stop" })).toBeNull();
+      expect(screen.getByTestId("cloud-machine-state").textContent).not.toContain("when started");
+      cleanup();
+    }
+  });
+
+  it("offers no Retry for a stop its worktree's delete recorded, only Keep", () => {
+    show(
+      leasy({
+        createdFor: {
+          hostId: null,
+          projectId: "0f1e2d3c",
+          worktreeId: "/Users/me/code/app-worktrees/feature-login",
+          projectName: "app",
+          worktreeName: "feature/login",
+          hostName: null,
+        },
+        worktreeCleanup: {
+          choice: "stop",
+          phase: "failed",
+          worktreeHostId: null,
+          error: { code: "failed", message: "Leasy refused the stop.", at: 1 },
+        },
+      }),
+      [DELETE_ONLY_PROVIDER]
+    );
+    const notice = screen.getByTestId("cloud-machine-cleanup");
+    expect(notice.textContent).toContain("Can't stop it with 'feature/login'");
+    expect(notice.textContent).toContain(
+      "Leasy has no stop: the machine runs, and bills, until it's deleted. Keep it, or remove the host to delete it."
+    );
+    expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Keep machine" }));
+    expect(dismissWorktreeCleanup).toHaveBeenCalledWith("build");
   });
 });

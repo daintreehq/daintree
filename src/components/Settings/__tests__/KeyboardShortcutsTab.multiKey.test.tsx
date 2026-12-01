@@ -47,6 +47,13 @@ vi.mock("@/services/ActionService", async () => {
 
 vi.mock("@/lib/notify", () => ({ notify: vi.fn() }));
 
+vi.mock("@/components/ui/tooltip", () => ({
+  TooltipProvider: ({ children }: { children: React.ReactNode }) => children,
+  Tooltip: ({ children }: { children: React.ReactNode }) => children,
+  TooltipTrigger: ({ children }: { children: React.ReactNode }) => children,
+  TooltipContent: () => null,
+}));
+
 vi.mock("@/components/Settings/KeybindingProfileActions", () => ({
   KeybindingProfileActions: () => null,
 }));

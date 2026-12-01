@@ -9,6 +9,7 @@ export const PROJECT_GROUPS_METHOD_CHANNELS = {
   setSortMode: "project-groups:set-sort-mode",
   setMembership: "project-groups:set-membership",
   setArchived: "project-groups:set-archived",
+  setHidden: "project-groups:set-hidden",
 } as const satisfies Record<string, keyof IpcInvokeMap>;
 
 type Methods = typeof PROJECT_GROUPS_METHOD_CHANNELS;

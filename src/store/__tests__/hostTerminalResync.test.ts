@@ -56,6 +56,7 @@ vi.mock("@/utils/stateHydration/statePatcher", () => ({
 }));
 
 import { resyncHostTerminals } from "../hostTerminalResync";
+import { arePanelsRestored, beginPanelRestore } from "@/utils/stateHydration/panelRestoreGate";
 import { noteUpdateInstalledEvent } from "../updateInstalledEvents";
 import { markSpawnUnconfirmed } from "../slices/panelRegistry/unconfirmedSpawn";
 import {
@@ -134,6 +135,25 @@ describe("resyncHostTerminals", () => {
     });
   });
 
+  // #18176: a terminal the host started while this view was away isn't a
+  // panel yet, so an assistant's close mustn't read it as missing meanwhile.
+  it("holds the close check open while it reads the host, however it ends", async () => {
+    beginPanelRestore()();
+    let answer: (infos: unknown[]) => void = () => {};
+    getForProject.mockReturnValue(new Promise((resolve) => (answer = resolve)));
+
+    const overtaken = resyncHostTerminals("proj-1", { isCurrent: () => false });
+    await vi.waitFor(() => expect(getForProject).toHaveBeenCalled());
+    expect(arePanelsRestored()).toBe(false);
+    answer([]);
+    await overtaken;
+    expect(arePanelsRestored()).toBe(true);
+
+    getForProject.mockRejectedValue(new Error("host gone"));
+    await expect(resyncHostTerminals("proj-1", current)).rejects.toThrow("host gone");
+    expect(arePanelsRestored()).toBe(true);
+  });
+
   it("keeps a directing pane directing over a newer waiting report", async () => {
     panel("t-draft", { agentState: "directing", lastStateChange: 100, agentIncarnation: 1 });
     panel("t-run", { agentState: "directing", lastStateChange: 100, agentIncarnation: 1 });
@@ -154,6 +174,9 @@ describe("resyncHostTerminals", () => {
       "working",
       undefined,
       200,
+      undefined,
+      undefined,
+      undefined,
       undefined,
       undefined,
       undefined
@@ -472,6 +495,41 @@ describe("resyncHostTerminals", () => {
     expect(store.updateAgentState).toHaveBeenCalledTimes(1);
   });
 
+  it("takes a host's approval wait with the selector it named (#18170)", async () => {
+    panel("t-1", {
+      agentState: "working",
+      lastStateChange: 50,
+      lastAgentObservation: { agentState: "working", at: 50 },
+      agentIncarnation: 1,
+    });
+    getForProject.mockResolvedValue([
+      {
+        id: "t-1",
+        cwd: "/",
+        agentState: "waiting",
+        waitingReason: "approval",
+        approvalKind: "trust",
+        lastStateChange: 90,
+        agentIncarnation: 1,
+      },
+    ]);
+
+    await resyncHostTerminals("proj-1", current);
+
+    expect(store.updateAgentState).toHaveBeenCalledWith(
+      "t-1",
+      "waiting",
+      undefined,
+      90,
+      undefined,
+      undefined,
+      "approval",
+      undefined,
+      undefined,
+      "trust"
+    );
+  });
+
   it("takes a host report newer than its last one over this machine's later overlay (#16062)", async () => {
     // The host's clock runs a minute behind this one: the pane's own revert
     // from directing is stamped ahead of anything the host can report.
@@ -493,6 +551,9 @@ describe("resyncHostTerminals", () => {
       "working",
       undefined,
       100_000,
+      undefined,
+      undefined,
+      undefined,
       undefined,
       undefined,
       undefined

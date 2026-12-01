@@ -12,8 +12,10 @@ import { getIpcDispatcher } from "../../ipc/dispatcher.js";
 import { getEndpointRegistry } from "../../ipc/endpointRegistry.js";
 import {
   notifyMcpDriveTargetChange,
+  onMcpDriveTargetChange,
   setMcpDriveTargetResolver,
 } from "../../services/mcp-server/driveTarget.js";
+import { relayWriteStandingNow } from "../../services/mcp-server/relayWriteRule.js";
 import type { AttachedClientInfo } from "../../../shared/types/ipc/hostMode.js";
 import { attachHostFiles, installHostFileService } from "../files/hostInstall.js";
 import { attachHostUploads, installHostUploadService } from "../files/uploadHostInstall.js";
@@ -26,6 +28,7 @@ import { attachHostPluginAssets, installPluginHost } from "../plugins/install.js
 import { installPluginParityHost } from "../plugins/parity/install.js";
 import { installSettingsCopyHost } from "../settingsCopy/install.js";
 import { installSettingsControlHost } from "../settingsControl/install.js";
+import { installMcpServerEnableHost } from "./mcpServerEnableHost.js";
 import { installHostPortService } from "../ports/hostPorts.js";
 import { installHostAgentForwarding } from "../agentForwarding/hostForwarder.js";
 import { installProjectsHost } from "../projects/hostInstall.js";
@@ -55,9 +58,14 @@ import { installDecisionsHost } from "../decisions/hostInstall.js";
 import { installVoicePaneHost } from "../voice/hostInstall.js";
 import { installAssistantSenderHost } from "../assistant/hostSenders.js";
 import { installHostMcpRelay, relayCallerOf } from "../assistant/hostMcpRelay.js";
+import { createHostPluginTools } from "../assistant/hostPluginTools.js";
 import { installHostPluginControlHost } from "../pluginControl/hostInstall.js";
-import { getHelpAssistantSettings } from "../../ipc/handlers/helpAssistant.js";
+import {
+  getHelpAssistantSettings,
+  onHelpAssistantSettingsChanged,
+} from "../../ipc/handlers/helpAssistant.js";
 import { projectStore } from "../../services/ProjectStore.js";
+import { replaySystemMemoryPressureToEndpoint } from "../../window/systemMemoryPressureDelivery.js";
 import { observeAgents } from "../metrics/hostSources.js";
 import type { RemoteViewEndpoint } from "./RemoteViewEndpoint.js";
 import { createRemoteScopeGate } from "../../ipc/channelRemoteScope.js";
@@ -106,6 +114,7 @@ function replaySnapshots(endpoint: RemoteViewEndpoint): void {
   // What a local view gets on onViewReady; a remote view has no such hook.
   getProjectStatsService()?.pushSnapshotToEndpoint(endpoint);
   getFleetSnapshotService()?.pushSnapshotToEndpoint(endpoint);
+  replaySystemMemoryPressureToEndpoint(endpoint);
   // Plugin contributions, badges, panel menus and running actions: what a local
   // view's did-finish-load replay gives it.
   void import("../../services/PluginService.js")
@@ -210,6 +219,37 @@ async function buildHostListener(
   // The sender each Shell proves, for the tools this host runs for its
   // assistants, and what v0.44 Shells still read of their retired exchanges (#13496).
   teardowns.push(await installAssistantSenderHost(server));
+  // A Shell's global Assistant reaching the plugin agent tools this host's
+  // projects allow their Assistant (#18256), built on its first list or call.
+  const pluginTools = createHostPluginTools({
+    mayStillChange: (projectId, linkSessionId) => {
+      const standing = relayWriteStandingNow(projectId, linkSessionId);
+      return standing.kind === "vacant" || standing.kind === "own-view";
+    },
+    createTools: async (policy) => {
+      const [{ createGlobalAssistantPluginTools }, { mcpServerService }] = await Promise.all([
+        import("../../services/pluginAgentMcp/globalAssistantTools.js"),
+        import("../../services/McpServerService.js"),
+      ]);
+      return createGlobalAssistantPluginTools({
+        activatePlugin: (pluginInstanceId) =>
+          mcpServerService.activateAgentMcpPlugin(pluginInstanceId),
+        isSessionLive: policy.isSessionLive,
+        refuseWrite: policy.refuseWrite,
+      });
+    },
+  });
+  teardowns.push(() => pluginTools.dispose());
+  // Withdrawn consent, or a project driven from elsewhere, ends what relayed
+  // grants hold, queued work included.
+  teardowns.push(
+    onHelpAssistantSettingsChanged(() => {
+      if (!getHelpAssistantSettings().acceptRemoteControl) pluginTools.consentWithdrawn();
+    })
+  );
+  teardowns.push(onMcpDriveTargetChange(() => pluginTools.driveTargetChanged()));
+  // A driving view closing on a live link reserves the lease with no holder change to say so.
+  teardowns.push(getEndpointRegistry().onChange(() => pluginTools.driveTargetChanged()));
   // This host's own tools, run for a Shell's assistant through this host's MCP gates (#13493).
   const relay = installHostMcpRelay(server, {
     senders: () => getRemoteService("assistantSenderSessions"),
@@ -223,6 +263,9 @@ async function buildHostListener(
           logger.warn("Couldn't drop an ended session's held messages", { error });
         });
     },
+    endPluginGrants: (senderId, helpSessionId) =>
+      pluginTools.endHelpSession(senderId, helpSessionId),
+    expirePluginGrants: (linkSessionId) => pluginTools.expireLink(linkSessionId),
     // Loaded on the first read: a host no Shell's assistant lists reads none.
     readAgents: async (options) => {
       const { getLocalAgentDirectory } =
@@ -237,11 +280,12 @@ async function buildHostListener(
       // A host that hasn't run an assistant of its own still lists and starts
       // its assistants for another machine's (#13496).
       await helpSessionService.ensureAssistantControl();
-      return mcpServerService.openRelaySession({
+      const session = await mcpServerService.openRelaySession({
         tier: spec.tier,
         workspaceId: spec.projectId,
         caller: relayCallerOf(spec),
       });
+      return session === null ? null : pluginTools.decorate(session, spec);
     },
     retirePrincipal: (senderId, helpSessionId, keepConversation) => {
       void import("../../services/McpServerService.js")
@@ -307,6 +351,8 @@ async function buildHostListener(
   teardowns.push(installSettingsCopyHost(server));
   // This machine's own settings, read and changed by name when a Shell asks (#14167).
   teardowns.push(installSettingsControlHost(server));
+  // The MCP server a Shell turns on once, for a cloud machine added with that asked (#18187).
+  teardowns.push(installMcpServerEnableHost(server));
   // A cloud machine renewing and stopping itself by its idle clock, with the key a Shell hands it
   // (#17361), and the claim a Shell makes before acting on this host's idleness (#17922).
   teardowns.push(installMachineKeeperHost(server));
@@ -378,6 +424,26 @@ async function buildHostListener(
       }
       replaySnapshots(endpoint);
       notify();
+    })
+  );
+
+  // A view's resync refetches what it can ask for, but not the memory episode
+  // (#18275): one that opened or ended while its events were being dropped, or
+  // while its link was down, would otherwise never reach it.
+  // One copy per session: the Shell spreads a host's episode to each of its
+  // views of the host. Never re-entered: a replay it couldn't post marks the
+  // view stale, which must not resync again on the same stack.
+  let replayingMemory = false;
+  teardowns.push(
+    host.sessionHost.onEndpointsResynced((endpoints) => {
+      const endpoint = endpoints.find((candidate) => !candidate.isClosed());
+      if (!endpoint || replayingMemory) return;
+      replayingMemory = true;
+      try {
+        replaySystemMemoryPressureToEndpoint(endpoint);
+      } finally {
+        replayingMemory = false;
+      }
     })
   );
 

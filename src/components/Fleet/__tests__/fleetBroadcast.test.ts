@@ -1,4 +1,3 @@
-// @vitest-environment jsdom
 import { describe, it, expect, beforeEach } from "vitest";
 import { createStore } from "zustand/vanilla";
 import {

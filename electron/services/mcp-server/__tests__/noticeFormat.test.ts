@@ -5,8 +5,10 @@ import {
   formatHostNoticesLostLine,
   formatHostWatchLine,
   formatNoticeLine,
+  formatWorkerWaitLine,
   type FiredNotice,
 } from "../noticeFormat.js";
+import { HOST_WATCH_AGENTS_MAX } from "../../../../shared/types/hostControl.js";
 
 describe("the delivered line", () => {
   const notice = (terminalId: string, extra: Partial<FiredNotice> = {}): FiredNotice => ({
@@ -27,6 +29,25 @@ describe("the delivered line", () => {
     expect(line.startsWith("Daintree: 12 terminals you asked about changed.")).toBe(true);
     expect(line).toContain("t-9 stopped working");
     expect(line).toContain("; and 2 more: t-10, t-11.");
+  });
+
+  it("names a folder-trust prompt apart from any other approval (#18170)", () => {
+    const at = (approvalKind?: "trust"): FiredNotice =>
+      notice("t-a", {
+        observation: {
+          kind: "state",
+          state: "waiting",
+          waitingReason: "approval",
+          ...(approvalKind !== undefined ? { approvalKind } : {}),
+          handback: false,
+        },
+      });
+    expect(formatNoticeLine([at("trust")])).toContain(
+      "t-a stopped working, now waiting on its CLI's folder-trust prompt"
+    );
+    const plain = formatNoticeLine([at()]);
+    expect(plain).toContain("t-a stopped working, now waiting on an approval");
+    expect(plain).not.toContain("folder-trust");
   });
 
   it("says how many older notices were dropped", () => {
@@ -470,6 +491,23 @@ describe("the agent watch line (#16188)", () => {
     expect(line).toMatch(/terminal\.getStatus, through host\.call for a host,/);
   });
 
+  it("names a folder-trust prompt an agent was seen at (#18170)", () => {
+    const fired = (seen: (typeof agent & { approvalKind?: "trust" })[]) =>
+      formatHostWatchLine({
+        hostName: null,
+        watchId: "hw-1",
+        event: "fired",
+        condition,
+        armedAt: 0,
+        observed: null,
+        agents: { seen, omitted: 0 },
+      });
+    expect(fired([{ ...agent, approvalKind: "trust" }])).toContain(
+      "waiting on its CLI's folder-trust prompt at 2026-11-03T10:00:00.000Z"
+    );
+    expect(fired([agent])).toContain("waiting on an approval at");
+  });
+
   it("tells an agent watch on every host that expired or was lost what it waited for", () => {
     const base = {
       hostName: null,
@@ -516,5 +554,31 @@ describe("the agent watch line (#16188)", () => {
     });
     expect([...line].some((char) => char.charCodeAt(0) < 0x20 || char === "\u202e")).toBe(false);
     expect(line.length).toBeLessThan(1_000);
+  });
+});
+
+describe("formatWorkerWaitLine (#18279)", () => {
+  const agent = (index: number) => ({
+    hostId: "local",
+    projectId: "proj-1",
+    worktreeId: null,
+    terminalId: `w-${index}`,
+    incarnation: 2,
+    agentIncarnation: null,
+    waitingReason: "question" as const,
+    seenAt: Date.UTC(2026, 10, 27, 0, 56),
+  });
+
+  it("names the first few workers and counts the rest, as observations", () => {
+    const line = formatWorkerWaitLine(
+      Array.from({ length: HOST_WATCH_AGENTS_MAX + 2 }, (_, i) => agent(i))
+    );
+    expect(line).toContain(`saw ${HOST_WATCH_AGENTS_MAX + 2} agents start waiting`);
+    expect(line).toContain(
+      "terminal w-0 on this machine (project proj-1, incarnation 2) waiting on a question at 2026-11-27T00:56:00.000Z"
+    );
+    expect(line).not.toContain(`w-${HOST_WATCH_AGENTS_MAX}`);
+    expect(line).toContain("; and 2 more.");
+    expect(line).not.toContain("watch ");
   });
 });

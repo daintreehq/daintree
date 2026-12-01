@@ -47,6 +47,8 @@ export {
   Cloud, // a cloud machine a provider runs as a host — the menu that starts and stops them
   CloudOff, // a remote or forge that could not be reached — the same glyph the PR and issue badges show when detection is paused
   Coffee, // Daintree keeping the machine from idle-sleeping while agents work — the long-standing keep-awake metaphor
+  Eye, // show a hidden project group in the switcher again, in the slot it was hidden from
+  EyeOff, // hide an empty project group from the switcher, keeping its name, place and order
   FileStack, // artifacts an agent left in a terminal — the code, patches and files pulled from its output
   FileText, // view selected file path in the read-only file viewer
   FlagTriangleRight, // a terminal's When done choice — what it does once its agent reports it finished, kept apart from the finished ring (DoneCircle)

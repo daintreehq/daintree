@@ -1,7 +1,7 @@
 import type {
   HostFleetTargetList,
   HostLinkActivity,
-  HostWorktreeEntry,
+  HostWorktreeReport,
   RemoteProcessInventory,
 } from "../../../shared/types/ipc/hostMetrics.js";
 import type { ProcessInventorySnapshot } from "../../../shared/types/processes.js";
@@ -75,7 +75,7 @@ export interface MetricsHostDeps {
     caller: FleetCaller,
     opId: string | null
   ): Promise<void>;
-  listWorktrees(): Promise<HostWorktreeEntry[]>;
+  listWorktrees(): Promise<HostWorktreeReport>;
   /** This host's terminals and running operations: what a restart would end here. */
   restartTerminals(): Promise<LocalRestartTerminals>;
   /**
@@ -233,6 +233,26 @@ export function installHostMetricsHostWith(
   const sendsUsage = (session: LinkSession): boolean =>
     hostTracks() && usageWanted.get(session) !== false;
 
+  // Read only while some Shell is attached, and told only when what it shows moved.
+  const worktrees = new WorktreeChangeWatch({
+    list: deps.listWorktrees,
+    delayMs: deps.worktreesChangedDelayMs,
+    active: () => server.sessions.some((ctx) => ctx.session.isOpen),
+    changed: () => {
+      for (const ctx of server.sessions) {
+        if (!ctx.session.isOpen) continue;
+        ctx.session.call(MetricsLinkMethod.WORKTREES_CHANGED, null).catch(() => {
+          // A Shell that can't take it now reads the list when it next shows it.
+        });
+      }
+    },
+  });
+  const listWorktrees = async () => {
+    const report = await deps.listWorktrees();
+    worktrees.heard(report);
+    return report;
+  };
+
   const wire = ({ session, sessionId, client }: MetricsSessionContext): void => {
     if (wired.has(session)) return;
     wired.add(session);
@@ -266,8 +286,17 @@ export function installHostMetricsHostWith(
         return null;
       }
     );
+    // An older Shell asks only for the worktrees it can show.
     session.registerCallHandler(MetricsLinkMethod.LIST_WORKTREES, EmptyPayloadSchema, async () =>
-      (await deps.listWorktrees()).map(stripHostId)
+      (await listWorktrees()).entries.map(stripHostId)
+    );
+    session.registerCallHandler(
+      MetricsLinkMethod.LIST_WORKTREE_REPORT,
+      EmptyPayloadSchema,
+      async () => {
+        const { entries, unread } = await listWorktrees();
+        return { entries: entries.map(stripHostId), unread };
+      }
     );
     session.registerCallHandler(
       MetricsLinkMethod.RESTART_IMPACT,
@@ -297,20 +326,6 @@ export function installHostMetricsHostWith(
     ensureLoop();
   });
 
-  // Read only while some Shell is attached, and told only when what it shows moved.
-  const worktrees = new WorktreeChangeWatch({
-    list: deps.listWorktrees,
-    delayMs: deps.worktreesChangedDelayMs,
-    active: () => server.sessions.some((ctx) => ctx.session.isOpen),
-    changed: () => {
-      for (const ctx of server.sessions) {
-        if (!ctx.session.isOpen) continue;
-        ctx.session.call(MetricsLinkMethod.WORKTREES_CHANGED, null).catch(() => {
-          // A Shell that can't take it now reads the list when it next shows it.
-        });
-      }
-    },
-  });
   const offWorktrees = deps.onWorktreesMaybeChanged(() => worktrees.poke());
   const offProjects = deps.onProjectsChanged(() => {
     for (const ctx of server.sessions) {

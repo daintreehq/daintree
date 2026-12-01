@@ -53,7 +53,8 @@ async function loadLiveDeps(): Promise<ViewlessDeps> {
       const presets = await CcrConfigService.getInstance().loadAndApply();
       return presets.length > 0 ? presets : undefined;
     },
-    getProjectPresets: (projectPath) => projectStore.readInRepoPresets(projectPath),
+    getProjectPresets: (projectPath, options) =>
+      projectStore.readInRepoPresets(projectPath, options),
     // A launchable probe with a resolved path is reused, as the view's
     // launcher reuses it; anything else is probed again first.
     getCliDetail: async (agentId) => {
@@ -154,7 +155,7 @@ export async function spawnHostAssistantLive(
 export async function resumeAgentSessionAsPaneLive(
   request: import("./viewlessAgentResume.js").AgentSessionPaneRequest
 ): Promise<import("./viewlessAgentResume.js").AgentSessionPaneResult> {
-  const [{ resumeAgentSessionAsPane }, { spawnAndConfirm }, { getPtyClient }, { stat }, deps] =
+  const [{ resumeAgentSessionAsPane }, { spawnAndReport }, { getPtyClient }, { stat }, deps] =
     await Promise.all([
       import("./viewlessAgentResume.js"),
       import("../assistants/assistantLaunch.js"),
@@ -165,7 +166,7 @@ export async function resumeAgentSessionAsPaneLive(
   return resumeAgentSessionAsPane(request, deps, {
     isDirectory: async (path) => (await stat(path)).isDirectory(),
     confirmSpawn: (terminalId, spawn) =>
-      spawnAndConfirm(
+      spawnAndReport(
         getPtyClient(),
         async () => {
           await spawn();

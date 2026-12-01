@@ -77,6 +77,14 @@ export function createTerminalIOHandlers(ctx: HostContext): HandlerMap {
   // is always reported, so the chip clears even when that keystroke left the
   // renderer before the failure reached it and so did not ask for successes.
   const failedTargets = new Set<string>();
+  /** Whether the PTY's reads are paused, or resumed too recently for the mirror to have caught up. */
+  const readsPausedFor = (id: string) => () => {
+    const pause = ctx.getPauseCoordinator(id);
+    if (!pause) return false;
+    const resumedAt = pause.readsResumedAt;
+    const settling = resumedAt !== null && Date.now() - resumedAt < READS_RESUME_SETTLE_MS;
+    return pause.isReadPaused || settling;
+  };
 
   return {
     write: (msg) => {
@@ -88,6 +96,7 @@ export function createTerminalIOHandlers(ctx: HostContext): HandlerMap {
       // trusted to mean "no check".
       const guard =
         msg.guard === "settled-prompt" ||
+        msg.guard === "settled-prompt-notice" ||
         msg.guard === "settled-prompt-strict" ||
         msg.guard === "no-choice-dialog"
           ? msg.guard
@@ -111,7 +120,10 @@ export function createTerminalIOHandlers(ctx: HostContext): HandlerMap {
         imagePaths,
         firstPrompt,
         msg.handbackCode !== undefined && msg.handbackInstruction === "run" ? "run" : undefined,
-        inputOwnerOf(msg.promptOwner)
+        inputOwnerOf(msg.promptOwner),
+        // A notice line's held Enter is written later only on a screen that
+        // saw every byte: unread bytes may hold a dialog (#18300).
+        guard === "settled-prompt-notice" ? readsPausedFor(msg.id) : undefined
       );
     },
 
@@ -124,7 +136,11 @@ export function createTerminalIOHandlers(ctx: HostContext): HandlerMap {
     },
 
     "set-codex-limit-continue": (msg) => {
-      ptyManager.setCodexLimitContinueArmed(msg.id, msg.armed === true);
+      const restoreIdentity =
+        typeof msg.restoreIdentity === "string" || msg.restoreIdentity === null
+          ? msg.restoreIdentity
+          : undefined;
+      ptyManager.setCodexLimitContinueArmed(msg.id, msg.armed === true, restoreIdentity);
     },
 
     // Answered once the line is typed or refused: the lane may hold it a while.
@@ -138,13 +154,8 @@ export function createTerminalIOHandlers(ctx: HostContext): HandlerMap {
       }
       // Bytes the PTY holds unread may already say the pane moved on: asked
       // at every check up to the write, as reads pause and resume meanwhile.
-      const readsPaused = () => {
-        const pause = ctx.getPauseCoordinator(msg.id);
-        if (!pause) return null;
-        const resumedAt = pause.readsResumedAt;
-        const settling = resumedAt !== null && Date.now() - resumedAt < READS_RESUME_SETTLE_MS;
-        return pause.isReadPaused || settling ? ("reads-paused" as const) : null;
-      };
+      const paused = readsPausedFor(msg.id);
+      const readsPaused = () => (paused() ? ("reads-paused" as const) : null);
       void ptyManager
         .continueAtCodexLimit(msg.id, stop, readsPaused)
         .then(send, () => send({ status: "skipped", reason: "not-delivered" }));

@@ -55,6 +55,7 @@ import type {
 import { AssistantSessionFiles } from "./AssistantSessionFiles.js";
 import { HelpSessionError } from "./helpSessionError.js";
 import { publishHelpSessionService } from "./helpSessionRuntime.js";
+import { events } from "./events.js";
 import {
   ASSISTANT_AGENT_DIR_KEY_MAX_LENGTH,
   ASSISTANT_AGENT_DIR_KEY_PATTERN,
@@ -111,7 +112,7 @@ const DEFAULT_BYPASS_PERMISSIONS = false;
 const SCHEDULED_RUN_SESSIONS_KEPT = 64;
 
 function isValidStartedBy(startedBy: HelpSessionStartedBy): boolean {
-  if (startedBy.kind === "update-restart") return true;
+  if (startedBy.kind === "update-restart" || startedBy.kind === "standing-restart") return true;
   const parts =
     startedBy.kind === "relay"
       ? [startedBy.senderId, startedBy.linkSessionId, startedBy.askingHelpSessionId]
@@ -198,6 +199,8 @@ interface ProvisionInput {
    * and no one to ask, under `GLOBAL_ASSISTANT_ID`, and never a project lane.
    */
   global?: true;
+  /** Reopen an earlier conversation in the global assistant's place (#18169). Only with `global`. */
+  switchingTo?: LaneConversationSwitch;
 }
 
 /**
@@ -214,7 +217,9 @@ export type HelpSessionStartedBy =
   /** A due schedule whose agent is the Assistant (#16169), for one run of it. */
   | { kind: "schedule"; scheduleId: string; runId: string }
   /** A lane a restart to install an update stopped, resumed by the next launch (#16753). */
-  | { kind: "update-restart" };
+  | { kind: "update-restart" }
+  /** A lane kept running across restarts, resumed by the next launch after a quit or crash (#18177). */
+  | { kind: "standing-restart" };
 
 /** A stopped lane's kept conversation, as its pointer holds it (#16763). */
 export interface KeptLane {
@@ -321,6 +326,35 @@ interface LaneConversation {
   conversationOwnershipId: string;
 }
 
+/**
+ * A lane's live run (#18177): the terminal it runs in, and whether the lane's
+ * pointer is known to name the conversation it runs. Followed for every lane,
+ * so choosing to keep one running later marks only what is known of its run;
+ * only a kept lane's confirmed run is marked on disk for the next launch. A
+ * fork never is: its pointer names the conversation it forked from, and a quit
+ * capture may hand that same id back. A run the PTY host replayed may be on
+ * another conversation, until a capture says which.
+ */
+interface LaneRun {
+  terminalId: string;
+  confirmed: boolean;
+  /** False for a fork, which no capture can confirm. */
+  confirmable: boolean;
+}
+
+/** The PTY events that end or unsettle a kept lane's run (#18177). */
+type StandingRunEvents = Pick<PtyClient, "on" | "off">;
+
+/**
+ * The global assistant's switch to an earlier conversation (#18169): its exact
+ * id, and the ownership id the seat's work was held under when the person
+ * asked, read before the run it replaces was stopped.
+ */
+export interface LaneConversationSwitch {
+  agentSessionId: string;
+  work: string | undefined;
+}
+
 export interface AssistantLaneSnapshot {
   slotKey: string;
   agentSessionId: string;
@@ -406,6 +440,14 @@ interface HelpSessionRecord {
    * one when it started fresh. Unset for an agent that can't resume.
    */
   conversationOwnershipId?: string;
+  /** The earlier conversation the global assistant was asked to switch to (#18169). */
+  switchingTo?: LaneConversationSwitch;
+  /**
+   * Its spawn reopened that conversation and waits to be confirmed before the
+   * switch is written. Until the switch is written, or the spawn turns out to
+   * run something else, the lane still points where it did.
+   */
+  switchStaged?: true;
   /**
    * Renderer `ActionContext` snapshot bound at provision time. Returned by
    * `getActionContextForToken` so the MCP handshake can pin every tool call
@@ -614,6 +656,13 @@ export class HelpSessionService {
   // its release by `claimLaneResume`.
   private readonly resumingSlotKeys = new Set<string>();
   private readonly laneDetachedListeners = new Set<(projectId: string) => void>();
+  // Each lane's live run (#18177), by slot key.
+  private readonly laneRuns = new Map<string, LaneRun>();
+  // The runs an orderly quit is stopping (#18177): their ends from then on are
+  // the quit's, not the lanes', so the next launch still brings them back.
+  private quitHeldTerminals: ReadonlySet<string> | null = null;
+  private unwatchStandingRuns: (() => void) | null = null;
+  private standingRunsPty: StandingRunEvents | null = null;
   private onMcpSessionRepinnedFn: ((token: string) => void) | null = null;
   private disposed = false;
   private projectMetadataReader: ProjectMetadataReader | null = null;
@@ -1450,6 +1499,7 @@ export class HelpSessionService {
           }
         : {}),
       ...(input.global ? { outlivesView: true as const } : {}),
+      ...(input.global && input.switchingTo ? { switchingTo: { ...input.switchingTo } } : {}),
       codexLaunchArgs,
       copilotLaunchArgs,
       laneMcpConfigPath,
@@ -1759,7 +1809,14 @@ export class HelpSessionService {
     // renderer (project sleep/close) can close the panel deliberately while
     // we wait, so that path keeps reading it afterwards (#10815).
     let panelOpenAtCapture = false;
-    if (opts?.captureHibernation && terminalId && this.ptyClient) {
+    // A switch not yet written (#18169) left the lane pointing where it did:
+    // capturing its run now would write over that before the switch was confirmed.
+    if (
+      opts?.captureHibernation &&
+      terminalId &&
+      this.ptyClient &&
+      record.switchingTo === undefined
+    ) {
       // #9639: write a placeholder resume entry SYNCHRONOUSLY (memory-first
       // via `set`) before the gracefulKill round-trip. The eviction path that
       // calls us is fire-and-forget, so a project switch-back can load the new
@@ -1869,27 +1926,31 @@ export class HelpSessionService {
         const panelWasOpen = opts?.rendererGone
           ? panelOpenAtCapture
           : this.panelOpenByProjectId.get(record.projectId) === true;
-        void this.pendingHibernationStore
-          .set(slotKey, {
+        const captured = {
+          agentId: record.agentId,
+          agentSessionId: capturedAgentSessionId,
+          cwd: record.sessionPath,
+          capturedAt: Date.now(),
+          panelWasOpen,
+          ...this.ownershipAfterCapture(slotKey, {
             agentId: record.agentId,
-            agentSessionId: capturedAgentSessionId,
-            cwd: record.sessionPath,
-            capturedAt: Date.now(),
-            panelWasOpen,
-            ...this.ownershipAfterCapture(slotKey, {
-              agentId: record.agentId,
-              agentSessionId: record.agentSessionId ?? "",
-              conversationOwnershipId: record.conversationOwnershipId,
-              captured: capturedAgentSessionId,
-            }),
-          })
-          .catch((err) => {
-            console.warn(
-              "[HelpSessionService] Failed to persist pending hibernation:",
-              record.projectId,
-              err
-            );
-          });
+            agentSessionId: record.agentSessionId ?? "",
+            conversationOwnershipId: record.conversationOwnershipId,
+            captured: capturedAgentSessionId,
+          }),
+        };
+        // A global session's quit capture names its conversation (#18177).
+        void (
+          this.confirmQuitRun(slotKey)
+            ? this.pendingHibernationStore.set(slotKey, captured, true)
+            : this.pendingHibernationStore.set(slotKey, captured)
+        ).catch((err) => {
+          console.warn(
+            "[HelpSessionService] Failed to persist pending hibernation:",
+            record.projectId,
+            err
+          );
+        });
       }
       this.pendingCapturesBySlotKey.delete(slotKey);
     }
@@ -1934,6 +1995,7 @@ export class HelpSessionService {
     cwd: string;
     panelWasOpen: boolean;
     live?: boolean;
+    terminalId?: string;
   } | null {
     // A remote view asking about a lane whose assistant outlived its last view
     // (#13360) is told it is running, ahead of any conversation pointer: what
@@ -1946,12 +2008,14 @@ export class HelpSessionService {
         this.findDetachedLane(projectId, slot, options.isTerminalLive) ??
         this.findLaneHeldFor(projectId, slot, options.viewHandle, options.isTerminalLive);
       if (detached) {
+        const terminalId = this.terminalBySessionId.get(detached.sessionId);
         return {
           agentId: detached.agentId,
           agentSessionId: detached.agentSessionId ?? "",
           cwd: detached.sessionPath,
           panelWasOpen: detached.panelOpenAtDetach === true,
           live: true,
+          ...(terminalId ? { terminalId } : {}),
         };
       }
     }
@@ -2071,13 +2135,29 @@ export class HelpSessionService {
   recordLaneLaunchForToken(
     token: string,
     agentSessionId?: string,
-    options?: { freshConversation?: true; forkedConversation?: true }
+    options?: { freshConversation?: true; forkedConversation?: true; spawnRefused?: true }
   ): Promise<void> {
     if (!token || !this.pendingHibernationStore) return Promise.resolve();
     const record = this.sessionsByToken.get(token);
     if (!record || record.revoked) return Promise.resolve();
     if (!getEffectiveAgentConfig(record.agentId)?.resume) return Promise.resolve();
     const slotKey = assistantSlotKey(record.projectId, record.slot);
+    // The global assistant's switch to an earlier conversation (#18169) is
+    // written only once its spawn is confirmed (`confirmLaneSwitch`): a spawn
+    // refused after this point must leave the lane, and its work, as it was.
+    if (
+      options?.freshConversation === undefined &&
+      options?.forkedConversation === undefined &&
+      agentSessionId !== undefined &&
+      record.switchingTo?.agentSessionId === agentSessionId
+    ) {
+      record.agentSessionId = agentSessionId;
+      record.switchStaged = true;
+      return Promise.resolve();
+    }
+    // A spawn that ran something other than the switch asked for is an
+    // ordinary launch from here on.
+    delete record.switchingTo;
     // A fork runs a conversation its id names nothing of: what it launches is
     // its bearer's alone, and the one it forked from stays the lane's previous.
     const conversationOwnershipId =
@@ -2089,18 +2169,51 @@ export class HelpSessionService {
             agentSessionId ?? "",
             options?.freshConversation === true
           );
+    return this.commitLaneLaunch(
+      record,
+      slotKey,
+      agentSessionId ?? "",
+      conversationOwnershipId,
+      options
+    );
+  }
+
+  /**
+   * Write the conversation `record`'s spawn runs as its lane's pointer, with the
+   * ownership id it was given, and bind that id to the session.
+   */
+  private commitLaneLaunch(
+    record: HelpSessionRecord,
+    slotKey: string,
+    agentSessionId: string,
+    conversationOwnershipId: string | undefined,
+    options?: { forkedConversation?: true; spawnRefused?: true }
+  ): Promise<void> {
+    const store = this.pendingHibernationStore;
+    if (!store) return Promise.resolve();
     record.agentSessionId = agentSessionId || undefined;
     record.conversationOwnershipId = conversationOwnershipId;
     this.bumpLaneRevision(slotKey);
     // The launch that held the claim has spent it.
     this.claimsBySlotKey.delete(slotKey);
-    const written = this.pendingHibernationStore.set(slotKey, {
+    const entry = {
       agentId: record.agentId,
-      agentSessionId: agentSessionId ?? "",
+      agentSessionId,
       cwd: record.sessionPath,
       capturedAt: Date.now(),
       ...(conversationOwnershipId !== undefined ? { conversationOwnershipId } : {}),
-    });
+    };
+    // The lane's run (#18177): none for a spawn the PTY client refused, which
+    // never ran, and a fork's is never confirmed. A kept lane's is marked in
+    // the same write as its pointer.
+    const terminalId =
+      options?.spawnRefused === true ? undefined : this.terminalBySessionId.get(record.sessionId);
+    const forked = options?.forkedConversation === true;
+    if (terminalId === undefined) this.laneRuns.delete(slotKey);
+    else this.laneRuns.set(slotKey, { terminalId, confirmed: !forked, confirmable: !forked });
+    const written = store.isKeptRunning(slotKey)
+      ? store.set(slotKey, entry, this.laneRuns.get(slotKey)?.confirmed === true)
+      : store.set(slotKey, entry);
     if (conversationOwnershipId !== undefined) {
       try {
         this.conversationOwnership?.bind(record.sessionId, conversationOwnershipId);
@@ -2109,6 +2222,43 @@ export class HelpSessionService {
       }
     }
     return written;
+  }
+
+  /**
+   * Write the global assistant's switch to an earlier conversation (#18169),
+   * once its spawn is confirmed: the conversation becomes the lane's pointer
+   * and takes the work the seat held. A session revoked meanwhile, or one
+   * whose spawn reopened something else, writes nothing.
+   */
+  confirmLaneSwitch(sessionId: string): Promise<void> {
+    const record = this.sessionsById.get(sessionId);
+    const switchingTo = record?.switchingTo;
+    if (!record || record.revoked || record.switchStaged !== true || !switchingTo) {
+      return Promise.resolve();
+    }
+    delete record.switchStaged;
+    delete record.switchingTo;
+    const slotKey = assistantSlotKey(record.projectId, record.slot);
+    return this.commitLaneLaunch(
+      record,
+      slotKey,
+      switchingTo.agentSessionId,
+      this.laneConversationTakingWork(slotKey, record.agentId, switchingTo)
+    );
+  }
+
+  /** Whether a capture of the lane's run is still on its way to its pointer (#18169). */
+  laneCaptureInFlight(projectId: string, slot: number): boolean {
+    return this.pendingCapturesBySlotKey.has(assistantSlotKey(projectId, slot));
+  }
+
+  /**
+   * The ownership id the lane's work is held under now (#18169): its live
+   * run's, else its pointer's. Read before a switch stops the run, since the
+   * capture may then file it under the conversation the run started on.
+   */
+  laneWorkOwnershipId(projectId: string, slot: number): string | undefined {
+    return this.laneOwnershipId(projectId, slot);
   }
 
   /** Keep the conversation the lane points at as its previous one, giving the launch none. */
@@ -2165,6 +2315,57 @@ export class HelpSessionService {
   }
 
   /**
+   * The ownership id for an earlier conversation the global assistant switched
+   * to (#18169): the one the seat's work was held under, so what it launched
+   * comes with it, as a handover between sessions moves it (#18149). The
+   * conversation the pointer held becomes the previous one: under its own id
+   * when that isn't the work (the run moved to it inside the CLI, #17919),
+   * else under the id the incoming conversation held as the previous one, or
+   * a new one holding nothing. With no work known, the ordinary rules apply.
+   */
+  private laneConversationTakingWork(
+    slotKey: string,
+    agentId: string,
+    { agentSessionId, work }: LaneConversationSwitch
+  ): string {
+    const entry = this.pendingHibernationStore?.get(slotKey) ?? null;
+    if (!entry || work === undefined) {
+      return this.laneConversationFor(slotKey, agentId, agentSessionId, false);
+    }
+    const previous = this.previousConversationBySlotKey.get(slotKey);
+    const incoming = (conversation: { agentId: string; agentSessionId: string } | undefined) =>
+      conversation !== undefined &&
+      conversation.agentId === agentId &&
+      conversation.agentSessionId === agentSessionId;
+    const held = entry.conversationOwnershipId;
+    const own = held !== undefined && held !== work ? held : undefined;
+    if (incoming(entry)) {
+      // The run moved to it inside the CLI: the conversation that launched the
+      // work keeps no claim to it, and takes the id this one held, if any.
+      if (previous !== undefined && previous.conversationOwnershipId === work) {
+        this.setPreviousConversation(
+          slotKey,
+          { ...previous, conversationOwnershipId: own ?? randomUUID() },
+          work
+        );
+      }
+      return work;
+    }
+    const theirs =
+      previous !== undefined && incoming(previous) ? previous.conversationOwnershipId : undefined;
+    this.setPreviousConversation(
+      slotKey,
+      {
+        agentId: entry.agentId,
+        agentSessionId: entry.agentSessionId,
+        conversationOwnershipId: own ?? theirs ?? randomUUID(),
+      },
+      work
+    );
+    return work;
+  }
+
+  /**
    * Make `conversation` the lane's previous one, forgetting the one it
    * replaces unless that is `keeping`, the conversation the lane now runs.
    */
@@ -2204,7 +2405,8 @@ export class HelpSessionService {
     if (!this.pendingHibernationStore) return lanes;
     for (const [sessionId, terminalId] of this.terminalBySessionId.entries()) {
       const record = this.sessionsById.get(sessionId);
-      if (!record || record.revoked) continue;
+      // A switch not yet written (#18169) leaves the lane where it pointed.
+      if (!record || record.revoked || record.switchingTo !== undefined) continue;
       const slotKey = assistantSlotKey(record.projectId, record.slot);
       if (this.activeHelpTerminalBySlotKey.get(slotKey) !== terminalId) continue;
       const entry = this.pendingHibernationStore.get(slotKey);
@@ -2236,9 +2438,15 @@ export class HelpSessionService {
     ) {
       return Promise.resolve();
     }
-    if (entry.agentSessionId === agentSessionId) return Promise.resolve();
+    // The capture names the conversation a kept lane's quit run is on (#18177).
+    const running = this.confirmQuitRun(lane.slotKey);
+    if (entry.agentSessionId === agentSessionId) {
+      return running
+        ? this.pendingHibernationStore.setRunning({ [lane.slotKey]: true })
+        : Promise.resolve();
+    }
     const { conversationOwnershipId, ...rest } = entry;
-    return this.pendingHibernationStore.set(lane.slotKey, {
+    const captured = {
       ...rest,
       agentSessionId,
       capturedAt: Date.now(),
@@ -2248,7 +2456,10 @@ export class HelpSessionService {
         conversationOwnershipId,
         captured: agentSessionId,
       }),
-    });
+    };
+    return running
+      ? this.pendingHibernationStore.set(lane.slotKey, captured, true)
+      : this.pendingHibernationStore.set(lane.slotKey, captured);
   }
 
   /**
@@ -2286,6 +2497,163 @@ export class HelpSessionService {
       back
     );
     return back !== undefined ? { conversationOwnershipId: back } : {};
+  }
+
+  /** Whether the person chose to keep this lane running across restarts (#18177). */
+  isLaneKeptRunning(projectId: string, slot: number): boolean {
+    return this.pendingHibernationStore?.isKeptRunning(assistantSlotKey(projectId, slot)) ?? false;
+  }
+
+  /**
+   * Keep a lane running across restarts, or stop keeping it (#18177). Turned
+   * on while the lane runs a conversation its pointer is known to name, that
+   * run is marked at once, so a crash right after brings it back; turned off,
+   * the run carries on and nothing brings it back. Resolves whether the choice
+   * reached disk; one that didn't isn't made.
+   */
+  async setLaneKeepRunning(projectId: string, slot: number, keep: boolean): Promise<boolean> {
+    if (!(await this.whenPendingHibernationStoreWired())) return false;
+    const store = this.pendingHibernationStore;
+    if (!store) return false;
+    const slotKey = assistantSlotKey(projectId, slot);
+    const run = this.laneRuns.get(slotKey);
+    const running =
+      keep &&
+      run !== undefined &&
+      run.confirmed &&
+      this.liveLaneTerminal(slotKey) === run.terminalId;
+    return store.setKeepRunning(slotKey, keep, running);
+  }
+
+  /**
+   * Whether a project lane kept running across restarts runs now (#18177):
+   * closing the last window then has to quit before that window's views go,
+   * or their teardown would end the run as if it had stopped.
+   */
+  hasLiveKeptProjectLane(): boolean {
+    const store = this.pendingHibernationStore;
+    if (!store) return false;
+    for (const slotKey of this.laneRuns.keys()) {
+      if (isGlobalAssistantId(projectIdFromSlotKey(slotKey))) continue;
+      if (store.isKeptRunning(slotKey)) return true;
+    }
+    return false;
+  }
+
+  /**
+   * Follow the PTY events that end a kept lane's run, or unsettle which
+   * conversation it is on (#18177). Called as soon as the service and the PTY
+   * client both exist, before a view can launch, and again later; once per client.
+   */
+  watchStandingRuns(pty: StandingRunEvents): void {
+    if (this.standingRunsPty === pty) return;
+    this.unwatchStandingRuns?.();
+    const onExit = (terminalId: string) => this.noteStandingRunEnded(terminalId);
+    // A refused spawn never ran, a quit under way or not; one refused because
+    // the terminal already runs leaves that run be.
+    const onSpawnResult = (
+      terminalId: string,
+      result: { success: boolean; error?: { code?: string } }
+    ) => {
+      if (result.success || result.error?.code === "TERMINAL_ALREADY_LIVE") return;
+      this.noteStandingRunEnded(terminalId, { neverRan: true });
+    };
+    const onIncarnationLost = (fact: { terminalId: string }) =>
+      this.noteStandingRunUnsettled(fact.terminalId);
+    pty.on("exit", onExit);
+    pty.on("spawn-result", onSpawnResult);
+    pty.on("incarnation-lost", onIncarnationLost);
+    // The agent CLI quitting inside its shell ends the run as surely as the PTY going.
+    const offAgentExit = events.on("agent:exited", ({ terminalId, exitKind }) => {
+      if (exitKind === "subcommand") this.noteStandingRunEnded(terminalId);
+    });
+    this.standingRunsPty = pty;
+    this.unwatchStandingRuns = () => {
+      pty.off("exit", onExit);
+      pty.off("spawn-result", onSpawnResult);
+      pty.off("incarnation-lost", onIncarnationLost);
+      offAgentExit();
+      this.standingRunsPty = null;
+      this.unwatchStandingRuns = null;
+    };
+  }
+
+  /**
+   * A lane's run ended (#18177): its PTY exited, its spawn was refused, or its
+   * agent CLI quit. A kept lane is left down by the next launch, unless the
+   * run is one an orderly quit is stopping.
+   */
+  noteStandingRunEnded(terminalId: string, options?: { neverRan?: true }): void {
+    if (options?.neverRan !== true && this.quitHeldTerminals?.has(terminalId)) return;
+    const ended: Record<string, boolean> = {};
+    for (const [slotKey, run] of this.laneRuns) {
+      if (run.terminalId !== terminalId) continue;
+      this.laneRuns.delete(slotKey);
+      ended[slotKey] = false;
+    }
+    this.writeStandingRuns(ended);
+  }
+
+  /**
+   * The PTY host lost a lane's run and replays it (#18177): the replay may run
+   * another conversation than the pointer names, so a kept lane isn't marked
+   * until a capture says which, during a quit too.
+   */
+  noteStandingRunUnsettled(terminalId: string): void {
+    const unsettled: Record<string, boolean> = {};
+    for (const [slotKey, run] of this.laneRuns) {
+      if (run.terminalId !== terminalId || !run.confirmed) continue;
+      run.confirmed = false;
+      unsettled[slotKey] = false;
+    }
+    this.writeStandingRuns(unsettled);
+  }
+
+  /**
+   * Fixes, before shutdown's kill, which kept lanes the next launch brings
+   * back (#18177): every run still followed, whose ends from here on are the
+   * quit's, except one the pre-kill terminal snapshot saw `exited`, which is
+   * unmarked.
+   */
+  holdStandingRunsForQuit(exited: ReadonlySet<string>): Promise<void> {
+    const held = new Set<string>();
+    const ended: Record<string, boolean> = {};
+    for (const [slotKey, run] of this.laneRuns) {
+      if (!exited.has(run.terminalId)) {
+        held.add(run.terminalId);
+        continue;
+      }
+      this.laneRuns.delete(slotKey);
+      ended[slotKey] = false;
+    }
+    this.quitHeldTerminals = held;
+    return this.pendingHibernationStore?.setRunning(ended) ?? Promise.resolve();
+  }
+
+  /** Confirms a lane's quit run once a capture names its conversation; whether it is marked. */
+  private confirmQuitRun(slotKey: string): boolean {
+    const run = this.laneRuns.get(slotKey);
+    if (!run?.confirmable || !this.quitHeldTerminals?.has(run.terminalId)) return false;
+    run.confirmed = true;
+    return true;
+  }
+
+  /** The terminal a lane runs in now, while a session of it holds it. */
+  private liveLaneTerminal(slotKey: string): string | null {
+    const terminalId = this.activeHelpTerminalBySlotKey.get(slotKey);
+    if (terminalId === undefined) return null;
+    for (const [sessionId, bound] of this.terminalBySessionId) {
+      const record = this.sessionsById.get(sessionId);
+      if (bound === terminalId && record && !record.revoked) return terminalId;
+    }
+    return null;
+  }
+
+  private writeStandingRuns(running: Record<string, boolean>): void {
+    if (Object.keys(running).length === 0) return;
+    void this.pendingHibernationStore?.setRunning(running).catch((err: unknown) => {
+      console.warn("[HelpSessionService] Saving a kept lane's run failed:", err);
+    });
   }
 
   /**
@@ -2490,7 +2858,11 @@ export class HelpSessionService {
    * the conversation stays recoverable. Also drops the lane's claim and any
    * in-flight capture ownership, so a late capture can't resurrect it.
    */
-  async discardConversation(projectId: string, slot: number): Promise<void> {
+  async discardConversation(
+    projectId: string,
+    slot: number,
+    options?: { keepRunningChoice?: boolean }
+  ): Promise<void> {
     if (!projectId) return;
     // Starting over ends the lane's run whether or not a resume store is wired.
     for (const record of this.sessionsById.values()) {
@@ -2512,6 +2884,8 @@ export class HelpSessionService {
       );
       await Promise.all(unspawned.map((record) => this.revokeSession(record.sessionId)));
     }
+    // Ended on purpose, even during a quit: nothing brings this run back (#18177).
+    this.laneRuns.delete(slotKey);
     if (!this.pendingHibernationStore) return;
     this.pendingCapturesBySlotKey.delete(slotKey);
     this.claimsBySlotKey.delete(slotKey);
@@ -2531,7 +2905,9 @@ export class HelpSessionService {
       }
     }
     for (const id of forgotten) this.forgetConversationOwnership(id);
-    await this.pendingHibernationStore.clear(slotKey);
+    await (options
+      ? this.pendingHibernationStore.clear(slotKey, options)
+      : this.pendingHibernationStore.clear(slotKey));
   }
 
   /**
@@ -3080,6 +3456,7 @@ export class HelpSessionService {
 
   dispose(): void {
     this.disposed = true;
+    this.unwatchStandingRuns?.();
     if (this.sweepTimer) {
       clearInterval(this.sweepTimer);
       this.sweepTimer = null;
@@ -3126,6 +3503,7 @@ export class HelpSessionService {
       { extractReply },
       { getPtyClient },
       { projectStore },
+      { globalAssistantCoordinatorSlot },
     ] = await Promise.all([
       this.loadMcpServerModule(),
       import("./assistants/AssistantTerminalControl.js"),
@@ -3133,6 +3511,7 @@ export class HelpSessionService {
       import("./mcp-server/terminalNotify.js"),
       import("../window/serviceRefs.js"),
       import("./ProjectStore.js"),
+      import("./globalAssistant.js"),
     ]);
     if (this.assistantControlWired) return;
     mcpServerService.setAssistantControl({
@@ -3142,6 +3521,9 @@ export class HelpSessionService {
         extractReply,
         projectName: (projectId) => projectStore.getProjectById(projectId)?.name ?? null,
         queue: () => mcpServerService.getWorkerSteerQueue(),
+        // Read synchronously at each call, so resolving a target and stamping
+        // a send see the same side of a handover (#18280).
+        globalCoordinatorSlot: () => globalAssistantCoordinatorSlot(),
       }),
       steer: liveGlobalWorkerSteer({
         pty: () => getPtyClient(),
@@ -3208,6 +3590,8 @@ export class HelpSessionService {
       if (!noView || input.startedBy !== undefined || !isGlobalAssistantId(input.projectId)) {
         throw new Error("The global assistant has no view, no asker and its own id");
       }
+    } else if (input.switchingTo !== undefined) {
+      throw new Error("Only the global assistant switches to an earlier conversation");
     } else if (isGlobalAssistantId(input.projectId)) {
       throw new Error("That project id is reserved for the global assistant");
     } else if (noView !== (input.startedBy !== undefined)) {

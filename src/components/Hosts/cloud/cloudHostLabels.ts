@@ -11,7 +11,27 @@ import {
 import type { HostIdleObservation } from "@shared/types/hostIdle";
 
 /** The parts of a provider's declaration that decide what stopping and deleting mean. */
-export type CloudProviderTerms = Pick<CloudProviderInfo, "name" | "capabilities" | "hostIdleStop">;
+export type CloudProviderTerms = Pick<
+  CloudProviderInfo,
+  "name" | "capabilities" | "hostIdleStop" | "stopMode"
+>;
+
+/**
+ * Its machines can't stop and start again, so Delete is the only way one
+ * ends (#18227). Unknown while the provider isn't registered: nothing is
+ * taken away on a guess.
+ */
+export function isDeleteOnly(
+  provider: Pick<CloudProviderInfo, "stopMode"> | null | undefined
+): boolean {
+  return provider?.stopMode === "delete-only";
+}
+
+/** Said of a machine that has no stop, where a stop or a kept disk would otherwise be. */
+export const DELETE_ONLY_RUNS = "It runs, and bills, until it's deleted.";
+
+/** What deleting a machine that has no stop costs, said wherever its end is described. */
+export const DELETE_ONLY_LOSS = "Deleting it loses everything on it, its disk included.";
 
 /** The provider a host's machine runs on, or null while it isn't registered. */
 export function cloudProviderFor<P extends { id: string }>(
@@ -54,7 +74,8 @@ export function canDeleteMachines(provider: CloudProviderTerms | null): boolean 
  * too where its machines sleep. Null for one where stopping ends billing.
  */
 export function stoppedBillingSentence(provider: CloudProviderTerms | null): string | null {
-  if (!provider) return null;
+  // A machine that never stops has no stopped rate to describe.
+  if (!provider || isDeleteOnly(provider)) return null;
   if (billsWhileStopped(provider)) {
     const stopPaying = provider.capabilities.deletion
       ? "remove the host and delete its machine"
@@ -118,6 +139,18 @@ export function formatHourly(dollars: number | null): string {
 /** "$0.036/h", for a line that already says what is running; null when no rate was read. */
 export function hourlyShort(dollars: number | null): string | null {
   return dollars === null ? null : `$${dollars.toFixed(3)}/h`;
+}
+
+/** A month of running, as providers quote one: 730 hours. */
+const HOURS_PER_MONTH = 730;
+
+/** "$0.036 an hour · about $26.28 a month", for an offer's quoted rate. */
+export function offerPriceLabel(hourlyDollars: number): string {
+  const monthly = (hourlyDollars * HOURS_PER_MONTH).toLocaleString("en-US", {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  });
+  return `$${hourlyDollars.toFixed(3)} an hour · about $${monthly} a month`;
 }
 
 export function lifetimeLabel(hours: number | null): string {
@@ -235,7 +268,7 @@ export interface IdleSleepMachine {
   lifetime: CloudLifetimeModel | null;
   /** Its own idle timeout follows the host's idle time (`CloudHostStatus.idleTimeFollowsHost`). */
   followsHost: boolean;
-  /** What the host holds the machine awake with while it sees work (`CloudHostStatus.keepAwake`, #17918). */
+  /** The link the host sends requests through while it sees work (`CloudHostStatus.keepAwake`, #17918). */
   keepAwake?: CloudKeepAwake | null;
 }
 
@@ -263,7 +296,7 @@ export function idleSleepTimerSentence(
     own === null
       ? "once it's been idle for a while"
       : `after ${durationLabel(own)} without activity`;
-  const away = awaySentence(ownTimer, afterIdle, machine);
+  const away = awaySentence(name, ownTimer, afterIdle, machine);
   const inCharge = machine.connected
     ? `The host's idle time is in charge while this device is connected, since the connection keeps ${ownTimer} from running: once it ends, Daintree checks with the host and puts the machine to sleep.${away.connected ? ` ${away.connected}` : ""}`
     : `${away.offline} The host's idle time takes over while this device is connected.`;
@@ -278,40 +311,93 @@ export function idleSleepTimerSentence(
 }
 
 /**
- * What holds the machine awake, or doesn't, with no device connected
- * (#17918): the host, while it sees work, through the link this device last
- * heard it holds; otherwise the provider's own timer, with why. `connected`
- * is said after the connected sentence, and is null when there is nothing
- * worth adding there; `offline` stands on its own.
+ * What the host does about the machine's idle timer with no device connected
+ * (#17918), and what this device saw of it (#17976): the host sends requests
+ * through the link this device last heard it holds while it sees work, and
+ * when its last one reached it; otherwise the provider's own timer, with why.
+ * Whether the provider counts those requests is its own, so nothing here says
+ * they kept the machine awake. `connected` is said after the connected
+ * sentence, and is null when there is nothing worth adding there; `offline`
+ * stands on its own.
  */
 function awaySentence(
+  name: string,
   ownTimer: string,
   afterIdle: string,
   machine: IdleSleepMachine
 ): { connected: string | null; offline: string } {
   const keepAwake = machine.keepAwake ?? null;
+  const seen = keepAwake ? seenSentences(name, keepAwake) : "";
+  const withSeen = (text: string) => (seen ? `${text} ${seen}` : text);
   const ownInCharge = `${sentenceCase(ownTimer)} is in charge while no device is connected`;
   if (keepAwake?.kind === "held") {
     const said = machine.connected ? "" : ` (as the host said ${dayTime(keepAwake.confirmedAt)})`;
-    const untried = keepAwake.reached
-      ? ""
-      : ", though no request through it has reached the host yet";
-    const held = `With no device connected, the host sends requests through a link from Daintree to keep the machine awake while it sees work, and holds that link until ${dayTime(keepAwake.expiresAt)}${untried}${said}. Once the host is idle, ${ownTimer} puts it to sleep ${afterIdle}.`;
+    const last =
+      keepAwake.lastRequestAt !== undefined
+        ? ` Its last request reached it ${dayTime(keepAwake.lastRequestAt)}.`
+        : keepAwake.reached
+          ? ""
+          : " No request through it has reached the host yet.";
+    const held = withSeen(
+      `With no device connected, the host sends requests through a link from Daintree while it sees work${said}.${last} The link expires ${dayTime(keepAwake.expiresAt)}. ${sentenceCase(ownTimer)} puts the machine to sleep ${afterIdle}.`
+    );
     return { connected: held, offline: held };
   }
   if (keepAwake?.kind === "expired") {
-    const expired = `${ownInCharge}, even while the host sees work: the link from Daintree the host kept the machine awake with expired ${dayTime(keepAwake.expiredAt)}.`;
-    return { connected: expired, offline: `${expired} Connecting renews it.` };
+    const expired = `${ownInCharge}, even while the host sees work: the link from Daintree the host held expired ${dayTime(keepAwake.expiredAt)}.`;
+    return { connected: withSeen(expired), offline: withSeen(`${expired} Connecting renews it.`) };
   }
   if (keepAwake?.kind === "none" && keepAwake.problem) {
     const problem = /[.!?]$/.test(keepAwake.problem) ? keepAwake.problem : `${keepAwake.problem}.`;
-    const refused = `${ownInCharge}, even while the host sees work: ${problem}`;
+    const refused = withSeen(`${ownInCharge}, even while the host sees work: ${problem}`);
     return { connected: refused, offline: refused };
   }
-  const own = `${ownInCharge}: it puts the machine to sleep ${afterIdle}.`;
+  const own = withSeen(`${ownInCharge}: it puts the machine to sleep ${afterIdle}.`);
   // The host said it holds none: said while connected too, where someone decides to leave.
   if (keepAwake?.kind === "none") return { connected: own, offline: own };
   return { connected: null, offline: own };
+}
+
+/** "3 minutes", "2 hours", "less than a minute": how far apart two times are. */
+function apart(ms: number): string {
+  if (ms < 60_000) return "less than a minute";
+  return durationLabel(Math.round(ms / 60_000) * 60);
+}
+
+/**
+ * What this device saw beside the link (#17976): a sleep the provider
+ * reported, with how long after the host's last request it came, and a gap
+ * the host saw in its own passes with no sleep reported, of unknown cause.
+ * The last request itself is said with the link while one is held.
+ */
+function seenSentences(
+  name: string,
+  keepAwake: NonNullable<IdleSleepMachine["keepAwake"]>
+): string {
+  const out: string[] = [];
+  // Said once: with the link while one is held, or with the sleep when that's the one it follows.
+  if (
+    keepAwake.kind !== "held" &&
+    keepAwake.lastRequestAt !== undefined &&
+    keepAwake.lastRequestAt !== keepAwake.sleep?.lastRequestAt
+  ) {
+    out.push(`The host's last request reached it ${dayTime(keepAwake.lastRequestAt)}.`);
+  }
+  const sleep = keepAwake.sleep;
+  if (sleep) {
+    const after =
+      sleep.lastRequestAt !== null && sleep.lastRequestAt <= sleep.sleptAt
+        ? `, ${apart(sleep.sleptAt - sleep.lastRequestAt)} after the host's last request this device heard of`
+        : "";
+    out.push(`${name} put it to sleep ${dayTime(sleep.sleptAt)}${after}.`);
+  }
+  const gap = keepAwake.gap;
+  if (gap) {
+    out.push(
+      `Before ${dayTime(gap.to)}, the host's checks for work came late or its clock jumped, for a reason it can't tell. ${name} reported no sleep then.`
+    );
+  }
+  return out.join(" ");
 }
 
 /**
@@ -382,6 +468,13 @@ export function idleEndSentence(
  * "Machine".
  */
 export function cloudStateWord(status: CloudHostStatus): string {
+  // Ahead of the create under way: nothing more happens until the person chooses, and
+  // the first offer they can choose is the change worth hearing.
+  if (status.pendingCreate) {
+    return status.pendingCreate.offers.some((offer) => offer.choosable)
+      ? "Offers ready"
+      : "Waiting for offers";
+  }
   if (status.operation) {
     switch (status.operation.kind) {
       case "creating":
@@ -409,6 +502,7 @@ export function cloudStateWord(status: CloudHostStatus): string {
  */
 export function cloudStatusLabel(status: CloudHostStatus, stale = false): string {
   const word = cloudStateWord(status);
+  if (status.pendingCreate) return word;
   if (status.operation === null) {
     if (status.machine === "not-created") return word;
     if (status.machine === "unknown") return "Couldn't check the machine";
@@ -480,20 +574,28 @@ export function cloudCostFacts(
       const unreportedLimit =
         status.lifetime?.kind === "fixed-at-create" && status.lifetimeSeconds !== null;
       if (stop) facts.push(`stops by itself ${stop}`);
+      else if (isDeleteOnly(provider)) facts.push("runs until deleted");
       else if (status.lifetime?.kind === "idle-sleep") facts.push("sleeps when idle");
       else if (status.lifetime !== null && !unreportedLimit) facts.push("no auto-stop");
     }
   } else if (stoppedBilling) {
     facts.push(stoppedBilling);
-  } else if (rate && canStartMachine(status)) {
+  } else if (rate && canStartMachine(status, provider)) {
     facts.push(`${rate} when started`);
   }
   return facts;
 }
 
-/** The machine can be started by a person now. */
-export function canStartMachine(status: CloudHostStatus): boolean {
+/**
+ * The machine can be started by a person now. Never on a provider that has no
+ * stop; on one that isn't registered, as its status says.
+ */
+export function canStartMachine(
+  status: CloudHostStatus,
+  provider: Pick<CloudProviderInfo, "stopMode"> | null = null
+): boolean {
   return (
+    !isDeleteOnly(provider) &&
     status.operation === null &&
     status.resourceId !== null &&
     !status.dataExpired &&
@@ -501,9 +603,13 @@ export function canStartMachine(status: CloudHostStatus): boolean {
   );
 }
 
-/** The machine can be stopped by a person now. */
-export function canStopMachine(status: CloudHostStatus): boolean {
+/** The machine can be stopped by a person now: never on a provider that has no stop. */
+export function canStopMachine(
+  status: CloudHostStatus,
+  provider: Pick<CloudProviderInfo, "stopMode"> | null = null
+): boolean {
   return (
+    !isDeleteOnly(provider) &&
     status.resourceId !== null &&
     (status.operation === null || status.operation.kind === "starting") &&
     (status.machine === "running" || status.machine === "starting")
@@ -523,11 +629,14 @@ export function idleSleepSentence(idleSeconds: number | null): string {
  * provider Daintree pushes the stop back while the host is in use from this
  * device, so the lifetime is a guard, not a budget; a fixed limit holds even
  * then. Nothing while the provider isn't registered: its model isn't known.
+ * A provider that has no stop runs its machines until they're deleted.
  */
 export function lifetimeSentence(
   lifetime: CloudLifetimeModel | null,
-  lifetimeSeconds: number | null
+  lifetimeSeconds: number | null,
+  provider: Pick<CloudProviderInfo, "stopMode"> | null = null
 ): string {
+  if (isDeleteOnly(provider)) return DELETE_ONLY_RUNS;
   if (lifetime === null) return "";
   switch (lifetime.kind) {
     case "idle-sleep":
@@ -549,12 +658,16 @@ export function lifetimeSentence(
 /**
  * How a provider whose lifetime a create doesn't choose stops a machine, in
  * its own name: never, or by sleeping it once it's idle. Null for a provider
- * whose create does choose one.
+ * whose create does choose one. One that has no stop runs them until they're deleted.
  */
 export function providerStopSentence(
   lifetime: CloudLifetimeModel,
-  providerName: string
+  providerName: string,
+  stopMode?: CloudProviderInfo["stopMode"]
 ): string | null {
+  if (stopMode === "delete-only") {
+    return `${providerName} has no stop: a machine runs, and bills, until it's deleted.`;
+  }
   switch (lifetime.kind) {
     case "none":
       return `${providerName} has no lifetime for its machines: it runs until you stop it.`;
@@ -572,7 +685,8 @@ export function providerStopSentence(
  * was if it's old. `billedStopped`: its provider keeps billing a stopped
  * machine for compute until it's deleted. `storageBilled`: it bills a stopped
  * machine's disk alone until then. `addBack` for a host that leaves the list,
- * which can be added back.
+ * which can be added back. `deleteOnly`: its provider has no stop, so it bills
+ * until it's deleted.
  */
 export function keepMachineDescription(
   status: CloudHostStatus,
@@ -580,13 +694,34 @@ export function keepMachineDescription(
   billedStopped: boolean,
   storageBilled: boolean,
   now: number,
-  addBack: boolean
+  addBack: boolean,
+  deleteOnly = false
 ): string {
-  const said = keepMachineState(status, providerName, billedStopped, storageBilled, addBack);
+  const said = deleteOnly
+    ? keepDeleteOnlyState(status, providerName, addBack)
+    : keepMachineState(status, providerName, billedStopped, storageBilled, addBack);
   if (status.machine === "unknown" || !isObservationStale(status, now)) return said;
   const at =
     status.observedAt !== null ? clockTime(new Date(status.observedAt).toISOString()) : null;
   return `${said} That's as of ${at ?? "the last check"}; it may have changed since.`;
+}
+
+function keepDeleteOnlyState(
+  status: CloudHostStatus,
+  providerName: string,
+  addBack: boolean
+): string {
+  const back = addBack ? " You can add it back from Add host." : "";
+  switch (status.machine) {
+    case "running":
+    case "starting":
+    case "stopping":
+      return `It keeps running, and billing ${status.accountName}, until it's deleted.${back}`;
+    case "deleted":
+      return `${providerName} last reported it deleted.`;
+    default:
+      return `Daintree can't tell whether it's running; check on ${providerName}, where it keeps billing until it's deleted.`;
+  }
 }
 
 function keepMachineState(

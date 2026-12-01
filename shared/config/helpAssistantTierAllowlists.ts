@@ -185,6 +185,9 @@ export const CORE_TIER_TOOLS = [
   // Parks or brings back a panel this session created, without moving the
   // user (#13662). Owned for every origin, so it has no unscoped twin.
   "terminal.placeOwned",
+  // Keeps a finished worker this session launched from resuming on restart
+  // (#18178). Owned for every origin: the plugin form is on no tier.
+  "terminal.setHoldOnRestartOwned",
   "terminal.rename",
   // Read-only. How much usage is left lives only in each CLI's own view, and
   // the command that opens it is only typed after this confirms it exists.
@@ -224,6 +227,12 @@ export const CORE_TIER_TOOLS = [
   // `terminal.getStatus` across projects and hosts in one answer (#16191): a
   // read, at the tier `terminal.getStatus` itself is.
   "host.status",
+  // An agent CLI's own sign-in on a host, opened in the window showing the
+  // assistant for the person to finish (#18197): it types and reads nothing there.
+  "host.startAgentSignIn",
+  // A connected host's SSH host public keys, read on the host over the link
+  // with the trust that link rests on (#18258): a read.
+  "host.sshHostKeys",
   // Logs meant for someone else go through the review the user trims and saves
   // themselves, not an archive the assistant builds from the raw log folder
   // (#12882). Reserved to the assistant below; off the external list.
@@ -387,6 +396,8 @@ export const RENDERER_OWNED_ORIGIN_ONLY_TOOLS = [
   "host.watch",
   "host.bringBack",
   "host.status",
+  "host.startAgentSignIn",
+  "host.sshHostKeys",
   // A shell command is the assistant's to run, never a worker pane's (#13495).
   "project.runCommand",
   // A project's own links are the assistant's to keep (#17091).

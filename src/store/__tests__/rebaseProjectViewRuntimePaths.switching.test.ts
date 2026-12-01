@@ -1,4 +1,3 @@
-// @vitest-environment jsdom
 //
 // A project moved while its view is open (#17184): the live rebase runs against
 // the REAL panel and worktree-selection stores, then the view switches

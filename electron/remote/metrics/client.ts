@@ -7,7 +7,7 @@ import type {
   HostMetricsEvent,
   HostMetricsSnapshot,
   HostProcessInventoryResult,
-  HostWorktreeEntry,
+  HostWorktreeReport,
   RemoteProcessInventory,
 } from "../../../shared/types/ipc/hostMetrics.js";
 import type { HostIdleObservation } from "../../../shared/types/hostIdle.js";
@@ -38,6 +38,7 @@ import {
   MetricsLinkMethod,
   ProcessInventorySchema,
   WorktreeListSchema,
+  WorktreeReportSchema,
   normalizeFleetOpId,
   type AgentStopChangePayload,
 } from "./linkMethods.js";
@@ -129,7 +130,7 @@ export interface HostMetricsClientOptions {
       caller: FleetCaller,
       opId: string | null
     ): Promise<void>;
-    listWorktrees(): Promise<HostWorktreeEntry[]>;
+    listWorktrees(): Promise<HostWorktreeReport>;
     /** This machine's processes, as its own Processes view lists them. */
     processInventory(): Promise<ProcessInventorySnapshot>;
     /** Told when this machine's worktree list may show something else. */
@@ -163,6 +164,13 @@ function isHostFleetRefusal(error: unknown): boolean {
 function isUnknownOutcome(error: unknown): boolean {
   const code = (error as { code?: unknown } | null)?.code;
   return code === "OUTCOME_UNKNOWN" || code === "HOST_DISCONNECTED";
+}
+
+function invalidWorktrees(hostId: HostId): AppError {
+  return new AppError({
+    code: "INTERNAL",
+    message: `Host ${hostId} sent an invalid worktree list`,
+  });
 }
 
 function isUnsupported(error: unknown): boolean {
@@ -570,17 +578,32 @@ export class HostMetricsClient {
     });
   }
 
-  async listWorktrees(payload: unknown): Promise<HostWorktreeEntry[]> {
+  async listWorktrees(payload: unknown): Promise<HostWorktreeReport> {
     const hostId = this.hostIdOf(payload);
-    if (isLocalHostId(hostId)) return this.options.local.listWorktrees();
-    const answer = await this.connection(hostId).callHost(MetricsLinkMethod.LIST_WORKTREES, null);
-    const parsed = WorktreeListSchema.safeParse(answer);
-    if (!parsed.success)
-      throw new AppError({
-        code: "INTERNAL",
-        message: `Host ${hostId} sent an invalid worktree list`,
-      });
-    return parsed.data.map((entry) => ({ ...entry, hostId }));
+    if (isLocalHostId(hostId)) {
+      const report = await this.options.local.listWorktrees();
+      this.localWorktrees?.heard(report);
+      return report;
+    }
+    const connection = this.connection(hostId);
+    let answer: unknown;
+    try {
+      answer = await connection.callHost(MetricsLinkMethod.LIST_WORKTREE_REPORT, null);
+    } catch (error) {
+      if (!isUnsupported(error)) throw error;
+      // A host from before it could say which projects it couldn't read.
+      const legacy = WorktreeListSchema.safeParse(
+        await connection.callHost(MetricsLinkMethod.LIST_WORKTREES, null)
+      );
+      if (!legacy.success) throw invalidWorktrees(hostId);
+      return { entries: legacy.data.map((entry) => ({ ...entry, hostId })), unread: [] };
+    }
+    const parsed = WorktreeReportSchema.safeParse(answer);
+    if (!parsed.success) throw invalidWorktrees(hostId);
+    return {
+      entries: parsed.data.entries.map((entry) => ({ ...entry, hostId })),
+      unread: parsed.data.unread,
+    };
   }
 
   /**

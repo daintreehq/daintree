@@ -1014,6 +1014,14 @@ export interface StoreSchema {
     retiredIds?: string[];
     /** Host id → when a window last landed there; "local" is this machine. */
     lastUsed?: Record<string, number>;
+    /** Host id → the last complete SSH host-key reading per listener (#18259). */
+    sshHostKeys?: Record<
+      string,
+      {
+        connection: import("../shared/types/remoteHosts.js").HostConnection;
+        listeners: import("../shared/types/ipc/remoteHosts.js").HostSshListenerBaseline[];
+      }
+    >;
   };
   /**
    * Cloud accounts (never their keys, which live in the keychain-sealed
@@ -1021,6 +1029,12 @@ export interface StoreSchema {
    * Device-owned; additive key with no numbered migration, validated on load.
    */
   cloudHosts?: unknown;
+  /**
+   * Orders offer-based cloud creates placed, kept until the provider confirms
+   * each closed or leased (#18230). Its own key, so a build that rewrites
+   * `cloudHosts` whole never drops one. Device-owned; validated on load.
+   */
+  cloudCreateOrders?: unknown;
   /** This machine as a host: whether it listens for Shells and starts at login. */
   hostMode?: { enabled: boolean; startAtLogin: boolean; advertise?: boolean };
   /**

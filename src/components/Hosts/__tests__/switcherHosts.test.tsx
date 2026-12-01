@@ -120,7 +120,13 @@ beforeEach(() => {
         },
       },
       hostSwitch: { locate },
-      hostMetrics: { listWorktrees, onEvent: () => () => {} },
+      hostMetrics: {
+        listWorktrees: async (payload: { hostId: string }) => ({
+          entries: await listWorktrees(payload),
+          unread: [],
+        }),
+        onEvent: () => () => {},
+      },
     },
   });
 });

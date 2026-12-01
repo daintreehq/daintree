@@ -454,6 +454,84 @@ describe("host.call audit projection (#13493)", () => {
     expect(JSON.stringify(projected)).not.toContain("COMMAND-SENTINEL");
   });
 
+  it("keeps a plugin tool call to its plugin, tool and argument names (#18254)", () => {
+    const projected = projectAuditArgs("host.call", {
+      hostId: "local",
+      tool: "plugin.callTool",
+      args: {
+        pluginInstanceId: "acme.ledger",
+        tool: "lookup",
+        arguments: { id: "VALUE-SENTINEL", note: "more" },
+      },
+    }) as Record<string, unknown>;
+
+    expect(projected).toMatchObject({
+      tool: "plugin.callTool",
+      "args.pluginInstanceId": "acme.ledger",
+      "args.tool": "lookup",
+      "args.argumentNames": "id, note",
+    });
+    expect(JSON.stringify(projected)).not.toContain("VALUE-SENTINEL");
+
+    const unnamed = projectAuditArgs("host.call", {
+      hostId: "local",
+      tool: "plugin.callTool",
+      args: { pluginInstanceId: "say hello to the team", tool: "two words", arguments: "x" },
+    }) as Record<string, unknown>;
+    expect(unnamed).toMatchObject({
+      "args.pluginInstanceId": null,
+      "args.tool": null,
+      "args.argumentNames": null,
+    });
+  });
+
+  it("keeps a plugin tool list to its plugin, page and argument names, however malformed (#18256)", () => {
+    const projected = projectAuditArgs("host.call", {
+      hostId: "studio-01",
+      tool: "plugin.tools",
+      args: { pluginInstanceId: "acme.ledger", cursor: "12" },
+    }) as Record<string, unknown>;
+    expect(projected).toMatchObject({
+      "args.pluginInstanceId": "acme.ledger",
+      "args.cursor": "12",
+      "args.argumentNames": "pluginInstanceId, cursor",
+    });
+
+    const malformed = projectAuditArgs("host.call", {
+      hostId: "studio-01",
+      tool: "plugin.tools",
+      args: { cursor: "VALUE-SENTINEL", customer: "OTHER-SENTINEL" },
+    }) as Record<string, unknown>;
+    expect(malformed).toMatchObject({
+      "args.cursor": null,
+      "args.argumentNames": "cursor, customer",
+    });
+    expect(JSON.stringify(malformed)).not.toContain("SENTINEL");
+    // Only a plugin instance key's shape is kept, a project's own included.
+    for (const [given, kept] of [
+      ["jane@example.com", null],
+      ["jdoe", null],
+      [
+        `project__${"a".repeat(64)}__installed__acme.ledger`,
+        `project__${"a".repeat(64)}__installed__acme.ledger`,
+      ],
+    ]) {
+      expect(
+        projectAuditArgs("host.call", {
+          hostId: "studio-01",
+          tool: "plugin.tools",
+          args: { pluginInstanceId: given },
+        })
+      ).toMatchObject({ "args.pluginInstanceId": kept });
+    }
+    // The host's own record of the list reads the same projection.
+    expect(
+      JSON.stringify(
+        projectAuditArgs("plugin.tools", { cursor: "VALUE-SENTINEL", customer: "OTHER-SENTINEL" })
+      )
+    ).not.toContain("SENTINEL");
+  });
+
   it("drops a tool name that isn't one, and never projects a relay of a relay", () => {
     expect(
       projectAuditArgs("host.call", {
@@ -850,6 +928,43 @@ describe("host.bringBack audit (#16170)", () => {
     expect(
       projectAuditResult("host.bringBack", { outcome: "ok", answer: { status: "STATUS-SENTINEL" } })
     ).toMatchObject({ status: null, wake: null });
+  });
+});
+
+describe("host.startAgentSignIn audit (#18197)", () => {
+  it("records the host, the agent id and what became of it, never anything typed or shown", () => {
+    const result = projectAuditResult("host.startAgentSignIn", {
+      outcome: "ok",
+      detail: "PROSE-SENTINEL",
+      retryAfterMs: null,
+      code: "CODE-SENTINEL",
+    });
+    expect(result).toEqual({ outcome: "ok" });
+    const args = projectAuditArgs("host.startAgentSignIn", {
+      hostId: "studio-01",
+      agentId: "codex",
+      token: "TOKEN-SENTINEL",
+    });
+    expect(args).toEqual({ hostId: "studio-01", agentId: "codex" });
+    // An id-shaped code passed by mistake is no agent the registry knows.
+    for (const agentId of ["AGENT SENTINEL", "ABCD-EFGH", "wdjb-mjht"]) {
+      expect(projectAuditArgs("host.startAgentSignIn", { hostId: "studio-01", agentId })).toEqual({
+        hostId: "studio-01",
+        agentId: null,
+      });
+    }
+    expect(
+      projectAuditArgs("host.startAgentSignIn", { hostId: "studio 01 SENTINEL", agentId: "codex" })
+    ).toEqual({ hostId: null, agentId: "codex" });
+    const audited = JSON.stringify([summarizeMcpResult(result), summarizeMcpArgs(args)]);
+    expect(audited).not.toContain("SENTINEL");
+    expect(projectAuditResult("host.startAgentSignIn", "nope")).toEqual({ status: "unrecognized" });
+    expect(projectAuditResult("host.startAgentSignIn", { outcome: "OUTCOME-SENTINEL" })).toEqual({
+      outcome: null,
+    });
+    expect(projectAuditResult("host.startAgentSignIn", { outcome: "expired" })).toEqual({
+      outcome: "expired",
+    });
   });
 });
 

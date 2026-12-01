@@ -15,6 +15,7 @@ import {
 } from "../../../shared/types/remoteHosts.js";
 import { CHANNELS } from "../../ipc/channels.js";
 import { getIpcDispatcher } from "../../ipc/dispatcher.js";
+import { broadcastToVisibleRenderersOrAll } from "../../ipc/utils.js";
 import { store } from "../../store.js";
 import { isAgentUsageTrackingEnabled } from "../../services/agentUsage/AgentUsageTracking.js";
 import { projectStore } from "../../services/ProjectStore.js";
@@ -35,6 +36,11 @@ import {
   resolveLiveWebContents,
 } from "../../window/webContentsRegistry.js";
 import { getWindowRegistry } from "../../window/windowRef.js";
+import {
+  forgetHostSystemMemoryPressure,
+  publishHostSystemMemoryPressure,
+  refreshSystemMemoryPressure,
+} from "../../window/systemMemoryPressureDelivery.js";
 import { onWebContentsDestroyed } from "../../window/webContentsDestroyed.js";
 import { thawThenSend } from "../../utils/thawThenSend.js";
 import { completeLocalProjectActivation } from "../../window/localProjectActivation.js";
@@ -47,9 +53,13 @@ import {
   revealWindow,
   type ProjectOwner,
 } from "../../window/projectOwnership.js";
-import { CloudHostLifecycle } from "../cloud/CloudHostLifecycle.js";
+import { CloudHostLifecycle, NoStopOrStartError } from "../cloud/CloudHostLifecycle.js";
 import { CloudGuestPowerOff } from "../cloud/CloudGuestPowerOff.js";
 import { CloudKeepAwakeLinks } from "../cloud/CloudKeepAwakeLinks.js";
+import {
+  CloudMcpServerOnConnect,
+  mcpServerUnconfirmedToast,
+} from "../cloud/CloudMcpServerOnConnect.js";
 import { CloudMachineKeys } from "../cloud/CloudMachineKeys.js";
 import { CloudSshFiles } from "../cloud/CloudSshFiles.js";
 import { initCloudHosts } from "../cloud/initCloudHosts.js";
@@ -97,7 +107,11 @@ import { RemoteRouterImpl, type SenderLookup } from "./RemoteRouter.js";
 import { answerReverseRequest } from "./reverseRequests.js";
 import { requireSupportedConnection, sshTargetOf } from "./connection.js";
 import { SshTransport, controlPathFor } from "./sshTransport.js";
-import { createCloudCommandChannel } from "./remoteShell.js";
+import { createCloudCommandChannel, execAsLogin } from "./remoteShell.js";
+import {
+  HOST_PACKAGES_INSTALL_TIMEOUT_MS,
+  HOST_PACKAGES_ROOT_SCRIPT,
+} from "./linuxHostLibraries.js";
 import { HostStarts } from "./hostStarts.js";
 import { WslKeepalive } from "./wslKeepalive.js";
 import { WslTransport } from "./wslTransport.js";
@@ -110,6 +124,7 @@ import { detectClientBundle, downloadArtifact } from "./clientBuild.js";
 import { HostSetupService, RELEASE_FEED_PREFIXES } from "./HostSetupService.js";
 import { HostBringBackService } from "./HostBringBackService.js";
 import { SshSignInService } from "./SshSignInService.js";
+import { HostSshHostKeysService } from "./HostSshHostKeysService.js";
 import { sendWakePacket, wakeRouteFor } from "./wakeOnLan.js";
 import { markEnteringFullScreen } from "../../window/fullScreenEntry.js";
 
@@ -119,6 +134,7 @@ declare module "../runtime.js" {
     hostSetup: HostSetupService;
     hostBringBack: HostBringBackService;
     sshSignIn: SshSignInService;
+    hostSshHostKeys: HostSshHostKeysService;
   }
 }
 
@@ -213,6 +229,15 @@ function createViewSink(hostOf: (webContentsId: number) => HostId | null): ViewS
       sink.send(webContentsId, CHANNELS.REMOTE_HOSTS_EVENT, [event]);
     },
     hostOf,
+    memoryEpisode(hostId, payload) {
+      publishHostSystemMemoryPressure(
+        hostId,
+        payload,
+        getWindowRegistry()
+          ?.all()
+          .map((ctx) => ctx.browserWindow) ?? []
+      );
+    },
     agentActivated(webContentsId) {
       const wc = resolveLiveWebContents(webContentsId);
       const win = wc ? getWindowForWebContents(wc) : null;
@@ -746,6 +771,7 @@ const HOST_STATE_CLEANUPS: readonly HostStateCleanup[] = [
   },
   // Before the views hear: whatever they read after that is the new machine's.
   { name: "load history", run: (hostId) => getRemoteService("hostMetrics")?.forgetHistory(hostId) },
+  { name: "memory episode", run: forgetHostSystemMemoryPressure },
   {
     name: "view storage",
     run: (hostId) => broadcastLocal({ type: "host-forgotten", hostId }),
@@ -874,7 +900,12 @@ export function initRemoteHostsClient(hooks: RemoteHostsClientHooks = {}): {
     backend: store as unknown as CloudHostsStoreBackend,
     emit: broadcastLocal,
     onAccountRemoved: (accountId) => cloudFiles.forgetAccount(accountId),
-    beforeAccountRemoved: async (accountId) => machineKeys?.settleAccount(accountId),
+    // Orders its creates placed are closed, and keys its machines were given revoked, while
+    // the credentials that can still do it are here.
+    beforeAccountRemoved: async (accountId) => {
+      await cloudLifecycle?.settleAccountOrders(accountId);
+      await machineKeys?.settleAccount(accountId);
+    },
   });
   // Bound once the host list and links exist (below).
   let machineKeys: CloudMachineKeys | null = null;
@@ -918,7 +949,7 @@ export function initRemoteHostsClient(hooks: RemoteHostsClientHooks = {}): {
             // update's reconnect) would hold the old distro after its release.
             { keepalive: wslKeepalive, isRetiring: (connection) => client.isRetiring(connection) },
             ensureRunning,
-            cloudTransports.transportFor
+            (bindingId, ensure) => cloudTransports.transportFor(bindingId, ensure, descriptor.id)
           )
       );
     },
@@ -950,6 +981,12 @@ export function initRemoteHostsClient(hooks: RemoteHostsClientHooks = {}): {
   });
   const stopWakeWatch = sleep.onWake(() => manager.systemResumed());
   const bindings = new WindowHostBinding();
+  // A view with no project follows its window's binding, so the memory notice
+  // it shows must follow it to the machine the window now shows (#18275).
+  const stopMemoryNoticeRebind = bindings.onChange((windowId) => {
+    const win = getWindowRegistry()?.getByWindowId(windowId)?.browserWindow;
+    if (win && !win.isDestroyed()) refreshSystemMemoryPressure(win, getAppWebContents(win));
+  });
   const onWindowFocus = (_event: Event, window: BrowserWindow) => {
     if (window.isDestroyed()) return;
     const hostId = bindings.get(window.id);
@@ -1019,6 +1056,14 @@ export function initRemoteHostsClient(hooks: RemoteHostsClientHooks = {}): {
     observeStarts: (hostId, listener) => starts.observe(hostId, listener),
     wakeRoute: (wake) => wakeRouteFor(wake),
     sendWake: (mac, route, signal) => sendWakePacket(mac, route, { signal }),
+    wakeCloud: (hostId, bindingId, signal, sent) =>
+      requireCloudLifecycle()
+        .wakeIfAsleep(hostId, bindingId, signal, sent)
+        .catch((error: unknown) => {
+          // A machine that can only be deleted has no wake: none went, and none failed.
+          if (error instanceof NoStopOrStartError) return false;
+          throw error;
+        }),
   });
   const recheckStart = (hostId: HostId): void => {
     const descriptor = registry.get(hostId);
@@ -1036,6 +1081,21 @@ export function initRemoteHostsClient(hooks: RemoteHostsClientHooks = {}): {
     forgetCloud: async (bindingId) => {
       cloudTransports.forget(bindingId);
       await cloudFiles.forget(clientDir, bindingId);
+    },
+    cloudPackageInstaller: (bindingId) => {
+      const login = cloudLifecycle?.hostPackagesLogin(bindingId) ?? null;
+      if (!login) return null;
+      return (signal) =>
+        execAsLogin(
+          {
+            resolve: (resolveSignal) =>
+              requireCloudLifecycle().ensureAccess(bindingId, resolveSignal),
+            login,
+            run: defaultCommandRunner,
+          },
+          HOST_PACKAGES_ROOT_SCRIPT,
+          { timeoutMs: HOST_PACKAGES_INSTALL_TIMEOUT_MS, signal }
+        );
     },
     platform: process.platform,
     knownConnections: () => registry.list().map((host) => host.connection),
@@ -1122,6 +1182,7 @@ export function initRemoteHostsClient(hooks: RemoteHostsClientHooks = {}): {
         }
       }
     },
+    onHostModeStarted: (connection) => client.hostModeStarted(connection),
   });
   // A host whose Daintree answered is checked afresh the next time it isn't serving.
   const stopStartRechecks = manager.onStateChange((hostId, state) => {
@@ -1165,6 +1226,32 @@ export function initRemoteHostsClient(hooks: RemoteHostsClientHooks = {}): {
   const stopKeepAwake = manager.onSessionOpened((hostId, session) =>
     keepAwake.sessionOpened(hostId, session)
   );
+  const mcpServerOnConnect = new CloudMcpServerOnConnect({
+    store: cloud.store,
+    hosts: { get: (hostId) => registry.get(hostId) },
+    sessionFor: (hostId) => manager.get(hostId)?.currentSession ?? null,
+    unconfirmed: (host, code) => {
+      console.warn("[RemoteHosts] A host didn't confirm its MCP server is on", {
+        hostId: host.id,
+        code,
+      });
+      broadcastToVisibleRenderersOrAll(
+        CHANNELS.NOTIFICATION_SHOW_TOAST,
+        mcpServerUnconfirmedToast(host)
+      );
+    },
+  });
+  const stopMcpServerOnConnect = manager.onSessionOpened((hostId, session) =>
+    mcpServerOnConnect.sessionOpened(hostId, session)
+  );
+  // Told of every session from the first, so each reading names what its own dial rested on.
+  const sshHostKeys = new HostSshHostKeysService({
+    connectionOf: (hostId) => registry.get(hostId)?.connection ?? null,
+    sessionOf: (hostId) => manager.get(hostId)?.currentSession ?? null,
+    hold: (hostId) => manager.hold(hostId),
+    onSessionOpened: (listener) => manager.onSessionOpened(listener),
+    cloudDialledWith: (hostId, bindingId) => cloudTransports.dialledWith(hostId, bindingId),
+  });
   cloudLifecycle = new CloudHostLifecycle({
     store: cloud.store,
     accounts: cloud.accounts,
@@ -1233,6 +1320,7 @@ export function initRemoteHostsClient(hooks: RemoteHostsClientHooks = {}): {
   const unregisterSetup = registerRemoteService("hostSetup", setup);
   const unregisterBringBack = registerRemoteService("hostBringBack", bringBack);
   const unregisterSignIn = registerRemoteService("sshSignIn", signIn);
+  const unregisterSshHostKeys = registerRemoteService("hostSshHostKeys", sshHostKeys);
   // Views restored before Remote Hosts started read an empty list, and nothing
   // else tells them the configured hosts until one is dialled or edited.
   broadcastLocal({ type: "hosts-changed", hosts: client.list() });
@@ -1250,6 +1338,7 @@ export function initRemoteHostsClient(hooks: RemoteHostsClientHooks = {}): {
     idleTimePicked: (hostId, settings) => cloudLifecycle?.idleTimePicked(hostId, settings),
     async dispose() {
       stopWakeWatch();
+      stopMemoryNoticeRebind();
       app.off("browser-window-focus", onWindowFocus);
       stopStartRechecks();
       stopOwnedHostCleanup();
@@ -1258,6 +1347,8 @@ export function initRemoteHostsClient(hooks: RemoteHostsClientHooks = {}): {
       unregisterSetup();
       unregisterBringBack();
       unregisterSignIn();
+      unregisterSshHostKeys();
+      sshHostKeys.dispose();
       // Before the masters close at quit: one it was starting is then among them.
       await signIn.dispose();
       stopArmingMachines();
@@ -1266,6 +1357,8 @@ export function initRemoteHostsClient(hooks: RemoteHostsClientHooks = {}): {
       guestPowerOff.dispose();
       stopKeepAwake();
       keepAwake.dispose();
+      stopMcpServerOnConnect();
+      mcpServerOnConnect.dispose();
       cloudLifecycle?.dispose();
       cloud.dispose();
       // Before the links close: an attempt would read their closing as its host going.

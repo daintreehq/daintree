@@ -1,7 +1,7 @@
 import { create } from "zustand";
 import type { ProjectGroup, ProjectListSortMode } from "@shared/types/project";
 import { projectGroupsClient } from "@/clients/projectGroupsClient";
-import { sortProjectGroups } from "@/lib/projectGroupBands";
+import { neighbourIndex, sortProjectGroups, type GroupMoveScope } from "@/lib/projectGroupBands";
 import { notify } from "@/lib/notify";
 import { distinctDetail, formatErrorMessage } from "@shared/utils/errorMessage";
 import { logError } from "@/utils/logger";
@@ -40,9 +40,16 @@ interface ProjectGroupsState {
   /** Rejects with the host's message, for the same reason as {@link createGroup}. */
   renameGroup: (groupId: string, name: string) => Promise<void>;
   deleteGroup: (groupId: string) => Promise<void>;
-  /** Moves a group one place up (-1) or down (+1). A move off either end does nothing. */
-  moveGroup: (groupId: string, delta: -1 | 1) => Promise<void>;
+  /**
+   * Moves a group one place up (-1) or down (+1). A move off either end does
+   * nothing. By default it moves among the groups the switcher shows, stepping
+   * over hidden ones, which keep their slots; `"all"` moves across every slot,
+   * for Manage groups, which lists hidden groups too.
+   */
+  moveGroup: (groupId: string, delta: -1 | 1, among?: GroupMoveScope) => Promise<void>;
   setGroupSortMode: (groupId: string, sortMode: ProjectListSortMode) => Promise<void>;
+  /** Hides an empty group from the switcher's bands, or shows it again. */
+  setGroupHidden: (groupId: string, hidden: boolean) => Promise<void>;
   /** Files a project under a group, or back into Other projects with `null`. */
   setProjectGroup: (projectId: string, groupId: string | null) => Promise<void>;
   setProjectArchived: (projectId: string, archived: boolean) => Promise<void>;
@@ -78,6 +85,17 @@ async function withRetry(title: string, operation: () => Promise<unknown>): Prom
 
 export const useProjectGroupsStore = create<ProjectGroupsState>((set, get) => {
   const applyGroups = (groups: ProjectGroup[]) => set({ groups: sortProjectGroups(groups) });
+  /**
+   * Applies a mutation's answer unless a push landed while it was in flight.
+   * The push is at least as new — it may carry another window's change, such
+   * as a hidden group shown again by a project filed into it — and an older
+   * answer applied over it would put that change back.
+   */
+  const reply = async (request: Promise<ProjectGroup[]>) => {
+    const startedAt = pushSeq;
+    const groups = await request;
+    if (pushSeq === startedAt) applyGroups(groups);
+  };
 
   return {
     groups: [],
@@ -134,30 +152,50 @@ export const useProjectGroupsStore = create<ProjectGroupsState>((set, get) => {
     },
 
     renameGroup: async (groupId, name) => {
-      applyGroups(await projectGroupsClient.rename(groupId, name));
+      await reply(projectGroupsClient.rename(groupId, name));
     },
 
     deleteGroup: (groupId) =>
       withRetry("Couldn't delete group", async () => {
-        applyGroups(await projectGroupsClient.delete(groupId));
+        await reply(projectGroupsClient.delete(groupId));
       }),
 
-    moveGroup: (groupId, delta) =>
+    moveGroup: (groupId, delta, among = "shown") =>
       // The order is worked out inside each attempt, from the list as it is
       // then: a retry after another window added a group must send the new
       // whole order, not repeat the one the host already refused.
       withRetry("Couldn't move group", async () => {
-        const ids = get().groups.map((g) => g.id);
-        const from = ids.indexOf(groupId);
-        const to = from + delta;
-        if (from === -1 || to < 0 || to >= ids.length) return;
-        ids.splice(to, 0, ids.splice(from, 1)[0]!);
-        applyGroups(await projectGroupsClient.reorder(ids));
+        const groups = get().groups;
+        const from = groups.findIndex((g) => g.id === groupId);
+        const to = neighbourIndex(groups, from, delta, among);
+        if (from === -1 || to === -1) return;
+        // A swap, not a splice: the hidden groups in between stay where they
+        // are, so each one comes back in the slot it was hidden from.
+        const ids = groups.map((g) => g.id);
+        [ids[from], ids[to]] = [ids[to]!, ids[from]!];
+        await reply(projectGroupsClient.reorder(ids));
       }),
 
     setGroupSortMode: (groupId, sortMode) =>
       withRetry("Couldn't change sort order", async () => {
-        applyGroups(await projectGroupsClient.setSortMode(groupId, sortMode));
+        await reply(projectGroupsClient.setSortMode(groupId, sortMode));
+      }),
+
+    setGroupHidden: (groupId, hidden) =>
+      withRetry(hidden ? "Couldn't hide group" : "Couldn't show group", async () => {
+        // Applied before the host answers, in the same tick as the click or
+        // keypress: the band (or its Hidden groups row) is on screen for the
+        // switcher's cursor to land on at once, rather than a beat later, when
+        // a second Enter would already have gone to whatever sat there.
+        applyGroups(get().groups.map((g) => (g.id === groupId ? { ...g, hidden } : g)));
+        try {
+          await reply(projectGroupsClient.setHidden(groupId, hidden));
+        } catch (error) {
+          // The host's list is the truth again: refused (a project arrived
+          // first) or never reached.
+          await reply(projectGroupsClient.list()).catch(() => {});
+          throw error;
+        }
       }),
 
     setProjectGroup: (projectId, groupId) =>

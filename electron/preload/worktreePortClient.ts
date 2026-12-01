@@ -31,6 +31,8 @@ export class WorktreePortClient {
   private disconnectedCallbacks: Array<() => void> = [];
   private fatalCallbacks: Array<() => void> = [];
   private _isReady = false;
+  /** The host gave up and no port has arrived since: a late subscriber still hears it. */
+  private fatal = false;
   // Monotonic counter so stale close signals (e.g. a delayed IPC
   // WORKTREE_HOST_DISCONNECTED that arrives AFTER a replacement port has
   // already been attached) are ignored and do not clobber the new port.
@@ -42,6 +44,7 @@ export class WorktreePortClient {
     // and ignored — the disconnect callbacks must only fire on unexpected
     // host crashes, never on normal port replacement.
     const attachedGeneration = ++this.portGeneration;
+    this.fatal = false;
 
     if (this.port) {
       this.detach();
@@ -256,6 +259,7 @@ export class WorktreePortClient {
   }
 
   onFatalDisconnect(callback: () => void): () => void {
+    if (this.fatal) callback();
     this.fatalCallbacks.push(callback);
     return () => {
       const idx = this.fatalCallbacks.indexOf(callback);
@@ -267,8 +271,17 @@ export class WorktreePortClient {
    * Fire fatal callbacks when the workspace host exhausts its restart budget.
    * Callers should surface a terminal error state (e.g. "Workspace host
    * crashed — please restart") since no further port will arrive.
+   *
+   * A port still held is let go without the disconnect callbacks: a remote
+   * view's relayed port outlives its host, and its close arriving after this
+   * would put the view back to reconnecting.
    */
   _handleFatal(): void {
+    this.fatal = true;
+    if (this.port) {
+      this.portGeneration += 1;
+      this.detach("Workspace host gave up");
+    }
     for (const cb of this.fatalCallbacks) {
       try {
         cb();

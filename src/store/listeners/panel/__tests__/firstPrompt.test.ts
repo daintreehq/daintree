@@ -1,4 +1,3 @@
-// @vitest-environment jsdom
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { TerminalFirstPrompt } from "@shared/types/panel";
 import type { TerminalFirstPromptPayload } from "@shared/types/pty-host";

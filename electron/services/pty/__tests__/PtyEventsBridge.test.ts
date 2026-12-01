@@ -65,6 +65,42 @@ describe("bridgePtyEvent", () => {
     expect(closing).toEqual([true, undefined]);
   });
 
+  it("keeps an agent CLI sign-in's agent observations off the bus (#18196)", () => {
+    const heard: unknown[] = [];
+    events.on("agent:state-changed", (payload) => heard.push(payload));
+    events.on("agent:detected", (payload) => heard.push(payload));
+    events.on("agent:spawned", (payload) => heard.push(payload));
+
+    const signIn = "daintree-sign-in-1";
+    expect(
+      bridgePtyEvent({
+        type: "agent-state",
+        id: signIn,
+        agentId: "claude",
+        state: "waiting",
+        previousState: "working",
+        timestamp: 1,
+        trigger: "activity",
+        confidence: 1,
+      } as never)
+    ).toBe(true);
+    expect(
+      bridgePtyEvent({
+        type: "agent-detected",
+        terminalId: signIn,
+        agentType: "claude",
+        timestamp: 1,
+      } as never)
+    ).toBe(true);
+    expect(
+      bridgePtyEvent({
+        type: "agent-spawned",
+        payload: { agentId: "claude", terminalId: signIn, type: "claude", timestamp: 1 },
+      } as never)
+    ).toBe(true);
+    expect(heard).toEqual([]);
+  });
+
   it("keeps a host throwaway run's agent observations off the bus (#14445)", () => {
     const heard: unknown[] = [];
     events.on("agent:state-changed", (payload) => heard.push(payload));
@@ -325,6 +361,30 @@ describe("bridgePtyEvent", () => {
 
     expect(payloads).toHaveLength(1);
     expect(payloads[0]?.waitingReason).toBe("prompt");
+  });
+
+  it("forwards an approval wait's kind, and adds none where it was absent (#18170)", () => {
+    const payloads: Array<Record<string, unknown>> = [];
+    events.on("agent:state-changed", (payload) => payloads.push({ ...payload }));
+    const settle = (extra: Record<string, unknown>) =>
+      bridgePtyEvent({
+        type: "agent-state",
+        id: "term-1",
+        agentId: "claude",
+        state: "waiting",
+        previousState: "working",
+        timestamp: Date.now(),
+        trigger: "activity",
+        confidence: 1.0,
+        waitingReason: "approval",
+        ...extra,
+      });
+
+    settle({ approvalKind: "trust" });
+    settle({});
+
+    expect(payloads[0]).toMatchObject({ waitingReason: "approval", approvalKind: "trust" });
+    expect(payloads[1]).not.toHaveProperty("approvalKind");
   });
 
   it("forwards exitCode and exitSignal across the pty-host wire (#10638)", () => {

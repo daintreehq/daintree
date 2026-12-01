@@ -19,7 +19,34 @@ export interface ProcessEntry {
    */
   projectId: string;
   directPortViews: Map<number, WebContents>;
+  /**
+   * Set while the current host is down: restarting after a crash, or given up
+   * on. Cleared once a replacement has loaded the project again. A remote view
+   * that attaches meanwhile reads it, since it missed the announcement.
+   */
+  hostDown?: WorkspaceHostDownState;
+  /**
+   * The current host has the project loaded. A host accepts worktree ports as
+   * soon as its process is up, before `load-project` finishes, so a view told
+   * the host is back before this would refetch an empty list.
+   */
+  loaded?: boolean;
 }
+
+export type WorkspaceHostDownState = "recovering" | "fatal";
+
+/**
+ * A project's workspace host went down or came back, for views the local
+ * `WORKTREE_HOST_DISCONNECTED` broadcast cannot reach (a remote view's port
+ * lives under a negative broker handle, never in `directPortViews`).
+ */
+export interface ProjectHostStateEvent {
+  projectPath: string;
+  projectId: string;
+  state: WorkspaceHostDownState | "ready";
+}
+
+export const PROJECT_HOST_STATE_EVENT = "project-host-state";
 
 export function sendToEntryWindows(entry: ProcessEntry, channel: string, ...args: unknown[]): void {
   for (const [wcId, wc] of entry.directPortViews) {

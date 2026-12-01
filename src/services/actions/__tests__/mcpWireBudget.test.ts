@@ -634,7 +634,22 @@ describe("MCP wire budget — aggregate ratchets (§9)", () => {
   // schema is closed, so the field must be advertised; it went from a
   // three-way union with per-field descriptions to one flat object with a
   // single description first.
-  const MAX_EXTERNAL_PAYLOAD_BYTES = 63_900;
+  // 63_900 → 64_400 for #18171, measured at 64_377 B (+507 over develop's
+  // 63_870): `restored` on `terminal.getStatus`, so a watcher can tell a pane
+  // restore held, which has no process yet, from a missing or idle one. The
+  // result schema is closed, so the field must be advertised; it reuses
+  // `terminal.list`'s schema and description, and the neighbouring descriptions
+  // that name the held case (`hasPty`, `exitCode`, `error`) net to 3 B less.
+  // 64_400 → 64_500 for #18178, measured at 64_497 B (+120 over develop's
+  // 64_377): `holdOnRestart` on `agent.launch`, so a one-shot worker can be
+  // launched already held on restart instead of resuming into its finished
+  // conversation. Its description was cut to a clause first.
+  // 64_500 → 64_700 for #18170, measured at 64_606 B (+109 over develop's
+  // 64_497): `approvalKind` on `terminal.getStatus`, so a caller can tell a
+  // CLI's folder-trust prompt from a tool approval without reading the screen.
+  // The result schema is closed, so the field must be advertised; its one
+  // description was cut to a clause first.
+  const MAX_EXTERNAL_PAYLOAD_BYTES = 64_700;
   // 190_000 → 192_700 for the same 2_048 B the external half above pays for.
   // Every byte #11909 spends sits on an externally advertised tool, so both
   // totals moved by the identical amount. Only this one needed the ratchet
@@ -1108,7 +1123,38 @@ describe("MCP wire budget — aggregate ratchets (§9)", () => {
   // it is the closed output schema, which names each notification an arm hands
   // over and the one a read returns, with its text; the argument descriptions
   // were trimmed first. In-app only, so the external ceiling does not move.
-  const MAX_COHORT_PAYLOAD_BYTES = 204_300;
+  // 204_300 → 205_300 for #18171, measured at 205_243 B (+1_014 over
+  // develop's 204_229): the same `restored` the external half above pays for,
+  // on `terminal.getStatus` and on the host status read, whose terminal rows
+  // extend the same entry schema.
+  // 205_300 → 206_000 for #18178, measured at 205_931 B (+688 over develop's
+  // 205_243): the same `holdOnRestart` the external half above pays for, on
+  // `agent.launch` and on `agent.launchInNewWorktree`, whose arguments extend
+  // the launch's, plus `terminal.setHoldOnRestartOwned`, in-app only, so an
+  // Assistant can hold a worker it launched after the fact. Its descriptions
+  // were trimmed first.
+  // 206_000 → 206_500 for #18170, measured at 206_414 B (+483 over develop's
+  // 205_931): the same `approvalKind` the external half above pays for, on
+  // `terminal.getStatus` and the reads that extend its entry (the host status
+  // read among them), `terminal.notifyWhenIdle`'s answer, and `host.watch`'s
+  // agents and the agent directory it lists. Each
+  // result schema is closed, so the field must be advertised; only the status
+  // and notify fields carry the one short description.
+  // 206_500 → 207_200 for #18197, measured at 207_198 B (+846 over develop's
+  // 206_352): `host.startAgentSignIn`, in-app only. Half of it is the closed
+  // outcome schema every host tool answers in; the description and the one
+  // field description were trimmed twice first.
+  // 207_200 → 210_100 for #18258, measured at 210_004 B (+2_806 over develop's
+  // 207_198): `host.sshHostKeys`, in-app only. Most of it is the closed output
+  // schema, which carries each sshd listener's keys, the gaps the Host named
+  // and the trust behind the link; the Host's four no-keys answers share one
+  // arm, output-only bounds and patterns were dropped, and the description was
+  // trimmed first.
+  // 210_100 → 210_200 for #18280, measured at 210_161 B (+63 over develop's
+  // 210_098): `assistant.list`'s `self.role`, the side a global session is on.
+  // A global caller's other session reuses the `global` field rather than a
+  // schema of its own, and the field carries no description.
+  const MAX_COHORT_PAYLOAD_BYTES = 210_200;
 
   const wireBytes = (t: WireTool) => t.descriptionBytes + t.paramsBytes + t.outputBytes;
 

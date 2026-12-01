@@ -16,11 +16,15 @@ import {
   type RemoteEndpointCloseCause,
 } from "../endpoint.js";
 import { getEndpointRegistry } from "../endpointRegistry.js";
-import { peekDriveLeaseService } from "../../services/DriveLeaseService.js";
+import {
+  onMcpDriveTargetChange,
+  resolveMcpDriveTarget,
+} from "../../services/mcp-server/driveTarget.js";
 import * as globalAssistant from "./helpGlobalAssistant.js";
-import { installDetachedAdoption } from "./helpDetachedAdoption.js";
+import { detachedAdoptionDriver, installDetachedAdoption } from "./helpDetachedAdoption.js";
 import { createLogger } from "../../utils/logger.js";
 import { formatErrorMessage } from "../../../shared/utils/errorMessage.js";
+import { isMainAppRoute } from "../../../shared/utils/trustedRenderer.js";
 import type { HelpAssistantTier } from "../../../shared/types/ipc/maps.js";
 import type { ActionContext } from "../../../shared/types/actions.js";
 import {
@@ -35,6 +39,8 @@ import {
   DEFAULT_ASSISTANT_SLOT,
   isValidAssistantSlot,
 } from "../../../shared/config/assistantSlots.js";
+import { isGlobalAssistantId } from "../../../shared/config/globalAssistant.js";
+import { keepRunningNotSaved } from "../../services/globalAssistant.js";
 
 /**
  * Resolve a renderer-supplied slot (#12108). Absent means slot 0 — an older
@@ -486,6 +492,9 @@ async function handlePeekPendingHibernation(
   // #13360: the lane's assistant is still running, detached from the view that
   // went; the renderer takes it over rather than resuming a transcript.
   live?: boolean;
+  // #18308: the running lane's terminal, so its tab can copy the id before
+  // the view takes it over.
+  terminalId?: string;
 } | null> {
   if (typeof projectId !== "string" || !projectId) return null;
   // Same cross-project guard as the take handler below: a pending entry holds
@@ -690,12 +699,15 @@ async function handleRestorePendingHibernation(
  * conversation, or closing its tab (#13205). The only renderer path that clears
  * a lane's durable resume pointer; CLI exits and crashes leave it in place.
  */
-async function handleDiscardConversation(
+export async function handleDiscardConversation(
   ctx: import("../types.js").IpcContext,
   projectId: string,
-  rawSlot?: number
+  rawSlot?: number,
+  /** A clear starts the lane over, still kept running across restarts (#18177). */
+  options?: { keepRunningChoice?: boolean }
 ): Promise<void> {
-  if (typeof projectId !== "string" || !projectId) return;
+  // A global session's conversation is its own service's to forget (#18177).
+  if (typeof projectId !== "string" || !projectId || isGlobalAssistantId(projectId)) return;
   if (!ctx.projectId || ctx.projectId !== projectId) {
     console.warn(
       "[help] discardConversation: projectId mismatch — refusing cross-project discard",
@@ -706,7 +718,65 @@ async function handleDiscardConversation(
   const slot = resolveSlot(rawSlot);
   if (slot === null) return;
   const { helpSessionService } = await getHelpSessionService();
-  await helpSessionService.discardConversation(projectId, slot);
+  await helpSessionService.discardConversation(
+    projectId,
+    slot,
+    options?.keepRunningChoice === true ? { keepRunningChoice: true } : undefined
+  );
+}
+
+/** A lane of the sender's own project, or null when it names another or no lane. */
+function ownLane(
+  ctx: import("../types.js").IpcContext,
+  projectId: unknown,
+  rawSlot: unknown,
+  what: string
+): { projectId: string; slot: number } | null {
+  // A global session is set through its own channel, from a window (#18177).
+  if (typeof projectId !== "string" || !projectId || isGlobalAssistantId(projectId)) return null;
+  if (!ctx.projectId || ctx.projectId !== projectId) {
+    console.warn(`[help] ${what}: projectId mismatch — refusing a cross-project call`, {
+      requested: projectId,
+      fromView: ctx.projectId,
+      webContentsId: ctx.webContentsId,
+    });
+    return null;
+  }
+  const slot = resolveSlot(rawSlot);
+  return slot === null ? null : { projectId, slot };
+}
+
+/** Whether the person chose to keep a lane of this project running across restarts (#18177). */
+export async function handleGetKeepRunning(
+  ctx: import("../types.js").IpcContext,
+  projectId: string,
+  rawSlot?: number
+): Promise<boolean> {
+  const lane = ownLane(ctx, projectId, rawSlot, "getKeepRunning");
+  if (!lane) return false;
+  const { helpSessionService } = await getHelpSessionService();
+  await helpSessionService.whenPendingHibernationStoreWired();
+  return helpSessionService.isLaneKeptRunning(lane.projectId, lane.slot);
+}
+
+/**
+ * Keep a lane of this project running across restarts, or stop keeping it
+ * (#18177). Answers with the choice now held; refused when it wasn't saved,
+ * though the choice is held and saved again with the next write.
+ */
+export async function handleSetKeepRunning(
+  ctx: import("../types.js").IpcContext,
+  projectId: string,
+  rawSlot: number,
+  keep: boolean
+): Promise<boolean> {
+  const lane = ownLane(ctx, projectId, rawSlot, "setKeepRunning");
+  if (!lane || typeof keep !== "boolean") return false;
+  const { helpSessionService } = await getHelpSessionService();
+  if (!(await helpSessionService.setLaneKeepRunning(lane.projectId, lane.slot, keep))) {
+    throw keepRunningNotSaved();
+  }
+  return helpSessionService.isLaneKeptRunning(lane.projectId, lane.slot);
 }
 
 async function handleReportPanelOpen(
@@ -785,6 +855,11 @@ export const helpNamespace = defineIpcNamespace({
       globalAssistant.handleSetGlobalAssistantCoordinator,
       { withContext: true }
     ),
+    setGlobalAssistantKeepRunning: op(
+      HELP_METHOD_CHANNELS.setGlobalAssistantKeepRunning,
+      globalAssistant.handleSetGlobalAssistantKeepRunning,
+      { withContext: true }
+    ),
     attachGlobalAssistant: op(
       HELP_METHOD_CHANNELS.attachGlobalAssistant,
       globalAssistant.handleAttachGlobalAssistant,
@@ -823,6 +898,16 @@ export const helpNamespace = defineIpcNamespace({
     replaceGlobalAssistant: op(
       HELP_METHOD_CHANNELS.replaceGlobalAssistant,
       globalAssistant.handleReplaceGlobalAssistant,
+      { withContext: true }
+    ),
+    listGlobalAssistantPastSessions: op(
+      HELP_METHOD_CHANNELS.listGlobalAssistantPastSessions,
+      globalAssistant.handleListGlobalAssistantPastSessions,
+      { withContext: true }
+    ),
+    resumeGlobalAssistantConversation: op(
+      HELP_METHOD_CHANNELS.resumeGlobalAssistantConversation,
+      globalAssistant.handleResumeGlobalAssistantConversation,
       { withContext: true }
     ),
     discardGlobalAssistant: op(
@@ -878,6 +963,12 @@ export const helpNamespace = defineIpcNamespace({
     discardConversation: op(HELP_METHOD_CHANNELS.discardConversation, handleDiscardConversation, {
       withContext: true,
     }),
+    getKeepRunning: op(HELP_METHOD_CHANNELS.getKeepRunning, handleGetKeepRunning, {
+      withContext: true,
+    }),
+    setKeepRunning: op(HELP_METHOD_CHANNELS.setKeepRunning, handleSetKeepRunning, {
+      withContext: true,
+    }),
     listPastSessions: op(HELP_METHOD_CHANNELS.listPastSessions, handleListPastSessions, {
       withContext: true,
     }),
@@ -893,7 +984,13 @@ export const helpNamespace = defineIpcNamespace({
 function localViewIsUp(handle: number): boolean {
   const view = webContents.fromId(handle);
   return (
-    view !== undefined && !view.isDestroyed() && !view.isCrashed() && !view.isLoadingMainFrame()
+    view !== undefined &&
+    !view.isDestroyed() &&
+    !view.isCrashed() &&
+    !view.isLoadingMainFrame() &&
+    // A crash loop leaves the recovery page in the same view, still bound to
+    // its project, and it can answer none of an assistant's calls.
+    isMainAppRoute(view.getURL())
   );
 }
 
@@ -905,25 +1002,23 @@ function localViewIsUp(handle: number): boolean {
  * someone drives the project, so an assistant left working, or one other
  * machines' assistants are messaging, would be held back until someone opened
  * its panel. Nothing launches. Only the view that drives the project takes
- * one (see `adoptForReturningViews`), and the service re-checks everything
- * under the lane's lock.
+ * one (see `detachedAdoptionDriver`): with Host mode off, this machine's
+ * window of it (#18165). The service re-checks everything under the lane's
+ * lock.
  */
 function installDetachedAssistantAdoption(): () => void {
-  // The lease service exists only once Host mode is installed, which may be
-  // after this runs; its changes matter too, since a returning Shell gets the
-  // lease back after its view attaches.
-  let offLease: (() => void) | null = null;
+  // A window here whose renderer crashed or is reloading keeps its id, but
+  // has nothing to run the assistant's calls yet; its load finishing runs
+  // this again (`noteViewReady`).
+  const endpointsFor = (projectId: string): ClientEndpoint[] =>
+    getEndpointRegistry()
+      .getForProject(projectId)
+      .filter((endpoint) => endpoint.kind === "remote-view" || localViewIsUp(endpoint.handle));
   return installDetachedAdoption({
     detachedProjects: () => loadedHelpSessionService()?.detachedProjectIds() ?? [],
-    // A window here whose renderer crashed or is reloading keeps its id, but
-    // has nothing to run the assistant's calls yet; its load finishing runs
-    // this again (`noteViewReady`).
-    endpointsFor: (projectId) =>
-      getEndpointRegistry()
-        .getForProject(projectId)
-        .filter((endpoint) => endpoint.kind === "remote-view" || localViewIsUp(endpoint.handle)),
+    endpointsFor,
     drivingEndpointId: (projectId) =>
-      peekDriveLeaseService()?.getHolderEndpoint(projectId)?.endpointId ?? null,
+      detachedAdoptionDriver(resolveMcpDriveTarget(projectId), endpointsFor(projectId)),
     detachedSlots: (projectId) => loadedHelpSessionService()?.detachedSlots(projectId) ?? [],
     adopt: async (projectId, slot, endpoint) => {
       const { helpSessionService } = await getHelpSessionService();
@@ -966,16 +1061,11 @@ function installDetachedAssistantAdoption(): () => void {
       });
     },
     onChange: (listener) => {
-      const watchLease = (): void => {
-        if (offLease) return;
-        const lease = peekDriveLeaseService();
-        if (lease) offLease = lease.onChange(listener);
-      };
-      watchLease();
-      const offRegistry = getEndpointRegistry().onChange(() => {
-        watchLease();
-        listener();
-      });
+      // Host-mode routing turning on or off, and in Host mode every change of
+      // who drives: a returning Shell gets the lease back after its view
+      // attaches, and with routing off this machine's window drives instead.
+      const offDriveTarget = onMcpDriveTargetChange(listener);
+      const offRegistry = getEndpointRegistry().onChange(listener);
       // An assistant left with no view while someone already drives its
       // project. Watched from the moment the service loads, which is before it
       // can hold an assistant, so nothing is missed by not loading it here.
@@ -986,8 +1076,7 @@ function installDetachedAssistantAdoption(): () => void {
       return () => {
         cancelWatch();
         offRegistry();
-        offLease?.();
-        offLease = null;
+        offDriveTarget();
         offDetached?.();
       };
     },

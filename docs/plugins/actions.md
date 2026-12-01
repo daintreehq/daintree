@@ -38,7 +38,7 @@ An argument shown as `name?` is optional. Argument names come from each action's
 | `agent.interpreter` | Launch Open Interpreter | safe | `focusPolicy?`, `location?`, `spawnedBy?` |
 | `agent.kimi` | Launch Kimi Code | safe | `focusPolicy?`, `location?`, `spawnedBy?` |
 | `agent.kiro` | Launch Kiro | safe | `focusPolicy?`, `location?`, `spawnedBy?` |
-| `agent.launch` | Launch agent | safe | `agentId`, `accountId?`, `activateDockOnCreate?`, `agentLaunchFlags?`, `cwd?`, `env?`, `excludeFromPersistence?`, `focusPolicy?`, `force?`, `handback?`, `interactive?`, `location?`, `model?`, `name?`, `notify?`, `presetId?`, `prompt?`, `removeOnExit?`, `replyLines?`, `requestedId?`, `spawnedBy?`, `systemPrompt?`, `waitForReply?`, `waitSeconds?`, `worktreeId?` |
+| `agent.launch` | Launch agent | safe | `agentId`, `accountId?`, `activateDockOnCreate?`, `agentLaunchFlags?`, `cwd?`, `env?`, `excludeFromPersistence?`, `focusPolicy?`, `force?`, `handback?`, `holdOnRestart?`, `interactive?`, `location?`, `model?`, `name?`, `notify?`, `presetId?`, `prompt?`, `removeOnExit?`, `replyLines?`, `requestedId?`, `spawnedBy?`, `systemPrompt?`, `waitForReply?`, `waitSeconds?`, `worktreeId?` |
 | `agent.listAccounts` | List agent accounts | safe | `agentId`, `worktreeId?` |
 | `agent.listAvailable` | List available agents | safe | — |
 | `agent.listModels` | List agent models | safe | `agentId?` |
@@ -254,6 +254,7 @@ An argument shown as `name?` is optional. Argument names come from each action's
 | `help.newSessionWithAgent` | New assistant session with agent | safe | `agentId`, `prompt?` |
 | `help.openCommandsFolder` | Open assistant commands folder | safe | — |
 | `help.replaceGlobalAssistant` | Replace global assistant | safe | `agentId`, `prompt`, `terminalId?` |
+| `help.resumeGlobalConversation` | Resume earlier global assistant conversation | safe | `agentSessionId`, `slot?` |
 | `help.resumePastSession` | Resume past assistant session | safe | `agentId`, `sessionId`, `slot?` |
 | `help.shortcuts` | Keyboard shortcuts | safe | — |
 | `help.shortcutsAlt` | Keyboard shortcuts (Alt) | safe | — |

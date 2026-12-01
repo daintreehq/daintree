@@ -227,12 +227,18 @@ export interface WorkspaceDispatchOptions {
    */
   actionsListWalk?: boolean;
   /**
-   * This machine's global Assistant made the call, through `host.call` into
-   * the bound project (#18153), so the view tells an action's handler so.
-   * Sent to a local view only, and set by main from the relay's own lane,
+   * A global Assistant made the call, through `host.call` into the bound
+   * project: this machine's (#18153), or another machine's reaching one of
+   * this host's plugin actions (#18255). The view tells the action's handler
+   * so. Sent to a local view only, and set by main from the relay's own lane,
    * never from a call's arguments.
    */
   callerOrigin?: "global-assistant";
+  /**
+   * Asked as a person's approval is about to run the action (#18255): why it
+   * may no longer, or null. Set by the bridge itself, never by a caller.
+   */
+  approvalCheck?: () => Error | null;
   /**
    * Another machine is timing this call and didn't say for how long (#14989):
    * a host too old to say, dispatching into the view this Shell drives it
@@ -269,6 +275,24 @@ export interface WorkspaceDispatchOptions {
      * while no view shows it, and never while another machine drives it.
      */
     local?: true;
+    /**
+     * One of the plugin actions that opted into `assistantReach`, for a global
+     * Assistant (#18153, #18255): it runs only in this machine's own view of
+     * the project, where its dialog is asked, never while another machine
+     * drives it, and never without a view.
+     */
+    pluginAction?: true;
+    /**
+     * This host's consent to the requesting machine's assistants, read again
+     * before a person's approval of a plugin action runs it (#18255).
+     */
+    stillAccepted?: () => boolean;
+    /**
+     * Whether the caller still waits on this call, read before a person's
+     * approval of a plugin action runs it (#18255): a call it cancelled or
+     * stopped waiting on runs nothing.
+     */
+    callLive?: () => boolean;
     /**
      * Asks the person at the requesting Shell, in its own window, about this
      * one call when no view here can (#13501). Absent, an unapproved
@@ -805,7 +829,7 @@ export const MCP_SERVER_INSTRUCTIONS = [
 
   "Call only listed tools. `actions.search` finds one by intent and `actions.getSchema` gives its arguments; neither widens access.",
 
-  "Resolve worktree and terminal ids before scoped actions. A send returns once queued, not when the work is done. From an agent pane or the assistant, pass `notify: true` and end your turn: Daintree types the result into your prompt. Otherwise wait with `terminal.waitUntilIdle`, never a polling loop, and read `idleReason` before an irreversible step.",
+  "Resolve worktree and terminal ids before scoped actions. A send returns once accepted, not when the work is done. From an agent pane or the assistant, pass `notify: true` and end your turn: Daintree types the result into your prompt. Otherwise wait with `terminal.waitUntilIdle`, never a polling loop, and read `idleReason` before an irreversible step.",
 
   "In-app sessions run the `core` or `full` tool set; `external` is its own allowlist. A call outside yours returns `TIER_NOT_PERMITTED`, or from an agent pane asks the user; `USER_REJECTED` means they declined. Retry a `retriable: false` only after something changes.",
 ].join("\n\n");
@@ -1124,7 +1148,7 @@ export const PROMPT_DEFINITIONS: readonly PromptDefinition[] = [
         "4. **Act on `agentState`** for non-working terminals:",
         "   - `completed` — agent finished its task; record the result and dispatch the next step.",
         "   - `exited` — agent process exited; surface to the user, the terminal won't recover on its own.",
-        '   - `waiting` — agent paused, likely needing input. `waitingReason` distinguishes `"prompt"` (no more specific reason was detected — usually an empty input prompt, but it is also the fallback when nothing matched, so confirm against output before driving it), `"question"` (agent is asking the user something — verify before auto-replying), `"approval"` (a trust, permission or approval dialog is waiting on a choice — answer it only within authority the user already gave and say that you did, otherwise surface the agent, the question and the directory to the user; read the dialog first, because a command send types text and then presses Enter, and a stray Enter or guessed key lands in whatever comes next), and `"error"` (agent stopped after a blocking error such as auth/rate limit/network — input alone may not unblock it; surface to the user when unsure).',
+        '   - `waiting` — agent paused, likely needing input. `waitingReason` distinguishes `"prompt"` (no more specific reason was detected — usually an empty input prompt, but it is also the fallback when nothing matched, so confirm against output before driving it), `"question"` (agent is asking the user something — verify before auto-replying), `"approval"` (a permission or approval dialog is waiting on a choice — answer it only within authority the user already gave and say that you did, otherwise surface the agent, the question and the directory to the user; read the dialog first, because a command send types text and then presses Enter, and a stray Enter or guessed key lands in whatever comes next; `approvalKind: "trust"` beside it marks the CLI\'s own folder-trust prompt: trusting the folder the user asked you to launch in is inside their authority, any other folder goes to them with the agent and its directory), and `"error"` (agent stopped after a blocking error such as auth/rate limit/network — input alone may not unblock it; surface to the user when unsure).',
         "   - `idle` — agent is settling between subtasks; skip and re-poll.",
         "   - `null` — no agent attached or unknown state; treat as still busy.",
         "5. **Cross-check stuck state with `includeOutput`.** The state cache is a heuristic, not ground truth — `ActivityMonitor` can pin a finished agent at `working`. **If `agentState` for a given terminal hasn't transitioned across roughly 3 polling rounds, set `includeOutput` on the next round to verify against actual terminal text.** A short scrollback tail is usually enough to tell a stuck FSM from a genuinely working agent. The same call fills `lastOutputChangeAt` — when the visible screen last changed, ignoring recognized spinner/timer redraws — so compare it across rounds: an advancing value means the screen is still moving. It is absent when no change was observed, which is unknown rather than stalled, and it is NOT a hang verdict: quiet reasoning leaves the screen just as still as a frozen agent, so read the tail before acting on it.",
@@ -1181,7 +1205,7 @@ export const PROMPT_DEFINITIONS: readonly PromptDefinition[] = [
         "      /* surface to user */ break;",
         '    case "waiting":',
         '      /* t.waitingReason: "prompt" → also the fallback when nothing matched, so confirm against output; "question" → verify against scrollback, then act or ask; */',
-        '      /* "approval" → read the dialog; answer only within the user\'s authority and report it, else surface it; "error" → check scrollback, often needs the user */',
+        '      /* "approval" → read the dialog; answer only within the user\'s authority and report it, else surface it (approvalKind "trust": a folder-trust prompt; only the requested launch folder is yours to trust); "error" → check scrollback, often needs the user */',
         "      break;",
         "  }",
         "  stuckCount[t.terminalId] = 0;",
@@ -1221,6 +1245,8 @@ export interface PendingRequest<T> {
   onDelegationApproved?: () => void;
   /** Dispatches only: sent with a `confirmationCondition`, so a reported skip is believed (#17917). */
   offeredCondition?: true;
+  /** Dispatches only: {@link WorkspaceDispatchOptions.approvalCheck}, asked as an approval lands. */
+  approvalCheck?: () => Error | null;
 }
 
 /**
@@ -1346,6 +1372,12 @@ export interface McpRelayCaller {
    * from an older Shell, so such a caller is an ordinary assistant here.
    */
   global?: true;
+  /**
+   * This host's consent to other machines' assistants (#18255), read again
+   * when a person's answer to one of their plugin actions is about to run it.
+   * Absent for this machine's own assistants.
+   */
+  stillAccepted?: () => boolean;
   /**
    * Takes the notices this session's calls arm (#13500), for the Shell to
    * type into the run that asked. Absent, a relayed call can't ask for one.

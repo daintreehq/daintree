@@ -10,6 +10,7 @@ import {
   type CloudHostStatus,
   type CloudHostsSnapshot,
   type CloudResourceSummary,
+  type CloudTunnelLookup,
   type CloudWorktreeCleanupOutcome,
   type PluginCloudAccountInfo,
 } from "../../../shared/types/cloudHosts.js";
@@ -79,6 +80,10 @@ export class CloudHosts {
     return this.lifecycle.create(request);
   }
 
+  findTunnel(providerId: unknown): Promise<CloudTunnelLookup | null> {
+    return this.lifecycle.findTunnel(providerId);
+  }
+
   /**
    * Creates a machine for a worktree on this device, marked for it in the
    * create's first write, with the worktree waiting to open on the new host
@@ -133,6 +138,23 @@ export class CloudHosts {
 
   retryCreate(hostId: unknown): Promise<void> {
     return this.lifecycle.retryCreate(hostId);
+  }
+
+  chooseOffer(
+    hostId: unknown,
+    orderId: unknown,
+    offerId: unknown,
+    hourlyDollars: unknown
+  ): Promise<void> {
+    return this.lifecycle.chooseOffer(hostId, orderId, offerId, hourlyDollars);
+  }
+
+  cancelOrder(hostId: unknown, orderId: unknown): Promise<void> {
+    return this.lifecycle.cancelOrder(hostId, orderId);
+  }
+
+  refreshOffers(hostId: unknown, orderId: unknown): Promise<void> {
+    return this.lifecycle.refreshOffers(hostId, orderId);
   }
 
   refreshHost(hostId: unknown): Promise<void> {

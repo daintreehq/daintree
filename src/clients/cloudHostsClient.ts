@@ -9,6 +9,7 @@ import type {
   CloudCredentialValues,
   CloudHostsSnapshot,
   CloudResourceSummary,
+  CloudTunnelLookup,
   CloudWorktreeCleanupOutcome,
   CloudWorktreeCleanupRequest,
   CloudWorktreeRef,
@@ -53,6 +54,9 @@ export const cloudHostsClient = {
     window.electron.cloudHosts.getCatalog({ accountId, refresh }),
   listResources: (accountId: string): Promise<CloudResourceSummary[]> =>
     window.electron.cloudHosts.listResources({ accountId }),
+  /** Whether the provider's tunnel command is on this device's PATH; null when it needs none. */
+  findTunnel: (providerId: string): Promise<CloudTunnelLookup | null> =>
+    window.electron.cloudHosts.findTunnel({ providerId }),
   createHost: (request: CloudHostCreateRequest): Promise<{ hostId: string }> =>
     window.electron.cloudHosts.createHost(request),
   /** A machine marked as created for a worktree on this device. */
@@ -67,6 +71,24 @@ export const cloudHostsClient = {
   stopHost: (hostId: string): Promise<void> => window.electron.cloudHosts.stopHost({ hostId }),
   retryCreate: (hostId: string): Promise<void> =>
     window.electron.cloudHosts.retryCreate({ hostId }),
+  /**
+   * Lease one of the order's offers at the rate the person saw; the create then carries on
+   * as any other. Refused, leaving the order open, when that offer has gone or been
+   * requoted, or the order is no longer the one shown.
+   */
+  chooseOffer: (
+    hostId: string,
+    orderId: string,
+    offerId: string,
+    hourlyDollars: number
+  ): Promise<void> =>
+    window.electron.cloudHosts.chooseOffer({ hostId, orderId, offerId, hourlyDollars }),
+  /** Close the order. One of its offers leased meanwhile is kept: the snapshot says which happened. */
+  cancelOrder: (hostId: string, orderId: string): Promise<void> =>
+    window.electron.cloudHosts.cancelOrder({ hostId, orderId }),
+  /** Read the order's offers again now, rather than at the next refresh. */
+  refreshOffers: (hostId: string, orderId: string): Promise<void> =>
+    window.electron.cloudHosts.refreshOffers({ hostId, orderId }),
   refreshHost: (hostId: string): Promise<void> =>
     window.electron.cloudHosts.refreshHost({ hostId }),
   deleteMachine: (hostId: string, resourceId: string | null): Promise<void> =>

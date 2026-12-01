@@ -66,6 +66,8 @@ import type { ViewlessActionRequest, ViewlessDeps } from "./ViewlessActionExecut
 import { recordViewlessTerminal } from "./projectStateAuthoring.js";
 import { countProjectPanels } from "./viewlessTerminals.js";
 import { readProjectWorktrees } from "./viewlessWorktrees.js";
+import { isClaudeForkFlag } from "../assistants/forkedConversation.js";
+import { usesOwnCodexHome } from "../codex/codexLaunchHome.js";
 import {
   AgentLaunchArgsSchema,
   AgentListAccountsArgsSchema,
@@ -140,13 +142,21 @@ function ownBucket(
  * exactly the presets `agent.launch` accepts (#14139). A source that fails to
  * read makes the read incomplete, and `presetInventory` says which, so a
  * launch never takes an unread preset for a deleted one (#15025).
+ *
+ * `strict` also takes a repository read that skipped one of this agent's
+ * files as incomplete: a resume must not take a lower source's preset for the
+ * same id an unreadable repository file might hold (#18191). A launch keeps
+ * reading past a malformed file, as a view's does.
  */
-async function readPresetSources(
+export async function readPresetSources(
   agentId: string,
   projectPath: string | undefined,
-  deps: ViewlessDeps
+  deps: ViewlessDeps,
+  options: { strict?: boolean } = {}
 ): Promise<{
   settings: AgentSettings | null;
+  /** False when the settings read failed, as against settings that hold nothing yet. */
+  settingsRead: boolean;
   ccrPresets: AgentPreset[] | undefined;
   projectPresets: AgentPreset[] | undefined;
   presetInventory: PresetInventoryState;
@@ -166,7 +176,16 @@ async function readPresetSources(
     projectPath === undefined
       ? Promise.resolve(undefined)
       : deps.agents
-          .getProjectPresets(projectPath)
+          .getProjectPresets(
+            projectPath,
+            options.strict
+              ? {
+                  onUnreadable: (unread) => {
+                    if (unread === agentId) presetInventory.project = false;
+                  },
+                }
+              : undefined
+          )
           .then((byAgent) => ownBucket(byAgent, agentId))
           .catch(() => {
             presetInventory.project = false;
@@ -175,6 +194,7 @@ async function readPresetSources(
   ]);
   return {
     settings,
+    settingsRead,
     ccrPresets,
     projectPresets,
     presetInventory,
@@ -278,7 +298,11 @@ export async function runAgentLaunch(
     );
   }
   const registered = isEffectivelyRegisteredAgent(agentId);
-  if ((args.handback === true || args.notify === true) && agentId !== "terminal" && !registered) {
+  if (
+    (args.handback === true || args.notify === true || args.holdOnRestart === true) &&
+    agentId !== "terminal" &&
+    !registered
+  ) {
     return failure("VALIDATION_ERROR", unknownAgentIdMessage(agentId));
   }
   if (args.handback === true && !registered) {
@@ -291,6 +315,12 @@ export async function runAgentLaunch(
     return failure(
       "VALIDATION_ERROR",
       "notify waits for an agent to stop working, and this id is not a registered agent: a plain shell or panel never reports working or idle. Launch a registered agent, or launch without notify."
+    );
+  }
+  if (args.holdOnRestart === true && !registered) {
+    return failure(
+      "VALIDATION_ERROR",
+      "holdOnRestart keeps an agent from resuming on restart, and this id is not a registered agent: a plain shell or panel has nothing to resume. Launch a registered agent, or launch without holdOnRestart."
     );
   }
 
@@ -467,6 +497,7 @@ export async function runAgentLaunch(
               agentPresetId: plan.preset?.id,
               agentPresetColor: plan.preset?.color,
               originalAgentPresetId: plan.preset?.id,
+              agentAccountId: plan.account?.id,
             }
           : {}),
         ...(handbackCode !== undefined ? { handbackCode } : {}),
@@ -499,6 +530,7 @@ export async function runAgentLaunch(
     agentAccountId: plan.account?.id,
     ...provenance,
     ...(firstPrompt && { firstPrompt }),
+    ...(args.holdOnRestart === true && { holdOnRestart: true as const }),
   };
   const snapshot: PanelSnapshot = {
     id,
@@ -557,6 +589,13 @@ export async function spawnHostAssistant(
      */
     exactResume?: true;
     /**
+     * Reopen that conversation itself, as listed from the agent's default
+     * store (#18169): a fork the person's flags or preset ask for would run
+     * another one, so it is dropped for this launch, and a Codex launch on
+     * another account's home is refused.
+     */
+    exactConversation?: true;
+    /**
      * A schedule's run (#16169): the prompt gets the run's handback
      * instruction, and the spawn handler registers the run from this spawn.
      */
@@ -603,11 +642,15 @@ export async function spawnHostAssistant(
   if (plan.cliDetail && !isAgentLaunchable(plan.cliDetail.state)) return false;
   // The executable a fresh launch found, so a CLI outside the shell's PATH resumes too.
   const registryCommand = getEffectiveAgentConfig(agentId)?.command;
+  const launchFlags =
+    spec.resumeAgentSessionId && spec.exactConversation && agentId === "claude"
+      ? plan.launchFlags?.filter((flag) => !isClaudeForkFlag(flag))
+      : plan.launchFlags;
   const resumed = spec.resumeAgentSessionId
     ? buildResumeCommand(
         agentId,
         spec.resumeAgentSessionId,
-        plan.launchFlags,
+        launchFlags,
         registryCommand !== undefined
           ? resolveAgentLaunchBaseCommandFor(
               registryCommand,
@@ -624,6 +667,17 @@ export async function spawnHostAssistant(
     return null;
   });
   const env = mergeTerminalLaunchEnv(layers?.global, layers?.project, plan.env);
+  // That conversation was listed from Codex's default home (#18169): a launch
+  // whose home is another account's holds no such thread, and its failed
+  // resume would leave a shell running in the conversation's place.
+  if (
+    spec.resumeAgentSessionId &&
+    spec.exactConversation &&
+    agentId === "codex" &&
+    !usesOwnCodexHome(env)
+  ) {
+    return false;
+  }
   try {
     await deps.invoke<string>(project.id, CHANNELS.TERMINAL_SPAWN, [
       {
@@ -638,12 +692,13 @@ export async function spawnHostAssistant(
         command: resumed ?? plan.command,
         ...(env !== undefined ? { env } : {}),
         launchAgentId: agentId,
-        agentLaunchFlags: plan.launchFlags,
+        agentLaunchFlags: launchFlags,
         agentSessionId: spec.resumeAgentSessionId ?? plan.assignedSessionId,
         ...(spec.resumeAgentSessionId && spec.exactResume ? { exactResume: true } : {}),
         agentPresetId: plan.preset?.id,
         agentPresetColor: plan.preset?.color,
         originalAgentPresetId: plan.preset?.id,
+        agentAccountId: plan.account?.id,
         ...(handbackCode !== undefined ? { handbackCode } : {}),
         ...(spec.scheduledRun !== undefined ? { scheduledRun: spec.scheduledRun } : {}),
       },

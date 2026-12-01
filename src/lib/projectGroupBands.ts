@@ -29,3 +29,24 @@ export function sortProjectGroups(groups: readonly ProjectGroup[]): ProjectGroup
     (a, b) => a.position - b.position || a.createdAt - b.createdAt || a.id.localeCompare(b.id)
   );
 }
+
+/** Which groups a move steps among: those the switcher shows, or every one. */
+export type GroupMoveScope = "shown" | "all";
+
+/**
+ * The index of the group a move up (-1) or down (+1) swaps with, or -1 when
+ * there is none: the nearest group the switcher shows, or for `"all"` the
+ * nearest group at all.
+ */
+export function neighbourIndex(
+  groups: readonly ProjectGroup[],
+  from: number,
+  delta: -1 | 1,
+  among: GroupMoveScope = "shown"
+): number {
+  if (from === -1) return -1;
+  for (let i = from + delta; i >= 0 && i < groups.length; i += delta) {
+    if (among === "all" || !groups[i]!.hidden) return i;
+  }
+  return -1;
+}

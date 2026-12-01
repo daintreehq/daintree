@@ -134,7 +134,7 @@ import type {
 } from "../../shared/types/processes.js";
 import type { TerminalSnapshot } from "./PtyManager.js";
 import type { AgentStateChangeTrigger } from "../types/index.js";
-import type { AgentState, AgentId, WaitingReason } from "../../shared/types/agent.js";
+import type { AgentState, AgentId, ApprovalKind, WaitingReason } from "../../shared/types/agent.js";
 import type {
   PanelKind,
   PanelTitleMode,
@@ -183,9 +183,13 @@ interface TerminalInfoResponse {
   ptyRows?: number;
   agentState?: AgentState;
   waitingReason?: WaitingReason;
+  /** Which selector an `approval` wait shows, when the screen named it (#18170). */
+  approvalKind?: ApprovalKind;
   lastStateChange?: number;
   /** Its agent run hasn't been observed waiting at its prompt or a question yet (#18014). */
   promptUnseen?: true;
+  /** Working, with a menu over its turn that would take a typed line (#18167). */
+  workingDialogVisible?: true;
   /** Last visible-content change, ignoring spinner and timer redraws (#12428). */
   lastOutputChangeAt?: number;
   lastInputTime?: number;
@@ -235,6 +239,7 @@ interface TerminalInfoResponse {
   agentPresetId?: string;
   agentPresetColor?: string;
   originalAgentPresetId?: string;
+  agentAccountId?: string;
   fallbackChainIndex?: number;
   /** Set once on first runtime agent detection; never cleared. Sticky across agent exit/re-enter within session. */
   everDetectedAgent?: boolean;
@@ -3177,9 +3182,17 @@ export class PtyClient extends EventEmitter {
     return promise.catch(() => false);
   }
 
-  /** Arm or disarm reporting the terminal's settled Codex stop (#17909). */
-  setCodexLimitContinue(id: string, armed: boolean): void {
-    this.shardForTerminal(id).send({ type: "set-codex-limit-continue", id, armed });
+  /**
+   * Arm or disarm reporting the terminal's settled Codex stop (#17909);
+   * `restoreIdentity` names the stop saved before a cold restart (#18193).
+   */
+  setCodexLimitContinue(id: string, armed: boolean, restoreIdentity?: string | null): void {
+    this.shardForTerminal(id).send({
+      type: "set-codex-limit-continue",
+      id,
+      armed,
+      ...(restoreIdentity !== undefined && { restoreIdentity }),
+    });
   }
 
   /**

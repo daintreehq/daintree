@@ -21,7 +21,9 @@ import {
 import { FormRow } from "@/components/Worktree/views/WorktreeFormLayout";
 import type { CloudHostCreateRequest } from "@shared/types/cloudHosts";
 import {
+  DELETE_ONLY_LOSS,
   formatHourly,
+  isDeleteOnly,
   lifetimeLabel,
   lifetimeSentence,
   machineSpecLabel,
@@ -55,8 +57,7 @@ export function useNewMachineChoice(
       : (form.catalogError ??
         (form.currentCatalog === null
           ? "Reading the machine sizes…"
-          : (form.provisioningProblem ??
-            (form.chosenType?.available ? null : "Choose a machine size."))));
+          : (form.provisioningProblem ?? form.sizeProblem)));
   const machine = () => {
     const request = form.request("");
     if (!request) return null;
@@ -69,7 +70,7 @@ export function useNewMachineChoice(
 /** What the machine costs and when it stops, in a line: who pays, the hourly price, its lifetime. */
 function reviewLine(choice: CloudMachineAccount, form: CloudMachineForm): string | null {
   const type = form.chosenType;
-  if (!type || !form.currentCatalog) return null;
+  if (!type?.available || !form.currentCatalog) return null;
   const { account, provider } = choice;
   const payer =
     account.billingScope.kind === "personal"
@@ -87,13 +88,14 @@ function reviewLine(choice: CloudMachineAccount, form: CloudMachineForm): string
         : `It stops by itself ${lifetimeLabel(form.lifetimeHours).toLowerCase()} after starting unless it's in use here.`
       : lifetimeSentence(
           lifetimeModel,
-          form.lifetimeHours === null ? null : form.lifetimeHours * 3600
+          form.lifetimeHours === null ? null : form.lifetimeHours * 3600,
+          provider
         )
-    : providerStopSentence(lifetimeModel, provider.name);
+    : providerStopSentence(lifetimeModel, provider.name, provider.stopMode);
   return [
     `Billed to ${payer} on ${provider.name}${price}.`,
     lifetime,
-    stoppedBillingSentence(provider),
+    isDeleteOnly(provider) ? DELETE_ONLY_LOSS : stoppedBillingSentence(provider),
   ]
     .filter(Boolean)
     .join(" ");
@@ -155,9 +157,9 @@ export function NewMachineRows({
         label="Size"
         htmlFor="worktree-machine-size"
         hint={
-          form.provisioningProblem ? (
+          (form.provisioningProblem ?? form.sizeProblem) ? (
             <p className={hintClass} data-testid="worktree-machine-problem">
-              {form.provisioningProblem}
+              {form.provisioningProblem ?? form.sizeProblem}
             </p>
           ) : (
             review && (
@@ -187,7 +189,7 @@ export function NewMachineRows({
             value={form.machineType ?? ""}
             // Typeahead on the closed trigger can land on an unavailable size; it isn't taken.
             onValueChange={(id) => {
-              if (catalog.machineTypes.some((type) => type.id === id && type.available)) {
+              if (form.machineTypes.some((type) => type.id === id && type.available)) {
                 form.setMachineType(id);
               }
             }}
@@ -202,7 +204,7 @@ export function NewMachineRows({
               <SelectValue placeholder="Choose a size" />
             </SelectTrigger>
             <SelectContent>
-              {catalog.machineTypes.map((type) => (
+              {form.machineTypes.map((type) => (
                 <SelectItem
                   key={type.id}
                   value={type.id}

@@ -1,10 +1,17 @@
-import type { AgentState, AgentStateChangeTrigger, AgentId, WaitingReason } from "./agent.js";
+import type {
+  AgentState,
+  AgentStateChangeTrigger,
+  AgentId,
+  ApprovalKind,
+  WaitingReason,
+} from "./agent.js";
 import type { TerminalCheckResult } from "./checkResult.js";
 import type { TerminalHandback } from "./handback.js";
 import type { BrowserHistory } from "./browser.js";
 import type { GitStatus, GitDiffSide, DiffChangeSetEntry } from "./git.js";
 import type { ScheduledRunRef } from "./scheduledRunRef.js";
 import type { UpdateInstalledObservation } from "./ipc/agent.js";
+import type { TerminalAgentObservation, TerminalRestoreProvenance } from "./restoreProvenance.js";
 import {
   BUILT_IN_PANEL_KINDS,
   panelKindIsDockable,
@@ -526,6 +533,11 @@ export type RestoreRecoveryReason =
   | "resume-deferred"
   /** The plugin that launched the pane asked for it to be held (#14017). */
   | "held-by-plugin"
+  /**
+   * Held by a hold no plugin set (#18178): its launch asked for one, or the
+   * Assistant session that launched it did later.
+   */
+  | "held-on-restart"
   /** The app was killed with this pane's agent running (#14382); see {@link PanelRestoreRecovery.hostEnd}. */
   | "host-ended-uncleanly";
 
@@ -544,41 +556,11 @@ export interface PanelHostEnd {
   missedBeats?: number;
 }
 
-/**
- * What restore did with a pane it rebuilt from its saved snapshot (#14017): ran
- * the agent's resume command, started it without its conversation (a plain
- * shell always comes back this way), or held it. The route restore chose, not
- * a claim that the CLI reopened anything.
- */
-export type TerminalRestoreDisposition = "resume" | "fresh" | "held";
-
-/**
- * An agent state Daintree's detector reported for a pane, and when that state
- * began (#14017). Only what the host observed: never the renderer's
- * `directing` overlay or an optimistic guess made before the host confirmed.
- */
-export interface TerminalAgentObservation {
-  agentState: AgentState;
-  /** Epoch ms; absent only on a snapshot saved before observations were kept. */
-  at?: number;
-}
-
-/**
- * How the pane's current process, or its hold, came from restore (#14017).
- * Absent on a pane restore never rebuilt, and cleared once the pane is
- * restarted. Persisted, so a pane held across several restarts keeps the
- * last state Daintree saw before the first of them.
- */
-export interface TerminalRestoreProvenance {
-  /** When restore rebuilt the pane from its snapshot (epoch ms). */
-  at: number;
-  disposition: TerminalRestoreDisposition;
-  /**
-   * The last agent state observed for the pane before this restore. What the
-   * screen last showed, never a verdict on whether the run had finished.
-   */
-  lastSeen?: TerminalAgentObservation;
-}
+export type {
+  TerminalAgentObservation,
+  TerminalRestoreDisposition,
+  TerminalRestoreProvenance,
+} from "./restoreProvenance.js";
 
 /**
  * A terminal's Scratchpad (#12835): throwaway Markdown notes that belong to the
@@ -674,6 +656,8 @@ export interface PtyPanelData extends BasePanelData {
   stateChangeConfidence?: number;
   /** Why the agent is waiting (only meaningful while agentState is "waiting") */
   waitingReason?: WaitingReason;
+  /** Which selector an `approval` wait shows, when the screen named it (#18170). */
+  approvalKind?: ApprovalKind;
   /** Error code or message from agent state transitions (e.g., "ECONNRESET", "EPIPE") */
   error?: string;
   /** Extracted session cost in dollars from the last completed agent run */
@@ -988,8 +972,9 @@ export interface PtyPanelData extends BasePanelData {
    */
   launchedByPluginId?: string;
   /**
-   * The launching plugin asked restore to hold this pane rather than start it,
-   * whatever "Resume agents after restart" says (#14017). Cleared when the user
+   * Restore holds this pane rather than start it, whatever "Resume agents
+   * after restart" says: the launching plugin asked (#14017), or the launch or
+   * the Assistant session that launched it did (#18178). Cleared when the user
    * starts the pane from a hold. Persisted.
    */
   holdOnRestart?: true;
@@ -1439,6 +1424,7 @@ export interface TerminalInstance {
   stateChangeTrigger?: AgentStateChangeTrigger;
   stateChangeConfidence?: number;
   waitingReason?: WaitingReason;
+  approvalKind?: ApprovalKind;
   /** Error code or message from agent state transitions (e.g., "ECONNRESET", "EPIPE") */
   error?: string;
   /** Extracted session cost in dollars from the last completed agent run */

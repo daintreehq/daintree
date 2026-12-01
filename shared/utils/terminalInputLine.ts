@@ -417,6 +417,21 @@ export interface InputLineObservation {
   marked: string;
 }
 
+/**
+ * Everything typed in the input box of `serialized`, uncut (#18300), or null
+ * when the box can't be found or holds nothing typed. Rows the box wrapped
+ * onto are joined with a newline and lose their indent, so this is the text
+ * as drawn, not the bytes that produced it.
+ */
+export function readTypedComposer(
+  serialized: string,
+  rule: AgentInputSuggestionConfig | undefined
+): string | null {
+  const reading = read(serialized, rule);
+  if (reading.inputLine.state !== "typed" || reading.box === null) return null;
+  return boxText(reading.box, (cell) => !reading.styled.has(cell));
+}
+
 /** Read the input box of `serialized` by `rule`; with no rule the box reads as `unknown`. */
 export function observeInputLine(
   serialized: string,

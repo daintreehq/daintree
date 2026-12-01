@@ -1,4 +1,3 @@
-// @vitest-environment jsdom
 import { describe, expect, it } from "vitest";
 import type { PanelInstance, PtyPanelData } from "@shared/types/panel";
 import type { WorktreeSnapshot } from "@shared/types";

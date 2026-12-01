@@ -35,6 +35,11 @@ const stream = vi.hoisted(() => ({
 const dispatchAction = vi.hoisted(() => vi.fn(() => Promise.resolve({ ok: true })));
 
 vi.mock("@/services/ActionService", () => ({ actionService: { dispatch: dispatchAction } }));
+const copyTerminalId = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/terminalIdCopy", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/terminalIdCopy")>()),
+  copyTerminalId,
+}));
 vi.mock("@/clients/agentDefaultsClient", () => ({ agentDefaultsClient: { set: vi.fn() } }));
 vi.mock("@/hooks/useHostConnection", () => ({ getViewHostId: () => host.id }));
 vi.mock("@/store/canopyStore", () => ({
@@ -96,8 +101,42 @@ vi.mock("@/components/Terminal/HybridInputBar", () => ({
   },
 }));
 
+/** The palette as the pane mounts it: the session it lists, and a pick of one row. */
+vi.mock("../HelpPastSessionsPalette", () => ({
+  HelpPastSessionsPalette: ({
+    global,
+  }: {
+    global?: {
+      slot: number;
+      onPick: (session: {
+        agentId: "claude";
+        sessionId: string;
+        title: string;
+        updatedAt: number;
+      }) => void;
+    };
+  }) => (
+    <button
+      type="button"
+      data-testid="earlier-palette"
+      data-slot={String(global?.slot)}
+      onClick={() =>
+        global?.onPick({
+          agentId: "claude",
+          sessionId: "conv-a",
+          title: "Planning the release",
+          updatedAt: 1,
+        })
+      }
+    />
+  ),
+}));
+
 const { GlobalAssistantPane } = await import("../GlobalAssistantPane");
 const { useHelpPanelStore } = await import("@/store/helpPanelStore");
+const { usePaletteStore } = await import("@/store/paletteStore");
+const { useGlobalAssistantResumeConfirmStore } =
+  await import("@/store/globalAssistantResumeConfirmStore");
 const { usePluginContextMenuItemsStore, _resetPluginContextMenuItemsStoreForTest } =
   await import("@/store/pluginContextMenuItemsStore");
 
@@ -114,6 +153,7 @@ function viewOf(patch: Partial<GlobalAssistantView> = {}): GlobalAssistantView {
     phase: "absent",
     pinnedAgentId: null,
     coordinating: false,
+    keepRunning: false,
     occupied: false,
     generation: 0,
     agentId: null,
@@ -162,6 +202,9 @@ function makeHelp(initial: GlobalAssistantView, attachmentId: string) {
       throw new Error("no new session in this test");
     }),
     setGlobalAssistantCoordinator: vi.fn(async (): Promise<GlobalAssistantView[]> => []),
+    setGlobalAssistantKeepRunning: vi.fn(async (keep: boolean): Promise<GlobalAssistantView> =>
+      running({ keepRunning: keep })
+    ),
     onGlobalAssistantChanged: vi.fn((callback: (state: GlobalAssistantView) => void) => {
       listeners.add(callback);
       return () => listeners.delete(callback);
@@ -1240,9 +1283,9 @@ describe("GlobalAssistantPane (#14454)", () => {
     const rows = (menu: HTMLElement) =>
       Array.from(menu.querySelectorAll('[role="menuitem"]')).map((row) => row.textContent);
     const structure = (menu: HTMLElement) =>
-      Array.from(menu.querySelectorAll('[role="menuitem"], [role="separator"]')).map((el) =>
-        el.getAttribute("role") === "separator" ? "—" : el.textContent
-      );
+      Array.from(
+        menu.querySelectorAll('[role="menuitem"], [role="menuitemcheckbox"], [role="separator"]')
+      ).map((el) => (el.getAttribute("role") === "separator" ? "—" : el.textContent));
     const closeMenu = async (menu: HTMLElement) => {
       fireEvent.click(within(menu).getByRole("menuitem", { name: "Open docs" }));
       await waitFor(() => expect(screen.queryByRole("menu")).toBeNull());
@@ -1262,13 +1305,22 @@ describe("GlobalAssistantPane (#14454)", () => {
       installHelp(running({ inputOwner: "a1", inputEpoch: 3 }));
       renderPane();
       await flush();
+      copyTerminalId.mockClear();
+      fireEvent.click(within(await openMenu()).getByTestId("help-global-copy-id"));
+      expect(copyTerminalId).toHaveBeenCalledExactlyOnceWith("g1");
+      await waitFor(() => expect(screen.queryByRole("menu")).toBeNull());
+
       const menu = await openMenu();
       expect(structure(menu)).toEqual([
         "Clear conversation",
         "—",
+        "Resume an earlier conversation…",
+        "Copy terminal ID…g1",
         "Open docs",
         "—",
         "Hand this run on…",
+        "—",
+        "Keep running across restarts",
         "—",
         "Stop global assistant",
       ]);
@@ -1313,6 +1365,7 @@ describe("GlobalAssistantPane (#14454)", () => {
       await flush();
       expect(rows(await openMenu())).toEqual([
         "Clear conversation",
+        "Resume an earlier conversation…",
         "Open docs",
         "Stop global assistant",
       ]);
@@ -1332,9 +1385,114 @@ describe("GlobalAssistantPane (#14454)", () => {
       await flush();
       expect(rows(await openMenu())).toEqual([
         "Clear conversation",
+        "Resume an earlier conversation…",
         "Open docs",
         "Stop global assistant",
       ]);
+    });
+  });
+
+  describe("an earlier conversation (#18169)", () => {
+    const openMenu = async () => {
+      fireEvent.pointerDown(screen.getByTestId("help-global-more"), { button: 0, ctrlKey: false });
+      return screen.findByRole("menu");
+    };
+    const earlierItem = () => screen.queryByTestId("help-global-resume-earlier");
+
+    beforeEach(() => {
+      useGlobalAssistantResumeConfirmStore.setState({ current: null, requestSeq: 0 });
+    });
+
+    afterEach(() => {
+      act(() => usePaletteStore.getState().closePalette("global-assistant-sessions"));
+    });
+
+    it("opens the session's own list and asks about the one picked, as the run was shown", async () => {
+      installHelp(running({ generation: 7, inputOwner: "a1", inputEpoch: 3 }));
+      const resumeGlobalAssistantConversation = vi.fn();
+      Object.assign(help, { resumeGlobalAssistantConversation });
+      renderPane();
+      await flush();
+
+      await openMenu();
+      fireEvent.click(screen.getByRole("menuitem", { name: "Resume an earlier conversation…" }));
+      expect(usePaletteStore.getState().activePaletteId).toBe("global-assistant-sessions");
+      const palette = await screen.findByTestId("earlier-palette");
+      expect(palette.getAttribute("data-slot")).toBe("0");
+      fireEvent.click(palette);
+
+      expect(useGlobalAssistantResumeConfirmStore.getState().current).toMatchObject({
+        slot: 0,
+        agentId: "claude",
+        agentSessionId: "conv-a",
+        title: "Planning the release",
+        expected: { generation: 7, phase: "running" },
+        pluginName: null,
+        namesSession: false,
+      });
+      // Only the dialog's answer reopens it.
+      expect(resumeGlobalAssistantConversation).not.toHaveBeenCalled();
+    });
+
+    it("puts the list away, asking nothing, once the run it was opened on is replaced", async () => {
+      installHelp(running({ generation: 7, inputOwner: "a1", inputEpoch: 3 }));
+      renderPane();
+      await flush();
+      await openMenu();
+      fireEvent.click(screen.getByRole("menuitem", { name: "Resume an earlier conversation…" }));
+      const palette = await screen.findByTestId("earlier-palette");
+
+      // Restarted from another window: a successor the pane never showed.
+      push(running({ generation: 8, inputOwner: "a1", inputEpoch: 3 }));
+      await flush();
+      expect(usePaletteStore.getState().activePaletteId).toBeNull();
+      fireEvent.click(palette);
+      expect(useGlobalAssistantResumeConfirmStore.getState().current).toBeNull();
+    });
+
+    it("puts the list away when the pane is hidden", async () => {
+      installHelp(running({ inputOwner: "a1", inputEpoch: 3 }));
+      const { rerenderVisible } = renderPane();
+      await flush();
+      await openMenu();
+      fireEvent.click(screen.getByRole("menuitem", { name: "Resume an earlier conversation…" }));
+      expect(usePaletteStore.getState().activePaletteId).toBe("global-assistant-sessions");
+
+      rerenderVisible(false);
+      await flush();
+      expect(usePaletteStore.getState().activePaletteId).toBeNull();
+    });
+
+    it("is offered while the first session keeps nothing running, but not while one starts", async () => {
+      installHelp(viewOf());
+      renderPane();
+      await flush();
+      await openMenu();
+      expect(earlierItem()).not.toBeNull();
+      fireEvent.pointerDown(screen.getByTestId("help-global-more"), { button: 0, ctrlKey: false });
+
+      push(viewOf({ phase: "launching", occupied: true, agentId: "claude" }));
+      await openMenu();
+      expect(earlierItem()).toBeNull();
+    });
+
+    it("isn't offered for an agent whose conversations can't be listed", async () => {
+      installHelp(running({ agentId: "antigravity", inputOwner: "a1", inputEpoch: 3 }));
+      renderPane();
+      await flush();
+      await openMenu();
+      await screen.findByText("Open docs");
+      expect(earlierItem()).toBeNull();
+    });
+
+    it("isn't offered in a window bound to another host", async () => {
+      host.id = "studio-02";
+      installHelp(running());
+      renderPane();
+      await flush();
+      await openMenu();
+      await screen.findByText("Open docs");
+      expect(earlierItem()).toBeNull();
     });
   });
 
@@ -1429,6 +1587,83 @@ describe("GlobalAssistantPane (#14454)", () => {
       fireEvent.click(await screen.findByRole("button", { name: "Stop session 2" }));
       await flush();
       expect(help.discardGlobalAssistant).toHaveBeenCalledWith(3, 1, true);
+    });
+
+    it("copies another session's terminal id from its tab without switching to it (#18308)", async () => {
+      copyTerminalId.mockClear();
+      installHelp(running());
+      help.listGlobalAssistantSessions.mockResolvedValue([
+        running(),
+        second({ subject: { ...subject, terminalId: "global-term-0123456789" } }),
+      ]);
+      renderPane();
+      await flush();
+
+      fireEvent.contextMenu(screen.getAllByRole("tab")[1]!);
+      const copy = await screen.findByTestId("help-global-copy-id-1");
+      expect(copy.textContent).toContain("…456789");
+      fireEvent.click(copy);
+      expect(copyTerminalId).toHaveBeenCalledExactlyOnceWith("global-term-0123456789");
+      await flush();
+      expect(useHelpPanelStore.getState().globalSlot).toBe(0);
+
+      // The tab on screen offers its own run, not the other's.
+      copyTerminalId.mockClear();
+      fireEvent.contextMenu(screen.getAllByRole("tab")[0]!);
+      fireEvent.click(await screen.findByTestId("help-global-copy-id-0"));
+      expect(copyTerminalId).toHaveBeenCalledExactlyOnceWith("g1");
+    });
+
+    it("offers no copy on the tab of a session that isn't running (#18308)", async () => {
+      installHelp(running());
+      help.listGlobalAssistantSessions.mockResolvedValue([
+        running(),
+        // A launch that already names its terminal still has no run to address.
+        second({ phase: "launching" }),
+      ]);
+      renderPane();
+      await flush();
+
+      fireEvent.contextMenu(screen.getAllByRole("tab")[1]!);
+      await flush();
+      expect(screen.queryByTestId("help-global-copy-id-1")).toBeNull();
+    });
+
+    it("keeps the session on screen running across restarts from its menu, checked as main holds it (#18177)", async () => {
+      installHelp(running());
+      renderPane();
+      await flush();
+
+      openMenu();
+      const toggle = await screen.findByRole("menuitemcheckbox", {
+        name: "Keep running across restarts",
+      });
+      expect(toggle.getAttribute("aria-checked")).toBe("false");
+      fireEvent.click(toggle);
+      await flush();
+      expect(help.setGlobalAssistantKeepRunning).toHaveBeenCalledExactlyOnceWith(true, 0);
+
+      // Another window turning it off is heard here too.
+      push(running({ keepRunning: false }));
+      push(running({ keepRunning: true }));
+      openMenu();
+      expect(
+        (
+          await screen.findByRole("menuitemcheckbox", { name: "Keep running across restarts" })
+        ).getAttribute("aria-checked")
+      ).toBe("true");
+    });
+
+    it("offers no keep-running choice for a session nobody is using (#18177)", async () => {
+      installHelp(viewOf());
+      renderPane();
+      await flush();
+
+      openMenu();
+      await screen.findByText("Open docs");
+      expect(
+        screen.queryByRole("menuitemcheckbox", { name: "Keep running across restarts" })
+      ).toBeNull();
     });
 
     it("marks the session that coordinates and hands coordination over from either menu (#18143)", async () => {

@@ -17,6 +17,7 @@ import { createCommandStreamTransport, type StreamCommandChild } from "./command
 import { sshExecutable } from "./sshExecutable.js";
 import { defaultSshConfigRoots, sshConfigStamp } from "./sshConfig.js";
 import { isValidSshTarget } from "../../../shared/utils/sshTarget.js";
+import { isProxyClosedEarly } from "../../../shared/utils/sshRefusal.js";
 import {
   HostModeOffError,
   SshAccessError,
@@ -298,6 +299,26 @@ export function sshCommonArgs(controlPath: string, controlPersist = "10m"): stri
 }
 
 /**
+ * One command on a connection of its own that shares no master and leaves
+ * none behind: for a login used once (root through a cloud provider's
+ * tunnel), so nothing has to close a master for it afterwards.
+ */
+export function sshOneShotArgs(): string[] {
+  return [
+    ...OWN_COMMAND_ARGS,
+    "-o",
+    "BatchMode=yes",
+    ...CONNECT_TIMEOUT,
+    ...KEEPALIVE,
+    ...NO_FORWARDING,
+    "-o",
+    "ControlMaster=no",
+    "-o",
+    "ControlPath=none",
+  ];
+}
+
+/**
  * A sign-in may wait on a person: behind a ProxyJump the host's banner only
  * arrives once the jump host has its answer, so the banner wait (which
  * ConnectTimeout also bounds) is unbounded there; Cancel ends it.
@@ -336,17 +357,7 @@ export function buildSignInArgs(target: string, controlPath: string, persist = "
   return [...sshMasterArgs(controlPath, persist, true), "--", target, PROBE_COMMAND];
 }
 
-/**
- * What ssh says when a ProxyJump or ProxyCommand hop closed the connection
- * before the host's banner arrived. On a call that may start a master
- * (ControlPersist), ssh sends that hop's stderr to /dev/null, so a jump host
- * that refused the login says nothing more than this.
- */
-const PROXY_CLOSED_EARLY = /Connection closed by UNKNOWN port 65535/;
-
-export function isProxyClosedEarly(stderr: string | null | undefined): boolean {
-  return PROXY_CLOSED_EARLY.test(stderr ?? "");
-}
+export { isProxyClosedEarly };
 
 /** The lines the ssh in front adds once a hop gave up, which would push the hop's own words out of a short tail. */
 const PROXY_CLOSED_LINE =

@@ -17,10 +17,15 @@ import type {
   CloudCredentialValues,
   CloudHostsSnapshot,
   CloudResourceSummary,
+  CloudTunnelLookup,
   CloudWorktreeCleanupOutcome,
   CloudWorktreeCleanupRequest,
   CloudWorktreeRef,
 } from "../../../shared/types/cloudHosts.js";
+import type {
+  CloudOfferChoiceRequest,
+  CloudOrderRequest,
+} from "../../../shared/types/ipc/cloudHosts.js";
 
 const EMPTY_SNAPSHOT: CloudHostsSnapshot = { providers: [], accounts: [], hosts: [] };
 
@@ -153,6 +158,12 @@ export const cloudHostsNamespace = defineIpcNamespace({
       async (payload: { accountId: string }): Promise<CloudResourceSummary[]> =>
         requireRemoteService("cloudHosts").listResources(field(payload, "accountId"))
     ),
+    // This device's PATH, whatever host the asking window shows: the tunnel runs here.
+    findTunnel: op(
+      CLOUD_HOSTS_METHOD_CHANNELS.findTunnel,
+      async (payload: { providerId: string }): Promise<CloudTunnelLookup | null> =>
+        requireRemoteService("cloudHosts").findTunnel(field(payload, "providerId"))
+    ),
     createHost: op(
       CLOUD_HOSTS_METHOD_CHANNELS.createHost,
       async (payload: CloudHostCreateRequest): Promise<{ hostId: string }> =>
@@ -195,6 +206,34 @@ export const cloudHostsNamespace = defineIpcNamespace({
       CLOUD_HOSTS_METHOD_CHANNELS.retryCreate,
       async (payload: { hostId: string }): Promise<void> =>
         requireRemoteService("cloudHosts").retryCreate(field(payload, "hostId"))
+    ),
+    // The person's choice of offer on the order their create placed: the only path that leases one.
+    chooseOffer: op(
+      CLOUD_HOSTS_METHOD_CHANNELS.chooseOffer,
+      async (payload: CloudOfferChoiceRequest): Promise<void> =>
+        requireRemoteService("cloudHosts").chooseOffer(
+          field(payload, "hostId"),
+          field(payload, "orderId"),
+          field(payload, "offerId"),
+          field(payload, "hourlyDollars")
+        )
+    ),
+    // Names the order the view showed, so a stale view never closes a later one.
+    cancelOrder: op(
+      CLOUD_HOSTS_METHOD_CHANNELS.cancelOrder,
+      async (payload: CloudOrderRequest): Promise<void> =>
+        requireRemoteService("cloudHosts").cancelOrder(
+          field(payload, "hostId"),
+          field(payload, "orderId")
+        )
+    ),
+    refreshOffers: op(
+      CLOUD_HOSTS_METHOD_CHANNELS.refreshOffers,
+      async (payload: CloudOrderRequest): Promise<void> =>
+        requireRemoteService("cloudHosts").refreshOffers(
+          field(payload, "hostId"),
+          field(payload, "orderId")
+        )
     ),
     refreshHost: op(
       CLOUD_HOSTS_METHOD_CHANNELS.refreshHost,

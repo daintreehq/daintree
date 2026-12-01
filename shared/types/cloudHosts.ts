@@ -149,6 +149,14 @@ export interface CloudSshTunnelCommand {
   args: string[];
   /** Where the person gets the command; https only. */
   installUrl: string;
+  /**
+   * The line that installs the command, for the person to run on this device
+   * themselves: "npm install -g agent37". One line, typed into a terminal but
+   * never run by Daintree.
+   */
+  installCommand?: string;
+  /** The line that signs the command in on this device, run the same way: "agent37 ssh setup". */
+  signInCommand?: string;
 }
 
 /** Whether a create takes a value: never, when the person chooses to, or always. */
@@ -229,6 +237,21 @@ export interface CloudProviderInfo {
   /** What connecting an account asks for, in order. */
   credentialFields: CloudCredentialField[];
   capabilities: CloudProviderCapabilities;
+  /**
+   * `delete-only`: its machines can't stop and start again, so Delete is the
+   * only way one ends (closing an Akash lease destroys the container and its
+   * disk). Absent: a stop keeps what `capabilities.persistence` says, and the
+   * machine starts again. Only a built-in declares it; the field lives here
+   * rather than in `capabilities` because a plugin's manifest declares those.
+   */
+  stopMode?: "delete-only";
+  /**
+   * `offers`: a create places an order, bidders answer it with offers, and
+   * the machine is leased from the one the person chooses, so its price is
+   * known only then. Absent: a create is one request, priced from the
+   * catalog. Only a built-in declares it.
+   */
+  createMode?: "offers";
   /** Null when this platform's Shell can use the provider; otherwise why not. */
   unsupportedReason: string | null;
   /** Present for a plugin's provider: the plugin behind it, and whether the person has agreed to it. */
@@ -349,6 +372,11 @@ export interface CloudMachineType {
   available: boolean;
   /** Why it isn't available, in the provider's words. */
   reason: string | null;
+  /**
+   * The location ids it can be created in, as an image's are: absent or null
+   * for every location, [] for none. A list needs a location named.
+   */
+  locations?: string[] | null;
 }
 
 /** The three things a create may name beyond its size, in the order a person picks them. */
@@ -415,13 +443,48 @@ export type CloudHostProvisioning = Record<
   CloudProvisioningPick | null
 >;
 
-/** Whether an image or network can be used in a location; a location-bound one needs a location. */
+/** Whether a size, image or network can be used in a location; a location-bound one needs a location. */
 export function cloudChoiceFitsLocation(
-  choice: CloudProvisioningChoice,
+  choice: { readonly locations?: readonly string[] | null },
   location: string | null
 ): boolean {
-  if (choice.locations === null) return true;
+  if (choice.locations === null || choice.locations === undefined) return true;
   return location !== null && choice.locations.includes(location);
+}
+
+/**
+ * A location list as it arrives as data. A constraint that doesn't read
+ * narrows, never widens: anything but a list, null or nothing ties it to none.
+ */
+export function cloudLocationsFrom(value: unknown): string[] | null {
+  if (value === null || value === undefined) return null;
+  if (!Array.isArray(value)) return [];
+  return value.filter((location): location is string => typeof location === "string");
+}
+
+/**
+ * Why a size can't be created in the location chosen, in words for its row
+ * and for a create's refusal; null when it can. `options` is the catalog's
+ * location dimension, for the words.
+ */
+export function cloudMachineTypeLocationReason(
+  type: Pick<CloudMachineType, "locations">,
+  options: CloudProvisioningOptions | null,
+  location: string | null
+): string | null {
+  if (cloudChoiceFitsLocation(type, location)) return null;
+  const noun = cloudProvisioningNoun(options?.label ?? "Location");
+  const labelOf = (id: string) => options?.choices.find((choice) => choice.id === id)?.label ?? id;
+  const offered = type.locations ?? [];
+  if (offered.length === 0) return `not offered in any ${noun}`;
+  if (location !== null) return `not offered in ${labelOf(location)}`;
+  // Only what the account can pick: a location it can't would be no way out.
+  const usable = options
+    ? offered.filter((id) => options.choices.some((choice) => choice.id === id && choice.available))
+    : offered;
+  return usable.length > 0
+    ? `choose ${usable.map(labelOf).join(" or ")} to use it`
+    : `not offered in any ${noun} this account can use`;
 }
 
 /** A dimension's name inside a sentence: "region", "AMI". */
@@ -475,6 +538,61 @@ export interface CloudResourceSummary {
   restricted: boolean;
   /** Stopped because the provider slept it on idle. */
   asleep: boolean;
+}
+
+/**
+ * An order an offer-based create placed (`createMode: "offers"`), by the
+ * provider's own id for it, opaque to Daintree.
+ */
+export interface CloudCreateOrder {
+  id: string;
+}
+
+/** Who made an offer on an order, as the provider reports them. */
+export interface CloudOfferBidder {
+  /** The provider's own id for the bidder (an Akash provider address), opaque to Daintree; stable across orders. */
+  id: string;
+  name: string;
+  /** Where it runs, in the provider's words; null when it declares none. */
+  region: string | null;
+  /** Its share of recent time online, 0 to 100; absent when the provider doesn't say. */
+  uptimePercent?: number;
+  /** Whether an auditor the provider recognises vouches for it; absent when the provider doesn't say. */
+  audited?: boolean;
+}
+
+/** One offer on an order: a bidder's quote to run the machine, and whether it can be chosen. */
+export type CloudCreateOffer = {
+  /** The provider's own id for it, opaque to Daintree and meaningful only with its order. */
+  id: string;
+  /** The rate it quotes, in dollars per running hour. */
+  hourlyDollars: number;
+  bidder: CloudOfferBidder;
+} & (
+  | { choosable: true; reason: null }
+  | {
+      choosable: false;
+      /** Why not, in words for its row: a bidder outside the account's trusted list, say. */
+      reason: string;
+    }
+);
+
+/**
+ * A create waiting on the person to choose one of its order's offers. Offers
+ * arrive while it waits, so an empty list read early isn't the last word.
+ */
+export interface CloudCreateOfferChoice {
+  kind: "awaiting-offer";
+  order: CloudCreateOrder;
+  /**
+   * When this device began waiting on the choice: it placed the order then,
+   * or found it again after the placement's answer was lost.
+   */
+  waitingSince: number;
+  /** Its offers as last read, those that can't be chosen too; [] before any arrived. */
+  offers: CloudCreateOffer[];
+  /** When the offers were last read; null before the first read. */
+  offersReadAt: number | null;
 }
 
 /** What Daintree is doing to a machine right now, in the user's terms. */
@@ -661,6 +779,11 @@ export interface CloudHostStatus {
   machineType: string | null;
   vcpu: number | null;
   memoryGB: number | null;
+  /**
+   * What it costs per running hour: on a provider that leases offers, the
+   * rate its lease runs at; otherwise its account's list price for the size.
+   * Null when that isn't known, never a guess.
+   */
   hourlyDollars: number | null;
   /** Whether and how its provider stops a machine by itself; null while its provider isn't registered. */
   lifetime: CloudLifetimeModel | null;
@@ -680,6 +803,12 @@ export interface CloudHostStatus {
   lastSnapshotAt: string | null;
   dataExpired: boolean;
   operation: CloudOperation | null;
+  /**
+   * A create waiting on the person's choice, with or without an operation
+   * under way (a restart mid-choice leaves none). Absent or null when there
+   * is none; optional for snapshots from before it.
+   */
+  pendingCreate?: CloudCreateOfferChoice | null;
   lastError: CloudHostError | null;
   /** When the provider was last asked; null when it never answered. */
   observedAt: number | null;
@@ -715,25 +844,46 @@ export interface CloudHostStatus {
    */
   idleTimeFollowsHost?: boolean;
   /**
-   * Whether the host holds the machine awake while it sees work with no
-   * device connected, as this device last heard from it (#17918). Absent or
-   * null for a provider with no such hold.
+   * The link the host sends requests through while it sees work with no
+   * device connected, as this device last heard from it (#17918), and what
+   * this device saw of them (#17976). Absent or null for a provider with no
+   * such link.
    */
   keepAwake?: CloudKeepAwake | null;
 }
 
 /**
- * `held`: the host said it holds a link that keeps the machine awake while
- * it sees work until `expiresAt`, when this device last asked at
+ * `held`: the host said it holds a link it sends requests through while it
+ * sees work until `expiresAt`, when this device last asked at
  * `confirmedAt`; `reached` once it said a request through that link reached
  * it. `expired`: the last one it said it held has run out. `none`: it holds
  * none, with why when the host or this device found out; a null problem is
  * nothing handed over yet.
  */
-export type CloudKeepAwake =
+export type CloudKeepAwake = (
   | { kind: "held"; expiresAt: number; confirmedAt: number; reached: boolean }
   | { kind: "expired"; expiredAt: number }
-  | { kind: "none"; problem: string | null };
+  | { kind: "none"; problem: string | null }
+) &
+  CloudKeepAwakeSeen;
+
+/**
+ * What this device saw of the host's requests and the machine's sleeps
+ * (#17976), whatever link the host holds now; each absent while unknown.
+ * Observations only: nothing here says a request kept the machine awake.
+ * `lastRequestAt`: when, as the host last said, a request it sent reached its
+ * listener. `sleep`: the provider reported the machine asleep since
+ * `sleptAt`, after a request last reached the host at `lastRequestAt` as far
+ * as this device knew then; kept until a request reaches the host after it.
+ * `gap`: the host's passes while it saw work stopped for a stretch, or its
+ * clocks jumped, with no sleep reported for it: cause unknown. By the host's
+ * wall clock, so `from` may be after `to` across a clock step back.
+ */
+export interface CloudKeepAwakeSeen {
+  lastRequestAt?: number;
+  sleep?: { sleptAt: number; lastRequestAt: number | null };
+  gap?: { from: number; to: number };
+}
 
 /**
  * `stops`: this device stops the machine with the provider's normal stop once
@@ -765,6 +915,21 @@ export interface CloudHostCreateRequest {
    * against the account's catalog as sent, never filled in.
    */
   provisioning?: CloudProvisioningSelection;
+  /**
+   * Turn on the host's MCP server on its first connection, so the person's
+   * assistant can run tools there (#18187). Asked once, never again after.
+   */
+  mcpServerOnConnect?: boolean;
+}
+
+/**
+ * Whether a provider's tunnel command is on this device's PATH, looked for
+ * before a create. Found says only that it is installed there, never that it
+ * is signed in.
+ */
+export interface CloudTunnelLookup {
+  command: string;
+  found: boolean;
 }
 
 /**
@@ -790,6 +955,8 @@ export interface CloudHostImportRequest {
   accountId: string;
   resourceId: string;
   name: string;
+  /** As {@link CloudHostCreateRequest.mcpServerOnConnect}. */
+  mcpServerOnConnect?: boolean;
 }
 
 export interface CloudAccountAddRequest {

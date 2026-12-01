@@ -1,4 +1,3 @@
-// @vitest-environment jsdom
 // Introspecting a generated JSON Schema means narrowing `unknown` records at
 // every step; same trade-off (and same waiver) as agentLaunchOutputSchema.
 /* eslint-disable @typescript-eslint/no-unsafe-type-assertion */

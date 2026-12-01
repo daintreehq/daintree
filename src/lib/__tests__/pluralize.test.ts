@@ -17,6 +17,12 @@ describe("pluralize", () => {
     expect(pluralize(12345, "line")).toBe(`${(12345).toLocaleString()} lines`);
     expect(pluralize(12345, "line")).not.toBe("12345 lines");
   });
+
+  it("keeps bigint limits exact", () => {
+    const limit = 12345678901234567890n;
+    expect(pluralize(1n, "item")).toBe("1 item");
+    expect(pluralize(limit, "item")).toBe(`${limit.toLocaleString()} items`);
+  });
 });
 
 describe("pluralNoun", () => {

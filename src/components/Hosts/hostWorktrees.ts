@@ -73,10 +73,13 @@ function requestHostWorktrees(hostId: HostId, now: number): void {
       failed: result === null,
     });
   };
-  list({ hostId }).then(settle, (error: unknown) => {
-    logWarn("[Hosts] Couldn't list another host's worktrees", { error });
-    settle(null);
-  });
+  list({ hostId }).then(
+    (report) => settle(report.entries),
+    (error: unknown) => {
+      logWarn("[Hosts] Couldn't list another host's worktrees", { error });
+      settle(null);
+    }
+  );
 }
 
 const NO_LISTINGS: ReadonlyMap<HostId, HostWorktreeListing> = new Map();

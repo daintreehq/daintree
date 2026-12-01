@@ -33,6 +33,8 @@ let tooltip: typeof import("../tooltip");
 let loader: typeof import("../radix-loader");
 
 beforeEach(async () => {
+  (globalThis as { __DAINTREE_DEFER_RADIX_IN_TEST__?: boolean }).__DAINTREE_DEFER_RADIX_IN_TEST__ =
+    true;
   gate.reset();
   vi.resetModules();
   rtl = await import("@testing-library/react");
@@ -42,6 +44,8 @@ beforeEach(async () => {
 });
 
 afterEach(() => {
+  delete (globalThis as { __DAINTREE_DEFER_RADIX_IN_TEST__?: boolean })
+    .__DAINTREE_DEFER_RADIX_IN_TEST__;
   rtl.cleanup();
   gate.state.release();
 });

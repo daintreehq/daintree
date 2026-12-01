@@ -638,6 +638,109 @@ describe("WorkspaceClient multi-process manager", () => {
     });
   });
 
+  describe("project host state for remote views (#18293)", () => {
+    const A = path.resolve("/project-a");
+
+    function recordStates() {
+      const states: Array<{ projectPath: string; state: string }> = [];
+      client.on("project-host-state", (e: { projectPath: string; state: string }) =>
+        states.push({ projectPath: e.projectPath, state: e.state })
+      );
+      return states;
+    }
+
+    it("announces a give-up and holds it for late readers until the reload lands", async () => {
+      const loadA = client.loadProject("/project-a", 1);
+      await readyAndResolveLoad(0);
+      await loadA;
+      const loadB = client.loadProject("/project-b", 2);
+      await readyAndResolveLoad(1);
+      await loadB;
+      const states = recordStates();
+
+      h(0).emit("host-recovering", 1);
+      h(0).emit("host-crash", 1);
+      expect(states).toEqual([
+        { projectPath: A, state: "recovering" },
+        { projectPath: A, state: "fatal" },
+      ]);
+      expect(client.getHostDownState("/project-a")).toBe("fatal");
+      expect(client.getHostDownState("/project-b")).toBeUndefined();
+
+      h(0).manualRestart();
+      await tick();
+      const reloadReq = h(0).getLastRequest()!;
+      expect(reloadReq.type).toBe("load-project");
+      // Still down until the replacement has the project loaded again.
+      expect(states.at(-1)?.state).toBe("fatal");
+      expect(client.getHostDownState("/project-a")).toBe("fatal");
+
+      const order: string[] = [];
+      client.on("host-restarted", () => order.push("host-restarted"));
+      client.on("project-host-state", () => order.push("project-host-state"));
+      h(0).resolveRequest(reloadReq.requestId);
+      await tick();
+      expect(states.at(-1)).toEqual({ projectPath: A, state: "ready" });
+      // The re-broker on host-restarted runs before views are told to refetch.
+      expect(order).toEqual(["host-restarted", "project-host-state"]);
+      expect(client.getHostDownState("/project-a")).toBeUndefined();
+    });
+
+    it("keeps the project down when the restart's reload fails", async () => {
+      const load = client.loadProject("/project-a", 1);
+      await readyAndResolveLoad(0);
+      await load;
+      const states = recordStates();
+
+      h(0).emit("host-recovering", 1);
+      h(0).emit("restarted");
+      await tick();
+      h(0).rejectRequest(h(0).getLastRequest()!.requestId, new Error("reload failed"));
+      await tick();
+      expect(states.map((s) => s.state)).toEqual(["recovering"]);
+      expect(client.getHostDownState("/project-a")).toBe("recovering");
+    });
+
+    it("announces a freshly spawned host for its project, so a view that saw its predecessor fail learns it is back", async () => {
+      const states = recordStates();
+      const load = client.loadProject("/project-a", 1);
+      await readyAndResolveLoad(0);
+      await load;
+      expect(states).toEqual([{ projectPath: A, state: "ready" }]);
+      expect(client.getHostDownState("/project-a")).toBeUndefined();
+    });
+
+    it("reports the project's host loaded only once it has the project, and not while it is down", async () => {
+      const load = client.loadProject("/project-a", 1);
+      expect(client.isProjectHostLoaded("/project-a")).toBe(false);
+      await readyAndResolveLoad(0);
+      await load;
+      expect(client.isProjectHostLoaded("/project-a")).toBe(true);
+
+      h(0).emit("host-recovering", 1);
+      expect(client.isProjectHostLoaded("/project-a")).toBe(false);
+      h(0).emit("restarted");
+      await tick();
+      expect(client.isProjectHostLoaded("/project-a")).toBe(false);
+      h(0).resolveRequest(h(0).getLastRequest()!.requestId);
+      await tick();
+      expect(client.isProjectHostLoaded("/project-a")).toBe(true);
+    });
+
+    it("announces nothing when a host restarts that was never reported down", async () => {
+      const load = client.loadProject("/project-a", 1);
+      await readyAndResolveLoad(0);
+      await load;
+      const states = recordStates();
+
+      h(0).emit("restarted");
+      await tick();
+      h(0).resolveRequest(h(0).getLastRequest()!.requestId);
+      await tick();
+      expect(states).toEqual([]);
+    });
+  });
+
   describe("result-shaped state reads (#12174)", () => {
     const idFor = (p: string) => `id-for-${path.resolve(p)}`;
 

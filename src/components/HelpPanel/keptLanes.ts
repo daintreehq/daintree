@@ -46,6 +46,22 @@ export async function readKeptLanes(workspaceId: string): Promise<KeptLane[] | n
 }
 
 /**
+ * The terminal of a lane whose assistant runs on the host with no view showing it
+ * yet (#18308), or null when nothing runs there or the read fails.
+ */
+export async function peekLiveLaneTerminalId(
+  workspaceId: string,
+  slot: number
+): Promise<string | null> {
+  try {
+    const entry = await window.electron?.help?.peekPendingHibernation?.(workspaceId, slot);
+    return entry?.live === true && entry.terminalId ? entry.terminalId : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
  * Main's kept lanes plus the ones only this view's mirror still holds. A plain
  * launch resumes from the mirror when main has nothing, so those count as kept.
  */

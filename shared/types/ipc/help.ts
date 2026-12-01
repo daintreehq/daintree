@@ -102,6 +102,8 @@ export interface GlobalAssistantState {
    * the person chose.
    */
   coordinating: boolean;
+  /** Whether the person chose to keep it running across restarts (#18177). */
+  keepRunning: boolean;
   /** Bumps with every run, so a panel can tell a new session from the one it showed. */
   generation: number;
   agentId: string | null;
@@ -124,6 +126,26 @@ export interface GlobalAssistantReplacement {
   expected: { generation: number; phase: GlobalAssistantPhase };
   /** The session it replaces, which must still coordinate (#18143); the first when absent. */
   slot?: GlobalAssistantSlot;
+}
+
+/**
+ * A global session's earlier conversations it can reopen (#18169): the past
+ * conversations of the agent it runs, or would start on, read under the global
+ * assistant's own folder, less any either session holds. `agentId` is null,
+ * and nothing is listed, when that agent is unknown or keeps no transcripts
+ * Daintree can read.
+ */
+export interface GlobalAssistantPastSessions extends HelpPastSessionsListing {
+  slot: GlobalAssistantSlot;
+  agentId: string | null;
+}
+
+/** An earlier conversation to reopen in a global session, as the person approved it (#18169). */
+export interface GlobalAssistantConversationResume {
+  slot: GlobalAssistantSlot;
+  agentSessionId: string;
+  /** The session as the person was shown it: one changed since reopens nothing. */
+  expected: { generation: number; phase: GlobalAssistantPhase };
 }
 
 /**

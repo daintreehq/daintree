@@ -6,6 +6,7 @@ import {
   globalStandbyMayRelay,
   isGlobalAssistantId,
   isGlobalAssistantSlot,
+  isGlobalPluginToolOperation,
 } from "../../../shared/config/globalAssistant.js";
 import {
   ASSISTANT_GLOBAL_CLOSE_CONFIRMATION,
@@ -41,6 +42,10 @@ import {
   HOST_SETTINGS_TOOL,
   type HostSettingsArgs,
   type HostSettingsResult,
+  type HostSshHostKeysArgs,
+  type HostSshHostKeysResult,
+  type HostStartAgentSignInArgs,
+  type HostStartAgentSignInResult,
   type HostStatusArgs,
   type HostStatusResult,
   type HostWatchArgs,
@@ -66,6 +71,10 @@ import { HostWatches, type AgentWatchRead, type HostWatchListener } from "./Host
 import type { AssistantPluginNotifications } from "../../services/assistantPluginNotifications.js";
 import type { AgentWaitingListener } from "../metrics/agentWaiting.js";
 import { runHostBringBack } from "./hostBringBack.js";
+import { runHostAgentSignIn } from "./hostAgentSignIn.js";
+import { runHostSshHostKeys } from "./hostSshHostKeys.js";
+import type { HostSshHostKeysService } from "../client/HostSshHostKeysService.js";
+import type { SignInOfferAnswer } from "../canopy/client.js";
 import { runHostStatus } from "./hostStatus.js";
 import { STATUS_READ_TOOL } from "./projectStatusRead.js";
 import { ThrowawaySession } from "./throwawaySession.js";
@@ -87,10 +96,11 @@ import {
   type HostId,
   type HostMetricsSummary,
 } from "../../../shared/types/remoteHosts.js";
-import type {
-  HostCallContext,
-  HostSettingsContext,
-  HostControlRuntimeHandle,
+import {
+  HOST_CONTROL_UNAVAILABLE_MESSAGE,
+  type HostCallContext,
+  type HostSettingsContext,
+  type HostControlRuntimeHandle,
 } from "../../services/mcp-server/hostControlTools.js";
 import type {
   HostInventoryHost,
@@ -147,8 +157,22 @@ import { HOST_ALWAYS_ASKS_ACTION_IDS } from "../client/hostDispatchableActions.j
 import type { McpDelegationOffer } from "../../../shared/types/ipc/mcpServer.js";
 import { createLogger } from "../../utils/logger.js";
 import { isPluginAssistantReachAction } from "../../services/plugin/pluginAssistantReach.js";
+import { isBuiltInActionId } from "../../../shared/utils/builtInActionIds.js";
 
 const logger = createLogger("main:HostCallRuntime");
+
+/** A plugin action id's shape, as `PluginService` registers one. */
+const HOST_PLUGIN_ACTION_ID_RE = /^[a-z0-9][a-z0-9_-]*\.[a-z0-9][a-zA-Z0-9._-]*$/;
+
+/**
+ * Whether a tool id could be one of another host's plugin actions (#18255):
+ * a plugin's `{pluginId}.{actionId}`, which a built-in id never is. Only a
+ * hint: the host's own registry decides, since only it knows what its plugins
+ * offer, and a call sent this way runs nowhere as anything else.
+ */
+function mayNameHostPluginAction(tool: string): boolean {
+  return HOST_PLUGIN_ACTION_ID_RE.test(tool) && !isBuiltInActionId(tool);
+}
 
 /** A summary as `host.list` holds it until every read settles. */
 interface Sampled {
@@ -226,15 +250,25 @@ export interface OpenRun {
   standby?: true;
 }
 
+/**
+ * What a session that answers in no run here lacks (#18164), as observed: its
+ * session ended, it isn't the assistant running in its pane, a window on
+ * another machine holds it, no window of its project here shows it, or its
+ * terminal isn't running.
+ */
+export type HostCallerRefusal =
+  "ended" | "replaced" | "remote-view" | "no-window" | "terminal-down";
+
 export interface HostCallRuntimeDeps {
   /** The lane a live help session was provisioned for; null once it is revoked or ending. */
   getSessionLane(helpSessionId: string): { projectId: string; slot: number } | null;
   /**
    * The run a help session is answering in right now, when it is the running
-   * assistant of its lane in one of this machine's own views; null for a
-   * session its lane replaced, or an assistant a remote Shell's view runs here.
+   * assistant of its lane in one of this machine's own views. Otherwise what
+   * it lacks, such as a session its lane replaced or an assistant a remote
+   * Shell's view runs here; null says only that it has no run.
    */
-  callerRun(helpSessionId: string): OpenRun | null;
+  callerRun(helpSessionId: string): OpenRun | HostCallerRefusal | null;
   /** Read at each call: the client is installed with the database and may come later. */
   client():
     | (Pick<HostControlLinkClient, "relayCall" | "throwawayCall"> &
@@ -275,6 +309,11 @@ export interface HostCallRuntimeDeps {
   ): void;
   hosts(): ObservedHost[];
   /**
+   * Whether a project of this machine has a running Assistant, which hears its
+   * waits instead of a global agent watch naming no project (#18279).
+   */
+  localProjectHasAssistant?(projectId: string): boolean;
+  /**
    * This machine's own projects (#14024): `host.list` names them first, as
    * `local`, and `host.call` reaches them there. Absent, `local` is no host.
    */
@@ -292,6 +331,23 @@ export interface HostCallRuntimeDeps {
    * (#16170), joined by every caller. Absent, `host.bringBack` is unsupported.
    */
   bringBack?(hostId: HostId): Promise<HostBringBackAnswer>;
+  /**
+   * Starts an agent CLI's own sign-in on a connected host in the window
+   * showing the calling assistant, and waits until that window opens it
+   * (#18197). Absent, `host.startAgentSignIn` is unsupported.
+   */
+  startAgentSignIn?(request: {
+    helpSessionId: string;
+    hostId: HostId;
+    hostName: string;
+    agentId: string;
+    signal?: AbortSignal;
+  }): Promise<SignInOfferAnswer>;
+  /**
+   * The Shell's reader of a connected host's SSH host keys (#18258), the one
+   * Settings → Hosts reads through; null or absent, `host.sshHostKeys` is unsupported.
+   */
+  sshHostKeys?(): Pick<HostSshHostKeysService, "read"> | null;
   /**
    * Puts a host's question about one of this Shell's relayed calls to the
    * person, in the window of the assistant that made it (#13501), showing the
@@ -369,6 +425,21 @@ export interface HostCallRuntimeDeps {
 const ERROR_MESSAGE = "Hosts can't be reached right now.";
 const NOT_ELIGIBLE_MESSAGE =
   "Only a Daintree Assistant running on this machine can reach its hosts.";
+/**
+ * What a refused caller is told it lacks (#18164), as the check saw it:
+ * fixed words, since refusals reach the audit log.
+ */
+const CALLER_REFUSAL_MESSAGES: Record<HostCallerRefusal, string> = {
+  ended: "This assistant session is ending or was revoked, so it can't call host tools.",
+  replaced:
+    "This session isn't the assistant running in its pane right now, so it can't call host tools.",
+  "remote-view":
+    "This assistant is attached to a window on another machine, so it can't call this machine's host tools.",
+  "no-window":
+    "This assistant isn't attached to a window of its project on this machine, which host tools need. Retry once it is.",
+  "terminal-down":
+    "Daintree sees no running terminal for this assistant, so it can't call host tools.",
+};
 
 /**
  * Calls whose notices this Shell still waits for (#13500). Past this a call
@@ -719,6 +790,13 @@ function notCoordinatingDetail(slot: number): string {
     : "This global assistant session";
   return `${name} isn't coordinating, so it acts on no worker: the other session leads the work, and holds what this one launched before. Nothing was sent. It can still read with ${[...GLOBAL_STANDBY_TOOLS].join(", ")}. The person can hand coordination to it from the Assistant panel.`;
 }
+/** Why a global assistant session that isn't coordinating starts no sign-in (#18197). */
+function notCoordinatingSignInDetail(slot: number): string {
+  const name = isGlobalAssistantSlot(slot)
+    ? `Global assistant session ${globalAssistantSessionNumber(slot)}`
+    : "This global assistant session";
+  return `${name} isn't coordinating, so it starts nothing on hosts and no sign-in was started. The person can hand coordination to it from the Assistant panel.`;
+}
 const CALL_AMBIGUOUS_DETAIL =
   "No answer came back, so the call may have reached the host and run. Resend it under this callId, which never runs it twice.";
 const CALL_NOT_SENT_DETAIL =
@@ -801,9 +879,12 @@ const RELAY_REFUSAL_DETAILS: Record<
     detail:
       "The host has no project with that id. Nothing was run. The host list names its projects.",
   },
+  // A relay session that failed to open, or a refusal this build doesn't know, answers the
+  // same, so the server is something to check.
   "server-off": {
     code: "unsupported",
-    detail: "The host's Daintree MCP server is off, so it can't run tools. Nothing was run.",
+    detail:
+      "Nothing was run: the host didn't take the call. Check that its Daintree MCP server is on: Settings → Integrations → MCP server on that host.",
   },
 };
 
@@ -818,7 +899,8 @@ const LOCAL_REFUSAL_DETAILS: Partial<
   },
   "server-off": {
     code: "unsupported",
-    detail: "This machine's Daintree MCP server is off, so it can't run tools. Nothing was run.",
+    detail:
+      "Nothing was run: this machine didn't take the call. Check that its Daintree MCP server is on: Settings → Integrations → MCP server on this machine.",
   },
 };
 
@@ -1078,10 +1160,12 @@ export class HostCallRuntime implements HostControlRuntimeHandle {
   /** Each host's latest read of the agents it lists, for those launches: when it started, and its end while out. */
   private readonly launchedAgentReads = new Map<HostId, { at: number; end: (() => void) | null }>();
   /**
-   * Hosts each help session asked to hold a message for a worker (#16187), so
-   * its end reaches them: a held message is never typed after it.
+   * Hosts each help session asked to hold a message for a worker (#16187), or
+   * reached a project's plugin agent tools on (#18256), so its end reaches
+   * them: a held message is never typed after it, and a plugin grant there
+   * goes with it.
    */
-  private readonly heldSendHosts = new Map<string, Set<HostId>>();
+  private readonly sessionEndHosts = new Map<string, Set<HostId>>();
   /**
    * Each global session's acting calls in flight, stopped together when
    * coordination leaves it (#18143). Made at its first such call and dropped
@@ -1137,6 +1221,9 @@ export class HostCallRuntime implements HostControlRuntimeHandle {
       // A global session standing by is never handed work its coordinator should get (#18143).
       mayTakeWork: (run) => this.caller(run.sessionId)?.standby !== true,
       ...(deps.local ? { localName: () => deps.local!.name() } : {}),
+      ...(deps.localProjectHasAssistant
+        ? { localProjectHasAssistant: deps.localProjectHasAssistant }
+        : {}),
       ...(deps.queueNotice ? { queueNotice: deps.queueNotice } : {}),
       now: () => this.now(),
       clock: () => this.clock(),
@@ -1144,10 +1231,28 @@ export class HostCallRuntime implements HostControlRuntimeHandle {
     });
   }
 
+  /** The run a calling session answers in, or the fixed words on what it lacks. */
+  private callerOrRefusal(helpSessionId: string): { run: OpenRun } | { refusal: string } {
+    if (this.disposed) return { refusal: HOST_CONTROL_UNAVAILABLE_MESSAGE };
+    const found = this.deps.callerRun(helpSessionId);
+    if (found === null) return { refusal: NOT_ELIGIBLE_MESSAGE };
+    return typeof found === "string" ? { refusal: CALLER_REFUSAL_MESSAGES[found] } : { run: found };
+  }
+
   /** The run a calling session answers in, when it may reach hosts at all. */
   private caller(helpSessionId: string): OpenRun | null {
-    if (this.disposed) return null;
-    return this.deps.callerRun(helpSessionId);
+    const found = this.callerOrRefusal(helpSessionId);
+    return "run" in found ? found.run : null;
+  }
+
+  /**
+   * Why this session can't call the host tools right now, in fixed words;
+   * null when it can (#18164). The same check every call makes, asked before
+   * its arguments are read, so a caller that can't call learns that first.
+   */
+  callerRefusal(helpSessionId: string): string | null {
+    const found = this.callerOrRefusal(helpSessionId);
+    return "refusal" in found ? found.refusal : null;
   }
 
   /**
@@ -1862,11 +1967,11 @@ export class HostCallRuntime implements HostControlRuntimeHandle {
     this.standDowns.delete(helpSessionId);
     const session = this.throwawaySessions.get(helpSessionId);
     this.throwawaySessions.delete(helpSessionId);
-    const held = this.heldSendHosts.get(helpSessionId);
-    this.heldSendHosts.delete(helpSessionId);
+    const held = this.sessionEndHosts.get(helpSessionId);
+    this.sessionEndHosts.delete(helpSessionId);
     const client = this.deps.client();
     if ((session === undefined && held === undefined) || !client?.throwawayRelease) return;
-    // The release says the session ended; a host drops its held messages on it too.
+    // The release says the session ended; a host drops its held messages and plugin grants on it too.
     for (const hostId of new Set([...(session?.hosts ?? []), ...(held ?? [])])) {
       void client.throwawayRelease(hostId, { helpSessionId }).catch((error: unknown) => {
         logger.debug("Couldn't release a host's throwaway runs", { hostId, error });
@@ -1905,6 +2010,11 @@ export class HostCallRuntime implements HostControlRuntimeHandle {
     this.hostWatches.endSession(helpSessionId);
   }
 
+  /** What the agent watches `run` armed say of this machine's terminal's wait (#18279). */
+  watchCoversWait(run: OpenRun, terminalId: string, since: number): "told" | "pending" | null {
+    return this.hostWatches.coversWait(run, LOCAL_HOST_ID, terminalId, since);
+  }
+
   /** Forgets every call and notice; calls on hosts are left as they are. */
   dispose(): void {
     this.disposed = true;
@@ -1914,7 +2024,7 @@ export class HostCallRuntime implements HostControlRuntimeHandle {
     this.launchedAgents.clear();
     for (const read of this.launchedAgentReads.values()) read.end?.();
     this.launchedAgentReads.clear();
-    this.heldSendHosts.clear();
+    this.sessionEndHosts.clear();
     this.standDowns.clear();
     this.callsOut.clear();
     this.callsInFlight.clear();
@@ -1996,13 +2106,25 @@ export class HostCallRuntime implements HostControlRuntimeHandle {
         return { ...this.outcomeWith("opted_out", CONTROL_OFF_DETAIL), ...unsent };
       }
       // The global assistant acts only on what it launched or was handed
-      // (#14161), on any host: anything not allowed is refused. On this
-      // machine it also reaches the plugin actions that opted into
-      // `assistantReach` (#18153), as live as the project's own gate reads them.
+      // (#14161), on any host: anything not allowed is refused. It also
+      // reaches the plugin actions that opted into `assistantReach`: on this
+      // machine as live as the project's own gate reads them (#18153), and on
+      // another one as that host's registry says, which only it can (#18255).
+      // It also reaches the project's plugin agent tools through their own two
+      // operations, which the relay on the project's machine answers: this
+      // one's (#18254), or a host's under its own consent and Agent tools
+      // answer (#18256). Their names fit a plugin action's shape, so no host
+      // receives them as one.
+      const pluginAction =
+        isGlobalAssistantId(caller.projectId) &&
+        !globalAssistantMayRelay(args.tool) &&
+        !isGlobalPluginToolOperation(args.tool) &&
+        (local ? isPluginAssistantReachAction(args.tool) : mayNameHostPluginAction(args.tool));
       if (
         isGlobalAssistantId(caller.projectId) &&
         !globalAssistantMayRelay(args.tool) &&
-        !(local && isPluginAssistantReachAction(args.tool))
+        !pluginAction &&
+        !isGlobalPluginToolOperation(args.tool)
       ) {
         return { ...this.outcomeWith("policy_rejected", CALL_GLOBAL_WITHHELD_DETAIL), ...unsent };
       }
@@ -2046,6 +2168,8 @@ export class HostCallRuntime implements HostControlRuntimeHandle {
         runMs,
         // From the runtime's own lane, so no argument the model passes can set or clear it.
         ...(isGlobalAssistantId(caller.projectId) ? { global: true as const } : {}),
+        // Admitted only as a plugin action, so the host runs it only as one.
+        ...(pluginAction ? { pluginAction: true as const } : {}),
         ...(caller.conversationOwnershipId !== undefined
           ? { conversationId: caller.conversationOwnershipId }
           : {}),
@@ -2053,12 +2177,17 @@ export class HostCallRuntime implements HostControlRuntimeHandle {
       const noted = resend
         ? NOTHING_NOTED
         : this.noteCall(callId, args.hostId, caller, args.tool, toolArgs);
-      // This machine's own projects hear the session end in process.
-      if (!local && args.tool === "terminal.sendCommandOwned" && toolArgs.whenBusy === "queue") {
-        let hosts = this.heldSendHosts.get(helpSessionId);
+      // This machine's own projects hear the session end in process. A host
+      // is noted before the send, so an answer lost on the way still leaves it told.
+      if (
+        !local &&
+        ((args.tool === "terminal.sendCommandOwned" && toolArgs.whenBusy === "queue") ||
+          isGlobalPluginToolOperation(args.tool))
+      ) {
+        let hosts = this.sessionEndHosts.get(helpSessionId);
         if (hosts === undefined) {
           hosts = new Set();
-          this.heldSendHosts.set(helpSessionId, hosts);
+          this.sessionEndHosts.set(helpSessionId, hosts);
         }
         hosts.add(args.hostId);
       }
@@ -2281,6 +2410,12 @@ export class HostCallRuntime implements HostControlRuntimeHandle {
         noted.notRun();
         return {
           ...this.outcomeWith("rate_limited", CALL_RATE_LIMITED_DETAIL, 1_000),
+          ...unsent,
+        };
+      case "PLUGIN_ACTION_UNSUPPORTED":
+        noted.notRun();
+        return {
+          ...this.outcomeWith("unsupported", pluginActionUnsupportedDetail(host!)),
           ...unsent,
         };
       // Only a link answers it, so only for a host this Shell knows.
@@ -2602,6 +2737,94 @@ export class HostCallRuntime implements HostControlRuntimeHandle {
         args
       )
     );
+  }
+
+  /**
+   * Opens an agent CLI's own sign-in on a connected host in the window showing
+   * the caller (#18197), for a CLI that host reports on the link open now.
+   */
+  startAgentSignIn(
+    helpSessionId: string,
+    args: HostStartAgentSignInArgs,
+    signal?: AbortSignal
+  ): Promise<HostControlOutcome<HostStartAgentSignInResult>> {
+    return this.settle(helpSessionId, async (caller) => {
+      if (caller.standby === true) {
+        return this.outcomeWith("policy_rejected", notCoordinatingSignInDetail(caller.slot));
+      }
+      const start = this.deps.startAgentSignIn;
+      // A global session's offer is withdrawn when coordination leaves it (#18143).
+      const withdrawn = isGlobalAssistantId(caller.projectId)
+        ? this.withStandDown(helpSessionId, signal)
+        : signal;
+      return runHostAgentSignIn(
+        {
+          host: (hostId) => {
+            const host = this.deps.hosts().find((candidate) => candidate.hostId === hostId);
+            if (!host) return null;
+            const connected = host.connection.status === "connected";
+            const name = host.name;
+            // As Settings → Hosts lists them: only what the link open now brought.
+            // None reported yet reads as unknown, as `host.list` reads it.
+            const current =
+              connected && host.summaryFromCurrentLink !== false ? host.summary : null;
+            const clis = current?.agentClis ?? [];
+            return {
+              name,
+              connected,
+              agentIds: clis.length === 0 ? null : clis.map((cli) => cli.agentId),
+            };
+          },
+          controlOn: (hostId) => this.deps.controlEnabled?.(hostId) === true,
+          ...(start
+            ? {
+                offer: (
+                  host: { hostId: HostId; name: string },
+                  agentId: string,
+                  abort?: AbortSignal
+                ) =>
+                  start({
+                    helpSessionId,
+                    hostId: host.hostId,
+                    hostName: host.name,
+                    agentId,
+                    ...(abort ? { signal: abort } : {}),
+                  }),
+              }
+            : {}),
+        },
+        args,
+        withdrawn
+      );
+    });
+  }
+
+  /**
+   * A connected host's SSH host public keys, read there over the link with the
+   * trust that link rests on (#18258). A read: a standby assistant may make it too.
+   */
+  sshHostKeys(
+    helpSessionId: string,
+    args: HostSshHostKeysArgs,
+    signal?: AbortSignal
+  ): Promise<HostControlOutcome<HostSshHostKeysResult>> {
+    return this.settle(helpSessionId, async () => {
+      const reader = this.deps.sshHostKeys?.() ?? null;
+      return runHostSshHostKeys(
+        {
+          hostIds: () => this.deps.hosts().map((host) => host.hostId),
+          controlOn: (hostId) => this.deps.controlEnabled?.(hostId) === true,
+          versionMismatch: (hostId) =>
+            this.deps.hosts().find((host) => host.hostId === hostId)?.connection.status ===
+            "version-mismatch",
+          ...(reader
+            ? { read: (hostId: HostId, abort?: AbortSignal) => reader.read(hostId, abort) }
+            : {}),
+        },
+        args,
+        signal
+      );
+    });
   }
 
   /**
@@ -3091,12 +3314,10 @@ export class HostCallRuntime implements HostControlRuntimeHandle {
     helpSessionId: string,
     work: (caller: OpenRun) => Promise<T>
   ): Promise<HostControlOutcome<T>> {
-    const caller = this.caller(helpSessionId);
-    if (caller === null) {
-      return { ok: false, code: "NOT_ELIGIBLE", message: NOT_ELIGIBLE_MESSAGE };
-    }
+    const caller = this.callerOrRefusal(helpSessionId);
+    if ("refusal" in caller) return { ok: false, code: "NOT_ELIGIBLE", message: caller.refusal };
     try {
-      return { ok: true, value: await work(caller) };
+      return { ok: true, value: await work(caller.run) };
     } catch (error) {
       if (error instanceof RefusalError) {
         return { ok: false, code: error.code, message: error.message };
@@ -3108,6 +3329,10 @@ export class HostCallRuntime implements HostControlRuntimeHandle {
 }
 
 /** A host that can't run relayed calls, named with the version it said it runs. */
+function pluginActionUnsupportedDetail(host: ObservedHost): string {
+  return `${host.name} runs a Daintree that can't run its plugin actions for another machine's global Assistant, so it refused this send before running it. It needs a newer Daintree.`;
+}
+
 function unsupportedCallDetail(host: ObservedHost): string {
   const version = host.connection.status === "connected" ? host.connection.handshake.version : null;
   return version !== null

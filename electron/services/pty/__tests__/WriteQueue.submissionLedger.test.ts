@@ -135,6 +135,84 @@ describe("WriteQueue submission ledger", () => {
       });
     });
 
+    it("keeps what held the Enter on the line's final record, written or not (#18300)", async () => {
+      const h = makeHarness();
+      h.performSubmit.mockImplementation(async (text, ctx) => {
+        if (text === "withdrawn") {
+          ctx.noteEnterHold?.("withdrawn");
+          return;
+        }
+        ctx.markEnterHeld?.(text === "completed" ? "output-during-read" : "selector");
+        if (text === "completed") ctx.markPtyWritten();
+      });
+      const wq = new WriteQueue(h.options);
+
+      wq.submit("held", "tok-held", undefined, () => true);
+      wq.submit(
+        "completed",
+        "tok-completed",
+        undefined,
+        () => true,
+        undefined,
+        undefined,
+        undefined,
+        {}
+      );
+      wq.submit("withdrawn", "tok-withdrawn", undefined, () => true);
+      await vi.runAllTimersAsync();
+
+      expect(wq.getSubmission("tok-held")).toMatchObject({
+        phase: "cancelled",
+        cancelledAt: "enter",
+        enterHeldBy: "selector",
+      });
+      expect(wq.getSubmission("tok-completed")).toEqual({
+        token: "tok-completed",
+        phase: "pty_written",
+        at: expect.any(Number),
+        enterHeldBy: "output-during-read",
+      });
+      // A withdrawal names its cause without making the stop `enter`.
+      expect(wq.getSubmission("tok-withdrawn")).toEqual({
+        token: "tok-withdrawn",
+        phase: "cancelled",
+        at: expect.any(Number),
+        enterHeldBy: "withdrawn",
+      });
+    });
+
+    it("dates a line that may complete a held Enter from when it was queued, not when it ran (#18300)", async () => {
+      const h = makeHarness();
+      h.performSubmit.mockImplementation(async (text) => {
+        if (text === "slow") await new Promise((resolve) => setTimeout(resolve, 7_000));
+      });
+      const wq = new WriteQueue(h.options);
+      const queuedAt = Date.now();
+
+      wq.submit("slow", "tok-0");
+      wq.submit("notice", "tok-1", undefined, () => true, undefined, undefined, undefined, {});
+      await vi.runAllTimersAsync();
+
+      expect(h.performSubmit.mock.calls[1]?.[1]).toMatchObject({
+        completesHeldEnter: { queuedAt },
+      });
+      expect(Date.now() - queuedAt).toBeGreaterThanOrEqual(7_000);
+    });
+
+    it("asks performSubmit to complete a held Enter only for a line that opted in (#18300)", async () => {
+      const h = makeHarness();
+      const wq = new WriteQueue(h.options);
+
+      wq.submit("notice", "tok-1", undefined, () => true, undefined, undefined, undefined, {});
+      wq.submit("exact", "tok-2", undefined, () => true);
+      await vi.runAllTimersAsync();
+
+      expect(h.performSubmit.mock.calls[0]?.[1]).toMatchObject({
+        completesHeldEnter: { queuedAt: expect.any(Number) },
+      });
+      expect(h.performSubmit.mock.calls[1]?.[1]).not.toHaveProperty("completesHeldEnter");
+    });
+
     it("never marks an unguarded submission, nor one whose Enter got out", async () => {
       const h = makeHarness();
       h.performSubmit.mockImplementation(async (text, ctx) => {

@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { Fragment, type ReactElement, type ReactNode } from "react";
 import { Badge } from "@/components/ui/badge";
 import { cn } from "@/lib/utils";
 import { pluralize } from "@/lib/pluralize";
@@ -8,6 +8,11 @@ export interface UnderlineTabItem<T extends string = string> {
   label: string;
   renderIcon?: (isActive: boolean) => ReactNode;
   trailing?: ReactNode;
+  /**
+   * Wraps the tab's own button, for a caller that hangs something on it (a
+   * context menu trigger with `asChild`). The button keeps its role and focus.
+   */
+  wrap?: (tab: ReactElement) => ReactNode;
 }
 
 interface UnderlineTabsProps<T extends string> {
@@ -86,9 +91,8 @@ export function UnderlineTabs<T extends string>({
     >
       {tabs.map((tab) => {
         const isActive = tab.id === activeId;
-        return (
+        const button = (
           <button
-            key={tab.id}
             type="button"
             role="tab"
             id={tabId(tab.id)}
@@ -121,6 +125,7 @@ export function UnderlineTabs<T extends string>({
             )}
           </button>
         );
+        return <Fragment key={tab.id}>{tab.wrap ? tab.wrap(button) : button}</Fragment>;
       })}
     </div>
   );

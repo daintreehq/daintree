@@ -16,6 +16,12 @@ const menuCloseHook = vi.hoisted(() => ({
   current: undefined as ((event: Event) => void) | undefined,
 }));
 
+const copyTerminalId = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/terminalIdCopy", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/terminalIdCopy")>()),
+  copyTerminalId,
+}));
+
 vi.mock("@/components/ui/context-menu", () => {
   const Passthrough = ({ children }: { children?: React.ReactNode }) => <div>{children}</div>;
   const Item = ({
@@ -1526,6 +1532,19 @@ describe("TerminalContextMenu — grouped into submenus (#15526)", () => {
     collectEligibleIds.mockClear();
   });
 
+  it("copies the panel's raw terminal id from beside its info (#18308)", () => {
+    copyTerminalId.mockClear();
+    renderMenu({ ...agentPane, id: "terminal-0123456789abcdef" });
+
+    const row = screen.getByText(
+      (_, node) =>
+        node?.tagName === "BUTTON" && (node.textContent ?? "").startsWith("Copy terminal ID")
+    );
+    expect(row.textContent).toBe("Copy terminal ID…abcdef");
+    fireEvent.click(row);
+    expect(copyTerminalId).toHaveBeenCalledWith("terminal-0123456789abcdef");
+  });
+
   it("keeps an agent pane's top level short, with everyday rows a click away", () => {
     fleetEligible.current = true;
     snapshotState.current = { runs: [{ runId: "panel-1", handBack: {} }] };
@@ -1539,6 +1558,8 @@ describe("TerminalContextMenu — grouped into submenus (#15526)", () => {
       "Send to agent",
       "---",
       "Watch",
+      // A Claude Code pane can be armed like a Codex one (#18192).
+      "Continue when usage limit resets",
       "Fleet ›",
       "When done ›",
       "---",
@@ -1551,6 +1572,7 @@ describe("TerminalContextMenu — grouped into submenus (#15526)", () => {
       "Rename",
       "Duplicate",
       "View terminal info",
+      "Copy terminal ID…anel-1",
       "---",
       "Trash",
       "Kill terminal…",
@@ -1629,7 +1651,9 @@ describe("TerminalContextMenu — grouped into submenus (#15526)", () => {
     renderMenu(agentPane);
 
     const root = level(menuTree());
-    expect(root.indexOf("Watch")).toBe(root.indexOf("Fleet ›") - 1);
+    // Beside its sibling agent toggle, ahead of the Fleet submenu.
+    expect(root.indexOf("Watch")).toBe(root.indexOf("Continue when usage limit resets") - 1);
+    expect(root.indexOf("Watch")).toBe(root.indexOf("Fleet ›") - 2);
     expect(root.filter((row) => row === "Watch")).toHaveLength(1);
     expect(
       screen.getByRole("menuitemcheckbox", { name: "Watch" }).getAttribute("aria-checked")
@@ -1712,12 +1736,27 @@ describe("TerminalContextMenu — grouped into submenus (#15526)", () => {
   });
 
   it.each([
-    ["an agent whose CLI waits on its own", { launchAgentId: "claude", detectedAgentId: "claude" }],
+    ["an agent Daintree can't continue", { launchAgentId: "gemini", detectedAgentId: "gemini" }],
     ["a plain shell", { launchAgentId: undefined, detectedAgentId: undefined }],
     ["a dialog pane", { launchAgentId: "codex", detectedAgentId: "codex", location: "dialog" }],
   ])("offers no Continue when usage limit resets on %s (#17909)", (_name, overrides) => {
     renderMenu({ ...agentPane, ...overrides });
     expect(screen.queryByText("Continue when usage limit resets")).toBeNull();
+  });
+
+  it("offers Continue when usage limit resets on a pane running Claude Code, ahead of any limit (#18192)", () => {
+    // Launched as another agent, with Claude Code running in it now.
+    renderMenu({
+      ...agentPane,
+      title: "Claude",
+      launchAgentId: "gemini",
+      detectedAgentId: "claude",
+    });
+    continueClient.set.mockClear();
+    fireEvent.click(
+      screen.getByRole("menuitemcheckbox", { name: "Continue when usage limit resets" })
+    );
+    expect(continueClient.set.mock.calls).toEqual([["panel-1", true]]);
   });
 
   it("keeps the checked item on a pane armed while Codex ran in it, once Codex has left (#17911)", () => {

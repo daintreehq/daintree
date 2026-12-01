@@ -185,6 +185,10 @@ export const MCP_VIEWLESS_BASE_MANIFEST: readonly ActionManifestEntry[] = [
           type: "string",
           maxLength: 200,
         },
+        holdOnRestart: {
+          description: "Don't resume after a restart; wait to be started. For one-shot work.",
+          type: "boolean",
+        },
         source: {
           oneOf: [
             {
@@ -436,7 +440,8 @@ export const MCP_VIEWLESS_BASE_MANIFEST: readonly ActionManifestEntry[] = [
                     type: ["number", "null"],
                   },
                   resetsAt: {
-                    description: "Epoch ms of the reset it printed, or null.",
+                    description:
+                      "Printed reset in epoch ms or null. At or before now, the window is over.",
                     type: ["number", "null"],
                   },
                   terminalId: {
@@ -458,7 +463,7 @@ export const MCP_VIEWLESS_BASE_MANIFEST: readonly ActionManifestEntry[] = [
                 ],
                 additionalProperties: false,
               },
-              description: "Latest per limit since Daintree started. Empty: none seen.",
+              description: "Latest per limit, if seen.",
             },
           },
           required: ["source", "readings"],
@@ -565,17 +570,17 @@ export const MCP_VIEWLESS_BASE_MANIFEST: readonly ActionManifestEntry[] = [
         worktreeId: {
           type: "string",
           minLength: 1,
-          description: "The worktree the session ran in.",
+          description: "The session's worktree.",
         },
         agentId: {
           type: "string",
           minLength: 1,
-          description: "The session record's `agentId`.",
+          description: "The session's `agentId`.",
         },
         sessionId: {
           type: "string",
           minLength: 1,
-          description: "The session record's `sessionId`, exactly.",
+          description: "The session's `sessionId`, exactly.",
         },
       },
       required: ["worktreeId", "agentId", "sessionId"],
@@ -617,6 +622,10 @@ export const MCP_VIEWLESS_BASE_MANIFEST: readonly ActionManifestEntry[] = [
                 "terminals-unavailable",
                 "panel-limit",
                 "missing-cli",
+                "missing-account",
+                "missing-preset",
+                "settings-unavailable",
+                "no-conversation",
                 "spawn-failed",
                 "cancelled",
                 "not-authorized",
@@ -800,7 +809,7 @@ export const MCP_VIEWLESS_BASE_MANIFEST: readonly ActionManifestEntry[] = [
     category: "help",
     danger: "safe",
     description:
-      "List the other Daintree Assistants running in this project, its vacant slots and the global one. Address one by its terminalId with the agent messaging tools; a send passes its generation.",
+      "List this project's other Assistants, vacant slots and the global one; self is you. Message one by terminalId with its generation.",
     enabled: true,
     id: "assistant.list",
     inputSchema: {
@@ -823,6 +832,23 @@ export const MCP_VIEWLESS_BASE_MANIFEST: readonly ActionManifestEntry[] = [
       properties: {
         projectId: {
           type: "string",
+        },
+        self: {
+          type: "object",
+          properties: {
+            slot: {
+              type: "number",
+            },
+            agentId: {
+              type: "string",
+            },
+            role: {
+              type: "string",
+              enum: ["coordinator", "conversation"],
+            },
+          },
+          required: ["slot", "agentId"],
+          additionalProperties: false,
         },
         assistants: {
           type: "array",
@@ -2730,7 +2756,7 @@ export const MCP_VIEWLESS_BASE_MANIFEST: readonly ActionManifestEntry[] = [
         },
         worktree: {
           description:
-            "Agent you didn't launch: its worktree when asked. unpushedCommits: on no remote at last fetch (null: none yet); changedEntries: changed or untracked paths.",
+            "A closed agent pane's worktree. unpushedCommits: on no remote at last fetch (null: none yet); changedEntries: changed or untracked paths.",
           type: "object",
           properties: {
             kind: {
@@ -2873,6 +2899,11 @@ export const MCP_VIEWLESS_BASE_MANIFEST: readonly ActionManifestEntry[] = [
           type: "string",
           enum: ["prompt", "question", "approval", "error"],
         },
+        approvalKind: {
+          description: "The CLI showed its own folder-trust prompt.",
+          type: "string",
+          const: "trust",
+        },
       },
       required: ["armed", "terminalId"],
       additionalProperties: false,
@@ -2885,7 +2916,7 @@ export const MCP_VIEWLESS_BASE_MANIFEST: readonly ActionManifestEntry[] = [
     category: "terminal",
     danger: "safe",
     description:
-      "Queue text as one submission to a terminal: a shell runs it, an agent panel takes it as its next prompt. Returns once queued, not delivered or run; pass the returned `submissionToken` to a status read to check. Runs with the terminal's privileges.",
+      "Send text as one submission to a terminal: a shell runs it, an agent panel takes it as its next prompt. Returns once accepted, not delivered or run; pass the returned `submissionToken` to a status read to check. Runs with the terminal's privileges.",
     enabled: true,
     id: "terminal.sendCommand",
     inputSchema: {
@@ -3073,6 +3104,36 @@ export const MCP_VIEWLESS_BASE_MANIFEST: readonly ActionManifestEntry[] = [
     name: "terminal.sendKeys",
     requiresArgs: true,
     title: "Press keys in terminal",
+  },
+  {
+    band: "reversible",
+    category: "terminal",
+    danger: "safe",
+    description:
+      "Keep an agent panel this session launched (not a handed one) from resuming on restart, or release it. Held, it waits to be started whatever the resume setting; starting it clears the hold.",
+    enabled: true,
+    id: "terminal.setHoldOnRestartOwned",
+    inputSchema: {
+      $schema: "https://json-schema.org/draft/2020-12/schema",
+      type: "object",
+      properties: {
+        terminalId: {
+          type: "string",
+          minLength: 1,
+          description: "Panel `id` this session launched.",
+        },
+        hold: {
+          type: "boolean",
+          description: "False hands it back to the resume setting.",
+        },
+      },
+      required: ["terminalId", "hold"],
+    },
+    keywords: ["resume", "hold", "finished", "owned"],
+    kind: "command",
+    name: "terminal.setHoldOnRestartOwned",
+    requiresArgs: true,
+    title: "Keep owned agent from resuming",
   },
   {
     band: "reversible",

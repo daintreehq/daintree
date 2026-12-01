@@ -56,6 +56,7 @@ import {
   runTerminalInterrupt,
   runTerminalList,
   runTerminalSendKeys,
+  runTerminalSetHoldOnRestartOwned,
 } from "./viewlessTerminals.js";
 import {
   runAgentLaunch,
@@ -187,7 +188,11 @@ export interface ViewlessAgentSources {
   /** This machine's toolbar pins: with no view, there is no other screen to describe (#14702). */
   getToolbarPins(): Promise<AgentToolbarPins>;
   getCcrPresets(agentId: string): Promise<AgentPreset[] | undefined>;
-  getProjectPresets(projectPath: string): Promise<Record<string, AgentPreset[]>>;
+  /** `onUnreadable` hears each agent whose presets weren't all read (#18191). */
+  getProjectPresets(
+    projectPath: string,
+    options?: { onUnreadable?: (agentId: string) => void }
+  ): Promise<Record<string, AgentPreset[]>>;
   getCliDetail(agentId: string): Promise<AgentCliDetail | undefined>;
   /** The probe's per-agent states, and whether a live probe has completed. */
   getAvailability(): Promise<{
@@ -851,6 +856,8 @@ async function runAction(
       return runTerminalInterrupt(request, project, deps);
     case "terminal.sendKeys":
       return runTerminalSendKeys(request, project, deps);
+    case "terminal.setHoldOnRestartOwned":
+      return runTerminalSetHoldOnRestartOwned(request, project, deps);
     case "agent.launch":
       return runAgentLaunch(request, project, deps);
     case "agent.listAvailable":

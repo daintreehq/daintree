@@ -6,12 +6,13 @@ The release runbook is [`docs/release.md`](../../docs/release.md): signing, nota
 
 | File | Purpose |
 | --- | --- |
-| `release-macos.yml` | App release for macOS (universal build, Developer ID signing, notarization, R2 publish, Homebrew tap update on stable tags) |
+| `release-macos.yml` | App release for macOS (universal build, Developer ID signing, notarization, R2 publish, Homebrew tap update and an install check on both Mac architectures on stable tags) |
 | `release-linux.yml` | App release for Linux (x64 and arm64, R2 publish) |
 | `release-windows.yml` | App release for Windows (x64 and arm64 NSIS installers, x64 Store package, R2 publish, Microsoft Store submission) |
 | `release-packages.yml` | npm publish for the plugin-ecosystem packages, triggered by per-package tags (not `v*`) |
 | `nightly-publish.yml` | Nightly macOS and Linux builds published to the nightly update channel; no unit or E2E suites, launch smoke tests still run |
 | `publish-plugin-blocklist.yml` | Publishes `plugins/blocklist.json`, the plugin kill-switch list, to `updates.daintree.org/plugins/blocklist.json` when a change to it lands on `develop`; validates it first and verifies the CDN edge after |
+| `publish-host-image.yml` | Publishes the Host container image (`build/host-image`) to `ghcr.io/daintreehq/daintree-host` from a `host-image-vX.Y.Z` tag on a commit on `main`: builds it for `linux/amd64`, runs the container suite against it with an AppImage packaged from the same commit, then pushes those bytes under the version tag only (never `latest`) and records the digest with a provenance attestation. A manual run builds and tests without publishing. See [`docs/distribution/host-image.md`](../../docs/distribution/host-image.md) |
 | `publish-plugin-catalog.yml` | Publishes `plugins/catalog.json`, the community plugin catalog, to `updates.daintree.org/plugins/catalog.json` when a change to it lands on `develop`, the same way and as a separate run; validates it and downloads every entry's asset first, and verifies the CDN edge after |
 | `propose-plugin-catalog-updates.yml` | Every six hours, opens a pull request adding a catalog entry for each new release of a plugin listed in `plugins/catalog.json`, marked for a quick merge or as needing a person; a person merges every one. Opens nothing without `PLUGIN_CATALOG_BOT_TOKEN` |
 | `ci.yml` | Checks and tests on pull requests to `main` and `develop`, never on pushes: each PR runs only the jobs its diff needs and only the unit tests the diff reaches (`vitest --changed`); on a pull request that changes `plugins/catalog.json`, the `plugin-catalog` job downloads each added or changed entry's asset and checks it against the entry. `docs/development.md#ci` has the job list |
@@ -76,11 +77,15 @@ Other secrets the release, nightly and plugin catalog workflows read:
 | `SENTRY_DSN` | Release builds | Error reporting DSN baked into the build |
 | `PARTNER_CENTER_TENANT_ID`, `PARTNER_CENTER_SELLER_ID`, `PARTNER_CENTER_CLIENT_ID`, `PARTNER_CENTER_CLIENT_SECRET`, `STORE_PRODUCT_ID` | Windows release | Microsoft Store submission; skipped with a notice unless all five exist (see [`docs/distribution/microsoft-store.md`](../../docs/distribution/microsoft-store.md)) |
 | `PLUGIN_CATALOG_BOT_TOKEN` | `propose-plugin-catalog-updates.yml` | Fine-grained token with Contents and Pull requests read and write on `daintreehq/daintree`, which opens the catalog pull requests; a pull request opened with the workflow's own token would start no checks. Without it each run only lists what it would propose, with a notice (see [`plugins/README.md`](../../plugins/README.md#new-releases-of-a-listed-plugin)) |
-| `HOMEBREW_TAP_TOKEN` | macOS release | Fine-grained token with Contents read and write on `daintreehq/homebrew-tap`, which `publish-homebrew-tap` pushes the cask to on stable tags; skipped with a notice when missing (see [`docs/release.md`](../../docs/release.md#homebrew-tap)) |
+| `HOMEBREW_TAP_DEPLOY_KEY` | macOS release | Private half of a write-enabled deploy key on `daintreehq/homebrew-tap`, which `publish-homebrew-tap` checks the tap out with and pushes the cask through on stable tags; when it is missing the tap update skips with a notice (the job itself passes) and `verify-homebrew-install` skips with it (see [`docs/release.md`](../../docs/release.md#homebrew-tap)) |
 
 ### 4. Publish URL
 
 The auto-update feed is configured in [`electron-builder.config.cjs`](../../electron-builder.config.cjs), not `package.json`. It publishes to `https://updates.daintree.org/releases/` for stable builds and `https://updates.daintree.org/nightly/` when the version contains `-nightly`, and sets the `rc` or `beta` channel from the version string. To publish elsewhere, change the URL constants in that file, and the hardcoded live-feed URLs in `.github/actions/publish-daintree/action.yml`, `scripts/ci/check-version-monotonic.mjs` and `nightly-publish.yml`, so they all match the public URL of your bucket.
+
+### 5. Host image package
+
+`publish-host-image.yml` needs no secret: it pushes to GHCR with the workflow's own token. The first version it publishes creates `ghcr.io/daintreehq/daintree-host` as a private package linked to this repository. Container clouds pull it without credentials, so make the package public once in its settings (Package settings → Change visibility); each publish run warns until it is. GHCR can't make a tag write-once, so keep this workflow the package's only writer: leave it out of other repositories' access and don't push to it by hand.
 
 ## Code signing
 

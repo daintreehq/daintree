@@ -124,6 +124,15 @@ export interface HostAssistantDirectory {
  *
  * The `assistant-` kinds are one assistant viewer's, named by the consumer the
  * view gave it: its stream's bytes, and that its watch there was lost.
+ *
+ * `sign-in-terminal-data` is one agent CLI sign-in's stream, named by its
+ * consumer. A link that drops ends the sign-in on the host, which reaches the
+ * view as that stream's `ended`.
+ *
+ * `sign-in-offer` is a sign-in this Shell started on a host for one of its
+ * assistants (#18197), already running under `consumer` for this view, which
+ * opens it as that CLI's row in Settings → Hosts does. Opened after
+ * `expiresAt` (this machine's clock), it has already ended.
  */
 export type CanopyHostEvent =
   | { kind: "canopy-snapshot"; hostId: HostId; snapshot: CanopySnapshot }
@@ -131,4 +140,36 @@ export type CanopyHostEvent =
   | { kind: "terminal-data"; hostId: HostId; chunk: CanopyTerminalData }
   | { kind: "resync"; hostId: HostId }
   | { kind: "assistant-terminal-data"; hostId: HostId; consumer: string; chunk: CanopyTerminalData }
-  | { kind: "assistant-resync"; hostId: HostId; consumer: string };
+  | { kind: "assistant-resync"; hostId: HostId; consumer: string }
+  | { kind: "sign-in-terminal-data"; hostId: HostId; consumer: string; chunk: CanopyTerminalData }
+  | {
+      kind: "sign-in-offer";
+      hostId: HostId;
+      /** The host's name in this Shell's host list, for the dialog's title. */
+      hostName: string;
+      agentId: string;
+      consumer: string;
+      terminal: HostSignInTerminal;
+      expiresAt: number;
+    };
+
+/**
+ * Main's word on a view saying it shows a sign-in started for an assistant
+ * (#18197): `not_shown` while that view isn't on screen showing the assistant
+ * or its stream isn't live, so it says so again once it is; `gone` when
+ * nothing waits on it any more.
+ */
+export type SignInShownAnswer = "shown" | "not_shown" | "gone";
+
+/** The terminal an agent CLI's sign-in runs in on its host (#18196), by this incarnation. */
+export interface HostSignInTerminal {
+  terminalId: string;
+  spawnedAt: number;
+}
+
+/** A step of a running sign-in: watching its terminal, typing into it, sizing it, letting it go. */
+export type HostSignInStep =
+  | { op: "watch" }
+  | { op: "input"; watchId: number; data: string }
+  | { op: "resize"; watchId: number; cols: number; rows: number }
+  | { op: "unwatch"; watchId: number };

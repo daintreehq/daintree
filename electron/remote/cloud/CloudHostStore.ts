@@ -13,6 +13,7 @@ import {
   type CloudProviderId,
   type CloudProvisioningPick,
   type CloudProvisioningSelection,
+  type CloudSshTrust,
 } from "../../../shared/types/cloudHosts.js";
 import { isValidRemoteHostId, type HostId } from "../../../shared/types/remoteHosts.js";
 import { displaySafeText } from "../../../shared/utils/displaySafeText.js";
@@ -101,13 +102,30 @@ export interface StoredSshAccess {
   /** Null when the provider's tunnel vouched for the machine and nothing was pinned. */
   hostKey: string | null;
   obtainedAt: number;
+  /**
+   * The trust the provider declared when this access was resolved (#18258):
+   * what its key rests on. Absent in a record from before it was kept.
+   */
+  sshTrust?: CloudSshTrust;
 }
 
 /** A server key, `type base64`, and when it was trusted or seen. */
 export interface StoredHostKey {
   key: string;
   at: number;
+  /**
+   * Who vouched for a trusted key (#18258): the provider's API, or the person
+   * confirming it. Absent in a record from before it was kept.
+   */
+  origin?: "provider" | "person";
 }
+
+const SSH_TRUSTS: ReadonlySet<string> = new Set<CloudSshTrust>([
+  "pinned-from-api",
+  "confirm-on-first-connect",
+  "api-or-confirm",
+  "provider-tunnel",
+]);
 
 export interface StoredCloudObservation {
   machine: string;
@@ -174,12 +192,38 @@ export interface StoredCloudBinding {
    */
   idleTimeChosen?: true;
   /**
+   * The person asked, when adding the machine, for its host's MCP server to
+   * be turned on at its first connection (#18187). Cleared as that is asked
+   * of the host, so it is asked once.
+   */
+  mcpServerOnConnect?: true;
+  /**
    * What the machine's host last told this device it holds to keep the
    * machine awake while it sees work (#17918): when that stops working, and
    * when the host said so. Never the URL itself. Absent while it holds none,
    * or for a machine other than `resourceId`.
    */
   keepAwake?: StoredKeepAwake;
+  /**
+   * The provider's last reported sleep of `resourceId` (#17976), with when the
+   * host's last request reached it as this device knew then; `cleared` once a
+   * request reached the host after it. Kept apart from `keepAwake`, which goes
+   * with the link the host holds. Never the link itself.
+   */
+  keepAwakeSleep?: StoredKeepAwakeSleep;
+  /**
+   * The rate the machine was leased at through an offer (#18233), kept from
+   * the write that bound it. Absent for a lease whose rate nobody said, for a
+   * machine imported or made by an immediate create, and for a machine other
+   * than `resourceId`.
+   */
+  leaseRate?: StoredLeaseRate;
+}
+
+/** What one leased machine costs, in dollars per running hour, as its lease said. */
+export interface StoredLeaseRate {
+  resourceId: string;
+  hourlyDollars: number;
 }
 
 export interface StoredKeepAwake {
@@ -188,6 +232,13 @@ export interface StoredKeepAwake {
   confirmedAt: number;
   /** The host said a request through it had reached it. */
   reached?: true;
+}
+
+export interface StoredKeepAwakeSleep {
+  resourceId: string;
+  sleptAt: number;
+  lastRequestAt: number | null;
+  cleared?: true;
 }
 
 /** Put on every machine a create asks for, naming its binding, so a lost answer is found again. */
@@ -313,9 +364,58 @@ export interface CloudHostsValue {
   providerConsents?: StoredProviderConsent[];
 }
 
+/**
+ * An order an offer-based create placed, or is about to (#18230). Written
+ * before the provider is asked, so a lost answer or a restart finds it again
+ * by its labels and key; kept past its host until the provider confirms it
+ * closed. Lives in its own store key, `cloudCreateOrders`: a build from before
+ * it rewrites `cloudHosts` whole, and would drop an order's last record.
+ */
+export interface StoredCreateOrder {
+  /** This placement's own id; every order a create places gets a new one. */
+  id: string;
+  bindingId: string;
+  accountId: string;
+  providerId: CloudProviderId;
+  /** What the placement carried, which `findOrders` matches. */
+  labels: Record<string, string>;
+  idempotencyKey: string;
+  /**
+   * `placing` until the provider answers, `open` while it waits on a choice,
+   * `leasing` once the chosen offer's lease is sent, and `close` once nothing
+   * may be leased from it: cancelled, its host removed, or a lease turned
+   * down. A lease sent stays `leasing` until its answer, or a read of the
+   * order, says what it came to: a close is never sent while it may land.
+   */
+  state: "placing" | "open" | "leasing" | "close";
+  /**
+   * While `leasing`: the create was cancelled after the lease was sent, so a
+   * machine it made is deleted once bound, and an order it left open closed.
+   */
+  cancelled?: true;
+  /**
+   * The provider's ids for it: one once placed, several when a lost answer
+   * left more, the ones still to close while closing. Null while the
+   * placement's answer is unknown, so the order is looked for by its labels.
+   */
+  orderIds: string[] | null;
+  /** When the placement was sent. */
+  placedAt: number;
+  /** When this device began waiting on the choice; null before then. */
+  waitingSince: number | null;
+  /** The offer whose lease was sent, while `leasing`. */
+  offerId: string | null;
+}
+
+export type CloudCreateOrdersValue = StoredCreateOrder[];
+
 export interface CloudHostsStoreBackend {
-  get(key: "cloudHosts"): unknown;
-  set(key: "cloudHosts", value: CloudHostsValue): void;
+  get(key: "cloudHosts" | "cloudCreateOrders"): unknown;
+  /** `cloudHosts` takes a CloudHostsValue, `cloudCreateOrders` a CloudCreateOrdersValue. */
+  set(
+    key: "cloudHosts" | "cloudCreateOrders",
+    value: CloudHostsValue | CloudCreateOrdersValue
+  ): void;
 }
 
 export { isValidCloudAccountId };
@@ -475,14 +575,28 @@ function readAccess(raw: unknown): StoredSshAccess | null {
   // Only an explicit null is a tunnel's access; a missing or empty key is a broken record.
   const hostKey = value.hostKey === null ? null : str(value.hostKey);
   if (!user || !host || port === null || (value.hostKey !== null && !hostKey)) return null;
-  return { user, host, port, hostKey, obtainedAt: num(value.obtainedAt) ?? 0 };
+  const sshTrust =
+    typeof value.sshTrust === "string" && SSH_TRUSTS.has(value.sshTrust)
+      ? (value.sshTrust as CloudSshTrust)
+      : undefined;
+  return {
+    user,
+    host,
+    port,
+    hostKey,
+    obtainedAt: num(value.obtainedAt) ?? 0,
+    ...(sshTrust ? { sshTrust } : {}),
+  };
 }
 
 function readHostKey(raw: unknown): StoredHostKey | null {
   const value = raw as Record<string, unknown> | null;
   if (!value || typeof value !== "object") return null;
   const key = normalizeHostKey(str(value.key));
-  return key ? { key, at: num(value.at) ?? 0 } : null;
+  if (!key) return null;
+  const origin =
+    value.origin === "provider" || value.origin === "person" ? value.origin : undefined;
+  return { key, at: num(value.at) ?? 0, ...(origin ? { origin } : {}) };
 }
 
 function readObservation(raw: unknown): StoredCloudObservation | null {
@@ -654,8 +768,29 @@ function readBinding(raw: unknown): StoredCloudBinding | null {
     lastError: readError(value.lastError),
     createdAt: num(value.createdAt) ?? 0,
     ...(value.idleTimeChosen === true ? { idleTimeChosen: true as const } : {}),
+    ...(value.mcpServerOnConnect === true ? { mcpServerOnConnect: true as const } : {}),
     ...readKeepAwake(value.keepAwake, resourceId),
+    ...readKeepAwakeSleep(value.keepAwakeSleep, resourceId),
+    ...readLeaseRate(value.leaseRate, resourceId),
   };
+}
+
+function readLeaseRate(
+  raw: unknown,
+  resourceId: string | null
+): { leaseRate: StoredLeaseRate } | Record<string, never> {
+  const value = raw as Record<string, unknown> | null;
+  if (!value || typeof value !== "object" || resourceId === null) return {};
+  const hourlyDollars = value.hourlyDollars;
+  if (
+    value.resourceId !== resourceId ||
+    typeof hourlyDollars !== "number" ||
+    !Number.isFinite(hourlyDollars) ||
+    hourlyDollars < 0
+  ) {
+    return {};
+  }
+  return { leaseRate: { resourceId, hourlyDollars } };
 }
 
 function readKeepAwake(
@@ -673,6 +808,24 @@ function readKeepAwake(
       expiresAt,
       confirmedAt,
       ...(value.reached === true ? { reached: true as const } : {}),
+    },
+  };
+}
+
+function readKeepAwakeSleep(
+  raw: unknown,
+  resourceId: string | null
+): { keepAwakeSleep: StoredKeepAwakeSleep } | Record<string, never> {
+  const value = raw as Record<string, unknown> | null;
+  if (!value || typeof value !== "object" || resourceId === null) return {};
+  const sleptAt = num(value.sleptAt);
+  if (value.resourceId !== resourceId || sleptAt === null) return {};
+  return {
+    keepAwakeSleep: {
+      resourceId,
+      sleptAt,
+      lastRequestAt: num(value.lastRequestAt),
+      ...(value.cleared === true ? { cleared: true as const } : {}),
     },
   };
 }
@@ -701,6 +854,60 @@ function readMachineKey(raw: unknown): StoredMachineKey | null {
     expiresAt: num(value.expiresAt),
     state: value.state as StoredMachineKey["state"],
     createdAt: num(value.createdAt) ?? 0,
+  };
+}
+
+const CREATE_ORDER_STATES = new Set(["placing", "open", "leasing", "close"]);
+
+function readStringList(value: unknown): string[] | null {
+  if (!Array.isArray(value)) return null;
+  const ids = value.filter((id): id is string => typeof id === "string" && id.length > 0);
+  return ids.length === value.length ? ids : null;
+}
+
+function readLabels(value: unknown): Record<string, string> | null {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  const entries = Object.entries(value as Record<string, unknown>);
+  if (entries.length === 0 || entries.some(([, label]) => typeof label !== "string")) return null;
+  return Object.fromEntries(entries) as Record<string, string>;
+}
+
+/**
+ * An order record that doesn't read is never acted on: nothing here could
+ * tell which order it names. A state that needs an order id reads only with one.
+ */
+function readCreateOrder(raw: unknown): StoredCreateOrder | null {
+  const value = raw as Record<string, unknown> | null;
+  if (!value || typeof value !== "object") return null;
+  const id = nonEmpty(value.id);
+  const bindingId = nonEmpty(value.bindingId);
+  const accountId = nonEmpty(value.accountId);
+  const providerId = nonEmpty(value.providerId);
+  const idempotencyKey = nonEmpty(value.idempotencyKey);
+  const labels = readLabels(value.labels);
+  if (!id || !bindingId || !accountId || !providerId || !idempotencyKey || !labels) return null;
+  if (!isCloudProviderId(providerId) || !CREATE_ORDER_STATES.has(value.state as string))
+    return null;
+  const state = value.state as StoredCreateOrder["state"];
+  const orderIds = value.orderIds === null ? null : readStringList(value.orderIds);
+  if (orderIds === null && value.orderIds !== null) return null;
+  const offerId = nonEmpty(value.offerId);
+  if (state === "placing" && orderIds !== null) return null;
+  if ((state === "open" || state === "leasing") && orderIds?.length !== 1) return null;
+  if (state === "leasing" && !offerId) return null;
+  return {
+    id,
+    bindingId,
+    accountId,
+    providerId,
+    labels,
+    idempotencyKey,
+    state,
+    orderIds,
+    placedAt: num(value.placedAt) ?? 0,
+    waitingSince: num(value.waitingSince),
+    offerId: state === "leasing" ? offerId : null,
+    ...(state === "leasing" && value.cancelled === true ? { cancelled: true as const } : {}),
   };
 }
 
@@ -840,8 +1047,21 @@ export class CloudHostStore {
     return next;
   }
 
-  /** Removes the binding and, in the same write, marks every key its machine was given for revoking. */
+  /**
+   * Removes the binding and, in the same write, marks every key its machine was
+   * given for revoking. Its orders are marked for closing first, in their own
+   * key: a crash between the two writes leaves a close to finish, never an
+   * order nothing here names. A lease sent stays as it is, to be read back.
+   */
   removeBinding(id: string): void {
+    this.mutateOrders((orders) =>
+      orders.map((entry) => {
+        const order = readCreateOrder(entry);
+        return order?.bindingId === id && order.state !== "close" && order.state !== "leasing"
+          ? { ...order, state: "close" as const, offerId: null }
+          : entry;
+      })
+    );
     this.mutate((raw) => {
       raw.bindings = raw.bindings.filter((entry) => (entry as { id?: unknown })?.id !== id);
       raw.machineKeys = raw.machineKeys.map((entry) => {
@@ -887,6 +1107,74 @@ export class CloudHostStore {
     this.mutate((raw) => {
       raw.machineKeys = raw.machineKeys.filter((entry) => (entry as { id?: unknown })?.id !== id);
     });
+  }
+
+  private rawOrders(): unknown[] {
+    const value = this.backend.get("cloudCreateOrders");
+    return Array.isArray(value) ? value : [];
+  }
+
+  createOrders(): StoredCreateOrder[] {
+    return this.rawOrders()
+      .map(readCreateOrder)
+      .filter((order): order is StoredCreateOrder => order !== null);
+  }
+
+  createOrder(id: string): StoredCreateOrder | null {
+    return this.createOrders().find((order) => order.id === id) ?? null;
+  }
+
+  /**
+   * Order records naming the account that don't read here (a newer build's,
+   * or a damaged one): never acted on, but they still hold the account.
+   */
+  unreadableOrdersFor(accountId: string): number {
+    return this.rawOrders().filter(
+      (entry) =>
+        (entry as { accountId?: unknown } | null)?.accountId === accountId &&
+        readCreateOrder(entry) === null
+    ).length;
+  }
+
+  putCreateOrder(order: StoredCreateOrder): void {
+    this.mutateOrders((orders) => {
+      const index = orders.findIndex(
+        (entry) => (entry as { id?: unknown } | null)?.id === order.id
+      );
+      if (index < 0) return [...orders, order];
+      const next = [...orders];
+      next[index] = order;
+      return next;
+    });
+  }
+
+  /** Changes one order record in place; one that is gone stays gone. */
+  updateCreateOrder(
+    id: string,
+    change: (order: StoredCreateOrder) => StoredCreateOrder
+  ): StoredCreateOrder | null {
+    const current = this.createOrder(id);
+    if (!current) return null;
+    const next = change(current);
+    if (next !== current) this.putCreateOrder(next);
+    return next;
+  }
+
+  removeCreateOrder(id: string): void {
+    this.mutateOrders((orders) =>
+      orders.filter((entry) => (entry as { id?: unknown } | null)?.id !== id)
+    );
+  }
+
+  /** Writes the order list only when a change leaves it different, so a store with none stays without the key. */
+  private mutateOrders(change: (orders: unknown[]) => unknown[]): void {
+    const before = this.rawOrders();
+    const after = change(before);
+    if (after.length === before.length && after.every((entry, index) => entry === before[index])) {
+      return;
+    }
+    this.backend.set("cloudCreateOrders", after as StoredCreateOrder[]);
+    this.notify();
   }
 
   onChange(listener: () => void): () => void {

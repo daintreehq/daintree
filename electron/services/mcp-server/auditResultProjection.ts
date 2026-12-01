@@ -1,12 +1,15 @@
 import {
   HOST_CONTROL_OUTCOMES,
   HOST_ENSURE_ACCEPTABLE,
+  HOST_SSH_READING_STATUSES,
+  HOST_SSH_TRUST_BASES,
   HOST_STATUS_COVERAGE,
   HOST_WATCH_DELIVERIES,
   HOST_WATCH_LOST_REASONS,
   HOST_WATCH_STATUSES,
   HOST_WATCH_WAITING_REASONS,
 } from "../../../shared/types/hostControl.js";
+import { getAgentConfig } from "../../../shared/config/agentRegistry.js";
 import { HANDBACK_REPORTS } from "../../../shared/types/handback.js";
 import { isHostSettingKey } from "../../../shared/types/hostSettings.js";
 import { HOST_BRING_BACK_STATUSES, HOST_WAKE_RESULTS } from "../../../shared/types/hostWake.js";
@@ -165,6 +168,8 @@ const HOST_OUTCOMES: ReadonlySet<string> = new Set(HOST_CONTROL_OUTCOMES);
 const ENSURE_ACCEPTABLE: ReadonlySet<string> = new Set(HOST_ENSURE_ACCEPTABLE);
 const HOST_BRING_BACK_STATUS_SET: ReadonlySet<string> = new Set(HOST_BRING_BACK_STATUSES);
 const HOST_WAKE_RESULT_SET: ReadonlySet<string> = new Set(HOST_WAKE_RESULTS);
+const HOST_SSH_TRUST_BASIS_SET: ReadonlySet<string> = new Set(HOST_SSH_TRUST_BASES);
+const HOST_SSH_READING_STATUS_SET: ReadonlySet<string> = new Set(HOST_SSH_READING_STATUSES);
 
 function auditHostId(value: unknown): string | null {
   return typeof value === "string" && HOST_ID_PATTERN.test(value) ? value : null;
@@ -432,6 +437,43 @@ const AUDIT_RESULT_PROJECTIONS: ReadonlyMap<string, (result: unknown) => unknown
       };
     },
   ],
+  [
+    "host.startAgentSignIn",
+    // What became of it, never anything its terminal showed (#18197).
+    (result) => {
+      const record = asRecord(result);
+      if (record === null) return { status: "unrecognized" };
+      return { outcome: fromSet(record.outcome, HOST_OUTCOMES) };
+    },
+  ],
+  [
+    "host.sshHostKeys",
+    // The outcome, the trust and counts, never a key, a fingerprint or a path (#18258).
+    (result) => {
+      const record = asRecord(result);
+      if (record === null) return { status: "unrecognized" };
+      const trust = asRecord(record.trust);
+      const reading = asRecord(record.reading);
+      const listeners = Array.isArray(reading?.listeners) ? reading.listeners : [];
+      return {
+        outcome: fromSet(record.outcome, HOST_OUTCOMES),
+        trust: fromSet(trust?.basis, HOST_SSH_TRUST_BASIS_SET),
+        reading: fromSet(reading?.status, HOST_SSH_READING_STATUS_SET),
+        listeners: listeners.length,
+        keysRead: listeners.reduce<number>((sum, listener) => {
+          const keys = asRecord(listener)?.keys;
+          return (
+            sum +
+            (Array.isArray(keys)
+              ? keys.filter((key) => asRecord(key)?.outcome === "read").length
+              : 0)
+          );
+        }, 0),
+        complete: reading?.complete === true,
+        truncated: reading?.truncated === true,
+      };
+    },
+  ],
   // Never a screen, a handback or a check's words (#16191): outcomes and counts.
   ["host.status", projectHostStatus],
   ["plugin.capturePanel", projectPanelCapture],
@@ -490,6 +532,20 @@ const AUDIT_ARGS_PROJECTIONS: ReadonlyMap<string, (args: unknown) => unknown> = 
     },
   ],
   ["host.bringBack", (args) => ({ hostId: auditHostId(asRecord(args)?.hostId) })],
+  ["host.sshHostKeys", (args) => ({ hostId: auditHostId(asRecord(args)?.hostId) })],
+  [
+    "host.startAgentSignIn",
+    // The host when it is id-shaped, and the agent only by an id the registry
+    // knows: a code pasted into the wrong field never reaches the log.
+    (args) => {
+      const record = asRecord(args);
+      const agentId = record?.agentId;
+      return {
+        hostId: auditHostId(record?.hostId),
+        agentId: typeof agentId === "string" && getAgentConfig(agentId) ? agentId : null,
+      };
+    },
+  ],
   [
     "host.status",
     // The projects named and how many terminals in each, and whether output was asked for.
@@ -581,7 +637,58 @@ const AUDIT_ARGS_PROJECTIONS: ReadonlyMap<string, (args: unknown) => unknown> = 
       };
     },
   ],
+  [
+    // A plugin's agent tool through the global Assistant's `host.call`
+    // (#18254): which tool and the names of its arguments, as a pane's call
+    // on the plugin's own server is seen, never their values.
+    "plugin.callTool",
+    (args) => {
+      const record = asRecord(args);
+      const toolArgs = asRecord(record?.arguments);
+      return {
+        pluginInstanceId:
+          typeof record?.pluginInstanceId === "string" &&
+          PLUGIN_INSTANCE_ID_PATTERN.test(record.pluginInstanceId)
+            ? record.pluginInstanceId
+            : null,
+        tool:
+          typeof record?.tool === "string" && AGENT_MCP_TOOL_NAME_PATTERN.test(record.tool)
+            ? record.tool
+            : null,
+        argumentNames: toolArgs === null ? null : Object.keys(toolArgs).join(", "),
+      };
+    },
+  ],
+  [
+    // Its list (#18256): which plugin and which page, and the names of
+    // anything else sent, never a value a caller put there.
+    "plugin.tools",
+    (args) => {
+      const record = asRecord(args);
+      return {
+        pluginInstanceId:
+          typeof record?.pluginInstanceId === "string" &&
+          PLUGIN_INSTANCE_ID_PATTERN.test(record.pluginInstanceId)
+            ? record.pluginInstanceId
+            : null,
+        cursor:
+          typeof record?.cursor === "string" && /^\d{1,9}$/.test(record.cursor)
+            ? record.cursor
+            : null,
+        argumentNames: record === null ? null : Object.keys(record).join(", "),
+      };
+    },
+  ],
 ]);
+
+/**
+ * A plugin instance key as the host mints them: a `publisher.name` manifest
+ * id, maybe behind a project's prefix. Nothing else is kept, so a caller's
+ * words in that field never reach a record.
+ */
+const PLUGIN_INSTANCE_ID_PATTERN =
+  /^(?:project__[0-9a-f]{64}__(?:installed__)?)?[a-z0-9]+(?:-[a-z0-9]+)*\.[a-z0-9]+(?:-[a-z0-9]+)*$/;
+const AGENT_MCP_TOOL_NAME_PATTERN = /^[A-Za-z0-9_.-]{1,128}$/;
 
 /** A tool id as the manifest spells them: never a few words of a message. */
 const RELAYED_TOOL_ID_PATTERN = /^[a-z][A-Za-z0-9]*(?:\.[A-Za-z0-9]+){1,4}$/;

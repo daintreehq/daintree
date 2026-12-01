@@ -548,6 +548,7 @@ export const BUILT_IN_ACTION_IDS = [
   "terminal.info.get",
   "terminal.sessionFile.get",
   "terminal.setHoldOnRestart",
+  "terminal.setHoldOnRestartOwned",
 
   // -- browserActions --
   "browser.reload",
@@ -584,6 +585,7 @@ export const BUILT_IN_ACTION_IDS = [
   "help.openCommandsFolder",
   "help.newSessionWithAgent",
   "help.replaceGlobalAssistant",
+  "help.resumeGlobalConversation",
   "help.resumePastSession",
 
   // -- assistantControlActions --
@@ -600,6 +602,8 @@ export const BUILT_IN_ACTION_IDS = [
   "host.watch",
   "host.bringBack",
   "host.status",
+  "host.startAgentSignIn",
+  "host.sshHostKeys",
 
   // -- uiActions --
   "ui.sidebar.resetWidth",
@@ -678,6 +682,8 @@ export const DENY_PLUGIN_DISPATCH_ACTION_IDS = [
   "terminal.injectOwned",
   // Main checks ownership before dispatching it; nothing in its `run()` does.
   "terminal.placeOwned",
+  // The same: a plugin holds its own panes through `terminal.setHoldOnRestart`.
+  "terminal.setHoldOnRestartOwned",
   "terminal.setClientMetadata",
   "terminal.paste",
   // Replays a person's own message from their pane (#16746).
@@ -760,6 +766,8 @@ export const DENY_PLUGIN_DISPATCH_ACTION_IDS = [
   "host.watch",
   "host.bringBack",
   "host.status",
+  "host.startAgentSignIn",
+  "host.sshHostKeys",
   // Replays the user's last action as a keybinding, which would carry a plugin
   // past every other entry in this list (#13494).
   "action.repeatLast",

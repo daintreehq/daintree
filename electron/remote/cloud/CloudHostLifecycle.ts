@@ -3,12 +3,17 @@ import {
   CLOUD_LIFETIME_CHOICES,
   CLOUD_PROVISIONING_DIMENSIONS,
   cloudChoiceFitsLocation,
+  cloudMachineTypeLocationReason,
   cloudLifetimeIsChosen,
   cloudMarkNamesWorktree,
   cloudProviderNamespace,
   cloudProvisioningArticleNoun,
   cloudProvisioningNoun,
+  isCloudProviderId,
   type CloudCatalog,
+  type CloudCreateOffer,
+  type CloudCreateOfferChoice,
+  type CloudCreateOrder,
   type CloudHostCreatedFor,
   type CloudHostCreateRequest,
   type CloudHostProvisioning,
@@ -25,6 +30,8 @@ import {
   type CloudProviderId,
   type CloudProvisioningSelection,
   type CloudSshTrust,
+  type CloudSshTunnelCommand,
+  type CloudTunnelLookup,
   type CloudWorktreeCleanupOutcome,
   type CloudWorktreeCleanupRequest,
   type CloudWorktreeRef,
@@ -55,15 +62,18 @@ import {
   type CloudHostStore,
   type StoredCloudBinding,
   type StoredCloudObservation,
+  type StoredCreateOrder,
   type StoredWorktreeCleanup,
 } from "./CloudHostStore.js";
 import { findOnPath } from "../../utils/findOnPath.js";
+import { raceAbort } from "../../utils/raceAbort.js";
 import type {
   CloudSshAccessRecord,
   CloudSshFiles,
   CloudSshResolvedTunnel,
   CloudSshRoute,
 } from "./CloudSshFiles.js";
+import type { CloudDialSample } from "./cloudTransport.js";
 import {
   formatSshEndpoint,
   hostKeyFingerprint,
@@ -81,7 +91,9 @@ import {
   sshKeyContractProblem,
   type IdleSleepingCloudProvider,
   sshKeyTiming,
+  type CloseOrderOutcome,
   type CloudProvider,
+  type OfferCreate,
   type ProviderCreateRequest,
   type ProviderCredentials,
   type ProviderResource,
@@ -111,6 +123,21 @@ const MAX_NAME_LENGTH = 64;
 const KEEPER_INTERVAL_MS = 60_000;
 /** After an idle stop whose answer was lost, how long a machine still read as running is followed. */
 const LOST_STOP_SETTLE_MS = 60_000;
+/** How often the offers on an order waiting for a choice are read again. */
+const OFFER_POLL_MS = 10_000;
+/**
+ * How long a placement whose answer was lost must go unseen by every lookup
+ * of one run before it counts as never placed. Counted from that run's first
+ * empty lookup, so a clock corrected at startup can't cut it short.
+ */
+const PLACEMENT_SETTLE_MS = 10 * 60_000;
+/**
+ * How long an unanswered lease nobody wants any more must read back as open,
+ * nothing leased, before its order is closed: longer than a provider takes to
+ * act on a lease it has received, so one a restart cut off lands first and is
+ * deleted, rather than ended by the close.
+ */
+const LEASE_QUIET_MS = 60_000;
 const IDLE_STOP_SNAPSHOTS_OFF =
   "This device doesn't stop the machine when the host's idle time ends: snapshots are off on it, so a stop would erase its disk.";
 const IDLE_STOP_HOST_TOO_OLD =
@@ -122,6 +149,29 @@ export const IDLE_SLEEP_HOST_TOO_OLD =
 /** The provider's own name, for messages: this layer never assumes which provider it is. */
 function nameOf(provider: CloudProvider): string {
   return provider.info(process.platform).name;
+}
+
+/**
+ * A start or stop refused because the machine's provider has neither, before
+ * anything is sent. Its own class so a Bring back can tell it from a start
+ * that was tried and failed: such a machine has no wake to fail.
+ */
+export class NoStopOrStartError extends AppError {}
+
+function noStopOrStart(provider: CloudProvider): AppError {
+  const message = `${nameOf(provider)} machines don't stop or start, so this one can only be deleted.`;
+  return new NoStopOrStartError({ code: "UNSUPPORTED", message, userMessage: message });
+}
+
+/** Whether the provider declares that its machines end only by Delete (#18227). */
+function deleteOnly(provider: CloudProvider): boolean {
+  return provider.info(process.platform).stopMode === "delete-only";
+}
+
+/** A worktree's machine on a provider whose create waits for the person to choose an offer. */
+function offersNotForWorktrees(provider: CloudProvider): AppError {
+  const message = `${nameOf(provider)} machines are leased from an offer you choose, which New Worktree can't show.`;
+  return new AppError({ code: "UNSUPPORTED", message, userMessage: message });
 }
 
 function sameError(a: CloudHostError | null, b: CloudHostError | null): boolean {
@@ -289,7 +339,7 @@ export interface CloudHostLifecycleDeps {
     "problemFor" | "standsInFor" | "arm" | "tick" | "forgetRemoved"
   >;
   /** The links Agent 37 instances' hosts hold them awake with while they see work (#17918). */
-  keepAwake?: Pick<CloudKeepAwakeLinks, "statusFor" | "tick" | "forgetRemoved">;
+  keepAwake?: Pick<CloudKeepAwakeLinks, "statusFor" | "tick" | "forgetRemoved" | "observed">;
   /**
    * What this device hears of a host's idle clock, for stopping a machine
    * once its idle time ends where the machine can't stop itself (#17923,
@@ -344,6 +394,15 @@ async function findTunnelCommand(command: string): Promise<string | null> {
     );
   }
   return found;
+}
+
+/** A tunnel's command missing from this device, and what the person does about it before `then`. */
+function tunnelMissingMessage(
+  providerName: string,
+  tunnel: CloudSshTunnelCommand,
+  then: string
+): string {
+  return `${providerName} machines are reached through its ${tunnel.command} command, which isn't installed on this device or isn't on Daintree's PATH. Install it and sign in to it as ${tunnel.installUrl} describes, then ${then}.`;
 }
 
 /** A public key as ssh compares it: its algorithm and blob, never its comment. */
@@ -406,6 +465,15 @@ function checkedAccess(
 
 function invalid(message: string): AppError {
   return new AppError({ code: "VALIDATION", message, userMessage: message });
+}
+
+/** The binding's mark for a request that asks for its host's MCP server on first connection. */
+function mcpServerOnConnectMark(
+  value: unknown
+): { mcpServerOnConnect: true } | Record<string, never> {
+  if (value === undefined || value === false) return {};
+  if (value !== true) throw invalid("Say whether to turn on the host's MCP server.");
+  return { mcpServerOnConnect: true };
 }
 
 function defaultSleep(ms: number, signal?: AbortSignal): Promise<void> {
@@ -582,9 +650,84 @@ function sameWorktree(a: CloudWorktreeRef, b: CloudWorktreeRef): boolean {
   return a.hostId === b.hostId && a.projectId === b.projectId && a.worktreeId === b.worktreeId;
 }
 
+/** What a Bring back's wake asks of the start it runs (#18183). */
+interface WakeRequest {
+  hostId: HostId;
+  /** The Bring back's own signal: once it aborts, the wake no longer wants the machine. */
+  asked: AbortSignal;
+  /** Hears the provider take the start. */
+  sent(): void;
+  /** A person's Start joined it: it starts the machine as that Start would. */
+  joined: boolean;
+}
+
+/** Whether the provider's last word on the machine is that it is asleep. */
+function readsAsleep(binding: StoredCloudBinding): boolean {
+  return machineOf(binding) === "stopped" && binding.observation?.asleep === true;
+}
+
 function machineOf(binding: StoredCloudBinding): CloudMachineState {
   if (!binding.resourceId) return "not-created";
   return (binding.observation?.machine as CloudMachineState | undefined) ?? "unknown";
+}
+
+/**
+ * What settling an order record came to: every order it held `closed` with
+ * nothing leased; one `leased`, bound to its host or left in the account; a
+ * lost placement found `open` again, waiting on a choice; or one still
+ * `pending`, unseen but inside its settle window.
+ */
+/** `withdrawn`: the lease landed after its create was cancelled, and its machine is being deleted. */
+type OrderSettlement =
+  | { kind: "closed" }
+  | { kind: "leased"; bound: boolean; withdrawn?: boolean }
+  | { kind: "open" }
+  | { kind: "pending" };
+
+const ORDER_GONE = "That order isn't waiting on a choice any more. Check the host and try again.";
+const CREATE_CANCELLED =
+  "The create was cancelled, and no machine was leased. Retry places a new order.";
+const LEASED_BEFORE_CANCEL =
+  "The machine was leased just before the cancel, and Daintree has deleted it. Retry places a new order.";
+const CANCEL_AWAITS_LEASE =
+  "Cancelled. Daintree closes the order once it's sure the lease didn't go through, and deletes a machine it made if it did.";
+
+/** A lease whose answer never came, on an order that still reads as open with nothing leased. */
+function leaseUnsettled(name: string): string {
+  return `${name} didn't confirm the lease, and the order still shows nothing leased. Daintree keeps reading it back, and the machine is this host's if the lease went through; Cancel closes the order instead.`;
+}
+
+/** A provider's id for an order or offer, kept whatever its length; null for none. */
+function opaqueId(raw: unknown): string | null {
+  return typeof raw === "string" && raw.length > 0 ? raw : null;
+}
+
+/** An id a view sends back: one it read from a snapshot, so never an unbounded string. */
+function checkedOpaqueId(raw: unknown, what: string): string {
+  const id = opaqueId(raw);
+  if (id === null || id.length > 4096) throw invalid(`Missing the ${what}.`);
+  return id;
+}
+
+/** Lease refusals that leave nothing leased: the provider's own refusal, or an offer it no longer has. */
+function leaseRefused(code: CloudHostErrorCode): boolean {
+  return DEFINITE_REFUSALS.has(code) || code === "not-found";
+}
+
+/** A lease's rate as a provider reported it, when it is one; null otherwise. */
+function reportedRate(raw: unknown): number | null {
+  return typeof raw === "number" && Number.isFinite(raw) && raw >= 0 ? raw : null;
+}
+
+/** Why an offer can't be leased as the person chose it; null when it can. */
+function offerRefusal(offer: CloudCreateOffer | undefined, sawHourly: number): string | null {
+  if (!offer) return "That offer isn't on the order now. Choose one from the list.";
+  if (!offer.choosable) return `That offer can't be chosen: ${offer.reason}`;
+  // The same offer id quoted again at another rate: never leased at a rate nobody saw.
+  if (Math.abs(offer.hourlyDollars - sawHourly) > 1e-9) {
+    return `That offer now quotes $${offer.hourlyDollars.toFixed(4)} an hour, not the rate you saw. Nothing was leased; check it and choose again.`;
+  }
+  return null;
 }
 
 interface RunningOperation extends CloudOperation {
@@ -608,6 +751,13 @@ export class CloudHostLifecycle {
   private readonly accessInFlight = new Map<string, Promise<CloudSshRoute>>();
   /** The route last written for each machine this run, so only a changed one retires its master. */
   private readonly writtenRoutes = new Map<string, string>();
+  /**
+   * The provider's declared trust each written route was resolved under, and
+   * a count of every rewrite (#18258): what a dial's pin rested on is only
+   * told while neither moved during it.
+   */
+  private readonly routeTrust = new Map<string, CloudSshTrust>();
+  private readonly routeRevisions = new Map<string, number>();
   /**
    * The account key each machine Daintree created is known to hold, this run:
    * the one its create sent, or one put on it since. A machine holding another
@@ -644,6 +794,9 @@ export class CloudHostLifecycle {
    * stop; whether it may is its keepers' word, read as the pass goes.
    */
   private idleCandidates = false;
+  /** Some order waits on a choice, or is still to settle: the timers' passes over orders read them. */
+  private ordersChoosing = false;
+  private ordersSettling = false;
   /** An idle stop being prepared or carried out, per binding. */
   private readonly idleAttempts = new Map<string, Promise<void>>();
   /** The stopping operation each idle stop runs as, so a person's Stop can tell it from their own. */
@@ -660,6 +813,8 @@ export class CloudHostLifecycle {
   private stopWatchingStore: (() => void) | null = null;
   /** Machines being put to sleep by their host's idle time: no dial resolves access to them meanwhile (#17916). */
   private readonly idleSleeping = new Set<string>();
+  /** A Bring back's start under way per binding (#18183), which may yet decide not to start. */
+  private readonly wakeStarts = new Map<string, WakeRequest>();
   /** Idle times being sent to each machine's provider, so a later one never lands first. */
   private readonly idleTimeWrites = new Map<string, Promise<void>>();
   /**
@@ -672,6 +827,37 @@ export class CloudHostLifecycle {
     string,
     { until: number; enable: boolean; stuckOn: number | null }
   >();
+  /** The offers last read on each order waiting for a choice, this run, by its record. */
+  private readonly offerReads = new Map<
+    string,
+    { orderId: string; offers: CloudCreateOffer[]; readAt: number }
+  >();
+  /** Offer reads under way, by order record, which a refresh joins. */
+  private readonly offerReading = new Map<string, Promise<void>>();
+  /** When each order record's offers are next read. */
+  private readonly offersDueAt = new Map<string, number>();
+  /** Each order record's latest offer read: only its answer is shown, so a slow one never undoes a newer. */
+  private readonly offerReadSeq = new Map<string, number>();
+  /** Order records being looked for or closed now, which every caller joins. */
+  private readonly orderWork = new Map<string, Promise<OrderSettlement>>();
+  /** When the keeper last tried each order record, so a failing close waits for its next pass. */
+  private readonly orderTriedAt = new Map<string, number>();
+  /** When this run first looked for a lost placement and found nothing. */
+  private readonly placementUnseenSince = new Map<string, number>();
+  /** The account key each placement sent, this run: the machine leased from it holds that key. */
+  private readonly placedKeys = new Map<string, string>();
+  /** Leases sent and not yet answered, by order record: nothing else is sent for that order meanwhile. */
+  private readonly leasesOut = new Set<string>();
+  /** When this run first read back an unanswered lease's order and found it open, nothing leased. */
+  private readonly leaseOpenSince = new Map<string, number>();
+  /** Deletes of a machine leased just before its create was cancelled, by order record. */
+  private readonly withdrawnDeletes = new Map<string, Promise<void>>();
+  /**
+   * Aborted only at dispose. A sent lease's request is given this, never its
+   * operation's signal: the provider may already hold it, so nothing that
+   * stops the operation may lose its answer.
+   */
+  private readonly disposal = new AbortController();
   private disposed = false;
 
   constructor(private readonly deps: CloudHostLifecycleDeps) {}
@@ -691,6 +877,8 @@ export class CloudHostLifecycle {
     this.armTimers();
     for (const bindingId of this.reconciling) this.reconcileOvertaken.add(bindingId);
     this.resumeDueCleanups();
+    // An order whose provider was away is settled now it may be back.
+    this.settleOrdersDue(true);
     if (this.awaitingProvider.size === 0) return;
     void this.reconcileUnfinishedCreates(new Set(this.awaitingProvider));
   }
@@ -703,6 +891,7 @@ export class CloudHostLifecycle {
     void this.dropOrphanBindings();
     this.markInterruptedCreates();
     void this.reconcileUnfinishedCreates();
+    this.reconcileOrders();
     this.stopWatchingWorktrees =
       this.deps.onWorktreeRemoved?.((worktreeId) => void this.worktreeRemoved(worktreeId)) ?? null;
     this.resumeDueCleanups();
@@ -718,19 +907,34 @@ export class CloudHostLifecycle {
     if (this.disposed) return;
     const bindings = this.deps.store.bindings();
     const machines = bindings.some((binding) => Boolean(binding.resourceId && binding.hostId));
+    const orders = this.deps.store.createOrders();
+    // An order waiting on a choice has its offers read; any other is still to settle.
+    const choosing = orders.some((order) => order.state === "open");
+    const withMachine = new Set(bindings.filter((b) => b.resourceId).map((b) => b.id));
+    const settling = orders.some(
+      (order) => order.state !== "open" || withMachine.has(order.bindingId)
+    );
     const keeper =
       machines ||
+      settling ||
       (this.deps.machineKeys !== undefined && this.deps.store.machineKeys().some(awaitsRevoke));
-    if (machines && !this.pollTimer) {
-      this.pollTimer = setInterval(() => void this.pollDue(), 5_000);
+    const polling = machines || choosing;
+    this.ordersChoosing = choosing;
+    this.ordersSettling = settling;
+    if (polling && !this.pollTimer) {
+      this.pollTimer = setInterval(() => {
+        void this.pollDue();
+        if (this.ordersChoosing) this.pollOffersDue();
+      }, 5_000);
       this.pollTimer.unref?.();
-    } else if (!machines && this.pollTimer) {
+    } else if (!polling && this.pollTimer) {
       clearInterval(this.pollTimer);
       this.pollTimer = null;
     }
     this.idleCandidates = machines;
     if (keeper && !this.keeperTimer) {
       this.keeperTimer = setInterval(() => {
+        if (this.ordersSettling) this.settleOrdersDue();
         void this.renewDue();
         if (this.idleCandidates) void this.stopIdleDue();
         void this.deps.machineKeys?.tick();
@@ -753,8 +957,11 @@ export class CloudHostLifecycle {
    * SSH key) left nothing to look for, and no error to offer Retry with.
    */
   private markInterruptedCreates(): void {
+    const ordered = new Set(this.deps.store.createOrders().map((order) => order.bindingId));
     for (const binding of this.deps.store.bindings()) {
       if (binding.resourceId || !binding.hostId || binding.creation?.sentAt !== null) continue;
+      // An order placed for it is settled or chosen from instead.
+      if (ordered.has(binding.id)) continue;
       if (binding.lastError || this.operations.has(binding.id)) continue;
       this.recordError(binding.id, {
         code: "failed",
@@ -777,6 +984,7 @@ export class CloudHostLifecycle {
     this.stopWatchingHosts?.();
     this.stopWatchingWorktrees?.();
     for (const operation of this.operations.values()) operation.controller.abort();
+    this.disposal.abort();
   }
 
   // --- Reading -------------------------------------------------------------
@@ -794,6 +1002,15 @@ export class CloudHostLifecycle {
         );
       }
       return lifetimes.get(providerId)!;
+    };
+    const choices = this.offerChoices();
+    // An offer-based provider's sizes have no one price: its machines cost what their lease said.
+    const leasePriced = new Map<string, boolean>();
+    const leasePricedFor = (providerId: CloudProviderId): boolean => {
+      if (!leasePriced.has(providerId)) {
+        leasePriced.set(providerId, !!this.registeredProvider(providerId)?.offerCreate);
+      }
+      return leasePriced.get(providerId)!;
     };
     return this.deps.store
       .bindings()
@@ -838,7 +1055,11 @@ export class CloudHostLifecycle {
           machineType,
           vcpu: observation?.vcpu ?? null,
           memoryGB: observation?.memoryGB ?? null,
-          hourlyDollars: this.deps.accounts.cachedHourly(binding.accountId, machineType),
+          hourlyDollars: binding.leaseRate
+            ? binding.leaseRate.hourlyDollars
+            : leasePricedFor(binding.providerId)
+              ? null
+              : this.deps.accounts.cachedHourly(binding.accountId, machineType),
           lifetime: machineLifetime(lifetimeFor(binding.providerId), observation),
           autoStopAt: observation?.autoStopAt ?? null,
           lifetimeSeconds: binding.lifetimeSeconds,
@@ -865,6 +1086,8 @@ export class CloudHostLifecycle {
                 stage: operation.stage,
               }
             : null,
+          // Only on a host whose create waits on a choice, so every other snapshot reads as before.
+          ...(choices.has(binding.id) ? { pendingCreate: choices.get(binding.id)! } : {}),
           lastError: binding.lastError,
           observedAt: observation?.observedAt ?? null,
           lastEndpoint: binding.access
@@ -931,6 +1154,10 @@ export class CloudHostLifecycle {
     const mark = createdFor === null ? null : checkedCreatedFor(createdFor);
     const account = this.deps.accounts.requireAccount(request.accountId);
     const provider = this.deps.accounts.requireSupported(account.providerId);
+    // A worktree's machine is asked for without Add cloud host, so nobody could choose its offer.
+    if (mark !== null && provider.info(process.platform).createMode === "offers") {
+      throw offersNotForWorktrees(provider);
+    }
     const name = typeof request.name === "string" ? request.name.trim() : "";
     if (!name || name.length > MAX_NAME_LENGTH) throw invalid("Give the host a name.");
     if (cloudLifetimeIsChosen(lifetimeModelOf(provider))) {
@@ -940,6 +1167,18 @@ export class CloudHostLifecycle {
     } else if (request.lifetimeHours !== null) {
       // Refused, never dropped: a lifetime sent here means the asker thought it would hold.
       throw invalid(`${nameOf(provider)} doesn't take a lifetime for its machines.`);
+    }
+    // Before anything is written or asked for: a machine this device can't reach would run,
+    // and bill, while the person installs the provider's command (#18180).
+    const tunnel = await this.tunnelProblem(provider, "create the machine");
+    if (tunnel) {
+      throw tunnel.missing
+        ? invalid(tunnel.said)
+        : new AppError({
+            code: "INTERNAL",
+            message: tunnel.said,
+            userMessage: `${tunnel.said} No machine was asked for.`,
+          });
     }
     // A size is checked against the account's current catalog, never assumed.
     const catalog = await this.deps.accounts.catalog(account.id, { refresh: true });
@@ -957,6 +1196,21 @@ export class CloudHostLifecycle {
       );
     }
     const { selection, picks } = checkProvisioning(provider, catalog, request.provisioning);
+    // Only a new create: one stored before its size was tied to a location is sent as it was.
+    const unfit = cloudMachineTypeLocationReason(
+      size,
+      catalog.provisioning.location,
+      selection.location
+    );
+    if (unfit) throw invalid(`${size.label} isn't available: ${unfit}.`);
+    // Only Settings' create offers it, as with the mark: a worktree's machine is made without asking.
+    const mcpMark = mark === null ? mcpServerOnConnectMark(request.mcpServerOnConnect) : {};
+    // Checked with nothing awaited before the binding is written: a removal or key replacement
+    // that began first refuses the create, and one that begins after sees the host. One that
+    // finished while the catalog was read took the account with it.
+    this.deps.accounts.requireAccount(account.id);
+    const fenced = this.deps.accounts.createRefusal(account.id);
+    if (fenced) throw invalid(fenced);
     const bindingId = `cb_${crypto.randomBytes(6).toString("hex")}`;
     const binding: StoredCloudBinding = {
       id: bindingId,
@@ -984,6 +1238,7 @@ export class CloudHostLifecycle {
       offeredHostKey: null,
       lastError: null,
       createdAt: this.now(),
+      ...mcpMark,
     };
     this.deps.store.putBinding(binding);
     let descriptor: HostDescriptor;
@@ -1024,6 +1279,17 @@ export class CloudHostLifecycle {
       throw error;
     }
     const { provider, credentials } = context;
+    // An order this host placed is never left behind by a create of another kind.
+    if (
+      !provider.offerCreate &&
+      this.deps.store.createOrders().some((o) => o.bindingId === bindingId)
+    ) {
+      const message = `${nameOf(provider)} no longer creates through offers, and this host still holds an order with it. Remove the host and add it again.`;
+      this.recordError(bindingId, { code: "unsupported", message, at: this.now() });
+      throw invalid(message);
+    }
+    // What an offer-based create already placed is chosen from or settled, never placed over.
+    if (provider.offerCreate && (await this.resumeOrders(bindingId, provider, signal))) return;
     // A create already sent may have made the machine: look for it (a read) before asking again.
     if (creation.sentAt !== null) {
       this.stage(bindingId, `Looking for the machine ${nameOf(provider)} may already have made`);
@@ -1059,6 +1325,30 @@ export class CloudHostLifecycle {
         this.recordError(bindingId, { code: "outcome-unknown", message, at: this.now() });
         throw invalid(message);
       }
+    }
+    // Only a send gets this far. A retry asks for nothing this device couldn't reach, as
+    // create() did. What the lookup found is said only of the provider still registered: one
+    // replaced while it looked is refused below, never named with its old command.
+    const tunnel = await this.tunnelProblem(provider, "retry");
+    if (tunnel && this.stillRegistered(binding.providerId, provider)) {
+      const sentBefore = creation.sentAt !== null;
+      const message = sentBefore
+        ? `${tunnel.said} The create wasn't sent again; Retry looks for a machine from the earlier request first.`
+        : tunnel.missing
+          ? tunnel.said
+          : `${tunnel.said} No machine was asked for; Retry looks again.`;
+      this.recordError(bindingId, {
+        code: sentBefore
+          ? "outcome-unknown"
+          : tunnel.missing
+            ? "ssh-tunnel-command-missing"
+            : "failed",
+        message,
+        at: this.now(),
+      });
+      throw tunnel.missing
+        ? invalid(message)
+        : new AppError({ code: "INTERNAL", message, userMessage: message });
     }
     // Asked only of the provider registered now, and only for what it still takes: a limit
     // asked for under a model it has since dropped is refused, never sent as none.
@@ -1121,6 +1411,10 @@ export class CloudHostLifecycle {
       idempotencyKey: creation.idempotencyKey,
       publicKey,
     };
+    if (provider.offerCreate) {
+      await this.placeOrder(latest, provider, provider.offerCreate, credentials, request, signal);
+      return;
+    }
     const sentBefore = creation.sentAt !== null;
     let send = () => provider.create(credentials, request);
     if (provider.prepareCreate) {
@@ -1352,18 +1646,41 @@ export class CloudHostLifecycle {
    * Binds what a create made, checked as it is written: a machine another
    * host holds is never this one's ("held"), and a create settled meanwhile
    * (by a Retry's own answer) is never overwritten by an older look ("settled").
+   * `leaseHourly` is the rate a lease made it at, kept with the machine in
+   * the same write; null for an immediate create, or a lease whose rate
+   * nobody said. `keepCreation`: the machine is bound only to be deleted (a
+   * lease that landed after its create was cancelled), so the host keeps the
+   * create it came from, and Retry places a new order once it is gone.
    */
-  private bindCreated(bindingId: string, resource: ProviderResource): "bound" | "held" | "settled" {
+  private bindCreated(
+    bindingId: string,
+    resource: ProviderResource,
+    leaseHourly: number | null = null,
+    keepCreation = false
+  ): "bound" | "held" | "settled" {
     const current = this.deps.store.binding(bindingId);
-    if (current?.resourceId === resource.resourceId) return "bound";
+    const leaseRate =
+      leaseHourly === null ? null : { resourceId: resource.resourceId, hourlyDollars: leaseHourly };
+    if (current?.resourceId === resource.resourceId) {
+      // Bound by an answer that couldn't say the rate: a later one about the same lease can.
+      if (leaseRate && !current.leaseRate) {
+        this.deps.store.updateBinding(bindingId, (latest) =>
+          latest.resourceId === resource.resourceId && !latest.leaseRate
+            ? { ...latest, leaseRate }
+            : latest
+        );
+      }
+      return "bound";
+    }
     if (!current || current.resourceId || !current.creation) return "settled";
     if (this.heldElsewhere(current.providerId, bindingId, resource.resourceId)) return "held";
     this.deps.store.updateBinding(bindingId, (latest) => ({
       ...latest,
       resourceId: resource.resourceId,
-      creation: null,
+      creation: keepCreation ? latest.creation : null,
       observation: observationOf(resource, this.now()),
       lastError: null,
+      ...(leaseRate ? { leaseRate } : {}),
     }));
     return "bound";
   }
@@ -1500,6 +1817,1090 @@ export class CloudHostLifecycle {
     });
   }
 
+  // --- Creating through offers (#18230) ----------------------------------
+
+  /**
+   * Whether a record names the account and provider its host does, and an
+   * account of its provider: one that doesn't is kept and never acted on.
+   */
+  private orderConsistent(order: StoredCreateOrder): boolean {
+    const account = this.deps.store.account(order.accountId);
+    if (account && account.providerId !== order.providerId) return false;
+    const binding = this.deps.store.binding(order.bindingId);
+    return (
+      !binding || (binding.accountId === order.accountId && binding.providerId === order.providerId)
+    );
+  }
+
+  private actionableOrders(): StoredCreateOrder[] {
+    return this.deps.store.createOrders().filter((order) => this.orderConsistent(order));
+  }
+
+  private ordersFor(bindingId: string): StoredCreateOrder[] {
+    return this.actionableOrders().filter((order) => order.bindingId === bindingId);
+  }
+
+  private registeredProvider(providerId: CloudProviderId): CloudProvider | null {
+    return this.deps.accounts.providerUnavailable(providerId)
+      ? null
+      : this.deps.accounts.provider(providerId);
+  }
+
+  /**
+   * Each host's create waiting on a choice, with its order's offers as last
+   * read. Shown while the chosen offer's lease is out too, so the view that
+   * sent the choice is still there to say why, if the provider refuses it.
+   */
+  private offerChoices(): Map<string, CloudCreateOfferChoice> {
+    const choices = new Map<string, CloudCreateOfferChoice>();
+    for (const order of this.actionableOrders()) {
+      if (order.state !== "open" && order.state !== "leasing") continue;
+      // Cancelled while its lease is out: the choice is gone, though the answer is still awaited.
+      if (order.cancelled) continue;
+      const orderId = order.orderIds![0]!;
+      const read = this.offerReads.get(order.id);
+      const current = read?.orderId === orderId ? read : null;
+      choices.set(order.bindingId, {
+        kind: "awaiting-offer",
+        order: { id: orderId },
+        waitingSince: order.waitingSince ?? order.placedAt,
+        offers: current?.offers ?? [],
+        offersReadAt: current?.readAt ?? null,
+      });
+    }
+    return choices;
+  }
+
+  /**
+   * Nothing may be leased from it any more; a lease that already landed is
+   * found by its close. A lease sent is never turned into a close here: its
+   * answer, or a read of its order, says what it came to (#18251).
+   */
+  private markClosing(orderRecordId: string): void {
+    this.deps.store.updateCreateOrder(orderRecordId, (order) =>
+      order.state === "close" || order.state === "leasing"
+        ? order
+        : { ...order, state: "close", offerId: null }
+    );
+    this.offerReads.delete(orderRecordId);
+  }
+
+  /** The person cancelled: a lease sent is marked to be deleted if it lands, and anything else closes. */
+  private withdrawOrder(orderRecordId: string): void {
+    this.deps.store.updateCreateOrder(orderRecordId, (order) =>
+      order.state === "leasing" && !order.cancelled ? { ...order, cancelled: true } : order
+    );
+    this.markClosing(orderRecordId);
+  }
+
+  private retireOrder(orderRecordId: string): void {
+    this.deps.store.removeCreateOrder(orderRecordId);
+    this.offerReads.delete(orderRecordId);
+    this.offersDueAt.delete(orderRecordId);
+    this.offerReadSeq.delete(orderRecordId);
+    this.orderTriedAt.delete(orderRecordId);
+    this.placementUnseenSince.delete(orderRecordId);
+    this.leaseOpenSince.delete(orderRecordId);
+    this.placedKeys.delete(orderRecordId);
+  }
+
+  /**
+   * Places the order a create on an offer-based provider asks for, leasing
+   * nothing. Its record is written first, under a key of its own, so a lost
+   * answer or a restart finds it again. Once placed, the operation ends: the
+   * person's choice may be minutes away, and leasing it is its own operation.
+   */
+  private async placeOrder(
+    binding: StoredCloudBinding,
+    provider: CloudProvider,
+    offers: OfferCreate,
+    credentials: ProviderCredentials,
+    request: ProviderCreateRequest,
+    signal: AbortSignal
+  ): Promise<void> {
+    const record: StoredCreateOrder = {
+      id: `co_${crypto.randomBytes(6).toString("hex")}`,
+      bindingId: binding.id,
+      accountId: binding.accountId,
+      providerId: binding.providerId,
+      labels: request.labels,
+      idempotencyKey: crypto.randomUUID(),
+      state: "placing",
+      orderIds: null,
+      placedAt: this.now(),
+      waitingSince: null,
+      offerId: null,
+    };
+    this.stage(binding.id, `Placing an order with ${nameOf(provider)}`);
+    const current = this.deps.store.binding(binding.id);
+    if (signal.aborted || !current) {
+      throw new AppError({ code: "CANCELLED", message: "Cancelled" });
+    }
+    // A lease bound while this was readied gave the host its machine: nothing more is placed.
+    if (current.resourceId) return;
+    const fenced = this.deps.accounts.createRefusal(binding.accountId);
+    if (fenced) throw invalid(fenced);
+    this.deps.store.putCreateOrder(record);
+    if (request.publicKey !== null) this.placedKeys.set(record.id, keyIdentity(request.publicKey));
+    let placedId: string | null;
+    try {
+      const placed: CloudCreateOrder = await offers.placeOrder(
+        { ...credentials, signal },
+        { ...request, idempotencyKey: record.idempotencyKey }
+      );
+      placedId = opaqueId(placed?.id);
+    } catch (error) {
+      const described = provider.describeError(error);
+      if (!signal.aborted && DEFINITE_REFUSALS.has(described.code)) {
+        // Turned down: no order was placed, so there is none to look for or close.
+        this.retireOrder(record.id);
+        this.recordError(binding.id, {
+          ...described,
+          message: `${asSentence(described.message)} No order was placed; Retry to try again.`,
+        });
+        throw error;
+      }
+      // Stopped by a removal, which closes whatever was placed.
+      if (signal.aborted) throw error;
+      if (await this.placementLost(record.id, binding.id, provider)) return;
+      throw error;
+    }
+    // An answer that names no order Daintree can keep is no answer: it is looked for instead.
+    if (placedId === null) {
+      if (await this.placementLost(record.id, binding.id, provider)) return;
+      const message = `${nameOf(provider)} answered the order without saying which it was.`;
+      throw new AppError({ code: "OUTCOME_UNKNOWN", message, userMessage: message });
+    }
+    const id = placedId;
+    const opened = this.deps.store.updateCreateOrder(record.id, (current) =>
+      current.state === "placing"
+        ? { ...current, state: "open", orderIds: [id], waitingSince: this.now() }
+        : { ...current, orderIds: current.orderIds ?? [id] }
+    );
+    if (opened?.state !== "open") {
+      // Its host was removed while it was placed: the close takes it from here.
+      void this.settleOrder(record.id).catch(() => {});
+      throw new AppError({ code: "CANCELLED", message: "Cancelled" });
+    }
+    this.clearSupersededError(binding.id);
+    void this.readOffers(record.id).catch(() => {});
+  }
+
+  /**
+   * A placement whose answer was lost may still have made the order: it is
+   * looked for now, and the keeper looks again until it is found or can't
+   * have been placed. True when it was found, waiting on a choice.
+   */
+  private async placementLost(
+    orderRecordId: string,
+    bindingId: string,
+    provider: CloudProvider
+  ): Promise<boolean> {
+    const outcome = await this.settleOrder(orderRecordId).catch((): OrderSettlement => ({
+      kind: "pending",
+    }));
+    if (outcome.kind === "open") return true;
+    this.recordError(bindingId, {
+      code: outcome.kind === "pending" ? "outcome-unknown" : "failed",
+      message:
+        outcome.kind === "pending"
+          ? `${nameOf(provider)} didn't confirm the order. Daintree keeps looking for it and brings back the choice if it turns up; Retry places a new order.`
+          : `${nameOf(provider)} didn't confirm the order and had placed more than one, so Daintree closed them. Retry places a new order.`,
+      at: this.now(),
+    });
+    return false;
+  }
+
+  /**
+   * Before a create places an order: one its host still holds is chosen from,
+   * a lost placement is looked for, and a lease that may have landed is
+   * settled by closing its order. True when that leaves the host a choice or
+   * a machine, so nothing new is placed.
+   */
+  private async resumeOrders(
+    bindingId: string,
+    provider: CloudProvider,
+    signal: AbortSignal
+  ): Promise<boolean> {
+    for (const order of this.ordersFor(bindingId)) {
+      if (order.state === "open") {
+        void this.readOffers(order.id).catch(() => {});
+        return true;
+      }
+      let outcome: OrderSettlement;
+      try {
+        outcome = await this.settleOrder(order.id);
+      } catch (error) {
+        throw this.deps.accounts.asAppError(provider, error);
+      }
+      if (signal.aborted) throw new AppError({ code: "CANCELLED", message: "Cancelled" });
+      if (outcome.kind === "open") return true;
+      // Leased just before a cancel, and being deleted: Retry places a new order once it's gone.
+      if (outcome.kind === "leased" && outcome.withdrawn) return true;
+      if (outcome.kind === "leased" && outcome.bound) {
+        await this.waitFor(bindingId, "running", START_DEADLINE_MS, signal, "Starting the machine");
+        return true;
+      }
+      if (outcome.kind === "pending") {
+        // A lease that may still land: nothing is placed beside it, which could make two machines.
+        if (this.deps.store.createOrder(order.id)?.state === "leasing") {
+          const message = `Daintree is still finding out whether ${nameOf(provider)} leased the offer chosen for this host, so it places no other order yet. Try again in a few minutes.`;
+          throw new AppError({ code: "OUTCOME_UNKNOWN", message, userMessage: message });
+        }
+        // Unseen so far: the keeper keeps looking for it, to close it, while a new one is placed.
+        this.markClosing(order.id);
+      }
+    }
+    return this.deps.store.binding(bindingId)?.resourceId != null;
+  }
+
+  /**
+   * Settles one order record: a lost placement is looked for by its labels
+   * and key (one found waits on a choice again), and a record marked for
+   * closing has each of its orders closed, binding a lease one of them
+   * answers with to its host while that host is still here. Throws when the
+   * provider couldn't be asked; the record stays for the keeper.
+   */
+  private settleOrder(orderRecordId: string): Promise<OrderSettlement> {
+    const running = this.orderWork.get(orderRecordId);
+    if (running) return running;
+    const work = this.runSettleOrder(orderRecordId).finally(() => {
+      if (this.orderWork.get(orderRecordId) === work) this.orderWork.delete(orderRecordId);
+    });
+    this.orderWork.set(orderRecordId, work);
+    return work;
+  }
+
+  private async runSettleOrder(orderRecordId: string): Promise<OrderSettlement> {
+    let order = this.deps.store.createOrder(orderRecordId);
+    if (!order) return { kind: "closed" };
+    if (order.state === "open") return { kind: "open" };
+    // A lease out is its own to settle: nothing else is sent for its order until it answers.
+    if (order.state === "leasing" && this.leasesOut.has(order.id)) return { kind: "pending" };
+    const account = this.deps.store.account(order.accountId);
+    if (!account) {
+      // Its credentials left without it being closed (an edit outside Daintree): nothing here can ask.
+      console.warn(
+        `[CloudHostLifecycle] An order record outlived its cloud account; dropping it (${order.id}).`
+      );
+      this.retireOrder(order.id);
+      return { kind: "closed" };
+    }
+    // Never another provider's credentials for it, nor a lease bound to another account's host.
+    if (!this.orderConsistent(order)) {
+      throw new Error("The order record names an account or host of another provider");
+    }
+    const provider = this.deps.accounts.requireSupported(order.providerId);
+    const offers = provider.offerCreate;
+    if (!offers) throw new Error(`${nameOf(provider)} no longer creates through offers`);
+    const credentials = await this.deps.accounts.credentials(account);
+    if (order.state === "leasing") {
+      return this.settleUnansweredLease(order, provider, offers, credentials);
+    }
+    if (order.orderIds === null) {
+      const answered = await offers.findOrders(credentials, {
+        labels: order.labels,
+        idempotencyKey: order.idempotencyKey,
+      });
+      const found = answered.flatMap((placed) => {
+        const id = opaqueId(placed?.id);
+        return id === null ? [] : [{ id }];
+      });
+      order = this.deps.store.createOrder(orderRecordId);
+      if (!order) return { kind: "closed" };
+      if (order.orderIds === null) {
+        if (found.length === 0) {
+          const since = this.placementUnseenSince.get(order.id) ?? this.now();
+          this.placementUnseenSince.set(order.id, since);
+          if (this.now() - since < PLACEMENT_SETTLE_MS) return { kind: "pending" };
+          // Looked for all along and never there: the placement never reached the provider.
+          this.retireOrder(order.id);
+          return { kind: "closed" };
+        }
+        this.placementUnseenSince.delete(order.id);
+        const ids = [...new Set(found.map((placed) => placed.id))];
+        // One order for a host still waiting on it: the choice comes back.
+        const reopened =
+          order.state === "placing" && ids.length === 1
+            ? this.deps.store.updateCreateOrder(order.id, (current) =>
+                current.state === "placing" && current.orderIds === null
+                  ? { ...current, state: "open", orderIds: ids, waitingSince: this.now() }
+                  : current
+              )
+            : null;
+        if (reopened?.state === "open") {
+          this.clearSupersededError(order.bindingId);
+          void this.readOffers(order.id).catch(() => {});
+          return { kind: "open" };
+        }
+        // More than one, or nothing waits on it any more: every one found is closed.
+        this.deps.store.updateCreateOrder(order.id, (current) => ({
+          ...current,
+          state: "close",
+          orderIds: current.orderIds ?? ids,
+          offerId: null,
+        }));
+        order = this.deps.store.createOrder(orderRecordId);
+        if (!order) return { kind: "closed" };
+      }
+    }
+    if (order.state !== "close") return { kind: "pending" };
+    let leased = false;
+    let bound = false;
+    for (const orderId of order.orderIds ?? []) {
+      if (this.disposed) throw new AppError({ code: "CANCELLED", message: "Stopping" });
+      const outcome = await offers.closeOrder(credentials, orderId);
+      if (this.disposed) throw new AppError({ code: "CANCELLED", message: "Stopping" });
+      // Bound before the order is struck off, so a crash between the two binds it again.
+      if (outcome.kind === "leased") {
+        leased = true;
+        if (
+          this.adoptLease(order, provider, outcome.resource, reportedRate(outcome.hourlyDollars))
+        ) {
+          bound = true;
+        }
+      }
+      this.deps.store.updateCreateOrder(order.id, (current) => ({
+        ...current,
+        orderIds: (current.orderIds ?? []).filter((id) => id !== orderId),
+      }));
+    }
+    this.retireOrder(order.id);
+    return leased ? { kind: "leased", bound } : { kind: "closed" };
+  }
+
+  /**
+   * Settles a lease whose answer never came (lost, timed out, or cut off by a
+   * restart) by reading its order back before anything else is sent for it.
+   * One still open may yet be leased, so it is read again on the keeper's
+   * passes. Only once nobody wants it (its create cancelled, its host gone,
+   * or its host given another machine), and it has read as open for
+   * LEASE_QUIET_MS, is its order closed; a lease landing later still ends
+   * with the close.
+   */
+  private async settleUnansweredLease(
+    order: StoredCreateOrder,
+    provider: CloudProvider,
+    offers: OfferCreate,
+    credentials: ProviderCredentials
+  ): Promise<OrderSettlement> {
+    const stopping = () => new AppError({ code: "CANCELLED", message: "Stopping" });
+    if (this.disposed) throw stopping();
+    const orderId = order.orderIds![0]!;
+    const read = await offers.readOrder(credentials, orderId);
+    if (this.disposed) throw stopping();
+    let current = this.deps.store.createOrder(order.id);
+    if (!current) return { kind: "closed" };
+    if (read.kind !== "open") return this.leaseSettled(current, provider, read);
+    const openSince = this.leaseOpenSince.get(order.id) ?? this.now();
+    this.leaseOpenSince.set(order.id, openSince);
+    const binding = this.deps.store.binding(current.bindingId);
+    if (!current.cancelled && binding && !binding.resourceId) return { kind: "pending" };
+    if (this.now() - openSince < LEASE_QUIET_MS) return { kind: "pending" };
+    const closed = await offers.closeOrder(credentials, orderId);
+    if (this.disposed) throw stopping();
+    current = this.deps.store.createOrder(order.id);
+    return current ? this.leaseSettled(current, provider, closed) : { kind: "closed" };
+  }
+
+  /**
+   * Records what a read or close of a leasing record's order found. A lease
+   * that landed after its create was cancelled is bound and then deleted,
+   * and its record stays until the machine is gone.
+   */
+  private leaseSettled(
+    order: StoredCreateOrder,
+    provider: CloudProvider,
+    found: CloseOrderOutcome
+  ): OrderSettlement {
+    const withdrawn = order.cancelled === true;
+    if (found.kind === "leased") {
+      const { resource } = found;
+      const bound = this.adoptLease(
+        order,
+        provider,
+        resource,
+        reportedRate(found.hourlyDollars),
+        withdrawn
+      );
+      if (bound && withdrawn) {
+        void this.deleteWithdrawnLease(order.id, resource.resourceId).catch(() => {});
+        return { kind: "leased", bound, withdrawn };
+      }
+      this.retireOrder(order.id);
+      return { kind: "leased", bound };
+    }
+    // Its machine deleted, before a restart cut the rest short: the host still names it.
+    const binding = this.deps.store.binding(order.bindingId);
+    if (withdrawn && binding?.resourceId && binding.creation) {
+      void this.deleteWithdrawnLease(order.id, binding.resourceId).catch(() => {});
+      return { kind: "leased", bound: true, withdrawn: true };
+    }
+    this.retireOrder(order.id);
+    return { kind: "closed" };
+  }
+
+  /**
+   * Deletes a machine leased just before its create was cancelled, through
+   * the ordinary delete, then gives the host back its Retry and says what
+   * became of it. Its order record stays until then, so a failed delete or a
+   * restart reads the order back and deletes it again. Joined per record, and
+   * never awaited from inside the host's own operation, which it waits out.
+   */
+  private deleteWithdrawnLease(orderRecordId: string, resourceId: string): Promise<void> {
+    const running = this.withdrawnDeletes.get(orderRecordId);
+    if (running) return running;
+    const work = this.runDeleteWithdrawnLease(orderRecordId, resourceId).finally(() => {
+      if (this.withdrawnDeletes.get(orderRecordId) === work) {
+        this.withdrawnDeletes.delete(orderRecordId);
+      }
+    });
+    this.withdrawnDeletes.set(orderRecordId, work);
+    return work;
+  }
+
+  private async runDeleteWithdrawnLease(orderRecordId: string, resourceId: string): Promise<void> {
+    const order = this.deps.store.createOrder(orderRecordId);
+    const binding = order ? this.deps.store.binding(order.bindingId) : null;
+    if (this.disposed || !binding?.hostId || binding.resourceId !== resourceId) return;
+    await this.sendDelete(binding, binding.hostId, resourceId);
+    if (this.disposed) return;
+    // Written once the delete's operation has ended, which would otherwise clear it as history.
+    // Nothing of the deleted machine is left for the next one: not its route, nor its host key.
+    this.deps.store.updateBinding(binding.id, (current) => {
+      if (current.resourceId !== resourceId) return current;
+      const { leaseRate: _leaseRate, ...rest } = current;
+      return {
+        ...rest,
+        resourceId: null,
+        observation: null,
+        access: null,
+        trustedHostKey: null,
+        offeredHostKey: null,
+        lastError: { code: "failed", message: LEASED_BEFORE_CANCEL, at: this.now() },
+      };
+    });
+    this.retireOrder(orderRecordId);
+  }
+
+  /**
+   * A lease the provider answered with, for the host that placed its order:
+   * bound to it while the host is still here and holds no other machine.
+   * Otherwise it stays in the provider account, as every machine of a host
+   * removed from this device does. True when it is the host's machine now.
+   * `hourlyDollars` is the rate the lease runs at, null when nobody said.
+   * `withdrawn`: its create was cancelled, so it is bound only to be deleted.
+   */
+  private adoptLease(
+    order: StoredCreateOrder,
+    provider: CloudProvider,
+    resource: ProviderResource,
+    hourlyDollars: number | null,
+    withdrawn = false
+  ): boolean {
+    const binding = this.deps.store.binding(order.bindingId);
+    // The host as it is now: one rewritten for another account meanwhile is never given it.
+    const ours = binding?.accountId === order.accountId && binding.providerId === order.providerId;
+    const bound =
+      binding && ours
+        ? this.bindCreated(binding.id, resource, hourlyDollars, withdrawn)
+        : "settled";
+    if (bound === "bound") {
+      if (withdrawn) return true;
+      const key = this.placedKeys.get(order.id);
+      if (key) this.heldKeys.set(order.bindingId, key);
+      // The host has its machine: any other order it holds is closed, never chosen from.
+      for (const other of this.ordersFor(order.bindingId)) {
+        if (other.id === order.id || other.state === "close") continue;
+        if (other.state === "leasing" && this.operations.has(order.bindingId)) continue;
+        this.markClosing(other.id);
+        void this.settleOrder(other.id).catch(() => {});
+      }
+      return true;
+    }
+    if (bound === "held") {
+      this.recordHeldElsewhere(order.bindingId, provider, resource);
+      return false;
+    }
+    console.warn(
+      `[CloudHostLifecycle] A ${nameOf(provider)} order was leased after its host was settled or removed; the machine stays in the account (${resource.resourceId}).`
+    );
+    return false;
+  }
+
+  /** The host's create waits on a choice now: what was said about an earlier attempt is history. */
+  private clearSupersededError(bindingId: string): void {
+    this.deps.store.updateBinding(bindingId, (binding) =>
+      binding.lastError && !binding.resourceId ? { ...binding, lastError: null } : binding
+    );
+  }
+
+  /** Says on a host that its order couldn't be settled yet, once per reason; the keeper keeps trying. */
+  private orderSettleFailed(
+    order: StoredCreateOrder,
+    error: unknown,
+    provider: CloudProvider | null
+  ): void {
+    const binding = this.deps.store.binding(order.bindingId);
+    if (this.disposed || !binding?.hostId || binding.resourceId) return;
+    if (this.operations.has(binding.id) || binding.lastError?.message === LEASED_BEFORE_CANCEL)
+      return;
+    // A choice waiting on the person speaks for the host.
+    if (this.ordersFor(binding.id).some((other) => other.state === "open")) return;
+    const said = asSentence(
+      provider
+        ? (this.deps.accounts.asAppError(provider, error).userMessage ??
+            formatErrorMessage(error, "The provider couldn't be asked"))
+        : formatErrorMessage(error, "The provider couldn't be asked")
+    );
+    const message = `Setup didn't finish: Daintree couldn't settle the order this host placed${provider ? ` with ${nameOf(provider)}` : ""} yet. ${said} It keeps trying.`;
+    if (binding.lastError?.message === message) return;
+    this.recordError(binding.id, { code: "outcome-unknown", message, at: this.now() });
+  }
+
+  /**
+   * Says on a host what the background close of its order came to, unless
+   * a newer order speaks for it or it has a machine now.
+   */
+  private orderSettled(
+    order: StoredCreateOrder,
+    outcome: OrderSettlement,
+    provider: CloudProvider | null
+  ): void {
+    const binding = this.deps.store.binding(order.bindingId);
+    if (this.disposed || !binding?.hostId || binding.resourceId) return;
+    if (this.operations.has(binding.id)) return;
+    const name = provider ? nameOf(provider) : "the provider";
+    if (outcome.kind === "pending") {
+      // A lease unanswered: the host says what is awaited, once.
+      if (order.state === "leasing") {
+        const message = order.cancelled ? CANCEL_AWAITS_LEASE : leaseUnsettled(name);
+        if (binding.lastError?.message === message) return;
+        this.recordError(binding.id, { code: "outcome-unknown", message, at: this.now() });
+        return;
+      }
+      // A placement still unseen: the host says it is being looked for, once.
+      if (order.state !== "placing" || binding.lastError) return;
+      this.recordError(binding.id, {
+        code: "outcome-unknown",
+        message: `Setup didn't finish: ${name} hasn't confirmed the order this host placed. Daintree keeps looking for it and brings back the choice if it turns up; Retry places a new order.`,
+        at: this.now(),
+      });
+      return;
+    }
+    if (outcome.kind !== "closed") return;
+    // A newer order speaks for the host, and so does the delete of a lease that landed first.
+    if (this.ordersFor(binding.id).some((other) => other.state !== "close")) return;
+    if (binding.lastError?.message === LEASED_BEFORE_CANCEL) return;
+    this.recordError(binding.id, {
+      code: "failed",
+      message: order.cancelled
+        ? CREATE_CANCELLED
+        : `Setup didn't finish: no order from this host is open with ${name}, and no machine was leased. Retry places a new order.`,
+      at: this.now(),
+    });
+  }
+
+  /**
+   * Settles every order record not waiting on a choice: at startup, when a
+   * provider returns, when a host is removed (`bindingId`), and on each keeper
+   * pass for those whose last try failed. Nothing here places or leases.
+   */
+  private settleOrdersDue(now = false, bindingId?: string): void {
+    if (this.disposed) return;
+    const at = this.now();
+    for (const order of this.actionableOrders()) {
+      if (bindingId !== undefined && order.bindingId !== bindingId) continue;
+      if (this.orderWork.has(order.id)) continue;
+      if (order.state === "open") {
+        // A host with its machine chooses nothing more: an order left open (a crash after the
+        // bind, say) is closed.
+        if (!this.deps.store.binding(order.bindingId)?.resourceId) continue;
+        this.markClosing(order.id);
+      }
+      // A placement or lease still out is its operation's; a close is anyone's, joined if under way.
+      if (
+        order.state !== "close" &&
+        this.operations.has(order.bindingId) &&
+        this.deps.store.binding(order.bindingId)
+      ) {
+        continue;
+      }
+      // A lease out is awaited, whatever became of its host: nothing is sent for its order meanwhile.
+      if (this.leasesOut.has(order.id)) continue;
+      if (this.deps.accounts.providerUnavailable(order.providerId)) continue;
+      if (!now && at - (this.orderTriedAt.get(order.id) ?? 0) < KEEPER_INTERVAL_MS) continue;
+      this.orderTriedAt.set(order.id, at);
+      // A lease sent before a restart, or whose answer was lost, is read back, never sent again.
+      const provider = this.deps.accounts.provider(order.providerId);
+      void this.settleOrder(order.id)
+        .then((outcome) => this.orderSettled(order, outcome, provider))
+        .catch((error: unknown) => this.orderSettleFailed(order, error, provider));
+    }
+  }
+
+  /** After a restart: each choice comes back with its offers read again, and every other order is settled. */
+  private reconcileOrders(): void {
+    for (const order of this.actionableOrders()) {
+      // A host gone without its orders marked (a record from an older write): they close.
+      if (order.state !== "close" && !this.deps.store.binding(order.bindingId)) {
+        this.markClosing(order.id);
+      } else if (order.state === "open") {
+        void this.readOffers(order.id).catch(() => {});
+      }
+    }
+    this.settleOrdersDue(true);
+  }
+
+  /** Reads the offers on an order waiting for a choice; a read under way is joined. */
+  private readOffers(orderRecordId: string): Promise<void> {
+    const running = this.offerReading.get(orderRecordId);
+    if (running) return running;
+    const read = this.runReadOffers(orderRecordId).finally(() => {
+      if (this.offerReading.get(orderRecordId) === read) this.offerReading.delete(orderRecordId);
+      if (this.deps.store.createOrder(orderRecordId)?.state === "open") {
+        this.offersDueAt.set(orderRecordId, this.now() + OFFER_POLL_MS);
+      }
+    });
+    this.offerReading.set(orderRecordId, read);
+    return read;
+  }
+
+  private async runReadOffers(orderRecordId: string): Promise<void> {
+    const order = this.deps.store.createOrder(orderRecordId);
+    const binding = order ? this.deps.store.binding(order.bindingId) : null;
+    if (!order || order.state !== "open" || !binding || this.disposed) return;
+    const orderId = order.orderIds![0]!;
+    const { provider, credentials } = await this.context(binding);
+    const offers = provider.offerCreate;
+    if (!offers) return;
+    const seq = this.beginOfferRead(orderRecordId);
+    const stillOpen = () => {
+      const current = this.deps.store.createOrder(orderRecordId);
+      return !this.disposed && current?.state === "open" && current.orderIds?.[0] === orderId;
+    };
+    let read: CloudCreateOffer[];
+    try {
+      read = await offers.listOffers(credentials, orderId);
+    } catch (error) {
+      // An order the provider no longer has ended without a choice here: its close says how.
+      if (
+        stillOpen() &&
+        this.offerReadSeq.get(orderRecordId) === seq &&
+        provider.describeError(error).code === "not-found"
+      ) {
+        this.markClosing(orderRecordId);
+        void this.settleOrder(orderRecordId)
+          .then((outcome) => this.orderSettled(order, outcome, provider))
+          .catch(() => {});
+      }
+      throw error;
+    }
+    this.publishOffers(orderRecordId, orderId, read, seq);
+  }
+
+  private beginOfferRead(orderRecordId: string): number {
+    const seq = (this.offerReadSeq.get(orderRecordId) ?? 0) + 1;
+    this.offerReadSeq.set(orderRecordId, seq);
+    return seq;
+  }
+
+  /**
+   * Shows what a read of the order's offers found, unless the order was
+   * chosen, cancelled or closed while it read, or a newer read began.
+   */
+  private publishOffers(
+    orderRecordId: string,
+    orderId: string,
+    offers: CloudCreateOffer[],
+    seq: number
+  ): void {
+    const current = this.deps.store.createOrder(orderRecordId);
+    if (this.disposed || current?.state !== "open" || current.orderIds?.[0] !== orderId) return;
+    if (this.offerReadSeq.get(orderRecordId) !== seq) return;
+    this.offerReads.set(orderRecordId, { orderId, offers, readAt: this.now() });
+    this.deps.changed();
+  }
+
+  /** The poll's pass over orders waiting on a choice: each one's offers, read again when due. */
+  private pollOffersDue(): void {
+    if (this.disposed) return;
+    const now = this.now();
+    for (const order of this.actionableOrders()) {
+      if (order.state !== "open" || this.offerReading.has(order.id)) continue;
+      if (now < (this.offersDueAt.get(order.id) ?? 0)) continue;
+      if (this.deps.accounts.providerUnavailable(order.providerId)) continue;
+      void this.readOffers(order.id).catch(() => {});
+    }
+  }
+
+  /** The record of the order a host's create waits on, as the asking view named it. */
+  private requireOpenOrder(
+    binding: StoredCloudBinding,
+    orderId: string
+  ): StoredCreateOrder & { orderIds: [string] } {
+    const order = this.ordersFor(binding.id).find(
+      (candidate) => candidate.state === "open" && candidate.orderIds?.[0] === orderId
+    );
+    if (!order) throw invalid(ORDER_GONE);
+    return order as StoredCreateOrder & { orderIds: [string] };
+  }
+
+  /** Reads the offers on the order a host's create waits on again now. */
+  async refreshOffers(hostId: unknown, orderId: unknown): Promise<void> {
+    const binding = this.requireBindingForHost(hostId);
+    const order = this.requireOpenOrder(binding, checkedOpaqueId(orderId, "order"));
+    try {
+      await this.readOffers(order.id);
+    } catch (error) {
+      const provider = this.registeredProvider(order.providerId);
+      throw provider ? this.deps.accounts.asAppError(provider, error) : error;
+    }
+  }
+
+  /**
+   * Leases the offer the person chose, the only path that leases a machine
+   * through offers. Resolves once the provider answers with the machine and
+   * it is bound to the host; the create then carries on as any other (wait
+   * for it to run, then setup). An offer the provider turns down leaves the
+   * order open for another choice. `hourlyDollars` is the rate the person
+   * saw: a bidder can quote again under the same offer id, and a lease is
+   * never sent at a rate nobody saw.
+   */
+  async chooseOffer(
+    hostId: unknown,
+    orderId: unknown,
+    offerId: unknown,
+    hourlyDollars: unknown
+  ): Promise<void> {
+    const binding = this.requireBindingForHost(hostId);
+    const order = this.requireOpenOrder(binding, checkedOpaqueId(orderId, "order"));
+    const offer = checkedOpaqueId(offerId, "offer");
+    if (typeof hourlyDollars !== "number" || !Number.isFinite(hourlyDollars) || hourlyDollars < 0) {
+      throw invalid("Missing the rate of the offer you chose.");
+    }
+    if (this.removing.has(binding.id)) throw invalid("This host is being removed.");
+    if (binding.resourceId) throw invalid("This host has its machine already.");
+    // Never joined: a second choice while one is leased would be a second lease asked for.
+    if (this.operations.has(binding.id)) {
+      throw invalid("An offer is being leased for this host already. Wait for it to finish.");
+    }
+    const read = this.offerReads.get(order.id);
+    const known = read?.orderId === order.orderIds[0] ? read.offers : [];
+    const refusal = offerRefusal(
+      known.find((candidate) => candidate.id === offer),
+      hourlyDollars
+    );
+    if (refusal) throw invalid(refusal);
+    let accepted!: () => void;
+    const leased = new Promise<void>((resolve) => (accepted = resolve));
+    const work = this.operate(binding.id, "creating", (signal) =>
+      this.runLease(
+        binding.id,
+        order.id,
+        order.orderIds[0],
+        { id: offer, hourlyDollars },
+        signal,
+        accepted
+      )
+    );
+    work.catch(() => {});
+    await Promise.race([leased, work]);
+  }
+
+  private async runLease(
+    bindingId: string,
+    orderRecordId: string,
+    orderId: string,
+    chosen: { id: string; hourlyDollars: number },
+    signal: AbortSignal,
+    accepted: () => void
+  ): Promise<void> {
+    const offerId = chosen.id;
+    const binding = this.deps.store.binding(bindingId);
+    if (!binding) throw new AppError({ code: "CANCELLED", message: "Cancelled" });
+    const { provider, credentials } = await this.context(binding, signal);
+    if (signal.aborted) throw new AppError({ code: "CANCELLED", message: "Cancelled" });
+    const offers = provider.offerCreate;
+    if (!offers || !this.stillRegistered(binding.providerId, provider)) {
+      throw invalid(`${nameOf(provider)} changed while the offer was being leased. Try again.`);
+    }
+    // Read again just before the lease: the offer the person saw may have gone or been
+    // quoted again since the last read. Nothing is leased then, and the order stays open.
+    this.stage(bindingId, `Checking the offer you chose with ${nameOf(provider)}`);
+    const seq = this.beginOfferRead(orderRecordId);
+    let current: CloudCreateOffer[];
+    try {
+      current = await offers.listOffers({ ...credentials, signal }, orderId);
+    } catch (error) {
+      if (signal.aborted) throw error;
+      throw this.deps.accounts.asAppError(provider, error);
+    }
+    if (signal.aborted) throw new AppError({ code: "CANCELLED", message: "Cancelled" });
+    this.publishOffers(orderRecordId, orderId, current, seq);
+    const refusal = offerRefusal(
+      current.find((candidate) => candidate.id === offerId),
+      chosen.hourlyDollars
+    );
+    if (refusal) throw invalid(refusal);
+    // Claimed before the write, which tells its listeners at once, and held until the lease has
+    // answered: nothing else is sent for the order meanwhile (#18251).
+    this.leasesOut.add(orderRecordId);
+    // Written before the lease, the request that costs money: a lost answer is settled by
+    // reading the order back, never by leasing again.
+    const marked = this.deps.store.updateCreateOrder(orderRecordId, (order) =>
+      order.state === "open" && order.orderIds?.[0] === orderId
+        ? { ...order, state: "leasing", offerId }
+        : order
+    );
+    if (marked?.state !== "leasing" || marked.offerId !== offerId) {
+      this.leasesOut.delete(orderRecordId);
+      throw invalid(ORDER_GONE);
+    }
+    this.stage(bindingId, `Leasing the offer you chose from ${nameOf(provider)}`);
+    let resource: ProviderResource;
+    try {
+      // Only quitting abandons it: a cancel or a removal waits for its answer, which the
+      // provider may already be acting on.
+      resource = await offers.leaseOffer(
+        { ...credentials, signal: this.disposal.signal },
+        orderId,
+        offerId,
+        { hourlyDollars: chosen.hourlyDollars }
+      );
+    } catch (error) {
+      this.leasesOut.delete(orderRecordId);
+      // This run is ending: the next one reads the order back.
+      if (this.disposed) throw error;
+      return this.leaseNotAnswered(
+        bindingId,
+        orderRecordId,
+        offerId,
+        provider,
+        error,
+        signal,
+        accepted
+      );
+    }
+    this.leasesOut.delete(orderRecordId);
+    if (this.disposed) throw new AppError({ code: "CANCELLED", message: "Stopping" });
+    const latest = this.deps.store.createOrder(orderRecordId) ?? marked;
+    if (latest.cancelled) {
+      // Leased just before the cancel: bound like any other machine, then deleted.
+      if (this.adoptLease(latest, provider, resource, chosen.hourlyDollars, true)) {
+        void this.deleteWithdrawnLease(orderRecordId, resource.resourceId).catch(() => {});
+      } else {
+        this.retireOrder(orderRecordId);
+      }
+      throw new AppError({ code: "CANCELLED", message: "Cancelled" });
+    }
+    // Leased: the order is done, whatever becomes of the machine. The provider accepted it at
+    // the rate the person saw, since a lease is refused at any other.
+    const bound = this.adoptLease(latest, provider, resource, chosen.hourlyDollars);
+    this.retireOrder(orderRecordId);
+    if (!bound) {
+      const message = this.deps.store.binding(bindingId)?.lastError?.message ?? ORDER_GONE;
+      throw invalid(message);
+    }
+    accepted();
+    await this.waitFor(bindingId, "running", START_DEADLINE_MS, signal, "Starting the machine");
+  }
+
+  /** A lease that answered with an error: refused, or its answer lost. */
+  private async leaseNotAnswered(
+    bindingId: string,
+    orderRecordId: string,
+    offerId: string,
+    provider: CloudProvider,
+    error: unknown,
+    signal: AbortSignal,
+    accepted: () => void
+  ): Promise<void> {
+    const described = provider.describeError(error);
+    if (leaseRefused(described.code)) {
+      const cancelled = this.deps.store.createOrder(orderRecordId)?.cancelled === true;
+      // Nothing was leased: the order stays open for another choice, unless the create was
+      // cancelled, or the host has gone or got its machine meanwhile, when it is closed.
+      const host = this.deps.store.binding(bindingId);
+      const close = cancelled || !host || !!host.resourceId;
+      const reopened = this.deps.store.updateCreateOrder(orderRecordId, (order) =>
+        order.state === "leasing" && order.offerId === offerId
+          ? close
+            ? { ...order, state: "close", offerId: null }
+            : { ...order, state: "open", offerId: null }
+          : order
+      );
+      if (cancelled) {
+        // The cancel's close, sent now that nothing else is out for the order.
+        const outcome = await this.closeCancelledOrder(bindingId, orderRecordId);
+        if (outcome.kind === "leased" && outcome.bound) {
+          accepted();
+          await this.waitFor(
+            bindingId,
+            "running",
+            START_DEADLINE_MS,
+            signal,
+            "Starting the machine"
+          );
+          return;
+        }
+        throw new AppError({ code: "CANCELLED", message: "Cancelled" });
+      }
+      if (reopened?.state === "close") void this.settleOrder(orderRecordId).catch(() => {});
+      const read = this.offerReads.get(orderRecordId);
+      if (read) {
+        this.offerReads.set(orderRecordId, {
+          ...read,
+          offers: read.offers.filter((candidate) => candidate.id !== offerId),
+        });
+      }
+      if (reopened?.state === "open") void this.readOffers(orderRecordId).catch(() => {});
+      // Another offer can help only when this one was the problem, not the account.
+      const offerAtFault =
+        described.code === "refused" ||
+        described.code === "not-found" ||
+        described.code === "capacity";
+      const message = !host
+        ? `${asSentence(described.message)} Nothing was leased.`
+        : reopened?.state === "close"
+          ? `${asSentence(described.message)} Nothing was leased, and this host has its machine already.`
+          : `${asSentence(described.message)} Nothing was leased, and the order is still open${offerAtFault ? ": choose another offer." : "."}`;
+      throw new AppError({ code: "VALIDATION", message, userMessage: message });
+    }
+    // The answer was lost, so the lease may have landed: the order is read back before anything
+    // else is sent for it.
+    const cancelled = this.deps.store.createOrder(orderRecordId)?.cancelled === true;
+    let outcome: OrderSettlement;
+    try {
+      outcome = await this.settleOrder(orderRecordId);
+    } catch (readError) {
+      if (this.disposed) throw readError;
+      const said = asSentence(
+        this.deps.accounts.asAppError(provider, readError).userMessage ??
+          formatErrorMessage(readError, "No answer")
+      );
+      const message = `${nameOf(provider)} didn't confirm the lease, and the order couldn't be read back yet. ${said} Daintree keeps trying, and the machine is this host's if the lease went through.`;
+      this.recordError(bindingId, { code: "outcome-unknown", message, at: this.now() });
+      throw new AppError({ code: "OUTCOME_UNKNOWN", message, userMessage: message });
+    }
+    if (this.disposed) throw new AppError({ code: "CANCELLED", message: "Stopping" });
+    if (outcome.kind === "leased" && outcome.withdrawn) {
+      throw new AppError({ code: "CANCELLED", message: "Cancelled" });
+    }
+    if (outcome.kind === "leased" && outcome.bound) {
+      accepted();
+      await this.waitFor(bindingId, "running", START_DEADLINE_MS, signal, "Starting the machine");
+      return;
+    }
+    if (outcome.kind === "leased") {
+      throw invalid(this.deps.store.binding(bindingId)?.lastError?.message ?? ORDER_GONE);
+    }
+    if (outcome.kind === "closed") {
+      const message = cancelled
+        ? CREATE_CANCELLED
+        : `${nameOf(provider)} didn't confirm the lease, and the order is closed with no machine leased. Retry places a new order.`;
+      this.recordError(bindingId, { code: "failed", message, at: this.now() });
+      throw invalid(message);
+    }
+    const message = cancelled ? CANCEL_AWAITS_LEASE : leaseUnsettled(nameOf(provider));
+    this.recordError(bindingId, { code: "outcome-unknown", message, at: this.now() });
+    throw new AppError({ code: "OUTCOME_UNKNOWN", message, userMessage: message });
+  }
+
+  /**
+   * Closes a cancelled create's order and says so on the host. A lease the
+   * close finds (one made where this device never saw it) is the host's.
+   */
+  private async closeCancelledOrder(
+    bindingId: string,
+    orderRecordId: string
+  ): Promise<OrderSettlement> {
+    const providerId = this.deps.store.createOrder(orderRecordId)?.providerId;
+    let outcome: OrderSettlement;
+    try {
+      outcome = await this.settleOrder(orderRecordId);
+    } catch (error) {
+      const provider = providerId ? this.registeredProvider(providerId) : null;
+      const said = asSentence(
+        (provider ? this.deps.accounts.asAppError(provider, error).userMessage : undefined) ??
+          formatErrorMessage(error, "No answer")
+      );
+      const message = `The order couldn't be closed yet. ${said} Daintree keeps trying, and a machine a lease made is this host's. Retry closes it first, then places a new order.`;
+      this.recordError(bindingId, { code: "outcome-unknown", message, at: this.now() });
+      throw new AppError({ code: "OUTCOME_UNKNOWN", message, userMessage: message });
+    }
+    if (outcome.kind === "leased" && outcome.bound) return outcome;
+    if (!this.deps.store.binding(bindingId)?.resourceId) {
+      this.recordError(bindingId, { code: "failed", message: CREATE_CANCELLED, at: this.now() });
+    }
+    return outcome;
+  }
+
+  /**
+   * Withdraws the create waiting on this order: nothing more is leased from
+   * it, and it is closed. The host stays, offering Retry. A lease already sent
+   * is waited for, never raced (#18251): one that lands is bound and then
+   * deleted, one turned down lets the close go, and one whose answer is lost
+   * has its order read back first. Resolves once that is under way.
+   */
+  async cancelOrder(hostId: unknown, orderId: unknown): Promise<void> {
+    const binding = this.requireBindingForHost(hostId);
+    const id = checkedOpaqueId(orderId, "order");
+    const order = this.ordersFor(binding.id).find((candidate) => candidate.orderIds?.includes(id));
+    if (!order) throw invalid(ORDER_GONE);
+    // Written before anything else: the lease's answer finds it, and so does a restart.
+    this.withdrawOrder(order.id);
+    const withdrawn = this.deps.store.createOrder(order.id);
+    const provider = this.registeredProvider(order.providerId);
+    if (withdrawn?.state === "leasing") {
+      if (this.leasesOut.has(order.id)) {
+        const name = provider ? nameOf(provider) : "the provider";
+        this.stage(binding.id, `Cancelling: waiting for ${name} to answer the lease first`);
+        return;
+      }
+      void this.settleOrder(order.id)
+        .then((outcome) => this.orderSettled(withdrawn, outcome, provider))
+        .catch((error: unknown) => this.orderSettleFailed(withdrawn, error, provider));
+      return;
+    }
+    const outcome = await this.closeCancelledOrder(binding.id, order.id);
+    if (outcome.kind === "leased" && outcome.bound) {
+      // A lease made where this device never saw it won: the create carries on once any
+      // operation under way has let go.
+      const running = this.operations.get(binding.id);
+      void (async () => {
+        await running?.promise.catch(() => {});
+        await this.operate(binding.id, "creating", (signal) =>
+          this.waitFor(binding.id, "running", START_DEADLINE_MS, signal, "Starting the machine")
+        );
+      })().catch(() => {});
+    }
+  }
+
+  /**
+   * Before an account's credentials leave this device: closes every order
+   * its creates placed, and refuses while one may still be open, since
+   * nothing here could close it afterwards.
+   */
+  async settleAccountOrders(accountId: string): Promise<void> {
+    const orders = this.deps.store.createOrders().filter((order) => order.accountId === accountId);
+    for (const order of orders) {
+      if (order.state !== "close" && !this.operations.has(order.bindingId)) {
+        this.markClosing(order.id);
+      }
+      await this.settleOrder(order.id).catch(() => {});
+    }
+    if (this.deps.store.unreadableOrdersFor(accountId) > 0) {
+      const message =
+        "This device holds an order this account placed that this version of Daintree can't read, so it can't close it. Remove the account in the version of Daintree that placed it.";
+      throw new AppError({ code: "OUTCOME_UNKNOWN", message, userMessage: message });
+    }
+    const left = this.deps.store.createOrders().filter((order) => order.accountId === accountId);
+    if (left.length === 0) return;
+    const message = `Daintree couldn't yet close ${left.length === 1 ? "an order" : `${left.length} orders`} this account placed for new machines. Try again once the provider can be reached.`;
+    throw new AppError({ code: "OUTCOME_UNKNOWN", message, userMessage: message });
+  }
+
   /** Adds an existing machine as a host. Importing never starts it, and never changes its lifetime. */
   async importMachine(request: CloudHostImportRequest): Promise<{ hostId: HostId }> {
     if (!request || typeof request !== "object") throw invalid("Missing machine details.");
@@ -1508,6 +2909,7 @@ export class CloudHostLifecycle {
     const name = typeof request.name === "string" ? request.name.trim() : "";
     if (!name || name.length > MAX_NAME_LENGTH) throw invalid("Give the host a name.");
     if (typeof request.resourceId !== "string") throw invalid("Choose a machine.");
+    const mcpMark = mcpServerOnConnectMark(request.mcpServerOnConnect);
     const bound = this.deps.store
       .bindings()
       .find(
@@ -1537,6 +2939,7 @@ export class CloudHostLifecycle {
       offeredHostKey: null,
       lastError: null,
       createdAt: this.now(),
+      ...mcpMark,
     };
     const { provider, credentials } = await this.context(binding);
     let resource: ProviderResource;
@@ -1599,6 +3002,18 @@ export class CloudHostLifecycle {
       if (binding.creation) return this.retryCreate(hostId);
       throw invalid("This host has no machine yet.");
     }
+    this.requireStopAndStart(binding.providerId);
+    // A Bring back's wake under way becomes this Start: it joins it, and it starts the machine
+    // as a Start would, whatever the wake would have decided. One a Stop or removal already
+    // ended is waited out instead, so this Start comes after that, not into it.
+    const waking = this.wakeStarts.get(binding.id);
+    const running = this.operations.get(binding.id);
+    if (waking && running?.kind === "starting" && running.controller.signal.aborted) {
+      await running.promise.catch(() => {});
+    } else if (waking) {
+      waking.joined = true;
+      this.deps.store.updateBinding(binding.id, (current) => ({ ...current, intent: "run" }));
+    }
     await this.operate(
       binding.id,
       "starting",
@@ -1607,7 +3022,111 @@ export class CloudHostLifecycle {
     );
   }
 
-  private async runStart(bindingId: string, signal: AbortSignal): Promise<void> {
+  /**
+   * An explicit Bring back's wake (#18183): when the provider, asked now, says
+   * the machine is asleep, starts it as a person's Start would and waits until
+   * it runs. Anything else is left as it is, for the dial to report: a machine
+   * a person stopped, one its provider stopped rather than put to sleep, one
+   * being removed or operated on. A start already under way is waited out, and
+   * a sleep this device is putting it into finishes before it is read. Nothing
+   * is sent once `signal` aborts; a start already sent runs to its end.
+   * Resolves whether this sent a start, and `sent` hears the provider take it.
+   */
+  async wakeIfAsleep(
+    hostId: HostId,
+    bindingId: string,
+    signal: AbortSignal,
+    sent: () => void
+  ): Promise<boolean> {
+    // A machine that can't start is never woken: refused before it is waited on or read.
+    const asked = this.deps.store.binding(bindingId);
+    if (!this.disposed && !signal.aborted && asked?.resourceId && asked.hostId === hostId) {
+      this.requireStopAndStart(asked.providerId);
+    }
+    // A few looks at most: a sleep or an operation beginning between two of them means look again.
+    for (let look = 0; look < 3; look++) {
+      const sleeping = this.idleSleeping.has(bindingId) ? this.idleAttempts.get(bindingId) : null;
+      if (sleeping) await raceAbort(sleeping, signal, undefined);
+      let binding = this.wakeable(hostId, bindingId, signal);
+      if (!binding) return false;
+      const running = this.operations.get(bindingId);
+      if (running) {
+        // Someone else's start: the dial follows it, but this attempt sent nothing.
+        if (running.kind === "starting") {
+          await raceAbort(
+            running.promise.catch(() => {}),
+            signal,
+            undefined
+          );
+        }
+        return false;
+      }
+      const { provider, credentials } = await this.context(binding);
+      try {
+        await this.inspectInto(bindingId, provider, credentials);
+      } catch (error) {
+        throw this.deps.accounts.asAppError(provider, error);
+      }
+      // Whether this read was written or a newer one overtook it, the binding holds the newest word.
+      binding = this.wakeable(hostId, bindingId, signal);
+      if (!binding) return false;
+      if (this.idleSleeping.has(bindingId) || this.operations.has(bindingId)) continue;
+      if (!readsAsleep(binding)) return false;
+      let startSent = false;
+      const request: WakeRequest = {
+        hostId,
+        asked: signal,
+        joined: false,
+        sent: () => {
+          startSent = true;
+          sent();
+        },
+      };
+      // runStart reads it once more inside the operation and starts it only if still asleep
+      // and still wakeable, so a Stop, cleanup or removal that came while this looked wins.
+      const starting = this.operate(bindingId, "starting", (operation) =>
+        this.runStart(bindingId, operation, request)
+      );
+      this.wakeStarts.set(bindingId, request);
+      void starting
+        .finally(() => {
+          if (this.wakeStarts.get(bindingId) === request) this.wakeStarts.delete(bindingId);
+        })
+        .catch(() => {});
+      try {
+        // Let go of a caller that gave up; the start, once sent, is the lifecycle's to finish.
+        await raceAbort(starting, signal, undefined);
+      } catch (error) {
+        throw this.deps.accounts.asAppError(provider, error);
+      }
+      return startSent;
+    }
+    return false;
+  }
+
+  /** The binding a Bring back may wake, while nothing rules a wake out. */
+  private wakeable(
+    hostId: HostId,
+    bindingId: string,
+    signal: AbortSignal
+  ): StoredCloudBinding | null {
+    if (this.disposed || signal.aborted || this.removing.has(bindingId)) return null;
+    // A worktree's cleanup stops or deletes it: never started from under that.
+    if (this.cleanupRuns.has(bindingId)) return null;
+    const binding = this.deps.store.binding(bindingId);
+    if (!binding?.resourceId || binding.hostId !== hostId) return null;
+    if (binding.worktreeCleanup?.phase === "due") return null;
+    // A person's Stop holds until they Start it again.
+    if (binding.intent === "stop") return null;
+    if (this.deps.accounts.providerUnavailable(binding.providerId) !== null) return null;
+    return binding;
+  }
+
+  private async runStart(
+    bindingId: string,
+    signal: AbortSignal,
+    wake?: WakeRequest
+  ): Promise<void> {
     const binding = this.deps.store.binding(bindingId);
     if (!binding?.resourceId) return;
     const { provider, credentials } = await this.context(binding, signal);
@@ -1616,6 +3135,24 @@ export class CloudHostLifecycle {
     // A read overtaken by a newer one is asked again: a start acts on the newest word.
     while (!(resource = await this.inspectInto(bindingId, provider, credentials))) {
       if (signal.aborted) throw new AppError({ code: "CANCELLED", message: "Cancelled" });
+    }
+    // A Stop or removal that ended the wake while it read sends nothing, a joined Start included.
+    if (wake && signal.aborted) return;
+    // Whether this start is the wake's own decision, rather than a person's Start that joined it.
+    const woken = wake !== undefined && !wake.joined;
+    if (wake && woken) {
+      // Only a machine asleep by this read and by the newest one, through the provider still
+      // registered, while nothing has ruled a wake out and someone still wants it back.
+      const current = this.wakeable(wake.hostId, bindingId, wake.asked);
+      if (
+        !current ||
+        resource.machine !== "stopped" ||
+        resource.asleep !== true ||
+        !readsAsleep(current) ||
+        !this.stillRegistered(current.providerId, provider)
+      ) {
+        return;
+      }
     }
     if (resource.dataExpired) {
       const error: CloudHostError = {
@@ -1638,7 +3175,12 @@ export class CloudHostLifecycle {
       startable = true;
     }
     if (startable) {
+      if (typeof provider.start !== "function") throw noStopOrStart(provider);
       this.stage(bindingId, "Starting the machine");
+      // A wake is a Start asked for another way: the machine is meant to run from here.
+      if (wake && binding.intent !== "run") {
+        this.deps.store.updateBinding(bindingId, (current) => ({ ...current, intent: "run" }));
+      }
       try {
         const ticket = this.ticket();
         const started = await provider.start(
@@ -1646,6 +3188,7 @@ export class CloudHostLifecycle {
           binding.resourceId!,
           startOptions(lifetimeModelOf(provider), binding.lifetimeSeconds)
         );
+        if (wake && woken) wake.sent();
         if (started) this.observe(bindingId, started, ticket);
       } catch (error) {
         this.recordError(bindingId, provider.describeError(error));
@@ -1670,6 +3213,7 @@ export class CloudHostLifecycle {
     // Refused while its provider isn't registered, before the intent changes.
     this.deps.accounts.provider(binding.providerId);
     if (!binding.resourceId) throw invalid("This host has no machine to stop.");
+    this.requireStopAndStart(binding.providerId);
     const running = this.operations.get(binding.id);
     // A start, or a create whose machine exists and is still coming up, is
     // superseded by the stop the person asked for now.
@@ -1707,6 +3251,7 @@ export class CloudHostLifecycle {
     const { provider, credentials } = await this.context(binding, signal);
     // A delete or shutdown that took over meanwhile: the provider never hears of this stop.
     if (signal.aborted) throw new AppError({ code: "CANCELLED", message: "Cancelled" });
+    if (typeof provider.stop !== "function") throw noStopOrStart(provider);
     this.stage(bindingId, "Saving the disk and stopping");
     try {
       const ticket = this.ticket();
@@ -1758,10 +3303,53 @@ export class CloudHostLifecycle {
     confirmed: StoredCloudBinding & { hostId: HostId },
     confirmResourceId: unknown
   ): Promise<void> {
+    // Written before the wait below, so a quit during it still deletes what a lease out makes.
+    for (const order of this.ordersFor(confirmed.id)) {
+      if (order.state === "leasing") this.withdrawOrder(order.id);
+    }
     const running = this.operations.get(confirmed.id);
     if (running && running.kind !== "deleting") {
+      // A lease it sent isn't abandoned with it: this waits for the lease's answer too.
       running.controller.abort();
       await running.promise.catch(() => {});
+    }
+    // Its orders are closed first, so a machine a lease made (here, or one this device never
+    // heard of) is deleted with the host; a lease whose answer was lost is read back before its
+    // order is closed. One still being placed leased nothing: its close runs
+    // once the host is forgotten. A provider that no longer takes orders can't close them here:
+    // the host goes, its orders keep trying, unless one may hold a lease nobody could delete.
+    const closesOrders = !!this.registeredProvider(confirmed.providerId)?.offerCreate;
+    // A host with its machine has it deleted below whatever its leftover orders hold.
+    if (!closesOrders && !this.deps.store.binding(confirmed.id)?.resourceId) {
+      const mayHoldLease = this.ordersFor(confirmed.id).some(
+        (order) => order.state === "leasing" || order.state === "close"
+      );
+      if (mayHoldLease) {
+        throw invalid(
+          "A lease for this host may have gone through, and its provider can't be asked about it now. Try again once it can."
+        );
+      }
+    }
+    for (const order of closesOrders ? this.ordersFor(confirmed.id) : []) {
+      if (order.state === "placing") continue;
+      this.withdrawOrder(order.id);
+      let outcome: OrderSettlement;
+      try {
+        outcome = await this.settleOrder(order.id);
+      } catch (error) {
+        throw this.deps.accounts.asAppError(this.deps.accounts.provider(order.providerId), error);
+      }
+      // A lease that may still land keeps the host, which a machine it makes is then deleted from.
+      if (
+        outcome.kind === "pending" &&
+        this.deps.store.createOrder(order.id)?.state === "leasing"
+      ) {
+        const message =
+          "Daintree is still finding out whether the lease for this host went through, so it can't delete the host yet. Try again in a minute.";
+        throw new AppError({ code: "OUTCOME_UNKNOWN", message, userMessage: message });
+      }
+      // A lease that landed just before is being deleted already: that delete is this one.
+      await this.withdrawnDeletes.get(order.id);
     }
     let binding = this.deps.store.binding(confirmed.id) ?? confirmed;
     // A create that reached the provider may have made a machine nothing here has heard
@@ -1874,6 +3462,7 @@ export class CloudHostLifecycle {
       // Refused while its provider isn't registered, before anything is written.
       this.deps.accounts.provider(binding.providerId);
       if (choice === "delete") this.requireDeletion(binding.providerId);
+      else this.requireStopAndStart(binding.providerId);
       if (planned.has(binding.id)) throw invalid("Choose once for each machine.");
       if (mutation && this.keptForDelete.has(`${binding.id}\u0000${mutation}`)) continue;
       const current = binding.worktreeCleanup;
@@ -1970,6 +3559,7 @@ export class CloudHostLifecycle {
     const binding = this.requireBindingForHost(hostId);
     const cleanup = binding.worktreeCleanup;
     if (!cleanup) throw invalid("There's nothing left to do for this machine.");
+    if (cleanup.choice === "stop") this.requireStopAndStart(binding.providerId);
     if (cleanup.phase === "unconfirmed") {
       throw invalid(
         "Daintree can't tell whether its worktree was deleted, so it leaves the machine as it is. Stop or remove it here if the worktree is gone."
@@ -2199,6 +3789,26 @@ export class CloudHostLifecycle {
    * shutdown partway leaves it due, and so does a provider that isn't there.
    */
   private async runCleanup(bindingId: string): Promise<CloudWorktreeCleanupOutcome | null> {
+    const saved = this.deps.store.binding(bindingId);
+    const savedCleanup = saved?.worktreeCleanup;
+    // A stop chosen for a machine that has none (one replayed after a restart) ends nothing: it
+    // fails as it stands, never retried by itself, and the machine runs on until it's deleted.
+    if (saved?.hostId && savedCleanup?.choice === "stop") {
+      const refusal = this.stopAndStartRefusal(saved.providerId);
+      if (refusal) {
+        this.setCleanupError(bindingId, savedCleanup.attemptId, "failed", {
+          code: "unsupported",
+          message: refusal.message,
+          at: this.now(),
+        });
+        return {
+          hostId: saved.hostId,
+          machineName: saved.observation?.name ?? savedCleanup.resourceId,
+          choice: savedCleanup.choice,
+          error: refusal.message,
+        };
+      }
+    }
     const binding = this.deps.store.updateBinding(bindingId, (current) =>
       current.worktreeCleanup
         ? {
@@ -2349,6 +3959,22 @@ export class CloudHostLifecycle {
     if (info.capabilities.deletion) return;
     const message = `Daintree can't delete machines on ${info.name}. Delete it in ${info.name}'s console.`;
     throw new AppError({ code: "UNSUPPORTED", message, userMessage: message });
+  }
+
+  /**
+   * Refuses a stop or start through a registered provider whose machines can
+   * only be deleted, before any intent is written, link let go or request
+   * sent. An unregistered one is refused later, with the reason it's unavailable.
+   */
+  private requireStopAndStart(providerId: CloudProviderId): void {
+    const refusal = this.stopAndStartRefusal(providerId);
+    if (refusal) throw refusal;
+  }
+
+  private stopAndStartRefusal(providerId: CloudProviderId): AppError | null {
+    if (this.deps.accounts.providerUnavailable(providerId) !== null) return null;
+    const provider = this.deps.accounts.provider(providerId);
+    return deleteOnly(provider) ? noStopOrStart(provider) : null;
   }
 
   /** Reads the machine's state now, for a person's refresh. Never starts anything. */
@@ -2603,6 +4229,8 @@ export class CloudHostLifecycle {
       (!confirmed || access.hostKey === binding.trustedHostKey?.key) &&
       // Access resolved under another trust (a provider that changed what it vouches with) is asked for again.
       (access.hostKey === null) === (policy.trust === "provider-tunnel") &&
+      // Nor is a key pinned under a trust the provider no longer declares.
+      (access.sshTrust ?? this.routeTrust.get(bindingId) ?? policy.trust) === policy.trust &&
       (await this.deps.files.exists(bindingId))
     ) {
       const record: CloudSshAccessRecord = {
@@ -2619,7 +4247,7 @@ export class CloudHostLifecycle {
         (written === undefined &&
           (await this.deps.files.isCurrent(bindingId, binding.accountId, record)))
       ) {
-        this.writtenRoutes.set(bindingId, generation);
+        this.noteRoute(bindingId, generation, access.sshTrust ?? policy.trust);
         this.clearAccessErrors(bindingId);
         return this.deps.files.route(bindingId);
       }
@@ -2662,9 +4290,9 @@ export class CloudHostLifecycle {
       await this.deps.files.closeMaster(this.deps.clientDir, bindingId);
     }
     // A write cut short leaves nothing here vouching for whatever reached the disk.
-    this.writtenRoutes.delete(bindingId);
+    this.noteRoute(bindingId, null, null);
     const route = await this.deps.files.write(bindingId, binding.accountId, record);
-    this.writtenRoutes.set(bindingId, generation);
+    this.noteRoute(bindingId, generation, policy.trust);
     this.deps.store.updateBinding(bindingId, (current) => ({
       ...current,
       access: {
@@ -2673,6 +4301,7 @@ export class CloudHostLifecycle {
         port: record.endpoint.port,
         hostKey: record.hostKey,
         obtainedAt: this.now(),
+        sshTrust: policy.trust,
       },
     }));
     // Only once its route is written: a dial cut short before that bypasses the cached route again.
@@ -2749,7 +4378,7 @@ export class CloudHostLifecycle {
           ? current
           : {
               ...current,
-              trustedHostKey: { key: vouched, at: this.now() },
+              trustedHostKey: { key: vouched, at: this.now(), origin: "provider" },
               offeredHostKey: null,
             }
       );
@@ -2863,7 +4492,7 @@ export class CloudHostLifecycle {
       current.offeredHostKey?.key === offered.key
         ? {
             ...current,
-            trustedHostKey: { key: offered.key, at: this.now() },
+            trustedHostKey: { key: offered.key, at: this.now(), origin: "person" },
             offeredHostKey: null,
             access: null,
           }
@@ -2878,6 +4507,45 @@ export class CloudHostLifecycle {
     this.deps.store.updateBinding(bindingId, (current) =>
       current.lastError?.code === code ? { ...current, lastError: null } : current
     );
+  }
+
+  /**
+   * Whether the provider's tunnel command is on this device's PATH, for the
+   * create dialog to wait on; null when its machines need no tunnel.
+   */
+  async findTunnel(providerId: unknown): Promise<CloudTunnelLookup | null> {
+    if (!isCloudProviderId(providerId)) throw invalid("Choose a cloud provider.");
+    const provider = this.deps.accounts.requireSupported(providerId);
+    const { tunnel } = provider.info(process.platform).capabilities;
+    if (!tunnel) return null;
+    const problem = await this.tunnelProblem(provider, "check again");
+    if (problem && !problem.missing) {
+      throw new AppError({ code: "INTERNAL", message: problem.said, userMessage: problem.said });
+    }
+    return { command: tunnel.command, found: problem === null };
+  }
+
+  /**
+   * What stands between this device and the provider's machines before one is
+   * made: null when they need no tunnel or its command is on PATH. `missing`
+   * is a lookup that finished without finding it; one that ran out of time
+   * proves nothing, so it says so instead of asking for an install.
+   */
+  private async tunnelProblem(
+    provider: CloudProvider,
+    then: string
+  ): Promise<{ missing: boolean; said: string } | null> {
+    const info = provider.info(process.platform);
+    const { tunnel } = info.capabilities;
+    if (!tunnel) return null;
+    let found: string | null;
+    try {
+      found = await (this.deps.findCommand ?? findTunnelCommand)(tunnel.command);
+    } catch (error) {
+      if (!(error instanceof TransportError)) throw error;
+      return { missing: false, said: error.detail ?? error.message };
+    }
+    return found ? null : { missing: true, said: tunnelMissingMessage(info.name, tunnel, then) };
   }
 
   /**
@@ -2899,12 +4567,12 @@ export class CloudHostLifecycle {
       throw new UnusableConnectionError(said, said);
     }
     if (!capabilities.tunnel) return { trust: capabilities.sshTrust, tunnel: null };
-    const { command, args, installUrl } = capabilities.tunnel;
+    const { command, args } = capabilities.tunnel;
     const missingCode: CloudHostErrorCode = "ssh-tunnel-command-missing";
     const lastError = this.deps.store.binding(bindingId)?.lastError ?? null;
     const commandPath = await (this.deps.findCommand ?? findTunnelCommand)(command);
     if (!commandPath) {
-      const said = `${info.name} machines are reached through its ${command} command, which isn't installed on this device or isn't on Daintree's PATH. Install it from ${installUrl}, then connect again.`;
+      const said = tunnelMissingMessage(info.name, capabilities.tunnel, "connect again");
       if (lastError?.code !== missingCode || lastError.message !== said) {
         this.recordError(bindingId, { code: missingCode, message: said, at: this.now() });
       }
@@ -2991,6 +4659,23 @@ export class CloudHostLifecycle {
     return provider.authorizeSsh!(credentials, binding.resourceId!, publicKey);
   }
 
+  /** Records the route now vouched for, or none while one is rewritten. */
+  private noteRoute(
+    bindingId: string,
+    generation: string | null,
+    trust: CloudSshTrust | null
+  ): void {
+    if (generation === null || trust === null) {
+      // Every rewrite begins here, so the count moves once per write, never on a reuse.
+      this.routeRevisions.set(bindingId, (this.routeRevisions.get(bindingId) ?? 0) + 1);
+      this.writtenRoutes.delete(bindingId);
+      this.routeTrust.delete(bindingId);
+    } else {
+      this.writtenRoutes.set(bindingId, generation);
+      this.routeTrust.set(bindingId, trust);
+    }
+  }
+
   /** A stable key for one resolution of access: a new one means a new transport. */
   accessGeneration(bindingId: string): string | null {
     const access = this.deps.store.binding(bindingId)?.access;
@@ -3004,6 +4689,47 @@ export class CloudHostLifecycle {
         tunnel: null,
       })
     );
+  }
+
+  /**
+   * What a dial to the machine rests on right now (#18258): the trust its
+   * route was resolved under and the key it pins. Unknown while no route
+   * written or checked this run vouches for the files (one is being
+   * rewritten, or a write was cut short, so ssh may read either key), or the
+   * provider now declares another trust than the route was resolved under.
+   * Read beside {@link accessGeneration}; never asks the provider anything.
+   */
+  dialTrust(bindingId: string): CloudDialSample | null {
+    const binding = this.deps.store.binding(bindingId);
+    if (!binding) return null;
+    const revision = this.routeRevisions.get(bindingId) ?? 0;
+    const unknown = {
+      providerId: binding.providerId,
+      sshTrust: null,
+      hostKey: null,
+      pinOrigin: null,
+      revision,
+    };
+    const resolvedUnder = this.routeTrust.get(bindingId);
+    if (resolvedUnder === undefined) return unknown;
+    let declared: CloudSshTrust | null;
+    try {
+      declared = this.deps.accounts.provider(binding.providerId).info(process.platform)
+        .capabilities.sshTrust;
+    } catch {
+      declared = null;
+    }
+    if (declared !== resolvedUnder) return unknown;
+    const hostKey = binding.access?.hostKey ?? null;
+    const trusted = binding.trustedHostKey;
+    return {
+      providerId: binding.providerId,
+      sshTrust: resolvedUnder,
+      hostKey,
+      // Who vouched for the pinned key, when it is the binding's trusted one.
+      pinOrigin: hostKey !== null && trusted?.key === hostKey ? (trusted.origin ?? null) : null,
+      revision,
+    };
   }
 
   // --- Operations and observation ----------------------------------------
@@ -3109,6 +4835,7 @@ export class CloudHostLifecycle {
     // A binding forgotten while the request was out keeps no mark behind.
     if (!written) return false;
     this.observedTicket.set(bindingId, ticket);
+    this.deps.keepAwake?.observed(bindingId);
     // Whoever's read shows the deadline moved, or the run ending, settles an earlier failure to move it.
     if (this.renewalSettled(bindingId)) this.clearRenewalError(bindingId);
     if (started && written.hostId) this.deps.onMachineStarted?.(written.hostId);
@@ -3410,6 +5137,7 @@ export class CloudHostLifecycle {
    * a way that leaves that stop, as its keeper found on the current link.
    */
   private idleStopRole(binding: StoredCloudBinding, provider: CloudProvider): IdleStopRole | null {
+    if (deleteOnly(provider)) return null;
     const { persistence } = provider.info(process.platform).capabilities;
     if (persistence.stoppedComputeBilled || persistence.retentionDays === 0) return null;
     const keys = provider.machineKeys !== undefined;
@@ -3667,6 +5395,7 @@ export class CloudHostLifecycle {
     resourceId: string,
     signal: AbortSignal
   ): Promise<void> {
+    if (typeof provider.stop !== "function") throw noStopOrStart(provider);
     const ticket = this.ticket();
     let answer: ProviderResource | null;
     try {
@@ -4169,8 +5898,10 @@ export class CloudHostLifecycle {
 
   private async dropBinding(bindingId: string): Promise<void> {
     this.operations.get(bindingId)?.controller.abort();
-    // Its machine's own key goes with it, at the provider (#17361).
+    // Its machine's own key goes with it, at the provider (#17361), and its orders are
+    // marked for closing in the same removal, then closed from their own records.
     this.deps.store.removeBinding(bindingId);
+    this.settleOrdersDue(true, bindingId);
     this.renewals.delete(bindingId);
     this.observedTicket.delete(bindingId);
     this.heldKeys.delete(bindingId);
@@ -4185,6 +5916,18 @@ export class CloudHostLifecycle {
   /** The host's name in the list, or null when it isn't listed. */
   hostName(hostId: HostId): string | null {
     return this.deps.hosts.get(hostId)?.name ?? null;
+  }
+
+  /**
+   * The login that may install the Host's system packages on this machine:
+   * only one Daintree created, on a provider that declares such a login. An
+   * imported machine is the person's own to change.
+   */
+  hostPackagesLogin(bindingId: string): string | null {
+    const binding = this.deps.store.binding(bindingId);
+    if (!binding?.resourceId || binding.ownership !== "created-by-daintree") return null;
+    if (this.deps.accounts.providerUnavailable(binding.providerId) !== null) return null;
+    return this.deps.accounts.provider(binding.providerId).hostPackagesLogin ?? null;
   }
 
   /**

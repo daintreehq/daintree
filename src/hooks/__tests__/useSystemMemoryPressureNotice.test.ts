@@ -1,11 +1,14 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { renderHook, act } from "@testing-library/react";
-import type { SystemMemoryPressurePayload } from "@shared/types/ipc/system";
+import type { SystemMemoryPressureDelivery } from "@shared/types/ipc/system";
+import type { Notification } from "@/store/notificationStore";
 
 const notifyMock = vi.fn();
+let attended = true;
 vi.mock("@/lib/notify", () => ({
   notify: (...args: unknown[]) => notifyMock(...args),
+  isWindowAttended: () => attended,
 }));
 
 let mac = true;
@@ -19,9 +22,23 @@ vi.mock("@/services/ActionService", () => ({
 }));
 
 const eventsOnMock = vi.fn();
-let captured: ((payload: SystemMemoryPressurePayload) => void) | null = null;
+// Main's once-per-episode claims (#18274): the first claim of a surface wins.
+const granted = new Set<string>();
+async function claimOnce({ episodeId, surface }: { episodeId: string; surface: string }) {
+  const key = `${episodeId}:${surface}`;
+  if (granted.has(key)) return false;
+  granted.add(key);
+  return true;
+}
+const claimMock = vi.fn(claimOnce);
+const releaseMock = vi.fn(
+  async ({ episodeId, surface }: { episodeId: string; surface: string }) => {
+    granted.delete(`${episodeId}:${surface}`);
+  }
+);
+let captured: ((payload: SystemMemoryPressureDelivery) => Promise<void>) | null = null;
 
-const DEGRADED: SystemMemoryPressurePayload = {
+const DEGRADED: SystemMemoryPressureDelivery = {
   status: "degraded",
   swapUsedPercent: 91,
   swapKind: "swap",
@@ -29,8 +46,10 @@ const DEGRADED: SystemMemoryPressurePayload = {
   kernelPressureLevel: null,
   escalated: false,
   workloads: null,
+  episodeId: "episode-1",
+  fileInbox: true,
 };
-const NORMAL: SystemMemoryPressurePayload = {
+const NORMAL: SystemMemoryPressureDelivery = {
   status: "normal",
   swapUsedPercent: null,
   swapKind: "swap",
@@ -38,8 +57,10 @@ const NORMAL: SystemMemoryPressurePayload = {
   kernelPressureLevel: null,
   escalated: false,
   workloads: null,
+  episodeId: "episode-1",
+  fileInbox: false,
 };
-const CRITICAL: SystemMemoryPressurePayload = {
+const CRITICAL: SystemMemoryPressureDelivery = {
   ...DEGRADED,
   kernelPressureLevel: "critical",
   escalated: true,
@@ -55,6 +76,17 @@ async function mountAndCapture() {
   return mod;
 }
 
+async function historyStore() {
+  return (await import("@/store/slices/notificationHistorySlice")).useNotificationHistoryStore;
+}
+
+/** Hands the view a delivery and waits out its claims to Main. */
+async function deliver(payload: SystemMemoryPressureDelivery): Promise<void> {
+  await act(async () => {
+    await captured!(payload);
+  });
+}
+
 /** The same singleton the freshly imported hook writes, after `vi.resetModules`. */
 async function noticeStore() {
   return (await import("@/store/systemMemoryNoticeStore")).useSystemMemoryNoticeStore;
@@ -65,7 +97,7 @@ describe("formatSystemMemoryPressureMessage", () => {
     const { formatSystemMemoryPressureMessage } = await load();
 
     expect(formatSystemMemoryPressureMessage(DEGRADED, true)).toBe(
-      "Swap is 91% full and the fseventsd process is using 36 GB of memory. Restarting your Mac clears this."
+      "Swap in use grew to 91% of the swap macOS had allocated and the fseventsd process is using 36 GB of memory. Restarting your Mac clears this."
     );
     expect(formatSystemMemoryPressureMessage({ ...DEGRADED, swapUsedPercent: null }, true)).toBe(
       "The fseventsd process is using 36 GB of memory. Restarting your Mac clears this."
@@ -84,6 +116,9 @@ describe("formatSystemMemoryPressureMessage", () => {
         false
       )
     ).toBe("Committed memory is at 91% of its limit. Restarting your computer clears this.");
+    expect(formatSystemMemoryPressureMessage({ ...DEGRADED, fseventsdRssMb: null }, false)).toBe(
+      "Swap is 91% full. Restarting your computer clears this."
+    );
   });
 
   it("states the kernel's reported level first, without the restart note when alone (#12799)", async () => {
@@ -101,7 +136,7 @@ describe("formatSystemMemoryPressureMessage", () => {
         true
       )
     ).toBe(
-      "macOS reports memory pressure at its warning level and swap is 91% full. Restarting your Mac clears this."
+      "macOS reports memory pressure at its warning level and swap in use grew to 91% of the swap macOS had allocated."
     );
   });
 
@@ -148,15 +183,22 @@ describe("describeSystemMemoryWorkloads", () => {
 describe("useSystemMemoryPressureNotice", () => {
   beforeEach(() => {
     vi.resetModules();
+    // The inbox persists to it, and a fresh module graph hydrates from it.
+    localStorage.clear();
     notifyMock.mockReset();
     notifyMock.mockReturnValue("notice-1");
     eventsOnMock.mockReset();
+    granted.clear();
+    claimMock.mockReset();
+    claimMock.mockImplementation(claimOnce);
+    releaseMock.mockClear();
+    attended = true;
     dispatchMock.mockReset();
     dispatchMock.mockResolvedValue({ ok: true });
     mac = true;
     captured = null;
     eventsOnMock.mockImplementation(
-      (name: string, cb: (payload: SystemMemoryPressurePayload) => void) => {
+      (name: string, cb: (payload: SystemMemoryPressureDelivery) => Promise<void>) => {
         if (name === "system:memory-pressure") captured = cb;
         return vi.fn();
       }
@@ -164,7 +206,10 @@ describe("useSystemMemoryPressureNotice", () => {
     Object.defineProperty(window, "electron", {
       configurable: true,
       writable: true,
-      value: { events: { on: eventsOnMock } },
+      value: {
+        events: { on: eventsOnMock },
+        system: { claimMemoryNotice: claimMock, releaseMemoryNotice: releaseMock },
+      },
     });
   });
 
@@ -187,12 +232,13 @@ describe("useSystemMemoryPressureNotice", () => {
     await mountAndCapture();
     const store = await noticeStore();
 
-    act(() => captured!(DEGRADED));
+    await deliver(DEGRADED);
 
     expect(store.getState().notice).toMatchObject({
-      reading: "Swap is 91% full and the fseventsd process is using 36 GB of memory.",
+      reading:
+        "Swap in use grew to 91% of the swap macOS had allocated and the fseventsd process is using 36 GB of memory.",
       detail:
-        "Swap is 91% full and the fseventsd process is using 36 GB of memory. Restarting your Mac clears this.",
+        "Swap in use grew to 91% of the swap macOS had allocated and the fseventsd process is using 36 GB of memory. Restarting your Mac clears this.",
       critical: false,
     });
     expect(notifyMock).toHaveBeenCalledTimes(1);
@@ -214,20 +260,18 @@ describe("useSystemMemoryPressureNotice", () => {
     await mountAndCapture();
     const store = await noticeStore();
 
-    act(() =>
-      captured!({
-        ...DEGRADED,
-        workloads: {
-          appMemoryMb: 1024,
-          projects: [{ projectId: "a", projectName: "App", terminalCount: 3, memoryMb: 9216 }],
-          agentsRunning: 2,
-          memoryTotalMb: 36864,
-        },
-      })
-    );
+    await deliver({
+      ...DEGRADED,
+      workloads: {
+        appMemoryMb: 1024,
+        projects: [{ projectId: "a", projectName: "App", terminalCount: 3, memoryMb: 9216 }],
+        agentsRunning: 2,
+        memoryTotalMb: 36864,
+      },
+    });
 
     expect(store.getState().notice?.detail).toBe(
-      "Swap is 91% full and the fseventsd process is using 36 GB of memory. Restarting your Mac clears this. App's terminals (3 terminals) use 9.0 GB. Daintree itself uses 1.0 GB."
+      "Swap in use grew to 91% of the swap macOS had allocated and the fseventsd process is using 36 GB of memory. Restarting your Mac clears this. App's terminals (3 terminals) use 9.0 GB. Daintree itself uses 1.0 GB."
     );
     expect(notifyMock.mock.calls[0]![0].message).toBe(store.getState().notice?.detail);
     // The one-line reading stays the measurement alone.
@@ -237,7 +281,7 @@ describe("useSystemMemoryPressureNotice", () => {
   it("offers the memory breakdown, never an agent launch, and keeps the row after it opens", async () => {
     await mountAndCapture();
     const store = await noticeStore();
-    act(() => captured!(DEGRADED));
+    await deliver(DEGRADED);
 
     const action = store.getState().notice!.action!;
     expect(action).toMatchObject({ label: "Show memory use", actionId: "diagnostics.openWhySlow" });
@@ -259,7 +303,7 @@ describe("useSystemMemoryPressureNotice", () => {
     await mountAndCapture();
     const store = await noticeStore();
 
-    act(() => captured!({ ...NORMAL, status: "degraded" }));
+    await deliver({ ...NORMAL, status: "degraded" });
 
     expect(store.getState().notice).toBeNull();
     expect(notifyMock).not.toHaveBeenCalled();
@@ -269,12 +313,12 @@ describe("useSystemMemoryPressureNotice", () => {
     await mountAndCapture();
     const store = await noticeStore();
 
-    act(() => captured!(DEGRADED));
-    act(() => captured!(CRITICAL));
+    await deliver(DEGRADED);
+    await deliver(CRITICAL);
 
     expect(store.getState().notice).toMatchObject({
       reading:
-        "macOS reports memory pressure at its critical level and swap is 91% full and the fseventsd process is using 36 GB of memory.",
+        "macOS reports memory pressure at its critical level and swap in use grew to 91% of the swap macOS had allocated and the fseventsd process is using 36 GB of memory.",
       critical: true,
     });
     expect(notifyMock).toHaveBeenCalledTimes(2);
@@ -286,42 +330,51 @@ describe("useSystemMemoryPressureNotice", () => {
   it("toasts the first critical reading of an episode, and only that one", async () => {
     await mountAndCapture();
 
-    act(() => captured!(DEGRADED));
-    act(() => captured!(CRITICAL));
-    act(() => captured!({ ...CRITICAL, fseventsdRssMb: null }));
+    await deliver(DEGRADED);
+    await deliver(CRITICAL);
+    await deliver({ ...CRITICAL, fseventsdRssMb: null });
 
-    expect(notifyMock.mock.calls.map(([p]) => p.priority)).toEqual(["low", "high", "low"]);
+    // The third publish stays at the critical level, so it only refreshes the row.
+    expect(notifyMock.mock.calls.map(([p]) => p.priority)).toEqual(["low", "high"]);
   });
 
-  it("leaves the critical toast up when the episode escalates again (#13639)", async () => {
+  it("refreshes the row in place when the episode escalates again, leaving the toast up (#13639)", async () => {
     await mountAndCapture();
+    const history = await historyStore();
+    notifyMock.mockImplementation((payload: { historyId?: string; message: string }) => {
+      history
+        .getState()
+        .addEntry({ id: payload.historyId, type: "warning", message: payload.message });
+      return "notice-1";
+    });
 
-    act(() => captured!(DEGRADED));
-    act(() => captured!(CRITICAL));
-    act(() => captured!({ ...CRITICAL, swapUsedPercent: 97 }));
+    await deliver(DEGRADED);
+    await deliver(CRITICAL);
+    await deliver({ ...CRITICAL, swapUsedPercent: 97 });
 
-    const [, toast, escalation] = notifyMock.mock.calls.map(([p]) => p);
-    expect(toast.replaceKey).toEqual(expect.any(String));
-    // A replaceKey would dismiss the sticky toast; the inbox row still supersedes.
-    expect(escalation.replaceKey).toBeUndefined();
-    expect(escalation.supersedeKey).toBe(toast.supersedeKey);
+    // Any later notify() carrying the replaceKey would dismiss the sticky toast.
+    expect(notifyMock).toHaveBeenCalledTimes(2);
+    const toast = notifyMock.mock.calls[1]![0];
+    expect(history.getState().entries.find((e) => e.id === toast.historyId)?.message).toContain(
+      "swap in use grew to 97%"
+    );
   });
 
   it("dismisses the critical toast on recovery after an escalation", async () => {
     await mountAndCapture();
 
-    act(() => captured!(CRITICAL));
-    act(() => captured!({ ...CRITICAL, swapUsedPercent: 97 }));
-    act(() => captured!(NORMAL));
+    await deliver(CRITICAL);
+    await deliver({ ...CRITICAL, swapUsedPercent: 97 });
+    await deliver(NORMAL);
 
-    const [toast, , resolution] = notifyMock.mock.calls.map(([p]) => p);
+    const [toast, resolution] = notifyMock.mock.calls.map(([p]) => p);
     expect(resolution.replaceKey).toBe(toast.replaceKey);
   });
 
   it("toasts an episode that opens at the critical level", async () => {
     await mountAndCapture();
 
-    act(() => captured!({ ...CRITICAL, escalated: false }));
+    await deliver({ ...CRITICAL, escalated: false });
 
     expect(notifyMock.mock.calls[0]![0]).toMatchObject({
       priority: "high",
@@ -333,8 +386,8 @@ describe("useSystemMemoryPressureNotice", () => {
     await mountAndCapture();
     const store = await noticeStore();
 
-    act(() => captured!(DEGRADED));
-    act(() => captured!(NORMAL));
+    await deliver(DEGRADED);
+    await deliver(NORMAL);
 
     expect(store.getState().notice).toBeNull();
     expect(notifyMock).toHaveBeenCalledTimes(2);
@@ -359,7 +412,7 @@ describe("useSystemMemoryPressureNotice", () => {
     await mountAndCapture();
     const store = await noticeStore();
 
-    act(() => captured!(NORMAL));
+    await deliver(NORMAL);
 
     expect(notifyMock).not.toHaveBeenCalled();
     expect(store.getState().notice).toBeNull();
@@ -369,9 +422,9 @@ describe("useSystemMemoryPressureNotice", () => {
     await mountAndCapture();
     const store = await noticeStore();
 
-    act(() => captured!(CRITICAL));
-    act(() => captured!(NORMAL));
-    act(() => captured!(CRITICAL));
+    await deliver(CRITICAL);
+    await deliver(NORMAL);
+    await deliver({ ...CRITICAL, episodeId: "episode-2" });
 
     expect(notifyMock.mock.calls.map(([p]) => [p.type, p.priority])).toEqual([
       ["warning", "high"],
@@ -379,5 +432,408 @@ describe("useSystemMemoryPressureNotice", () => {
       ["warning", "high"],
     ]);
     expect(store.getState().notice).not.toBeNull();
+  });
+
+  describe("one notice across project views (#18274)", () => {
+    const fileRow = async () => {
+      const history = await historyStore();
+      notifyMock.mockImplementation(
+        (payload: { historyId?: string; message: string; transient?: boolean }) => {
+          if (!payload.transient) {
+            history.getState().addEntry({
+              id: payload.historyId,
+              type: "warning",
+              message: payload.message,
+              supersedeKey: "system-memory-pressure",
+            });
+          }
+          return "notice-1";
+        }
+      );
+      return history;
+    };
+
+    it("claims the row and the toast before showing them, under ids the episode and level name", async () => {
+      await mountAndCapture();
+
+      await deliver(DEGRADED);
+      await deliver(CRITICAL);
+
+      const [warning, critical] = notifyMock.mock.calls.map(([p]) => p);
+      expect(warning.historyId).toContain("episode-1");
+      expect(critical.historyId).toContain("episode-1");
+      expect(critical.historyId).not.toBe(warning.historyId);
+      expect(claimMock.mock.calls.map(([c]) => c.surface)).toEqual([
+        "inbox-warning",
+        "inbox-critical",
+        "critical-toast",
+      ]);
+    });
+
+    it("shows the sidebar row but files nothing when another view already filed the row", async () => {
+      await mountAndCapture();
+      const store = await noticeStore();
+
+      await deliver({ ...DEGRADED, fileInbox: false });
+
+      expect(store.getState().notice?.reading).toContain("Swap in use grew to 91%");
+      expect(notifyMock).not.toHaveBeenCalled();
+      expect(claimMock).not.toHaveBeenCalled();
+    });
+
+    it("refreshes a row a sibling filed, in place", async () => {
+      await mountAndCapture();
+      const history = await historyStore();
+      history.getState().addEntry({
+        id: "system-memory-pressure:episode-1:warning",
+        type: "warning",
+        message: "Swap is 91% full.",
+        supersedeKey: "system-memory-pressure",
+      });
+
+      await deliver({ ...DEGRADED, fileInbox: false, swapUsedPercent: 95 });
+
+      expect(notifyMock).not.toHaveBeenCalled();
+      expect(
+        history.getState().entries.find((e) => e.id === "system-memory-pressure:episode-1:warning")
+          ?.message
+      ).toContain("Swap in use grew to 95%");
+    });
+
+    it("never brings back a row the user dismissed, even from a delivery replayed late", async () => {
+      await mountAndCapture();
+      const history = await fileRow();
+
+      await deliver(DEGRADED);
+      const filed = String(notifyMock.mock.calls[0]![0].historyId);
+      expect(history.getState().entries.some((e) => e.id === filed)).toBe(true);
+      act(() => history.getState().dismissEntry(filed));
+      // Still asking to file: Main sent it before any view had claimed the row.
+      await deliver({ ...DEGRADED, swapUsedPercent: 96 });
+      await deliver({ ...DEGRADED, fileInbox: false, swapUsedPercent: 97 });
+
+      expect(notifyMock).toHaveBeenCalledTimes(1);
+      expect(history.getState().entries.some((e) => e.id === filed)).toBe(false);
+    });
+
+    it("toasts critical in the view the user is looking at, keeping it out of the inbox, when another view filed the row", async () => {
+      await mountAndCapture();
+
+      await deliver({ ...CRITICAL, fileInbox: false });
+
+      expect(notifyMock).toHaveBeenCalledTimes(1);
+      expect(notifyMock.mock.calls[0]![0]).toMatchObject({
+        priority: "high",
+        transient: true,
+        title: "Critical system memory pressure",
+      });
+      expect(notifyMock.mock.calls[0]![0].historyId).toBeUndefined();
+    });
+
+    it("files the critical row quietly from a window behind, leaving the toast to the attended view", async () => {
+      await mountAndCapture();
+      attended = false;
+
+      await deliver(CRITICAL);
+
+      expect(notifyMock.mock.calls[0]![0].priority).toBe("low");
+      expect(claimMock.mock.calls.map(([c]) => c.surface)).toEqual(["inbox-critical"]);
+    });
+
+    it("hands the toast back when notify held it back", async () => {
+      await mountAndCapture();
+      notifyMock.mockReturnValue("");
+
+      await deliver(CRITICAL);
+
+      expect(releaseMock).toHaveBeenCalledWith({
+        episodeId: "episode-1",
+        surface: "critical-toast",
+      });
+    });
+
+    it("handles a delivery only after the one before it has filed what Main gave it", async () => {
+      await mountAndCapture();
+      const history = await fileRow();
+      const answers: Array<() => void> = [];
+      claimMock.mockImplementation(
+        ({ episodeId, surface }) =>
+          new Promise<boolean>((resolve) => {
+            answers.push(() => {
+              const key = `${episodeId}:${surface}`;
+              resolve(!granted.has(key));
+              granted.add(key);
+            });
+          })
+      );
+
+      // A worsening at the same level, then the recovery, arrive while Main is
+      // still answering the first delivery's claim.
+      let settled!: Promise<void>;
+      act(() => {
+        void captured!(DEGRADED);
+        void captured!({ ...DEGRADED, swapUsedPercent: 97, escalated: true });
+        settled = captured!(NORMAL);
+      });
+      let done = false;
+      void settled.then(() => (done = true));
+      await act(async () => {
+        while (!done) {
+          answers.shift()?.();
+          await new Promise((resolve) => setTimeout(resolve, 0));
+        }
+      });
+
+      expect(notifyMock.mock.calls.map(([p]) => p.type)).toEqual(["warning", "success"]);
+      const row = history
+        .getState()
+        .entries.find((e) => e.id === notifyMock.mock.calls[0]![0].historyId);
+      // The worsening refreshed the filed row; recovery then retired it.
+      expect(row?.message).toContain("Swap in use grew to 97%");
+      expect(row?.archivedAt).toEqual(expect.any(Number));
+    });
+
+    it("keeps handling deliveries after one throws", async () => {
+      await mountAndCapture();
+      const store = await noticeStore();
+      notifyMock.mockImplementationOnce(() => {
+        throw new Error("notify failed");
+      });
+
+      await deliver(DEGRADED);
+      await deliver({ ...DEGRADED, episodeId: "episode-2", swapUsedPercent: 95 });
+
+      expect(store.getState().notice?.reading).toContain("Swap in use grew to 95%");
+      expect(notifyMock).toHaveBeenCalledTimes(2);
+    });
+
+    it("retires every row of the episode on recovery, the launch bar's included", async () => {
+      await mountAndCapture();
+      const history = await historyStore();
+      const ids = ["system-memory-pressure:episode-1:warning", "launch-row"];
+      history.getState().addEntry({
+        id: ids[0],
+        type: "warning",
+        message: "Swap is 91% full.",
+        supersedeKey: "system-memory-pressure",
+      });
+      history.getState().addEntry({
+        id: ids[1],
+        type: "warning",
+        message: "Swap is 91% full.",
+        supersedeKey: "system-memory-launch",
+      });
+
+      // A view that holds the rows but never heard the episode still answers.
+      await deliver(NORMAL);
+
+      expect(notifyMock).toHaveBeenCalledTimes(1);
+      expect(notifyMock.mock.calls[0]![0]).toMatchObject({
+        type: "success",
+        historyId: expect.stringContaining("episode-1"),
+      });
+      const entries = history.getState().entries;
+      for (const id of ids) {
+        expect(entries.find((e) => e.id === id)?.archivedAt).toEqual(expect.any(Number));
+      }
+    });
+  });
+
+  describe("a remote host's episode (#18275)", () => {
+    const STUDIO = { id: "host-studio", name: "Studio" };
+    const HOST_EPISODE: SystemMemoryPressureDelivery = {
+      ...DEGRADED,
+      fseventsdRssMb: null,
+      workloads: { appMemoryMb: 700, projects: [], agentsRunning: 6, memoryTotalMb: 32768 },
+      host: STUDIO,
+      episodeId: "studio-episode-1",
+    };
+    const HOST_CRITICAL: SystemMemoryPressureDelivery = {
+      ...HOST_EPISODE,
+      kernelPressureLevel: "critical",
+      escalated: true,
+    };
+
+    async function notificationStore() {
+      return (await import("@/store/notificationStore")).useNotificationStore;
+    }
+
+    function seedToast(id: string, replaceKey: string): Notification {
+      return { id, type: "warning", priority: "high", message: "m", replaceKey };
+    }
+
+    it("names the host it was measured on, and never this machine", async () => {
+      await mountAndCapture();
+      const store = await noticeStore();
+      const { noteVisibleAgentLaunch } = await import("@/services/systemMemoryLaunchNotice");
+
+      await deliver(HOST_EPISODE);
+
+      expect(store.getState().notice).toMatchObject({
+        reading: "On Studio, swap is 91% full.",
+        detail:
+          "On Studio, swap is 91% full. Restarting Studio clears this. Daintree on Studio uses 700 MB.",
+        hostName: "Studio",
+        action: null,
+      });
+      const payload = notifyMock.mock.calls[0]![0];
+      expect(payload.title).toBe("High memory use on Studio");
+      expect(payload.message).toBe(store.getState().notice?.detail);
+      // The breakdown reads this machine's processes.
+      expect(payload.actions).toBeUndefined();
+
+      noteVisibleAgentLaunch();
+      await vi.waitFor(() => expect(notifyMock).toHaveBeenCalledTimes(2));
+      expect(notifyMock.mock.calls[1]![0]).toMatchObject({
+        title: "High memory use on Studio",
+        message:
+          "On Studio, swap is 91% full. When that was measured, 6 agents were running on Studio, which has 32 GB of memory.",
+      });
+
+      await deliver(HOST_CRITICAL);
+      expect(notifyMock.mock.calls[2]![0]).toMatchObject({
+        priority: "high",
+        title: "Critical memory pressure on Studio",
+      });
+      expect(notifyMock.mock.calls[2]![0].actions).toBeUndefined();
+    });
+
+    it("describes a Mac host's swap as growth, whatever this machine is", async () => {
+      mac = false;
+      await mountAndCapture();
+      const store = await noticeStore();
+
+      await deliver({ ...HOST_EPISODE, host: { ...STUDIO, platform: "darwin" } });
+
+      expect(store.getState().notice?.detail).toBe(
+        "On Studio, swap in use grew to 91% of the swap macOS had allocated. Daintree on Studio uses 700 MB."
+      );
+    });
+
+    it("keeps the kernel's own casing, and no restart advice, for a kernel-only reading", async () => {
+      await mountAndCapture();
+      const store = await noticeStore();
+
+      await deliver({
+        ...NORMAL,
+        status: "degraded",
+        kernelPressureLevel: "warn",
+        host: STUDIO,
+        episodeId: "studio-episode-1",
+        fileInbox: true,
+      });
+
+      expect(store.getState().notice?.detail).toBe(
+        "On Studio, macOS reports memory pressure at its warning level."
+      );
+    });
+
+    it("files each machine's notices under keys of its own, whatever its name", async () => {
+      await mountAndCapture();
+      const twin = { id: "host-studio-2", name: "Studio" };
+
+      await deliver(DEGRADED);
+      await deliver(HOST_EPISODE);
+      await deliver({ ...HOST_EPISODE, host: twin, episodeId: "twin-episode-1" });
+
+      const warnings = notifyMock.mock.calls.map(([p]) => p).filter((p) => p.type === "warning");
+      for (const warning of warnings) {
+        expect(warning.replaceKey).toEqual(expect.any(String));
+        expect(warning.supersedeKey).toBe(warning.replaceKey);
+      }
+      const keys = warnings.map((p) => p.supersedeKey);
+      expect(keys).toHaveLength(3);
+      expect(new Set(keys).size).toBe(3);
+    });
+
+    it("names the host when its readings recover, and takes its toast down", async () => {
+      await mountAndCapture();
+      const store = await noticeStore();
+
+      await deliver(HOST_CRITICAL);
+      await deliver({ ...NORMAL, host: STUDIO, episodeId: "studio-episode-1" });
+
+      expect(store.getState().notice).toBeNull();
+      const [warning, resolution] = notifyMock.mock.calls.map(([p]) => p);
+      expect(warning.priority).toBe("high");
+      expect(resolution).toMatchObject({
+        type: "success",
+        priority: "low",
+        title: "Memory readings on Studio recovered",
+        supersedeKey: warning.supersedeKey,
+        replaceKey: warning.replaceKey,
+      });
+    });
+
+    it("takes the notice and its toast down quietly when the host says none is open", async () => {
+      await mountAndCapture();
+      const store = await noticeStore();
+      const notifications = await notificationStore();
+      const none = { ...NORMAL, replay: true as const, host: STUDIO, episodeId: null };
+
+      await deliver(none);
+      expect(notifyMock).not.toHaveBeenCalled();
+
+      await deliver(HOST_CRITICAL);
+      notifications.setState({
+        notifications: [seedToast("toast-1", notifyMock.mock.calls[0]![0].replaceKey)],
+      });
+      await deliver(none);
+
+      expect(store.getState().notice).toBeNull();
+      expect(notifications.getState().notifications[0]).toMatchObject({ dismissed: true });
+      // Nothing was measured recovering, so nothing says it did.
+      expect(notifyMock).toHaveBeenCalledTimes(1);
+      // Its next episode starts afresh, critical toast included.
+      await deliver({ ...HOST_CRITICAL, episodeId: "studio-episode-2" });
+      expect(notifyMock.mock.calls.map(([p]) => p.priority)).toEqual(["high", "high"]);
+    });
+
+    it("raises a new episode afresh though no recovery came between them", async () => {
+      await mountAndCapture();
+
+      await deliver({ ...HOST_CRITICAL, episodeId: "ep-1" });
+      await deliver({ ...HOST_CRITICAL, episodeId: "ep-1", swapUsedPercent: 95 });
+      await deliver({ ...HOST_CRITICAL, episodeId: "ep-2" });
+
+      // The repeat at the same level only refreshes the row it filed.
+      expect(notifyMock.mock.calls.map(([p]) => [p.type, p.priority])).toEqual([
+        ["warning", "high"],
+        ["warning", "high"],
+      ]);
+    });
+
+    it("retires another machine's notice and only its toast, without calling it recovered", async () => {
+      await mountAndCapture();
+      const store = await noticeStore();
+      const notifications = await notificationStore();
+
+      await deliver(CRITICAL);
+      notifications.setState({
+        notifications: [
+          seedToast("toast-1", notifyMock.mock.calls[0]![0].replaceKey),
+          seedToast("unrelated", "something-else"),
+        ],
+      });
+
+      await deliver(HOST_EPISODE);
+      await deliver(HOST_CRITICAL);
+
+      const [retired, unrelated] = notifications.getState().notifications;
+      expect(retired).toMatchObject({ dismissed: true });
+      expect(unrelated!.dismissed).toBeFalsy();
+      expect(store.getState().notice?.hostName).toBe("Studio");
+      // The host's own first critical reading still toasts.
+      expect(notifyMock.mock.calls.map(([p]) => [p.type, p.priority])).toEqual([
+        ["warning", "high"],
+        ["warning", "low"],
+        ["warning", "high"],
+      ]);
+      // A view hears a machine only once it shows that machine, so this one has
+      // moved back, and its host's notice goes without a recovery it never had.
+      await deliver(NORMAL);
+      expect(store.getState().notice).toBeNull();
+      expect(notifyMock.mock.calls.some(([p]) => p.type === "success")).toBe(false);
+    });
   });
 });

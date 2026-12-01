@@ -987,6 +987,7 @@ function TerminalContextMenuBody({
           <PluginContextMenuSection items={pluginItems} dispatchArgs={pluginDispatchArgs} />
           <ContextMenuSeparator />
           <TerminalIdentityMenuItems
+            terminalId={terminalId}
             canDuplicate={canDuplicatePanelKind(kind)}
             pluginMenuItems={pluginMenuItems}
             kindOwnedItems={kindOwnedItems}

@@ -76,7 +76,7 @@ import { rewriteProjectStatePaths } from "./projectPathStateRewrite.js";
 import { rewriteAgentSessionPathsForProject } from "./pty/agentSessionHistory.js";
 import { getPendingHelpHibernationStore } from "./PendingHelpHibernationStore.js";
 import { repairMovedSubmodulePaths } from "./git/submodulePathRepair.js";
-import { readProjectGroups } from "./projectGroupsDocument.js";
+import { readProjectGroups, revealProjectGroup } from "./projectGroupsDocument.js";
 
 export { DEFAULT_PROJECT_EMOJI } from "../../shared/utils/projectEmoji.js";
 import { DEFAULT_PROJECT_EMOJI } from "../../shared/utils/projectEmoji.js";
@@ -588,8 +588,11 @@ export class ProjectStore {
     return this.recipeSynchronizer.deleteInRepoRecipe(projectPath, recipeName);
   }
 
-  async readInRepoPresets(projectPath: string): Promise<Record<string, AgentPreset[]>> {
-    return this.identityFiles.readInRepoPresets(projectPath);
+  async readInRepoPresets(
+    projectPath: string,
+    options?: { onUnreadable?: (agentId: string) => void }
+  ): Promise<Record<string, AgentPreset[]>> {
+    return this.identityFiles.readInRepoPresets(projectPath, options);
   }
 
   // --- DB CRUD ---
@@ -862,6 +865,7 @@ export class ProjectStore {
         groupId: project.groupId ?? null,
       })
       .run();
+    if (project.groupId) revealProjectGroup(project.groupId);
     this.notifyRegistryListeners();
     options?.onCreated?.();
 
@@ -964,6 +968,7 @@ export class ProjectStore {
         groupId: project.groupId ?? null,
       })
       .run();
+    if (project.groupId) revealProjectGroup(project.groupId);
     this.notifyRegistryListeners();
 
     return project;
@@ -1011,6 +1016,7 @@ export class ProjectStore {
         cloneJob: JSON.stringify(options.job),
       })
       .run();
+    if (project.groupId) revealProjectGroup(project.groupId);
     this.notifyRegistryListeners();
 
     return project;
@@ -1216,6 +1222,13 @@ export class ProjectStore {
     invalidatePrefetchCache(projectId);
     // A launch still waiting to spawn would register a run for a project that's gone.
     cancelScheduledLaunches({ projectId });
+    // Nor is any of its Assistant lanes kept running across restarts, so one
+    // still queued to resume at this launch stands down (#18177).
+    try {
+      await getPendingHelpHibernationStore().forgetKeepRunning(projectId);
+    } catch (error) {
+      logError(`Failed to forget the kept assistant lanes of ${projectId}`, error);
+    }
     // Those runs, open ones included, will never end now.
     if (runsRemoved > 0) {
       events.emit("scheduled-runs:deleted", { projectId, scheduleId: null, timestamp: Date.now() });
@@ -1326,6 +1339,8 @@ export class ProjectStore {
 
     const row = db.select().from(projectsTable).where(eq(projectsTable.id, projectId)).get();
     if (!row) throw new Error(`Project not found: ${projectId}`);
+    // Filing a project into a hidden group is what brings the group back.
+    if (set.groupId) revealProjectGroup(set.groupId);
     return rowToProject(row);
   }
 

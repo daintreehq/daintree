@@ -48,7 +48,12 @@ beforeEach(() => {
   listWorktrees.mockReset().mockImplementation(async ({ hostId }) => [worktree(hostId)]);
   listHostProjects.mockReset().mockImplementation(async ({ hostId }) => [project(hostId)]);
   vi.stubGlobal("electron", {
-    hostMetrics: { listWorktrees },
+    hostMetrics: {
+      listWorktrees: async (payload: { hostId: string }) => ({
+        entries: await listWorktrees(payload),
+        unread: [],
+      }),
+    },
     remoteHosts: {
       listHostProjects,
       onEvent: (callback: (event: RemoteHostsEvent) => void) => {

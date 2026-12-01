@@ -1,4 +1,3 @@
-// @vitest-environment jsdom
 import { describe, expect, it, beforeEach, afterEach, vi } from "vitest";
 import type { WorktreeSnapshot, WorktreeEventVersion } from "@shared/types";
 import {

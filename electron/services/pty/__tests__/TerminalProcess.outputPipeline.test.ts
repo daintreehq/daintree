@@ -934,6 +934,119 @@ describe("TerminalProcess Claude usage observation (#15727)", () => {
     expect(seen.map((payload) => payload.usedPercent)).toEqual([87]);
   });
 
+  describe("in a pane a restore relaunched (#18166)", () => {
+    // Printed before the restart: its reset was yesterday.
+    const HISTORY = "  ⎿  You've hit your weekly limit · resets Nov 1, 10pm (UTC)\r\n";
+
+    function restoredClaude() {
+      const terminal = createTerminal({ launchAgentId: "claude", restore: true });
+      terminal.write("claude --resume abc\r");
+      terminal.markLaunchInputDone();
+      return terminal;
+    }
+
+    const FIVE_HOUR = "  ⎿  You've hit your 5-hour limit · resets 3pm (Australia/Sydney)\r\n";
+    const redraw = (...rows: string[]) => `\x1b[2J\x1b[H⏺ Working.\r\n${rows.join("")}`;
+    const limits = (seen: Array<Record<string, unknown>>) =>
+      seen.map((payload) => [payload.window, payload.statement]);
+
+    it("never counts the resumed conversation's redraw as a reading", async () => {
+      const seen = collect();
+      const terminal = restoredClaude();
+
+      ptyOnDataCallback!(HISTORY);
+      await vi.advanceTimersByTimeAsync(250);
+      expect(seen).toEqual([]);
+
+      // Still on screen once a prompt is sent, it is the same redraw, while a
+      // limit drawn beside it is a reading.
+      terminal.write("keep going\r");
+      ptyOnDataCallback!(redraw(HISTORY, FIVE_HOUR));
+      await vi.advanceTimersByTimeAsync(250);
+      expect(limits(seen)).toEqual([["5-hour limit", "reached"]]);
+
+      terminal.dispose();
+    });
+
+    it("reports what the pane shows once a prompt was sent, never the redraw under it", async () => {
+      const seen = collect();
+      const terminal = restoredClaude();
+
+      ptyOnDataCallback!(HISTORY);
+      await vi.advanceTimersByTimeAsync(250);
+      terminal.write("keep going\r");
+      ptyOnDataCallback!(footer(87));
+      await vi.advanceTimersByTimeAsync(250);
+      expect(limits(seen)).toEqual([["weekly limit", "used"]]);
+
+      // Past the cooldown with nothing drawn, the footer clears and the
+      // resumed row, on screen all along, is its limit's lowest again.
+      await vi.advanceTimersByTimeAsync(120_000);
+      ptyOnDataCallback!(redraw(HISTORY));
+      await vi.advanceTimersByTimeAsync(250);
+      expect(limits(seen)).toEqual([["weekly limit", "used"]]);
+
+      terminal.dispose();
+    });
+
+    it("keeps a redraw resumed history though a draft was typed and erased", async () => {
+      const seen = collect();
+      const terminal = restoredClaude();
+
+      terminal.write("x");
+      terminal.write("\x7f");
+      ptyOnDataCallback!(HISTORY);
+      await vi.advanceTimersByTimeAsync(250);
+      expect(seen).toEqual([]);
+
+      // A prompt sent after it ends the replay.
+      terminal.write("go\r");
+      ptyOnDataCallback!(redraw(HISTORY, FIVE_HOUR));
+      await vi.advanceTimersByTimeAsync(250);
+      expect(limits(seen)).toEqual([["5-hour limit", "reached"]]);
+
+      terminal.dispose();
+    });
+
+    it("holds a resumed row through a look that missed it after a long idle", async () => {
+      const seen = collect();
+      const terminal = restoredClaude();
+
+      ptyOnDataCallback!(HISTORY);
+      await vi.advanceTimersByTimeAsync(250);
+      terminal.write("keep going\r");
+      ptyOnDataCallback!(redraw(HISTORY, footer(87)));
+      await vi.advanceTimersByTimeAsync(120_000);
+      // One look without it, then it is back at once.
+      ptyOnDataCallback!(redraw(footer(87)));
+      await vi.advanceTimersByTimeAsync(250);
+      ptyOnDataCallback!(redraw(HISTORY, footer(87)));
+      await vi.advanceTimersByTimeAsync(250);
+      ptyOnDataCallback!(redraw(HISTORY));
+      await vi.advanceTimersByTimeAsync(250);
+
+      expect(limits(seen)).toEqual([["weekly limit", "used"]]);
+      terminal.dispose();
+    });
+
+    it("lets a resumed row go once it was off screen past the cooldown", async () => {
+      const seen = collect();
+      const terminal = restoredClaude();
+
+      ptyOnDataCallback!(HISTORY);
+      await vi.advanceTimersByTimeAsync(250);
+      terminal.write("keep going\r");
+      ptyOnDataCallback!(redraw());
+      await vi.advanceTimersByTimeAsync(60_000);
+      // Drawn again after that, it is a sighting of its own.
+      ptyOnDataCallback!(redraw(HISTORY));
+      await vi.advanceTimersByTimeAsync(250);
+      expect(limits(seen)).toEqual([["weekly limit", "reached"]]);
+
+      terminal.dispose();
+    });
+  });
+
   it("ignores a Claude pane's prose about a limit", async () => {
     const seen = collect();
     const terminal = createTerminal({ launchAgentId: "claude" });
@@ -1587,7 +1700,9 @@ describe("TerminalProcess Codex limit reset (#17906)", () => {
     });
   const stampOf = (terminal: TerminalProcess) => {
     const answer = terminal.answerCodexLimit({}, terminal.analysisObservedSince());
-    if ("reset" in answer) throw new Error(`expected a stamp, got ${JSON.stringify(answer)}`);
+    if ("reset" in answer || "checkpoint" in answer) {
+      throw new Error(`expected a stamp, got ${JSON.stringify(answer)}`);
+    }
     return answer.stamp;
   };
   const codexBucket = (...windows: Array<{ usedPercent: number; resetsAt: number | null }>) => ({
@@ -2047,5 +2162,750 @@ describe("TerminalProcess continuing at a Codex limit's reset (#17909)", () => {
     });
     expect(typed()).toBe("");
     terminal.dispose();
+  });
+});
+
+describe("TerminalProcess continuing a Claude Code pane once its own wait is gone (#18192)", () => {
+  const unsubscribers: Array<() => void> = [];
+  // 3pm UTC; the banner's reset is 9pm UTC the same day.
+  const resetsAt = Date.UTC(2026, 10, 19, 21, 0) + 60_000;
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.setSystemTime(Date.UTC(2026, 10, 19, 15, 0));
+    ptyOnDataCallback = null;
+  });
+
+  afterEach(() => {
+    unsubscribers.splice(0).forEach((unsubscribe) => unsubscribe());
+    vi.useRealTimers();
+    vi.clearAllTimers();
+  });
+
+  const RULE = "─".repeat(78);
+  const BANNER = "  ⎿  You've hit your weekly limit · resets 9pm (UTC)";
+  const CANCELLED = "  ⎿  Automatic continue cancelled · /rate-limit-options to re-arm";
+  const COUNTDOWN = "  Usage limit reached · continuing automatically at 9pm · esc to cancel";
+  /** Claude Code 2.1 at a plan limit: the banner, then its composer and footer. */
+  const claudeScreen = ({
+    notice = [] as string[],
+    footer = "  ⏵⏵ accept edits on (shift+tab to cycle)",
+    after = [] as string[],
+  } = {}) =>
+    "\x1b[2J\x1b[H" +
+    [
+      "● Refactoring the parser.",
+      BANNER,
+      "     /upgrade to increase your usage limit.",
+      "",
+      ...notice,
+      ...after,
+      RULE,
+      "❯ ",
+      RULE,
+      footer,
+    ].join("\r\n");
+  const countdownScreen = () => claudeScreen({ footer: COUNTDOWN });
+  const cancelledScreen = () => claudeScreen({ notice: [CANCELLED, ""] });
+
+  function collect() {
+    const stops: Array<{ run: string; seq: number }> = [];
+    unsubscribers.push(
+      events.on("agent:codex-limit-stopped", (payload) =>
+        stops.push({ run: payload.run, seq: payload.seq })
+      )
+    );
+    return stops;
+  }
+
+  type Internals = { terminalInfo: { ptyProcess: IPty } };
+  async function armedClaudePane(first: string) {
+    const stops = collect();
+    const terminal = createTerminal({ launchAgentId: "claude" });
+    terminal.setCodexLimitContinueArmed(true);
+    ptyOnDataCallback!(first);
+    await vi.advanceTimersByTimeAsync(RATE_LIMIT_SETTLE_MS + 500);
+    const write = vi.spyOn((terminal as unknown as Internals).terminalInfo.ptyProcess, "write");
+    const typed = () => write.mock.calls.map(([data]) => data).join("");
+    return { terminal, stops, typed };
+  }
+
+  async function show(screen: string) {
+    ptyOnDataCallback!(screen);
+    await vi.advanceTimersByTimeAsync(RATE_LIMIT_SETTLE_MS + 500);
+  }
+
+  const answer = (terminal: TerminalProcess) =>
+    terminal.answerCodexLimit({}, terminal.analysisObservedSince());
+
+  async function continueAt(terminal: TerminalProcess, stop: { run: string; seq: number }) {
+    const result = terminal.continueAtCodexLimit(stop);
+    await vi.advanceTimersByTimeAsync(2_000);
+    return result;
+  }
+
+  it("holds no stop while Claude's own countdown is on screen, and types nothing once it continues by itself", async () => {
+    const { terminal, stops, typed } = await armedClaudePane(countdownScreen());
+    await vi.advanceTimersByTimeAsync(RATE_LIMIT_SETTLE_MS * 4);
+    expect(stops).toEqual([]);
+    expect(answer(terminal)).toEqual({ reset: { status: "unknown", reason: "no-banner" } });
+
+    // Claude's own wait ran out and it took the turn up again.
+    await show(
+      claudeScreen({ after: ["> continue", "", "● Picking up where the parser left off.", ""] })
+    );
+    expect(stops).toEqual([]);
+    expect(typed()).toBe("");
+    terminal.dispose();
+  });
+
+  it("continues at the reset once an assistant's Escape cancelled the countdown", async () => {
+    const { terminal, stops, typed } = await armedClaudePane(countdownScreen());
+    terminal.write("\x1b", undefined, "assistant-1");
+    await show(cancelledScreen());
+
+    expect(stops).toHaveLength(1);
+    const reply = answer(terminal);
+    expect(reply).toEqual({
+      reset: {
+        status: "known",
+        resetsAt,
+        precision: "minute",
+        source: "banner",
+        observedAt: expect.any(Number),
+      },
+      stamp: {
+        run: stops[0]!.run,
+        seq: stops[0]!.seq,
+        observedAt: expect.any(Number),
+        identity: expect.any(String),
+      },
+    });
+    expect(JSON.stringify(reply)).not.toMatch(/limit|9pm/);
+    expect(await continueAt(terminal, stops[0]!)).toEqual({
+      status: "continued",
+      line: "continue",
+    });
+    expect(typed()).toBe("\x1bcontinue\r");
+    terminal.dispose();
+  });
+
+  it("leaves the pane stopped when a person's Escape cancelled the countdown", async () => {
+    const { terminal, stops, typed } = await armedClaudePane(countdownScreen());
+    terminal.write("\x1b");
+    await show(cancelledScreen());
+
+    expect(stops).toHaveLength(1);
+    expect(answer(terminal)).toMatchObject({
+      reset: { status: "known", resetsAt },
+      skipAtStop: "auto-continue-cancelled",
+    });
+    terminal.dispose();
+    expect(typed()).toBe("\x1b");
+  });
+
+  it("tells a person's Escape from an assistant's even when the cancelled screen is the first one seen", async () => {
+    const idle = claudeScreen({ after: [] }).replace(BANNER, "● Done.");
+    const person = await armedClaudePane(idle);
+    person.terminal.write("\x1b");
+    await show(cancelledScreen());
+    expect(answer(person.terminal)).toMatchObject({ skipAtStop: "auto-continue-cancelled" });
+    person.terminal.dispose();
+
+    const assistant = await armedClaudePane(idle);
+    assistant.terminal.write("\x1b", undefined, "assistant-1");
+    await show(cancelledScreen());
+    const reply = answer(assistant.terminal);
+    expect(reply).toMatchObject({
+      reset: { status: "known", resetsAt },
+      stamp: expect.any(Object),
+    });
+    expect(reply).not.toHaveProperty("skipAtStop");
+    assistant.terminal.dispose();
+  });
+
+  it("counts a person's Escape beside an assistant's as the person's", async () => {
+    const { terminal } = await armedClaudePane(countdownScreen());
+    terminal.write("\x1b", undefined, "assistant-1");
+    terminal.write("\x1b");
+    await show(cancelledScreen());
+    expect(answer(terminal)).toMatchObject({ skipAtStop: "auto-continue-cancelled" });
+    terminal.dispose();
+  });
+
+  it("continues after an assistant's Escape though a person's prompt ran into the limit", async () => {
+    const stops = collect();
+    const terminal = createTerminal({ launchAgentId: "claude" });
+    terminal.setCodexLimitContinueArmed(true);
+    ptyOnDataCallback!(claudeScreen({ after: [] }).replace(BANNER, "● Done."));
+    await vi.advanceTimersByTimeAsync(RATE_LIMIT_SETTLE_MS + 500);
+    terminal.write("fix the parser\r");
+    await show(countdownScreen());
+    terminal.write("\x1b", undefined, "assistant-1");
+    await show(cancelledScreen());
+    expect(stops).toHaveLength(1);
+    expect(answer(terminal)).not.toHaveProperty("skipAtStop");
+    terminal.dispose();
+  });
+
+  it("types nothing after input written once the cancelled screen showed", async () => {
+    const { terminal, stops, typed } = await armedClaudePane(countdownScreen());
+    terminal.write("\x1b", undefined, "assistant-1");
+    await show(cancelledScreen());
+    terminal.write("\x7f");
+    expect(await continueAt(terminal, stops[0]!)).toEqual({
+      status: "skipped",
+      reason: "input-since",
+    });
+    expect(typed()).not.toContain("continue");
+    terminal.dispose();
+  });
+
+  it("continues a stop already on screen when the pane is armed, and again after a person's Escape once re-armed", async () => {
+    const stops = collect();
+    const terminal = createTerminal({ launchAgentId: "claude" });
+    terminal.write("\x1b");
+    ptyOnDataCallback!(cancelledScreen());
+    await vi.advanceTimersByTimeAsync(RATE_LIMIT_SETTLE_MS + 500);
+    expect(stops).toEqual([]);
+
+    terminal.setCodexLimitContinueArmed(true);
+    await vi.advanceTimersByTimeAsync(RATE_LIMIT_SETTLE_MS + 500);
+    expect(stops).toHaveLength(1);
+    expect(answer(terminal)).not.toHaveProperty("skipAtStop");
+    expect(await continueAt(terminal, stops[0]!)).toEqual({
+      status: "continued",
+      line: "continue",
+    });
+    terminal.dispose();
+  });
+
+  it("continues a limit Claude drew no wait for at all", async () => {
+    const { terminal, stops, typed } = await armedClaudePane(claudeScreen());
+    expect(stops).toHaveLength(1);
+    expect(answer(terminal)).toMatchObject({ reset: { status: "known", resetsAt } });
+    expect(answer(terminal)).not.toHaveProperty("skipAtStop");
+    expect(await continueAt(terminal, stops[0]!)).toEqual({
+      status: "continued",
+      line: "continue",
+    });
+    expect(typed()).toBe("continue\r");
+    terminal.dispose();
+  });
+
+  it("types nothing once Claude's own countdown is back on screen", async () => {
+    const { terminal, stops, typed } = await armedClaudePane(countdownScreen());
+    terminal.write("\x1b", undefined, "assistant-1");
+    await show(cancelledScreen());
+    await show(claudeScreen({ notice: [CANCELLED, ""], footer: COUNTDOWN }));
+    expect(await continueAt(terminal, stops[0]!)).toEqual({
+      status: "skipped",
+      reason: "own-wait",
+    });
+    expect(typed()).toBe("\x1b");
+    terminal.dispose();
+  });
+
+  it("holds the Enter when Claude draws its own wait again while `continue` sits in the composer", async () => {
+    const { terminal, stops, typed } = await armedClaudePane(countdownScreen());
+    terminal.write("\x1b", undefined, "assistant-1");
+    await show(cancelledScreen());
+    const result = terminal.continueAtCodexLimit(stops[0]!);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(typed()).toBe("\x1bcontinue");
+    ptyOnDataCallback!(
+      claudeScreen({ notice: [CANCELLED, ""], footer: COUNTDOWN }).replace("❯ ", "❯ continue")
+    );
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(await result).toEqual({ status: "skipped", reason: "not-delivered" });
+    expect(typed()).toBe("\x1bcontinue");
+    terminal.dispose();
+  });
+
+  it("types nothing once a choice dialog showed after the stop, though it has gone", async () => {
+    const { terminal, stops, typed } = await armedClaudePane(claudeScreen());
+    const info = (terminal as unknown as { terminalInfo: Record<string, unknown> }).terminalInfo;
+    info.agentState = "waiting";
+    info.waitingReason = "approval";
+    await show(claudeScreen());
+    info.waitingReason = "error";
+    expect(await continueAt(terminal, stops[0]!)).toEqual({
+      status: "skipped",
+      reason: "dialog-since",
+    });
+    expect(typed()).toBe("");
+    terminal.dispose();
+  });
+
+  it("refuses a stop a person's Escape left, even if asked", async () => {
+    const { terminal, stops, typed } = await armedClaudePane(countdownScreen());
+    terminal.write("\x1b");
+    await show(cancelledScreen());
+    expect(await continueAt(terminal, stops[0]!)).toEqual({
+      status: "skipped",
+      reason: "auto-continue-cancelled",
+    });
+    expect(typed()).toBe("\x1b");
+    terminal.dispose();
+  });
+
+  it("hands a stop a person's Escape left back once the pane is turned off and on", async () => {
+    const { terminal, stops, typed } = await armedClaudePane(countdownScreen());
+    terminal.write("\x1b");
+    await show(cancelledScreen());
+    expect(answer(terminal)).toMatchObject({ skipAtStop: "auto-continue-cancelled" });
+
+    terminal.setCodexLimitContinueArmed(false);
+    terminal.setCodexLimitContinueArmed(true);
+    await vi.advanceTimersByTimeAsync(RATE_LIMIT_SETTLE_MS + 500);
+    // Reported again, as the same sighting, now Daintree's.
+    expect(stops).toEqual([stops[0], stops[0]]);
+    expect(answer(terminal)).not.toHaveProperty("skipAtStop");
+    expect(await continueAt(terminal, stops[1]!)).toEqual({
+      status: "continued",
+      line: "continue",
+    });
+    expect(typed()).toBe("\x1bcontinue\r");
+    terminal.dispose();
+  });
+
+  it("still counts input written before an arming again as input since the stop", async () => {
+    const { terminal, stops, typed } = await armedClaudePane(claudeScreen());
+    terminal.write("x");
+    terminal.write("\x7f");
+    terminal.setCodexLimitContinueArmed(false);
+    terminal.setCodexLimitContinueArmed(true);
+    expect(await continueAt(terminal, stops[0]!)).toEqual({
+      status: "skipped",
+      reason: "input-since",
+    });
+    expect(typed()).toBe("x\x7f");
+    terminal.dispose();
+  });
+
+  it("drops the stop when the pane is disarmed", async () => {
+    const { terminal, stops } = await armedClaudePane(claudeScreen());
+    terminal.setCodexLimitContinueArmed(false);
+    expect(answer(terminal)).toEqual({ reset: { status: "unknown", reason: "no-banner" } });
+    expect(await continueAt(terminal, stops[0]!)).toEqual({
+      status: "skipped",
+      reason: "disarmed",
+    });
+    terminal.dispose();
+  });
+});
+
+describe("TerminalProcess restored after a cold restart (#18193)", () => {
+  const unsubscribers: Array<() => void> = [];
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.setSystemTime(Date.UTC(2026, 10, 19, 15, 0));
+    ptyOnDataCallback = null;
+  });
+
+  afterEach(() => {
+    unsubscribers.splice(0).forEach((unsubscribe) => unsubscribe());
+    vi.useRealTimers();
+    vi.clearAllTimers();
+  });
+
+  function collect() {
+    const stops: Array<{ run: string; seq: number }> = [];
+    unsubscribers.push(
+      events.on("agent:codex-limit-stopped", (payload) =>
+        stops.push({ run: payload.run, seq: payload.seq })
+      )
+    );
+    return stops;
+  }
+
+  type Internals = { terminalInfo: { ptyProcess: IPty } };
+  const typedInto = (terminal: TerminalProcess) => {
+    const write = vi.spyOn((terminal as unknown as Internals).terminalInfo.ptyProcess, "write");
+    return () => write.mock.calls.map(([data]) => data).join("");
+  };
+
+  async function show(screen: string) {
+    ptyOnDataCallback!(screen);
+    await vi.advanceTimersByTimeAsync(RATE_LIMIT_SETTLE_MS + 500);
+  }
+
+  async function continueAt(terminal: TerminalProcess, stop: { run: string; seq: number }) {
+    const result = terminal.continueAtCodexLimit(stop);
+    await vi.advanceTimersByTimeAsync(2_000);
+    return result;
+  }
+
+  const checkpointOf = (terminal: TerminalProcess) => {
+    const answer = terminal.answerCodexLimit(
+      { checkpoint: true },
+      terminal.analysisObservedSince()
+    );
+    if (!("checkpoint" in answer))
+      throw new Error(`expected a checkpoint, got ${JSON.stringify(answer)}`);
+    return answer.checkpoint;
+  };
+
+  /** A restored pane's process: launched by a restore, its own launch input written. */
+  function restoredPane(launchAgentId: "codex" | "claude", restoreIdentity?: string) {
+    const stops = collect();
+    const terminal = createTerminal({ launchAgentId, restore: true });
+    // The host's own launch input comes before the mark, and never counts.
+    terminal.write(`${launchAgentId} resume\r`);
+    terminal.markLaunchInputDone();
+    terminal.setCodexLimitContinueArmed(true, restoreIdentity);
+    return { terminal, stops, typed: typedInto(terminal) };
+  }
+
+  describe("a Codex pane", () => {
+    const BANNER = "■ You’ve hit your usage limit. Try again at 3:40 PM.";
+    const stopScreen = (after: string[] = []) =>
+      "\x1b[?2004h\x1b[2J\x1b[H• Ran the tests.\r\n\r\n" +
+      `${BANNER}\r\n\r\n` +
+      after.map((row) => `${row}\r\n\r\n`).join("") +
+      "\x1b[48;2;30;30;30m\x1b[K\r\n" +
+      "\x1b[1m›\x1b[22m \x1b[2mAsk Codex to do anything\x1b[22m\x1b[K\r\n" +
+      "\x1b[K\x1b[0m\r\n" +
+      "  ? for shortcuts";
+
+    /** What the run before the quit saved: its own sighting's identity, as the host stamped it. */
+    async function savedIdentity() {
+      const stops = collect();
+      const terminal = createTerminal({ launchAgentId: "codex" });
+      terminal.setCodexLimitContinueArmed(true);
+      await show(stopScreen());
+      expect(stops).toHaveLength(1);
+      const checkpoint = checkpointOf(terminal);
+      terminal.dispose();
+      if (checkpoint?.kind !== "stop") throw new Error("expected the stop held untouched");
+      return checkpoint.identity;
+    }
+
+    it("never reports a stop its resumed history redraws when nothing was saved", async () => {
+      const { terminal, stops } = restoredPane("codex");
+      await show(stopScreen());
+      await vi.advanceTimersByTimeAsync(RATE_LIMIT_SETTLE_MS * 4);
+      expect(stops).toEqual([]);
+      // Recognised all the same: only its report is held back.
+      expect(terminal.answerCodexLimit({}, terminal.analysisObservedSince())).toHaveProperty(
+        "stamp"
+      );
+      terminal.dispose();
+    });
+
+    it("keeps a redraw resumed history though a draft was typed and erased, and nothing was sent", async () => {
+      const { terminal, stops } = restoredPane("codex");
+      terminal.write("x");
+      terminal.write("\x7f");
+      await show(stopScreen());
+      expect(stops).toEqual([]);
+      terminal.dispose();
+    });
+
+    it("keeps a redraw resumed history though a multi-line paste was put in the composer", async () => {
+      const { terminal, stops } = restoredPane("codex");
+      terminal.write("\x1b[200~first line\rsecond line\x1b[201~");
+      terminal.write("\x1b\r");
+      await show(stopScreen());
+      expect(stops).toEqual([]);
+      terminal.dispose();
+    });
+
+    it("keeps a redraw resumed history through a soft newline and a paste sent in pieces", async () => {
+      const { terminal, stops } = restoredPane("codex");
+      terminal.write("first line\n");
+      terminal.write("\x1b[200~");
+      terminal.write("pasted\rbody\r");
+      terminal.write("\x1b[201~");
+      await show(stopScreen());
+      expect(stops).toEqual([]);
+      // An Enter after the paste closed does send.
+      terminal.write("\r");
+      await show(stopScreen().replace("Ran the tests.", "Ran the tests again."));
+      expect(stops).toHaveLength(1);
+      terminal.dispose();
+    });
+
+    it("never takes another limit's redraw for the saved one", async () => {
+      const { terminal, stops } = restoredPane("codex", "another-stop");
+      await show(stopScreen());
+      expect(stops).toEqual([]);
+      terminal.dispose();
+    });
+
+    it("takes the saved stop's identity sent after the arming, as main sends it", async () => {
+      const identity = await savedIdentity();
+      const { terminal, stops } = restoredPane("codex");
+      await show(stopScreen());
+      expect(stops).toEqual([]);
+      terminal.setCodexLimitContinueArmed(true, identity);
+      await vi.advanceTimersByTimeAsync(RATE_LIMIT_SETTLE_MS + 500);
+      expect(stops).toHaveLength(1);
+      terminal.dispose();
+    });
+
+    it("reports a limit hit after a prompt as a limit of its own, never the saved one", async () => {
+      const identity = await savedIdentity();
+      const { terminal, stops } = restoredPane("codex", identity);
+      terminal.write("keep going\r");
+      await show(stopScreen());
+      expect(stops).toHaveLength(1);
+      expect(terminal.answerCodexLimit({}, terminal.analysisObservedSince())).not.toHaveProperty(
+        "restored"
+      );
+      terminal.dispose();
+    });
+
+    it("reports a replayed redraw of the bound stop after a gap as that stop again", async () => {
+      const identity = await savedIdentity();
+      const { terminal, stops } = restoredPane("codex", identity);
+      await show(stopScreen());
+      // Something over the banner for a while, then the same screen back.
+      await show("\x1b[2J\x1b[H• Ran the tests.\r\n");
+      await vi.advanceTimersByTimeAsync(6_000);
+      await show(stopScreen());
+      expect(stops).toHaveLength(2);
+      expect(stops[1]!.seq).not.toBe(stops[0]!.seq);
+      expect(terminal.answerCodexLimit({}, terminal.analysisObservedSince())).toMatchObject({
+        stamp: stops[1],
+        restored: true,
+      });
+      terminal.dispose();
+    });
+
+    it("answers that an unbound restore is still owed its stop, until input reaches it", async () => {
+      const { terminal } = restoredPane("codex", "saved-digest");
+      expect(checkpointOf(terminal)).toEqual({ kind: "replaying" });
+      terminal.write("x");
+      expect(checkpointOf(terminal)).toBeNull();
+      terminal.dispose();
+    });
+
+    it("reports the redraw of the saved stop as that stop, and types `continue` into it", async () => {
+      const identity = await savedIdentity();
+      const { terminal, stops, typed } = restoredPane("codex", identity);
+      await show(stopScreen());
+      expect(stops).toHaveLength(1);
+      expect(terminal.answerCodexLimit({}, terminal.analysisObservedSince())).toMatchObject({
+        stamp: { ...stops[0], identity },
+        restored: true,
+      });
+      expect(await continueAt(terminal, stops[0]!)).toEqual({
+        status: "continued",
+        line: "continue",
+      });
+      expect(typed()).toBe("continue\r");
+      terminal.dispose();
+    });
+
+    it("types nothing into a restored pane that took input before its redraw, though it was erased", async () => {
+      const identity = await savedIdentity();
+      const { terminal, stops, typed } = restoredPane("codex", identity);
+      terminal.write("x");
+      terminal.write("\x7f");
+      await show(stopScreen());
+      expect(stops).toHaveLength(1);
+      expect(await continueAt(terminal, stops[0]!)).toEqual({
+        status: "skipped",
+        reason: "input-since",
+      });
+      expect(typed()).toBe("x\x7f");
+      terminal.dispose();
+    });
+
+    it("types nothing into a restored pane whose conversation has a turn after the limit", async () => {
+      const identity = await savedIdentity();
+      const { terminal, stops, typed } = restoredPane("codex", identity);
+      await show(stopScreen(["› keep going", "• Picked the parser up again."]));
+      expect(stops).toHaveLength(1);
+      expect(await continueAt(terminal, stops[0]!)).toEqual({
+        status: "skipped",
+        reason: "banner-not-last",
+      });
+      expect(typed()).toBe("");
+      terminal.dispose();
+    });
+
+    it("holds a stop untouched for the quit, and none once input followed it", async () => {
+      const stops = collect();
+      const terminal = createTerminal({ launchAgentId: "codex" });
+      terminal.setCodexLimitContinueArmed(true);
+      await show(stopScreen());
+      expect(checkpointOf(terminal)).toEqual({
+        kind: "stop",
+        ...stops[0],
+        identity: expect.any(String),
+      });
+      terminal.write("x");
+      expect(checkpointOf(terminal)).toBeNull();
+      terminal.dispose();
+    });
+
+    it("holds no stop for the quit once a choice dialog showed after it", async () => {
+      const terminal = createTerminal({ launchAgentId: "codex" });
+      terminal.setCodexLimitContinueArmed(true);
+      await show(stopScreen());
+      const info = (terminal as unknown as { terminalInfo: Record<string, unknown> }).terminalInfo;
+      info.agentState = "waiting";
+      info.waitingReason = "approval";
+      await show(stopScreen());
+      info.waitingReason = "error";
+      expect(checkpointOf(terminal)).toBeNull();
+      terminal.dispose();
+    });
+  });
+
+  describe("a Claude Code pane", () => {
+    // The banner's reset is 9pm UTC the same day.
+    const resetsAt = Date.UTC(2026, 10, 19, 21, 0) + 60_000;
+    const RULE = "─".repeat(78);
+    const BANNER = "  ⎿  You've hit your weekly limit · resets 9pm (UTC)";
+    const CANCELLED = "  ⎿  Automatic continue cancelled · /rate-limit-options to re-arm";
+    const COUNTDOWN = "  Usage limit reached · continuing automatically at 9pm · esc to cancel";
+    const claudeScreen = ({
+      notice = [] as string[],
+      footer = "  ⏵⏵ accept edits on (shift+tab to cycle)",
+    } = {}) =>
+      "\x1b[2J\x1b[H" +
+      [
+        "● Refactoring the parser.",
+        BANNER,
+        "     /upgrade to increase your usage limit.",
+        "",
+        ...notice,
+        RULE,
+        "❯ ",
+        RULE,
+        footer,
+      ].join("\r\n");
+
+    /** Claude's own countdown as Daintree quits: saved from the pane's own sighting. */
+    async function savedOwnWait() {
+      const stops = collect();
+      const terminal = createTerminal({ launchAgentId: "claude" });
+      terminal.setCodexLimitContinueArmed(true);
+      await show(claudeScreen({ footer: COUNTDOWN }));
+      expect(stops).toEqual([]);
+      const checkpoint = checkpointOf(terminal);
+      terminal.dispose();
+      if (checkpoint?.kind !== "own-wait") throw new Error("expected Claude's own wait");
+      return checkpoint;
+    }
+
+    it("saves Claude's own countdown with the reset it showed, and nothing once input followed", async () => {
+      expect(await savedOwnWait()).toEqual({
+        kind: "own-wait",
+        identity: expect.any(String),
+        resetsAt,
+      });
+      const terminal = createTerminal({ launchAgentId: "claude" });
+      terminal.setCodexLimitContinueArmed(true);
+      await show(claudeScreen({ footer: COUNTDOWN }));
+      terminal.write("x");
+      terminal.write("\x7f");
+      // A frame without the banner (a resize), then the countdown again.
+      await show("\x1b[2J\x1b[H");
+      await show(claudeScreen({ footer: COUNTDOWN }));
+      expect(checkpointOf(terminal)).toBeNull();
+      terminal.dispose();
+    });
+
+    it("holds Claude's countdown touched by an Enter while it stayed on screen", async () => {
+      const terminal = createTerminal({ launchAgentId: "claude" });
+      terminal.setCodexLimitContinueArmed(true);
+      await show(claudeScreen({ footer: COUNTDOWN }));
+      terminal.write("\r");
+      await show(claudeScreen({ footer: COUNTDOWN }));
+      expect(checkpointOf(terminal)).toBeNull();
+      terminal.dispose();
+    });
+
+    it("keeps the reset its countdown first showed through a frame without it", async () => {
+      const terminal = createTerminal({ launchAgentId: "claude" });
+      terminal.setCodexLimitContinueArmed(true);
+      await show(claudeScreen({ footer: COUNTDOWN }));
+      await show("\x1b[2J\x1b[H");
+      expect(checkpointOf(terminal)).toBeNull();
+      await show(claudeScreen({ footer: COUNTDOWN }));
+      expect(checkpointOf(terminal)).toMatchObject({ kind: "own-wait", resetsAt });
+      terminal.dispose();
+    });
+
+    it("continues the redraw of a saved countdown, its cancel notice judged before the restart", async () => {
+      const saved = await savedOwnWait();
+      const { terminal, stops, typed } = restoredPane("claude", saved.identity);
+      await show(claudeScreen({ notice: [CANCELLED, ""] }));
+      expect(stops).toHaveLength(1);
+      const reply = terminal.answerCodexLimit({}, terminal.analysisObservedSince());
+      expect(reply).toMatchObject({ restored: true });
+      expect(reply).not.toHaveProperty("skipAtStop");
+      expect(await continueAt(terminal, stops[0]!)).toEqual({
+        status: "continued",
+        line: "continue",
+      });
+      expect(typed()).toBe("continue\r");
+      terminal.dispose();
+    });
+
+    it("never reports a redrawn limit nobody saved", async () => {
+      const { terminal, stops } = restoredPane("claude");
+      await show(claudeScreen());
+      await vi.advanceTimersByTimeAsync(RATE_LIMIT_SETTLE_MS * 4);
+      expect(stops).toEqual([]);
+      terminal.dispose();
+    });
+
+    it("types nothing into a restored pane that took input before its redraw", async () => {
+      const saved = await savedOwnWait();
+      const { terminal, stops, typed } = restoredPane("claude", saved.identity);
+      terminal.write("\x1b");
+      await show(claudeScreen());
+      expect(stops).toHaveLength(1);
+      expect(await continueAt(terminal, stops[0]!)).toEqual({
+        status: "skipped",
+        reason: "input-since",
+      });
+      expect(typed()).toBe("\x1b");
+      terminal.dispose();
+    });
+
+    it("never lets a limit with other words claim the saved countdown", async () => {
+      const saved = await savedOwnWait();
+      const { terminal, stops } = restoredPane("claude", saved.identity);
+      await show(claudeScreen().replace("resets 9pm", "resets 11pm"));
+      expect(stops).toEqual([]);
+      terminal.dispose();
+    });
+
+    it("types nothing into a restored pane that took input since its restore", async () => {
+      const saved = await savedOwnWait();
+      const { terminal, stops, typed } = restoredPane("claude", saved.identity);
+      await show(claudeScreen());
+      terminal.write("\x1b");
+      expect(await continueAt(terminal, stops[0]!)).toEqual({
+        status: "skipped",
+        reason: "input-since",
+      });
+      expect(typed()).toBe("\x1b");
+      terminal.dispose();
+    });
+
+    it("reports a later limit with the same words as a limit of its own, after the restored one", async () => {
+      const saved = await savedOwnWait();
+      const { terminal, stops } = restoredPane("claude", saved.identity);
+      await show(claudeScreen());
+      expect(await continueAt(terminal, stops[0]!)).toMatchObject({ status: "continued" });
+      await show(
+        claudeScreen().replace(
+          "● Refactoring the parser.",
+          "● Refactoring the parser.\r\n> continue\r\n● Back on it."
+        )
+      );
+      expect(stops).toHaveLength(2);
+      const reply = terminal.answerCodexLimit({}, terminal.analysisObservedSince());
+      expect(reply).not.toHaveProperty("restored");
+      terminal.dispose();
+    });
   });
 });

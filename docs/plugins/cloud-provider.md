@@ -102,7 +102,7 @@ A plugin declares at most 8 providers. The manifest is checked when the plugin l
 "tunnel": { "command": "aws", "args": ["ssm", "start-session", "--target", "%h"], "installUrl": "https://aws.amazon.com/cli/" }
 ```
 
-With a tunnel, trust comes from it (`"provider-tunnel"`) or from your API (`"pinned-from-api"`); a key confirmed on first connect, or checked against your API's report (`"api-or-confirm"`), needs a direct transport, and the manifest refuses the combination. `command` is a bare executable name Daintree finds on the person's `PATH`; `args` are plain words, or one of ssh's tokens `%h`, `%p`, `%r` and `%n`, each a whole argument. Nothing else reaches the `ProxyCommand` line. When the command isn't installed, Daintree says so beside the machine and links `installUrl`.
+With a tunnel, trust comes from it (`"provider-tunnel"`) or from your API (`"pinned-from-api"`); a key confirmed on first connect, or checked against your API's report (`"api-or-confirm"`), needs a direct transport, and the manifest refuses the combination. `command` is a bare executable name Daintree finds on the person's `PATH`; `args` are plain words, or one of ssh's tokens `%h`, `%p`, `%r` and `%n`, each a whole argument. Nothing else reaches the `ProxyCommand` line. When the command isn't installed, Daintree says so beside the machine and links `installUrl`. Optional `installCommand` and `signInCommand` (one visible line each, at most 512 characters, with single plain spaces between words) are the lines that install the command and sign it in on the person's device: Daintree shows them where the command is missing or the tunnel closed before SSH logged in, with Copy and Open in a terminal, which types the line into a new terminal without running it. With an `installCommand`, the `installUrl` link gives way to it.
 
 ## Implementing it
 
@@ -163,7 +163,7 @@ Every method except `checkCredentials` takes the account's `credentials` first: 
 | --- | --- | --- |
 | `checkCredentials(values, apiUrl, signal)` | Before anything is kept, for a new set and a replacement alike | `{ identity, scopes }`: who the credentials sign in as (or null), and the billing scopes they may use, each of kind `personal`, `organization`, `workspace`, `project` or `account` |
 | `validate` | When the person checks an account | `{ identity }` |
-| `catalog` | When the person creates a machine | machine types, quotas, and the location, image and network choices your `provisioning` says a create takes |
+| `catalog` | When the person creates a machine | machine types, quotas, and the location, image and network choices your `provisioning` says a create takes; a machine type, image or network that runs only in some locations lists their ids in `locations` (left out or `null` for every location), and a create naming another location is refused before it reaches you |
 | `list` | Importing a machine, and looking for a create that didn't answer (by the `daintree-binding` label, and the `location` the create was sent to when your create takes one) | machines in the scope |
 | `inspect` | Polling a machine's state | the machine, with `asleep: true` when it is stopped because your provider slept it on idle, and `idleSleep: { enabled, idleSeconds }` when you report its idle sleep per machine |
 | `create` | Creating a machine | the machine, which may still be starting |

@@ -1,6 +1,10 @@
 import { randomUUID } from "node:crypto";
 import type { IpcEnvelope } from "../../../shared/types/ipc/errors.js";
 import type {
+  SystemMemoryEpisodeHost,
+  SystemMemoryPressurePayload,
+} from "../../../shared/types/ipc/system.js";
+import type {
   HostConnectionState,
   HostDescriptor,
   HostHandshakeInfo,
@@ -11,7 +15,11 @@ import { AppError } from "../../utils/errorTypes.js";
 import { createLogger } from "../../utils/logger.js";
 import { createKeyedLogLimiter } from "../../utils/keyedLogLimiter.js";
 import { formatErrorMessage } from "../../../shared/utils/errorMessage.js";
-import { acceptHostPush, unclassifiedPushName } from "../hybrid/eventsPush.js";
+import {
+  acceptHostPush,
+  systemMemoryEpisodeOf,
+  unclassifiedPushName,
+} from "../hybrid/eventsPush.js";
 import { CANOPY_VIEWER_ENDPOINT_PREFIX, isCanopyViewerEndpointId } from "../canopy/linkMethods.js";
 import { appErrorEnvelope, hostDisconnectedEnvelope } from "../link/envelopes.js";
 import { Lane } from "../link/frames.js";
@@ -34,11 +42,13 @@ import {
   HostProjectListSchema,
   LinkMethod,
   ProjectDescriptionSchema,
+  SshHostKeysAnswerSchema,
   type EndpointReconcilePayload,
   type EndpointResyncReason,
   type HostInfo,
   type HostProjectList,
   type ProjectDescription,
+  type SshHostKeysAnswer,
 } from "../host/linkMethods.js";
 import type { HostRegistry } from "./HostRegistry.js";
 import {
@@ -98,6 +108,12 @@ export interface ViewSink {
    * acknowledge any of it.
    */
   agentActivated?(webContentsId: number): void;
+  /**
+   * The host's memory episode, stamped with the host it describes. The Shell
+   * shows it once per window and replays it on load, as it does its own
+   * (#18275), so it never goes to every view bound here.
+   */
+  memoryEpisode?(hostId: HostId, payload: SystemMemoryPressurePayload): void;
 }
 
 interface OpenEndpoint {
@@ -172,6 +188,12 @@ function notifyEndpointOpened(
  * local view that has called through it), and routing of the host's events
  * back to those views.
  */
+/**
+ * How long a host gets to read its SSH host keys: past the 6 s it holds
+ * itself to, so its own `timed-out` arrives first.
+ */
+export const HOST_SSH_HOST_KEYS_TIMEOUT_MS = 10_000;
+
 /** How long a host gets to list its projects before the listing counts as failed. */
 export const HOST_PROJECT_LIST_TIMEOUT_MS = 8_000;
 
@@ -623,6 +645,40 @@ export class HostConnection {
   }
 
   /**
+   * The SSH host public keys the host reads on its own machine (#18257), or
+   * null from a host whose build can't. Rejects while it can't be reached.
+   */
+  async readSshHostKeys(): Promise<SshHostKeysAnswer | null> {
+    const session = this.session;
+    if (this.unavailableEnvelope() || !session) {
+      throw new AppError({
+        code: "HOST_DISCONNECTED",
+        message: `Host ${this.hostId} is not connected`,
+        userMessage: "Couldn't reach this host. Check that it is on and try again.",
+      });
+    }
+    let answer: unknown;
+    try {
+      answer = await session.call(LinkMethod.SSH_HOST_KEYS, null, {
+        timeoutMs: HOST_SSH_HOST_KEYS_TIMEOUT_MS,
+      });
+    } catch (error) {
+      const code = (error as { code?: unknown } | null)?.code;
+      if (code === "UNSUPPORTED") return null;
+      throw error;
+    }
+    const parsed = SshHostKeysAnswerSchema.safeParse(answer);
+    if (!parsed.success) {
+      throw new AppError({
+        code: "INTERNAL",
+        message: `Host ${this.hostId} sent an invalid SSH host-key reading`,
+        userMessage: "The host's answer couldn't be read.",
+      });
+    }
+    return parsed.data;
+  }
+
+  /**
    * Tell the host this Shell now shows `projectId`, so a later bare switch to
    * the host lands on it. Best effort: a note lost with the link only means the
    * next switch here opens the project list instead.
@@ -1067,6 +1123,19 @@ export class HostConnection {
       this.noteUnknownPush(event);
       return;
     }
+    const memoryEpisode = this.views.memoryEpisode
+      ? systemMemoryEpisodeOf(event.channel, event.args)
+      : null;
+    if (memoryEpisode !== null) {
+      // One this build can't read is dropped: unstamped, it would read as this machine's.
+      if (memoryEpisode === "unsupported") return;
+      // Named by this Shell, which knows which host sent it and what the user calls it.
+      this.views.memoryEpisode!(this.hostId, {
+        ...memoryEpisode,
+        host: this.memoryEpisodeHost(),
+      });
+      return;
+    }
     // A Canopy panel reading this host from a view bound elsewhere.
     if (event.endpointId?.startsWith(CANOPY_VIEWER_ENDPOINT_PREFIX)) {
       for (const listener of [...this.viewerEventListeners]) {
@@ -1090,6 +1159,16 @@ export class HostConnection {
     if (webContentsId !== undefined && this.isBoundHere(webContentsId)) {
       this.views.send(webContentsId, event.channel, event.args);
     }
+  }
+
+  /** Who a host's memory episode describes, named as the user knows the host here. */
+  private memoryEpisodeHost(): SystemMemoryEpisodeHost {
+    const descriptor = this.descriptor();
+    return {
+      id: this.hostId,
+      name: descriptor?.name ?? this.hostId,
+      ...(descriptor?.platform ? { platform: descriptor.platform } : {}),
+    };
   }
 
   /**

@@ -3,6 +3,8 @@ import {
   HOST_CALL_TOOL,
   HOST_LIST_TOOL,
   HOST_SETTINGS_TOOL,
+  HOST_SSH_HOST_KEYS_TOOL,
+  HOST_START_AGENT_SIGN_IN_TOOL,
   HOST_STATUS_TOOL,
   HOST_WATCH_TOOL,
 } from "../types/hostControl.js";
@@ -48,10 +50,21 @@ export function isGlobalAssistantId(projectId: string): boolean {
  * work for one hears when it comes back (#14463), and `host.bringBack` names
  * one to wake or start where the person set that up (#16170). `host.status`
  * reads `terminal.getStatus` in many projects on many hosts at once, each as
- * `host.call` would read it there (#16191). `mcp.surface` reports its own
+ * `host.call` would read it there (#16191). `host.startAgentSignIn` names a
+ * host, never a project, and opens an agent CLI's own sign-in there in the
+ * window showing it, for the person to finish (#18197). `host.sshHostKeys`
+ * reads one connected host's SSH host public keys over the link, with the
+ * trust that link rests on (#18258). `mcp.surface` reports its own
  * session, `role` included, so it can tell when the `daintree` server it
  * reached took it for something other than the global assistant (#16765).
+ * `assistant.list` and `terminal.sendCommand` are the one channel between
+ * this machine's two global sessions (#18280): the listing names the session
+ * itself and the other one, and the send reaches that other session and no
+ * terminal else.
  */
+/** The one send a global session makes itself: to the other global session (#18280). */
+export const GLOBAL_PEER_SEND_TOOL = "terminal.sendCommand";
+
 export const GLOBAL_ASSISTANT_TOOL_IDS: ReadonlySet<string> = new Set([
   HOST_LIST_TOOL,
   HOST_CALL_TOOL,
@@ -59,8 +72,21 @@ export const GLOBAL_ASSISTANT_TOOL_IDS: ReadonlySet<string> = new Set([
   HOST_WATCH_TOOL,
   HOST_BRING_BACK_TOOL,
   HOST_STATUS_TOOL,
+  HOST_START_AGENT_SIGN_IN_TOOL,
+  HOST_SSH_HOST_KEYS_TOOL,
   "mcp.surface",
+  "assistant.list",
+  GLOBAL_PEER_SEND_TOOL,
 ]);
+
+/**
+ * Whether a global session is shown `id` from its root set. The send to the
+ * other session goes with the listing that names it (#18280), so a session
+ * with no assistant control has neither.
+ */
+export function globalAssistantListsTool(id: string, assistantCaller: boolean): boolean {
+  return GLOBAL_ASSISTANT_TOOL_IDS.has(id) && (id !== GLOBAL_PEER_SEND_TOOL || assistantCaller);
+}
 
 /**
  * The tool its readiness probe looks for in `tools/list` (#14483). Its set has
@@ -146,6 +172,7 @@ export const GLOBAL_ALLOWED_TOOLS: ReadonlySet<string> = new Set([
   "agent.addAccount",
   "terminal.revealOwned",
   "terminal.placeOwned",
+  "terminal.setHoldOnRestartOwned",
   "terminal.waitUntilIdle",
   "terminal.waitUntilIdleBatch",
   "terminal.notifyWhenIdle",
@@ -229,6 +256,22 @@ export const GLOBAL_WITHHELD_TOOLS: ReadonlySet<string> = new Set([
  */
 export function globalAssistantMayRelay(tool: string): boolean {
   return GLOBAL_ALLOWED_TOOLS.has(tool);
+}
+
+/**
+ * `host.call`'s own operations on a project's plugin agent tools (#18254):
+ * `plugin.tools` lists what the project's plugins offer its Assistant, and
+ * `plugin.callTool` calls one. Only a global Assistant that coordinates has
+ * them: on this machine's projects, answered by its in-process relay, or on
+ * a host's, answered by that host's relay under its own consent and Agent
+ * tools answer (#18256). They are no Daintree tool, so no other session
+ * reaches them.
+ */
+export const GLOBAL_PLUGIN_TOOLS_LIST = "plugin.tools";
+export const GLOBAL_PLUGIN_TOOL_CALL = "plugin.callTool";
+
+export function isGlobalPluginToolOperation(tool: string): boolean {
+  return tool === GLOBAL_PLUGIN_TOOLS_LIST || tool === GLOBAL_PLUGIN_TOOL_CALL;
 }
 
 /**

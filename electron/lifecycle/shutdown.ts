@@ -6,6 +6,7 @@ import { projectStore } from "../services/ProjectStore.js";
 import { journalAgentSession } from "../services/pty/agentSessionJournal.js";
 import { attributeClose } from "../services/pty/closeAttribution.js";
 import { scheduledRunForRecord } from "../../shared/utils/scheduledRunProvenance.js";
+import { launchChoiceForRecord } from "../../shared/utils/sessionLaunchChoice.js";
 import { sealAndDrainCapturedSessionPersistence } from "../services/pty/agentSessionCapturePersistence.js";
 import { isAssistantTerminalRecord } from "../services/assistantTerminal.js";
 import type { AssistantLaneSnapshot } from "../services/HelpSessionService.js";
@@ -66,6 +67,7 @@ import {
 import { haltDeferredQueue } from "../window/deferredInitQueue.js";
 import { freezeAndSnapshotOpenWindows } from "../window/openWindowsTracker.js";
 import { cancelBackgroundRestores } from "./projectRestore.js";
+import { checkpointContinuationForQuit } from "../services/codexLimitContinuation/forgetPane.js";
 import { closeSharedDb } from "../services/persistence/db.js";
 import { closeTelemetry } from "../services/TelemetryService.js";
 import { isSmokeTest } from "../setup/environment.js";
@@ -77,6 +79,7 @@ import {
   isExitConfirmationPending,
   setExitConfirmationPending,
 } from "./attachedShells.js";
+import { loadedHelpSessionService } from "../services/helpSessionRuntime.js";
 import {
   noteChildProcessGone,
   noteRendererGone,
@@ -143,6 +146,8 @@ const REMOTE_HOSTS_STOP_BUDGET_MS = 2_000;
 // Long enough for Windows' verified tree kill (3s) and the partial checkout's
 // removal; a clone still going past it is recovered as failed on next boot.
 const CLONE_STOP_BUDGET_MS = 4_000;
+/** How long armed panes' hosts get to say what each pane holds before the kills (#18193). */
+const CONTINUATION_CHECKPOINT_BUDGET_MS = 2_000;
 
 let isConfirmingQuit = false;
 
@@ -160,7 +165,10 @@ export function routeLastWindowCloseThroughQuit(): boolean {
   if (getActiveShutdown() || isSignalShutdown()) return false;
   if (isConfirmingQuit || isExitConfirmationPending()) return true;
   const activeCount = getActiveAgentCount(getAgentAvailabilityStore());
-  if (activeCount === 0 && getAttachedShells().length === 0) return false;
+  // A lane kept running across restarts must still be running when the quit
+  // fixes which come back, not ended first by this window's views going (#18177).
+  const keptLaneLive = loadedHelpSessionService()?.hasLiveKeptProjectLane() === true;
+  if (activeCount === 0 && getAttachedShells().length === 0 && !keptLaneLive) return false;
   setImmediate(() => app.quit());
   return true;
 }
@@ -518,6 +526,16 @@ async function runShutdownChain(deps: ShutdownDeps): Promise<ShutdownOutcome> {
     "background clones stop"
   );
 
+  // What armed panes hold for a cold restore (#18193), read while their
+  // processes still run: the graceful kills below end every wait.
+  await settleWithin(
+    checkpointContinuationForQuit().catch((err: unknown) => {
+      console.warn("[MAIN] Saving limit continuations at quit failed:", err);
+    }),
+    CONTINUATION_CHECKPOINT_BUDGET_MS,
+    "limit continuation checkpoint"
+  );
+
   const ptyClient = deps.getPtyClient();
   const workspaceClient = deps.getWorkspaceClient();
   const gracefulShutdownPromise = (async () => {
@@ -556,6 +574,17 @@ async function runShutdownChain(deps: ShutdownDeps): Promise<ShutdownOutcome> {
       try {
         helpSessions = (await import("../services/HelpSessionService.js")).helpSessionService;
         assistantLanes = helpSessions.snapshotLaneTerminals();
+        // The lanes kept running across restarts that come back after this
+        // quit, fixed before the kill whose exits would otherwise read as
+        // theirs (#18177): all but those the snapshot saw exited. One missing
+        // from it may sit on a shard that didn't answer, and a run that really
+        // ended was unmarked as it did. Landed by the store flush in `revokeAll`.
+        const exited = new Set(
+          [...terminalInfoById.values()].filter((t) => t.isExited === true).map((t) => t.id)
+        );
+        helpSessions.holdStandingRunsForQuit(exited).catch((err: unknown) => {
+          console.warn("[MAIN] Recording the kept assistant lanes at quit failed:", err);
+        });
       } catch (err) {
         console.warn("[MAIN] Assistant lane snapshot at quit failed:", err);
       }
@@ -701,8 +730,9 @@ async function runShutdownChain(deps: ShutdownDeps): Promise<ShutdownOutcome> {
       await Promise.all(assistantCaptureWrites);
 
       // A restart to install an update brings back the lanes it stops, by the
-      // ids just captured (#16753); any other quit leaves them to be resumed by
-      // hand (#10815). Running means its process was alive in the pre-kill
+      // ids just captured (#16753); any other quit brings back only the lanes
+      // kept running across restarts, held above (#18177), and leaves the rest
+      // to be resumed by hand (#10815). Running means its process was alive in the pre-kill
       // snapshot: a lane binding can outlast an assistant that exited, and a
       // snapshot that failed records nothing.
       if (
@@ -790,6 +820,7 @@ async function runShutdownChain(deps: ShutdownDeps): Promise<ShutdownOutcome> {
                 cwd: info.cwd ?? undefined,
                 branch: info.worktreeId ? branchByWorktree.get(info.worktreeId) : undefined,
                 ...scheduledRunForRecord(info),
+                ...launchChoiceForRecord(info),
                 // Quitting ends no pane the user had not closed; one sitting in
                 // the trash was closed by the user before the quit.
                 ...attributeClose(info, "shutdown"),

@@ -397,6 +397,7 @@ describe("projectStore adversarial", () => {
   });
 
   it("keeps the URL project when getCurrentProject races before main reports it current", async () => {
+    vi.useFakeTimers();
     installProjectApi({});
     installLocalStorage(createStorageMock());
     window.history.replaceState(null, "", "/?projectId=project-a");
@@ -405,7 +406,9 @@ describe("projectStore adversarial", () => {
     const { useProjectStore } = await import("../projectStore");
     useProjectStore.setState({ projects: [projectA], currentProject: null });
 
-    await useProjectStore.getState().getCurrentProject();
+    const pending = useProjectStore.getState().getCurrentProject();
+    await vi.advanceTimersByTimeAsync(10_000);
+    await pending;
 
     expect(useProjectStore.getState().currentProject).toEqual(projectA);
   });

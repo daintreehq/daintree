@@ -115,6 +115,7 @@ vi.mock("../../../../services/claude/ClaudeSessionStore.js", () => ({
   CLAUDE_TRANSCRIPT_LOOKUP_TIMEOUT_MS: 1_500,
   CLAUDE_STORE_UNREACHABLE_COOLDOWN_MS: 60_000,
   resolvePaneClaudeProjectsRoot: claudeStoreMocks.resolvePaneClaudeProjectsRoot,
+  describeClaudeProjectsRoot: (projectsRoot: string) => `<store ${projectsRoot}>`,
   rememberClaudePaneStore: claudeStoreMocks.rememberClaudePaneStore,
   __resetClaudeSessionStoreForTests: vi.fn(),
   observeClaudeTranscript: vi.fn(async () => "unknown"),
@@ -358,11 +359,13 @@ const { mockResolveSettingTemplate } = vi.hoisted(() => ({
 const { mockArmWhenDoneLaunch } = vi.hoisted(() => ({
   mockArmWhenDoneLaunch: vi.fn(() => true),
 }));
-const { mockNoteContinuationLaunch } = vi.hoisted(() => ({
+const { mockNoteContinuationLaunch, mockPrepareContinuationLaunch } = vi.hoisted(() => ({
   mockNoteContinuationLaunch: vi.fn(),
+  mockPrepareContinuationLaunch: vi.fn(async () => {}),
 }));
 vi.mock("../../../../services/codexLimitContinuation/codexLimitContinuationLive.js", () => ({
   noteContinuationLaunch: mockNoteContinuationLaunch,
+  prepareContinuationLaunch: mockPrepareContinuationLaunch,
 }));
 vi.mock("../../../../services/terminalWhenDone/terminalWhenDoneLive.js", () => ({
   armWhenDoneLaunch: mockArmWhenDoneLaunch,
@@ -1408,9 +1411,13 @@ describe("terminal spawn handler - cwd fallback (#5139: worktree is now renderer
     it("refuses an exact resume whose conversation was never written, spawning and minting nothing (#16019)", async () => {
       findUntouchedClaudeSessionMock.mockResolvedValueOnce(SESSION);
 
+      // Typed and naming the store it checked, so a resume can tell it from a failed start (#18190).
       await expect(
         spawnClaude({ shell: "/usr/bin/nu", agentSessionId: SESSION, exactResume: true })
-      ).rejects.toThrow(/no Claude conversation to resume/);
+      ).rejects.toMatchObject({
+        code: "CLAUDE_CONVERSATION_NOT_FOUND",
+        message: expect.stringContaining(`<store ${CLAUDE_STORE}>`),
+      });
       expect(ptyClient.spawn).not.toHaveBeenCalled();
       expect(mockPreparePaneConfig).not.toHaveBeenCalled();
       expect(claudeStoreMocks.rememberClaudePaneStore).not.toHaveBeenCalled();
@@ -1933,6 +1940,14 @@ describe("terminal spawn handler - help session detection (#6524)", () => {
     mockGetAssistantScratchEnv.mockReset();
     mockGetAssistantScratchEnv.mockReturnValue(null);
   });
+
+  // As PtyClient.spawn does once it sends the spawn: a refused one mints none.
+  const spawnSends = () =>
+    ptyClient.spawn.mockImplementation(
+      (id: string, options: Parameters<typeof ledgerFactsFromSpawnOptions>[0]) => {
+        getLifecycleLedger().recordLaunch(id, ledgerFactsFromSpawnOptions(options));
+      }
+    );
 
   it("skips per-pane MCP injection when DAINTREE_MCP_TOKEN is a valid help token (session-dir owns the .mcp.json)", async () => {
     mockValidateToken.mockImplementation((token) => (token === "help-token" ? "core" : false));
@@ -3154,6 +3169,7 @@ describe("terminal spawn handler - help session detection (#6524)", () => {
 
   it("records the assistant lane's conversation id as its durable pointer at spawn (#13205)", async () => {
     mockValidateToken.mockImplementation((token) => (token === "help-token" ? "core" : false));
+    spawnSends();
 
     const deps = { ptyClient } as unknown as HandlerDependencies;
     registerTerminalLifecycleHandlers(deps);
@@ -3179,10 +3195,38 @@ describe("terminal spawn handler - help session detection (#6524)", () => {
     );
   });
 
+  it("records the pointer of a spawn PtyClient refused without sending it as one that never ran (#18177)", async () => {
+    mockValidateToken.mockImplementation((token) => (token === "help-token" ? "core" : false));
+
+    const deps = { ptyClient } as unknown as HandlerDependencies;
+    registerTerminalLifecycleHandlers(deps);
+
+    const handler = getSpawnHandler();
+    await handler(
+      {} as Electron.IpcMainInvokeEvent,
+      {
+        cols: 80,
+        rows: 24,
+        cwd: tmpDir,
+        command: "claude --session-id 11111111-2222-3333-4444-555555555555",
+        launchAgentId: "claude",
+        agentSessionId: "11111111-2222-3333-4444-555555555555",
+        env: { DAINTREE_MCP_TOKEN: "help-token" },
+      } as unknown as Parameters<typeof handler>[1]
+    );
+
+    expect(mockRecordLaneLaunchForToken).toHaveBeenCalledExactlyOnceWith(
+      "help-token",
+      "11111111-2222-3333-4444-555555555555",
+      { spawnRefused: true }
+    );
+  });
+
   it("records a resume main turned into a fresh start as a fresh conversation (#17919)", async () => {
     const SESSION = "006fdfc0-67bf-4df0-ad82-48ebfe4df184";
     mockValidateToken.mockImplementation((token) => (token === "help-token" ? "core" : false));
     findUntouchedClaudeSessionMock.mockResolvedValueOnce(SESSION);
+    spawnSends();
 
     const deps = { ptyClient } as unknown as HandlerDependencies;
     registerTerminalLifecycleHandlers(deps);
@@ -3215,6 +3259,7 @@ describe("terminal spawn handler - help session detection (#6524)", () => {
     async (_case, flags, expected) => {
       const SESSION = "11111111-2222-3333-4444-555555555555";
       mockValidateToken.mockImplementation((token) => (token === "help-token" ? "core" : false));
+      spawnSends();
 
       const deps = { ptyClient } as unknown as HandlerDependencies;
       registerTerminalLifecycleHandlers(deps);
@@ -3887,7 +3932,12 @@ describe("terminal close handlers - resume journaling", () => {
       ptyClient.getTerminalAsync.mockResolvedValue(null);
       ptyClient.gracefulKill.mockResolvedValue(null);
       const forgetPane = vi.fn();
-      setContinuationForgetter({ forgetPane, forgetProject: vi.fn(), noteSpawn: vi.fn() });
+      setContinuationForgetter({
+        forgetPane,
+        forgetProject: vi.fn(),
+        noteSpawn: vi.fn(),
+        checkpointForQuit: vi.fn(async () => {}),
+      });
       try {
         const handler = operation === "kill" ? getKillHandler() : getGracefulKillHandler();
         await handler({}, "term-1", { forRestart: true });
@@ -4519,6 +4569,70 @@ describe("terminal spawn handler - a preset arming the pane to continue (#17912)
     });
   });
 
+  it("records the launch's account on the terminal, and drops one that isn't an account id", async () => {
+    // #18191: what every close path reads when it journals the session.
+    await codexSpawn({ agentAccountId: "work" });
+    expect(ptyClient.spawn.mock.calls[0][1]).toMatchObject({
+      agentPresetId: "spare",
+      agentAccountId: "work",
+    });
+
+    ptyClient.spawn.mockClear();
+    await codexSpawn({ id: "terminal-codex-2", agentAccountId: "not an id" });
+    expect(ptyClient.spawn).toHaveBeenCalledTimes(1);
+    expect(ptyClient.spawn.mock.calls[0][1].agentAccountId).toBeUndefined();
+  });
+
+  it("reads what the previous run saved before the spawn goes out (#18193)", async () => {
+    let finishRead!: () => void;
+    mockPrepareContinuationLaunch.mockImplementationOnce(
+      () => new Promise<void>((resolve) => (finishRead = resolve))
+    );
+    const spawning = codexSpawn();
+    await vi.waitFor(() => expect(mockPrepareContinuationLaunch).toHaveBeenCalled());
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    expect(ptyClient.spawn).not.toHaveBeenCalled();
+    finishRead();
+    await spawning;
+    expect(ptyClient.spawn).toHaveBeenCalledTimes(1);
+  });
+
+  it("tells the continuation what a restore resumes, and nothing of it for any other launch (#18193)", async () => {
+    await codexSpawn({ restore: true, agentSessionId: "019a-thread" });
+    expect(mockNoteContinuationLaunch).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        restore: { agentId: "codex", sessionId: "019a-thread", startsFresh: false },
+      })
+    );
+    await codexSpawn({ id: "terminal-codex-2" });
+    expect(mockNoteContinuationLaunch.mock.calls.at(-1)![0]).not.toHaveProperty("restore");
+  });
+
+  it("names a restore that forks its conversation as a fresh one (#18193)", async () => {
+    const claudeRestore = {
+      id: "terminal-claude",
+      launchAgentId: "claude",
+      command: "claude --resume 1ad2578c-b710-4302-90c1-b222c4c29aa2",
+      agentSessionId: "1ad2578c-b710-4302-90c1-b222c4c29aa2",
+      restore: true,
+    };
+    await codexSpawn(claudeRestore);
+    expect(mockNoteContinuationLaunch).toHaveBeenLastCalledWith(
+      expect.objectContaining({ restore: expect.objectContaining({ startsFresh: false }) })
+    );
+    await codexSpawn({
+      id: "terminal-claude",
+      launchAgentId: "claude",
+      command: "claude --resume 1ad2578c-b710-4302-90c1-b222c4c29aa2",
+      agentSessionId: "1ad2578c-b710-4302-90c1-b222c4c29aa2",
+      agentLaunchFlags: ["--fork-session"],
+      restore: true,
+    });
+    expect(mockNoteContinuationLaunch).toHaveBeenLastCalledWith(
+      expect.objectContaining({ restore: expect.objectContaining({ startsFresh: true }) })
+    );
+  });
+
   it("names the launch's own preset as the original when the launch names none", async () => {
     await codexSpawn({ originalAgentPresetId: undefined });
 
@@ -4550,11 +4664,16 @@ describe("terminal spawn handler - a preset arming the pane to continue (#17912)
     expect(mockNoteContinuationLaunch).not.toHaveBeenCalled();
   });
 
-  it("only names any other spawn, for an agent that waits for its own reset, a shell, or the Assistant", async () => {
+  it("only names any other spawn, for an agent Daintree can't continue, a shell, or the Assistant", async () => {
     const noteSpawn = vi.fn();
-    setContinuationForgetter({ forgetPane: vi.fn(), forgetProject: vi.fn(), noteSpawn });
+    setContinuationForgetter({
+      forgetPane: vi.fn(),
+      forgetProject: vi.fn(),
+      noteSpawn,
+      checkpointForQuit: vi.fn(async () => {}),
+    });
     try {
-      await codexSpawn({ id: "claude-pane", launchAgentId: "claude", command: "claude" });
+      await codexSpawn({ id: "gemini-pane", launchAgentId: "gemini", command: "gemini" });
       await codexSpawn({ id: "shell-pane", launchAgentId: undefined, command: undefined });
       mockIsHelpTerminal.mockReturnValue(true);
       await codexSpawn({ id: "assistant-pane" });
@@ -4565,7 +4684,7 @@ describe("terminal spawn handler - a preset arming the pane to continue (#17912)
     expect(ptyClient.spawn).toHaveBeenCalledTimes(3);
     expect(mockNoteContinuationLaunch).not.toHaveBeenCalled();
     expect(noteSpawn.mock.calls.map((call) => call[0])).toEqual([
-      "claude-pane",
+      "gemini-pane",
       "shell-pane",
       "assistant-pane",
     ]);

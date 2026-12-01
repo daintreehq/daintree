@@ -53,6 +53,7 @@ import { ledgerFactsFromSpawnOptions } from "./pty/lifecycleLedger.js";
 import { attributeClose } from "./pty/closeAttribution.js";
 import { AgentTerminalLifecycleLedger } from "../../shared/utils/agentLifecycleLedger.js";
 import { scheduledRunForRecord } from "../../shared/utils/scheduledRunProvenance.js";
+import { launchChoiceForRecord } from "../../shared/utils/sessionLaunchChoice.js";
 import { events } from "./events.js";
 import { keepWindowsTreeKillHelperWarm } from "../utils/windowsTreeKill.js";
 import {
@@ -115,6 +116,7 @@ export class PtyManager extends EventEmitter {
   private lineageLedger: LineageKillSource | null = null;
   private imagePathProbe: ImagePathProbe | null = null;
   private gracefulCaptureHost: GracefulCaptureHost | null = null;
+  private answeringViewProbe: ((terminalId: string) => boolean) | null = null;
   private analysisWorkerPool: AnalysisWorkerPool | null = null;
   private activeProjectId: string | null = null;
   private sabModeEnabled = false;
@@ -208,6 +210,14 @@ export class PtyManager extends EventEmitter {
    */
   setGracefulCaptureHost(host: GracefulCaptureHost | null): void {
     this.gracefulCaptureHost = host;
+  }
+
+  /**
+   * The pty-host's view of which terminals a view answers queries for
+   * (#18185). Without one, every terminal's headless mirror answers.
+   */
+  setAnsweringViewProbe(probe: ((terminalId: string) => boolean) | null): void {
+    this.answeringViewProbe = probe;
   }
 
   /**
@@ -685,6 +695,7 @@ export class PtyManager extends EventEmitter {
           lineageLedger: this.lineageLedger,
           imagePathProbe: this.imagePathProbe,
           analysisWorkerPool: this.analysisWorkerPool,
+          hasAnsweringView: (termId) => this.answeringViewProbe?.(termId) ?? false,
         },
         spawnContext,
         ptyProcess,
@@ -785,7 +796,8 @@ export class PtyManager extends EventEmitter {
     imagePaths?: readonly string[],
     firstPrompt?: FirstPromptCandidate,
     handbackInstruction?: "run",
-    promptOwner?: string
+    promptOwner?: string,
+    readsPaused?: () => boolean
   ): void {
     const terminal = this.registry.get(id);
     if (!terminal) {
@@ -804,7 +816,8 @@ export class PtyManager extends EventEmitter {
       imagePaths,
       firstPrompt,
       handbackInstruction,
-      promptOwner
+      promptOwner,
+      readsPaused
     );
   }
 
@@ -839,9 +852,17 @@ export class PtyManager extends EventEmitter {
     );
   }
 
-  /** Arm or disarm reporting the terminal's settled Codex stop (#17909). */
-  setCodexLimitContinueArmed(id: string, armed: boolean): void {
-    this.registry.get(id)?.setCodexLimitContinueArmed(armed);
+  /**
+   * Arm or disarm reporting the terminal's settled Codex stop (#17909), naming
+   * the stop saved before a cold restart its restored process may redraw (#18193).
+   */
+  setCodexLimitContinueArmed(id: string, armed: boolean, restoreIdentity?: string | null): void {
+    this.registry.get(id)?.setCodexLimitContinueArmed(armed, restoreIdentity);
+  }
+
+  /** The host wrote the terminal's own launch input, if any (#18193). */
+  markLaunchInputDone(id: string): void {
+    this.registry.get(id)?.markLaunchInputDone();
   }
 
   /**
@@ -893,6 +914,13 @@ export class PtyManager extends EventEmitter {
     const next = new Map<string, PtyHostDriveLease>();
     for (const lease of leases) next.set(lease.projectId, lease);
     this.driveLeases = next;
+  }
+
+  /** Whether this machine's own views may drive terminal `id`: no remote endpoint holds its lease. */
+  mayDriveLocally(id: string): boolean {
+    const projectId = this.registry.get(id)?.getInfo().projectId;
+    if (projectId === undefined || projectId === null) return true;
+    return (this.driveLeases.get(projectId)?.holderConnection ?? null) === null;
   }
 
   /**
@@ -1087,6 +1115,8 @@ export class PtyManager extends EventEmitter {
         "kill",
         this.registry.getTrashTtlMs()
       );
+      // Read before the kill too: the info object is the live terminal's.
+      const launchChoice = info ? launchChoiceForRecord(info) : {};
 
       // Registered with the quit barrier as a whole: the id isn't known until
       // the graceful kill returns, and a quit must still wait for it (#12433).
@@ -1128,6 +1158,7 @@ export class PtyManager extends EventEmitter {
                 cwd: info.cwd ?? undefined,
                 branch: branch ?? undefined,
                 ...scheduledRunForRecord(info),
+                ...launchChoice,
                 ...close,
               },
             });

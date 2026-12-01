@@ -15,6 +15,7 @@ import {
   type SessionServerDepsSource,
 } from "../sessionServerDeps.js";
 import { setMcpDriveTargetResolver, type McpDriveTarget } from "../driveTarget.js";
+import { GLOBAL_ASSISTANT_ID } from "../../../../shared/config/globalAssistant.js";
 import { SessionBindingError } from "../rendererBridge.js";
 import { helpNotifyKey } from "../terminalNotify.js";
 import { setPluginAssistantReachSource } from "../../plugin/pluginAssistantReach.js";
@@ -224,10 +225,12 @@ describe("createSessionServerDeps", () => {
         },
       },
     ],
-  ])("hands %s the closed-process reader", (_label, capture) => {
+  ])("hands %s the closed-process and closed-pane worktree readers", (_label, capture) => {
     const deps = fakeSource();
     const readClosedPanelProcess = vi.fn();
-    (deps as { readClosedPanelProcess?: unknown }).readClosedPanelProcess = readClosedPanelProcess;
+    const readClosingAgentPane = vi.fn();
+    const readClosedPaneWorktrees = vi.fn();
+    Object.assign(deps, { readClosedPanelProcess, readClosingAgentPane, readClosedPaneWorktrees });
 
     const sessionDeps = createSessionServerDeps(deps, mutableHost().host, {
       sessionId: "s",
@@ -236,6 +239,9 @@ describe("createSessionServerDeps", () => {
     });
 
     expect(sessionDeps.readClosedPanelProcess).toBe(readClosedPanelProcess);
+    // #18173: every agent close's answer says what its worktree holds.
+    expect(sessionDeps.readClosingAgentPane).toBe(readClosingAgentPane);
+    expect(sessionDeps.readClosedPaneWorktrees).toBe(readClosedPaneWorktrees);
   });
 
   // #15729: an owned worktree delete refuses outright without it; #15737: a
@@ -433,7 +439,7 @@ describe("createSessionServerDeps", () => {
   // #18153: only this machine's own global Assistant's call tells the view who
   // asked, and a plugin's opted-in query never reads as one another machine's
   // driving view could answer.
-  it("marks the local global Assistant's dispatches, and never counts a plugin action a read", async () => {
+  it("marks a global Assistant's dispatches, and never counts a plugin action a read", async () => {
     const REACH = "acme.stages.inspect";
     const uninstall = setPluginAssistantReachSource({
       has: (id) => id === REACH,
@@ -443,10 +449,14 @@ describe("createSessionServerDeps", () => {
       const bound = (relay: Record<string, unknown>) => {
         const deps = fakeSource();
         const queries = [
-          { id: REACH, kind: "query", danger: "confirm" },
+          { id: REACH, kind: "query", danger: "confirm", pluginId: "acme.stages" },
           { id: "terminal.list", kind: "query", danger: "safe" },
         ];
         (deps as { getCachedManifest?: unknown }).getCachedManifest = vi.fn(() => queries);
+        // A bound session reads its own project's manifest, which names the plugin's query too.
+        (deps as { getCachedManifestForWorkspace?: unknown }).getCachedManifestForWorkspace = vi.fn(
+          () => queries
+        );
         const dispatchActionForWorkspace = vi.fn(async () => ({
           result: { ok: true, result: null },
         }));
@@ -482,13 +492,65 @@ describe("createSessionServerDeps", () => {
       expect(read?.callerOrigin).toBe("global-assistant");
       expect(read?.relay?.readOnly).toBe(true);
 
+      // #18255: another machine's global Assistant's plugin action is marked
+      // as one, for this machine's own view alone, and never asked at its Shell.
+      const accepts = vi.fn(() => true);
+      const askShell = vi.fn();
+      const remote = bound({
+        ...caller,
+        linkSessionId: "link-1",
+        senderId: "shell-1",
+        global: true,
+        stillAccepted: accepts,
+        requestApproval: askShell,
+        // Read by the relayed call's own id, never the help session's.
+        callDeadline: (callId: string) =>
+          callId.startsWith("call-") ? Date.now() + 60_000 : undefined,
+      });
+      await remote.sessionDeps.dispatchAction(REACH, {}, false, undefined, "call-3");
+      await remote.sessionDeps.dispatchAction("terminal.list", {}, false, undefined, "call-4");
+      const [remotePlugin, remoteRead] = remote.options() as Array<
+        | {
+            callerOrigin?: string;
+            relay?: {
+              readOnly?: boolean;
+              pluginAction?: true;
+              stillAccepted?: () => boolean;
+              callLive?: () => boolean;
+              requestApproval?: unknown;
+            };
+          }
+        | undefined
+      >;
+      expect(remotePlugin?.callerOrigin).toBe("global-assistant");
+      expect(remotePlugin?.relay).toMatchObject({ readOnly: false, pluginAction: true });
+      expect(remotePlugin?.relay?.stillAccepted).toBe(accepts);
+      // Asked of the call this dispatch runs, while its caller still waits on it.
+      expect(remotePlugin?.relay?.callLive?.()).toBe(true);
+      expect(remotePlugin?.relay).not.toHaveProperty("requestApproval");
+      expect(remoteRead).not.toHaveProperty("callerOrigin");
+      expect(remoteRead?.relay).not.toHaveProperty("pluginAction");
+      expect(remoteRead?.relay).toHaveProperty("requestApproval");
+
+      for (const relay of [{ ...caller, local: true }, { ...caller }]) {
+        const other = bound(relay);
+        await other.sessionDeps.dispatchAction(REACH, {}, false, undefined, "call-5");
+        expect(other.options()[0]).not.toHaveProperty("callerOrigin");
+      }
+
+      // Dropped by its plugin after admission (#18255): nothing runs, whatever
+      // the action now counts as, for any relayed caller.
+      uninstall();
       for (const relay of [
         { ...caller, global: true },
-        { ...caller, local: true },
+        { ...caller, linkSessionId: "link-1", global: true },
+        { ...caller },
       ]) {
-        const other = bound(relay);
-        await other.sessionDeps.dispatchAction(REACH, {}, false, undefined, "call-3");
-        expect(other.options()[0]).not.toHaveProperty("callerOrigin");
+        const dropped = bound(relay);
+        await expect(
+          dropped.sessionDeps.dispatchAction(REACH, {}, false, undefined, "call-6")
+        ).rejects.toThrow("no longer offered to the assistant");
+        expect(dropped.options()).toEqual([]);
       }
     } finally {
       uninstall();
@@ -669,6 +731,8 @@ describe("createSessionServerDeps", () => {
     ],
     ["the global Assistant's relay session", { relay: { ...RELAY, global: true as const } }, true],
     ["a direct session", {}, false],
+    // #18172: an agent pane holds sends for its own workers under its bearer.
+    ["an agent pane's own session", { role: "agent-pane" as const }, true],
   ])("hands %s the held-send reads as it should", (_label, capture, expected) => {
     const workerSteerQueue = { status: vi.fn(), cancel: vi.fn() };
     const deps = fakeSource();
@@ -1018,5 +1082,81 @@ describe("createSessionServerDeps", () => {
       expect(options).toHaveProperty("relay");
       expect(options).not.toHaveProperty("requester");
     });
+  });
+});
+
+describe("a close question with no window to ask in (#18176)", () => {
+  let restore: (() => void) | undefined;
+
+  afterEach(() => {
+    restore?.();
+    restore = undefined;
+  });
+
+  /** A help session with no pin, held by `viewlessProjectId` as the handshake leaves it when given one. */
+  function unpinnedSession(
+    viewlessProjectId: string | null,
+    role: "project-assistant" | "global-assistant" = "project-assistant"
+  ) {
+    const deps = fakeSource();
+    const dispatchActionForWebContents = vi.fn(async () => ({
+      result: { ok: true, result: null },
+    }));
+    (deps as { dispatchActionForWebContents?: unknown }).dispatchActionForWebContents =
+      dispatchActionForWebContents;
+    deps.sessionStore.sessionOriginMap.set("s", "help");
+    deps.sessionStore.sessionHelpIdMap.set("s", "help-1");
+    if (viewlessProjectId !== null) {
+      deps.sessionStore.sessionViewlessHelpMap.set("s", viewlessProjectId);
+    }
+    const sessionDeps = createSessionServerDeps(deps, mutableHost().host, {
+      sessionId: "s",
+      role,
+    });
+    const refusal = () =>
+      sessionDeps.requestCloseApproval!("terminal.close", { terminalIds: ["t"] }).then(
+        () => null,
+        (err: Error) => err.message
+      );
+    return { deps, refusal, dispatchActionForWebContents };
+  }
+
+  it("tells a project assistant with no view how a window takes it over, in the mode it asks in", async () => {
+    const { refusal, dispatchActionForWebContents } = unpinnedSession(WS_A);
+
+    const routingOff = await refusal();
+    expect(routingOff).toMatch(/^This assistant isn't attached to a window of this project/);
+    expect(routingOff).toMatch(/Opening the project in one window here takes it over/);
+    expect(routingOff).toMatch(/opening this assistant in the project's Assistant panel/);
+
+    // Read when it asks, not when the session was built.
+    restore = setMcpDriveTargetResolver(() => ({ state: "vacant" }));
+    const routingOn = await refusal();
+    expect(routingOn).toMatch(/The window that has control of this project takes it over/);
+    expect(routingOn).toMatch(
+      /while no window has control, opening this assistant in the project's Assistant panel/
+    );
+    expect(routingOn).not.toMatch(/one window here/);
+
+    expect(dispatchActionForWebContents).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    [
+      "the global assistant, which no project window takes over",
+      GLOBAL_ASSISTANT_ID,
+      "global-assistant" as const,
+      false,
+    ],
+    ["a session whose viewless binding is gone", WS_A, "project-assistant" as const, true],
+  ])("refuses %s as any session without a window", async (_label, projectId, role, unbind) => {
+    const ordinary = await unpinnedSession(null).refusal();
+    const { deps, refusal } = unpinnedSession(projectId, role);
+    if (unbind) deps.sessionStore.sessionViewlessHelpMap.delete("s");
+
+    const message = await refusal();
+    expect(message).not.toBeNull();
+    expect(message).toBe(ordinary);
+    expect(message).not.toMatch(/takes it over/);
   });
 });

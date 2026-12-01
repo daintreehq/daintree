@@ -278,9 +278,21 @@ export interface GeneratedElectronAPI {
     releaseAssistant(
       ...args: IpcInvokeMap["canopy-host:release-assistant"]["args"]
     ): Promise<IpcInvokeMap["canopy-host:release-assistant"]["result"]>;
+    releaseSignIn(
+      ...args: IpcInvokeMap["canopy-host:release-sign-in"]["args"]
+    ): Promise<IpcInvokeMap["canopy-host:release-sign-in"]["result"]>;
     resolveAssistant(
       ...args: IpcInvokeMap["canopy-host:resolve-assistant"]["args"]
     ): Promise<IpcInvokeMap["canopy-host:resolve-assistant"]["result"]>;
+    signInShown(
+      ...args: IpcInvokeMap["canopy-host:sign-in-shown"]["args"]
+    ): Promise<IpcInvokeMap["canopy-host:sign-in-shown"]["result"]>;
+    signInStep(
+      ...args: IpcInvokeMap["canopy-host:sign-in-step"]["args"]
+    ): Promise<IpcInvokeMap["canopy-host:sign-in-step"]["result"]>;
+    startSignIn(
+      ...args: IpcInvokeMap["canopy-host:start-sign-in"]["args"]
+    ): Promise<IpcInvokeMap["canopy-host:start-sign-in"]["result"]>;
     watchAssistant(
       ...args: IpcInvokeMap["canopy-host:watch-assistant"]["args"]
     ): Promise<IpcInvokeMap["canopy-host:watch-assistant"]["result"]>;
@@ -357,9 +369,15 @@ export interface GeneratedElectronAPI {
     allowAccountProvider(
       ...args: IpcInvokeMap["cloud-hosts:allow-account-provider"]["args"]
     ): Promise<IpcInvokeMap["cloud-hosts:allow-account-provider"]["result"]>;
+    cancelOrder(
+      ...args: IpcInvokeMap["cloud-hosts:cancel-order"]["args"]
+    ): Promise<IpcInvokeMap["cloud-hosts:cancel-order"]["result"]>;
     checkAccountKey(
       ...args: IpcInvokeMap["cloud-hosts:check-account-key"]["args"]
     ): Promise<IpcInvokeMap["cloud-hosts:check-account-key"]["result"]>;
+    chooseOffer(
+      ...args: IpcInvokeMap["cloud-hosts:choose-offer"]["args"]
+    ): Promise<IpcInvokeMap["cloud-hosts:choose-offer"]["result"]>;
     createHost(
       ...args: IpcInvokeMap["cloud-hosts:create-host"]["args"]
     ): Promise<IpcInvokeMap["cloud-hosts:create-host"]["result"]>;
@@ -372,6 +390,9 @@ export interface GeneratedElectronAPI {
     dismissWorktreeCleanup(
       ...args: IpcInvokeMap["cloud-hosts:dismiss-worktree-cleanup"]["args"]
     ): Promise<IpcInvokeMap["cloud-hosts:dismiss-worktree-cleanup"]["result"]>;
+    findTunnel(
+      ...args: IpcInvokeMap["cloud-hosts:find-tunnel"]["args"]
+    ): Promise<IpcInvokeMap["cloud-hosts:find-tunnel"]["result"]>;
     getCatalog(
       ...args: IpcInvokeMap["cloud-hosts:get-catalog"]["args"]
     ): Promise<IpcInvokeMap["cloud-hosts:get-catalog"]["result"]>;
@@ -390,6 +411,9 @@ export interface GeneratedElectronAPI {
     refreshHost(
       ...args: IpcInvokeMap["cloud-hosts:refresh-host"]["args"]
     ): Promise<IpcInvokeMap["cloud-hosts:refresh-host"]["result"]>;
+    refreshOffers(
+      ...args: IpcInvokeMap["cloud-hosts:refresh-offers"]["args"]
+    ): Promise<IpcInvokeMap["cloud-hosts:refresh-offers"]["result"]>;
     removeAccount(
       ...args: IpcInvokeMap["cloud-hosts:remove-account"]["args"]
     ): Promise<IpcInvokeMap["cloud-hosts:remove-account"]["result"]>;
@@ -1003,6 +1027,9 @@ export interface GeneratedElectronAPI {
     getGlobalAssistantState(
       ...args: IpcInvokeMap["help:global-assistant-state"]["args"]
     ): Promise<IpcInvokeMap["help:global-assistant-state"]["result"]>;
+    getKeepRunning(
+      ...args: IpcInvokeMap["help:get-keep-running"]["args"]
+    ): Promise<IpcInvokeMap["help:get-keep-running"]["result"]>;
     getPinnedActionContext(
       ...args: IpcInvokeMap["help:get-pinned-action-context"]["args"]
     ): Promise<IpcInvokeMap["help:get-pinned-action-context"]["result"]>;
@@ -1012,6 +1039,9 @@ export interface GeneratedElectronAPI {
     getWindowGlobalAssistantPanel(
       ...args: IpcInvokeMap["help:window-global-assistant-panel"]["args"]
     ): Promise<IpcInvokeMap["help:window-global-assistant-panel"]["result"]>;
+    listGlobalAssistantPastSessions(
+      ...args: IpcInvokeMap["help:global-assistant-list-past"]["args"]
+    ): Promise<IpcInvokeMap["help:global-assistant-list-past"]["result"]>;
     listGlobalAssistantSessions(
       ...args: IpcInvokeMap["help:global-assistant-list"]["args"]
     ): Promise<IpcInvokeMap["help:global-assistant-list"]["result"]>;
@@ -1051,6 +1081,9 @@ export interface GeneratedElectronAPI {
     restorePendingHibernation(
       ...args: IpcInvokeMap["help:restore-pending-hibernation"]["args"]
     ): Promise<IpcInvokeMap["help:restore-pending-hibernation"]["result"]>;
+    resumeGlobalAssistantConversation(
+      ...args: IpcInvokeMap["help:global-assistant-resume"]["args"]
+    ): Promise<IpcInvokeMap["help:global-assistant-resume"]["result"]>;
     revokeSession(
       ...args: IpcInvokeMap["help:revoke-session"]["args"]
     ): Promise<IpcInvokeMap["help:revoke-session"]["result"]>;
@@ -1060,6 +1093,12 @@ export interface GeneratedElectronAPI {
     setGlobalAssistantInputEligible(
       ...args: IpcInvokeMap["help:global-assistant-input-eligible"]["args"]
     ): Promise<IpcInvokeMap["help:global-assistant-input-eligible"]["result"]>;
+    setGlobalAssistantKeepRunning(
+      ...args: IpcInvokeMap["help:global-assistant-set-keep-running"]["args"]
+    ): Promise<IpcInvokeMap["help:global-assistant-set-keep-running"]["result"]>;
+    setKeepRunning(
+      ...args: IpcInvokeMap["help:set-keep-running"]["args"]
+    ): Promise<IpcInvokeMap["help:set-keep-running"]["result"]>;
     startNewGlobalAssistant(
       ...args: IpcInvokeMap["help:global-assistant-start-new"]["args"]
     ): Promise<IpcInvokeMap["help:global-assistant-start-new"]["result"]>;
@@ -1945,6 +1984,9 @@ export interface GeneratedElectronAPI {
     setArchived(
       ...args: IpcInvokeMap["project-groups:set-archived"]["args"]
     ): Promise<IpcInvokeMap["project-groups:set-archived"]["result"]>;
+    setHidden(
+      ...args: IpcInvokeMap["project-groups:set-hidden"]["args"]
+    ): Promise<IpcInvokeMap["project-groups:set-hidden"]["result"]>;
     setMembership(
       ...args: IpcInvokeMap["project-groups:set-membership"]["args"]
     ): Promise<IpcInvokeMap["project-groups:set-membership"]["result"]>;
@@ -2119,6 +2161,9 @@ export interface GeneratedElectronAPI {
     probe(
       ...args: IpcInvokeMap["remote-hosts:probe"]["args"]
     ): Promise<IpcInvokeMap["remote-hosts:probe"]["result"]>;
+    readSshHostKeys(
+      ...args: IpcInvokeMap["remote-hosts:read-ssh-host-keys"]["args"]
+    ): Promise<IpcInvokeMap["remote-hosts:read-ssh-host-keys"]["result"]>;
     resetClipboardGrants(
       ...args: IpcInvokeMap["remote-hosts:reset-clipboard-grants"]["args"]
     ): Promise<IpcInvokeMap["remote-hosts:reset-clipboard-grants"]["result"]>;
@@ -2285,6 +2330,9 @@ export interface GeneratedElectronAPI {
     ): Promise<IpcInvokeMap["slash-commands:list"]["result"]>;
   };
   system: {
+    claimMemoryNotice(
+      ...args: IpcInvokeMap["system:claim-memory-notice"]["args"]
+    ): Promise<IpcInvokeMap["system:claim-memory-notice"]["result"]>;
     getMemorySnapshot(
       ...args: IpcInvokeMap["system:get-memory-snapshot"]["args"]
     ): Promise<IpcInvokeMap["system:get-memory-snapshot"]["result"]>;
@@ -2300,6 +2348,9 @@ export interface GeneratedElectronAPI {
     isMemoryPressureCritical(
       ...args: IpcInvokeMap["system:is-memory-pressure-critical"]["args"]
     ): Promise<IpcInvokeMap["system:is-memory-pressure-critical"]["result"]>;
+    releaseMemoryNotice(
+      ...args: IpcInvokeMap["system:release-memory-notice"]["args"]
+    ): Promise<IpcInvokeMap["system:release-memory-notice"]["result"]>;
     reportTerminalRendererDiagnostics(
       ...args: IpcInvokeMap["system:report-terminal-renderer-diagnostics"]["args"]
     ): Promise<IpcInvokeMap["system:report-terminal-renderer-diagnostics"]["result"]>;

@@ -14,10 +14,13 @@ vi.mock("../../config/agentRegistry.js", async (importOriginal) => {
 import {
   ASSISTANT_SEND_GATE,
   EXACT_PROMPT_GATE,
+  choiceDialogRefusalMessage,
   composerSendHoldCause,
   decisionGateOptionsFor,
   evaluateWakeGate,
   isAtChoiceDialog,
+  isAtTrustPrompt,
+  wakeGateOptionsFor,
   type WakeGateSnapshot,
 } from "../terminalWakeGate.js";
 
@@ -226,6 +229,40 @@ describe("isAtChoiceDialog (#16209)", () => {
   });
 });
 
+describe("a folder-trust prompt (#18170)", () => {
+  const AT_TRUST: WakeGateSnapshot = {
+    ...AT_PROMPT,
+    waitingReason: "approval",
+    approvalKind: "trust",
+  };
+
+  it("is a choice dialog the gate refuses like any approval", () => {
+    expect(isAtTrustPrompt(AT_TRUST)).toBe(true);
+    expect(isAtChoiceDialog(AT_TRUST)).toBe(true);
+    expect(evaluateWakeGate(AT_TRUST, ASSISTANT_SEND_GATE)).toEqual({
+      kind: "blocked",
+      reason: "approval",
+    });
+  });
+
+  it("is only a live agent's approval wait that named it", () => {
+    expect(isAtTrustPrompt({ ...AT_TRUST, approvalKind: undefined })).toBe(false);
+    expect(isAtTrustPrompt({ ...AT_TRUST, waitingReason: "prompt" })).toBe(false);
+    expect(isAtTrustPrompt({ ...AT_TRUST, agentState: "working" })).toBe(false);
+    expect(isAtTrustPrompt({ ...AT_TRUST, isExited: true })).toBe(false);
+  });
+
+  it("refuses a send there in its own words, never as a dialog to answer with keys", () => {
+    const trust = choiceDialogRefusalMessage("t-1", AT_TRUST);
+    const dialog = choiceDialogRefusalMessage("t-1", { ...AT_TRUST, approvalKind: undefined });
+    expect(trust).toContain("folder-trust prompt");
+    expect(trust).toContain("Nothing was sent.");
+    expect(trust).not.toContain("Read its screen and answer it with keys.");
+    expect(dialog).toContain("Read its screen and answer it with keys.");
+    expect(dialog).not.toContain("folder-trust");
+  });
+});
+
 describe("composerSendHoldCause (#16872)", () => {
   const WORKING: WakeGateSnapshot = { ...AT_PROMPT, agentState: "working" };
   const AT_DIALOG: WakeGateSnapshot = { ...AT_PROMPT, waitingReason: "approval" };
@@ -261,5 +298,51 @@ describe("composerSendHoldCause (#16872)", () => {
       expect(composerSendHoldCause({ ...snapshot, isTrashed: true })).toBeNull();
       expect(composerSendHoldCause({ ...snapshot, isClosing: true })).toBeNull();
     }
+  });
+});
+
+describe("a menu over a running turn (#18167)", () => {
+  // A Codex pane mid-turn, seen at its prompt before: a CLI that queues a line.
+  const WORKING: WakeGateSnapshot = {
+    ...AT_PROMPT,
+    agentState: "working",
+    waitingReason: undefined,
+    detectedAgentId: "codex",
+  };
+  const UNDER_MENU: WakeGateSnapshot = { ...WORKING, workingDialogVisible: true };
+
+  it("holds every send the turn would otherwise queue", () => {
+    const queued = wakeGateOptionsFor("codex");
+    expect(evaluateWakeGate(WORKING, queued)).toEqual({ kind: "ready" });
+    expect(evaluateWakeGate(UNDER_MENU, queued)).toEqual({ kind: "hold", reason: "working" });
+    expect(evaluateWakeGate(UNDER_MENU, decisionGateOptionsFor("codex"))).toEqual({
+      kind: "hold",
+      reason: "working",
+    });
+  });
+
+  it("holds the person's composer send and refuses a guarded line", () => {
+    expect(composerSendHoldCause(WORKING)).toBeNull();
+    expect(composerSendHoldCause(UNDER_MENU)).toBe("choice-dialog");
+    expect(isAtChoiceDialog(UNDER_MENU)).toBe(true);
+  });
+
+  it("counts only while the agent is working in a live pane", () => {
+    expect(isAtChoiceDialog({ ...UNDER_MENU, agentState: "waiting" })).toBe(false);
+    expect(isAtChoiceDialog({ ...UNDER_MENU, isExited: true })).toBe(false);
+    expect(isAtChoiceDialog({ ...UNDER_MENU, hasPty: false })).toBe(false);
+    expect(isAtChoiceDialog({ ...UNDER_MENU, detectedAgentId: undefined })).toBe(false);
+    expect(composerSendHoldCause({ ...UNDER_MENU, isClosing: true })).toBeNull();
+  });
+
+  it("never asks for an answer the menu doesn't need", () => {
+    const menu = choiceDialogRefusalMessage("codex-1", UNDER_MENU);
+    const dialog = choiceDialogRefusalMessage("codex-1", {
+      ...AT_PROMPT,
+      waitingReason: "approval",
+    });
+    expect(menu).not.toBe(dialog);
+    expect(menu).not.toMatch(/answer it/i);
+    expect(dialog).toBe(choiceDialogRefusalMessage("codex-1"));
   });
 });

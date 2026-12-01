@@ -8,7 +8,7 @@
  */
 
 import type { HostLogEvent } from "./host-log.js";
-import type { AgentState, AgentId, WaitingReason } from "./agent.js";
+import type { AgentState, AgentId, ApprovalKind, WaitingReason } from "./agent.js";
 import type {
   PanelKind,
   TerminalFlowStatus,
@@ -132,6 +132,8 @@ export interface PtyHostSpawnOptions {
   agentPresetColor?: string;
   /** Original user-selected preset ID; unchanged across fallback hops for revert UX. */
   originalAgentPresetId?: string;
+  /** The account the launch runs on (#16040), named by a session the run captures (#18191). */
+  agentAccountId?: string;
   /** Fallback hops the pane has taken from its original preset (#17909: main reads the next one). */
   fallbackChainIndex?: number;
   /**
@@ -344,8 +346,17 @@ export type PtyHostRequest =
   | { type: "withdraw-submission"; id: string; submissionToken: string }
   /** Drop input queued for the PTY but not yet written; input stays open. */
   | { type: "cancel-pending-input"; id: string }
-  /** Arm or disarm reporting this pane's settled Codex stop (#17909). */
-  | { type: "set-codex-limit-continue"; id: string; armed: boolean }
+  /**
+   * Arm or disarm reporting this pane's settled Codex stop (#17909).
+   * `restoreIdentity` names the stop saved before a cold restart that this
+   * restored process may redraw (#18193); null forgets it.
+   */
+  | {
+      type: "set-codex-limit-continue";
+      id: string;
+      armed: boolean;
+      restoreIdentity?: string | null;
+    }
   /** Check the pane is still at `stop` and type the line that continues it (#17909). */
   | {
       type: "continue-codex-limit";
@@ -862,6 +873,8 @@ export type PtyHostEvent =
       /** Terminal cwd (the worktree root in the typical case). */
       cwd?: string;
       waitingReason?: WaitingReason;
+      /** Which selector an `approval` wait shows, when the screen named it (#18170). */
+      approvalKind?: ApprovalKind;
       sessionCost?: number;
       sessionTokens?: number;
       /** Process exit code on completed/exited transitions; null on a signal kill with no numeric code. */
@@ -1410,9 +1423,13 @@ export interface PtyHostTerminalInfo {
   cwd: string;
   agentState?: AgentState;
   waitingReason?: WaitingReason;
+  /** Which selector an `approval` wait shows, when the screen named it (#18170). */
+  approvalKind?: ApprovalKind;
   lastStateChange?: number;
   /** Its agent run hasn't been observed waiting at its prompt or a question yet (#18014). */
   promptUnseen?: true;
+  /** Working, with a menu over its turn that would take a typed line (#18167). */
+  workingDialogVisible?: true;
   /**
    * When the visible content last changed, ignoring recognised spinner and
    * timer redraws (#12428). Absent until a change has been observed.
@@ -1492,6 +1509,8 @@ export interface PtyHostTerminalInfo {
   agentPresetColor?: string;
   /** Original user-selected preset ID; unchanged across fallback hops. */
   originalAgentPresetId?: string;
+  /** The account the launch runs on (#16040), named by a session the run captures (#18191). */
+  agentAccountId?: string;
   /** Fallback hops taken from the original preset, as the launch said (#17909). */
   fallbackChainIndex?: number;
   /** Set once on first runtime agent detection; never cleared. Sticky across agent exit/re-enter within session. */
@@ -1685,6 +1704,10 @@ export type TerminalSubmitStatusState = "slow" | "stalled" | "settled" | "failed
  * {@link ExactPromptGuard} is the strict check without that allowance, for
  * the run the line was meant for.
  *
+ * `settled-prompt-notice` (#18300) is `settled-prompt` for a notice line: an
+ * Enter a screen check held is still written once a quiet screen shows the
+ * body alone in the composer, with nothing written to the pty since it.
+ *
  * `no-choice-dialog` (#16209) is a caller's own prompt, sent as an unguarded
  * line is, refused only while the terminal's agent is observed waiting on a
  * choice dialog (`isAtChoiceDialog`), when it reaches the lane as well as when
@@ -1692,7 +1715,11 @@ export type TerminalSubmitStatusState = "slow" | "stalled" | "settled" | "failed
  * as before.
  */
 export type TerminalSubmitGuard =
-  "settled-prompt" | "settled-prompt-strict" | "no-choice-dialog" | ExactPromptGuard;
+  | "settled-prompt"
+  | "settled-prompt-notice"
+  | "settled-prompt-strict"
+  | "no-choice-dialog"
+  | ExactPromptGuard;
 
 /**
  * `settled-prompt-exact` (#16015): only an agent waiting at its own prompt,
@@ -1960,7 +1987,11 @@ export type RendererToPtyHostMessage =
   // terminal, posts `serialize-fence` back FIFO behind it, and only then takes
   // the snapshot it answers with in `serialized-state`: every byte before the
   // fence is in the snapshot, every byte after it is not.
-  | { type: "serialize-fence"; id: string; requestId: number };
+  | { type: "serialize-fence"; id: string; requestId: number }
+  // Whether a remote endpoint's client is reading the stream (its bridge,
+  // never a renderer). While it is, its xterm.js answers the terminals'
+  // queries and the host's headless mirror stays silent (#18185).
+  | { type: "client-presence"; present: boolean };
 
 /**
  * Messages sent from Pty Host → Renderer via MessagePort (direct channel).

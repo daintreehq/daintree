@@ -18,21 +18,27 @@ import type {
   CloudSshTransport,
   CloudSshTrust,
 } from "../../../../shared/types/cloudHosts.js";
+import { AppError } from "../../../utils/errorTypes.js";
 import { TransportError, UnusableConnectionError } from "../../client/transport.js";
 import { hostKeyFingerprint } from "../sshEndpoint.js";
 import { BoatApiError } from "../boat/BoatClient.js";
 import { BoatProvider } from "../boat/BoatProvider.js";
 import { CloudAccountService } from "../CloudAccountService.js";
 import { MemoryCloudCredentialVault } from "../CloudCredentialVault.js";
-import { CloudHostLifecycle } from "../CloudHostLifecycle.js";
+import { CloudHostLifecycle, NoStopOrStartError } from "../CloudHostLifecycle.js";
 import { CloudHosts } from "../CloudHosts.js";
-import { CloudHostStore, type CloudHostsValue } from "../CloudHostStore.js";
+import {
+  CloudHostStore,
+  type CloudHostsValue,
+  type StoredCloudBinding,
+} from "../CloudHostStore.js";
 import { CloudSshFiles } from "../CloudSshFiles.js";
-import type {
-  CloudProvider,
-  ProviderCatalog,
-  ProviderResource,
-  RenewingCloudProvider,
+import {
+  stopContractProblem,
+  type CloudProvider,
+  type ProviderCatalog,
+  type ProviderResource,
+  type RenewingCloudProvider,
 } from "../provider.js";
 import type { CommandResult, CommandRunner } from "../../client/commandRunner.js";
 
@@ -168,6 +174,42 @@ function fakeProvider(
     authorizeSsh: vi.fn(async () => access),
     sshAccess: vi.fn(async () => access),
   } as FakeProvider;
+}
+
+/**
+ * Setup options that make the fake a provider whose machines can only be
+ * deleted (#18227), declared as registration accepts it.
+ */
+const DELETE_ONLY = {
+  lifetime: { kind: "none" },
+  adapt: (provider: CloudProvider) => {
+    const declared = provider.info.bind(provider);
+    provider.info = (platform) => ({ ...declared(platform), stopMode: "delete-only" });
+    delete provider.start;
+    delete provider.stop;
+    delete provider.renewLifetime;
+  },
+} satisfies Parameters<typeof setup>[1];
+
+/** How a stop or start for such a machine is refused. */
+const ONLY_DELETED = {
+  code: "UNSUPPORTED",
+  userMessage: expect.stringMatching(/only be deleted/),
+};
+
+/** What a call threw, or null when it returned. */
+function thrownBy(call: () => unknown): unknown {
+  try {
+    call();
+  } catch (error) {
+    return error;
+  }
+  return null;
+}
+
+/** The worktree-cleanup phase of the first binding in each write the store made. */
+function cleanupPhases(writes: { mock: { calls: Array<[string, CloudHostsValue]> } }): unknown[] {
+  return writes.mock.calls.map(([, value]) => value.bindings[0]?.worktreeCleanup?.phase ?? null);
 }
 
 let root: string;
@@ -335,7 +377,266 @@ async function setup(
   };
 }
 
+describe("CloudHostLifecycle.findTunnel", () => {
+  it("says whether the provider's tunnel command is on this device's PATH (#18180)", async () => {
+    const findCommand = vi.fn(async (_command: string): Promise<string | null> => null);
+    const { lifecycle } = await setup(
+      {},
+      { sshTrust: "provider-tunnel", transport: "provider-command", findCommand }
+    );
+    expect(await lifecycle.findTunnel("boat")).toEqual({ command: "acme", found: false });
+    findCommand.mockResolvedValue("/opt/acme/bin/acme");
+    expect(await lifecycle.findTunnel("boat")).toEqual({ command: "acme", found: true });
+    expect(findCommand).toHaveBeenCalledWith("acme");
+  });
+
+  it("answers null for a provider reached directly, without looking", async () => {
+    const findCommand = vi.fn(async (_command: string): Promise<string | null> => null);
+    const { lifecycle } = await setup({}, { findCommand });
+    expect(await lifecycle.findTunnel("boat")).toBeNull();
+    expect(findCommand).not.toHaveBeenCalled();
+  });
+
+  it("fails, rather than answering missing, when the lookup didn't finish", async () => {
+    const findCommand = vi.fn(async (_command: string): Promise<string | null> => {
+      throw new TransportError(
+        "slow",
+        "Daintree couldn't finish looking for acme on this device's PATH."
+      );
+    });
+    const { lifecycle } = await setup(
+      {},
+      { sshTrust: "provider-tunnel", transport: "provider-command", findCommand }
+    );
+    await expect(lifecycle.findTunnel("boat")).rejects.toMatchObject({
+      code: "INTERNAL",
+      userMessage: "Daintree couldn't finish looking for acme on this device's PATH.",
+    });
+  });
+
+  it("refuses a provider that isn't one", async () => {
+    const { lifecycle } = await setup();
+    await expect(lifecycle.findTunnel("../boat")).rejects.toMatchObject({ code: "VALIDATION" });
+  });
+});
+
 describe("CloudHostLifecycle.create", () => {
+  it("refuses before anything is written or sent when the provider's tunnel command isn't on this device (#18180)", async () => {
+    const findCommand = vi.fn(async (_command: string): Promise<string | null> => null);
+    const { lifecycle, provider, store, hosts } = await setup(
+      {},
+      { sshTrust: "provider-tunnel", transport: "provider-command", findCommand }
+    );
+    const catalogReads = vi.mocked(provider.catalog).mock.calls.length;
+    const error = await lifecycle
+      .create({
+        accountId: store.accounts()[0]!.id,
+        name: "build",
+        machineType: "default",
+        lifetimeHours: 2,
+      })
+      .catch((e: unknown) => e);
+    expect(findCommand).toHaveBeenCalledWith("acme");
+    expect(error).toMatchObject({ code: "VALIDATION" });
+    // Refused before the account is even asked for its sizes.
+    expect(vi.mocked(provider.catalog).mock.calls.length).toBe(catalogReads);
+    const said = (error as { userMessage: string }).userMessage;
+    expect(said).toContain("acme command");
+    expect(said).toContain("https://example.com/acme");
+    expect(said).toContain("sign in to it");
+    expect(store.bindings()).toHaveLength(0);
+    expect(hosts).toHaveLength(0);
+    expect(provider.create).not.toHaveBeenCalled();
+
+    // Once it is installed, the same request goes ahead.
+    findCommand.mockResolvedValue("/opt/acme/bin/acme");
+    const { hostId } = await lifecycle.create({
+      accountId: store.accounts()[0]!.id,
+      name: "build",
+      machineType: "default",
+      lifetimeHours: 2,
+    });
+    expect(hostId).toBe("build");
+    await vi.waitFor(() => expect(provider.create).toHaveBeenCalledTimes(1));
+  });
+
+  it("refuses without asking for an install when looking for the tunnel's command didn't finish (#18180)", async () => {
+    const findCommand = vi.fn(async (_command: string): Promise<string | null> => {
+      throw new TransportError(
+        "Looking for acme on this device took too long",
+        "Daintree couldn't finish looking for acme on this device's PATH."
+      );
+    });
+    const { lifecycle, provider, store, hosts } = await setup(
+      {},
+      { sshTrust: "provider-tunnel", transport: "provider-command", findCommand }
+    );
+    const catalogReads = vi.mocked(provider.catalog).mock.calls.length;
+    const error = await lifecycle
+      .create({
+        accountId: store.accounts()[0]!.id,
+        name: "build",
+        machineType: "default",
+        lifetimeHours: 2,
+      })
+      .catch((e: unknown) => e);
+    expect(error).toMatchObject({
+      code: "INTERNAL",
+      userMessage:
+        "Daintree couldn't finish looking for acme on this device's PATH. No machine was asked for.",
+    });
+    expect(vi.mocked(provider.catalog).mock.calls.length).toBe(catalogReads);
+    expect(store.bindings()).toHaveLength(0);
+    expect(hosts).toHaveLength(0);
+    expect(provider.create).not.toHaveBeenCalled();
+  });
+
+  it("looks for no command when the provider's machines are reached directly", async () => {
+    const findCommand = vi.fn(async (_command: string): Promise<string | null> => null);
+    const { lifecycle, provider, store } = await setup({}, { findCommand });
+    await lifecycle.create({
+      accountId: store.accounts()[0]!.id,
+      name: "build",
+      machineType: "default",
+      lifetimeHours: 2,
+    });
+    await vi.waitFor(() => expect(provider.create).toHaveBeenCalledTimes(1));
+    expect(findCommand).not.toHaveBeenCalled();
+  });
+
+  it("sends no retry while the tunnel's command is missing, and says how to get it (#18180)", async () => {
+    const findCommand = vi.fn(
+      async (_command: string): Promise<string | null> => "/opt/acme/bin/acme"
+    );
+    const { lifecycle, provider, store } = await setup(
+      {},
+      { sshTrust: "provider-tunnel", transport: "provider-command", findCommand }
+    );
+    vi.mocked(provider.create).mockRejectedValueOnce(
+      new BoatApiError("payment-required", "pay", 402, null, null)
+    );
+    await lifecycle.create({
+      accountId: store.accounts()[0]!.id,
+      name: "build",
+      machineType: "default",
+      lifetimeHours: 2,
+    });
+    await vi.waitFor(() => expect(lifecycle.statuses()[0]?.operation).toBeNull());
+    // Turned down, so nothing was made and a retry would send a fresh create.
+    expect(store.bindings()[0]?.creation?.sentAt).toBeNull();
+    findCommand.mockResolvedValue(null);
+    const error = await lifecycle.retryCreate("build").catch((e: unknown) => e);
+    expect(error).toMatchObject({ code: "VALIDATION" });
+    expect(provider.create).toHaveBeenCalledTimes(1);
+    expect(lifecycle.statuses()[0]?.lastError).toMatchObject({
+      code: "ssh-tunnel-command-missing",
+      message: expect.stringContaining("https://example.com/acme"),
+    });
+    expect(lifecycle.statuses()[0]?.lastError?.message).toMatch(/then retry\.$/);
+
+    findCommand.mockResolvedValue("/opt/acme/bin/acme");
+    await lifecycle.retryCreate("build");
+    expect(provider.create).toHaveBeenCalledTimes(2);
+  });
+
+  it("still finds a lost create's machine on Retry with the tunnel's command missing (#18180)", async () => {
+    const findCommand = vi.fn(
+      async (_command: string): Promise<string | null> => "/opt/acme/bin/acme"
+    );
+    const { lifecycle, provider, store } = await setup(
+      {},
+      { sshTrust: "provider-tunnel", transport: "provider-command", findCommand }
+    );
+    vi.mocked(provider.create).mockRejectedValueOnce(
+      new BoatApiError("network", "lost", null, null, null)
+    );
+    await lifecycle.create({
+      accountId: store.accounts()[0]!.id,
+      name: "build",
+      machineType: "default",
+      lifetimeHours: 2,
+    });
+    await vi.waitFor(() =>
+      expect(lifecycle.statuses()[0]?.lastError?.code).toBe("outcome-unknown")
+    );
+    await vi.waitFor(() => expect(lifecycle.statuses()[0]?.operation).toBeNull());
+    const sentAt = store.bindings()[0]!.creation!.sentAt!;
+    vi.mocked(provider.list).mockResolvedValue([
+      resource({
+        resourceId: "bx_orig00001",
+        labels: { "daintree-binding": store.bindings()[0]!.id },
+        createdAt: new Date(sentAt).toISOString(),
+      }),
+    ]);
+    findCommand.mockResolvedValue(null);
+    await lifecycle.retryCreate("build");
+    // The machine the first request made is bound; nothing is asked for again.
+    expect(store.bindings()[0]!.resourceId).toBe("bx_orig00001");
+    expect(provider.create).toHaveBeenCalledTimes(1);
+  });
+
+  it("won't send a lost create again while the tunnel's command is missing (#18180)", async () => {
+    const findCommand = vi.fn(
+      async (_command: string): Promise<string | null> => "/opt/acme/bin/acme"
+    );
+    const { lifecycle, provider, store } = await setup(
+      {},
+      { sshTrust: "provider-tunnel", transport: "provider-command", findCommand }
+    );
+    vi.mocked(provider.create).mockRejectedValueOnce(
+      new BoatApiError("network", "lost", null, null, null)
+    );
+    await lifecycle.create({
+      accountId: store.accounts()[0]!.id,
+      name: "build",
+      machineType: "default",
+      lifetimeHours: 2,
+    });
+    await vi.waitFor(() => expect(lifecycle.statuses()[0]?.operation).toBeNull());
+    expect(store.bindings()[0]?.creation?.sentAt).toEqual(expect.any(Number));
+    // Nothing of its own in the account: a provider that replays the key would send again here.
+    vi.mocked(provider.list).mockResolvedValue([]);
+    findCommand.mockResolvedValue(null);
+    const error = await lifecycle.retryCreate("build").catch((e: unknown) => e);
+    expect(error).toMatchObject({ code: "VALIDATION" });
+    expect(provider.list).toHaveBeenCalled();
+    expect(provider.create).toHaveBeenCalledTimes(1);
+    expect(lifecycle.statuses()[0]?.lastError).toMatchObject({
+      code: "outcome-unknown",
+      message: expect.stringContaining("The create wasn't sent again"),
+    });
+  });
+
+  it("names no replaced provider's command when it was replaced while the command was looked for (#18180)", async () => {
+    const findCommand = vi.fn(
+      async (_command: string): Promise<string | null> => "/opt/acme/bin/acme"
+    );
+    const { lifecycle, provider, store, accounts } = await setup(
+      {},
+      { sshTrust: "provider-tunnel", transport: "provider-command", findCommand }
+    );
+    vi.mocked(provider.create).mockRejectedValueOnce(
+      new BoatApiError("payment-required", "pay", 402, null, null)
+    );
+    await lifecycle.create({
+      accountId: store.accounts()[0]!.id,
+      name: "build",
+      machineType: "default",
+      lifetimeHours: 2,
+    });
+    await vi.waitFor(() => expect(lifecycle.statuses()[0]?.operation).toBeNull());
+    const replacement = fakeProvider({ machine: resource() });
+    findCommand.mockImplementationOnce(async () => {
+      vi.spyOn(accounts, "provider").mockReturnValue(replacement);
+      return null;
+    });
+    await expect(lifecycle.retryCreate("build")).rejects.toThrow(/changed while the machine/);
+    expect(lifecycle.statuses()[0]?.lastError?.code).toBe("failed");
+    expect(lifecycle.statuses()[0]?.lastError?.message).not.toContain("acme command");
+    expect(provider.create).toHaveBeenCalledTimes(1);
+    expect(replacement.create).not.toHaveBeenCalled();
+  });
+
   it("saves the binding and idempotency key before asking for a machine", async () => {
     const { lifecycle, provider, store } = await setup();
     let savedBeforeCreate: unknown = null;
@@ -358,6 +659,24 @@ describe("CloudHostLifecycle.create", () => {
       expect(lifecycle.statuses()[0]?.lastError?.code).toBe("outcome-unknown")
     );
     expect(hostId).toBe("build");
+  });
+
+  it("prices a machine it created at its account's catalog rate for the size (#18233)", async () => {
+    const { lifecycle, accounts, store } = await setup();
+    const accountId = store.accounts()[0]!.id;
+    await accounts.catalog(accountId);
+    await lifecycle.create({ accountId, name: "build", machineType: "default", lifetimeHours: 2 });
+    await vi.waitFor(() => expect(lifecycle.statuses()[0]?.resourceId).not.toBeNull());
+    expect(lifecycle.statuses()[0]?.hourlyDollars).toBe(0.036);
+    expect(store.bindings()[0]?.leaseRate).toBeUndefined();
+  });
+
+  it("prices a machine imported from a provider with list prices at its catalog rate (#18233)", async () => {
+    const { lifecycle, accounts, store } = await setup({ machineType: "xlarge" });
+    const accountId = store.accounts()[0]!.id;
+    await accounts.catalog(accountId);
+    await lifecycle.importMachine({ accountId, resourceId: "bx_23456789", name: "build" });
+    expect(lifecycle.statuses()[0]).toMatchObject({ machineType: "xlarge", hourlyDollars: 0.2 });
   });
 
   it("sends the lifetime saved while a Retry was looking, not the one it began with (#17928)", async () => {
@@ -542,6 +861,59 @@ describe("CloudHostLifecycle access", () => {
     expect(await fs.readFile(route.configPath, "utf8")).toBe(written);
   });
 
+  it("tells a dial what it rests on only while a route it wrote or checked vouches for the files (#18258)", async () => {
+    const { lifecycle, bindingId, restart } = await imported({ machine: "running" });
+    // Nothing written or checked this run: ssh could read whatever is on disk.
+    expect(lifecycle.dialTrust(bindingId)).toMatchObject({ sshTrust: null, hostKey: null });
+    await lifecycle.ensureAccess(bindingId);
+    const trusted = lifecycle.dialTrust(bindingId);
+    expect(trusted).toMatchObject({ providerId: "boat", hostKey: HOST_KEY });
+    expect(trusted?.sshTrust).not.toBeNull();
+    // A reuse rewrites nothing, so a dial under way keeps its trust.
+    await lifecycle.ensureAccess(bindingId);
+    expect(lifecycle.dialTrust(bindingId)).toEqual(trusted);
+    const next = restart(lifecycle).lifecycle;
+    expect(next.dialTrust(bindingId)).toMatchObject({ sshTrust: null, hostKey: null });
+    await next.ensureAccess(bindingId);
+    expect(next.dialTrust(bindingId)).toMatchObject({
+      providerId: trusted?.providerId,
+      sshTrust: trusted?.sshTrust,
+      hostKey: HOST_KEY,
+    });
+    expect(next.dialTrust("cb_nosuchbinding1")).toBeNull();
+  });
+
+  it("moves a dial's revision when the route is written again, and not when it is reused (#18258)", async () => {
+    const { lifecycle, bindingId, state } = await imported({ machine: "running" });
+    await lifecycle.ensureAccess(bindingId);
+    const first = lifecycle.dialTrust(bindingId)!.revision;
+    await lifecycle.ensureAccess(bindingId);
+    expect(lifecycle.dialTrust(bindingId)!.revision).toBe(first);
+    state.machine = resource({ machine: "stopped", rawState: "archived" });
+    await lifecycle.startMachine("build");
+    await lifecycle.ensureAccess(bindingId);
+    expect(lifecycle.dialTrust(bindingId)!.revision).toBeGreaterThan(first);
+  });
+
+  it("tells no trust for a route resolved under a trust the provider no longer declares (#18258)", async () => {
+    const { lifecycle, provider, bindingId } = await imported({ machine: "running" });
+    await lifecycle.ensureAccess(bindingId);
+    const resolvedUnder = lifecycle.dialTrust(bindingId)?.sshTrust;
+    expect(resolvedUnder).not.toBeNull();
+    const declared = provider.info.bind(provider);
+    provider.info = (platform) => {
+      const info = declared(platform);
+      return {
+        ...info,
+        capabilities: {
+          ...info.capabilities,
+          sshTrust: resolvedUnder === "api-or-confirm" ? "pinned-from-api" : "api-or-confirm",
+        },
+      };
+    };
+    expect(lifecycle.dialTrust(bindingId)).toMatchObject({ sshTrust: null, hostKey: null });
+  });
+
   it("reuses fresh access and resolves it again after a start", async () => {
     const { lifecycle, provider, bindingId, state } = await imported({ machine: "running" });
     await lifecycle.ensureAccess(bindingId);
@@ -603,6 +975,8 @@ describe("CloudHostLifecycle access through a provider's tunnel", () => {
     for (const said of [message, detail]) {
       expect(said).toContain("acme command");
       expect(said).toContain(INSTALL_URL);
+      expect(said).toContain("sign in to it");
+      expect(said).toMatch(/then connect again\.$/);
     }
     expect(findCommand).toHaveBeenCalledWith("acme");
     expect(provider.authorizeSsh).not.toHaveBeenCalled();
@@ -813,6 +1187,29 @@ describe("CloudHostLifecycle host keys confirmed on first connect", () => {
     await env.lifecycle.trustHostKey("build", hostKeyFingerprint(HOST_KEY));
     return env.lifecycle.ensureAccess(env.bindingId);
   }
+
+  it("records the person as vouching for the key they trusted, and never restamps it under another trust (#18258)", async () => {
+    const env = await confirming();
+    await trusted(env);
+    const { lifecycle, provider, bindingId, store, restart } = env;
+    expect(store.binding(bindingId)?.trustedHostKey?.origin).toBe("person");
+    expect(store.binding(bindingId)?.access?.sshTrust).toBe("confirm-on-first-connect");
+    expect(lifecycle.dialTrust(bindingId)).toMatchObject({
+      sshTrust: "confirm-on-first-connect",
+      hostKey: HOST_KEY,
+      pinOrigin: "person",
+    });
+    const asked = vi.mocked(provider.authorizeSsh).mock.calls.length;
+    // The provider now says it pins from its API: the person's key isn't reused as the API's.
+    const declared = provider.info.bind(provider);
+    provider.info = (platform) => {
+      const info = declared(platform);
+      return { ...info, capabilities: { ...info.capabilities, sshTrust: "pinned-from-api" } };
+    };
+    const next = restart(lifecycle).lifecycle;
+    await next.ensureAccess(bindingId).catch(() => {});
+    expect(vi.mocked(provider.authorizeSsh).mock.calls.length).toBeGreaterThan(asked);
+  });
 
   it("asks before trusting the first key, then pins exactly the key the person trusted", async () => {
     const env = await confirming();
@@ -1223,6 +1620,44 @@ describe("CloudHostLifecycle host keys confirmed on first connect", () => {
   });
 });
 
+describe("CloudHostLifecycle.hostPackagesLogin", () => {
+  const withLogin = (provider: CloudProvider) =>
+    Object.assign(provider, { hostPackagesLogin: "root" });
+
+  it("names the provider's login only for a machine Daintree created there", async () => {
+    const { lifecycle, store } = await setup({}, { adapt: withLogin });
+    await lifecycle.create({
+      accountId: store.accounts()[0]!.id,
+      name: "build",
+      machineType: "default",
+      lifetimeHours: 2,
+    });
+    await vi.waitFor(() => expect(store.bindings()[0]?.resourceId).toBeTruthy());
+    expect(lifecycle.hostPackagesLogin(store.bindings()[0]!.id)).toBe("root");
+    expect(lifecycle.hostPackagesLogin("nothing-bound")).toBeNull();
+  });
+
+  it("names none for an imported machine, or on a provider that declares none", async () => {
+    const imported = await setup({ machine: "running" }, { adapt: withLogin });
+    await imported.lifecycle.importMachine({
+      accountId: imported.store.accounts()[0]!.id,
+      resourceId: "bx_23456789",
+      name: "build",
+    });
+    expect(imported.lifecycle.hostPackagesLogin(imported.store.bindings()[0]!.id)).toBeNull();
+
+    const plain = await setup();
+    await plain.lifecycle.create({
+      accountId: plain.store.accounts()[0]!.id,
+      name: "build",
+      machineType: "default",
+      lifetimeHours: 2,
+    });
+    await vi.waitFor(() => expect(plain.store.bindings()[0]?.resourceId).toBeTruthy());
+    expect(plain.lifecycle.hostPackagesLogin(plain.store.bindings()[0]!.id)).toBeNull();
+  });
+});
+
 describe("CloudHostLifecycle start, stop, import and removal", () => {
   it("imports without starting or changing the machine's lifetime", async () => {
     const { lifecycle, provider, store } = await setup({
@@ -1237,6 +1672,99 @@ describe("CloudHostLifecycle start, stop, import and removal", () => {
     expect(provider.start).not.toHaveBeenCalled();
     expect(provider.renewLifetime).not.toHaveBeenCalled();
     expect(store.bindings()[0]).toMatchObject({ ownership: "imported", lifetimeSeconds: 600 });
+  });
+
+  describe("the ask to turn on the host's MCP server (#18187)", () => {
+    const createRequest = (accountId: string, extra: Record<string, unknown> = {}) =>
+      ({
+        accountId,
+        name: "build",
+        machineType: "default",
+        lifetimeHours: 2,
+        ...extra,
+      }) as CloudHostCreateRequest;
+    const importRequest = (accountId: string, extra: Record<string, unknown> = {}) =>
+      ({ accountId, resourceId: "bx_23456789", name: "build", ...extra }) as CloudHostImportRequest;
+    /** Each binding as it was written, before any later change to the same object. */
+    const recordWrites = (store: CloudHostStore) => {
+      const writes: StoredCloudBinding[] = [];
+      const put = store.putBinding.bind(store);
+      vi.spyOn(store, "putBinding").mockImplementation((binding) => {
+        writes.push(structuredClone(binding));
+        put(binding);
+      });
+      return writes;
+    };
+
+    it("keeps a yes with the binding's first write, for a new machine and an existing one", async () => {
+      const created = await setup();
+      const createWrites = recordWrites(created.store);
+      await created.lifecycle.create(
+        createRequest(created.store.accounts()[0]!.id, { mcpServerOnConnect: true })
+      );
+      expect(createWrites[0]).toMatchObject({ hostId: null, mcpServerOnConnect: true });
+      expect(created.store.bindings()[0]?.mcpServerOnConnect).toBe(true);
+      await vi.waitFor(() => expect(created.lifecycle.statuses()[0]?.operation).toBeNull());
+
+      const imported = await setup({ machine: "stopped" });
+      const importWrites = recordWrites(imported.store);
+      await imported.lifecycle.importMachine(
+        importRequest(imported.store.accounts()[0]!.id, { mcpServerOnConnect: true })
+      );
+      expect(importWrites[0]).toMatchObject({
+        hostId: null,
+        ownership: "imported",
+        mcpServerOnConnect: true,
+      });
+      expect(imported.store.bindings()[0]?.mcpServerOnConnect).toBe(true);
+    });
+
+    it.each([{}, { mcpServerOnConnect: false }])(
+      "keeps no ask for a request that doesn't say yes (%o)",
+      async (extra) => {
+        const created = await setup();
+        await created.lifecycle.create(createRequest(created.store.accounts()[0]!.id, extra));
+        expect(created.store.bindings()[0]).not.toHaveProperty("mcpServerOnConnect");
+        await vi.waitFor(() => expect(created.lifecycle.statuses()[0]?.operation).toBeNull());
+
+        const imported = await setup({ machine: "stopped" });
+        await imported.lifecycle.importMachine(
+          importRequest(imported.store.accounts()[0]!.id, extra)
+        );
+        expect(imported.store.bindings()[0]).not.toHaveProperty("mcpServerOnConnect");
+      }
+    );
+
+    it.each(["yes", 1, 0, null])(
+      "refuses a muddled answer (%o), writing nothing",
+      async (value) => {
+        const { lifecycle, provider, store } = await setup();
+        const accountId = store.accounts()[0]!.id;
+        await expect(
+          lifecycle.create(createRequest(accountId, { mcpServerOnConnect: value }))
+        ).rejects.toMatchObject({ code: "VALIDATION" });
+        await expect(
+          lifecycle.importMachine(importRequest(accountId, { mcpServerOnConnect: value }))
+        ).rejects.toMatchObject({ code: "VALIDATION" });
+        expect(store.bindings()).toEqual([]);
+        expect(provider.create).not.toHaveBeenCalled();
+      }
+    );
+
+    it("never keeps one for a machine made for a worktree, which offers no such choice", async () => {
+      const { lifecycle, store } = await setup();
+      await lifecycle.create(createRequest(store.accounts()[0]!.id, { mcpServerOnConnect: true }), {
+        hostId: null,
+        projectId: "0f1e2d3c",
+        worktreeId: "/Users/me/code/app-worktrees/feature-login",
+        projectName: "app",
+        worktreeName: "feature/login",
+        hostName: null,
+      });
+      expect(store.bindings()[0]?.createdFor).not.toBeNull();
+      expect(store.bindings()[0]).not.toHaveProperty("mcpServerOnConnect");
+      await vi.waitFor(() => expect(lifecycle.statuses()[0]?.operation).toBeNull());
+    });
   });
 
   it("won't import a machine already bound to a host", async () => {
@@ -1264,6 +1792,40 @@ describe("CloudHostLifecycle start, stop, import and removal", () => {
       vi.mocked(provider.stop).mock.invocationCallOrder[0]!
     );
     expect(lifecycle.statuses()[0]!.machine).toBe("stopped");
+  });
+
+  it("refuses a start or a stop through a provider without that method, as nothing it sent", async () => {
+    // Each keeps the other method, so a guard reading the wrong one lets its send through.
+    const stopped = await setup(
+      { machine: "stopped" },
+      { adapt: (provider: CloudProvider) => delete provider.start }
+    );
+    await stopped.lifecycle.importMachine({
+      accountId: stopped.store.accounts()[0]!.id,
+      resourceId: "bx_23456789",
+      name: "build",
+    });
+    await expect(stopped.lifecycle.startMachine("build")).rejects.toMatchObject({
+      code: "UNSUPPORTED",
+      message: expect.stringMatching(/don't stop or start/),
+    });
+    expect(stopped.lifecycle.statuses()[0]).toMatchObject({ machine: "stopped", lastError: null });
+
+    const running = await setup(
+      { machine: "running" },
+      { adapt: (provider: CloudProvider) => delete provider.stop }
+    );
+    await running.lifecycle.importMachine({
+      accountId: running.store.accounts()[0]!.id,
+      resourceId: "bx_23456789",
+      name: "build",
+    });
+    await expect(running.lifecycle.stopMachine("build")).rejects.toMatchObject({
+      code: "UNSUPPORTED",
+      message: expect.stringMatching(/don't stop or start/),
+    });
+    expect(running.lifecycle.statuses()[0]).toMatchObject({ machine: "running", lastError: null });
+    expect(running.provider.start).not.toHaveBeenCalled();
   });
 
   // What was last found about starting Daintree there went with the reboot (#17546).
@@ -3031,6 +3593,37 @@ describe("CloudHostLifecycle worktree marks", () => {
     expect(other.lifecycle.statuses()[0]?.createdFor).toBeNull();
   });
 
+  it("refuses a worktree's machine on an offer-based provider before anything is stored or sent", async () => {
+    const offers = (provider: CloudProvider) => {
+      const info = provider.info.bind(provider);
+      provider.info = (platform) => ({ ...info(platform), createMode: "offers" });
+    };
+    const { lifecycle, provider, store, account, hosts } = await setup({}, { adapt: offers });
+    const put = vi.spyOn(store, "putBinding");
+    const placement: PendingHostPlacement = {
+      projectId: MARK.projectId,
+      worktreeId: MARK.worktreeId,
+      worktreePath: MARK.worktreeId,
+      label: MARK.worktreeName,
+      requestedAt: 1_000,
+      createdMachine: true,
+    };
+    for (const waiting of [placement, undefined]) {
+      const refused = lifecycle.create(request(account.id), MARK, waiting);
+      await expect(refused).rejects.toMatchObject({ code: "UNSUPPORTED" });
+      await expect(refused).rejects.toThrow(/offer/);
+    }
+    expect(put).not.toHaveBeenCalled();
+    expect(store.bindings()).toEqual([]);
+    expect(hosts).toEqual([]);
+    expect(provider.catalog).not.toHaveBeenCalled();
+    expect(provider.create).not.toHaveBeenCalled();
+
+    // Only a worktree's machine is refused here: Settings' create carries no mark.
+    await lifecycle.create(request(account.id));
+    expect(store.bindings()).toHaveLength(1);
+  });
+
   it("refuses a mark missing the worktree's identity, and takes 'local' as this device", async () => {
     const { lifecycle, provider, store, account } = await setup();
     await expect(
@@ -3194,6 +3787,87 @@ describe("CloudHostLifecycle provisioning", () => {
     expect(store.bindings()).toEqual([]);
     expect(hosts).toEqual([]);
     expect(store.account(account.id)?.lastProvisioning).toBeNull();
+  });
+
+  it("refuses a size in a region it doesn't run in, or with none named, before anything is sent (#18189)", async () => {
+    const regionOnly = (): CloudProvisioning => ({
+      location: "optional",
+      image: "none",
+      network: "none",
+      sshKey: "at-create",
+    });
+    const { lifecycle, provider, account, store, hosts } = await setup(
+      {},
+      {
+        adapt: (adapted) => {
+          offerRegions(adapted, regionOnly);
+          const catalog = adapted.catalog;
+          adapted.catalog = vi.fn(async (credentials) => {
+            const base = await catalog(credentials);
+            return {
+              ...base,
+              machineTypes: base.machineTypes.map((type) =>
+                type.id === "default" ? { ...type, locations: ["us-east-1"] } : type
+              ),
+            };
+          });
+        },
+      }
+    );
+    const ask = (location: string | null) =>
+      lifecycle.create({
+        accountId: account.id,
+        name: "build",
+        machineType: "default",
+        lifetimeHours: 2,
+        provisioning: { location, image: null, network: null },
+      });
+    await expect(ask("eu-west-1")).rejects.toMatchObject({
+      code: "VALIDATION",
+      userMessage: "Default isn't available: not offered in Europe (Ireland).",
+    });
+    await expect(ask(null)).rejects.toMatchObject({
+      code: "VALIDATION",
+      userMessage: "Default isn't available: choose US East (N. Virginia) to use it.",
+    });
+    expect(provider.create).not.toHaveBeenCalled();
+    expect(store.bindings()).toEqual([]);
+    expect(hosts).toEqual([]);
+    expect(store.account(account.id)?.lastProvisioning).toBeNull();
+
+    await ask("us-east-1");
+    await vi.waitFor(() => expect(lifecycle.statuses()[0]?.machine).toBe("running"));
+    expect(vi.mocked(provider.create).mock.calls[0]?.[1]).toMatchObject({
+      machineType: "default",
+      provisioning: { location: "us-east-1", image: null, network: null },
+    });
+  });
+
+  it("refuses a size outside its regions for a provider that needs a region too (#18189)", async () => {
+    const { lifecycle, provider, account, store } = await setup(
+      {},
+      {
+        adapt: (adapted) => {
+          offerRegions(adapted);
+          const catalog = adapted.catalog;
+          adapted.catalog = vi.fn(async (credentials) => {
+            const base = await catalog(credentials);
+            return {
+              ...base,
+              machineTypes: base.machineTypes.map((type) =>
+                type.id === "default" ? { ...type, locations: ["us-east-1"] } : type
+              ),
+            };
+          });
+        },
+      }
+    );
+    await expect(lifecycle.create(request(account.id))).rejects.toMatchObject({
+      code: "VALIDATION",
+      userMessage: "Default isn't available: not offered in Europe (Ireland).",
+    });
+    expect(provider.create).not.toHaveBeenCalled();
+    expect(store.bindings()).toEqual([]);
   });
 
   it("refuses a region for a provider that takes none, and leaves Boat's hosts without any", async () => {
@@ -3393,6 +4067,158 @@ describe("CloudHostLifecycle.deleteMachine by the provider's declaration (#17346
     expect(provider.list).not.toHaveBeenCalled();
     expect(provider.delete).not.toHaveBeenCalled();
     expect(hosts.map((host) => host.id)).toEqual(["build"]);
+  });
+});
+
+describe("CloudHostLifecycle with a provider whose machines can only be deleted (#18228)", () => {
+  /** A machine of that provider, imported, with what a refusal must leave alone watched from here. */
+  async function imported(initial: Partial<ProviderResource> = {}) {
+    const env = await setup(initial, DELETE_ONLY);
+    expect(stopContractProblem(env.provider, env.provider.info("darwin"))).toBeNull();
+    await env.lifecycle.importMachine({
+      accountId: env.account.id,
+      resourceId: "bx_23456789",
+      name: "build",
+    });
+    const credentials = vi.spyOn(env.accounts, "credentials");
+    const writes = vi.spyOn(env.backend, "set");
+    vi.mocked(env.provider.inspect).mockClear();
+    env.disconnect.mockClear();
+    const before = env.store.bindings()[0]!;
+    /** Nothing was written, let go, read or asked: the machine is as the refusal found it. */
+    const untouched = () => {
+      expect(writes).not.toHaveBeenCalled();
+      expect(env.store.bindings()[0]).toEqual(before);
+      expect(credentials).not.toHaveBeenCalled();
+      expect(env.provider.inspect).not.toHaveBeenCalled();
+      expect(env.disconnect).not.toHaveBeenCalled();
+      expect(env.lifecycle.statuses()[0]).toMatchObject({ operation: null, lastError: null });
+    };
+    return { ...env, bindingId: before.id, untouched };
+  }
+
+  it("refuses a Stop before its intent, the link or the provider hears of it", async () => {
+    const env = await imported({ machine: "running" });
+    await expect(env.lifecycle.stopMachine("build")).rejects.toMatchObject(ONLY_DELETED);
+    env.untouched();
+  });
+
+  it("refuses a Stop while a create brings the machine up, leaving that create to finish", async () => {
+    const { lifecycle, provider, store, state, disconnect } = await setup({}, DELETE_ONLY);
+    const coming = resource({ machine: "starting", rawState: "provisioning" });
+    vi.mocked(provider.create).mockImplementationOnce(async (_credentials, request) => {
+      state.machine = { ...coming, labels: request.labels };
+      return state.machine;
+    });
+    let release: () => void = () => {};
+    const held = new Promise<void>((resolve) => (release = resolve));
+    vi.mocked(provider.inspect).mockImplementation(async () => {
+      await held;
+      return state.machine;
+    });
+    await lifecycle.create({
+      accountId: store.accounts()[0]!.id,
+      name: "build",
+      machineType: "default",
+      lifetimeHours: null,
+    });
+    await vi.waitFor(() =>
+      expect(lifecycle.statuses()[0]).toMatchObject({
+        resourceId: "bx_23456789",
+        operation: { kind: "creating" },
+      })
+    );
+    disconnect.mockClear();
+
+    await expect(lifecycle.stopMachine("build")).rejects.toMatchObject(ONLY_DELETED);
+    expect(lifecycle.statuses()[0]?.operation?.kind).toBe("creating");
+    expect(store.bindings()[0]!.intent).not.toBe("stop");
+    expect(disconnect).not.toHaveBeenCalled();
+
+    state.machine = resource({ machine: "running", labels: state.machine.labels });
+    release();
+    await vi.waitFor(() =>
+      expect(lifecycle.statuses()[0]).toMatchObject({ machine: "running", operation: null })
+    );
+  });
+
+  it.each([{ machine: "stopped", rawState: "archived" }, { machine: "running" }] as const)(
+    "refuses a Start of a machine read as %o before reading it again",
+    async (initial) => {
+      const env = await imported(initial);
+      await expect(env.lifecycle.startMachine("build")).rejects.toMatchObject(ONLY_DELETED);
+      env.untouched();
+    }
+  );
+
+  it("refuses a Start before a read could find the disk gone and record that", async () => {
+    const env = await imported({ machine: "stopped", rawState: "archived" });
+    env.state.machine = resource({ machine: "stopped", rawState: "archived", dataExpired: true });
+    await expect(env.lifecycle.startMachine("build")).rejects.toMatchObject(ONLY_DELETED);
+    env.untouched();
+  });
+
+  it("refuses a Bring back's wake before reading the machine, as a refusal it can tell apart", async () => {
+    for (const initial of [
+      { machine: "stopped", rawState: "sleeping", asleep: true },
+      { machine: "running" },
+    ] as const) {
+      const env = await imported(initial);
+      const sent = vi.fn();
+      const woke = env.lifecycle.wakeIfAsleep(
+        "build",
+        env.bindingId,
+        new AbortController().signal,
+        sent
+      );
+      await expect(woke).rejects.toMatchObject(ONLY_DELETED);
+      // What the Bring back's wake reads as no wake at all, never as one that failed.
+      await expect(woke).rejects.toBeInstanceOf(NoStopOrStartError);
+      // A wake for a host the machine isn't on, or one given up, is still nothing to wake.
+      await expect(
+        env.lifecycle.wakeIfAsleep("other", env.bindingId, new AbortController().signal, sent)
+      ).resolves.toBe(false);
+      const gaveUp = new AbortController();
+      gaveUp.abort();
+      await expect(
+        env.lifecycle.wakeIfAsleep("build", env.bindingId, gaveUp.signal, sent)
+      ).resolves.toBe(false);
+      expect(sent).not.toHaveBeenCalled();
+      env.untouched();
+    }
+  });
+
+  it("still retries a create that never made the machine on Start", async () => {
+    const { lifecycle, provider, store } = await setup({}, DELETE_ONLY);
+    vi.mocked(provider.create).mockRejectedValueOnce(
+      new BoatApiError("payment-required", "pay", 402, null, null)
+    );
+    await lifecycle.create({
+      accountId: store.accounts()[0]!.id,
+      name: "build",
+      machineType: "default",
+      lifetimeHours: null,
+    });
+    await vi.waitFor(() => expect(lifecycle.statuses()[0]?.operation).toBeNull());
+    expect(store.bindings()[0]!.resourceId).toBeNull();
+    await lifecycle.startMachine("build");
+    expect(provider.create).toHaveBeenCalledTimes(2);
+    expect(lifecycle.statuses()[0]).toMatchObject({
+      machine: "running",
+      resourceId: "bx_23456789",
+    });
+  });
+
+  it("deletes a confirmed machine as any other", async () => {
+    const env = await imported({ machine: "running" });
+    await env.lifecycle.deleteMachine("build", "bx_23456789");
+    expect(env.provider.delete).toHaveBeenCalledWith(expect.anything(), "bx_23456789");
+    expect(env.hosts).toEqual([]);
+  });
+
+  it("reports no idle stop of its own from this device", async () => {
+    const env = await imported({ machine: "running" });
+    expect(env.lifecycle.statuses()[0]!.linkedIdleStop).toBeNull();
   });
 });
 
@@ -4784,6 +5610,310 @@ describe("CloudHostLifecycle with a provider that takes the key at create and sl
   });
 });
 
+describe("CloudHostLifecycle wake for an explicit Bring back (#18183)", () => {
+  const IDLE: CloudLifetimeModel = { kind: "idle-sleep", idleSeconds: 1800 };
+  const ASLEEP: Partial<ProviderResource> = {
+    machine: "stopped",
+    rawState: "sleeping",
+    asleep: true,
+  };
+
+  async function imported(initial: Partial<ProviderResource>) {
+    const env = await setup(initial, { lifetime: IDLE });
+    await env.lifecycle.importMachine({
+      accountId: env.account.id,
+      resourceId: "bx_23456789",
+      name: "build",
+    });
+    return { ...env, bindingId: env.store.bindings()[0]!.id };
+  }
+
+  it("starts a machine its provider says is asleep, and settles once it runs", async () => {
+    const env = await imported(ASLEEP);
+    const sent = vi.fn();
+    const woke = env.lifecycle.wakeIfAsleep(
+      "build",
+      env.bindingId,
+      new AbortController().signal,
+      sent
+    );
+    await expect(woke).resolves.toBe(true);
+    expect(env.provider.start).toHaveBeenCalledTimes(1);
+    expect(sent).toHaveBeenCalledTimes(1);
+    expect(env.lifecycle.statuses()[0]).toMatchObject({ machine: "running", operation: null });
+    expect(env.store.bindings()[0]!.intent).toBe("run");
+    // The dial that follows resolves access to the running machine.
+    await expect(env.lifecycle.ensureAccess(env.bindingId)).resolves.toBeDefined();
+  });
+
+  it("reads the machine afresh, so one that fell asleep since a look found it running is started", async () => {
+    let now = 1_000_000;
+    const env = await setup({ machine: "running" }, { lifetime: IDLE, now: () => now });
+    await env.lifecycle.importMachine({
+      accountId: env.account.id,
+      resourceId: "bx_23456789",
+      name: "build",
+    });
+    env.state.machine = resource(ASLEEP);
+    now += 1_000;
+    const bindingId = env.store.bindings()[0]!.id;
+    await expect(
+      env.lifecycle.wakeIfAsleep("build", bindingId, new AbortController().signal, () => {})
+    ).resolves.toBe(true);
+    expect(env.provider.start).toHaveBeenCalledTimes(1);
+  });
+
+  it("leaves a running machine, and one stopped rather than asleep, as they are", async () => {
+    for (const initial of [
+      { machine: "running" },
+      { machine: "stopped", rawState: "stopped" },
+    ] as const) {
+      const env = await imported(initial);
+      const sent = vi.fn();
+      await expect(
+        env.lifecycle.wakeIfAsleep("build", env.bindingId, new AbortController().signal, sent)
+      ).resolves.toBe(false);
+      expect(env.provider.start).not.toHaveBeenCalled();
+      expect(sent).not.toHaveBeenCalled();
+    }
+  });
+
+  it("never wakes a machine a person stopped, a host it doesn't belong to, or once the caller gave up", async () => {
+    const env = await imported(ASLEEP);
+    const signal = new AbortController().signal;
+    env.store.updateBinding(env.bindingId, (current) => ({ ...current, intent: "stop" }));
+    await expect(
+      env.lifecycle.wakeIfAsleep("build", env.bindingId, signal, () => {})
+    ).resolves.toBe(false);
+    env.store.updateBinding(env.bindingId, (current) => ({ ...current, intent: null }));
+    await expect(
+      env.lifecycle.wakeIfAsleep("other", env.bindingId, signal, () => {})
+    ).resolves.toBe(false);
+    const gaveUp = new AbortController();
+    gaveUp.abort();
+    await expect(
+      env.lifecycle.wakeIfAsleep("build", env.bindingId, gaveUp.signal, () => {})
+    ).resolves.toBe(false);
+    expect(env.provider.start).not.toHaveBeenCalled();
+  });
+
+  it("starts nothing when the machine's newest read, inside the start, no longer says asleep", async () => {
+    const env = await imported(ASLEEP);
+    vi.mocked(env.provider.inspect)
+      .mockImplementationOnce(async () => resource(ASLEEP))
+      .mockImplementationOnce(async () => resource({ machine: "stopped", rawState: "stopped" }));
+    await expect(
+      env.lifecycle.wakeIfAsleep("build", env.bindingId, new AbortController().signal, () => {})
+    ).resolves.toBe(false);
+    expect(env.provider.start).not.toHaveBeenCalled();
+    expect(env.lifecycle.statuses()[0]!.operation).toBeNull();
+  });
+
+  it("sends nothing when a person's Start and then their Stop come while the wake reads", async () => {
+    const env = await imported(ASLEEP);
+    const inspect = vi.mocked(env.provider.inspect);
+    let answer!: (resource: ProviderResource) => void;
+    inspect
+      .mockImplementationOnce(async () => resource(ASLEEP))
+      .mockImplementationOnce(
+        () =>
+          new Promise<ProviderResource>((resolve) => {
+            answer = resolve;
+          })
+      );
+    const calls = inspect.mock.calls.length;
+    const woke = env.lifecycle.wakeIfAsleep(
+      "build",
+      env.bindingId,
+      new AbortController().signal,
+      () => {}
+    );
+    await vi.waitFor(() => expect(inspect.mock.calls.length).toBe(calls + 2));
+    const starting = env.lifecycle.startMachine("build");
+    const stopping = env.lifecycle.stopMachine("build");
+    answer(resource(ASLEEP));
+    await expect(woke).resolves.toBe(false);
+    await starting.catch(() => {});
+    await stopping;
+    expect(env.provider.start).not.toHaveBeenCalled();
+    expect(env.store.bindings()[0]!.intent).toBe("stop");
+  });
+
+  it("puts a person's Start after a Stop that already ended the wake, not into the wake", async () => {
+    const env = await imported(ASLEEP);
+    const inspect = vi.mocked(env.provider.inspect);
+    let answer!: (resource: ProviderResource) => void;
+    inspect
+      .mockImplementationOnce(async () => resource(ASLEEP))
+      .mockImplementationOnce(
+        () =>
+          new Promise<ProviderResource>((resolve) => {
+            answer = resolve;
+          })
+      );
+    const calls = inspect.mock.calls.length;
+    const woke = env.lifecycle.wakeIfAsleep(
+      "build",
+      env.bindingId,
+      new AbortController().signal,
+      () => {}
+    );
+    await vi.waitFor(() => expect(inspect.mock.calls.length).toBe(calls + 2));
+    const stopping = env.lifecycle.stopMachine("build");
+    const starting = env.lifecycle.startMachine("build");
+    answer(resource(ASLEEP));
+    await expect(woke).resolves.toBe(false);
+    await stopping;
+    // Refused in so many words, never answered as done with nothing sent.
+    await expect(starting).rejects.toThrow(/stopping/);
+    expect(env.provider.start).not.toHaveBeenCalled();
+    expect(env.store.bindings()[0]!.intent).toBe("stop");
+  });
+
+  it("never calls a person's Start that joined the wake the wake's own start", async () => {
+    const env = await imported(ASLEEP);
+    const inspect = vi.mocked(env.provider.inspect);
+    let answer!: (resource: ProviderResource) => void;
+    inspect
+      .mockImplementationOnce(async () => resource(ASLEEP))
+      .mockImplementationOnce(
+        () =>
+          new Promise<ProviderResource>((resolve) => {
+            answer = resolve;
+          })
+      );
+    const calls = inspect.mock.calls.length;
+    const sent = vi.fn();
+    const woke = env.lifecycle.wakeIfAsleep(
+      "build",
+      env.bindingId,
+      new AbortController().signal,
+      sent
+    );
+    await vi.waitFor(() => expect(inspect.mock.calls.length).toBe(calls + 2));
+    const starting = env.lifecycle.startMachine("build");
+    // Stopped rather than asleep by now: no wake would start it, the person's Start does.
+    answer(resource({ machine: "stopped", rawState: "stopped" }));
+    await expect(woke).resolves.toBe(false);
+    await starting;
+    expect(env.provider.start).toHaveBeenCalledTimes(1);
+    expect(sent).not.toHaveBeenCalled();
+    expect(env.lifecycle.statuses()[0]!.machine).toBe("running");
+  });
+
+  it("hears the start sent only once the provider took it", async () => {
+    const env = await imported(ASLEEP);
+    let take!: () => void;
+    vi.mocked(env.provider.start).mockImplementationOnce(
+      () =>
+        new Promise<ProviderResource>((resolve) => {
+          take = () => {
+            env.state.machine = resource({ machine: "running" });
+            resolve(resource({ machine: "starting", rawState: "provisioning" }));
+          };
+        })
+    );
+    const sent = vi.fn();
+    const woke = env.lifecycle.wakeIfAsleep(
+      "build",
+      env.bindingId,
+      new AbortController().signal,
+      sent
+    );
+    await vi.waitFor(() => expect(env.provider.start).toHaveBeenCalledTimes(1));
+    expect(sent).not.toHaveBeenCalled();
+    take();
+    await expect(woke).resolves.toBe(true);
+    expect(sent).toHaveBeenCalledTimes(1);
+  });
+
+  it("still starts the machine for a person's Start that came while a wake gave up", async () => {
+    const env = await imported(ASLEEP);
+    const inspect = vi.mocked(env.provider.inspect);
+    let answer!: (resource: ProviderResource) => void;
+    inspect
+      .mockImplementationOnce(async () => resource(ASLEEP))
+      .mockImplementationOnce(
+        () =>
+          new Promise<ProviderResource>((resolve) => {
+            answer = resolve;
+          })
+      );
+    const calls = inspect.mock.calls.length;
+    const bringBack = new AbortController();
+    const woke = env.lifecycle.wakeIfAsleep("build", env.bindingId, bringBack.signal, () => {});
+    await vi.waitFor(() => expect(inspect.mock.calls.length).toBe(calls + 2));
+    const starting = env.lifecycle.startMachine("build");
+    // The Bring back ends before the wake decides: the wake sends nothing, the person's Start does.
+    bringBack.abort();
+    await expect(woke).resolves.toBe(false);
+    answer(resource(ASLEEP));
+    await starting;
+    expect(env.provider.start).toHaveBeenCalledTimes(1);
+    expect(env.lifecycle.statuses()[0]!.machine).toBe("running");
+  });
+
+  it("sends no start when a person's Stop comes while the wake reads the machine", async () => {
+    const env = await imported(ASLEEP);
+    const inspect = vi.mocked(env.provider.inspect);
+    // The wake's own look answers at once; the start's look inside the operation waits.
+    let answer!: (resource: ProviderResource) => void;
+    inspect
+      .mockImplementationOnce(async () => resource(ASLEEP))
+      .mockImplementationOnce(
+        () =>
+          new Promise<ProviderResource>((resolve) => {
+            answer = resolve;
+          })
+      );
+    const calls = inspect.mock.calls.length;
+    const sent = vi.fn();
+    const woke = env.lifecycle.wakeIfAsleep(
+      "build",
+      env.bindingId,
+      new AbortController().signal,
+      sent
+    );
+    await vi.waitFor(() => expect(inspect.mock.calls.length).toBe(calls + 2));
+    const stopping = env.lifecycle.stopMachine("build");
+    answer(resource(ASLEEP));
+    await expect(woke).resolves.toBe(false);
+    await stopping;
+    expect(env.provider.start).not.toHaveBeenCalled();
+    expect(sent).not.toHaveBeenCalled();
+    expect(env.store.bindings()[0]!.intent).toBe("stop");
+  });
+
+  it("follows a start already under way without calling it its own", async () => {
+    const env = await imported(ASLEEP);
+    const starting = env.lifecycle.startMachine("build");
+    const sent = vi.fn();
+    await expect(
+      env.lifecycle.wakeIfAsleep("build", env.bindingId, new AbortController().signal, sent)
+    ).resolves.toBe(false);
+    // Settled only once that start has the machine running, so the dial that follows finds it up.
+    expect(env.lifecycle.statuses()[0]!.machine).toBe("running");
+    await starting;
+    expect(env.provider.start).toHaveBeenCalledTimes(1);
+    expect(sent).not.toHaveBeenCalled();
+  });
+
+  it("says why when the provider can't be asked, and leaves a background dial read-only", async () => {
+    const env = await imported(ASLEEP);
+    vi.mocked(env.provider.inspect).mockRejectedValueOnce(
+      new BoatApiError("network", "lost", null, null, null)
+    );
+    await expect(
+      env.lifecycle.wakeIfAsleep("build", env.bindingId, new AbortController().signal, () => {})
+    ).rejects.toBeInstanceOf(AppError);
+    // A dial alone never starts it.
+    await expect(env.lifecycle.ensureAccess(env.bindingId)).rejects.toBeInstanceOf(
+      UnusableConnectionError
+    );
+    expect(env.provider.start).not.toHaveBeenCalled();
+  });
+});
+
 describe("CloudHostLifecycle with its worktree's delete (#17360)", () => {
   const ROOT = "/Users/me/code/app-worktrees/feature-login";
   const MARK: CloudHostCreatedFor = {
@@ -4795,11 +5925,14 @@ describe("CloudHostLifecycle with its worktree's delete (#17360)", () => {
     hostName: null,
   };
   const WORKTREE = { hostId: null, projectId: MARK.projectId, worktreeId: ROOT };
-  const request = (accountId: string): CloudHostCreateRequest => ({
+  const request = (
+    accountId: string,
+    lifetimeHours: number | null = 2
+  ): CloudHostCreateRequest => ({
     accountId,
     name: "build",
     machineType: "default",
-    lifetimeHours: 2,
+    lifetimeHours,
   });
   const choose = (choice: "stop" | "delete") => [
     { hostId: "build", resourceId: "bx_23456789", choice },
@@ -4813,7 +5946,8 @@ describe("CloudHostLifecycle with its worktree's delete (#17360)", () => {
     const gone = { value: true as boolean | null };
     const worktreeGone = vi.fn(async (_path: string): Promise<boolean | null> => gone.value);
     const ctx = await setup({}, { worktreeGone, ...options });
-    await ctx.lifecycle.create(request(ctx.account.id), mark);
+    const lifetimeHours = options.lifetime?.kind === "none" ? null : 2;
+    await ctx.lifecycle.create(request(ctx.account.id, lifetimeHours), mark);
     await vi.waitFor(() =>
       expect(ctx.lifecycle.statuses()[0]).toMatchObject({ machine: "running", operation: null })
     );
@@ -5074,6 +6208,25 @@ describe("CloudHostLifecycle with its worktree's delete (#17360)", () => {
     supported.mockRestore();
     lifecycle.providersChanged();
     await vi.waitFor(() => expect(provider.delete).toHaveBeenCalledTimes(1));
+  });
+
+  it("never lets an explicit Bring back wake a machine whose worktree's cleanup is due (#18183)", async () => {
+    const { lifecycle, provider, store, state, accounts } = await marked();
+    state.machine = resource({ machine: "stopped", rawState: "sleeping", asleep: true });
+    await lifecycle.refresh("build");
+    lifecycle.prepareWorktreeCleanup(WORKTREE, choose("stop"));
+    // Its provider is away as the cleanup comes due, so it waits, due, to run.
+    const unavailable = vi
+      .spyOn(accounts, "providerUnavailable")
+      .mockReturnValue("Its plugin is disabled");
+    await lifecycle.settleWorktreeCleanup(WORKTREE, true);
+    unavailable.mockRestore();
+    expect(cleanupOf(store)).toMatchObject({ phase: "due" });
+    const bindingId = store.bindings()[0]!.id;
+    await expect(
+      lifecycle.wakeIfAsleep("build", bindingId, new AbortController().signal, () => {})
+    ).resolves.toBe(false);
+    expect(provider.start).not.toHaveBeenCalled();
   });
 
   it("ends a start under way before its stop, so the machine doesn't come back up", async () => {
@@ -5339,6 +6492,112 @@ describe("CloudHostLifecycle with its worktree's delete (#17360)", () => {
     expect(provider.delete).toHaveBeenCalledTimes(1);
     lifecycle.dispose();
     expect(stopListening).toHaveBeenCalled();
+  });
+
+  it("refuses a stop for a machine that can only be deleted, writing nothing, and still keeps or deletes it (#18228)", async () => {
+    const { lifecycle, provider, store, hosts, backend } = await marked(MARK, DELETE_ONLY);
+    const writes = vi.spyOn(backend, "set");
+    // Refused whether or not an earlier attempt already chose for the machine.
+    expect(
+      thrownBy(() => lifecycle.prepareWorktreeCleanup(WORKTREE, choose("stop")))
+    ).toMatchObject(ONLY_DELETED);
+    expect(writes).not.toHaveBeenCalled();
+    lifecycle.prepareWorktreeCleanup(WORKTREE, choose("delete"));
+    const chosen = cleanupOf(store);
+    writes.mockClear();
+    expect(
+      thrownBy(() => lifecycle.prepareWorktreeCleanup(WORKTREE, choose("stop")))
+    ).toMatchObject(ONLY_DELETED);
+    expect(writes).not.toHaveBeenCalled();
+    expect(cleanupOf(store)).toEqual(chosen);
+
+    lifecycle.prepareWorktreeCleanup(WORKTREE, []);
+    expect(cleanupOf(store)).toBeNull();
+    expect(await lifecycle.settleWorktreeCleanup(WORKTREE, true)).toEqual([]);
+    expect(provider.delete).not.toHaveBeenCalled();
+    lifecycle.prepareWorktreeCleanup(WORKTREE, choose("delete"));
+    expect(await lifecycle.settleWorktreeCleanup(WORKTREE, true)).toEqual([
+      { hostId: "build", machineName: "build", choice: "delete", error: null },
+    ]);
+    expect(provider.delete).toHaveBeenCalledWith(expect.anything(), "bx_23456789");
+    expect(hosts).toEqual([]);
+  });
+
+  /** A machine that can only be deleted, with a stop chosen for it as a provider that had one left it. */
+  async function savedStop(phase: "due" | "waiting") {
+    const env = await marked(MARK, DELETE_ONLY);
+    env.store.updateBinding(env.store.bindings()[0]!.id, (current) => ({
+      ...current,
+      worktreeCleanup: {
+        attemptId: "attempt-1",
+        mutationId: null,
+        choice: "stop",
+        resourceId: "bx_23456789",
+        worktree: WORKTREE,
+        phase,
+        error: null,
+        requestedAt: 0,
+      },
+    }));
+    const intent = env.store.bindings()[0]!.intent;
+    // Every account service's, so a lifecycle built by a restart is watched too.
+    const credentials = vi.spyOn(CloudAccountService.prototype, "credentials");
+    onTestFinished(() => credentials.mockRestore());
+    const writes = vi.spyOn(env.backend, "set");
+    vi.mocked(env.provider.inspect).mockClear();
+    env.disconnect.mockClear();
+    env.worktreeGone.mockClear();
+    /** The choice failed as it stood, saying why, and nothing else was done to the machine. */
+    const refused = (store: CloudHostStore) => {
+      expect(cleanupOf(store)).toMatchObject({
+        phase: "failed",
+        attemptId: "attempt-1",
+        error: { code: "unsupported", message: expect.stringMatching(/only be deleted/) },
+      });
+      // Written once, straight to failed: never first marked due as one to carry out.
+      expect(cleanupPhases(writes)).toEqual(["failed"]);
+      expect(store.bindings()[0]!.intent).toBe(intent);
+      expect(credentials).not.toHaveBeenCalled();
+      expect(env.provider.inspect).not.toHaveBeenCalled();
+      expect(env.disconnect).not.toHaveBeenCalled();
+      expect(env.hosts.map((host) => host.id)).toEqual(["build"]);
+    };
+    return { ...env, writes, refused };
+  }
+
+  it.each(["due", "waiting"] as const)(
+    "fails a stop chosen %s before its provider had none when Daintree starts again, touching nothing (#18228)",
+    async (phase) => {
+      const env = await savedStop(phase);
+      const next = env.restart(env.lifecycle);
+      onTestFinished(() => next.lifecycle.dispose());
+      await vi.waitFor(() => expect(cleanupOf(next.store)).toMatchObject({ phase: "failed" }));
+      env.refused(next.store);
+      expect(next.lifecycle.statuses()[0]).toMatchObject({ machine: "running", operation: null });
+
+      // Retry refuses before it does anything; Keep leaves the machine running as it is.
+      env.writes.mockClear();
+      await expect(next.lifecycle.retryWorktreeCleanup("build")).rejects.toMatchObject(
+        ONLY_DELETED
+      );
+      expect(env.writes).not.toHaveBeenCalled();
+      next.lifecycle.dismissWorktreeCleanup("build");
+      expect(cleanupOf(next.store)).toBeNull();
+    }
+  );
+
+  it("fails a waiting stop when its worktree's delete settles, and Retry refuses before looking (#18228)", async () => {
+    const env = await savedStop("waiting");
+    await expect(env.lifecycle.retryWorktreeCleanup("build")).rejects.toMatchObject(ONLY_DELETED);
+    expect(env.worktreeGone).not.toHaveBeenCalled();
+    expect(env.writes).not.toHaveBeenCalled();
+
+    const [outcome] = await env.lifecycle.settleWorktreeCleanup(WORKTREE, true);
+    expect(outcome).toMatchObject({
+      choice: "stop",
+      error: expect.stringMatching(/only be deleted/),
+    });
+    env.refused(env.store);
   });
 });
 

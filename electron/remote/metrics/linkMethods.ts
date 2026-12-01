@@ -8,6 +8,8 @@ export const MAX_FLEET_TARGETS = 500;
 export const MAX_HOST_WORKTREES = 2000;
 /** One worktree's agents: more than any pane grid holds. */
 export const MAX_WORKTREE_RUNS = 64;
+/** Open projects a host says it couldn't read: more than any host keeps open. */
+export const MAX_UNREAD_PROJECTS = 256;
 export const MAX_FLEET_SUBMIT_CHARS = 1024 * 1024;
 
 /**
@@ -46,6 +48,12 @@ export const MetricsLinkMethod = {
   SUBMIT_FLEET: "fleet.submit",
   /** Shell → Host: every worktree of the host's open projects. */
   LIST_WORKTREES: "host.list-worktrees",
+  /**
+   * Shell → Host: `LIST_WORKTREES` with the open projects whose worktrees the
+   * host couldn't read, and the agents it observes there. A host from before it
+   * existed refuses it, and the Shell falls back to `LIST_WORKTREES`.
+   */
+  LIST_WORKTREE_REPORT: "host.list-worktree-report",
   /**
    * Host → Shell: what `LIST_WORKTREES` would answer has changed. Carries
    * nothing; a Shell showing this host's worktrees asks again. A Shell from
@@ -126,7 +134,12 @@ export const AgentWaitingPayloadSchema = z
     agentIncarnation: generation.nullable(),
     /** A reason a later host adds is read as unknown, never refused. */
     waitingReason: z.enum(["prompt", "question", "approval", "error"]).nullable().catch(null),
-    /** It was already waiting, and only its reason changed. */
+    /**
+     * Which selector an approval wait shows, when its screen named it (#18170).
+     * Absent from an older host, and a kind a later host adds is read as absent.
+     */
+    approvalKind: z.literal("trust").optional().catch(undefined),
+    /** It was already waiting, and only its reason or its kind changed. */
     refined: z.boolean(),
     /** When the transition was seen, by the host's own clock. */
     seenAt: z.number().finite(),
@@ -231,6 +244,35 @@ export const WorktreeListSchema = z
       .strip()
   )
   .max(MAX_HOST_WORKTREES);
+
+export const WorktreeReportSchema = z
+  .object({
+    entries: WorktreeListSchema,
+    unread: z
+      .array(
+        z
+          .object({
+            projectId: id,
+            projectName: name,
+            observed: z
+              .array(
+                z
+                  .object({
+                    band: z.enum(FLEET_BANDS),
+                    count: z.number().int().min(1).max(1_000_000),
+                  })
+                  .strip()
+              )
+              .max(FLEET_BANDS.length)
+              // One count per band, as the host sends them, so a sum never counts a band twice.
+              .refine((counts) => new Set(counts.map((c) => c.band)).size === counts.length),
+            reason: z.enum(["failed", "not-loaded"]).optional(),
+          })
+          .strip()
+      )
+      .max(MAX_UNREAD_PROJECTS),
+  })
+  .strip();
 
 /** Bounds on a restart-impact answer: a list for a person to read, not an inventory. */
 export const MAX_RESTART_PROJECTS = 200;

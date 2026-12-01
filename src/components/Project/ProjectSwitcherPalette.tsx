@@ -46,6 +46,18 @@ import {
   type OtherHostOption,
 } from "@/components/Hosts/OtherHostsSection";
 import { isNewWindowClick } from "@/components/Hosts/hostSwitching";
+import { useProjectGroupsStore } from "@/store/projectGroupsStore";
+import { useProjectStore } from "@/store/projectStore";
+import { groupBandKey } from "@/lib/projectGroupBands";
+import type { ProjectGroup } from "@shared/types/project";
+import {
+  HIDDEN_GROUPS_BAND_KEY,
+  HIDDEN_GROUPS_BAND_OPTION_ID,
+  HIDDEN_GROUPS_LIST_ID,
+  HiddenGroupsSection,
+  hiddenGroupOptionId,
+  isHiddenGroupsCollapsed,
+} from "./ProjectSwitcherHiddenGroups";
 import {
   getOtherHostEnterHint,
   getProjectSwitcherEnterHint,
@@ -442,7 +454,8 @@ type CursorStop =
   | { key: string; kind: "band"; bandKey: string; section: string }
   | { key: string; kind: "scratch"; scratch: SearchableScratch; section: string }
   | { key: string; kind: "scratch-create"; section: string }
-  | { key: string; kind: "host"; option: OtherHostOption; section: string };
+  | { key: string; kind: "host"; option: OtherHostOption; section: string }
+  | { key: string; kind: "hidden-group"; group: ProjectGroup; section: string };
 
 /** The Other hosts band's key in the persisted fold map, like Scratch's. */
 const OTHER_HOSTS_BAND_KEY = "other-hosts";
@@ -453,6 +466,13 @@ interface CursorClaim {
   key: string;
   /** Placed for an empty result list rather than moved to; local results take it back. */
   auto?: boolean;
+  /**
+   * Where the cursor sits while `key` names nothing on screen. Showing a hidden
+   * group claims its band, which a push still in flight can take away again for
+   * a moment; the cursor waits on the group's Hidden groups row meanwhile
+   * rather than falling back to a workspace the next Enter would open.
+   */
+  fallback?: string;
 }
 
 /** A claim the next render resolves to the first stop of a band just unfolded. */
@@ -631,6 +651,23 @@ function ProjectPaletteInner({
     : (scratchResults ?? []);
   const liftedScratchCount = lifted ? lifted.liftedIds.size : 0;
 
+  // Browse only: a search ranks workspaces, and a hidden group holds none. A
+  // hidden group that holds any project — filed in ahead of the host's push
+  // that clears the flag, or archived — is drawn as a group again, the way
+  // `buildBrowseBands` draws it, not listed here.
+  const projectGroups = useProjectGroupsStore((state) => state.groups);
+  const setGroupHidden = useProjectGroupsStore((state) => state.setGroupHidden);
+  const registeredProjects = useProjectStore((state) => state.projects);
+  const hiddenGroups = isRankedSearch
+    ? []
+    : projectGroups.filter(
+        (group) =>
+          group.hidden &&
+          !registeredProjects.some((project) => project.groupId === group.id) &&
+          !viewBands?.some((band) => band.key === groupBandKey(group.id))
+      );
+  const hiddenGroupsCollapsed = isHiddenGroupsCollapsed(collapsedBands[HIDDEN_GROUPS_BAND_KEY]);
+
   // Every stop, in drawn order, read off the same band layout the list renders
   // (`deriveBrowseSections`), so the two cannot disagree about what is on
   // screen — not even for the commit a search trails its query by (#11071).
@@ -704,6 +741,25 @@ function ProjectPaletteInner({
       }
     }
   }
+  if (hiddenGroups.length > 0) {
+    if (hiddenGroupsCollapsed) {
+      stops.push({
+        key: `band:${HIDDEN_GROUPS_BAND_KEY}`,
+        kind: "band",
+        bandKey: HIDDEN_GROUPS_BAND_KEY,
+        section: HIDDEN_GROUPS_BAND_KEY,
+      });
+    } else {
+      for (const group of hiddenGroups) {
+        stops.push({
+          key: `hidden-group:${group.id}`,
+          kind: "hidden-group",
+          group,
+          section: HIDDEN_GROUPS_BAND_KEY,
+        });
+      }
+    }
+  }
 
   // The hook owns the selection among `results`; anything else the cursor sits
   // on is a claim held here, by key rather than position — hosts connect and
@@ -721,12 +777,16 @@ function ProjectPaletteInner({
     return stops.findIndex((stop) => stop.section === section);
   };
   const claimLive = claim !== null && claim.query === query && !(claim.auto && results.length > 0);
-  const claimedIndex =
+  const primaryClaimIndex =
     claim === null || !claimLive
       ? -1
       : claim.key.startsWith(FIRST_OF_PREFIX)
         ? firstStopOf(claim.key.slice(FIRST_OF_PREFIX.length))
         : stops.findIndex((stop) => stop.key === claim.key);
+  const claimedIndex =
+    primaryClaimIndex >= 0 || !claimLive || claim?.fallback === undefined
+      ? primaryClaimIndex
+      : stops.findIndex((stop) => stop.key === claim.fallback);
   // Nothing local matched: the first project another host offers is what Enter
   // opens, the way the first result is when there are results. A search that
   // named only a host lands on that host's own row instead.
@@ -741,8 +801,10 @@ function ProjectPaletteInner({
   const firstScratch = stops.findIndex(
     (stop) => stop.kind === "scratch" || stop.kind === "scratch-create"
   );
+  // Hidden groups don't count: they hold nothing Enter could open.
   const defaultIndex =
-    viewResults.length > 0 || stops.some((stop) => stop.kind === "band")
+    viewResults.length > 0 ||
+    stops.some((stop) => stop.kind === "band" && stop.bandKey !== HIDDEN_GROUPS_BAND_KEY)
       ? -1
       : firstScratch >= 0
         ? firstScratch
@@ -799,14 +861,14 @@ function ProjectPaletteInner({
   // An unfold's "first row" is resolved once and then held by key, so a row
   // that arrives above it afterwards can't take Enter from the one landed on.
   const resolvedFirstKey =
-    claim !== null && claim.key.startsWith(FIRST_OF_PREFIX) && claimedIndex >= 0
-      ? stops[claimedIndex]!.key
+    claim !== null && claim.key.startsWith(FIRST_OF_PREFIX) && primaryClaimIndex >= 0
+      ? stops[primaryClaimIndex]!.key
       : null;
   useEffect(() => {
     if (resolvedFirstKey === null) return;
     setClaim((prev) =>
       prev !== null && prev.key.startsWith(FIRST_OF_PREFIX)
-        ? { query: prev.query, key: resolvedFirstKey }
+        ? { query: prev.query, key: resolvedFirstKey, fallback: prev.fallback }
         : prev
     );
   }, [resolvedFirstKey]);
@@ -897,6 +959,7 @@ function ProjectPaletteInner({
       return PROJECT_SWITCHER_SCRATCH_BAND_KEY;
     }
     if (stop.kind === "host") return OTHER_HOSTS_BAND_KEY;
+    if (stop.kind === "hidden-group") return HIDDEN_GROUPS_BAND_KEY;
     if (stop.kind === "band" && !isFoldedBand(stop.bandKey)) return stop.bandKey;
     if (stop.kind === "row" && viewBands?.some((band) => band.key === stop.section)) {
       return stop.section;
@@ -908,7 +971,9 @@ function ProjectPaletteInner({
       ? scratchCollapsed
       : bandKey === OTHER_HOSTS_BAND_KEY
         ? hostsCollapsed
-        : (viewBands?.find((band) => band.key === bandKey)?.collapsed ?? false);
+        : bandKey === HIDDEN_GROUPS_BAND_KEY
+          ? hiddenGroupsCollapsed
+          : (viewBands?.find((band) => band.key === bandKey)?.collapsed ?? false);
   const fold = (bandKey: string) => {
     setBandCollapsed(bandKey, true);
     setClaim({ query, key: `band:${bandKey}` });
@@ -935,6 +1000,21 @@ function ProjectPaletteInner({
     setClaim({ query, key: `${FIRST_OF_PREFIX}${bandKey}` });
   };
 
+  // The cursor follows the group back to its own band: to its header while it
+  // is empty, or to its first row if a project landed in it meanwhile.
+  // The fallback lasts only while this Show is in flight: kept past it, a
+  // later Hide from another window would pull the cursor back onto the row,
+  // and the next Enter would undo that Hide.
+  const showGroup = (groupId: string) => {
+    const fallback = `hidden-group:${groupId}`;
+    void setGroupHidden(groupId, false).finally(() =>
+      setClaim((prev) =>
+        prev?.fallback === fallback ? { query: prev.query, key: prev.key, auto: prev.auto } : prev
+      )
+    );
+    setClaim({ query, key: `${FIRST_OF_PREFIX}${groupBandKey(groupId)}`, fallback });
+  };
+
   const activeHostOption = cursor?.kind === "host" ? cursor.option : undefined;
   const activeDescendant: string | undefined = !cursor
     ? undefined
@@ -943,12 +1023,16 @@ function ProjectPaletteInner({
       : cursor.kind === "band"
         ? cursor.bandKey === OTHER_HOSTS_BAND_KEY
           ? OTHER_HOSTS_BAND_OPTION_ID
-          : bandOptionId(cursor.bandKey)
-        : cursor.kind === "scratch"
-          ? scratchOptionId(cursor.scratch.id)
-          : cursor.kind === "scratch-create"
-            ? SCRATCH_CREATE_OPTION_ID
-            : otherHostOptionId(cursor.option);
+          : cursor.bandKey === HIDDEN_GROUPS_BAND_KEY
+            ? HIDDEN_GROUPS_BAND_OPTION_ID
+            : bandOptionId(cursor.bandKey)
+        : cursor.kind === "hidden-group"
+          ? hiddenGroupOptionId(cursor.group.id)
+          : cursor.kind === "scratch"
+            ? scratchOptionId(cursor.scratch.id)
+            : cursor.kind === "scratch-create"
+              ? SCRATCH_CREATE_OPTION_ID
+              : otherHostOptionId(cursor.option);
   const resultsCursor = cursor?.kind === "row" ? viewResults.indexOf(cursor.row) : -1;
   const [createRequest, setCreateRequest] = useState(0);
 
@@ -1111,6 +1195,8 @@ function ProjectPaletteInner({
           // A folded header unfolds; an open empty one is only there to fold.
           if (isFoldedBand(cursor.bandKey)) unfold(cursor.bandKey);
           else fold(cursor.bandKey);
+        } else if (cursor.kind === "hidden-group") {
+          showGroup(cursor.group.id);
         } else if (cursor.kind === "scratch-create") {
           setCreateRequest((count) => count + 1);
         } else if (cursor.kind === "scratch") {
@@ -1219,6 +1305,7 @@ function ProjectPaletteInner({
     "project-list",
     ...(scratchInBrowse ? [SCRATCH_LIST_ID] : []),
     ...(hostGroups.length > 0 ? [OTHER_HOSTS_LIST_ID] : []),
+    ...(hiddenGroups.length > 0 ? [HIDDEN_GROUPS_LIST_ID] : []),
   ].join(" ");
 
   return (
@@ -1436,6 +1523,21 @@ function ProjectPaletteInner({
             )
           }
         />
+        {hiddenGroups.length > 0 && (
+          <>
+            <AppPaletteDialog.Divider />
+            <HiddenGroupsSection
+              groups={hiddenGroups}
+              collapsed={hiddenGroupsCollapsed}
+              onToggleCollapsed={() => toggleBand(HIDDEN_GROUPS_BAND_KEY, !hiddenGroupsCollapsed)}
+              cursorOnBand={cursor?.kind === "band" && cursor.bandKey === HIDDEN_GROUPS_BAND_KEY}
+              cursorGroupId={cursor?.kind === "hidden-group" ? cursor.group.id : null}
+              onHoverBand={() => setClaim({ query, key: `band:${HIDDEN_GROUPS_BAND_KEY}` })}
+              onHoverGroup={(groupId) => setClaim({ query, key: `hidden-group:${groupId}` })}
+              onShowGroup={showGroup}
+            />
+          </>
+        )}
       </AppPaletteDialog.Body>
 
       {hasProjectCommands && (
@@ -1459,7 +1561,9 @@ function ProjectPaletteInner({
               ? { keys: "Enter", label: isFoldedBand(cursor.bandKey) ? "to expand" : "to collapse" }
               : cursor?.kind === "scratch-create"
                 ? { keys: "Enter", label: "to create" }
-                : undefined
+                : cursor?.kind === "hidden-group"
+                  ? { keys: "Enter", label: "to show" }
+                  : undefined
           }
           canOpenWindow={onSelectNewWindow !== undefined}
           nowMs={footerClock}

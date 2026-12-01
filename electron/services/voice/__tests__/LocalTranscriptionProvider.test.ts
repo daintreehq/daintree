@@ -288,10 +288,10 @@ describe("LocalTranscriptionProvider", () => {
   });
 
   it("gives up on a loaded model that never begins the session, and replaces it", async () => {
+    vi.useFakeTimers();
     const h = harness();
     const started = h.provider.start(SETTINGS, "voice-1");
     await h.loaded();
-    vi.useFakeTimers();
     await vi.advanceTimersByTimeAsync(LOCAL_START_TIMEOUT_MS);
     expect(await started).toMatchObject({ ok: false });
     expect(h.leases[0].abandoned).toBe(true);

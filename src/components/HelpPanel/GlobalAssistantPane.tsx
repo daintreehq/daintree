@@ -1,11 +1,22 @@
-import { useEffect, useId, useRef, useState, useSyncExternalStore } from "react";
+import { lazy, Suspense, useEffect, useId, useRef, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
-import { ArrowLeftRight, CircleHelp, CircleStop, Ellipsis, Eraser, Globe } from "lucide-react";
+import {
+  ArrowLeftRight,
+  CircleHelp,
+  CircleStop,
+  Copy,
+  Ellipsis,
+  Eraser,
+  Globe,
+  History,
+} from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { copyTerminalId, terminalIdTail } from "@/lib/terminalIdCopy";
 import { Callout } from "@/components/ui/Callout";
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 import {
   DropdownMenu,
+  DropdownMenuCheckboxItem,
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuMeta,
@@ -17,7 +28,9 @@ import { getAgentConfig } from "@/config/agents";
 import { getViewHostId } from "@/hooks/useHostConnection";
 import { isProjectViewCached, subscribeProjectViewLifecycle } from "@/lib/viewCacheState";
 import { useCanopyStore } from "@/store/canopyStore";
+import { stageGlobalAssistantResume } from "@/store/globalAssistantResumeConfirmStore";
 import { useHelpPanelStore } from "@/store/helpPanelStore";
+import { usePaletteStore } from "@/store/paletteStore";
 import { useEscapeStack } from "@/hooks/useEscapeStack";
 import { isBuiltInAgentId } from "@shared/config/agentIds";
 import {
@@ -27,7 +40,11 @@ import {
   type GlobalAssistantSlot,
 } from "@shared/config/globalAssistantSessions";
 import { isSameAssistantRun, type AgentDirectorySubject } from "@shared/types/agentDirectory";
-import type { GlobalAssistantInputStamp, GlobalAssistantView } from "@shared/types/ipc/help";
+import type {
+  GlobalAssistantInputStamp,
+  GlobalAssistantView,
+  HelpPastSession,
+} from "@shared/types/ipc/help";
 import { useGlobalAssistant } from "./useGlobalAssistant";
 import { useGlobalAssistantSessions } from "./useGlobalAssistantSessions";
 import { GlobalSessionTabs, globalSessionPanelId, globalSessionTabId } from "./GlobalSessionTabs";
@@ -44,6 +61,11 @@ import { refocusStartAfterCancel } from "./refocusStartAfterCancel";
 import { HEADER_ACTION_CLASS } from "./HelpPanelHeader";
 import { TabAgentMark } from "./HelpSessionTabs";
 import { AssistantPluginMenuItems } from "@/components/Plugin/AssistantPluginMenuItems";
+import { isListedAssistantAgent } from "./pastSessionsNote";
+
+const LazyHelpPastSessionsPalette = lazy(() =>
+  import("./HelpPastSessionsPalette").then((m) => ({ default: m.HelpPastSessionsPalette }))
+);
 
 function subscribeViewCache(onChange: () => void): () => void {
   return subscribeProjectViewLifecycle(() => onChange());
@@ -157,6 +179,7 @@ export function GlobalAssistantPane({
     cancelLaunch,
     startNew,
     handCoordination,
+    setKeepRunning,
   } = useGlobalAssistant(active, (shown) => canTypeTo(canopyOpen, target, shown), false, slot);
   const sessions = useGlobalAssistantSessions(active);
   const occupiedCount = sessions?.filter((session) => session.occupied).length ?? 0;
@@ -334,6 +357,59 @@ export function GlobalAssistantPane({
     }
   };
 
+  // An earlier conversation of this session's can replace whatever it runs
+  // (#18169): offered while nothing is starting, for an agent whose
+  // transcripts can be listed. One whose agent isn't known yet asks main.
+  const offersEarlier =
+    view !== null &&
+    !boundElsewhere &&
+    !targetEnded &&
+    (view.phase === "running"
+      ? controllable
+      : view.phase === "absent" && (slot === GLOBAL_ASSISTANT_SLOT || view.occupied)) &&
+    (agentId === null || isListedAssistantAgent(agentId));
+  const isEarlierOpen = usePaletteStore((s) => s.activePaletteId === "global-assistant-sessions");
+  // Stays mounted once opened so the palette's exit animation can run.
+  const [earlierMounted, setEarlierMounted] = useState(false);
+  if (isEarlierOpen && !earlierMounted) setEarlierMounted(true);
+  // The session as it was shown when the list was opened: a pick is asked
+  // about against that, never against a successor the pane hasn't shown.
+  const [earlierFor, setEarlierFor] = useState<{
+    slot: GlobalAssistantSlot;
+    generation: number;
+    phase: GlobalAssistantView["phase"];
+  } | null>(null);
+  const earlierStale =
+    earlierFor !== null &&
+    (earlierFor.slot !== slot ||
+      view?.generation !== earlierFor.generation ||
+      view.phase !== earlierFor.phase ||
+      targetEnded);
+  // Put away once what it was opened for is gone, or the pane is.
+  useEffect(() => {
+    if (!active || earlierStale) {
+      usePaletteStore.getState().closePalette("global-assistant-sessions");
+    }
+  }, [active, earlierStale]);
+  useEffect(() => () => usePaletteStore.getState().closePalette("global-assistant-sessions"), []);
+  const handleOpenEarlier = () => {
+    if (view === null) return;
+    setEarlierFor({ slot, generation: view.generation, phase: view.phase });
+    usePaletteStore.getState().openPalette("global-assistant-sessions");
+  };
+  const handlePickEarlier = (session: HelpPastSession) => {
+    if (earlierFor === null || earlierStale) return;
+    stageGlobalAssistantResume({
+      slot: earlierFor.slot,
+      agentId: session.agentId,
+      agentSessionId: session.sessionId,
+      title: session.title,
+      expected: { generation: earlierFor.generation, phase: earlierFor.phase },
+      pluginName: null,
+      namesSession: several,
+    });
+  };
+
   const confirmingHere = pendingConfirm !== null && pendingConfirm.slot === slot;
   const confirmName = several ? `global assistant session ${sessionNumber}` : "global assistant";
   const stopLabel = several ? `Stop session ${sessionNumber}` : "Stop global assistant";
@@ -434,6 +510,29 @@ export function GlobalAssistantPane({
                     <DropdownMenuSeparator />
                   </>
                 )}
+                {offersEarlier && (
+                  <DropdownMenuItem
+                    focusHandoff
+                    onSelect={handleOpenEarlier}
+                    data-testid="help-global-resume-earlier"
+                  >
+                    <History className="mr-2 h-3.5 w-3.5" aria-hidden="true" />
+                    Resume an earlier conversation…
+                  </DropdownMenuItem>
+                )}
+                {/* The run on screen, as its tab's own menu offers it (#18308). */}
+                {active && shown && (
+                  <DropdownMenuItem
+                    onSelect={() => copyTerminalId(shown.terminalId)}
+                    data-testid="help-global-copy-id"
+                  >
+                    <Copy className="mr-2 h-3.5 w-3.5" aria-hidden="true" />
+                    Copy terminal ID
+                    <DropdownMenuMeta className="font-mono">
+                      …{terminalIdTail(shown.terminalId)}
+                    </DropdownMenuMeta>
+                  </DropdownMenuItem>
+                )}
                 <DropdownMenuItem onSelect={onOpenDocs}>
                   <CircleHelp className="mr-2 h-3.5 w-3.5" aria-hidden="true" />
                   Open docs
@@ -453,6 +552,20 @@ export function GlobalAssistantPane({
                       : null
                   }
                 />
+                {/* The session's own, so only one this window can see is in use;
+                    a Stop turns it off with the conversation (#18177). */}
+                {view?.occupied && !boundElsewhere && (
+                  <>
+                    <DropdownMenuSeparator />
+                    <DropdownMenuCheckboxItem
+                      checked={view.keepRunning}
+                      onCheckedChange={(checked) => void setKeepRunning(checked === true)}
+                      data-testid="help-global-keep-running"
+                    >
+                      Keep running across restarts
+                    </DropdownMenuCheckboxItem>
+                  </>
+                )}
                 {stoppable && (
                   <>
                     <DropdownMenuSeparator />
@@ -481,6 +594,15 @@ export function GlobalAssistantPane({
           </>,
           controlsHost
         )}
+
+      {earlierMounted && !boundElsewhere && (
+        <Suspense fallback={null}>
+          <LazyHelpPastSessionsPalette
+            workspace={null}
+            global={{ slot, onPick: handlePickEarlier }}
+          />
+        </Suspense>
+      )}
 
       {tabsShown && (
         <GlobalSessionTabs

@@ -15,7 +15,7 @@ import type {
   TerminalReconnectError,
   TabGroup,
 } from "@/types";
-import type { WaitingReason } from "@shared/types/agent";
+import type { ApprovalKind, WaitingReason } from "@shared/types/agent";
 import type { PanelRestoreRecovery, SessionLostReason } from "@shared/types/panel";
 import type { BackendTerminalInfo, TerminalReconnectResult } from "@shared/types/ipc/terminal";
 import { panelKindHasPty } from "@shared/config/panelKindRegistry";
@@ -54,6 +54,7 @@ import { isRemoteWindow, setHostPlatformInfo } from "@/hooks/useHostPlatform";
 import { agentClipboardDirectory } from "@shared/types/agentSettings";
 import { isRemoteShellSupported } from "@/lib/remoteHosts";
 import { publishWakeCandidates } from "@/services/wakeContinue/wakeContinue";
+import { beginPanelRestore } from "./panelRestoreGate";
 
 /**
  * Record which machine this view's project lives on. A remote view also asks
@@ -126,6 +127,7 @@ export interface HydrationOptions {
     command?: string;
     agentState?: AgentState;
     waitingReason?: WaitingReason;
+    approvalKind?: ApprovalKind;
     lastStateChange?: number;
     existingId?: string; // Pass to reconnect to existing backend process
     requestedId?: string; // Pass to spawn with a stable ID
@@ -209,6 +211,7 @@ export async function hydrateAppState(options: HydrationOptions): Promise<void> 
     prefetchedHydrateResult,
   } = options;
   const hydrationStartedAt = Date.now();
+  const endPanelRestore = beginPanelRestore();
 
   /**
    * Wrap a restore phase in a hydration batch so every `addPanel` call inside `run`
@@ -890,6 +893,7 @@ export async function hydrateAppState(options: HydrationOptions): Promise<void> 
     throw error;
   } finally {
     suppressMruRecording(false);
+    endPanelRestore();
     markRendererPerformance(PERF_MARKS.HYDRATE_COMPLETE, {
       durationMs: Date.now() - hydrationStartedAt,
       panelCount: panelRestoreCount,

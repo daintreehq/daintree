@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import type Database from "better-sqlite3";
 import type { HostProjectSummary } from "../../../shared/types/ipc/remoteHosts.js";
 import { LOCAL_HOST_ID, type HostId } from "../../../shared/types/remoteHosts.js";
@@ -15,10 +16,12 @@ import {
 } from "../../services/globalAssistant.js";
 import { isProjectlessAppView } from "../../window/projectlessViews.js";
 import {
+  GLOBAL_ASSISTANT_ID,
   GLOBAL_ASSISTANT_SLOT,
   isGlobalAssistantId,
   isGlobalAssistantSlot,
 } from "../../../shared/config/globalAssistant.js";
+import { ASSISTANT_SLOTS } from "../../../shared/config/assistantSlots.js";
 import { setHostControlRuntime } from "../../services/mcp-server/hostControlTools.js";
 import {
   keptLocalRelayConversations,
@@ -33,13 +36,18 @@ import type { LaneWake } from "../../services/mcp-server/terminalNotify.js";
 import { getSharedDb, getSharedSqlite } from "../../services/persistence/db.js";
 import { machineDisplayName } from "../../utils/machineName.js";
 import { getPtyClient } from "../../window/serviceRefs.js";
-import { getProjectForWebContents } from "../../window/webContentsRegistry.js";
+import {
+  getProjectForWebContents,
+  getShownAppWebContents,
+  getWindowForWebContents,
+} from "../../window/webContentsRegistry.js";
 import type { LinkSession } from "../link/session.js";
 import { getLocalSummaryLoop } from "../metrics/localLoop.js";
 import { agentWaitingOf, type AgentWaitingListener } from "../metrics/agentWaiting.js";
 import { getRemoteService, registerRemoteService } from "../runtime.js";
 import {
   HostCallRuntime,
+  type HostCallerRefusal,
   type HostCallRuntimeDeps,
   type ObservedHost,
   type OpenRun,
@@ -49,7 +57,13 @@ import {
   noteAssistantToolAnswer,
   workerLaunchesIn,
 } from "../../services/scheduledRuns/assistantWorkerLaunches.js";
-import { createLocalMcpRelay, LOCAL_RELAY_SENDER_ID } from "./localMcpRelay.js";
+import {
+  createLocalMcpRelay,
+  LOCAL_RELAY_LINK_SESSION_ID,
+  LOCAL_RELAY_SENDER_ID,
+} from "./localMcpRelay.js";
+import { withLocalPluginTools } from "./localPluginTools.js";
+import { WorkerWaitRoute } from "./workerWaitRoute.js";
 import { relayCallerOf } from "./mcpRelayExecutor.js";
 import { forgetRetiredSends, readRetiredSends } from "./retiredSends.js";
 import { AssistantSenderCredentials } from "./senderCredentials.js";
@@ -99,7 +113,66 @@ const helpSessions = {
   listRunningLanes: () => loadedHelpSessionService()?.listRunningLanes() ?? [],
   getConversationOwnershipId: (sessionId: string) =>
     loadedHelpSessionService()?.getConversationOwnershipId(sessionId) ?? null,
+  isHelpTerminal: (terminalId: string) =>
+    loadedHelpSessionService()?.isHelpTerminal(terminalId) ?? false,
 };
+
+/** Who started a lane no view shows, when that was this machine: never a remote Shell's. */
+const LOCAL_VIEWLESS_STARTS: ReadonlySet<string> = new Set([
+  "local",
+  "schedule",
+  "update-restart",
+  "standing-restart",
+]);
+
+/**
+ * A lane's assistant running here as this machine's own (#18279): live on its
+ * PTY, in one of this machine's views or started by this machine with none.
+ * Receive-only: it decides who hears workers' waits, never who may call hosts.
+ */
+function runningLocalLane(projectId: string, slot: number): OpenRun | null {
+  const running = helpSessions.getRunningLaneSession(projectId, slot);
+  if (running === null) return null;
+  const handle = running.projectViewWebContentsId;
+  if (isRemoteEndpointHandle(handle)) return null;
+  if (
+    handle === NO_VIEW_HANDLE &&
+    !isGlobalAssistantId(projectId) &&
+    !LOCAL_VIEWLESS_STARTS.has(running.startedBy?.kind ?? "")
+  ) {
+    return null;
+  }
+  const launchGeneration = getPtyClient()?.getLiveGeneration(running.terminalId) ?? null;
+  if (launchGeneration === null) return null;
+  return {
+    projectId,
+    slot,
+    sessionId: running.sessionId,
+    terminalId: running.terminalId,
+    launchGeneration,
+  };
+}
+
+/** A project's lowest-numbered lane running here, which hears its workers' waits (#18279). */
+function projectReceiver(projectId: string): OpenRun | null {
+  if (isGlobalAssistantId(projectId)) return null;
+  for (const slot of ASSISTANT_SLOTS) {
+    const run = runningLocalLane(projectId, slot);
+    if (run !== null) return run;
+  }
+  return null;
+}
+
+/** The global Assistant coordinating now, running: who hears a project with none of its own. */
+function globalReceiver(): OpenRun | null {
+  const slot = globalAssistantCoordinatorSlot();
+  const run = runningLocalLane(GLOBAL_ASSISTANT_ID, slot);
+  if (run === null) return null;
+  const confirmed = peekGlobalAssistantService(slot)?.getRunningSession() ?? null;
+  return confirmed?.sessionId === run.sessionId && confirmed.terminalId === run.terminalId
+    ? run
+    : null;
+}
 
 /**
  * Whether a help session belongs to no view yet because this machine's own
@@ -109,6 +182,17 @@ const helpSessions = {
  */
 function isOwnScheduledWithoutView(helpSessionId: string, handle: number): boolean {
   return handle === NO_VIEW_HANDLE && helpSessions.getScheduledRunOf(helpSessionId) !== null;
+}
+
+/**
+ * Whether a view is in front of the person: its window's current app view,
+ * never a cached project view, in a window that is visible and not minimized.
+ */
+function isOnScreen(webContentsId: number): boolean {
+  const view = getShownAppWebContents().find((contents) => contents.id === webContentsId);
+  if (!view) return false;
+  const win = getWindowForWebContents(view);
+  return win !== null && !win.isDestroyed() && win.isVisible() && !win.isMinimized();
 }
 
 /** How long a host's project listing may take to name a worker's project before it goes unnamed. */
@@ -166,24 +250,21 @@ function noteHostCallAnswer(
  * The run a help session answers in, when one of this machine's own views
  * shows it, or when it is this machine's global assistant (#14161), which
  * main owns and no view holds, or one of its schedules' assistants no view
- * has taken over yet (#16169).
+ * has taken over yet (#16169). Otherwise, what it lacks (#18164).
  */
-function localRunOf(helpSessionId: string): OpenRun | null {
+function localCallerOf(helpSessionId: string): OpenRun | HostCallerRefusal {
   const lane = helpSessions.getSessionLane(helpSessionId);
-  if (lane === null) return null;
+  if (lane === null) return "ended";
   const running = helpSessions.getRunningLaneSession(lane.projectId, lane.slot);
-  if (running === null || running.sessionId !== helpSessionId) return null;
+  if (running === null || running.sessionId !== helpSessionId) return "replaced";
   // An assistant a remote Shell's view runs here is that Shell's, never this one's.
   const handle = running.projectViewWebContentsId;
-  if (
-    !isGlobalAssistantId(lane.projectId) &&
-    !isOwnScheduledWithoutView(helpSessionId, handle) &&
-    (isRemoteEndpointHandle(handle) || getProjectForWebContents(handle) !== lane.projectId)
-  ) {
-    return null;
+  if (!isGlobalAssistantId(lane.projectId) && !isOwnScheduledWithoutView(helpSessionId, handle)) {
+    if (isRemoteEndpointHandle(handle)) return "remote-view";
+    if (getProjectForWebContents(handle) !== lane.projectId) return "no-window";
   }
   const launchGeneration = getPtyClient()?.getLiveGeneration(running.terminalId) ?? null;
-  if (launchGeneration === null) return null;
+  if (launchGeneration === null) return "terminal-down";
   // A global session that isn't coordinating names no conversation (#18143):
   // the one it ran under while it coordinated is the coordinator's now.
   const standby =
@@ -200,6 +281,11 @@ function localRunOf(helpSessionId: string): OpenRun | null {
     ...(conversationOwnershipId !== null ? { conversationOwnershipId } : {}),
     ...(standby ? { standby: true as const } : {}),
   };
+}
+
+function localRunOf(helpSessionId: string): OpenRun | null {
+  const found = localCallerOf(helpSessionId);
+  return typeof found === "string" ? null : found;
 }
 
 let localMachineName: string | undefined;
@@ -285,6 +371,51 @@ function watchAgentsHere(
  */
 export function installHostControl(deps: HostControlInstallDeps): () => void {
   const machineName = (): string => (localMachineName ??= machineDisplayName());
+  // The global Assistant's reach into a project's plugin agent tools (#18254),
+  // loaded by its first list or call.
+  let pluginTools:
+    | Promise<
+        import("../../services/pluginAgentMcp/globalAssistantTools.js").GlobalAssistantPluginTools
+      >
+    | undefined;
+  const globalPluginTools = () =>
+    (pluginTools ??= Promise.all([
+      import("../../services/pluginAgentMcp/globalAssistantTools.js"),
+      mcpServer(),
+      import("../../services/mcp-server/relayWriteRule.js"),
+      import("../../services/mcp-server/rendererBridge.js"),
+    ]).then(
+      ([
+        { createGlobalAssistantPluginTools },
+        { mcpServerService },
+        { relayWriteStanding },
+        { DriveHolderUnavailableError, RelayDrivenElsewhereError },
+      ]) =>
+        createGlobalAssistantPluginTools({
+          activatePlugin: (pluginInstanceId) =>
+            mcpServerService.activateAgentMcpPlugin(pluginInstanceId),
+          // Its acting calls stop when coordination leaves it (#18143), so a
+          // session in standby starts nothing here either.
+          isSessionLive: (helpSessionId) => {
+            const run = localRunOf(helpSessionId);
+            return run !== null && isGlobalAssistantId(run.projectId) && run.standby !== true;
+          },
+          // A plugin's tool may change the project, so it runs only while
+          // another machine doesn't drive it, as any other relayed change.
+          refuseWrite: (projectId) => {
+            const standing = relayWriteStanding(projectId, LOCAL_RELAY_LINK_SESSION_ID, true);
+            if (standing.kind === "vacant" || standing.kind === "own-view") return null;
+            return standing.kind === "unavailable"
+              ? new DriveHolderUnavailableError(projectId).message
+              : new RelayDrivenElsewhereError(projectId, standing.holderName, { local: true })
+                  .message;
+          },
+        }),
+      (error: unknown) => {
+        pluginTools = undefined;
+        throw error;
+      }
+    ));
   // This machine's other projects, reached under its own id (#14024): admitted
   // as a host admits another machine's calls, and answered back into the
   // runtime as a host's notices and questions are.
@@ -300,11 +431,12 @@ export function installHostControl(deps: HostControlInstallDeps): () => void {
         import("../../services/HelpSessionService.js"),
       ]);
       await helpSessionService.ensureAssistantControl();
-      return mcpServerService.openRelaySession({
+      const session = await mcpServerService.openRelaySession({
         tier: spec.tier,
         workspaceId: spec.projectId,
         caller: relayCallerOf(spec),
       });
+      return session === null ? null : withLocalPluginTools(session, spec, globalPluginTools);
     },
     // Nor anything the person handed it (#14161), even before its first call.
     releaseHandOvers: (helpSessionId) => {
@@ -359,7 +491,11 @@ export function installHostControl(deps: HostControlInstallDeps): () => void {
   });
   // A global assistant session has no window of its own: it is asked in one
   // that shows that session, never the focused one, and not at all while none does.
-  const askingWindow = (helpSessionId: string): number | null => {
+  // `eligible` narrows the views that may answer, inside the global choice.
+  const askingWindow = (
+    helpSessionId: string,
+    eligible: (webContentsId: number) => boolean = () => true
+  ): number | null => {
     const lane = helpSessions.getSessionLane(helpSessionId);
     const webContentsId =
       lane !== null && isGlobalAssistantId(lane.projectId)
@@ -367,19 +503,23 @@ export function installHostControl(deps: HostControlInstallDeps): () => void {
             isGlobalAssistantSlot(lane.slot) ? lane.slot : GLOBAL_ASSISTANT_SLOT
           )?.presenterWebContentsId(
             // The Canopy window shows the assistant but mounts no approval dialog.
-            (id) => !isProjectlessAppView(id)
+            (id) => !isProjectlessAppView(id) && eligible(id)
           ) ?? null)
         : helpSessions.getWebContentsIdForSessionId(helpSessionId);
-    return webContentsId === null || isRemoteEndpointHandle(webContentsId) ? null : webContentsId;
+    if (webContentsId === null || isRemoteEndpointHandle(webContentsId)) return null;
+    return eligible(webContentsId) ? webContentsId : null;
   };
   const runtime = new HostCallRuntime({
     getSessionLane: (helpSessionId) => helpSessions.getSessionLane(helpSessionId),
-    callerRun: localRunOf,
+    localProjectHasAssistant: (projectId) => projectReceiver(projectId) !== null,
+    callerRun: localCallerOf,
     client: () => getRemoteService("hostControlLinkClient") ?? null,
     hosts: () => deps.observeHosts(),
     listHostProjects: deps.listHostProjects,
     connect: deps.connect,
     ...(deps.bringBack ? { bringBack: deps.bringBack } : {}),
+    // The same reader Settings → Hosts reads a host's SSH keys through (#18258).
+    sshHostKeys: () => getRemoteService("hostSshHostKeys") ?? null,
     // From provisioning, before the run is confirmed: the view a session was opened in.
     // The global assistant (#14161) is this machine's own with no view at all.
     inLocalView: (helpSessionId) => {
@@ -431,6 +571,27 @@ export function installHostControl(deps: HostControlInstallDeps): () => void {
       const { askSettingsApprovalInWindow } = await import("../client/viewRequests.js");
       return askSettingsApprovalInWindow(webContentsId, ask);
     },
+    // An agent CLI's sign-in on a host, started for the window showing the
+    // assistant and answered once that window opens it (#18197). Only a view
+    // on screen counts: a cached project view or a hidden window shows nobody.
+    startAgentSignIn: async ({ helpSessionId, hostId, hostName, agentId, signal }) => {
+      const webContentsId = askingWindow(helpSessionId, isOnScreen);
+      if (webContentsId === null) return "no_window";
+      const canopyHosts = getRemoteService("canopyHosts");
+      if (!canopyHosts) return "unsupported";
+      return canopyHosts.offerSignIn(webContentsId, hostId, agentId, {
+        hostName,
+        // Told only while that view still shows the assistant on screen: a global
+        // one moved to another window during the start isn't there any more.
+        canDeliver: () =>
+          askingWindow(helpSessionId, (id) => id === webContentsId && isOnScreen(id)) ===
+          webContentsId,
+        // Once its dialog is open there, being on screen is enough: the person
+        // may be using it, wherever the assistant has gone since.
+        stillShown: () => isOnScreen(webContentsId),
+        ...(signal ? { signal } : {}),
+      });
+    },
     // A host's notice rides its run's own notice line (#13500).
     queueNotice: queueOnNoticeLine,
     // Through the Shell's switch service, with no window (#14140).
@@ -477,13 +638,16 @@ export function installHostControl(deps: HostControlInstallDeps): () => void {
       if (reason === "relaunched") return;
       local.endHelpSession(sessionId);
       runtime.endHelpSession(sessionId);
+      void pluginTools?.then((tools) => tools.endSession(sessionId)).catch(() => {});
     });
   });
   // Coordination left a global session (#18143): what it still had in flight stops.
   const offStandDown = onGlobalAssistantStandDown((sessionId) => runtime.standDown(sessionId));
   const unregisterRuntime = setHostControlRuntime(runtime);
   const unregisterCallRelay = registerRemoteService("hostCallRelayClient", runtime);
+  const workerWaits = installWorkerWaitRoute(runtime);
   return () => {
+    workerWaits.dispose();
     cancelSessionWatch();
     offSessionEnded?.();
     offStandDown();
@@ -491,6 +655,7 @@ export function installHostControl(deps: HostControlInstallDeps): () => void {
     unregisterRuntime();
     runtime.dispose();
     local.dispose();
+    void pluginTools?.then((tools) => tools.dispose()).catch(() => {});
   };
 }
 
@@ -674,5 +839,78 @@ export function installHostControlLinkClient(deps: HostControlLinkClientInstallD
     unregister();
     client.dispose();
     offHosts();
+  };
+}
+
+/**
+ * This machine's workers' waits, told to the Assistant that hears each one's
+ * project (#18279): its lowest running lane, else the global coordinator.
+ */
+function installWorkerWaitRoute(runtime: HostCallRuntime): { dispose(): void } {
+  let notices: import("../../services/McpServerService.js").McpServerService | null = null;
+  let disposed = false;
+  void mcpServer()
+    .then(({ mcpServerService }) => {
+      if (!disposed) notices = mcpServerService;
+    })
+    .catch(() => {});
+  const route = new WorkerWaitRoute({
+    observe: (listener) => {
+      const offState = events.on("agent:state-changed", (payload) => {
+        const terminalId = payload.terminalId;
+        if (!terminalId) return;
+        const seen = agentWaitingOf(payload, getPtyClient());
+        listener(terminalId, seen === null ? null : { ...seen, source: "event" });
+      });
+      // A pane in the trash keeps its PTY through the undo window, but nobody is asked about it.
+      const offTrashed = events.on("terminal:trashed", ({ id }) => listener(id, null));
+      return () => {
+        offState();
+        offTrashed();
+      };
+    },
+    readOpenWaits: async () => {
+      const directory = await getLocalAgentDirectory().read({});
+      if (directory.coverage !== "ok") return [];
+      return directory.entries.flatMap((entry) =>
+        entry.state === "live" &&
+        entry.role === "worker" &&
+        entry.agentState === "waiting" &&
+        entry.subject.scope.kind === "project"
+          ? [
+              {
+                terminalId: entry.subject.terminalId,
+                projectId: entry.subject.scope.projectId,
+                incarnation: entry.subject.incarnation,
+                waitingReason: entry.waitingReason,
+                ...(entry.waitingReason === "approval" && entry.approvalKind !== undefined
+                  ? { approvalKind: entry.approvalKind }
+                  : {}),
+                seenAt: entry.since,
+              },
+            ]
+          : []
+      );
+    },
+    isAssistantTerminal: (terminalId) =>
+      helpSessions.isHelpTerminal(terminalId) ||
+      getPtyClient()?.isAssistantTerminal(terminalId) === true,
+    liveGeneration: (terminalId) => getPtyClient()?.getLiveGeneration(terminalId) ?? null,
+    receiverFor: (projectId) => projectReceiver(projectId) ?? globalReceiver(),
+    // Not loaded yet, no pane can have asked for a notice.
+    coveredByNotice: (terminalId, since, receiverPane) =>
+      notices?.noticeCoversStop(terminalId, since, receiverPane) ?? null,
+    receiverStopped: (run, since) =>
+      notices?.paneNoticesStoppedSince(run.terminalId, since) ?? false,
+    coveredByWatch: (run, terminalId, since) => runtime.watchCoversWait(run, terminalId, since),
+    queueNotice: queueOnNoticeLine,
+    now: () => Date.now(),
+    newId: () => randomUUID(),
+  });
+  return {
+    dispose: () => {
+      disposed = true;
+      route.dispose();
+    },
   };
 }

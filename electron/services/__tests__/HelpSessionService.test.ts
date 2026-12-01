@@ -191,6 +191,8 @@ import {
   projectRuleRoots,
 } from "../HelpSessionService.js";
 import { loadedHelpSessionService } from "../helpSessionRuntime.js";
+import { events } from "../events.js";
+import { EventEmitter } from "node:events";
 import { pluginMcpGrantRegistry } from "../pluginAgentMcp/grantRegistry.js";
 import { parse as parseToml } from "smol-toml";
 import { HELP_MCP_TOOL_TIMEOUT_MS } from "../../../shared/types/replyWait.js";
@@ -726,6 +728,8 @@ describe("HelpSessionService", () => {
           cwd: expect.any(String),
           panelWasOpen: true,
           live: true,
+          // The running lane's terminal, so its tab can copy the id (#18308).
+          terminalId: "term-remote",
         });
         expect(service.listPendingHibernationSlots("proj-1", { isTerminalLive: live })).toEqual([
           0,
@@ -3698,6 +3702,9 @@ describe("HelpSessionService", () => {
       clear: ReturnType<typeof vi.fn>;
       flush: ReturnType<typeof vi.fn>;
       recordResumeAtLaunch: ReturnType<typeof vi.fn>;
+      isKeptRunning: ReturnType<typeof vi.fn>;
+      setKeepRunning: ReturnType<typeof vi.fn>;
+      setRunning: ReturnType<typeof vi.fn>;
     };
 
     beforeEach(() => {
@@ -3707,6 +3714,9 @@ describe("HelpSessionService", () => {
         clear: vi.fn().mockResolvedValue(undefined),
         flush: vi.fn().mockResolvedValue(undefined),
         recordResumeAtLaunch: vi.fn().mockResolvedValue(undefined),
+        isKeptRunning: vi.fn().mockReturnValue(false),
+        setKeepRunning: vi.fn().mockResolvedValue(true),
+        setRunning: vi.fn().mockResolvedValue(undefined),
       };
       service.setPendingHibernationStore(hibernationStore as never);
     });
@@ -4121,6 +4131,224 @@ describe("HelpSessionService", () => {
           expect(service.listKeptLanes("proj-1")[0]).not.toHaveProperty("conversationOwnershipId");
         });
 
+        describe("switching the global assistant to an earlier conversation (#18169)", () => {
+          const globalKey = () => slotKey(GLOBAL_ASSISTANT_ID, 0);
+          const globalOwnership = () =>
+            (backing.get(globalKey()) as { conversationOwnershipId?: string } | undefined)
+              ?.conversationOwnershipId;
+          const globalInput = (switchingTo?: {
+            agentSessionId: string;
+            work: string | undefined;
+          }) => ({
+            projectId: GLOBAL_ASSISTANT_ID,
+            projectPath: "/tmp/global-assistant",
+            agentId: "claude",
+            windowId: NO_VIEW_HANDLE,
+            projectViewWebContentsId: NO_VIEW_HANDLE,
+            global: true as const,
+            ...(switchingTo ? { switchingTo } : {}),
+          });
+
+          async function launchGlobal(
+            terminalId: string,
+            agentSessionId: string,
+            switchingTo?: { agentSessionId: string; work: string | undefined }
+          ) {
+            const result = await service.provisionSession(globalInput(switchingTo));
+            if (!result) throw new Error("expected provision");
+            expect(service.markTerminalForToken(result.token, terminalId)).toBe(true);
+            await service.recordLaneLaunchForToken(result.token, agentSessionId);
+            return result;
+          }
+
+          /** The seat on conv-b, holding `idB`, after earlier runs on each of `before`. */
+          async function seatOn(before: string[]) {
+            const ids: Record<string, string | undefined> = {};
+            let n = 0;
+            for (const conversation of [...before, "conv-b"]) {
+              const run = await launchGlobal(`g-${n++}`, conversation);
+              ids[conversation] = globalOwnership();
+              if (conversation !== "conv-b") await service.revokeSession(run.sessionId);
+              else return { run, ids };
+            }
+            throw new Error("unreachable");
+          }
+
+          it("writes nothing at the spawn, and takes the seat's work once confirmed", async () => {
+            const { run, ids } = await seatOn(["conv-a", "conv-p"]);
+            const work = service.laneWorkOwnershipId(GLOBAL_ASSISTANT_ID, 0);
+            expect(work).toBe(ids["conv-b"]);
+            await service.revokeSession(run.sessionId);
+            listener.bind.mockClear();
+
+            const switched = await launchGlobal("g-switch", "conv-a", {
+              agentSessionId: "conv-a",
+              work,
+            });
+            expect(backing.get(globalKey())?.agentSessionId).toBe("conv-b");
+            expect(listener.bind).not.toHaveBeenCalled();
+
+            await service.confirmLaneSwitch(switched.sessionId);
+
+            expect(backing.get(globalKey())?.agentSessionId).toBe("conv-a");
+            expect(globalOwnership()).toBe(ids["conv-b"]);
+            expect(listener.bind).toHaveBeenLastCalledWith(switched.sessionId, ids["conv-b"]);
+            expect(service.getConversationOwnershipId(switched.sessionId)).toBe(ids["conv-b"]);
+
+            // The conversation it replaced is the previous one, holding nothing of the work.
+            await service.revokeSession(switched.sessionId);
+            await launchGlobal("g-back", "conv-b");
+            expect([ids["conv-b"], ids["conv-p"], ids["conv-a"]]).not.toContain(globalOwnership());
+            expect(listener.forget).not.toHaveBeenCalledWith(ids["conv-b"]);
+          });
+
+          it("gives the conversation it replaces the id it took over, when it was the previous one", async () => {
+            const { run, ids } = await seatOn(["conv-a"]);
+            const work = service.laneWorkOwnershipId(GLOBAL_ASSISTANT_ID, 0);
+            await service.revokeSession(run.sessionId);
+
+            const switched = await launchGlobal("g-switch", "conv-a", {
+              agentSessionId: "conv-a",
+              work,
+            });
+            await service.confirmLaneSwitch(switched.sessionId);
+            expect(globalOwnership()).toBe(ids["conv-b"]);
+            await service.revokeSession(switched.sessionId);
+
+            await launchGlobal("g-back", "conv-b");
+            expect(globalOwnership()).toBe(ids["conv-a"]);
+            expect(listener.forget).not.toHaveBeenCalled();
+          });
+
+          it("leaves the lane and its previous conversation alone when the spawn is never confirmed", async () => {
+            const { run, ids } = await seatOn(["conv-c"]);
+            const work = service.laneWorkOwnershipId(GLOBAL_ASSISTANT_ID, 0);
+            await service.revokeSession(run.sessionId);
+
+            const refused = await launchGlobal("g-switch", "conv-a", {
+              agentSessionId: "conv-a",
+              work,
+            });
+            await service.revokeSession(refused.sessionId, { captureHibernation: true });
+            await service.confirmLaneSwitch(refused.sessionId);
+
+            expect(mockPtyGracefulKill).not.toHaveBeenCalledWith("g-switch");
+            expect(backing.get(globalKey())?.agentSessionId).toBe("conv-b");
+            expect(globalOwnership()).toBe(ids["conv-b"]);
+            expect(listener.forget).not.toHaveBeenCalled();
+            // The previous conversation was never pushed out.
+            await launchGlobal("g-c", "conv-c");
+            expect(globalOwnership()).toBe(ids["conv-c"]);
+          });
+
+          it("moves the run's work, not the id its capture filed back, when the run moved inside the CLI", async () => {
+            const { run, ids } = await seatOn(["conv-c"]);
+            const work = service.laneWorkOwnershipId(GLOBAL_ASSISTANT_ID, 0);
+            // B went back to C with /resume: the capture restores C's id to the pointer.
+            mockPtyGracefulKill.mockResolvedValueOnce("conv-c");
+            await service.revokeSession(run.sessionId, { captureHibernation: true });
+            await vi.waitFor(() => expect(backing.get(globalKey())?.agentSessionId).toBe("conv-c"));
+            expect(globalOwnership()).toBe(ids["conv-c"]);
+
+            const switched = await launchGlobal("g-switch", "conv-a", {
+              agentSessionId: "conv-a",
+              work,
+            });
+            await service.confirmLaneSwitch(switched.sessionId);
+
+            expect(globalOwnership()).toBe(ids["conv-b"]);
+            expect(listener.forget).not.toHaveBeenCalledWith(ids["conv-b"]);
+            expect(listener.forget).not.toHaveBeenCalledWith(ids["conv-c"]);
+            await service.revokeSession(switched.sessionId);
+            // C, the conversation the run was on, keeps its own work.
+            await launchGlobal("g-c", "conv-c");
+            expect(globalOwnership()).toBe(ids["conv-c"]);
+          });
+
+          it("records a spawn that reopened something else by the ordinary rules", async () => {
+            const { run } = await seatOn([]);
+            const work = service.laneWorkOwnershipId(GLOBAL_ASSISTANT_ID, 0);
+            await service.revokeSession(run.sessionId);
+
+            const other = await launchGlobal("g-other", "conv-z", {
+              agentSessionId: "conv-a",
+              work,
+            });
+            await service.confirmLaneSwitch(other.sessionId);
+
+            expect(backing.get(globalKey())?.agentSessionId).toBe("conv-z");
+            expect(globalOwnership()).not.toBe(work);
+          });
+
+          it("captures nothing over the lane for a switch not yet written, even before its spawn reports", async () => {
+            const { run, ids } = await seatOn([]);
+            const work = service.laneWorkOwnershipId(GLOBAL_ASSISTANT_ID, 0);
+            await service.revokeSession(run.sessionId);
+
+            const pending = await service.provisionSession(
+              globalInput({ agentSessionId: "conv-a", work })
+            );
+            if (!pending) throw new Error("expected provision");
+            expect(service.markTerminalForToken(pending.token, "g-pending")).toBe(true);
+            expect(service.snapshotLaneTerminals().has("g-pending")).toBe(false);
+
+            await service.revokeSession(pending.sessionId, { captureHibernation: true });
+
+            expect(mockPtyGracefulKill).not.toHaveBeenCalledWith("g-pending");
+            expect(backing.get(globalKey())?.agentSessionId).toBe("conv-b");
+            expect(globalOwnership()).toBe(ids["conv-b"]);
+          });
+
+          it("says a lane's capture is landing only until it has", async () => {
+            const run = await launchGlobal("g-codex", "");
+            let finish!: (id: string | null) => void;
+            mockPtyGracefulKill.mockReturnValueOnce(
+              new Promise<string | null>((resolve) => {
+                finish = resolve;
+              })
+            );
+
+            const revoked = service.revokeSession(run.sessionId, { captureHibernation: true });
+            await vi.waitFor(() => expect(mockPtyGracefulKill).toHaveBeenCalledWith("g-codex"));
+            expect(service.laneCaptureInFlight(GLOBAL_ASSISTANT_ID, 0)).toBe(true);
+            expect(service.laneCaptureInFlight(GLOBAL_ASSISTANT_ID, 1)).toBe(false);
+
+            finish("thread-1");
+            await revoked;
+            expect(service.laneCaptureInFlight(GLOBAL_ASSISTANT_ID, 0)).toBe(false);
+            expect(backing.get(globalKey())?.agentSessionId).toBe("thread-1");
+          });
+
+          it("takes a forked spawn of the switch by the fork's rules, writing no switch", async () => {
+            const { run, ids } = await seatOn([]);
+            const work = service.laneWorkOwnershipId(GLOBAL_ASSISTANT_ID, 0);
+            await service.revokeSession(run.sessionId);
+            const forked = await service.provisionSession(
+              globalInput({ agentSessionId: "conv-a", work })
+            );
+            if (!forked) throw new Error("expected provision");
+            expect(service.markTerminalForToken(forked.token, "g-fork")).toBe(true);
+
+            await service.recordLaneLaunchForToken(forked.token, "conv-a", {
+              forkedConversation: true,
+            });
+            await service.confirmLaneSwitch(forked.sessionId);
+
+            expect(globalOwnership()).toBeUndefined();
+            expect(service.getConversationOwnershipId(forked.sessionId)).toBeNull();
+            expect(listener.forget).not.toHaveBeenCalledWith(ids["conv-b"]);
+          });
+
+          it("refuses a switch for anything but the global assistant", async () => {
+            await expect(
+              service.provisionSession({
+                ...provisionInput(),
+                switchingTo: { agentSessionId: "conv-a", work: undefined },
+              })
+            ).rejects.toThrow("Only the global assistant");
+          });
+        });
+
         describe("handing coordination between lanes (#18143)", () => {
           let coordinators: Map<string, number>;
           let commit: ReturnType<typeof vi.fn>;
@@ -4371,6 +4599,282 @@ describe("HelpSessionService", () => {
         await expect(taking).resolves.toEqual(
           expect.objectContaining({ agentSessionId: "codex-thread-captured" })
         );
+      });
+
+      describe("lanes kept running across restarts (#18177)", () => {
+        const lane = slotKey("proj-1", 0);
+        let keptLanes: Set<string>;
+        let marks: Map<string, boolean>;
+
+        beforeEach(() => {
+          keptLanes = new Set([lane]);
+          marks = new Map();
+          const mark = (key: string, live: boolean) => {
+            if (keptLanes.has(key)) marks.set(key, live);
+          };
+          hibernationStore.isKeptRunning.mockImplementation((key: string) => keptLanes.has(key));
+          hibernationStore.set.mockImplementation(
+            (key: string, entry: Entry, running?: boolean) => {
+              backing.set(key, entry);
+              if (running !== undefined) mark(key, running);
+              return Promise.resolve();
+            }
+          );
+          hibernationStore.setRunning.mockImplementation((running: Record<string, boolean>) => {
+            for (const [key, live] of Object.entries(running)) mark(key, live);
+            return Promise.resolve();
+          });
+          hibernationStore.setKeepRunning.mockImplementation(
+            (key: string, keep: boolean, running = false) => {
+              if (keep) keptLanes.add(key);
+              else keptLanes.delete(key);
+              if (keep) marks.set(key, running);
+              else marks.delete(key);
+              return Promise.resolve(true);
+            }
+          );
+          hibernationStore.clear.mockImplementation(
+            (key: string, options?: { keepRunningChoice?: boolean }) => {
+              backing.delete(key);
+              if (options?.keepRunningChoice) mark(key, false);
+              else {
+                keptLanes.delete(key);
+                marks.delete(key);
+              }
+              return Promise.resolve();
+            }
+          );
+        });
+
+        async function launchSlot(
+          slot: number,
+          terminalId: string,
+          agentSessionId: string,
+          options?: Parameters<HelpSessionService["recordLaneLaunchForToken"]>[2]
+        ) {
+          const result = await service.provisionSession({ ...provisionInput(), slot });
+          if (!result) throw new Error("expected provision");
+          expect(service.markTerminalForToken(result.token, terminalId)).toBe(true);
+          await service.recordLaneLaunchForToken(result.token, agentSessionId, options);
+          return result;
+        }
+
+        it("marks a kept lane's run with its pointer, and not a sibling's, a refused spawn's or a fork's", async () => {
+          keptLanes.add(slotKey("proj-1", 2)).add(slotKey("proj-1", 3));
+          await launchSlot(0, "term-0", "conv-0");
+          await launchSlot(1, "term-1", "conv-1");
+          await launchSlot(2, "term-2", "conv-2", { spawnRefused: true });
+          await launchSlot(3, "term-3", "conv-3", { forkedConversation: true });
+
+          expect(Object.fromEntries(marks)).toEqual({
+            [lane]: true,
+            [slotKey("proj-1", 2)]: false,
+            [slotKey("proj-1", 3)]: false,
+          });
+          expect(backing.get(lane)?.agentSessionId).toBe("conv-0");
+        });
+
+        it("unmarks a run that ended, and only on its own terminal's end", async () => {
+          await launchSlot(0, "term-0", "conv-0");
+
+          service.noteStandingRunEnded("term-other");
+          expect(marks.get(lane)).toBe(true);
+          service.noteStandingRunEnded("term-0");
+          expect(marks.get(lane)).toBe(false);
+        });
+
+        it("leaves an old run's end alone once the lane has started another, and follows the new one's", async () => {
+          await launchSlot(0, "term-old", "conv-0");
+          await service.discardConversation("proj-1", 0, { keepRunningChoice: true });
+          await launchSlot(0, "term-new", "conv-1");
+
+          service.noteStandingRunEnded("term-old");
+          expect(marks.get(lane)).toBe(true);
+          service.noteStandingRunEnded("term-new");
+          expect(marks.get(lane)).toBe(false);
+        });
+
+        it("follows the PTY client's exits, refused spawns and lost runs, and the agent CLI quitting", async () => {
+          const pty = new EventEmitter();
+          service.watchStandingRuns(pty as never);
+          service.watchStandingRuns(pty as never);
+          expect(pty.listenerCount("exit")).toBe(1);
+          const ended = async (end: () => void) => {
+            await launchSlot(0, "term-0", "conv-0");
+            expect(marks.get(lane)).toBe(true);
+            end();
+            return marks.get(lane);
+          };
+
+          expect(await ended(() => pty.emit("exit", "term-0"))).toBe(false);
+          expect(
+            await ended(() => pty.emit("spawn-result", "term-0", { success: false, id: "term-0" }))
+          ).toBe(false);
+          expect(
+            await ended(() =>
+              pty.emit("incarnation-lost", { terminalId: "term-0", launchGeneration: 1 })
+            )
+          ).toBe(false);
+          expect(
+            await ended(() =>
+              events.emit("agent:exited", {
+                terminalId: "term-0",
+                timestamp: Date.now(),
+                exitKind: "subcommand",
+              })
+            )
+          ).toBe(false);
+          // A process icon clearing isn't the agent going, and a spawn that went is no end.
+          expect(
+            await ended(() => {
+              events.emit("agent:exited", { terminalId: "term-0", timestamp: Date.now() });
+              pty.emit("spawn-result", "term-0", { success: true, id: "term-0" });
+            })
+          ).toBe(true);
+
+          service.dispose();
+          expect(pty.listenerCount("exit")).toBe(0);
+        });
+
+        it("holds the runs a quit stops, so the quit's own ends leave them marked, and unmarks one already gone", async () => {
+          keptLanes.add(slotKey("proj-1", 1));
+          await launchSlot(0, "term-0", "conv-0");
+          await launchSlot(1, "term-1", "conv-1");
+
+          await service.holdStandingRunsForQuit(new Set(["term-1"]));
+          service.noteStandingRunEnded("term-0");
+
+          expect(Object.fromEntries(marks)).toEqual({
+            [lane]: true,
+            [slotKey("proj-1", 1)]: false,
+          });
+        });
+
+        it("unmarks a run the PTY host loses during the quit until a capture confirms its conversation", async () => {
+          await launchSlot(0, "term-0", "conv-0");
+          const lanes = service.snapshotLaneTerminals();
+          await service.holdStandingRunsForQuit(new Set());
+
+          service.noteStandingRunUnsettled("term-0");
+          expect(marks.get(lane)).toBe(false);
+          await service.noteQuitCapture(lanes.get("term-0")!, "conv-replayed");
+          expect(marks.get(lane)).toBe(true);
+        });
+
+        it("unmarks a run whose spawn the host refuses during the quit: it never ran", async () => {
+          const pty = new EventEmitter();
+          service.watchStandingRuns(pty as never);
+          await launchSlot(0, "term-0", "conv-0");
+          await service.holdStandingRunsForQuit(new Set());
+
+          pty.emit("exit", "term-0");
+          expect(marks.get(lane)).toBe(true);
+          // A duplicate spawn refused because the terminal already runs ends nothing.
+          pty.emit("spawn-result", "term-0", {
+            success: false,
+            id: "term-0",
+            error: { code: "TERMINAL_ALREADY_LIVE", message: "live" },
+          });
+          expect(marks.get(lane)).toBe(true);
+          pty.emit("spawn-result", "term-0", { success: false, id: "term-0" });
+          expect(marks.get(lane)).toBe(false);
+        });
+
+        it("holds a run the quit's snapshot didn't see, as one on a shard that didn't answer", async () => {
+          await launchSlot(0, "term-0", "conv-0");
+
+          await service.holdStandingRunsForQuit(new Set());
+          service.noteStandingRunEnded("term-0");
+
+          expect(marks.get(lane)).toBe(true);
+        });
+
+        it("never marks a fork's run, even when its quit capture hands back an id", async () => {
+          await launchSlot(0, "term-0", "parent-conv", { forkedConversation: true });
+          const lanes = service.snapshotLaneTerminals();
+          await service.holdStandingRunsForQuit(new Set());
+          expect(marks.get(lane)).toBe(false);
+
+          await service.noteQuitCapture(lanes.get("term-0")!, "parent-or-fork");
+
+          expect(marks.get(lane)).toBe(false);
+          expect(backing.get(lane)?.agentSessionId).toBe("parent-or-fork");
+        });
+
+        it("leaves a run the PTY host replayed unmarked until a capture confirms its conversation", async () => {
+          await launchSlot(0, "term-0", "conv-0");
+          service.noteStandingRunUnsettled("term-0");
+          expect(marks.get(lane)).toBe(false);
+          const lanes = service.snapshotLaneTerminals();
+          await service.holdStandingRunsForQuit(new Set());
+          expect(marks.get(lane)).toBe(false);
+
+          await service.noteQuitCapture(lanes.get("term-0")!, "conv-0");
+
+          expect(marks.get(lane)).toBe(true);
+        });
+
+        it("drops the run and the choice on a Stop, even during a quit, and keeps the choice through a clear", async () => {
+          keptLanes.add(slotKey("proj-1", 1));
+          await launchSlot(0, "term-0", "conv-0");
+          await launchSlot(1, "term-1", "conv-1");
+          await service.holdStandingRunsForQuit(new Set());
+
+          await service.discardConversation("proj-1", 0);
+          await service.discardConversation("proj-1", 1, { keepRunningChoice: true });
+
+          expect(keptLanes).toEqual(new Set([slotKey("proj-1", 1)]));
+          expect(Object.fromEntries(marks)).toEqual({ [slotKey("proj-1", 1)]: false });
+          expect(hibernationStore.clear).toHaveBeenCalledWith(lane);
+        });
+
+        it("marks the running lane at once when turned on, and lets it go when turned off", async () => {
+          keptLanes.clear();
+          await launchSlot(0, "term-0", "conv-0");
+          expect(marks.size).toBe(0);
+
+          await expect(service.setLaneKeepRunning("proj-1", 0, true)).resolves.toBe(true);
+          expect(hibernationStore.setKeepRunning).toHaveBeenLastCalledWith(lane, true, true);
+          expect(service.isLaneKeptRunning("proj-1", 0)).toBe(true);
+          service.noteStandingRunEnded("term-0");
+          expect(marks.get(lane)).toBe(false);
+
+          await service.setLaneKeepRunning("proj-1", 1, true);
+          expect(hibernationStore.setKeepRunning).toHaveBeenLastCalledWith(
+            slotKey("proj-1", 1),
+            true,
+            false
+          );
+          await service.setLaneKeepRunning("proj-1", 0, false);
+          expect(service.isLaneKeptRunning("proj-1", 0)).toBe(false);
+        });
+
+        it("marks nothing when turned on over a fork, a replayed run, one whose agent quit, or one no session holds", async () => {
+          keptLanes.clear();
+          await launchSlot(0, "term-0", "parent", { forkedConversation: true });
+          await launchSlot(1, "term-1", "conv-1");
+          await launchSlot(2, "term-2", "conv-2");
+          const revoked = await launchSlot(3, "term-3", "conv-3");
+          service.noteStandingRunUnsettled("term-1");
+          service.noteStandingRunEnded("term-2");
+          await service.revokeSession(revoked.sessionId);
+
+          for (const slot of [0, 1, 2, 3]) await service.setLaneKeepRunning("proj-1", slot, true);
+
+          expect(
+            hibernationStore.setKeepRunning.mock.calls.map(([, , running]) => running)
+          ).toEqual([false, false, false, false]);
+        });
+
+        it("says whether a kept project lane runs, for the last window's close", async () => {
+          expect(service.hasLiveKeptProjectLane()).toBe(false);
+          await launchSlot(1, "term-1", "conv-1");
+          expect(service.hasLiveKeptProjectLane()).toBe(false);
+          await launchSlot(0, "term-0", "conv-0");
+          expect(service.hasLiveKeptProjectLane()).toBe(true);
+          service.noteStandingRunEnded("term-0");
+          expect(service.hasLiveKeptProjectLane()).toBe(false);
+        });
       });
 
       it("records each lane an update quit stops, by the id its capture settled on (#16753)", async () => {
@@ -5230,6 +5734,7 @@ describe("HelpSessionService", () => {
           backing.delete(projectId);
           return Promise.resolve();
         }),
+        isKeptRunning: vi.fn(() => false),
       };
       service.setPendingHibernationStore(statefulStore as never);
 
@@ -5300,6 +5805,7 @@ describe("HelpSessionService", () => {
           backing.delete(projectId);
           return Promise.resolve();
         }),
+        isKeptRunning: vi.fn(() => false),
       };
       service.setPendingHibernationStore(statefulStore as never);
 
@@ -5361,6 +5867,7 @@ describe("HelpSessionService", () => {
           backing.delete(projectId);
           return Promise.resolve();
         }),
+        isKeptRunning: vi.fn(() => false),
       };
       service.setPendingHibernationStore(statefulStore as never);
 

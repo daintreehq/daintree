@@ -122,6 +122,40 @@ export interface HostWorktreeEntry {
   runs?: HostWorktreeRun[];
 }
 
+/**
+ * An open project whose worktrees the host didn't list, with the agents its
+ * fleet still observes there, counted by band, so an unlisted project doesn't
+ * read as an idle one.
+ */
+export interface HostUnreadProject {
+  projectId: string;
+  projectName: string;
+  /** Each band with at least one agent, in `FLEET_BANDS` order. */
+  observed: HostBandCount[];
+  /**
+   * Why its worktrees weren't listed: "failed" when the read threw or its
+   * workspace host is unavailable, "not-loaded" when no workspace is loaded
+   * for it there (set aside while idle, or never loaded since the host
+   * started). Absent from a host from before it could say, which only ever
+   * sent failures and idle workspaces alike, so absent reads as "failed".
+   */
+  reason?: HostUnreadReason;
+}
+
+export type HostUnreadReason = "failed" | "not-loaded";
+
+export interface HostBandCount {
+  band: FleetBand;
+  count: number;
+}
+
+/** A host's worktrees, and the open projects whose worktrees it couldn't read. */
+export interface HostWorktreeReport {
+  entries: HostWorktreeEntry[];
+  /** Always empty from a host from before it could say. */
+  unread: HostUnreadProject[];
+}
+
 export interface HostWorktreeObservation {
   band: FleetBand;
   agentState: AgentState | null;

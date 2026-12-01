@@ -624,7 +624,23 @@ describe("LLM-facing tool descriptions (#11542)", () => {
   // Claude Code update. It has to say the user approves, that `/restart` goes in
   // once and only at an empty prompt, and that the answer never claims the
   // conversation came back. In-app only, off the external surface.
-  const MAX_COHORT_TOTAL_BYTES = 27_750;
+  // 27_750 → 27_950 for #18178, measured at 27_937 B (+188 over develop's
+  // 27_749): `terminal.setHoldOnRestartOwned`, so an Assistant can keep a
+  // finished worker it launched from resuming on restart. It has to say a
+  // handed pane is refused, that a held pane waits whatever the resume setting
+  // says, and that starting it clears the hold. In-app only, off the external
+  // surface.
+  // 27_950 → 28_100 for #18197, measured at 28_094 B (+160 over develop's
+  // 27_934): `host.startAgentSignIn`, so an Assistant can open a host's agent
+  // CLI sign-in for the person. It has to say only the person types in, reads
+  // and finishes it, and that ok never means it worked. Trimmed twice; in-app
+  // only, off the external surface.
+  // 28_100 → 28_300 for #18258, measured at 28_268 B (+172 over develop's
+  // 28_096): `host.sshHostKeys`, so an Assistant can read a connected host's
+  // SSH host keys to pin it. It has to say they are read on the host over the
+  // link rather than scanned, and that the answer names the trust that link
+  // rests on. Trimmed once; in-app only, off the external surface.
+  const MAX_COHORT_TOTAL_BYTES = 28_300;
 
   const ARG_SECTION = /\b(?:args?|arguments?|parameters?)\s*(?:\([^)]*\))?\s*:|\btakes no args\b/i;
 
@@ -1663,7 +1679,8 @@ describe("plugin-dispatch injection guard (#10558)", () => {
     // plugin.backupDatabases a pluginId; plugin.setNotificationsSilenced a
     // pluginId and a flag; agentSettings.set an agentId and settings;
     // worktree.retireOwned a worktreeId; schedules.runNow a scheduleId;
-    // terminal.cancelQueuedSend a queuedSendToken). Schemas are non-strict, so
+    // terminal.cancelQueuedSend a queuedSendToken;
+    // terminal.setHoldOnRestartOwned a hold). Schemas are non-strict, so
     // the union satisfies every denied action.
     const args = {
       terminalId: "t-placeholder",
@@ -1678,6 +1695,7 @@ describe("plugin-dispatch injection guard (#10558)", () => {
       agentId: "claude",
       settings: {},
       silenced: true,
+      hold: true,
       worktreeId: "/wt/placeholder",
       scheduleId: "s-placeholder",
       queuedSendToken: "q-placeholder",
@@ -1713,6 +1731,8 @@ describe("plugin-dispatch injection guard (#10558)", () => {
       "host.watch": { operation: "list" },
       "host.bringBack": { hostId: "h-placeholder" },
       "host.status": { targets: [{ hostId: "h-placeholder", projectId: "p-placeholder" }] },
+      "host.startAgentSignIn": { hostId: "h-placeholder", agentId: "claude" },
+      "host.sshHostKeys": { hostId: "h-placeholder" },
       "agent.createPreset": { agentId: "claude", name: "p-placeholder" },
       "agent.updatePreset": { agentId: "claude", presetId: "p-placeholder", name: "p" },
       "agent.deletePreset": { agentId: "claude", presetId: "p-placeholder" },

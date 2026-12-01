@@ -2181,3 +2181,638 @@ describe("WorkspaceHostProcess status download gate", () => {
     expect(disposed).toHaveBeenCalledTimes(1);
   });
 });
+
+describe("WorkspaceHostProcess heartbeat kills under memory pressure (#18295)", () => {
+  const HEALTH_CHECK_MS = 10_000;
+  let killSpy: ReturnType<typeof vi.spyOn>;
+
+  beforeEach(() => {
+    vi.resetModules();
+    forkMock.mockReset();
+    mockChildren.length = 0;
+    loggerCalls.length = 0;
+    appMock.removeAllListeners();
+    // Hosts disposed by earlier suites keep real 1.5s dispose backstops that
+    // SIGKILL their pid-42 children after those tests end. On a slow runner
+    // they land here, so each child gets its own pid and only kills sent to it
+    // are counted.
+    let nextPid = 10_000;
+    forkMock.mockImplementation(() => {
+      const child = new MockUtilityChild();
+      child.pid = nextPid++;
+      return child;
+    });
+    vi.useFakeTimers({
+      toFake: [
+        "setTimeout",
+        "clearTimeout",
+        "setInterval",
+        "clearInterval",
+        "setImmediate",
+        "Date",
+      ],
+    });
+    killSpy = vi.spyOn(process, "kill").mockImplementation(() => true);
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
+
+  async function setup() {
+    const { WorkspaceHostProcess } = await loadModule();
+    const watchdogPressure = await import("../watchdogMemoryPressure.js");
+    const activePressure = await import("../activeMemoryPressure.js");
+    const host = new WorkspaceHostProcess("/tmp/project", {
+      maxRestartAttempts: 3,
+      healthCheckIntervalMs: HEALTH_CHECK_MS,
+    } as any);
+    host.waitForReady().catch(() => {});
+    const crashSpy = vi.fn();
+    const restartedSpy = vi.fn();
+    host.on("host-crash", crashSpy);
+    host.on("restarted", restartedSpy);
+
+    /** One monitor sample, as `SystemMemoryPressureMonitor` records it. */
+    const sample = (pressure: { watchdog: boolean | null; active: boolean | null }) => {
+      watchdogPressure.recordWatchdogMemoryPressure(pressure.watchdog, Date.now());
+      activePressure.recordActiveMemoryPressure(pressure.active, Date.now());
+    };
+    /** A sample whose probe started at `at`, as the monitor stamps it. */
+    const sampleStartedAt = (active: boolean, at: number) =>
+      activePressure.recordActiveMemoryPressure(active, at);
+    const underPressure = () => sample({ watchdog: true, active: true });
+    const clear = () => sample({ watchdog: false, active: false });
+
+    /** The newest child becomes ready, stops answering, and is killed by the watchdog. */
+    const hangUntilWatchdogKill = async (beforeKill?: () => void) => {
+      const child = mockChildren[mockChildren.length - 1] as MockUtilityChild;
+      child.emit("message", { type: "ready" });
+      const killsOfChild = () => killSpy.mock.calls.filter(([pid]: unknown[]) => pid === child.pid);
+      await vi.advanceTimersByTimeAsync(3 * HEALTH_CHECK_MS);
+      beforeKill?.();
+      await vi.advanceTimersByTimeAsync(HEALTH_CHECK_MS);
+      expect(killsOfChild()).toEqual([[child.pid, "SIGKILL"]]);
+      child.emit("exit", 0);
+      appMock.emit(
+        "child-process-gone",
+        {} as Electron.Event,
+        {
+          type: "Utility",
+          name: serviceNameFor("/tmp/project"),
+          reason: "killed",
+          exitCode: 9,
+        } as Electron.Details
+      );
+      await vi.advanceTimersByTimeAsync(0);
+    };
+
+    /** Lets an in-budget restart fork its replacement. */
+    const awaitRestart = async () => {
+      const forks = forkMock.mock.calls.length;
+      await vi.advanceTimersByTimeAsync(10_001);
+      expect(forkMock.mock.calls.length).toBe(forks + 1);
+    };
+
+    const giveUpLog = () =>
+      loggerCalls.filter((c) => c.message.includes("Max restart attempts reached")).at(-1);
+    const retryLog = () =>
+      loggerCalls.filter((c) => c.message.includes("Memory pressure has cleared")).at(-1);
+    const logged = (text: string) => loggerCalls.some((c) => c.message.includes(text));
+
+    return {
+      host,
+      crashSpy,
+      restartedSpy,
+      sample,
+      sampleStartedAt,
+      underPressure,
+      clear,
+      hangUntilWatchdogKill,
+      awaitRestart,
+      giveUpLog,
+      retryLog,
+      logged,
+    };
+  }
+
+  /** Samples at the monitor's cadence; the first lands a minute after now. */
+  async function samplesEveryMinute(record: () => void, count: number) {
+    for (let i = 0; i < count; i++) {
+      await vi.advanceTimersByTimeAsync(60_000);
+      record();
+    }
+    await vi.advanceTimersByTimeAsync(30_000);
+  }
+
+  async function killThreeTimes(t: Awaited<ReturnType<typeof setup>>, beforeKill: () => void) {
+    await t.hangUntilWatchdogKill(beforeKill);
+    await t.awaitRestart();
+    await t.hangUntilWatchdogKill(beforeKill);
+    await t.awaitRestart();
+    await t.hangUntilWatchdogKill(beforeKill);
+  }
+
+  it("logs the watchdog kill through the file logger with how long the host went unanswered", async () => {
+    const t = await setup();
+    const child = mockChildren[0] as MockUtilityChild;
+
+    await t.hangUntilWatchdogKill();
+
+    const killLog = loggerCalls.find((c) => c.message.includes("Watchdog: unresponsive"));
+    expect(killLog?.level).toBe("warn");
+    expect(killLog?.context).toMatchObject({
+      pid: child.pid,
+      unresponsiveMs: 3 * HEALTH_CHECK_MS,
+    });
+    t.host.dispose();
+  });
+
+  it("gives up after kills under pressure without calling them OOM, and retries once the pressure clears", async () => {
+    const t = await setup();
+
+    await killThreeTimes(t, t.underPressure);
+
+    expect(t.crashSpy).toHaveBeenCalledTimes(1);
+    const giveUp = t.giveUpLog();
+    expect(giveUp?.message).not.toContain("likely OOM");
+    expect(giveUp?.message).toContain("watchdog kill under memory pressure");
+    expect(giveUp?.message).toContain("giving up until memory pressure clears");
+
+    // Pressure persists: nothing restarts, however long it lasts.
+    const forksAtGiveUp = forkMock.mock.calls.length;
+    const restartsAtGiveUp = t.restartedSpy.mock.calls.length;
+    for (let i = 0; i < 10; i++) {
+      t.underPressure();
+      await vi.advanceTimersByTimeAsync(60_000);
+    }
+    expect(forkMock.mock.calls.length).toBe(forksAtGiveUp);
+
+    // One clear sample is not enough; the same sample read twice is still one.
+    t.clear();
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(forkMock.mock.calls.length).toBe(forksAtGiveUp);
+
+    t.clear();
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(forkMock.mock.calls.length).toBe(forksAtGiveUp + 1);
+    expect(t.restartedSpy).toHaveBeenCalledTimes(restartsAtGiveUp + 1);
+    expect(t.retryLog()?.message).toContain("watchdog kill under memory pressure");
+
+    t.host.dispose();
+  });
+
+  it("a pressure sample between two clear ones starts the clear run over", async () => {
+    const t = await setup();
+    await killThreeTimes(t, t.underPressure);
+    const forksAtGiveUp = forkMock.mock.calls.length;
+
+    await vi.advanceTimersByTimeAsync(60_000);
+    t.clear();
+    await vi.advanceTimersByTimeAsync(60_000);
+    t.underPressure();
+    await vi.advanceTimersByTimeAsync(60_000);
+    t.clear();
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(forkMock.mock.calls.length).toBe(forksAtGiveUp);
+
+    t.clear();
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(forkMock.mock.calls.length).toBe(forksAtGiveUp + 1);
+
+    t.host.dispose();
+  });
+
+  it("does not retry on stale or undecided readings", async () => {
+    const t = await setup();
+    await killThreeTimes(t, t.underPressure);
+    const forksAtGiveUp = forkMock.mock.calls.length;
+
+    // Undecided samples (a failed probe) and then no samples at all.
+    for (let i = 0; i < 5; i++) {
+      t.sample({ watchdog: null, active: null });
+      await vi.advanceTimersByTimeAsync(60_000);
+    }
+    await vi.advanceTimersByTimeAsync(60 * 60_000);
+    expect(forkMock.mock.calls.length).toBe(forksAtGiveUp);
+    expect(t.retryLog()).toBeUndefined();
+
+    t.host.dispose();
+  });
+
+  it("old swap occupancy at the kill is not pressure: only the active reading counts", async () => {
+    const t = await setup();
+    // A Mac carrying an old episode's swap: the watchdog reading is elevated,
+    // nothing is actively pressing, and the host truly hangs.
+    const oldSwap = () => t.sample({ watchdog: true, active: false });
+    await killThreeTimes(t, oldSwap);
+    expect(t.giveUpLog()?.message).toMatch(/last was a watchdog kill\)\), giving up$/);
+    const forksAtGiveUp = forkMock.mock.calls.length;
+
+    await samplesEveryMinute(oldSwap, 10);
+    expect(forkMock.mock.calls.length).toBe(forksAtGiveUp);
+    expect(t.logged("No memory pressure around the watchdog kill; staying given up")).toBe(true);
+
+    t.host.dispose();
+  });
+
+  it("old swap occupancy alone does not hold back the retry", async () => {
+    const t = await setup();
+    await killThreeTimes(t, t.underPressure);
+    const forksAtGiveUp = forkMock.mock.calls.length;
+
+    // A Mac still carrying the episode's swap: the watchdog reading stays
+    // elevated, but nothing is actively pressing.
+    await vi.advanceTimersByTimeAsync(60_000);
+    t.sample({ watchdog: true, active: false });
+    await vi.advanceTimersByTimeAsync(60_000);
+    t.sample({ watchdog: true, active: false });
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(forkMock.mock.calls.length).toBe(forksAtGiveUp + 1);
+
+    t.host.dispose();
+  });
+
+  it("a give-up soon after a retry backs off, and a hang on the recovered machine stays given up", async () => {
+    const t = await setup();
+    await killThreeTimes(t, t.underPressure);
+    const restartsAtGiveUp = t.restartedSpy.mock.calls.length;
+
+    await vi.advanceTimersByTimeAsync(60_000);
+    t.clear();
+    await vi.advanceTimersByTimeAsync(60_000);
+    t.clear();
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(t.restartedSpy).toHaveBeenCalledTimes(restartsAtGiveUp + 1);
+
+    await t.hangUntilWatchdogKill(t.underPressure);
+    expect(t.crashSpy).toHaveBeenCalledTimes(2);
+    const forksAtSecondGiveUp = forkMock.mock.calls.length;
+    await vi.advanceTimersByTimeAsync(11_000);
+    expect(forkMock.mock.calls.length).toBe(forksAtSecondGiveUp);
+
+    // Given up again within the crash window of the last recovery: two clears
+    // are not enough until the back-off has passed.
+    const { PRESSURE_RECOVERY_BACKOFF_BASE_MS } = await loadModule();
+    const secondGiveUpAt = Date.now() - 11_000;
+    await samplesEveryMinute(t.clear, 2);
+    expect(forkMock.mock.calls.length).toBe(forksAtSecondGiveUp);
+    await vi.advanceTimersByTimeAsync(
+      secondGiveUpAt + PRESSURE_RECOVERY_BACKOFF_BASE_MS - Date.now() - 1
+    );
+    expect(forkMock.mock.calls.length).toBe(forksAtSecondGiveUp);
+    t.clear();
+    await vi.advanceTimersByTimeAsync(31_000);
+    expect(forkMock.mock.calls.length).toBe(forksAtSecondGiveUp + 1);
+    expect(t.restartedSpy).toHaveBeenCalledTimes(restartsAtGiveUp + 2);
+    expect(t.retryLog()?.context).toMatchObject({ backoffMs: PRESSURE_RECOVERY_BACKOFF_BASE_MS });
+
+    // A hang on the recovered machine ends automatic recovery, though the
+    // pressure before the recovery is still inside the crash window.
+    await t.hangUntilWatchdogKill(t.clear);
+    expect(t.crashSpy).toHaveBeenCalledTimes(3);
+    expect(t.giveUpLog()?.message).toMatch(/giving up$/);
+    const forksAtFinalGiveUp = forkMock.mock.calls.length;
+    await samplesEveryMinute(t.clear, 20);
+    expect(forkMock.mock.calls.length).toBe(forksAtFinalGiveUp);
+
+    t.host.dispose();
+  });
+
+  it("gives up for good after watchdog kills on a healthy machine, without calling them OOM", async () => {
+    const t = await setup();
+
+    await killThreeTimes(t, t.clear);
+
+    expect(t.crashSpy).toHaveBeenCalledTimes(1);
+    const giveUp = t.giveUpLog();
+    expect(giveUp?.message).not.toContain("likely OOM");
+    expect(giveUp?.message).toContain("last was a watchdog kill)");
+    expect(giveUp?.message).toMatch(/giving up$/);
+
+    const forksAtGiveUp = forkMock.mock.calls.length;
+    for (let i = 0; i < 10; i++) {
+      await vi.advanceTimersByTimeAsync(60_000);
+      t.clear();
+    }
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(forkMock.mock.calls.length).toBe(forksAtGiveUp);
+    expect(t.retryLog()).toBeUndefined();
+
+    t.host.dispose();
+  });
+
+  it("a crash the watchdog did not cause is not retried, even under pressure", async () => {
+    const t = await setup();
+    t.underPressure();
+
+    for (let i = 0; i < 3; i++) {
+      const child = mockChildren[mockChildren.length - 1] as MockUtilityChild;
+      child.emit("message", { type: "ready" });
+      child.emit("exit", 1);
+      await vi.advanceTimersByTimeAsync(0);
+      if (i < 2) await t.awaitRestart();
+    }
+
+    expect(t.crashSpy).toHaveBeenCalledTimes(1);
+    expect(t.giveUpLog()?.message).toMatch(/giving up$/);
+    const forksAtGiveUp = forkMock.mock.calls.length;
+    for (let i = 0; i < 5; i++) {
+      t.clear();
+      await vi.advanceTimersByTimeAsync(60_000);
+    }
+    expect(forkMock.mock.calls.length).toBe(forksAtGiveUp);
+
+    t.host.dispose();
+  });
+
+  it("a manual restart while waiting cancels the retry", async () => {
+    const t = await setup();
+    await killThreeTimes(t, t.underPressure);
+    const forksAtGiveUp = forkMock.mock.calls.length;
+
+    t.host.manualRestart();
+    expect(forkMock.mock.calls.length).toBe(forksAtGiveUp + 1);
+    expect((t.host as any).pressureRecoveryTimer).toBeNull();
+
+    // The replacement is running: the old timer must not fork a second host
+    // beside it once the pressure clears.
+    await vi.advanceTimersByTimeAsync(60_000);
+    t.clear();
+    await vi.advanceTimersByTimeAsync(60_000);
+    t.clear();
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(forkMock.mock.calls.length).toBe(forksAtGiveUp + 1);
+    t.host.dispose();
+  });
+
+  it("dispose while waiting leaves nothing to fire", async () => {
+    const t = await setup();
+    await killThreeTimes(t, t.underPressure);
+    const forksAtGiveUp = forkMock.mock.calls.length;
+
+    t.host.dispose();
+    expect((t.host as any).pressureRecoveryTimer).toBeNull();
+    await vi.advanceTimersByTimeAsync(60_000);
+    t.clear();
+    await vi.advanceTimersByTimeAsync(60_000);
+    t.clear();
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(forkMock.mock.calls.length).toBe(forksAtGiveUp);
+    expect(t.retryLog()).toBeUndefined();
+  });
+
+  it("counts only clear samples taken after the give-up", async () => {
+    const t = await setup();
+    await killThreeTimes(t, t.underPressure);
+    const forksAtGiveUp = forkMock.mock.calls.length;
+
+    // Stamped the same millisecond as the give-up: not after it.
+    t.clear();
+    await samplesEveryMinute(t.clear, 1);
+    expect(forkMock.mock.calls.length).toBe(forksAtGiveUp);
+    await samplesEveryMinute(t.clear, 1);
+    expect(forkMock.mock.calls.length).toBe(forksAtGiveUp + 1);
+
+    t.host.dispose();
+  });
+
+  it("an undecided sample between two clear ones starts the clear run over", async () => {
+    const t = await setup();
+    await killThreeTimes(t, t.underPressure);
+    const forksAtGiveUp = forkMock.mock.calls.length;
+
+    await samplesEveryMinute(t.clear, 1);
+    await samplesEveryMinute(() => t.sample({ watchdog: null, active: null }), 1);
+    await samplesEveryMinute(t.clear, 1);
+    expect(forkMock.mock.calls.length).toBe(forksAtGiveUp);
+    await samplesEveryMinute(t.clear, 1);
+    expect(forkMock.mock.calls.length).toBe(forksAtGiveUp + 1);
+
+    t.host.dispose();
+  });
+
+  it("two clear samples either side of a sleep are not consecutive", async () => {
+    const t = await setup();
+    await killThreeTimes(t, t.underPressure);
+    const forksAtGiveUp = forkMock.mock.calls.length;
+
+    await samplesEveryMinute(t.clear, 1);
+    // Asleep: no timer runs while the wall clock moves on.
+    vi.setSystemTime(Date.now() + 20 * 60_000);
+    t.clear();
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(forkMock.mock.calls.length).toBe(forksAtGiveUp);
+    await samplesEveryMinute(t.clear, 1);
+    expect(forkMock.mock.calls.length).toBe(forksAtGiveUp + 1);
+
+    t.host.dispose();
+  });
+
+  it("retries a give-up whose pressure first shows in the sample after the kill", async () => {
+    const t = await setup();
+    // Samples minutes apart: the episode began after the last one.
+    await killThreeTimes(t, t.clear);
+    expect(t.giveUpLog()?.message).toMatch(/giving up$/);
+    const forksAtGiveUp = forkMock.mock.calls.length;
+
+    await samplesEveryMinute(t.underPressure, 1);
+    expect(t.logged("Memory pressure reported around the watchdog kill")).toBe(true);
+    await samplesEveryMinute(t.underPressure, 3);
+    expect(forkMock.mock.calls.length).toBe(forksAtGiveUp);
+
+    await samplesEveryMinute(t.clear, 2);
+    expect(forkMock.mock.calls.length).toBe(forksAtGiveUp + 1);
+    expect(t.retryLog()).toBeDefined();
+
+    t.host.dispose();
+  });
+
+  it("stays given up when no sample follows the kill", async () => {
+    const t = await setup();
+    await killThreeTimes(t, t.clear);
+    const forksAtGiveUp = forkMock.mock.calls.length;
+
+    await vi.advanceTimersByTimeAsync(10 * 60_000);
+    expect(t.logged("No memory pressure around the watchdog kill; staying given up")).toBe(true);
+    // A late pressure sample no longer revives it.
+    await samplesEveryMinute(t.underPressure, 1);
+    await samplesEveryMinute(t.clear, 3);
+    expect(forkMock.mock.calls.length).toBe(forksAtGiveUp);
+    expect((t.host as any).pressureRecoveryTimer).toBeNull();
+
+    t.host.dispose();
+  });
+
+  it("names and retries a pressure kill that trips the burst guard alone", async () => {
+    const t = await setup();
+    // Kills at about 0, 21 and 22 minutes: three in the 30-minute window, but
+    // only one gap under the slow-loop interval.
+    await t.hangUntilWatchdogKill(t.underPressure);
+    await t.awaitRestart();
+    await vi.advanceTimersByTimeAsync(20 * 60_000);
+    await t.hangUntilWatchdogKill(t.underPressure);
+    await t.awaitRestart();
+    await t.hangUntilWatchdogKill(t.underPressure);
+
+    expect(t.crashSpy).toHaveBeenCalledTimes(1);
+    expect(t.giveUpLog()?.message).toContain(
+      "3 crashes in 30min — last was a watchdog kill under memory pressure), giving up until memory pressure clears"
+    );
+    const forksAtGiveUp = forkMock.mock.calls.length;
+    await samplesEveryMinute(t.clear, 2);
+    expect(forkMock.mock.calls.length).toBe(forksAtGiveUp + 1);
+
+    t.host.dispose();
+  });
+
+  it("an external exit after watchdog kills is not taken for one", async () => {
+    const t = await setup();
+    await t.hangUntilWatchdogKill(t.underPressure);
+    await t.awaitRestart();
+    await t.hangUntilWatchdogKill(t.underPressure);
+    await t.awaitRestart();
+
+    const child = mockChildren[mockChildren.length - 1] as MockUtilityChild;
+    child.emit("message", { type: "ready" });
+    t.underPressure();
+    child.emit("exit", 0);
+    appMock.emit(
+      "child-process-gone",
+      {} as Electron.Event,
+      {
+        type: "Utility",
+        name: serviceNameFor("/tmp/project"),
+        reason: "killed",
+        exitCode: 9,
+      } as Electron.Details
+    );
+    await vi.advanceTimersByTimeAsync(0);
+
+    expect(t.crashSpy).toHaveBeenCalledTimes(1);
+    expect(t.giveUpLog()?.message).not.toContain("watchdog kill");
+    expect((t.host as any).pressureRecoveryTimer).toBeNull();
+
+    t.host.dispose();
+  });
+
+  it("a kill the watchdog could not deliver is not recorded as one", async () => {
+    const t = await setup();
+    killSpy.mockImplementation(() => {
+      throw Object.assign(new Error("kill ESRCH"), { code: "ESRCH" });
+    });
+    const child = mockChildren[0] as MockUtilityChild;
+    child.emit("message", { type: "ready" });
+    t.underPressure();
+    await vi.advanceTimersByTimeAsync(4 * HEALTH_CHECK_MS);
+    expect(killSpy).toHaveBeenCalledWith(child.pid, "SIGKILL");
+    expect((t.host as any).watchdogKill).toBeNull();
+
+    t.host.dispose();
+  });
+
+  it("a recovery whose fork fails waits for the next clearance instead of giving up for good", async () => {
+    const t = await setup();
+    await killThreeTimes(t, t.underPressure);
+    const forksAtGiveUp = forkMock.mock.calls.length;
+
+    forkMock.mockImplementationOnce(() => {
+      throw new Error("spawn EAGAIN");
+    });
+    await samplesEveryMinute(t.clear, 2);
+    expect(forkMock.mock.calls.length).toBe(forksAtGiveUp + 1);
+    expect((t.host as any).pressureRecoveryTimer).not.toBeNull();
+
+    const { PRESSURE_RECOVERY_BACKOFF_BASE_MS } = await loadModule();
+    await samplesEveryMinute(t.clear, PRESSURE_RECOVERY_BACKOFF_BASE_MS / 60_000 + 1);
+    expect(forkMock.mock.calls.length).toBe(forksAtGiveUp + 2);
+    expect(mockChildren).toHaveLength(forksAtGiveUp + 1);
+
+    t.host.dispose();
+  });
+
+  it("confirms from a sample begun before the kill but published after it", async () => {
+    const t = await setup();
+    await killThreeTimes(t, t.clear);
+    const killedAt = Date.now();
+    const forksAtGiveUp = forkMock.mock.calls.length;
+
+    // Its probe started 2s before the kill, after the clear one the kill saw.
+    t.sampleStartedAt(true, killedAt - 2_000);
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(t.logged("Memory pressure reported around the watchdog kill")).toBe(true);
+    await samplesEveryMinute(t.clear, 2);
+    expect(forkMock.mock.calls.length).toBe(forksAtGiveUp + 1);
+
+    t.host.dispose();
+  });
+
+  it("counts pressure seen at an earlier kill in the same crash loop", async () => {
+    const t = await setup();
+    await t.hangUntilWatchdogKill(t.underPressure);
+    await t.awaitRestart();
+    await t.hangUntilWatchdogKill(t.underPressure);
+    await t.awaitRestart();
+    // A clear sample lands just before the last kill.
+    await t.hangUntilWatchdogKill(t.clear);
+
+    expect(t.giveUpLog()?.message).toContain("giving up until memory pressure clears");
+    const forksAtGiveUp = forkMock.mock.calls.length;
+    await samplesEveryMinute(t.clear, 2);
+    expect(forkMock.mock.calls.length).toBe(forksAtGiveUp + 1);
+
+    t.host.dispose();
+  });
+
+  it("does not take pressure sampled long after the kill (a sleep) for the kill's cause", async () => {
+    const t = await setup();
+    await killThreeTimes(t, t.clear);
+    const killedAt = Date.now();
+    const forksAtGiveUp = forkMock.mock.calls.length;
+
+    // Asleep before the first poll; the machine wakes into unrelated pressure.
+    vi.setSystemTime(killedAt + 20 * 60_000);
+    t.underPressure();
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(t.logged("No memory pressure around the watchdog kill; staying given up")).toBe(true);
+    await samplesEveryMinute(t.clear, 3);
+    expect(forkMock.mock.calls.length).toBe(forksAtGiveUp);
+
+    t.host.dispose();
+  });
+
+  it("a clear sample after the kill does not veto pressure reported later in the window", async () => {
+    const t = await setup();
+    await killThreeTimes(t, t.clear);
+    const forksAtGiveUp = forkMock.mock.calls.length;
+
+    // Its probe began just before the kill and found nothing.
+    t.sampleStartedAt(false, Date.now() - 2_000);
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(t.logged("staying given up")).toBe(false);
+    await samplesEveryMinute(t.underPressure, 1);
+    expect(t.logged("Memory pressure reported around the watchdog kill")).toBe(true);
+    await samplesEveryMinute(t.clear, 2);
+    expect(forkMock.mock.calls.length).toBe(forksAtGiveUp + 1);
+
+    t.host.dispose();
+  });
+
+  it("pressure published after an earlier kill still counts once a clear sample replaces it", async () => {
+    const t = await setup();
+    await t.hangUntilWatchdogKill(t.clear);
+    t.underPressure();
+    await t.awaitRestart();
+    await t.hangUntilWatchdogKill(t.clear);
+    await t.awaitRestart();
+    await t.hangUntilWatchdogKill(t.clear);
+
+    expect(t.giveUpLog()?.message).toContain("giving up until memory pressure clears");
+    const forksAtGiveUp = forkMock.mock.calls.length;
+    await samplesEveryMinute(t.clear, 2);
+    expect(forkMock.mock.calls.length).toBe(forksAtGiveUp + 1);
+
+    t.host.dispose();
+  });
+});

@@ -331,6 +331,10 @@ export const MCP_EXTERNAL_BASE_MANIFEST: readonly ActionManifestEntry[] = [
           type: "string",
           maxLength: 200,
         },
+        holdOnRestart: {
+          description: "Don't resume after a restart; wait to be started. For one-shot work.",
+          type: "boolean",
+        },
       },
       required: ["agentId"],
     },
@@ -1505,7 +1509,7 @@ export const MCP_EXTERNAL_BASE_MANIFEST: readonly ActionManifestEntry[] = [
         },
         worktree: {
           description:
-            "Agent you didn't launch: its worktree when asked. unpushedCommits: on no remote at last fetch (null: none yet); changedEntries: changed or untracked paths.",
+            "A closed agent pane's worktree. unpushedCommits: on no remote at last fetch (null: none yet); changedEntries: changed or untracked paths.",
           type: "object",
           properties: {
             kind: {
@@ -1729,6 +1733,11 @@ export const MCP_EXTERNAL_BASE_MANIFEST: readonly ActionManifestEntry[] = [
               waitingReason: {
                 type: "string",
               },
+              approvalKind: {
+                description: "The CLI showed its own folder-trust prompt.",
+                type: "string",
+                const: "trust",
+              },
               updateInstalled: {
                 type: "object",
                 properties: {
@@ -1759,7 +1768,7 @@ export const MCP_EXTERNAL_BASE_MANIFEST: readonly ActionManifestEntry[] = [
               },
               exitCode: {
                 description:
-                  "Set once the process exits, so absence means still running unless listed in `unavailableFields`. Null means killed by a signal with no numeric code.",
+                  "Set once the process exits; absent means running unless listed in `unavailableFields` or the pane is held. Null: killed by a signal with no numeric code.",
                 anyOf: [
                   {
                     type: "integer",
@@ -1870,8 +1879,40 @@ export const MCP_EXTERNAL_BASE_MANIFEST: readonly ActionManifestEntry[] = [
               },
               hasPty: {
                 description:
-                  "False once the process exited or a kill was requested. Not a health probe: a keep-open shell or a wedged agent still reads true. Unavailable on the `renderer` surface.",
+                  "False once it exited, a kill was requested or restore held it. Not a health probe: a keep-open shell or a wedged agent still reads true. `renderer`: held panes only.",
                 type: "boolean",
+              },
+              restored: {
+                type: "object",
+                properties: {
+                  at: {
+                    type: "number",
+                  },
+                  disposition: {
+                    type: "string",
+                    enum: ["resume", "fresh", "held"],
+                  },
+                  heldReason: {
+                    type: "string",
+                  },
+                  lastSeen: {
+                    type: "object",
+                    properties: {
+                      agentState: {
+                        type: "string",
+                      },
+                      at: {
+                        type: "number",
+                      },
+                    },
+                    required: ["agentState"],
+                    additionalProperties: false,
+                  },
+                },
+                required: ["at", "disposition"],
+                additionalProperties: false,
+                description:
+                  "Set when restore rebuilt the panel (`at`, epoch ms). lastSeen: agent state saved before then, not proof a run ended.",
               },
               submission: {
                 description:
@@ -1923,7 +1964,7 @@ export const MCP_EXTERNAL_BASE_MANIFEST: readonly ActionManifestEntry[] = [
               },
               error: {
                 description:
-                  "Set when the terminal was not found, and on every resolved entry when a batched fetch fails; then the status fields are still set and only that fetch's field is missing. Never fails the call.",
+                  "Set when the terminal was not found, and on each entry a failed batched fetch covered; then the status fields are still set and only that fetch's field is missing. Never fails the call.",
                 type: "string",
               },
             },
@@ -2750,7 +2791,7 @@ export const MCP_EXTERNAL_BASE_MANIFEST: readonly ActionManifestEntry[] = [
     category: "terminal",
     danger: "safe",
     description:
-      "Queue text as one submission to a terminal this connection created or was handed (right-click > Hand to orchestrator): a shell runs it, an agent panel takes it as its next prompt. Any other panel is refused. Returns once queued, not delivered or run; pass the returned `submissionToken` to a status read to check.",
+      "Send text as one submission to a terminal this connection created or was handed (right-click > Hand to orchestrator): a shell runs it, an agent panel takes it as its next prompt. Any other panel is refused. Returns once accepted, not delivered or run; pass the returned `submissionToken` to a status read to check.",
     enabled: true,
     id: "terminal.sendCommandOwned",
     inputSchema: {
@@ -2803,7 +2844,7 @@ export const MCP_EXTERNAL_BASE_MANIFEST: readonly ActionManifestEntry[] = [
         },
         whenBusy: {
           description:
-            "Busy assistant, or worker you neither launched nor were handed: `refuse` (default) sends nothing; `queue` holds it for its next prompt.",
+            "Busy agent: `refuse` sends nothing; `queue` holds it for its next prompt. Omitted: `refuse`, but your own worker takes it mid-turn.",
           type: "string",
           enum: ["refuse", "queue"],
         },

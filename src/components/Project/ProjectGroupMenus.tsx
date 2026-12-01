@@ -5,6 +5,7 @@ import {
   ArchiveRestore,
   ArrowDown,
   ArrowUp,
+  EyeOff,
   FolderClosed,
   FolderMinus,
   Settings2,
@@ -22,9 +23,11 @@ import { DropdownMenuItem, DropdownMenuSeparator } from "@/components/ui/dropdow
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 import { AppDialog } from "@/components/ui/AppDialog";
 import { Button } from "@/components/ui/button";
+import { FactSeparator } from "@/components/ui/FactSeparator";
 import { pluralize } from "@/lib/pluralize";
 import type { ProjectGroup } from "@shared/types/project";
 import { ProjectGroupNameDialog } from "./ProjectGroupNameDialog";
+import { neighbourIndex } from "@/lib/projectGroupBands";
 import { useProjectGroupsStore } from "@/store/projectGroupsStore";
 import { useProjectStore } from "@/store/projectStore";
 
@@ -138,12 +141,33 @@ interface GroupAction {
   separatorBefore?: boolean;
 }
 
+/**
+ * Whether no project at all is filed under the group — archived and unavailable
+ * ones included, unlike the band's own rows, which can be empty while its
+ * members are drawn in another band. Only such a group can be hidden.
+ */
+export function useIsGroupEmpty(groupId: string): boolean {
+  return useProjectStore((state) => !state.projects.some((p) => p.groupId === groupId));
+}
+
 function useGroupActions(group: ProjectGroup): GroupAction[] {
   const groups = useProjectGroupsStore((state) => state.groups);
   const moveGroup = useProjectGroupsStore((state) => state.moveGroup);
   const openDialog = useProjectGroupsStore((state) => state.openDialog);
+  const setGroupHidden = useProjectGroupsStore((state) => state.setGroupHidden);
+  const isEmpty = useIsGroupEmpty(group.id);
   const index = groups.findIndex((g) => g.id === group.id);
   return [
+    ...(isEmpty
+      ? [
+          {
+            key: "hide",
+            label: "Hide group",
+            Icon: EyeOff,
+            onSelect: () => void setGroupHidden(group.id, true),
+          },
+        ]
+      : []),
     {
       key: "rename",
       label: "Rename group…",
@@ -155,14 +179,14 @@ function useGroupActions(group: ProjectGroup): GroupAction[] {
       label: "Move up",
       Icon: ArrowUp,
       onSelect: () => void moveGroup(group.id, -1),
-      disabled: index <= 0,
+      disabled: neighbourIndex(groups, index, -1) === -1,
     },
     {
       key: "down",
       label: "Move down",
       Icon: ArrowDown,
       onSelect: () => void moveGroup(group.id, 1),
-      disabled: index === -1 || index >= groups.length - 1,
+      disabled: neighbourIndex(groups, index, 1) === -1,
     },
     {
       key: "manage",
@@ -406,7 +430,7 @@ function ManageGroupsDialog({
 
   const move = (groupId: string, delta: -1 | 1) => {
     movedGroupRef.current = groupId;
-    void moveGroup(groupId, delta);
+    void moveGroup(groupId, delta, "all");
   };
 
   return (
@@ -435,6 +459,12 @@ function ManageGroupsDialog({
                   <div className="truncate text-sm font-medium text-text-primary">{group.name}</div>
                   <div className="text-xs text-text-secondary">
                     {pluralize(memberCount(group.id), "project")}
+                    {group.hidden && (
+                      <>
+                        {" "}
+                        <FactSeparator /> Hidden in switcher
+                      </>
+                    )}
                   </div>
                 </div>
                 <Button

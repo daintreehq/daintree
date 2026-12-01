@@ -5,17 +5,22 @@ import {
   cloudMachineClaim,
   madeInSendWindow,
   readConsoleUrl,
+  type CloudHostsStoreBackend,
   type CloudHostsValue,
   type StoredCloudBinding,
+  type StoredCreateOrder,
 } from "../CloudHostStore.js";
 
 /** A settings file: what goes in comes back out as JSON, and survives a new store over it. */
 function disk() {
   let saved: unknown;
+  let orders: unknown;
   return {
-    get: () => saved,
-    set: (_key: "cloudHosts", value: CloudHostsValue) => {
-      saved = JSON.parse(JSON.stringify(value));
+    get: (key: "cloudHosts" | "cloudCreateOrders" = "cloudHosts") =>
+      key === "cloudHosts" ? saved : orders,
+    set: (key: "cloudHosts" | "cloudCreateOrders", value: unknown) => {
+      if (key === "cloudHosts") saved = JSON.parse(JSON.stringify(value));
+      else orders = JSON.parse(JSON.stringify(value));
     },
     write(value: unknown) {
       saved = JSON.parse(JSON.stringify(value));
@@ -63,6 +68,38 @@ function binding(overrides: Partial<StoredCloudBinding> = {}): StoredCloudBindin
     ...overrides,
   };
 }
+
+describe("CloudHostStore MCP server ask (#18187)", () => {
+  it("keeps the ask across a restart until it is taken, and then never reads it again", () => {
+    const backend = disk();
+    new CloudHostStore(backend).putBinding(binding({ mcpServerOnConnect: true }));
+    const store = new CloudHostStore(backend);
+    expect(store.binding("cb_abcdefgh12")?.mcpServerOnConnect).toBe(true);
+
+    store.updateBinding("cb_abcdefgh12", ({ mcpServerOnConnect: _taken, ...rest }) => rest);
+    const reopened = new CloudHostStore(backend).binding("cb_abcdefgh12");
+    expect(reopened?.id).toBe("cb_abcdefgh12");
+    expect(reopened).not.toHaveProperty("mcpServerOnConnect");
+  });
+
+  it("reads anything but a plain yes, and a binding from before it, as no ask", () => {
+    const backend = disk();
+    backend.write({
+      version: 1,
+      accounts: [],
+      bindings: [
+        { ...binding({ id: "cb_abcdefgh13" }), mcpServerOnConnect: "true" },
+        { ...binding({ id: "cb_abcdefgh14" }), mcpServerOnConnect: 1 },
+        { ...binding({ id: "cb_abcdefgh16" }), mcpServerOnConnect: false },
+        { ...binding({ id: "cb_abcdefgh17" }), mcpServerOnConnect: null },
+        binding({ id: "cb_abcdefgh15" }),
+      ],
+    });
+    const read = new CloudHostStore(backend).bindings();
+    expect(read).toHaveLength(5);
+    for (const entry of read) expect(entry).not.toHaveProperty("mcpServerOnConnect");
+  });
+});
 
 describe("CloudHostStore worktree marks", () => {
   it("keeps a mark across a restart, before and after the machine exists", () => {
@@ -579,6 +616,45 @@ describe("CloudHostStore host keys", () => {
     expect(read.offeredHostKey).toEqual({ key: OTHER, at: 9 });
   });
 
+  it("keeps who vouched for a trusted key and the trust access was resolved under (#18258)", () => {
+    const backend = disk();
+    new CloudHostStore(backend).putBinding(
+      binding({
+        trustedHostKey: { key: KEY, at: 5, origin: "person" },
+        access: {
+          user: "root",
+          host: "203.0.113.10",
+          port: 22,
+          hostKey: KEY,
+          obtainedAt: 7,
+          sshTrust: "api-or-confirm",
+        },
+      })
+    );
+    const read = new CloudHostStore(backend).bindings()[0]!;
+    expect(read.trustedHostKey).toEqual({ key: KEY, at: 5, origin: "person" });
+    expect(read.access?.sshTrust).toBe("api-or-confirm");
+  });
+
+  it("reads an origin or trust it doesn't know, or none, as unrecorded", () => {
+    const backend = disk();
+    backend.write({
+      version: 1,
+      accounts: [],
+      bindings: [
+        {
+          ...binding(),
+          trustedHostKey: { key: KEY, at: 5, origin: "someone" },
+          access: { user: "root", host: "203.0.113.10", port: 22, hostKey: KEY, sshTrust: "x" },
+        },
+      ],
+    });
+    const read = new CloudHostStore(backend).bindings()[0]!;
+    expect(read.trustedHostKey).toEqual({ key: KEY, at: 5 });
+    expect(read.access).not.toBeNull();
+    expect(read.access?.sshTrust).toBeUndefined();
+  });
+
   it("reads a binding saved before host keys were confirmed as trusting none", () => {
     const backend = disk();
     const { trustedHostKey: _t, offeredHostKey: _o, ...legacy } = binding();
@@ -647,6 +723,37 @@ describe("CloudHostStore keep-awake (#17918)", () => {
       const read = new CloudHostStore(backend).bindings()[0]!;
       expect(read.keepAwake).toBeUndefined();
       expect(read.resourceId).toBe(RESOURCE);
+    }
+  });
+
+  it("keeps a sleep the provider reported across a restart, for the machine it was reported of (#17976)", () => {
+    const backend = disk();
+    const sleep = {
+      resourceId: RESOURCE,
+      sleptAt: 1_800_000_180_000,
+      lastRequestAt: 1_800_000_000_000,
+    };
+    new CloudHostStore(backend).putBinding(
+      binding({ resourceId: RESOURCE, keepAwakeSleep: sleep })
+    );
+    expect(new CloudHostStore(backend).bindings()[0]!.keepAwakeSleep).toEqual(sleep);
+    const cleared = { ...sleep, lastRequestAt: null, cleared: true as const };
+    new CloudHostStore(backend).putBinding(
+      binding({ resourceId: RESOURCE, keepAwakeSleep: cleared })
+    );
+    expect(new CloudHostStore(backend).bindings()[0]!.keepAwakeSleep).toEqual(cleared);
+
+    for (const keepAwakeSleep of [
+      { ...sleep, resourceId: "zz12cd34ef" },
+      { ...sleep, sleptAt: "then" },
+      "asleep",
+    ]) {
+      backend.write({
+        version: 1,
+        accounts: [],
+        bindings: [{ ...binding({ resourceId: RESOURCE }), keepAwakeSleep }],
+      });
+      expect(new CloudHostStore(backend).bindings()[0]!.keepAwakeSleep).toBeUndefined();
     }
   });
 });
@@ -900,5 +1007,188 @@ describe("CloudHostStore machine claims (#17927)", () => {
     expect(
       cloudMachineClaim([{ ...pending, resourceId: "bx_other0001" }], "boat", machine)
     ).toBeNull();
+  });
+});
+
+describe("CloudHostStore lease rates (#18233)", () => {
+  const RESOURCE = "dseq-41";
+
+  it("keeps a machine's lease rate across a restart, a free lease's too", () => {
+    const backend = disk();
+    for (const hourlyDollars of [0.37, 0]) {
+      new CloudHostStore(backend).putBinding(
+        binding({ resourceId: RESOURCE, leaseRate: { resourceId: RESOURCE, hourlyDollars } })
+      );
+      expect(new CloudHostStore(backend).bindings()[0]!.leaseRate).toEqual({
+        resourceId: RESOURCE,
+        hourlyDollars,
+      });
+    }
+  });
+
+  it("reads a rate said of another machine, or one that isn't a rate, as none", () => {
+    const backend = disk();
+    for (const [resourceId, leaseRate] of [
+      [RESOURCE, { resourceId: "dseq-99", hourlyDollars: 0.37 }],
+      [null, { resourceId: RESOURCE, hourlyDollars: 0.37 }],
+      [RESOURCE, { resourceId: RESOURCE, hourlyDollars: -0.1 }],
+      [RESOURCE, { resourceId: RESOURCE, hourlyDollars: "0.37" }],
+      [RESOURCE, { resourceId: RESOURCE, hourlyDollars: null }],
+      [RESOURCE, 0.37],
+    ] as const) {
+      backend.write({
+        version: 1,
+        accounts: [],
+        bindings: [{ ...binding({ resourceId }), leaseRate }],
+      });
+      const read = new CloudHostStore(backend).bindings()[0]!;
+      expect(read.leaseRate).toBeUndefined();
+      expect(read.resourceId).toBe(resourceId);
+    }
+  });
+});
+
+describe("CloudHostStore create orders (#18230)", () => {
+  /** A settings file holding each key on its own, as the app's store does. */
+  function keyedDisk() {
+    const saved = new Map<string, unknown>();
+    return {
+      get: (key: string) => saved.get(key),
+      set: (key: string, value: unknown) => {
+        saved.set(key, JSON.parse(JSON.stringify(value)));
+      },
+      saved,
+    } as CloudHostsStoreBackend & { saved: Map<string, unknown> };
+  }
+
+  function order(overrides: Partial<StoredCreateOrder> = {}): StoredCreateOrder {
+    return {
+      id: "co_1",
+      bindingId: "cb_abcdefgh12",
+      accountId: "ca_0123456789",
+      providerId: "boat",
+      labels: { daintree: "1", "daintree-binding": "cb_abcdefgh12" },
+      idempotencyKey: "key-1",
+      state: "open",
+      orderIds: ["dseq-1"],
+      placedAt: 1_000,
+      waitingSince: 1_500,
+      offerId: null,
+      ...overrides,
+    };
+  }
+
+  it("keeps an order across a restart, apart from the hosts", () => {
+    const backend = keyedDisk();
+    new CloudHostStore(backend).putCreateOrder(order());
+    new CloudHostStore(backend).putCreateOrder(order({ state: "leasing", offerId: "bid-7" }));
+    expect(new CloudHostStore(backend).createOrders()).toEqual([
+      order({ state: "leasing", offerId: "bid-7" }),
+    ]);
+    expect(backend.saved.has("cloudHosts")).toBe(false);
+  });
+
+  it("writes no order key for a store that never had one", () => {
+    const backend = keyedDisk();
+    const store = new CloudHostStore(backend);
+    store.putBinding(binding());
+    store.removeBinding("cb_abcdefgh12");
+    expect(backend.saved.has("cloudCreateOrders")).toBe(false);
+  });
+
+  it("marks a removed host's orders for closing, and keeps them, before the host goes", () => {
+    const backend = keyedDisk();
+    const store = new CloudHostStore(backend);
+    store.putBinding(binding());
+    store.putCreateOrder(order({ state: "leasing", offerId: "bid-7", cancelled: true }));
+    store.putCreateOrder(order({ id: "co_2", bindingId: "cb_other00001" }));
+    store.putCreateOrder(order({ id: "co_3", state: "placing", orderIds: null }));
+    store.putCreateOrder(order({ id: "co_4" }));
+    store.putCreateOrder(order({ id: "co_5", state: "leasing", offerId: "bid-8" }));
+    const writes: string[] = [];
+    const set = backend.set.bind(backend);
+    backend.set = ((key: "cloudHosts", value: CloudHostsValue) => {
+      writes.push(key);
+      set(key, value);
+    }) as CloudHostsStoreBackend["set"];
+    store.removeBinding("cb_abcdefgh12");
+    expect(writes).toEqual(["cloudCreateOrders", "cloudHosts"]);
+    expect(store.bindings()).toEqual([]);
+    expect(store.createOrders().map((entry) => [entry.id, entry.state, entry.offerId])).toEqual([
+      ["co_1", "leasing", "bid-7"],
+      ["co_2", "open", null],
+      ["co_3", "close", null],
+      ["co_4", "close", null],
+      ["co_5", "leasing", "bid-8"],
+    ]);
+    // A lease sent is kept as it was, to be read back before its order is closed (#18251).
+    expect(store.createOrder("co_1")).toEqual(
+      order({ state: "leasing", offerId: "bid-7", cancelled: true })
+    );
+    // A placement whose answer is unknown is still looked for by its key once it closes.
+    expect(store.createOrder("co_3")?.orderIds).toBeNull();
+  });
+
+  it("keeps a cancel written while a lease is out, and reads it on no other state", () => {
+    const backend = keyedDisk();
+    const store = new CloudHostStore(backend);
+    store.putCreateOrder(order({ state: "leasing", offerId: "bid-7", cancelled: true }));
+    store.putCreateOrder({ ...order({ id: "co_2", state: "close" }), cancelled: true });
+    const after = new CloudHostStore(backend);
+    expect(after.createOrder("co_1")).toEqual(
+      order({ state: "leasing", offerId: "bid-7", cancelled: true })
+    );
+    expect(after.createOrder("co_2")).toEqual(order({ id: "co_2", state: "close" }));
+    // Written by a build from before it: a lease with no cancel. Anything but `true` is none.
+    backend.set("cloudCreateOrders", [
+      order({ state: "leasing", offerId: "bid-7" }),
+      { ...order({ id: "co_2", state: "leasing", offerId: "bid-7" }), cancelled: "true" },
+      { ...order({ id: "co_3", state: "leasing", offerId: "bid-7" }), cancelled: 1 },
+      { ...order({ id: "co_4" }), cancelled: true },
+      { ...order({ id: "co_5", state: "placing", orderIds: null }), cancelled: true },
+    ] as StoredCreateOrder[]);
+    const legacy = new CloudHostStore(backend);
+    expect(legacy.createOrder("co_1")).toEqual(order({ state: "leasing", offerId: "bid-7" }));
+    expect(legacy.createOrder("co_2")).toEqual(
+      order({ id: "co_2", state: "leasing", offerId: "bid-7" })
+    );
+    expect(legacy.createOrder("co_3")).toEqual(
+      order({ id: "co_3", state: "leasing", offerId: "bid-7" })
+    );
+    expect(legacy.createOrder("co_4")).toEqual(order({ id: "co_4" }));
+    expect(legacy.createOrder("co_5")).toEqual(
+      order({ id: "co_5", state: "placing", orderIds: null })
+    );
+  });
+
+  it("never acts on an order that doesn't read, and keeps it on disk through every write", () => {
+    const backend = keyedDisk();
+    backend.set("cloudCreateOrders", [
+      order({ id: "co_bad", state: "open", orderIds: null }),
+      { ...order({ id: "co_odd" }), state: "someday" },
+      order({ id: "co_lease", state: "leasing", offerId: null }),
+      order(),
+    ] as StoredCreateOrder[]);
+    const store = new CloudHostStore(backend);
+    expect(store.createOrders().map((entry) => entry.id)).toEqual(["co_1"]);
+    expect(store.unreadableOrdersFor("ca_0123456789")).toBe(3);
+    store.updateCreateOrder("co_1", (current) => ({ ...current, state: "close" }));
+    expect(store.createOrder("co_1")?.state).toBe("close");
+    store.removeCreateOrder("co_1");
+    expect(backend.saved.get("cloudCreateOrders")).toHaveLength(3);
+  });
+
+  it("reads a placement whose answer is unknown, and drops an offer on any state but leasing", () => {
+    const backend = keyedDisk();
+    backend.set("cloudCreateOrders", [
+      order({ state: "placing", orderIds: null, waitingSince: null }),
+      order({ id: "co_2", state: "close", orderIds: null, offerId: "bid-1" }),
+      order({ id: "co_3", offerId: "bid-2" }),
+    ]);
+    expect(new CloudHostStore(backend).createOrders()).toEqual([
+      order({ state: "placing", orderIds: null, waitingSince: null }),
+      order({ id: "co_2", state: "close", orderIds: null, offerId: null }),
+      order({ id: "co_3", offerId: null }),
+    ]);
   });
 });

@@ -10,7 +10,7 @@ import type {
   ScheduledRunRef,
 } from "../panel.js";
 import type { AgentId } from "../agent.js";
-import type { AgentState, WaitingReason } from "../agent.js";
+import type { AgentState, ApprovalKind, WaitingReason } from "../agent.js";
 import type { ActionContext } from "../actions.js";
 import type { UpdateInstalledObservation } from "./agent.js";
 
@@ -93,6 +93,8 @@ export interface TerminalSpawnOptions {
   worktreeId?: string;
   /** Preset ID the agent is being launched with (needed for fallback chain lookup on exit). */
   agentPresetId?: string;
+  /** The account the launch runs on (#16040), kept so a session it captures names it (#18191). */
+  agentAccountId?: string;
   /** Preset brand color captured at launch time. */
   agentPresetColor?: string;
   /** Original user-selected preset ID; unchanged across fallback hops. */
@@ -300,6 +302,8 @@ export interface BackendTerminalInfo {
   agentState?: AgentState;
   /** Why the agent is waiting; only meaningful while agentState is "waiting" */
   waitingReason?: WaitingReason;
+  /** Which selector an `approval` wait shows, when the screen named it (#18170). */
+  approvalKind?: ApprovalKind;
   lastStateChange?: number;
   spawnedAt: number;
   isTrashed?: boolean;
@@ -373,6 +377,8 @@ export interface TerminalReconnectResult {
   agentState?: AgentState;
   /** Why the agent is waiting; only meaningful while agentState is "waiting" */
   waitingReason?: WaitingReason;
+  /** Which selector an `approval` wait shows, when the screen named it (#18170). */
+  approvalKind?: ApprovalKind;
   lastStateChange?: number;
   spawnedAt?: number;
   activityTier?: "active" | "background";

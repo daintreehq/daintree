@@ -257,17 +257,16 @@ afterEach(async () => {
   fs.rmSync(dir, { recursive: true, force: true });
 });
 
+const realSetTimeout = globalThis.setTimeout;
+
 /**
  * Gives real work its turn: the store's `setImmediate` commits, and WebCrypto,
  * which opens an answer on the thread pool in real time however the fake
- * clock stands. A count of turns alone runs out first on a loaded machine.
+ * clock stands.
  */
 async function yieldReal(): Promise<void> {
-  const until = performance.now() + 2;
-  let turns = 0;
-  while (turns < 4 || performance.now() < until) {
+  for (let turns = 0; turns < 4; turns += 1) {
     await new Promise((resolve) => setImmediate(resolve));
-    turns += 1;
   }
 }
 
@@ -289,8 +288,8 @@ async function stopped(delivery: AnswerDelivery): Promise<void> {
 
 /**
  * Moves the clock `step` at a time until `done` holds, failing after `maxMs`.
- * Every step costs real turns, so a wait that crosses minutes of fake time
- * takes coarse steps, or its real cost grows with the fake time it crosses.
+ * Yields 1ms on the real event loop between iterations so libuv WebCrypto
+ * decryption finishes on loaded CI runners without busy-spinning CPU.
  */
 async function until(
   done: () => boolean | Promise<boolean>,
@@ -300,6 +299,8 @@ async function until(
   for (let elapsed = 0; elapsed <= maxMs; elapsed += step) {
     if (await done()) return;
     await advance(step, step);
+    if (await done()) return;
+    await new Promise((resolve) => realSetTimeout(resolve, 1));
   }
   throw new Error("the condition never held");
 }

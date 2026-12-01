@@ -60,6 +60,8 @@ export function createFakeWorkspaceClient(hosts: Map<string, FakeWorkspaceHost>)
     loads,
     releases,
     getHostForProject: (projectPath: string) => hosts.get(projectPath) ?? null,
+    getHostDownState: (_projectPath: string): "recovering" | "fatal" | undefined => undefined,
+    isProjectHostLoaded: (projectPath: string) => hosts.has(projectPath),
     loadProject: async (projectPath: string, windowId: number) => {
       loads.push({ projectPath, windowId });
       return "warm" as const;

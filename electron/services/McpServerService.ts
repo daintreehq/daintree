@@ -31,6 +31,7 @@ import type {
 } from "../../shared/types/ipc/mcpServer.js";
 import { SessionStore } from "./mcp-server/sessionStore.js";
 import { readClosedPanelProcess } from "./mcp-server/closedPanelProcesses.js";
+import { readClosingAgentPaneFrom } from "./mcp-server/closedPaneWorktree.js";
 import {
   resolveClosedTerminalGeneration,
   waitForClosedPanelExits,
@@ -87,6 +88,7 @@ import {
   type OwnPane,
 } from "./mcp-server/terminalNotify.js";
 import { WorkerSteerQueue } from "./assistants/WorkerSteerQueue.js";
+import { liveOwnedWorkerSend, type OwnedWorkerSend } from "./assistants/OwnedWorkerSend.js";
 import { liveClaudeUpdateApply, type ClaudeUpdateApply } from "./assistants/ClaudeUpdateApply.js";
 import type { ListenerRoute } from "./mcp-server/listenerHold.js";
 import { ReplyWaiterService } from "./mcp-server/replyWaiter.js";
@@ -230,6 +232,13 @@ export interface McpWakeHold {
  */
 const GLOBAL_CLOSE_WORKTREE_READ_DEADLINE_MS = 20_000;
 
+/**
+ * How long any other agent close's answer waits on git for the panels'
+ * worktrees (#18173). The panels are already closed and nobody is being
+ * asked, so a slow read comes back unreadable rather than holding the answer.
+ */
+const CLOSE_RESULT_WORKTREE_READ_DEADLINE_MS = 3_000;
+
 export class McpServerService {
   // Mutable reference updated by start(); read by bridge's getActiveProjectWebContents.
   private _registry: WindowRegistry | null = null;
@@ -243,6 +252,11 @@ export class McpServerService {
   private readonly terminalNotify: TerminalNotifyService;
   /** Prompts the global Assistant held for a busy worker's next prompt (#16187), on its notice line. */
   private readonly workerSteerQueue: WorkerSteerQueue;
+  /** Sends to a caller's own worker that name `whenBusy` (#18172), held on the queue above. */
+  private readonly ownedSend: OwnedWorkerSend = liveOwnedWorkerSend({
+    pty: () => getPtyClient(),
+    queue: () => this.workerSteerQueue,
+  });
   /** Claude Code updates assistants asked to apply (#17908), one per pane at a time. */
   private readonly claudeUpdate: ClaudeUpdateApply = liveClaudeUpdateApply(() => getPtyClient());
   /** A pane's launch principal, whichever bearers it holds: the key its notices are held under. */
@@ -596,6 +610,7 @@ export class McpServerService {
       },
       readClaudeUsage: readClaudeUsageObservations,
       claudeUpdate: this.claudeUpdate,
+      ownedSend: this.ownedSend,
       handleTerminalReadLastMessageOwned: (terminalId, options, signal) =>
         handleTerminalReadLastMessageOwned(terminalId, options, signal),
       // The pty-host's own spawn tracking spans every view, which is what a
@@ -639,6 +654,30 @@ export class McpServerService {
         return readWorktreesLocalWork(
           worktreeIds.map((worktreeId) => ({ projectPath, worktreeId })),
           { signal, deadlineMs: GLOBAL_CLOSE_WORKTREE_READ_DEADLINE_MS }
+        );
+      },
+      // Strict, so a pty-host slow to answer reads as unreadable rather than
+      // as a pane that never ran an agent.
+      readClosingAgentPane: (terminalId) =>
+        readClosingAgentPaneFrom(
+          terminalId,
+          async (id) => {
+            const client = getPtyClient();
+            return client ? client.getTerminalAsync(id, undefined, { strict: true }) : null;
+          },
+          (id) => getLifecycleLedger().getEntry(id)
+        ),
+      readClosedPaneWorktrees: async (panes, signal) => {
+        const { projectStore } = await import("./ProjectStore.js");
+        return readWorktreesLocalWork(
+          panes.map(({ projectId, worktreeId }) => ({
+            projectPath:
+              projectId === undefined
+                ? null
+                : (projectStore.getProjectById(projectId)?.path ?? null),
+            worktreeId,
+          })),
+          { signal, deadlineMs: CLOSE_RESULT_WORKTREE_READ_DEADLINE_MS }
         );
       },
       terminalGenerationOf: (terminalId) => {
@@ -712,11 +751,7 @@ export class McpServerService {
       createPluginMcpRoute({
         isPluginLoaded: async (pluginInstanceId) =>
           (await loadPluginService()).hasPlugin(pluginInstanceId),
-        activatePlugin: async (pluginInstanceId) => {
-          const pluginService = await loadPluginService();
-          await pluginService.activatePlugin(pluginInstanceId);
-          await ensureContributedServerEndpoint(pluginService, pluginInstanceId);
-        },
+        activatePlugin: (pluginInstanceId) => this.activateAgentMcpPlugin(pluginInstanceId),
         observeToolCall: (grant, toolName, argNames) =>
           observeAssistantPluginToolCall(
             {
@@ -877,6 +912,10 @@ export class McpServerService {
     // is not silently handed to the new one (#12490).
     this.sessionStore.terminalAdoption.revokePrincipal(principal);
     this.terminalNotify.revokeOwner(paneNotifyKey(principal));
+    // What it held for its own workers is never typed for a relaunched pane
+    // (#18172). Unfenced: a hold admitted after this finds its ownership gone
+    // when it comes to be written, and drops.
+    this.workerSteerQueue.revokePrincipal(principalOwnerKey(principal));
   }
 
   /**
@@ -1192,6 +1231,20 @@ export class McpServerService {
 
   getNotifyProjectIdsWithPendingWork(): string[] {
     return this.terminalNotify.projectIdsWithPendingWork();
+  }
+
+  /** What a pane's requested notice says of this wait (#18279). */
+  noticeCoversStop(
+    terminalId: string,
+    since: number,
+    receiverPane?: string
+  ): "told" | "pending" | "pending-here" | null {
+    return this.terminalNotify.coversStop(terminalId, since, receiverPane);
+  }
+
+  /** Whether the person stopped this pane's notices at or after `since` (#18279). */
+  paneNoticesStoppedSince(terminalId: string, since: number): boolean {
+    return this.terminalNotify.stoppedSince(terminalId, since);
   }
 
   /** The pane's own "stop": every notice it has pending goes, and nothing more is typed. */
@@ -1821,6 +1874,17 @@ export class McpServerService {
     phase: McpDispatchHoldPhase
   ): McpDispatchHoldResult {
     return this.bridge.holdDispatch(webContentsId, requestId, phase);
+  }
+
+  /**
+   * Starts a plugin and its contributed MCP server endpoint for a list or call
+   * of its agent tools, the same way for a pane's session on the plugin route
+   * and for the global Assistant's `host.call` (#18254). Idempotent.
+   */
+  async activateAgentMcpPlugin(pluginInstanceId: string): Promise<void> {
+    const pluginService = await loadPluginService();
+    await pluginService.activatePlugin(pluginInstanceId);
+    await ensureContributedServerEndpoint(pluginService, pluginInstanceId);
   }
 
   /**

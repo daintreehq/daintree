@@ -1,6 +1,3 @@
-/**
- * @vitest-environment jsdom
- */
 import { describe, it, expect } from "vitest";
 import { getGravatarUrl, isBotAuthor } from "../gravatar";
 

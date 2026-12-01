@@ -1,4 +1,3 @@
-// @vitest-environment jsdom
 import { describe, expect, it } from "vitest";
 import { isValidElement } from "react";
 import { getSettingsTabEntry } from "@/components/Settings/settingsTabRegistry";

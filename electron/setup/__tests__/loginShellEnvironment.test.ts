@@ -7,8 +7,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 // developer's own login profile.
 
 const DELIMITER = "_SHELL_ENV_DELIMITER_";
-const TIMEOUT_MS = 1_500;
-const KILL_GRACE_MS = 300;
+const TIMEOUT_MS = 700;
+const KILL_GRACE_MS = 150;
 
 let dir: string;
 
@@ -64,18 +64,20 @@ describe.skipIf(process.platform === "win32")("readLoginShellEnvironment (real p
   });
 
   afterEach(async () => {
-    // A timed-out read's SIGKILL lands inside this test, not the next one.
-    await new Promise((resolve) => setTimeout(resolve, KILL_GRACE_MS + 100));
-    for (const shell of fs.readdirSync(dir).filter((f) => f.endsWith(".starts"))) {
-      for (const pid of starts(path.join(dir, shell.replace(/\.starts$/, "")))) {
-        // Only a leader still running: an emptied or orphaned group is not
-        // this worker's to signal.
-        if (!isAlive(pid)) continue;
-        try {
-          process.kill(-pid, "SIGKILL");
-        } catch {
-          // gone
-        }
+    const startFiles = fs.readdirSync(dir).filter((f) => f.endsWith(".starts"));
+    const livePids = () =>
+      startFiles.flatMap((shell) =>
+        starts(path.join(dir, shell.replace(/\.starts$/, ""))).filter(isAlive)
+      );
+    // Only wait for a timed-out read's SIGKILL if a spawned shell is still alive.
+    if (livePids().length > 0) {
+      await waitFor(() => livePids().length === 0, KILL_GRACE_MS + 150);
+    }
+    for (const pid of livePids()) {
+      try {
+        process.kill(-pid, "SIGKILL");
+      } catch {
+        // gone
       }
     }
     fs.rmSync(dir, { recursive: true, force: true });
@@ -209,7 +211,7 @@ describe.skipIf(process.platform === "win32")("readLoginShellEnvironment (real p
   it("still answers from a slow profile that finishes inside the budget", async () => {
     const shell = standInShell(
       "slow",
-      `sleep 0.25\nprintf '%s' "${DELIMITER}"\necho PATH=/slow/bin\nprintf '%s' "${DELIMITER}"`
+      `sleep 0.15\nprintf '%s' "${DELIMITER}"\necho PATH=/slow/bin\nprintf '%s' "${DELIMITER}"`
     );
     const { readLoginShellEnvironment } = await import("../loginShellEnvironment.js");
 

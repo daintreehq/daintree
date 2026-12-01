@@ -30,10 +30,21 @@ import { HostPluginViewConsents } from "./HostPluginViewConsents";
 import { CloudMachineSection } from "./CloudMachineSection";
 import { RemoveCloudHostDialog } from "./RemoveCloudHostDialog";
 import { cloudStatusFor, useCloudHosts } from "@/components/Hosts/cloud/cloudHostsState";
-import { canDeleteMachines, cloudProviderFor } from "@/components/Hosts/cloud/cloudHostLabels";
+import {
+  canDeleteMachines,
+  cloudProviderFor,
+  cloudProviderName,
+} from "@/components/Hosts/cloud/cloudHostLabels";
 import { HostWakeSetup } from "./HostWakeSetup";
 import { HostAgentForwardingRow } from "./HostAgentForwardingRow";
-import { bringBackMessage, canBringBack, useHostBringBacks } from "./hostBringBack";
+import { HostRootCommand } from "./HostCommand";
+import { splitHostFix } from "@/components/Hosts/hostFixCommands";
+import {
+  bringBackMessage,
+  canBringBack,
+  useHostBringBacks,
+  type HostBringBacks,
+} from "./hostBringBack";
 import {
   buildLabel,
   connectionLabel,
@@ -41,9 +52,12 @@ import {
   platformLabel,
   isLoginRefused,
   removeHostOutcome,
+  sshKeyTrustText,
   STARTS_ON_CONNECT_COVERAGE,
 } from "./hostLabels";
+import { HostSshKeysSection } from "./HostSshKeysSection";
 import { SshSignInDialog } from "./SshSignInDialog";
+import { HostAgentSignInDialog } from "./HostAgentSignInDialog";
 import { useSshSignIn } from "./useSshSignIn";
 import { describeHostForge } from "@/components/Hosts/hostForges";
 import { cancelPlacement, isSwitchFailure, placeAgain } from "@/components/Hosts/pendingPlacement";
@@ -69,6 +83,8 @@ interface HostDetailProps {
   offerCopySettings?: boolean;
   /** Opened from the keyboard: focus the header's way back once it is there. */
   focusBackOnMount?: boolean;
+  /** The host list's presses of Bring back, so one pressed there is followed here. */
+  bringBacks?: HostBringBacks;
 }
 
 /**
@@ -136,6 +152,7 @@ export function HostDetail({
   focusSection,
   offerCopySettings = false,
   focusBackOnMount = false,
+  bringBacks: sharedBringBacks,
 }: HostDetailProps) {
   const { descriptor, connection, summary } = entry;
   const hostName = descriptor.name;
@@ -152,7 +169,13 @@ export function HostDetail({
     openUpdate === "setup" ? "setup" : openUpdate ? "update" : null
   );
   const [connecting, setConnecting] = useState(false);
-  const [connectError, setConnectError] = useState<string | null>(null);
+  // What a press of Connect or Disconnect said, kept with the connection it was pressed for:
+  // a host pointed elsewhere since, or a reply that lands after, says nothing about this one.
+  const connectionNow = JSON.stringify(descriptor.connection);
+  const [connectSaid, setConnectSaid] = useState<{ text: string; connection: string } | null>(null);
+  const connectError = connectSaid?.connection === connectionNow ? connectSaid.text : null;
+  const setConnectError = (text: string | null, connection = connectionNow) =>
+    setConnectSaid(text === null ? null : { text, connection });
   // A worktree waiting for this host's setup to finish before it opens here.
   const placement = descriptor.pendingPlacement ?? null;
   const [placementError, setPlacementError] = useState<string | null>(null);
@@ -179,11 +202,19 @@ export function HostDetail({
     }
     setUpdateOpen("setup");
   };
-  const bringBacks = useHostBringBacks();
+  const ownBringBacks = useHostBringBacks();
+  const bringBacks = sharedBringBacks ?? ownBringBacks;
   const bringing = bringBacks.isPending(descriptor.id);
   const bringBackSaid = bringing
     ? null
-    : bringBackMessage(bringBacks.outcomeFor(descriptor.id), descriptor, connection);
+    : bringBackMessage(bringBacks.outcomeFor(descriptor), descriptor, connection);
+  // A refused start's package install, wherever it shows here, is offered once as its own command.
+  const statusFix = splitHostFix(connectionLabel(connection));
+  const statusError = connectError ?? bringBackSaid;
+  const statusErrorFix = statusError ? splitHostFix(statusError) : null;
+  const placementFix = placement?.failure ? splitHostFix(placement.failure.message) : null;
+  const rootCommand =
+    statusErrorFix?.rootCommand ?? statusFix.rootCommand ?? placementFix?.rootCommand ?? null;
   const name = useCommittedField(descriptor.name, (value) =>
     remoteHostsClient.update({ hostId: descriptor.id, name: value })
   );
@@ -215,6 +246,10 @@ export function HostDetail({
   const agentClis = [...(liveSummary?.agentClis ?? [])]
     .map((cli) => ({ ...cli, name: getAgentConfig(cli.agentId)?.name ?? cli.agentId }))
     .sort((a, b) => nameCollator.compare(a.name, b.name));
+  // The CLI whose own sign-in runs in a terminal on the host (#18196). A
+  // dropped link ends it there, so it is put away rather than reopened later.
+  const [agentSignIn, setAgentSignIn] = useState<{ agentId: string; name: string } | null>(null);
+  if (!connected && agentSignIn !== null) setAgentSignIn(null);
   const forges = liveSummary?.forges
     ? [...liveSummary.forges].sort((a, b) => nameCollator.compare(a.name, b.name))
     : liveSummary?.forges;
@@ -275,6 +310,9 @@ export function HostDetail({
   useEffect(() => {
     if (connected && takeFirstConnect(descriptor.id)) setOffered(true);
   }, [connected, descriptor.id]);
+  // An imported machine may have settings of its own. Until its cloud status says
+  // Daintree made it, the offer doesn't claim the host starts from defaults.
+  const mayHaveSettings = isCloud && cloud?.ownership !== "created-by-daintree";
 
   useEffect(() => {
     if (offered) {
@@ -283,6 +321,7 @@ export function HostDetail({
   }, [offered]);
 
   const connect = () => {
+    const pressedFor = connectionNow;
     setConnecting(true);
     setConnectError(null);
     // Settled on what the link reports: dialling alone answers at once, so a
@@ -292,25 +331,32 @@ export function HostDetail({
         setConnecting(false);
         // Host mode off and a mismatched build have their own words and actions above.
         if (state.status === "unreachable" && !state.hostModeOff) {
-          setConnectError(`Couldn't connect: ${state.detail ?? "the host didn't answer"}`);
+          setConnectError(
+            `Couldn't connect: ${state.detail ?? "the host didn't answer"}`,
+            pressedFor
+          );
         }
       },
       (err: unknown) => {
         setConnecting(false);
-        setConnectError(`Couldn't connect: ${clientErrorText(err, "unknown error")}`);
+        setConnectError(`Couldn't connect: ${clientErrorText(err, "unknown error")}`, pressedFor);
       }
     );
   };
 
   // Closes the link; nothing on the host stops, and Connect brings it back.
   const disconnect = () => {
+    const pressedFor = connectionNow;
     setConnecting(true);
     setConnectError(null);
     remoteHostsClient.disconnect(descriptor.id).then(
       () => setConnecting(false),
       (err: unknown) => {
         setConnecting(false);
-        setConnectError(`Couldn't disconnect: ${clientErrorText(err, "unknown error")}`);
+        setConnectError(
+          `Couldn't disconnect: ${clientErrorText(err, "unknown error")}`,
+          pressedFor
+        );
       }
     );
   };
@@ -390,12 +436,10 @@ export function HostDetail({
           )}
           <SettingsRow
             label="Status"
-            description={connectionLabel(connection)}
+            description={statusFix.text}
             error={
               // Announced: it answers one press of Connect, Disconnect or Bring back.
-              connectError || bringBackSaid ? (
-                <span role="alert">{connectError ?? bringBackSaid}</span>
-              ) : undefined
+              statusErrorFix ? <span role="alert">{statusErrorFix.text}</span> : undefined
             }
             control={
               <div className="flex gap-2">
@@ -407,7 +451,7 @@ export function HostDetail({
                     loading={bringing}
                     onClick={() => {
                       setConnectError(null);
-                      bringBacks.bringBack(descriptor.id);
+                      bringBacks.bringBack(descriptor);
                     }}
                   >
                     Bring back
@@ -452,16 +496,23 @@ export function HostDetail({
               </div>
             }
           />
+          {rootCommand && (
+            <SettingsRow
+              label="Install the missing libraries"
+              layout="stacked"
+              control={<HostRootCommand host={hostName} command={rootCommand} />}
+            />
+          )}
           {placement && (
             <SettingsRow
               label="Waiting to open"
               description={`${placement.label} opens here once setup finishes`}
               error={
                 placementError ??
-                (placement.failure
+                (placementFix
                   ? isSwitchFailure(placement)
-                    ? placement.failure.message
-                    : `Setup failed: ${placement.failure.message}`
+                    ? placementFix.text
+                    : `Setup failed: ${placementFix.text}`
                   : undefined)
               }
               control={
@@ -506,6 +557,20 @@ export function HostDetail({
       </SettingsSection>
 
       {sshTarget !== null && <HostWakeSetup descriptor={descriptor} />}
+
+      <HostSshKeysSection
+        hostId={descriptor.id}
+        hostName={hostName}
+        connected={connected}
+        connectionKey={connectionNow}
+        pinnedFingerprint={cloud?.hostKeyFingerprint ?? null}
+        trust={sshKeyTrustText({
+          connectionKind: descriptor.connection.kind,
+          providerName: cloud ? cloudProviderName(cloudProvider, cloud) : null,
+          sshTrust: cloudProvider?.capabilities.sshTrust ?? null,
+          pinnedFingerprint: cloud?.hostKeyFingerprint ?? null,
+        })}
+      />
 
       <HostSessionsSection
         hostId={descriptor.id}
@@ -577,9 +642,19 @@ export function HostDetail({
                 key={cli.agentId}
                 label={cli.name}
                 control={
-                  <span className="text-xs tabular-nums text-text-secondary">
-                    {cli.version ?? "Version not reported"}
-                  </span>
+                  <div className="flex items-center gap-3">
+                    <span className="text-xs tabular-nums text-text-secondary">
+                      {cli.version ?? "Version not reported"}
+                    </span>
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      aria-label={`Sign in to ${cli.name} on ${hostName}`}
+                      onClick={() => setAgentSignIn({ agentId: cli.agentId, name: cli.name })}
+                    >
+                      Sign in
+                    </Button>
+                  </div>
                 }
               />
             ))
@@ -641,6 +716,7 @@ export function HostDetail({
         hostName={hostName}
         connected={connected}
         offered={offered}
+        mayHaveSettings={mayHaveSettings}
       />
       <HostPluginsSection hostId={descriptor.id} hostName={hostName} connected={connected} />
       <HostPluginViewConsents hostId={descriptor.id} hostName={hostName} />
@@ -667,6 +743,15 @@ export function HostDetail({
         </SettingsGroup>
       </SettingsSection>
 
+      {agentSignIn && (
+        <HostAgentSignInDialog
+          hostId={descriptor.id}
+          hostName={hostName}
+          agentId={agentSignIn.agentId}
+          agentName={agentSignIn.name}
+          onClose={() => setAgentSignIn(null)}
+        />
+      )}
       {cancellingPlacement && placement && (
         <CancelCloudPlacementDialog
           hostId={descriptor.id}

@@ -91,6 +91,16 @@ function makeTerminal(overrides: Record<string, unknown> = {}) {
 }
 
 describe("mapTerminalInfo", () => {
+  it("reports an approval wait's kind back to main beside its reason (#18170)", () => {
+    const ctx = createCtx();
+    expect(
+      mapTerminalInfo(
+        makeTerminal({ agentState: "waiting", waitingReason: "approval", approvalKind: "trust" }),
+        ctx
+      )
+    ).toMatchObject({ waitingReason: "approval", approvalKind: "trust" });
+  });
+
   it("reports the assistant stamp back to main", () => {
     // #10927: a spawn-time field present in four of five layers still vanishes
     // silently. Main's teardown and hydration paths only ever see the record
@@ -120,6 +130,15 @@ describe("mapTerminalInfo", () => {
     const run = { scheduleId: "schedule-1", runId: "run-1" };
     expect(mapTerminalInfo(makeTerminal({ scheduledRun: run }), ctx).scheduledRun).toEqual(run);
     expect(mapTerminalInfo(makeTerminal(), ctx).scheduledRun).toBeUndefined();
+  });
+
+  it("reports the account the launch ran on back to main, which names it on the session record", () => {
+    // #18191: main's kill, shutdown and project-close captures read it only through this mapper.
+    const ctx = createCtx();
+    expect(mapTerminalInfo(makeTerminal({ agentAccountId: "work" }), ctx).agentAccountId).toBe(
+      "work"
+    );
+    expect(mapTerminalInfo(makeTerminal(), ctx).agentAccountId).toBeUndefined();
   });
 
   it("reports the Claude store the launch env named, and nothing when it named none it could resolve", () => {

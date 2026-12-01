@@ -31,8 +31,34 @@ describe("submit (#15521)", () => {
       undefined,
       { text: "Fix the login bug", truncated: true },
       undefined,
+      undefined,
       undefined
     );
+  });
+
+  it("passes a notice line's guard on with a probe of the pty's paused reads (#18300)", () => {
+    const ptyManager = { submit: vi.fn() };
+    const coordinator = { isReadPaused: true, readsResumedAt: null as number | null };
+    const handler = createTerminalIOHandlers({
+      ptyManager,
+      sendEvent: vi.fn(),
+      getPauseCoordinator: (id: string) => (id === "t1" ? coordinator : undefined),
+    } as unknown as HostContext).submit!;
+
+    handler({ type: "submit", id: "t1", text: "go", guard: "settled-prompt-notice" });
+    handler({ type: "submit", id: "t1", text: "go", guard: "settled-prompt" });
+
+    const [notice, plain] = ptyManager.submit.mock.calls;
+    expect(notice![4]).toBe("settled-prompt-notice");
+    expect(plain![9]).toBeUndefined();
+    const readsPaused = notice![9] as () => boolean;
+    expect(readsPaused()).toBe(true);
+    coordinator.isReadPaused = false;
+    coordinator.readsResumedAt = Date.now();
+    // Resumed too recently for the mirror to have caught up.
+    expect(readsPaused()).toBe(true);
+    coordinator.readsResumedAt = Date.now() - 60_000;
+    expect(readsPaused()).toBe(false);
   });
 
   it("passes the choice-dialog guard on, and drops one it doesn't know (#16209)", () => {

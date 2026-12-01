@@ -294,6 +294,10 @@ export interface GeneratedIpcInvokeMap {
     args: [consumer: string];
     result: void;
   };
+  "canopy-host:release-sign-in": {
+    args: [consumer: string];
+    result: void;
+  };
   "canopy-host:resolve-assistant": {
     args: [
       consumer: string,
@@ -306,6 +310,18 @@ export interface GeneratedIpcInvokeMap {
       },
     ];
     result: import("./canopy.js").AssistantOpenDestination | null;
+  };
+  "canopy-host:sign-in-shown": {
+    args: [consumer: string];
+    result: import("./canopyHost.js").SignInShownAnswer;
+  };
+  "canopy-host:sign-in-step": {
+    args: [consumer: string, step: import("./canopyHost.js").HostSignInStep];
+    result: import("./canopy.js").CanopyTerminalView | null;
+  };
+  "canopy-host:start-sign-in": {
+    args: [consumer: string, hostId: string, agentId: string];
+    result: import("./canopyHost.js").HostSignInTerminal;
   };
   "canopy-host:watch-assistant": {
     args: [
@@ -418,6 +434,7 @@ export interface GeneratedIpcInvokeMap {
             label: string | null;
             attached: boolean | null;
             handback: { observedAt: number; report?: "done" | "needs-you" | undefined } | null;
+            approvalKind?: "trust" | undefined;
             confirmations?:
               | {
                   waiting: { actionId: string; since: number; expiresAt: number }[];
@@ -690,6 +707,10 @@ export interface GeneratedIpcInvokeMap {
     args: [payload: { accountId: string; consent: string }];
     result: import("../cloudHosts.js").CloudAccountSummary;
   };
+  "cloud-hosts:cancel-order": {
+    args: [payload: import("./cloudHosts.js").CloudOrderRequest];
+    result: void;
+  };
   "cloud-hosts:check-account-key": {
     args: [
       payload: {
@@ -699,6 +720,10 @@ export interface GeneratedIpcInvokeMap {
       },
     ];
     result: import("../cloudHosts.js").CloudAccountCheckResult;
+  };
+  "cloud-hosts:choose-offer": {
+    args: [payload: import("./cloudHosts.js").CloudOfferChoiceRequest];
+    result: void;
   };
   "cloud-hosts:create-host": {
     args: [payload: import("../cloudHosts.js").CloudHostCreateRequest];
@@ -715,6 +740,10 @@ export interface GeneratedIpcInvokeMap {
   "cloud-hosts:dismiss-worktree-cleanup": {
     args: [payload: { hostId: string }];
     result: void;
+  };
+  "cloud-hosts:find-tunnel": {
+    args: [payload: { providerId: string }];
+    result: import("../cloudHosts.js").CloudTunnelLookup | null;
   };
   "cloud-hosts:get-catalog": {
     args: [payload: { accountId: string; refresh?: boolean | undefined }];
@@ -744,6 +773,10 @@ export interface GeneratedIpcInvokeMap {
   };
   "cloud-hosts:refresh-host": {
     args: [payload: { hostId: string }];
+    result: void;
+  };
+  "cloud-hosts:refresh-offers": {
+    args: [payload: import("./cloudHosts.js").CloudOrderRequest];
     result: void;
   };
   "cloud-hosts:remove-account": {
@@ -2559,12 +2592,20 @@ export interface GeneratedIpcInvokeMap {
     result: import("./help.js").HelpAdoptResult | null;
   };
   "help:discard-conversation": {
-    args: [projectId: string, rawSlot?: number | undefined];
+    args: [
+      projectId: string,
+      rawSlot?: number | undefined,
+      options?: { keepRunningChoice?: boolean | undefined } | undefined,
+    ];
     result: void;
   };
   "help:get-folder-path": {
     args: [];
     result: string | null;
+  };
+  "help:get-keep-running": {
+    args: [projectId: string, rawSlot?: number | undefined];
+    result: boolean;
   };
   "help:get-pinned-action-context": {
     args: [sessionId: string];
@@ -2615,6 +2656,10 @@ export interface GeneratedIpcInvokeMap {
     args: [];
     result: import("./help.js").GlobalAssistantView[];
   };
+  "help:global-assistant-list-past": {
+    args: [slot?: number | undefined];
+    result: import("./help.js").GlobalAssistantPastSessions;
+  };
   "help:global-assistant-release-input": {
     args: [attachmentId: string, slot?: number | undefined];
     result: import("./help.js").GlobalAssistantView;
@@ -2627,9 +2672,17 @@ export interface GeneratedIpcInvokeMap {
     args: [expectedGeneration?: number | undefined, slot?: number | undefined];
     result: import("./help.js").GlobalAssistantView;
   };
+  "help:global-assistant-resume": {
+    args: [request: import("./help.js").GlobalAssistantConversationResume];
+    result: import("./help.js").GlobalAssistantView;
+  };
   "help:global-assistant-set-coordinator": {
     args: [slot: number];
     result: import("./help.js").GlobalAssistantView[];
+  };
+  "help:global-assistant-set-keep-running": {
+    args: [keep: boolean, slot?: number | undefined];
+    result: import("./help.js").GlobalAssistantView;
   };
   "help:global-assistant-start-new": {
     args: [agentId: string];
@@ -2663,6 +2716,7 @@ export interface GeneratedIpcInvokeMap {
       cwd: string;
       panelWasOpen: boolean;
       live?: boolean | undefined;
+      terminalId?: string | undefined;
     } | null;
   };
   "help:provision-session": {
@@ -2701,6 +2755,10 @@ export interface GeneratedIpcInvokeMap {
     args: [sessionId: string];
     result: void;
   };
+  "help:set-keep-running": {
+    args: [projectId: string, rawSlot: number, keep: boolean];
+    result: boolean;
+  };
   "help:take-pending-hibernation": {
     args: [projectId: string, rawSlot?: number | undefined];
     result: { agentId: string; agentSessionId: string; cwd: string; claimId: string } | null;
@@ -2735,7 +2793,7 @@ export interface GeneratedIpcInvokeMap {
   };
   "host-metrics:list-worktrees": {
     args: [payload: { hostId: string }];
-    result: import("./hostMetrics.js").HostWorktreeEntry[];
+    result: import("./hostMetrics.js").HostWorktreeReport;
   };
   "host-metrics:process-inventory": {
     args: [payload: { hostId: string }];
@@ -3910,6 +3968,10 @@ export interface GeneratedIpcInvokeMap {
     args: [projectId: string, archived: boolean];
     result: import("../project.js").Project;
   };
+  "project-groups:set-hidden": {
+    args: [groupId: string, hidden: boolean];
+    result: import("../project.js").ProjectGroup[];
+  };
   "project-groups:set-membership": {
     args: [projectId: string, groupId: string | null];
     result: import("../project.js").Project;
@@ -4236,6 +4298,10 @@ export interface GeneratedIpcInvokeMap {
   "remote-hosts:probe": {
     args: [payload: import("./remoteHosts.js").HostSetupTarget];
     result: import("./remoteHosts.js").HostProbeResult;
+  };
+  "remote-hosts:read-ssh-host-keys": {
+    args: [payload: import("./remoteHosts.js").ListHostProjectsPayload];
+    result: import("./remoteHosts.js").HostSshHostKeys;
   };
   "remote-hosts:reset-clipboard-grants": {
     args: [payload: import("./remoteHosts.js").ResetClipboardGrantsPayload];
@@ -4799,6 +4865,15 @@ export interface GeneratedIpcInvokeMap {
     args: [];
     result: void;
   };
+  "system:claim-memory-notice": {
+    args: [
+      payload: {
+        episodeId: string;
+        surface: "inbox-warning" | "inbox-critical" | "critical-toast" | "launch-bar";
+      },
+    ];
+    result: boolean;
+  };
   "system:get-memory-snapshot": {
     args: [];
     result: import("../memoryAccounting.js").CompositeMemorySnapshot;
@@ -4818,6 +4893,15 @@ export interface GeneratedIpcInvokeMap {
   "system:is-memory-pressure-critical": {
     args: [];
     result: boolean;
+  };
+  "system:release-memory-notice": {
+    args: [
+      payload: {
+        episodeId: string;
+        surface: "inbox-warning" | "inbox-critical" | "critical-toast" | "launch-bar";
+      },
+    ];
+    result: void;
   };
   "system:report-terminal-renderer-diagnostics": {
     args: [
@@ -5075,6 +5159,7 @@ export interface GeneratedIpcInvokeMap {
         agentPresetId?: string | undefined;
         agentPresetColor?: string | undefined;
         originalAgentPresetId?: string | undefined;
+        agentAccountId?: string | undefined;
         fallbackChainIndex?: number | undefined;
         handbackCode?: string | undefined;
         whenDone?: "background" | "close" | undefined;

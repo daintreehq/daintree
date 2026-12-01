@@ -428,12 +428,22 @@ function HostRow({ host, summary, columns, digits, newWindowKey: key, onOpen }: 
             />
           </span>
           {status.kind === "counts" && summary ? (
-            <CountCells
-              counts={summary.counts}
-              askingBand={summary.askingBand}
-              columns={columns}
-              digits={digits}
-            />
+            <>
+              {status.note && (
+                <span
+                  aria-hidden="true"
+                  className="min-w-0 shrink truncate whitespace-nowrap text-2xs text-text-secondary"
+                >
+                  {status.note}
+                </span>
+              )}
+              <CountCells
+                counts={summary.counts}
+                askingBand={summary.askingBand}
+                columns={columns}
+                digits={digits}
+              />
+            </>
           ) : status.kind === "away" ? (
             // No words: "Not connected" on every offline row was a wall of noise
             // beside the hosts that are live. A plainly offline host is its
@@ -523,7 +533,7 @@ export function ProjectHostsGroup({ projectId }: ProjectHostsGroupProps) {
 
   const summaries = new Map<HostId, HostProjectSummary>();
   for (const host of hosts) {
-    if (host.entries) summaries.set(host.hostId, summarizeHostProject(host.entries));
+    if (host.entries) summaries.set(host.hostId, summarizeHostProject(host.entries, host.unread));
   }
   // Ordered over every host, so a handed-off order keeps a host whose lookup
   // is still out, then cut to the ones with a row.

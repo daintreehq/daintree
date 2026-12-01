@@ -6,6 +6,11 @@ import { Button } from "@/components/ui/button";
 import { FactSeparator } from "@/components/ui/FactSeparator";
 import { TimeAgo } from "@/components/ui/TimeAgo";
 import { useNow } from "@/hooks/useNow";
+import { isRemoteWindow } from "@/hooks/useHostPlatform";
+import {
+  InstallCommandHandoffContext,
+  type InstallCommandHandoff,
+} from "@/hooks/terminal/installCommandHandoffContext";
 import { InlineError } from "@/components/ui/field";
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
@@ -16,12 +21,14 @@ import { formatHostConnection, type HostConnection, type HostId } from "@shared/
 import HostModeGroup from "../HostModeGroup";
 import DeviceAnswerGroup from "../DeviceAnswerGroup";
 import { SettingsSection } from "../SettingsSection";
+import type { SettingsTabClose } from "../settingsTabClose";
 import { SettingsEmptyRow, SettingsGroup, SettingsRow } from "../SettingsGroup";
 import { AddHostDialog } from "./AddHostDialog";
 import { HostDetail } from "./HostDetail";
 import { HostsCopySettingsSection } from "./HostsCopySettingsSection";
 import { CloudProvidersSection } from "./CloudProvidersSection";
 import { AddCloudHostDialog } from "./AddCloudHostDialog";
+import { splitHostFix } from "@/components/Hosts/hostFixCommands";
 import { RemoveCloudHostDialog } from "./RemoveCloudHostDialog";
 import { cloudStatusFor, useCloudHosts } from "@/components/Hosts/cloud/cloudHostsState";
 import { useCloudMachineActions } from "@/components/Hosts/cloud/useCloudMachineActions";
@@ -64,7 +71,24 @@ const hostNameCollator = new Intl.Collator(undefined, { numeric: true, sensitivi
  * Settings → Hosts: the machines this one opens projects on, adding one, and
  * this machine's own Host mode. Device-owned: nothing here is per project.
  */
-export default function HostsSettingsTab() {
+export default function HostsSettingsTab({ onClose }: { onClose?: SettingsTabClose }) {
+  // A fix to run on this device opens in a terminal once Settings has closed over the grid.
+  // A remote window's terminals run on its host, so there the commands stay copy-only.
+  const handoff: InstallCommandHandoff | null =
+    onClose && !isRemoteWindow()
+      ? (open) =>
+          void onClose((closed) => {
+            if (closed) open();
+          })
+      : null;
+  return (
+    <InstallCommandHandoffContext.Provider value={handoff}>
+      <HostsSettingsContent />
+    </InstallCommandHandoffContext.Provider>
+  );
+}
+
+function HostsSettingsContent() {
   const { hosts, loaded, loadError, refresh } = useRemoteHosts();
   const [addOpen, setAddOpen] = useState(false);
   const [cloudAddOpen, setCloudAddOpen] = useState(false);
@@ -231,6 +255,8 @@ export default function HostsSettingsTab() {
                   : `detail-${detail.descriptor.id}`
           }
           entry={detail}
+          // A press from the list, and what it found, carry on here.
+          bringBacks={bringBacks}
           focusBackOnMount={focusBackFor === detail.descriptor.id}
           openUpdate={openUpdate ? updateRequest.intent : false}
           focusSection={focusPlugins ? pluginsRequest.sectionId : undefined}
@@ -298,6 +324,7 @@ export default function HostsSettingsTab() {
               .map(({ descriptor, connection }) => {
                 const wake = wakeLabel(descriptor);
                 const cloud = cloudStatusFor(cloudSnapshot, descriptor.id);
+                const cloudProvider = cloudProviderFor(cloudSnapshot.providers, cloud);
                 // While its machine isn't running, that is the news, not the link.
                 const machineDown =
                   cloud !== null && (cloud.machine !== "running" || cloud.operation !== null);
@@ -308,7 +335,7 @@ export default function HostsSettingsTab() {
                 const bringing = bringBacks.isPending(descriptor.id);
                 const said = bringing
                   ? null
-                  : bringBackMessage(bringBacks.outcomeFor(descriptor.id), descriptor, connection);
+                  : bringBackMessage(bringBacks.outcomeFor(descriptor), descriptor, connection);
                 return (
                   <SettingsRow
                     key={descriptor.id}
@@ -351,11 +378,10 @@ export default function HostsSettingsTab() {
                               ? // The machine first (what bills), then the link, then cost and stop time.
                                 [
                                   cloudStatusLabel(cloud, stale),
-                                  machineDown ? null : connectionLabel(connection),
-                                  ...cloudCostFacts(
-                                    cloud,
-                                    cloudProviderFor(cloudSnapshot.providers, cloud)
-                                  ),
+                                  machineDown
+                                    ? null
+                                    : splitHostFix(connectionLabel(connection)).text,
+                                  ...cloudCostFacts(cloud, cloudProvider),
                                 ]
                                   .filter((fact): fact is string => fact !== null)
                                   .map((fact, index) => (
@@ -369,7 +395,7 @@ export default function HostsSettingsTab() {
                                       {fact}
                                     </span>
                                   ))
-                              : connectionLabel(connection)}
+                              : splitHostFix(connectionLabel(connection)).text}
                             {/* How old the reading is: a cached "stopped" never passes for now. */}
                             {cloud?.observedAt != null && (
                               <>
@@ -391,8 +417,11 @@ export default function HostsSettingsTab() {
                     error={
                       // The provider's last refusal stays until an operation succeeds, wherever it was asked
                       // from: a refused stop leaves a running machine, and this is where it says why.
+                      // A refused start's command is offered on the host's own page, not in the list.
                       machineSaid || said || cloudSaid ? (
-                        <span role="alert">{machineSaid ?? said ?? cloudSaid}</span>
+                        <span role="alert">
+                          {splitHostFix((machineSaid ?? said ?? cloudSaid)!).text}
+                        </span>
                       ) : undefined
                     }
                     control={
@@ -409,7 +438,7 @@ export default function HostsSettingsTab() {
                             Check status
                           </Button>
                         )}
-                        {cloud && canStartMachine(cloud) && (
+                        {cloud && canStartMachine(cloud, cloudProvider) && (
                           <Button
                             variant="outline"
                             size="sm"
@@ -429,7 +458,7 @@ export default function HostsSettingsTab() {
                             data-host-bring-back={descriptor.id}
                             aria-label={`Bring back ${descriptor.name}`}
                             loading={bringing}
-                            onClick={() => bringBacks.bringBack(descriptor.id)}
+                            onClick={() => bringBacks.bringBack(descriptor)}
                           >
                             Bring back
                           </Button>
@@ -446,7 +475,7 @@ export default function HostsSettingsTab() {
                         >
                           Details
                         </Button>
-                        {cloud && canStopMachine(cloud) && (
+                        {cloud && canStopMachine(cloud, cloudProvider) && (
                           // Ends what runs there: the row's destructive action, before Remove.
                           <Button
                             variant="ghost-danger"

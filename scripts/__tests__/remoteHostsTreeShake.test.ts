@@ -31,6 +31,8 @@ const SHELL_SAFE_HOST_MODULES = new Set([
   "electron/remote/host/hostModeStatusFile.ts",
   "electron/remote/host/hostSocketPath.ts",
   "electron/remote/host/linkMethods.ts",
+  // Key parsing is pure validation shared by the Shell's host-key verifier.
+  "electron/remote/host/sshPublicKey.ts",
   "electron/remote/host/startAtLogin.ts",
 ]);
 

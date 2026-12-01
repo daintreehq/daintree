@@ -1,7 +1,12 @@
 import type * as pty from "node-pty";
 import type { Terminal as HeadlessTerminal } from "@xterm/headless";
 import type { SerializeAddon } from "@xterm/addon-serialize";
-import type { AgentState, AgentId, WaitingReason } from "../../../shared/types/agent.js";
+import type {
+  AgentState,
+  AgentId,
+  ApprovalKind,
+  WaitingReason,
+} from "../../../shared/types/agent.js";
 import type { TerminalCheckResult } from "../../../shared/types/checkResult.js";
 import type { TerminalHandback } from "../../../shared/types/handback.js";
 import type { PanelKind, PanelTitleMode, ScheduledRunRef } from "../../../shared/types/panel.js";
@@ -70,6 +75,8 @@ export interface TerminalPublicState {
   isExited?: boolean;
   agentState?: AgentState;
   waitingReason?: WaitingReason;
+  /** Which selector an `approval` wait shows, when the screen named it (#18170). */
+  approvalKind?: ApprovalKind;
   lastStateChange?: number;
   /**
    * An agent run started in this PTY and hasn't yet been observed waiting at
@@ -83,6 +90,13 @@ export interface TerminalPublicState {
    * late it arrives, never does.
    */
   promptUnseenAt?: number;
+  /**
+   * The working agent's screen ends on a menu its CLI opens over a turn it
+   * keeps running (#18167), such as Codex's safety-buffering picker. Not a
+   * wait, but a line typed now would pick an option, so sends are held.
+   * Absent whenever the agent isn't working.
+   */
+  workingDialogVisible?: true;
   /**
    * When the visible content last changed, ignoring recognised spinner and
    * timer redraws (#12428). Absent until a change has been observed.
@@ -230,6 +244,8 @@ export interface TerminalPublicState {
   agentPresetColor?: string;
   /** User-originally-selected preset ID; immutable across fallback hops. */
   originalAgentPresetId?: string;
+  /** The account the launch runs on (#16040), named by a session the run captures (#18191). */
+  agentAccountId?: string;
   /** Fallback hops taken from the original preset, as the launch said (#17909). */
   fallbackChainIndex?: number;
   /**
