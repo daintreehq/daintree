@@ -1,4 +1,3 @@
-// @vitest-environment jsdom
 import { describe, it, expect, beforeEach, vi } from "vitest";
 import type { PtyPanelData } from "@shared/types/panel";
 import { z } from "zod";

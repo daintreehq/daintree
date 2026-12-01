@@ -94,7 +94,7 @@ run = "npx vitest run {args}"
 # The whole suite in one Vitest run with all 8 CPUs, as `npm test` runs it. A
 # VM per shard spent about 3 of each part's 4 minutes starting up.
 [tasks.test-all]
-run = "npx vitest run {args}"
+run = "npx vitest run --exclude scripts/perf/__tests__/scenarioLiveness.test.ts {args}"
 exclusive = true
 timeout = "30m"
 

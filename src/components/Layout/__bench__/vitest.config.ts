@@ -18,5 +18,6 @@ const config = mergeConfig(
   })
 );
 config.test!.include = ["src/components/Layout/__bench__/*.bench.tsx"];
+delete config.test!.projects;
 
 export default config;

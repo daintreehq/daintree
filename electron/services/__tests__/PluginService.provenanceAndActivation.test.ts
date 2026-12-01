@@ -1196,7 +1196,14 @@ describe("Deferred activation — activatePlugin", () => {
       // The promise resolves (it doesn't reject — `activatePlugin` swallows) and
       // the activation-timeout error is persisted as the loadError so diagnostics
       // surface why the plugin never came up.
-      await service.activatePlugin("acme.hanging-import");
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      try {
+        const activating = service.activatePlugin("acme.hanging-import");
+        await vi.advanceTimersByTimeAsync(10_000);
+        await activating;
+      } finally {
+        vi.useRealTimers();
+      }
       const record = service.getPluginLoadError("acme.hanging-import");
       expect(record?.message).toContain("did not settle");
 
@@ -1312,7 +1319,21 @@ describe("Deferred activation — activatePlugin", () => {
       openedServices.push(service);
       await service.initialize();
 
-      await service.activatePlugin("acme.hanging-activate");
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      try {
+        const activating = service.activatePlugin("acme.hanging-activate");
+        const deadline = Date.now() + 2_000;
+        while (
+          (globalThis as Record<string, unknown>).__hangActivateCount !== 1 &&
+          Date.now() < deadline
+        ) {
+          await new Promise((resolve) => setImmediate(resolve));
+        }
+        await vi.advanceTimersByTimeAsync(10_000);
+        await activating;
+      } finally {
+        vi.useRealTimers();
+      }
       expect((globalThis as Record<string, unknown>).__hangActivateCount).toBe(1);
       expect(service.getPluginLoadError("acme.hanging-activate")?.message).toContain(
         "did not settle"

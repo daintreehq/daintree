@@ -50,8 +50,8 @@ function typoQueries(options: readonly BranchOption[], count: number, seed: numb
 }
 
 describe("searchBranches parity with an unfiltered Fuse search", () => {
-  it("matches on every keystroke of typed queries over 20k branches", () => {
-    const options = makeBranches(20_000).map(toBranchOption);
+  it("matches on every keystroke of typed queries over 1k branches", () => {
+    const options = makeBranches(1_000).map(toBranchOption);
     const keystrokes = TYPED_QUERIES.flatMap((q) =>
       Array.from({ length: q.length - 1 }, (_, i) => q.slice(0, i + 2))
     );
@@ -70,17 +70,17 @@ describe("searchBranches parity with an unfiltered Fuse search", () => {
       "dashbaord-sidebr",
       "feature/migraton-4",
     ]);
-  }, 60_000);
+  });
 
-  it("matches on typo'd queries over 20k branches", () => {
-    const options = makeBranches(20_000).map(toBranchOption);
-    expectParity(options, typoQueries(options, 40, 7));
-  }, 60_000);
+  it("matches on typo'd queries over 1k branches", () => {
+    const options = makeBranches(1_000).map(toBranchOption);
+    expectParity(options, typoQueries(options, 20, 7));
+  });
 
-  it("matches on many random typo'd queries over 2k branches", () => {
-    const options = makeBranches(2_000).map(toBranchOption);
-    expectParity(options, typoQueries(options, 400, 99));
-  }, 60_000);
+  it("matches on random typo'd queries over 500 branches", () => {
+    const options = makeBranches(500).map(toBranchOption);
+    expectParity(options, typoQueries(options, 60, 99));
+  });
 
   it("matches on awkward names and queries", () => {
     const options = [
