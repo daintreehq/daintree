@@ -62,6 +62,7 @@ import {
   Trash2,
 } from "lucide-react";
 import { CirclePause, FlagTriangleRight, FolderTree } from "@/components/icons";
+import { copyTerminalId, terminalIdTail } from "@/lib/terminalIdCopy";
 import { ICON_CLASS, type MenuActionHandler } from "./menuShared";
 import type { useFleetRunMenuState } from "./useFleetRunMenuState";
 
@@ -580,11 +581,14 @@ export function TerminalSessionMenuItems({
 
 /** Naming and lifetime: rename, duplicate, the kind's own entries, trash and kill. */
 export function TerminalIdentityMenuItems({
+  terminalId,
   canDuplicate,
   pluginMenuItems,
   kindOwnedItems,
   onAction,
 }: {
+  /** The id MCP tools address this panel by, offered raw beside its info. */
+  terminalId: string;
   canDuplicate: boolean;
   pluginMenuItems: readonly PluginPanelMenuItem[];
   /** The kind's tour and its plugin's own entries, after its `menu` items. */
@@ -607,6 +611,14 @@ export function TerminalIdentityMenuItems({
       <ContextMenuItem onSelect={() => onAction("view-info")}>
         <Info className={ICON_CLASS} aria-hidden="true" />
         View terminal info
+      </ContextMenuItem>
+      <ContextMenuItem
+        onSelect={() => copyTerminalId(terminalId)}
+        data-testid="terminal-copy-id"
+      >
+        <Copy className={ICON_CLASS} aria-hidden="true" />
+        Copy terminal ID
+        <ContextMenuMeta className="font-mono">…{terminalIdTail(terminalId)}</ContextMenuMeta>
       </ContextMenuItem>
       {/* A PTY-backed plugin kind's own entries, above its tour and
               settings as on the generic list (#13213). */}
