@@ -904,4 +904,42 @@ describe("HelpSessionTabs terminal ID (#18308)", () => {
       panel.unregister();
     }
   });
+
+  it("drops a read that answers after the lane was bound here", async () => {
+    let answer: (value: unknown) => void = () => {};
+    const peekPendingHibernation = vi.fn(
+      () =>
+        new Promise((resolve) => {
+          answer = resolve;
+        })
+    );
+    const previous = (window as { electron?: unknown }).electron;
+    (window as { electron?: unknown }).electron = { help: { peekPendingHibernation } };
+    try {
+      const unbound = lanes(2, (slot) => ({ terminalId: slot === 0 ? "help-term-0" : null }));
+      const { rerender } = render(
+        strip({ tabs: unbound, activeSlot: 0, workspaceId: "project-1" })
+      );
+      const menu = await openPicker();
+      fireEvent.contextMenu(rowFor(menu, "Session 2"));
+      expect(peekPendingHibernation).toHaveBeenCalledTimes(1);
+
+      // Bound, still launching: no id of its own yet.
+      const launching = unbound.map((tab) => (tab.slot === 1 ? { ...tab, isLive: true } : tab));
+      rerender(strip({ tabs: launching, activeSlot: 0, workspaceId: "project-1" }));
+      await act(async () => {
+        answer({
+          agentId: "claude",
+          agentSessionId: "",
+          cwd: "/p",
+          panelWasOpen: false,
+          live: true,
+          terminalId: "help-term-old",
+        });
+      });
+      expect(screen.queryByTestId("assistant-session-copy-id-1")).toBeNull();
+    } finally {
+      (window as { electron?: unknown }).electron = previous;
+    }
+  });
 });

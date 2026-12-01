@@ -35,7 +35,9 @@ export function TerminalIdContextMenu({
   const [openFor, setOpenFor] = useState<string | null>(null);
   const [resolved, setResolved] = useState<string | null>(null);
   const readRef = useRef(0);
-  const shownId = terminalId ?? resolved;
+  // A read counts only while the caller still asks for one: a lane bound since
+  // has its own gate, and a launch or restart there offers nothing.
+  const shownId = terminalId ?? (resolve ? resolved : null);
   if (openFor !== null && openFor !== shownId) setOpenFor(null);
   const isOpen = openFor !== null && openFor === shownId;
 
