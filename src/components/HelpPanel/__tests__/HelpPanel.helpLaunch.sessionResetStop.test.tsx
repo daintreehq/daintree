@@ -237,6 +237,9 @@ vi.mock("@/components/ui/dropdown-menu", () => ({
 // mocks, so each lane's menu renders inline, its items as plain buttons scoped
 // to the lane they belong to.
 vi.mock("@/components/ui/context-menu", () => ({
+  ContextMenuMeta: ({ children }: { children?: unknown }) => (
+    <span aria-hidden="true">{children as never}</span>
+  ),
   ContextMenu: ({ children }: { children?: React.ReactNode }) => (
     <div data-testid="tab-context-menu">{children}</div>
   ),

@@ -8,15 +8,7 @@ import {
   type GlobalAssistantSlot,
 } from "@shared/config/globalAssistantSessions";
 import type { GlobalAssistantView } from "@shared/types/ipc/help";
-import {
-  ContextMenu,
-  ContextMenuContent,
-  ContextMenuItem,
-  ContextMenuMeta,
-  ContextMenuTrigger,
-} from "@/components/ui/context-menu";
-import { copyTerminalId, terminalIdTail } from "@/lib/terminalIdCopy";
-import { Copy } from "lucide-react";
+import { TerminalIdContextMenu } from "./TerminalIdContextMenu";
 import { TabAgentMark } from "./HelpSessionTabs";
 
 /** The panel every tab here controls: the global pane's body below the strip. */
@@ -60,26 +52,13 @@ export function GlobalSessionTabs({
       const terminalId = session.phase === "running" ? (session.subject?.terminalId ?? null) : null;
       return {
         id: String(session.slot),
-        // Every tab keeps its trigger, so a session starting doesn't remount the
-        // tab under the pointer; only the menu depends on there being an id.
         wrap: (tab) => (
-          <ContextMenu>
-            <ContextMenuTrigger asChild>{tab}</ContextMenuTrigger>
-            {terminalId && (
-              <ContextMenuContent>
-                <ContextMenuItem
-                  onSelect={() => copyTerminalId(terminalId)}
-                  data-testid={`help-global-copy-id-${session.slot}`}
-                >
-                  <Copy data-menu-icon className="mr-2 h-3.5 w-3.5" aria-hidden="true" />
-                  Copy terminal ID
-                  <ContextMenuMeta className="font-mono">
-                    …{terminalIdTail(terminalId)}
-                  </ContextMenuMeta>
-                </ContextMenuItem>
-              </ContextMenuContent>
-            )}
-          </ContextMenu>
+          <TerminalIdContextMenu
+            terminalId={terminalId}
+            testId={`help-global-copy-id-${session.slot}`}
+          >
+            {tab}
+          </TerminalIdContextMenu>
         ),
         label: `Session ${globalAssistantSessionNumber(session.slot)}`,
         ...(agentId ? { renderIcon: () => <TabAgentMark agentId={agentId} /> } : {}),

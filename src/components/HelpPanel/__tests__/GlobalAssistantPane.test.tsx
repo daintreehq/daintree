@@ -1305,6 +1305,11 @@ describe("GlobalAssistantPane (#14454)", () => {
       installHelp(running({ inputOwner: "a1", inputEpoch: 3 }));
       renderPane();
       await flush();
+      copyTerminalId.mockClear();
+      fireEvent.click(within(await openMenu()).getByTestId("help-global-copy-id"));
+      expect(copyTerminalId).toHaveBeenCalledExactlyOnceWith("g1");
+      await waitFor(() => expect(screen.queryByRole("menu")).toBeNull());
+
       const menu = await openMenu();
       expect(structure(menu)).toEqual([
         "Clear conversation",
@@ -1601,13 +1606,20 @@ describe("GlobalAssistantPane (#14454)", () => {
       expect(copyTerminalId).toHaveBeenCalledExactlyOnceWith("global-term-0123456789");
       await flush();
       expect(useHelpPanelStore.getState().globalSlot).toBe(0);
+
+      // The tab on screen offers its own run, not the other's.
+      copyTerminalId.mockClear();
+      fireEvent.contextMenu(screen.getAllByRole("tab")[0]!);
+      fireEvent.click(await screen.findByTestId("help-global-copy-id-0"));
+      expect(copyTerminalId).toHaveBeenCalledExactlyOnceWith("g1");
     });
 
     it("offers no copy on the tab of a session that isn't running (#18308)", async () => {
       installHelp(running());
       help.listGlobalAssistantSessions.mockResolvedValue([
         running(),
-        second({ phase: "launching", subject: null }),
+        // A launch that already names its terminal still has no run to address.
+        second({ phase: "launching" }),
       ]);
       renderPane();
       await flush();

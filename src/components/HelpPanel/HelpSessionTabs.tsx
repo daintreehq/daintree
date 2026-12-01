@@ -1,5 +1,5 @@
 import { useRef, useState, type ReactNode } from "react";
-import { ChevronsUpDown, Copy, Eraser, Plus, SquareTerminal, X } from "lucide-react";
+import { ChevronsUpDown, Eraser, Plus, SquareTerminal, X } from "lucide-react";
 import { SpinnerCircle, InteractingCircle } from "@/components/icons";
 import { BrandMark } from "@/components/icons/BrandMark";
 import { getAgentConfig } from "@/config/agents";
@@ -23,15 +23,8 @@ import type { AgentState } from "@/types";
 import { STATE_COLORS, STATE_ICONS, STATE_LABELS } from "@/components/Worktree/terminalStateConfig";
 import { getTerminalAgentDisplayState } from "@/utils/terminalAgentDisplayState";
 import { AssistantPluginMenuItems } from "@/components/Plugin/AssistantPluginMenuItems";
-import {
-  ContextMenu,
-  ContextMenuContent,
-  ContextMenuItem,
-  ContextMenuMeta,
-  ContextMenuTrigger,
-} from "@/components/ui/context-menu";
-import { copyTerminalId, terminalIdTail } from "@/lib/terminalIdCopy";
 import { peekLiveLaneTerminalId } from "./keptLanes";
+import { TerminalIdContextMenu } from "./TerminalIdContextMenu";
 import {
   NewSessionWithAgentLabel,
   SessionCeilingReason,
@@ -160,13 +153,7 @@ function SessionStateGlyph({ state }: { state: AgentState | undefined }) {
   );
 }
 
-/**
- * A lane row's own right-click menu (#18308), so its MCP terminal id copies without
- * selecting it. A lane a schedule started that this view hasn't taken over yet has
- * no terminal bound here, so its id is read from main as the menu opens. The trigger
- * stays mounted whether or not there is an id, so a lane coming up doesn't remount
- * the row under the pointer.
- */
+/** A lane row's own right-click menu (#18308), with a lane a schedule started read from main. */
 function LaneCopyIdMenu({
   tab,
   workspaceId,
@@ -176,34 +163,20 @@ function LaneCopyIdMenu({
   workspaceId: string | null;
   children: ReactNode;
 }) {
-  const [peeked, setPeeked] = useState<string | null>(null);
-  const readRef = useRef(0);
-  const terminalId = tab.terminalId ?? (tab.isLive ? null : peeked);
-  const handleOpenChange = (open: boolean) => {
-    readRef.current += 1;
-    setPeeked(null);
-    if (!open || tab.terminalId || tab.isLive || !workspaceId) return;
-    const read = readRef.current;
-    void peekLiveLaneTerminalId(workspaceId, tab.slot).then((id) => {
-      if (read === readRef.current) setPeeked(id);
-    });
-  };
+  // A lane this view hasn't taken over has no terminal bound here; one still
+  // launching here has none yet, and gets nothing.
+  const resolve =
+    !tab.terminalId && !tab.isLive && workspaceId
+      ? () => peekLiveLaneTerminalId(workspaceId, tab.slot)
+      : undefined;
   return (
-    <ContextMenu onOpenChange={handleOpenChange}>
-      <ContextMenuTrigger asChild>{children}</ContextMenuTrigger>
-      {terminalId && (
-        <ContextMenuContent>
-          <ContextMenuItem
-            onSelect={() => copyTerminalId(terminalId)}
-            data-testid={`assistant-session-copy-id-${tab.slot}`}
-          >
-            <Copy data-menu-icon className="mr-2 h-3.5 w-3.5" aria-hidden="true" />
-            Copy terminal ID
-            <ContextMenuMeta className="font-mono">…{terminalIdTail(terminalId)}</ContextMenuMeta>
-          </ContextMenuItem>
-        </ContextMenuContent>
-      )}
-    </ContextMenu>
+    <TerminalIdContextMenu
+      terminalId={tab.terminalId ?? null}
+      resolve={resolve}
+      testId={`assistant-session-copy-id-${tab.slot}`}
+    >
+      {children}
+    </TerminalIdContextMenu>
   );
 }
 

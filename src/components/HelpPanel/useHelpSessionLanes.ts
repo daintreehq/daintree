@@ -167,7 +167,9 @@ export function useHelpSessionLanes({
         if (!laneTerminalId || !laneIsLive[index]) return null;
         const panel = s.panelsById[laneTerminalId];
         if (!panel || !isPtyPanel(panel)) return null;
-        return panel.spawnStatus === "ready" && panel.agentState !== "exited"
+        return panel.spawnStatus === "ready" &&
+          panel.agentState !== "exited" &&
+          panel.isRestarting !== true
           ? laneTerminalId
           : null;
       })
