@@ -1536,8 +1536,9 @@ describe("TerminalContextMenu — grouped into submenus (#15526)", () => {
     copyTerminalId.mockClear();
     renderMenu({ ...agentPane, id: "terminal-0123456789abcdef" });
 
-    const row = screen.getByText((_, node) =>
-      node?.tagName === "BUTTON" && (node.textContent ?? "").startsWith("Copy terminal ID")
+    const row = screen.getByText(
+      (_, node) =>
+        node?.tagName === "BUTTON" && (node.textContent ?? "").startsWith("Copy terminal ID")
     );
     expect(row.textContent).toBe("Copy terminal ID…abcdef");
     fireEvent.click(row);

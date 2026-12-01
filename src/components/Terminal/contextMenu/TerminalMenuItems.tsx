@@ -612,10 +612,7 @@ export function TerminalIdentityMenuItems({
         <Info className={ICON_CLASS} aria-hidden="true" />
         View terminal info
       </ContextMenuItem>
-      <ContextMenuItem
-        onSelect={() => copyTerminalId(terminalId)}
-        data-testid="terminal-copy-id"
-      >
+      <ContextMenuItem onSelect={() => copyTerminalId(terminalId)} data-testid="terminal-copy-id">
         <Copy className={ICON_CLASS} aria-hidden="true" />
         Copy terminal ID
         <ContextMenuMeta className="font-mono">…{terminalIdTail(terminalId)}</ContextMenuMeta>
