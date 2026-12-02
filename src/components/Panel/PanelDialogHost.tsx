@@ -151,7 +151,10 @@ function PanelDialogFrame({
       maxHeight="max-h-[85vh]"
       // Full-height kinds pin the surface at the max rather than sizing to
       // content, so the dialog doesn't grow and shrink as the tree loads.
-      {...(definition.dialogFullHeight ? { className: "h-[85vh]" } : {})}
+      // Another kind pins it while it shows a surface that fills whatever it is
+      // given (`data-dialog-fill`, a file's zoomable image), which has no
+      // content height of its own to size the dialog by.
+      className={definition.dialogFullHeight ? "h-[85vh]" : "has-[[data-dialog-fill]]:h-[85vh]"}
       zIndex={isNested ? "nested" : "modal"}
       data-testid="panel-dialog"
     >
