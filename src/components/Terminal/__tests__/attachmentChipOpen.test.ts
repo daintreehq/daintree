@@ -19,6 +19,8 @@ import {
   fileDropChipField,
   imageChipField,
   setImageChipPreview,
+  chipPendingDeleteField,
+  setChipPendingDelete,
 } from "../inputEditorExtensions";
 
 const CLIPBOARD = "/var/folders/xy/T/daintree-clipboard";
@@ -33,7 +35,12 @@ function makeView() {
     parent,
     state: EditorState.create({
       doc: "",
-      extensions: [imageChipField, fileDropChipField, createAttachmentChipOpener(onOpen)],
+      extensions: [
+        chipPendingDeleteField,
+        imageChipField,
+        fileDropChipField,
+        createAttachmentChipOpener(onOpen),
+      ],
     }),
   });
   onTestFinished(() => {
@@ -119,21 +126,47 @@ describe("createAttachmentChipOpener (#18311)", () => {
     ]);
   });
 
-  it("still opens a chip redrawn between the press and the click", () => {
+  it("keeps the pressed element when a preview lands mid-press", () => {
     const { view, onOpen } = makeView();
     seedChips(view);
     const before = chips(view)[0]!;
+    expect(before.querySelector("img")).toBeNull();
 
     press(before);
     view.dispatch({
       effects: setImageChipPreview.of({ filePath: SHOT_A, thumbnailUrl: "data:x" }),
     });
     const after = chips(view)[0]!;
-    expect(after).not.toBe(before);
+    // The browser drops the click of a press whose element was replaced.
+    expect(after).toBe(before);
+    expect(after.querySelector("img")?.getAttribute("src")).toBe("data:x");
     click(after);
 
     expect(onOpen.mock.calls).toEqual([[SHOT_A]]);
   });
+
+  it.each([".cm-image-chip", ".cm-file-drop-chip"])(
+    "keeps a %s element when it is staged and unstaged mid-press",
+    (selector) => {
+      const { view, onOpen } = makeView();
+      seedChips(view);
+      const chip = chips(view, selector)[0]!;
+      const entry = [
+        ...view.state.field(imageChipField),
+        ...view.state.field(fileDropChipField),
+      ].find((e) => view.posAtDOM(chip) === e.from)!;
+
+      press(chip);
+      view.dispatch({ effects: setChipPendingDelete.of({ from: entry.from, to: entry.to }) });
+      expect(chips(view, selector)[0]).toBe(chip);
+      expect(chip.classList.contains("cm-chip-pending-delete")).toBe(true);
+      view.dispatch({ effects: setChipPendingDelete.of(null) });
+      expect(chip.classList.contains("cm-chip-pending-delete")).toBe(false);
+      click(chip);
+
+      expect(onOpen.mock.calls).toEqual([[entry.filePath]]);
+    }
+  );
 
   it("leaves the draft, its chips and the caret alone", () => {
     const { view, onOpen } = makeView();
@@ -180,15 +213,22 @@ describe("createAttachmentChipOpener (#18311)", () => {
     // An earlier press on the body that never became a click (released off
     // the editor) must not stand in for the remove control's own press.
     press(chip);
-    press(chip.querySelector(".cm-chip-remove")!);
+    // On the icon inside the control, where a real press lands.
+    press(chip.querySelector(".cm-chip-remove svg")!);
     click(chip);
 
     expect(onOpen).not.toHaveBeenCalled();
   });
 
-  it("doesn't open a chip the press started on another chip", () => {
+  it("doesn't open a chip the press started on another chip of the same file", () => {
     const { view, onOpen } = makeView();
-    seedChips(view);
+    const text = `${SHOT_A}${SHOT_A}`;
+    view.dispatch({
+      changes: { from: 0, insert: text },
+      effects: [0, SHOT_A.length].map((from) =>
+        addImageChip.of({ from, to: from + SHOT_A.length, filePath: SHOT_A, thumbnailUrl: "" })
+      ),
+    });
     const [first, second] = chips(view);
 
     press(first!);
@@ -247,6 +287,8 @@ describe("createAttachmentChipOpener (#18311)", () => {
     const chip = chips(view)[0]!;
 
     press(chip, { button: 2 });
+    click(chip);
+    press(chip, { button: 1 });
     click(chip);
     press(chip);
     click(chip, { button: 1 });

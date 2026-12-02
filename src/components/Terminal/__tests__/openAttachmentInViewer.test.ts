@@ -7,6 +7,8 @@ const { dispatchMock, reportMock, grantMock, calls } = vi.hoisted(() => {
     dispatchMock: vi.fn(),
     reportMock: vi.fn(),
     grantMock: vi.fn(async () => {
+      // Lands after a tick, so a viewer that didn't wait for it would go first.
+      await new Promise((resolve) => setTimeout(resolve, 0));
       calls.push("grant");
     }),
   };
@@ -57,6 +59,16 @@ describe("openAttachmentInViewer (#18311)", () => {
 
     await openAttachmentInViewer(SHOT);
 
+    expect(dispatchMock).toHaveBeenCalledTimes(1);
     expect(reportMock.mock.calls).toEqual([["Failed to open file", details, SHOT]]);
+  });
+
+  it("still opens the viewer when the grant itself fails", async () => {
+    grantMock.mockRejectedValueOnce(new Error("store unavailable"));
+    dispatchMock.mockResolvedValue({ ok: true, result: { panelId: "p1" } });
+
+    await openAttachmentInViewer(SHOT);
+
+    expect(dispatchMock.mock.calls).toEqual([["file.view", { path: SHOT }, { source: "user" }]]);
   });
 });

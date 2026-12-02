@@ -43,14 +43,20 @@ class FileDropChipWidget extends WidgetType {
     );
   }
 
-  toDOM(view: EditorView) {
-    const span = document.createElement("span");
+  /** The parts of the chip a staged delete or a late size changes. */
+  private paint(span: HTMLElement) {
     span.className = this.isSelected
       ? "cm-file-drop-chip cm-chip-pending-delete"
       : "cm-file-drop-chip";
-    span.setAttribute("role", "img");
     span.setAttribute("aria-label", chipAriaLabel(`File: ${this.filePath}`, this.isSelected));
     if (this.fileSize != null) span.setAttribute("aria-description", formatBytes(this.fileSize));
+    else span.removeAttribute("aria-description");
+  }
+
+  toDOM(view: EditorView) {
+    const span = document.createElement("span");
+    span.setAttribute("role", "img");
+    this.paint(span);
 
     const icon = document.createElement("span");
     setTrustedInnerHTML(icon, createTrustedHTML(FILE_ICON_SVG));
@@ -85,6 +91,17 @@ class FileDropChipWidget extends WidgetType {
     );
 
     return span;
+  }
+
+  /**
+   * In place, so a staged delete arriving mid-press keeps the pressed element:
+   * the browser drops the click of a press whose element was replaced, and a
+   * chip click opens its file (#18311).
+   */
+  updateDOM(dom: HTMLElement, _view: EditorView, from: FileDropChipWidget) {
+    if (from.filePath !== this.filePath || from.fileName !== this.fileName) return false;
+    this.paint(dom);
+    return true;
   }
 
   ignoreEvent(event: Event) {

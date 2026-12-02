@@ -11,7 +11,9 @@ import { grantClickedHostFile } from "@/services/terminal/clickedHostFile";
  * host outside the project: the click grants it, as a terminal link's does.
  */
 export async function openAttachmentInViewer(filePath: string): Promise<void> {
-  await grantClickedHostFile(filePath);
+  // Best effort, as for a terminal link: a grant that fails leaves the viewer
+  // to say why it can't show the file.
+  await grantClickedHostFile(filePath).catch(() => {});
   const result = await actionService.dispatch("file.view", { path: filePath }, { source: "user" });
   if (!result.ok) reportFileLinkFailure("Failed to open file", result.error.details, filePath);
 }
