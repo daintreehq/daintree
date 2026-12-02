@@ -78,12 +78,14 @@ import {
   hostMenuRowHasTrouble,
   hostChipStatusText,
   isHostMenuRowAway,
+  isHostMenuRowReconnectable,
   localHostLabel,
   splitHostName,
   updateActionLabel,
   updateTargetFor,
   type HostMenuRow,
 } from "./hostModel";
+import { useHostReconnects, type HostReconnectMark } from "./useHostReconnects";
 
 /** Take the open project to another host: the switch dialog finds or clones it there. */
 async function openProjectOnHost(hostId: string, projectId: string): Promise<void> {
@@ -121,6 +123,9 @@ async function disconnectFromHost(hostId: string, hostName: string): Promise<voi
 
 const MENU_ICON_CLASS = "mr-2 h-3.5 w-3.5 shrink-0 text-text-secondary";
 
+/** A row whose reconnect couldn't even be asked for: main never answered. */
+const RECONNECT_FAILED = "Couldn't reconnect";
+
 /**
  * The column the current host's tick lives in. Action rows keep it empty, so
  * their icons stand under the hosts' platform marks and every label in the
@@ -148,9 +153,16 @@ function HostMark({ row }: { row: HostMenuRow }) {
 }
 
 /** A destination in a submenu: the same mark and state the host list shows. */
-function HostSubmenuLabel({ row }: { row: HostMenuRow }) {
-  const { state } = describeHostMenuState(row);
-  const trouble = hostMenuRowHasTrouble(row);
+function HostSubmenuLabel({
+  row,
+  reconnect = null,
+}: {
+  row: HostMenuRow;
+  reconnect?: HostReconnectMark | null;
+}) {
+  const failed = reconnect === "failed";
+  const state = failed ? RECONNECT_FAILED : describeHostMenuState(row).state;
+  const trouble = failed || hostMenuRowHasTrouble(row);
   const TroubleGlyph = SEVERITY_GLYPH.warning;
   return (
     <>
@@ -262,9 +274,12 @@ function HostMenuItem({
   cloud = null,
   provider = null,
   now = 0,
+  reconnect = null,
 }: {
   row: HostMenuRow;
   onPick: (row: HostMenuRow, newWindow: boolean) => void;
+  /** A reconnect asked for from this menu: its row says each step in full. */
+  reconnect?: HostReconnectMark | null;
   /** A cloud host's machine: while its link is down, what the machine is doing says more. */
   cloud?: CloudHostStatus | null;
   /** Its provider's declaration, which says whether a stopped machine still bills. */
@@ -278,7 +293,12 @@ function HostMenuItem({
   const described = describeHostMenuState(row);
   const machineDown = cloud !== null && (cloud.machine !== "running" || cloud.operation !== null);
   const stale = cloud !== null && cloud.machine !== "unknown" && isObservationStale(cloud, now);
-  const state = machineDown ? cloudStatusLabel(cloud, stale) : described.state;
+  const failed = reconnect === "failed";
+  const state = machineDown
+    ? cloudStatusLabel(cloud, stale)
+    : failed
+      ? RECONNECT_FAILED
+      : described.state;
   // An old reading says how old, wherever the row sits.
   const staleAge =
     cloud !== null && stale
@@ -309,7 +329,7 @@ function HostMenuItem({
   // A link that has gone wrong carries the chip's own warning mark and full
   // ink; connecting and not connected stay quiet, and connected never goes green.
   // A cloud machine that isn't running is no link trouble: it says what the machine is doing.
-  const trouble = !machineDown && hostMenuRowHasTrouble(row);
+  const trouble = !machineDown && (failed || hostMenuRowHasTrouble(row));
   const noteAge = machineDown ? null : hostMenuNoteAge(row);
   const TroubleGlyph = SEVERITY_GLYPH.warning;
   return (
@@ -329,7 +349,12 @@ function HostMenuItem({
         <AwayHostLabel
           row={row}
           machineState={
-            machineDown ? [state, billingFact, staleAge].filter(Boolean).join(" · ") : null
+            machineDown
+              ? [state, billingFact, staleAge].filter(Boolean).join(" · ")
+              : // A host being reconnected says each step, not only when it was last seen.
+                reconnect
+                ? state
+                : null
           }
         />
       ) : (
@@ -423,6 +448,9 @@ export function HostChip() {
   // while it is open changes its words in place and changes section next time,
   // so no row moves under the pointer.
   const [awayAtOpen, setAwayAtOpen] = useState<ReadonlySet<string> | null>(null);
+  // The hosts the per-host reconnect submenu lists, fixed at open for the same
+  // reason: a host keeps its place there while it dials and answers.
+  const [reconnectAtOpen, setReconnectAtOpen] = useState<readonly string[]>([]);
   const workingOnLabelId = useId();
   const cloudSnapshot = useCloudHosts().snapshot;
   const cloudHosts = cloudSnapshot.hosts;
@@ -444,14 +472,19 @@ export function HostChip() {
     cloudProviders
   );
 
+  const localPlatform = clientPlatform();
+  const reconnects = useHostReconnects(
+    buildHostMenuRows(hostList.hosts, {
+      localPlatform,
+      currentHostId: windowHostId,
+      localSummary: hostList.localSummary,
+    })
+  );
+
   if (!visible) return null;
 
-  const localPlatform = clientPlatform();
-  const rows = buildHostMenuRows(hostList.hosts, {
-    localPlatform,
-    currentHostId: windowHostId,
-    localSummary: hostList.localSummary,
-  });
+  // Each row as its link reads now, or as a reconnect from this menu last saw it.
+  const rows = reconnects.rows;
   const currentRow = rows.find((row) => row.isCurrent) ?? rows[0]!;
   const name = isLocalWindow
     ? localHostLabel(localPlatform)
@@ -552,8 +585,41 @@ export function HostChip() {
   const otherHosts = rows.filter((row) => !row.isCurrent);
   const otherHereRows = otherHosts.filter((row) => !isAway(row));
   const otherAwayRows = otherHosts.filter(isAway);
+  // A cloud machine is judged by its machine too, even before its reading
+  // arrives: a stopped one isn't dialled, since only a paid start brings it back.
+  const machineFor = (row: HostMenuRow) => {
+    const machine = cloudFor(row.hostId);
+    const isCloud =
+      machine !== null ||
+      hostList.hosts.some(
+        (entry) =>
+          entry.descriptor.id === row.hostId && entry.descriptor.connection.kind === "cloud"
+      );
+    if (!isCloud) return null;
+    return {
+      running: machine?.machine === "running" && machine.operation === null,
+      busy: machines.isPending(row.hostId),
+    };
+  };
+  const canReconnect = (row: HostMenuRow) => isHostMenuRowReconnectable(row, machineFor(row));
+  const reconnectTargets = rows.filter(canReconnect);
+  // The per-host list keeps every host it had when the menu opened, and takes
+  // in any that dropped since, after them.
+  const reconnectRows = [
+    ...reconnectAtOpen.flatMap((hostId) => rows.find((row) => row.hostId === hostId) ?? []),
+    ...reconnectTargets.filter((row) => !reconnectAtOpen.includes(row.hostId)),
+  ];
+  // A host asked for while the menu is open keeps its place in the per-host
+  // list, there to say how it answers, even one that dropped after opening.
+  const reconnectListed = (hostIds: readonly string[]) => {
+    setReconnectAtOpen((listed) => [...listed, ...hostIds.filter((id) => !listed.includes(id))]);
+    reconnects.reconnect(hostIds);
+  };
   const onOpenChange = (next: boolean) => {
     setAwayAtOpen(next ? new Set(rows.filter(isHostMenuRowAway).map((row) => row.hostId)) : null);
+    setReconnectAtOpen(next ? reconnectTargets.map((row) => row.hostId) : []);
+    // Answers from an earlier opening, including ones that came in while it was closed.
+    if (next) reconnects.forgetSettled();
     setOpen(next);
   };
   // Only this device's link to the window's host: remote work keeps running,
@@ -672,6 +738,7 @@ export function HostChip() {
                 cloud={cloudFor(row.hostId)}
                 provider={cloudProviderFor(cloudProviders, cloudFor(row.hostId))}
                 now={now}
+                reconnect={reconnects.markFor(row.hostId)}
               />
             ))}
           </DropdownMenuGroup>
@@ -685,10 +752,56 @@ export function HostChip() {
                 cloud={cloudFor(row.hostId)}
                 provider={cloudProviderFor(cloudProviders, cloudFor(row.hostId))}
                 now={now}
+                reconnect={reconnects.markFor(row.hostId)}
               />
             )}
           />
           <DropdownMenuSeparator />
+          {reconnectTargets.length > 0 && (
+            <DropdownMenuItem
+              data-testid="host-chip-reconnect-all"
+              onSelect={(event) => {
+                // Open, so each row shows its host dialling and answering. The
+                // item goes with nothing left to reconnect; the menu's focus
+                // scope takes the keyboard back.
+                event.preventDefault();
+                reconnectListed(reconnectTargets.map((row) => row.hostId));
+              }}
+            >
+              <TickColumn />
+              <RefreshCw data-menu-icon className={MENU_ICON_CLASS} aria-hidden="true" />
+              {reconnectTargets.length === 1
+                ? `Reconnect ${reconnectTargets[0]!.name}`
+                : `Reconnect ${pluralize(reconnectTargets.length, "host")}`}
+            </DropdownMenuItem>
+          )}
+          {reconnectRows.length > 1 && (
+            <DropdownMenuSub>
+              <DropdownMenuSubTrigger data-testid="host-chip-reconnect-one">
+                <TickColumn />
+                <RefreshCw data-menu-icon className={MENU_ICON_CLASS} aria-hidden="true" />
+                Reconnect a host
+              </DropdownMenuSubTrigger>
+              <DropdownMenuSubContent className="w-72">
+                {reconnectRows.map((row) => (
+                  <DropdownMenuItem
+                    key={row.hostId}
+                    textValue={row.name}
+                    className="group/host"
+                    data-reconnect-host-id={row.hostId}
+                    // Still listed while it dials and once it answers, saying so.
+                    disabled={!canReconnect(row)}
+                    onSelect={(event) => {
+                      event.preventDefault();
+                      reconnectListed([row.hostId]);
+                    }}
+                  >
+                    <HostSubmenuLabel row={row} reconnect={reconnects.markFor(row.hostId)} />
+                  </DropdownMenuItem>
+                ))}
+              </DropdownMenuSubContent>
+            </DropdownMenuSub>
+          )}
           <DropdownMenuSub>
             <DropdownMenuSubTrigger>
               <TickColumn />

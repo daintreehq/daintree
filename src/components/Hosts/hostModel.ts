@@ -365,6 +365,43 @@ export function isHostMenuRowAway(row: HostMenuRow): boolean {
 }
 
 /**
+ * A cloud host's machine as the reconnect actions judge it: whether it is
+ * reported running with nothing under way, and whether a power action this
+ * view asked for is still pending. Absent for a host that isn't a cloud machine.
+ */
+export interface ReconnectMachine {
+  running: boolean;
+  busy: boolean;
+}
+
+/**
+ * A remote host whose link is down and that a reconnect would dial without
+ * moving the window: not connected, unreachable however it stopped, or refused
+ * for its build (an update elsewhere may have fixed it). A link already
+ * dialling, or announced as restarting, is left to finish; a connected one,
+ * quiet or not, is left alone. A cloud machine counts only while it is
+ * reported running: starting one costs money and has its own confirm.
+ */
+export function isHostMenuRowReconnectable(
+  row: HostMenuRow,
+  machine: ReconnectMachine | null = null
+): boolean {
+  if (row.isLocal) return false;
+  const connection = row.connection;
+  if (!connection) return false;
+  if (machine && (!machine.running || machine.busy)) return false;
+  switch (connection.status) {
+    case "disconnected":
+    case "version-mismatch":
+      return true;
+    case "unreachable":
+      return !connection.restarting;
+    default:
+      return false;
+  }
+}
+
+/**
  * What an away host says beside its name, in one short line: what it said
  * instead of answering, and when it was last heard from when that is known.
  * A plain unreachable host says only the age ("Seen 14m ago"); its section
