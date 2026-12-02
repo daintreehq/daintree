@@ -248,7 +248,10 @@ describe("a restored pane's run (#18318)", () => {
   }
 
   it("is the conversation's once the restore starts it, and a later respawn is not", () => {
-    const history = new WorkerCreationHistory(() => null, () => 1_000);
+    const history = new WorkerCreationHistory(
+      () => null,
+      () => 1_000
+    );
     const { key, owner, record } = restored("conv-1", "t1");
 
     history.noteRestored(key, "t1", record, null);
@@ -262,7 +265,10 @@ describe("a restored pane's run (#18318)", () => {
   });
 
   it("takes the run already started when that was the restore", () => {
-    const history = new WorkerCreationHistory(() => null, () => 1_000);
+    const history = new WorkerCreationHistory(
+      () => null,
+      () => 1_000
+    );
     const { key, owner, record } = restored("conv-1", "t1");
 
     history.noteRestored(key, "t1", record, { generation: 2, restore: true });
@@ -271,7 +277,10 @@ describe("a restored pane's run (#18318)", () => {
   });
 
   it("gives a launch the person made under the id nothing", () => {
-    const history = new WorkerCreationHistory(() => null, () => 1_000);
+    const history = new WorkerCreationHistory(
+      () => null,
+      () => 1_000
+    );
     const { key, record } = restored("conv-1", "t1");
 
     history.noteRestored(key, "t1", record, { generation: 2, restore: false });
