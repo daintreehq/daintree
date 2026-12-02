@@ -16,6 +16,8 @@ export const RETAINED_COLLECTIONS: Readonly<Record<string, string>> = {
   "terminalAdoption.listeners": "change subscribers, not session state",
   "workerCreations.byTerminal":
     "display-only creation history, kept past revocation by design (#14166)",
+  "workerCreations.awaitingRestore":
+    "conversation keys' restored records awaiting their pane's restore, never a session's (#18318)",
 };
 
 function isCollection(value: unknown): value is Map<unknown, unknown> | Set<unknown> {

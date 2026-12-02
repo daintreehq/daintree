@@ -53,7 +53,10 @@ export async function readWorktreeIdentityWithin(
 ): Promise<string | null> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   const deadline = new Promise<never>((_, reject) => {
-    timer = setTimeout(() => reject(new Error("Reading the worktree's identity timed out.")), deadlineMs);
+    timer = setTimeout(
+      () => reject(new Error("Reading the worktree's identity timed out.")),
+      deadlineMs
+    );
   });
   try {
     return await Promise.race([read(worktreeId), deadline]);

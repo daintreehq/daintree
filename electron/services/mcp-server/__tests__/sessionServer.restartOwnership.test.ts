@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ActionManifestEntry } from "../../../../shared/types/actions.js";
 
 vi.mock("electron", () => ({
@@ -15,9 +15,13 @@ import {
   relayConversationKey,
   relayOwnershipPrincipal,
 } from "../resourceOwnership.js";
+import type { TerminalProcessRecord } from "../worktreeProcessGuard.js";
+import type { WorktreeGitObservation } from "../worktreeRetirementGit.js";
 import {
   _resetAssistantPaneCreationsForTests,
+  _setWorktreeIdentityReaderForTests,
   admitRestoredAssistantPanes,
+  assistantPaneCreationLedgerFor,
   assistantPaneCreationObserver,
   attachAssistantPaneCreationLedger,
   attachAssistantPaneCreationPersistence,
@@ -421,5 +425,265 @@ describe("an Assistant's panes across a restart (#16845)", () => {
 
     expect(toolErrorPayload(refused).code).toBe("RESOURCE_NOT_OWNED");
     expect(after.store.resourceOwnership.creatorOf("terminal", id)).toBeUndefined();
+  });
+});
+
+// #18318: a conversation still retires or deletes a worktree it created before
+// the restart, and only that worktree. Each run is a new SessionStore over the
+// same kept records; what sits at the path is `atPath`, read as main reads the
+// worktree's creation stamp.
+describe("an Assistant's worktrees across a restart (#18318)", () => {
+  const WORKTREE = "/repo-worktrees/feature";
+  const CLEAN: WorktreeGitObservation = {
+    headOid: "a".repeat(40),
+    branch: "feature",
+    staged: 0,
+    unstaged: 0,
+    untracked: 0,
+    conflicted: 0,
+    changedEntries: 0,
+    hiddenFromStatus: 0,
+    unpushedCommits: 0,
+  };
+  const liveStores: RealSessionStore[] = [];
+  let saved: unknown;
+  let savedWorktrees: unknown;
+  let atPath: string | null;
+  const disk = {
+    load: () => saved,
+    save: (records: unknown) => {
+      saved = JSON.parse(JSON.stringify(records));
+    },
+    loadWorktrees: () => savedWorktrees,
+    saveWorktrees: (records: unknown) => {
+      savedWorktrees = JSON.parse(JSON.stringify(records));
+    },
+  };
+  const settle = async () => {
+    for (let i = 0; i < 6; i++) await Promise.resolve();
+  };
+
+  function manifest(): ActionManifestEntry[] {
+    return [
+      makeManifestEntry("agent.launch"),
+      { ...makeManifestEntry("terminal.closeOwned"), kind: "command", danger: "safe" as const },
+      { ...makeManifestEntry("worktree.deleteOwned"), kind: "command", danger: "confirm" as const },
+      { ...makeManifestEntry("worktree.retireOwned"), kind: "command", danger: "confirm" as const },
+    ];
+  }
+
+  /** One run: main tracks each pane under `generation`, and the census is `processes`. */
+  function startRun(generation = 1) {
+    _resetAssistantPaneCreationsForTests();
+    _setWorktreeIdentityReaderForTests(async () => atPath);
+    const store = new RealSessionStore(() => {}, {
+      ownershipObserver: assistantPaneCreationObserver,
+      launchGenerationOf: () => generation,
+    });
+    liveStores.push(store);
+    attachAssistantPaneCreationPersistence(disk);
+    attachAssistantPaneCreationLedger(
+      assistantPaneCreationLedgerFor(
+        store.resourceOwnership,
+        store.terminalAdoption,
+        () => null,
+        (conversationKey, terminalId, record) =>
+          store.workerCreations.noteRestored(conversationKey, terminalId, record, null)
+      )
+    );
+    const census: { processes: TerminalProcessRecord[] } = { processes: [] };
+    const dispatchAction = vi.fn(async (actionId: string, args: unknown) => {
+      if (actionId === "terminal.close") {
+        const terminalId = (args as { terminalId: string }).terminalId;
+        census.processes = census.processes.map((record) =>
+          record.id === terminalId ? { ...record, isTrashed: true } : record
+        );
+        return { result: { ok: true, result: { closedIds: [terminalId] } } };
+      }
+      return { result: { ok: true, result: null } };
+    });
+    const deps = fakeDeps({
+      sessionStore: store,
+      dispatchAction,
+      requestManifest: vi.fn().mockResolvedValue(manifest()),
+      getCachedManifest: vi.fn(() => manifest()),
+      readTerminalProcesses: vi.fn(async () => census.processes),
+      readWorktreeGit: vi.fn(async () => CLEAN),
+      terminalGenerationOf: () => generation,
+      waitForClosedPanelExits: vi.fn(async (targets) => {
+        const ids = new Set(targets.map((target) => target.terminalId));
+        census.processes = census.processes.map((record) =>
+          ids.has(record.id) ? { ...record, isExited: true } : record
+        );
+        return {
+          processes: targets.map(({ terminalId }) => ({
+            terminalId,
+            outcome: "exited" as const,
+            exitCode: 0,
+            graceEnded: true,
+          })),
+        };
+      }),
+    });
+    return { store, deps, census, dispatchAction };
+  }
+
+  function helpBearer(
+    run: ReturnType<typeof startRun>,
+    sessionId: string,
+    helpSessionId: string,
+    conversationId: string
+  ) {
+    seedLiveSession(run.store, sessionId, "core");
+    run.store.sessionOriginMap.set(sessionId, "external");
+    const principal = helpOwnershipPrincipal(helpSessionId);
+    run.store.resourceOwnership.bindPrincipal(sessionId, principal);
+    run.store.resourceOwnership.attachConversation(principal, helpConversationKey(conversationId));
+    return {
+      server: createSessionServer(sessionId, run.deps),
+      owner: run.store.resourceOwnership.ownerOf(sessionId),
+    };
+  }
+
+  /** Run one: the conversation creates the worktree and a pane in it. */
+  async function createdBeforeRestart() {
+    const before = startRun();
+    const { owner } = helpBearer(before, "s-help-a", "help-a", "conv-1");
+    before.store.resourceOwnership.record(
+      owner,
+      [
+        { kind: "worktree", id: WORKTREE },
+        { kind: "terminal", id: "claude-7f3a" },
+      ],
+      "proj-1"
+    );
+    await settle();
+  }
+
+  const ownPane = (launchGeneration: number): TerminalProcessRecord => ({
+    id: "claude-7f3a",
+    worktreeId: WORKTREE,
+    cwd: WORKTREE,
+    isExited: false,
+    launchGeneration,
+  });
+
+  beforeEach(() => {
+    atPath = "stamp-1";
+  });
+
+  afterEach(() => {
+    while (liveStores.length > 0) {
+      const store = liveStores.pop()!;
+      store.drain();
+      store.grantCache.dispose();
+    }
+    saved = undefined;
+    savedWorktrees = undefined;
+    _resetAssistantPaneCreationsForTests();
+    vi.restoreAllMocks();
+  });
+
+  it("lets the resumed conversation delete the worktree it created before the restart", async () => {
+    await createdBeforeRestart();
+
+    const after = startRun();
+    const { server } = helpBearer(after, "s-help-b", "help-b", "conv-1");
+    const deleted = await callTool(server, {
+      name: "worktree.deleteOwned",
+      arguments: { worktreeId: WORKTREE },
+    });
+
+    expect(deleted.isError).toBeUndefined();
+    expect(after.dispatchAction).toHaveBeenCalledWith(
+      "worktree.delete",
+      expect.objectContaining({ worktreeId: WORKTREE }),
+      false
+    );
+    await settle();
+    expect(savedWorktrees).toEqual({});
+  });
+
+  it("refuses a worktree made again at the path, as every miss reads", async () => {
+    await createdBeforeRestart();
+    atPath = "stamp-2";
+
+    const after = startRun();
+    const { server } = helpBearer(after, "s-help-b", "help-b", "conv-1");
+    const refused = await callTool(server, {
+      name: "worktree.deleteOwned",
+      arguments: { worktreeId: WORKTREE },
+    });
+
+    expect(toolErrorPayload(refused).code).toBe("RESOURCE_NOT_OWNED");
+    expect(after.dispatchAction).not.toHaveBeenCalled();
+  });
+
+  it("refuses another conversation the worktree", async () => {
+    await createdBeforeRestart();
+
+    const after = startRun();
+    const { server } = helpBearer(after, "s-help-c", "help-c", "conv-2");
+    const refused = await callTool(server, {
+      name: "worktree.retireOwned",
+      arguments: { worktreeId: WORKTREE },
+    });
+
+    expect(toolErrorPayload(refused).code).toBe("RESOURCE_NOT_OWNED");
+    expect(after.dispatchAction).not.toHaveBeenCalled();
+  });
+
+  it("retires it, counting the pane the restore started as the conversation's own", async () => {
+    await createdBeforeRestart();
+
+    const after = startRun(3);
+    admitRestoredAssistantPanes(
+      "proj-1",
+      [{ id: "claude-7f3a", spawnedBy: "assistant" }],
+      new Set(["conv-1"])
+    );
+    after.store.workerCreations.noteLaunched("claude-7f3a", { generation: 3, restore: true });
+    after.census.processes = [ownPane(3)];
+    const { server } = helpBearer(after, "s-help-b", "help-b", "conv-1");
+    const retired = await callTool(server, {
+      name: "worktree.retireOwned",
+      arguments: { worktreeId: WORKTREE },
+    });
+
+    expect(retired.isError).toBeUndefined();
+    expect(after.dispatchAction.mock.calls.map(([id]) => id)).toEqual([
+      "terminal.close",
+      "worktree.delete",
+    ]);
+  });
+
+  it("refuses the retire while a run the person started under the pane's id is there", async () => {
+    await createdBeforeRestart();
+
+    const after = startRun(4);
+    admitRestoredAssistantPanes(
+      "proj-1",
+      [{ id: "claude-7f3a", spawnedBy: "assistant" }],
+      new Set(["conv-1"])
+    );
+    after.store.workerCreations.noteLaunched("claude-7f3a", { generation: 3, restore: true });
+    // The person restarted the pane since: a run the conversation never launched.
+    after.census.processes = [ownPane(4)];
+    const { server } = helpBearer(after, "s-help-b", "help-b", "conv-1");
+    const refused = await callTool(server, {
+      name: "worktree.retireOwned",
+      arguments: { worktreeId: WORKTREE },
+    });
+
+    expect(toolErrorPayload(refused)).toMatchObject({
+      code: "DISABLED",
+      details: {
+        check: "processes",
+        terminals: [
+          expect.objectContaining({ terminalId: "claude-7f3a", createdByThisSession: false }),
+        ],
+      },
+    });
+    expect(after.dispatchAction).not.toHaveBeenCalled();
   });
 });
