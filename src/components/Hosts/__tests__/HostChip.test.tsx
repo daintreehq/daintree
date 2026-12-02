@@ -465,8 +465,29 @@ describe("HostChip reconnecting hosts in place (#18313)", () => {
   const unreachable: HostConnectionState = { status: "unreachable", lastSeenAt: 1, detail: null };
   const linkChanged = (hostId: string, connection: HostConnectionState) =>
     act(() => emit?.({ type: "connection-changed", hostId, connection }));
+  /** A new list from main, which moves rows without the link itself reporting anything. */
+  const listChanged = (hosts: HostListEntry[]) =>
+    act(() => emit?.({ type: "hosts-changed", hosts }));
   const row = (menu: HTMLElement, hostId: string) =>
     menu.querySelector<HTMLElement>(`[data-host-id='${hostId}']`)!;
+  const reconnectItem = (hostId: string) =>
+    document.querySelector<HTMLElement>(`[data-reconnect-host-id='${hostId}']`);
+  /** A connect whose answer the test gives later. */
+  function deferredConnect() {
+    let fail: (error: Error) => void = () => {};
+    const promise = new Promise<HostConnectionState>((_resolve, reject) => {
+      fail = reject;
+    });
+    return { promise, fail: (error = new Error("ipc gone")) => fail(error) };
+  }
+  async function openReconnectSubmenu(menu: HTMLElement, hostId: string) {
+    fireEvent.keyDown(within(menu).getByTestId("host-chip-reconnect-one"), { key: "ArrowRight" });
+    return waitFor(() => {
+      const found = reconnectItem(hostId);
+      expect(found).not.toBeNull();
+      return found!;
+    });
+  }
 
   it("offers nothing to reconnect while every host is connected or dialling", async () => {
     await renderWithHosts([
@@ -480,19 +501,37 @@ describe("HostChip reconnecting hosts in place (#18313)", () => {
   it("leaves a cloud machine alone until its machine is reported running", async () => {
     const box = down("h2", "cloud-box", { status: "disconnected" });
     box.descriptor.connection = { kind: "cloud", bindingId: "cb_abcdefgh" };
-    await renderWithHosts([host("h1", "studio-01"), box]);
+    await renderWithHosts([down("h1", "studio-01", unreachable), box]);
     const menu = await openMenu();
-    expect(menu.textContent).not.toMatch(/Reconnect/);
+    const all = within(menu).getByTestId("host-chip-reconnect-all");
+    expect(all.textContent).toBe("Reconnect studio-01");
+    fireEvent.click(all);
+    expect(connect.mock.calls).toEqual([[{ hostId: "h1" }]]);
   });
 
   it("names the one host it would reconnect", async () => {
     await renderWithHosts([host("h1", "studio-01"), down("h2", "studio-02", unreachable)]);
     const menu = await openMenu();
-    expect(within(menu).getByTestId("host-chip-reconnect-all").textContent).toBe(
-      "Reconnect studio-02"
-    );
+    const all = within(menu).getByTestId("host-chip-reconnect-all");
+    expect(all.textContent).toBe("Reconnect studio-02");
     // One host needs no list of one.
     expect(within(menu).queryByTestId("host-chip-reconnect-one")).toBeNull();
+    fireEvent.click(all);
+    expect(connect.mock.calls).toEqual([[{ hostId: "h2" }]]);
+  });
+
+  it("reconnects the window's own host in place when its link is down", async () => {
+    window.__DAINTREE_HOST_ID__ = { id: "h1" };
+    try {
+      await renderWithHosts([down("h1", "studio-01", unreachable), host("h2", "studio-02")]);
+      const menu = await openMenu();
+      fireEvent.click(within(menu).getByTestId("host-chip-reconnect-all"));
+      expect(connect.mock.calls).toEqual([[{ hostId: "h1" }]]);
+      expect(row(menu, "h1").textContent).toContain("Connecting…");
+      expect(switchWindowHost).not.toHaveBeenCalled();
+    } finally {
+      delete (window as { __DAINTREE_HOST_ID__?: unknown }).__DAINTREE_HOST_ID__;
+    }
   });
 
   it("reconnects every host that is down at once, leaving the window and connected hosts be", async () => {
@@ -506,13 +545,9 @@ describe("HostChip reconnecting hosts in place (#18313)", () => {
     const all = within(menu).getByTestId("host-chip-reconnect-all");
     expect(all.textContent).toBe("Reconnect 3 hosts");
 
-    let refuse: (error: Error) => void = () => {};
+    const refused = deferredConnect();
     connect.mockImplementation(({ hostId }) =>
-      hostId === "h3"
-        ? new Promise<HostConnectionState>((_resolve, reject) => {
-            refuse = reject;
-          })
-        : Promise.resolve({ status: "connecting", attempt: 1 })
+      hostId === "h3" ? refused.promise : Promise.resolve({ status: "connecting", attempt: 1 })
     );
     act(() => all.focus());
     fireEvent.click(all);
@@ -535,15 +570,20 @@ describe("HostChip reconnecting hosts in place (#18313)", () => {
     });
     expect(menu.contains(document.activeElement)).toBe(true);
 
-    // Each answers on its own: one connects, one says Host mode is off, one never got asked.
+    // Each answers on its own, as it comes: one connects while the others still dial.
     linkChanged("h2", { status: "connected", rttMs: 1, handshake: HANDSHAKE });
+    expect(row(menu, "h2").textContent).toContain("Connected");
+    expect(row(menu, "h3").textContent).toContain("Connecting…");
+    // An away host retrying says so, not when it was last seen.
+    linkChanged("h4", { status: "connecting", attempt: 2 });
+    expect(row(menu, "h4").textContent).toContain("Connecting…");
     linkChanged("h4", { ...unreachable, hostModeOff: true, stoppedRetrying: true });
+    expect(row(menu, "h4").textContent).toContain("Not listening");
+    // One that main never answered says so.
     await act(async () => {
-      refuse(new Error("ipc gone"));
+      refused.fail();
       await Promise.resolve();
     });
-    expect(row(menu, "h2").textContent).toContain("Connected");
-    expect(row(menu, "h4").textContent).toContain("Not listening");
     expect(row(menu, "h3").textContent).toContain("Couldn't reconnect");
     expect(switchWindowHost).not.toHaveBeenCalled();
   });
@@ -554,19 +594,14 @@ describe("HostChip reconnecting hosts in place (#18313)", () => {
       down("h2", "studio-02", { status: "disconnected" }),
     ]);
     const menu = await openMenu();
-    fireEvent.keyDown(within(menu).getByTestId("host-chip-reconnect-one"), { key: "ArrowRight" });
-    const item = await waitFor(() => {
-      const found = document.querySelector<HTMLElement>("[data-reconnect-host-id='h2']");
-      expect(found).not.toBeNull();
-      return found!;
-    });
+    const item = await openReconnectSubmenu(menu, "h2");
     fireEvent.click(item);
-    expect(connect).toHaveBeenCalledTimes(1);
-    expect(connect).toHaveBeenCalledWith({ hostId: "h2" });
+    expect(connect.mock.calls).toEqual([[{ hostId: "h2" }]]);
     expect(switchWindowHost).not.toHaveBeenCalled();
-    // It stays listed while it dials, saying so, and asking again does nothing.
-    const again = document.querySelector<HTMLElement>("[data-reconnect-host-id='h2']")!;
+    // It stays listed while it dials, saying so, and can't be asked again meanwhile.
+    const again = reconnectItem("h2")!;
     expect(again.textContent).toContain("Connecting…");
+    expect(again.getAttribute("data-disabled")).not.toBeNull();
     fireEvent.click(again);
     expect(connect).toHaveBeenCalledTimes(1);
     // The bulk action now counts only the host still down.
@@ -575,36 +610,118 @@ describe("HostChip reconnecting hosts in place (#18313)", () => {
     );
   });
 
-  it("lets what the link reports win over a reconnect that answers late", async () => {
-    await renderWithHosts([host("h1", "studio-01"), down("h2", "studio-02", unreachable)]);
+  it("says in the host's own list when main never answered", async () => {
+    await renderWithHosts([
+      down("h1", "studio-01", unreachable),
+      down("h2", "studio-02", { status: "disconnected" }),
+    ]);
     const menu = await openMenu();
-    let refuse: (error: Error) => void = () => {};
-    connect.mockImplementation(
-      () =>
-        new Promise<HostConnectionState>((_resolve, reject) => {
-          refuse = reject;
-        })
-    );
-    fireEvent.click(within(menu).getByTestId("host-chip-reconnect-all"));
-    linkChanged("h2", { status: "connected", rttMs: 1, handshake: HANDSHAKE });
+    connect.mockRejectedValue(new Error("ipc gone"));
     await act(async () => {
-      refuse(new Error("late"));
+      fireEvent.click(await openReconnectSubmenu(menu, "h1"));
+      await Promise.resolve();
+    });
+    const item = reconnectItem("h1")!;
+    expect(item.textContent).toContain("Couldn't reconnect");
+    // Its link is still down, so it can be asked again.
+    expect(item.getAttribute("data-disabled")).toBeNull();
+  });
+
+  it("takes in a host that drops while the menu is open", async () => {
+    await renderWithHosts([down("h1", "studio-01", unreachable), host("h2", "studio-02")]);
+    const menu = await openMenu();
+    expect(within(menu).queryByTestId("host-chip-reconnect-one")).toBeNull();
+    linkChanged("h2", { status: "disconnected" });
+    expect(within(menu).getByTestId("host-chip-reconnect-all").textContent).toBe(
+      "Reconnect 2 hosts"
+    );
+    fireEvent.click(await openReconnectSubmenu(menu, "h2"));
+    expect(connect.mock.calls).toEqual([[{ hostId: "h2" }]]);
+  });
+
+  it("lets a new reading of the link win over a reconnect that answers late", async () => {
+    const studio1 = host("h1", "studio-01");
+    await renderWithHosts([studio1, down("h2", "studio-02", unreachable)]);
+    const menu = await openMenu();
+    const late = deferredConnect();
+    connect.mockImplementation(() => late.promise);
+    fireEvent.click(within(menu).getByTestId("host-chip-reconnect-all"));
+    // Main's list says it is up, without the reconnect's own wait hearing it.
+    listChanged([studio1, host("h2", "studio-02")]);
+    await act(async () => {
+      late.fail(new Error("late"));
       await Promise.resolve();
     });
     expect(row(menu, "h2").textContent).toContain("Connected");
     expect(row(menu, "h2").textContent).not.toContain("Couldn't reconnect");
   });
 
-  it("forgets a finished reconnect once the menu closes, keeping one still dialling", async () => {
+  it("keeps a host's progress when another host leaves the list", async () => {
+    const studio1 = down("h1", "studio-01", { status: "disconnected" });
+    const studio2 = down("h2", "studio-02", unreachable);
+    await renderWithHosts([studio1, studio2]);
+    const menu = await openMenu();
+    connect.mockImplementation(() => deferredConnect().promise);
+    fireEvent.click(await openReconnectSubmenu(menu, "h2"));
+    // studio-01 goes, so studio-02 moves up a place with the same link.
+    listChanged([{ ...studio2, connection: { ...unreachable } }]);
+    expect(row(menu, "h2").textContent).toContain("Connecting…");
+    expect(within(menu).queryByTestId("host-chip-reconnect-all")).toBeNull();
+  });
+
+  it("never lets an earlier reconnect's answer speak over a later one", async () => {
+    const studio2 = down("h2", "studio-02", unreachable);
+    await renderWithHosts([host("h1", "studio-01"), studio2]);
+    const menu = await openMenu();
+    const first = deferredConnect();
+    connect.mockImplementationOnce(() => first.promise);
+    fireEvent.click(within(menu).getByTestId("host-chip-reconnect-all"));
+    // The link moves on without the first wait hearing it, and is down again.
+    listChanged([host("h1", "studio-01"), { ...studio2, connection: { status: "disconnected" } }]);
+    connect.mockImplementationOnce(() => deferredConnect().promise);
+    fireEvent.click(within(menu).getByTestId("host-chip-reconnect-all"));
+    expect(connect).toHaveBeenCalledTimes(2);
+    await act(async () => {
+      first.fail();
+      await Promise.resolve();
+    });
+    expect(row(menu, "h2").textContent).toContain("Connecting…");
+    expect(row(menu, "h2").textContent).not.toContain("Couldn't reconnect");
+  });
+
+  it("hands a host back to its live link, to be asked again, when nothing is heard in time", async () => {
+    await renderWithHosts([host("h1", "studio-01"), down("h2", "studio-02", unreachable)]);
+    const menu = await openMenu();
+    vi.useFakeTimers();
+    try {
+      fireEvent.click(within(menu).getByTestId("host-chip-reconnect-all"));
+      expect(row(menu, "h2").textContent).toContain("Connecting…");
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(30_000);
+      });
+    } finally {
+      vi.useRealTimers();
+    }
+    expect(row(menu, "h2").textContent).not.toContain("Connecting…");
+    expect(within(menu).getByTestId("host-chip-reconnect-all").textContent).toBe(
+      "Reconnect studio-02"
+    );
+  });
+
+  it("forgets answers once the menu reopens, including ones that came in while it was closed", async () => {
     await renderWithHosts([
       down("h1", "studio-01", unreachable),
       down("h2", "studio-02", { status: "disconnected" }),
+      down("h3", "studio-03", { status: "disconnected" }),
     ]);
     const menu = await openMenu();
+    const whileClosed = deferredConnect();
     connect.mockImplementation(({ hostId }) =>
       hostId === "h1"
         ? Promise.reject(new Error("ipc gone"))
-        : Promise.resolve({ status: "connecting", attempt: 1 })
+        : hostId === "h3"
+          ? whileClosed.promise
+          : Promise.resolve({ status: "connecting", attempt: 1 })
     );
     await act(async () => {
       fireEvent.click(within(menu).getByTestId("host-chip-reconnect-all"));
@@ -614,11 +731,16 @@ describe("HostChip reconnecting hosts in place (#18313)", () => {
 
     fireEvent.keyDown(menu, { key: "Escape" });
     await waitFor(() => expect(screen.queryByRole("menu")).toBeNull());
+    await act(async () => {
+      whileClosed.fail();
+      await Promise.resolve();
+    });
     const reopened = await openMenu();
     expect(row(reopened, "h1").textContent).not.toContain("Couldn't reconnect");
+    expect(row(reopened, "h3").textContent).not.toContain("Couldn't reconnect");
     expect(row(reopened, "h2").textContent).toContain("Connecting…");
     expect(within(reopened).getByTestId("host-chip-reconnect-all").textContent).toBe(
-      "Reconnect studio-01"
+      "Reconnect 2 hosts"
     );
   });
 });

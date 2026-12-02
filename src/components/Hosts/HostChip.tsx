@@ -603,14 +603,17 @@ export function HostChip() {
   };
   const canReconnect = (row: HostMenuRow) => isHostMenuRowReconnectable(row, machineFor(row));
   const reconnectTargets = rows.filter(canReconnect);
-  // Each dials on its own; the window stays where it is.
-  const reconnectRows = reconnectAtOpen.flatMap(
-    (hostId) => rows.find((row) => row.hostId === hostId) ?? []
-  );
+  // The per-host list keeps every host it had when the menu opened, and takes
+  // in any that dropped since, after them.
+  const reconnectRows = [
+    ...reconnectAtOpen.flatMap((hostId) => rows.find((row) => row.hostId === hostId) ?? []),
+    ...reconnectTargets.filter((row) => !reconnectAtOpen.includes(row.hostId)),
+  ];
   const onOpenChange = (next: boolean) => {
     setAwayAtOpen(next ? new Set(rows.filter(isHostMenuRowAway).map((row) => row.hostId)) : null);
     setReconnectAtOpen(next ? reconnectTargets.map((row) => row.hostId) : []);
-    if (!next) reconnects.forgetSettled();
+    // Answers from an earlier opening, including ones that came in while it was closed.
+    if (next) reconnects.forgetSettled();
     setOpen(next);
   };
   // Only this device's link to the window's host: remote work keeps running,
@@ -780,10 +783,11 @@ export function HostChip() {
                     textValue={row.name}
                     className="group/host"
                     data-reconnect-host-id={row.hostId}
+                    // Still listed while it dials and once it answers, saying so.
+                    disabled={!canReconnect(row)}
                     onSelect={(event) => {
                       event.preventDefault();
-                      // Still listed while it dials; asking again then does nothing.
-                      if (canReconnect(row)) reconnects.reconnect([row.hostId]);
+                      reconnects.reconnect([row.hostId]);
                     }}
                   >
                     <HostSubmenuLabel row={row} reconnect={reconnects.markFor(row.hostId)} />
