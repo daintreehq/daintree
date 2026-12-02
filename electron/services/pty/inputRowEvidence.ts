@@ -6,6 +6,13 @@ import { buildPromptPatterns, compilePatterns } from "./terminalActivityPatterns
 /** What an agent's own input row looks like, from its registry entry. */
 export interface InputRowShape {
   promptPatterns: readonly RegExp[];
+  /**
+   * The first row of its input box as its `inputSuggestion` rule draws it
+   * between rules, read only on the row a frame holds: a CLI whose prompt
+   * patterns stop at a bare glyph can still be seen at a box with something in
+   * it (#18315).
+   */
+  framedPromptPatterns: readonly RegExp[];
   /** The agent's own prompt hints, never the universal approval hints merged in beside them. */
   hintPatterns: readonly RegExp[];
   /** Text its empty input row shows in place of a draft (`inputSuggestion.placeholderPatterns`). */
@@ -41,14 +48,20 @@ export function inputRowShapeFor(agentId: string | undefined): InputRowShape {
   if (promptPatterns === undefined) {
     return {
       promptPatterns: DEFAULT_PROMPT_PATTERNS,
+      framedPromptPatterns: [],
       hintPatterns: [],
       placeholderPatterns: [],
       declared: false,
       launchLine,
     };
   }
+  const box = config?.inputSuggestion;
   return {
     promptPatterns,
+    framedPromptPatterns:
+      box === undefined || box.frame === "band"
+        ? []
+        : compilePatterns([box.promptRowPattern], agentId, "input box"),
     hintPatterns: compilePatterns(detection?.promptHintPatterns ?? [], agentId, "prompt hint"),
     placeholderPatterns: compilePatterns(
       config?.inputSuggestion?.placeholderPatterns ?? [],
@@ -143,7 +156,9 @@ export function readInputRow(
   let bottom = end - 1;
   while (bottom >= 0 && !COMPOSER_FRAME_ROW.test(clean[bottom]!)) bottom--;
   if (bottom >= 2 && COMPOSER_FRAME_ROW.test(clean[bottom - 2]!)) {
-    const prompt = promptRow(clean[bottom - 1]!, shape.promptPatterns);
+    const row = clean[bottom - 1]!;
+    const prompt =
+      promptRow(row, shape.promptPatterns) ?? promptRow(row, shape.framedPromptPatterns);
     if (prompt !== undefined) framed = holdsNothing(prompt) ? "empty" : "drawn";
   }
 

@@ -1,5 +1,19 @@
 import type { AgentConfig } from "../agentRegistry.js";
 
+const escapeRegExp = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+/**
+ * The line agy 1.5 draws in its empty input row for a mode, whole or cut
+ * short with an ellipsis where the pane is too narrow: any shorter prefix
+ * that still names the mode, and never other words after it.
+ */
+function modePlaceholder(line: string): string {
+  const named = line.indexOf(":") + 1;
+  const rest = Array.from(line.slice(named, -1));
+  const cut = rest.reduceRight((inner, char) => `(?:${escapeRegExp(char)}${inner})?`, "");
+  return `^(?:${escapeRegExp(line)}|${escapeRegExp(line.slice(0, named))}${cut}(?:\\.\\.\\.|…))$`;
+}
+
 export const config: AgentConfig = {
   id: "antigravity",
   name: "Antigravity",
@@ -188,6 +202,24 @@ export const config: AgentConfig = {
     // key state on. "By default" is the honest qualifier — the binary carries a
     // `/title` toggle ("Toggle custom terminal window title"), off unless the
     // user turns it on. If that ever ships on by default, revisit this.
+  },
+  // Captured from 1.5.22 (#18315): the box is a `>` in bright blue (SGR 94)
+  // between `─` rules. A sent message's echo opens with a bold blue `>` under a
+  // shorter rule, so the glyph's colour is what tells them apart. Outside the
+  // default mode the empty box shows the mode in bright black (SGR 90); in the
+  // default mode, or once a draft is cleared, it shows nothing. agy draws no
+  // suggested next prompt.
+  inputSuggestion: {
+    label: "Antigravity",
+    style: "bright-black",
+    promptRowPattern: "^>(?:\\s|$)",
+    borderPattern: "^─{3,}\\s*$",
+    promptGlyphColor: 12,
+    placeholderPatterns: [
+      modePlaceholder("Auto mode: edits & safe commands auto-approved (shift+tab to cycle)"),
+      modePlaceholder("Plan mode: research & plan only (shift+tab to cycle)"),
+      modePlaceholder("Accept-edits mode: file edits auto-approved (shift+tab to cycle)"),
+    ],
   },
   // `sessionIdPattern` restored from real captured output. #11851 recorded 0
   // captures in 6 teardowns because the old pattern separated the flag and the

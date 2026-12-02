@@ -51,8 +51,19 @@ export interface AgentExternalLink {
 export interface AgentInputSuggestionConfig {
   /** The CLI as a plain-text read's mark names it: `[suggested by Claude Code: …]`. */
   label: string;
-  /** `dim`: the suggestion is SGR 2, its first cell inverse when the CLI paints its own cursor. */
-  style: "dim";
+  /**
+   * `dim`: the suggestion is SGR 2, its first cell inverse when the CLI paints
+   * its own cursor. `bright-black`: the CLI draws no suggestion, only fixed
+   * placeholders in SGR 90, so text in that colour is a placeholder (`empty`)
+   * when it is the whole box and matches one, and typed text otherwise.
+   */
+  style: "dim" | "bright-black";
+  /**
+   * The palette colour (0-255) the live box draws its prompt glyph in. A row
+   * whose glyph is drawn in any other colour is never the box: an echo of a
+   * sent message that its CLI draws under a rule of its own, for one.
+   */
+  promptGlyphColor?: number;
   /** The box's first row as plain text: its prompt glyph and the gap after it. */
   promptRowPattern: string;
   /**

@@ -60,6 +60,57 @@ describe("readInputRow (#18018)", () => {
       [RULE, ">", RULE, "? for shortcuts                       Gemini 3.7 Flash · high"],
       "empty",
     ],
+    // agy 1.5.22 outside its default mode draws the mode in its empty row (#18315).
+    [
+      "Antigravity's empty input row in auto mode",
+      "antigravity",
+      [
+        RULE,
+        "> Auto mode: edits & safe commands auto-approved (shift+tab to cycle)",
+        RULE,
+        "? for shortcuts                       auto · Gemini 4 Neon · medium",
+      ],
+      "empty",
+    ],
+    [
+      "Antigravity's empty input row in plan mode",
+      "antigravity",
+      [
+        RULE,
+        "> Plan mode: research & plan only (shift+tab to cycle)",
+        RULE,
+        "? for shortcuts                       plan · Gemini 4 Neon · medium",
+      ],
+      "empty",
+    ],
+    [
+      "Antigravity's empty input row in accept-edits mode",
+      "antigravity",
+      [
+        RULE,
+        "> Accept-edits mode: file edits auto-approved (shift+tab to cycle)",
+        RULE,
+        "? for shortcuts               accept-edits · Gemini 4 Neon · medium",
+      ],
+      "empty",
+    ],
+    [
+      "Antigravity's mode cut short in a narrow pane",
+      "antigravity",
+      [
+        RULE,
+        "> Auto mode: edits & safe commands auto-approv...",
+        RULE,
+        "? for shortcuts      auto · Gemini 4 Neon · medium",
+      ],
+      "empty",
+    ],
+    [
+      "Antigravity's input row holding a draft",
+      "antigravity",
+      [RULE, "> hello there", RULE, "                             plan · Gemini 4 Neon · medium"],
+      "drawn",
+    ],
     [
       "Codex's placeholder over a footer naming a directory with a # in it",
       "codex",

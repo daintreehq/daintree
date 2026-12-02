@@ -48,6 +48,8 @@ interface Cell {
   char: string;
   dim: boolean;
   inverse: boolean;
+  /** The foreground: see {@link SgrState.fg}. */
+  fg: string;
   /** Where the cell's text sits in its row, as string offsets. */
   start: number;
   end: number;
@@ -58,9 +60,29 @@ interface SgrState {
   inverse: boolean;
   /** The background as its SGR parameters (`48;2;30;30;30`, `44`); `""` is the terminal's default. */
   bg: string;
+  /**
+   * The foreground: a palette colour as its index (`90` and `38;5;8` are both
+   * `8`), a direct colour as its SGR parameters, `""` the terminal's default.
+   */
+  fg: string;
 }
 
-const PLAIN: SgrState = { dim: false, inverse: false, bg: "" };
+const PLAIN: SgrState = { dim: false, inverse: false, bg: "", fg: "" };
+
+/** A foreground's palette index, as {@link SgrState.fg} keeps it. */
+function paletteFg(index: number): string {
+  return String(index);
+}
+
+const BRIGHT_BLACK = paletteFg(8);
+
+/** The foreground a `38` colour sets, from its arguments in either separator form. */
+function extendedFg(args: readonly string[]): string {
+  if (args[0] === "5" && args[1] !== undefined && args[1] !== "") {
+    return paletteFg(Number(args[1]));
+  }
+  return ["38", ...args].join(";");
+}
 
 /**
  * The state after an SGR with these parameters. A colon group (`4:2` double
@@ -70,14 +92,23 @@ const PLAIN: SgrState = { dim: false, inverse: false, bg: "" };
  */
 function applySgr(state: SgrState, params: string): SgrState {
   if (params === "") return PLAIN;
-  let { dim, inverse, bg } = state;
+  let { dim, inverse, bg, fg } = state;
   const parts = params.split(";");
   for (let i = 0; i < parts.length; i++) {
     const code = Number(parts[i]!.split(":")[0]);
     if ((code === 38 || code === 48 || code === 58) && !parts[i]!.includes(":")) {
       const args = parts[i + 1] === "5" ? 2 : parts[i + 1] === "2" ? 4 : 0;
       if (code === 48) bg = parts.slice(i, i + args + 1).join(";");
+      if (code === 38) fg = extendedFg(parts.slice(i + 1, i + args + 1));
       i += args;
+    } else if (code === 38) {
+      fg = extendedFg(parts[i]!.split(":").slice(1));
+    } else if (code === 39) {
+      fg = "";
+    } else if (code >= 30 && code <= 37) {
+      fg = paletteFg(code - 30);
+    } else if (code >= 90 && code <= 97) {
+      fg = paletteFg(code - 82);
     } else if (code === 48) {
       bg = parts[i]!;
     } else if (code === 49) {
@@ -88,6 +119,7 @@ function applySgr(state: SgrState, params: string): SgrState {
       dim = false;
       inverse = false;
       bg = "";
+      fg = "";
     } else if (code === 2) {
       dim = true;
     } else if (code === 22) {
@@ -98,7 +130,7 @@ function applySgr(state: SgrState, params: string): SgrState {
       inverse = false;
     }
   }
-  return { dim, inverse, bg };
+  return { dim, inverse, bg, fg };
 }
 
 interface RowRead {
@@ -131,7 +163,14 @@ function rowCells(row: string, state: SgrState): RowRead {
         MAX_CURSOR_FORWARD
       );
       for (let i = 0; i < count; i++) {
-        cells.push({ char: " ", dim: current.dim, inverse: false, start: index, end: index });
+        cells.push({
+          char: " ",
+          dim: current.dim,
+          inverse: false,
+          fg: current.fg,
+          start: index,
+          end: index,
+        });
       }
     } else if (token.codePointAt(0)! >= 0x20) {
       bg = current.bg;
@@ -139,6 +178,7 @@ function rowCells(row: string, state: SgrState): RowRead {
         char: token,
         dim: current.dim,
         inverse: current.inverse,
+        fg: current.fg,
         start: index,
         end: index + token.length,
       });
@@ -218,6 +258,9 @@ interface CompiledRule {
   border: RegExp;
   band: boolean;
   echoGlyphDim: boolean;
+  /** Placeholders only, in SGR 90: the CLI draws no suggestion. */
+  brightBlack: boolean;
+  glyphColor: string | undefined;
   placeholders: RegExp[];
   emptyShowsPlaceholder: boolean;
 }
@@ -232,6 +275,9 @@ function compile(rule: AgentInputSuggestionConfig): CompiledRule {
       border: new RegExp(rule.borderPattern, "u"),
       band: rule.frame === "band",
       echoGlyphDim: rule.echoGlyphStyle === "dim",
+      brightBlack: rule.style === "bright-black",
+      glyphColor:
+        rule.promptGlyphColor === undefined ? undefined : paletteFg(rule.promptGlyphColor),
       placeholders: (rule.placeholderPatterns ?? []).map((pattern) => new RegExp(pattern, "u")),
       emptyShowsPlaceholder: rule.emptyShowsPlaceholder === true,
     };
@@ -259,7 +305,9 @@ function findBox(screen: ScreenRows, rule: CompiledRule): BoxRow[] | null {
   candidates: for (let i = screen.rows.length - 1; i > 0; i--) {
     const match = rule.promptRow.exec(screen.plain(i));
     if (match === null) continue;
-    if (rule.echoGlyphDim && screen.read(i).cells.find((cell) => !isBlank(cell))?.dim) continue;
+    const glyph = screen.read(i).cells.find((cell) => !isBlank(cell));
+    if (rule.echoGlyphDim && glyph?.dim) continue;
+    if (rule.glyphColor !== undefined && glyph?.fg !== rule.glyphColor) continue;
     const skip = Array.from(match[0]).length;
     if (rule.band) return bandBox(screen, rule, i, skip);
     if (!rule.border.test(screen.plain(i - 1))) continue;
@@ -369,6 +417,7 @@ function read(serialized: string, rule: AgentInputSuggestionConfig | undefined):
   const screen = readRows(serialized);
   const box = findBox(screen, compiledRule);
   if (box === null) return { ...unknown, screen };
+  if (compiledRule.brightBlack) return readPlaceholderBox(screen, box, compiledRule);
   const styled = suggestionCells(box);
   const visible = box.flatMap((row) => row.cells.filter((cell) => !isBlank(cell)));
   const base = { screen, box, styled };
@@ -393,6 +442,28 @@ function read(serialized: string, rule: AgentInputSuggestionConfig | undefined):
       boxText(box, (cell) => !styled.has(cell))
     ),
   };
+}
+
+/**
+ * A box whose CLI draws no suggestion: empty, or holding nothing but one of
+ * its placeholders drawn in SGR 90 (palette 8), and typed otherwise. Words
+ * that only read like a placeholder, in any other colour, are typed.
+ */
+function readPlaceholderBox(screen: ScreenRows, box: BoxRow[], rule: CompiledRule): Reading {
+  const visible = box.flatMap((row) => row.cells.filter((cell) => !isBlank(cell)));
+  if (visible.length === 0) {
+    if (rule.emptyShowsPlaceholder)
+      return { inputLine: { state: "unknown", text: "" }, screen, box: null, styled: new Set() };
+    return { inputLine: { state: "empty", text: "" }, screen, box, styled: new Set() };
+  }
+  const text = boxText(box, () => true);
+  if (
+    visible.every((cell) => cell.fg === BRIGHT_BLACK) &&
+    rule.placeholders.some((pattern) => pattern.test(text))
+  ) {
+    return { inputLine: { state: "empty", text: "" }, screen, box, styled: new Set(visible) };
+  }
+  return { inputLine: bounded("typed", text), screen, box, styled: new Set() };
 }
 
 function bounded(state: "typed" | "suggestion", text: string): TerminalInputLine {

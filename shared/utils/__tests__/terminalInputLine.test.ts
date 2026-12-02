@@ -307,6 +307,103 @@ describe("dropInputSuggestion", () => {
   });
 });
 
+const antigravity = inputSuggestionRuleFor("antigravity");
+
+/** agy 1.5.22's rules and echo as the serializer writes them (#18315): gray rules, a bold blue echo. */
+const AGY_RULE = `\x1b[90m${"─".repeat(60)}`;
+const AGY_ECHO = `${AGY_RULE}\r\n\x1b[34;1m> reply with only the word ok\r\n\r\n\x1b[0m  ok\r\n\r\n`;
+const AGY_FOOTER = "? for shortcuts\x1b[76C\x1b[94mplan\x1b[39;2m · Gemini 4 Neon · medium";
+const AGY_GLYPH = "\x1b[94m>\x1b[0m";
+
+/** An agy screen: a sent message and its reply, then the live box between its rules. */
+function agy(box: string, glyph = AGY_GLYPH): string {
+  return `${AGY_ECHO}${AGY_RULE}\r\n${glyph} ${box}\r\n${AGY_RULE}\r\n${AGY_FOOTER}`;
+}
+
+describe("observeInputLine for Antigravity's mode placeholders (#18315)", () => {
+  it.each([
+    ["an empty box", ""],
+    ["auto mode", "\x1b[90mAuto mode: edits & safe commands auto-approved (shift+tab to cycle)"],
+    ["plan mode", "\x1b[90mPlan mode: research & plan only (shift+tab to cycle)"],
+    [
+      "accept-edits mode",
+      "\x1b[90mAccept-edits mode: file edits auto-approved (shift+tab to cycle)",
+    ],
+    [
+      "a mode cut short in a narrow pane",
+      "\x1b[90mAuto mode: edits & safe commands auto-approv...",
+    ],
+    [
+      "a mode in the 256-colour form of the same gray",
+      "\x1b[38;5;8mPlan mode: research & plan only (shift+tab to cycle)",
+    ],
+  ])("reads %s as empty", (_, box) => {
+    expect(observeInputLine(agy(box), antigravity).inputLine).toEqual({ state: "empty", text: "" });
+  });
+
+  it.each([
+    ["a draft", "draft in plan", "draft in plan"],
+    [
+      "a mode's words typed in the default colour",
+      "Plan mode: research & plan only (shift+tab to cycle)",
+      "Plan mode: research & plan only (shift+tab to cycle)",
+    ],
+    ["gray text that is no placeholder", "\x1b[90mopen the PR", "open the PR"],
+    [
+      "a placeholder with typed text after it",
+      "\x1b[90mPlan mode: research & plan only (shift+tab to cycle)\x1b[39m now",
+      "Plan mode: research & plan only (shift+tab to cycle) now",
+    ],
+    [
+      "a mode's words with other words cut short after them",
+      "\x1b[90mPlan mode: do the work...",
+      "Plan mode: do the work...",
+    ],
+  ])("reads %s as typed", (_, box, text) => {
+    expect(observeInputLine(agy(box), antigravity).inputLine).toEqual({ state: "typed", text });
+  });
+
+  it("reads the glyph in its 256-colour form as the box", () => {
+    expect(observeInputLine(agy("draft", "\x1b[38;5;12m>\x1b[0m"), antigravity).inputLine).toEqual({
+      state: "typed",
+      text: "draft",
+    });
+  });
+
+  it("joins a draft that wrapped onto an indented row", () => {
+    const serialized = `${AGY_RULE}\r\n${AGY_GLYPH} a fairly long draft that will wrap\r\n  past the edge of the pane\r\n${AGY_RULE}\r\n`;
+    expect(observeInputLine(serialized, antigravity).inputLine).toEqual({
+      state: "typed",
+      text: "a fairly long draft that will wrap\npast the edge of the pane",
+    });
+  });
+
+  it("never takes a sent message's echo, under a rule of its own, for the box", () => {
+    const serialized = `${AGY_ECHO}${AGY_RULE}\r\n  Do you want to proceed?`;
+    expect(observeInputLine(serialized, antigravity).inputLine).toEqual({
+      state: "unknown",
+      text: "",
+    });
+    const echoThenRule = `${AGY_RULE}\r\n\x1b[34;1m> reply with only the word ok\r\n\x1b[0m  ok\r\n${AGY_RULE}`;
+    expect(observeInputLine(echoThenRule, antigravity).inputLine.state).toBe("unknown");
+  });
+
+  it("drops only the placeholder from what Canopy reads", () => {
+    const serialized = agy("\x1b[90mPlan mode: research & plan only (shift+tab to cycle)");
+    const dropped = plain(dropInputSuggestion(serialized, antigravity));
+    expect(dropped).not.toContain("Plan mode");
+    expect(dropped).toContain("> reply with only the word ok");
+    expect(plain(dropInputSuggestion(agy("draft in plan"), antigravity))).toContain(
+      "> draft in plan"
+    );
+  });
+
+  it("marks nothing on a plain-text read: agy draws no suggestion", () => {
+    const serialized = agy("\x1b[90mopen the PR");
+    expect(observeInputLine(serialized, antigravity).marked).toBe(serialized);
+  });
+});
+
 describe("captureTerminalTail", () => {
   it("marks only a plain-text read, and reports the box on both", () => {
     const serialized = screen("❯ \x1b[2mopen the PR\x1b[22m");

@@ -393,6 +393,18 @@ describe("AssistantTerminalControl (#13496)", () => {
         control.submit(LOCAL, target, { command: "x", generation: 3, handback: true })
       ).rejects.toThrow(/state: working/);
     });
+
+    it("says a run waiting at a prompt it hasn't drawn yet is unseen, not elsewhere (#18315)", async () => {
+      byTerminal("t-one")!.record = atPrompt({ promptUnseen: true });
+      const target = control.require(LOCAL, "t-one");
+      const refused = await control
+        .submit(LOCAL, target, { command: "x", generation: 3, handback: true })
+        .catch((error: unknown) => error as Error);
+      expect(refused).toMatchObject({ code: "ASSISTANT_BUSY" });
+      expect((refused as Error).message).toMatch(/hasn't been seen at its own input row/);
+      expect((refused as Error).message).not.toMatch(/isn't waiting at its prompt/);
+      expect(mocks.submit).not.toHaveBeenCalled();
+    });
   });
 
   describe("a send held for an assistant mid-turn (#16620)", () => {
