@@ -355,6 +355,16 @@ describe("observeInputLine for Antigravity's mode placeholders (#18315)", () => 
       "Plan mode: research & plan only (shift+tab to cycle) now",
     ],
     [
+      "a mode's words gray up to a reset, then typed",
+      "\x1b[90mPlan mode: research\x1b[0m & plan only (shift+tab to cycle)",
+      "Plan mode: research & plan only (shift+tab to cycle)",
+    ],
+    [
+      "a mode's words gray up to a default foreground, then typed",
+      "\x1b[90mPlan mode: research\x1b[39m & plan only (shift+tab to cycle)",
+      "Plan mode: research & plan only (shift+tab to cycle)",
+    ],
+    [
       "a mode's words with other words cut short after them",
       "\x1b[90mPlan mode: do the work...",
       "Plan mode: do the work...",
@@ -392,6 +402,8 @@ describe("observeInputLine for Antigravity's mode placeholders (#18315)", () => 
     const serialized = agy("\x1b[90mPlan mode: research & plan only (shift+tab to cycle)");
     const dropped = plain(dropInputSuggestion(serialized, antigravity));
     expect(dropped).not.toContain("Plan mode");
+    // The box keeps its glyph and frame, with nothing left in it.
+    expect(dropped.split("\r\n").some((row) => /^> *$/.test(row))).toBe(true);
     expect(dropped).toContain("> reply with only the word ok");
     expect(plain(dropInputSuggestion(agy("draft in plan"), antigravity))).toContain(
       "> draft in plan"

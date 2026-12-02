@@ -5,10 +5,12 @@ const escapeRegExp = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&
 /**
  * The line agy 1.5 draws in its empty input row for a mode, whole or cut
  * short with an ellipsis where the pane is too narrow: any shorter prefix
- * that still names the mode, and never other words after it.
+ * that runs past the mode's name into its first word, and never other words
+ * after it. A pane too narrow to show that word is too narrow to work in,
+ * and a draft as short as `Plan mode:...` is one a person could type.
  */
 function modePlaceholder(line: string): string {
-  const named = line.indexOf(":") + 1;
+  const named = line.indexOf(" ", line.indexOf(":") + 2);
   const rest = Array.from(line.slice(named, -1));
   const cut = rest.reduceRight((inner, char) => `(?:${escapeRegExp(char)}${inner})?`, "");
   return `^(?:${escapeRegExp(line)}|${escapeRegExp(line.slice(0, named))}${cut}(?:\\.\\.\\.|…))$`;
