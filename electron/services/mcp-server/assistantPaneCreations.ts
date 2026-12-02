@@ -133,6 +133,8 @@ const pendingSupersedes = new Map<string, { workspaces: Set<string | null>; tras
 const MAX_EARLY_RELAY_CALLS = 256;
 /** Each relay conversation's first call before the records load, by its key: whether it came back within its day. */
 const relayEarlyFirst = new Map<string, number>();
+/** Conversations let go before the records load, by key, whose records the load drops (#18314). */
+const pendingDrops = new Set<string>();
 let quitting = false;
 let saveQueued = false;
 /** The last write failed; the quit tries again. */
@@ -361,7 +363,19 @@ export const assistantPaneCreationObserver: OwnershipRecordObserver = {
     persist();
   },
   dropped(holder: string): void {
-    if (persistence === null || quitting) return;
+    if (quitting) return;
+    if (persistence === null) {
+      // Before the load: a relay can end a conversation while the records
+      // are still unread, and the load must not hand them back.
+      relayLastCall.delete(holder);
+      relayEarlyFirst.delete(holder);
+      pendingDrops.delete(holder);
+      pendingDrops.add(holder);
+      if (pendingDrops.size > MAX_PENDING_SUPERSEDES) {
+        pendingDrops.delete(pendingDrops.values().next().value as string);
+      }
+      return;
+    }
     if (forgetConversationRows(holder)) persist();
   },
   superseded(kind: OwnedResourceKind, id: string, workspaceId: string | undefined): void {
@@ -446,6 +460,10 @@ export function attachAssistantPaneCreationPersistence(
     }
   }
   pendingSupersedes.clear();
+  for (const holder of pendingDrops) {
+    if (forgetConversationRows(holder)) pruned = true;
+  }
+  pendingDrops.clear();
   if (capStored() || pruned || relayAhead) persist();
 }
 
@@ -715,6 +733,7 @@ export function _resetAssistantPaneCreationsForTests(): void {
   relayLastWritten.clear();
   relayEarlyFirst.clear();
   pendingSupersedes.clear();
+  pendingDrops.clear();
   ledger = null;
   quitting = false;
   saveQueued = false;

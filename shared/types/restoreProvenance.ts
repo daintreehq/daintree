@@ -30,8 +30,9 @@ export interface TerminalRestoreProvenance {
   at: number;
   disposition: TerminalRestoreDisposition;
   /**
-   * The last agent state observed for the pane before this restore. What the
-   * screen last showed, never a verdict on whether the run had finished.
+   * The last agent state observed for the pane before this restore: what was
+   * seen when its process last stopped, or failing that the host's last
+   * report. Never a verdict on whether the run had finished.
    */
   lastSeen?: TerminalAgentObservation;
 }

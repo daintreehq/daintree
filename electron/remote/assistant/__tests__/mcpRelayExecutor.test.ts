@@ -7,6 +7,12 @@ import {
   type RelayMcpSessionSpec,
 } from "../mcpRelayExecutor.js";
 import { setPluginAssistantReachSource } from "../../../services/plugin/pluginAssistantReach.js";
+import {
+  _resetAssistantPaneCreationsForTests,
+  attachAssistantPaneCreationPersistence,
+  keptRemoteRelayConversations,
+  noteRemoteRelayCall,
+} from "../../../services/mcp-server/assistantPaneCreations.js";
 
 function deferred<T>(): { promise: Promise<T>; resolve(value: T): void } {
   let resolve!: (value: T) => void;
@@ -825,5 +831,97 @@ describe("createMcpRelayExecutor and a global caller's plugin tool operations (#
     ).resolves.toEqual({
       calls: [{ helpSessionId: "help-1", callId: "call-notify", status: "unknown" }],
     });
+  });
+});
+
+describe("createMcpRelayExecutor and the host's kept remote conversations (#18314)", () => {
+  const T0 = 1_800_000_000_000;
+  const HOUR = 60 * 60_000;
+  const SHELL_A = "a".repeat(64);
+  const SHELL_B = "b".repeat(64);
+  let executor: McpRelayExecutor | undefined;
+
+  afterEach(() => {
+    executor?.dispose();
+    executor = undefined;
+    _resetAssistantPaneCreationsForTests();
+    vi.useRealTimers();
+  });
+
+  /** A host restarted with Shell A's and Shell B's launches kept, wired as Host mode wires them. */
+  function restartedHost(clock: { now: number }) {
+    vi.useFakeTimers();
+    vi.setSystemTime(T0);
+    const row = { scope: "remoteRelay", conversationId: "conv-r", projectId: "proj-2", seenAt: T0 };
+    let saved: unknown = {
+      a1: { ...row, senderId: SHELL_A, lastCallAt: T0 - HOUR },
+      b1: { ...row, senderId: SHELL_B, lastCallAt: T0 - HOUR },
+    };
+    _resetAssistantPaneCreationsForTests();
+    attachAssistantPaneCreationPersistence({
+      load: () => saved,
+      save: (records) => {
+        saved = JSON.parse(JSON.stringify(records));
+      },
+    });
+    const forgotten: Array<[string, string]> = [];
+    executor = createMcpRelayExecutor({
+      acceptsRemoteControl: () => true,
+      hasProject: async () => true,
+      openSession: async () => ({
+        isOpen: () => true,
+        callTool: async () => ANSWER,
+        close: () => {},
+      }),
+      forgetConversation: (senderId, conversationId) => forgotten.push([senderId, conversationId]),
+      keptConversations: () => keptRemoteRelayConversations(),
+      noteConversationCall: (senderId, conversationId, at) =>
+        noteRemoteRelayCall(senderId, conversationId, at),
+      now: () => clock.now,
+    });
+    const lastCallOf = (id: string) =>
+      (saved as Record<string, { lastCallAt: number }>)[id]?.lastCallAt;
+    return { executor, forgotten, lastCallOf };
+  }
+
+  const remoteSpec = (senderId: string): RelayMcpSessionSpec => ({
+    linkSessionId: `link-${senderId.slice(0, 4)}`,
+    senderId,
+    helpSessionId: "help-r",
+    conversationId: "conv-r",
+    projectId: "proj-2",
+    tier: "core",
+    shellName: "shell",
+    deliverNotices: () => {},
+    requestApproval: async () => ({ decision: "unavailable" }),
+  });
+
+  it("moves only the calling Shell's day, as far as the disk", async () => {
+    const clock = { now: T0 + HOUR };
+    const { executor, lastCallOf } = restartedHost(clock);
+    await executor.call(remoteSpec(SHELL_A), { ...PAYLOAD, helpSessionId: "help-r" });
+    await Promise.resolve();
+
+    expect(lastCallOf("a1")).toBe(T0 + HOUR);
+    expect(lastCallOf("b1")).toBe(T0 - HOUR);
+  });
+
+  it("forgets each Shell's kept conversation once its own day runs out", () => {
+    const clock = { now: T0 };
+    const { forgotten } = restartedHost(clock);
+    expect(keptRemoteRelayConversations()).toEqual([
+      { senderId: SHELL_A, conversationId: "conv-r", usedAt: T0 - HOUR },
+      { senderId: SHELL_B, conversationId: "conv-r", usedAt: T0 - HOUR },
+    ]);
+    // The first sweep takes the kept conversations in; the day ends an hour on.
+    vi.advanceTimersByTime(60_000);
+    expect(forgotten).toEqual([]);
+    clock.now = T0 + 24 * HOUR;
+    vi.advanceTimersByTime(60_000);
+
+    expect(forgotten).toEqual([
+      [SHELL_A, "conv-r"],
+      [SHELL_B, "conv-r"],
+    ]);
   });
 });

@@ -21,6 +21,7 @@ import {
   assistantPaneCreationObserver,
   attachAssistantPaneCreationLedger,
   attachAssistantPaneCreationPersistence,
+  isKeptAssistantPane,
 } from "../assistantPaneCreations.js";
 import {
   callTool,
@@ -257,6 +258,76 @@ describe("an Assistant's panes across a restart (#16845)", () => {
       "terminal.close",
       expect.objectContaining({ terminalId: "mine-1" }),
       false
+    );
+  });
+
+  it("holds a caller-named id while its launch dispatches, then lets it go", async () => {
+    const run = startRun();
+    let finish!: () => void;
+    run.dispatchAction.mockImplementationOnce(
+      (_actionId: string, args: unknown) =>
+        new Promise((resolve) => {
+          finish = () =>
+            resolve({
+              result: {
+                ok: true,
+                result: {
+                  launched: true,
+                  terminalId: (args as { requestedId: string }).requestedId,
+                },
+              },
+              dispatchedWorkspace: PROJECT,
+            });
+        })
+    );
+    const first = relayBearer(run, "r-remote-a", SHELL_A, "help-a", "conv-a");
+    const second = relayBearer(run, "r-remote-b", SHELL_B, "help-b", "conv-b");
+    const launching = callTool(first, {
+      name: "agent.launch",
+      arguments: { agentId: "claude", requestedId: "batch-7" },
+    });
+    await vi.waitFor(() => expect(run.dispatchAction).toHaveBeenCalledTimes(1));
+
+    const refused = await callTool(second, {
+      name: "agent.launch",
+      arguments: { agentId: "claude", requestedId: "batch-7" },
+    });
+    expect(toolErrorPayload(refused).code).toBe("VALIDATION_ERROR");
+    expect(run.dispatchAction).toHaveBeenCalledTimes(1);
+
+    finish();
+    expect((await launching).isError).toBeUndefined();
+    // Settled: a launch under the id is the in-use check's to judge again.
+    const again = await callTool(second, {
+      name: "agent.launch",
+      arguments: { agentId: "claude", requestedId: "batch-7" },
+    });
+    expect(again.isError).toBeUndefined();
+  });
+
+  it("refuses a launch under a caller-named id a restart kept", async () => {
+    const before = startRun();
+    const launcher = relayBearer(before, "r-remote-a", SHELL_A, "help-a", "conv-r");
+    await callTool(launcher, {
+      name: "agent.launch",
+      arguments: { agentId: "claude", requestedId: "batch-7" },
+    });
+    await Promise.resolve();
+
+    const after = startRun();
+    vi.mocked(after.deps.isTerminalIdInUse).mockImplementation(isKeptAssistantPane);
+    // Another conversation retrying under the same name, before the pane is back.
+    const other = relayBearer(after, "r-remote-x", SHELL_A, "help-x", "conv-other");
+    const refused = await callTool(other, {
+      name: "agent.launch",
+      arguments: { agentId: "claude", requestedId: "batch-7" },
+    });
+
+    expect(toolErrorPayload(refused).code).toBe("VALIDATION_ERROR");
+    expect(after.dispatchAction).not.toHaveBeenCalledWith(
+      "agent.launch",
+      expect.anything(),
+      expect.anything()
     );
   });
 

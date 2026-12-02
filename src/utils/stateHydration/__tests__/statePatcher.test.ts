@@ -4596,6 +4596,7 @@ describe("restore provenance and the plugin hold (#14017)", () => {
       stopObservation: { agentState: "idle", at: 4_000 },
     });
     expect(finished.restoreProvenance?.lastSeen).toEqual({ agentState: "idle", at: 4_000 });
+    expect(finished.lastAgentObservation).toEqual({ agentState: "working", at: 3_000 });
   });
 
   it("takes the newer observation once a resumed pane has run again", () => {

@@ -192,9 +192,10 @@ describe("assistant pane creations kept across a restart (#16845)", () => {
     const owner = bindHelp(ledger, "help-a", "conv-1");
     ledger.record(owner, [{ kind: "terminal", id: "nowhere" }]);
     ledger.record(owner, [{ kind: "worktree", id: "/tmp/wt" }], "proj-1");
+    ledger.record(owner, [{ kind: "terminal", id: "kept" }], "proj-1");
     await flush();
 
-    expect(disk.read()).toEqual({});
+    expect(Object.keys(disk.read())).toEqual(["kept"]);
   });
 
   it("keeps another machine's relay creations under the sender its Shell proved (#18314)", async () => {
@@ -299,18 +300,24 @@ describe("assistant pane creations kept across a restart (#16845)", () => {
       lastCallAt: T0,
     };
     const many: Record<string, unknown> = { mine: local };
-    for (let i = 0; i < MAX_STORED_ASSISTANT_PANE_CREATIONS + 5; i++) {
-      many[`r${i}`] = { ...remote, seenAt: T0 - (MAX_STORED_ASSISTANT_PANE_CREATIONS + 5 - i) };
+    // Newest first, across two Shells: the cap is all other machines' together, oldest first.
+    for (let i = MAX_STORED_ASSISTANT_PANE_CREATIONS + 4; i >= 0; i--) {
+      many[`r${i}`] = {
+        ...remote,
+        senderId: i % 2 === 0 ? SHELL_A : SHELL_B,
+        seenAt: T0 - (MAX_STORED_ASSISTANT_PANE_CREATIONS + 5 - i),
+      };
     }
     const disk = makeDisk(many);
     startRun(disk);
     await flush();
     const kept = Object.keys(disk.read());
     expect(kept).toContain("mine");
-    expect(kept.filter((id) => id.startsWith("r"))).toHaveLength(
-      MAX_STORED_ASSISTANT_PANE_CREATIONS
+    const remoteKept = kept.filter((id) => id.startsWith("r"));
+    expect(remoteKept).toHaveLength(MAX_STORED_ASSISTANT_PANE_CREATIONS);
+    expect(remoteKept.sort()).toEqual(
+      Array.from({ length: MAX_STORED_ASSISTANT_PANE_CREATIONS }, (_, i) => `r${i + 5}`).sort()
     );
-    expect(kept).not.toContain("r0");
   });
 
   it("keeps a bearer's creations once it binds its conversation", async () => {
@@ -597,6 +604,35 @@ describe("assistant pane creations kept across a restart (#16845)", () => {
     await flush();
 
     expect(Object.keys(disk.read())).toEqual(["t2"]);
+  });
+
+  it("drops what a conversation let go before the records load, whatever it calls after (#18314)", async () => {
+    const disk = makeDisk();
+    const first = startRun(disk);
+    first.record(
+      bindRemoteRelay(first, SHELL_A, "help-a", "conv-r"),
+      [{ kind: "terminal", id: "a1" }],
+      "proj-1"
+    );
+    first.record(
+      bindRemoteRelay(first, SHELL_B, "help-b", "conv-r"),
+      [{ kind: "terminal", id: "b1" }],
+      "proj-1"
+    );
+    await flush();
+
+    _resetAssistantPaneCreationsForTests();
+    const second = new ResourceOwnershipLedger(assistantPaneCreationObserver);
+    noteRemoteRelayCall(SHELL_A, "conv-r", T0 + 60_000);
+    second.forgetConversation(relayConversationKey(SHELL_A, "conv-r"));
+    noteRemoteRelayCall(SHELL_A, "conv-r", T0 + 120_000);
+    attachAssistantPaneCreationPersistence(disk.persistence);
+    await flush();
+
+    expect(Object.keys(disk.read())).toEqual(["b1"]);
+    expect(keptRemoteRelayConversations()).toEqual([
+      { senderId: SHELL_B, conversationId: "conv-r", usedAt: T0 },
+    ]);
   });
 
   it("lets a pane no one recorded end only what an earlier run kept, and only in its workspace", async () => {

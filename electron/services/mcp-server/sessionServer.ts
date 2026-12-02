@@ -498,6 +498,14 @@ const AGENT_NAMING_LAUNCH_TOOLS: ReadonlySet<string> = new Set([
   "workflow.startWorkOnIssue",
 ]);
 
+/**
+ * Caller-named ids an `agent.launch` is dispatching under, across every
+ * session (#18314). Two launches under one id at once would both pass the
+ * in-use check before either pane is tracked, and the one whose spawn is
+ * refused would be recorded as owning the other's pane, past a restart too.
+ */
+const launchingRequestedIds = new Set<string>();
+
 function isForceDelete(args: unknown): boolean {
   if (typeof args !== "object" || args === null || Array.isArray(args)) return false;
   return (args as Record<string, unknown>).force === true;
@@ -1411,6 +1419,8 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
     // A restart's hold on the pane's own notice for its target (#14369), ended
     // by the dispatch's outcome or, on any other way out, released unchanged.
     let settleRestartHold: ((replaced: boolean) => void) | undefined;
+    // A caller-named launch's hold on its id while it dispatches (#18314).
+    let releaseRequestedId: (() => void) | undefined;
 
     // Set once the ownership gate inside the IIFE has cleared, and read by the
     // delegated dispatch and the post-cleanup release. Undefined for every
@@ -2683,7 +2693,10 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
             actionId === AGENT_LAUNCH_TOOL || actionId === AGENT_LAUNCH_IN_NEW_WORKTREE_TOOL
               ? readStringArg(args, "requestedId")
               : undefined;
-          if (requestedId !== undefined && deps.isTerminalIdInUse(requestedId)) {
+          if (
+            requestedId !== undefined &&
+            (deps.isTerminalIdInUse(requestedId) || launchingRequestedIds.has(requestedId))
+          ) {
             const message =
               `A terminal with id '${requestedId}' already exists, so '${actionId}' will not ` +
               `launch under it. Omit the requested id, or choose one no terminal is using.`;
@@ -2692,6 +2705,11 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
               value: { ok: false, error: { code: "VALIDATION_ERROR", message } },
             };
             return buildToolError({ code: "VALIDATION_ERROR", message });
+          }
+          // The composite's own launch runs through here again and holds the id.
+          if (requestedId !== undefined && actionId === AGENT_LAUNCH_TOOL) {
+            launchingRequestedIds.add(requestedId);
+            releaseRequestedId = () => launchingRequestedIds.delete(requestedId);
           }
         }
 
@@ -4863,6 +4881,8 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
         pendingNotify = undefined;
         settleRestartHold?.(false);
         settleRestartHold = undefined;
+        releaseRequestedId?.();
+        releaseRequestedId = undefined;
         settleCall({ appendAuditRecord, notifyToolCallSettled }, facts, {
           outcome,
           confirmationDecision,
