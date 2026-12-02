@@ -305,6 +305,31 @@ describe("an Assistant's panes across a restart (#16845)", () => {
     expect(again.isError).toBeUndefined();
   });
 
+  it("holds a caller-named id a while after its launch went unanswered", async () => {
+    vi.useFakeTimers();
+    const run = startRun();
+    run.dispatchAction.mockRejectedValueOnce(new Error("Action dispatch timed out: agent.launch"));
+    const first = relayBearer(run, "r-remote-a", SHELL_A, "help-a", "conv-a");
+    const second = relayBearer(run, "r-remote-b", SHELL_B, "help-b", "conv-b");
+    const launch = () =>
+      callTool(second, {
+        name: "agent.launch",
+        arguments: { agentId: "claude", requestedId: "batch-7" },
+      });
+
+    const timedOut = await callTool(first, {
+      name: "agent.launch",
+      arguments: { agentId: "claude", requestedId: "batch-7" },
+    });
+    expect(timedOut.isError).toBe(true);
+    // The renderer may still be launching under it.
+    expect(toolErrorPayload(await launch()).code).toBe("VALIDATION_ERROR");
+
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect((await launch()).isError).toBeUndefined();
+    vi.useRealTimers();
+  });
+
   it("refuses a launch under a caller-named id a restart kept", async () => {
     const before = startRun();
     const launcher = relayBearer(before, "r-remote-a", SHELL_A, "help-a", "conv-r");

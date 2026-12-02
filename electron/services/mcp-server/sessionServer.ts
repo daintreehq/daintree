@@ -506,6 +506,13 @@ const AGENT_NAMING_LAUNCH_TOOLS: ReadonlySet<string> = new Set([
  */
 const launchingRequestedIds = new Set<string>();
 
+/**
+ * How long a caller-named id stays held after its launch's dispatch failed
+ * without an answer (#18314): a bridge deadline doesn't stop the renderer,
+ * whose launch may still spawn under the id until Main tracks it.
+ */
+const UNANSWERED_LAUNCH_ID_HOLD_MS = 60_000;
+
 function isForceDelete(args: unknown): boolean {
   if (typeof args !== "object" || args === null || Array.isArray(args)) return false;
   return (args as Record<string, unknown>).force === true;
@@ -4881,8 +4888,15 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
         pendingNotify = undefined;
         settleRestartHold?.(false);
         settleRestartHold = undefined;
-        releaseRequestedId?.();
-        releaseRequestedId = undefined;
+        if (releaseRequestedId !== undefined) {
+          const release = releaseRequestedId;
+          releaseRequestedId = undefined;
+          if (outcome?.kind === "throw") {
+            setTimeout(release, UNANSWERED_LAUNCH_ID_HOLD_MS).unref?.();
+          } else {
+            release();
+          }
+        }
         settleCall({ appendAuditRecord, notifyToolCallSettled }, facts, {
           outcome,
           confirmationDecision,
