@@ -452,9 +452,10 @@ function read(serialized: string, rule: AgentInputSuggestionConfig | undefined):
 function readPlaceholderBox(screen: ScreenRows, box: BoxRow[], rule: CompiledRule): Reading {
   const visible = box.flatMap((row) => row.cells.filter((cell) => !isBlank(cell)));
   if (visible.length === 0) {
-    if (rule.emptyShowsPlaceholder)
-      return { inputLine: { state: "unknown", text: "" }, screen, box: null, styled: new Set() };
-    return { inputLine: { state: "empty", text: "" }, screen, box, styled: new Set() };
+    // As the dim reading has it: a box that always shows a placeholder holds something undrawn.
+    return rule.emptyShowsPlaceholder
+      ? { inputLine: { state: "unknown", text: "" }, screen, box: null, styled: new Set() }
+      : { inputLine: { state: "empty", text: "" }, screen, box, styled: new Set() };
   }
   const text = boxText(box, () => true);
   if (
