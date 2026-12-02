@@ -7,7 +7,7 @@ vi.mock("electron", () => ({
   },
 }));
 
-import { createSessionServer } from "../sessionServer.js";
+import { createSessionServer, type SessionServerDeps } from "../sessionServer.js";
 import { SessionStore as RealSessionStore } from "../sessionStore.js";
 import {
   helpConversationKey,
@@ -449,6 +449,9 @@ describe("an Assistant's worktrees across a restart (#18318)", () => {
   let saved: unknown;
   let savedWorktrees: unknown;
   let atPath: string | null;
+  let identityReads: number;
+  /** What happens while a retirement waits for its panes to exit. */
+  let onExitWait: () => void;
   const disk = {
     load: () => saved,
     save: (records: unknown) => {
@@ -472,13 +475,20 @@ describe("an Assistant's worktrees across a restart (#18318)", () => {
     ];
   }
 
-  /** One run: main tracks each pane under `generation`, and the census is `processes`. */
-  function startRun(generation = 1) {
+  /**
+   * One run: main tracks each pane under `generation`, a hydrate's restore of
+   * a saved pane started `restoreGeneration`, and the census is `processes`.
+   */
+  function startRun(generation = 1, restoreGeneration: number | null = null) {
     _resetAssistantPaneCreationsForTests();
-    _setWorktreeIdentityReaderForTests(async () => atPath);
+    _setWorktreeIdentityReaderForTests(async () => {
+      identityReads += 1;
+      return atPath;
+    });
     const store = new RealSessionStore(() => {}, {
       ownershipObserver: assistantPaneCreationObserver,
       launchGenerationOf: () => generation,
+      restoreGenerationOf: () => restoreGeneration,
     });
     liveStores.push(store);
     attachAssistantPaneCreationPersistence(disk);
@@ -488,20 +498,22 @@ describe("an Assistant's worktrees across a restart (#18318)", () => {
         store.terminalAdoption,
         () => null,
         (conversationKey, terminalId, record) =>
-          store.workerCreations.noteRestored(conversationKey, terminalId, record, null)
+          store.workerCreations.noteRestored(conversationKey, terminalId, record)
       )
     );
     const census: { processes: TerminalProcessRecord[] } = { processes: [] };
-    const dispatchAction = vi.fn(async (actionId: string, args: unknown) => {
-      if (actionId === "terminal.close") {
-        const terminalId = (args as { terminalId: string }).terminalId;
-        census.processes = census.processes.map((record) =>
-          record.id === terminalId ? { ...record, isTrashed: true } : record
-        );
-        return { result: { ok: true, result: { closedIds: [terminalId] } } };
+    const dispatchAction = vi.fn<NonNullable<SessionServerDeps["dispatchAction"]>>(
+      async (actionId, args) => {
+        if (actionId === "terminal.close") {
+          const terminalId = (args as { terminalId: string }).terminalId;
+          census.processes = census.processes.map((record) =>
+            record.id === terminalId ? { ...record, isTrashed: true } : record
+          );
+          return { result: { ok: true, result: { closedIds: [terminalId] } } };
+        }
+        return { result: { ok: true, result: null } };
       }
-      return { result: { ok: true, result: null } };
-    });
+    );
     const deps = fakeDeps({
       sessionStore: store,
       dispatchAction,
@@ -510,20 +522,23 @@ describe("an Assistant's worktrees across a restart (#18318)", () => {
       readTerminalProcesses: vi.fn(async () => census.processes),
       readWorktreeGit: vi.fn(async () => CLEAN),
       terminalGenerationOf: () => generation,
-      waitForClosedPanelExits: vi.fn(async (targets) => {
-        const ids = new Set(targets.map((target) => target.terminalId));
-        census.processes = census.processes.map((record) =>
-          ids.has(record.id) ? { ...record, isExited: true } : record
-        );
-        return {
-          processes: targets.map(({ terminalId }) => ({
-            terminalId,
-            outcome: "exited" as const,
-            exitCode: 0,
-            graceEnded: true,
-          })),
-        };
-      }),
+      waitForClosedPanelExits: vi.fn<NonNullable<SessionServerDeps["waitForClosedPanelExits"]>>(
+        async (targets) => {
+          onExitWait();
+          const ids = new Set(targets.map((target) => target.terminalId));
+          census.processes = census.processes.map((record) =>
+            ids.has(record.id) ? { ...record, isExited: true } : record
+          );
+          return {
+            processes: targets.map(({ terminalId }) => ({
+              terminalId,
+              outcome: "exited" as const,
+              exitCode: 0,
+              graceEnded: true,
+            })),
+          };
+        }
+      ),
     });
     return { store, deps, census, dispatchAction };
   }
@@ -570,6 +585,8 @@ describe("an Assistant's worktrees across a restart (#18318)", () => {
 
   beforeEach(() => {
     atPath = "stamp-1";
+    identityReads = 0;
+    onExitWait = () => {};
   });
 
   afterEach(() => {
@@ -617,12 +634,15 @@ describe("an Assistant's worktrees across a restart (#18318)", () => {
 
     expect(toolErrorPayload(refused).code).toBe("RESOURCE_NOT_OWNED");
     expect(after.dispatchAction).not.toHaveBeenCalled();
+    await settle();
+    expect(savedWorktrees).toEqual({});
   });
 
   it("refuses another conversation the worktree", async () => {
     await createdBeforeRestart();
 
     const after = startRun();
+    identityReads = 0;
     const { server } = helpBearer(after, "s-help-c", "help-c", "conv-2");
     const refused = await callTool(server, {
       name: "worktree.retireOwned",
@@ -631,18 +651,21 @@ describe("an Assistant's worktrees across a restart (#18318)", () => {
 
     expect(toolErrorPayload(refused).code).toBe("RESOURCE_NOT_OWNED");
     expect(after.dispatchAction).not.toHaveBeenCalled();
+    // Nothing about the path was read for it, and the owner's record stands.
+    expect(identityReads).toBe(0);
+    expect(after.deps.readWorktreeGit).not.toHaveBeenCalled();
+    expect((savedWorktrees as Record<string, unknown>)[WORKTREE]).toBeDefined();
   });
 
   it("retires it, counting the pane the restore started as the conversation's own", async () => {
     await createdBeforeRestart();
 
-    const after = startRun(3);
+    const after = startRun(3, 3);
     admitRestoredAssistantPanes(
       "proj-1",
       [{ id: "claude-7f3a", spawnedBy: "assistant" }],
       new Set(["conv-1"])
     );
-    after.store.workerCreations.noteLaunched("claude-7f3a", { generation: 3, restore: true });
     after.census.processes = [ownPane(3)];
     const { server } = helpBearer(after, "s-help-b", "help-b", "conv-1");
     const retired = await callTool(server, {
@@ -660,14 +683,14 @@ describe("an Assistant's worktrees across a restart (#18318)", () => {
   it("refuses the retire while a run the person started under the pane's id is there", async () => {
     await createdBeforeRestart();
 
-    const after = startRun(4);
+    const after = startRun(4, 3);
     admitRestoredAssistantPanes(
       "proj-1",
       [{ id: "claude-7f3a", spawnedBy: "assistant" }],
       new Set(["conv-1"])
     );
-    after.store.workerCreations.noteLaunched("claude-7f3a", { generation: 3, restore: true });
-    // The person restarted the pane since: a run the conversation never launched.
+    // The person restarted the pane since, or a crash replayed it: a run the
+    // conversation never launched.
     after.census.processes = [ownPane(4)];
     const { server } = helpBearer(after, "s-help-b", "help-b", "conv-1");
     const refused = await callTool(server, {
@@ -685,5 +708,28 @@ describe("an Assistant's worktrees across a restart (#18318)", () => {
       },
     });
     expect(after.dispatchAction).not.toHaveBeenCalled();
+  });
+
+  it("stops before the delete when the worktree is replaced while its panes exit", async () => {
+    await createdBeforeRestart();
+
+    const after = startRun(3, 3);
+    admitRestoredAssistantPanes(
+      "proj-1",
+      [{ id: "claude-7f3a", spawnedBy: "assistant" }],
+      new Set(["conv-1"])
+    );
+    after.census.processes = [ownPane(3)];
+    onExitWait = () => {
+      atPath = "stamp-2";
+    };
+    const { server } = helpBearer(after, "s-help-b", "help-b", "conv-1");
+    const refused = await callTool(server, {
+      name: "worktree.retireOwned",
+      arguments: { worktreeId: WORKTREE },
+    });
+
+    expect(refused.isError).toBe(true);
+    expect(after.dispatchAction.mock.calls.map(([id]) => id)).toEqual(["terminal.close"]);
   });
 });

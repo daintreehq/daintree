@@ -89,6 +89,9 @@ export interface AssistantPaneCreationLedger {
   supersedeRestored(drafts: readonly OwnedResourceDraft[], workspaceId?: string): void;
   /** Drop the record `holder` holds for a resource that is no longer the one it created (#18318). */
   release?(holder: string, kind: OwnedResourceKind, id: string): void;
+  /** Who holds the record for a resource, and that record (#18318). */
+  creatorOf?(kind: OwnedResourceKind, id: string): string | undefined;
+  recordOf?(kind: OwnedResourceKind, id: string): OwnedResourceRecord | undefined;
 }
 
 /** What a restored pane says launched it, by whose conversation kept it (`spawnSourceForMcpOrigin`). */
@@ -141,6 +144,12 @@ const worktrees = new Map<string, StoredAssistantWorktreeCreation>();
  * once the read lands, if the same holder still holds the same record.
  */
 const pendingWorktrees = new Map<string, { holder: string; record: OwnedResourceRecord }>();
+/**
+ * Which worktree each ledger record of a conversation's speaks for, kept with
+ * the record itself so a record whose row the disk's cap dropped is still
+ * checked against the path.
+ */
+let identities = new WeakMap<OwnedResourceRecord, string>();
 let readIdentity: (worktreeId: string) => Promise<string | null> = (worktreeId) =>
   readWorktreeIdentityWithin(worktreeId);
 /** Terminal ids read from an earlier run's disk, not yet checked against the lane pointers that run left. */
@@ -416,6 +425,7 @@ function keepWorktree(holder: string, record: OwnedResourceRecord): void {
         const relayKey = conversationKeyOf(kept);
         relayLastCall.set(relayKey, Math.max(now, relayLastCall.get(relayKey) ?? 0));
       }
+      identities.set(record, identity);
       worktrees.set(record.id, kept);
       capStored();
       persist();
@@ -625,7 +635,7 @@ export function attachAssistantPaneCreationPersistence(
 export function assistantPaneCreationLedgerFor(
   ownership: Pick<
     ResourceOwnershipLedger,
-    "restoreIfUnclaimed" | "supersedeRestored" | "release" | "recordOf"
+    "restoreIfUnclaimed" | "supersedeRestored" | "release" | "recordOf" | "creatorOf"
   >,
   handOvers: Pick<TerminalAdoptionLedger, "holderOf">,
   liveProjectOf: (terminalId: string) => string | null = () => null,
@@ -649,6 +659,8 @@ export function assistantPaneCreationLedgerFor(
     },
     supersedeRestored: (drafts, workspaceId) => ownership.supersedeRestored(drafts, workspaceId),
     release: (holder, kind, id) => ownership.release(holder, kind, id),
+    creatorOf: (kind, id) => ownership.creatorOf(kind, id),
+    recordOf: (kind, id) => ownership.recordOf(kind, id),
   };
 }
 
@@ -777,45 +789,65 @@ export function isKeptAssistantPane(terminalId: string): boolean {
 }
 
 /**
- * Before an owned worktree call (#18318), settle what is kept for the
- * worktree: a record whose worktree is no longer the one there (removed, or
- * made again at the path) goes, from the disk and from the ledger; one an
- * earlier run kept is given back to `holder` when it is the conversation that
- * created it and, for a relayed one, its day hasn't run out. A read that
- * can't tell changes nothing, so a call it fails is refused as before and can
- * be tried again.
+ * Before an owned worktree call (#18318), settle what `holder`, the caller's
+ * conversation, holds or keeps for the worktree against what is at the path
+ * now. A record an earlier run kept is given back when the worktree there is
+ * still the one the conversation created and, for a relayed conversation, its
+ * day hasn't run out; one that names a worktree no longer there goes, from the
+ * disk and the ledger. Resolves false when the caller's record carries a
+ * creation identity this read did not confirm, so the call is refused as
+ * every miss is; a read that can't tell changes nothing and can be tried
+ * again. Another conversation's record is never read or changed here.
  */
 export async function admitKeptWorktree(
   holder: string | undefined,
   worktreeId: string
-): Promise<void> {
-  if (persistence === null) return;
-  const kept = worktrees.get(worktreeId);
-  if (kept === undefined) return;
+): Promise<boolean> {
+  if (persistence === null || holder === undefined) return true;
+  const keptFor = () => {
+    const kept = worktrees.get(worktreeId);
+    return kept !== undefined && conversationKeyOf(kept) === holder ? kept : undefined;
+  };
+  const heldFor = () =>
+    ledger?.creatorOf?.(WORKTREE, worktreeId) === holder
+      ? ledger?.recordOf?.(WORKTREE, worktreeId)
+      : undefined;
+  const held = heldFor();
+  const expected = (held !== undefined ? identities.get(held) : undefined) ?? keptFor()?.identity;
+  if (expected === undefined) return true;
   let identity: string | null;
   try {
     identity = await readIdentity(worktreeId);
   } catch {
-    return;
+    return false;
   }
-  if (worktrees.get(worktreeId) !== kept) return;
-  const keptBy = conversationKeyOf(kept);
-  if (identity !== kept.identity) {
+  if (identity !== expected) {
+    const kept = keptFor();
+    if (kept?.identity === expected) {
+      worktrees.delete(worktreeId);
+      persist();
+    }
+    const stale = heldFor();
+    if (stale !== undefined && identities.get(stale) === expected) {
+      ledger?.release?.(holder, WORKTREE, worktreeId);
+    }
+    return false;
+  }
+  if (heldFor() !== undefined || ledger === null) return true;
+  const kept = keptFor();
+  if (kept?.identity !== expected) return true;
+  if (isRelayed(kept) && relayDayRanOut(holder, Date.now())) {
     worktrees.delete(worktreeId);
     persist();
-    ledger?.release?.(keptBy, WORKTREE, worktreeId);
-    return;
+    return true;
   }
-  if (holder !== keptBy || ledger === null) return;
-  if (isRelayed(kept) && relayDayRanOut(keptBy, Date.now())) {
-    worktrees.delete(worktreeId);
-    persist();
-    return;
-  }
-  if (ledger.restoreIfUnclaimed(keptBy, { kind: WORKTREE, id: worktreeId }, kept.projectId)) {
+  if (ledger.restoreIfUnclaimed(holder, { kind: WORKTREE, id: worktreeId }, kept.projectId)) {
+    const restored = ledger.recordOf?.(WORKTREE, worktreeId);
+    if (restored !== undefined) identities.set(restored, expected);
     worktrees.set(worktreeId, { ...kept, seenAt: Date.now() });
     persist();
   }
+  return true;
 }
 
 /** Read worktree identities through `read` from now on, in tests. */
@@ -938,6 +970,7 @@ export function _resetAssistantPaneCreationsForTests(): void {
   stored.clear();
   worktrees.clear();
   pendingWorktrees.clear();
+  identities = new WeakMap();
   readIdentity = (worktreeId) => readWorktreeIdentityWithin(worktreeId);
   unchecked.clear();
   waiting.clear();

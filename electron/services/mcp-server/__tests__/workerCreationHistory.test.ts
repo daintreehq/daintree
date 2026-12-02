@@ -247,51 +247,58 @@ describe("a restored pane's run (#18318)", () => {
     return { key, owner, record: ledger.get(owner, "terminal", terminalId)! };
   }
 
-  it("is the conversation's once the restore starts it, and a later respawn is not", () => {
-    const history = new WorkerCreationHistory(
+  /** A history over main's restore generations, which tests set as the hydrate would. */
+  function historyWith(restoreGenerations: Record<string, number>) {
+    return new WorkerCreationHistory(
       () => null,
-      () => 1_000
+      () => 1_000,
+      undefined,
+      (terminalId) => restoreGenerations[terminalId] ?? null
     );
+  }
+
+  it("is the conversation's for the run the restore started, whenever it starts, and no other", () => {
+    const restoreGenerations: Record<string, number> = {};
+    const history = historyWith(restoreGenerations);
     const { key, owner, record } = restored("conv-1", "t1");
 
-    history.noteRestored(key, "t1", record, null);
+    history.noteRestored(key, "t1", record);
     expect(history.get("t1", 4)).toBeUndefined();
-    history.noteLaunched("t1", { generation: 4, restore: true });
+    restoreGenerations.t1 = 4;
     expect(isCreationOf(history.get("t1", 4), owner, record)).toBe(true);
-    history.noteLaunched("t1", { generation: 5, restore: false });
+    // A crash replay, a respawn or the person's own launch under the id.
     expect(history.get("t1", 5)).toBeUndefined();
-    // Only the holder of that very record: an owner key never matches a conversation's.
-    expect(isCreationOf(history.get("t1", 4), owner, undefined)).toBe(false);
+    expect(history.get("t1", 3)).toBeUndefined();
   });
 
-  it("takes the run already started when that was the restore", () => {
-    const history = new WorkerCreationHistory(
-      () => null,
-      () => 1_000
-    );
+  it("matches only whoever holds that very record", () => {
+    const history = historyWith({ t1: 2 });
     const { key, owner, record } = restored("conv-1", "t1");
+    history.noteRestored(key, "t1", record);
 
-    history.noteRestored(key, "t1", record, { generation: 2, restore: true });
-
+    // No caller's owner is a conversation key, so the record alone decides.
+    expect(isCreationOf(history.get("t1", 2), owner, undefined)).toBe(false);
+    expect(isCreationOf(history.get("t1", 2), owner, { ...record })).toBe(false);
     expect(isCreationOf(history.get("t1", 2), owner, record)).toBe(true);
   });
 
-  it("gives a launch the person made under the id nothing", () => {
-    const history = new WorkerCreationHistory(
-      () => null,
-      () => 1_000
-    );
+  it("gives a pane no restore started nothing", () => {
+    const history = historyWith({});
+    const { key, owner, record } = restored("conv-1", "t1");
+    history.noteRestored(key, "t1", record);
+
+    for (const generation of [1, 2, 3]) {
+      expect(isCreationOf(history.get("t1", generation), owner, record)).toBe(false);
+    }
+  });
+
+  it("yields to a creation this run recorded under the id", () => {
+    const history = historyWith({ t1: 2 });
     const { key, record } = restored("conv-1", "t1");
+    history.noteRestored(key, "t1", record);
 
-    history.noteRestored(key, "t1", record, { generation: 2, restore: false });
+    history.note("principal\u0000other", ["t1"]);
+
     expect(history.get("t1", 2)).toBeUndefined();
-
-    const later = restored("conv-2", "t2");
-    history.noteRestored(later.key, "t2", later.record, null);
-    // The restore was refused, and the person started the pane themselves.
-    history.noteLaunched("t2", { generation: 1, restore: false });
-    history.noteLaunched("t2", { generation: 2, restore: true });
-    expect(history.get("t2", 1)).toBeUndefined();
-    expect(history.get("t2", 2)).toBeUndefined();
   });
 });

@@ -1015,9 +1015,13 @@ describe("assistant worktree creations kept across a restart (#18318)", () => {
     });
     expect(second.get(owner, "worktree", WT)).toBeUndefined();
 
-    await admitKeptWorktree(second.conversationHeldBy(owner), WT);
+    vi.setSystemTime(T0 + 1_000);
+    expect(await admitKeptWorktree(second.conversationHeldBy(owner), WT)).toBe(true);
 
     expect(second.get(owner, "worktree", WT)).toMatchObject({ id: WT, workspaceId: "proj-1" });
+    await settle();
+    // Given back, its 30 days start again.
+    expect(disk.worktrees()[WT]?.seenAt).toBe(T0 + 1_000);
     // Released by the delete, it is kept for no later run.
     second.release(owner, "worktree", WT);
     await settle();
@@ -1028,10 +1032,19 @@ describe("assistant worktree creations kept across a restart (#18318)", () => {
     const { disk, second, owner } = await createdBeforeRestart();
     const other = bindHelp(second, "help-c", "conv-2");
 
+    const reads: string[] = [];
+    _setWorktreeIdentityReaderForTests(async (worktreeId) => {
+      reads.push(worktreeId);
+      return "stamp-1";
+    });
+    atPath.set(WT, null);
     await admitKeptWorktree(second.conversationHeldBy(other), WT);
     await admitKeptWorktree(undefined, WT);
 
     expect(second.get(other, "worktree", WT)).toBeUndefined();
+    expect(second.get(owner, "worktree", WT)).toBeUndefined();
+    // Nothing about the path is read, or changed, for another conversation.
+    expect(reads).toEqual([]);
     expect(disk.worktrees()[WT]).toBeDefined();
     await admitKeptWorktree(second.conversationHeldBy(owner), WT);
     expect(second.get(owner, "worktree", WT)).toBeDefined();
@@ -1055,13 +1068,35 @@ describe("assistant worktree creations kept across a restart (#18318)", () => {
     const { disk, second, owner } = await createdBeforeRestart();
     atPath.set(WT, new Error("EIO"));
 
-    await admitKeptWorktree(second.conversationHeldBy(owner), WT);
+    expect(await admitKeptWorktree(second.conversationHeldBy(owner), WT)).toBe(false);
     expect(second.get(owner, "worktree", WT)).toBeUndefined();
     expect(disk.worktrees()[WT]).toBeDefined();
 
     atPath.set(WT, "stamp-1");
-    await admitKeptWorktree(second.conversationHeldBy(owner), WT);
+    expect(await admitKeptWorktree(second.conversationHeldBy(owner), WT)).toBe(true);
     expect(second.get(owner, "worktree", WT)).toBeDefined();
+
+    // Given back, a read that can't tell still refuses its use, and keeps it.
+    atPath.set(WT, new Error("EIO"));
+    expect(await admitKeptWorktree(second.conversationHeldBy(owner), WT)).toBe(false);
+    expect(second.get(owner, "worktree", WT)).toBeDefined();
+  });
+
+  it("checks a given-back record against the path even once the disk's cap dropped its row", async () => {
+    const { disk, second, owner } = await createdBeforeRestart();
+    await admitKeptWorktree(second.conversationHeldBy(owner), WT);
+    const crowd = bindHelp(second, "help-z", "conv-z");
+    for (let i = 0; i <= MAX_STORED_ASSISTANT_PANE_CREATIONS; i++) {
+      vi.setSystemTime(T0 + 10_000 + i);
+      atPath.set(`/crowd/${i}`, `crowd-${i}`);
+      second.record(crowd, [{ kind: "worktree", id: `/crowd/${i}` }], "proj-1");
+    }
+    await settle();
+    expect(disk.worktrees()[WT]).toBeUndefined();
+
+    atPath.set(WT, "stamp-2");
+    expect(await admitKeptWorktree(second.conversationHeldBy(owner), WT)).toBe(false);
+    expect(second.get(owner, "worktree", WT)).toBeUndefined();
   });
 
   it("lets go of this run's record once the worktree at the path is another", async () => {
@@ -1072,7 +1107,7 @@ describe("assistant worktree creations kept across a restart (#18318)", () => {
     await settle();
     atPath.set(WT, "stamp-2");
 
-    await admitKeptWorktree(ledger.conversationHeldBy(owner), WT);
+    expect(await admitKeptWorktree(ledger.conversationHeldBy(owner), WT)).toBe(false);
     await settle();
 
     expect(ledger.get(owner, "worktree", WT)).toBeUndefined();
@@ -1090,6 +1125,24 @@ describe("assistant worktree creations kept across a restart (#18318)", () => {
     const bare = helpOwnershipPrincipal("help-x");
     ledger.bindPrincipal("s-x", bare);
     ledger.record(principalOwnerKey(bare), [{ kind: "worktree", id: WT }], "proj-1");
+    await settle();
+
+    expect(disk.worktrees()).toEqual({});
+  });
+
+  it("keeps nothing whose conversation ended while its identity was read", async () => {
+    const disk = makeWorktreeDisk();
+    const ledger = startWorktreeRun(disk);
+    let land: (identity: string) => void = () => {};
+    _setWorktreeIdentityReaderForTests(
+      () =>
+        new Promise((resolve) => {
+          land = resolve;
+        })
+    );
+    ledger.record(bindHelp(ledger, "help-a", "conv-1"), [{ kind: "worktree", id: WT }], "proj-1");
+    ledger.forgetConversation(helpConversationKey("conv-1"));
+    land("stamp-1");
     await settle();
 
     expect(disk.worktrees()).toEqual({});

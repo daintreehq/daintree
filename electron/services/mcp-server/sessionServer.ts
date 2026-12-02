@@ -2395,13 +2395,15 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
           // and one a restart kept is given back to the conversation that
           // created it (#18318). Only worktree calls await here, so every
           // other call keeps its tick ordering.
-          if (ownedResource.resourceKind === "worktree") {
-            await admitKeptWorktree(
+          const worktreeConfirmed =
+            ownedResource.resourceKind !== "worktree" ||
+            (await admitKeptWorktree(
               sessionStore.resourceOwnership.conversationHeldBy(ownershipOwner),
               resourceId
-            );
-          }
-          const createdRecord = ownedRecordFor(ownedResource.resourceKind, resourceId);
+            ));
+          const createdRecord = worktreeConfirmed
+            ? ownedRecordFor(ownedResource.resourceKind, resourceId)
+            : undefined;
           const inPinnedView =
             readsByPinnedView &&
             createdRecord === undefined &&
@@ -4427,11 +4429,14 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
               // The record the call was admitted on, by identity: a worktree
               // deleted and recreated at the path since is another worktree,
               // whether this ledger recorded it or the path says so (#18318).
-              await admitKeptWorktree(
+              const confirmed = await admitKeptWorktree(
                 sessionStore.resourceOwnership.conversationHeldBy(ownershipOwner),
                 retiring.worktreeId
               );
-              if (ownedRecordFor("worktree", retiring.worktreeId) !== ownedResourceRecord) {
+              if (
+                !confirmed ||
+                ownedRecordFor("worktree", retiring.worktreeId) !== ownedResourceRecord
+              ) {
                 return {
                   code: RESOURCE_NOT_OWNED_CODE,
                   message: `Worktree '${retiring.worktreeId}' is no longer this session's to delete.`,
