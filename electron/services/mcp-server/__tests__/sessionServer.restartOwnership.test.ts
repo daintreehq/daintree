@@ -31,6 +31,9 @@ import {
 } from "./helpers/sessionServerFixture.js";
 
 const PROJECT = { kind: "project" as const, workspaceId: "proj-1", workspacePath: "/repo" };
+/** Two Shells' proven senders, shaped as the host derives them. */
+const SHELL_A = "a".repeat(64);
+const SHELL_B = "b".repeat(64);
 
 function manifest(): ActionManifestEntry[] {
   return [
@@ -110,6 +113,24 @@ describe("an Assistant's panes across a restart (#16845)", () => {
     run.store.resourceOwnership.attachConversation(
       principal,
       relayConversationKey("local", conversationId)
+    );
+    return createSessionServer(sessionId, run.deps);
+  }
+
+  function relayBearer(
+    run: ReturnType<typeof startRun>,
+    sessionId: string,
+    senderId: string,
+    helpSessionId: string,
+    conversationId: string
+  ) {
+    seedLiveSession(run.store, sessionId, "external");
+    run.store.sessionOriginMap.set(sessionId, "external");
+    const principal = relayOwnershipPrincipal(senderId, helpSessionId);
+    run.store.resourceOwnership.bindPrincipal(sessionId, principal);
+    run.store.resourceOwnership.attachConversation(
+      principal,
+      relayConversationKey(senderId, conversationId)
     );
     return createSessionServer(sessionId, run.deps);
   }
@@ -194,7 +215,7 @@ describe("an Assistant's panes across a restart (#16845)", () => {
     expect(toolErrorPayload(refused).code).toBe("RESOURCE_NOT_OWNED");
   });
 
-  it("keeps a launch that named its own id for its run only", async () => {
+  it("keeps a launch that named its own id past the restart too (#18314)", async () => {
     const before = startRun();
     const launcher = helpBearer(before, "s-help-a", "help-a", "conv-1");
     const launched = await callTool(launcher, {
@@ -217,17 +238,59 @@ describe("an Assistant's panes across a restart (#16845)", () => {
       [{ id: "mine-1", spawnedBy: "assistant" }],
       new Set(["conv-1"])
     );
+    // Another conversation still gets nothing under the name.
+    const other = helpBearer(after, "s-help-c", "help-c", "conv-2");
+    const refused = await callTool(other, {
+      name: "terminal.closeOwned",
+      arguments: { terminalId: "mine-1" },
+    });
+    expect(toolErrorPayload(refused).code).toBe("RESOURCE_NOT_OWNED");
+
     const resumed = helpBearer(after, "s-help-b", "help-b", "conv-1");
-    const refused = await callTool(resumed, {
+    const closed = await callTool(resumed, {
       name: "terminal.closeOwned",
       arguments: { terminalId: "mine-1" },
     });
 
-    expect(toolErrorPayload(refused).code).toBe("RESOURCE_NOT_OWNED");
-    expect(after.dispatchAction).not.toHaveBeenCalledWith(
+    expect(closed.isError).toBeUndefined();
+    expect(after.dispatchAction).toHaveBeenCalledWith(
       "terminal.close",
-      expect.anything(),
-      expect.anything()
+      expect.objectContaining({ terminalId: "mine-1" }),
+      false
+    );
+  });
+
+  it("lets another machine's resumed conversation close what it launched before this host restarted (#18314)", async () => {
+    const before = startRun();
+    const launcher = relayBearer(before, "r-remote-a", SHELL_A, "help-a", "conv-r");
+    const launched = await callTool(launcher, {
+      name: "agent.launch",
+      arguments: { agentId: "claude", requestedId: "wb0954-u3041" },
+    });
+    expect(launched.isError).toBeUndefined();
+    await Promise.resolve();
+
+    const after = startRun();
+    // The host has no lane pointer for another machine's conversation.
+    admitRestoredAssistantPanes("proj-1", [{ id: "wb0954-u3041", spawnedBy: "mcp" }], new Set());
+    // Another Shell naming the same conversation id gets nothing.
+    const spoof = relayBearer(after, "r-remote-x", SHELL_B, "help-x", "conv-r");
+    const refused = await callTool(spoof, {
+      name: "terminal.closeOwned",
+      arguments: { terminalId: "wb0954-u3041" },
+    });
+    expect(toolErrorPayload(refused).code).toBe("RESOURCE_NOT_OWNED");
+
+    const resumed = relayBearer(after, "r-remote-b", SHELL_A, "help-b", "conv-r");
+    const closed = await callTool(resumed, {
+      name: "terminal.closeOwned",
+      arguments: { terminalId: "wb0954-u3041" },
+    });
+    expect(closed.isError).toBeUndefined();
+    expect(after.dispatchAction).toHaveBeenCalledWith(
+      "terminal.close",
+      expect.objectContaining({ terminalId: "wb0954-u3041" }),
+      false
     );
   });
 

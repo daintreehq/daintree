@@ -863,8 +863,7 @@ describe("ResourceOwnershipLedger and what a restart keeps (#16845)", () => {
     const events: string[] = [];
     const ledger = new ResourceOwnershipLedger({
       created: (kind, id) => events.push(`created ${kind}:${id}`),
-      held: (holder, record, durable) =>
-        events.push(`held ${readable(holder)} ${record.id}${durable ? "" : " named"}`),
+      held: (holder, record) => events.push(`held ${readable(holder)} ${record.id}`),
       released: (holder, record) => events.push(`released ${readable(holder)} ${record.id}`),
       dropped: (holder) => events.push(`dropped ${readable(holder)}`),
       superseded: (kind, id, workspaceId) =>
@@ -880,7 +879,7 @@ describe("ResourceOwnershipLedger and what a restart keeps (#16845)", () => {
     const owner = principalOwnerKey(principal);
     ledger.record(owner, [{ kind: "terminal", id: "t1" }], "p");
     ledger.attachConversation(principal, helpConversationKey("c"));
-    ledger.record(owner, [{ kind: "terminal", id: "t2" }], "p", { callerNamedId: true });
+    ledger.record(owner, [{ kind: "terminal", id: "t2" }], "p");
     ledger.release(owner, "terminal", "t1");
     ledger.forgetConversation(helpConversationKey("c"));
 
@@ -889,7 +888,7 @@ describe("ResourceOwnershipLedger and what a restart keeps (#16845)", () => {
       "held principal|help|help-a t1",
       "held conversation|help|c t1",
       "created terminal:t2",
-      "held conversation|help|c t2 named",
+      "held conversation|help|c t2",
       "released conversation|help|c t1",
       "dropped conversation|help|c",
     ]);

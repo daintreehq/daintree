@@ -81,6 +81,7 @@ import { resolveAgentRuntimeSettings } from "@/utils/agentRuntimeSettings";
 import { sanitizeConversationCwd, sanitizeRestoreRecovery } from "@/utils/restoreRecovery";
 import {
   readLastSeen,
+  readStopObservation,
   sanitizeAgentObservation,
   sanitizeLiveRestoreProvenance,
 } from "@shared/utils/restoreProvenance";
@@ -1127,13 +1128,17 @@ export function buildArgsForRespawn(
     respawnKind === "terminal" && !isAgentPanel ? sanitizeSavedExitCode(saved.exitCode) : undefined;
 
   const lastSeen = isAgentPanel ? sanitizeAgentObservation(saved.lastAgentObservation) : undefined;
+  // What the restore reports as seen is what was seen when the process last
+  // stopped, as the continue offer judges it: a pane no view ever showed has
+  // no host report, only that stop (#18314).
+  const seenAtStop = isAgentPanel ? readStopObservation(saved) : undefined;
   // Nothing is rebuilt for a pane restored exited, so it records no disposition.
   const restoreProvenance: TerminalRestoreProvenance | undefined =
     respawnKind === "terminal" && restoredExitCode === undefined
       ? {
           at: options?.restoredAt ?? Date.now(),
           disposition: restoreRecovery ? "held" : resumed ? "resume" : "fresh",
-          ...(lastSeen !== undefined && { lastSeen }),
+          ...(seenAtStop !== undefined && { lastSeen: seenAtStop }),
         }
       : undefined;
 

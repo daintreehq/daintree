@@ -4572,6 +4572,32 @@ describe("restore provenance and the plugin hold (#14017)", () => {
     ).toBeUndefined();
   });
 
+  it("reports what was seen at the stop, for a pane no view ever showed (#18314)", () => {
+    // A worker launched with no view open: no host report reached a renderer,
+    // only the quit's own reading of it, mid-turn.
+    const killedMidTurn = respawn({
+      ...claudePane,
+      agentSessionId: "sess-c",
+      stopObservation: { agentState: "working", at: 4_000 },
+    });
+    expect(killedMidTurn.restoreProvenance).toEqual({
+      at: 5_000,
+      disposition: "resume",
+      lastSeen: { agentState: "working", at: 4_000 },
+    });
+    // The pane's own observation stays the host's report, which it never had.
+    expect(killedMidTurn.lastAgentObservation).toBeUndefined();
+
+    // The stop is the later word on a pane that reported before it.
+    const finished = respawn({
+      ...claudePane,
+      agentSessionId: "sess-c",
+      lastAgentObservation: { agentState: "working", at: 3_000 },
+      stopObservation: { agentState: "idle", at: 4_000 },
+    });
+    expect(finished.restoreProvenance?.lastSeen).toEqual({ agentState: "idle", at: 4_000 });
+  });
+
   it("takes the newer observation once a resumed pane has run again", () => {
     const result = respawn(
       {
