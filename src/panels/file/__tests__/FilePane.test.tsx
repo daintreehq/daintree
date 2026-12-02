@@ -3484,16 +3484,33 @@ describe("FilePane live disk refresh (#11451)", () => {
 
     it("zooms and pans in the temporary viewer dialog too (#18311)", async () => {
       const { container } = await renderAt("dialog");
+      const transform = () => container.querySelector("img")?.style.transform;
 
       expect(imageSrc(container)).toContain("daintree-file://");
       const stage = screen.getByRole("group", { name: /^logo\.png/ });
-      // The dialog sizes to its content, so the stage needs a height of its own.
-      expect(stage.parentElement?.parentElement?.className).toContain("h-[65vh]");
+      // The stage fills what it is given; the dialog host pins its height
+      // while it holds a surface marked to fill.
+      expect(stage.closest("[data-dialog-fill]")).not.toBeNull();
       expect(atFit()).toBe(true);
       fireEvent.keyDown(stage, { key: "+" });
       expect(atFit()).toBe(false);
+      fireEvent.keyDown(stage, { key: "ArrowLeft" });
+      expect(transform()).not.toMatch(/^translate\(0px, 0px\)/);
       fireEvent.keyDown(stage, { key: "0" });
       expect(atFit()).toBe(true);
+      expect(transform()).toMatch(/^translate\(0px, 0px\)/);
+    });
+
+    it("marks only a raster image to fill the dialog", async () => {
+      readMock.mockResolvedValue({
+        content: '<svg xmlns="http://www.w3.org/2000/svg"><rect /></svg>',
+      });
+      const { container } = await renderPane({ filePath: "/repo/assets/icon.svg" });
+
+      await waitFor(() =>
+        expect(container.querySelector('img[src^="data:image/svg+xml,"]')).not.toBeNull()
+      );
+      expect(container.querySelector("[data-dialog-fill]")).toBeNull();
     });
 
     it("leaves an SVG fit-only", async () => {

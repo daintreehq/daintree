@@ -972,10 +972,10 @@ export function FilePane({
             )}
 
           {filePath && !showPluginViewer && viewMode !== "diff" && loadState === "image" && (
-            // The dialog sizes to its content, and the stage fills its parent,
-            // so the dialog gives it a definite height of its own. That height
-            // is what makes a pasted screenshot readable there (#18311).
-            <div className={location === "dialog" ? "h-[65vh]" : "contents"}>
+            // The stage fills what it is given, so a dialog sized by its
+            // content would give it nothing: `data-dialog-fill` pins the
+            // dialog at its full height instead (#18311).
+            <div className="contents" data-dialog-fill="">
               {/* `cacheBust` rather than a new `key`: a rewritten image reloads
                   its bytes in place, so the reader keeps the zoom and pan they
                   were inspecting it at. */}

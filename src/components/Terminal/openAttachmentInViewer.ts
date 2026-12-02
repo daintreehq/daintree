@@ -1,14 +1,17 @@
 import { actionService } from "@/services/ActionService";
 import { reportFileLinkFailure } from "@/services/terminal/FileLinksAddon";
+import { grantClickedHostFile } from "@/services/terminal/clickedHostFile";
 
 /**
  * Show the file behind a composer attachment chip in the read-only viewer
  * dialog (#18311), wherever it lives: a pasted image sits in the OS temp
  * folder and a dropped file can come from anywhere, and the viewer reads a file
- * outside every project from its own folder. A remote window's attachments are
- * the host's uploaded copies, which the host already serves to this view.
+ * outside every project from its own folder. A remote window's host serves an
+ * uploaded copy to this view already, but not a file picked with Attach from
+ * host outside the project: the click grants it, as a terminal link's does.
  */
 export async function openAttachmentInViewer(filePath: string): Promise<void> {
+  await grantClickedHostFile(filePath);
   const result = await actionService.dispatch("file.view", { path: filePath }, { source: "user" });
   if (!result.ok) reportFileLinkFailure("Failed to open file", result.error.details, filePath);
 }

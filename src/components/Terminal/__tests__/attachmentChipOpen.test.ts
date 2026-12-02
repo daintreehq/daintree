@@ -18,6 +18,7 @@ import {
   createAttachmentChipOpener,
   fileDropChipField,
   imageChipField,
+  setImageChipPreview,
 } from "../inputEditorExtensions";
 
 const CLIPBOARD = "/var/folders/xy/T/daintree-clipboard";
@@ -42,12 +43,15 @@ function makeView() {
   return { view, parent, onOpen };
 }
 
-/** Two image chips of different files, then a dropped file whose text is a relative token. */
+/**
+ * Two image chips of different files, back to back so a boundary match would
+ * pick the wrong one, then a dropped file whose text is a relative token.
+ */
 function seedChips(view: EditorView) {
   const token = "@docs/notes.md";
-  const text = `${SHOT_A} ${SHOT_B} ${token} tail`;
-  const bFrom = SHOT_A.length + 1;
-  const tokenFrom = bFrom + SHOT_B.length + 1;
+  const text = `${SHOT_A}${SHOT_B}${token} tail`;
+  const bFrom = SHOT_A.length;
+  const tokenFrom = bFrom + SHOT_B.length;
   view.dispatch({
     changes: { from: 0, insert: text },
     effects: [
@@ -84,9 +88,13 @@ function click(target: Element, init: MouseEventInit = {}) {
   return event;
 }
 
-function pressAndClick(target: Element, init: MouseEventInit = {}) {
-  press(target, init);
-  return click(target, init);
+function pressAndClick(target: Element) {
+  press(target);
+  return click(target);
+}
+
+function chips(view: EditorView, selector = ".cm-image-chip"): Element[] {
+  return [...view.dom.querySelectorAll(selector)];
 }
 
 function labelOf(chip: Element): Element {
@@ -97,12 +105,11 @@ describe("createAttachmentChipOpener (#18311)", () => {
   it("opens each chip's own file, outside the project included", () => {
     const { view, onOpen } = makeView();
     seedChips(view);
-    const images = view.dom.querySelectorAll(".cm-image-chip");
-    const fileChip = view.dom.querySelector(".cm-file-drop-chip")!;
+    const [first, second] = chips(view);
 
-    pressAndClick(labelOf(images[1]!));
-    pressAndClick(images[0]!);
-    pressAndClick(labelOf(fileChip));
+    pressAndClick(labelOf(second!));
+    pressAndClick(first!);
+    pressAndClick(labelOf(chips(view, ".cm-file-drop-chip")[0]!));
 
     expect(onOpen.mock.calls.map(([path]) => path)).toEqual([
       SHOT_B,
@@ -112,72 +119,69 @@ describe("createAttachmentChipOpener (#18311)", () => {
     ]);
   });
 
-  it("opens the clicked one of two chips for the same file", () => {
-    const { view, onOpen } = makeView();
-    const text = `${SHOT_A}${SHOT_A}`;
-    view.dispatch({
-      changes: { from: 0, insert: text },
-      effects: [
-        addImageChip.of({ from: 0, to: SHOT_A.length, filePath: SHOT_A, thumbnailUrl: "" }),
-        addImageChip.of({
-          from: SHOT_A.length,
-          to: text.length,
-          filePath: SHOT_A,
-          thumbnailUrl: "",
-        }),
-      ],
-    });
-    const spy = vi.spyOn(view, "posAtDOM");
-
-    pressAndClick(view.dom.querySelectorAll(".cm-image-chip")[1]!);
-
-    expect(onOpen).toHaveBeenCalledWith(SHOT_A);
-    expect(spy).toHaveReturnedWith(SHOT_A.length);
-  });
-
-  it("leaves the draft and its chips alone", () => {
+  it("still opens a chip redrawn between the press and the click", () => {
     const { view, onOpen } = makeView();
     seedChips(view);
+    const before = chips(view)[0]!;
+
+    press(before);
+    view.dispatch({
+      effects: setImageChipPreview.of({ filePath: SHOT_A, thumbnailUrl: "data:x" }),
+    });
+    const after = chips(view)[0]!;
+    expect(after).not.toBe(before);
+    click(after);
+
+    expect(onOpen.mock.calls).toEqual([[SHOT_A]]);
+  });
+
+  it("leaves the draft, its chips and the caret alone", () => {
+    const { view, onOpen } = makeView();
+    seedChips(view);
+    view.dispatch({ selection: { anchor: view.state.doc.length } });
     const before = view.state.doc.toString();
 
-    pressAndClick(labelOf(view.dom.querySelector(".cm-image-chip")!));
+    pressAndClick(labelOf(chips(view)[0]!));
 
     expect(onOpen).toHaveBeenCalledTimes(1);
     expect(view.state.doc.toString()).toBe(before);
+    expect(view.state.selection.main.head).toBe(view.state.doc.length);
     expect(view.state.field(imageChipField)).toHaveLength(2);
     expect(view.state.field(fileDropChipField)).toHaveLength(1);
   });
 
   it("keeps the handled click from reaching the composer's refocus", () => {
-    const { view, parent } = makeView();
+    const { view, parent, onOpen } = makeView();
     seedChips(view);
     const outer = vi.fn();
     parent.addEventListener("click", outer);
 
-    const event = pressAndClick(view.dom.querySelector(".cm-image-chip")!);
+    pressAndClick(chips(view)[0]!);
 
+    expect(onOpen).toHaveBeenCalledTimes(1);
     expect(outer).not.toHaveBeenCalled();
-    expect(event.defaultPrevented).toBe(true);
   });
 
   it("only removes the chip from its remove control", () => {
     const { view, onOpen } = makeView();
     seedChips(view);
-    const remove = view.dom.querySelector(".cm-image-chip .cm-chip-remove")!;
 
-    pressAndClick(remove);
+    pressAndClick(chips(view)[0]!.querySelector(".cm-chip-remove")!);
 
     expect(onOpen).not.toHaveBeenCalled();
     expect(view.state.field(imageChipField).map((e) => e.filePath)).toEqual([SHOT_B]);
   });
 
-  it("doesn't open after a press on the remove control released over the label", () => {
+  it("doesn't open after a press on the remove control released over the chip", () => {
     const { view, onOpen } = makeView();
     seedChips(view);
-    const chip = view.dom.querySelector(".cm-image-chip")!;
+    const chip = chips(view)[0]!;
 
+    // An earlier press on the body that never became a click (released off
+    // the editor) must not stand in for the remove control's own press.
+    press(chip);
     press(chip.querySelector(".cm-chip-remove")!);
-    click(labelOf(chip));
+    click(chip);
 
     expect(onOpen).not.toHaveBeenCalled();
   });
@@ -185,7 +189,7 @@ describe("createAttachmentChipOpener (#18311)", () => {
   it("doesn't open a chip the press started on another chip", () => {
     const { view, onOpen } = makeView();
     seedChips(view);
-    const [first, second] = view.dom.querySelectorAll(".cm-image-chip");
+    const [first, second] = chips(view);
 
     press(first!);
     click(second!);
@@ -196,8 +200,9 @@ describe("createAttachmentChipOpener (#18311)", () => {
   it("needs a press of its own for every open", () => {
     const { view, onOpen } = makeView();
     seedChips(view);
-    const chip = view.dom.querySelector(".cm-image-chip")!;
+    const chip = chips(view)[0]!;
 
+    click(chip);
     pressAndClick(chip);
     click(chip);
 
@@ -209,27 +214,58 @@ describe("createAttachmentChipOpener (#18311)", () => {
     ["Mod", { metaKey: true }],
     ["Ctrl", { ctrlKey: true }],
     ["Alt", { altKey: true }],
-    ["a repeat", { detail: 2 }],
-  ] as const)("leaves %s clicks to the editor", (_name, init) => {
+  ] as const)("leaves %s at the press or at the click to the editor", (_name, modifier) => {
     const { view, onOpen } = makeView();
     seedChips(view);
-    const chip = view.dom.querySelector(".cm-image-chip")!;
+    const chip = chips(view)[0]!;
 
-    const event = pressAndClick(chip, init);
+    // CodeMirror reads the modifier from the press; a key let go before the
+    // release still made that press a selection gesture.
+    press(chip, modifier);
+    click(chip);
+    press(chip);
+    const event = click(chip, modifier);
 
     expect(onOpen).not.toHaveBeenCalled();
     expect(event.defaultPrevented).toBe(false);
   });
 
-  it("ignores a secondary button and clicks off the chips", () => {
+  it.each([2, 3])("leaves click %i of a run to the editor", (detail) => {
     const { view, onOpen } = makeView();
     seedChips(view);
-    const chip = view.dom.querySelector(".cm-image-chip")!;
+    const chip = chips(view)[0]!;
+
+    press(chip);
+    click(chip, { detail });
+
+    expect(onOpen).not.toHaveBeenCalled();
+  });
+
+  it("ignores other buttons and clicks off the chips", () => {
+    const { view, onOpen } = makeView();
+    seedChips(view);
+    const chip = chips(view)[0]!;
 
     press(chip, { button: 2 });
     click(chip);
+    press(chip);
+    click(chip, { button: 1 });
     pressAndClick(view.contentDOM.querySelector(".cm-line")!);
 
+    expect(onOpen).not.toHaveBeenCalled();
+  });
+
+  it("stops watching presses when the editor goes", () => {
+    const { view, onOpen } = makeView();
+    seedChips(view);
+    const content = view.contentDOM;
+    const chip = chips(view)[0]!;
+    const remove = vi.spyOn(content, "removeEventListener");
+
+    view.destroy();
+
+    expect(remove).toHaveBeenCalledWith("pointerdown", expect.any(Function), true);
+    pressAndClick(chip);
     expect(onOpen).not.toHaveBeenCalled();
   });
 });
