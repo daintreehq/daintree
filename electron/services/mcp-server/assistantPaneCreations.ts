@@ -12,6 +12,7 @@ import {
   type ResourceOwnershipLedger,
 } from "./resourceOwnership.js";
 import type { TerminalAdoptionLedger } from "./terminalAdoption.js";
+import { readWorktreeIdentityWithin } from "./worktreeIdentity.js";
 
 /**
  * The panes an Assistant's conversation launched on this machine, kept on
@@ -58,10 +59,24 @@ export interface StoredAssistantPaneCreation {
   readonly lastCallAt?: number;
 }
 
+/**
+ * A worktree an Assistant's conversation created (#18318), kept with the same
+ * conversations, lifetimes and isolation as its panes. A worktree's id is its
+ * path, which a later worktree can take, so the record also keeps which
+ * worktree it was, and speaks only for that one.
+ */
+export interface StoredAssistantWorktreeCreation extends StoredAssistantPaneCreation {
+  /** What `readWorktreeIdentity` read for the worktree after its creation was recorded. */
+  readonly identity: string;
+}
+
 /** Where the records live between runs: the `assistantPaneCreations` store key in production. */
 export interface AssistantPaneCreationPersistence {
   load(): unknown;
   save(records: Record<string, StoredAssistantPaneCreation>): void;
+  /** The worktree records (#18318), under their own key; without these, no worktree is kept. */
+  loadWorktrees?(): unknown;
+  saveWorktrees?(records: Record<string, StoredAssistantWorktreeCreation>): void;
 }
 
 /** What a restored record is given back to: the MCP server's ownership ledger. */
@@ -72,6 +87,8 @@ export interface AssistantPaneCreationLedger {
     workspaceId: string
   ): boolean;
   supersedeRestored(drafts: readonly OwnedResourceDraft[], workspaceId?: string): void;
+  /** Drop the record `holder` holds for a resource that is no longer the one it created (#18318). */
+  release?(holder: string, kind: OwnedResourceKind, id: string): void;
 }
 
 /** What a restored pane says launched it, by whose conversation kept it (`spawnSourceForMcpOrigin`). */
@@ -85,6 +102,7 @@ const SPAWNED_BY: Record<StoredAssistantPaneCreation["scope"], string> = {
 };
 
 const TERMINAL: OwnedResourceKind = "terminal";
+const WORKTREE: OwnedResourceKind = "worktree";
 
 /** A kept record whose pane hasn't come back in this long is dropped. */
 export const STORED_ASSISTANT_PANE_CREATION_TTL_MS = 30 * 24 * 60 * 60 * 1000;
@@ -109,10 +127,22 @@ const MAX_PENDING_SUPERSEDES = 1024;
 const FUTURE_SKEW_MS = 60_000;
 
 const MAX_ID_LENGTH = 512;
+/** A worktree id is a path, and its identity holds one more. */
+const MAX_PATH_LENGTH = 4096;
+const MAX_IDENTITY_LENGTH = 2 * MAX_PATH_LENGTH;
 
 let persistence: AssistantPaneCreationPersistence | null = null;
 /** Keyed by terminal id. Mirrors what the ledger's conversations hold, plus what no restore has handed back yet. */
 const stored = new Map<string, StoredAssistantPaneCreation>();
+/** Keyed by worktree id (#18318): what a conversation created there, and which worktree it was. */
+const worktrees = new Map<string, StoredAssistantWorktreeCreation>();
+/**
+ * Worktree records whose identity is still being read, by worktree id: kept
+ * once the read lands, if the same holder still holds the same record.
+ */
+const pendingWorktrees = new Map<string, { holder: string; record: OwnedResourceRecord }>();
+let readIdentity: (worktreeId: string) => Promise<string | null> = (worktreeId) =>
+  readWorktreeIdentityWithin(worktreeId);
 /** Terminal ids read from an earlier run's disk, not yet checked against the lane pointers that run left. */
 const unchecked = new Set<string>();
 let ledger: AssistantPaneCreationLedger | null = null;
@@ -170,6 +200,25 @@ function readStoredRecord(
     : null;
 }
 
+function readStoredWorktreeRecord(
+  worktreeId: string,
+  raw: unknown,
+  now: number
+): StoredAssistantWorktreeCreation | null {
+  if (typeof worktreeId !== "string" || worktreeId.length === 0) return null;
+  if (worktreeId.length > MAX_PATH_LENGTH) return null;
+  const record = readStoredRecord("worktree", raw, now);
+  const identity = (raw as { identity?: unknown } | null)?.identity;
+  if (record === null || typeof identity !== "string") return null;
+  if (identity.length === 0 || identity.length > MAX_IDENTITY_LENGTH) return null;
+  return { ...record, identity };
+}
+
+/** Every kept record, panes' and worktrees', for what both share: conversations, days, caps. */
+function everyRecord(): Array<StoredAssistantPaneCreation> {
+  return [...stored.values(), ...worktrees.values()];
+}
+
 /** Another machine's sender, as the relay keys it: never this machine's own. */
 function isRemoteSender(value: unknown): value is string {
   return isBoundedId(value) && value !== LOCAL_HOST_ID && !value.includes("\u0000");
@@ -218,14 +267,17 @@ function scopeOf(
 function persistNow(): void {
   saveQueued = false;
   if (persistence === null) return;
-  const records: Record<string, StoredAssistantPaneCreation> = {};
   const relayKept = new Set<string>();
-  for (const [terminalId, record] of stored) {
+  const withLastCall = <T extends StoredAssistantPaneCreation>(record: T): T => {
     const relayKey = isRelayed(record) ? conversationKeyOf(record) : undefined;
     const lastCallAt = relayKey !== undefined ? relayLastCall.get(relayKey) : undefined;
     if (relayKey !== undefined) relayKept.add(relayKey);
-    records[terminalId] = lastCallAt !== undefined ? { ...record, lastCallAt } : record;
-  }
+    return lastCallAt !== undefined ? { ...record, lastCallAt } : record;
+  };
+  const records: Record<string, StoredAssistantPaneCreation> = {};
+  for (const [terminalId, record] of stored) records[terminalId] = withLastCall(record);
+  const worktreeRecords: Record<string, StoredAssistantWorktreeCreation> = {};
+  for (const [worktreeId, record] of worktrees) worktreeRecords[worktreeId] = withLastCall(record);
   // A conversation with nothing kept needs no time held for it.
   for (const relayKey of [...relayLastCall.keys()]) {
     if (relayKept.has(relayKey)) continue;
@@ -234,6 +286,7 @@ function persistNow(): void {
   }
   try {
     persistence.save(records);
+    persistence.saveWorktrees?.(worktreeRecords);
   } catch (error) {
     saveFailed = true;
     console.warn("[assistantPaneCreations] Failed to save kept pane creations:", error);
@@ -253,14 +306,20 @@ function persist(): void {
 /** Drop the oldest records past each side's cap. Reports whether any went. */
 function capStored(): boolean {
   let dropped = false;
-  for (const remote of [false, true]) {
-    const side = [...stored].filter(([, record]) => isRemote(record) === remote);
-    if (side.length <= MAX_STORED_ASSISTANT_PANE_CREATIONS) continue;
-    side.sort(([, a], [, b]) => a.seenAt - b.seenAt);
-    for (const [terminalId] of side.slice(0, side.length - MAX_STORED_ASSISTANT_PANE_CREATIONS)) {
-      forgetRow(terminalId);
+  // Worktrees have budgets of their own: a batch of panes never crowds one out.
+  for (const [rows, forget] of [
+    [stored, forgetRow],
+    [worktrees, (worktreeId: string) => worktrees.delete(worktreeId)],
+  ] as const) {
+    for (const remote of [false, true]) {
+      const side = [...rows].filter(([, record]) => isRemote(record) === remote);
+      if (side.length <= MAX_STORED_ASSISTANT_PANE_CREATIONS) continue;
+      side.sort(([, a], [, b]) => a.seenAt - b.seenAt);
+      for (const [id] of side.slice(0, side.length - MAX_STORED_ASSISTANT_PANE_CREATIONS)) {
+        forget(id);
+      }
+      dropped = true;
     }
-    dropped = true;
   }
   return dropped;
 }
@@ -317,7 +376,60 @@ function forgetConversationRows(holder: string): boolean {
   for (const [terminalId, record] of [...stored]) {
     if (conversationKeyOf(record) === holder) changed = forgetRow(terminalId) || changed;
   }
+  for (const [worktreeId, record] of [...worktrees]) {
+    if (conversationKeyOf(record) === holder) changed = worktrees.delete(worktreeId) || changed;
+  }
+  for (const [worktreeId, pending] of [...pendingWorktrees]) {
+    if (pending.holder === holder) pendingWorktrees.delete(worktreeId);
+  }
   return changed;
+}
+
+/**
+ * A conversation of this machine's, or another's through the relay, holds a
+ * worktree it created (#18318): kept once which worktree it is has been read.
+ * A worktree with no Daintree stamp, or one that can't be read, isn't kept,
+ * so after a restart nothing speaks for it.
+ */
+function keepWorktree(holder: string, record: OwnedResourceRecord): void {
+  const scope = record.workspaceId !== undefined ? scopeOf(holder) : null;
+  if (scope === null || !isBoundedPath(record.id)) return;
+  const pending = { holder, record };
+  pendingWorktrees.set(record.id, pending);
+  void readIdentity(record.id)
+    .catch(() => null)
+    .then((identity) => {
+      if (pendingWorktrees.get(record.id) !== pending) return;
+      pendingWorktrees.delete(record.id);
+      if (identity === null || identity.length > MAX_IDENTITY_LENGTH || persistence === null) {
+        return;
+      }
+      const now = Date.now();
+      const kept: StoredAssistantWorktreeCreation = {
+        ...scope,
+        projectId: record.workspaceId!,
+        seenAt: now,
+        ...(scope.scope !== "help" ? { lastCallAt: now } : {}),
+        identity,
+      };
+      if (isRelayed(kept)) {
+        const relayKey = conversationKeyOf(kept);
+        relayLastCall.set(relayKey, Math.max(now, relayLastCall.get(relayKey) ?? 0));
+      }
+      worktrees.set(record.id, kept);
+      capStored();
+      persist();
+    });
+}
+
+function isBoundedPath(value: string): boolean {
+  return value.length > 0 && value.length <= MAX_PATH_LENGTH;
+}
+
+/** Whatever is kept, or being kept, for a worktree id goes. Reports whether a kept record went. */
+function forgetWorktree(worktreeId: string): boolean {
+  pendingWorktrees.delete(worktreeId);
+  return worktrees.delete(worktreeId);
 }
 
 /**
@@ -329,11 +441,17 @@ function forgetConversationRows(holder: string): boolean {
  */
 export const assistantPaneCreationObserver: OwnershipRecordObserver = {
   created(kind: OwnedResourceKind, id: string): void {
-    if (kind !== TERMINAL || persistence === null) return;
-    if (forgetRow(id)) persist();
+    if (persistence === null) return;
+    if (kind === WORKTREE ? forgetWorktree(id) : kind === TERMINAL && forgetRow(id)) persist();
   },
   held(holder: string, record: OwnedResourceRecord): void {
-    if (record.kind !== TERMINAL || persistence === null) return;
+    if (persistence === null) return;
+    if (record.kind === WORKTREE) {
+      if (forgetWorktree(record.id)) persist();
+      keepWorktree(holder, record);
+      return;
+    }
+    if (record.kind !== TERMINAL) return;
     // Anything kept for the id went when it was created; this only adds.
     const scope = record.workspaceId !== undefined ? scopeOf(holder) : null;
     if (scope === null) return;
@@ -356,7 +474,16 @@ export const assistantPaneCreationObserver: OwnershipRecordObserver = {
     persist();
   },
   released(holder: string, record: OwnedResourceRecord): void {
-    if (record.kind !== TERMINAL || persistence === null || quitting) return;
+    if (persistence === null || quitting) return;
+    if (record.kind === WORKTREE) {
+      if (pendingWorktrees.get(record.id)?.record === record) pendingWorktrees.delete(record.id);
+      const keptWorktree = worktrees.get(record.id);
+      if (keptWorktree === undefined || conversationKeyOf(keptWorktree) !== holder) return;
+      worktrees.delete(record.id);
+      persist();
+      return;
+    }
+    if (record.kind !== TERMINAL) return;
     const kept = stored.get(record.id);
     if (kept === undefined || conversationKeyOf(kept) !== holder) return;
     forgetRow(record.id);
@@ -400,10 +527,26 @@ export function attachAssistantPaneCreationPersistence(
     console.warn("[assistantPaneCreations] Failed to load kept pane creations:", error);
     raw = undefined;
   }
-  const entries = raw !== null && typeof raw === "object" && !Array.isArray(raw) ? raw : {};
+  let rawWorktrees: unknown;
+  try {
+    rawWorktrees = target.loadWorktrees?.();
+  } catch (error) {
+    console.warn("[assistantPaneCreations] Failed to load kept worktree creations:", error);
+    rawWorktrees = undefined;
+  }
+  const asEntries = (value: unknown): Record<string, unknown> =>
+    value !== null && typeof value === "object" && !Array.isArray(value)
+      ? (value as Record<string, unknown>)
+      : {};
+  const entries = asEntries(raw);
   const now = Date.now();
   let pruned = false;
-  for (const [terminalId, value] of Object.entries(entries as Record<string, unknown>)) {
+  for (const [worktreeId, value] of Object.entries(asEntries(rawWorktrees))) {
+    const record = readStoredWorktreeRecord(worktreeId, value, now);
+    if (record === null) pruned = true;
+    else worktrees.set(worktreeId, record);
+  }
+  for (const [terminalId, value] of Object.entries(entries)) {
     const record = readStoredRecord(terminalId, value, now);
     if (record === null) {
       pruned = true;
@@ -412,6 +555,8 @@ export function attachAssistantPaneCreationPersistence(
     stored.set(terminalId, record);
     // Another machine's conversation has no lane pointer here: only its day bounds it.
     if (!isRemote(record)) unchecked.add(terminalId);
+  }
+  for (const record of everyRecord()) {
     if (record.lastCallAt !== undefined) {
       // One time per conversation: the latest any of its records carries.
       const relayKey = conversationKeyOf(record);
@@ -439,12 +584,18 @@ export function attachAssistantPaneCreationPersistence(
   }
   relayEarlyFirst.clear();
   let relayAhead = false;
-  for (const [terminalId, record] of [...stored]) {
+  for (const [id, record, forget] of [
+    ...[...stored].map(([terminalId, record]) => [terminalId, record, forgetRow] as const),
+    ...[...worktrees].map(
+      ([worktreeId, record]) =>
+        [worktreeId, record, (key: string) => worktrees.delete(key)] as const
+    ),
+  ]) {
     if (!isRelayed(record)) continue;
     const relayKey = conversationKeyOf(record);
     const last = relayLastCall.get(relayKey);
     if (last === undefined) {
-      forgetRow(terminalId);
+      forget(id);
       pruned = true;
     } else if (last - (relayLastWritten.get(relayKey) ?? 0) >= LAST_CALL_WRITE_STEP_MS) {
       relayAhead = true;
@@ -472,22 +623,32 @@ export function attachAssistantPaneCreationPersistence(
  * person handed to a pane, which would give it two drivers (#12490).
  */
 export function assistantPaneCreationLedgerFor(
-  ownership: Pick<ResourceOwnershipLedger, "restoreIfUnclaimed" | "supersedeRestored">,
+  ownership: Pick<
+    ResourceOwnershipLedger,
+    "restoreIfUnclaimed" | "supersedeRestored" | "release" | "recordOf"
+  >,
   handOvers: Pick<TerminalAdoptionLedger, "holderOf">,
-  liveProjectOf: (terminalId: string) => string | null = () => null
+  liveProjectOf: (terminalId: string) => string | null = () => null,
+  restoredPane?: (conversationKey: string, terminalId: string, record: OwnedResourceRecord) => void
 ): AssistantPaneCreationLedger {
   return {
     // Nor while the id runs in another project, which makes restore give this
     // pane a new id: that run's own pane, not this record's.
     restoreIfUnclaimed: (conversationKey, draft, workspaceId) => {
-      const live = liveProjectOf(draft.id);
-      return (
+      const live = draft.kind === TERMINAL ? liveProjectOf(draft.id) : null;
+      const given =
         handOvers.holderOf(draft.id) === undefined &&
         (live === null || live === workspaceId) &&
-        ownership.restoreIfUnclaimed(conversationKey, draft, workspaceId)
-      );
+        ownership.restoreIfUnclaimed(conversationKey, draft, workspaceId);
+      if (given && draft.kind === TERMINAL && restoredPane !== undefined) {
+        // Which run it speaks for, for a retirement's census (#18318).
+        const record = ownership.recordOf(TERMINAL, draft.id);
+        if (record !== undefined) restoredPane(conversationKey, draft.id, record);
+      }
+      return given;
     },
     supersedeRestored: (drafts, workspaceId) => ownership.supersedeRestored(drafts, workspaceId),
+    release: (holder, kind, id) => ownership.release(holder, kind, id),
   };
 }
 
@@ -615,12 +776,61 @@ export function isKeptAssistantPane(terminalId: string): boolean {
   return stored.has(terminalId);
 }
 
+/**
+ * Before an owned worktree call (#18318), settle what is kept for the
+ * worktree: a record whose worktree is no longer the one there (removed, or
+ * made again at the path) goes, from the disk and from the ledger; one an
+ * earlier run kept is given back to `holder` when it is the conversation that
+ * created it and, for a relayed one, its day hasn't run out. A read that
+ * can't tell changes nothing, so a call it fails is refused as before and can
+ * be tried again.
+ */
+export async function admitKeptWorktree(
+  holder: string | undefined,
+  worktreeId: string
+): Promise<void> {
+  if (persistence === null) return;
+  const kept = worktrees.get(worktreeId);
+  if (kept === undefined) return;
+  let identity: string | null;
+  try {
+    identity = await readIdentity(worktreeId);
+  } catch {
+    return;
+  }
+  if (worktrees.get(worktreeId) !== kept) return;
+  const keptBy = conversationKeyOf(kept);
+  if (identity !== kept.identity) {
+    worktrees.delete(worktreeId);
+    persist();
+    ledger?.release?.(keptBy, WORKTREE, worktreeId);
+    return;
+  }
+  if (holder !== keptBy || ledger === null) return;
+  if (isRelayed(kept) && relayDayRanOut(keptBy, Date.now())) {
+    worktrees.delete(worktreeId);
+    persist();
+    return;
+  }
+  if (ledger.restoreIfUnclaimed(keptBy, { kind: WORKTREE, id: worktreeId }, kept.projectId)) {
+    worktrees.set(worktreeId, { ...kept, seenAt: Date.now() });
+    persist();
+  }
+}
+
+/** Read worktree identities through `read` from now on, in tests. */
+export function _setWorktreeIdentityReaderForTests(
+  read: (worktreeId: string) => Promise<string | null>
+): void {
+  readIdentity = read;
+}
+
 function keptRelayConversations(
   remote: boolean
 ): Array<{ senderId: string; conversationId: string; usedAt: number }> | null {
   if (persistence === null) return null;
   const kept = new Map<string, { senderId: string; conversationId: string }>();
-  for (const record of stored.values()) {
+  for (const record of everyRecord()) {
     if (!isRelayed(record) || isRemote(record) !== remote) continue;
     kept.set(conversationKeyOf(record), {
       senderId: record.senderId ?? LOCAL_HOST_ID,
@@ -682,7 +892,7 @@ function noteRelayCall(relayKey: string, at: number): void {
     return;
   }
   let kept = false;
-  for (const record of stored.values()) {
+  for (const record of everyRecord()) {
     if (isRelayed(record) && conversationKeyOf(record) === relayKey) {
       kept = true;
       break;
@@ -720,12 +930,15 @@ export function beginAssistantPaneCreationQuit(): void {
   const relayBehind = [...relayLastCall].some(
     ([relayKey, at]) => at > (relayLastWritten.get(relayKey) ?? 0)
   );
-  if (saveQueued || saveFailed || (relayBehind && stored.size > 0)) persistNow();
+  if (saveQueued || saveFailed || (relayBehind && stored.size + worktrees.size > 0)) persistNow();
 }
 
 export function _resetAssistantPaneCreationsForTests(): void {
   persistence = null;
   stored.clear();
+  worktrees.clear();
+  pendingWorktrees.clear();
+  readIdentity = (worktreeId) => readWorktreeIdentityWithin(worktreeId);
   unchecked.clear();
   waiting.clear();
   writtenThisRun.clear();

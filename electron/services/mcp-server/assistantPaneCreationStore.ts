@@ -9,6 +9,8 @@ import {
 export const storeAssistantPaneCreationPersistence: AssistantPaneCreationPersistence = {
   load: () => store.get("assistantPaneCreations"),
   save: (records) => store.set("assistantPaneCreations", records),
+  loadWorktrees: () => store.get("assistantWorktreeCreations"),
+  saveWorktrees: (records) => store.set("assistantWorktreeCreations", records),
 };
 
 /** Keep an Assistant's pane creations on disk from here on, loading what an earlier run left. */

@@ -2039,6 +2039,14 @@ export class PtyClient extends EventEmitter {
   }
 
   /**
+   * Whether the incarnation main is tracking under `id` was a hydrate's restore
+   * of a saved pane, not a launch or a respawn (#18318).
+   */
+  isRestoreLaunch(id: string): boolean {
+    return this.pendingSpawns.get(id)?.restore === true;
+  }
+
+  /**
    * The launch generation of the incarnation running under `id`, as far as main
    * can tell: while a duplicate spawn awaits the host's answer, the one it
    * displaced, which is still running — the host refuses a spawn over a live

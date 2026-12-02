@@ -47,7 +47,11 @@ import {
   relayConversationKey,
   relayOwnershipPrincipal,
 } from "./mcp-server/resourceOwnership.js";
-import { readRunAssistantWork, type RunAssistantWork } from "./mcp-server/workerCreationHistory.js";
+import {
+  readRunAssistantWork,
+  type RunAssistantWork,
+  type WorkerLaunch,
+} from "./mcp-server/workerCreationHistory.js";
 import {
   assistantPaneCreationLedgerFor,
   assistantPaneCreationObserver,
@@ -239,6 +243,15 @@ const GLOBAL_CLOSE_WORKTREE_READ_DEADLINE_MS = 20_000;
  */
 const CLOSE_RESULT_WORKTREE_READ_DEADLINE_MS = 3_000;
 
+/** The run main tracks under `terminalId`, and whether a hydrate's restore started it. */
+function runningLaunchOf(terminalId: string): WorkerLaunch | null {
+  const pty = getPtyClient();
+  const generation = pty?.getLaunchGeneration(terminalId) ?? null;
+  return pty == null || generation === null
+    ? null
+    : { generation, restore: pty.isRestoreLaunch(terminalId) };
+}
+
 export class McpServerService {
   // Mutable reference updated by start(); read by bridge's getActiveProjectWebContents.
   private _registry: WindowRegistry | null = null;
@@ -372,7 +385,14 @@ export class McpServerService {
           return pty?.hasTerminal(terminalId) === true
             ? pty.getTerminalProjectId(terminalId)
             : null;
-        }
+        },
+        (conversationKey, terminalId, record) =>
+          this.sessionStore.workerCreations.noteRestored(
+            conversationKey,
+            terminalId,
+            record,
+            runningLaunchOf(terminalId)
+          )
       )
     );
 
@@ -415,7 +435,13 @@ export class McpServerService {
     // A terminal starting under an id in another project ends what an earlier
     // run kept for that id's pane elsewhere (#16845).
     const offLifecycle = events.on("terminal:lifecycle", (observation) => {
-      if (observation.type !== "spawned" || observation.projectId === undefined) return;
+      if (observation.type !== "spawned") return;
+      // A pane's restore started: a record given back before it speaks for this run (#18318).
+      const launch = runningLaunchOf(observation.terminalId);
+      if (launch !== null) {
+        this.sessionStore.workerCreations.noteLaunched(observation.terminalId, launch);
+      }
+      if (observation.projectId === undefined) return;
       this.sessionStore.resourceOwnership.supersedeRestoredOutside(
         observation.terminalId,
         observation.projectId

@@ -13,6 +13,12 @@ const TERMINAL: OwnedResourceKind = "terminal";
 /** Most runs whose creator is remembered; the oldest go first. */
 export const WORKER_CREATION_HISTORY_MAX = 1024;
 
+/** A run main tracks under a terminal id: its generation, and whether a hydrate's restore started it. */
+export interface WorkerLaunch {
+  generation: number;
+  restore: boolean;
+}
+
 export interface WorkerCreation {
   /** The owner key the creation was recorded under in the ownership ledger. */
   owner: string;
@@ -59,6 +65,11 @@ export function isCreationOf(
  */
 export class WorkerCreationHistory {
   private readonly byTerminal = new Map<string, WorkerCreation>();
+  /** Records an earlier run kept, given back before their pane's restore started, by terminal id. */
+  private readonly awaitingRestore = new Map<
+    string,
+    { owner: string; record: OwnedResourceRecord }
+  >();
   private sequence = 0;
 
   constructor(
@@ -93,19 +104,62 @@ export class WorkerCreationHistory {
     records?: ReadonlyMap<string, OwnedResourceRecord>
   ): void {
     for (const terminalId of terminalIds) {
-      const record = records?.get(terminalId);
-      this.byTerminal.delete(terminalId);
-      this.byTerminal.set(terminalId, {
-        owner,
-        launchGeneration: this.launchGenerationOf(terminalId),
-        createdAt: this.now(),
-        sequence: ++this.sequence,
-        ...(record !== undefined ? { record } : {}),
-      });
-      if (this.byTerminal.size > this.max) {
-        this.byTerminal.delete(this.byTerminal.keys().next().value as string);
-      }
+      this.awaitingRestore.delete(terminalId);
+      this.add(owner, terminalId, this.launchGenerationOf(terminalId), records?.get(terminalId));
     }
+  }
+
+  private add(
+    owner: string,
+    terminalId: string,
+    launchGeneration: number | null,
+    record: OwnedResourceRecord | undefined
+  ): void {
+    this.byTerminal.delete(terminalId);
+    this.byTerminal.set(terminalId, {
+      owner,
+      launchGeneration,
+      createdAt: this.now(),
+      sequence: ++this.sequence,
+      ...(record !== undefined ? { record } : {}),
+    });
+    if (this.byTerminal.size > this.max) {
+      this.byTerminal.delete(this.byTerminal.keys().next().value as string);
+    }
+  }
+
+  /**
+   * A record an earlier run kept for a pane was given back (#18318), under the
+   * conversation key `owner`. It speaks for the run a hydrate's restore of the
+   * pane started in this run: the one running now if that is it, else the
+   * first to start under the id if that is one. Any other run under the id,
+   * a launch the person made, has no creation, as a respawn never does. Only
+   * whoever holds that very record matches it, since no caller's owner is a
+   * conversation key.
+   */
+  noteRestored(
+    owner: string,
+    terminalId: string,
+    record: OwnedResourceRecord,
+    running: WorkerLaunch | null
+  ): void {
+    this.awaitingRestore.delete(terminalId);
+    if (running !== null) {
+      if (running.restore) this.add(owner, terminalId, running.generation, record);
+      return;
+    }
+    this.awaitingRestore.set(terminalId, { owner, record });
+    if (this.awaitingRestore.size > this.max) {
+      this.awaitingRestore.delete(this.awaitingRestore.keys().next().value as string);
+    }
+  }
+
+  /** A run started under `terminalId`: a record given back before it gets it, if a restore started it. */
+  noteLaunched(terminalId: string, launch: WorkerLaunch): void {
+    const awaiting = this.awaitingRestore.get(terminalId);
+    if (awaiting === undefined) return;
+    this.awaitingRestore.delete(terminalId);
+    if (launch.restore) this.add(awaiting.owner, terminalId, launch.generation, awaiting.record);
   }
 
   /** The creation of exactly this run, or undefined: never an earlier run's under its id. */

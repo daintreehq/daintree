@@ -134,6 +134,7 @@ import type { WorktreeGitObservation } from "./worktreeRetirementGit.js";
 import { WorktreeRetireOwnedArgsSchema } from "../../../shared/types/worktreeRetirement.js";
 import { LAST_MESSAGE_TEXT_MAX_BYTES } from "../../../shared/types/agentLastMessage.js";
 import type { OwnedResourceRecord } from "./resourceOwnership.js";
+import { admitKeptWorktree } from "./assistantPaneCreations.js";
 import type { TerminalAdoptionRecord } from "./terminalAdoption.js";
 import { isCreationOf } from "./workerCreationHistory.js";
 import {
@@ -2390,6 +2391,16 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
           // by the tools that declare it enough (#12490). The cleanup tools
           // never reach it, so an adopted terminal cannot be closed through
           // one.
+          // A worktree's record is settled against what is at the path now,
+          // and one a restart kept is given back to the conversation that
+          // created it (#18318). Only worktree calls await here, so every
+          // other call keeps its tick ordering.
+          if (ownedResource.resourceKind === "worktree") {
+            await admitKeptWorktree(
+              sessionStore.resourceOwnership.conversationHeldBy(ownershipOwner),
+              resourceId
+            );
+          }
           const createdRecord = ownedRecordFor(ownedResource.resourceKind, resourceId);
           const inPinnedView =
             readsByPinnedView &&
@@ -4414,7 +4425,12 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
             },
             recheck: async () => {
               // The record the call was admitted on, by identity: a worktree
-              // deleted and recreated at the path since is another worktree.
+              // deleted and recreated at the path since is another worktree,
+              // whether this ledger recorded it or the path says so (#18318).
+              await admitKeptWorktree(
+                sessionStore.resourceOwnership.conversationHeldBy(ownershipOwner),
+                retiring.worktreeId
+              );
               if (ownedRecordFor("worktree", retiring.worktreeId) !== ownedResourceRecord) {
                 return {
                   code: RESOURCE_NOT_OWNED_CODE,
