@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -41,6 +41,17 @@ describe("readWorktreeIdentity", () => {
     const second = await readWorktreeIdentity(checkout);
     expect(second).not.toBeNull();
     expect(second).not.toBe(first);
+  });
+
+  it("follows a relative pointer from the checkout's physical location", async () => {
+    await makeWorktree(1_000);
+    await writeFile(path.join(checkout, ".git"), `gitdir: ${path.relative(checkout, adminDir)}\n`);
+    const linked = path.join(root, "linked");
+    await symlink(checkout, linked);
+
+    expect(await readWorktreeIdentity(linked)).toEqual(
+      JSON.stringify([adminDir, 1_000, "feature"])
+    );
   });
 
   it("is null for a path with nothing there, a main checkout, or no stamp", async () => {

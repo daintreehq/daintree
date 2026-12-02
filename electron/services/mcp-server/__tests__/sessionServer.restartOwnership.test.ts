@@ -731,5 +731,8 @@ describe("an Assistant's worktrees across a restart (#18318)", () => {
 
     expect(refused.isError).toBe(true);
     expect(after.dispatchAction.mock.calls.map(([id]) => id)).toEqual(["terminal.close"]);
+    await settle();
+    expect(savedWorktrees).toEqual({});
+    expect(after.store.resourceOwnership.creatorOf("worktree", WORKTREE)).toBeUndefined();
   });
 });

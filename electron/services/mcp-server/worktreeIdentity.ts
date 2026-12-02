@@ -35,7 +35,8 @@ export async function readWorktreeIdentity(worktreeId: string): Promise<string |
   if (!match) return null;
   let gitDir: string;
   try {
-    gitDir = await realpath(path.resolve(worktreeId, match[1]!));
+    // A relative pointer resolves from the checkout's physical location, as git resolves it.
+    gitDir = await realpath(path.resolve(await realpath(worktreeId), match[1]!));
   } catch (error) {
     if (isMissing(error)) return null;
     throw error;
