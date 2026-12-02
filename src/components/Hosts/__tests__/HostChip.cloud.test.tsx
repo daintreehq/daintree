@@ -115,6 +115,7 @@ function machine(hostId: string, providerId: string, state: CloudHostStatus["mac
 
 const list = vi.fn<() => Promise<HostListEntry[]>>();
 const switchWindowHost = vi.fn(() => Promise.resolve());
+const connect = vi.fn(() => Promise.resolve({ status: "connecting", attempt: 1 }));
 
 beforeEach(() => {
   _resetHostListForTesting();
@@ -122,12 +123,13 @@ beforeEach(() => {
   useHostConnectionStore.getState().reset();
   Object.values(machines).forEach((spy) => spy.mockClear());
   switchWindowHost.mockClear();
+  connect.mockClear();
   list.mockResolvedValue([host("lease-box"), host("boat-box")]);
   Object.defineProperty(window, "electron", {
     configurable: true,
     writable: true,
     value: {
-      remoteHosts: { list, switchWindowHost, onEvent: () => () => {} },
+      remoteHosts: { list, switchWindowHost, connect, onEvent: () => () => {} },
       update: { checkForUpdates: vi.fn(() => Promise.resolve()) },
     },
   });
@@ -226,3 +228,23 @@ describe("HostChip for a machine whose provider has no stop (#18229)", () => {
     expect(machines.start).toHaveBeenCalledWith("boat-box");
   });
 });
+
+describe("HostChip reconnecting cloud machines (#18313)", () => {
+  it("never offers to reconnect a machine that isn't running, since only a paid start brings it back", async () => {
+    const menu = await openWith("stopped");
+    expect(menu.textContent).not.toMatch(/Reconnect/);
+    expect(connect).not.toHaveBeenCalled();
+  });
+
+  it("reconnects a running machine's link in place, starting and switching nothing", async () => {
+    const menu = await openWith("running");
+    const all = menu.querySelector<HTMLElement>("[data-testid='host-chip-reconnect-all']")!;
+    expect(all.textContent).toBe("Reconnect 2 hosts");
+    fireEvent.click(all);
+    expect(connect).toHaveBeenCalledTimes(2);
+    expect(machines.start).not.toHaveBeenCalled();
+    expect(machines.confirmStart).not.toHaveBeenCalled();
+    expect(switchWindowHost).not.toHaveBeenCalled();
+  });
+});
+
