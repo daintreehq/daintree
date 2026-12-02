@@ -63,6 +63,20 @@ describe("openAttachmentInViewer (#18311)", () => {
     expect(reportMock.mock.calls).toEqual([["Failed to open file", details, SHOT]]);
   });
 
+  it("drops an open whose grant was overtaken by a later chip's click", async () => {
+    const OTHER = "/repo/worktree/notes.md";
+    let releaseSlow!: () => void;
+    grantMock.mockImplementationOnce(() => new Promise<void>((resolve) => (releaseSlow = resolve)));
+    dispatchMock.mockResolvedValue({ ok: true, result: { panelId: "p1" } });
+
+    const slow = openAttachmentInViewer(SHOT);
+    await openAttachmentInViewer(OTHER);
+    releaseSlow();
+    await slow;
+
+    expect(dispatchMock.mock.calls).toEqual([["file.view", { path: OTHER }, { source: "user" }]]);
+  });
+
   it("still opens the viewer when the grant itself fails", async () => {
     grantMock.mockRejectedValueOnce(new Error("store unavailable"));
     dispatchMock.mockResolvedValue({ ok: true, result: { panelId: "p1" } });
