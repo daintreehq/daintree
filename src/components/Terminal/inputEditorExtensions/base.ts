@@ -165,8 +165,10 @@ export function buildInputBarTheme(theme: ITheme): Extension {
         border: "none",
         boxShadow: "none",
       },
+      // A click on either opens its file in the viewer (#18311).
       ".cm-image-chip": {
         ...chipStyle,
+        cursor: "pointer",
       },
       ".cm-image-chip img": {
         height: "16px",
@@ -177,6 +179,7 @@ export function buildInputBarTheme(theme: ITheme): Extension {
       },
       ".cm-file-drop-chip": {
         ...chipStyle,
+        cursor: "pointer",
       },
       ".cm-file-drop-chip svg": CHIP_SVG_SIZE,
       // Visible at rest in a quiet ink rather than revealed on hover: the

@@ -5,7 +5,13 @@ import { createChipRemoveControl, removeChipRange } from "./base";
 import { formatBytes } from "@/lib/formatBytes";
 import { chipAriaLabel, chipPendingDeleteField, isChipSelected } from "./chipBackspace";
 import { mapChipEntry, restoreChipsOnUndo } from "./composerHistory";
-import { chipCardMeta, chipCardPath, chipHoverTooltip, chipTooltip } from "./chipCard";
+import {
+  chipCardMeta,
+  chipCardOpenHint,
+  chipCardPath,
+  chipHoverTooltip,
+  chipTooltip,
+} from "./chipCard";
 import { createTrustedHTML, setTrustedInnerHTML } from "@/lib/trustedTypesPolicy";
 import { resolveLocalFileSources } from "@/lib/transferSources";
 
@@ -148,8 +154,12 @@ export function createFileDropChipTooltip() {
 
     return chipTooltip(entry, ".cm-file-drop-chip", () =>
       entry.fileSize != null
-        ? [chipCardPath(entry.filePath), chipCardMeta(formatBytes(entry.fileSize))]
-        : [chipCardPath(entry.filePath)]
+        ? [
+            chipCardPath(entry.filePath),
+            chipCardMeta(formatBytes(entry.fileSize)),
+            chipCardOpenHint(),
+          ]
+        : [chipCardPath(entry.filePath), chipCardOpenHint()]
     );
   });
 }

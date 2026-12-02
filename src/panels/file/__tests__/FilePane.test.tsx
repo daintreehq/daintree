@@ -3482,12 +3482,18 @@ describe("FilePane live disk refresh (#11451)", () => {
       expect(atFit()).toBe(true);
     });
 
-    it("leaves the temporary viewer dialog fit-only", async () => {
+    it("zooms and pans in the temporary viewer dialog too (#18311)", async () => {
       const { container } = await renderAt("dialog");
 
       expect(imageSrc(container)).toContain("daintree-file://");
-      expect(screen.queryByRole("button", { name: "Zoom in" })).toBeNull();
-      expect(screen.queryByTestId("zoomable-image-status")).toBeNull();
+      const stage = screen.getByRole("group", { name: /^logo\.png/ });
+      // The dialog sizes to its content, so the stage needs a height of its own.
+      expect(stage.parentElement?.parentElement?.className).toContain("h-[65vh]");
+      expect(atFit()).toBe(true);
+      fireEvent.keyDown(stage, { key: "+" });
+      expect(atFit()).toBe(false);
+      fireEvent.keyDown(stage, { key: "0" });
+      expect(atFit()).toBe(true);
     });
 
     it("leaves an SVG fit-only", async () => {

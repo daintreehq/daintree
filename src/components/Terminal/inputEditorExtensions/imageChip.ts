@@ -4,7 +4,7 @@ import { StateField, StateEffect } from "@codemirror/state";
 import { createChipRemoveControl, formatChipLabel, removeChipRange } from "./base";
 import { chipAriaLabel, chipPendingDeleteField, isChipSelected } from "./chipBackspace";
 import { mapChipEntry, restoreChipsOnUndo } from "./composerHistory";
-import { chipCardPath, chipHoverTooltip, chipTooltip } from "./chipCard";
+import { chipCardOpenHint, chipCardPath, chipHoverTooltip, chipTooltip } from "./chipCard";
 
 interface ImageChipEntry {
   from: number;
@@ -184,13 +184,13 @@ export function createImageChipTooltip() {
 
     return chipTooltip(entry, ".cm-image-chip", () => {
       const path = chipCardPath(entry.filePath);
-      if (entry.thumbnailUrl === "") return [path];
+      if (entry.thumbnailUrl === "") return [path, chipCardOpenHint()];
       const img = document.createElement("img");
       img.src = entry.thumbnailUrl;
       img.alt = "Image preview";
       img.className = "block max-h-[180px] max-w-[240px] rounded-[var(--radius-sm)] object-contain";
       path.classList.add("mt-1.5");
-      return [img, path];
+      return [img, path, chipCardOpenHint()];
     });
   });
 }

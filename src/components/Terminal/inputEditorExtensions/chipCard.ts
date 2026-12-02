@@ -65,6 +65,11 @@ export function chipCardMeta(text: string): HTMLElement {
   return p;
 }
 
+/** The last line of an attachment's card: the chip itself opens the file. */
+export function chipCardOpenHint(): HTMLElement {
+  return chipCardMeta("Click to view");
+}
+
 function chipCard(children: Node[]): HTMLElement {
   const dom = document.createElement("div");
   dom.className = CHIP_CARD_CLASS;

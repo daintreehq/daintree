@@ -45,8 +45,10 @@ import {
   createCursorBlink,
   createComposerHistory,
   createCorrectionReview,
+  createAttachmentChipOpener,
   type AutoSizeConfig,
 } from "../inputEditorExtensions";
+import { openAttachmentInViewer } from "../openAttachmentInViewer";
 import type { SlashCommand } from "@shared/types";
 import {
   announceCorrectionShown,
@@ -244,6 +246,7 @@ export function useEditorFactory({
         })
       ),
       domEventHandlers,
+      createAttachmentChipOpener((filePath) => void openAttachmentInViewer(filePath)),
       imagePasteExtension,
       filePasteExtension,
       plainPasteKeymap,
