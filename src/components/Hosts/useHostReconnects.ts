@@ -25,9 +25,7 @@ export type HostReconnectMark = "attempted" | "failed";
  * itself failed. A later attempt for the same host supersedes an earlier one.
  */
 export function useHostReconnects(liveRows: readonly HostMenuRow[]) {
-  const [attempts, setAttempts] = useState<ReadonlyMap<HostId, ReconnectAttempt>>(
-    () => new Map()
-  );
+  const [attempts, setAttempts] = useState<ReadonlyMap<HostId, ReconnectAttempt>>(() => new Map());
   const tokens = useRef(0);
 
   const liveConnection = (hostId: HostId) =>

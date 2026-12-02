@@ -247,4 +247,3 @@ describe("HostChip reconnecting cloud machines (#18313)", () => {
     expect(switchWindowHost).not.toHaveBeenCalled();
   });
 });
-

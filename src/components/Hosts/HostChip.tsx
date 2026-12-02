@@ -592,7 +592,8 @@ export function HostChip() {
     const isCloud =
       machine !== null ||
       hostList.hosts.some(
-        (entry) => entry.descriptor.id === row.hostId && entry.descriptor.connection.kind === "cloud"
+        (entry) =>
+          entry.descriptor.id === row.hostId && entry.descriptor.connection.kind === "cloud"
       );
     if (!isCloud) return null;
     return {
