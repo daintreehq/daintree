@@ -493,6 +493,7 @@ describe("HostChip reconnecting hosts in place (#18313)", () => {
     await renderWithHosts([
       host("h1", "studio-01"),
       down("h2", "studio-02", { status: "connecting", attempt: 1 }),
+      down("h3", "studio-03", { status: "connecting", attempt: 3 }),
     ]);
     const menu = await openMenu();
     expect(menu.textContent).not.toMatch(/Reconnect/);
@@ -627,7 +628,7 @@ describe("HostChip reconnecting hosts in place (#18313)", () => {
     expect(item.getAttribute("data-disabled")).toBeNull();
   });
 
-  it("takes in a host that drops while the menu is open", async () => {
+  it("takes in a host that drops while the menu is open, and keeps it there once asked", async () => {
     await renderWithHosts([down("h1", "studio-01", unreachable), host("h2", "studio-02")]);
     const menu = await openMenu();
     expect(within(menu).queryByTestId("host-chip-reconnect-one")).toBeNull();
@@ -637,6 +638,19 @@ describe("HostChip reconnecting hosts in place (#18313)", () => {
     );
     fireEvent.click(await openReconnectSubmenu(menu, "h2"));
     expect(connect.mock.calls).toEqual([[{ hostId: "h2" }]]);
+    expect(reconnectItem("h2")?.textContent).toContain("Connecting…");
+    expect(reconnectItem("h1")).not.toBeNull();
+  });
+
+  it("keeps saying it is dialling when the link only repeats the state it was asked from", async () => {
+    await renderWithHosts([host("h1", "studio-01"), down("h2", "studio-02", unreachable)]);
+    const menu = await openMenu();
+    connect.mockImplementation(() => deferredConnect().promise);
+    fireEvent.click(within(menu).getByTestId("host-chip-reconnect-all"));
+    linkChanged("h2", { ...unreachable });
+    linkChanged("h1", { status: "connected", rttMs: 2, handshake: HANDSHAKE });
+    expect(row(menu, "h2").textContent).toContain("Connecting…");
+    expect(within(menu).queryByTestId("host-chip-reconnect-all")).toBeNull();
   });
 
   it("lets a new reading of the link win over a reconnect that answers late", async () => {

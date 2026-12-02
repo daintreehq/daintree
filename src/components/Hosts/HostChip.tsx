@@ -609,6 +609,12 @@ export function HostChip() {
     ...reconnectAtOpen.flatMap((hostId) => rows.find((row) => row.hostId === hostId) ?? []),
     ...reconnectTargets.filter((row) => !reconnectAtOpen.includes(row.hostId)),
   ];
+  // A host asked for while the menu is open keeps its place in the per-host
+  // list, there to say how it answers, even one that dropped after opening.
+  const reconnectListed = (hostIds: readonly string[]) => {
+    setReconnectAtOpen((listed) => [...listed, ...hostIds.filter((id) => !listed.includes(id))]);
+    reconnects.reconnect(hostIds);
+  };
   const onOpenChange = (next: boolean) => {
     setAwayAtOpen(next ? new Set(rows.filter(isHostMenuRowAway).map((row) => row.hostId)) : null);
     setReconnectAtOpen(next ? reconnectTargets.map((row) => row.hostId) : []);
@@ -759,7 +765,7 @@ export function HostChip() {
                 // item goes with nothing left to reconnect; the menu's focus
                 // scope takes the keyboard back.
                 event.preventDefault();
-                reconnects.reconnect(reconnectTargets.map((row) => row.hostId));
+                reconnectListed(reconnectTargets.map((row) => row.hostId));
               }}
             >
               <TickColumn />
@@ -787,7 +793,7 @@ export function HostChip() {
                     disabled={!canReconnect(row)}
                     onSelect={(event) => {
                       event.preventDefault();
-                      reconnects.reconnect([row.hostId]);
+                      reconnectListed([row.hostId]);
                     }}
                   >
                     <HostSubmenuLabel row={row} reconnect={reconnects.markFor(row.hostId)} />

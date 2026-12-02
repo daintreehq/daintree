@@ -17,7 +17,7 @@ interface ReconnectAttempt {
    */
   view: HostConnectionState | "failed" | null;
   settled: boolean;
-  /** The link reported something for this host since the dial was asked for. */
+  /** The link reported something new for this host since the dial was asked for. */
   heard: boolean;
 }
 
@@ -35,7 +35,9 @@ export function useHostReconnects(liveRows: readonly HostMenuRow[]) {
   const tokens = useRef(0);
   const listening = [...attempts.values()].some((attempt) => !attempt.heard);
 
-  // Hearing from the link ends an attempt's say for good, wherever the host sits in the list.
+  // Hearing something new from the link ends an attempt's say for good,
+  // wherever the host sits in the list. A repeat of the state it was asked from
+  // (a retry rescheduled, say) is not news.
   useEffect(() => {
     if (!listening) return undefined;
     return remoteHostsClient.onEvent((event) => {
@@ -43,6 +45,7 @@ export function useHostReconnects(liveRows: readonly HostMenuRow[]) {
       setAttempts((previous) => {
         const attempt = previous.get(event.hostId);
         if (!attempt || attempt.heard) return previous;
+        if (deepEqualIgnoringUndefined(attempt.before, event.connection)) return previous;
         return new Map(previous).set(event.hostId, { ...attempt, heard: true });
       });
     });
