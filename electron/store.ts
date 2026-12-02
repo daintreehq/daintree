@@ -776,8 +776,9 @@ export interface StoreSchema {
   assistantPaneCreations?: Record<
     string,
     {
-      scope: "help" | "localRelay";
+      scope: "help" | "localRelay" | "remoteRelay";
       conversationId: string;
+      senderId?: string;
       projectId: string;
       seenAt: number;
       lastCallAt?: number;

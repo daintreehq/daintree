@@ -22,7 +22,9 @@ import {
   forgetTrashedAssistantPane,
   isKeptAssistantPane,
   keptLocalRelayConversations,
+  keptRemoteRelayConversations,
   noteLocalRelayCall,
+  noteRemoteRelayCall,
   supersedeAssistantPane,
   supersedeByPluginLaunch,
   type StoredAssistantPaneCreation,
@@ -69,6 +71,22 @@ function bindLocalRelay(
   ledger.attachConversation(principal, relayConversationKey("local", conversationId));
   return principalOwnerKey(principal);
 }
+
+function bindRemoteRelay(
+  ledger: ResourceOwnershipLedger,
+  senderId: string,
+  helpSessionId: string,
+  conversationId: string
+) {
+  const principal = relayOwnershipPrincipal(senderId, helpSessionId);
+  ledger.bindPrincipal(`r-${senderId}-${helpSessionId}`, principal);
+  ledger.attachConversation(principal, relayConversationKey(senderId, conversationId));
+  return principalOwnerKey(principal);
+}
+
+/** Two Shells' proven senders, shaped as the host derives them. */
+const SHELL_A = "a".repeat(64);
+const SHELL_B = "b".repeat(64);
 
 const flush = () => Promise.resolve();
 
@@ -165,25 +183,141 @@ describe("assistant pane creations kept across a restart (#16845)", () => {
     expect(second.get(bindHelp(second, "help-b", "conv-1"), "terminal", "t1")).toBeUndefined();
   });
 
-  it("keeps nothing for another machine's relay, a bearer, a caller-named id or an unknown project", async () => {
+  it("keeps nothing for a bare bearer, a worktree or an unknown project", async () => {
     const disk = makeDisk();
     const ledger = startRun(disk);
-    const remote = relayOwnershipPrincipal("abc123", "help-r");
-    ledger.bindPrincipal("r-remote", remote);
-    ledger.attachConversation(remote, relayConversationKey("abc123", "conv-r"));
-    ledger.record(principalOwnerKey(remote), [{ kind: "terminal", id: "remote" }], "proj-1");
     const bare = helpOwnershipPrincipal("help-x");
     ledger.bindPrincipal("s-x", bare);
     ledger.record(principalOwnerKey(bare), [{ kind: "terminal", id: "unbound" }], "proj-1");
     const owner = bindHelp(ledger, "help-a", "conv-1");
-    ledger.record(owner, [{ kind: "terminal", id: "named" }], "proj-1", { callerNamedId: true });
     ledger.record(owner, [{ kind: "terminal", id: "nowhere" }]);
     ledger.record(owner, [{ kind: "worktree", id: "/tmp/wt" }], "proj-1");
+    ledger.record(owner, [{ kind: "terminal", id: "kept" }], "proj-1");
     await flush();
 
+    expect(Object.keys(disk.read())).toEqual(["kept"]);
+  });
+
+  it("keeps another machine's relay creations under the sender its Shell proved (#18314)", async () => {
+    const disk = makeDisk();
+    const first = startRun(disk);
+    first.record(
+      bindRemoteRelay(first, SHELL_A, "help-a", "conv-r"),
+      [{ kind: "terminal", id: "wb0954-u3041" }],
+      "proj-1"
+    );
+    await flush();
+    expect(disk.read()["wb0954-u3041"]).toEqual({
+      scope: "remoteRelay",
+      senderId: SHELL_A,
+      conversationId: "conv-r",
+      projectId: "proj-1",
+      seenAt: T0,
+      lastCallAt: T0,
+    });
+
+    const second = startRun(disk);
+    expect(keptRemoteRelayConversations()).toEqual([
+      { senderId: SHELL_A, conversationId: "conv-r", usedAt: T0 },
+    ]);
+    expect(keptLocalRelayConversations()).toEqual([]);
+    // No lane pointer here names another machine's conversation.
+    admitRestoredAssistantPanes("proj-1", [byRelay("wb0954-u3041")], new Set());
+
+    // Another Shell naming the same conversation, or this machine's own relay, gets nothing.
+    expect(
+      second.get(bindRemoteRelay(second, SHELL_B, "help-x", "conv-r"), "terminal", "wb0954-u3041")
+    ).toBeUndefined();
+    expect(
+      second.get(bindLocalRelay(second, "help-y", "conv-r"), "terminal", "wb0954-u3041")
+    ).toBeUndefined();
+    expect(
+      second.get(bindRemoteRelay(second, SHELL_A, "help-b", "conv-r"), "terminal", "wb0954-u3041")
+    ).toBeDefined();
+  });
+
+  it("holds another machine's conversation for its own day, apart from any other sender's", async () => {
+    const disk = makeDisk();
+    const first = startRun(disk);
+    first.record(
+      bindRemoteRelay(first, SHELL_A, "help-a", "conv-r"),
+      [{ kind: "terminal", id: "a1" }],
+      "proj-1"
+    );
+    first.record(
+      bindRemoteRelay(first, SHELL_B, "help-b", "conv-r"),
+      [{ kind: "terminal", id: "b1" }],
+      "proj-1"
+    );
+    await flush();
+    vi.setSystemTime(T0 + LOCAL_RELAY_CONVERSATION_RETENTION_MS - 60_000);
+    // Only Shell B calls again: its day moves, Shell A's doesn't.
+    noteRemoteRelayCall(SHELL_B, "conv-r");
+    // This machine's own relay under the same conversation id moves neither.
+    noteLocalRelayCall("conv-r");
+    await flush();
+    vi.setSystemTime(T0 + LOCAL_RELAY_CONVERSATION_RETENTION_MS + 60_000);
+
+    const second = startRun(disk);
+    admitRestoredAssistantPanes("proj-1", [byRelay("a1"), byRelay("b1")], new Set());
+    await flush();
+
+    expect(
+      second.get(bindRemoteRelay(second, SHELL_A, "help-c", "conv-r"), "terminal", "a1")
+    ).toBeUndefined();
+    expect(
+      second.get(bindRemoteRelay(second, SHELL_B, "help-d", "conv-r"), "terminal", "b1")
+    ).toBeDefined();
+    expect(Object.keys(disk.read())).toEqual(["b1"]);
+  });
+
+  it("gives back no remote pane another surface launched under the id", async () => {
+    const disk = makeDisk();
+    const first = startRun(disk);
+    first.record(
+      bindRemoteRelay(first, SHELL_A, "help-a", "conv-r"),
+      [{ kind: "terminal", id: "t1" }],
+      "proj-1"
+    );
+    await flush();
+
+    const second = startRun(disk);
+    admitRestoredAssistantPanes("proj-1", [byHelp("t1")], new Set());
+    await flush();
+    expect(
+      second.get(bindRemoteRelay(second, SHELL_A, "help-b", "conv-r"), "terminal", "t1")
+    ).toBeUndefined();
     expect(disk.read()).toEqual({});
-    // A caller-named creation still holds in this run.
-    expect(ledger.get(owner, "terminal", "named")).toBeDefined();
+  });
+
+  it("caps other machines' records apart from this machine's own", async () => {
+    const local = { scope: "help", conversationId: "c", projectId: "p", seenAt: T0 - 10_000 };
+    const remote = {
+      scope: "remoteRelay",
+      senderId: SHELL_A,
+      conversationId: "c",
+      projectId: "p",
+      lastCallAt: T0,
+    };
+    const many: Record<string, unknown> = { mine: local };
+    // Newest first, across two Shells: the cap is all other machines' together, oldest first.
+    for (let i = MAX_STORED_ASSISTANT_PANE_CREATIONS + 4; i >= 0; i--) {
+      many[`r${i}`] = {
+        ...remote,
+        senderId: i % 2 === 0 ? SHELL_A : SHELL_B,
+        seenAt: T0 - (MAX_STORED_ASSISTANT_PANE_CREATIONS + 5 - i),
+      };
+    }
+    const disk = makeDisk(many);
+    startRun(disk);
+    await flush();
+    const kept = Object.keys(disk.read());
+    expect(kept).toContain("mine");
+    const remoteKept = kept.filter((id) => id.startsWith("r"));
+    expect(remoteKept).toHaveLength(MAX_STORED_ASSISTANT_PANE_CREATIONS);
+    expect(remoteKept.sort()).toEqual(
+      Array.from({ length: MAX_STORED_ASSISTANT_PANE_CREATIONS }, (_, i) => `r${i + 5}`).sort()
+    );
   });
 
   it("keeps a bearer's creations once it binds its conversation", async () => {
@@ -396,6 +530,9 @@ describe("assistant pane creations kept across a restart (#16845)", () => {
       expired: { ...valid, seenAt: T0 - STORED_ASSISTANT_PANE_CREATION_TTL_MS - 1 },
       future: { ...valid, seenAt: T0 + 10 * 60_000 },
       relayNoCall: { ...valid, scope: "localRelay" },
+      remoteNoSender: { ...valid, scope: "remoteRelay", lastCallAt: T0 },
+      remoteAsLocal: { ...valid, scope: "remoteRelay", senderId: "local", lastCallAt: T0 },
+      remoteNoCall: { ...valid, scope: "remoteRelay", senderId: SHELL_A },
       notAnObject: "x",
     });
     startRun(disk);
@@ -467,6 +604,35 @@ describe("assistant pane creations kept across a restart (#16845)", () => {
     await flush();
 
     expect(Object.keys(disk.read())).toEqual(["t2"]);
+  });
+
+  it("drops what a conversation let go before the records load, whatever it calls after (#18314)", async () => {
+    const disk = makeDisk();
+    const first = startRun(disk);
+    first.record(
+      bindRemoteRelay(first, SHELL_A, "help-a", "conv-r"),
+      [{ kind: "terminal", id: "a1" }],
+      "proj-1"
+    );
+    first.record(
+      bindRemoteRelay(first, SHELL_B, "help-b", "conv-r"),
+      [{ kind: "terminal", id: "b1" }],
+      "proj-1"
+    );
+    await flush();
+
+    _resetAssistantPaneCreationsForTests();
+    const second = new ResourceOwnershipLedger(assistantPaneCreationObserver);
+    noteRemoteRelayCall(SHELL_A, "conv-r", T0 + 60_000);
+    second.forgetConversation(relayConversationKey(SHELL_A, "conv-r"));
+    noteRemoteRelayCall(SHELL_A, "conv-r", T0 + 120_000);
+    attachAssistantPaneCreationPersistence(disk.persistence);
+    await flush();
+
+    expect(Object.keys(disk.read())).toEqual(["b1"]);
+    expect(keptRemoteRelayConversations()).toEqual([
+      { senderId: SHELL_B, conversationId: "conv-r", usedAt: T0 },
+    ]);
   });
 
   it("lets a pane no one recorded end only what an earlier run kept, and only in its workspace", async () => {
@@ -758,18 +924,15 @@ describe("assistant pane creations kept across a restart (#16845)", () => {
     expect(disk.read().t1.lastCallAt).toBe(T0 + 12 * 60_000);
   });
 
-  it("keeps a caller-named creation off disk after its bearer binds the conversation", async () => {
+  it("keeps a caller-named creation too once its bearer binds the conversation (#18314)", async () => {
     const disk = makeDisk();
     const ledger = startRun(disk);
     const principal = helpOwnershipPrincipal("help-a");
     ledger.bindPrincipal("s-a", principal);
-    ledger.record(principalOwnerKey(principal), [{ kind: "terminal", id: "named" }], "proj-1", {
-      callerNamedId: true,
-    });
-    ledger.record(principalOwnerKey(principal), [{ kind: "terminal", id: "minted" }], "proj-1");
+    ledger.record(principalOwnerKey(principal), [{ kind: "terminal", id: "named" }], "proj-1");
     ledger.attachConversation(principal, helpConversationKey("conv-1"));
     await flush();
 
-    expect(Object.keys(disk.read())).toEqual(["minted"]);
+    expect(disk.read().named).toMatchObject({ scope: "help", conversationId: "conv-1" });
   });
 });

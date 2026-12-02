@@ -21,6 +21,7 @@ import {
   assistantPaneCreationObserver,
   attachAssistantPaneCreationLedger,
   attachAssistantPaneCreationPersistence,
+  isKeptAssistantPane,
 } from "../assistantPaneCreations.js";
 import {
   callTool,
@@ -31,6 +32,9 @@ import {
 } from "./helpers/sessionServerFixture.js";
 
 const PROJECT = { kind: "project" as const, workspaceId: "proj-1", workspacePath: "/repo" };
+/** Two Shells' proven senders, shaped as the host derives them. */
+const SHELL_A = "a".repeat(64);
+const SHELL_B = "b".repeat(64);
 
 function manifest(): ActionManifestEntry[] {
   return [
@@ -110,6 +114,24 @@ describe("an Assistant's panes across a restart (#16845)", () => {
     run.store.resourceOwnership.attachConversation(
       principal,
       relayConversationKey("local", conversationId)
+    );
+    return createSessionServer(sessionId, run.deps);
+  }
+
+  function relayBearer(
+    run: ReturnType<typeof startRun>,
+    sessionId: string,
+    senderId: string,
+    helpSessionId: string,
+    conversationId: string
+  ) {
+    seedLiveSession(run.store, sessionId, "external");
+    run.store.sessionOriginMap.set(sessionId, "external");
+    const principal = relayOwnershipPrincipal(senderId, helpSessionId);
+    run.store.resourceOwnership.bindPrincipal(sessionId, principal);
+    run.store.resourceOwnership.attachConversation(
+      principal,
+      relayConversationKey(senderId, conversationId)
     );
     return createSessionServer(sessionId, run.deps);
   }
@@ -194,7 +216,7 @@ describe("an Assistant's panes across a restart (#16845)", () => {
     expect(toolErrorPayload(refused).code).toBe("RESOURCE_NOT_OWNED");
   });
 
-  it("keeps a launch that named its own id for its run only", async () => {
+  it("keeps a launch that named its own id past the restart too (#18314)", async () => {
     const before = startRun();
     const launcher = helpBearer(before, "s-help-a", "help-a", "conv-1");
     const launched = await callTool(launcher, {
@@ -217,17 +239,154 @@ describe("an Assistant's panes across a restart (#16845)", () => {
       [{ id: "mine-1", spawnedBy: "assistant" }],
       new Set(["conv-1"])
     );
+    // Another conversation still gets nothing under the name.
+    const other = helpBearer(after, "s-help-c", "help-c", "conv-2");
+    const refused = await callTool(other, {
+      name: "terminal.closeOwned",
+      arguments: { terminalId: "mine-1" },
+    });
+    expect(toolErrorPayload(refused).code).toBe("RESOURCE_NOT_OWNED");
+
     const resumed = helpBearer(after, "s-help-b", "help-b", "conv-1");
-    const refused = await callTool(resumed, {
+    const closed = await callTool(resumed, {
       name: "terminal.closeOwned",
       arguments: { terminalId: "mine-1" },
     });
 
-    expect(toolErrorPayload(refused).code).toBe("RESOURCE_NOT_OWNED");
-    expect(after.dispatchAction).not.toHaveBeenCalledWith(
+    expect(closed.isError).toBeUndefined();
+    expect(after.dispatchAction).toHaveBeenCalledWith(
       "terminal.close",
+      expect.objectContaining({ terminalId: "mine-1" }),
+      false
+    );
+  });
+
+  it("holds a caller-named id while its launch dispatches, then lets it go", async () => {
+    const run = startRun();
+    let finish!: () => void;
+    run.dispatchAction.mockImplementationOnce(
+      (_actionId: string, args: unknown) =>
+        new Promise((resolve) => {
+          finish = () =>
+            resolve({
+              result: {
+                ok: true,
+                result: {
+                  launched: true,
+                  terminalId: (args as { requestedId: string }).requestedId,
+                },
+              },
+              dispatchedWorkspace: PROJECT,
+            });
+        })
+    );
+    const first = relayBearer(run, "r-remote-a", SHELL_A, "help-a", "conv-a");
+    const second = relayBearer(run, "r-remote-b", SHELL_B, "help-b", "conv-b");
+    const launching = callTool(first, {
+      name: "agent.launch",
+      arguments: { agentId: "claude", requestedId: "batch-7" },
+    });
+    await vi.waitFor(() => expect(run.dispatchAction).toHaveBeenCalledTimes(1));
+
+    const refused = await callTool(second, {
+      name: "agent.launch",
+      arguments: { agentId: "claude", requestedId: "batch-7" },
+    });
+    expect(toolErrorPayload(refused).code).toBe("VALIDATION_ERROR");
+    expect(run.dispatchAction).toHaveBeenCalledTimes(1);
+
+    finish();
+    expect((await launching).isError).toBeUndefined();
+    // Settled: a launch under the id is the in-use check's to judge again.
+    const again = await callTool(second, {
+      name: "agent.launch",
+      arguments: { agentId: "claude", requestedId: "batch-7" },
+    });
+    expect(again.isError).toBeUndefined();
+  });
+
+  it("holds a caller-named id a while after its launch went unanswered", async () => {
+    vi.useFakeTimers();
+    const run = startRun();
+    run.dispatchAction.mockRejectedValueOnce(new Error("Action dispatch timed out: agent.launch"));
+    const first = relayBearer(run, "r-remote-a", SHELL_A, "help-a", "conv-a");
+    const second = relayBearer(run, "r-remote-b", SHELL_B, "help-b", "conv-b");
+    const launch = () =>
+      callTool(second, {
+        name: "agent.launch",
+        arguments: { agentId: "claude", requestedId: "batch-7" },
+      });
+
+    const timedOut = await callTool(first, {
+      name: "agent.launch",
+      arguments: { agentId: "claude", requestedId: "batch-7" },
+    });
+    expect(timedOut.isError).toBe(true);
+    // The renderer may still be launching under it.
+    expect(toolErrorPayload(await launch()).code).toBe("VALIDATION_ERROR");
+
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect((await launch()).isError).toBeUndefined();
+    vi.useRealTimers();
+  });
+
+  it("refuses a launch under a caller-named id a restart kept", async () => {
+    const before = startRun();
+    const launcher = relayBearer(before, "r-remote-a", SHELL_A, "help-a", "conv-r");
+    await callTool(launcher, {
+      name: "agent.launch",
+      arguments: { agentId: "claude", requestedId: "batch-7" },
+    });
+    await Promise.resolve();
+
+    const after = startRun();
+    vi.mocked(after.deps.isTerminalIdInUse).mockImplementation(isKeptAssistantPane);
+    // Another conversation retrying under the same name, before the pane is back.
+    const other = relayBearer(after, "r-remote-x", SHELL_A, "help-x", "conv-other");
+    const refused = await callTool(other, {
+      name: "agent.launch",
+      arguments: { agentId: "claude", requestedId: "batch-7" },
+    });
+
+    expect(toolErrorPayload(refused).code).toBe("VALIDATION_ERROR");
+    expect(after.dispatchAction).not.toHaveBeenCalledWith(
+      "agent.launch",
       expect.anything(),
       expect.anything()
+    );
+  });
+
+  it("lets another machine's resumed conversation close what it launched before this host restarted (#18314)", async () => {
+    const before = startRun();
+    const launcher = relayBearer(before, "r-remote-a", SHELL_A, "help-a", "conv-r");
+    const launched = await callTool(launcher, {
+      name: "agent.launch",
+      arguments: { agentId: "claude", requestedId: "wb0954-u3041" },
+    });
+    expect(launched.isError).toBeUndefined();
+    await Promise.resolve();
+
+    const after = startRun();
+    // The host has no lane pointer for another machine's conversation.
+    admitRestoredAssistantPanes("proj-1", [{ id: "wb0954-u3041", spawnedBy: "mcp" }], new Set());
+    // Another Shell naming the same conversation id gets nothing.
+    const spoof = relayBearer(after, "r-remote-x", SHELL_B, "help-x", "conv-r");
+    const refused = await callTool(spoof, {
+      name: "terminal.closeOwned",
+      arguments: { terminalId: "wb0954-u3041" },
+    });
+    expect(toolErrorPayload(refused).code).toBe("RESOURCE_NOT_OWNED");
+
+    const resumed = relayBearer(after, "r-remote-b", SHELL_A, "help-b", "conv-r");
+    const closed = await callTool(resumed, {
+      name: "terminal.closeOwned",
+      arguments: { terminalId: "wb0954-u3041" },
+    });
+    expect(closed.isError).toBeUndefined();
+    expect(after.dispatchAction).toHaveBeenCalledWith(
+      "terminal.close",
+      expect.objectContaining({ terminalId: "wb0954-u3041" }),
+      false
     );
   });
 

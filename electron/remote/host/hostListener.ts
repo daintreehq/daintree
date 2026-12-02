@@ -70,6 +70,10 @@ import { observeAgents } from "../metrics/hostSources.js";
 import type { RemoteViewEndpoint } from "./RemoteViewEndpoint.js";
 import { createRemoteScopeGate } from "../../ipc/channelRemoteScope.js";
 import { createLogger } from "../../utils/logger.js";
+import {
+  keptRemoteRelayConversations,
+  noteRemoteRelayCall,
+} from "../../services/mcp-server/assistantPaneCreations.js";
 
 const logger = createLogger("main:hostListener");
 
@@ -309,6 +313,11 @@ async function buildHostListener(
       const { mcpServerService } = await import("../../services/McpServerService.js");
       return mcpServerService.relayNoticeCallsWatching(senderId, helpSessionId);
     },
+    // What another machine's conversation launched here before a restart
+    // keeps the day its caller would have had (#18314).
+    keptConversations: () => keptRemoteRelayConversations(),
+    noteConversationCall: (senderId, conversationId, at) =>
+      noteRemoteRelayCall(senderId, conversationId, at),
   });
   teardowns.push(() => relay.dispose());
   // A Shell's installed plugins reaching this host, as themselves (#16767).

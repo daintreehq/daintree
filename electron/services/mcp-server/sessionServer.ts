@@ -498,6 +498,21 @@ const AGENT_NAMING_LAUNCH_TOOLS: ReadonlySet<string> = new Set([
   "workflow.startWorkOnIssue",
 ]);
 
+/**
+ * Caller-named ids an `agent.launch` is dispatching under, across every
+ * session (#18314). Two launches under one id at once would both pass the
+ * in-use check before either pane is tracked, and the one whose spawn is
+ * refused would be recorded as owning the other's pane, past a restart too.
+ */
+const launchingRequestedIds = new Set<string>();
+
+/**
+ * How long a caller-named id stays held after its launch's dispatch failed
+ * without an answer (#18314): a bridge deadline doesn't stop the renderer,
+ * whose launch may still spawn under the id until Main tracks it.
+ */
+const UNANSWERED_LAUNCH_ID_HOLD_MS = 60_000;
+
 function isForceDelete(args: unknown): boolean {
   if (typeof args !== "object" || args === null || Array.isArray(args)) return false;
   return (args as Record<string, unknown>).force === true;
@@ -984,9 +999,6 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
   ): Promise<CallToolResult> => {
     const actionId = request.params.name;
     const { args, requestKey } = parseToolArguments(request.params.arguments);
-    // Read before main writes a short id of its own into a launch that named
-    // none: a pane the caller named is never kept past a restart (#16845).
-    const callerNamedId = readStringArg(args, "requestedId") !== undefined;
     // A relayed call's callId from its Shell (#13493), on every record of it and of its items.
     const relayMeta = request.params._meta?.[RELAY_CALL_ID_META_KEY];
     const relayCallId =
@@ -1414,6 +1426,8 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
     // A restart's hold on the pane's own notice for its target (#14369), ended
     // by the dispatch's outcome or, on any other way out, released unchanged.
     let settleRestartHold: ((replaced: boolean) => void) | undefined;
+    // A caller-named launch's hold on its id while it dispatches (#18314).
+    let releaseRequestedId: (() => void) | undefined;
 
     // Set once the ownership gate inside the IIFE has cleared, and read by the
     // delegated dispatch and the post-cleanup release. Undefined for every
@@ -1774,7 +1788,7 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
     const askedAt = Date.now();
     const recordDispatchOwnership = (envelope: DispatchEnvelope): void =>
       recordOwnershipFromDispatch(
-        { sessionId, actionId, sessionStore, ownershipOwner, args, askedAt, callerNamedId },
+        { sessionId, actionId, sessionStore, ownershipOwner, args, askedAt },
         { ownedResource, ownedResourceId, ownedResourceRecord },
         envelope
       );
@@ -2686,7 +2700,10 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
             actionId === AGENT_LAUNCH_TOOL || actionId === AGENT_LAUNCH_IN_NEW_WORKTREE_TOOL
               ? readStringArg(args, "requestedId")
               : undefined;
-          if (requestedId !== undefined && deps.isTerminalIdInUse(requestedId)) {
+          if (
+            requestedId !== undefined &&
+            (deps.isTerminalIdInUse(requestedId) || launchingRequestedIds.has(requestedId))
+          ) {
             const message =
               `A terminal with id '${requestedId}' already exists, so '${actionId}' will not ` +
               `launch under it. Omit the requested id, or choose one no terminal is using.`;
@@ -2695,6 +2712,11 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
               value: { ok: false, error: { code: "VALIDATION_ERROR", message } },
             };
             return buildToolError({ code: "VALIDATION_ERROR", message });
+          }
+          // The composite's own launch runs through here again and holds the id.
+          if (requestedId !== undefined && actionId === AGENT_LAUNCH_TOOL) {
+            launchingRequestedIds.add(requestedId);
+            releaseRequestedId = () => launchingRequestedIds.delete(requestedId);
           }
         }
 
@@ -4866,6 +4888,15 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
         pendingNotify = undefined;
         settleRestartHold?.(false);
         settleRestartHold = undefined;
+        if (releaseRequestedId !== undefined) {
+          const release = releaseRequestedId;
+          releaseRequestedId = undefined;
+          if (outcome?.kind === "throw") {
+            setTimeout(release, UNANSWERED_LAUNCH_ID_HOLD_MS).unref?.();
+          } else {
+            release();
+          }
+        }
         settleCall({ appendAuditRecord, notifyToolCallSettled }, facts, {
           outcome,
           confirmationDecision,
