@@ -33,12 +33,13 @@ export const config: AgentConfig = {
   color: "#4285F4",
   iconId: "antigravity",
   supportsContextInjection: true,
-  // #11282 phase 5: Daintree resumes Antigravity via `--conversation <id>` (not
-  // the path-scoped `-c` shorthand), but whether that id survives a folder move
-  // isn't confirmed — stay honest rather than overclaim.
+  // Daintree resumes Antigravity via `--conversation <id>` (not the path-scoped
+  // `-c` shorthand). Checked on agy 1.5.23 (#18327): launched from another
+  // folder, that id reopens the conversation with its history, and agy keeps
+  // filing it under the folder it started in.
   continuity: {
-    tier: "unverified",
-    detail: "Resuming this conversation after a move isn't confirmed",
+    tier: "preserved",
+    detail: "Antigravity can resume this conversation by its ID from any folder",
   },
   // Help sessions, checked against a live agy 1.5.5 (#16814): agy reads MCP
   // servers from `<cwd>/.agents/mcp_config.json` and expands no env vars in
