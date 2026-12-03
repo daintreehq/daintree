@@ -15,8 +15,12 @@ const lister = vi.hoisted(() => ({
 vi.mock("../../../services/helpPastSessions.js", () => lister);
 vi.mock("../../../services/HelpSessionService.js", () => ({
   helpSessionService: {
-    getSessionPathForProject: (projectPath: string, agentId: string) =>
-      agentId === "claude" ? `${projectPath}/h` : `${projectPath}/h.${agentId}`,
+    getSessionPathForProject: (projectPath: string, agentId: string, slot = 0) =>
+      agentId === "claude"
+        ? `${projectPath}/h`
+        : agentId === "antigravity"
+          ? `${projectPath}/h.${agentId}.${slot}`
+          : `${projectPath}/h.${agentId}`,
     getLegacySessionPathForProject: (projectPath: string) => `${projectPath}/h`,
   },
 }));
@@ -70,7 +74,12 @@ describe("handleListPastSessions (#14984)", () => {
     );
     // Paths come from main's record of the project, never the renderer.
     expect(lister.listHelpPastSessions).toHaveBeenCalledWith(
-      { claude: "/repo/h", codex: ["/repo/h.codex", "/repo/h"] },
+      {
+        claude: "/repo/h",
+        codex: ["/repo/h.codex", "/repo/h"],
+        // Every lane's folder: an Antigravity lane runs in its own.
+        antigravity: [0, 1, 2, 3, 4, 5].map((slot) => `/repo/h.antigravity.${slot}`),
+      },
       expect.objectContaining({ claudeProjectsRoot: "/home/.claude/projects" })
     );
   });

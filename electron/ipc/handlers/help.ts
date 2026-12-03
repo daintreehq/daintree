@@ -36,6 +36,7 @@ import {
 } from "../../../shared/types/ipc/help.js";
 import { getPtyClient } from "../../window/serviceRefs.js";
 import {
+  ASSISTANT_SLOTS,
   DEFAULT_ASSISTANT_SLOT,
   isValidAssistantSlot,
 } from "../../../shared/config/assistantSlots.js";
@@ -585,15 +586,23 @@ async function listPastSessionsFor(
     });
     return nothing;
   }
-  const [{ helpSessionService }, lister, claudeStore, codex, { projectStore }, { scratchStore }] =
-    await Promise.all([
-      getHelpSessionService(),
-      import("../../services/helpPastSessions.js"),
-      import("../../services/claude/ClaudeSessionStore.js"),
-      import("../../services/codex/CodexSubagentService.js"),
-      import("../../services/ProjectStore.js"),
-      import("../../services/ScratchStore.js"),
-    ]);
+  const [
+    { helpSessionService },
+    lister,
+    claudeStore,
+    codex,
+    agyStore,
+    { projectStore },
+    { scratchStore },
+  ] = await Promise.all([
+    getHelpSessionService(),
+    import("../../services/helpPastSessions.js"),
+    import("../../services/claude/ClaudeSessionStore.js"),
+    import("../../services/codex/CodexSubagentService.js"),
+    import("../../services/antigravitySummaryStore.js"),
+    import("../../services/ProjectStore.js"),
+    import("../../services/ScratchStore.js"),
+  ]);
   // The path comes from main's own record of the view's workspace, never the
   // renderer: a path it supplied could name another project's history.
   const projectPath =
@@ -604,12 +613,16 @@ async function listPastSessionsFor(
   const paths = {
     claude: helpSessionService.getSessionPathForProject(projectPath, "claude"),
     codex: codexPath === legacyPath ? [codexPath] : [codexPath, legacyPath],
+    antigravity: ASSISTANT_SLOTS.map((slot) =>
+      helpSessionService.getSessionPathForProject(projectPath, "antigravity", slot)
+    ),
   };
   return lister.listHelpPastSessions(paths, {
     claudeProjectsRoot:
       claudeStore.resolvePaneClaudeProjectsRoot() ?? lister.defaultClaudeProjectsRoot(),
     listCodexSessions: (cwd) =>
       codex.listCodexSessionsForCwd(cwd, undefined, HELP_PAST_SESSIONS_LIMIT),
+    readAntigravitySummaries: (terms) => agyStore.readAntigravitySummaries(terms),
   });
 }
 

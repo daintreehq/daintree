@@ -12,12 +12,15 @@ import {
 } from "fs/promises";
 import os from "os";
 import path from "path";
+import { pathToFileURL } from "url";
 import {
+  antigravityHelpSessionsFrom,
   claudeProjectSlug,
   codexHelpSessionsFrom,
   listClaudeHelpSessions,
   listHelpPastSessions,
   normalizePromptTitle,
+  parseAntigravityTime,
   summarizeClaudeTranscript,
 } from "../helpPastSessions.js";
 import {
@@ -52,6 +55,9 @@ beforeEach(() => {
   fsHooks.opened.length = 0;
   fsHooks.beforeOpen = null;
 });
+
+// No Antigravity lane folder is listed in these, so agy's store is never read.
+const noAntigravity = async () => null;
 
 const A = "006fdfc0-67bf-4df0-ad82-48ebfe4df184";
 const B = "1ad2578c-b710-4302-90c1-b222c4c29aa2";
@@ -449,6 +455,7 @@ describe("listHelpPastSessions", () => {
   const NO_PATHS = {
     claude: "/nonexistent/help-sessions/x",
     codex: ["/nonexistent/help-sessions/x"],
+    antigravity: [],
   };
 
   it("reads Codex history from each of its directories and lists a conversation once", async () => {
@@ -470,8 +477,16 @@ describe("listHelpPastSessions", () => {
           }
     );
     const merged = await listHelpPastSessions(
-      { claude: "/nonexistent/help-sessions/h", codex: ["/sessions/h.codex", "/sessions/h"] },
-      { claudeProjectsRoot: "/nonexistent/projects", listCodexSessions }
+      {
+        claude: "/nonexistent/help-sessions/h",
+        codex: ["/sessions/h.codex", "/sessions/h"],
+        antigravity: [],
+      },
+      {
+        claudeProjectsRoot: "/nonexistent/projects",
+        readAntigravitySummaries: noAntigravity,
+        listCodexSessions,
+      }
     );
     expect(listCodexSessions.mock.calls.map(([cwd]) => cwd)).toEqual([
       "/sessions/h.codex",
@@ -489,9 +504,11 @@ describe("listHelpPastSessions", () => {
       {
         claude: "/nonexistent/help-sessions/h",
         codex: ["/sessions/h.codex", "/sessions/h", "/gone"],
+        antigravity: [],
       },
       {
         claudeProjectsRoot: "/nonexistent/projects",
+        readAntigravitySummaries: noAntigravity,
         listCodexSessions: async (cwd) => {
           if (cwd === "/gone") throw new Error("unreadable");
           return {
@@ -517,9 +534,14 @@ describe("listHelpPastSessions", () => {
       updatedAt: i,
     }));
     const merged = await listHelpPastSessions(
-      { claude: "/nonexistent/help-sessions/h", codex: ["/sessions/h.codex", "/sessions/h"] },
+      {
+        claude: "/nonexistent/help-sessions/h",
+        codex: ["/sessions/h.codex", "/sessions/h"],
+        antigravity: [],
+      },
       {
         claudeProjectsRoot: "/nonexistent/projects",
+        readAntigravitySummaries: noAntigravity,
         listCodexSessions: async (cwd) => ({
           status: "ok",
           sessions:
@@ -546,9 +568,10 @@ describe("listHelpPastSessions", () => {
       await utimes(path.join(slugDir, `${A}.jsonl`), when, when);
 
       const merged = await listHelpPastSessions(
-        { claude: sessionPath, codex: [sessionPath] },
+        { claude: sessionPath, codex: [sessionPath], antigravity: [] },
         {
           claudeProjectsRoot: path.join(root, "projects"),
+          readAntigravitySummaries: noAntigravity,
           listCodexSessions: async () => ({
             status: "ok",
             sessions: [
@@ -566,9 +589,10 @@ describe("listHelpPastSessions", () => {
       expect(merged.sessions.map((s) => s.sessionId)).toEqual(["newer", A, "older"]);
 
       const claudeOnly = await listHelpPastSessions(
-        { claude: sessionPath, codex: [sessionPath] },
+        { claude: sessionPath, codex: [sessionPath], antigravity: [] },
         {
           claudeProjectsRoot: path.join(root, "projects"),
+          readAntigravitySummaries: noAntigravity,
           listCodexSessions: () => Promise.reject(new Error("boom")),
         }
       );
@@ -598,9 +622,10 @@ describe("listHelpPastSessions", () => {
       }
       const list = () =>
         listHelpPastSessions(
-          { claude: sessionPath, codex: [] },
+          { claude: sessionPath, codex: [], antigravity: [] },
           {
             claudeProjectsRoot: path.join(root, "projects"),
+            readAntigravitySummaries: noAntigravity,
             listCodexSessions: async () => ({ status: "ok", sessions: [] }),
           }
         );
@@ -643,8 +668,12 @@ describe("listHelpPastSessions", () => {
         await mkdir(dir, { recursive: true });
         await writeFile(path.join(dir, `${A}.jsonl`), transcript(prompt("An old Claude talk")));
         const listCodexSessions = vi.fn(async () => codexPage(HELP_PAST_SESSIONS_LIMIT));
-        const paths = { claude: sessionPath, codex: ["/sessions/g.codex"] };
-        const deps = { claudeProjectsRoot: path.join(root, "projects"), listCodexSessions };
+        const paths = { claude: sessionPath, codex: ["/sessions/g.codex"], antigravity: [] };
+        const deps = {
+          claudeProjectsRoot: path.join(root, "projects"),
+          readAntigravitySummaries: noAntigravity,
+          listCodexSessions,
+        };
 
         const claudeOnly = await listHelpPastSessions(paths, deps, { agentId: "claude" });
         expect(claudeOnly.sessions.map((row) => [row.agentId, row.sessionId])).toEqual([
@@ -666,6 +695,7 @@ describe("listHelpPastSessions", () => {
         NO_PATHS,
         {
           claudeProjectsRoot: "/nonexistent/projects",
+          readAntigravitySummaries: noAntigravity,
           listCodexSessions: async () => codexPage(HELP_PAST_SESSIONS_LIMIT + 1),
         },
         { agentId: "codex", exclude: new Set([`T${HELP_PAST_SESSIONS_LIMIT}`, "t3"]) }
@@ -683,6 +713,7 @@ describe("listHelpPastSessions", () => {
         NO_PATHS,
         {
           claudeProjectsRoot: "/nonexistent/projects",
+          readAntigravitySummaries: noAntigravity,
           listCodexSessions: async () => {
             throw new Error("unreadable");
           },
@@ -696,6 +727,7 @@ describe("listHelpPastSessions", () => {
   it("orders equal times by identity so the list is stable", async () => {
     const merged = await listHelpPastSessions(NO_PATHS, {
       claudeProjectsRoot: "/nonexistent/projects",
+      readAntigravitySummaries: noAntigravity,
       listCodexSessions: async () => ({
         status: "ok",
         sessions: [
@@ -715,6 +747,7 @@ describe("listHelpPastSessions", () => {
     }));
     const merged = await listHelpPastSessions(NO_PATHS, {
       claudeProjectsRoot: "/nonexistent/projects",
+      readAntigravitySummaries: noAntigravity,
       listCodexSessions: async () => ({ status: "ok", sessions }),
     });
     expect(merged.sessions).toHaveLength(HELP_PAST_SESSIONS_LIMIT);
@@ -730,6 +763,7 @@ describe("listHelpPastSessions", () => {
     }));
     const merged = await listHelpPastSessions(NO_PATHS, {
       claudeProjectsRoot: "/nonexistent/projects",
+      readAntigravitySummaries: noAntigravity,
       listCodexSessions: async () => ({ status: "ok", sessions }),
     });
     expect(merged.sessions).toHaveLength(HELP_PAST_SESSIONS_LIMIT);
@@ -739,6 +773,7 @@ describe("listHelpPastSessions", () => {
   it("calls the list cut when Codex left older threads off its page, however few came back", async () => {
     const merged = await listHelpPastSessions(NO_PATHS, {
       claudeProjectsRoot: "/nonexistent/projects",
+      readAntigravitySummaries: noAntigravity,
       listCodexSessions: async () => ({
         status: "ok",
         sessions: [{ id: "t1", preview: "Question", updatedAt: 1 }],
@@ -759,9 +794,10 @@ describe("listHelpPastSessions", () => {
       await writeFile(path.join(slugDir, `${A}.jsonl`), transcript(prompt("Claude one")));
       for (const reason of ["timeout", "protocol-error"] as const) {
         const merged = await listHelpPastSessions(
-          { claude: sessionPath, codex: [`${sessionPath}.codex`, sessionPath] },
+          { claude: sessionPath, codex: [`${sessionPath}.codex`, sessionPath], antigravity: [] },
           {
             claudeProjectsRoot: path.join(root, "projects"),
+            readAntigravitySummaries: noAntigravity,
             listCodexSessions: async () => ({ status: "unavailable", reason }),
           }
         );
@@ -782,12 +818,13 @@ describe("listHelpPastSessions", () => {
       await mkdir(claudePath);
       const deps = {
         claudeProjectsRoot: path.join(root, "projects"),
+        readAntigravitySummaries: noAntigravity,
         listCodexSessions: async () => ({
           status: "unavailable" as const,
           reason: "cli-missing" as const,
         }),
       };
-      const paths = { claude: claudePath, codex: [codexPath, claudePath] };
+      const paths = { claude: claudePath, codex: [codexPath, claudePath], antigravity: [] };
 
       expect(await listHelpPastSessions(paths, deps)).toEqual({
         sessions: [],
@@ -811,9 +848,14 @@ describe("listHelpPastSessions", () => {
         await mkdir(path.join(locked, "h.codex"), { recursive: true });
         await chmod(locked, 0o000);
         const merged = await listHelpPastSessions(
-          { claude: path.join(locked, "h"), codex: [path.join(locked, "h.codex")] },
+          {
+            claude: path.join(locked, "h"),
+            codex: [path.join(locked, "h.codex")],
+            antigravity: [],
+          },
           {
             claudeProjectsRoot: path.join(root, "projects"),
+            readAntigravitySummaries: noAntigravity,
             listCodexSessions: async () => ({ status: "unavailable", reason: "cli-missing" }),
           }
         );
@@ -828,9 +870,10 @@ describe("listHelpPastSessions", () => {
   it("names Claude unreadable when its session path can't be resolved, and keeps Codex's rows", async () => {
     const merged = await listHelpPastSessions(
       // A NUL byte fails `realpath` with something other than "not there".
-      { claude: "/bad\0path", codex: ["/sessions/h.codex"] },
+      { claude: "/bad\0path", codex: ["/sessions/h.codex"], antigravity: [] },
       {
         claudeProjectsRoot: "/nonexistent/projects",
+        readAntigravitySummaries: noAntigravity,
         listCodexSessions: async () => ({
           status: "ok",
           sessions: [{ id: "t1", preview: "Codex one", updatedAt: 1 }],
@@ -843,9 +886,10 @@ describe("listHelpPastSessions", () => {
 
   it("names both stores when both fail", async () => {
     const merged = await listHelpPastSessions(
-      { claude: "/bad\0path", codex: ["/sessions/h.codex"] },
+      { claude: "/bad\0path", codex: ["/sessions/h.codex"], antigravity: [] },
       {
         claudeProjectsRoot: "/nonexistent/projects",
+        readAntigravitySummaries: noAntigravity,
         listCodexSessions: async () => ({ status: "unavailable", reason: "timeout" }),
       }
     );
@@ -859,9 +903,14 @@ describe("listHelpPastSessions", () => {
       updatedAt: i,
     }));
     const merged = await listHelpPastSessions(
-      { claude: "/nonexistent/help-sessions/h", codex: ["/sessions/h.codex", "/sessions/h"] },
+      {
+        claude: "/nonexistent/help-sessions/h",
+        codex: ["/sessions/h.codex", "/sessions/h"],
+        antigravity: [],
+      },
       {
         claudeProjectsRoot: "/nonexistent/projects",
+        readAntigravitySummaries: noAntigravity,
         listCodexSessions: async () => ({ status: "ok", sessions: page }),
       }
     );
@@ -871,9 +920,14 @@ describe("listHelpPastSessions", () => {
 
   it("keeps a cut legacy page's news when Codex's own directory failed", async () => {
     const merged = await listHelpPastSessions(
-      { claude: "/nonexistent/help-sessions/h", codex: ["/sessions/h.codex", "/sessions/h"] },
+      {
+        claude: "/nonexistent/help-sessions/h",
+        codex: ["/sessions/h.codex", "/sessions/h"],
+        antigravity: [],
+      },
       {
         claudeProjectsRoot: "/nonexistent/projects",
+        readAntigravitySummaries: noAntigravity,
         listCodexSessions: async (cwd) =>
           cwd === "/sessions/h.codex"
             ? { status: "unavailable", reason: "timeout" }
@@ -888,6 +942,160 @@ describe("listHelpPastSessions", () => {
       sessions: [expect.objectContaining({ sessionId: "legacy" })],
       unreadable: ["codex"],
       truncated: true,
+    });
+  });
+});
+
+describe("Antigravity past sessions (#18327)", () => {
+  const uris = (...folders: string[]) =>
+    JSON.stringify(folders.map((folder) => pathToFileURL(folder).href));
+
+  it("reads agy's UTC times to the millisecond", () => {
+    expect(parseAntigravityTime("2026-12-03 18:43:20.934033+00:00")).toBe(
+      Date.UTC(2026, 11, 3, 18, 43, 20, 934)
+    );
+    expect(parseAntigravityTime("2026-12-03 20:43:20+02:00")).toBe(
+      Date.UTC(2026, 11, 3, 18, 43, 20)
+    );
+    expect(parseAntigravityTime("yesterday")).toBeNull();
+    expect(parseAntigravityTime(42)).toBeNull();
+  });
+
+  it("keeps only top-level conversations that started in one of the lane folders", () => {
+    const lane5 = "/data/help-sessions/has space ü%#.antigravity.5";
+    const rows = antigravityHelpSessionsFrom(
+      [
+        {
+          conversation_id: "in-lane",
+          title: "  Fix the build\nand more ",
+          last_modified_time: "2026-12-03 18:43:20.000+00:00",
+          workspace_uris: uris(lane5),
+        },
+        { conversation_id: "foreign", workspace_uris: uris("/work/other-repo") },
+        { conversation_id: "no-folder", workspace_uris: "[]" },
+        { conversation_id: "garbled", workspace_uris: "not json" },
+        {
+          conversation_id: "subagent",
+          parent_conversation_id: "in-lane",
+          workspace_uris: uris(lane5),
+        },
+        { conversation_id: "nested", nesting_depth: 1, workspace_uris: uris(lane5) },
+        { conversation_id: "bad id; rm", workspace_uris: uris(lane5) },
+        { conversation_id: "untitled", title: "", workspace_uris: uris("/elsewhere", lane5) },
+      ],
+      [lane5]
+    );
+    expect(rows).toEqual([
+      {
+        agentId: "antigravity",
+        sessionId: "in-lane",
+        title: "Fix the build",
+        updatedAt: Date.UTC(2026, 11, 3, 18, 43, 20),
+      },
+      {
+        agentId: "antigravity",
+        sessionId: "untitled",
+        title: "Untitled conversation",
+        updatedAt: 0,
+      },
+    ]);
+  });
+
+  describe("in a listing", () => {
+    let root: string;
+    let lanes: string[];
+    beforeEach(async () => {
+      root = await mkdtemp(path.join(os.tmpdir(), "help-past-agy-"));
+      lanes = [0, 1, 2].map((slot) => path.join(root, "help-sessions", `h.antigravity.${slot}`));
+    });
+    afterEach(async () => {
+      await rm(root, { recursive: true, force: true });
+    });
+    const paths = () => ({
+      claude: path.join(root, "help-sessions", "h"),
+      codex: [] as string[],
+      antigravity: lanes,
+    });
+
+    it("never opens agy's store for a project whose lanes never ran it", async () => {
+      const readAntigravitySummaries = vi.fn(async () => []);
+      const listed = await listHelpPastSessions(paths(), {
+        claudeProjectsRoot: path.join(root, "projects"),
+        listCodexSessions: async () => ({ status: "ok", sessions: [] }),
+        readAntigravitySummaries,
+      });
+      expect(readAntigravitySummaries).not.toHaveBeenCalled();
+      expect(listed).toEqual({ sessions: [], unreadable: [], truncated: false });
+    });
+
+    it("lists a conversation from any lane it began in, as agy recorded the folder", async () => {
+      await mkdir(lanes[0]!, { recursive: true });
+      await mkdir(lanes[2]!, { recursive: true });
+      const real0 = await realpath(lanes[0]!);
+      const real2 = await realpath(lanes[2]!);
+      const readAntigravitySummaries = vi.fn(async () => [
+        {
+          conversation_id: "older",
+          title: "Started in lane zero",
+          last_modified_time: "2026-12-03 10:00:00+00:00",
+          workspace_uris: uris(real0),
+        },
+        {
+          conversation_id: "newer",
+          title: "Started in lane two",
+          last_modified_time: "2026-12-03 11:00:00+00:00",
+          workspace_uris: uris(real2),
+        },
+        { conversation_id: "foreign", workspace_uris: uris(path.join(root, "elsewhere")) },
+      ]);
+      const listed = await listHelpPastSessions(paths(), {
+        claudeProjectsRoot: path.join(root, "projects"),
+        listCodexSessions: async () => ({ status: "ok", sessions: [] }),
+        readAntigravitySummaries,
+      });
+      expect(listed.sessions.map((row) => [row.agentId, row.sessionId])).toEqual([
+        ["antigravity", "newer"],
+        ["antigravity", "older"],
+      ]);
+      // Only lanes that exist are asked about, each by its folder name.
+      const [terms] = readAntigravitySummaries.mock.calls[0] as unknown as [string[]];
+      expect([...terms].sort()).toEqual(["h.antigravity.0", "h.antigravity.2"]);
+      expect(listed.unreadable).toEqual([]);
+    });
+
+    it("names Antigravity unreadable when its store fails, and keeps the other agents' rows", async () => {
+      await mkdir(lanes[1]!, { recursive: true });
+      const listed = await listHelpPastSessions(paths(), {
+        claudeProjectsRoot: path.join(root, "projects"),
+        listCodexSessions: async () => ({
+          status: "ok",
+          sessions: [{ id: "codex-1", preview: "A Codex talk", updatedAt: 1 }],
+        }),
+        readAntigravitySummaries: async () => {
+          throw new Error("locked");
+        },
+      });
+      expect(listed.unreadable).toEqual(["antigravity"]);
+    });
+
+    it("reads only agy when narrowed to it, and leaves out held conversations", async () => {
+      await mkdir(lanes[0]!, { recursive: true });
+      const listCodexSessions = vi.fn(async () => ({ status: "ok" as const, sessions: [] }));
+      const real0 = await realpath(lanes[0]!);
+      const listed = await listHelpPastSessions(
+        paths(),
+        {
+          claudeProjectsRoot: path.join(root, "projects"),
+          listCodexSessions,
+          readAntigravitySummaries: async () => [
+            { conversation_id: "held-ID", workspace_uris: uris(real0) },
+            { conversation_id: "free", workspace_uris: uris(real0) },
+          ],
+        },
+        { agentId: "antigravity", exclude: new Set(["HELD-id"]) }
+      );
+      expect(listed.sessions.map((row) => row.sessionId)).toEqual(["free"]);
+      expect(listCodexSessions).not.toHaveBeenCalled();
     });
   });
 });

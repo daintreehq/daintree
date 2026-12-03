@@ -3,6 +3,7 @@
 // Nothing here may import helpActions.ts at runtime.
 import type { ActionCallbacks } from "../actionTypes";
 import type { ActionContext } from "@shared/types/actions";
+import type { HelpPastSession } from "@shared/types/ipc/help";
 import { suppressSidebarResizes } from "@/lib/sidebarToggle";
 import { notify } from "@/lib/notify";
 import { currentHostId, getHostPlatformInfo, isRemoteWindow } from "@/hooks/useHostPlatform";
@@ -1157,7 +1158,7 @@ export const helpActionRuns = {
     ),
   "help.resumePastSession": async (args) => {
     const picked = readArgs<
-      { agentId: "claude" | "codex"; sessionId: string; slot?: number } | undefined
+      { agentId: HelpPastSession["agentId"]; sessionId: string; slot?: number } | undefined
     >(args);
     if (picked) return resumeHelpPastSession(picked);
     await ensureHelpPanelRuntime();

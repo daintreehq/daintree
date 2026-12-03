@@ -69,8 +69,12 @@ vi.mock("../HelpSessionService.js", () => ({
     laneCaptureInFlight: (_projectId: string, slot: number) => help.capturing.has(slot),
     getLaneCoordinator: () => null,
     setLaneCoordinator: async () => {},
-    getSessionPathForProject: (projectPath: string, agentId: string) =>
-      agentId === "claude" ? `${projectPath}#h` : `${projectPath}#h.${agentId}`,
+    getSessionPathForProject: (projectPath: string, agentId: string, slot = 0) =>
+      agentId === "claude"
+        ? `${projectPath}#h`
+        : agentId === "antigravity"
+          ? `${projectPath}#h.${agentId}.${slot}`
+          : `${projectPath}#h.${agentId}`,
     getLegacySessionPathForProject: (projectPath: string) => `${projectPath}#h`,
   },
 }));
@@ -158,6 +162,7 @@ describe("listGlobalAssistantPastSessions (#18169)", () => {
     expect(paths).toEqual({
       claude: `${globalFolder}#h`,
       codex: [`${globalFolder}#h.codex`, `${globalFolder}#h`],
+      antigravity: [`${globalFolder}#h.antigravity.0`, `${globalFolder}#h.antigravity.1`],
     });
     expect(options.agentId).toBe("claude");
     expect([...options.exclude].sort()).toEqual(["conv-b", "conv-other"]);
@@ -171,16 +176,30 @@ describe("listGlobalAssistantPastSessions (#18169)", () => {
   });
 
   it("lists nothing for an agent whose transcripts it can't read", async () => {
-    help.pointers.set(1, { agentId: "antigravity", agentSessionId: "kept" });
+    help.pointers.set(1, { agentId: "gemini", agentSessionId: "kept" });
     const result = await registry.listGlobalAssistantPastSessions(1);
     expect(result).toEqual({
       slot: 1,
-      agentId: "antigravity",
+      agentId: "gemini",
       sessions: [],
       unreadable: [],
       truncated: false,
     });
     expect(lister.listHelpPastSessions).not.toHaveBeenCalled();
+  });
+
+  it("reads Antigravity's history from both sessions' folders, less what either holds (#18327)", async () => {
+    help.pointers.set(1, { agentId: "antigravity", agentSessionId: "kept" });
+    const result = await registry.listGlobalAssistantPastSessions(1);
+    expect(result).toMatchObject({ slot: 1, agentId: "antigravity" });
+    const [paths, , options] = lister.listHelpPastSessions.mock.calls[0]!;
+    const globalFolder = path.join("/user-data", "global-assistant");
+    expect(paths.antigravity).toEqual([
+      `${globalFolder}#h.antigravity.0`,
+      `${globalFolder}#h.antigravity.1`,
+    ]);
+    expect(options.agentId).toBe("antigravity");
+    expect([...options.exclude]).toEqual(["kept"]);
   });
 
   it("lists nothing for a second session with no agent of its own", async () => {

@@ -7,6 +7,7 @@ import type { TourStatus } from "@/components/Tour/tourStatus";
 import { TOUR_OUTCOMES } from "@shared/utils/tourIds";
 import { MAX_ASSISTANT_SLOTS } from "@shared/config/assistantSlots";
 import { GLOBAL_ASSISTANT_SLOTS } from "@shared/config/globalAssistantSessions";
+import { HELP_PAST_SESSION_AGENT_IDS } from "@shared/types/ipc/help";
 import { AssistantHandoffPromptSchema } from "@shared/utils/assistantHandoff";
 import { suppressSidebarResizes } from "@/lib/sidebarToggle";
 import { useFocusStore } from "@/store/focusStore";
@@ -275,7 +276,7 @@ export function registerHelpActions(actions: ActionRegistry, callbacks: ActionCa
     keywords: ["assistant", "history", "conversation", "previous", "resume", "transcript"],
     argsSchema: z
       .object({
-        agentId: z.enum(["claude", "codex"]),
+        agentId: z.enum(HELP_PAST_SESSION_AGENT_IDS),
         sessionId: z.string().min(1),
         slot: z.number().int().optional(),
       })

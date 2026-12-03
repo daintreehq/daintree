@@ -22,6 +22,7 @@ import {
   type GlobalAssistantPhaseExpectation,
 } from "./GlobalAssistantService.js";
 import {
+  HELP_PAST_SESSION_AGENT_IDS,
   HELP_PAST_SESSIONS_LIMIT,
   type GlobalAssistantPastSessions,
   type GlobalAssistantState,
@@ -624,7 +625,7 @@ export async function stopGlobalAssistantSession(
 
 /** Agents whose transcripts the past-conversation lister reads (#13206). */
 function isListedAgent(agentId: string | null): agentId is HelpPastSession["agentId"] {
-  return agentId === "claude" || agentId === "codex";
+  return (HELP_PAST_SESSION_AGENT_IDS as readonly (string | null)[]).includes(agentId);
 }
 
 /**
@@ -688,11 +689,12 @@ export async function listGlobalAssistantPastSessions(
     return { slot, agentId, sessions: [], unreadable: [], truncated: false };
   }
   const exclude = heldGlobalConversations(agentId);
-  const [helpSessions, lister, claudeStore, codex] = await Promise.all([
+  const [helpSessions, lister, claudeStore, codex, agyStore] = await Promise.all([
     help(),
     import("./helpPastSessions.js"),
     import("./claude/ClaudeSessionStore.js"),
     import("./codex/CodexSubagentService.js"),
+    import("./antigravitySummaryStore.js"),
   ]);
   const projectPath = globalAssistantFolder();
   const codexPath = helpSessions.getSessionPathForProject(projectPath, "codex");
@@ -701,12 +703,17 @@ export async function listGlobalAssistantPastSessions(
     {
       claude: helpSessions.getSessionPathForProject(projectPath, "claude"),
       codex: codexPath === legacyPath ? [codexPath] : [codexPath, legacyPath],
+      // Both sessions' folders: agy reopens a conversation by id from either.
+      antigravity: GLOBAL_ASSISTANT_SLOTS.map((at) =>
+        helpSessions.getSessionPathForProject(projectPath, "antigravity", at)
+      ),
     },
     {
       claudeProjectsRoot:
         claudeStore.resolvePaneClaudeProjectsRoot() ?? lister.defaultClaudeProjectsRoot(),
       listCodexSessions: (cwd) =>
         codex.listCodexSessionsForCwd(cwd, undefined, HELP_PAST_SESSIONS_LIMIT + exclude.size),
+      readAntigravitySummaries: (terms) => agyStore.readAntigravitySummaries(terms),
     },
     { agentId, exclude }
   );
