@@ -7,6 +7,7 @@ import {
   getPermissionAutoArgs,
   isAgentTerminalBypassSupported,
   permissionArgsForLevel,
+  userPermissionArgs,
   resolveDangerousMode,
   resolveEffectivePermissionLevel,
   combineDangerousModes,
@@ -14,6 +15,7 @@ import {
   type DangerousMode,
   type PermissionLevel,
 } from "@shared/types";
+import { argsChooseOtherPermissionMode } from "@shared/types/agentSettings";
 import { useAgentSettingsStore } from "@/store/agentSettingsStore";
 import { sanitizePreset } from "@shared/utils/agentPresets";
 
@@ -130,9 +132,19 @@ export function useAgentScope({
   const effectiveLevel = selectedPreset
     ? levelOf(combineDangerousModes(agentMode, presetMode))
     : agentLevel;
-  const effectivePermissionArgs = permissionArgsForLevel(effectiveLevel, activeEntry, agentId).join(
-    " "
-  );
+  // A mode the launch's own args choose (`--mode plan`) replaces Auto's args.
+  const ownModeReplacesAuto =
+    effectiveLevel === "auto" &&
+    argsChooseOtherPermissionMode(
+      userPermissionArgs(
+        { customFlags: customFlagsOverride ?? agentDefaultCustomFlags },
+        selectedPreset?.args
+      ),
+      agentId
+    );
+  const effectivePermissionArgs = ownModeReplacesAuto
+    ? ""
+    : permissionArgsForLevel(effectiveLevel, activeEntry, agentId).join(" ");
 
   const isEditableScope = scopeKind === "default" || scopeKind === "custom";
   const customArgsValue =

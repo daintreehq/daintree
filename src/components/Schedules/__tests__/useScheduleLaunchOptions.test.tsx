@@ -202,4 +202,18 @@ describe("useScheduleLaunchOptions", () => {
       renderHook(() => useScheduleLaunchOptions("gemini", null)).result.current.stopsAtPrompts
     ).toBe(true);
   });
+
+  it("counts an Auto launch whose own args choose another mode as stopping (#18330)", () => {
+    const stops = (customFlags: string) => {
+      useAgentSettingsStore.setState({
+        settings: { agents: { antigravity: { dangerousMode: "auto", customFlags } } },
+      } as never);
+      return renderHook(() => useScheduleLaunchOptions("antigravity", null)).result.current
+        .stopsAtPrompts;
+    };
+    expect(stops("--mode plan")).toBe(true);
+    expect(stops("--mode=accept-edits")).toBe(true);
+    expect(stops("--mode auto")).toBe(false);
+    expect(stops("--model x")).toBe(false);
+  });
 });

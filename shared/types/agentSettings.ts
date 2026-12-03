@@ -685,6 +685,26 @@ export function userPermissionArgs(
 }
 
 /**
+ * Whether `args` (the user's own, {@link userPermissionArgs}) choose a mode
+ * other than Auto through the option of `agentId`'s Auto group, like
+ * `--mode plan`: an Auto launch then runs in that mode and adds no Auto args
+ * (#18330), so previews of an Auto launch shouldn't promise Auto for it.
+ */
+export function argsChooseOtherPermissionMode(
+  args: readonly string[],
+  agentId: string | undefined
+): boolean {
+  const autoArgs = getPermissionAutoArgs(agentId);
+  if (autoArgs.length !== 2) return false;
+  const [option, value] = autoArgs as [string, string];
+  const options = optionArgs(args);
+  return options.some((token, index) => {
+    if (token === option) return options[index + 1] !== value;
+    return token.startsWith(`${option}=`) && token !== `${option}=${value}`;
+  });
+}
+
+/**
  * The options of an argv list: what comes before a `--` terminator, after
  * which a token that looks like a flag is a positional argument.
  */

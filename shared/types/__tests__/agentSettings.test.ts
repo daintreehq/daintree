@@ -31,6 +31,7 @@ import {
   getDefaultDangerousArgs,
   getPluginBypassArgHistory,
   agentClipboardDirectory,
+  argsChooseOtherPermissionMode,
   getPermissionAutoArgs,
   permissionArgsForLevel,
   reconcilePermissionFlags,
@@ -3077,6 +3078,19 @@ describe("stripPermissionAutoArgs (#17435)", () => {
     expect(stripPermissionAutoArgs(`${path} --approve-for-me --search`, "codex")).toBe(
       `${path} --search`
     );
+  });
+
+  it("tells a launch that chooses another mode from one that chooses Auto (#18330)", () => {
+    const choose = (args: string[], agentId = "antigravity") =>
+      argsChooseOtherPermissionMode(args, agentId);
+    expect(choose(["--mode", "plan"])).toBe(true);
+    expect(choose(["--mode=accept-edits"])).toBe(true);
+    expect(choose(["--permission-mode", "plan"], "claude")).toBe(true);
+    expect(choose(["--mode", "auto"])).toBe(false);
+    expect(choose(["--mode=auto"])).toBe(false);
+    expect(choose(["--", "--mode", "plan"])).toBe(false);
+    expect(choose(["--model", "plan"])).toBe(false);
+    expect(choose(["--mode", "plan"], "codex")).toBe(false);
   });
 
   it("removes Antigravity's Auto mode and leaves its other modes", () => {

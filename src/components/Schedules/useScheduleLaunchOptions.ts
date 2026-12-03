@@ -10,7 +10,12 @@ import { useProjectPresetsStore } from "@/store/projectPresetsStore";
 import { useProjectStore } from "@/store/projectStore";
 import { useScratchStore } from "@/store/scratchStore";
 import { ownedProjectPresets, presetInventoryState } from "@/utils/presetInventory";
-import { getAgentSettingsEntry, permissionArgsForLevel } from "@shared/types/agentSettings";
+import {
+  argsChooseOtherPermissionMode,
+  getAgentSettingsEntry,
+  permissionArgsForLevel,
+  userPermissionArgs,
+} from "@shared/types/agentSettings";
 import type { AgentPreset } from "@shared/config/agentRegistry";
 
 export interface ScheduleLaunchOptions {
@@ -57,14 +62,23 @@ export function useScheduleLaunchOptions(
     const inventory = presetInventoryState(ccrInitialized, hydratedProjectId, scope);
     const status = savedPresetStatus(presetId ?? undefined, presets, inventory);
     const presetStatus = status === "missing" && !settings ? "loading" : status;
-    const stopsAtPrompts =
+    const level =
       settings && agentId && presetStatus !== "loading"
-        ? permissionArgsForLevel(
-            resolvePermissionLevel(agentId, entry, preset, settings.globalSkipPermissions ?? false),
-            entry,
-            agentId
-          ).length === 0
+        ? resolvePermissionLevel(agentId, entry, preset, settings.globalSkipPermissions ?? false)
         : null;
+    // A mode the launch's own args choose (`--mode plan`) replaces Auto's args.
+    const stopsAtPrompts =
+      level === null
+        ? null
+        : permissionArgsForLevel(level, entry, agentId).length === 0 ||
+          (level === "auto" &&
+            argsChooseOtherPermissionMode(
+              userPermissionArgs(
+                { customFlags: preset?.customFlags ?? entry.customFlags },
+                preset?.args
+              ),
+              agentId
+            ));
     return { presets, preset, presetStatus, stopsAtPrompts };
   }, [
     settings,
