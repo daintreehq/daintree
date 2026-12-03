@@ -131,6 +131,8 @@ export interface AssistantTerminalRecord {
   worktreeId?: string;
   lastOwnedPromptInput?: { owner: string; at: number };
   lastForeignPromptInputAt?: number;
+  /** Its run hasn't yet been seen at its own input row (#18014). */
+  promptUnseen?: boolean;
 }
 
 /**
@@ -384,7 +386,10 @@ function requireProjectScope(target: AssistantTarget): void {
   }
 }
 
-function busyMessage(verdict: Exclude<WakeGateVerdict, { kind: "ready" }>): string {
+function busyMessage(
+  verdict: Exclude<WakeGateVerdict, { kind: "ready" }>,
+  record?: AssistantTerminalRecord
+): string {
   switch (verdict.reason) {
     case "working":
       return "The assistant is mid-turn. Nothing was sent; send once it is waiting at its prompt.";
@@ -398,6 +403,10 @@ function busyMessage(verdict: Exclude<WakeGateVerdict, { kind: "ready" }>): stri
     case "no-agent":
       return "The assistant's agent isn't running. Nothing was sent.";
     case "not-at-prompt":
+      // Its state reads as a prompt, printed beside this, so say what is missing (#18315).
+      if (record?.promptUnseen === true && record.agentState === "waiting") {
+        return "The assistant hasn't been seen at its own input row since its run began. Nothing was sent; send once it has.";
+      }
       return "The assistant isn't waiting at its prompt. Nothing was sent; send once it is.";
   }
 }
@@ -799,7 +808,7 @@ export class AssistantTerminalControl {
         typedSinceSettle(record, inputOwnerOf(caller)) === "own-keys";
       throw new AssistantTargetError(
         ASSISTANT_TARGET_REFUSALS.busy,
-        `${ownKeys ? OWN_KEYS_HELD_MESSAGE : busyMessage(verdict)} (state: ${record.agentState ?? "unknown"}${
+        `${ownKeys ? OWN_KEYS_HELD_MESSAGE : busyMessage(verdict, record)} (state: ${record.agentState ?? "unknown"}${
           record.waitingReason ? `, ${record.waitingReason}` : ""
         })`
       );

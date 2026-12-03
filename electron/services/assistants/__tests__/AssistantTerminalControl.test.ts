@@ -393,6 +393,29 @@ describe("AssistantTerminalControl (#13496)", () => {
         control.submit(LOCAL, target, { command: "x", generation: 3, handback: true })
       ).rejects.toThrow(/state: working/);
     });
+
+    it.each(["prompt", "question"] as const)(
+      "says a run waiting at a %s it hasn't drawn yet is unseen, not elsewhere (#18315)",
+      async (waitingReason) => {
+        byTerminal("t-one")!.record = atPrompt({ promptUnseen: true, waitingReason });
+        const target = control.require(LOCAL, "t-one");
+        const refused = await control
+          .submit(LOCAL, target, { command: "x", generation: 3, handback: true })
+          .catch((error: unknown) => error as Error);
+        expect(refused).toMatchObject({ code: "ASSISTANT_BUSY" });
+        expect((refused as Error).message).toMatch(/hasn't been seen at its own input row/);
+        expect((refused as Error).message).not.toMatch(/isn't waiting at its prompt/);
+        expect(mocks.submit).not.toHaveBeenCalled();
+      }
+    );
+
+    it("keeps saying a mid-turn run isn't at its prompt when its run is unseen", async () => {
+      byTerminal("t-one")!.record = atPrompt({ promptUnseen: true, agentState: "idle" });
+      const target = control.require(LOCAL, "t-one");
+      await expect(
+        control.submit(LOCAL, target, { command: "x", generation: 3, handback: true })
+      ).rejects.toThrow(/isn't waiting at its prompt/);
+    });
   });
 
   describe("a send held for an assistant mid-turn (#16620)", () => {
