@@ -149,6 +149,8 @@ describe("untilAssistantReady with Antigravity (#18329)", () => {
       "",
       "⚠ agent executor error: generating and executing: connection reset by peer",
       "",
+      "⚠ agent executor error: generating and executing: context deadline expired",
+      "",
     ]);
     const { result, elapsed } = await run([dropped]);
     expect(result).toBe("ready");
@@ -183,6 +185,8 @@ describe("untilAssistantReady with Antigravity (#18329)", () => {
       elapsed: 0,
     });
     await expect(run([ruled(["  Ready.", ""])])).resolves.toEqual({ result: "ready", elapsed: 0 });
+    const ruleOnly = await run([ruled([])]);
+    expect(ruleOnly.elapsed).toBeGreaterThanOrEqual(GREETING_WAIT_MS);
   });
 
   it("never reads quoted failure or sign-in text in the transcript as agy's own", async () => {

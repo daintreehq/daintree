@@ -75,7 +75,7 @@ const AGY_SIGN_IN_KEYS = /^\s*↑\/↓ Navigate · enter Select\s*$/m;
  * connection) say nothing about whether the next turn can be answered.
  */
 const AGY_FAILURE =
-  /^⚠\s*agent executor error\b.*\b(?:API key|access token|OAuth|expired|UNAUTHENTICATED|PERMISSION_DENIED|RESOURCE_EXHAUSTED|Error (?:401|403|429)\b|quota|sign(?:ed)? in|log(?:ged)? ?in|credentials?)/i;
+  /^⚠\s*agent executor error\b.*\b(?:API key|access token|OAuth|(?:token|credentials?|key|session) (?:has |is )?expired|UNAUTHENTICATED|PERMISSION_DENIED|RESOURCE_EXHAUSTED|Error (?:401|403|429)\b|quota|sign(?:ed)? in|log(?:ged)? ?in|credentials?)/i;
 const GREETING_TEXT = HUB_STARTED_ASSISTANT_GREETING.replace(/\s+/g, "");
 
 /**
@@ -148,7 +148,8 @@ function antigravityGreetingAnswer(screen: string): "answered" | "failed" | null
   const blocks: { cli: boolean; failure: boolean; text: string }[] = [];
   for (const row of transcript) {
     const last = blocks.at(-1);
-    if (row.trim().length === 0) {
+    // A rule the model drew separates prose like a blank row, and is no answer itself.
+    if (row.trim().length === 0 || AGY_RULE.test(row)) {
       blocks.push({ cli: false, failure: false, text: "" });
     } else if (AGY_CLI_ROW.test(row) || !last || last.text === "") {
       const cli = AGY_CLI_ROW.test(row);
