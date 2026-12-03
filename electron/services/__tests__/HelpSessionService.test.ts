@@ -1004,6 +1004,41 @@ describe("HelpSessionService", () => {
         expect(codexAgents).toContain("`id-alpha`");
       });
 
+      it("spills the instructions first, then the table, when both are needed", async () => {
+        snapshot = withProjects([
+          "alpha",
+          ...Array.from({ length: 14 }, (_, i) => `a-project-with-a-long-name-${i}`),
+        ]);
+        install();
+        const input = { ...globalInput(), agentId: "antigravity", slot: 0 };
+        const bare = await service.provisionSession(input);
+        if (!bare) throw new Error("expected result");
+        const bareAgents = await fs.readFile(path.join(bare.sessionPath, "AGENTS.md"), "utf-8");
+        const padding = 23_000 - Buffer.byteLength(bareAgents, "utf8") + 100;
+        const template = path.join(helpFolder, "global", "AGENTS.md");
+        const original = await fs.readFile(template, "utf-8");
+        await fs.writeFile(template, `${original}\n${"x".repeat(padding)}\n`);
+        mockLoadAssistantUserConfig.mockResolvedValue(
+          emptyUserConfig({
+            instructions: [
+              {
+                scope: "global",
+                displayPath: "~/.daintree/assistant/instructions.md",
+                content: "Keep this rule. ".repeat(200),
+              },
+            ],
+          })
+        );
+
+        const result = await service.provisionSession(input);
+        if (!result) throw new Error("expected result");
+        const agents = await fs.readFile(path.join(result.sessionPath, "AGENTS.md"), "utf-8");
+        expect(Buffer.byteLength(agents, "utf8")).toBeLessThanOrEqual(23_000);
+        expect(agents).toMatch(/assistant-instructions-[0-9a-f]{12}\.md/);
+        expect(agents).not.toContain("`id-alpha`");
+        expect(agents).toContain("host-inventory.md");
+      });
+
       it("adds its resume hook beside the user's own hooks, once per provision", async () => {
         const hooks = {
           SessionStart: [{ matcher: "startup", hooks: [{ type: "command", command: "hello.sh" }] }],

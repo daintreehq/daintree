@@ -1580,13 +1580,15 @@ export class AssistantSessionFiles {
     prompts: PromptFiles,
     budgetBytes: number
   ): Promise<void> {
-    const markers = { start: HOST_INVENTORY_START, end: HOST_INVENTORY_END };
     const current = await prompts.read("AGENTS.md");
     if (current === null || Buffer.byteLength(current, "utf8") <= budgetBytes) return;
-    if (!current.includes(HOST_INVENTORY_START)) return;
-    await prompts.splice("AGENTS.md", markers, buildHostInventoryPointer());
-    const fitted = await prompts.read("AGENTS.md");
-    const size = Buffer.byteLength(fitted ?? "", "utf8");
+    if (current.includes(HOST_INVENTORY_START)) {
+      const markers = { start: HOST_INVENTORY_START, end: HOST_INVENTORY_END };
+      await prompts.splice("AGENTS.md", markers, buildHostInventoryPointer());
+    }
+    // Only Daintree's own prompt is left inline by now; the template ratchet
+    // keeps it in bounds, so this is a signal rather than a refusal.
+    const size = Buffer.byteLength((await prompts.read("AGENTS.md")) ?? "", "utf8");
     if (size > budgetBytes) {
       console.warn(
         `[HelpSessionService] ${path.join(sessionPath, "AGENTS.md")} is ${size} bytes, over its ${budgetBytes}-byte budget`
