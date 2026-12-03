@@ -1,4 +1,4 @@
-import { watch as fsWatch, type FSWatcher } from "fs";
+import { statSync, watch as fsWatch, type FSWatcher } from "fs";
 import { resolve as pathResolve } from "path";
 
 export type DirectoryChangeListener = (eventType: string, filename: string | Buffer | null) => void;
@@ -14,10 +14,11 @@ interface Subscriber {
 }
 
 interface DirectoryWatch {
-  readonly key: string;
   readonly watcher: FSWatcher;
   readonly subscribers: Set<Subscriber>;
   readonly pooled: boolean;
+  /** `dev:ino` of the directory when the handle opened; null when unknown. */
+  readonly identity: string | null;
   failed: boolean;
 }
 
@@ -28,9 +29,8 @@ interface DirectoryWatch {
  * fseventsd. A stuck fseventsd turns that wait into a hang the host's watchdog
  * kills it for (#18334). Opening never waits, so macOS handles are shared per
  * directory and, once nothing listens, parked open for the next watch of the
- * same directory instead of closed. FSEvents is path-based, so a parked handle
- * keeps reporting a directory that is removed and recreated. The cost is one
- * stream path per directory watched in the process's lifetime.
+ * same directory instead of closed. The cost is one stream path per directory
+ * watched in the process's lifetime.
  *
  * Elsewhere closing is a plain syscall, and inotify watches an inode, so a
  * handle whose directory was recreated would be dead: each lease owns its own
@@ -52,7 +52,15 @@ export function watchDirectory(
 ): DirectoryWatchLease {
   const pooled = process.platform === "darwin";
   const key = pathResolve(dir);
-  const entry = (pooled ? pool.get(key) : undefined) ?? openDirectoryWatch(dir, key, pooled);
+  let entry = pooled ? pool.get(key) : undefined;
+  // A pooled handle outlives its directory. Answer as `fs.watch` would: throw
+  // for a directory that's gone, and give a recreated one a handle of its own
+  // rather than trust a stream opened on its predecessor.
+  if (entry && identityOf(dir) !== entry.identity) {
+    pool.delete(key);
+    entry = undefined;
+  }
+  entry ??= openDirectoryWatch(dir, key, pooled);
   const subscriber: Subscriber = { onChange, onError };
   entry.subscribers.add(subscriber);
   let released = false;
@@ -70,11 +78,20 @@ function openDirectoryWatch(dir: string, key: string, pooled: boolean): Director
   // A listener may close its own or another lease mid-dispatch: iterate a copy,
   // and skip whoever left before their turn.
   const watcher = fsWatch(dir, { persistent: false }, (eventType, filename) => {
+    if (entry.failed) return;
     for (const subscriber of [...subscribers]) {
       if (subscribers.has(subscriber)) subscriber.onChange(eventType, filename);
     }
   });
-  const entry: DirectoryWatch = { key, watcher, subscribers, pooled, failed: false };
+  let identity: string | null = null;
+  if (pooled) {
+    try {
+      identity = identityOf(dir);
+    } catch {
+      // Unknown identity never matches, so the next watch opens afresh.
+    }
+  }
+  const entry: DirectoryWatch = { watcher, subscribers, pooled, identity, failed: false };
   watcher.on("error", (error: Error) => {
     // Node has already closed the handle by the time it reports an error.
     entry.failed = true;
@@ -85,6 +102,11 @@ function openDirectoryWatch(dir: string, key: string, pooled: boolean): Director
   });
   if (pooled) pool.set(key, entry);
   return entry;
+}
+
+function identityOf(dir: string): string {
+  const stat = statSync(dir);
+  return `${stat.dev}:${stat.ino}`;
 }
 
 function release(entry: DirectoryWatch, subscriber: Subscriber): void {

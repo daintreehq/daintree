@@ -10,9 +10,17 @@ interface FakeHandle {
   close: ReturnType<typeof vi.fn>;
 }
 
-const { handles } = vi.hoisted(() => ({ handles: [] as FakeHandle[] }));
+const { handles, identities } = vi.hoisted(() => ({
+  handles: [] as FakeHandle[],
+  identities: new Map<string, number>(),
+}));
 
 vi.mock("fs", () => ({
+  statSync: vi.fn((dir: string) => {
+    const ino = identities.get(dir);
+    if (ino === undefined) throw new Error(`ENOENT: no such file or directory, stat '${dir}'`);
+    return { dev: 1, ino };
+  }),
   watch: vi.fn((dir: string, _options: unknown, callback: ChangeCallback) => {
     let onError: ((error: Error) => void) | undefined;
     const handle: FakeHandle = {
@@ -44,6 +52,10 @@ describe("watchDirectory", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     handles.length = 0;
+    identities.clear();
+    for (const dir of ["/repo/.git", "/repo/.git/", "/repo/.git/logs", "C:\\repo\\.git"]) {
+      identities.set(dir, 1);
+    }
     _resetDirectoryWatchesForTesting();
   });
 
@@ -115,6 +127,36 @@ describe("watchDirectory", () => {
 
       expect(a).toHaveBeenCalledTimes(1);
       expect(b).not.toHaveBeenCalled();
+    });
+
+    it("refuses a parked directory that is gone, as fs.watch would", () => {
+      watchDirectory("/repo/.git", vi.fn()).close();
+      identities.delete("/repo/.git");
+
+      expect(() => watchDirectory("/repo/.git", vi.fn())).toThrow("ENOENT");
+      expect(handles).toHaveLength(1);
+    });
+
+    it("opens a fresh handle for a directory recreated since its handle opened", () => {
+      const stale = vi.fn();
+      watchDirectory("/repo/.git", stale);
+      identities.set("/repo/.git", 2);
+
+      const fresh = vi.fn();
+      watchDirectory("/repo/.git", fresh);
+      expect(handles).toHaveLength(2);
+      expect(handles[0]!.close).not.toHaveBeenCalled();
+
+      handles[1]!.emit("rename", "HEAD");
+      expect(fresh).toHaveBeenCalledTimes(1);
+      expect(stale).not.toHaveBeenCalled();
+
+      // The recreated directory's handle is the one later watches share.
+      const later = vi.fn();
+      watchDirectory("/repo/.git", later);
+      expect(handles).toHaveLength(2);
+      handles[1]!.emit("rename", "index");
+      expect(later).toHaveBeenCalledTimes(1);
     });
 
     it("drops a handle that errored, so the next watch opens a fresh one", () => {

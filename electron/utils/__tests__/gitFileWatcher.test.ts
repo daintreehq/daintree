@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { watch, type FSWatcher } from "fs";
+import { statSync, watch, type FSWatcher } from "fs";
 import { lstat, readFile, realpath } from "fs/promises";
 import { createRequire } from "node:module";
 import { join as pathJoin, resolve as pathResolve } from "path";
@@ -63,6 +63,7 @@ vi.mock("../parcelWatcherBackend.js", () => ({
 
 vi.mock("fs", () => ({
   watch: vi.fn(),
+  statSync: vi.fn(),
 }));
 
 vi.mock("fs/promises", () => ({
@@ -217,6 +218,9 @@ describe("GitFileWatcher", () => {
     // repo, and the precondition that makes check-ignore's answer trustworthy.
     vi.mocked(hasTrackedIgnoredPaths).mockResolvedValue(false);
     vi.mocked(watch).mockImplementation(() => createMockWatcher());
+    // The macOS directory-watch pool checks a reused directory is still the one
+    // its handle opened on: every directory exists and never changes identity.
+    vi.mocked(statSync).mockImplementation((() => ({ dev: 1, ino: 1 })) as never);
     // Default subscribe: resolve immediately so non-worktree tests don't hang
     subscribeMock.mockResolvedValue(createMockSubscription());
     // No hot directory exists by default, so the ignore list is the globs alone.
@@ -938,6 +942,37 @@ describe("GitFileWatcher", () => {
 
       expect(vi.mocked(watch).mock.calls.length).toBe(watchCalls);
       callbackFor(featureDir)?.("rename", "x");
+      await vi.advanceTimersByTimeAsync(150);
+      expect(onChange).toHaveBeenCalledTimes(1);
+    });
+
+    it("falls back to the nearest ancestor on macOS when a parked directory has since gone", async () => {
+      Object.defineProperty(process, "platform", { value: "darwin", configurable: true });
+      const forkDir = pathJoin(remotes, "fork");
+      const topicDir = pathJoin(forkDir, "topic");
+      const onChange = vi.fn();
+      const gitWatcher = new GitFileWatcher({
+        worktreePath: "/repo",
+        branch: "topic/x",
+        debounceMs: 150,
+        upstreamRef: "refs/remotes/fork/topic/x",
+        onChange,
+      });
+      await gitWatcher.start();
+      expect(handles.has(topicDir)).toBe(true);
+
+      // The upstream moves away, parking fork/topic, and a prune then removes it.
+      gitWatcher.setUpstreamRef("refs/remotes/origin/main");
+      vi.mocked(statSync).mockImplementation(((path: string) => {
+        if (path === topicDir) throw new Error("ENOENT: no such file or directory");
+        return { dev: 1, ino: 1 };
+      }) as unknown as typeof statSync);
+
+      gitWatcher.setUpstreamRef("refs/remotes/fork/topic/x");
+
+      const cb = callbackFor(forkDir);
+      expect(cb).toBeDefined();
+      cb?.("rename", "topic");
       await vi.advanceTimersByTimeAsync(150);
       expect(onChange).toHaveBeenCalledTimes(1);
     });
