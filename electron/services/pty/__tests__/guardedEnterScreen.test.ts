@@ -157,6 +157,13 @@ describe("showsSelectorAtEnter on Antigravity's dialogs (#18324)", () => {
     expect(showsSelectorAtEnter(await agyFrame(tall), "antigravity")).toBe(true);
   });
 
+  it("holds an Enter over a dialog whose wrapped option starts a row with a number", async () => {
+    const wrapped = AGY_DIALOGS.command.map((row) =>
+      row === "settings.json)" ? "9. artifacts)" : row
+    );
+    expect(showsSelectorAtEnter(await agyFrame(wrapped), "antigravity")).toBe(true);
+  });
+
   it("reads the dialogs by Antigravity's footer alone", async () => {
     for (const dialog of Object.values(AGY_DIALOGS)) {
       expect(showsSelectorAtEnter(await agyFrame(dialog), "codex")).toBe(false);

@@ -843,6 +843,29 @@ describe("Antigravity's `>`-highlighted dialogs (#18324)", () => {
     });
   });
 
+  it("reads a wrapped option whose text at the margin starts with a number", () => {
+    const wrapped = AGY_COMMAND.map((row) => (row === "settings.json)" ? "9. artifacts)" : row));
+    expect(list(wrapped)).toHaveLength(4);
+    expect(planChoice(wrapped.join("\n"), "No, cancel")).toMatchObject({
+      ok: true,
+      keys: ["Down", "Down", "Down", "Enter"],
+    });
+    expect(planChoice(wrapped.join("\n"), "Yes, and always allow for")).toMatchObject({
+      ok: true,
+      keys: ["Down", "Down", "Enter"],
+    });
+  });
+
+  it("never steps onto a wrapped option's numbered margin row", () => {
+    const screen = AGY_ASK_QUESTION.flatMap((row) =>
+      row === "  2. Vue" ? [`  2. ${"x".repeat(115)}`, "9. artifacts"] : [row]
+    );
+    expect(planChoice(screen.join("\n"), "Svelte")).toMatchObject({
+      ok: true,
+      keys: ["Down", "Down", "Enter"],
+    });
+  });
+
   it("counts rows, not numbers, when the numbers don't run one by one", () => {
     expect(planChoice(["> 1. Run this command", "  3. Cancel"].join("\n"), "Cancel")).toMatchObject(
       { ok: true, keys: ["Down", "Enter"] }

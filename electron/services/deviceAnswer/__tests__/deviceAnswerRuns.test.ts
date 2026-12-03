@@ -222,6 +222,10 @@ describe("listWaitingRuns", () => {
     const launched = await listFor({ launchAgentId: "antigravity" });
     expect(launched).toMatchObject({ choices: detected.choices, questionId: detected.questionId });
     expect(await listFor({ agentId: "claude" })).toMatchObject({ choices: [], questionId: null });
+    // The agent detected is the one on screen, whatever was launched.
+    expect(await listFor({ agentId: "claude", launchAgentId: "antigravity" })).toMatchObject({
+      choices: [],
+    });
   });
 
   it("lists nothing when the fleet has no snapshot yet", async () => {

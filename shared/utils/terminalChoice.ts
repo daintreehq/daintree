@@ -83,19 +83,21 @@ function unhighlighted(row: string): string {
 }
 
 /**
- * The options between the highlighted row and `target`, both numbered, when
- * every numbered row from one to the other counts on by one toward it; null
- * otherwise. A number out of turn, such as a command's continuation that
- * starts with one, means the numbers can't be trusted as positions.
+ * The options between the highlighted row and `target`, both numbered in
+ * the same column, when every row numbered in that column from one to the
+ * other counts on by one toward it; null otherwise. A number drawn elsewhere
+ * is wrapped or quoted text, and a number out of turn means the numbers
+ * can't be trusted as positions.
  */
 function numberedSteps(rows: (i: number) => string, cursor: number, target: number): number | null {
   const start = optionNumber(rows(cursor));
-  if (start === null || optionNumber(rows(target)) === null) return null;
+  const column = numberColumn(rows(cursor));
+  if (start === null || numberColumn(rows(target)) !== column) return null;
   const dir = target > cursor ? 1 : -1;
   let expected = start + dir;
   let steps = 0;
   for (let i = cursor + dir; i !== target + dir; i += dir) {
-    const n = optionNumber(rows(i));
+    const n = numberAt(rows(i), column);
     if (n === null) continue;
     if (n !== expected) return null;
     expected += dir;
@@ -228,6 +230,21 @@ function optionNumber(row: string): number | null {
   return match ? Number(match[1]) : null;
 }
 
+/** The column a numbered row's number starts in, past any highlight. */
+function numberColumn(row: string): number | null {
+  const match = NUMBERED_OPTION.exec(row);
+  return match ? match[0].indexOf(match[1]!) : null;
+}
+
+/**
+ * `row`'s option number when it is drawn in `column`, where the list's
+ * options are. A CLI that wraps a long option to the left margin (#18324) can
+ * start the wrapped text with a number, which is no option.
+ */
+function numberAt(row: string, column: number | null): number | null {
+  return numberColumn(row) === column ? optionNumber(row) : null;
+}
+
 /**
  * The numbered dialog the screen ends on, or null when the screen isn't
  * plainly asking one. Stricter than `planChoice` on purpose: it backs answers
@@ -338,7 +355,7 @@ function readFooteredList(
   let listEnd = footer;
   while (listEnd > 0 && lines[listEnd - 1]!.trim() === "") listEnd--;
   if (listEnd === 0) return null;
-  const list = readChoiceList(rawLines.slice(0, listEnd), false, HINTED_HIGHLIGHT);
+  const list = readChoiceList(rawLines.slice(0, listEnd), false, HINTED_HIGHLIGHT, true);
   if (list === null) return null;
   if (lines.slice(list.rows[list.cursor]!, listEnd).some((row) => row.trim() === "")) return null;
   // A quoted list marks every row; a dialog marks the one its cursor is on.
@@ -418,10 +435,16 @@ export function endsOnDrawnChoiceDialog(
   return named && block.length >= 2 && block.some((row) => HINTED_HIGHLIGHT_ROW.test(row));
 }
 
+/**
+ * With `aligned`, only rows numbered in the highlighted option's column are
+ * options; a list whose options can start anywhere (Codex draws the others
+ * left of the highlight) is read without it.
+ */
 function readChoiceList(
   rawLines: readonly string[],
   requireHint: boolean,
-  highlight: RegExp = DIALOG_HIGHLIGHT
+  highlight: RegExp = DIALOG_HIGHLIGHT,
+  aligned = false
 ): ChoiceList | null {
   const lines = rawLines.map(unframe);
   let cursor = -1;
@@ -440,10 +463,12 @@ function readChoiceList(
   for (let i = top; i <= bottom; i++) if (HORIZONTAL_RULE.test(lines[i]!)) return null;
 
   const cursorNumber = optionNumber(lines[cursor]!)!;
+  const column = numberColumn(lines[cursor]!);
+  const numbered = (row: string) => (aligned ? numberAt(row, column) : optionNumber(row));
   const rows = [cursor];
   let expected = cursorNumber - 1;
   for (let i = cursor - 1; i >= top && expected >= 0; i--) {
-    const n = optionNumber(lines[i]!);
+    const n = numbered(lines[i]!);
     if (n === null) continue;
     if (n !== expected) break;
     rows.unshift(i);
@@ -451,14 +476,14 @@ function readChoiceList(
   }
   expected = cursorNumber + 1;
   for (let i = cursor + 1; i <= bottom; i++) {
-    const n = optionNumber(lines[i]!);
+    const n = numbered(lines[i]!);
     if (n === null) continue;
     if (n !== expected) return null;
     rows.push(i);
     expected++;
   }
   for (let i = bottom + 1; i < lines.length; i++) {
-    if (optionNumber(lines[i]!) !== null) return null;
+    if (numbered(lines[i]!) !== null) return null;
   }
   if (rows.length < 2) return null;
 
