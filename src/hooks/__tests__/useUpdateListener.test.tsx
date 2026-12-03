@@ -83,6 +83,7 @@ const cleanupProgress = vi.fn();
 const cleanupDownloaded = vi.fn();
 const notifyDismissMock = vi.fn().mockResolvedValue(undefined);
 const openExternalMock = vi.fn<(url: string) => Promise<void>>().mockResolvedValue(undefined);
+const RELEASE_2_5_0_URL = "https://github.com/daintreehq/daintree/releases/tag/v2.5.0";
 
 type UpdateStage = { version: string; downloaded: boolean };
 
@@ -293,7 +294,8 @@ describe("useUpdateListener", () => {
     expect(window.electron.update.quitAndInstall).toHaveBeenCalledTimes(1);
   });
 
-  it("offers the changelog alongside the restart action", () => {
+  it("offers release notes for the downloaded version alongside the restart action", () => {
+    useNotificationHistoryStore.setState({ entries: [], unreadCount: 0 });
     renderHook(() => useUpdateListener());
 
     act(() => {
@@ -306,22 +308,48 @@ describe("useUpdateListener", () => {
 
     const patch = updateNotificationMock.mock.calls[0]![1];
     // Restart stays the single primary CTA in the singular `action` slot (asserted
-    // by the preceding test); the changelog link rides `actions[]`, which the
+    // by the preceding test); the release-notes link rides `actions[]`, which the
     // toaster renders to its left as muted secondary text.
     expect(patch.actions).toHaveLength(1);
 
     const notes = patch.actions![0]!;
-    expect(notes.label).toBe("View changelog");
+    expect(notes.label).toBe("View release notes");
     expect(notes.variant).toBe("secondary");
     // actionId + actionArgs are what keep the button alive in inbox history —
     // notify.ts drops actions that carry no actionId.
     expect(notes.actionId).toBe("system.openExternal");
-    // The site changelog is anchored by date, not version, so the link is the
-    // same page for every release.
-    expect(notes.actionArgs).toEqual({ url: "https://daintree.org/changelog" });
+    // The updater reports bare semver; the GitHub tag carries a leading `v`.
+    expect(notes.actionArgs).toEqual({ url: RELEASE_2_5_0_URL });
 
     notes.onClick();
-    expect(openExternalMock).toHaveBeenCalledWith("https://daintree.org/changelog");
+    expect(openExternalMock).toHaveBeenCalledWith(RELEASE_2_5_0_URL);
+
+    // The in-place patch bypasses notify(), so the inbox row is written
+    // directly and must carry the same link.
+    const ready = useNotificationHistoryStore
+      .getState()
+      .entries.find((e) => e.title === "Update ready");
+    expect(ready?.actions).toEqual([
+      expect.objectContaining({
+        label: "View release notes",
+        variant: "secondary",
+        actionId: "system.openExternal",
+        actionArgs: { url: RELEASE_2_5_0_URL },
+      }),
+    ]);
+  });
+
+  it("encodes the reported version as a single path segment of the release URL", () => {
+    renderHook(() => useUpdateListener());
+
+    act(() => {
+      capturedDownloaded!({ version: "2.5.0/../../x?y#z" });
+    });
+
+    const payload = notifyMock.mock.calls[0]![0];
+    expect(payload.actions![0]!.actionArgs).toEqual({
+      url: "https://github.com/daintreehq/daintree/releases/tag/v2.5.0%2F..%2F..%2Fx%3Fy%23z",
+    });
   });
 
   it("strips both update controls when progress lands on a ready toast", () => {
@@ -411,14 +439,14 @@ describe("useUpdateListener", () => {
         duration: 0,
         action: expect.objectContaining({ label: "Restart to update", dismissOnClick: false }),
         // The fresh-toast branch is the one that writes an inbox entry, so the
-        // changelog link has to ride this payload too — not just the
+        // release-notes link has to ride this payload too — not just the
         // in-place update path.
         actions: [
           expect.objectContaining({
-            label: "View changelog",
+            label: "View release notes",
             variant: "secondary",
             actionId: "system.openExternal",
-            actionArgs: { url: "https://daintree.org/changelog" },
+            actionArgs: { url: RELEASE_2_5_0_URL },
           }),
         ],
       })
@@ -607,8 +635,8 @@ describe("useUpdateListener", () => {
       capturedAvailable!({ version: "2.5.0" });
     });
     expect(notifyMock.mock.calls[0]![0]).toHaveProperty("action", undefined);
-    // Same reasoning for the changelog link: a stage regression must leave no
-    // stray control behind while a newer build downloads.
+    // Same reasoning for the release-notes link: left in place it would point
+    // at the superseded version's tag while a newer build downloads.
     expect(notifyMock.mock.calls[0]![0]).toHaveProperty("actions", undefined);
   });
 

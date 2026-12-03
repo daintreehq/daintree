@@ -11,7 +11,7 @@ import { safeFireAndForget } from "@/utils/safeFireAndForget";
 import { useDistributionStore } from "@/store/distributionStore";
 
 const UPDATE_CORRELATION_ID = "app-update";
-const CHANGELOG_URL = "https://daintree.org/changelog";
+const RELEASE_NOTES_BASE_URL = "https://github.com/daintreehq/daintree/releases/tag";
 
 /** The stage of the update the user is currently being told about. */
 type UpdateStage = { version: string; downloaded: boolean };
@@ -46,12 +46,18 @@ function restartAction(): NotificationAction {
   };
 }
 
-function changelogHistoryAction(): NotificationHistoryAction {
-  // Site-wide changelog, not a per-version page: daintree.org anchors its
-  // entries by date (#2026-09-07), which the updater's bare semver cannot
-  // resolve, so there is nothing version-specific to deep-link to.
+function releaseNotesUrl(version: string): string {
+  // `version` arrives as bare semver from the updater while GitHub tags carry a
+  // leading `v`. It is NOT pre-validated: AutoUpdaterService runs semver.valid
+  // only to gate the persisted pendingUpdateVersion and broadcasts the raw
+  // string, so encode it as a single path segment — a stray `/`, `?` or `#`
+  // would otherwise retarget the URL elsewhere on github.com.
+  return `${RELEASE_NOTES_BASE_URL}/v${encodeURIComponent(version)}`;
+}
+
+function releaseNotesHistoryAction(version: string): NotificationHistoryAction {
   return {
-    label: "View changelog",
+    label: "View release notes",
     // Secondary keeps "Restart to update" the single load-bearing CTA — this is
     // an informational escape hatch, not a competing decision.
     variant: "secondary",
@@ -59,17 +65,18 @@ function changelogHistoryAction(): NotificationHistoryAction {
     // inbox-history filter in notify.ts — actions without an actionId are
     // silently dropped, leaving history text with no way to act on it.
     actionId: "system.openExternal",
-    actionArgs: { url: CHANGELOG_URL },
+    actionArgs: { url: releaseNotesUrl(version) },
   };
 }
 
-function changelogAction(): NotificationAction {
+function releaseNotesAction(version: string): NotificationAction {
+  const url = releaseNotesUrl(version);
   return {
-    ...changelogHistoryAction(),
+    ...releaseNotesHistoryAction(version),
     onClick: () => {
-      const promise = window.electron?.system?.openExternal(CHANGELOG_URL);
+      const promise = window.electron?.system?.openExternal(url);
       if (promise) {
-        safeFireAndForget(promise, { context: "Open changelog" });
+        safeFireAndForget(promise, { context: "Open release notes" });
       }
     },
   };
@@ -96,8 +103,8 @@ function surfaceAvailable(version: string): void {
     // Explicit undefined: if a prior "Update ready" toast is live (stage
     // regression), clear its "Restart to update" action so the user does not
     // accidentally restart into a stale build while a newer one is still
-    // downloading. The "View changelog" link goes with it — it stays valid, but
-    // this stage is an announcement, not a control surface.
+    // downloading, and clear its "View release notes" link so it cannot point
+    // at the superseded version's tag.
     action: undefined,
     actions: undefined,
     // Forwarded to main only when the user explicitly closes the toast —
@@ -131,7 +138,7 @@ function surfaceDownloaded(version: string): void {
       // patched toast — the same gate notify() applies — so a stage change
       // nobody was there for stays unread instead of quietly clearing the badge.
       seenAsToast: !isScreenLocked() && (typeof document === "undefined" || document.hasFocus()),
-      actions: [changelogHistoryAction()],
+      actions: [releaseNotesHistoryAction(version)],
     });
     // Stage transition: clear the Available-stage onDismiss so dismissing the
     // "Update ready" toast does not start the 24h Available cooldown. The user
@@ -147,7 +154,7 @@ function surfaceDownloaded(version: string): void {
       onDismiss: undefined,
       progress: undefined,
       action: restartAction(),
-      actions: [changelogAction()],
+      actions: [releaseNotesAction(version)],
     });
     return;
   }
@@ -170,7 +177,7 @@ function surfaceDownloaded(version: string): void {
     supersedeKey: UPDATE_CORRELATION_ID,
     progress: undefined,
     action: restartAction(),
-    actions: [changelogAction()],
+    actions: [releaseNotesAction(version)],
   });
 }
 
@@ -248,13 +255,12 @@ export function useUpdateListener(suppressToasts = false): void {
         message: versionLine(knownVersion),
         progress: downloadProgress(knownVersion, info.percent),
         // A download in flight means there is nothing ready to install, so the
-        // restart button cannot be valid; the changelog link is dropped with it
-        // to keep the downloading toast a pure progress readout rather than a
-        // control surface. surfaceAvailable() normally clears both on the stage
-        // regression, but it routes through notify(), which drops the payload
-        // entirely while suppressed (quiet hours, blurred, rate-limited).
-        // Without this the previous version's controls ride along onto the
-        // downloading toast.
+        // restart button cannot be valid, and the release-notes link would name
+        // the superseded version's tag. surfaceAvailable() normally clears both
+        // on the stage regression, but it routes through notify(), which drops
+        // the payload entirely while suppressed (quiet hours, blurred,
+        // rate-limited). Without this the previous version's controls ride
+        // along onto the downloading toast.
         action: undefined,
         actions: undefined,
       });
