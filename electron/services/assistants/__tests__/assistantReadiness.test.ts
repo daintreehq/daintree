@@ -30,13 +30,13 @@ const agyScreen = (body: string[], footer = IDLE, banner = BANNER) =>
 
 const ANSWERED = agyScreen(["", "  I'm ready to take on work whenever you send it over.", ""]);
 const GENERATING = agyScreen(["⣷  Generating..."], BUSY);
-const BAD_KEY = agyScreen([
-  "",
+const BAD_KEY_ROWS = [
   "⚠ agent executor error: generating and executing: Error 400, Message: API key not valid. Please pass a valid API key.,",
   "Status: INVALID_ARGUMENT, Details: []",
   "Error ID: 3731103e-17d1-4d78-9363-12245d2f2515-1",
   "",
-]);
+];
+const BAD_KEY = agyScreen(["", ...BAD_KEY_ROWS]);
 const QUOTA = agyScreen([
   "",
   "⚠ agent executor error: generating and executing: Error 429, Message: Resource has been exhausted (e.g. check quota).,",
@@ -124,6 +124,19 @@ describe("untilAssistantReady with Antigravity (#18329)", () => {
 
   it("reports the login picker of a signed-out agy as the agent's error", async () => {
     await expect(run([SIGNED_OUT])).resolves.toEqual({ result: "agent-error", elapsed: 0 });
+    // The heading with no picker under it is not the picker.
+    const heading = SIGNED_OUT.replace("   ↑/↓ Navigate · enter Select", "");
+    await expect(run([heading])).resolves.toEqual({ result: "timed-out", elapsed: 45_000 });
+  });
+
+  it("reports an expired credential as the agent's error, the reason read across wrapped rows", async () => {
+    const expired = agyScreen([
+      "",
+      "⚠ agent executor error: generating and executing: Error 400, Message: The request could not be completed.,",
+      "Status: FAILED_PRECONDITION, Details: access token expired",
+      "",
+    ]);
+    await expect(run([expired])).resolves.toEqual({ result: "agent-error", elapsed: 0 });
   });
 
   it("ignores a not-signed-in banner above the greeting, and errors that aren't about access", async () => {
@@ -144,12 +157,55 @@ describe("untilAssistantReady with Antigravity (#18329)", () => {
 
   it("counts nothing under a greeting scrolled partly off the screen it reads", async () => {
     const clipped = [ECHO[1]!, "", "  I'm ready.", "", ...COMPOSER, IDLE].join("\n");
-    const { elapsed } = await run([clipped]);
-    expect(elapsed).toBeGreaterThanOrEqual(GREETING_WAIT_MS);
+    const { result, elapsed } = await run([clipped, ANSWERED]);
+    expect(result).toBe("ready");
+    expect(elapsed).toBe(READY_POLL_MS);
+  });
+
+  it("counts no answer while agy is busy, whatever the transcript shows (#18329 review)", async () => {
+    // Prose drawn while the turn still runs, over a transcript row that reads like a footer.
+    const streaming = agyScreen(["", "  I'm ready to take", "", "  context left"], BUSY);
+    const { elapsed } = await run([streaming, streaming, ANSWERED]);
+    expect(elapsed).toBe(2 * READY_POLL_MS);
+  });
+
+  it("counts nothing after a tool call as the answer", async () => {
+    const tool = agyScreen(["", "● Bash(ls -la) (ctrl+o to expand)", "", "  README.md", ""]);
+    const { result, elapsed } = await run([tool, tool, ANSWERED]);
+    expect(result).toBe("ready");
+    expect(elapsed).toBe(2 * READY_POLL_MS);
+  });
+
+  it("reads the whole transcript down to the composer, past a rule the model drew", async () => {
+    const ruled = (body: string[]) => agyScreen(["", "  ────────────────", "", ...body]);
+    await expect(run([ruled(BAD_KEY_ROWS)])).resolves.toEqual({
+      result: "agent-error",
+      elapsed: 0,
+    });
+    await expect(run([ruled(["  Ready.", ""])])).resolves.toEqual({ result: "ready", elapsed: 0 });
+  });
+
+  it("never reads quoted failure or sign-in text in the transcript as agy's own", async () => {
+    const quoted = agyScreen([
+      "",
+      "  Select login method:",
+      "   ↑/↓ Navigate · enter Select",
+      "  ⚠ agent executor error: generating and executing: Error 429, quota",
+      "",
+    ]);
+    await expect(run([quoted])).resolves.toEqual({ result: "ready", elapsed: 0 });
+  });
+
+  it("reads the greeting's latest whole echo, not a later quote of its start", async () => {
+    const quote = agyScreen(["", "  Ready.", "", "> Daintree started you, it says.", ""]);
+    await expect(run([quote])).resolves.toEqual({ result: "ready", elapsed: 0 });
   });
 
   it("is ready at its prompt with no answer to wait for when it started on work of its own", async () => {
-    await expect(run([agyScreen([""])], { greeted: false })).resolves.toEqual({
+    const ownWork = [...BANNER, "> Summarise yesterday's merged PRs.", ...COMPOSER, IDLE].join(
+      "\n"
+    );
+    await expect(run([ownWork], { greeted: false })).resolves.toEqual({
       result: "ready",
       elapsed: 0,
     });

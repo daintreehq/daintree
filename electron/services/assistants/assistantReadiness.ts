@@ -55,22 +55,27 @@ const CODEX_FAILURE =
 
 /**
  * agy draws its reply as plain indented prose, so its answer is read from what
- * lies between the whole echoed greeting and the composer's top rule; rows
- * opened by one of its own glyphs (a spinner, a thought, a tool call, a
- * warning) are the CLI's, not the model's, down to the next blank row.
+ * lies between the whole echoed greeting and its composer; rows opened by one
+ * of its own glyphs (a spinner, a thought, a tool call, a warning) are the
+ * CLI's, not the model's, down to the next blank row.
  */
 const AGY_CLI_ROW = /^\s*(?:[\u2801-\u28ff]|[▸▾●⚠✗])/;
+/** A tool call: what follows it may be the tool's output, whatever it looks like. */
+const AGY_TOOL_ROW = /^\s*●/;
 const AGY_RULE = /^\s*─{3,}\s*$/;
-/** agy's login picker, drawn in place of the session when it has no credentials. */
-const AGY_SIGN_IN = /^\s*Select login method:\s*$/m;
+const AGY_COMPOSER_ROW = /^>(?:\s|$)/;
+const AGY_IDLE_FOOTER = /^\? for shortcuts\b/;
+/** agy's login picker, which it draws on a screen of its own when it has no credentials. */
+const AGY_SIGN_IN_HEADING = /^\s*Select login method:\s*$/m;
+const AGY_SIGN_IN_KEYS = /^\s*↑\/↓ Navigate · enter Select\s*$/m;
 /**
- * agy's own report that a turn failed because the model refused it, read
- * with its wrapped rows joined: a bad or missing key, a refused account, or
- * quota. Other agent errors (a dropped connection) say nothing about whether
- * the next turn can be answered.
+ * agy's own report, at the left edge, that a turn failed because the model
+ * refused it, read with its wrapped rows joined: a bad, missing or expired
+ * credential, a refused account, or quota. Other agent errors (a dropped
+ * connection) say nothing about whether the next turn can be answered.
  */
 const AGY_FAILURE =
-  /^⚠\s*agent executor error\b.*\b(?:API key|UNAUTHENTICATED|PERMISSION_DENIED|RESOURCE_EXHAUSTED|Error (?:401|403|429)\b|quota|sign(?:ed)? in|log(?:ged)? ?in|credentials?)/i;
+  /^⚠\s*agent executor error\b.*\b(?:API key|access token|OAuth|expired|UNAUTHENTICATED|PERMISSION_DENIED|RESOURCE_EXHAUSTED|Error (?:401|403|429)\b|quota|sign(?:ed)? in|log(?:ged)? ?in|credentials?)/i;
 const GREETING_TEXT = HUB_STARTED_ASSISTANT_GREETING.replace(/\s+/g, "");
 
 /**
@@ -119,39 +124,58 @@ function greetingAnswer(screen: string, agentId: string): "answered" | "failed" 
  * The same for agy. Its echoed greeting wraps onto indented rows that look
  * just like its answer, so the whole greeting has to be on screen before
  * anything under it counts, and failures are read before answers. A banner
- * above the greeting ("You are currently not signed in.") never counts.
+ * above the greeting ("You are currently not signed in.") never counts, and an
+ * answer counts only once agy is idle at its composer again.
  */
 function antigravityGreetingAnswer(screen: string): "answered" | "failed" | null {
-  if (AGY_SIGN_IN.test(screen)) return "failed";
   const rows = screen.split("\n");
-  let start = -1;
-  for (let index = rows.length - 1; index >= 0 && start < 0; index--) {
-    if (GREETING_ROW.test(rows[index]!)) start = index;
+  const start = antigravityEcho(rows);
+  if (start === null) {
+    const signIn = AGY_SIGN_IN_HEADING.test(screen) && AGY_SIGN_IN_KEYS.test(screen);
+    return signIn && !rows.some((row) => GREETING_ROW.test(row)) ? "failed" : null;
   }
-  if (start < 0) return null;
-  let echoed = "";
-  let end = start;
-  for (; end < rows.length && echoed.length < GREETING_TEXT.length; end++) {
-    const row = end === start ? rows[end]!.replace(/^\s*[❯›>]/, "") : rows[end]!;
-    echoed += row.replace(/\s+/g, "");
-  }
-  if (!echoed.startsWith(GREETING_TEXT)) return null;
-  const blocks: { cli: boolean; text: string }[] = [];
-  for (const row of rows.slice(end)) {
-    if (AGY_RULE.test(row)) break;
-    if (row.trim().length === 0) {
-      blocks.push({ cli: false, text: "" });
-      continue;
+  let composer = -1;
+  for (let index = rows.length - 3; index >= start.end && composer < 0; index--) {
+    if (
+      AGY_RULE.test(rows[index]!) &&
+      AGY_COMPOSER_ROW.test(rows[index + 1]!) &&
+      AGY_RULE.test(rows[index + 2]!)
+    ) {
+      composer = index;
     }
+  }
+  const transcript = rows.slice(start.end, composer < 0 ? rows.length : composer);
+  const blocks: { cli: boolean; failure: boolean; text: string }[] = [];
+  for (const row of transcript) {
     const last = blocks.at(-1);
-    if (AGY_CLI_ROW.test(row) || !last || last.text === "") {
-      blocks.push({ cli: AGY_CLI_ROW.test(row), text: row.trim() });
+    if (row.trim().length === 0) {
+      blocks.push({ cli: false, failure: false, text: "" });
+    } else if (AGY_CLI_ROW.test(row) || !last || last.text === "") {
+      const cli = AGY_CLI_ROW.test(row);
+      blocks.push({ cli, failure: cli && row.startsWith("⚠"), text: row.trim() });
     } else {
       last.text += ` ${row.trim()}`;
     }
   }
-  if (blocks.some((block) => block.cli && AGY_FAILURE.test(block.text))) return "failed";
+  if (blocks.some((block) => block.failure && AGY_FAILURE.test(block.text))) return "failed";
+  if (composer < 0 || transcript.some((row) => AGY_TOOL_ROW.test(row))) return null;
+  const footer = rows.slice(composer + 3).find((row) => row.trim().length > 0);
+  if (!footer || !AGY_IDLE_FOOTER.test(footer)) return null;
   return blocks.some((block) => !block.cli && block.text !== "") ? "answered" : null;
+}
+
+/** Where agy's echo of the greeting starts and ends: the latest one that is the whole greeting. */
+function antigravityEcho(rows: string[]): { end: number } | null {
+  for (let start = rows.length - 1; start >= 0; start--) {
+    if (!GREETING_ROW.test(rows[start]!)) continue;
+    let echoed = rows[start]!.replace(/^\s*[❯›>]/, "").replace(/\s+/g, "");
+    let end = start + 1;
+    for (; end < rows.length && echoed.length < GREETING_TEXT.length; end++) {
+      echoed += rows[end]!.replace(/\s+/g, "");
+    }
+    if (echoed === GREETING_TEXT) return { end };
+  }
+  return null;
 }
 
 export type AssistantReadiness = "ready" | "timed-out" | "agent-error" | "consent-withdrawn";
