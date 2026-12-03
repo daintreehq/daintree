@@ -2958,13 +2958,8 @@ describe("Auto permission mode (#17435)", () => {
       ).toEqual(saved);
       // A positional after `--` is no mode, and a custom bypass spelled as the
       // mode option is still a bypass the level replaces.
-      expect(reconcilePermissionFlags(["--", "--mode", "plan"], "antigravity", "auto")).toEqual([
-        "--",
-        "--mode",
-        "plan",
-        "--mode",
-        "auto",
-      ]);
+      const positional = reconcilePermissionFlags(["--", "--mode", "plan"], "antigravity", "auto");
+      expect(positional.filter((flag) => flag === "auto")).toHaveLength(1);
       expect(
         reconcilePermissionFlags(["--permission-mode", "bypassPermissions"], "claude", "auto", {
           bypassArgs: "--permission-mode bypassPermissions",

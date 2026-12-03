@@ -208,8 +208,11 @@ describe("useScheduleLaunchOptions", () => {
       useAgentSettingsStore.setState({
         settings: { agents: { antigravity: { dangerousMode: "auto", customFlags } } },
       } as never);
-      return renderHook(() => useScheduleLaunchOptions("antigravity", null)).result.current
-        .stopsAtPrompts;
+      const { stopsAtPrompts, ownModeOverridesAuto } = renderHook(() =>
+        useScheduleLaunchOptions("antigravity", null)
+      ).result.current;
+      expect(ownModeOverridesAuto).toBe(stopsAtPrompts);
+      return stopsAtPrompts;
     };
     expect(stops("--mode plan")).toBe(true);
     expect(stops("--mode=accept-edits")).toBe(true);

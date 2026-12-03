@@ -35,6 +35,12 @@ export interface ScheduleLaunchOptions {
    * chosen preset have loaded.
    */
   stopsAtPrompts: boolean | null;
+  /**
+   * True when Auto is chosen but the launch's own args pick another mode
+   * (`--mode plan`), which replaces it (#18330): the fix is in those args, not
+   * the permission setting.
+   */
+  ownModeOverridesAuto: boolean;
 }
 
 export function useScheduleLaunchOptions(
@@ -66,20 +72,17 @@ export function useScheduleLaunchOptions(
       settings && agentId && presetStatus !== "loading"
         ? resolvePermissionLevel(agentId, entry, preset, settings.globalSkipPermissions ?? false)
         : null;
-    // A mode the launch's own args choose (`--mode plan`) replaces Auto's args.
+    const ownModeOverridesAuto =
+      level === "auto" &&
+      argsChooseOtherPermissionMode(
+        userPermissionArgs({ customFlags: preset?.customFlags ?? entry.customFlags }, preset?.args),
+        agentId
+      );
     const stopsAtPrompts =
       level === null
         ? null
-        : permissionArgsForLevel(level, entry, agentId).length === 0 ||
-          (level === "auto" &&
-            argsChooseOtherPermissionMode(
-              userPermissionArgs(
-                { customFlags: preset?.customFlags ?? entry.customFlags },
-                preset?.args
-              ),
-              agentId
-            ));
-    return { presets, preset, presetStatus, stopsAtPrompts };
+        : permissionArgsForLevel(level, entry, agentId).length === 0 || ownModeOverridesAuto;
+    return { presets, preset, presetStatus, stopsAtPrompts, ownModeOverridesAuto };
   }, [
     settings,
     agentId,
