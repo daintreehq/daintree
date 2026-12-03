@@ -30,6 +30,8 @@ vi.mock("../../../services/claude/ClaudeSessionStore.js", () => ({
 vi.mock("../../../services/codex/CodexSubagentService.js", () => ({
   listCodexSessionsForCwd: vi.fn(),
 }));
+const agyStore = vi.hoisted(() => ({ readAntigravitySummaries: vi.fn() }));
+vi.mock("../../../services/antigravitySummaryStore.js", () => agyStore);
 // Both projects are real, so only the guard stands between a view and the other's history.
 vi.mock("../../../services/ProjectStore.js", () => {
   const projects = new Map([
@@ -82,6 +84,12 @@ describe("handleListPastSessions (#14984)", () => {
       },
       expect.objectContaining({ claudeProjectsRoot: "/home/.claude/projects" })
     );
+    // agy's history comes from its own store, asked about the lane folders' names.
+    const deps = lister.listHelpPastSessions.mock.calls[0]![1];
+    const read = { rows: [], more: false };
+    agyStore.readAntigravitySummaries.mockResolvedValue(read);
+    await expect(deps.readAntigravitySummaries(["h.antigravity.s0"])).resolves.toBe(read);
+    expect(agyStore.readAntigravitySummaries).toHaveBeenCalledWith(["h.antigravity.s0"]);
   });
 
   it("answers an unbound view the same way", async () => {

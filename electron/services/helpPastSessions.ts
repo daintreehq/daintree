@@ -9,7 +9,7 @@ import {
   type HelpPastSessionsListing,
 } from "../../shared/types/ipc/help.js";
 import type { CodexFolderSessionsResult } from "../../shared/types/ipc/agentSubagents.js";
-import type { AntigravitySummaryRow } from "./antigravitySummaryStore.js";
+import type { AntigravitySummaries, AntigravitySummaryRow } from "./antigravitySummaryStore.js";
 
 /**
  * Past assistant conversations for one project (#13206).
@@ -452,10 +452,10 @@ export function antigravityHelpSessionsFrom(
   for (const row of rows) {
     const sessionId = row.conversation_id;
     if (typeof sessionId !== "string" || !AGY_SESSION_ID.test(sessionId)) continue;
-    if (typeof row.parent_conversation_id === "string" && row.parent_conversation_id.trim()) {
-      continue;
-    }
-    if (typeof row.nesting_depth === "number" && row.nesting_depth > 0) continue;
+    // Any parent at all, in whatever type the store holds it, marks a subagent.
+    const parent = row.parent_conversation_id;
+    if (parent !== null && parent !== undefined && String(parent).trim() !== "") continue;
+    if (Number(row.nesting_depth ?? 0) > 0) continue;
     if (!workspaceFolders(row.workspace_uris).some((folder) => wanted.has(folderKey(folder)))) {
       continue;
     }
@@ -476,10 +476,10 @@ export interface ListHelpPastSessionsDeps {
   claudeProjectsRoot: string;
   listCodexSessions: (cwd: string) => Promise<CodexFolderSessionsResult>;
   /**
-   * agy's summary rows mentioning any of these folder names, null when agy
-   * keeps no store; throws when the store can't be read.
+   * agy's newest summary rows mentioning any of these folder names, null when
+   * agy keeps no store; throws when the store can't be read.
    */
-  readAntigravitySummaries: (terms: readonly string[]) => Promise<AntigravitySummaryRow[] | null>;
+  readAntigravitySummaries: (terms: readonly string[]) => Promise<AntigravitySummaries | null>;
 }
 
 /**
@@ -534,6 +534,7 @@ async function readCodexHelpSessions(
 interface AntigravityRead {
   sessions: HelpPastSession[];
   readable: boolean;
+  more: boolean;
 }
 
 async function readAntigravityHelpSessions(
@@ -552,14 +553,18 @@ async function readAntigravityHelpSessions(
       // Matched under the spelling main knows it by.
     }
   }
-  if (spellings.size === 0) return { sessions: [], readable: true };
+  if (spellings.size === 0) return { sessions: [], readable: true, more: false };
   const matchable = [...spellings];
   const terms = [...new Set(matchable.map((folder) => path.basename(folder)))];
   try {
-    const rows = await deps.readAntigravitySummaries(terms);
-    return { sessions: rows ? antigravityHelpSessionsFrom(rows, matchable) : [], readable: true };
+    const read = await deps.readAntigravitySummaries(terms);
+    return {
+      sessions: read ? antigravityHelpSessionsFrom(read.rows, matchable) : [],
+      readable: true,
+      more: read?.more === true,
+    };
   } catch {
-    return { sessions: [], readable: false };
+    return { sessions: [], readable: false, more: false };
   }
 }
 
@@ -586,7 +591,7 @@ export async function listHelpPastSessions(
   const readsAntigravity = options.agentId === undefined || options.agentId === "antigravity";
   const antigravityRead = readsAntigravity
     ? readAntigravityHelpSessions(paths.antigravity, deps)
-    : Promise.resolve<AntigravityRead>({ sessions: [], readable: true });
+    : Promise.resolve<AntigravityRead>({ sessions: [], readable: true, more: false });
   const [antigravity, claude, ...codexByPath] = await Promise.all([
     antigravityRead,
     // One row past the cap, and room for the rows left out: enough to know the
@@ -624,7 +629,11 @@ export async function listHelpPastSessions(
       )
       .slice(0, HELP_PAST_SESSIONS_LIMIT),
     unreadable,
-    // Codex hands back one page, so older threads past it are cut there.
-    truncated: merged.length > HELP_PAST_SESSIONS_LIMIT || codexByPath.some((read) => read.more),
+    // Codex hands back one page, and agy's store is read to a bound, so older
+    // conversations past either are cut there.
+    truncated:
+      merged.length > HELP_PAST_SESSIONS_LIMIT ||
+      codexByPath.some((read) => read.more) ||
+      antigravity.more,
   };
 }

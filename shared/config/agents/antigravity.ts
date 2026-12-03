@@ -249,6 +249,9 @@ export const config: AgentConfig = {
   resume: {
     kind: "session-id",
     args: (sessionId: string) => ["--conversation", sessionId],
+    // Launched from another folder, 1.5.23 reopens the conversation with its
+    // history (#18327), so a pane moved onto another worktree keeps it.
+    crossDirectoryResume: true,
     resumeLatestArgs: ["-c"],
     sessionIdPattern: "agy --conversation=([\\w-]+)",
     // A gated Ctrl-C instead of `/quit` (#18328), as Codex does (#11851). Typed

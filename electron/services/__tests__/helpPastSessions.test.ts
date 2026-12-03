@@ -28,6 +28,7 @@ import {
   HUB_STARTED_ASSISTANT_GREETING,
 } from "../../../shared/config/helpAssistantGreeting.js";
 import { HELP_PAST_SESSIONS_LIMIT } from "../../../shared/types/ipc/help.js";
+import type { AntigravitySummaryRow } from "../antigravitySummaryStore.js";
 
 // Pass-through, so a test can fix the order a folder lists in and see which
 // transcripts were opened.
@@ -949,12 +950,16 @@ describe("listHelpPastSessions", () => {
 describe("Antigravity past sessions (#18327)", () => {
   const uris = (...folders: string[]) =>
     JSON.stringify(folders.map((folder) => pathToFileURL(folder).href));
+  const summaries = (rows: AntigravitySummaryRow[], more = false) => ({ rows, more });
 
   it("reads agy's UTC times to the millisecond", () => {
     expect(parseAntigravityTime("2026-12-03 18:43:20.934033+00:00")).toBe(
       Date.UTC(2026, 11, 3, 18, 43, 20, 934)
     );
-    expect(parseAntigravityTime("2026-12-03 20:43:20+02:00")).toBe(
+    expect(parseAntigravityTime("2026-12-03 18:43:20.9+00:00")).toBe(
+      Date.UTC(2026, 11, 3, 18, 43, 20, 900)
+    );
+    expect(parseAntigravityTime("2026-12-03 20:43:20+0200")).toBe(
       Date.UTC(2026, 11, 3, 18, 43, 20)
     );
     expect(parseAntigravityTime("yesterday")).toBeNull();
@@ -962,7 +967,7 @@ describe("Antigravity past sessions (#18327)", () => {
   });
 
   it("keeps only top-level conversations that started in one of the lane folders", () => {
-    const lane5 = "/data/help-sessions/has space ü%#.antigravity.5";
+    const lane5 = "/data/help-sessions/has space ü%#.antigravity.s5";
     const rows = antigravityHelpSessionsFrom(
       [
         {
@@ -979,7 +984,13 @@ describe("Antigravity past sessions (#18327)", () => {
           parent_conversation_id: "in-lane",
           workspace_uris: uris(lane5),
         },
+        {
+          conversation_id: "blob-parent",
+          parent_conversation_id: Buffer.from("in-lane"),
+          workspace_uris: uris(lane5),
+        },
         { conversation_id: "nested", nesting_depth: 1, workspace_uris: uris(lane5) },
+        { conversation_id: "nested-text", nesting_depth: "2", workspace_uris: uris(lane5) },
         { conversation_id: "bad id; rm", workspace_uris: uris(lane5) },
         { conversation_id: "untitled", title: "", workspace_uris: uris("/elsewhere", lane5) },
       ],
@@ -1001,27 +1012,50 @@ describe("Antigravity past sessions (#18327)", () => {
     ]);
   });
 
+  it("lists a conversation agy reports twice once, at its newest", () => {
+    const lane = "/data/help-sessions/h.antigravity.s0";
+    const rows = antigravityHelpSessionsFrom(
+      [
+        {
+          conversation_id: "twice",
+          title: "Older copy",
+          last_modified_time: "2026-12-03 10:00:00+00:00",
+          workspace_uris: uris(lane),
+        },
+        {
+          conversation_id: "twice",
+          title: "Newer copy",
+          last_modified_time: "2026-12-03 11:00:00+00:00",
+          workspace_uris: uris(lane),
+        },
+      ],
+      [lane]
+    );
+    expect(rows.map((row) => row.title)).toEqual(["Newer copy"]);
+  });
+
   describe("in a listing", () => {
     let root: string;
     let lanes: string[];
     beforeEach(async () => {
       root = await mkdtemp(path.join(os.tmpdir(), "help-past-agy-"));
-      lanes = [0, 1, 2].map((slot) => path.join(root, "help-sessions", `h.antigravity.${slot}`));
+      lanes = [0, 1, 2].map((slot) => path.join(root, "help-sessions", `h.antigravity.s${slot}`));
     });
     afterEach(async () => {
       await rm(root, { recursive: true, force: true });
     });
-    const paths = () => ({
+    const paths = (codex: string[] = []) => ({
       claude: path.join(root, "help-sessions", "h"),
-      codex: [] as string[],
+      codex,
       antigravity: lanes,
     });
+    const noCodex = async () => ({ status: "ok" as const, sessions: [] });
 
     it("never opens agy's store for a project whose lanes never ran it", async () => {
-      const readAntigravitySummaries = vi.fn(async () => []);
+      const readAntigravitySummaries = vi.fn(async () => summaries([]));
       const listed = await listHelpPastSessions(paths(), {
         claudeProjectsRoot: path.join(root, "projects"),
-        listCodexSessions: async () => ({ status: "ok", sessions: [] }),
+        listCodexSessions: noCodex,
         readAntigravitySummaries,
       });
       expect(readAntigravitySummaries).not.toHaveBeenCalled();
@@ -1029,28 +1063,30 @@ describe("Antigravity past sessions (#18327)", () => {
     });
 
     it("lists a conversation from any lane it began in, as agy recorded the folder", async () => {
-      await mkdir(lanes[0]!, { recursive: true });
+      await mkdir(lanes[1]!, { recursive: true });
       await mkdir(lanes[2]!, { recursive: true });
-      const real0 = await realpath(lanes[0]!);
+      const real1 = await realpath(lanes[1]!);
       const real2 = await realpath(lanes[2]!);
-      const readAntigravitySummaries = vi.fn(async () => [
-        {
-          conversation_id: "older",
-          title: "Started in lane zero",
-          last_modified_time: "2026-12-03 10:00:00+00:00",
-          workspace_uris: uris(real0),
-        },
-        {
-          conversation_id: "newer",
-          title: "Started in lane two",
-          last_modified_time: "2026-12-03 11:00:00+00:00",
-          workspace_uris: uris(real2),
-        },
-        { conversation_id: "foreign", workspace_uris: uris(path.join(root, "elsewhere")) },
-      ]);
+      const readAntigravitySummaries = vi.fn(async () =>
+        summaries([
+          {
+            conversation_id: "older",
+            title: "Started in lane one",
+            last_modified_time: "2026-12-03 10:00:00+00:00",
+            workspace_uris: uris(real1),
+          },
+          {
+            conversation_id: "newer",
+            title: "Started in lane two",
+            last_modified_time: "2026-12-03 11:00:00+00:00",
+            workspace_uris: uris(real2),
+          },
+          { conversation_id: "foreign", workspace_uris: uris(path.join(root, "elsewhere")) },
+        ])
+      );
       const listed = await listHelpPastSessions(paths(), {
         claudeProjectsRoot: path.join(root, "projects"),
-        listCodexSessions: async () => ({ status: "ok", sessions: [] }),
+        listCodexSessions: noCodex,
         readAntigravitySummaries,
       });
       expect(listed.sessions.map((row) => [row.agentId, row.sessionId])).toEqual([
@@ -1059,13 +1095,26 @@ describe("Antigravity past sessions (#18327)", () => {
       ]);
       // Only lanes that exist are asked about, each by its folder name.
       const [terms] = readAntigravitySummaries.mock.calls[0] as unknown as [string[]];
-      expect([...terms].sort()).toEqual(["h.antigravity.0", "h.antigravity.2"]);
-      expect(listed.unreadable).toEqual([]);
+      expect([...terms].sort()).toEqual(["h.antigravity.s1", "h.antigravity.s2"]);
+      expect(listed).toMatchObject({ unreadable: [], truncated: false });
+    });
+
+    it("calls the list cut when agy's store had older rows past the ones read", async () => {
+      await mkdir(lanes[0]!, { recursive: true });
+      const real0 = await realpath(lanes[0]!);
+      const listed = await listHelpPastSessions(paths(), {
+        claudeProjectsRoot: path.join(root, "projects"),
+        listCodexSessions: noCodex,
+        readAntigravitySummaries: async () =>
+          summaries([{ conversation_id: "only", workspace_uris: uris(real0) }], true),
+      });
+      expect(listed.sessions.map((row) => row.sessionId)).toEqual(["only"]);
+      expect(listed.truncated).toBe(true);
     });
 
     it("names Antigravity unreadable when its store fails, and keeps the other agents' rows", async () => {
       await mkdir(lanes[1]!, { recursive: true });
-      const listed = await listHelpPastSessions(paths(), {
+      const listed = await listHelpPastSessions(paths([path.join(root, "h.codex")]), {
         claudeProjectsRoot: path.join(root, "projects"),
         listCodexSessions: async () => ({
           status: "ok",
@@ -1076,21 +1125,25 @@ describe("Antigravity past sessions (#18327)", () => {
         },
       });
       expect(listed.unreadable).toEqual(["antigravity"]);
+      expect(listed.sessions.map((row) => [row.agentId, row.sessionId])).toEqual([
+        ["codex", "codex-1"],
+      ]);
     });
 
     it("reads only agy when narrowed to it, and leaves out held conversations", async () => {
       await mkdir(lanes[0]!, { recursive: true });
-      const listCodexSessions = vi.fn(async () => ({ status: "ok" as const, sessions: [] }));
+      const listCodexSessions = vi.fn(noCodex);
       const real0 = await realpath(lanes[0]!);
       const listed = await listHelpPastSessions(
-        paths(),
+        paths([path.join(root, "h.codex")]),
         {
           claudeProjectsRoot: path.join(root, "projects"),
           listCodexSessions,
-          readAntigravitySummaries: async () => [
-            { conversation_id: "held-ID", workspace_uris: uris(real0) },
-            { conversation_id: "free", workspace_uris: uris(real0) },
-          ],
+          readAntigravitySummaries: async () =>
+            summaries([
+              { conversation_id: "held-ID", workspace_uris: uris(real0) },
+              { conversation_id: "free", workspace_uris: uris(real0) },
+            ]),
         },
         { agentId: "antigravity", exclude: new Set(["HELD-id"]) }
       );
