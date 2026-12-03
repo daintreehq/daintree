@@ -592,6 +592,14 @@ describe("global assistant prompts (#14546)", () => {
     ["global/AGENTS.md", readFileSync(path.join(root, "assistant/global/AGENTS.md"), "utf8")],
   ];
 
+  // #18323: agy stops reading a rule file at 24,000 bytes, and the session's
+  // addenda, inventory and user instructions are spliced in after this. Ratchet:
+  // ~1% above 15,178 B. Lower it, never raise it.
+  it("keeps global/AGENTS.md well inside agy's rule-file limit", () => {
+    const [, body] = GLOBAL.find(([name]) => name === "global/AGENTS.md");
+    expect(Buffer.byteLength(body, "utf8")).toBeLessThanOrEqual(15_300);
+  });
+
   it.each(GLOBAL)("%s carries the routing guidance and its eleven tools", (_name, body) => {
     for (const tool of [
       "assistant.list",
