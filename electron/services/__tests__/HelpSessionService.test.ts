@@ -972,7 +972,10 @@ describe("HelpSessionService", () => {
         const padding = 23_000 - Buffer.byteLength(bareAgents, "utf8") + 100;
         const template = path.join(helpFolder, "global", "AGENTS.md");
         const original = await fs.readFile(template, "utf-8");
-        await fs.writeFile(template, `${original}\n${"x".repeat(padding - 1)}GLOBAL_TAIL_SENTINEL\n`);
+        await fs.writeFile(
+          template,
+          `${original}\n${"x".repeat(padding - 1)}GLOBAL_TAIL_SENTINEL\n`
+        );
         const result = await service.provisionSession(input);
         if (!result) throw new Error("expected result");
 

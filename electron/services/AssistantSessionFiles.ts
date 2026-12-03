@@ -109,7 +109,9 @@ const AGENTS_MD_INLINE_BUDGET_BYTES = 31 * 1024;
 const ANTIGRAVITY_AGENTS_MD_BUDGET_BYTES = 23_000;
 
 function agentsMdBudgetBytes(agentId: string): number {
-  return agentId === "antigravity" ? ANTIGRAVITY_AGENTS_MD_BUDGET_BYTES : AGENTS_MD_INLINE_BUDGET_BYTES;
+  return agentId === "antigravity"
+    ? ANTIGRAVITY_AGENTS_MD_BUDGET_BYTES
+    : AGENTS_MD_INLINE_BUDGET_BYTES;
 }
 // Sidecars are named by content hash so a live lane's AGENTS.md pointer keeps
 // resolving to the text it was launched with while a sibling lane
@@ -900,7 +902,9 @@ export class AssistantSessionFiles {
             prompts,
             userConfig.instructions,
             (syncResult?.referenceFiles ?? 0) > 0,
-            launchKnowledge.filter((knowledge) => syncResult?.pluginContent.includes(knowledge.key)),
+            launchKnowledge.filter((knowledge) =>
+              syncResult?.pluginContent.includes(knowledge.key)
+            ),
             agentsMdBudget
           );
           await this.fitAgentsMdInventory(sessionPath, prompts, agentsMdBudget);
