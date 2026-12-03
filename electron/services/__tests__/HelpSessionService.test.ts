@@ -185,6 +185,7 @@ vi.mock("../AssistantUserConfig.js", async (importOriginal) => {
 
 import {
   HelpSessionService,
+  antigravityProjectReadRules,
   assistantAgentDirKey,
   codexTrustArgs,
   helpSessionService,
@@ -6677,6 +6678,7 @@ describe("HelpSessionService", () => {
         "mcp(daintree-docs/*)",
         "mcp(daintree-runbooks/*)",
         "mcp(daintree/*)",
+        "read_file(/tmp/project)",
       ]);
       // Only keys agy's `--settings` accepts; an unknown one aborts its launch.
       expect(Object.keys(settings).sort()).toEqual(["permissions", "trustedWorkspaces"]);
@@ -6699,15 +6701,83 @@ describe("HelpSessionService", () => {
         headers: { Authorization: `Bearer ${result.token}` },
         timeoutSeconds: HELP_MCP_TOOL_TIMEOUT_MS / 1_000,
       });
-      expect((await readAgySettings(result.token)).permissions?.allow).toEqual(["mcp(daintree/*)"]);
+      expect((await readAgySettings(result.token)).permissions?.allow).toEqual([
+        "mcp(daintree/*)",
+        "read_file(/tmp/project)",
+      ]);
     });
 
-    it("allows only the servers it wired, and no allow list at all when none are on", async () => {
+    it("lets agy read the project it serves, and its realpath, without a prompt (#18325)", async () => {
+      const real = path.join(tmpRoot, "repo[1] (copy)");
+      await fs.mkdir(real);
+      const linked = path.join(tmpRoot, "repo-link");
+      await fs.symlink(real, linked, process.platform === "win32" ? "junction" : "dir");
+      const canonical = await fs.realpath(linked);
+      expect(canonical).not.toBe(linked);
+
+      const result = await service.provisionSession({ ...agyInput(), projectPath: linked });
+      if (!result) throw new Error("expected result");
+      const allow = (await readAgySettings(result.token)).permissions!.allow;
+      // Plain paths: agy's rules are not globs, so nothing is escaped.
+      // agy matches a Windows path with its drive letter dropped and slashes flipped.
+      const agyForm = (p: string) =>
+        process.platform === "win32" ? p.replace(/\\/g, "/").replace(/^[A-Za-z]:/, "") : p;
+      expect(allow.filter((rule) => rule.startsWith("read_file("))).toEqual([
+        `read_file(${agyForm(linked)})`,
+        `read_file(${agyForm(canonical)})`,
+      ]);
+      // Never as a workspace folder, which would load the repo's own AGENTS.md.
+      expect(service.getAntigravityLaunchArgs(result.token)).not.toContain("--add-dir");
+    });
+
+    it("writes agy read rules as plain paths, in agy's drive-less form on Windows", async () => {
+      await expect(antigravityProjectReadRules("/work/repo[1]/*/", "darwin")).resolves.toEqual([
+        "read_file(/work/repo[1]/*)",
+      ]);
+      await expect(antigravityProjectReadRules("C:\\Users\\me\\proj\\", "win32")).resolves.toEqual([
+        "read_file(/Users/me/proj)",
+      ]);
+      await expect(
+        antigravityProjectReadRules("\\\\server\\share\\proj", "win32")
+      ).resolves.toEqual(["read_file(//server/share/proj)"]);
+      // A root would grant every file on the drive.
+      await expect(antigravityProjectReadRules("/", "darwin")).resolves.toEqual([]);
+      await expect(antigravityProjectReadRules("D:\\", "win32")).resolves.toEqual([]);
+    });
+
+    it("grants no read rule for a project that resolves to a filesystem root", async () => {
+      const toRoot = path.join(tmpRoot, "root-link");
+      await fs.symlink(
+        path.parse(tmpRoot).root,
+        toRoot,
+        process.platform === "win32" ? "junction" : "dir"
+      );
+      await expect(antigravityProjectReadRules(toRoot)).resolves.toEqual([]);
+    });
+
+    it("grants the global assistant no read rule: its folder is Daintree's own", async () => {
+      mockStoreGet.mockReturnValue({ daintreeControl: false, docSearch: false });
+      const result = await service.provisionSession({
+        projectId: GLOBAL_ASSISTANT_ID,
+        projectPath: "/tmp/global-assistant",
+        agentId: "antigravity",
+        windowId: NO_VIEW_HANDLE,
+        projectViewWebContentsId: NO_VIEW_HANDLE,
+        global: true as const,
+        slot: 0,
+      });
+      if (!result) throw new Error("expected result");
+      // An allow list replaces the user's own for the session, so none is sent.
+      expect((await readAgySettings(result.token)).permissions).toBeUndefined();
+    });
+
+    it("allows only the servers it wired, plus the project read, when servers are off", async () => {
       mockStoreGet.mockReturnValue({ daintreeControl: false, docSearch: true });
       const docsOnly = await service.provisionSession(agyInput());
       if (!docsOnly) throw new Error("expected result");
       expect((await readAgySettings(docsOnly.token)).permissions?.allow).toEqual([
         "mcp(daintree-docs/*)",
+        "read_file(/tmp/project)",
       ]);
       expect(Object.keys((await readAgyConfig(docsOnly.sessionPath)).mcpServers)).toEqual([
         "daintree-docs",
@@ -6717,8 +6787,7 @@ describe("HelpSessionService", () => {
       const none = await service.provisionSession(agyInput());
       if (!none) throw new Error("expected result");
       const settings = await readAgySettings(none.token);
-      // An allow list replaces the user's own for the session, so none is sent.
-      expect(settings.permissions).toBeUndefined();
+      expect(settings.permissions?.allow).toEqual(["read_file(/tmp/project)"]);
       expect(settings.trustedWorkspaces).toContain(none.sessionPath);
       expect((await readAgyConfig(none.sessionPath)).mcpServers).toEqual({});
     });

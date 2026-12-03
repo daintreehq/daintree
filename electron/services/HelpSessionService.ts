@@ -67,7 +67,11 @@ import {
   projectIdFromSlotKey,
 } from "../../shared/config/assistantSlots.js";
 
-export { codexTrustArgs, projectRuleRoots } from "./AssistantSessionFiles.js";
+export {
+  antigravityProjectReadRules,
+  codexTrustArgs,
+  projectRuleRoots,
+} from "./AssistantSessionFiles.js";
 export { HelpSessionError, type HelpSessionErrorCode } from "./helpSessionError.js";
 
 // Narrow type so the test suite (and any future caller) can satisfy this
