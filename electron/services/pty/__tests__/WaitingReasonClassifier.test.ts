@@ -2,11 +2,17 @@ import { describe, it, expect } from "vitest";
 import {
   classifyApprovalKind,
   classifyWaitingReason,
+  endsOnChoiceSelector,
+  endsOnDrawnSelector,
   endsOnWorkingDialog,
   hasRateLimitMessage,
   hasWorkingDialog,
 } from "../WaitingReasonClassifier.js";
 import { findEmptyComposerRow } from "../PromptDetector.js";
+import {
+  AGY_DIALOGS,
+  AGY_IDLE_AFTER_ANSWER,
+} from "../../../../shared/utils/__tests__/fixtures/antigravityDialogs.js";
 
 describe("classifyWaitingReason", () => {
   describe("prompt detection", () => {
@@ -1091,5 +1097,45 @@ describe("a CLI's folder-trust prompt (#18170)", () => {
       "   2. No",
     ];
     expect(classifyApprovalKind(scrolled, "claude")).toBeUndefined();
+  });
+});
+
+describe("Antigravity's `>`-highlighted dialogs (#18324)", () => {
+  const classify = (lines: string[], agentId?: string) =>
+    classifyWaitingReason(lines, false, undefined, undefined, agentId);
+
+  for (const [name, dialog] of Object.entries(AGY_DIALOGS)) {
+    it(`reads the ${name} dialog as an approval wait`, () => {
+      expect(classify([...dialog], "antigravity")).toBe("approval");
+    });
+
+    it(`sees the ${name} dialog as a selector, in the classifier's window and the whole viewport`, () => {
+      expect(endsOnChoiceSelector([...dialog], undefined, "antigravity")).toBe(true);
+      expect(endsOnDrawnSelector([...dialog], "antigravity")).toBe(true);
+    });
+
+    it(`sees the ${name} dialog through colour and blank rows under it`, () => {
+      const coloured = dialog.map((row) => (row.startsWith(">") ? `\x1b[94m${row}\x1b[39m` : row));
+      expect(classify([...coloured, "", ""], "antigravity")).toBe("approval");
+      expect(endsOnChoiceSelector([...coloured, "", ""], undefined, "antigravity")).toBe(true);
+    });
+  }
+
+  it("reads the idle screen after an answer as a prompt", () => {
+    expect(classify(AGY_IDLE_AFTER_ANSWER, "antigravity")).toBe("prompt");
+    expect(endsOnChoiceSelector(AGY_IDLE_AFTER_ANSWER, undefined, "antigravity")).toBe(false);
+    expect(endsOnDrawnSelector(AGY_IDLE_AFTER_ANSWER, "antigravity")).toBe(false);
+  });
+
+  it("reads a permission request cropped above its options as an approval wait", () => {
+    expect(
+      classify(["Command", "", "Requesting permission for:", "   rm -rf build"], "antigravity")
+    ).toBe("approval");
+  });
+
+  it("never reads the words quoted mid-sentence as an approval", () => {
+    expect(
+      classify(["agy shows Requesting permission for: before the command.", "", "> "], "claude")
+    ).toBe("prompt");
   });
 });

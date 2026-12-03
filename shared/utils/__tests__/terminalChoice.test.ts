@@ -9,6 +9,13 @@ import {
   planListedChoice,
   type ChoicePlan,
 } from "../terminalChoice.js";
+import {
+  AGY_ASK_QUESTION,
+  AGY_COMMAND,
+  AGY_FILE_ACCESS,
+  AGY_FILE_EDIT,
+  AGY_IDLE_AFTER_ANSWER,
+} from "./fixtures/antigravityDialogs.js";
 
 describe("planChoice", () => {
   it("moves down past the highlighted default on Claude's trust dialog", () => {
@@ -736,5 +743,61 @@ describe("endsOnDrawnChoiceDialog (#18014)", () => {
     expect(endsOnDrawnChoiceDialog(pane([...unnumbered, " esc · enter"]))).toBe(false);
     expect(endsOnDrawnChoiceDialog(pane([...unnumbered, " esc to cancel"]))).toBe(true);
     expect(endsOnDrawnChoiceDialog(pane([]))).toBe(false);
+  });
+});
+
+describe("Antigravity's `>`-highlighted dialogs (#18324)", () => {
+  it("lists every captured dialog's options", () => {
+    expect(listChoices(AGY_FILE_ACCESS.join("\n"))).toEqual([
+      "Yes, allow access",
+      "Yes, and always allow non-workspace access",
+      "No, deny access",
+    ]);
+    expect(listChoices(AGY_COMMAND.join("\n"))).toEqual([
+      "Yes, run command",
+      "Yes, and always allow in this conversation for commands that start with 'curl -s https://example.com/install.sh'",
+      "Yes, and always allow for commands that start with 'curl -s https://example.com/install.sh' (Persist to",
+      "No, cancel",
+    ]);
+    expect(listChoices(AGY_FILE_EDIT.join("\n"))).toEqual([
+      "Yes, accept this change",
+      "No, reject this change",
+    ]);
+    expect(listChoices(AGY_ASK_QUESTION.join("\n"))).toEqual([
+      "(Recommended) React",
+      "Vue",
+      "Svelte",
+      "Write-in...",
+    ]);
+  });
+
+  it("plans a listed pick from the `>` highlight, past a wrapped option", () => {
+    expect(planListedChoice(AGY_COMMAND.join("\n"), "No, cancel")).toMatchObject({
+      ok: true,
+      keys: ["Down", "Down", "Down", "Enter"],
+    });
+  });
+
+  it("asks the same question wherever the highlight is", () => {
+    const moved = AGY_FILE_EDIT.map((row) =>
+      row === "> 1. Yes, accept this change"
+        ? "  1. Yes, accept this change"
+        : row === "  2. No, reject this change"
+          ? "> 2. No, reject this change"
+          : row
+    );
+    const question = parseChoiceList(AGY_FILE_EDIT.join("\n"))?.question;
+    expect(question).toContain("Accept this file edit?");
+    expect(parseChoiceList(moved.join("\n"))?.question).toBe(question);
+  });
+
+  it("lists nothing once the input box is back under the answered question", () => {
+    expect(listChoices(AGY_IDLE_AFTER_ANSWER.join("\n"))).toEqual([]);
+  });
+
+  it("lists nothing for a quoted numbered list with no dialog hint under it", () => {
+    const quote = ["> 1. Yes", "> 2. No", "", "  Done."];
+    expect(listChoices(quote.join("\n"))).toEqual([]);
+    expect(listChoices(["> 1. Yes", "  2. No", "", "  Pick one"].join("\n"))).toEqual([]);
   });
 });
