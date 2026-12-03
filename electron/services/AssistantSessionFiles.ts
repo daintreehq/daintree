@@ -1676,7 +1676,9 @@ export class AssistantSessionFiles {
 
     let agentsBody = inline;
     let sidecarName: string | null = null;
-    if (inline !== null) {
+    // A block holding only the reference note is smaller than any pointer, and
+    // a pointer would claim instructions the user never wrote.
+    if (inline !== null && (instructions.length > 0 || plugins.length > 0)) {
       const current = await prompts.read("AGENTS.md");
       if (current === null) {
         throw new Error(`${path.join(sessionPath, "AGENTS.md")} is missing or unreadable`);

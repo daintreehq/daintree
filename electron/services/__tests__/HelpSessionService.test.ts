@@ -996,7 +996,8 @@ describe("HelpSessionService", () => {
 
         // The same snapshot fits the same way on a relaunch, so nothing is rewritten.
         await fs.utimes(agentsPath, 1_000, 1_000);
-        await service.provisionSession(input);
+        const relaunch = await service.provisionSession(input);
+        expect(relaunch?.sessionPath).toBe(result.sessionPath);
         expect((await fs.stat(agentsPath)).mtimeMs).toBe(1_000_000);
         expect(await fs.readFile(agentsPath, "utf-8")).toBe(agents);
 
@@ -1005,6 +1006,59 @@ describe("HelpSessionService", () => {
         if (!codex) throw new Error("expected result");
         const codexAgents = await fs.readFile(path.join(codex.sessionPath, "AGENTS.md"), "utf-8");
         expect(codexAgents).toContain("`id-alpha`");
+      });
+
+      it("keeps the table at exactly the budget and moves it one byte over", async () => {
+        snapshot = withProjects([
+          "alpha",
+          ...Array.from({ length: 14 }, (_, i) => `a-project-with-a-long-name-${i}`),
+        ]);
+        install();
+        const input = { ...globalInput(), agentId: "antigravity", slot: 0 };
+        const template = path.join(helpFolder, "global", "AGENTS.md");
+        const original = await fs.readFile(template, "utf-8");
+        // Multibyte padding, so a check on string length rather than bytes fails.
+        const pad = (bytes: number) => "é".repeat(Math.floor(bytes / 2)) + "x".repeat(bytes % 2);
+        const provisionWith = async (padBytes: number) => {
+          await fs.writeFile(template, `${original}\n${pad(padBytes)}\n`);
+          const result = await service.provisionSession(input);
+          if (!result) throw new Error("expected result");
+          return fs.readFile(path.join(result.sessionPath, "AGENTS.md"), "utf-8");
+        };
+        const unpadded = Buffer.byteLength(await provisionWith(0), "utf8");
+
+        const atBudget = await provisionWith(23_000 - unpadded);
+        expect(Buffer.byteLength(atBudget, "utf8")).toBe(23_000);
+        expect(atBudget).toContain("`id-alpha`");
+
+        const overBudget = await provisionWith(23_001 - unpadded);
+        expect(overBudget).not.toContain("`id-alpha`");
+        expect(overBudget).toContain("Read that file before your first host call");
+      });
+
+      it("keeps a reference-only note inline rather than pointing at a sidecar", async () => {
+        snapshot = withProjects([
+          "alpha",
+          ...Array.from({ length: 14 }, (_, i) => `a-project-with-a-long-name-${i}`),
+        ]);
+        install();
+        mockSyncAssistantContent.mockResolvedValue(cleanSyncResult({ referenceFiles: 2 }));
+        const input = { ...globalInput(), agentId: "antigravity", slot: 0 };
+        const bare = await service.provisionSession(input);
+        if (!bare) throw new Error("expected result");
+        const bareAgents = await fs.readFile(path.join(bare.sessionPath, "AGENTS.md"), "utf-8");
+        const padding = 23_000 - Buffer.byteLength(bareAgents, "utf8") + 100;
+        const template = path.join(helpFolder, "global", "AGENTS.md");
+        const original = await fs.readFile(template, "utf-8");
+        await fs.writeFile(template, `${original}\n${"x".repeat(padding)}\n`);
+
+        const result = await service.provisionSession(input);
+        if (!result) throw new Error("expected result");
+        const agents = await fs.readFile(path.join(result.sessionPath, "AGENTS.md"), "utf-8");
+        expect(agents).toContain("`reference/`");
+        expect(agents).not.toMatch(/assistant-instructions-[0-9a-f]{12}\.md/);
+        expect(agents).not.toContain("Instructions From the User");
+        expect(Buffer.byteLength(agents, "utf8")).toBeLessThanOrEqual(23_000);
       });
 
       it("spills the instructions first, then the table, when both are needed", async () => {
@@ -1027,7 +1081,8 @@ describe("HelpSessionService", () => {
               {
                 scope: "global",
                 displayPath: "~/.daintree/assistant/instructions.md",
-                content: "Keep this rule. ".repeat(200),
+                // Small enough to fit inline had the table moved out first.
+                content: `${"Keep this rule. ".repeat(30)}FIRST_SPILL_SENTINEL`,
               },
             ],
           })
@@ -1037,9 +1092,14 @@ describe("HelpSessionService", () => {
         if (!result) throw new Error("expected result");
         const agents = await fs.readFile(path.join(result.sessionPath, "AGENTS.md"), "utf-8");
         expect(Buffer.byteLength(agents, "utf8")).toBeLessThanOrEqual(23_000);
-        expect(agents).toMatch(/assistant-instructions-[0-9a-f]{12}\.md/);
+        expect(agents).not.toContain("FIRST_SPILL_SENTINEL");
         expect(agents).not.toContain("`id-alpha`");
-        expect(agents).toContain("host-inventory.md");
+        expect(agents).toContain("Read that file before your first host call");
+        const sidecarName = agents.match(/assistant-instructions-[0-9a-f]{12}\.md/)?.[0];
+        if (!sidecarName) throw new Error("expected a sidecar pointer");
+        await expect(
+          fs.readFile(path.join(result.sessionPath, sidecarName), "utf-8")
+        ).resolves.toContain("FIRST_SPILL_SENTINEL");
       });
 
       it("adds its resume hook beside the user's own hooks, once per provision", async () => {
@@ -6499,6 +6559,9 @@ describe("HelpSessionService", () => {
       if (!sidecarName) throw new Error("expected a sidecar pointer");
       const sidecar = await fs.readFile(path.join(result.sessionPath, sidecarName), "utf-8");
       expect(sidecar).toContain(long);
+
+      const claude = await fs.readFile(path.join(result.sessionPath, "CLAUDE.md"), "utf-8");
+      expect(claude).toContain(long);
 
       const codex = await service.provisionSession({ ...provisionInput(), agentId: "codex" });
       if (!codex) throw new Error("expected result");
