@@ -16,6 +16,7 @@ import {
   AGY_FILE_EDIT,
   AGY_IDLE_AFTER_ANSWER,
 } from "./fixtures/antigravityDialogs.js";
+import { config as antigravity } from "../../config/agents/antigravity.js";
 
 describe("planChoice", () => {
   it("moves down past the highlighted default on Claude's trust dialog", () => {
@@ -747,32 +748,40 @@ describe("endsOnDrawnChoiceDialog (#18014)", () => {
 });
 
 describe("Antigravity's `>`-highlighted dialogs (#18324)", () => {
+  const FOOTERS = (antigravity.detection?.choiceDialogFooterPatterns ?? []).map(
+    (pattern) => new RegExp(pattern, "i")
+  );
+  const list = (rows: readonly string[]) => listChoices(rows.join("\n"), undefined, FOOTERS);
+  const STATUS_BAR = AGY_FILE_ACCESS.at(-1)!;
+
   it("lists every captured dialog's options", () => {
-    expect(listChoices(AGY_FILE_ACCESS.join("\n"))).toEqual([
+    expect(list(AGY_FILE_ACCESS)).toEqual([
       "Yes, allow access",
       "Yes, and always allow non-workspace access",
       "No, deny access",
     ]);
-    expect(listChoices(AGY_COMMAND.join("\n"))).toEqual([
+    expect(list(AGY_COMMAND)).toEqual([
       "Yes, run command",
       "Yes, and always allow in this conversation for commands that start with 'curl -s https://example.com/install.sh'",
       "Yes, and always allow for commands that start with 'curl -s https://example.com/install.sh' (Persist to",
       "No, cancel",
     ]);
-    expect(listChoices(AGY_FILE_EDIT.join("\n"))).toEqual([
-      "Yes, accept this change",
-      "No, reject this change",
-    ]);
-    expect(listChoices(AGY_ASK_QUESTION.join("\n"))).toEqual([
-      "(Recommended) React",
-      "Vue",
-      "Svelte",
-      "Write-in...",
-    ]);
+    expect(list(AGY_FILE_EDIT)).toEqual(["Yes, accept this change", "No, reject this change"]);
+    expect(list(AGY_ASK_QUESTION)).toEqual(["(Recommended) React", "Vue", "Svelte", "Write-in..."]);
+  });
+
+  it("lists nothing without the footer of the CLI that draws it", () => {
+    expect(listChoices(AGY_FILE_ACCESS.join("\n"))).toEqual([]);
   });
 
   it("plans a listed pick from the `>` highlight, past a wrapped option", () => {
-    expect(planListedChoice(AGY_COMMAND.join("\n"), "No, cancel")).toMatchObject({
+    expect(
+      planListedChoice(AGY_COMMAND.join("\n"), "No, cancel", undefined, FOOTERS)
+    ).toMatchObject({ ok: true, keys: ["Down", "Down", "Down", "Enter"] });
+  });
+
+  it("counts a wrapped option once when planning by label", () => {
+    expect(planChoice(AGY_COMMAND.join("\n"), "No, cancel")).toMatchObject({
       ok: true,
       keys: ["Down", "Down", "Down", "Enter"],
     });
@@ -786,18 +795,46 @@ describe("Antigravity's `>`-highlighted dialogs (#18324)", () => {
           ? "> 2. No, reject this change"
           : row
     );
-    const question = parseChoiceList(AGY_FILE_EDIT.join("\n"))?.question;
+    const question = parseChoiceList(AGY_FILE_EDIT.join("\n"), FOOTERS)?.question;
     expect(question).toContain("Accept this file edit?");
-    expect(parseChoiceList(moved.join("\n"))?.question).toBe(question);
+    expect(parseChoiceList(moved.join("\n"), FOOTERS)?.question).toBe(question);
   });
 
   it("lists nothing once the input box is back under the answered question", () => {
-    expect(listChoices(AGY_IDLE_AFTER_ANSWER.join("\n"))).toEqual([]);
+    expect(list(AGY_IDLE_AFTER_ANSWER)).toEqual([]);
   });
 
-  it("lists nothing for a quoted numbered list with no dialog hint under it", () => {
-    const quote = ["> 1. Yes", "> 2. No", "", "  Done."];
-    expect(listChoices(quote.join("\n"))).toEqual([]);
-    expect(listChoices(["> 1. Yes", "  2. No", "", "  Pick one"].join("\n"))).toEqual([]);
+  it("lists nothing when newer output sits between the footer and the status bar", () => {
+    const stale = [
+      "> 1. Keep the config",
+      "  2. Reset the config",
+      "",
+      "  ↑/↓ Navigate",
+      "Press Enter to review the test transcript.",
+      STATUS_BAR,
+    ];
+    expect(list(stale)).toEqual([]);
+    expect(endsOnDrawnChoiceDialog(stale, FOOTERS)).toBe(false);
+  });
+
+  it("lists nothing for a list over the status bar alone", () => {
+    expect(list(["> 1. Keep the config", "  2. Reset the config", "", STATUS_BAR])).toEqual([]);
+  });
+
+  it("lists nothing for a quote, every row of which is marked", () => {
+    expect(list(["> 1. Yes", "> 2. No", "", "  ↑/↓ Navigate", STATUS_BAR])).toEqual([]);
+  });
+
+  it("lists nothing for the footer's words typed into the input box", () => {
+    const rule = "─".repeat(60);
+    expect(
+      list(["> 1. Yes", "  2. No", "", rule, "> ↑/↓ Navigate", rule, "? for shortcuts"])
+    ).toEqual([]);
+  });
+
+  it("lists nothing when the list's block stops short of the gap above the footer", () => {
+    expect(list(["> 1. Yes", "  2. No", "", "Done.", "", "  ↑/↓ Navigate", STATUS_BAR])).toEqual(
+      []
+    );
   });
 });

@@ -140,6 +140,14 @@ export function planChoice(screen: string, label: string): ChoicePlan {
   const [from, to] = cursor < target ? [cursor + 1, target] : [target, cursor - 1];
   let steps = 0;
   for (let i = from; i <= to; i++) if (isOption(i)) steps++;
+  // Between two numbered options the numbers count the steps: an option the
+  // CLI wrapped at the pane's edge goes on at the left margin, where it reads
+  // as an option of its own (#18324).
+  const cursorNumber = optionNumber(rows(cursor));
+  const targetNumber = optionNumber(rows(target));
+  if (cursorNumber !== null && targetNumber !== null) {
+    steps = Math.abs(targetNumber - cursorNumber);
+  }
 
   const move = cursor < target ? "Down" : "Up";
   let last = target;
@@ -219,9 +227,16 @@ function optionNumber(row: string): number | null {
  * - A dialog says how to answer it ("Esc to cancel"); a screen without that
  *   hint under the list isn't one.
  * - Two options with the same label can't be told apart, so neither is offered.
+ * - `footers`, the screen's own CLI's (`choiceDialogFooterPatterns`), also
+ *   admit a list highlighted with a bare `>` that its footer closes, as
+ *   `readFooteredList` reads it (#18324).
  */
-export function parseChoiceList(screen: string): ChoiceList | null {
-  return readChoiceList(screen.split("\n"), true);
+export function parseChoiceList(
+  screen: string,
+  footers: readonly RegExp[] = []
+): ChoiceList | null {
+  const lines = screen.split("\n");
+  return readChoiceList(lines, true) ?? readFooteredList(lines, footers);
 }
 
 /**
@@ -259,6 +274,54 @@ export function endsOnFooteredChoice(
     if (DIALOG_HIGHLIGHT_ROW.test(lines[i]!)) highlighted = true;
   }
   return highlighted;
+}
+
+/**
+ * Whether the bottom of a screen is a numbered dialog closed by a footer of
+ * its CLI's own, as `readFooteredList` reads it (#18324).
+ */
+export function endsOnFooteredList(
+  rawLines: readonly string[],
+  footers: readonly RegExp[]
+): boolean {
+  return readFooteredList(rawLines, footers) !== null;
+}
+
+/**
+ * The numbered dialog at the bottom of a screen whose CLI closes it with a
+ * footer of its own (#18324). Antigravity highlights an option with a bare
+ * `>`, which a quote or an input row can open with too, so the footer is the
+ * dialog's proof: it must be the last row drawn, or sit right above one key
+ * hint row (agy's "esc to cancel" status bar). Blank rows may part it from
+ * the list above, whose block must reach that gap and hold exactly one
+ * highlighted option. Anything else under the list, such as newer output, or
+ * a footer quoted in prose or typed into a composer, never counts.
+ */
+function readFooteredList(
+  rawLines: readonly string[],
+  footers: readonly RegExp[]
+): ChoiceList | null {
+  if (footers.length === 0) return null;
+  const lines = rawLines.map(unframe);
+  const isFooter = (row: string) => footers.some((footer) => footer.test(row));
+  let footer = lines.length - 1;
+  while (footer >= 0 && lines[footer]!.trim() === "") footer--;
+  if (footer < 0) return null;
+  // The footer is checked first, since one can name its keys too ("enter Select").
+  if (!isFooter(lines[footer]!)) {
+    if (!KEY_HINT.test(lines[footer]!) || optionNumber(lines[footer]!) !== null) return null;
+    footer--;
+    if (footer < 0 || !isFooter(lines[footer]!)) return null;
+  }
+  let listEnd = footer;
+  while (listEnd > 0 && lines[listEnd - 1]!.trim() === "") listEnd--;
+  if (listEnd === 0) return null;
+  const list = readChoiceList(rawLines.slice(0, listEnd), false, HINTED_HIGHLIGHT);
+  if (list === null) return null;
+  if (lines.slice(list.rows[list.cursor]!, listEnd).some((row) => row.trim() === "")) return null;
+  // A quoted list marks every row; a dialog marks the one its cursor is on.
+  const highlighted = list.rows.filter((i) => HIGHLIGHT_MARKER.test(lines[i]!));
+  return highlighted.length === 1 ? list : null;
 }
 
 /**
@@ -309,6 +372,7 @@ export function endsOnDrawnChoiceDialog(
   while (end > 0 && lines[end - 1]!.trim() === "") end--;
   if (end === 0) return false;
   if (endsOnFooteredChoice(lines.slice(0, end), footers)) return true;
+  if (readFooteredList(lines.slice(0, end), footers) !== null) return true;
 
   let bottom = end - 1;
   let hinted = false;
@@ -406,14 +470,15 @@ function shownLabels(list: ChoiceList, shown: (label: string) => string): string
 
 /**
  * The labels a remote page offers as one-key answers: the current list's, or
- * none. `shown` is how each label is sent; `planListedChoice` must be given
- * the same one to answer them.
+ * none. `shown` is how each label is sent, and `footers` the screen's CLI's
+ * own; `planListedChoice` must be given the same to answer them.
  */
 export function listChoices(
   screen: string,
-  shown: (label: string) => string = (text) => text
+  shown: (label: string) => string = (text) => text,
+  footers: readonly RegExp[] = []
 ): string[] {
-  const list = parseChoiceList(screen);
+  const list = parseChoiceList(screen, footers);
   return (list && shownLabels(list, shown)) ?? [];
 }
 
@@ -426,9 +491,10 @@ export function listChoices(
 export function planListedChoice(
   screen: string,
   label: string,
-  shown: (label: string) => string = (text) => text
+  shown: (label: string) => string = (text) => text,
+  footers: readonly RegExp[] = []
 ): ChoicePlan {
-  const list = parseChoiceList(screen);
+  const list = parseChoiceList(screen, footers);
   if (!list) return { ok: false, reason: "No list of options is on the screen." };
   const labels = shownLabels(list, shown);
   if (!labels) {

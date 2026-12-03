@@ -1133,6 +1133,33 @@ describe("Antigravity's `>`-highlighted dialogs (#18324)", () => {
     ).toBe("approval");
   });
 
+  it("never reads the heading typed into agy's input box as an approval", () => {
+    const rule = "─".repeat(60);
+    expect(
+      classify([rule, "> Requesting permission for:", rule, "? for shortcuts"], "antigravity")
+    ).toBe("prompt");
+  });
+
+  it("never reads a list with newer output under its footer as a selector", () => {
+    const stale = [
+      "> 1. Keep the config",
+      "  2. Reset the config",
+      "",
+      "  ↑/↓ Navigate",
+      "Press Enter to review the test transcript.",
+      AGY_DIALOGS["file access"].at(-1)!,
+    ];
+    expect(endsOnChoiceSelector(stale, undefined, "antigravity")).toBe(false);
+    expect(endsOnDrawnSelector(stale, "antigravity")).toBe(false);
+  });
+
+  it("keeps the `>` dialog reading to the CLI whose footer it is", () => {
+    const dialog = [...AGY_DIALOGS["file access"]];
+    expect(endsOnChoiceSelector(dialog, undefined, "claude")).toBe(false);
+    expect(endsOnChoiceSelector(dialog, undefined, "codex")).toBe(false);
+    expect(endsOnChoiceSelector(dialog)).toBe(false);
+  });
+
   it("never reads the words quoted mid-sentence as an approval", () => {
     expect(
       classify(["agy shows Requesting permission for: before the command.", "", "> "], "claude")

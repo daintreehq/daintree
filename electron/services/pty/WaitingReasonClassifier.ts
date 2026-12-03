@@ -4,6 +4,7 @@ import {
   endsOnChoiceDialog,
   endsOnDrawnChoiceDialog,
   endsOnFooteredChoice,
+  endsOnFooteredList,
   endsOnNotedChoice,
 } from "../../../shared/utils/terminalChoice.js";
 import { getEffectiveAgentConfig } from "../../../shared/config/agentRegistry.js";
@@ -83,6 +84,10 @@ const APPROVAL_PATTERNS: RegExp[] = [
   // this file edit, pick the first option") as an approval wait.
   /^[\s>❯›●○◉]*accept this (?:file )?edit\?/i,
   /^[\s>❯›●○◉]*do you trust the contents of this (?:project|folder|directory)\b/i,
+  // Its command and MCP permission heading, alone on its row above what it
+  // asks for (#18324), so a pane cropped above the options still reads as one.
+  // No `>` ahead of it: that is a draft or an echoed message in agy's box.
+  /^\s*requesting permission for:\s*$/i,
   // Shared with prompt-hint detection (allow once/always, approve once,
   // trust this directory, [y/n], proceed? [y…), minus the weak hints above.
   ...UNIVERSAL_APPROVAL_HINT_PATTERNS.filter((p) => !WEAK_APPROVAL_HINTS.has(p)).map(
@@ -233,8 +238,18 @@ function footersFor(
 }
 
 /** The select-dialog footers `agentId`'s own config names (#16209). */
-function choiceDialogFootersFor(agentId: string | undefined): readonly RegExp[] {
+export function choiceDialogFootersFor(agentId: string | undefined): readonly RegExp[] {
   return footersFor(agentId, "choiceDialogFooterPatterns");
+}
+
+/**
+ * Whether the bottom of the screen is a dialog only `agentId`'s own footer
+ * marks: an unnumbered list (#16209), or a numbered one highlighted with a
+ * bare `>` (#18324).
+ */
+function endsOnAgentFooteredDialog(lines: readonly string[], agentId: string | undefined): boolean {
+  const footers = choiceDialogFootersFor(agentId);
+  return endsOnFooteredChoice(lines, footers) || endsOnFooteredList(lines, footers);
 }
 
 /** Whether `agentId`'s config names a menu it draws over a running turn (#18167). */
@@ -269,9 +284,7 @@ export function endsOnChoiceSelector(
     lines.map((l) => stripAnsi(l)),
     rows
   );
-  return (
-    endsOnChoiceDialog(stripped) || endsOnFooteredChoice(stripped, choiceDialogFootersFor(agentId))
-  );
+  return endsOnChoiceDialog(stripped) || endsOnAgentFooteredDialog(stripped, agentId);
 }
 
 /**
@@ -326,10 +339,7 @@ export function classifyWaitingReason(
   // is an approval wait however its question reads (#14475).
   // An unnumbered list ("❯ Keep auto (1m tokens)") is only told from a
   // composer by the footer its own CLI draws under it (#16209).
-  if (
-    endsOnChoiceDialog(strippedLines) ||
-    endsOnFooteredChoice(strippedLines, choiceDialogFootersFor(agentId))
-  ) {
+  if (endsOnChoiceDialog(strippedLines) || endsOnAgentFooteredDialog(strippedLines, agentId)) {
     return "approval";
   }
   // A CLI's own trust prompt is a selector however it is drawn (#18170), read

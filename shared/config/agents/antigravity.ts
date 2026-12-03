@@ -188,6 +188,12 @@ export const config: AgentConfig = {
       "Requesting permission for:",
       "shift\\+tab to auto-approve",
     ],
+    // The key hint under every selector agy draws (#18324): permissions,
+    // commands, file edits, `ask_question` and folder trust. Its highlight is
+    // a bare `>`, which only reads as a dialog's under this footer, and the
+    // footer sits one blank row under the options, above agy's `esc to
+    // cancel` status bar.
+    choiceDialogFooterPatterns: ["^\\s*↑/↓\\s+Navigate\\b"],
     // Intentionally empty, and empty here means "no such output exists" rather
     // than "not yet tuned": agy prints no completion banner. A turn ends by the
     // spinner clearing and the prompt box plus `? for shortcuts` returning, so

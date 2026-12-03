@@ -1,4 +1,5 @@
 import { listChoices, parseChoiceList } from "../../../shared/utils/terminalChoice.js";
+import { choiceDialogFootersFor } from "../pty/WaitingReasonClassifier.js";
 import type { AgentState, WaitingReason } from "../../../shared/types/agent.js";
 import type { FleetRunRow, FleetSnapshot } from "../../../shared/types/ipc/fleet.js";
 import { isHandBackStop } from "../../../shared/utils/runHandBack.js";
@@ -273,8 +274,9 @@ function noChoices(): Answerable {
  * what an answer may carry.
  */
 function answerableChoices(row: FleetRunRow, screen: string): Answerable {
-  const choices = listChoices(screen, redactSecrets);
-  const question = parseChoiceList(screen)?.question;
+  const footers = choiceDialogFootersFor(row.agentId);
+  const choices = listChoices(screen, redactSecrets, footers);
+  const question = parseChoiceList(screen, footers)?.question;
   if (choices.length === 0 || !choices.every(isAnswerLabel) || question === undefined) {
     return noChoices();
   }
