@@ -232,10 +232,48 @@ export async function projectRuleRoots(
   projectPath: string,
   platform: NodeJS.Platform = process.platform
 ): Promise<string[]> {
+  return (await projectPathAndRealpath(projectPath)).map((p) => toRuleRoot(p, platform));
+}
+
+async function projectPathAndRealpath(projectPath: string): Promise<string[]> {
   const paths = new Set([projectPath]);
   const real = await fs.realpath(projectPath).catch(() => null);
   if (real) paths.add(real);
-  return [...paths].map((p) => toRuleRoot(p, platform));
+  return [...paths];
+}
+
+/**
+ * agy's `read_file` rules for a project folder and its realpath. A rule on a
+ * directory covers everything beneath it and takes a plain path: no glob
+ * escaping, and on Windows agy matches a path with its drive letter dropped and
+ * its backslashes flipped, so the rule is written in that form.
+ */
+export async function antigravityProjectReadRules(
+  projectPath: string,
+  platform: NodeJS.Platform = process.platform
+): Promise<string[]> {
+  return antigravityReadRules(await projectPathAndRealpath(projectPath), platform);
+}
+
+export function antigravityReadRules(paths: string[], platform: NodeJS.Platform): string[] {
+  const roots: string[] = [];
+  for (const p of paths) {
+    if (platform !== "win32") {
+      roots.push(p.replace(/\/+$/, ""));
+      continue;
+    }
+    const posix = p
+      .replace(/\\/g, "/")
+      .replace(/^\/\/[?.]\/UNC\//i, "//")
+      .replace(/^\/\/[?.]\//, "")
+      .replace(/^[A-Za-z]:(?=\/|$)/, "")
+      .replace(/\/+$/, "");
+    // A share root (`//host/share`) is the UNC form of a drive root.
+    roots.push(/^\/\/[^/]+(\/[^/]+)?$/.test(posix) ? "" : posix);
+  }
+  // A drive, share or filesystem root, under either spelling, would grant every file on it.
+  if (roots.some((root) => !root)) return [];
+  return [...new Set(roots)].map((root) => `read_file(${root})`);
 }
 
 function deepClonePlainJson<T>(value: T): T {
@@ -945,7 +983,13 @@ export class AssistantSessionFiles {
             userConfig.mcpServers,
             userConfig.warnings
           );
-          await this.writeAntigravitySessionSettings(sessionPath, settings, port);
+          await this.writeAntigravitySessionSettings(
+            sessionPath,
+            settings,
+            port,
+            // The global assistant's folder is Daintree's own, not a project.
+            input.global === true ? undefined : input.projectPath
+          );
           // agy never reads `.mcp.json`; the template's copy is only kept
           // free of a stale literal bearer, as for every other agent.
           await this.stripStaleDaintreeMcpEntry(sessionPath);
@@ -1333,6 +1377,10 @@ export class AssistantSessionFiles {
    *   lets a session's `allow` list stand in for the user's own one, while
    *   the user's `ask` and `deny` rules still apply, so it is left out
    *   entirely when there is nothing to allow.
+   * - It also lets the lane read the project it serves, which sits outside its
+   *   folder. A `read_file` rule rather than `--add-dir`: agy treats an added
+   *   folder as a workspace, loading the repo's own `AGENTS.md` and `.agents/`
+   *   and allowing writes there without a prompt.
    *
    * Holds no credential, and every provision of the lane writes the same path,
    * so nothing has to remove it.
@@ -1340,11 +1388,13 @@ export class AssistantSessionFiles {
   private async writeAntigravitySessionSettings(
     sessionPath: string,
     settings: { daintreeControl: boolean; docSearch: boolean; runbookSearch: boolean },
-    port: number | null
+    port: number | null,
+    projectPath: string | undefined
   ): Promise<void> {
     const allow = Object.keys(this.antigravityMcpServers(settings, port, null)).map(
       (name) => `mcp(${name}/*)`
     );
+    if (projectPath) allow.push(...(await antigravityProjectReadRules(projectPath)));
     const sessionSettings = {
       trustedWorkspaces: await sessionPathTrustKeys(sessionPath),
       ...(allow.length > 0 ? { permissions: { allow } } : {}),
