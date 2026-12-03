@@ -33,6 +33,7 @@ import {
   loadAssistantUserConfig,
   readCodexNativeServerNames,
   toCodexMcpServerArgs,
+  toAntigravityMcpServers,
   toJsonMcpServerEntry,
   tomlInlineTable,
   type AssistantUserConfig,
@@ -936,7 +937,14 @@ export class AssistantSessionFiles {
         } else if (input.agentId === "copilot") {
           await this.writeCopilotMcpConfig(sessionPath, settings, port, userConfig.mcpServers);
         } else if (input.agentId === "antigravity") {
-          await this.writeAntigravityMcpConfig(sessionPath, settings, port, token);
+          await this.writeAntigravityMcpConfig(
+            sessionPath,
+            settings,
+            port,
+            token,
+            userConfig.mcpServers,
+            userConfig.warnings
+          );
           await this.writeAntigravitySessionSettings(sessionPath, settings, port);
           // agy never reads `.mcp.json`; the template's copy is only kept
           // free of a stale literal bearer, as for every other agent.
@@ -1279,21 +1287,34 @@ export class AssistantSessionFiles {
    * values through as is, with no env-var expansion, so the bearer is literal,
    * like Claude's lane file; the directory is this lane's alone (see
    * `PER_LANE_DIR_AGENT_IDS`), so no sibling can read or overwrite it. The
-   * whole file is Daintree's: the template ships no `.agents/`.
+   * file is Daintree's: the template ships no `.agents/`. The user's `mcp.json`
+   * servers go in beside Daintree's own; only Daintree's are pre-approved (see
+   * `writeAntigravitySessionSettings`).
    */
   private async writeAntigravityMcpConfig(
     sessionPath: string,
     settings: { daintreeControl: boolean; docSearch: boolean; runbookSearch: boolean },
     port: number | null,
-    token: string
+    token: string,
+    userServers: Record<string, AssistantUserMcpServer> = {},
+    warnings: string[] = []
   ): Promise<void> {
     const target = path.join(sessionPath, ...ANTIGRAVITY_MCP_CONFIG_SEGMENTS);
     await fs.mkdir(path.dirname(target), { recursive: true, mode: 0o700 });
     await fs.chmod(path.dirname(target), 0o700).catch(() => {});
     await resilientAtomicWriteFile(
       target,
-      JSON.stringify({ mcpServers: this.antigravityMcpServers(settings, port, token) }, null, 2) +
-        "\n",
+      JSON.stringify(
+        {
+          // Daintree's own entries last: a reserved name can't be shadowed.
+          mcpServers: {
+            ...toAntigravityMcpServers(userServers, warnings),
+            ...this.antigravityMcpServers(settings, port, token),
+          },
+        },
+        null,
+        2
+      ) + "\n",
       "utf-8",
       { mode: 0o600 }
     );
