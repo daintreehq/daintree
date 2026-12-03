@@ -10,7 +10,12 @@ import { useProjectPresetsStore } from "@/store/projectPresetsStore";
 import { useProjectStore } from "@/store/projectStore";
 import { useScratchStore } from "@/store/scratchStore";
 import { ownedProjectPresets, presetInventoryState } from "@/utils/presetInventory";
-import { getAgentSettingsEntry, permissionArgsForLevel } from "@shared/types/agentSettings";
+import {
+  argsChooseOtherPermissionMode,
+  getAgentSettingsEntry,
+  permissionArgsForLevel,
+  userPermissionArgs,
+} from "@shared/types/agentSettings";
 import type { AgentPreset } from "@shared/config/agentRegistry";
 
 export interface ScheduleLaunchOptions {
@@ -30,6 +35,12 @@ export interface ScheduleLaunchOptions {
    * chosen preset have loaded.
    */
   stopsAtPrompts: boolean | null;
+  /**
+   * True when Auto is chosen but the launch's own args pick another mode
+   * (`--mode plan`), which replaces it (#18330): the fix is in those args, not
+   * the permission setting.
+   */
+  ownModeOverridesAuto: boolean;
 }
 
 export function useScheduleLaunchOptions(
@@ -57,15 +68,21 @@ export function useScheduleLaunchOptions(
     const inventory = presetInventoryState(ccrInitialized, hydratedProjectId, scope);
     const status = savedPresetStatus(presetId ?? undefined, presets, inventory);
     const presetStatus = status === "missing" && !settings ? "loading" : status;
-    const stopsAtPrompts =
+    const level =
       settings && agentId && presetStatus !== "loading"
-        ? permissionArgsForLevel(
-            resolvePermissionLevel(agentId, entry, preset, settings.globalSkipPermissions ?? false),
-            entry,
-            agentId
-          ).length === 0
+        ? resolvePermissionLevel(agentId, entry, preset, settings.globalSkipPermissions ?? false)
         : null;
-    return { presets, preset, presetStatus, stopsAtPrompts };
+    const ownModeOverridesAuto =
+      level === "auto" &&
+      argsChooseOtherPermissionMode(
+        userPermissionArgs({ customFlags: preset?.customFlags ?? entry.customFlags }, preset?.args),
+        agentId
+      );
+    const stopsAtPrompts =
+      level === null
+        ? null
+        : permissionArgsForLevel(level, entry, agentId).length === 0 || ownModeOverridesAuto;
+    return { presets, preset, presetStatus, stopsAtPrompts, ownModeOverridesAuto };
   }, [
     settings,
     agentId,
