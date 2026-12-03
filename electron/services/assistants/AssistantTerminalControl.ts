@@ -11,6 +11,7 @@ import {
   type AssistantStartArgs,
   type AssistantStartResult,
   type GlobalAssistantEntry,
+  type GlobalAssistantPeer,
   type GlobalAssistantRole,
   type KeptAssistantSlot,
 } from "../../../shared/types/assistantControl.js";
@@ -100,7 +101,7 @@ export type AssistantCaller =
  * this machine may send to and read the status of, and nothing else.
  */
 export interface AssistantTarget {
-  /** `global-peer`: the other global session, as one global session reaches it (#18280). */
+  /** `global-peer`: another global session, as one global session reaches it (#18280). */
   scope: "project" | "global" | "global-peer";
   projectId: string;
   slot: number;
@@ -371,7 +372,7 @@ const GLOBAL_SEND_ONLY_MESSAGE =
   "The global Assistant is the person's own conversation, so a project's assistant may only send to it and read its status. Nothing was done.";
 
 const GLOBAL_PEER_SEND_ONLY_MESSAGE =
-  "The other global session takes a plain send from this one, nothing else: no keys, interrupt, close, read, handback or held send. Nothing was done.";
+  "Another global session takes a plain send from this one, nothing else: no keys, interrupt, close, read, handback or held send. Nothing was done.";
 
 const OWN_KEYS_HELD_MESSAGE =
   "The only input at the assistant's prompt since it settled is keys you sent, which can leave text there. Nothing was sent; send once it has settled again.";
@@ -525,8 +526,10 @@ export class AssistantTerminalControl {
   }
 
   /**
-   * A global session's listing (#18280): its own slot and side, and the other
-   * session as its `global`, the one it sends to. It has no project, so no
+   * A global session's listing (#18280, #18322): its own slot and side, and
+   * every other running global session as its `peers`, each of which its send
+   * reaches. `global` is the coordinator while another session runs it, and
+   * for the coordinator its lowest-numbered peer. It has no project, so no
    * project lanes or slots. One reading of coordination covers it all.
    */
   private async listForGlobal(
@@ -535,29 +538,55 @@ export class AssistantTerminalControl {
     const coordinator = this.coordinatorSlot();
     const ownSlot = this.callerGlobalSlot(caller);
     let self: AssistantSelf | undefined;
-    let peer: RunningLane | null = null;
+    const peers: GlobalAssistantPeer[] = [];
     for (const lane of this.deps.listRunningLanes()) {
       if (!isGlobalAssistantId(lane.projectId)) continue;
       const running = this.deps.getRunningLaneSession(lane.projectId, lane.slot);
       if (!running) continue;
+      const role = lane.slot === coordinator ? "coordinator" : "conversation";
       if (lane.slot !== ownSlot) {
-        if (ownSlot !== null && peer === null) peer = lane;
+        if (ownSlot === null) continue;
+        const generation = this.deps.getLiveGeneration(running.terminalId);
+        if (generation === null) continue;
+        const record = await this.deps.getTerminal(running.terminalId).catch(() => null);
+        peers.push({
+          terminalId: running.terminalId,
+          generation,
+          agentState: record?.agentState ?? null,
+          slot: lane.slot,
+          agentId: record?.detectedAgentId ?? record?.launchAgentId ?? lane.agentId,
+          role,
+        });
         continue;
       }
       const record = await this.deps.getTerminal(running.terminalId).catch(() => null);
       self = {
         slot: lane.slot,
         agentId: record?.detectedAgentId ?? record?.launchAgentId ?? lane.agentId,
-        role: lane.slot === coordinator ? "coordinator" : "conversation",
+        role,
       };
     }
+    peers.sort((a, b) => a.slot - b.slot);
+    // A conversation's `global` is only ever the coordinator, as before (#18280).
+    const global =
+      peers.find((peer) => peer.role === "coordinator") ??
+      (ownSlot !== null && ownSlot === coordinator ? peers[0] : undefined) ??
+      null;
     return {
       projectId: caller.projectId,
       ...(self ? { self } : {}),
       assistants: [],
       vacantSlots: [],
       keptSlots: [],
-      global: peer === null ? null : await this.globalEntryFor(peer),
+      global:
+        global === null
+          ? null
+          : {
+              terminalId: global.terminalId,
+              generation: global.generation,
+              agentState: global.agentState,
+            },
+      peers,
     };
   }
 

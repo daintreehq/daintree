@@ -1705,7 +1705,7 @@ describe("GlobalAssistantPane (#14454)", () => {
       await flush();
       openMenu();
       await screen.findByTestId("help-global-stop");
-      expect(screen.queryByTestId("help-global-hand-coordination")).toBeNull();
+      expect(screen.queryByText(/^Hand coordination to session/)).toBeNull();
       fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" });
       cleanup();
 

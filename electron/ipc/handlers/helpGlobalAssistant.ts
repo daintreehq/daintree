@@ -21,6 +21,7 @@ import type { GlobalAssistantService } from "../../services/GlobalAssistantServi
 import {
   getGlobalAssistantService,
   globalAssistantCoordinatorSlot,
+  globalAssistantSuccessorSlot,
   handGlobalAssistantCoordination,
   joinNewGlobalAssistantLaunch,
   listGlobalAssistantPastSessions,
@@ -378,7 +379,7 @@ const GlobalAssistantReplacementSchema = z.object({
     generation: z.number().int().nonnegative(),
     phase: z.enum(["absent", "launching", "running"]),
   }),
-  slot: z.union([z.literal(0), z.literal(1)]).optional(),
+  slot: z.union([z.literal(0), z.literal(1), z.literal(2)]).optional(),
 });
 
 /**
@@ -441,7 +442,7 @@ export async function handleListGlobalAssistantPastSessions(
 }
 
 const GlobalAssistantConversationResumeSchema = z.object({
-  slot: z.union([z.literal(0), z.literal(1)]),
+  slot: z.union([z.literal(0), z.literal(1), z.literal(2)]),
   agentSessionId: z.string().min(1).max(256),
   expected: z.object({
     generation: z.number().int().nonnegative(),
@@ -526,8 +527,8 @@ export async function handleDiscardGlobalAssistant(
     requireGeneration(instance, expectedGeneration);
     if (
       expectedHandsTo !== undefined &&
-      isGlobalAssistantSlot(expectedHandsTo) &&
-      (globalAssistantCoordinatorSlot() !== at || !service(expectedHandsTo).isOccupied())
+      (globalAssistantCoordinatorSlot() !== at ||
+        globalAssistantSuccessorSlot(at) !== expectedHandsTo)
     ) {
       throw changed();
     }
@@ -589,7 +590,7 @@ export async function handleCancelGlobalAssistantLaunch(
 const WindowGlobalAssistantPanelSchema = z.object({
   showing: z.boolean(),
   target: AgentDirectorySubjectSchema.nullable(),
-  slot: z.union([z.literal(0), z.literal(1)]).optional(),
+  slot: z.union([z.literal(0), z.literal(1), z.literal(2)]).optional(),
 });
 
 /** The sender's own window's view manager, when the sender is one of that window's views. */

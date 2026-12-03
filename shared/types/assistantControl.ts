@@ -92,8 +92,8 @@ export type KeptAssistantSlot = z.infer<typeof KeptAssistantSlotSchema>;
 
 /**
  * A global session's side, which follows coordination (#18280): the one that
- * coordinates acts on the fleet and hears its notices, the other is the
- * person's conversation. A handover swaps them; a lone session is both.
+ * coordinates acts on the fleet and hears its notices, every other is a
+ * conversation. A handover swaps two of them; a lone session is both.
  */
 export const GLOBAL_ASSISTANT_ROLES = ["coordinator", "conversation"] as const;
 export type GlobalAssistantRole = (typeof GLOBAL_ASSISTANT_ROLES)[number];
@@ -107,6 +107,14 @@ export const AssistantSelfSchema = z.object({
 });
 export type AssistantSelf = z.infer<typeof AssistantSelfSchema>;
 
+/** Another global session, as a global session's listing names it (#18322): what its send reaches. */
+export const GlobalAssistantPeerSchema = GlobalAssistantEntrySchema.extend({
+  slot: z.number(),
+  agentId: z.string().nullable(),
+  role: z.enum(GLOBAL_ASSISTANT_ROLES),
+});
+export type GlobalAssistantPeer = z.infer<typeof GlobalAssistantPeerSchema>;
+
 export const AssistantListResultSchema = z.object({
   projectId: z.string(),
   /** Absent when the caller isn't one of this project's lanes. */
@@ -116,10 +124,16 @@ export const AssistantListResultSchema = z.object({
   keptSlots: z
     .array(KeptAssistantSlotSchema)
     .describe("Stopped slots keeping a conversation: resume one, never start there."),
-  /** To a global session, the other one (#18280): what its own send reaches. */
+  /**
+   * To a global session (#18280), the coordinator while another session runs
+   * it, or for the coordinator its lowest-numbered peer: `peers` names every
+   * one (#18322).
+   */
   global: GlobalAssistantEntrySchema.nullable().describe(
     "This machine's global Assistant: send and status only. Null if none runs."
   ),
+  /** A global session's listing alone: every other running global session (#18322). */
+  peers: z.array(GlobalAssistantPeerSchema).optional(),
 });
 export type AssistantListResult = z.infer<typeof AssistantListResultSchema>;
 

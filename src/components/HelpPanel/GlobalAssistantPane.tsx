@@ -132,7 +132,7 @@ function canTypeTo(
  * anything still queued under the old ownership is refused by main. Each
  * window's composer keeps its own draft through all of that.
  *
- * A machine may run a second session beside the first (#18142). The pane
+ * A machine may run more sessions beside the first (#18142, #18322). The pane
  * shows the one this window picked, switches between them, starts a new one
  * on a chosen agent, and clears or stops only the one on screen.
  */
@@ -223,7 +223,7 @@ export function GlobalAssistantPane({
     setPendingConfirm((current) => (current !== null && current.slot !== slot ? null : current));
   }, [slot]);
 
-  // A second session stopped (here or in another window) is gone: the pane
+  // A later session stopped (here or in another window) is gone: the pane
   // goes back to the first rather than offering to start one nobody chose.
   // Read off this attachment's own news, never a state cached from before it.
   const vacated =
@@ -335,17 +335,20 @@ export function GlobalAssistantPane({
     }
   };
 
-  // With both sessions open, coordination can go to the one that hasn't it
-  // (#18143). Named by the session it goes to, from either session's menu.
-  const otherSession = sessions?.find((session) => session.slot !== slot) ?? null;
-  const coordinationTarget =
-    view?.occupied && otherSession?.occupied && !boundElsewhere && !targetEnded
+  // With more than one session open, coordination can go to any that hasn't it
+  // (#18143, #18322): the coordinator's menu names every other open session,
+  // and another session's menu offers it to that session itself.
+  const otherOpen = sessions?.filter((session) => session.slot !== slot && session.occupied) ?? [];
+  const coordinationTargets: GlobalAssistantSlot[] =
+    view?.occupied && otherOpen.length > 0 && !boundElsewhere && !targetEnded
       ? view.coordinating
-        ? otherSession.slot
-        : otherSession.coordinating
-          ? slot
-          : null
-      : null;
+        ? otherOpen.map((session) => session.slot)
+        : otherOpen.some((session) => session.coordinating)
+          ? [slot]
+          : []
+      : [];
+  // A stop of the coordinator hands it to the lowest-numbered session left, as main does.
+  const stopHandsTo = view?.coordinating ? (otherOpen[0]?.slot ?? null) : null;
   const [handingOver, setHandingOver] = useState(false);
   const handleHandCoordination = async (to: GlobalAssistantSlot) => {
     if (handingOver) return;
@@ -473,16 +476,19 @@ export function GlobalAssistantPane({
                     <DropdownMenuSeparator />
                   </>
                 )}
-                {coordinationTarget !== null && (
+                {coordinationTargets.length > 0 && (
                   <>
-                    <DropdownMenuItem
-                      disabled={handingOver}
-                      onSelect={() => void handleHandCoordination(coordinationTarget)}
-                      data-testid="help-global-hand-coordination"
-                    >
-                      <ArrowLeftRight className="mr-2 h-3.5 w-3.5" aria-hidden="true" />
-                      {`Hand coordination to session ${globalAssistantSessionNumber(coordinationTarget)}`}
-                    </DropdownMenuItem>
+                    {coordinationTargets.map((to) => (
+                      <DropdownMenuItem
+                        key={to}
+                        disabled={handingOver}
+                        onSelect={() => void handleHandCoordination(to)}
+                        data-testid={`help-global-hand-coordination-${to}`}
+                      >
+                        <ArrowLeftRight className="mr-2 h-3.5 w-3.5" aria-hidden="true" />
+                        {`Hand coordination to session ${globalAssistantSessionNumber(to)}`}
+                      </DropdownMenuItem>
+                    ))}
                     <DropdownMenuSeparator />
                   </>
                 )}
@@ -578,8 +584,7 @@ export function GlobalAssistantPane({
                           slot,
                           generation,
                           running: controllable,
-                          handsTo:
-                            view?.coordinating && otherSession?.occupied ? otherSession.slot : null,
+                          handsTo: stopHandsTo,
                         })
                       }
                       data-testid="help-global-stop"

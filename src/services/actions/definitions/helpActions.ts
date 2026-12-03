@@ -252,7 +252,7 @@ export function registerHelpActions(actions: ActionRegistry, callbacks: ActionCa
         .max(256)
         .describe("The conversation's id in its agent's own transcript store."),
       slot: z
-        .union([z.literal(0), z.literal(1)])
+        .union([z.literal(0), z.literal(1), z.literal(2)])
         .optional()
         .describe("The global session to reopen it in. Omit for the one that coordinates."),
     }),

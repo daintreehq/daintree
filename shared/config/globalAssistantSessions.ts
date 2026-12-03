@@ -7,11 +7,12 @@
 export const GLOBAL_ASSISTANT_SLOT = 0;
 
 /**
- * The global assistant sessions a machine may hold at once (#18142): the
- * first, and one beside it for when the first one's CLI runs out of quota.
- * Each is a lane of the reserved id, with its own resume pointer.
+ * The global assistant sessions a machine may hold at once (#18142, #18322):
+ * one coordinates and the others run beside it as peers, on any agent, so a
+ * CLI that runs out of quota leaves the rest working. Each is a lane of the
+ * reserved id, with its own resume pointer.
  */
-export const GLOBAL_ASSISTANT_SLOTS = [0, 1] as const;
+export const GLOBAL_ASSISTANT_SLOTS = [0, 1, 2] as const;
 export type GlobalAssistantSlot = (typeof GLOBAL_ASSISTANT_SLOTS)[number];
 export const GLOBAL_ASSISTANT_SESSION_LIMIT = GLOBAL_ASSISTANT_SLOTS.length;
 

@@ -6,12 +6,14 @@ import {
   GLOBAL_ASSISTANT_ID,
   GLOBAL_ASSISTANT_SLOT,
   GLOBAL_ASSISTANT_SESSION_AGENT_IDS,
+  GLOBAL_ASSISTANT_SESSION_LIMIT,
   GLOBAL_ASSISTANT_SLOTS,
   globalAssistantSessionNumber,
   isGlobalAssistantSlot,
   type GlobalAssistantSlot,
 } from "../../shared/config/globalAssistant.js";
 import { getAgentConfig } from "../../shared/config/agentRegistry.js";
+import { pluralize } from "../../shared/utils/pluralize.js";
 import { AppError } from "../utils/errorTypes.js";
 import { store } from "../store.js";
 import {
@@ -299,8 +301,7 @@ export function detachGlobalAssistantWindow(windowId: number): void {
   for (const service of peekGlobalAssistantServices()) service.detachWindow(windowId);
 }
 
-const LIMIT_REACHED =
-  "This machine already has two global assistant sessions. Stop one to start another.";
+const LIMIT_REACHED = `This machine already has ${pluralize(GLOBAL_ASSISTANT_SESSION_LIMIT, "global assistant session")}. Stop one to start another.`;
 
 const shuttingDownError = () =>
   new AppError({ code: "CANCELLED", message: "The app is shutting down." });
@@ -313,7 +314,7 @@ const newLaunches = new Map<
 
 /**
  * Start a global assistant session on the agent the person chose (#18142),
- * in the first session the machine has free: never more than two at once.
+ * in the first session the machine has free: never more than the limit at once.
  * The agent is checked first; the choice of session and its claim then run
  * with no await between them, so two windows asking at once never share one.
  * Answers once the session is claimed; its launch is joined by generation.
@@ -334,14 +335,18 @@ export async function startNewGlobalAssistantSession(
   // Read once the pointers are in, so a kept conversation counts: never guessed.
   if (!(await whenGlobalAssistantSessionsReadable())) throw stillStarting();
   if (shuttingDown) throw shuttingDownError();
-  const free = getGlobalAssistantServices().find((service) => !service.isOccupied());
+  const services = getGlobalAssistantServices();
+  const free = services.find((service) => !service.isOccupied());
   if (!free) {
     throw new AppError({
       code: "VALIDATION",
-      message: "Both global assistant sessions are in use.",
+      message: "Every global assistant session is in use.",
       userMessage: LIMIT_REACHED,
     });
   }
+  // A choice naming a session no longer open is settled on the one that
+  // coordinates now, before this claim could make the new session it.
+  settleCoordinator();
   const launch = free.startOn(agentId);
   launch.catch(() => {});
   newLaunches.set(free.slot, { generation: free.getState().generation, launch });
@@ -385,28 +390,36 @@ function slotOccupied(slot: GlobalAssistantSlot): boolean {
 
 /**
  * The session that coordinates (#18143): the only one whose `host.call` acts
- * on workers. A lone session always does; with two, the one the person chose,
- * the first when no choice was ever kept. Nothing but the person's handover
- * or a stop of the coordinator changes it.
+ * on workers. A lone session always does; with more, the one the person chose
+ * while it is open, else the lowest-numbered open one (#18322). Nothing but
+ * the person's handover or a stop of the coordinator changes it.
  */
 export function globalAssistantCoordinatorSlot(): GlobalAssistantSlot {
   const occupied = GLOBAL_ASSISTANT_SLOTS.filter(slotOccupied);
-  if (occupied.length === 1) return occupied[0]!;
   const chosen = loadedHelp?.getLaneCoordinator(GLOBAL_ASSISTANT_ID);
-  return isGlobalAssistantSlot(chosen) ? chosen : GLOBAL_ASSISTANT_SLOT;
+  if (isGlobalAssistantSlot(chosen) && (occupied.length === 0 || occupied.includes(chosen))) {
+    return chosen;
+  }
+  return occupied[0] ?? GLOBAL_ASSISTANT_SLOT;
 }
 
 /**
- * A lone session is kept as the coordinator, so a second one started later
- * never takes it, and both states say so whenever the coordinator changes.
- * Kept only once the pointers are in: before then a kept session reads free.
+ * The coordinator as read is kept whenever the choice names no open session
+ * (a lone session, or one whose chosen peer is gone), so a session started
+ * later never takes it, and every state says so whenever it changes. Kept
+ * only once the pointers are in: before then a kept session reads free.
  */
 function settleCoordinator(): void {
   const help = loadedHelp;
   if (!shuttingDown && help !== null) {
     const occupied = GLOBAL_ASSISTANT_SLOTS.filter(slotOccupied);
-    if (occupied.length === 1) {
-      help.setLaneCoordinator(GLOBAL_ASSISTANT_ID, occupied[0]!).catch((err: unknown) => {
+    const chosen = help.getLaneCoordinator(GLOBAL_ASSISTANT_ID);
+    const keep = occupied[0];
+    if (
+      keep !== undefined &&
+      (occupied.length === 1 || !isGlobalAssistantSlot(chosen) || !occupied.includes(chosen))
+    ) {
+      help.setLaneCoordinator(GLOBAL_ASSISTANT_ID, keep).catch((err: unknown) => {
         console.warn("[GlobalAssistant] Keeping the coordinating session failed:", err);
       });
     }
@@ -549,32 +562,41 @@ export async function setGlobalAssistantKeepRunning(
 }
 
 /**
+ * The session a stop of the coordinator at `slot` hands coordination to
+ * (#18322): the lowest-numbered other session open, or null when none is.
+ */
+export function globalAssistantSuccessorSlot(slot: GlobalAssistantSlot): GlobalAssistantSlot | null {
+  return GLOBAL_ASSISTANT_SLOTS.find((at) => at !== slot && slotOccupied(at)) ?? null;
+}
+
+/**
  * Stop the session at `slot` and forget its conversation. When it coordinates
- * and the other session stays, coordination and the work it held go to that
- * one first, in the same turn (#18143), so nothing it launched is forgotten
- * with it. `check` runs just before, once nothing is awaited between it and
- * the stop, and refuses by throwing.
+ * and another session stays, coordination and the work it held go first to
+ * the lowest-numbered one left, in the same turn (#18143, #18322), so nothing
+ * it launched is forgotten with it. `check` runs just before, once nothing is
+ * awaited between it and the stop, and refuses by throwing.
  */
 export async function stopGlobalAssistantSession(
   slot: GlobalAssistantSlot,
   check: (service: GlobalAssistantService) => void = () => {}
 ): Promise<void> {
   const service = getGlobalAssistantService(slot);
-  const other = getGlobalAssistantService(slot === 0 ? 1 : 0);
   // Asked before the pointers were in, a kept session beside it would read
   // free, and the stop would forget work it should hand over.
   if (!(await whenGlobalAssistantSessionsReadable())) throw stillStarting();
-  const mcp = other.isOccupied() ? await loadMcpServer() : null;
+  const mcp = globalAssistantSuccessorSlot(slot) !== null ? await loadMcpServer() : null;
   check(service);
   const help = loadedHelp;
+  const successor = globalAssistantSuccessorSlot(slot);
   if (
     shuttingDown ||
     help === null ||
-    !other.isOccupied() ||
+    successor === null ||
     globalAssistantCoordinatorSlot() !== slot
   ) {
     return service.discard();
   }
+  const other = getGlobalAssistantService(successor);
   if (!other.isSettled()) {
     throw new AppError({
       code: "VALIDATION",
@@ -714,11 +736,12 @@ export async function resumeGlobalAssistantConversation(
   }
   if (shuttingDown) throw shuttingDownError();
   const other = GLOBAL_ASSISTANT_SLOTS.filter((at) => at !== slot);
-  if (other.some((at) => runsUnnamedConversation(at, agentId))) {
+  const unnamed = other.find((at) => runsUnnamedConversation(at, agentId));
+  if (unnamed !== undefined) {
     throw new AppError({
       code: "VALIDATION",
-      message: "The other global assistant session runs a conversation whose id isn't known yet.",
-      userMessage: `${sessionName(other[0]!)} has a conversation open that can't be told apart from the others yet. Stop it or try again once it has ended.`,
+      message: "Another global assistant session runs a conversation whose id isn't known yet.",
+      userMessage: `${sessionName(unnamed)} has a conversation open that can't be told apart from the others yet. Stop it or try again once it has ended.`,
     });
   }
   await service.resumeConversation(
