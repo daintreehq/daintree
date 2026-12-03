@@ -1,6 +1,6 @@
 // eager-import-allow: reads the CLI-availability cache via store.get synchronously
 import { execFile } from "child_process";
-import { access, constants, readFile, realpath } from "fs/promises";
+import { access, constants, readFile, realpath, stat } from "fs/promises";
 import { delimiter, dirname, isAbsolute, join, win32 as pathWin32 } from "path";
 import { homedir } from "os";
 import type {
@@ -108,14 +108,27 @@ const WINDOWS_APPENDED_EXTENSIONS = [".cmd", ".exe", ".bat", ".com"];
  */
 const copyLookups = createProbeLimiter(1);
 
-async function envCheckPasses(check: AgentAuthEnvCheck, home: string): Promise<boolean> {
+/** A settings file is a few hundred bytes; past this it is not one to parse on Main. */
+const ENV_CHECK_SETTINGS_MAX_BYTES = 256 * 1024;
+
+async function envCheckPasses(
+  check: AgentAuthEnvCheck,
+  home: string,
+  checkedPaths: string[]
+): Promise<boolean> {
   const value = process.env[check.envVar];
   if (!value) return false;
   if (check.values && !check.values.includes(value)) return false;
   if (!check.json) return true;
   const { path, key, equals } = check.json;
+  const fullPath = join(home, path);
+  checkedPaths.push(fullPath);
   try {
-    const raw = await readFile(join(home, path), "utf8");
+    // A FIFO would hold the read open past the auth budget, and a huge file
+    // would block Main in JSON.parse.
+    const info = await stat(fullPath);
+    if (!info.isFile() || info.size > ENV_CHECK_SETTINGS_MAX_BYTES) return false;
+    const raw = await readFile(fullPath, "utf8");
     const parsed: unknown = JSON.parse(raw.charCodeAt(0) === 0xfeff ? raw.slice(1) : raw);
     return (
       typeof parsed === "object" &&
@@ -745,8 +758,7 @@ export class CliAvailabilityService {
       const home = homedir();
 
       for (const check of authCheck.envChecks ?? []) {
-        if (check.json) checkedPaths.push(join(home, check.json.path));
-        if (await envCheckPasses(check, home)) return true;
+        if (await envCheckPasses(check, home, checkedPaths)) return true;
       }
 
       // Check platform-specific config paths

@@ -445,6 +445,8 @@ describe("AgentModelCatalogService — Antigravity", () => {
       CLOUDSDK_CONFIG: "/creds/gcloud",
       GOOGLE_CLOUD_PROJECT: "my-project",
       GOOGLE_CLOUD_LOCATION: "us-central1",
+      GOOGLE_CLOUD_REGION: "europe-west4",
+      GOOGLE_CLOUD_QUOTA_PROJECT: "billing-project",
       HTTPS_PROXY: "http://proxy:8080",
       GOOGLE_API_KEY: "google-key",
       OPENAI_API_KEY: "sk-x",
@@ -461,6 +463,8 @@ describe("AgentModelCatalogService — Antigravity", () => {
       expect(env.CLOUDSDK_CONFIG).toBe("/creds/gcloud");
       expect(env.GOOGLE_CLOUD_PROJECT).toBe("my-project");
       expect(env.GOOGLE_CLOUD_LOCATION).toBe("us-central1");
+      expect(env.GOOGLE_CLOUD_REGION).toBe("europe-west4");
+      expect(env.GOOGLE_CLOUD_QUOTA_PROJECT).toBe("billing-project");
       expect(env.HTTPS_PROXY).toBe("http://proxy:8080");
       // agy ignores GOOGLE_API_KEY, so it is just another credential to keep out.
       expect(env.GOOGLE_API_KEY).toBeUndefined();

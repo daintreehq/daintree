@@ -122,6 +122,7 @@ vi.mock("../../setup/environment.js", () => ({
 vi.mock("fs/promises", () => ({
   access: vi.fn().mockRejectedValue(new Error("ENOENT")),
   readFile: vi.fn().mockRejectedValue(new Error("ENOENT")),
+  stat: vi.fn().mockRejectedValue(new Error("ENOENT")),
   realpath: vi.fn(async (path: string) => path),
   constants: { R_OK: 4, X_OK: 1 },
 }));
@@ -218,6 +219,7 @@ describe("CliAvailabilityService", () => {
     const fs = await import("fs/promises");
     vi.mocked(fs.access).mockRejectedValue(new Error("ENOENT"));
     vi.mocked(fs.readFile).mockRejectedValue(new Error("ENOENT"));
+    vi.mocked(fs.stat).mockRejectedValue(new Error("ENOENT"));
     vi.mocked(fs.realpath).mockImplementation((async (path: string) => path) as never);
     // Default async execFile (npm-global / WSL probes) to "not found" —
     // clearAllMocks wipes mock impls, so we reapply the factory default after each clear.
@@ -853,11 +855,19 @@ describe("CliAvailabilityService", () => {
         throw new Error("not found");
       });
 
-    const withSettings = async (content: string) => {
-      const { readFile } = await import("fs/promises");
-      vi.mocked(readFile).mockImplementation((async (path: unknown) => {
-        if (String(path) === settingsPath) return content;
+    const statOf = (isFile: boolean, size: number) => ({ isFile: () => isFile, size });
+
+    // Without "utf8" the real readFile hands back a Buffer, so only a text
+    // read sees the content.
+    const withSettings = async (content: string, info = statOf(true, content.length)) => {
+      const { readFile, stat } = await import("fs/promises");
+      vi.mocked(stat).mockImplementation((async (path: unknown) => {
+        if (String(path) === settingsPath) return info;
         throw new Error("ENOENT");
+      }) as never);
+      vi.mocked(readFile).mockImplementation((async (path: unknown, encoding: unknown) => {
+        if (String(path) !== settingsPath) throw new Error("ENOENT");
+        return encoding === "utf8" ? content : Buffer.from(content);
       }) as never);
       return vi.mocked(readFile);
     };
@@ -933,6 +943,73 @@ describe("CliAvailabilityService", () => {
       expect(await agyState()).toBe("unauthenticated");
     });
 
+    it.each([
+      ["a directory", statOf(false, 96)],
+      ["a FIFO or other non-regular file", statOf(false, 0)],
+      ["over the size cap", statOf(true, 256 * 1024 + 1)],
+    ])("does not read a settings path that is %s", async (_l, info) => {
+      agyOnly();
+      const readFile = await withSettings('{"modelProvider":"gemini"}', info);
+      process.env.GEMINI_API_KEY = "test-key";
+
+      expect(await agyState()).toBe("unauthenticated");
+      expect(readFile).not.toHaveBeenCalled();
+    });
+
+    it("confirms GEMINI_API_KEY even when AGY_ADC_AUTH is set to false", async () => {
+      agyOnly();
+      await withSettings('{"modelProvider":"gemini"}');
+      process.env.AGY_ADC_AUTH = "false";
+      process.env.GEMINI_API_KEY = "test-key";
+
+      expect(await agyState()).toBe("ready");
+    });
+
+    it("confirms ADC without reading the settings file when both are set", async () => {
+      agyOnly();
+      const readFile = await withSettings('{"modelProvider":"gemini"}');
+      process.env.AGY_ADC_AUTH = "true";
+      process.env.GEMINI_API_KEY = "test-key";
+
+      expect(await agyState()).toBe("ready");
+      expect(readFile).not.toHaveBeenCalled();
+    });
+
+    it("settles a hung settings read at the auth budget, keeping the binary", async () => {
+      logBuffer.clear();
+      vi.useFakeTimers();
+      try {
+        agyOnly();
+        const readFile = await withSettings('{"modelProvider":"gemini"}');
+        let rejectRead: (err: Error) => void = () => {};
+        readFile.mockImplementation(
+          (() => new Promise((_resolve, reject) => (rejectRead = reject))) as never
+        );
+        process.env.GEMINI_API_KEY = "test-key";
+
+        const pending = service.checkAvailability();
+        await vi.advanceTimersByTimeAsync(3_500);
+        const result = await pending;
+
+        expect(readFile).toHaveBeenCalledTimes(1);
+        expect(result.antigravity).toBe("unauthenticated");
+        expect(service.getDetails()!.antigravity?.authConfirmed).toBe(false);
+        expect(service.getDetails()!.antigravity?.resolvedPath).toBeTruthy();
+
+        rejectRead(new Error("EIO"));
+        await vi.advanceTimersByTimeAsync(0);
+        const lateMisses = logBuffer
+          .getFiltered({ sources: ["main:CliAvailabilityService"] })
+          .filter(
+            (e) => (e.context as { agentId?: unknown } | undefined)?.agentId === "antigravity"
+          )
+          .filter((e) => Array.isArray((e.context as { checkedPaths?: unknown }).checkedPaths));
+        expect(lateMisses).toHaveLength(0);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
     it("does not confirm GEMINI_API_KEY when the settings file can't be read", async () => {
       agyOnly();
       process.env.GEMINI_API_KEY = "test-key";
@@ -958,7 +1035,7 @@ describe("CliAvailabilityService", () => {
       }
     );
 
-    it.each(["yes", "false", "0", "on", " true"])(
+    it.each(["yes", "false", "0", "on", " true", "tRuE"])(
       "does not confirm ADC when AGY_ADC_AUTH is %j",
       async (value) => {
         agyOnly();
