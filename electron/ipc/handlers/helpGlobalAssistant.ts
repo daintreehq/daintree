@@ -243,7 +243,7 @@ export async function handleListGlobalAssistantSessions(): Promise<GlobalAssista
 
 /**
  * Start a new session on the agent the person chose (#18142), in the first
- * the machine has free; refused with the reason once two are in use. Answers
+ * the machine has free; refused with the reason once every one is in use. Answers
  * as soon as the session is claimed: the window shows it starting, and joins
  * its launch with an ensure quoting that session and generation.
  */

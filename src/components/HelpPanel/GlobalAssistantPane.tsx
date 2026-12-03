@@ -36,6 +36,7 @@ import { isBuiltInAgentId } from "@shared/config/agentIds";
 import {
   GLOBAL_ASSISTANT_SESSION_LIMIT,
   GLOBAL_ASSISTANT_SLOT,
+  GLOBAL_ASSISTANT_SLOTS,
   globalAssistantSessionNumber,
   type GlobalAssistantSlot,
 } from "@shared/config/globalAssistantSessions";
@@ -351,8 +352,13 @@ export function GlobalAssistantPane({
           ? [slot]
           : []
       : [];
-  // A stop of the coordinator hands it to the lowest-numbered session left, as main does.
-  const stopHandsTo = view?.coordinating ? (otherOpen[0]?.slot ?? null) : null;
+  // A stop of the coordinator hands it to the lowest-numbered session left, as
+  // main does. "None" is said only once every session is known: a listing that
+  // failed leaves it unsaid, so main never refuses on what this view missed.
+  const knowsEverySession = sessions?.length === GLOBAL_ASSISTANT_SLOTS.length;
+  const stopHandsTo = view?.coordinating
+    ? (otherOpen[0]?.slot ?? (knowsEverySession ? null : undefined))
+    : null;
   const [handingOver, setHandingOver] = useState(false);
   const handleHandCoordination = async (to: GlobalAssistantSlot) => {
     if (handingOver) return;

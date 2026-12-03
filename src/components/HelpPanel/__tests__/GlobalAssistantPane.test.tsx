@@ -682,6 +682,37 @@ describe("GlobalAssistantPane (#14454)", () => {
     expect(help.discardGlobalAssistant).toHaveBeenCalledWith(7, 0, true, null);
   });
 
+  it("says no session takes over only once every session is known (#18322)", async () => {
+    const lone = running({ generation: 7, coordinating: true });
+    installHelp(lone);
+    help.listGlobalAssistantSessions.mockResolvedValue([
+      lone,
+      viewOf({ slot: 1 }),
+      viewOf({ slot: 2 }),
+    ]);
+    help.discardGlobalAssistant.mockResolvedValue(true);
+    renderPane();
+    await flush();
+    fireEvent.pointerDown(screen.getByTestId("help-global-more"), { button: 0, ctrlKey: false });
+    fireEvent.click(await screen.findByText("Stop global assistant"));
+    fireEvent.click(await screen.findByRole("button", { name: "Stop global assistant" }));
+    await flush();
+    expect(help.discardGlobalAssistant).toHaveBeenLastCalledWith(7, 0, true, null);
+    cleanup();
+
+    // The listing failed: what else is open is unknown, so nothing is claimed.
+    installHelp(lone);
+    help.listGlobalAssistantSessions.mockRejectedValue(new Error("unreadable"));
+    help.discardGlobalAssistant.mockResolvedValue(true);
+    renderPane();
+    await flush();
+    fireEvent.pointerDown(screen.getByTestId("help-global-more"), { button: 0, ctrlKey: false });
+    fireEvent.click(await screen.findByText("Stop global assistant"));
+    fireEvent.click(await screen.findByRole("button", { name: "Stop global assistant" }));
+    await flush();
+    expect(help.discardGlobalAssistant.mock.lastCall).toEqual([7, 0, true]);
+  });
+
   describe("while it starts (#16603)", () => {
     afterEach(() => {
       vi.useRealTimers();

@@ -331,6 +331,17 @@ describe("global assistant IPC handlers", () => {
         null
       );
       expect(stopped.phase).toBe("absent");
+
+      // Neither does a coordinator left alone.
+      await handlers.handleDiscardGlobalAssistant(ctx(10, 1), undefined, 1, undefined, null);
+      const alone = await handlers.handleDiscardGlobalAssistant(
+        ctx(10, 1),
+        first.generation,
+        0,
+        true,
+        null
+      );
+      expect(alone.phase).toBe("absent");
     });
 
     it("refuses a call from no window, or naming no session", async () => {
