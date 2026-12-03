@@ -7,6 +7,7 @@ import { getGitDir } from "../gitUtils.js";
 import { logWarn } from "../logger.js";
 import { checkIgnoredPaths, hasTrackedIgnoredPaths } from "../gitCheckIgnore.js";
 import { GitFileWatcher, WORKTREE_IGNORE_PATTERN } from "../gitFileWatcher.js";
+import { _resetDirectoryWatchesForTesting } from "../directoryWatch.js";
 import { settleParcelWatcherLifecycle } from "../parcelWatcherBackend.js";
 
 const { subscribeMock, exclusionsMock } = vi.hoisted(() => ({
@@ -200,6 +201,7 @@ describe("GitFileWatcher", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     vi.useFakeTimers();
+    _resetDirectoryWatchesForTesting();
 
     vi.mocked(getGitDir).mockResolvedValue(pathJoin("/repo", ".git"));
     vi.mocked(readFile).mockRejectedValue(new Error("commondir missing"));
@@ -872,27 +874,73 @@ describe("GitFileWatcher", () => {
     expect(onChange).toHaveBeenCalledTimes(1);
   });
 
-  it("closes a directory's watch once the upstream moves out of it", async () => {
+  describe("releasing a directory's watch", () => {
     const remotes = pathJoin("/repo", ".git", "refs", "remotes");
-    const handles = new Map<string, FSWatcher>();
-    vi.mocked(watch).mockImplementation(((path: string) => {
-      const handle = createMockWatcher();
-      handles.set(path, handle);
-      return handle;
-    }) as unknown as typeof watch);
-    const gitWatcher = new GitFileWatcher({
-      worktreePath: "/repo",
-      branch: "feature/x",
-      debounceMs: 150,
-      upstreamRef: "refs/remotes/origin/feature/x",
-      onChange: vi.fn(),
+    const originalPlatform = process.platform;
+    let handles: Map<string, FSWatcher>;
+
+    beforeEach(() => {
+      handles = new Map();
+      vi.mocked(watch).mockImplementation(((path: string) => {
+        const handle = createMockWatcher();
+        handles.set(path, handle);
+        return handle;
+      }) as unknown as typeof watch);
     });
-    await gitWatcher.start();
 
-    gitWatcher.setUpstreamRef("refs/remotes/fork/topic/x");
+    afterEach(() => {
+      Object.defineProperty(process, "platform", { value: originalPlatform, configurable: true });
+    });
 
-    expect(handles.get(pathJoin(remotes, "origin", "feature"))?.close).toHaveBeenCalledTimes(1);
-    expect(handles.get(pathJoin(remotes, "fork", "topic"))?.close).not.toHaveBeenCalled();
+    async function moveUpstreamOutOfOriginFeature(): Promise<GitFileWatcher> {
+      const gitWatcher = new GitFileWatcher({
+        worktreePath: "/repo",
+        branch: "feature/x",
+        debounceMs: 150,
+        upstreamRef: "refs/remotes/origin/feature/x",
+        onChange: vi.fn(),
+      });
+      await gitWatcher.start();
+      gitWatcher.setUpstreamRef("refs/remotes/fork/topic/x");
+      return gitWatcher;
+    }
+
+    it("closes it once the upstream moves out of it", async () => {
+      Object.defineProperty(process, "platform", { value: "linux", configurable: true });
+
+      await moveUpstreamOutOfOriginFeature();
+
+      expect(handles.get(pathJoin(remotes, "origin", "feature"))?.close).toHaveBeenCalledTimes(1);
+      expect(handles.get(pathJoin(remotes, "fork", "topic"))?.close).not.toHaveBeenCalled();
+    });
+
+    // Closing an FSEvents-backed handle waits on the FSEvents thread, which a
+    // stuck fseventsd never releases (#18334).
+    it("never closes a handle on macOS, and the next watch of that directory reuses it", async () => {
+      Object.defineProperty(process, "platform", { value: "darwin", configurable: true });
+      const featureDir = pathJoin(remotes, "origin", "feature");
+
+      const gitWatcher = await moveUpstreamOutOfOriginFeature();
+      gitWatcher.dispose();
+
+      for (const handle of handles.values()) expect(handle.close).not.toHaveBeenCalled();
+
+      const watchCalls = vi.mocked(watch).mock.calls.length;
+      const onChange = vi.fn();
+      const next = new GitFileWatcher({
+        worktreePath: "/repo",
+        branch: "feature/x",
+        debounceMs: 150,
+        upstreamRef: "refs/remotes/origin/feature/x",
+        onChange,
+      });
+      await next.start();
+
+      expect(vi.mocked(watch).mock.calls.length).toBe(watchCalls);
+      callbackFor(featureDir)?.("rename", "x");
+      await vi.advanceTimersByTimeAsync(150);
+      expect(onChange).toHaveBeenCalledTimes(1);
+    });
   });
 
   it("never turns a malformed upstream ref into a watch path", async () => {

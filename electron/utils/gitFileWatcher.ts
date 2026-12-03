@@ -1,4 +1,3 @@
-import { watch as fsWatch, FSWatcher } from "fs";
 import type { InotifyLimit } from "../../shared/types/workspace-host.js";
 import { lstat, readFile, realpath } from "fs/promises";
 import {
@@ -10,6 +9,7 @@ import {
   normalize as pathNormalize,
 } from "path";
 import { getGitDir } from "./gitUtils.js";
+import { watchDirectory, type DirectoryWatchLease } from "./directoryWatch.js";
 import { checkIgnoredPaths, hasTrackedIgnoredPaths } from "./gitCheckIgnore.js";
 import { OPERATION_SENTINEL_NAMES } from "./gitRepoOperationState.js";
 import { resolveParcelWatcherExclusions, subscribeParcelWatcher } from "./parcelWatcherBackend.js";
@@ -267,9 +267,9 @@ function isLockFileName(changedFileName: string | Buffer | null): boolean {
 }
 
 export class GitFileWatcher {
-  private watchers: FSWatcher[] = [];
+  private watchers: DirectoryWatchLease[] = [];
   private readonly watchedFilesByDirectory = new Map<string, Set<string>>();
-  private readonly watcherByDirectory = new Map<string, FSWatcher>();
+  private readonly watcherByDirectory = new Map<string, DirectoryWatchLease>();
   private debounceTimer: NodeJS.Timeout | null = null;
   private worktreeDebounceTimer: NodeJS.Timeout | null = null;
   private worktreeMaxWaitTimer: NodeJS.Timeout | null = null;
@@ -649,11 +649,7 @@ export class GitFileWatcher {
     this.watcherByDirectory.delete(watchDir);
     if (!watcher) return;
     this.watchers = this.watchers.filter((w) => w !== watcher);
-    try {
-      watcher.close();
-    } catch {
-      // Stale handle (directory deleted underneath it) — nothing left to close.
-    }
+    watcher.close();
   }
 
   private closeWatchers(): void {
@@ -682,12 +678,7 @@ export class GitFileWatcher {
     this.invalidateIgnoreAnswers();
 
     for (const watcher of this.watchers) {
-      try {
-        watcher.close();
-      } catch {
-        // Ignore close errors — watcher handle may be stale on Windows
-        // (directory-deletion or double-close race causes EPERM)
-      }
+      watcher.close();
     }
 
     this.watchers = [];
@@ -871,17 +862,19 @@ export class GitFileWatcher {
     try {
       // A fetch moves remote-tracking refs and nothing in the working tree, so
       // this is the one git-internal signal that never reports membership.
-      const watcher = fsWatch(dirPath, { persistent: false }, (_eventType, changedFileName) => {
-        if (isLockFileName(changedFileName)) return;
-        this.handleGitFileChange({ pathMembership: false });
-      });
-
-      watcher.on("error", (error) => {
-        logWarn("Git remote-refs watcher error", {
-          path: dirPath,
-          error: error.message,
-        });
-      });
+      const watcher = watchDirectory(
+        dirPath,
+        (_eventType, changedFileName) => {
+          if (isLockFileName(changedFileName)) return;
+          this.handleGitFileChange({ pathMembership: false });
+        },
+        (error) => {
+          logWarn("Git remote-refs watcher error", {
+            path: dirPath,
+            error: error.message,
+          });
+        }
+      );
 
       this.watchers.push(watcher);
     } catch {
@@ -904,21 +897,23 @@ export class GitFileWatcher {
 
     try {
       const trackedFiles = new Set<string>([fileName]);
-      const watcher = fsWatch(watchDir, { persistent: false }, (_eventType, changedFileName) => {
-        if (this.shouldHandleDirectoryEvent(watchDir, changedFileName, trackedFiles)) {
-          if (this.isGitConfigEvent(watchDir, changedFileName)) {
-            this.gitConfigChangePending = true;
+      const watcher = watchDirectory(
+        watchDir,
+        (_eventType, changedFileName) => {
+          if (this.shouldHandleDirectoryEvent(watchDir, changedFileName, trackedFiles)) {
+            if (this.isGitConfigEvent(watchDir, changedFileName)) {
+              this.gitConfigChangePending = true;
+            }
+            this.handleGitFileChange();
           }
-          this.handleGitFileChange();
+        },
+        (error) => {
+          logWarn("Git directory watcher error", {
+            path: watchDir,
+            error: error.message,
+          });
         }
-      });
-
-      watcher.on("error", (error) => {
-        logWarn("Git directory watcher error", {
-          path: watchDir,
-          error: error.message,
-        });
-      });
+      );
 
       this.watchers.push(watcher);
       this.watchedFilesByDirectory.set(watchDir, trackedFiles);

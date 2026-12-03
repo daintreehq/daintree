@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { fstatSync, mkdtempSync, mkdirSync, readdirSync, rmSync, statSync } from "fs";
+import { fstatSync, mkdtempSync, mkdirSync, readdirSync, rmSync, statSync, watch } from "fs";
 import { tmpdir } from "os";
 import { join, normalize } from "path";
 
@@ -49,6 +49,7 @@ vi.mock("../../utils/gitUtils.js", () => ({
 
 import { subscribeParcelWatcher } from "../../utils/parcelWatcherBackend.js";
 import { TopologyWatcher, type TopologyWatcherHost } from "../TopologyWatcher.js";
+import { _resetDirectoryWatchesForTesting } from "../../utils/directoryWatch.js";
 
 interface MutableHost {
   pollingEnabled: boolean;
@@ -82,6 +83,7 @@ describe("TopologyWatcher metadata sentinel", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     metadataWatchCallbacks.length = 0;
+    _resetDirectoryWatchesForTesting();
     parcelSubscriptions.length = 0;
     tempRoot = mkdtempSync(join(tmpdir(), "daintree-topo-sentinel-"));
     commonDir = join(tempRoot, ".git");
@@ -366,6 +368,31 @@ describe("TopologyWatcher metadata sentinel", () => {
     watcher.stop();
 
     expect((watcher as any).metadataSentinel).toBeNull();
+  });
+
+  // Closing an FSEvents-backed handle waits on the FSEvents thread, which a
+  // stuck fseventsd never releases (#18334).
+  it("leaves the sentinel's handle open on macOS and reuses it when re-armed", async () => {
+    const platform = process.platform;
+    Object.defineProperty(process, "platform", { value: "darwin", configurable: true });
+    try {
+      vi.spyOn(watcher, "scheduleReconcile").mockImplementation(() => {});
+      await watcher.startWatcher();
+      watcher.stop();
+
+      const handle = vi.mocked(watch).mock.results[0]!.value as { close: ReturnType<typeof vi.fn> };
+      expect(handle.close).not.toHaveBeenCalled();
+
+      await watcher.startWatcher();
+      expect((watcher as any).metadataSentinel).not.toBeNull();
+      expect(vi.mocked(watch)).toHaveBeenCalledTimes(1);
+
+      mkdirSync(metadataDir);
+      metadataWatchCallbacks[0]!("rename", "worktrees");
+      await vi.waitFor(() => expect(parcelSubscriptions).toHaveLength(1));
+    } finally {
+      Object.defineProperty(process, "platform", { value: platform, configurable: true });
+    }
   });
 
   it("ensureAlive drops a dead subscription once the dir vanished and re-arms the sentinel", async () => {
