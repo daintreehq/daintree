@@ -75,6 +75,10 @@ export function watchDirectory(
 
 function openDirectoryWatch(dir: string, key: string, pooled: boolean): DirectoryWatch {
   const subscribers = new Set<Subscriber>();
+  // Sampled on both sides of the open, so a directory replaced in between
+  // leaves the identity unknown instead of stamping this handle with its
+  // successor's. Unknown never matches: the next watch opens afresh.
+  const before = pooled ? tryIdentityOf(dir) : null;
   // A listener may close its own or another lease mid-dispatch: iterate a copy,
   // and skip whoever left before their turn.
   const watcher = fsWatch(dir, { persistent: false }, (eventType, filename) => {
@@ -83,14 +87,7 @@ function openDirectoryWatch(dir: string, key: string, pooled: boolean): Director
       if (subscribers.has(subscriber)) subscriber.onChange(eventType, filename);
     }
   });
-  let identity: string | null = null;
-  if (pooled) {
-    try {
-      identity = identityOf(dir);
-    } catch {
-      // Unknown identity never matches, so the next watch opens afresh.
-    }
-  }
+  const identity = before !== null && tryIdentityOf(dir) === before ? before : null;
   const entry: DirectoryWatch = { watcher, subscribers, pooled, identity, failed: false };
   watcher.on("error", (error: Error) => {
     // Node has already closed the handle by the time it reports an error.
@@ -109,10 +106,19 @@ function identityOf(dir: string): string {
   return `${stat.dev}:${stat.ino}`;
 }
 
+function tryIdentityOf(dir: string): string | null {
+  try {
+    return identityOf(dir);
+  } catch {
+    return null;
+  }
+}
+
 function release(entry: DirectoryWatch, subscriber: Subscriber): void {
   entry.subscribers.delete(subscriber);
-  if (entry.subscribers.size > 0) return;
-  if (entry.pooled && !entry.failed) return;
+  // A pooled handle is never closed here, not even after an error (when Node
+  // has already closed it and `close()` would be a no-op).
+  if (entry.subscribers.size > 0 || entry.pooled) return;
   try {
     entry.watcher.close();
   } catch {

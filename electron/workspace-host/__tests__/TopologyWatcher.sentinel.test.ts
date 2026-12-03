@@ -370,6 +370,22 @@ describe("TopologyWatcher metadata sentinel", () => {
     expect((watcher as any).metadataSentinel).toBeNull();
   });
 
+  it("closes the sentinel's handle on stop off macOS", async () => {
+    const platform = process.platform;
+    Object.defineProperty(process, "platform", { value: "linux", configurable: true });
+    try {
+      await watcher.startWatcher();
+      watcher.stop();
+
+      const handle = vi.mocked(watch).mock.results[0]!.value as {
+        close: ReturnType<typeof vi.fn>;
+      };
+      expect(handle.close).toHaveBeenCalledTimes(1);
+    } finally {
+      Object.defineProperty(process, "platform", { value: platform, configurable: true });
+    }
+  });
+
   // Closing an FSEvents-backed handle waits on the FSEvents thread, which a
   // stuck fseventsd never releases (#18334).
   it("leaves the sentinel's handle open on macOS and reuses it when re-armed", async () => {

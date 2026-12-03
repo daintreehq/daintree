@@ -10,9 +10,10 @@ interface FakeHandle {
   close: ReturnType<typeof vi.fn>;
 }
 
-const { handles, identities } = vi.hoisted(() => ({
+const { handles, identities, hooks } = vi.hoisted(() => ({
   handles: [] as FakeHandle[],
   identities: new Map<string, number>(),
+  hooks: { onWatch: undefined as ((dir: string) => void) | undefined },
 }));
 
 vi.mock("fs", () => ({
@@ -22,6 +23,7 @@ vi.mock("fs", () => ({
     return { dev: 1, ino };
   }),
   watch: vi.fn((dir: string, _options: unknown, callback: ChangeCallback) => {
+    hooks.onWatch?.(dir);
     let onError: ((error: Error) => void) | undefined;
     const handle: FakeHandle = {
       dir,
@@ -52,6 +54,7 @@ describe("watchDirectory", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     handles.length = 0;
+    hooks.onWatch = undefined;
     identities.clear();
     for (const dir of ["/repo/.git", "/repo/.git/", "/repo/.git/logs", "C:\\repo\\.git"]) {
       identities.set(dir, 1);
@@ -118,15 +121,30 @@ describe("watchDirectory", () => {
 
     it("skips a watcher released by an earlier listener in the same dispatch", () => {
       const b = vi.fn();
-      let leaseB: { close(): void } | undefined;
-      const a = vi.fn(() => leaseB?.close());
+      const a = vi.fn(() => leaseB.close());
       watchDirectory("/repo/.git", a);
-      leaseB = watchDirectory("/repo/.git", b);
+      const leaseB = watchDirectory("/repo/.git", b);
 
       handles[0]!.emit("rename", "HEAD");
 
       expect(a).toHaveBeenCalledTimes(1);
       expect(b).not.toHaveBeenCalled();
+    });
+
+    it("starts a watcher added mid-dispatch from the next event", () => {
+      const late = vi.fn();
+      let added = false;
+      watchDirectory("/repo/.git", () => {
+        if (added) return;
+        added = true;
+        watchDirectory("/repo/.git", late);
+      });
+
+      handles[0]!.emit("rename", "HEAD");
+      expect(late).not.toHaveBeenCalled();
+
+      handles[0]!.emit("rename", "index");
+      expect(late).toHaveBeenCalledWith("rename", "index");
     });
 
     it("refuses a parked directory that is gone, as fs.watch would", () => {
@@ -151,7 +169,9 @@ describe("watchDirectory", () => {
       expect(fresh).toHaveBeenCalledTimes(1);
       expect(stale).not.toHaveBeenCalled();
 
-      // The recreated directory's handle is the one later watches share.
+      // The recreated directory's handle is the one later watches share, even
+      // after the superseded handle fails.
+      handles[0]!.fail(new Error("EPERM"));
       const later = vi.fn();
       watchDirectory("/repo/.git", later);
       expect(handles).toHaveLength(2);
@@ -159,13 +179,29 @@ describe("watchDirectory", () => {
       expect(later).toHaveBeenCalledTimes(1);
     });
 
+    it("won't reuse a handle whose directory was replaced while it opened", () => {
+      hooks.onWatch = (dir) => {
+        if (handles.length === 0) identities.set(dir, 2);
+      };
+      watchDirectory("/repo/.git", vi.fn());
+
+      const next = vi.fn();
+      watchDirectory("/repo/.git", next);
+      expect(handles).toHaveLength(2);
+      handles[1]!.emit("rename", "HEAD");
+      expect(next).toHaveBeenCalledTimes(1);
+    });
+
     it("drops a handle that errored, so the next watch opens a fresh one", () => {
+      const onChange = vi.fn();
       const onError = vi.fn();
-      const lease = watchDirectory("/repo/.git", vi.fn(), onError);
+      const lease = watchDirectory("/repo/.git", onChange, onError);
       const error = new Error("EPERM");
 
       handles[0]!.fail(error);
       expect(onError).toHaveBeenCalledWith(error);
+      handles[0]!.emit("rename", "HEAD");
+      expect(onChange).not.toHaveBeenCalled();
 
       const next = vi.fn();
       watchDirectory("/repo/.git", next);
@@ -173,14 +209,38 @@ describe("watchDirectory", () => {
       handles[1]!.emit("rename", "HEAD");
       expect(next).toHaveBeenCalledTimes(1);
 
-      // Releasing the dead lease must not touch the fresh handle.
+      // Releasing the dead lease closes neither the failed handle nor the fresh one.
       lease.close();
+      expect(handles[0]!.close).not.toHaveBeenCalled();
       expect(handles[1]!.close).not.toHaveBeenCalled();
+    });
+
+    it("skips an error listener released by an earlier one", () => {
+      const second = vi.fn();
+      watchDirectory("/repo/.git", vi.fn(), () => leaseB.close());
+      const leaseB = watchDirectory("/repo/.git", vi.fn(), second);
+
+      handles[0]!.fail(new Error("EPERM"));
+
+      expect(second).not.toHaveBeenCalled();
     });
   });
 
   describe("off macOS", () => {
     beforeEach(() => setPlatform("linux"));
+
+    it("reports a handle's error to the watcher that owns it", () => {
+      const onError = vi.fn();
+      const other = vi.fn();
+      watchDirectory("/repo/.git", vi.fn(), onError);
+      watchDirectory("/repo/.git", vi.fn(), other);
+      const error = new Error("ENOSPC");
+
+      handles[0]!.fail(error);
+
+      expect(onError).toHaveBeenCalledWith(error);
+      expect(other).not.toHaveBeenCalled();
+    });
 
     it("gives every watcher its own handle and closes it on release", () => {
       const a = vi.fn();
@@ -202,13 +262,17 @@ describe("watchDirectory", () => {
       expect(handles[1]!.close).toHaveBeenCalledTimes(1);
     });
 
-    it("swallows a close that throws on a stale handle", () => {
+    it("swallows a close that throws on a stale Windows handle", () => {
+      setPlatform("win32");
       const lease = watchDirectory("C:\\repo\\.git", vi.fn());
+      watchDirectory("C:\\repo\\.git", vi.fn());
+      expect(handles.map((h) => h.dir)).toEqual(["C:\\repo\\.git", "C:\\repo\\.git"]);
       handles[0]!.close.mockImplementation(() => {
         throw new Error("EPERM: operation not permitted");
       });
 
       expect(() => lease.close()).not.toThrow();
+      expect(handles[0]!.close).toHaveBeenCalledTimes(1);
     });
   });
 });

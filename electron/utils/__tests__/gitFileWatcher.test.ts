@@ -969,12 +969,32 @@ describe("GitFileWatcher", () => {
       }) as unknown as typeof statSync);
 
       gitWatcher.setUpstreamRef("refs/remotes/fork/topic/x");
+      const internals = gitWatcher as unknown as {
+        watchedFilesByDirectory: Map<string, Set<string>>;
+        watcherByDirectory: Map<string, unknown>;
+      };
+      expect(internals.watchedFilesByDirectory.has(topicDir)).toBe(false);
+      expect(internals.watcherByDirectory.has(topicDir)).toBe(false);
 
-      const cb = callbackFor(forkDir);
-      expect(cb).toBeDefined();
-      cb?.("rename", "topic");
+      const forkCallback = callbackFor(forkDir);
+      expect(forkCallback).toBeDefined();
+      forkCallback?.("rename", "topic");
       await vi.advanceTimersByTimeAsync(150);
       expect(onChange).toHaveBeenCalledTimes(1);
+
+      // The fetch recreates fork/topic: the retry gets a handle of its own for
+      // the new directory, and the ancestor stops reporting for it.
+      vi.mocked(statSync).mockImplementation((() => ({ dev: 1, ino: 2 })) as never);
+      const parked = handles.get(topicDir);
+      gitWatcher.setUpstreamRef("refs/remotes/fork/topic/x");
+      expect(handles.get(topicDir)).not.toBe(parked);
+
+      callbackFor(topicDir)?.("rename", "x");
+      await vi.advanceTimersByTimeAsync(150);
+      expect(onChange).toHaveBeenCalledTimes(2);
+      forkCallback?.("rename", "topic");
+      await vi.advanceTimersByTimeAsync(150);
+      expect(onChange).toHaveBeenCalledTimes(2);
     });
   });
 
