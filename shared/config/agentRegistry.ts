@@ -439,6 +439,14 @@ export interface AgentGatedKeyEscalation {
    * dismissed a modal without redrawing the footer, still gets its hint read.
    */
   perPressTimeoutMs: number;
+  /**
+   * How long to wait after a gate opens before the next press. For a TUI that
+   * prints its acknowledgement before it is ready for another key: agy draws
+   * its interrupt notice while still cancelling the turn, and a press landing
+   * in that gap is dropped without a word. A quit seen during the wait still
+   * stops the press. Counts against the same teardown budget as the presses.
+   */
+  pressSettleMs?: number;
 }
 
 interface AgentSessionIdResumeBase {

@@ -233,12 +233,48 @@ export const config: AgentConfig = {
   //
   // The `=` is what the old pattern could never match. `args` keeps the space
   // form because the CLI accepts both, and `-c` remains the latest-restore path.
+  //
+  // No `refusalPattern`: agy doesn't refuse an id it can't find. Launched with
+  // one (1.5.23), it prints `warning: conversation "<id>" not found` as its
+  // first line and carries on as a fresh conversation, so there is no ending
+  // run whose last lines could say so, and declaring one would offer a
+  // conversation-keeping switch that can silently start over (#18328).
   resume: {
     kind: "session-id",
     args: (sessionId: string) => ["--conversation", sessionId],
-    quitCommand: "/quit",
     resumeLatestArgs: ["-c"],
     sessionIdPattern: "agy --conversation=([\\w-]+)",
+    // A gated Ctrl-C instead of `/quit` (#18328), as Codex does (#11851). Typed
+    // mid-turn, `/quit` joins agy's message queue, so the teardown ran out of
+    // budget with no hint and the conversation was lost. Measured on 1.5.23 in
+    // a real PTY:
+    //
+    // - At the composer, empty or with a draft, the first press only arms the
+    //   exit ("press ctrl+c again to exit") and leaves the draft alone; the
+    //   second quits.
+    // - Mid-turn, the first press interrupts ("⎿  Interrupted · What should
+    //   Antigravity CLI do instead?"), the second arms, the third quits.
+    // - The quitting press prints the hint banner and id, then repaints the
+    //   whole screen, armed footer and any interrupt notice included. The
+    //   banner is the quit marker, so that repaint can't release a press.
+    // - A conversation with nothing in it quits on the second press silently.
+    // - A press before agy takes raw mode (its first ~50ms) is a plain SIGINT.
+    //
+    // Gates landed within 40ms of each press, but agy draws the interrupt notice
+    // before it is ready for another key: pressed again at once, 3 of 18
+    // mid-turn runs dropped the second press without a word and stalled. With
+    // 50ms or 100ms between gate and press, 20 of 20 quit. 150ms leaves margin
+    // for a loaded machine, and 750ms per press keeps two stalled gates, both
+    // settles and the final hint inside the 3s teardown budget.
+    shutdownSignal: {
+      kind: "gated-key-escalation",
+      keySequence: "\x03",
+      gateTexts: ["⎿  Interrupted ·", "press ctrl+c again to exit"],
+      quittingTexts: ["Resume with -c (or command below):"],
+      maxPresses: 3,
+      perPressTimeoutMs: 750,
+      pressSettleMs: 150,
+    },
   },
   help: {
     args: [],
