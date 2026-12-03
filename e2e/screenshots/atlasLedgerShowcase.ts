@@ -980,6 +980,12 @@ export const WORKTREES: Worktree[] = [
   },
 ];
 
+/**
+ * Sign-in the availability probe reads from the environment: agy keeps its
+ * Google sign-in in the OS keyring, so ADC is its one signal with no file.
+ */
+export const SIGN_IN_ENV = { AGY_ADC_AUTH: "true" };
+
 interface Fixture {
   root: string;
   home: string;
@@ -1030,7 +1036,6 @@ export function createFixture(): Fixture {
   // Sign-in markers the availability probe looks for, in this throwaway HOME.
   writeFileSync(path.join(home, ".claude.json"), "{}\n");
   writeFileSync(path.join(home, ".codex", "auth.json"), "{}\n");
-  writeFileSync(path.join(home, ".gemini", "oauth_creds.json"), "{}\n");
   writeFileSync(path.join(home, ".config", "opencode", "opencode.json"), "{}\n");
   writeFileSync(
     path.join(home, ".gitconfig"),
