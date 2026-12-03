@@ -469,7 +469,7 @@ function globalPeerSendRefusal(
   return {
     code: ASSISTANT_TARGET_REFUSALS.globalSendOnly,
     message:
-      "A send to the other global session takes no `notify`, `waitForReply`, `handback` or `whenBusy`: it answers with a send of its own. Nothing was sent.",
+      "A send to another global session takes no `notify`, `waitForReply`, `handback` or `whenBusy`: it answers with a send of its own. Nothing was sent.",
   };
 }
 
@@ -2225,8 +2225,8 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
             return buildToolError(refusal);
           }
         }
-        // A global session's own send reaches the other global session and
-        // nothing else (#18280): no worker, shell or project, whatever id it
+        // A global session's own send reaches another global session and
+        // nothing else (#18280, #18322): no worker, shell or project, whatever id it
         // names, and with nothing that arms a notice or quotes that screen.
         if (isGlobalSession() && ASSISTANT_SEND_TOOLS.has(actionId)) {
           const named = namedTerminalIds(args);
@@ -2239,7 +2239,7 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
               ? {
                   code: ASSISTANT_TARGET_REFUSALS.notFound,
                   message:
-                    "A global session sends only to the other global session, by the `terminalId` and `generation` in `assistant.list`'s `global`. Nothing was sent.",
+                    "A global session sends only to another global session, by a `terminalId` and `generation` in `assistant.list`'s `assistants`. Nothing was sent.",
                 }
               : globalPeerSendRefusal(callArgs);
           if (refusal !== null) {

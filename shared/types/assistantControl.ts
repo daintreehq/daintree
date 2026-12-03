@@ -52,7 +52,7 @@ export const AssistantEntrySchema = z.object({
   terminalId: z.string().describe("Its terminal: what a send, notice, read or close names."),
   generation: z
     .number()
-    .describe("Its run's generation. A send passes it back; a restarted run has a new one."),
+    .describe("Its run's generation. A send passes it back; a restart changes it."),
   slot: z.number(),
   agentId: z.string().nullable(),
   agentState: z
@@ -92,8 +92,8 @@ export type KeptAssistantSlot = z.infer<typeof KeptAssistantSlotSchema>;
 
 /**
  * A global session's side, which follows coordination (#18280): the one that
- * coordinates acts on the fleet and hears its notices, the other is the
- * person's conversation. A handover swaps them; a lone session is both.
+ * coordinates acts on the fleet and hears its notices, every other is a
+ * conversation. A handover swaps two of them; a lone session is both.
  */
 export const GLOBAL_ASSISTANT_ROLES = ["coordinator", "conversation"] as const;
 export type GlobalAssistantRole = (typeof GLOBAL_ASSISTANT_ROLES)[number];
@@ -107,16 +107,29 @@ export const AssistantSelfSchema = z.object({
 });
 export type AssistantSelf = z.infer<typeof AssistantSelfSchema>;
 
+/**
+ * An assistant as the listing names it. To a global session, its listing's
+ * assistants are the other global sessions, each with its side (#18322).
+ */
+export const AssistantListEntrySchema = AssistantEntrySchema.extend({
+  role: z.enum(GLOBAL_ASSISTANT_ROLES).optional(),
+});
+export type AssistantListEntry = z.infer<typeof AssistantListEntrySchema>;
+
 export const AssistantListResultSchema = z.object({
   projectId: z.string(),
   /** Absent when the caller isn't one of this project's lanes. */
   self: AssistantSelfSchema.optional(),
-  assistants: z.array(AssistantEntrySchema),
+  assistants: z.array(AssistantListEntrySchema),
   vacantSlots: z.array(z.number()).describe("Slots a start may use."),
   keptSlots: z
     .array(KeptAssistantSlotSchema)
     .describe("Stopped slots keeping a conversation: resume one, never start there."),
-  /** To a global session, the other one (#18280): what its own send reaches. */
+  /**
+   * To a global session (#18280), the coordinator while another session runs
+   * it, or for the coordinator its lowest-numbered peer: `assistants` names
+   * every one (#18322).
+   */
   global: GlobalAssistantEntrySchema.nullable().describe(
     "This machine's global Assistant: send and status only. Null if none runs."
   ),

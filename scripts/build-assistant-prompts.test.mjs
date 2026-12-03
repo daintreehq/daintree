@@ -621,19 +621,26 @@ describe("global assistant prompts (#14546)", () => {
   });
 
   // #18280 — which side a session is on follows coordination, so it reads it rather than assuming it.
+  // #18322 — three sessions: every other one is a peer it can message, listed in `assistants`.
   it.each(GLOBAL)(
     "%s tells each global session to read its side and when to brief",
     (_name, body) => {
-      const section = body.slice(body.indexOf("## Your Two Sessions"));
-      expect(section.startsWith("## Your Two Sessions")).toBe(true);
+      const section = body.slice(body.indexOf("## Your Sessions"));
+      expect(section.startsWith("## Your Sessions")).toBe(true);
+      expect(section).toContain("This machine can run three global sessions");
       expect(section).toContain("call `assistant.list` at the start of a task");
       expect(section).toMatch(
-        /\*\*Coordinating[^\n]*Brief the other session only with what needs the person/
+        /\*\*Coordinating[^\n]*Brief one conversation only with what needs the person/
       );
-      expect(section).toMatch(/\*\*The conversation:\*\*[^\n]*arm no fleet watches/);
+      expect(section).toMatch(
+        /\*\*A conversation:\*\*[^\n]*to `global`, the coordinator[^\n]*arm no fleet watches/
+      );
       expect(section).toContain(
-        '"From the global Daintree Assistant\'s" is the other session, not the person'
+        '"From the global Daintree Assistant\'s" is another session, not the person'
       );
+      expect(body).not.toContain("the other global session");
+      const send = body.split("\n").find((text) => text.startsWith("- **`terminal.sendCommand`**"));
+      expect(send).toContain("from `assistants`");
     }
   );
 

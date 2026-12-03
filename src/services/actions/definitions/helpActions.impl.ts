@@ -15,6 +15,7 @@ import { usePanelStore } from "@/store/panelStore";
 import { useProjectStore } from "@/store/projectStore";
 import { useScratchStore } from "@/store/scratchStore";
 import { usePluginRuntimeStore } from "@/store/pluginRuntimeStore";
+import type { GlobalAssistantSlot } from "@shared/config/globalAssistantSessions";
 import { stageGlobalAssistantReplacement } from "@/store/globalAssistantReplaceConfirmStore";
 import { stageGlobalAssistantResume } from "@/store/globalAssistantResumeConfirmStore";
 import { getViewHostId } from "@/hooks/useHostConnection";
@@ -681,7 +682,7 @@ function askerName(ctx: ActionContext): string {
  * question, and while another waits here.
  */
 async function requestGlobalAssistantResume(
-  args: { agentSessionId: string; slot?: 0 | 1 },
+  args: { agentSessionId: string; slot?: GlobalAssistantSlot },
   ctx: ActionContext
 ): Promise<{ outcome: GlobalAssistantResumeOutcome }> {
   const unavailable = { outcome: "unavailable" as const };
@@ -1150,7 +1151,10 @@ export const helpActionRuns = {
       ctx
     ),
   "help.resumeGlobalConversation": async (args, ctx) =>
-    requestGlobalAssistantResume(readArgs<{ agentSessionId: string; slot?: 0 | 1 }>(args), ctx),
+    requestGlobalAssistantResume(
+      readArgs<{ agentSessionId: string; slot?: GlobalAssistantSlot }>(args),
+      ctx
+    ),
   "help.resumePastSession": async (args) => {
     const picked = readArgs<
       { agentId: "claude" | "codex"; sessionId: string; slot?: number } | undefined

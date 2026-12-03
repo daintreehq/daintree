@@ -21,6 +21,7 @@ import type { GlobalAssistantService } from "../../services/GlobalAssistantServi
 import {
   getGlobalAssistantService,
   globalAssistantCoordinatorSlot,
+  globalAssistantSuccessorSlot,
   handGlobalAssistantCoordination,
   joinNewGlobalAssistantLaunch,
   listGlobalAssistantPastSessions,
@@ -242,7 +243,7 @@ export async function handleListGlobalAssistantSessions(): Promise<GlobalAssista
 
 /**
  * Start a new session on the agent the person chose (#18142), in the first
- * the machine has free; refused with the reason once two are in use. Answers
+ * the machine has free; refused with the reason once every one is in use. Answers
  * as soon as the session is claimed: the window shows it starting, and joins
  * its launch with an ensure quoting that session and generation.
  */
@@ -378,7 +379,7 @@ const GlobalAssistantReplacementSchema = z.object({
     generation: z.number().int().nonnegative(),
     phase: z.enum(["absent", "launching", "running"]),
   }),
-  slot: z.union([z.literal(0), z.literal(1)]).optional(),
+  slot: z.literal(GLOBAL_ASSISTANT_SLOTS).optional(),
 });
 
 /**
@@ -441,7 +442,7 @@ export async function handleListGlobalAssistantPastSessions(
 }
 
 const GlobalAssistantConversationResumeSchema = z.object({
-  slot: z.union([z.literal(0), z.literal(1)]),
+  slot: z.literal(GLOBAL_ASSISTANT_SLOTS),
   agentSessionId: z.string().min(1).max(256),
   expected: z.object({
     generation: z.number().int().nonnegative(),
@@ -493,14 +494,15 @@ export async function handleResumeGlobalAssistantConversation(
  * asked: a session started since (same generation, no longer idle), or one
  * that stopped since, is not the one they agreed to stop. `expectedHandsTo`
  * is the session they were told takes over coordination and the workers
- * (#18143): one that no longer would is not what they agreed to either.
+ * (#18143), or null when they were told none does (#18322): a stop that would
+ * now hand over otherwise is not what they agreed to either.
  */
 export async function handleDiscardGlobalAssistant(
   ctx: IpcContext,
   expectedGeneration?: number,
   slot?: number,
   expectedRunning?: boolean,
-  expectedHandsTo?: number
+  expectedHandsTo?: number | null
 ): Promise<GlobalAssistantView> {
   requireWindow(ctx);
   const at = requireSlot(slot);
@@ -510,6 +512,7 @@ export async function handleDiscardGlobalAssistant(
   }
   if (
     expectedHandsTo !== undefined &&
+    expectedHandsTo !== null &&
     (!isGlobalAssistantSlot(expectedHandsTo) || expectedHandsTo === at)
   ) {
     throw new AppError({ code: "VALIDATION", message: "Invalid global assistant session." });
@@ -524,12 +527,10 @@ export async function handleDiscardGlobalAssistant(
     });
   await stopGlobalAssistantSession(at, () => {
     requireGeneration(instance, expectedGeneration);
-    if (
-      expectedHandsTo !== undefined &&
-      isGlobalAssistantSlot(expectedHandsTo) &&
-      (globalAssistantCoordinatorSlot() !== at || !service(expectedHandsTo).isOccupied())
-    ) {
-      throw changed();
+    if (expectedHandsTo !== undefined) {
+      const handsTo =
+        globalAssistantCoordinatorSlot() === at ? globalAssistantSuccessorSlot(at) : null;
+      if (handsTo !== expectedHandsTo) throw changed();
     }
     if (expectedRunning === undefined) return;
     const phase = instance.getState().phase;
@@ -540,7 +541,7 @@ export async function handleDiscardGlobalAssistant(
 
 /**
  * Hand coordination to the session at `slot`, as the person asked in this
- * window (#18143). Answers with both sessions, each saying whether it
+ * window (#18143). Answers with every session, each saying whether it
  * coordinates now.
  */
 export async function handleSetGlobalAssistantCoordinator(
@@ -589,7 +590,7 @@ export async function handleCancelGlobalAssistantLaunch(
 const WindowGlobalAssistantPanelSchema = z.object({
   showing: z.boolean(),
   target: AgentDirectorySubjectSchema.nullable(),
-  slot: z.union([z.literal(0), z.literal(1)]).optional(),
+  slot: z.literal(GLOBAL_ASSISTANT_SLOTS).optional(),
 });
 
 /** The sender's own window's view manager, when the sender is one of that window's views. */

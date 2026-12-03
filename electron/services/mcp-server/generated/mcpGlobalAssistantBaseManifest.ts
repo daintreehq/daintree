@@ -70,8 +70,7 @@ export const MCP_GLOBAL_ASSISTANT_BASE_MANIFEST: readonly ActionManifestEntry[] 
               },
               generation: {
                 type: "number",
-                description:
-                  "Its run's generation. A send passes it back; a restarted run has a new one.",
+                description: "Its run's generation. A send passes it back; a restart changes it.",
               },
               slot: {
                 type: "number",
@@ -107,6 +106,10 @@ export const MCP_GLOBAL_ASSISTANT_BASE_MANIFEST: readonly ActionManifestEntry[] 
               },
               startedByYou: {
                 type: "boolean",
+              },
+              role: {
+                type: "string",
+                enum: ["coordinator", "conversation"],
               },
             },
             required: [

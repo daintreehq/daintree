@@ -263,12 +263,12 @@ describe("the global assistant's send to its other session (#18280)", () => {
   it.each([
     [
       "a worker or shell",
-      /sends only to the other global session/,
+      /sends only to another global session, by a `terminalId` and `generation` in `assistant.list`.s `assistants`/,
       { terminalId: "t-worker", generation: 1, command: "x" },
     ],
     [
       "a batch",
-      /sends only to the other global session/,
+      /sends only to another global session, by a `terminalId` and `generation` in `assistant.list`.s `assistants`/,
       { terminalIds: ["t-peer"], generation: 4, command: "x" },
     ],
     [
@@ -317,7 +317,9 @@ describe("the global assistant's send to its other session (#18280)", () => {
     });
 
     expect(result.isError).toBe(true);
-    expect(JSON.stringify(result.content)).toMatch(/sends only to the other global session/);
+    expect(JSON.stringify(result.content)).toMatch(
+      /sends only to another global session, by a `terminalId` and `generation` in `assistant.list`.s `assistants`/
+    );
     expect(submit).not.toHaveBeenCalled();
     expect(source.dispatchAction).not.toHaveBeenCalled();
     expect(source.dispatchActionWithoutView).not.toHaveBeenCalled();
