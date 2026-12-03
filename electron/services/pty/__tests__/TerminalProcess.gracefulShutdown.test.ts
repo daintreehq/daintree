@@ -81,6 +81,14 @@ function codexShutdownSignal(): AgentGatedKeyEscalation {
   return resume.shutdownSignal;
 }
 
+function antigravityShutdownSignal(): AgentGatedKeyEscalation {
+  const resume = getAgentConfig("antigravity")?.resume;
+  if (resume?.kind !== "session-id" || !resume.shutdownSignal) {
+    throw new Error("antigravity must declare a gated shutdown signal");
+  }
+  return resume.shutdownSignal;
+}
+
 const CODEX_PER_PRESS_TIMEOUT_MS = codexShutdownSignal().perPressTimeoutMs;
 const CODEX_MAX_PRESSES = codexShutdownSignal().maxPresses;
 
@@ -490,45 +498,6 @@ describe("TerminalProcess.gracefulShutdown — input-clear prelude", () => {
     expect(terminal.getInfo().agentSessionId).toBe("gemini-session-123");
   });
 
-  it("scrapes antigravity's session id from the `=` teardown split across chunks", async () => {
-    // #11851 removed antigravity's pattern after 0 captures in 6 teardowns. A
-    // live 1.1.22 capture showed why: agy writes `--conversation=<id>`, and the
-    // old pattern expected a space. The real teardown banner and the id arrive
-    // in separate PTY chunks, so scrape across the boundary, not within a chunk.
-    const handles = createMockPty();
-    const terminal = createAgentTerminal(handles, "antigravity");
-
-    const shutdownPromise = terminal.gracefulShutdown();
-    await vi.advanceTimersByTimeAsync(GRACEFUL_SHUTDOWN_CLEAR_DELAY_MS);
-    await vi.advanceTimersByTimeAsync(SUBMIT_ENTER_DELAY_MS);
-
-    expect(handles.writeMock.mock.calls.map((c) => c[0]).join("")).toContain("/quit");
-
-    handles.emitData("Resume with -c (or command below):\r\nagy --conversa");
-    handles.emitData("tion=adf330da-a07e-477d-af57-51c0e0f1b2c3\r\n");
-    handles.emitExit(0);
-
-    await expect(shutdownPromise).resolves.toBe("adf330da-a07e-477d-af57-51c0e0f1b2c3");
-    expect(terminal.getInfo().agentSessionId).toBe("adf330da-a07e-477d-af57-51c0e0f1b2c3");
-  });
-
-  it("ignores the space-form `--conversation` that antigravity never prints", async () => {
-    // The shape #11851 proved agy does not emit. Keeping it unmatched is what
-    // stops a ghost regex from burning the shutdown budget on unrelated output.
-    const handles = createMockPty();
-    const terminal = createAgentTerminal(handles, "antigravity");
-
-    const shutdownPromise = terminal.gracefulShutdown();
-    await vi.advanceTimersByTimeAsync(GRACEFUL_SHUTDOWN_CLEAR_DELAY_MS);
-    await vi.advanceTimersByTimeAsync(SUBMIT_ENTER_DELAY_MS);
-
-    handles.emitData("Run agy --conversation not-a-real-capture\n");
-    handles.emitExit(0);
-
-    await expect(shutdownPromise).resolves.toBeNull();
-    expect(terminal.getInfo().agentSessionId).toBeUndefined();
-  });
-
   it("quits Cursor without scraping an id it never prints (#13847)", async () => {
     // Cursor resumes by `--continue` alone, so resume-looking output during its
     // teardown must not be taken for a captured chat id.
@@ -645,9 +614,9 @@ describe("TerminalProcess.gracefulShutdown — agent waiting on an approval (#13
   }
 
   // One per shutdown family: split-write /quit, single-write /exit, a bare key
-  // sequence, and Codex's gated Ctrl-C. At a selector any of them can be read
-  // as the answer.
-  it.each(["gemini", "copilot", "amp", "codex"])(
+  // sequence, and the gated Ctrl-C of Codex and Antigravity. At a selector any
+  // of them can be read as the answer.
+  it.each(["gemini", "copilot", "amp", "codex", "antigravity"])(
     "writes nothing into %s and leaves the kill to the caller",
     async (agentId) => {
       const handles = createMockPty();
@@ -1191,6 +1160,235 @@ describe("TerminalProcess.gracefulShutdown — gated Ctrl-C escalation (#11851)"
     // halves have to fit, so neither term may be checked on its own.
     const worstCaseMs =
       (signal.maxPresses - 1) * signal.perPressTimeoutMs + MEASURED_HINT_LATENCY_MS;
+    expect(worstCaseMs).toBeLessThan(GRACEFUL_SHUTDOWN_TIMEOUT_MS);
+  });
+});
+
+describe("TerminalProcess.gracefulShutdown — Antigravity's gated Ctrl-C (#18328)", () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+  });
+
+  afterEach(() => {
+    vi.clearAllTimers();
+    vi.useRealTimers();
+  });
+
+  // Frames recorded from `agy 1.5.23` in a real PTY. A press at the composer,
+  // idle or with a draft, only arms the exit with this footer.
+  const AGY_ARMED_FRAME =
+    "\x1b[?2026h\r\n\n\x1b[90mpress ctrl+c again to exit\x1b[m\x1b[2A\x1b[24D\x1b[?2026l";
+  // A press mid-turn interrupts the turn and redraws an empty composer.
+  const AGY_INTERRUPT_FRAME =
+    "\x1b[?2026h\r\n\n\x1b[J\x1b[5A\x1b[90m  ⎿  Interrupted · What should Antigravity CLI do instead?\x1b[m\r\n";
+
+  /**
+   * The press that quits: the hint first, then a repaint of the whole screen
+   * that carries the transcript (and so any interrupt notice) and the armed
+   * footer again, and the hint once more.
+   */
+  function exitFrames(id: string): [string, string] {
+    const hint = `Resume with -c (or command below):\x1b[K\r\nagy --conversation=${id}\x1b[K\r\n`;
+    return [
+      `\x1b[?2026h\r\x1b[12A\x1b[K\r\n${hint}\x1b[K\r\n`,
+      `> hi\r\n\x1b[90m  ⎿  Interrupted · What should Antigravity CLI do instead?\x1b[m\r\n` +
+        `\x1b[90mpress ctrl+c again to exit\x1b[m\r\n${hint}`,
+    ];
+  }
+
+  /** Past the wait agy needs between acknowledging a press and taking the next. */
+  async function afterSettle(): Promise<void> {
+    await vi.advanceTimersByTimeAsync(antigravityShutdownSignal().pressSettleMs ?? 0);
+  }
+
+  function written(handles: MockPtyHandles): string[] {
+    return handles.writeMock.mock.calls.map(([data]) => data);
+  }
+
+  async function startShutdown(
+    handles: MockPtyHandles,
+    agentState: TerminalInfo["agentState"] = "idle"
+  ) {
+    const terminal = createAgentTerminal(handles, "antigravity");
+    terminal.getInfo().agentState = agentState;
+    const promise = terminal.gracefulShutdown();
+    await Promise.resolve();
+    await Promise.resolve();
+    return { terminal, promise };
+  }
+
+  it("quits an idle agy with two presses and captures its `=` hint", async () => {
+    const handles = createMockPty();
+    const { terminal, promise } = await startShutdown(handles);
+    expect(written(handles)).toEqual([CTRL_C]);
+
+    handles.emitData(AGY_ARMED_FRAME);
+    await afterSettle();
+    expect(written(handles)).toEqual([CTRL_C, CTRL_C]);
+
+    const [first, repaint] = exitFrames("dc9dc386-efa0-41f1-9fa8-8bd565b16fed");
+    handles.emitData(first);
+    handles.emitData(repaint);
+    handles.emitExit(0);
+
+    await expect(promise).resolves.toBe("dc9dc386-efa0-41f1-9fa8-8bd565b16fed");
+    expect(terminal.getInfo().agentSessionId).toBe("dc9dc386-efa0-41f1-9fa8-8bd565b16fed");
+    expect(written(handles)).toEqual([CTRL_C, CTRL_C]);
+  });
+
+  it("interrupts a turn, arms the exit, then quits: Ctrl-C only, never `/quit`", async () => {
+    // `/quit` typed mid-turn is queued as a message, so the teardown ran out of
+    // budget with no hint and the conversation was lost.
+    const handles = createMockPty();
+    const { promise } = await startShutdown(handles, "working");
+
+    handles.emitData(AGY_INTERRUPT_FRAME);
+    await afterSettle();
+    expect(written(handles)).toEqual([CTRL_C, CTRL_C]);
+
+    handles.emitData(AGY_ARMED_FRAME);
+    await afterSettle();
+    expect(written(handles)).toEqual([CTRL_C, CTRL_C, CTRL_C]);
+
+    const [first, repaint] = exitFrames("6973e002-ce1e-4600-89de-24782e2997ca");
+    handles.emitData(first);
+    handles.emitData(repaint);
+    await expect(promise).resolves.toBe("6973e002-ce1e-4600-89de-24782e2997ca");
+
+    expect(written(handles)).toEqual([CTRL_C, CTRL_C, CTRL_C]);
+    expect(written(handles).join("")).not.toContain("/quit");
+  });
+
+  it("presses no more once the hint starts arriving, though its repaint repeats both gates", async () => {
+    // The exit's repaint draws the armed footer and the transcript's interrupt
+    // notice again. Read as fresh gates, they would send a press into a
+    // process that is already on its way out.
+    const handles = createMockPty();
+    const { promise } = await startShutdown(handles);
+
+    handles.emitData(AGY_ARMED_FRAME);
+    await afterSettle();
+    expect(written(handles)).toHaveLength(2);
+
+    handles.emitData(
+      "\x1b[?2026h\r\x1b[12A\x1b[K\r\nResume with -c (or command below):\x1b[K\r\nagy --conversa"
+    );
+    await vi.advanceTimersByTimeAsync(1);
+    handles.emitData(`tion=split-${"a".repeat(8)}\x1b[K\r\n${exitFrames("x")[1]}`);
+    await vi.advanceTimersByTimeAsync(1);
+
+    await expect(promise).resolves.toBe(`split-${"a".repeat(8)}`);
+    expect(written(handles)).toHaveLength(2);
+  });
+
+  it("stays stopped once the banner is seen, through a repaint that repeats the gate", async () => {
+    const handles = createMockPty();
+    const { promise } = await startShutdown(handles);
+
+    handles.emitData(AGY_ARMED_FRAME);
+    await afterSettle();
+    expect(written(handles)).toHaveLength(2);
+
+    // The banner on its own, then the repaint's footer, and only then the id.
+    handles.emitData("\x1b[?2026h\r\x1b[12A\x1b[K\r\nResume with -c (or command below):\x1b[K\r\n");
+    await vi.advanceTimersByTimeAsync(1);
+    handles.emitData("\x1b[90mpress ctrl+c again to exit\x1b[m\r\n");
+    await vi.advanceTimersByTimeAsync(1);
+    expect(written(handles)).toHaveLength(2);
+
+    handles.emitData("agy --conversation=banner-first\x1b[K\r\n");
+    await expect(promise).resolves.toBe("banner-first");
+    expect(written(handles)).toHaveLength(2);
+  });
+
+  it("presses once and captures nothing when the press lands before agy takes raw mode", async () => {
+    // agy's first ~50ms: the terminal echoes `^C` and the SIGINT ends it.
+    const handles = createMockPty();
+    const { promise } = await startShutdown(handles);
+
+    handles.emitData("^C");
+    handles.emitExit(130);
+
+    await expect(promise).resolves.toBeNull();
+    expect(written(handles)).toEqual([CTRL_C]);
+  });
+
+  it("waits out the settle after the interrupt notice before pressing again", async () => {
+    // agy draws the notice before it takes keys again: a press sent at once
+    // was dropped in 3 of 18 live runs, leaving the turn interrupted and the
+    // escalation waiting on a gate that never came.
+    const handles = createMockPty();
+    const { promise } = await startShutdown(handles, "working");
+    const settleMs = antigravityShutdownSignal().pressSettleMs ?? 0;
+    expect(settleMs).toBeGreaterThan(0);
+
+    handles.emitData(AGY_INTERRUPT_FRAME);
+    await vi.advanceTimersByTimeAsync(settleMs - 1);
+    expect(written(handles)).toEqual([CTRL_C]);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(written(handles)).toEqual([CTRL_C, CTRL_C]);
+
+    handles.emitData("agy --conversation=after-settle\r\n");
+    await expect(promise).resolves.toBe("after-settle");
+  });
+
+  it("sends no press when the quit starts during the settle", async () => {
+    const handles = createMockPty();
+    const { promise } = await startShutdown(handles);
+
+    handles.emitData(AGY_ARMED_FRAME);
+    await vi.advanceTimersByTimeAsync(1);
+    // The banner lands inside the wait: the press that armed was also read as
+    // the quit, or a held-back read delivered both at once (#12432).
+    handles.emitData("\x1b[?2026h\r\x1b[12A\x1b[K\r\nResume with -c (or command below):\x1b[K\r\n");
+    await afterSettle();
+    expect(written(handles)).toEqual([CTRL_C]);
+
+    handles.emitData("agy --conversation=quit-in-settle\r\n");
+    await expect(promise).resolves.toBe("quit-in-settle");
+    expect(written(handles)).toEqual([CTRL_C]);
+  });
+
+  it("stops pressing when an empty conversation exits silently on the second press", async () => {
+    // A session with nothing in it quits without a hint at all.
+    const handles = createMockPty();
+    const { promise } = await startShutdown(handles);
+
+    handles.emitData(AGY_ARMED_FRAME);
+    await afterSettle();
+    expect(written(handles)).toHaveLength(2);
+
+    const signal = antigravityShutdownSignal();
+    await vi.advanceTimersByTimeAsync(signal.perPressTimeoutMs);
+    expect(written(handles)).toHaveLength(2);
+
+    handles.emitExit(0);
+    await expect(promise).resolves.toBeNull();
+  });
+
+  it("ignores the space-form `--conversation` that agy never prints", async () => {
+    // The shape #11851 proved agy does not emit. Keeping it unmatched is what
+    // stops a ghost regex from burning the shutdown budget on unrelated output.
+    const handles = createMockPty();
+    const { terminal, promise } = await startShutdown(handles);
+
+    handles.emitData("Run agy --conversation not-a-real-capture\n");
+    handles.emitExit(0);
+
+    await expect(promise).resolves.toBeNull();
+    expect(terminal.getInfo().agentSessionId).toBeUndefined();
+  });
+
+  it("leaves room to hear the hint after a mid-turn escalation", async () => {
+    // Mid-turn takes every press, each after a settle, and the last one's hint
+    // has to land inside the same per-terminal budget. The measured hint
+    // arrived within 20ms of the press; allow the same loaded-machine margin
+    // Codex's check uses.
+    const MEASURED_HINT_LATENCY_MS = 1160;
+    const signal = antigravityShutdownSignal();
+    const worstCaseMs =
+      (signal.maxPresses - 1) * (signal.perPressTimeoutMs + (signal.pressSettleMs ?? 0)) +
+      MEASURED_HINT_LATENCY_MS;
     expect(worstCaseMs).toBeLessThan(GRACEFUL_SHUTDOWN_TIMEOUT_MS);
   });
 });

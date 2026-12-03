@@ -283,6 +283,10 @@ export async function gracefulShutdown(host: TerminalGracefulShutdownHost): Prom
       // stored index; accumulating also means a gate split across two PTY
       // chunks still matches.
       let gateProbe = "";
+      // Latched by the first quitting text seen at any point in the
+      // escalation, including between presses while a settle delay runs, where
+      // there is no arm to settle. Once the TUI is quitting, no press is safe.
+      let quitSeen = false;
 
       const settleGateArm = (matched: boolean): void => {
         const arm = gateArm;
@@ -348,7 +352,7 @@ export async function gracefulShutdown(host: TerminalGracefulShutdownHost): Prom
         // held back by a pause arrive as one large chunk once they resume, and
         // trimming first would drop whatever sits at its head (#12432).
         let gateMatched = false;
-        if (gateArm && shutdownSignal) {
+        if (shutdownSignal && pressesSent > 0 && !quitSeen) {
           gateProbe += data;
           const visible = stripAnsiCodes(gateProbe);
           // A press seen quitting the TUI ends the escalation even with a gate
@@ -357,8 +361,9 @@ export async function gracefulShutdown(host: TerminalGracefulShutdownHost): Prom
           // (#12432), and an acknowledgement printed before the press can ride
           // in with the shutdown that press started.
           if (shutdownSignal.quittingTexts?.some((text) => visible.includes(text))) {
+            quitSeen = true;
             settleGateArm(false);
-          } else {
+          } else if (gateArm) {
             gateMatched = shutdownSignal.gateTexts.some((gate) => visible.includes(gate));
           }
         }
@@ -412,19 +417,20 @@ export async function gracefulShutdown(host: TerminalGracefulShutdownHost): Prom
       // Escalate one press at a time, gated on the agent's own acknowledgement
       // of the last one (#11851, #15267). Nothing else is written: no
       // input-clear prelude (its Ctrl-E/Ctrl-U readline assumption does not
-      // hold here, and Ctrl-C already clears leftover composer text on its own)
-      // and no quit command.
+      // hold here, and a draft doesn't stop a press from quitting: Codex clears
+      // it, agy leaves it in place and arms the exit regardless) and no quit
+      // command.
       //
       // Running out of gate matches or presses ends the ESCALATION, never the
-      // teardown. The measured resume hint lands 0.76-1.16s after the first
-      // press, so killing at the first unanswered gate would throw away captures
+      // teardown. Codex's resume hint was measured landing 0.76-1.16s after the
+      // first press, so killing at the first unanswered gate would throw away captures
       // the old code would have caught — a press that quit the agent outright,
       // or one that dismissed a modal without printing a gate, prints its
       // hint with no further gate ever appearing. Stop pressing, keep
       // listening, and let the normal outcomes decide.
       const runGatedEscalation = async (signal: AgentGatedKeyEscalation): Promise<void> => {
         while (pressesSent < signal.maxPresses) {
-          if (resolved) return;
+          if (resolved || quitSeen) return;
           if (Date.now() >= deadlineAt) return;
 
           // Same demotion guard the quit path uses between its writes: if the
@@ -469,6 +475,14 @@ export async function gracefulShutdown(host: TerminalGracefulShutdownHost): Prom
           // could be a real SIGINT that kills the process before it prints
           // anything (three ungated presses produced nothing at all after 12s).
           if (!matchedGate) return;
+
+          // The output keeps feeding `gateProbe` through the wait, so a quit
+          // that starts in it is still seen; the checks at the top of the loop
+          // cover the rest.
+          if (signal.pressSettleMs && signal.pressSettleMs > 0 && pressesSent < signal.maxPresses) {
+            await new Promise<void>((r) => setTimeout(r, signal.pressSettleMs));
+            if (resolved || quitSeen) return;
+          }
         }
       };
 
@@ -500,7 +514,7 @@ export async function gracefulShutdown(host: TerminalGracefulShutdownHost): Prom
         //   \x15 — Ctrl-U: erase from cursor to beginning of line
         // ESC is avoided because it navigates/dismisses TUI state in bubbletea and ink CLIs.
         // Not sent on the gated path above: Ctrl-E/Ctrl-U assume readline semantics that
-        // the agents taking that path don't have, and Ctrl-C clears the composer anyway.
+        // the agents taking that path don't have, and a draft doesn't stop their Ctrl-C.
         try {
           terminal.ptyProcess.write("\x05\x15");
         } catch {

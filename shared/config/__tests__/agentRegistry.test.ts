@@ -20,7 +20,11 @@ import {
   type AssistantSupports,
 } from "../agentRegistry.js";
 import { UserAgentConfigSchema } from "../../types/userAgentRegistry.js";
-import { buildResumeCommand, buildResumeLatestCommand } from "../../types/agentSettings.js";
+import {
+  buildResumeCommand,
+  buildResumeLatestCommand,
+  supportsConversationKeepingSwitch,
+} from "../../types/agentSettings.js";
 import { BUILT_IN_AGENT_IDS } from "../agentIds.js";
 import { isSensitiveEnvKey } from "../../utils/envVars.js";
 
@@ -1243,6 +1247,44 @@ describe("resume configuration", () => {
     // importing it here would drag electron into a shared/ test.
     expect(signal?.maxPresses).toBeGreaterThan(1);
     expect(signal?.perPressTimeoutMs).toBeGreaterThan(0);
+  });
+
+  it("antigravity quits on a gated Ctrl-C, gated on what agy 1.5.23 prints (#18328)", () => {
+    const resume = getAgentConfig("antigravity")?.resume;
+    expect(resume?.kind).toBe("session-id");
+    if (resume?.kind !== "session-id") return;
+    // `/quit` typed mid-turn joins agy's message queue instead of quitting.
+    expect(resume.quitCommand).toBeUndefined();
+    const signal = resume.shutdownSignal;
+    expect(signal?.keySequence).toBe(String.fromCharCode(3));
+    const gates = signal?.gateTexts ?? [];
+    const quitMarkers = signal?.quittingTexts ?? [];
+    // What each press that agy absorbs prints, ANSI-stripped: the interrupt of
+    // a running turn, and the armed exit at the composer. Each has to open a
+    // gate, or a busy pane stops at one press and loses its conversation.
+    const interrupted = "  ⎿  Interrupted · What should Antigravity CLI do instead?";
+    const armed = "press ctrl+c again to exit";
+    for (const absorbed of [interrupted, armed]) {
+      expect(gates.some((gate) => absorbed.includes(gate))).toBe(true);
+      expect(quitMarkers.some((text) => absorbed.includes(text))).toBe(false);
+    }
+    // The quitting press prints its banner before repainting both gates, so the
+    // banner has to read as quitting.
+    const quitting =
+      "Resume with -c (or command below):\r\nagy --conversation=6973e002-ce1e-4600-89de-24782e2997ca\r\n";
+    expect(quitMarkers.some((text) => quitting.includes(text))).toBe(true);
+    expect(gates.some((gate) => quitting.includes(gate))).toBe(false);
+    // Mid-turn takes three presses: interrupt, arm, quit.
+    expect(signal?.maxPresses).toBeGreaterThanOrEqual(3);
+  });
+
+  it("antigravity declares no refusal, since agy opens a fresh conversation instead", () => {
+    // An unknown `--conversation` id is a warning on agy's first line, never an
+    // exit, so a refusal pattern would turn on the conversation-keeping switch
+    // with nothing to catch the fresh start (#16045).
+    const resume = getAgentConfig("antigravity")?.resume;
+    expect(resume?.kind === "session-id" && resume.refusalPattern).toBeFalsy();
+    expect(supportsConversationKeepingSwitch("antigravity")).toBe(false);
   });
 
   it("antigravity captures the session id from its real `=` teardown line", () => {
