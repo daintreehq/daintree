@@ -400,7 +400,7 @@ describe("TopologyWatcher metadata sentinel", () => {
       expect(handle.close).not.toHaveBeenCalled();
 
       await watcher.startWatcher();
-      expect((watcher as any).metadataSentinel).not.toBeNull();
+      expect((watcher as unknown as { metadataSentinel: unknown }).metadataSentinel).not.toBeNull();
       expect(vi.mocked(watch)).toHaveBeenCalledTimes(1);
 
       mkdirSync(metadataDir);
