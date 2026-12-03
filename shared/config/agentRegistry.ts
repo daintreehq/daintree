@@ -236,6 +236,20 @@ export interface AgentAuthCheck {
   configHomePaths?: string[];
   /** Environment variable(s) that indicate auth when present */
   envVar?: string | string[];
+  /**
+   * Environment variables that indicate auth only under a condition, for a CLI
+   * that ignores the variable otherwise. Each entry is its own signal: the
+   * variable must be non-empty, equal one of `values` when given, and, when
+   * `json` is given, that file (relative to os.homedir(), strict JSON, read
+   * and never written) must hold `key` at its top level with exactly `equals`.
+   */
+  envChecks?: readonly AgentAuthEnvCheck[];
+}
+
+export interface AgentAuthEnvCheck {
+  envVar: string;
+  values?: readonly string[];
+  json?: { path: string; key: string; equals: string };
 }
 
 /**

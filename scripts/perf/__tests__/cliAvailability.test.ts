@@ -227,10 +227,9 @@ describe("perf cli-availability graders", () => {
  * The auth half of the oracle, on a roster this test controls.
  *
  * `expectedAuthState` is the whole expectation `authStateMisses` grades
- * against, and its one subtlety is that two agents can share a credential file
- * — `antigravity` and `gemini` both read `.gemini/oauth_creds.json` in the real
- * roster — so the expectation is derived from the PATHS planted rather than
- * from the agents chosen.
+ * against, and its one subtlety is that two agents can share a credential file,
+ * so the expectation is derived from the PATHS planted rather than from the
+ * agents chosen.
  */
 describe("perf cli-availability auth expectations", () => {
   const withAuth = (paths: string[], envVar?: string | string[]): AgentConfig =>
@@ -249,7 +248,6 @@ describe("perf cli-availability auth expectations", () => {
   });
 
   it("authenticates an agent through a credential file planted for a sibling", () => {
-    // The shape `antigravity` and `gemini` have in the shipped roster.
     const shared = ".shared/oauth_creds.json";
     const planted = new Set([shared]);
     expect(expectedAuthState(withAuth([shared]), planted)).toBe("ready");
@@ -261,8 +259,11 @@ describe("perf cli-availability auth expectations", () => {
       one: withAuth([".one"], "ONE_KEY"),
       two: withAuth([".two"], ["TWO_KEY", "ONE_KEY"]),
       three: agent(),
+      four: agent({
+        authCheck: { envChecks: [{ envVar: "FOUR_FLAG", values: ["1"] }, { envVar: "ONE_KEY" }] },
+      }),
     };
-    expect(authEnvVars(registry).sort()).toEqual(["ONE_KEY", "TWO_KEY"]);
+    expect(authEnvVars(registry).sort()).toEqual(["FOUR_FLAG", "ONE_KEY", "TWO_KEY"]);
   });
 
   it("plants and grades a relocatable config root under its default directory", () => {

@@ -1,6 +1,6 @@
 // eager-import-allow: reads the CLI-availability cache via store.get synchronously
 import { execFile } from "child_process";
-import { access, constants, realpath } from "fs/promises";
+import { access, constants, readFile, realpath, stat } from "fs/promises";
 import { delimiter, dirname, isAbsolute, join, win32 as pathWin32 } from "path";
 import { homedir } from "os";
 import type {
@@ -14,6 +14,7 @@ import {
   getEffectiveRegistry,
   type AgentConfig,
   type AgentAuthCheck,
+  type AgentAuthEnvCheck,
   type AgentAccountDeclaration,
 } from "../../shared/config/agentRegistry.js";
 import { refreshPath, expandWindowsEnvVars } from "../setup/environment.js";
@@ -106,6 +107,40 @@ const WINDOWS_APPENDED_EXTENSIONS = [".cmd", ".exe", ".bat", ".com"];
  * missing from then on.
  */
 const copyLookups = createProbeLimiter(1);
+
+/** A settings file is a few hundred bytes; past this it is not one to parse on Main. */
+const ENV_CHECK_SETTINGS_MAX_BYTES = 256 * 1024;
+
+async function envCheckPasses(
+  check: AgentAuthEnvCheck,
+  home: string,
+  checkedPaths: string[]
+): Promise<boolean> {
+  const value = process.env[check.envVar];
+  if (!value) return false;
+  if (check.values && !check.values.includes(value)) return false;
+  if (!check.json) return true;
+  const { path, key, equals } = check.json;
+  const fullPath = join(home, path);
+  checkedPaths.push(fullPath);
+  try {
+    // A FIFO would hold the read open past the auth budget, and a huge file
+    // would block Main in JSON.parse.
+    const info = await stat(fullPath);
+    if (!info.isFile() || info.size > ENV_CHECK_SETTINGS_MAX_BYTES) return false;
+    const raw = await readFile(fullPath, "utf8");
+    const parsed: unknown = JSON.parse(raw.charCodeAt(0) === 0xfeff ? raw.slice(1) : raw);
+    return (
+      typeof parsed === "object" &&
+      parsed !== null &&
+      !Array.isArray(parsed) &&
+      Object.hasOwn(parsed, key) &&
+      (parsed as Record<string, unknown>)[key] === equals
+    );
+  } catch {
+    return false;
+  }
+}
 
 /**
  * Whether `p` names one location wherever it is resolved from. On Windows
@@ -721,6 +756,10 @@ export class CliAvailabilityService {
       }
 
       const home = homedir();
+
+      for (const check of authCheck.envChecks ?? []) {
+        if (await envCheckPasses(check, home, checkedPaths)) return true;
+      }
 
       // Check platform-specific config paths
       const platform = process.platform as "darwin" | "linux" | "win32";

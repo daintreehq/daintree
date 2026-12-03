@@ -121,6 +121,8 @@ vi.mock("../../setup/environment.js", () => ({
 // Mock fs/promises for auth checks
 vi.mock("fs/promises", () => ({
   access: vi.fn().mockRejectedValue(new Error("ENOENT")),
+  readFile: vi.fn().mockRejectedValue(new Error("ENOENT")),
+  stat: vi.fn().mockRejectedValue(new Error("ENOENT")),
   realpath: vi.fn(async (path: string) => path),
   constants: { R_OK: 4, X_OK: 1 },
 }));
@@ -183,6 +185,7 @@ describe("CliAvailabilityService", () => {
         const config = getAgentConfig(id);
         const envVar = config?.authCheck?.envVar;
         const envVars = !envVar ? [] : Array.isArray(envVar) ? envVar : [envVar];
+        for (const check of config?.authCheck?.envChecks ?? []) envVars.push(check.envVar);
         // A relocated config root moves every probed path, so a developer's
         // own KIMI_CODE_HOME (and the like) must not leak in either.
         const homeVar =
@@ -215,6 +218,8 @@ describe("CliAvailabilityService", () => {
     // clearAllMocks() clears call history but NOT implementations.
     const fs = await import("fs/promises");
     vi.mocked(fs.access).mockRejectedValue(new Error("ENOENT"));
+    vi.mocked(fs.readFile).mockRejectedValue(new Error("ENOENT"));
+    vi.mocked(fs.stat).mockRejectedValue(new Error("ENOENT"));
     vi.mocked(fs.realpath).mockImplementation((async (path: string) => path) as never);
     // Default async execFile (npm-global / WSL probes) to "not found" —
     // clearAllMocks wipes mock impls, so we reapply the factory default after each clear.
@@ -297,6 +302,9 @@ describe("CliAvailabilityService", () => {
       mockedExecFileSync.mockImplementation(() => Buffer.from(""));
       // Auth file found
       mockedAccess.mockResolvedValue(undefined);
+      // Antigravity's sign-in leaves no file it can be seen by; ADC is its
+      // one signal that needs nothing on disk.
+      process.env.AGY_ADC_AUTH = "true";
 
       const result = await service.checkAvailability();
 
@@ -833,76 +841,209 @@ describe("CliAvailabilityService", () => {
       const absent = await new CliAvailabilityService().checkAvailability();
       expect(absent.amp).toBe("unauthenticated");
     });
+  });
 
-    it("does NOT probe the bogus Antigravity path (.antigravity/oauth_creds.json)", async () => {
-      const { access } = await import("fs/promises");
-      const mockedAccess = vi.mocked(access);
+  // agy 1.5.23 ignores GOOGLE_API_KEY, reads a key only from GEMINI_API_KEY
+  // beside `"modelProvider": "gemini"` in its settings, and turns ADC on with
+  // a Go bool in AGY_ADC_AUTH (#18332).
+  describe("Antigravity auth discovery (#18332)", () => {
+    const settingsPath = join(homedir(), ".gemini/antigravity-cli/settings.json");
 
-      // Only agy binary found; no auth files exist
-      mockedExecFileSync.mockImplementation((_file, args) => {
-        if (cmdOf(args) === "agy") return Buffer.from("");
-        throw new Error("not found");
-      });
-      mockedAccess.mockRejectedValue(new Error("ENOENT"));
-
-      const result = await service.checkAvailability();
-
-      // Binary on PATH + no credential detected → `unauthenticated`.
-      expect(result.antigravity).toBe("unauthenticated");
-      expect(service.getDetails()!.antigravity?.authConfirmed).toBe(false);
-
-      const probedPaths = mockedAccess.mock.calls.map((call) => String(call[0]));
-      // The old .antigravity/oauth_creds.json path never existed on disk and
-      // must never be probed (regression guard for #8918).
-      expect(probedPaths).not.toContain(join(homedir(), ".antigravity/oauth_creds.json"));
-      // Upper-bound guard: the inherited Gemini OAuth file IS probed — proves
-      // the fix wired the real path, not just that the bogus one is gone.
-      expect(probedPaths).toContain(join(homedir(), ".gemini/oauth_creds.json"));
-    });
-
-    it("reaches 'ready' for Antigravity when ~/.gemini/oauth_creds.json exists", async () => {
-      const { access } = await import("fs/promises");
-      const mockedAccess = vi.mocked(access);
-
+    const agyOnly = () =>
       mockedExecFileSync.mockImplementation((_file, args) => {
         if (cmdOf(args) === "agy") return Buffer.from("");
         throw new Error("not found");
       });
 
-      // agy inherits Gemini's OAuth creds; either inherited file is a match.
-      const oauthCreds = join(homedir(), ".gemini/oauth_creds.json");
+    const statOf = (isFile: boolean, size: number) => ({ isFile: () => isFile, size });
+
+    // Without "utf8" the real readFile hands back a Buffer, so only a text
+    // read sees the content.
+    const withSettings = async (content: string, info = statOf(true, content.length)) => {
+      const { readFile, stat } = await import("fs/promises");
+      vi.mocked(stat).mockImplementation((async (path: unknown) => {
+        if (String(path) === settingsPath) return info;
+        throw new Error("ENOENT");
+      }) as never);
+      vi.mocked(readFile).mockImplementation((async (path: unknown, encoding: unknown) => {
+        if (String(path) !== settingsPath) throw new Error("ENOENT");
+        return encoding === "utf8" ? content : Buffer.from(content);
+      }) as never);
+      return vi.mocked(readFile);
+    };
+
+    const agyState = async () => {
+      const result = await new CliAvailabilityService().checkAvailability();
+      return result.antigravity;
+    };
+
+    it("reads no Gemini CLI file, nor the old .antigravity guess, as an agy sign-in", async () => {
+      const { access } = await import("fs/promises");
+      const mockedAccess = vi.mocked(access);
+      agyOnly();
+      const geminiFiles = [".gemini/oauth_creds.json", ".gemini/google_accounts.json"].map((p) =>
+        join(homedir(), p)
+      );
       mockedAccess.mockImplementation(async (path) => {
-        if (String(path) === oauthCreds) return;
+        if (geminiFiles.includes(String(path))) return;
         throw new Error("ENOENT");
       });
 
       const result = await service.checkAvailability();
-      expect(result.antigravity).toBe("ready");
-      expect(service.getDetails()!.antigravity?.authConfirmed).toBe(true);
+
+      expect(result.antigravity).toBe("unauthenticated");
+      expect(service.getDetails()!.antigravity?.authConfirmed).toBe(false);
+      const probedPaths = mockedAccess.mock.calls.map((call) => String(call[0]));
+      expect(probedPaths).not.toContain(join(homedir(), ".antigravity/oauth_creds.json"));
+      for (const file of geminiFiles) expect(probedPaths).not.toContain(file);
     });
 
-    it("reaches 'ready' for Antigravity via GOOGLE_API_KEY env var alone", async () => {
-      const { access } = await import("fs/promises");
-      const mockedAccess = vi.mocked(access);
-
-      mockedExecFileSync.mockImplementation((_file, args) => {
-        if (cmdOf(args) === "agy") return Buffer.from("");
-        throw new Error("not found");
-      });
-      // No credential files on disk; only the env var signals auth.
-      mockedAccess.mockRejectedValue(new Error("ENOENT"));
-
+    it("ignores GOOGLE_API_KEY, which agy never reads", async () => {
+      agyOnly();
+      await withSettings('{"modelProvider":"gemini"}');
       const prev = process.env.GOOGLE_API_KEY;
       process.env.GOOGLE_API_KEY = "test-key";
       try {
-        const result = await service.checkAvailability();
-        expect(result.antigravity).toBe("ready");
-        expect(service.getDetails()!.antigravity?.authConfirmed).toBe(true);
+        expect(await agyState()).toBe("unauthenticated");
       } finally {
         if (prev === undefined) delete process.env.GOOGLE_API_KEY;
         else process.env.GOOGLE_API_KEY = prev;
       }
     });
+
+    it.each([
+      ["plain JSON", '{"modelProvider":"gemini"}'],
+      ["a UTF-8 BOM", '\uFEFF{"modelProvider":"gemini"}'],
+      ["other settings beside it", '{\n  "theme": "dark",\n  "modelProvider": "gemini"\n}\n'],
+    ])("confirms GEMINI_API_KEY when the settings file names gemini (%s)", async (_l, content) => {
+      agyOnly();
+      await withSettings(content);
+      process.env.GEMINI_API_KEY = "test-key";
+
+      const result = await service.checkAvailability();
+
+      expect(result.antigravity).toBe("ready");
+      expect(service.getDetails()!.antigravity?.authConfirmed).toBe(true);
+    });
+
+    it.each([
+      ["no modelProvider", '{"theme":"dark"}'],
+      ["a different provider", '{"modelProvider":"vertex"}'],
+      ["the wrong case", '{"modelProvider":"Gemini"}'],
+      ["a comment, which agy rejects", '{\n  // key mode\n  "modelProvider": "gemini"\n}'],
+      ["a trailing comma", '{"modelProvider":"gemini",}'],
+      ["a nested key", '{"auth":{"modelProvider":"gemini"}}'],
+      ["a top-level array", '[{"modelProvider":"gemini"}]'],
+      ["an empty file", ""],
+    ])("does not confirm GEMINI_API_KEY with %s", async (_l, content) => {
+      agyOnly();
+      await withSettings(content);
+      process.env.GEMINI_API_KEY = "test-key";
+
+      expect(await agyState()).toBe("unauthenticated");
+    });
+
+    it.each([
+      ["a directory", statOf(false, 96)],
+      ["a FIFO or other non-regular file", statOf(false, 0)],
+      ["over the size cap", statOf(true, 256 * 1024 + 1)],
+    ])("does not read a settings path that is %s", async (_l, info) => {
+      agyOnly();
+      const readFile = await withSettings('{"modelProvider":"gemini"}', info);
+      process.env.GEMINI_API_KEY = "test-key";
+
+      expect(await agyState()).toBe("unauthenticated");
+      expect(readFile).not.toHaveBeenCalled();
+    });
+
+    it("confirms GEMINI_API_KEY even when AGY_ADC_AUTH is set to false", async () => {
+      agyOnly();
+      await withSettings('{"modelProvider":"gemini"}');
+      process.env.AGY_ADC_AUTH = "false";
+      process.env.GEMINI_API_KEY = "test-key";
+
+      expect(await agyState()).toBe("ready");
+    });
+
+    it("confirms ADC without reading the settings file when both are set", async () => {
+      agyOnly();
+      const readFile = await withSettings('{"modelProvider":"gemini"}');
+      process.env.AGY_ADC_AUTH = "true";
+      process.env.GEMINI_API_KEY = "test-key";
+
+      expect(await agyState()).toBe("ready");
+      expect(readFile).not.toHaveBeenCalled();
+    });
+
+    it("settles a hung settings read at the auth budget, keeping the binary", async () => {
+      logBuffer.clear();
+      vi.useFakeTimers();
+      try {
+        agyOnly();
+        const readFile = await withSettings('{"modelProvider":"gemini"}');
+        let rejectRead: (err: Error) => void = () => {};
+        readFile.mockImplementation(
+          (() => new Promise((_resolve, reject) => (rejectRead = reject))) as never
+        );
+        process.env.GEMINI_API_KEY = "test-key";
+
+        const pending = service.checkAvailability();
+        await vi.advanceTimersByTimeAsync(3_500);
+        const result = await pending;
+
+        expect(readFile).toHaveBeenCalledTimes(1);
+        expect(result.antigravity).toBe("unauthenticated");
+        expect(service.getDetails()!.antigravity?.authConfirmed).toBe(false);
+        expect(service.getDetails()!.antigravity?.resolvedPath).toBeTruthy();
+
+        rejectRead(new Error("EIO"));
+        await vi.advanceTimersByTimeAsync(0);
+        const lateMisses = logBuffer
+          .getFiltered({ sources: ["main:CliAvailabilityService"] })
+          .filter(
+            (e) => (e.context as { agentId?: unknown } | undefined)?.agentId === "antigravity"
+          )
+          .filter((e) => Array.isArray((e.context as { checkedPaths?: unknown }).checkedPaths));
+        expect(lateMisses).toHaveLength(0);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it("does not confirm GEMINI_API_KEY when the settings file can't be read", async () => {
+      agyOnly();
+      process.env.GEMINI_API_KEY = "test-key";
+
+      expect(await agyState()).toBe("unauthenticated");
+    });
+
+    it("reads the settings file only when GEMINI_API_KEY is set", async () => {
+      agyOnly();
+      const readFile = await withSettings('{"modelProvider":"gemini"}');
+
+      expect(await agyState()).toBe("unauthenticated");
+      expect(readFile).not.toHaveBeenCalled();
+    });
+
+    it.each(["true", "TRUE", "True", "1", "t", "T"])(
+      "confirms ADC when AGY_ADC_AUTH is %s",
+      async (value) => {
+        agyOnly();
+        process.env.AGY_ADC_AUTH = value;
+
+        expect(await agyState()).toBe("ready");
+      }
+    );
+
+    it.each(["yes", "false", "0", "on", " true", "tRuE"])(
+      "does not confirm ADC when AGY_ADC_AUTH is %j",
+      async (value) => {
+        agyOnly();
+        process.env.AGY_ADC_AUTH = value;
+
+        expect(await agyState()).toBe("unauthenticated");
+      }
+    );
   });
 
   // Kimi Code keeps config and OAuth credentials under ~/.kimi-code/, which
