@@ -4,6 +4,7 @@
  * the caller's.
  */
 
+import { HUB_STARTED_ASSISTANT_GREETING } from "../../../shared/config/helpAssistantGreeting.js";
 import { CLAUDE_TRUST_OPTION, CODEX_TRUST_QUESTION } from "../pty/trustPromptWording.js";
 
 export const READY_POLL_MS = 1_000;
@@ -53,6 +54,26 @@ const CODEX_FAILURE =
   /^\s*■(?!.*\bMCP\b).*\b(?:sign(?:ed)? in|log(?:ged)? ?in|unauthori[sz]ed|401|403|access token|api key|usage limit|quota|insufficient|credits?|balance)\b/i;
 
 /**
+ * agy draws its reply as plain indented prose, so its answer is read from what
+ * lies between the whole echoed greeting and the composer's top rule; rows
+ * opened by one of its own glyphs (a spinner, a thought, a tool call, a
+ * warning) are the CLI's, not the model's, down to the next blank row.
+ */
+const AGY_CLI_ROW = /^\s*(?:[\u2801-\u28ff]|[▸▾●⚠✗])/;
+const AGY_RULE = /^\s*─{3,}\s*$/;
+/** agy's login picker, drawn in place of the session when it has no credentials. */
+const AGY_SIGN_IN = /^\s*Select login method:\s*$/m;
+/**
+ * agy's own report that a turn failed because the model refused it, read
+ * with its wrapped rows joined: a bad or missing key, a refused account, or
+ * quota. Other agent errors (a dropped connection) say nothing about whether
+ * the next turn can be answered.
+ */
+const AGY_FAILURE =
+  /^⚠\s*agent executor error\b.*\b(?:API key|UNAUTHENTICATED|PERMISSION_DENIED|RESOURCE_EXHAUSTED|Error (?:401|403|429)\b|quota|sign(?:ed)? in|log(?:ged)? ?in|credentials?)/i;
+const GREETING_TEXT = HUB_STARTED_ASSISTANT_GREETING.replace(/\s+/g, "");
+
+/**
  * Whether a screen asks about the session folder itself. A wrapped path loses
  * its line breaks and indentation, so both sides are compared without spaces,
  * on the folder's last two segments (`help-sessions/<project hash>`).
@@ -74,7 +95,8 @@ function atPrompt(screen: string): boolean {
  * greeting: an answer, a CLI that couldn't answer at all, or nothing yet.
  * Rows above the greeting (a banner, another server's startup error) never count.
  */
-function greetingAnswer(screen: string): "answered" | "failed" | null {
+function greetingAnswer(screen: string, agentId: string): "answered" | "failed" | null {
+  if (agentId === "antigravity") return antigravityGreetingAnswer(screen);
   const rows = screen.split("\n");
   let greeting = -1;
   for (let index = rows.length - 1; index >= 0 && greeting < 0; index--) {
@@ -91,6 +113,45 @@ function greetingAnswer(screen: string): "answered" | "failed" | null {
     if (ANSWER_ROW.test(row) && !underTool) answered = true;
   }
   return answered ? "answered" : null;
+}
+
+/**
+ * The same for agy. Its echoed greeting wraps onto indented rows that look
+ * just like its answer, so the whole greeting has to be on screen before
+ * anything under it counts, and failures are read before answers. A banner
+ * above the greeting ("You are currently not signed in.") never counts.
+ */
+function antigravityGreetingAnswer(screen: string): "answered" | "failed" | null {
+  if (AGY_SIGN_IN.test(screen)) return "failed";
+  const rows = screen.split("\n");
+  let start = -1;
+  for (let index = rows.length - 1; index >= 0 && start < 0; index--) {
+    if (GREETING_ROW.test(rows[index]!)) start = index;
+  }
+  if (start < 0) return null;
+  let echoed = "";
+  let end = start;
+  for (; end < rows.length && echoed.length < GREETING_TEXT.length; end++) {
+    const row = end === start ? rows[end]!.replace(/^\s*[❯›>]/, "") : rows[end]!;
+    echoed += row.replace(/\s+/g, "");
+  }
+  if (!echoed.startsWith(GREETING_TEXT)) return null;
+  const blocks: { cli: boolean; text: string }[] = [];
+  for (const row of rows.slice(end)) {
+    if (AGY_RULE.test(row)) break;
+    if (row.trim().length === 0) {
+      blocks.push({ cli: false, text: "" });
+      continue;
+    }
+    const last = blocks.at(-1);
+    if (AGY_CLI_ROW.test(row) || !last || last.text === "") {
+      blocks.push({ cli: AGY_CLI_ROW.test(row), text: row.trim() });
+    } else {
+      last.text += ` ${row.trim()}`;
+    }
+  }
+  if (blocks.some((block) => block.cli && AGY_FAILURE.test(block.text))) return "failed";
+  return blocks.some((block) => !block.cli && block.text !== "") ? "answered" : null;
 }
 
 export type AssistantReadiness = "ready" | "timed-out" | "agent-error" | "consent-withdrawn";
@@ -136,7 +197,7 @@ export async function untilAssistantReady(io: AssistantReadinessIo): Promise<Ass
         if (!io.authorized()) return "consent-withdrawn";
         await io.answerTrust(trust.answer);
       } else {
-        const answer = greetingAnswer(screen);
+        const answer = greetingAnswer(screen, io.agentId);
         if (answer === "failed") return "agent-error";
         if (atPrompt(screen)) {
           atPromptNow = true;
