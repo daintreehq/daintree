@@ -1349,13 +1349,12 @@ describe("resume configuration", () => {
     }
   });
 
-  // Antigravity's verified against agy 1.5.23 (#18327).
-  it("declares cross-directory resume for codex and antigravity only", () => {
+  it("declares cross-directory resume for codex only", () => {
     const declaring = Object.keys(AGENT_REGISTRY).filter((agentId) => {
       const resume = getAgentConfig(agentId)?.resume;
       return resume?.kind === "session-id" && resume.crossDirectoryResume === true;
     });
-    expect(declaring).toEqual(["antigravity", "codex"]);
+    expect(declaring).toEqual(["codex"]);
   });
 
   it("copilot is session-id and produces --resume= flag args (equals concatenation)", () => {

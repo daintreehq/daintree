@@ -168,7 +168,18 @@ async function readSummaries(
       column === "title" ? `substr("title", 1, ${TITLE_MAX_CHARS}) AS "title"` : `"${column}"`
     );
     // Case folded: a Windows path matches whatever case agy recorded it in.
-    const where = terms.map(() => "instr(lower(workspace_uris), lower(?)) > 0").join(" OR ");
+    const filters = [
+      `(${terms.map(() => "instr(lower(workspace_uris), lower(?)) > 0").join(" OR ")})`,
+    ];
+    // Subagents are left out here, not after the bound, so a burst of them
+    // can't push a lane's own conversations out of the rows read.
+    if (present.has("parent_conversation_id")) {
+      filters.push(`trim(coalesce(CAST("parent_conversation_id" AS TEXT), '')) = ''`);
+    }
+    if (present.has("nesting_depth")) {
+      filters.push(`coalesce(CAST("nesting_depth" AS INTEGER), 0) <= 0`);
+    }
+    const where = filters.join(" AND ");
     const order = present.has("last_modified_time") ? `ORDER BY "last_modified_time" DESC` : "";
     const rows = db
       .prepare(`SELECT ${columns.join(", ")} FROM ${TABLE} WHERE ${where} ${order} LIMIT ?`)

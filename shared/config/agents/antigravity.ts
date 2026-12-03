@@ -33,13 +33,14 @@ export const config: AgentConfig = {
   color: "#4285F4",
   iconId: "antigravity",
   supportsContextInjection: true,
-  // Daintree resumes Antigravity via `--conversation <id>` (not the path-scoped
-  // `-c` shorthand). Checked on agy 1.5.23 (#18327): launched from another
-  // folder, that id reopens the conversation with its history, and agy keeps
-  // filing it under the folder it started in.
+  // #11282 phase 5: Daintree resumes Antigravity via `--conversation <id>` (not
+  // the path-scoped `-c` shorthand). On agy 1.5.23 that id reopens the
+  // conversation from another folder (#18327), but a moved pane's restart and
+  // cold restore haven't been checked with `crossDirectoryResume` declared —
+  // stay honest rather than overclaim.
   continuity: {
-    tier: "preserved",
-    detail: "Antigravity can resume this conversation by its ID from any folder",
+    tier: "unverified",
+    detail: "Resuming this conversation after a move isn't confirmed",
   },
   // Help sessions, checked against a live agy 1.5.5 (#16814): agy reads MCP
   // servers from `<cwd>/.agents/mcp_config.json` and expands no env vars in
@@ -249,9 +250,6 @@ export const config: AgentConfig = {
   resume: {
     kind: "session-id",
     args: (sessionId: string) => ["--conversation", sessionId],
-    // Launched from another folder, 1.5.23 reopens the conversation with its
-    // history (#18327), so a pane moved onto another worktree keeps it.
-    crossDirectoryResume: true,
     resumeLatestArgs: ["-c"],
     sessionIdPattern: "agy --conversation=([\\w-]+)",
     // A gated Ctrl-C instead of `/quit` (#18328), as Codex does (#11851). Typed

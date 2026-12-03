@@ -141,6 +141,28 @@ describe("readAntigravitySummaries", () => {
     expect(read?.more).toBe(true);
   });
 
+  it("leaves subagents out before the bound, so a burst of them hides no conversation", async () => {
+    const db = openLikeAgy();
+    insert(db, "own", LANE0, "2026-12-03 09:00:00");
+    const subagent = db.prepare(
+      "INSERT INTO conversation_summaries (conversation_id, last_modified_time, workspace_uris, parent_conversation_id, nesting_depth) VALUES (?, ?, ?, ?, ?)"
+    );
+    db.transaction(() => {
+      for (let i = 0; i < 501; i++) {
+        const second = String(i % 60).padStart(2, "0");
+        const minute = String(Math.floor(i / 60)).padStart(2, "0");
+        const time = `2026-12-03 10:${minute}:${second}+00:00`;
+        // Half name a parent, half only their depth.
+        subagent.run(`sub${i}`, time, JSON.stringify([LANE0]), i % 2 ? "own" : "", i % 2 ? 0 : 1);
+      }
+    })();
+    const read = await readAntigravitySummaries(TERMS, storePath);
+    expect(read).toEqual({
+      rows: [expect.objectContaining({ conversation_id: "own" })],
+      more: false,
+    });
+  });
+
   it("refuses a store without the columns it scopes by, and leaves no copy behind", async () => {
     const tmpBefore = await agyCopies();
     const db = new Database(storePath);
