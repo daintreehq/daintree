@@ -290,6 +290,12 @@ export async function gracefulShutdown(host: TerminalGracefulShutdownHost): Prom
       // The wait between a gate and the next press (`pressSettleMs`), held so
       // `finish()` can wake it instead of leaving its timer behind.
       let settleWait: { timer: NodeJS.Timeout; wake: () => void } | null = null;
+      // An agent that settles between presses has a window with no arm, from
+      // the gate that opened to the next press, and a quit or a hint in it has
+      // to stop that press. Without a settle there is no such window, and the
+      // first press is never held back, so both keep their old behaviour.
+      const watchingBetweenPresses = (): boolean =>
+        pressesSent > 0 && (shutdownSignal?.pressSettleMs ?? 0) > 0;
 
       const settleGateArm = (matched: boolean): void => {
         const arm = gateArm;
@@ -356,7 +362,7 @@ export async function gracefulShutdown(host: TerminalGracefulShutdownHost): Prom
         // held back by a pause arrive as one large chunk once they resume, and
         // trimming first would drop whatever sits at its head (#12432).
         let gateMatched = false;
-        if (shutdownSignal && (gateArm || settleWait) && !quitSeen) {
+        if (shutdownSignal && (gateArm || watchingBetweenPresses()) && !quitSeen) {
           gateProbe += data;
           const visible = stripAnsiCodes(gateProbe);
           // A press seen quitting the TUI ends the escalation even with a gate
@@ -396,9 +402,9 @@ export async function gracefulShutdown(host: TerminalGracefulShutdownHost): Prom
           // takes EOF as the boundary, or the per-press timer stops the
           // escalation without ending the teardown.
           if (gateArm) settleGateArm(false);
-          // A settle wait has no arm to settle, so the latch is what keeps its
-          // press from following a hint that is still arriving.
-          if (shutdownSignal) quitSeen = true;
+          // Between presses there is no arm to settle, so the latch is what
+          // keeps the next press from following a hint still arriving.
+          if (watchingBetweenPresses()) quitSeen = true;
           // `needs-boundary` means the id may still be mid-arrival, so keep
           // listening: the next chunk completes the capture, or `onExit` takes
           // EOF as the boundary. See the truncation guard in `sessionIdCapture`.

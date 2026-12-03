@@ -945,6 +945,26 @@ describe("TerminalProcess.gracefulShutdown — gated Ctrl-C escalation (#11851)"
     expect(handles.writeMock).toHaveBeenCalledTimes(2);
   });
 
+  it("still presses when a resume-looking line follows the gate in the same turn", async () => {
+    // Codex settles nothing between presses, so output between its gate and
+    // its next press is not read for a quit, as before #18328: a quoted
+    // command with no boundary yet must not cost the press.
+    const handles = createMockPty();
+    const terminal = createAgentTerminal(handles, "codex");
+
+    const promise = terminal.gracefulShutdown();
+    await Promise.resolve();
+    await Promise.resolve();
+
+    handles.emitData(CODEX_INTERRUPT_FRAME);
+    handles.emitData("  run codex resume quoted-in-output");
+    await vi.advanceTimersByTimeAsync(1);
+    expect(handles.writeMock).toHaveBeenCalledTimes(2);
+
+    handles.emitData("\r\n");
+    await expect(promise).resolves.toBe("quoted-in-output");
+  });
+
   it("matches a gate string split across two PTY chunks", async () => {
     const handles = createMockPty();
     const terminal = createAgentTerminal(handles, "codex");
@@ -1359,6 +1379,21 @@ describe("TerminalProcess.gracefulShutdown — Antigravity's gated Ctrl-C (#1832
     handles.emitData("agy --conversation=quit-in-settle\r\n");
     await expect(promise).resolves.toBe("quit-in-settle");
     expect(written(handles)).toEqual([CTRL_C]);
+  });
+
+  it("sends no press when the banner lands before the settle has begun", async () => {
+    // The gate and the banner in two reads handled back to back: the arm is
+    // gone and the wait not yet started when the banner is read.
+    const handles = createMockPty();
+    const { promise } = await startShutdown(handles);
+
+    handles.emitData(AGY_ARMED_FRAME);
+    handles.emitData("\x1b[?2026h\r\x1b[12A\x1b[K\r\nResume with -c (or command below):\x1b[K\r\n");
+    await afterSettleAndPress();
+    expect(written(handles)).toEqual([CTRL_C]);
+
+    handles.emitData("agy --conversation=banner-before-wait\r\n");
+    await expect(promise).resolves.toBe("banner-before-wait");
   });
 
   it("sends no press when part of the hint arrives during the settle", async () => {
