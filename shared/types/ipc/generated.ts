@@ -2640,7 +2640,7 @@ export interface GeneratedIpcInvokeMap {
       expectedGeneration?: number | undefined,
       slot?: number | undefined,
       expectedRunning?: boolean | undefined,
-      expectedHandsTo?: number | undefined,
+      expectedHandsTo?: number | null | undefined,
     ];
     result: import("./help.js").GlobalAssistantView;
   };

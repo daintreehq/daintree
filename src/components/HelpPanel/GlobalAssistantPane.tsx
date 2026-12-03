@@ -224,13 +224,17 @@ export function GlobalAssistantPane({
   }, [slot]);
 
   // A later session stopped (here or in another window) is gone: the pane
-  // goes back to the first rather than offering to start one nobody chose.
-  // Read off this attachment's own news, never a state cached from before it.
+  // goes to the lowest-numbered session still open, else the first, rather
+  // than offering to start one nobody chose (#18322). Read off this
+  // attachment's own news, never a state cached from before it.
   const vacated =
     slot !== GLOBAL_ASSISTANT_SLOT && attachmentId !== null && view !== null && !view.occupied;
+  const survivor =
+    sessions?.find((session) => session.slot !== slot && session.occupied)?.slot ??
+    GLOBAL_ASSISTANT_SLOT;
   useEffect(() => {
-    if (vacated) useHelpPanelStore.getState().selectGlobal(null, GLOBAL_ASSISTANT_SLOT);
-  }, [vacated]);
+    if (vacated) useHelpPanelStore.getState().selectGlobal(null, survivor);
+  }, [vacated, survivor]);
   const rootRef = useRef<HTMLDivElement>(null);
   const startRef = useRef<HTMLButtonElement>(null);
 

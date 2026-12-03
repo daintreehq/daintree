@@ -679,7 +679,7 @@ describe("GlobalAssistantPane (#14454)", () => {
     expect(help.discardGlobalAssistant).not.toHaveBeenCalled();
     fireEvent.click(await screen.findByRole("button", { name: "Stop global assistant" }));
     await flush();
-    expect(help.discardGlobalAssistant).toHaveBeenCalledWith(7, 0, true);
+    expect(help.discardGlobalAssistant).toHaveBeenCalledWith(7, 0, true, null);
   });
 
   describe("while it starts (#16603)", () => {
@@ -1608,7 +1608,7 @@ describe("GlobalAssistantPane (#14454)", () => {
       );
       fireEvent.click(await screen.findByRole("button", { name: "Stop session 2" }));
       await flush();
-      expect(help.discardGlobalAssistant).toHaveBeenCalledWith(3, 1, true);
+      expect(help.discardGlobalAssistant).toHaveBeenCalledWith(3, 1, true, null);
     });
 
     it("copies another session's terminal id from its tab without switching to it (#18308)", async () => {
@@ -1827,6 +1827,23 @@ describe("GlobalAssistantPane (#14454)", () => {
       expect(useHelpPanelStore.getState().globalSlot).toBe(0);
     });
 
+    it("goes to the lowest-numbered session still open once a later one is stopped (#18322)", async () => {
+      useHelpPanelStore.setState({ globalSlot: 2 });
+      installHelp(third(), "c1");
+      help.listGlobalAssistantSessions.mockResolvedValue([
+        viewOf({ occupied: false }),
+        second(),
+        third(),
+      ]);
+      renderPane();
+      await flush();
+      expect(useHelpPanelStore.getState().globalSlot).toBe(2);
+
+      push(third({ phase: "absent", occupied: false, pinnedAgentId: null, subject: null }));
+      await flush();
+      expect(useHelpPanelStore.getState().globalSlot).toBe(1);
+    });
+
     it("never shows the first session's state as the second's while switching", async () => {
       installHelp(running());
       help.listGlobalAssistantSessions.mockResolvedValue([running(), second()]);
@@ -1874,7 +1891,7 @@ describe("GlobalAssistantPane (#14454)", () => {
       );
       fireEvent.click(await screen.findByRole("button", { name: "Stop global assistant" }));
       await flush();
-      expect(help.discardGlobalAssistant).toHaveBeenCalledWith(5, 0, false);
+      expect(help.discardGlobalAssistant).toHaveBeenCalledWith(5, 0, false, null);
     });
 
     it("keeps a late answer about one session off the other's pane", async () => {

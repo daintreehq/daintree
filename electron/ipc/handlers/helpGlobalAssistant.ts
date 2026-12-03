@@ -494,14 +494,15 @@ export async function handleResumeGlobalAssistantConversation(
  * asked: a session started since (same generation, no longer idle), or one
  * that stopped since, is not the one they agreed to stop. `expectedHandsTo`
  * is the session they were told takes over coordination and the workers
- * (#18143): one that no longer would is not what they agreed to either.
+ * (#18143), or null when they were told none does (#18322): a stop that would
+ * now hand over otherwise is not what they agreed to either.
  */
 export async function handleDiscardGlobalAssistant(
   ctx: IpcContext,
   expectedGeneration?: number,
   slot?: number,
   expectedRunning?: boolean,
-  expectedHandsTo?: number
+  expectedHandsTo?: number | null
 ): Promise<GlobalAssistantView> {
   requireWindow(ctx);
   const at = requireSlot(slot);
@@ -511,6 +512,7 @@ export async function handleDiscardGlobalAssistant(
   }
   if (
     expectedHandsTo !== undefined &&
+    expectedHandsTo !== null &&
     (!isGlobalAssistantSlot(expectedHandsTo) || expectedHandsTo === at)
   ) {
     throw new AppError({ code: "VALIDATION", message: "Invalid global assistant session." });
@@ -525,12 +527,10 @@ export async function handleDiscardGlobalAssistant(
     });
   await stopGlobalAssistantSession(at, () => {
     requireGeneration(instance, expectedGeneration);
-    if (
-      expectedHandsTo !== undefined &&
-      (globalAssistantCoordinatorSlot() !== at ||
-        globalAssistantSuccessorSlot(at) !== expectedHandsTo)
-    ) {
-      throw changed();
+    if (expectedHandsTo !== undefined) {
+      const handsTo =
+        globalAssistantCoordinatorSlot() === at ? globalAssistantSuccessorSlot(at) : null;
+      if (handsTo !== expectedHandsTo) throw changed();
     }
     if (expectedRunning === undefined) return;
     const phase = instance.getState().phase;

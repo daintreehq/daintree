@@ -24,7 +24,7 @@ export interface GlobalAssistantHandle {
   /**
    * End the session the person confirmed and forget its conversation.
    * `running` is whether it ran when they were asked; `handsTo`, the session
-   * they were told takes over coordination (#18143).
+   * they were told takes over coordination (#18143), or null for none (#18322).
    */
   discard: (
     generation: number,
@@ -262,7 +262,7 @@ export function useGlobalAssistant(
     (generation: number, running?: boolean, handsTo?: GlobalAssistantSlot | null) =>
       run(
         () =>
-          handsTo === undefined || handsTo === null
+          handsTo === undefined
             ? window.electron.help.discardGlobalAssistant(generation, slot, running)
             : window.electron.help.discardGlobalAssistant(generation, slot, running, handsTo),
         "Daintree couldn't end the global assistant."

@@ -301,6 +301,38 @@ describe("global assistant IPC handlers", () => {
       expect(stopped.phase).toBe("absent");
     });
 
+    it("stops nothing that would hand over once it was told none does (#18322)", async () => {
+      const first = await handlers.handleEnsureGlobalAssistant(ctx(10, 1));
+
+      // Told it was alone; another window has since opened session 2.
+      secondService = makeService(1, "codex");
+      await expect(
+        handlers.handleDiscardGlobalAssistant(ctx(10, 1), first.generation, 0, true, null)
+      ).rejects.toMatchObject({ code: "STALE_GENERATION" });
+      expect(service.getState().phase).toBe("running");
+
+      // Told session 1 doesn't coordinate, but coordination has since moved to it.
+      thirdService = makeService(2, "antigravity");
+      await thirdService.ensureSession();
+      registry.coordinator = 2;
+      const shown = thirdService.getState();
+      await expect(
+        handlers.handleDiscardGlobalAssistant(ctx(10, 1), shown.generation, 2, true, null)
+      ).rejects.toMatchObject({ code: "STALE_GENERATION" });
+      expect(thirdService.getState().phase).toBe("running");
+
+      // A session that doesn't coordinate stops with nothing handed over.
+      registry.coordinator = 0;
+      const stopped = await handlers.handleDiscardGlobalAssistant(
+        ctx(10, 1),
+        shown.generation,
+        2,
+        true,
+        null
+      );
+      expect(stopped.phase).toBe("absent");
+    });
+
     it("refuses a call from no window, or naming no session", async () => {
       await expect(
         handlers.handleSetGlobalAssistantCoordinator(ctx(10, null), 1)

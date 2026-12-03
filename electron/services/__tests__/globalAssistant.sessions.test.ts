@@ -173,17 +173,24 @@ describe("global assistant sessions (#18142)", () => {
     expect(help.provisioned).toHaveLength(3);
   });
 
-  it("starts a session on the agent another one already runs (#18322)", async () => {
+  it("starts every session on the agent another one already runs, up to the machine's limit (#18322)", async () => {
     await registry.getGlobalAssistantService(0).ensureSession();
 
     const second = await registry.startNewGlobalAssistantSession("claude", usable);
     await registry.joinNewGlobalAssistantLaunch(1, second.getState().generation);
+    const third = await registry.startNewGlobalAssistantSession("claude", usable);
+    await registry.joinNewGlobalAssistantLaunch(2, third.getState().generation);
 
     expect(second.getState()).toMatchObject({ phase: "running", agentId: "claude" });
+    expect(third.getState()).toMatchObject({ phase: "running", agentId: "claude" });
     expect(help.provisioned).toEqual([
       { slot: 0, agentId: "claude" },
       { slot: 1, agentId: "claude" },
+      { slot: 2, agentId: "claude" },
     ]);
+    await expect(registry.startNewGlobalAssistantSession("codex", usable)).rejects.toMatchObject({
+      userMessage: LIMIT,
+    });
   });
 
   it("counts a session that keeps a conversation, and uses a first one stopped for good", async () => {
@@ -600,6 +607,20 @@ describe("global assistant sessions (#18142)", () => {
         expect(help.pointer).toContain("handover-0-1");
         expect(work.moved.at(-1)?.to).toEqual(second.getRunningSession());
         expect(coordinating()).toEqual([false, true, false]);
+      });
+
+      it("hands a stopped coordinator's work past a vacant first session to the third", async () => {
+        const [first, second, third] = await threeRunning();
+        await registry.handGlobalAssistantCoordination(1);
+        await first.discard();
+        expect(registry.globalAssistantSuccessorSlot(1)).toBe(2);
+        const outgoing = second.getRunningSession()!.sessionId;
+
+        await registry.stopGlobalAssistantSession(1);
+
+        expect(help.pointer).toContain("handover-1-2");
+        expect(work.moved.at(-1)).toEqual({ from: outgoing, to: third.getRunningSession() });
+        expect(coordinating()).toEqual([false, false, true]);
       });
 
       it("names the successor it would hand to, and refuses while that one is starting", async () => {
