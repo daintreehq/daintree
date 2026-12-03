@@ -346,10 +346,14 @@ describe("useUpdateListener", () => {
       capturedDownloaded!({ version: "2.5.0/../../x?y#z" });
     });
 
-    const payload = notifyMock.mock.calls[0]![0];
-    expect(payload.actions![0]!.actionArgs).toEqual({
-      url: "https://github.com/daintreehq/daintree/releases/tag/v2.5.0%2F..%2F..%2Fx%3Fy%23z",
-    });
+    const encoded =
+      "https://github.com/daintreehq/daintree/releases/tag/v2.5.0%2F..%2F..%2Fx%3Fy%23z";
+    const notes = notifyMock.mock.calls[0]![0].actions![0]!;
+    expect(notes.actionArgs).toEqual({ url: encoded });
+
+    // The toast's own click handler must open the same URL the inbox row does.
+    notes.onClick();
+    expect(openExternalMock).toHaveBeenCalledWith(encoded);
   });
 
   it("strips both update controls when progress lands on a ready toast", () => {
@@ -438,9 +442,9 @@ describe("useUpdateListener", () => {
         urgent: true,
         duration: 0,
         action: expect.objectContaining({ label: "Restart to update", dismissOnClick: false }),
-        // The fresh-toast branch is the one that writes an inbox entry, so the
-        // release-notes link has to ride this payload too — not just the
-        // in-place update path.
+        // The fresh-toast branch writes its inbox entry through notify(), so
+        // the release-notes link has to ride this payload too — not just the
+        // in-place update path's direct history write.
         actions: [
           expect.objectContaining({
             label: "View release notes",

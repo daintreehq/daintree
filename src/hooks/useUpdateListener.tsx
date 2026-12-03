@@ -257,10 +257,10 @@ export function useUpdateListener(suppressToasts = false): void {
         // A download in flight means there is nothing ready to install, so the
         // restart button cannot be valid, and the release-notes link would name
         // the superseded version's tag. surfaceAvailable() normally clears both
-        // on the stage regression, but it routes through notify(), which drops
-        // the payload entirely while suppressed (quiet hours, blurred,
-        // rate-limited). Without this the previous version's controls ride
-        // along onto the downloading toast.
+        // on the stage regression, but it routes through notify(), which
+        // leaves the live toast untouched while suppressed (quiet hours,
+        // blurred, rate-limited). Without this the previous version's controls
+        // ride along onto the downloading toast.
         action: undefined,
         actions: undefined,
       });
