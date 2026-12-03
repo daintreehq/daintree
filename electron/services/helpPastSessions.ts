@@ -393,7 +393,8 @@ export function codexHelpSessionsFrom(result: CodexFolderSessionsResult): HelpPa
   return out;
 }
 
-const AGY_TIME = /^(\d{4}-\d{2}-\d{2})[ T](\d{2}:\d{2}:\d{2})(?:\.(\d+))?\s*(Z|[+-]\d{2}:?\d{2})?$/i;
+const AGY_TIME =
+  /^(\d{4}-\d{2}-\d{2})[ T](\d{2}:\d{2}:\d{2})(?:\.(\d+))?\s*(Z|[+-]\d{2}:?\d{2})?$/i;
 
 /** Epoch ms from agy's `2026-12-03 18:43:20.934033+00:00`, or null. */
 export function parseAntigravityTime(value: unknown): number | null {
