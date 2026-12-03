@@ -84,10 +84,10 @@ function unhighlighted(row: string): string {
 
 /**
  * The options between the highlighted row and `target`, both numbered in
- * the same column, when every row numbered in that column from one to the
- * other counts on by one toward it; null otherwise. A number drawn elsewhere
- * is wrapped or quoted text, and a number out of turn means the numbers
- * can't be trusted as positions.
+ * the same column of one block of rows, when the rows numbered in turn from
+ * one to the other reach `target` in its turn; null otherwise. A number drawn
+ * in another column, or out of turn, is wrapped or quoted text, and a row
+ * past a blank one is outside the dialog, however it is numbered.
  */
 function numberedSteps(rows: (i: number) => string, cursor: number, target: number): number | null {
   const start = optionNumber(rows(cursor));
@@ -97,9 +97,12 @@ function numberedSteps(rows: (i: number) => string, cursor: number, target: numb
   let expected = start + dir;
   let steps = 0;
   for (let i = cursor + dir; i !== target + dir; i += dir) {
+    if (rows(i).trim() === "") return null;
     const n = numberAt(rows(i), column);
-    if (n === null) continue;
-    if (n !== expected) return null;
+    if (n !== expected) {
+      if (i === target) return null;
+      continue;
+    }
     expected += dir;
     steps++;
   }
@@ -436,9 +439,9 @@ export function endsOnDrawnChoiceDialog(
 }
 
 /**
- * With `aligned`, only rows numbered in the highlighted option's column are
- * options; a list whose options can start anywhere (Codex draws the others
- * left of the highlight) is read without it.
+ * With `aligned`, only rows numbered in the highlighted option's column, in
+ * turn, are options; a list whose options can start anywhere (Codex draws the
+ * others left of the highlight) is read without it.
  */
 function readChoiceList(
   rawLines: readonly string[],
@@ -467,9 +470,11 @@ function readChoiceList(
   const numbered = (row: string) => (aligned ? numberAt(row, column) : optionNumber(row));
   const rows = [cursor];
   let expected = cursorNumber - 1;
+  // Under a footer, a number out of turn in the options' column is an
+  // option's wrapped text, not the edge of the list.
   for (let i = cursor - 1; i >= top && expected >= 0; i--) {
     const n = numbered(lines[i]!);
-    if (n === null) continue;
+    if (n === null || (aligned && n !== expected)) continue;
     if (n !== expected) break;
     rows.unshift(i);
     expected--;
@@ -477,7 +482,7 @@ function readChoiceList(
   expected = cursorNumber + 1;
   for (let i = cursor + 1; i <= bottom; i++) {
     const n = numbered(lines[i]!);
-    if (n === null) continue;
+    if (n === null || (aligned && n !== expected)) continue;
     if (n !== expected) return null;
     rows.push(i);
     expected++;

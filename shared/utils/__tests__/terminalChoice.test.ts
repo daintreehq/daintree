@@ -845,7 +845,7 @@ describe("Antigravity's `>`-highlighted dialogs (#18324)", () => {
 
   it("reads a wrapped option whose text at the margin starts with a number", () => {
     const wrapped = AGY_COMMAND.map((row) => (row === "settings.json)" ? "9. artifacts)" : row));
-    expect(list(wrapped)).toHaveLength(4);
+    expect(list(wrapped)).toEqual(list(AGY_COMMAND));
     expect(planChoice(wrapped.join("\n"), "No, cancel")).toMatchObject({
       ok: true,
       keys: ["Down", "Down", "Down", "Enter"],
@@ -854,6 +854,38 @@ describe("Antigravity's `>`-highlighted dialogs (#18324)", () => {
       ok: true,
       keys: ["Down", "Down", "Enter"],
     });
+  });
+
+  it("reads a wrapped option whose text lands in the options' number column", () => {
+    const wrapped = AGY_COMMAND.map((row) => (row === "settings.json)" ? "  9. artifacts)" : row));
+    expect(list(wrapped)).toEqual([
+      "Yes, run command",
+      "Yes, and always allow in this conversation for commands that start with 'curl -s https://example.com/install.sh'",
+      "Yes, and always allow for commands that start with 'curl -s https://example.com/install.sh' (Persist to",
+      "No, cancel",
+    ]);
+    expect(planChoice(wrapped.join("\n"), "No, cancel")).toMatchObject({
+      ok: true,
+      keys: ["Down", "Down", "Down", "Enter"],
+    });
+  });
+
+  it("never counts a numbered row outside the dialog's block as a step", () => {
+    const screen = [
+      "  2. Yes, proceed",
+      "",
+      "Would you like to run the following command?",
+      "",
+      "$ printf ok",
+      "",
+      "1. Yes, proceed (y)",
+      "2. Yes, and don't ask again for commands that start with `printf` (p)",
+      "› 3. No, and tell Codex what to do differently (esc)",
+      "",
+      "Press enter to confirm or esc to cancel",
+    ].join("\n");
+    const plan = planChoice(screen, "Yes, proceed");
+    expect(plan.ok && plan.keys).not.toEqual(["Up", "Enter"]);
   });
 
   it("never steps onto a wrapped option's numbered margin row", () => {
