@@ -1115,7 +1115,7 @@ Nothing else in this folder is copied.
 
 Notes:
 - Codex no longer supports prompt files; write skills instead.
-- Antigravity reads only .agents/skills, and doesn't load mcp.json servers.
+- Antigravity reads .agents/skills, and loads mcp.json servers over stdio or HTTP (not SSE).
 - On macOS, press Cmd+Shift+. in Finder to show the hidden folders.
 `;
 
