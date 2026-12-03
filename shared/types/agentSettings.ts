@@ -284,11 +284,13 @@ export const DEFAULT_DANGEROUS_ARGS: Record<string, string> = {
  * declared beside its bypass flag and offered only where one exists. Codex's
  * routes approval requests to its automatic reviewer and keeps its
  * workspace-write sandbox, where its bypass flag turns the sandbox off.
- * Plugin agents declare none.
+ * Antigravity's keeps its terminal sandbox and runs as its default mode on an
+ * account without Auto (#18330). Plugin agents declare none.
  */
 export const DEFAULT_AUTO_ARGS: Readonly<Record<string, readonly string[]>> = {
   claude: ["--permission-mode", "auto"],
   codex: ["--approve-for-me"],
+  antigravity: ["--mode", "auto"],
 };
 
 /**
@@ -324,6 +326,18 @@ export function getDefaultDangerousArgs(agentId: string | undefined): string {
 /** The args that put `agentId` in its own Auto permission mode, or none. */
 export function getPermissionAutoArgs(agentId: string | undefined): readonly string[] {
   return ownEntry(DEFAULT_AUTO_ARGS, agentId) ?? [];
+}
+
+/**
+ * Whether `token` names the mode option of an option-and-value Auto group
+ * (Claude's `--permission-mode`, Antigravity's `--mode`), spaced or fused with
+ * any value. A launch whose own args choose a mode keeps that one as its only
+ * mode: an Auto level never adds a second, conflicting value beside it (#18330).
+ */
+function isAutoModeOption(token: string, autoArgs: readonly string[]): boolean {
+  if (autoArgs.length !== 2) return false;
+  const option = autoArgs[0] as string;
+  return token === option || token.startsWith(`${option}=`);
 }
 
 /**
@@ -758,7 +772,10 @@ export function lesserPermissionLevel(a: PermissionLevel, b: PermissionLevel): P
  * `--approve-for-me` given twice), so later copies go, and none is added when
  * the snapshot or the caller's tail already has one. The Auto group is matched
  * before the bypass groups, so a custom bypass that spells it is still one
- * group, read the same way on every pass.
+ * group, read the same way on every pass. Where the Auto group is a mode
+ * option, another value of that option in the snapshot or the caller's tail
+ * (`--mode plan`) is the launch's chosen mode: at Auto it stays the only one,
+ * and Daintree's copy goes (#18330).
  */
 export function reconcilePermissionFlags(
   flags: readonly string[],
@@ -782,15 +799,34 @@ export function reconcilePermissionFlags(
     autoArgs.length > 0 &&
     index + autoArgs.length <= optionEnd &&
     bypassGroupAt(flags, index, autoArgs, instruction);
+  // A mode the launch chose for itself, outside the Auto and bypass groups,
+  // is its only mode: at Auto none is added and Daintree's copy goes.
+  let explicitMode =
+    terminator === -1 &&
+    optionArgs(options.carriedArgs).some((token) => isAutoModeOption(token, autoArgs));
+  for (let index = 0; index < optionEnd && !explicitMode;) {
+    if (autoAt(index)) {
+      index += autoArgs.length;
+      continue;
+    }
+    const bypassLength = bypassLengthAt(index);
+    if (bypassLength > 0) {
+      index += bypassLength;
+      continue;
+    }
+    explicitMode = !instruction.has(index) && isAutoModeOption(flags[index] as string, autoArgs);
+    index += 1;
+  }
   const keepAuto =
-    level === "auto" ||
+    (level === "auto" && !explicitMode) ||
     (autoArgs.length > 0 && findTokenSequence(optionArgs(options.userArgs), autoArgs) !== -1);
   // A copy in the caller's tail is the launch's one copy, so the snapshot keeps none.
   const carried =
     autoArgs.length > 0 &&
     terminator === -1 &&
     findTokenSequence(optionArgs(options.carriedArgs), autoArgs) !== -1;
-  const autoPresent = level === "auto" && (carried || flags.some((_, index) => autoAt(index)));
+  const autoPresent =
+    level === "auto" && (explicitMode || carried || flags.some((_, index) => autoAt(index)));
 
   // The level's args replace the first stripped group in place, preserving flag
   // order so a snapshot that already carries them is left untouched.
@@ -891,8 +927,11 @@ export function generateAgentFlags(
     ...customFlags,
     ...(options?.followingArgs ?? []),
   ];
+  const launchOptions = optionArgs(launchOrder);
   const alreadyCarried =
-    level === "auto" && findTokenSequence(optionArgs(launchOrder), permissionArgs) !== -1;
+    level === "auto" &&
+    (findTokenSequence(launchOptions, permissionArgs) !== -1 ||
+      launchOptions.some((token) => isAutoModeOption(token, permissionArgs)));
   if (!alreadyCarried) flags.push(...permissionArgs);
   flags.push(...customFlags);
 
