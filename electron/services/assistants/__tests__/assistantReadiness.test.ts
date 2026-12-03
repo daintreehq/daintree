@@ -159,7 +159,8 @@ describe("untilAssistantReady with Antigravity (#18329)", () => {
     const codex = ANSWERED.replace(IDLE, "› Ask Codex to do anything");
     const { elapsed } = await run([codex], { agentId: "codex" });
     expect(elapsed).toBeGreaterThanOrEqual(GREETING_WAIT_MS);
-    await expect(run([BAD_KEY.replace(IDLE, "context left")], { agentId: "codex" })).resolves
-      .toMatchObject({ result: "ready" });
+    await expect(
+      run([BAD_KEY.replace(IDLE, "context left")], { agentId: "codex" })
+    ).resolves.toMatchObject({ result: "ready" });
   });
 });
