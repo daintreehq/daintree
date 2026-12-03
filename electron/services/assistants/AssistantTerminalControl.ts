@@ -11,7 +11,7 @@ import {
   type AssistantStartArgs,
   type AssistantStartResult,
   type GlobalAssistantEntry,
-  type GlobalAssistantPeer,
+  type AssistantListEntry,
   type GlobalAssistantRole,
   type KeptAssistantSlot,
 } from "../../../shared/types/assistantControl.js";
@@ -527,10 +527,11 @@ export class AssistantTerminalControl {
 
   /**
    * A global session's listing (#18280, #18322): its own slot and side, and
-   * every other running global session as its `peers`, each of which its send
-   * reaches. `global` is the coordinator while another session runs it, and
-   * for the coordinator its lowest-numbered peer. It has no project, so no
-   * project lanes or slots. One reading of coordination covers it all.
+   * every other running global session in `assistants` with its side, each of
+   * which its send reaches. `global` is the coordinator while another session
+   * runs it, and for the coordinator its lowest-numbered peer. It has no
+   * project, so no project lanes or slots. One reading of coordination covers
+   * it all.
    */
   private async listForGlobal(
     caller: AssistantCaller & { kind: "local" }
@@ -538,7 +539,7 @@ export class AssistantTerminalControl {
     const coordinator = this.coordinatorSlot();
     const ownSlot = this.callerGlobalSlot(caller);
     let self: AssistantSelf | undefined;
-    const peers: GlobalAssistantPeer[] = [];
+    const peers: AssistantListEntry[] = [];
     for (const lane of this.deps.listRunningLanes()) {
       if (!isGlobalAssistantId(lane.projectId)) continue;
       const running = this.deps.getRunningLaneSession(lane.projectId, lane.slot);
@@ -546,17 +547,20 @@ export class AssistantTerminalControl {
       const role = lane.slot === coordinator ? "coordinator" : "conversation";
       if (lane.slot !== ownSlot) {
         if (ownSlot === null) continue;
-        const generation = this.deps.getLiveGeneration(running.terminalId);
-        if (generation === null) continue;
-        const record = await this.deps.getTerminal(running.terminalId).catch(() => null);
-        peers.push({
-          terminalId: running.terminalId,
-          generation,
-          agentState: record?.agentState ?? null,
-          slot: lane.slot,
-          agentId: record?.detectedAgentId ?? record?.launchAgentId ?? lane.agentId,
-          role,
-        });
+        const entry = await this.entryFor(
+          {
+            scope: "global-peer",
+            projectId: lane.projectId,
+            slot: lane.slot,
+            sessionId: running.sessionId,
+            terminalId: running.terminalId,
+            attached: lane.attached !== false,
+            ...(running.startedBy ? { startedBy: running.startedBy } : {}),
+          },
+          caller,
+          lane.agentId
+        );
+        if (entry) peers.push({ ...entry, role });
         continue;
       }
       const record = await this.deps.getTerminal(running.terminalId).catch(() => null);
@@ -575,7 +579,7 @@ export class AssistantTerminalControl {
     return {
       projectId: caller.projectId,
       ...(self ? { self } : {}),
-      assistants: [],
+      assistants: peers,
       vacantSlots: [],
       keptSlots: [],
       global:
@@ -586,7 +590,6 @@ export class AssistantTerminalControl {
               generation: global.generation,
               agentState: global.agentState,
             },
-      peers,
     };
   }
 

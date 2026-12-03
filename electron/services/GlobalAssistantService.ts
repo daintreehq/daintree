@@ -26,7 +26,7 @@ import {
  * is refused rather than landing in the new owner's line. Composer drafts live
  * in the windows, not here, so a handover cannot overwrite one.
  *
- * A machine may hold a second session beside the first (#18142). Each is its
+ * A machine may hold more sessions beside the first (#18142, #18322). Each is its
  * own instance of this service, on its own lane and resume pointer, so every
  * guarantee here holds for each session alone and nothing one does reaches
  * the other.
@@ -112,7 +112,7 @@ export interface GlobalAssistantSwitch {
 export interface GlobalAssistantDeps {
   /**
    * The agent the session runs as when no agent was chosen for it, or null
-   * when none can (a second session follows no default: it runs as chosen).
+   * when none can (a later session follows no default: it runs as chosen).
    */
   agentId(): Promise<string | null>;
   /** Whether this agent, named for a run, can run the global assistant here. */

@@ -6,6 +6,7 @@ import type { TourStartResult } from "@/components/Tour/tourRequests";
 import type { TourStatus } from "@/components/Tour/tourStatus";
 import { TOUR_OUTCOMES } from "@shared/utils/tourIds";
 import { MAX_ASSISTANT_SLOTS } from "@shared/config/assistantSlots";
+import { GLOBAL_ASSISTANT_SLOTS } from "@shared/config/globalAssistantSessions";
 import { AssistantHandoffPromptSchema } from "@shared/utils/assistantHandoff";
 import { suppressSidebarResizes } from "@/lib/sidebarToggle";
 import { useFocusStore } from "@/store/focusStore";
@@ -252,7 +253,7 @@ export function registerHelpActions(actions: ActionRegistry, callbacks: ActionCa
         .max(256)
         .describe("The conversation's id in its agent's own transcript store."),
       slot: z
-        .union([z.literal(0), z.literal(1), z.literal(2)])
+        .literal(GLOBAL_ASSISTANT_SLOTS)
         .optional()
         .describe("The global session to reopen it in. Omit for the one that coordinates."),
     }),

@@ -107,33 +107,32 @@ export const AssistantSelfSchema = z.object({
 });
 export type AssistantSelf = z.infer<typeof AssistantSelfSchema>;
 
-/** Another global session, as a global session's listing names it (#18322): what its send reaches. */
-export const GlobalAssistantPeerSchema = GlobalAssistantEntrySchema.extend({
-  slot: z.number(),
-  agentId: z.string().nullable(),
-  role: z.enum(GLOBAL_ASSISTANT_ROLES),
+/**
+ * An assistant as the listing names it. To a global session, its listing's
+ * assistants are the other global sessions, each with its side (#18322).
+ */
+export const AssistantListEntrySchema = AssistantEntrySchema.extend({
+  role: z.enum(GLOBAL_ASSISTANT_ROLES).optional(),
 });
-export type GlobalAssistantPeer = z.infer<typeof GlobalAssistantPeerSchema>;
+export type AssistantListEntry = z.infer<typeof AssistantListEntrySchema>;
 
 export const AssistantListResultSchema = z.object({
   projectId: z.string(),
   /** Absent when the caller isn't one of this project's lanes. */
   self: AssistantSelfSchema.optional(),
-  assistants: z.array(AssistantEntrySchema),
+  assistants: z.array(AssistantListEntrySchema),
   vacantSlots: z.array(z.number()).describe("Slots a start may use."),
   keptSlots: z
     .array(KeptAssistantSlotSchema)
     .describe("Stopped slots keeping a conversation: resume one, never start there."),
   /**
    * To a global session (#18280), the coordinator while another session runs
-   * it, or for the coordinator its lowest-numbered peer: `peers` names every
-   * one (#18322).
+   * it, or for the coordinator its lowest-numbered peer: `assistants` names
+   * every one (#18322).
    */
   global: GlobalAssistantEntrySchema.nullable().describe(
     "This machine's global Assistant: send and status only. Null if none runs."
   ),
-  /** A global session's listing alone: every other running global session (#18322). */
-  peers: z.array(GlobalAssistantPeerSchema).optional(),
 });
 export type AssistantListResult = z.infer<typeof AssistantListResultSchema>;
 

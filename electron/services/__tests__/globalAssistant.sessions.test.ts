@@ -146,25 +146,44 @@ beforeEach(async () => {
   registry = await import("../globalAssistant.js");
 });
 
-const LIMIT = "This machine already has two global assistant sessions. Stop one to start another.";
+const LIMIT = "This machine already has 3 global assistant sessions. Stop one to start another.";
 
 describe("global assistant sessions (#18142)", () => {
-  it("starts a new session beside a running first one, and refuses a third with the reason", async () => {
+  it("starts new sessions beside a running first one, and refuses a fourth with the reason (#18322)", async () => {
     await registry.getGlobalAssistantService(0).ensureSession();
 
     const second = await registry.startNewGlobalAssistantSession("codex", usable);
     expect(second.slot).toBe(1);
     await registry.joinNewGlobalAssistantLaunch(1, second.getState().generation);
     expect(second.getState()).toMatchObject({ phase: "running", agentId: "codex" });
+    const third = await registry.startNewGlobalAssistantSession("antigravity", usable);
+    expect(third.slot).toBe(2);
+    await registry.joinNewGlobalAssistantLaunch(2, third.getState().generation);
+    expect(third.getState()).toMatchObject({ phase: "running", agentId: "antigravity" });
     expect(help.provisioned).toEqual([
       { slot: 0, agentId: "claude" },
       { slot: 1, agentId: "codex" },
+      { slot: 2, agentId: "antigravity" },
     ]);
 
-    await expect(
-      registry.startNewGlobalAssistantSession("antigravity", usable)
-    ).rejects.toMatchObject({ code: "VALIDATION", userMessage: LIMIT });
-    expect(help.provisioned).toHaveLength(2);
+    await expect(registry.startNewGlobalAssistantSession("claude", usable)).rejects.toMatchObject({
+      code: "VALIDATION",
+      userMessage: LIMIT,
+    });
+    expect(help.provisioned).toHaveLength(3);
+  });
+
+  it("starts a session on the agent another one already runs (#18322)", async () => {
+    await registry.getGlobalAssistantService(0).ensureSession();
+
+    const second = await registry.startNewGlobalAssistantSession("claude", usable);
+    await registry.joinNewGlobalAssistantLaunch(1, second.getState().generation);
+
+    expect(second.getState()).toMatchObject({ phase: "running", agentId: "claude" });
+    expect(help.provisioned).toEqual([
+      { slot: 0, agentId: "claude" },
+      { slot: 1, agentId: "claude" },
+    ]);
   });
 
   it("counts a session that keeps a conversation, and uses a first one stopped for good", async () => {
@@ -181,16 +200,17 @@ describe("global assistant sessions (#18142)", () => {
     expect(reused.getState().pinnedAgentId).toBe("antigravity");
   });
 
-  it("gives two windows asking at once two sessions, and the third the reason", async () => {
+  it("gives three windows asking at once three sessions, and the fourth the reason", async () => {
     const results = await Promise.allSettled([
       registry.startNewGlobalAssistantSession("codex", usable),
       registry.startNewGlobalAssistantSession("claude", usable),
       registry.startNewGlobalAssistantSession("antigravity", usable),
+      registry.startNewGlobalAssistantSession("claude", usable),
     ]);
     const slots = results.flatMap((result) =>
       result.status === "fulfilled" ? [result.value.slot] : []
     );
-    expect(slots.sort()).toEqual([0, 1]);
+    expect(slots.sort()).toEqual([0, 1, 2]);
     const refused = results.filter((result) => result.status === "rejected");
     expect(refused).toHaveLength(1);
     expect((refused[0] as PromiseRejectedResult).reason).toMatchObject({ userMessage: LIMIT });
@@ -357,12 +377,12 @@ describe("global assistant sessions (#18142)", () => {
 
     it("keeps a lone session coordinating, and one started beside it never takes over", async () => {
       await registry.getGlobalAssistantService(0).ensureSession();
-      expect(coordinating()).toEqual([true, false]);
+      expect(coordinating()).toEqual([true, false, false]);
       expect(help.coordinator).toBe(0);
 
       await twoRunning();
 
-      expect(coordinating()).toEqual([true, false]);
+      expect(coordinating()).toEqual([true, false, false]);
       expect(help.coordinator).toBe(0);
     });
 
@@ -378,7 +398,7 @@ describe("global assistant sessions (#18142)", () => {
 
       await registry.handGlobalAssistantCoordination(1);
 
-      expect(coordinating()).toEqual([false, true]);
+      expect(coordinating()).toEqual([false, true, false]);
       // Both windows' states hear it.
       expect(told).toEqual(
         expect.arrayContaining([
@@ -398,7 +418,7 @@ describe("global assistant sessions (#18142)", () => {
       expect(help.pointer.filter((entry) => entry.startsWith("handover"))).toHaveLength(1);
 
       await registry.handGlobalAssistantCoordination(0);
-      expect(coordinating()).toEqual([true, false]);
+      expect(coordinating()).toEqual([true, false, false]);
       expect(work.moved.at(-1)).toEqual({
         from: second.getRunningSession()!.sessionId,
         to: first.getRunningSession(),
@@ -421,7 +441,7 @@ describe("global assistant sessions (#18142)", () => {
       release();
       await registry.joinNewGlobalAssistantLaunch(1, second.getState().generation);
 
-      expect(coordinating()).toEqual([true, false]);
+      expect(coordinating()).toEqual([true, false, false]);
       expect(help.pointer.some((entry) => entry.startsWith("handover"))).toBe(false);
       expect(work.moved).toEqual([]);
     });
@@ -436,12 +456,12 @@ describe("global assistant sessions (#18142)", () => {
       expect(help.pointer.indexOf("handover-0-1")).toBeLessThan(help.pointer.indexOf("discard-0"));
       expect(work.moved).toEqual([{ from: outgoing, to: second.getRunningSession() }]);
       expect(first.isOccupied()).toBe(false);
-      expect(coordinating()).toEqual([false, true]);
+      expect(coordinating()).toEqual([false, true, false]);
 
       // A first session started again later never takes coordination back.
       const reused = await registry.startNewGlobalAssistantSession("claude", usable);
       await registry.joinNewGlobalAssistantLaunch(0, reused.getState().generation);
-      expect(coordinating()).toEqual([false, true]);
+      expect(coordinating()).toEqual([false, true, false]);
     });
 
     it("leaves the coordinator be when the other session stops", async () => {
@@ -455,7 +475,7 @@ describe("global assistant sessions (#18142)", () => {
       expect(help.pointer.some((entry) => entry.startsWith("handover"))).toBe(false);
       expect(help.pointer).toContain("discard-1");
       expect(work.moved).toEqual([]);
-      expect(coordinating()).toEqual([true, false]);
+      expect(coordinating()).toEqual([true, false, false]);
     });
 
     it("hands a second session's coordination back to the first when it stops", async () => {
@@ -468,7 +488,7 @@ describe("global assistant sessions (#18142)", () => {
       expect(help.pointer).toContain("handover-1-0");
       expect(help.pointer.indexOf("handover-1-0")).toBeLessThan(help.pointer.indexOf("discard-1"));
       expect(work.moved.at(-1)).toEqual({ from: outgoing, to: first.getRunningSession() });
-      expect(coordinating()).toEqual([true, false]);
+      expect(coordinating()).toEqual([true, false, false]);
     });
 
     it("stops nothing when the session staying has no conversation to take the work into", async () => {
@@ -489,7 +509,7 @@ describe("global assistant sessions (#18142)", () => {
       expect(help.pointer).not.toContain("discard-0");
       expect(work.moved).toEqual([]);
       expect(stoodDown).toEqual([]);
-      expect(coordinating()).toEqual([true, false]);
+      expect(coordinating()).toEqual([true, false, false]);
     });
 
     it("stops nothing while the kept conversations still can't be read", async () => {
@@ -535,8 +555,94 @@ describe("global assistant sessions (#18142)", () => {
       help.coordinator = 1;
       await registry.whenGlobalAssistantSessionsReadable();
 
-      expect(coordinating()).toEqual([false, true]);
+      expect(coordinating()).toEqual([false, true, false]);
       expect(registry.globalAssistantCoordinatorSlot()).toBe(1);
+    });
+
+    describe("with three sessions (#18322)", () => {
+      async function threeRunning() {
+        const [first, second] = await twoRunning();
+        const third = await registry.startNewGlobalAssistantSession("antigravity", usable);
+        await registry.joinNewGlobalAssistantLaunch(2, third.getState().generation);
+        return [first, second, third] as const;
+      }
+
+      it("keeps the first coordinating as two more start, and hands it to any of them", async () => {
+        const [, , third] = await threeRunning();
+        expect(coordinating()).toEqual([true, false, false]);
+
+        await registry.handGlobalAssistantCoordination(2);
+        expect(coordinating()).toEqual([false, false, true]);
+        expect(help.pointer).toContain("handover-0-2");
+        expect(third.getState().phase).toBe("running");
+
+        await registry.handGlobalAssistantCoordination(1);
+        expect(coordinating()).toEqual([false, true, false]);
+        expect(help.pointer).toContain("handover-2-1");
+      });
+
+      it("hands a stopped coordinator's work to the lowest-numbered session left", async () => {
+        const [first, second, third] = await threeRunning();
+        await registry.handGlobalAssistantCoordination(2);
+        const outgoing = third.getRunningSession()!.sessionId;
+
+        await registry.stopGlobalAssistantSession(2);
+
+        expect(help.pointer).toContain("handover-2-0");
+        expect(help.pointer.indexOf("handover-2-0")).toBeLessThan(
+          help.pointer.indexOf("discard-2")
+        );
+        expect(work.moved.at(-1)).toEqual({ from: outgoing, to: first.getRunningSession() });
+        expect(coordinating()).toEqual([true, false, false]);
+
+        // With the first gone too, the lowest left is the second.
+        await registry.stopGlobalAssistantSession(0);
+        expect(help.pointer).toContain("handover-0-1");
+        expect(work.moved.at(-1)?.to).toEqual(second.getRunningSession());
+        expect(coordinating()).toEqual([false, true, false]);
+      });
+
+      it("names the successor it would hand to, and refuses while that one is starting", async () => {
+        const [first] = await threeRunning();
+        await registry.handGlobalAssistantCoordination(2);
+        expect(registry.globalAssistantSuccessorSlot(2)).toBe(0);
+        expect(registry.globalAssistantSuccessorSlot(0)).toBe(1);
+
+        await first.discard();
+        expect(registry.globalAssistantSuccessorSlot(2)).toBe(1);
+        const release = holdSpawns();
+        const reused = await registry.startNewGlobalAssistantSession("claude", usable);
+        expect(reused.slot).toBe(0);
+        expect(registry.globalAssistantSuccessorSlot(2)).toBe(0);
+
+        // The second is ready, but the first comes first and is still starting.
+        await expect(registry.stopGlobalAssistantSession(2)).rejects.toMatchObject({
+          code: "VALIDATION",
+          userMessage: expect.stringContaining("Session 1 is starting"),
+        });
+        release();
+        await registry.joinNewGlobalAssistantLaunch(0, reused.getState().generation);
+        expect(help.pointer).not.toContain("discard-2");
+        expect(coordinating()).toEqual([false, false, true]);
+      });
+
+      it("settles a choice naming a session no longer open on the lowest open one, before a new start", async () => {
+        help.kept.set(0, "claude");
+        help.kept.set(2, "antigravity");
+        help.coordinator = 1;
+        await registry.whenGlobalAssistantSessionsReadable();
+
+        expect(registry.globalAssistantCoordinatorSlot()).toBe(0);
+        expect(coordinating()).toEqual([true, false, false]);
+
+        // The free session a start takes is the one the stale choice names:
+        // it starts as a conversation, never as the coordinator.
+        const started = await registry.startNewGlobalAssistantSession("codex", usable);
+        expect(started.slot).toBe(1);
+        expect(help.coordinator).toBe(0);
+        expect(registry.globalAssistantCoordinatorSlot()).toBe(0);
+        expect(coordinating()).toEqual([true, false, false]);
+      });
     });
   });
 });

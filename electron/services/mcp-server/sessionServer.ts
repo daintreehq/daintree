@@ -2239,7 +2239,7 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
               ? {
                   code: ASSISTANT_TARGET_REFUSALS.notFound,
                   message:
-                    "A global session sends only to another global session, by a `terminalId` and `generation` in `assistant.list`'s `peers`. Nothing was sent.",
+                    "A global session sends only to another global session, by a `terminalId` and `generation` in `assistant.list`'s `assistants`. Nothing was sent.",
                 }
               : globalPeerSendRefusal(callArgs);
           if (refusal !== null) {

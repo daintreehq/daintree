@@ -3,21 +3,26 @@ import { GlobalAssistantService } from "../../../services/GlobalAssistantService
 
 let service: GlobalAssistantService;
 let secondService: GlobalAssistantService;
+let thirdService: GlobalAssistantService;
+const serviceAt = (slot: number) =>
+  slot === 1 ? secondService : slot === 2 ? thirdService : service;
 const registry = vi.hoisted(() => ({
   startNew: vi.fn(),
   join: vi.fn(),
   hand: vi.fn(async (_slot: number) => {}),
-  coordinator: 0 as 0 | 1,
+  coordinator: 0 as number,
   keep: vi.fn(async (_slot: number, _keep: boolean) => {}),
   listPast: vi.fn(),
   resume: vi.fn(),
 }));
 vi.mock("../../../services/globalAssistant.js", () => ({
-  getGlobalAssistantService: (slot = 0) => (slot === 1 ? secondService : service),
+  getGlobalAssistantService: (slot = 0) => serviceAt(slot),
   whenGlobalAssistantSessionsReadable: async () => {},
   startNewGlobalAssistantSession: registry.startNew,
   joinNewGlobalAssistantLaunch: registry.join,
   globalAssistantCoordinatorSlot: () => registry.coordinator,
+  globalAssistantSuccessorSlot: (slot: number) =>
+    [0, 1, 2].find((at) => at !== slot && serviceAt(at).isOccupied()) ?? null,
   handGlobalAssistantCoordination: registry.hand,
   setGlobalAssistantKeepRunning: registry.keep,
   listGlobalAssistantPastSessions: registry.listPast,
@@ -26,7 +31,7 @@ vi.mock("../../../services/globalAssistant.js", () => ({
     slot: number,
     check: (instance: GlobalAssistantService) => void
   ) => {
-    const instance = slot === 1 ? secondService : service;
+    const instance = serviceAt(slot);
     check(instance);
     await instance.discard();
   },
@@ -81,7 +86,7 @@ const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
 
 const handlers = await import("../helpGlobalAssistant.js");
 
-function makeService(slot: 0 | 1 = 0, pinnedAgentId: string | null = null) {
+function makeService(slot: 0 | 1 | 2 = 0, pinnedAgentId: string | null = null) {
   return new GlobalAssistantService(
     {
       agentId: async () => (slot === 0 ? "claude" : null),
@@ -109,6 +114,7 @@ describe("global assistant IPC handlers", () => {
   beforeEach(() => {
     service = makeService();
     secondService = makeService(1);
+    thirdService = makeService(2);
     registry.startNew.mockReset();
     registry.join.mockReset();
     registry.hand.mockClear();
@@ -134,7 +140,7 @@ describe("global assistant IPC handlers", () => {
       handlers.handleSetGlobalAssistantKeepRunning(ctx(10, 1), "yes" as unknown as boolean, 0)
     ).rejects.toMatchObject({ code: "VALIDATION" });
     await expect(
-      handlers.handleSetGlobalAssistantKeepRunning(ctx(10, 1), true, 2)
+      handlers.handleSetGlobalAssistantKeepRunning(ctx(10, 1), true, 3)
     ).rejects.toMatchObject({ code: "VALIDATION" });
     expect(registry.keep).toHaveBeenCalledTimes(1);
   });
@@ -236,7 +242,7 @@ describe("global assistant IPC handlers", () => {
       const views = await handlers.handleSetGlobalAssistantCoordinator(ctx(10, 1), 1);
 
       expect(registry.hand).toHaveBeenCalledWith(1);
-      expect(views.map((view) => view.slot)).toEqual([0, 1]);
+      expect(views.map((view) => view.slot)).toEqual([0, 1, 2]);
     });
 
     it("stops nothing once the session it was told takes over no longer would", async () => {
@@ -270,12 +276,37 @@ describe("global assistant IPC handlers", () => {
       ).rejects.toMatchObject({ code: "VALIDATION" });
     });
 
+    it("stops nothing once the lowest-numbered session left is no longer the one it was told (#18322)", async () => {
+      thirdService = makeService(2, "antigravity");
+      await thirdService.ensureSession();
+      registry.coordinator = 2;
+      secondService = makeService(1, "codex");
+      const shown = thirdService.getState();
+
+      // Told session 2 takes over; another window has since started session 1,
+      // which comes first, so the stop would now hand to it.
+      service = makeService(0, "claude");
+      await expect(
+        handlers.handleDiscardGlobalAssistant(ctx(10, 1), shown.generation, 2, true, 1)
+      ).rejects.toMatchObject({ code: "STALE_GENERATION" });
+      expect(thirdService.getState().phase).toBe("running");
+
+      const stopped = await handlers.handleDiscardGlobalAssistant(
+        ctx(10, 1),
+        shown.generation,
+        2,
+        true,
+        0
+      );
+      expect(stopped.phase).toBe("absent");
+    });
+
     it("refuses a call from no window, or naming no session", async () => {
       await expect(
         handlers.handleSetGlobalAssistantCoordinator(ctx(10, null), 1)
       ).rejects.toMatchObject({ code: "UNSUPPORTED" });
       await expect(
-        handlers.handleSetGlobalAssistantCoordinator(ctx(10, 1), 2)
+        handlers.handleSetGlobalAssistantCoordinator(ctx(10, 1), 3)
       ).rejects.toMatchObject({
         code: "VALIDATION",
       });
@@ -309,7 +340,7 @@ describe("global assistant IPC handlers", () => {
         handlers.handleListGlobalAssistantPastSessions(ctx(10, null), 0)
       ).rejects.toMatchObject({ code: "UNSUPPORTED" });
       await expect(
-        handlers.handleListGlobalAssistantPastSessions(ctx(10, 1), 2)
+        handlers.handleListGlobalAssistantPastSessions(ctx(10, 1), 3)
       ).rejects.toMatchObject({ code: "VALIDATION" });
       expect(registry.listPast).toHaveBeenCalledTimes(1);
     });
@@ -329,7 +360,7 @@ describe("global assistant IPC handlers", () => {
 
     it.each([
       ["no window", ctx(10, null), request()],
-      ["a session that isn't one", ctx(10, 1), request({ slot: 2 })],
+      ["a session that isn't one", ctx(10, 1), request({ slot: 3 })],
       ["no conversation", ctx(10, 1), request({ agentSessionId: "" })],
       ["no session to compare", ctx(10, 1), request({ expected: undefined })],
     ])("refuses %s before anything stops", async (_name, caller, body) => {
@@ -729,7 +760,7 @@ describe("global assistant IPC handlers", () => {
     });
 
     it("refuses a session that doesn't exist", async () => {
-      await expect(handlers.handleGetGlobalAssistantState(2)).rejects.toMatchObject({
+      await expect(handlers.handleGetGlobalAssistantState(3)).rejects.toMatchObject({
         code: "VALIDATION",
       });
       await expect(
@@ -737,12 +768,13 @@ describe("global assistant IPC handlers", () => {
       ).rejects.toMatchObject({ code: "VALIDATION" });
     });
 
-    it("lists both sessions, running or not, and tags each change with its session", async () => {
+    it("lists every session, running or not, and tags each change with its session", async () => {
       await secondService.startOn("codex");
       const listed = await handlers.handleListGlobalAssistantSessions();
       expect(listed.map((view) => [view.slot, view.phase, view.occupied])).toEqual([
         [0, "absent", false],
         [1, "running", true],
+        [2, "absent", false],
       ]);
       broadcast.mockClear();
       await secondService.discard();
@@ -787,7 +819,7 @@ describe("global assistant IPC handlers", () => {
         handlers.handleReportWindowGlobalAssistantPanel(ctx(10, 1), {
           showing: true,
           target: null,
-          slot: 2 as never,
+          slot: 3 as never,
         })
       ).rejects.toMatchObject({ code: "VALIDATION" });
       windows.managers.delete(1);

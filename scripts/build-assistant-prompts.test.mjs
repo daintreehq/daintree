@@ -621,7 +621,7 @@ describe("global assistant prompts (#14546)", () => {
   });
 
   // #18280 — which side a session is on follows coordination, so it reads it rather than assuming it.
-  // #18322 — three sessions: every other one is a peer it can message, by `peers`.
+  // #18322 — three sessions: every other one is a peer it can message, listed in `assistants`.
   it.each(GLOBAL)(
     "%s tells each global session to read its side and when to brief",
     (_name, body) => {
@@ -640,7 +640,7 @@ describe("global assistant prompts (#14546)", () => {
       );
       expect(body).not.toContain("the other global session");
       const send = body.split("\n").find((text) => text.startsWith("- **`terminal.sendCommand`**"));
-      expect(send).toContain("from `peers`");
+      expect(send).toContain("from `assistants`");
     }
   );
 

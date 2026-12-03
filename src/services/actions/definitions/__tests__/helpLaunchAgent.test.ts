@@ -2253,7 +2253,8 @@ describe("help.resumeGlobalConversation (#18169)", () => {
     expect(action.nonRepeatable).toBe(true);
     expect(action.danger).toBe("safe");
     expect(action.argsSchema!.safeParse({ agentSessionId: "" }).success).toBe(false);
-    expect(action.argsSchema!.safeParse({ agentSessionId: "x", slot: 2 }).success).toBe(false);
+    expect(action.argsSchema!.safeParse({ agentSessionId: "x", slot: 2 }).success).toBe(true);
+    expect(action.argsSchema!.safeParse({ agentSessionId: "x", slot: 3 }).success).toBe(false);
   });
 
   it("asks about the coordinating session's conversation under main's title, and reopens nothing itself", async () => {

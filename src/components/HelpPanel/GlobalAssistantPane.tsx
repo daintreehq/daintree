@@ -71,7 +71,7 @@ function subscribeViewCache(onChange: () => void): () => void {
   return subscribeProjectViewLifecycle(() => onChange());
 }
 
-/** What stopping a session does, for its confirmation: a second session closes with it. */
+/** What stopping a session does, for its confirmation: a later session closes with it. */
 function discardConsequence(
   slot: GlobalAssistantSlot,
   running: boolean,
@@ -184,7 +184,7 @@ export function GlobalAssistantPane({
   const sessions = useGlobalAssistantSessions(active);
   const occupiedCount = sessions?.filter((session) => session.occupied).length ?? 0;
   const atLimit = occupiedCount >= GLOBAL_ASSISTANT_SESSION_LIMIT;
-  // Named by number once a second session exists, so every window agrees which is which.
+  // Named by number once a later session exists, so every window agrees which is which.
   const several =
     slot !== GLOBAL_ASSISTANT_SLOT ||
     (sessions?.some((session) => session.slot !== GLOBAL_ASSISTANT_SLOT && session.occupied) ??
