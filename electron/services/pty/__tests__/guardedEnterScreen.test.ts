@@ -146,6 +146,23 @@ describe("showsSelectorAtEnter on Antigravity's dialogs (#18324)", () => {
     });
   }
 
+  it("holds an Enter over a dialog whose highlight is more than twelve rows up", async () => {
+    const command = [...AGY_DIALOGS.command];
+    const at = command.indexOf("settings.json)") + 1;
+    const tall = [
+      ...command.slice(0, at),
+      ...Array.from({ length: 8 }, (_, i) => `continued description ${i}`),
+      ...command.slice(at),
+    ];
+    expect(showsSelectorAtEnter(await agyFrame(tall), "antigravity")).toBe(true);
+  });
+
+  it("reads the dialogs by Antigravity's footer alone", async () => {
+    for (const dialog of Object.values(AGY_DIALOGS)) {
+      expect(showsSelectorAtEnter(await agyFrame(dialog), "codex")).toBe(false);
+    }
+  });
+
   it("passes an Enter at the input box once the dialog is answered", async () => {
     expect(showsSelectorAtEnter(await agyFrame(AGY_IDLE_AFTER_ANSWER), "antigravity")).toBe(false);
   });

@@ -17,6 +17,7 @@ import {
   AGY_IDLE_AFTER_ANSWER,
 } from "./fixtures/antigravityDialogs.js";
 import { config as antigravity } from "../../config/agents/antigravity.js";
+import { config as claudeConfig } from "../../config/agents/claude.js";
 
 describe("planChoice", () => {
   it("moves down past the highlighted default on Claude's trust dialog", () => {
@@ -771,7 +772,51 @@ describe("Antigravity's `>`-highlighted dialogs (#18324)", () => {
   });
 
   it("lists nothing without the footer of the CLI that draws it", () => {
-    expect(listChoices(AGY_FILE_ACCESS.join("\n"))).toEqual([]);
+    for (const dialog of [AGY_FILE_ACCESS, AGY_COMMAND, AGY_FILE_EDIT, AGY_ASK_QUESTION]) {
+      expect(listChoices(dialog.join("\n"))).toEqual([]);
+    }
+  });
+
+  const OPTIONS = ["> 1. Keep the config", "  2. Reset the config"];
+
+  it("reads the footer as the last row, or over the status bar, past any blank rows", () => {
+    const want = ["Keep the config", "Reset the config"];
+    expect(list([...OPTIONS, "", "  ↑/↓ Navigate · enter Confirm"])).toEqual(want);
+    expect(list([...OPTIONS, "  ↑/↓ Navigate", STATUS_BAR])).toEqual(want);
+    expect(list([...OPTIONS, "", "", "  ↑/↓ Navigate", STATUS_BAR, "", ""])).toEqual(want);
+  });
+
+  it("lists nothing under a row that only names a key, or an option, in the status bar's place", () => {
+    expect(
+      list([...OPTIONS, "", "  ↑/↓ Navigate", "  The Enter key handler passed all tests."])
+    ).toEqual([]);
+    expect(list([...OPTIONS, "", "  ↑/↓ Navigate", "3. Press Esc to cancel"])).toEqual([]);
+    expect(list([...OPTIONS, "", "  ↑/↓ Navigate", "Done."])).toEqual([]);
+  });
+
+  it("lists nothing for a footer quoted in the footer's place", () => {
+    expect(list([...OPTIONS, "", "> ↑/↓ Navigate", STATUS_BAR])).toEqual([]);
+  });
+
+  it("reads a Windows Claude dialog drawn with `>` under Claude's own footer", () => {
+    const claude = (claudeConfig.detection?.choiceDialogFooterPatterns ?? []).map(
+      (pattern) => new RegExp(pattern, "i")
+    );
+    const screen = ["Which framework?", "> 1. React", "  2. Vue", "↑/↓ choose · enter confirm"];
+    expect(listChoices(screen.join("\n"), undefined, claude)).toEqual(["React", "Vue"]);
+  });
+
+  it("plans a listed pick upward from a highlight further down", () => {
+    const moved = AGY_FILE_ACCESS.map((row) =>
+      row === "> 1. Yes, allow access"
+        ? "  1. Yes, allow access"
+        : row === "  3. No, deny access"
+          ? "> 3. No, deny access"
+          : row
+    );
+    expect(
+      planListedChoice(moved.join("\n"), "Yes, allow access", undefined, FOOTERS)
+    ).toMatchObject({ ok: true, keys: ["Up", "Up", "Enter"] });
   });
 
   it("plans a listed pick from the `>` highlight, past a wrapped option", () => {
@@ -780,10 +825,44 @@ describe("Antigravity's `>`-highlighted dialogs (#18324)", () => {
     ).toMatchObject({ ok: true, keys: ["Down", "Down", "Down", "Enter"] });
   });
 
-  it("counts a wrapped option once when planning by label", () => {
+  it("counts a wrapped option once when planning by label, down or up", () => {
     expect(planChoice(AGY_COMMAND.join("\n"), "No, cancel")).toMatchObject({
       ok: true,
       keys: ["Down", "Down", "Down", "Enter"],
+    });
+    const fromLast = AGY_COMMAND.map((row) =>
+      row === "> 1. Yes, run command"
+        ? "  1. Yes, run command"
+        : row === "  4. No, cancel"
+          ? "> 4. No, cancel"
+          : row
+    );
+    expect(planChoice(fromLast.join("\n"), "Yes, run command")).toMatchObject({
+      ok: true,
+      keys: ["Up", "Up", "Up", "Enter"],
+    });
+  });
+
+  it("counts rows, not numbers, when the numbers don't run one by one", () => {
+    expect(planChoice(["> 1. Run this command", "  3. Cancel"].join("\n"), "Cancel")).toMatchObject(
+      { ok: true, keys: ["Down", "Enter"] }
+    );
+    // The label matches a command's continuation that starts with a number.
+    const screen = [
+      "Would you like to run the following command?",
+      "",
+      "  $ printf '%s\\n' \\",
+      "      2. Yes, proceed",
+      "",
+      "1. Yes, proceed (y)",
+      "2. Yes, and don't ask again for commands that start with `printf` (p)",
+      "› 3. No, and tell Codex what to do differently (esc)",
+      "",
+      "Press enter to confirm or esc to cancel",
+    ].join("\n");
+    expect(planChoice(screen, "Yes, proceed")).toMatchObject({
+      ok: true,
+      keys: ["Up", "Up", "Enter"],
     });
   });
 

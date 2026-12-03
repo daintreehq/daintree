@@ -71,10 +71,8 @@ export async function answerLocalRun(request: {
   }
   if (!drivesRun(standing, runId)) throw answerRefused(DRIVEN_ELSEWHERE);
   // The footers the list was offered under, so it reads the same here.
-  const agentId = fleet?.runs.find(
-    (row) => row.runId === runId && row.spawnedAt === spawnedAt
-  )?.agentId;
-  const footers = choiceDialogFootersFor(agentId);
+  const row = fleet?.runs.find((run) => run.runId === runId && run.spawnedAt === spawnedAt);
+  const footers = choiceDialogFootersFor(row?.agentId ?? row?.launchAgentId);
   await answerRunByLabel({
     pty,
     runId,

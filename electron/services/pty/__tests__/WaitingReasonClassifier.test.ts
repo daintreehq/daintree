@@ -1127,10 +1127,30 @@ describe("Antigravity's `>`-highlighted dialogs (#18324)", () => {
     expect(endsOnDrawnSelector(AGY_IDLE_AFTER_ANSWER, "antigravity")).toBe(false);
   });
 
-  it("reads a permission request cropped above its options as an approval wait", () => {
-    expect(
-      classify(["Command", "", "Requesting permission for:", "   rm -rf build"], "antigravity")
-    ).toBe("approval");
+  it("reads a dialog taller than the classifier's window by its footer", () => {
+    const command = [...AGY_DIALOGS.command];
+    const at = command.indexOf("settings.json)") + 1;
+    const tall = [
+      ...command.slice(0, at),
+      ...Array.from({ length: 8 }, (_, i) => `continued description ${i}`),
+      ...command.slice(at),
+    ];
+    expect(classify(tall, "antigravity")).toBe("approval");
+    expect(endsOnChoiceSelector(tall, undefined, "antigravity")).toBe(true);
+  });
+
+  it("reads the permission heading in a transcript above an empty input row as a prompt", () => {
+    const rule = "─".repeat(40);
+    const prose = [
+      "⏺ The fixture prints this message",
+      "  Requesting permission for:",
+      "  Read the project settings.",
+      "",
+      rule,
+      "❯ ",
+      rule,
+    ];
+    expect(classify(prose, "claude")).toBe("prompt");
   });
 
   it("never reads the heading typed into agy's input box as an approval", () => {
@@ -1154,10 +1174,11 @@ describe("Antigravity's `>`-highlighted dialogs (#18324)", () => {
   });
 
   it("keeps the `>` dialog reading to the CLI whose footer it is", () => {
-    const dialog = [...AGY_DIALOGS["file access"]];
-    expect(endsOnChoiceSelector(dialog, undefined, "claude")).toBe(false);
-    expect(endsOnChoiceSelector(dialog, undefined, "codex")).toBe(false);
-    expect(endsOnChoiceSelector(dialog)).toBe(false);
+    for (const dialog of Object.values(AGY_DIALOGS)) {
+      expect(endsOnChoiceSelector([...dialog], undefined, "claude")).toBe(false);
+      expect(endsOnChoiceSelector([...dialog], undefined, "codex")).toBe(false);
+      expect(endsOnChoiceSelector([...dialog])).toBe(false);
+    }
   });
 
   it("never reads the words quoted mid-sentence as an approval", () => {

@@ -84,10 +84,6 @@ const APPROVAL_PATTERNS: RegExp[] = [
   // this file edit, pick the first option") as an approval wait.
   /^[\s>❯›●○◉]*accept this (?:file )?edit\?/i,
   /^[\s>❯›●○◉]*do you trust the contents of this (?:project|folder|directory)\b/i,
-  // Its command and MCP permission heading, alone on its row above what it
-  // asks for (#18324), so a pane cropped above the options still reads as one.
-  // No `>` ahead of it: that is a draft or an echoed message in agy's box.
-  /^\s*requesting permission for:\s*$/i,
   // Shared with prompt-hint detection (allow once/always, approve once,
   // trust this directory, [y/n], proceed? [y…), minus the weak hints above.
   ...UNIVERSAL_APPROVAL_HINT_PATTERNS.filter((p) => !WEAK_APPROVAL_HINTS.has(p)).map(
@@ -244,12 +240,18 @@ export function choiceDialogFootersFor(agentId: string | undefined): readonly Re
 
 /**
  * Whether the bottom of the screen is a dialog only `agentId`'s own footer
- * marks: an unnumbered list (#16209), or a numbered one highlighted with a
- * bare `>` (#18324).
+ * marks: an unnumbered list (#16209) in the `window` a reader keeps, or a
+ * numbered one highlighted with a bare `>` (#18324) in all of `whole`. The
+ * footer anchors that list to the bottom row, so a dialog taller than the
+ * window, whose highlight is out of it, is still read.
  */
-function endsOnAgentFooteredDialog(lines: readonly string[], agentId: string | undefined): boolean {
+function endsOnAgentFooteredDialog(
+  window: readonly string[],
+  whole: readonly string[],
+  agentId: string | undefined
+): boolean {
   const footers = choiceDialogFootersFor(agentId);
-  return endsOnFooteredChoice(lines, footers) || endsOnFooteredList(lines, footers);
+  return endsOnFooteredChoice(window, footers) || endsOnFooteredList(whole, footers);
 }
 
 /** Whether `agentId`'s config names a menu it draws over a running turn (#18167). */
@@ -280,11 +282,12 @@ export function endsOnChoiceSelector(
   rows = WAITING_REASON_SCAN_LINE_COUNT,
   agentId?: string
 ): boolean {
-  const stripped = withoutTrailingChecklist(
-    lines.map((l) => stripAnsi(l)),
-    rows
+  const plain = lines.map((l) => stripAnsi(l));
+  const stripped = withoutTrailingChecklist(plain, rows);
+  return (
+    endsOnChoiceDialog(stripped) ||
+    endsOnAgentFooteredDialog(stripped, withoutTrailingChecklist(plain, plain.length), agentId)
   );
-  return endsOnChoiceDialog(stripped) || endsOnAgentFooteredDialog(stripped, agentId);
 }
 
 /**
@@ -319,10 +322,8 @@ export function classifyWaitingReason(
   composerRow?: number,
   agentId?: string
 ): WaitingReason {
-  const strippedLines = withoutTrailingChecklist(
-    lines.map((l) => stripAnsi(l)),
-    rows
-  );
+  const plainLines = lines.map((l) => stripAnsi(l));
+  const strippedLines = withoutTrailingChecklist(plainLines, rows);
   const nonEmpty = strippedLines.filter((l) => l.trim().length > 0);
 
   // Priority 1: approval selector visible. Checked before the prompt flag —
@@ -339,7 +340,14 @@ export function classifyWaitingReason(
   // is an approval wait however its question reads (#14475).
   // An unnumbered list ("❯ Keep auto (1m tokens)") is only told from a
   // composer by the footer its own CLI draws under it (#16209).
-  if (endsOnChoiceDialog(strippedLines) || endsOnAgentFooteredDialog(strippedLines, agentId)) {
+  if (
+    endsOnChoiceDialog(strippedLines) ||
+    endsOnAgentFooteredDialog(
+      strippedLines,
+      withoutTrailingChecklist(plainLines, plainLines.length),
+      agentId
+    )
+  ) {
     return "approval";
   }
   // A CLI's own trust prompt is a selector however it is drawn (#18170), read

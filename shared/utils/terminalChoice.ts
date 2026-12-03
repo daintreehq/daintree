@@ -82,6 +82,28 @@ function unhighlighted(row: string): string {
   return row.replace(HIGHLIGHT_MARKER, (marker) => marker.replace(/[^\s]/, " "));
 }
 
+/**
+ * The options between the highlighted row and `target`, both numbered, when
+ * every numbered row from one to the other counts on by one toward it; null
+ * otherwise. A number out of turn, such as a command's continuation that
+ * starts with one, means the numbers can't be trusted as positions.
+ */
+function numberedSteps(rows: (i: number) => string, cursor: number, target: number): number | null {
+  const start = optionNumber(rows(cursor));
+  if (start === null || optionNumber(rows(target)) === null) return null;
+  const dir = target > cursor ? 1 : -1;
+  let expected = start + dir;
+  let steps = 0;
+  for (let i = cursor + dir; i !== target + dir; i += dir) {
+    const n = optionNumber(rows(i));
+    if (n === null) continue;
+    if (n !== expected) return null;
+    expected += dir;
+    steps++;
+  }
+  return steps;
+}
+
 export function planChoice(screen: string, label: string): ChoicePlan {
   const wanted = label.trim().toLowerCase();
   if (wanted.length === 0) return { ok: false, reason: "The option label is empty." };
@@ -140,14 +162,10 @@ export function planChoice(screen: string, label: string): ChoicePlan {
   const [from, to] = cursor < target ? [cursor + 1, target] : [target, cursor - 1];
   let steps = 0;
   for (let i = from; i <= to; i++) if (isOption(i)) steps++;
-  // Between two numbered options the numbers count the steps: an option the
-  // CLI wrapped at the pane's edge goes on at the left margin, where it reads
-  // as an option of its own (#18324).
-  const cursorNumber = optionNumber(rows(cursor));
-  const targetNumber = optionNumber(rows(target));
-  if (cursorNumber !== null && targetNumber !== null) {
-    steps = Math.abs(targetNumber - cursorNumber);
-  }
+  // An option the CLI wrapped at the pane's edge goes on at the left margin,
+  // where it reads as an option of its own (#18324). When the numbered rows
+  // from the highlight to the label count by one each, they are the steps.
+  steps = numberedSteps(rows, cursor, target) ?? steps;
 
   const move = cursor < target ? "Down" : "Up";
   let last = target;
@@ -291,11 +309,12 @@ export function endsOnFooteredList(
  * The numbered dialog at the bottom of a screen whose CLI closes it with a
  * footer of its own (#18324). Antigravity highlights an option with a bare
  * `>`, which a quote or an input row can open with too, so the footer is the
- * dialog's proof: it must be the last row drawn, or sit right above one key
- * hint row (agy's "esc to cancel" status bar). Blank rows may part it from
- * the list above, whose block must reach that gap and hold exactly one
- * highlighted option. Anything else under the list, such as newer output, or
- * a footer quoted in prose or typed into a composer, never counts.
+ * dialog's proof: it must be the last row drawn, or sit right over one
+ * status row that names a key and what it does (agy's "esc to cancel"). A
+ * row between them can't be told from newer output, so none may be. Blank rows may part it from the list above, whose block must reach
+ * that gap and hold exactly one highlighted option. Anything else under the
+ * list, such as newer output, or a footer quoted in prose or typed into a
+ * composer, never counts.
  */
 function readFooteredList(
   rawLines: readonly string[],
@@ -309,7 +328,10 @@ function readFooteredList(
   if (footer < 0) return null;
   // The footer is checked first, since one can name its keys too ("enter Select").
   if (!isFooter(lines[footer]!)) {
-    if (!KEY_HINT.test(lines[footer]!) || optionNumber(lines[footer]!) !== null) return null;
+    const status = lines[footer]!;
+    if (!KEY_HINT.test(status) || !HINT_VERB.test(status) || optionNumber(status) !== null) {
+      return null;
+    }
     footer--;
     if (footer < 0 || !isFooter(lines[footer]!)) return null;
   }

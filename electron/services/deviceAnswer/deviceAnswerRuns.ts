@@ -274,7 +274,7 @@ function noChoices(): Answerable {
  * what an answer may carry.
  */
 function answerableChoices(row: FleetRunRow, screen: string): Answerable {
-  const footers = choiceDialogFootersFor(row.agentId);
+  const footers = choiceDialogFootersFor(row.agentId ?? row.launchAgentId);
   const choices = listChoices(screen, redactSecrets, footers);
   const question = parseChoiceList(screen, footers)?.question;
   if (choices.length === 0 || !choices.every(isAnswerLabel) || question === undefined) {
