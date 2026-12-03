@@ -1541,9 +1541,12 @@ describe("AssistantTerminalControl (#13496)", () => {
       expect(control.resolve(LOCAL, "t-global-2")).toBeNull();
       // One global session is never a project peer of the other, only its global peer.
       expect(control.resolve(GLOBAL_CALLER, "t-global-2")?.scope).toBe("global-peer");
-      // Its listing's `global` is that other session, and it has no project's lanes.
+      // Its listing names that other session among its assistants, and as its `global`.
       const fromGlobal = await control.list(GLOBAL_CALLER);
-      expect(fromGlobal.assistants).toEqual([]);
+      expect(fromGlobal.assistants.map((entry) => [entry.terminalId, entry.role])).toEqual([
+        ["t-global-2", "conversation"],
+      ]);
+      expect(fromGlobal.vacantSlots).toEqual([]);
       expect(fromGlobal.global?.terminalId).toBe("t-global-2");
     });
 
@@ -1673,6 +1676,7 @@ describe("AssistantTerminalControl (#13496)", () => {
             attached: false,
             agentId,
             generation: 10 + slot,
+            record: atPrompt({ detectedAgentId: agentId }),
           });
         }
       });

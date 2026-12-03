@@ -52,7 +52,7 @@ export const AssistantEntrySchema = z.object({
   terminalId: z.string().describe("Its terminal: what a send, notice, read or close names."),
   generation: z
     .number()
-    .describe("Its run's generation. A send passes it back; a restarted run has a new one."),
+    .describe("Its run's generation. A send passes it back; a restart changes it."),
   slot: z.number(),
   agentId: z.string().nullable(),
   agentState: z
