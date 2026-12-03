@@ -956,6 +956,54 @@ describe("HelpSessionService", () => {
         expect(sidecar).toContain("`id-alpha`");
       });
 
+      // #18323: agy stops reading a rule file at 24,000 bytes.
+      it("points an Antigravity AGENTS.md at the sidecar when the table won't fit", async () => {
+        snapshot = withProjects([
+          "alpha",
+          ...Array.from({ length: 14 }, (_, i) => `a-project-with-a-long-name-${i}`),
+        ]);
+        install();
+        const input = { ...globalInput(), agentId: "antigravity", slot: 0 };
+        const bare = await service.provisionSession(input);
+        if (!bare) throw new Error("expected result");
+        const bareAgents = await fs.readFile(path.join(bare.sessionPath, "AGENTS.md"), "utf-8");
+        expect(bareAgents).toContain("`id-alpha`");
+        // Just past the budget with the table inline, so only the table has to give way.
+        const padding = 23_000 - Buffer.byteLength(bareAgents, "utf8") + 100;
+        const template = path.join(helpFolder, "global", "AGENTS.md");
+        const original = await fs.readFile(template, "utf-8");
+        await fs.writeFile(template, `${original}\n${"x".repeat(padding - 1)}GLOBAL_TAIL_SENTINEL\n`);
+        const result = await service.provisionSession(input);
+        if (!result) throw new Error("expected result");
+
+        const agentsPath = path.join(result.sessionPath, "AGENTS.md");
+        const agents = await fs.readFile(agentsPath, "utf-8");
+        expect(Buffer.byteLength(agents, "utf8")).toBeLessThanOrEqual(23_000);
+        expect(agents).toContain("GLOBAL_TAIL_SENTINEL");
+        expect(agents).not.toContain("`id-alpha`");
+        expect(agents).toContain("Read that file before your first host call");
+        expect(agents.split(START)).toHaveLength(2);
+        const sidecar = await fs.readFile(
+          path.join(result.sessionPath, "host-inventory.md"),
+          "utf-8"
+        );
+        expect(sidecar).toContain("`id-alpha`");
+        const claude = await fs.readFile(path.join(result.sessionPath, "CLAUDE.md"), "utf-8");
+        expect(claude).toContain("`id-alpha`");
+
+        // The same snapshot fits the same way on a relaunch, so nothing is rewritten.
+        await fs.utimes(agentsPath, 1_000, 1_000);
+        await service.provisionSession(input);
+        expect((await fs.stat(agentsPath)).mtimeMs).toBe(1_000_000);
+        expect(await fs.readFile(agentsPath, "utf-8")).toBe(agents);
+
+        // Codex has room for the table under the same template.
+        const codex = await service.provisionSession({ ...globalInput(), agentId: "codex" });
+        if (!codex) throw new Error("expected result");
+        const codexAgents = await fs.readFile(path.join(codex.sessionPath, "AGENTS.md"), "utf-8");
+        expect(codexAgents).toContain("`id-alpha`");
+      });
+
       it("adds its resume hook beside the user's own hooks, once per provision", async () => {
         const hooks = {
           SessionStart: [{ matcher: "startup", hooks: [{ type: "command", command: "hello.sh" }] }],
@@ -6388,6 +6436,37 @@ describe("HelpSessionService", () => {
         () => false
       );
     }
+
+    // #18323: agy truncates a rule file past 24,000 bytes, below Codex's 32 KiB.
+    it("moves instructions past agy's rule-file limit into a sidecar that Codex keeps inline", async () => {
+      const long = `${"Keep this rule. ".repeat(1500)}AGY_TAIL_SENTINEL`; // ~24 KB
+      mockLoadAssistantUserConfig.mockResolvedValue(
+        emptyUserConfig({
+          instructions: [
+            {
+              scope: "global",
+              displayPath: "~/.daintree/assistant/instructions.md",
+              content: long,
+            },
+          ],
+        })
+      );
+
+      const result = await service.provisionSession(agyInput());
+      if (!result) throw new Error("expected result");
+      const agents = await fs.readFile(path.join(result.sessionPath, "AGENTS.md"), "utf-8");
+      expect(agents).not.toContain("AGY_TAIL_SENTINEL");
+      expect(Buffer.byteLength(agents, "utf8")).toBeLessThanOrEqual(23_000);
+      const sidecarName = agents.match(/assistant-instructions-[0-9a-f]{12}\.md/)?.[0];
+      if (!sidecarName) throw new Error("expected a sidecar pointer");
+      const sidecar = await fs.readFile(path.join(result.sessionPath, sidecarName), "utf-8");
+      expect(sidecar).toContain(long);
+
+      const codex = await service.provisionSession({ ...provisionInput(), agentId: "codex" });
+      if (!codex) throw new Error("expected result");
+      const codexAgents = await fs.readFile(path.join(codex.sessionPath, "AGENTS.md"), "utf-8");
+      expect(codexAgents).toContain(long);
+    });
 
     it("is admitted by the provision gate and gets a Streamable HTTP URL", async () => {
       const result = await service.provisionSession(agyInput());

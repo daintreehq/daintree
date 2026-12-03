@@ -57,6 +57,7 @@ import {
   HOST_INVENTORY_RESUME_HOOK,
   HOST_INVENTORY_START,
   buildHostInventoryBlock,
+  buildHostInventoryPointer,
   buildHostInventorySidecar,
   type HostInventorySnapshot,
 } from "./globalAssistantInventory.js";
@@ -102,6 +103,14 @@ function isGlobalTemplatePath(root: string, candidate: string): boolean {
 // only while the whole file stays under this, less headroom for Codex's own
 // framing. Past it they go to a sibling file the block points at instead.
 const AGENTS_MD_INLINE_BUDGET_BYTES = 31 * 1024;
+// agy truncates any one rule file past 24,000 bytes, also silently (#18323).
+// Its lanes never share a directory with another agent's, so the lower number
+// costs Codex and Copilot nothing.
+const ANTIGRAVITY_AGENTS_MD_BUDGET_BYTES = 23_000;
+
+function agentsMdBudgetBytes(agentId: string): number {
+  return agentId === "antigravity" ? ANTIGRAVITY_AGENTS_MD_BUDGET_BYTES : AGENTS_MD_INLINE_BUDGET_BYTES;
+}
 // Sidecars are named by content hash so a live lane's AGENTS.md pointer keeps
 // resolving to the text it was launched with while a sibling lane
 // re-provisions the shared directory with different instructions.
@@ -884,14 +893,17 @@ export class AssistantSessionFiles {
           input.global === true ? (input.hostInventory ?? { takenAt: Date.now(), hosts: [] }) : null
         );
         const siblingLaneLive = input.siblingLaneLive();
+        const agentsMdBudget = agentsMdBudgetBytes(input.agentId);
         await this.runContentStep(sessionPath, "write the assistant's instructions", async () => {
           const sidecarName = await this.writeUserInstructions(
             sessionPath,
             prompts,
             userConfig.instructions,
             (syncResult?.referenceFiles ?? 0) > 0,
-            launchKnowledge.filter((knowledge) => syncResult?.pluginContent.includes(knowledge.key))
+            launchKnowledge.filter((knowledge) => syncResult?.pluginContent.includes(knowledge.key)),
+            agentsMdBudget
           );
+          await this.fitAgentsMdInventory(sessionPath, prompts, agentsMdBudget);
           await prompts.flush();
           // Only once AGENTS.md on disk points at the current sidecar.
           if (!siblingLaneLive) await retireUserInstructionSidecars(sessionPath, sidecarName);
@@ -1557,6 +1569,31 @@ export class AssistantSessionFiles {
     await Promise.all(PROMPT_FILES.map((name) => prompts.splice(name, markers, body)));
   }
 
+  /**
+   * Run after the user instructions have had their chance to spill: when
+   * AGENTS.md is still over budget, its inline inventory gives way to a
+   * pointer at the sidecar `writeHostInventory` already wrote. CLAUDE.md has
+   * no budget and keeps the table.
+   */
+  private async fitAgentsMdInventory(
+    sessionPath: string,
+    prompts: PromptFiles,
+    budgetBytes: number
+  ): Promise<void> {
+    const markers = { start: HOST_INVENTORY_START, end: HOST_INVENTORY_END };
+    const current = await prompts.read("AGENTS.md");
+    if (current === null || Buffer.byteLength(current, "utf8") <= budgetBytes) return;
+    if (!current.includes(HOST_INVENTORY_START)) return;
+    await prompts.splice("AGENTS.md", markers, buildHostInventoryPointer());
+    const fitted = await prompts.read("AGENTS.md");
+    const size = Buffer.byteLength(fitted ?? "", "utf8");
+    if (size > budgetBytes) {
+      console.warn(
+        `[HelpSessionService] ${path.join(sessionPath, "AGENTS.md")} is ${size} bytes, over its ${budgetBytes}-byte budget`
+      );
+    }
+  }
+
   private async writeProjectMetadataAddendum(
     prompts: PromptFiles,
     addendum: string | null
@@ -1607,9 +1644,9 @@ export class AssistantSessionFiles {
    * in a managed block rewritten on every provision — so editing or deleting
    * the source is reflected on the next launch and nothing accumulates.
    *
-   * AGENTS.md is budgeted: Codex truncates project instructions past 32 KiB
-   * without telling the model, which would cut the end of the user's text or
-   * the tail of Daintree's prompt. When the inline block would not fit, the
+   * AGENTS.md is budgeted: Codex truncates project instructions past 32 KiB,
+   * and agy any rule file past 24,000 bytes, without telling the model, which
+   * would cut the end of the user's text or the tail of Daintree's prompt. When the inline block would not fit, the
    * instructions go to a content-named sidecar beside it — written before the
    * pointer to it — and the block tells the agent to read that file first.
    * Both prompt files are required while there is anything to deliver: a
@@ -1624,7 +1661,8 @@ export class AssistantSessionFiles {
     prompts: PromptFiles,
     instructions: AssistantUserInstructions[],
     hasReferenceFiles: boolean,
-    plugins: readonly AssistantPluginKnowledge[] = []
+    plugins: readonly AssistantPluginKnowledge[],
+    budgetBytes: number
   ): Promise<string | null> {
     const inline = buildUserInstructionsBlock(instructions, hasReferenceFiles, plugins);
 
@@ -1638,7 +1676,7 @@ export class AssistantSessionFiles {
         throw new Error(`${path.join(sessionPath, "AGENTS.md")} is missing or unreadable`);
       }
       const projected = spliceManagedBlock(current, USER_INSTRUCTIONS_BLOCK_MARKERS, inline);
-      if (Buffer.byteLength(projected, "utf8") > AGENTS_MD_INLINE_BUDGET_BYTES) {
+      if (Buffer.byteLength(projected, "utf8") > budgetBytes) {
         sidecarName = userInstructionsSidecarName(inline);
         // Content-named, so one already there holds this text unless tampered with.
         await writeFileIfChanged(path.join(sessionPath, sidecarName), inline);

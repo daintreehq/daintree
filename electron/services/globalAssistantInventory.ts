@@ -178,6 +178,20 @@ export function buildHostInventoryBlock(snapshot: HostInventorySnapshot): string
 }
 
 /**
+ * Stands in for the block in a prompt file that can't hold it (#18323): agy
+ * truncates a rule file past 24,000 bytes, so the table moves to the sidecar
+ * that is written on every launch anyway.
+ */
+export function buildHostInventoryPointer(): string {
+  return [
+    "## Hosts and projects",
+    "",
+    `Daintree wrote a snapshot of the hosts and projects it knows into \`${HOST_INVENTORY_FILE}\` in your working folder when it started this run, and rewrites it every time it starts you. Read that file before your first host call; it is a pointer list, not live state: \`host.list\` is the live answer (with \`includeAgents\` for running agents), and its projectIds are what \`host.call\` takes.`,
+    "",
+  ].join("\n");
+}
+
+/**
  * The file a reopened conversation reads: the same list, introduced as the one
  * that replaces any it was given before.
  */
