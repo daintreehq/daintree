@@ -279,21 +279,40 @@ export const config: AgentConfig = {
   help: {
     args: [],
   },
-  // The `agy` CLI inherits credentials from the parent Gemini CLI: on a
-  // signed-in machine the authenticated user file is `~/.gemini/oauth_creds.json`
-  // (standard Gemini OAuth JSON), with `~/.gemini/google_accounts.json`
-  // alongside as the active-account signal — the same paths Gemini CLI
-  // probes. The old `~/.antigravity/oauth_creds.json` guess never existed
-  // on disk, so authenticated users always read as unauthenticated. (The
-  // Antigravity IDE stores its own OAuth state in a SQLite db under
-  // ~/Library/Application Support — secondary, since Daintree launches the
-  // CLI, not the IDE, and a `.vscdb` file needs a probe strategy beyond
-  // `fs.access`.) The `GOOGLE_API_KEY` env var fallback remains valid.
+  // What agy 1.5.23 accepts (#18332). A Google sign-in lives in the OS keyring,
+  // which this check never touches, and leaves no file of agy's own under a
+  // name we know, so a keyring-only user reads as sign-in not detected and
+  // agy handles it at launch. Gemini CLI's `~/.gemini/oauth_creds.json` and
+  // `google_accounts.json` are not agy's: the binary never names them.
+  // `GOOGLE_API_KEY` is ignored. `GEMINI_API_KEY` counts only beside
+  // `"modelProvider": "gemini"` in agy's settings, which it parses as strict
+  // JSON (a BOM is fine, a comment drops the file) with a case-sensitive
+  // value. `AGY_ADC_AUTH` is a Go bool, so `1` and `t` turn ADC on and `yes`
+  // does not.
   authCheck: {
-    configPathsAll: [".gemini/oauth_creds.json", ".gemini/google_accounts.json"],
-    envVar: "GOOGLE_API_KEY",
+    envChecks: [
+      { envVar: "AGY_ADC_AUTH", values: ["1", "t", "T", "true", "TRUE", "True"] },
+      {
+        envVar: "GEMINI_API_KEY",
+        json: {
+          path: ".gemini/antigravity-cli/settings.json",
+          key: "modelProvider",
+          equals: "gemini",
+        },
+      },
+    ],
   },
-  account: { kind: "api-key", keyVars: ["GOOGLE_API_KEY"] },
+  account: { kind: "api-key", keyVars: ["GEMINI_API_KEY"] },
+  envSuggestions: [
+    {
+      key: "GEMINI_API_KEY",
+      hint: 'Gemini API key; agy uses it only with "modelProvider": "gemini" in ~/.gemini/antigravity-cli/settings.json',
+    },
+    {
+      key: "GOOGLE_GEMINI_BASE_URL",
+      hint: 'Custom Gemini API endpoint, used with GEMINI_API_KEY and "modelProvider": "gemini"',
+    },
+  ],
   prerequisites: [
     {
       tool: "agy",

@@ -434,12 +434,19 @@ describe("AgentModelCatalogService — Antigravity", () => {
     });
   });
 
-  it("passes Antigravity's API key and proxy settings, and no other credential", async () => {
+  it("passes Antigravity's API key, ADC settings and proxy, and no other credential", async () => {
     const originalEnv = process.env;
     process.env = {
       ...originalEnv,
-      GOOGLE_API_KEY: "google-key",
+      GEMINI_API_KEY: "gemini-key",
+      GOOGLE_GEMINI_BASE_URL: "http://gateway.test",
+      AGY_ADC_AUTH: "true",
+      GOOGLE_APPLICATION_CREDENTIALS: "/creds/adc.json",
+      CLOUDSDK_CONFIG: "/creds/gcloud",
+      GOOGLE_CLOUD_PROJECT: "my-project",
+      GOOGLE_CLOUD_LOCATION: "us-central1",
       HTTPS_PROXY: "http://proxy:8080",
+      GOOGLE_API_KEY: "google-key",
       OPENAI_API_KEY: "sk-x",
     };
     try {
@@ -447,8 +454,16 @@ describe("AgentModelCatalogService — Antigravity", () => {
       await service(exec).getResolvedModels("antigravity");
 
       const env = calls(exec)[0]![2].env!;
-      expect(env.GOOGLE_API_KEY).toBe("google-key");
+      expect(env.GEMINI_API_KEY).toBe("gemini-key");
+      expect(env.GOOGLE_GEMINI_BASE_URL).toBe("http://gateway.test");
+      expect(env.AGY_ADC_AUTH).toBe("true");
+      expect(env.GOOGLE_APPLICATION_CREDENTIALS).toBe("/creds/adc.json");
+      expect(env.CLOUDSDK_CONFIG).toBe("/creds/gcloud");
+      expect(env.GOOGLE_CLOUD_PROJECT).toBe("my-project");
+      expect(env.GOOGLE_CLOUD_LOCATION).toBe("us-central1");
       expect(env.HTTPS_PROXY).toBe("http://proxy:8080");
+      // agy ignores GOOGLE_API_KEY, so it is just another credential to keep out.
+      expect(env.GOOGLE_API_KEY).toBeUndefined();
       expect(env.OPENAI_API_KEY).toBeUndefined();
     } finally {
       process.env = originalEnv;

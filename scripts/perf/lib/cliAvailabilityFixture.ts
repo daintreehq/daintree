@@ -413,10 +413,9 @@ function plantShim(dir: string, command: string): void {
  * `unauthenticated` for agents it planted files for.
  *
  * The expectation is derived from the PATHS this fixture wrote, not from the
- * agents it chose, because two agents share a credential file: `antigravity`
- * and `gemini` both read `.gemini/oauth_creds.json`, so planting for one
- * authenticates the other. Deriving from the path set makes that fall out of
- * the arithmetic instead of becoming a wrong expectation.
+ * agents it chose, because two agents can share a credential file, so
+ * planting for one authenticates the other. Deriving from the path set makes
+ * that fall out of the arithmetic instead of becoming a wrong expectation.
  */
 function candidateAuthPaths(config: AgentConfig): string[] {
   const check = config.authCheck;
@@ -437,8 +436,10 @@ export function authEnvVars(registry: Record<string, AgentConfig>): string[] {
   const names = new Set<string>();
   for (const config of Object.values(registry)) {
     const envVar = config.authCheck?.envVar;
-    if (envVar === undefined) continue;
-    for (const name of Array.isArray(envVar) ? envVar : [envVar]) names.add(name);
+    if (envVar !== undefined) {
+      for (const name of Array.isArray(envVar) ? envVar : [envVar]) names.add(name);
+    }
+    for (const check of config.authCheck?.envChecks ?? []) names.add(check.envVar);
   }
   return [...names];
 }

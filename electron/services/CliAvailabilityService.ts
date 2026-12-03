@@ -1,6 +1,6 @@
 // eager-import-allow: reads the CLI-availability cache via store.get synchronously
 import { execFile } from "child_process";
-import { access, constants, realpath } from "fs/promises";
+import { access, constants, readFile, realpath } from "fs/promises";
 import { delimiter, dirname, isAbsolute, join, win32 as pathWin32 } from "path";
 import { homedir } from "os";
 import type {
@@ -14,6 +14,7 @@ import {
   getEffectiveRegistry,
   type AgentConfig,
   type AgentAuthCheck,
+  type AgentAuthEnvCheck,
   type AgentAccountDeclaration,
 } from "../../shared/config/agentRegistry.js";
 import { refreshPath, expandWindowsEnvVars } from "../setup/environment.js";
@@ -106,6 +107,27 @@ const WINDOWS_APPENDED_EXTENSIONS = [".cmd", ".exe", ".bat", ".com"];
  * missing from then on.
  */
 const copyLookups = createProbeLimiter(1);
+
+async function envCheckPasses(check: AgentAuthEnvCheck, home: string): Promise<boolean> {
+  const value = process.env[check.envVar];
+  if (!value) return false;
+  if (check.values && !check.values.includes(value)) return false;
+  if (!check.json) return true;
+  const { path, key, equals } = check.json;
+  try {
+    const raw = await readFile(join(home, path), "utf8");
+    const parsed: unknown = JSON.parse(raw.charCodeAt(0) === 0xfeff ? raw.slice(1) : raw);
+    return (
+      typeof parsed === "object" &&
+      parsed !== null &&
+      !Array.isArray(parsed) &&
+      Object.hasOwn(parsed, key) &&
+      (parsed as Record<string, unknown>)[key] === equals
+    );
+  } catch {
+    return false;
+  }
+}
 
 /**
  * Whether `p` names one location wherever it is resolved from. On Windows
@@ -721,6 +743,11 @@ export class CliAvailabilityService {
       }
 
       const home = homedir();
+
+      for (const check of authCheck.envChecks ?? []) {
+        if (check.json) checkedPaths.push(join(home, check.json.path));
+        if (await envCheckPasses(check, home)) return true;
+      }
 
       // Check platform-specific config paths
       const platform = process.platform as "darwin" | "linux" | "win32";
