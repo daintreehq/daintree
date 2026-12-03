@@ -2287,6 +2287,22 @@ describe("restartTerminalOnPreset", () => {
     expect(mockSpawn.mock.calls[0]![0].command).not.toContain("--continue");
   });
 
+  it("hands the kept caller flags to both builders, so an Auto group or mode they carry isn't doubled (#18330)", async () => {
+    seed({
+      agentLaunchFlags: ["--persisted-flag", "--continue", "--mode", "plan"],
+      callerLaunchFlags: ["--continue", "--mode", "plan"],
+    });
+    const { generateAgentCommand } = await import("@shared/types");
+
+    await usePanelStore.getState().restartTerminalOnPreset("test-1", "work");
+
+    const kept = ["--mode", "plan"];
+    expect(vi.mocked(generateAgentCommand).mock.calls.at(-1)![3]).toMatchObject({
+      callerArgs: kept,
+    });
+    expect(buildAgentLaunchFlagsMock.mock.calls.at(-1)![2]).toMatchObject({ callerArgs: kept });
+  });
+
   it("respawns a multi-word preset element as one argument in both the command and its launch flags (#15638)", async () => {
     const actual = await vi.importActual<typeof import("@shared/types")>("@shared/types");
     const { generateAgentCommand } = await import("@shared/types");

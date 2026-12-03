@@ -685,10 +685,10 @@ export function ScheduleEditor({
                   >
                     {ownModeOverridesAuto ? (
                       <>
-                        {agentName} launches in the permission mode its own arguments choose with{" "}
-                        {preset ? `the ${preset.name} preset` : "no preset"}, which replaces Auto,
-                        and nobody will be there to answer a prompt. Remove the mode from its
-                        arguments so Auto applies; otherwise the run waits until you open it.
+                        The arguments {agentName} launches with choose a permission mode, which
+                        replaces Auto, and nobody will be there to answer a prompt. Remove that mode
+                        from the arguments so Auto applies; otherwise the run waits until you open
+                        it.
                       </>
                     ) : getPermissionAutoArgs(draft.agentId).length > 0 ? (
                       <>
