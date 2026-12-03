@@ -340,6 +340,12 @@ export class ResourceOwnershipLedger {
     this.dropOwner(conversationKey);
   }
 
+  /** The conversation `owner`'s creations are held under now, or undefined while none is (#18318). */
+  conversationHeldBy(owner: string): string | undefined {
+    const holder = this.holderOf(owner);
+    return isConversationOwner(holder) ? holder : undefined;
+  }
+
   /** Where `owner`'s creation records live: its conversation while bound to one, else itself. */
   private holderOf(owner: string): string {
     return this.conversationByPrincipal.get(owner) ?? owner;

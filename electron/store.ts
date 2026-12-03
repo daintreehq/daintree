@@ -786,6 +786,26 @@ export interface StoreSchema {
   >;
 
   /**
+   * The worktrees each Assistant conversation created, by worktree id
+   * (#18318), with which worktree it was, so the conversation can retire or
+   * delete it after an app restart and never one made again at the path.
+   * Written and read only by `assistantPaneCreations.ts`, which treats every
+   * entry as untrusted on load. Additive key with no numbered migration.
+   */
+  assistantWorktreeCreations?: Record<
+    string,
+    {
+      scope: "help" | "localRelay" | "remoteRelay";
+      conversationId: string;
+      senderId?: string;
+      projectId: string;
+      seenAt: number;
+      lastCallAt?: number;
+      identity: string;
+    }
+  >;
+
+  /**
    * Per-project visibility for INSTALLED (global) plugins: which manifest ids
    * are hidden by default, plus each project's explicit answers, which win in
    * either direction. Absence everywhere means visible.

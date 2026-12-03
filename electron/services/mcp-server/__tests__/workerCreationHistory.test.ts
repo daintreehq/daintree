@@ -234,3 +234,71 @@ describe("a resumed Assistant's runs (#17919)", () => {
     expect(isCreationOf(undefined, ownerB, later)).toBe(false);
   });
 });
+
+describe("a restored pane's run (#18318)", () => {
+  function restored(conversationId: string, terminalId: string) {
+    const ledger = new ResourceOwnershipLedger();
+    const key = helpConversationKey(conversationId);
+    ledger.restoreIfUnclaimed(key, { kind: "terminal", id: terminalId }, "proj-1");
+    const principal = helpOwnershipPrincipal(`help-${conversationId}`);
+    ledger.bindPrincipal(`s-${conversationId}`, principal);
+    ledger.attachConversation(principal, key);
+    const owner = principalOwnerKey(principal);
+    return { key, owner, record: ledger.get(owner, "terminal", terminalId)! };
+  }
+
+  /** A history over main's restore generations, which tests set as the hydrate would. */
+  function historyWith(restoreGenerations: Record<string, number>) {
+    return new WorkerCreationHistory(
+      () => null,
+      () => 1_000,
+      undefined,
+      (terminalId) => restoreGenerations[terminalId] ?? null
+    );
+  }
+
+  it("is the conversation's for the run the restore started, whenever it starts, and no other", () => {
+    const restoreGenerations: Record<string, number> = {};
+    const history = historyWith(restoreGenerations);
+    const { key, owner, record } = restored("conv-1", "t1");
+
+    history.noteRestored(key, "t1", record);
+    expect(history.get("t1", 4)).toBeUndefined();
+    restoreGenerations.t1 = 4;
+    expect(isCreationOf(history.get("t1", 4), owner, record)).toBe(true);
+    // A crash replay, a respawn or the person's own launch under the id.
+    expect(history.get("t1", 5)).toBeUndefined();
+    expect(history.get("t1", 3)).toBeUndefined();
+  });
+
+  it("matches only whoever holds that very record", () => {
+    const history = historyWith({ t1: 2 });
+    const { key, owner, record } = restored("conv-1", "t1");
+    history.noteRestored(key, "t1", record);
+
+    // No caller's owner is a conversation key, so the record alone decides.
+    expect(isCreationOf(history.get("t1", 2), owner, undefined)).toBe(false);
+    expect(isCreationOf(history.get("t1", 2), owner, { ...record })).toBe(false);
+    expect(isCreationOf(history.get("t1", 2), owner, record)).toBe(true);
+  });
+
+  it("gives a pane no restore started nothing", () => {
+    const history = historyWith({});
+    const { key, owner, record } = restored("conv-1", "t1");
+    history.noteRestored(key, "t1", record);
+
+    for (const generation of [1, 2, 3]) {
+      expect(isCreationOf(history.get("t1", generation), owner, record)).toBe(false);
+    }
+  });
+
+  it("yields to a creation this run recorded under the id", () => {
+    const history = historyWith({ t1: 2 });
+    const { key, record } = restored("conv-1", "t1");
+    history.noteRestored(key, "t1", record);
+
+    history.note("principal\u0000other", ["t1"]);
+
+    expect(history.get("t1", 2)).toBeUndefined();
+  });
+});

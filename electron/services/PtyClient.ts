@@ -506,6 +506,8 @@ export class PtyClient extends EventEmitter {
   private healthChecksPaused = false;
 
   private pendingSpawns: Map<string, PtyHostSpawnOptions> = new Map();
+  /** Each id's first restore-started generation in this process; see `getRestoreGeneration`. */
+  private readonly restoreGenerations = new Map<string, number>();
   /**
    * The registration a spawn overwrote, held until that spawn's result. A spawn
    * for an id whose PTY is still live is rejected by the host
@@ -1675,6 +1677,9 @@ export class PtyClient extends EventEmitter {
       id,
       ledgerFactsFromSpawnOptions(projectResolvedOptions)
     );
+    if (projectResolvedOptions.restore === true && !this.restoreGenerations.has(id)) {
+      this.restoreGenerations.set(id, generation);
+    }
     this.restartExitSuppression.delete(id);
     const resolvedOptions: PtyHostSpawnOptions = {
       ...projectResolvedOptions,
@@ -2036,6 +2041,15 @@ export class PtyClient extends EventEmitter {
    */
   getLaunchGeneration(id: string): number | null {
     return this.pendingSpawns.get(id)?.launchGeneration ?? null;
+  }
+
+  /**
+   * The generation of the first run a hydrate's restore of a saved pane started
+   * under `id` in this process, or null (#18318). Minted here, so a crash
+   * replay, a duplicate or a respawn under the id never takes its place.
+   */
+  getRestoreGeneration(id: string): number | null {
+    return this.restoreGenerations.get(id) ?? null;
   }
 
   /**

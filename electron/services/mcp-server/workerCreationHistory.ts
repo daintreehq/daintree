@@ -59,12 +59,15 @@ export function isCreationOf(
  */
 export class WorkerCreationHistory {
   private readonly byTerminal = new Map<string, WorkerCreation>();
+  /** Records an earlier run kept and this one gave back, by terminal id (#18318). */
+  private readonly restored = new Map<string, { owner: string; record: OwnedResourceRecord }>();
   private sequence = 0;
 
   constructor(
     private readonly launchGenerationOf: (terminalId: string) => number | null = () => null,
     private readonly now: () => number = Date.now,
-    private readonly max: number = WORKER_CREATION_HISTORY_MAX
+    private readonly max: number = WORKER_CREATION_HISTORY_MAX,
+    private readonly restoreGenerationOf: (terminalId: string) => number | null = () => null
   ) {}
 
   /**
@@ -93,27 +96,63 @@ export class WorkerCreationHistory {
     records?: ReadonlyMap<string, OwnedResourceRecord>
   ): void {
     for (const terminalId of terminalIds) {
-      const record = records?.get(terminalId);
-      this.byTerminal.delete(terminalId);
-      this.byTerminal.set(terminalId, {
-        owner,
-        launchGeneration: this.launchGenerationOf(terminalId),
-        createdAt: this.now(),
-        sequence: ++this.sequence,
-        ...(record !== undefined ? { record } : {}),
-      });
-      if (this.byTerminal.size > this.max) {
-        this.byTerminal.delete(this.byTerminal.keys().next().value as string);
-      }
+      this.restored.delete(terminalId);
+      this.add(owner, terminalId, this.launchGenerationOf(terminalId), records?.get(terminalId));
+    }
+  }
+
+  private add(
+    owner: string,
+    terminalId: string,
+    launchGeneration: number | null,
+    record: OwnedResourceRecord | undefined
+  ): void {
+    this.byTerminal.delete(terminalId);
+    this.byTerminal.set(terminalId, {
+      owner,
+      launchGeneration,
+      createdAt: this.now(),
+      sequence: ++this.sequence,
+      ...(record !== undefined ? { record } : {}),
+    });
+    if (this.byTerminal.size > this.max) {
+      this.byTerminal.delete(this.byTerminal.keys().next().value as string);
+    }
+  }
+
+  /**
+   * A record an earlier run kept for a pane was given back (#18318), under the
+   * conversation key `owner`. It speaks for one run: the first a hydrate's
+   * restore of the pane started in this process, whenever that starts. A crash
+   * replay, a respawn or a launch the person made under the id has no
+   * creation, as a respawn never does. Only whoever holds that very record
+   * matches it, since no caller's owner is a conversation key.
+   */
+  noteRestored(owner: string, terminalId: string, record: OwnedResourceRecord): void {
+    this.restored.delete(terminalId);
+    this.restored.set(terminalId, { owner, record });
+    if (this.restored.size > this.max) {
+      this.restored.delete(this.restored.keys().next().value as string);
     }
   }
 
   /** The creation of exactly this run, or undefined: never an earlier run's under its id. */
   get(terminalId: string, launchGeneration: number): WorkerCreation | undefined {
     const creation = this.byTerminal.get(terminalId);
-    return creation !== undefined && creation.launchGeneration === launchGeneration
-      ? creation
-      : undefined;
+    if (creation !== undefined) {
+      return creation.launchGeneration === launchGeneration ? creation : undefined;
+    }
+    const restored = this.restored.get(terminalId);
+    if (restored === undefined || this.restoreGenerationOf(terminalId) !== launchGeneration) {
+      return undefined;
+    }
+    return {
+      owner: restored.owner,
+      launchGeneration,
+      createdAt: this.now(),
+      sequence: this.sequence,
+      record: restored.record,
+    };
   }
 
   /** Taken before a read of what runs; see {@link retainOnly}. */

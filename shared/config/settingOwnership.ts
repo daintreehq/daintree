@@ -201,6 +201,7 @@ export const SETTING_CATALOG = {
       pluginProjectInstances: hostPerProject,
       pluginLaunchedAgents: host,
       assistantPaneCreations: host,
+      assistantWorktreeCreations: host,
       projectSurfaceChoices: hostPerProject,
       projectFileEditorChoices: hostPerProject,
       projectLayoutSeeds: hostPerProject,

@@ -326,6 +326,9 @@ export class McpServerService {
         ownershipObserver: assistantPaneCreationObserver,
         emitGrantLifecycle: (sessionId, payload) => this.emitGrantLifecycle(sessionId, payload),
         launchGenerationOf: (terminalId) => getPtyClient()?.getLaunchGeneration(terminalId) ?? null,
+        // The run a restored pane's record speaks for (#18318).
+        restoreGenerationOf: (terminalId) =>
+          getPtyClient()?.getRestoreGeneration(terminalId) ?? null,
         dropAbuseState: (sessionId) => abusePolicy.dropSession(sessionId),
         // The live bearer register is owned by `httpLifecycle` (created
         // below). The closure defers the reference until teardown time, by
@@ -372,7 +375,9 @@ export class McpServerService {
           return pty?.hasTerminal(terminalId) === true
             ? pty.getTerminalProjectId(terminalId)
             : null;
-        }
+        },
+        (conversationKey, terminalId, record) =>
+          this.sessionStore.workerCreations.noteRestored(conversationKey, terminalId, record)
       )
     );
 
