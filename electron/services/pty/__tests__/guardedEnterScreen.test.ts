@@ -7,6 +7,10 @@ import {
   readInputBoxScreen,
 } from "../../../../shared/utils/terminalInputLine.js";
 import { serializeCastAt, serializeOutput } from "../../__tests__/replay/serializedScreen.js";
+import {
+  AGY_DIALOGS,
+  AGY_IDLE_AFTER_ANSWER,
+} from "../../../../shared/utils/__tests__/fixtures/antigravityDialogs.js";
 
 const FIXTURES = fileURLToPath(new URL("../../__tests__/fixtures/input-line/", import.meta.url));
 /** Claude Code 2.1.329: `/restart` over its slash-command list, then `/effort ` beside its argument hint. */
@@ -129,6 +133,45 @@ describe("showsSelectorAtEnter (#17984)", () => {
     expect(
       showsSelectorAtEnter(await serializeCastAt(CODEX_COMPOSER, "numbered-draft"), "codex")
     ).toBe(false);
+  });
+});
+
+describe("showsSelectorAtEnter on Antigravity's dialogs (#18324)", () => {
+  /** A 120-column pane, as the dialogs were captured in. */
+  const agyFrame = (rows: readonly string[]) => serializeOutput(rows.join("\r\n"), 120, 40);
+
+  for (const [name, dialog] of Object.entries(AGY_DIALOGS)) {
+    it(`holds an Enter over the ${name} dialog`, async () => {
+      expect(showsSelectorAtEnter(await agyFrame(dialog), "antigravity")).toBe(true);
+    });
+  }
+
+  it("holds an Enter over a dialog whose highlight is more than twelve rows up", async () => {
+    const command = [...AGY_DIALOGS.command];
+    const at = command.indexOf("settings.json)") + 1;
+    const tall = [
+      ...command.slice(0, at),
+      ...Array.from({ length: 8 }, (_, i) => `continued description ${i}`),
+      ...command.slice(at),
+    ];
+    expect(showsSelectorAtEnter(await agyFrame(tall), "antigravity")).toBe(true);
+  });
+
+  it("holds an Enter over a dialog whose wrapped option starts a row with a number", async () => {
+    const wrapped = AGY_DIALOGS.command.map((row) =>
+      row === "settings.json)" ? "9. artifacts)" : row
+    );
+    expect(showsSelectorAtEnter(await agyFrame(wrapped), "antigravity")).toBe(true);
+  });
+
+  it("reads the dialogs by Antigravity's footer alone", async () => {
+    for (const dialog of Object.values(AGY_DIALOGS)) {
+      expect(showsSelectorAtEnter(await agyFrame(dialog), "codex")).toBe(false);
+    }
+  });
+
+  it("passes an Enter at the input box once the dialog is answered", async () => {
+    expect(showsSelectorAtEnter(await agyFrame(AGY_IDLE_AFTER_ANSWER), "antigravity")).toBe(false);
   });
 });
 

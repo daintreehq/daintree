@@ -4,6 +4,11 @@ import {
   WAITING_REASON_CHECKLIST_ROWS,
   WAITING_REASON_SCAN_LINE_COUNT,
 } from "../pty/WaitingReasonClassifier.js";
+import {
+  AGY_FILE_ACCESS,
+  AGY_FILE_EDIT,
+  AGY_IDLE_AFTER_ANSWER,
+} from "../../../shared/utils/__tests__/fixtures/antigravityDialogs.js";
 
 const RULE = "─".repeat(60);
 const INPUT_ROW = "❯ ";
@@ -254,6 +259,29 @@ describe("ActivityMonitor waiting-reason re-read (#16093)", () => {
     show(PROMPT_SCREEN);
     vi.advanceTimersByTime(5000);
     expect(reasonUpdates(onStateChange)).toEqual(["approval", "prompt"]);
+  });
+
+  it("reads Antigravity's `>` dialogs drawn after the settle as approval waits (#18324)", () => {
+    const pane = startClaude("reread-agy", ["waiting 0"], { agentId: "antigravity" });
+    pane.show(AGY_IDLE_AFTER_ANSWER);
+    vi.advanceTimersByTime(8200);
+    expect(pane.onStateChange).toHaveBeenLastCalledWith(
+      "reread-agy",
+      1000,
+      "idle",
+      expect.objectContaining({ waitingReason: "prompt" })
+    );
+    pane.onStateChange.mockClear();
+
+    for (const dialog of [AGY_FILE_EDIT, AGY_FILE_ACCESS]) {
+      pane.monitor.onData("dialog");
+      pane.show(dialog);
+      vi.advanceTimersByTime(5000);
+      pane.monitor.onData("\x1b[2J redraw");
+      pane.show(AGY_IDLE_AFTER_ANSWER);
+      vi.advanceTimersByTime(5000);
+    }
+    expect(reasonUpdates(pane.onStateChange)).toEqual(["approval", "prompt", "approval", "prompt"]);
   });
 
   it("never reads an approval phrase in a draft as a dialog (#16209)", () => {

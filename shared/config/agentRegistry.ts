@@ -130,7 +130,10 @@ export interface AgentDetectionConfig {
    * The key-hint row a CLI draws under a select dialog whose options carry no
    * numbers (#16209). Matched against the last row of a screen whose bottom
    * block also holds a highlighted option, it reads the wait as a choice
-   * rather than an empty prompt, whatever the dialog asks. Case-insensitive.
+   * rather than an empty prompt, whatever the dialog asks. It also vouches
+   * for a numbered list highlighted with a bare `>` (#18324), with blank rows
+   * allowed above it and, under it, one status row naming a key and what it
+   * does. Case-insensitive.
    */
   choiceDialogFooterPatterns?: string[];
 

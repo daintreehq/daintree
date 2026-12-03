@@ -6,6 +6,7 @@ import { scratchStore } from "../ScratchStore.js";
 import { planListedChoice } from "../../../shared/utils/terminalChoice.js";
 import { answerRefused, answerRunByLabel } from "../terminalAnswer.js";
 import { redactSecrets } from "../redactSecrets.js";
+import { choiceDialogFootersFor } from "../pty/WaitingReasonClassifier.js";
 import {
   isRunStillWaiting,
   listWaitingRuns,
@@ -69,6 +70,9 @@ export async function answerLocalRun(request: {
     throw answerRefused("That agent isn't waiting any more. Nothing was pressed.");
   }
   if (!drivesRun(standing, runId)) throw answerRefused(DRIVEN_ELSEWHERE);
+  // The footers the list was offered under, so it reads the same here.
+  const row = fleet?.runs.find((run) => run.runId === runId && run.spawnedAt === spawnedAt);
+  const footers = choiceDialogFootersFor(row?.agentId ?? row?.launchAgentId);
   await answerRunByLabel({
     pty,
     runId,
@@ -76,7 +80,7 @@ export async function answerLocalRun(request: {
     label,
     // Only an option of the list on screen now, never text near a composer,
     // matched as the device was sent it and pressed from the list as drawn.
-    plan: (screen, wanted) => planListedChoice(screen, wanted, redactSecrets),
+    plan: (screen, wanted) => planListedChoice(screen, wanted, redactSecrets, footers),
     // The run waiting is not enough: a later question can offer the same labels.
     checkQuestion: (question) =>
       questionIdOf(runId, spawnedAt, question) === questionId

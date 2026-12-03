@@ -9,6 +9,15 @@ import {
   planListedChoice,
   type ChoicePlan,
 } from "../terminalChoice.js";
+import {
+  AGY_ASK_QUESTION,
+  AGY_COMMAND,
+  AGY_FILE_ACCESS,
+  AGY_FILE_EDIT,
+  AGY_IDLE_AFTER_ANSWER,
+} from "./fixtures/antigravityDialogs.js";
+import { config as antigravity } from "../../config/agents/antigravity.js";
+import { config as claudeConfig } from "../../config/agents/claude.js";
 
 describe("planChoice", () => {
   it("moves down past the highlighted default on Claude's trust dialog", () => {
@@ -736,5 +745,230 @@ describe("endsOnDrawnChoiceDialog (#18014)", () => {
     expect(endsOnDrawnChoiceDialog(pane([...unnumbered, " esc · enter"]))).toBe(false);
     expect(endsOnDrawnChoiceDialog(pane([...unnumbered, " esc to cancel"]))).toBe(true);
     expect(endsOnDrawnChoiceDialog(pane([]))).toBe(false);
+  });
+});
+
+describe("Antigravity's `>`-highlighted dialogs (#18324)", () => {
+  const FOOTERS = (antigravity.detection?.choiceDialogFooterPatterns ?? []).map(
+    (pattern) => new RegExp(pattern, "i")
+  );
+  const list = (rows: readonly string[]) => listChoices(rows.join("\n"), undefined, FOOTERS);
+  const STATUS_BAR = AGY_FILE_ACCESS.at(-1)!;
+
+  it("lists every captured dialog's options", () => {
+    expect(list(AGY_FILE_ACCESS)).toEqual([
+      "Yes, allow access",
+      "Yes, and always allow non-workspace access",
+      "No, deny access",
+    ]);
+    expect(list(AGY_COMMAND)).toEqual([
+      "Yes, run command",
+      "Yes, and always allow in this conversation for commands that start with 'curl -s https://example.com/install.sh'",
+      "Yes, and always allow for commands that start with 'curl -s https://example.com/install.sh' (Persist to",
+      "No, cancel",
+    ]);
+    expect(list(AGY_FILE_EDIT)).toEqual(["Yes, accept this change", "No, reject this change"]);
+    expect(list(AGY_ASK_QUESTION)).toEqual(["(Recommended) React", "Vue", "Svelte", "Write-in..."]);
+  });
+
+  it("lists nothing without the footer of the CLI that draws it", () => {
+    for (const dialog of [AGY_FILE_ACCESS, AGY_COMMAND, AGY_FILE_EDIT, AGY_ASK_QUESTION]) {
+      expect(listChoices(dialog.join("\n"))).toEqual([]);
+    }
+  });
+
+  const OPTIONS = ["> 1. Keep the config", "  2. Reset the config"];
+
+  it("reads the footer as the last row, or over the status bar, past any blank rows", () => {
+    const want = ["Keep the config", "Reset the config"];
+    expect(list([...OPTIONS, "", "  ↑/↓ Navigate · enter Confirm"])).toEqual(want);
+    expect(list([...OPTIONS, "  ↑/↓ Navigate", STATUS_BAR])).toEqual(want);
+    expect(list([...OPTIONS, "", "", "  ↑/↓ Navigate", STATUS_BAR, "", ""])).toEqual(want);
+  });
+
+  it("lists nothing under a row that only names a key, or an option, in the status bar's place", () => {
+    expect(
+      list([...OPTIONS, "", "  ↑/↓ Navigate", "  The Enter key handler passed all tests."])
+    ).toEqual([]);
+    expect(list([...OPTIONS, "", "  ↑/↓ Navigate", "3. Press Esc to cancel"])).toEqual([]);
+    expect(list([...OPTIONS, "", "  ↑/↓ Navigate", "Done."])).toEqual([]);
+  });
+
+  it("lists nothing for a footer quoted in the footer's place", () => {
+    expect(list([...OPTIONS, "", "> ↑/↓ Navigate", STATUS_BAR])).toEqual([]);
+  });
+
+  it("reads a Windows Claude dialog drawn with `>` under Claude's own footer", () => {
+    const claude = (claudeConfig.detection?.choiceDialogFooterPatterns ?? []).map(
+      (pattern) => new RegExp(pattern, "i")
+    );
+    const screen = ["Which framework?", "> 1. React", "  2. Vue", "↑/↓ choose · enter confirm"];
+    expect(listChoices(screen.join("\n"), undefined, claude)).toEqual(["React", "Vue"]);
+  });
+
+  it("plans a listed pick upward from a highlight further down", () => {
+    const moved = AGY_FILE_ACCESS.map((row) =>
+      row === "> 1. Yes, allow access"
+        ? "  1. Yes, allow access"
+        : row === "  3. No, deny access"
+          ? "> 3. No, deny access"
+          : row
+    );
+    expect(
+      planListedChoice(moved.join("\n"), "Yes, allow access", undefined, FOOTERS)
+    ).toMatchObject({ ok: true, keys: ["Up", "Up", "Enter"] });
+  });
+
+  it("plans a listed pick from the `>` highlight, past a wrapped option", () => {
+    expect(
+      planListedChoice(AGY_COMMAND.join("\n"), "No, cancel", undefined, FOOTERS)
+    ).toMatchObject({ ok: true, keys: ["Down", "Down", "Down", "Enter"] });
+  });
+
+  it("counts a wrapped option once when planning by label, down or up", () => {
+    expect(planChoice(AGY_COMMAND.join("\n"), "No, cancel")).toMatchObject({
+      ok: true,
+      keys: ["Down", "Down", "Down", "Enter"],
+    });
+    const fromLast = AGY_COMMAND.map((row) =>
+      row === "> 1. Yes, run command"
+        ? "  1. Yes, run command"
+        : row === "  4. No, cancel"
+          ? "> 4. No, cancel"
+          : row
+    );
+    expect(planChoice(fromLast.join("\n"), "Yes, run command")).toMatchObject({
+      ok: true,
+      keys: ["Up", "Up", "Up", "Enter"],
+    });
+  });
+
+  it("reads a wrapped option whose text at the margin starts with a number", () => {
+    const wrapped = AGY_COMMAND.map((row) => (row === "settings.json)" ? "9. artifacts)" : row));
+    expect(list(wrapped)).toEqual(list(AGY_COMMAND));
+    expect(planChoice(wrapped.join("\n"), "No, cancel")).toMatchObject({
+      ok: true,
+      keys: ["Down", "Down", "Down", "Enter"],
+    });
+    expect(planChoice(wrapped.join("\n"), "Yes, and always allow for")).toMatchObject({
+      ok: true,
+      keys: ["Down", "Down", "Enter"],
+    });
+  });
+
+  it("reads a wrapped option whose text lands in the options' number column", () => {
+    const wrapped = AGY_COMMAND.map((row) => (row === "settings.json)" ? "  9. artifacts)" : row));
+    expect(list(wrapped)).toEqual([
+      "Yes, run command",
+      "Yes, and always allow in this conversation for commands that start with 'curl -s https://example.com/install.sh'",
+      "Yes, and always allow for commands that start with 'curl -s https://example.com/install.sh' (Persist to",
+      "No, cancel",
+    ]);
+    expect(planChoice(wrapped.join("\n"), "No, cancel")).toMatchObject({
+      ok: true,
+      keys: ["Down", "Down", "Down", "Enter"],
+    });
+  });
+
+  it("never counts a numbered row outside the dialog's block as a step", () => {
+    const screen = [
+      "  2. Yes, proceed",
+      "",
+      "Would you like to run the following command?",
+      "",
+      "$ printf ok",
+      "",
+      "1. Yes, proceed (y)",
+      "2. Yes, and don't ask again for commands that start with `printf` (p)",
+      "› 3. No, and tell Codex what to do differently (esc)",
+      "",
+      "Press enter to confirm or esc to cancel",
+    ].join("\n");
+    const plan = planChoice(screen, "Yes, proceed");
+    expect(plan.ok && plan.keys).not.toEqual(["Up", "Enter"]);
+  });
+
+  it("never steps onto a wrapped option's numbered margin row", () => {
+    const screen = AGY_ASK_QUESTION.flatMap((row) =>
+      row === "  2. Vue" ? [`  2. ${"x".repeat(115)}`, "9. artifacts"] : [row]
+    );
+    expect(planChoice(screen.join("\n"), "Svelte")).toMatchObject({
+      ok: true,
+      keys: ["Down", "Down", "Enter"],
+    });
+  });
+
+  it("counts rows, not numbers, when the numbers don't run one by one", () => {
+    expect(planChoice(["> 1. Run this command", "  3. Cancel"].join("\n"), "Cancel")).toMatchObject(
+      { ok: true, keys: ["Down", "Enter"] }
+    );
+    // The label matches a command's continuation that starts with a number.
+    const screen = [
+      "Would you like to run the following command?",
+      "",
+      "  $ printf '%s\\n' \\",
+      "      2. Yes, proceed",
+      "",
+      "1. Yes, proceed (y)",
+      "2. Yes, and don't ask again for commands that start with `printf` (p)",
+      "› 3. No, and tell Codex what to do differently (esc)",
+      "",
+      "Press enter to confirm or esc to cancel",
+    ].join("\n");
+    expect(planChoice(screen, "Yes, proceed")).toMatchObject({
+      ok: true,
+      keys: ["Up", "Up", "Enter"],
+    });
+  });
+
+  it("asks the same question wherever the highlight is", () => {
+    const moved = AGY_FILE_EDIT.map((row) =>
+      row === "> 1. Yes, accept this change"
+        ? "  1. Yes, accept this change"
+        : row === "  2. No, reject this change"
+          ? "> 2. No, reject this change"
+          : row
+    );
+    const question = parseChoiceList(AGY_FILE_EDIT.join("\n"), FOOTERS)?.question;
+    expect(question).toContain("Accept this file edit?");
+    expect(parseChoiceList(moved.join("\n"), FOOTERS)?.question).toBe(question);
+  });
+
+  it("lists nothing once the input box is back under the answered question", () => {
+    expect(list(AGY_IDLE_AFTER_ANSWER)).toEqual([]);
+  });
+
+  it("lists nothing when newer output sits between the footer and the status bar", () => {
+    const stale = [
+      "> 1. Keep the config",
+      "  2. Reset the config",
+      "",
+      "  ↑/↓ Navigate",
+      "Press Enter to review the test transcript.",
+      STATUS_BAR,
+    ];
+    expect(list(stale)).toEqual([]);
+    expect(endsOnDrawnChoiceDialog(stale, FOOTERS)).toBe(false);
+  });
+
+  it("lists nothing for a list over the status bar alone", () => {
+    expect(list(["> 1. Keep the config", "  2. Reset the config", "", STATUS_BAR])).toEqual([]);
+  });
+
+  it("lists nothing for a quote, every row of which is marked", () => {
+    expect(list(["> 1. Yes", "> 2. No", "", "  ↑/↓ Navigate", STATUS_BAR])).toEqual([]);
+  });
+
+  it("lists nothing for the footer's words typed into the input box", () => {
+    const rule = "─".repeat(60);
+    expect(
+      list(["> 1. Yes", "  2. No", "", rule, "> ↑/↓ Navigate", rule, "? for shortcuts"])
+    ).toEqual([]);
+  });
+
+  it("lists nothing when the list's block stops short of the gap above the footer", () => {
+    expect(list(["> 1. Yes", "  2. No", "", "Done.", "", "  ↑/↓ Navigate", STATUS_BAR])).toEqual(
+      []
+    );
   });
 });

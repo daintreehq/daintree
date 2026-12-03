@@ -2,11 +2,17 @@ import { describe, it, expect } from "vitest";
 import {
   classifyApprovalKind,
   classifyWaitingReason,
+  endsOnChoiceSelector,
+  endsOnDrawnSelector,
   endsOnWorkingDialog,
   hasRateLimitMessage,
   hasWorkingDialog,
 } from "../WaitingReasonClassifier.js";
 import { findEmptyComposerRow } from "../PromptDetector.js";
+import {
+  AGY_DIALOGS,
+  AGY_IDLE_AFTER_ANSWER,
+} from "../../../../shared/utils/__tests__/fixtures/antigravityDialogs.js";
 
 describe("classifyWaitingReason", () => {
   describe("prompt detection", () => {
@@ -1091,5 +1097,93 @@ describe("a CLI's folder-trust prompt (#18170)", () => {
       "   2. No",
     ];
     expect(classifyApprovalKind(scrolled, "claude")).toBeUndefined();
+  });
+});
+
+describe("Antigravity's `>`-highlighted dialogs (#18324)", () => {
+  const classify = (lines: string[], agentId?: string) =>
+    classifyWaitingReason(lines, false, undefined, undefined, agentId);
+
+  for (const [name, dialog] of Object.entries(AGY_DIALOGS)) {
+    it(`reads the ${name} dialog as an approval wait`, () => {
+      expect(classify([...dialog], "antigravity")).toBe("approval");
+    });
+
+    it(`sees the ${name} dialog as a selector, in the classifier's window and the whole viewport`, () => {
+      expect(endsOnChoiceSelector([...dialog], undefined, "antigravity")).toBe(true);
+      expect(endsOnDrawnSelector([...dialog], "antigravity")).toBe(true);
+    });
+
+    it(`sees the ${name} dialog through colour and blank rows under it`, () => {
+      const coloured = dialog.map((row) => (row.startsWith(">") ? `\x1b[94m${row}\x1b[39m` : row));
+      expect(classify([...coloured, "", ""], "antigravity")).toBe("approval");
+      expect(endsOnChoiceSelector([...coloured, "", ""], undefined, "antigravity")).toBe(true);
+    });
+  }
+
+  it("reads the idle screen after an answer as a prompt", () => {
+    expect(classify(AGY_IDLE_AFTER_ANSWER, "antigravity")).toBe("prompt");
+    expect(endsOnChoiceSelector(AGY_IDLE_AFTER_ANSWER, undefined, "antigravity")).toBe(false);
+    expect(endsOnDrawnSelector(AGY_IDLE_AFTER_ANSWER, "antigravity")).toBe(false);
+  });
+
+  it("reads a dialog taller than the classifier's window by its footer", () => {
+    const command = [...AGY_DIALOGS.command];
+    const at = command.indexOf("settings.json)") + 1;
+    const tall = [
+      ...command.slice(0, at),
+      ...Array.from({ length: 8 }, (_, i) => `continued description ${i}`),
+      ...command.slice(at),
+    ];
+    expect(classify(tall, "antigravity")).toBe("approval");
+    expect(endsOnChoiceSelector(tall, undefined, "antigravity")).toBe(true);
+  });
+
+  it("reads the permission heading in a transcript above an empty input row as a prompt", () => {
+    const rule = "─".repeat(40);
+    const prose = [
+      "⏺ The fixture prints this message",
+      "  Requesting permission for:",
+      "  Read the project settings.",
+      "",
+      rule,
+      "❯ ",
+      rule,
+    ];
+    expect(classify(prose, "claude")).toBe("prompt");
+  });
+
+  it("never reads the heading typed into agy's input box as an approval", () => {
+    const rule = "─".repeat(60);
+    expect(
+      classify([rule, "> Requesting permission for:", rule, "? for shortcuts"], "antigravity")
+    ).toBe("prompt");
+  });
+
+  it("never reads a list with newer output under its footer as a selector", () => {
+    const stale = [
+      "> 1. Keep the config",
+      "  2. Reset the config",
+      "",
+      "  ↑/↓ Navigate",
+      "Press Enter to review the test transcript.",
+      AGY_DIALOGS["file access"].at(-1)!,
+    ];
+    expect(endsOnChoiceSelector(stale, undefined, "antigravity")).toBe(false);
+    expect(endsOnDrawnSelector(stale, "antigravity")).toBe(false);
+  });
+
+  it("keeps the `>` dialog reading to the CLI whose footer it is", () => {
+    for (const dialog of Object.values(AGY_DIALOGS)) {
+      expect(endsOnChoiceSelector([...dialog], undefined, "claude")).toBe(false);
+      expect(endsOnChoiceSelector([...dialog], undefined, "codex")).toBe(false);
+      expect(endsOnChoiceSelector([...dialog])).toBe(false);
+    }
+  });
+
+  it("never reads the words quoted mid-sentence as an approval", () => {
+    expect(
+      classify(["agy shows Requesting permission for: before the command.", "", "> "], "claude")
+    ).toBe("prompt");
   });
 });
