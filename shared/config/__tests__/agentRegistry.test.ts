@@ -1282,9 +1282,9 @@ describe("resume configuration", () => {
     // An unknown `--conversation` id is a warning on agy's first line, never an
     // exit, so a refusal pattern would turn on the conversation-keeping switch
     // with nothing to catch the fresh start (#16045).
-    const resume = getAgentConfig("antigravity")?.resume;
-    expect(resume?.kind === "session-id" && resume.refusalPattern).toBeFalsy();
     expect(supportsConversationKeepingSwitch("antigravity")).toBe(false);
+    // Codex does refuse with an exit, and is offered the switch.
+    expect(supportsConversationKeepingSwitch("codex")).toBe(true);
   });
 
   it("antigravity captures the session id from its real `=` teardown line", () => {

@@ -283,10 +283,13 @@ export async function gracefulShutdown(host: TerminalGracefulShutdownHost): Prom
       // stored index; accumulating also means a gate split across two PTY
       // chunks still matches.
       let gateProbe = "";
-      // Latched by the first quitting text seen at any point in the
-      // escalation, including between presses while a settle delay runs, where
-      // there is no arm to settle. Once the TUI is quitting, no press is safe.
+      // Latched by a quitting text or the start of a resume hint, including
+      // during a settle wait, where there is no arm to settle. Once the TUI is
+      // quitting, no press is safe.
       let quitSeen = false;
+      // The wait between a gate and the next press (`pressSettleMs`), held so
+      // `finish()` can wake it instead of leaving its timer behind.
+      let settleWait: { timer: NodeJS.Timeout; wake: () => void } | null = null;
 
       const settleGateArm = (matched: boolean): void => {
         const arm = gateArm;
@@ -305,6 +308,7 @@ export async function gracefulShutdown(host: TerminalGracefulShutdownHost): Prom
         // timer; the loop re-checks `resolved` after every await, so it stops
         // rather than sending a press into a process that is already going.
         settleGateArm(false);
+        settleWait?.wake();
 
         // Dispose listeners before kill() so a synchronous onExit during teardown
         // can't re-enter this path. Lesson from #4974: order matters in shutdown.
@@ -352,7 +356,7 @@ export async function gracefulShutdown(host: TerminalGracefulShutdownHost): Prom
         // held back by a pause arrive as one large chunk once they resume, and
         // trimming first would drop whatever sits at its head (#12432).
         let gateMatched = false;
-        if (shutdownSignal && pressesSent > 0 && !quitSeen) {
+        if (shutdownSignal && (gateArm || settleWait) && !quitSeen) {
           gateProbe += data;
           const visible = stripAnsiCodes(gateProbe);
           // A press seen quitting the TUI ends the escalation even with a gate
@@ -392,6 +396,9 @@ export async function gracefulShutdown(host: TerminalGracefulShutdownHost): Prom
           // takes EOF as the boundary, or the per-press timer stops the
           // escalation without ending the teardown.
           if (gateArm) settleGateArm(false);
+          // A settle wait has no arm to settle, so the latch is what keeps its
+          // press from following a hint that is still arriving.
+          if (shutdownSignal) quitSeen = true;
           // `needs-boundary` means the id may still be mid-arrival, so keep
           // listening: the next chunk completes the capture, or `onExit` takes
           // EOF as the boundary. See the truncation guard in `sessionIdCapture`.
@@ -443,6 +450,10 @@ export async function gracefulShutdown(host: TerminalGracefulShutdownHost): Prom
             finish(null, "awaiting-approval");
             return;
           }
+          // Something else is tearing the terminal down (a kill sets
+          // `wasKilled` before the exit arrives). Stop pressing and let its exit
+          // or the deadline end the teardown.
+          if (terminal.wasKilled || terminal.isExited) return;
 
           // Armed BEFORE the write so a footer arriving in the same tick as the
           // press is still counted; `gateProbe` resets with it so only output
@@ -479,9 +490,19 @@ export async function gracefulShutdown(host: TerminalGracefulShutdownHost): Prom
           // The output keeps feeding `gateProbe` through the wait, so a quit
           // that starts in it is still seen; the checks at the top of the loop
           // cover the rest.
-          if (signal.pressSettleMs && signal.pressSettleMs > 0 && pressesSent < signal.maxPresses) {
-            await new Promise<void>((r) => setTimeout(r, signal.pressSettleMs));
-            if (resolved || quitSeen) return;
+          const settleMs = signal.pressSettleMs ?? 0;
+          if (settleMs > 0 && pressesSent < signal.maxPresses) {
+            await new Promise<void>((resolveWait) => {
+              const wait = {
+                timer: setTimeout(() => wait.wake(), settleMs),
+                wake: () => {
+                  clearTimeout(wait.timer);
+                  if (settleWait === wait) settleWait = null;
+                  resolveWait();
+                },
+              };
+              settleWait = wait;
+            });
           }
         }
       };

@@ -1201,6 +1201,12 @@ describe("TerminalProcess.gracefulShutdown — Antigravity's gated Ctrl-C (#1832
     await vi.advanceTimersByTimeAsync(antigravityShutdownSignal().pressSettleMs ?? 0);
   }
 
+  /** Past a settle and a whole press window: any press the runner meant to send is out. */
+  async function afterSettleAndPress(): Promise<void> {
+    const signal = antigravityShutdownSignal();
+    await vi.advanceTimersByTimeAsync((signal.pressSettleMs ?? 0) + signal.perPressTimeoutMs);
+  }
+
   function written(handles: MockPtyHandles): string[] {
     return handles.writeMock.mock.calls.map(([data]) => data);
   }
@@ -1270,13 +1276,16 @@ describe("TerminalProcess.gracefulShutdown — Antigravity's gated Ctrl-C (#1832
     await afterSettle();
     expect(written(handles)).toHaveLength(2);
 
+    // The banner and half the id with a stale gate in the same read, and the
+    // rest of the id only after any press would long since have gone out.
     handles.emitData(
-      "\x1b[?2026h\r\x1b[12A\x1b[K\r\nResume with -c (or command below):\x1b[K\r\nagy --conversa"
+      "\x1b[?2026h\r\x1b[12A\x1b[K\r\nResume with -c (or command below):\x1b[K\r\n" +
+        "\x1b[90mpress ctrl+c again to exit\x1b[m\r\nagy --conversa"
     );
-    await vi.advanceTimersByTimeAsync(1);
-    handles.emitData(`tion=split-${"a".repeat(8)}\x1b[K\r\n${exitFrames("x")[1]}`);
-    await vi.advanceTimersByTimeAsync(1);
+    await afterSettleAndPress();
+    expect(written(handles)).toHaveLength(2);
 
+    handles.emitData(`tion=split-${"a".repeat(8)}\x1b[K\r\n${exitFrames("x")[1]}`);
     await expect(promise).resolves.toBe(`split-${"a".repeat(8)}`);
     expect(written(handles)).toHaveLength(2);
   });
@@ -1293,7 +1302,7 @@ describe("TerminalProcess.gracefulShutdown — Antigravity's gated Ctrl-C (#1832
     handles.emitData("\x1b[?2026h\r\x1b[12A\x1b[K\r\nResume with -c (or command below):\x1b[K\r\n");
     await vi.advanceTimersByTimeAsync(1);
     handles.emitData("\x1b[90mpress ctrl+c again to exit\x1b[m\r\n");
-    await vi.advanceTimersByTimeAsync(1);
+    await afterSettleAndPress();
     expect(written(handles)).toHaveLength(2);
 
     handles.emitData("agy --conversation=banner-first\x1b[K\r\n");
@@ -1320,7 +1329,8 @@ describe("TerminalProcess.gracefulShutdown — Antigravity's gated Ctrl-C (#1832
     const handles = createMockPty();
     const { promise } = await startShutdown(handles, "working");
     const settleMs = antigravityShutdownSignal().pressSettleMs ?? 0;
-    expect(settleMs).toBeGreaterThan(0);
+    // 50ms was the shortest wait measured clean (10 of 10).
+    expect(settleMs).toBeGreaterThanOrEqual(50);
 
     handles.emitData(AGY_INTERRUPT_FRAME);
     await vi.advanceTimersByTimeAsync(settleMs - 1);
@@ -1336,16 +1346,65 @@ describe("TerminalProcess.gracefulShutdown — Antigravity's gated Ctrl-C (#1832
     const handles = createMockPty();
     const { promise } = await startShutdown(handles);
 
+    const settleMs = antigravityShutdownSignal().pressSettleMs ?? 0;
     handles.emitData(AGY_ARMED_FRAME);
-    await vi.advanceTimersByTimeAsync(1);
-    // The banner lands inside the wait: the press that armed was also read as
-    // the quit, or a held-back read delivered both at once (#12432).
+    await vi.advanceTimersByTimeAsync(settleMs - 1);
+    expect(written(handles)).toEqual([CTRL_C]);
+    // The banner lands inside the wait, a millisecond before the press was due:
+    // the press that armed was also read as the quit.
     handles.emitData("\x1b[?2026h\r\x1b[12A\x1b[K\r\nResume with -c (or command below):\x1b[K\r\n");
-    await afterSettle();
+    await afterSettleAndPress();
     expect(written(handles)).toEqual([CTRL_C]);
 
     handles.emitData("agy --conversation=quit-in-settle\r\n");
     await expect(promise).resolves.toBe("quit-in-settle");
+    expect(written(handles)).toEqual([CTRL_C]);
+  });
+
+  it("sends no press when part of the hint arrives during the settle", async () => {
+    // Without the banner, an id still missing its boundary is the only sign
+    // agy is leaving, and the press must not cut it short.
+    const handles = createMockPty();
+    const { promise } = await startShutdown(handles);
+
+    handles.emitData(AGY_ARMED_FRAME);
+    await vi.advanceTimersByTimeAsync(1);
+    handles.emitData("agy --conversation=partial-hint");
+    await afterSettleAndPress();
+    expect(written(handles)).toEqual([CTRL_C]);
+
+    handles.emitData("-tail\r\n");
+    await expect(promise).resolves.toBe("partial-hint-tail");
+    expect(written(handles)).toEqual([CTRL_C]);
+  });
+
+  it("sends no press after the terminal is killed during the settle", async () => {
+    // A kill sets `wasKilled` before its exit arrives, and the agent still
+    // reads as live until then.
+    const handles = createMockPty();
+    const { terminal, promise } = await startShutdown(handles);
+
+    handles.emitData(AGY_ARMED_FRAME);
+    await vi.advanceTimersByTimeAsync(1);
+    terminal.getInfo().wasKilled = true;
+    await afterSettleAndPress();
+    expect(written(handles)).toEqual([CTRL_C]);
+
+    handles.emitExit(0);
+    await expect(promise).resolves.toBeNull();
+  });
+
+  it("sends no press when an approval appears during the settle", async () => {
+    const handles = createMockPty();
+    const { terminal, promise } = await startShutdown(handles, "working");
+
+    handles.emitData(AGY_INTERRUPT_FRAME);
+    await vi.advanceTimersByTimeAsync(1);
+    terminal.getInfo().agentState = "waiting";
+    terminal.getInfo().waitingReason = "approval";
+    await afterSettle();
+
+    await expect(promise).resolves.toBeNull();
     expect(written(handles)).toEqual([CTRL_C]);
   });
 
@@ -1358,8 +1417,7 @@ describe("TerminalProcess.gracefulShutdown — Antigravity's gated Ctrl-C (#1832
     await afterSettle();
     expect(written(handles)).toHaveLength(2);
 
-    const signal = antigravityShutdownSignal();
-    await vi.advanceTimersByTimeAsync(signal.perPressTimeoutMs);
+    await afterSettleAndPress();
     expect(written(handles)).toHaveLength(2);
 
     handles.emitExit(0);
@@ -1384,11 +1442,11 @@ describe("TerminalProcess.gracefulShutdown — Antigravity's gated Ctrl-C (#1832
     // has to land inside the same per-terminal budget. The measured hint
     // arrived within 20ms of the press; allow the same loaded-machine margin
     // Codex's check uses.
-    const MEASURED_HINT_LATENCY_MS = 1160;
+    const HINT_ALLOWANCE_MS = 1160;
     const signal = antigravityShutdownSignal();
     const worstCaseMs =
       (signal.maxPresses - 1) * (signal.perPressTimeoutMs + (signal.pressSettleMs ?? 0)) +
-      MEASURED_HINT_LATENCY_MS;
+      HINT_ALLOWANCE_MS;
     expect(worstCaseMs).toBeLessThan(GRACEFUL_SHUTDOWN_TIMEOUT_MS);
   });
 });
