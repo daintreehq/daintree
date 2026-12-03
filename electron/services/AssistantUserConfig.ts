@@ -40,9 +40,14 @@ const MAX_STARTER_FILE_BYTES = 16 * 1024;
 const RESERVED_MCP_SERVER_NAMES = new Set(["daintree", "daintree-docs", "daintree-runbooks"]);
 
 // The backends whose launch carries the user's servers (`AssistantSessionFiles`
-// writes or passes them for these alone). Antigravity's lane config holds
-// Daintree's own servers only, so reading the file for it would promise nothing.
-const USER_MCP_SERVER_AGENT_IDS: ReadonlySet<string> = new Set(["claude", "codex", "copilot"]);
+// writes or passes them for these alone), so the file is never read and then
+// dropped on the floor.
+const USER_MCP_SERVER_AGENT_IDS: ReadonlySet<string> = new Set([
+  "claude",
+  "codex",
+  "copilot",
+  "antigravity",
+]);
 
 // Bare-key safe (TOML `-c mcp_servers.<name>.…` for Codex) and a valid Claude
 // tool-name prefix (`mcp__<name>__*`).
@@ -575,6 +580,52 @@ export function toJsonMcpServerEntry(server: AssistantUserMcpServer): Record<str
     };
   }
   return { type: server.type, url: server.url, headers: server.headers };
+}
+
+// agy passes `mcp_config.json` values through as is, so a `${VAR}` reaches the
+// server as literal text.
+const ENV_REFERENCE_PATTERN = /\$\{[^}]*\}/;
+
+/**
+ * User servers as agy reads `.agents/mcp_config.json`: stdio by its fields, HTTP
+ * by `url` alone (no `type`). Legacy SSE isn't accepted, so those are skipped;
+ * `${VAR}` values are kept but warned about, since agy never expands them.
+ */
+export function toAntigravityMcpServers(
+  servers: Record<string, AssistantUserMcpServer>,
+  warnings: string[]
+): Record<string, Record<string, unknown>> {
+  const out: Record<string, Record<string, unknown>> = {};
+  for (const [name, server] of Object.entries(servers)) {
+    if (server.type === "sse") {
+      warnings.push(
+        `Skipped MCP server "${name}" for Antigravity: legacy SSE transport isn't supported by agy; use HTTP ("type": "http") instead`
+      );
+      continue;
+    }
+    const values =
+      server.type === "stdio"
+        ? [...server.args, ...Object.values(server.env)]
+        : [server.url, ...Object.values(server.headers)];
+    if (values.some((value) => ENV_REFERENCE_PATTERN.test(value))) {
+      warnings.push(
+        `MCP server "${name}" uses a \${VAR} reference, which agy doesn't expand; the server receives it as literal text`
+      );
+    }
+    out[name] =
+      server.type === "stdio"
+        ? {
+            command: server.command,
+            args: server.args,
+            env: server.env,
+            ...(server.cwd ? { cwd: server.cwd } : {}),
+          }
+        : {
+            url: server.url,
+            ...(Object.keys(server.headers).length > 0 ? { headers: server.headers } : {}),
+          };
+  }
+  return out;
 }
 
 const TOML_ESCAPES: Record<string, string> = {
