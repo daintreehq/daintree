@@ -703,7 +703,7 @@ export async function listGlobalAssistantPastSessions(
     {
       claude: helpSessions.getSessionPathForProject(projectPath, "claude"),
       codex: codexPath === legacyPath ? [codexPath] : [codexPath, legacyPath],
-      // Both sessions' folders: agy reopens a conversation by id from either.
+      // Every session's folder: agy reopens a conversation by id from any of them.
       antigravity: GLOBAL_ASSISTANT_SLOTS.map((at) =>
         helpSessions.getSessionPathForProject(projectPath, "antigravity", at)
       ),

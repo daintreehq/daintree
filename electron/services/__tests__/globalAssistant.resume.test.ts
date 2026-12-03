@@ -162,7 +162,11 @@ describe("listGlobalAssistantPastSessions (#18169)", () => {
     expect(paths).toEqual({
       claude: `${globalFolder}#h`,
       codex: [`${globalFolder}#h.codex`, `${globalFolder}#h`],
-      antigravity: [`${globalFolder}#h.antigravity.0`, `${globalFolder}#h.antigravity.1`],
+      antigravity: [
+        `${globalFolder}#h.antigravity.0`,
+        `${globalFolder}#h.antigravity.1`,
+        `${globalFolder}#h.antigravity.2`,
+      ],
     });
     expect(options.agentId).toBe("claude");
     expect([...options.exclude].sort()).toEqual(["conv-b", "conv-other"]);
@@ -188,7 +192,7 @@ describe("listGlobalAssistantPastSessions (#18169)", () => {
     expect(lister.listHelpPastSessions).not.toHaveBeenCalled();
   });
 
-  it("reads Antigravity's history from both sessions' folders, less what either holds (#18327)", async () => {
+  it("reads Antigravity's history from every session's folder, less what any holds (#18327)", async () => {
     help.pointers.set(1, { agentId: "antigravity", agentSessionId: "kept" });
     const result = await registry.listGlobalAssistantPastSessions(1);
     expect(result).toMatchObject({ slot: 1, agentId: "antigravity" });
@@ -197,6 +201,7 @@ describe("listGlobalAssistantPastSessions (#18169)", () => {
     expect(paths.antigravity).toEqual([
       `${globalFolder}#h.antigravity.0`,
       `${globalFolder}#h.antigravity.1`,
+      `${globalFolder}#h.antigravity.2`,
     ]);
     expect(options.agentId).toBe("antigravity");
     expect([...options.exclude]).toEqual(["kept"]);
