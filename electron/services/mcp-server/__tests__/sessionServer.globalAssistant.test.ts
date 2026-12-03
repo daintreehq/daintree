@@ -317,7 +317,9 @@ describe("the global assistant's send to its other session (#18280)", () => {
     });
 
     expect(result.isError).toBe(true);
-    expect(JSON.stringify(result.content)).toMatch(/sends only to another global session, by a `terminalId` and `generation` in `assistant.list`.s `assistants`/);
+    expect(JSON.stringify(result.content)).toMatch(
+      /sends only to another global session, by a `terminalId` and `generation` in `assistant.list`.s `assistants`/
+    );
     expect(submit).not.toHaveBeenCalled();
     expect(source.dispatchAction).not.toHaveBeenCalled();
     expect(source.dispatchActionWithoutView).not.toHaveBeenCalled();

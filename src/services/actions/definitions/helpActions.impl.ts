@@ -1151,7 +1151,10 @@ export const helpActionRuns = {
       ctx
     ),
   "help.resumeGlobalConversation": async (args, ctx) =>
-    requestGlobalAssistantResume(readArgs<{ agentSessionId: string; slot?: GlobalAssistantSlot }>(args), ctx),
+    requestGlobalAssistantResume(
+      readArgs<{ agentSessionId: string; slot?: GlobalAssistantSlot }>(args),
+      ctx
+    ),
   "help.resumePastSession": async (args) => {
     const picked = readArgs<
       { agentId: "claude" | "codex"; sessionId: string; slot?: number } | undefined

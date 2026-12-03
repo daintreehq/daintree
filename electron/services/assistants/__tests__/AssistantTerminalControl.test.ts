@@ -1794,7 +1794,10 @@ describe("AssistantTerminalControl (#13496)", () => {
           keptSlots: [],
           global: { terminalId: "t-global-2", generation: 4, agentState: "waiting" },
         });
-        byTerminal("t-global")!.record = atPrompt({ agentState: "working", detectedAgentId: "claude" });
+        byTerminal("t-global")!.record = atPrompt({
+          agentState: "working",
+          detectedAgentId: "claude",
+        });
         const fromConversation = await control.list(CONVERSATION);
         expect(fromConversation.self).toMatchObject({ slot: 1, role: "conversation" });
         expect(fromConversation.global).toEqual({

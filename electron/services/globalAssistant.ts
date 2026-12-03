@@ -565,7 +565,9 @@ export async function setGlobalAssistantKeepRunning(
  * The session a stop of the coordinator at `slot` hands coordination to
  * (#18322): the lowest-numbered other session open, or null when none is.
  */
-export function globalAssistantSuccessorSlot(slot: GlobalAssistantSlot): GlobalAssistantSlot | null {
+export function globalAssistantSuccessorSlot(
+  slot: GlobalAssistantSlot
+): GlobalAssistantSlot | null {
   return GLOBAL_ASSISTANT_SLOTS.find((at) => at !== slot && slotOccupied(at)) ?? null;
 }
 
