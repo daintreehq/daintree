@@ -17,13 +17,16 @@ export interface PinnedActionContextSnapshot {
   terminalId: string | null;
 }
 
+/** Agents whose assistant conversations the past-sessions picker can list and reopen. */
+export const HELP_PAST_SESSION_AGENT_IDS = ["claude", "codex", "antigravity"] as const;
+
 /**
  * One past assistant conversation for a project (#13206): a transcript the
- * agent itself recorded under the project's shared help-sessions directory.
+ * agent itself recorded under the project's help-sessions directories.
  * `title` is conversation text — rendered in the picker, never logged.
  */
 export interface HelpPastSession {
-  agentId: "claude" | "codex";
+  agentId: (typeof HELP_PAST_SESSION_AGENT_IDS)[number];
   /** The id `buildResumeCommand` resumes — exact, never "latest". */
   sessionId: string;
   title: string;

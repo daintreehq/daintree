@@ -1508,12 +1508,21 @@ describe("GlobalAssistantPane (#14454)", () => {
     });
 
     it("isn't offered for an agent whose conversations can't be listed", async () => {
-      installHelp(running({ agentId: "antigravity", inputOwner: "a1", inputEpoch: 3 }));
+      installHelp(running({ agentId: "gemini", inputOwner: "a1", inputEpoch: 3 }));
       renderPane();
       await flush();
       await openMenu();
       await screen.findByText("Open docs");
       expect(earlierItem()).toBeNull();
+    });
+
+    it("is offered for an Antigravity session, whose conversations agy's store lists (#18327)", async () => {
+      installHelp(running({ agentId: "antigravity", inputOwner: "a1", inputEpoch: 3 }));
+      renderPane();
+      await flush();
+      await openMenu();
+      await screen.findByText("Open docs");
+      expect(earlierItem()).not.toBeNull();
     });
 
     it("isn't offered in a window bound to another host", async () => {

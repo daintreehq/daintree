@@ -34,8 +34,10 @@ export const config: AgentConfig = {
   iconId: "antigravity",
   supportsContextInjection: true,
   // #11282 phase 5: Daintree resumes Antigravity via `--conversation <id>` (not
-  // the path-scoped `-c` shorthand), but whether that id survives a folder move
-  // isn't confirmed — stay honest rather than overclaim.
+  // the path-scoped `-c` shorthand). On agy 1.5.23 that id reopens the
+  // conversation from another folder (#18327), but a moved pane's restart and
+  // cold restore haven't been checked with `crossDirectoryResume` declared —
+  // stay honest rather than overclaim.
   continuity: {
     tier: "unverified",
     detail: "Resuming this conversation after a move isn't confirmed",
