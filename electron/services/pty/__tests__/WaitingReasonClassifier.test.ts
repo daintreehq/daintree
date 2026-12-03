@@ -910,6 +910,32 @@ describe("a CLI's folder-trust prompt (#18170)", () => {
     ).toBeUndefined();
   });
 
+  it("names Antigravity's trust prompt, whose question sits two blocks above the options", () => {
+    const AGY_TRUST = [
+      "Do you trust the contents of this project?",
+      "",
+      "Antigravity CLI requires permission to read, edit, and execute files here.",
+      "",
+      "> Yes, I trust this folder",
+      "  No, exit",
+      "",
+      "  ↑/↓ Navigate · enter Confirm",
+    ];
+    expect(classifyWaitingReason(AGY_TRUST, false)).toBe("approval");
+    expect(classifyApprovalKind(AGY_TRUST, "antigravity")).toBe("trust");
+    const noHighlightOnYes = AGY_TRUST.map((r) =>
+      r.startsWith(">") ? "  Yes, I trust this folder" : r === "  No, exit" ? "> No, exit" : r
+    );
+    expect(classifyApprovalKind(noHighlightOnYes, "antigravity")).toBe("trust");
+    expect(classifyApprovalKind(AGY_TRUST, "gemini")).toBeUndefined();
+    expect(
+      classifyApprovalKind(
+        ["Pick one", "", "> Dark", "  Light", "", "  ↑/↓ Navigate · enter Confirm"],
+        "antigravity"
+      )
+    ).toBeUndefined();
+  });
+
   it("keeps each CLI's wording to that CLI", () => {
     expect(classifyApprovalKind(CLAUDE_TRUST, "codex")).toBeUndefined();
     expect(classifyApprovalKind(CODEX_TRUST, "claude")).toBeUndefined();
