@@ -186,6 +186,7 @@ vi.mock("../AssistantUserConfig.js", async (importOriginal) => {
 import {
   HelpSessionService,
   antigravityProjectReadRules,
+  antigravityReadRules,
   assistantAgentDirKey,
   codexTrustArgs,
   helpSessionService,
@@ -6730,19 +6731,31 @@ describe("HelpSessionService", () => {
       expect(service.getAntigravityLaunchArgs(result.token)).not.toContain("--add-dir");
     });
 
-    it("writes agy read rules as plain paths, in agy's drive-less form on Windows", async () => {
-      await expect(antigravityProjectReadRules("/work/repo[1]/*/", "darwin")).resolves.toEqual([
-        "read_file(/work/repo[1]/*)",
+    it("writes agy read rules as plain paths, in agy's drive-less form on Windows", () => {
+      expect(antigravityReadRules(["/work/repo[1] (copy)/*/"], "darwin")).toEqual([
+        "read_file(/work/repo[1] (copy)/*)",
       ]);
-      await expect(antigravityProjectReadRules("C:\\Users\\me\\proj\\", "win32")).resolves.toEqual([
+      expect(
+        antigravityReadRules(["C:\\Users\\me\\proj\\", "C:\\Users\\me\\proj"], "win32")
+      ).toEqual(["read_file(/Users/me/proj)"]);
+      expect(antigravityReadRules(["\\\\?\\C:\\Users\\me\\proj"], "win32")).toEqual([
         "read_file(/Users/me/proj)",
       ]);
-      await expect(
-        antigravityProjectReadRules("\\\\server\\share\\proj", "win32")
-      ).resolves.toEqual(["read_file(//server/share/proj)"]);
-      // A root would grant every file on the drive.
-      await expect(antigravityProjectReadRules("/", "darwin")).resolves.toEqual([]);
-      await expect(antigravityProjectReadRules("D:\\", "win32")).resolves.toEqual([]);
+      expect(antigravityReadRules(["\\\\server\\share\\proj"], "win32")).toEqual([
+        "read_file(//server/share/proj)",
+      ]);
+      expect(antigravityReadRules(["\\\\?\\UNC\\server\\share\\proj"], "win32")).toEqual([
+        "read_file(//server/share/proj)",
+      ]);
+    });
+
+    it("writes no read rule when either spelling is a filesystem, drive or share root", () => {
+      expect(antigravityReadRules(["/"], "darwin")).toEqual([]);
+      expect(antigravityReadRules(["/Users/me/link", "/"], "darwin")).toEqual([]);
+      expect(antigravityReadRules(["D:\\"], "win32")).toEqual([]);
+      expect(antigravityReadRules(["\\\\?\\C:\\"], "win32")).toEqual([]);
+      expect(antigravityReadRules(["\\\\server\\share\\"], "win32")).toEqual([]);
+      expect(antigravityReadRules(["Z:\\proj", "\\\\server\\C$"], "win32")).toEqual([]);
     });
 
     it("grants no read rule for a project that resolves to a filesystem root", async () => {

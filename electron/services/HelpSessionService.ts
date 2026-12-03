@@ -69,6 +69,7 @@ import {
 
 export {
   antigravityProjectReadRules,
+  antigravityReadRules,
   codexTrustArgs,
   projectRuleRoots,
 } from "./AssistantSessionFiles.js";

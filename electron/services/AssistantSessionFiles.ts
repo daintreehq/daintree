@@ -252,13 +252,26 @@ export async function antigravityProjectReadRules(
   projectPath: string,
   platform: NodeJS.Platform = process.platform
 ): Promise<string[]> {
-  const toAgyPath = (p: string) => {
-    const posix =
-      platform === "win32" ? p.replace(/\\/g, "/").replace(/^[A-Za-z]:(?=\/|$)/, "") : p;
-    return posix.replace(/\/+$/, "");
-  };
-  const roots = (await projectPathAndRealpath(projectPath)).map(toAgyPath);
-  // A drive or filesystem root, under either spelling, would grant every file on it.
+  return antigravityReadRules(await projectPathAndRealpath(projectPath), platform);
+}
+
+export function antigravityReadRules(paths: string[], platform: NodeJS.Platform): string[] {
+  const roots: string[] = [];
+  for (const p of paths) {
+    if (platform !== "win32") {
+      roots.push(p.replace(/\/+$/, ""));
+      continue;
+    }
+    const posix = p
+      .replace(/\\/g, "/")
+      .replace(/^\/\/[?.]\/UNC\//i, "//")
+      .replace(/^\/\/[?.]\//, "")
+      .replace(/^[A-Za-z]:(?=\/|$)/, "")
+      .replace(/\/+$/, "");
+    // A share root (`//host/share`) is the UNC form of a drive root.
+    roots.push(/^\/\/[^/]+(\/[^/]+)?$/.test(posix) ? "" : posix);
+  }
+  // A drive, share or filesystem root, under either spelling, would grant every file on it.
   if (roots.some((root) => !root)) return [];
   return [...new Set(roots)].map((root) => `read_file(${root})`);
 }
