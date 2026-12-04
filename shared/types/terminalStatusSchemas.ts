@@ -165,6 +165,17 @@ export const TerminalStatusEntrySchema = z.object({
   submission: TerminalSubmissionRecordSchema.optional().describe(
     "Delivery record for the named token. Absent without a token or when the terminal could not be read, which differs from holding no record."
   ),
+  signalReceiver: z
+    .object({
+      scope: z.enum(["project", "global"]),
+      lane: z.number().int().nonnegative().optional(),
+      terminalId: z.string().optional(),
+    })
+    .nullable()
+    .optional()
+    .describe(
+      "Assistant that hears this worker's waits, stops and asks unasked: a project lane, else the global one; null if none runs."
+    ),
   error: z
     .string()
     .optional()

@@ -189,8 +189,19 @@ export interface TerminalStatusEntry {
    * on entries the surface could read, and only when a token was asked for.
    */
   submission?: TerminalSubmissionRecord;
+  /**
+   * The Assistant that hears this worker's waits, its stops and its questions
+   * to the person unasked (#18343), as main reads it now: the project's
+   * lowest running lane, else the global coordinator; null when none runs.
+   * Absent where it isn't read, such as an Assistant's own pane.
+   */
+  signalReceiver?: TerminalSignalReceiver | null;
   error?: string;
 }
+
+/** Who hears a worker unasked: a project lane by its slot and pane, or the global coordinator. */
+export type TerminalSignalReceiver =
+  { scope: "project"; lane: number; terminalId: string } | { scope: "global" };
 
 /**
  * One terminal's `lastOutputChangeAt` as read for the renderer's

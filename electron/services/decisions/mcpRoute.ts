@@ -24,6 +24,7 @@ import type {
 } from "../../../shared/types/decisionsInvolvement.js";
 import type { ListenerRoute } from "../mcp-server/listenerHold.js";
 import { createPaneAccess, type PaneAccessSources } from "./paneAccess.js";
+import { noteQuestionAsked } from "./questionAsked.js";
 import { QuestionBridge } from "./questionBridge.js";
 import type { QuestionReadScope } from "./questionContent.js";
 import type { QuestionSource } from "./relayConnection.js";
@@ -197,7 +198,18 @@ export function openDecisionsMcpRoute(
   after?: Promise<void>
 ): DecisionsQuestions {
   const access = createPaneAccess(sources);
-  const bridge = new QuestionBridge({ source, isCurrent: access.isCurrent });
+  const bridge = new QuestionBridge({
+    source,
+    isCurrent: access.isCurrent,
+    onAsked: (origin, questionId) =>
+      noteQuestionAsked({
+        questionId,
+        terminalId: origin.pane_id,
+        projectId: origin.project_id,
+        launchGeneration: origin.terminal_generation,
+        askedAt: Date.now(),
+      }),
+  });
   const route = new DecisionsMcpRoute(bridge, access.authenticator, sources.holdListener);
   route.open(after).catch((error: unknown) => {
     console.warn(

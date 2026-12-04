@@ -13,6 +13,7 @@ import {
 import {
   VIEWLESS_STATUS_UNAVAILABLE_FIELDS,
   type TerminalInputLine,
+  type TerminalSignalReceiver,
   type TerminalStatusEntry,
   type TerminalStatusResult,
 } from "../../../shared/types/terminalStatus.js";
@@ -85,6 +86,32 @@ const MAX_SUBMISSION_TOKEN_LENGTH = 128;
  * keeps its existing `SESSION_BINDING_GONE`, with the id requirement spelled
  * out, rather than turning into a validation error a poller cannot act on.
  */
+/**
+ * A status answer with who hears each worker unasked (#18343), as main reads
+ * it: added to each row that names a detected agent and was read without an
+ * error, and only where `receiverOf` knows the pane as a worker. The answer
+ * itself when nothing is added.
+ */
+export function withSignalReceivers(
+  result: Record<string, unknown>,
+  receiverOf: ((terminalId: string) => TerminalSignalReceiver | null | undefined) | undefined
+): Record<string, unknown> {
+  const terminals = result.terminals;
+  if (receiverOf === undefined || !Array.isArray(terminals)) return result;
+  let added = false;
+  const rows = terminals.map((row: unknown) => {
+    if (typeof row !== "object" || row === null) return row;
+    const entry = row as Record<string, unknown>;
+    if (typeof entry.terminalId !== "string" || typeof entry.agentId !== "string") return row;
+    if (entry.error !== undefined) return row;
+    const receiver = receiverOf(entry.terminalId);
+    if (receiver === undefined) return row;
+    added = true;
+    return { ...entry, signalReceiver: receiver };
+  });
+  return added ? { ...result, terminals: rows } : result;
+}
+
 export function viewlessStatusArgsAreAnswerable(rawArgs: unknown): boolean {
   if (rawArgs === undefined || rawArgs === null) return false;
   if (typeof rawArgs !== "object" || Array.isArray(rawArgs)) return false;

@@ -41,6 +41,8 @@ import { readPtyTerminalProcesses } from "./mcp-server/worktreeProcessGuard.js";
 import { readWorktreeGitObservation } from "./mcp-server/worktreeRetirementGit.js";
 import { readWorktreesLocalWork } from "./git/worktreeLocalWork.js";
 import {
+  assistantPrincipalOf,
+  conversationOf,
   helpConversationKey,
   helpOwnershipPrincipal,
   principalOwnerKey,
@@ -95,6 +97,7 @@ import { ReplyWaiterService } from "./mcp-server/replyWaiter.js";
 import { createApprovalWake } from "./mcp-server/approvalWake.js";
 import type { AssistantApproval } from "./mcp-server/noticeFormat.js";
 import type { PaneNotifyState } from "../../shared/types/terminalNotify.js";
+import type { TerminalSignalReceiver } from "../../shared/types/terminalStatus.js";
 import { broadcastToProjectRenderers } from "../ipc/utils.js";
 import { cleanupResourceSubscriptions } from "./mcp-server/sessionServer.js";
 import { HttpLifecycle, sendToPinnedView } from "./mcp-server/httpLifecycle.js";
@@ -252,6 +255,9 @@ export class McpServerService {
   private readonly terminalNotify: TerminalNotifyService;
   /** Prompts the global Assistant held for a busy worker's next prompt (#16187), on its notice line. */
   private readonly workerSteerQueue: WorkerSteerQueue;
+  /** Who hears a worker unasked (#18343), from the standing route while it runs. */
+  private signalReceiverReader:
+    ((terminalId: string) => TerminalSignalReceiver | null | undefined) | null = null;
   /** Sends to a caller's own worker that name `whenBusy` (#18172), held on the queue above. */
   private readonly ownedSend: OwnedWorkerSend = liveOwnedWorkerSend({
     pty: () => getPtyClient(),
@@ -725,6 +731,7 @@ export class McpServerService {
       isAgentPaneInWorkspace: (terminalId, workspaceId) =>
         isAgentPaneInWorkspace(getPtyClient(), terminalId, workspaceId),
       terminalNotify: this.terminalNotify,
+      signalReceiverOf: (terminalId) => this.signalReceiverReader?.(terminalId),
       workerSteerQueue: this.workerSteerQueue,
       replyWaiter: this.replyWaiter,
       getCachedManifest: () => this.bridge.getCachedManifest(),
@@ -893,6 +900,24 @@ export class McpServerService {
    */
   assistantWorkOf(terminalId: string, launchGeneration: number): RunAssistantWork {
     return readRunAssistantWork(this.sessionStore, terminalId, launchGeneration);
+  }
+
+  /** The standing route's answer to who hears a worker unasked (#18343); null while none runs. */
+  setSignalReceiverReader(
+    reader: ((terminalId: string) => TerminalSignalReceiver | null | undefined) | null
+  ): void {
+    this.signalReceiverReader = reader;
+  }
+
+  /**
+   * Whether an Assistant launched this exact run (#18343): its own help or
+   * relayed session, or the conversation a restored creation was kept under.
+   * A run the person launched, or one another agent's pane did, is no Assistant's.
+   */
+  launchedByAssistant(terminalId: string, launchGeneration: number): boolean {
+    const creation = this.sessionStore.workerCreations.get(terminalId, launchGeneration);
+    if (creation === undefined) return false;
+    return assistantPrincipalOf(creation.owner) !== null || conversationOf(creation.owner) !== null;
   }
 
   /** Taken before a read of what runs, to fence {@link retainWorkerCreations}. */
@@ -1238,13 +1263,14 @@ export class McpServerService {
     return this.terminalNotify.projectIdsWithPendingWork();
   }
 
-  /** What a pane's requested notice says of this wait (#18279). */
+  /** What a pane's requested notice says of this wait (#18279), or with `turn` of this turn's end (#18343). */
   noticeCoversStop(
     terminalId: string,
     since: number,
-    receiverPane?: string
+    receiverPane?: string,
+    turn = false
   ): "told" | "pending" | "pending-here" | null {
-    return this.terminalNotify.coversStop(terminalId, since, receiverPane);
+    return this.terminalNotify.coversStop(terminalId, since, receiverPane, turn);
   }
 
   /** Whether the person stopped this pane's notices at or after `since` (#18279). */

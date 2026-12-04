@@ -92,7 +92,7 @@ import { ACTIONS_LIST_WALK_LIMIT } from "../../../shared/config/mcpIntrospection
 import { buildToolCallResult } from "./toolCallResult.js";
 import { buildImageToolCallResult, isImageResultTool } from "./imageToolResult.js";
 import { buildSurfaceManifest, MCP_SURFACE_TOOL_ID } from "./surfaceManifest.js";
-import { viewlessStatusArgsAreAnswerable } from "./terminalStatus.js";
+import { viewlessStatusArgsAreAnswerable, withSignalReceivers } from "./terminalStatus.js";
 import { viewlessActionDanger } from "../viewless/viewlessActionCatalog.js";
 import {
   AGENT_LAUNCH_IN_NEW_WORKTREE_TOOL,
@@ -916,6 +916,7 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
     notifyDisplayImage,
     workspaceBinding,
     terminalNotify,
+    signalReceiverOf,
     workerSteerQueue,
     hostControl,
     assistantControl,
@@ -1327,20 +1328,23 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
     // completes after the transport dropped still lands with the principal the
     // call was authorized under, where the pane's next session finds it.
     const ownershipOwner = sessionStore.resourceOwnership.ownerOf(sessionId);
-    // A status read naming a prompt held for a worker (#16187): only main
-    // holds it, so main adds its record to whatever answers the rest.
-    const queuedSendToken =
-      actionId === TERMINAL_GET_STATUS_TOOL ? readStringArg(args, "queuedSendToken") : undefined;
-    const withQueuedSend = (result: unknown): unknown =>
-      queuedSendToken === undefined ||
-      typeof result !== "object" ||
-      result === null ||
-      Array.isArray(result)
-        ? result
+    // A status read naming a prompt held for a worker (#16187), and who hears
+    // each worker unasked (#18343): only main holds either, so main adds them
+    // to whatever answers the rest.
+    const statusRead = actionId === TERMINAL_GET_STATUS_TOOL;
+    const queuedSendToken = statusRead ? readStringArg(args, "queuedSendToken") : undefined;
+    const withQueuedSend = (result: unknown): unknown => {
+      if (!statusRead || typeof result !== "object" || result === null || Array.isArray(result)) {
+        return result;
+      }
+      const read = withSignalReceivers(result as Record<string, unknown>, signalReceiverOf);
+      return queuedSendToken === undefined
+        ? read
         : {
-            ...result,
+            ...read,
             queuedSend: workerSteerQueue?.status(ownershipOwner, queuedSendToken) ?? null,
           };
+    };
     // An api-key client (#12987): no bearer bound it, so its records are held
     // by the session and die with it. Asked of the owner, not the origin — a
     // pane's session has an `external` origin too.
@@ -4876,10 +4880,7 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
               dispatchedWorkspace
             );
           }
-          const answered =
-            queuedSendToken !== undefined
-              ? withQueuedSend(outcome.value.result)
-              : outcome.value.result;
+          const answered = withQueuedSend(outcome.value.result);
           if (answered !== outcome.value.result) {
             outcome = { kind: "result", value: { ok: true, result: answered } };
           }

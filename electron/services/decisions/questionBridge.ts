@@ -166,6 +166,12 @@ export interface QuestionBridgeOptions {
    * and a pane revoked or relaunched since then must not ask, read, cancel or post.
    */
   isCurrent(pane: PaneIdentity): boolean;
+  /**
+   * A question this bridge committed anew (#18343), told after the commit
+   * with who asked, never what. A throw is the listener's own: the receipt
+   * stands either way.
+   */
+  onAsked?(origin: QuestionOrigin, questionId: string): void;
 }
 
 /**
@@ -228,7 +234,19 @@ export class QuestionBridge extends DecisionsBridge {
     // The lifetime's gate also holds the asks of a route this one replaced, and its spool sweeps.
     const run = this.asks.then(() => (attachments ? attachments.register(ask) : ask()));
     this.asks = run.catch(() => {});
-    return run;
+    const onAsked = this.question.onAsked;
+    if (onAsked === undefined) return run;
+    return run.then((result) => {
+      // A retry matched to an earlier question asks nothing new.
+      if (!result.duplicate) {
+        try {
+          onAsked(args.origin, result.questionId);
+        } catch (error) {
+          console.warn("[Decisions] Couldn't report a committed question:", error);
+        }
+      }
+      return result;
+    });
   }
 
   override async getDecision(questionId: string, pane?: PaneIdentity): Promise<DecisionView> {

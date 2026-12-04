@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type Database from "better-sqlite3";
 import type { HostProjectSummary } from "../../../shared/types/ipc/remoteHosts.js";
+import type { TerminalSignalReceiver } from "../../../shared/types/terminalStatus.js";
 import { LOCAL_HOST_ID, type HostId } from "../../../shared/types/remoteHosts.js";
 import { isRemoteEndpointHandle, NO_VIEW_HANDLE } from "../../ipc/endpoint.js";
 import { getLocalAgentDirectory } from "../../services/assistants/localAgentDirectory.js";
@@ -43,7 +44,12 @@ import {
 } from "../../window/webContentsRegistry.js";
 import type { LinkSession } from "../link/session.js";
 import { getLocalSummaryLoop } from "../metrics/localLoop.js";
-import { agentWaitingOf, type AgentWaitingListener } from "../metrics/agentWaiting.js";
+import {
+  agentTurnEndOf,
+  agentWaitingOf,
+  type AgentWaitingListener,
+} from "../metrics/agentWaiting.js";
+import { onQuestionAsked } from "../../services/decisions/questionAsked.js";
 import { getRemoteService, registerRemoteService } from "../runtime.js";
 import {
   HostCallRuntime,
@@ -159,6 +165,21 @@ function projectReceiver(projectId: string): OpenRun | null {
   for (const slot of ASSISTANT_SLOTS) {
     const run = runningLocalLane(projectId, slot);
     if (run !== null) return run;
+  }
+  return null;
+}
+
+/**
+ * The project whose lane, running here as this machine's own, `terminalId`
+ * is (#18343): any slot, not just the lowest. Null for the global Assistant's
+ * panes, a pane no lane binds now, and one a remote Shell's view holds.
+ */
+function laneProjectOf(terminalId: string): string | null {
+  for (const lane of helpSessions.listRunningLanes()) {
+    if (isGlobalAssistantId(lane.projectId)) continue;
+    if (runningLocalLane(lane.projectId, lane.slot)?.terminalId === terminalId) {
+      return lane.projectId;
+    }
   }
   return null;
 }
@@ -851,7 +872,9 @@ function installWorkerWaitRoute(runtime: HostCallRuntime): { dispose(): void } {
   let disposed = false;
   void mcpServer()
     .then(({ mcpServerService }) => {
-      if (!disposed) notices = mcpServerService;
+      if (disposed) return;
+      notices = mcpServerService;
+      mcpServerService.setSignalReceiverReader(signalReceiverOf);
     })
     .catch(() => {});
   const route = new WorkerWaitRoute({
@@ -859,8 +882,17 @@ function installWorkerWaitRoute(runtime: HostCallRuntime): { dispose(): void } {
       const offState = events.on("agent:state-changed", (payload) => {
         const terminalId = payload.terminalId;
         if (!terminalId) return;
-        const seen = agentWaitingOf(payload, getPtyClient());
-        listener(terminalId, seen === null ? null : { ...seen, source: "event" });
+        const pty = getPtyClient();
+        const waiting = agentWaitingOf(payload, pty);
+        const ended = waiting === null ? agentTurnEndOf(payload, pty) : null;
+        const seen = waiting ?? ended;
+        if (seen === null) {
+          listener(terminalId, null, payload.state === "working" ? payload.timestamp : undefined);
+          return;
+        }
+        // A turn's end, as opposed to a pane that opened at its prompt (#18343).
+        const fromWorking = payload.previousState === "working" && payload.terminalClosing !== true;
+        listener(terminalId, { ...seen, source: "event", ...(fromWorking ? { fromWorking } : {}) });
       });
       // A pane in the trash keeps its PTY through the undo window, but nobody is asked about it.
       const offTrashed = events.on("terminal:trashed", ({ id }) => listener(id, null));
@@ -872,9 +904,9 @@ function installWorkerWaitRoute(runtime: HostCallRuntime): { dispose(): void } {
     readOpenWaits: async () => {
       const directory = await getLocalAgentDirectory().read({});
       if (directory.coverage !== "ok") return [];
+      // A project lane's own wait is classified as one when it is heard (#18343).
       return directory.entries.flatMap((entry) =>
         entry.state === "live" &&
-        entry.role === "worker" &&
         entry.agentState === "waiting" &&
         entry.subject.scope.kind === "project"
           ? [
@@ -896,10 +928,17 @@ function installWorkerWaitRoute(runtime: HostCallRuntime): { dispose(): void } {
       helpSessions.isHelpTerminal(terminalId) ||
       getPtyClient()?.isAssistantTerminal(terminalId) === true,
     liveGeneration: (terminalId) => getPtyClient()?.getLiveGeneration(terminalId) ?? null,
+    laneOf: laneProjectOf,
     receiverFor: (projectId) => projectReceiver(projectId) ?? globalReceiver(),
+    coordinator: globalReceiver,
+    // Not loaded yet, no Assistant can have launched anything through it.
+    launchedByAssistant: (terminalId, generation) =>
+      notices?.launchedByAssistant(terminalId, generation) === true &&
+      getPtyClient()?.getTerminalLaunchAttribution(terminalId)?.launchAgentId !== undefined,
+    observeAsks: (listener) => onQuestionAsked(listener),
     // Not loaded yet, no pane can have asked for a notice.
-    coveredByNotice: (terminalId, since, receiverPane) =>
-      notices?.noticeCoversStop(terminalId, since, receiverPane) ?? null,
+    coveredByNotice: (terminalId, since, receiverPane, turn) =>
+      notices?.noticeCoversStop(terminalId, since, receiverPane, turn) ?? null,
     receiverStopped: (run, since) =>
       notices?.paneNoticesStoppedSince(run.terminalId, since) ?? false,
     coveredByWatch: (run, terminalId, since) => runtime.watchCoversWait(run, terminalId, since),
@@ -910,7 +949,28 @@ function installWorkerWaitRoute(runtime: HostCallRuntime): { dispose(): void } {
   return {
     dispose: () => {
       disposed = true;
+      notices?.setSignalReceiverReader(null);
       route.dispose();
     },
   };
+}
+
+/**
+ * Who hears one of this machine's workers unasked now (#18343), for a status
+ * read: its project's lowest running lane, else the global coordinator, else
+ * null. Undefined for a pane that isn't a live worker here.
+ */
+function signalReceiverOf(terminalId: string): TerminalSignalReceiver | null | undefined {
+  const pty = getPtyClient();
+  if (pty === null || pty.getLiveGeneration(terminalId) === null) {
+    return undefined;
+  }
+  if (helpSessions.isHelpTerminal(terminalId) || pty.isAssistantTerminal(terminalId)) {
+    return undefined;
+  }
+  const projectId = pty.getTerminalProjectId(terminalId);
+  if (projectId === null) return undefined;
+  const lane = projectReceiver(projectId);
+  if (lane !== null) return { scope: "project", lane: lane.slot, terminalId: lane.terminalId };
+  return globalReceiver() !== null ? { scope: "global" } : null;
 }

@@ -354,6 +354,14 @@ export interface SessionServerDeps extends OwnedMainExecutors {
    * Absent, neither finds any, and this session holds none: an owned send's
    * `whenBusy: "queue"` is refused (#18172).
    */
+  /**
+   * Who hears a worker on this machine unasked (#18343), for a status read:
+   * undefined for a pane that isn't one, null when no Assistant runs to hear
+   * it. Absent, status reads leave it out.
+   */
+  signalReceiverOf?(
+    terminalId: string
+  ): import("../../../shared/types/terminalStatus.js").TerminalSignalReceiver | null | undefined;
   workerSteerQueue?: Pick<
     import("../assistants/WorkerSteerQueue.js").WorkerSteerQueue,
     "status" | "cancel"
