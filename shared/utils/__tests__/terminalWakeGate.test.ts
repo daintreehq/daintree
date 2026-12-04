@@ -135,6 +135,27 @@ describe("decisionGateOptionsFor (#16282)", () => {
     }
   });
 
+  it("takes an Antigravity notice or answer mid-turn, which agy queues (#18333)", () => {
+    const working = { ...WORKING, detectedAgentId: "antigravity" };
+    expect(evaluateWakeGate(working, wakeGateOptionsFor("antigravity"))).toEqual({ kind: "ready" });
+    expect(evaluateWakeGate(working, decisionGateOptionsFor("antigravity"))).toEqual({
+      kind: "ready",
+    });
+    expect(
+      evaluateWakeGate({ ...working, promptUnseen: true }, decisionGateOptionsFor("antigravity"))
+    ).toEqual({ kind: "hold", reason: "working" });
+    expect(
+      evaluateWakeGate(
+        { ...working, lastTypedInputAt: 1_001 },
+        decisionGateOptionsFor("antigravity")
+      )
+    ).toEqual({ kind: "hold", reason: "typing" });
+    expect(evaluateWakeGate(working, ASSISTANT_SEND_GATE)).toEqual({
+      kind: "hold",
+      reason: "working",
+    });
+  });
+
   it("holds a CLI that can't queue input until its prompt", () => {
     expect(
       evaluateWakeGate({ ...WORKING, detectedAgentId: "gemini" }, decisionGateOptionsFor("gemini"))
