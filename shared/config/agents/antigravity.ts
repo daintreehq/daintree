@@ -116,6 +116,10 @@ export const config: AgentConfig = {
     supportsBracketedPaste: false,
     softNewlineSequence: "\x1b\r",
     ignoredInputSequences: ["\x1b\r"],
+    // A line submitted mid-turn goes to agy's queued tray (`queuedMessages`
+    // defaults to "queue") and is sent when the turn ends. Verified live on
+    // agy 1.5.23 with the unbracketed body write and Enter Daintree sends.
+    queuesInputWhileWorking: true,
   },
   // Captured from a live `agy` 1.1.22 session (see
   // `scripts/pattern-discovery/corpus/antigravity_sample.jsonl`), not inferred.
