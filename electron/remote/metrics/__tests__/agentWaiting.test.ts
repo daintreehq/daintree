@@ -117,6 +117,20 @@ describe("agentTurnEndOf (#18343)", () => {
       stoppedAs: "completed",
     });
     expect(agentTurnEndOf(change({ state: "idle" }), facts)).toMatchObject({ stoppedAs: "idle" });
+    // Read for the terminal that changed, whatever its facts say.
+    expect(
+      agentTurnEndOf(change({ terminalId: "t9", state: "completed", timestamp: 2_000 }), facts)
+    ).toEqual({
+      terminalId: "t9",
+      projectId: null,
+      worktreeId: null,
+      incarnation: null,
+      agentIncarnation: null,
+      waitingReason: null,
+      refined: false,
+      seenAt: 2_000,
+      stoppedAs: "completed",
+    });
   });
 
   it("reads nothing of a wait, a pane that was never working, or a terminal being ended", () => {
@@ -124,5 +138,6 @@ describe("agentTurnEndOf (#18343)", () => {
     expect(agentTurnEndOf(change({ state: "idle", previousState: "waiting" }), facts)).toBeNull();
     expect(agentTurnEndOf(change({ state: "completed", terminalClosing: true }), facts)).toBeNull();
     expect(agentTurnEndOf(change({ state: "working", previousState: "idle" }), facts)).toBeNull();
+    expect(agentTurnEndOf(change({ state: "completed", terminalId: "" }), facts)).toBeNull();
   });
 });

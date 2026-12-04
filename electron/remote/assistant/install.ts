@@ -69,7 +69,7 @@ import {
   LOCAL_RELAY_SENDER_ID,
 } from "./localMcpRelay.js";
 import { withLocalPluginTools } from "./localPluginTools.js";
-import { WorkerWaitRoute } from "./workerWaitRoute.js";
+import { WorkerWaitRoute, type OpenWait } from "./workerWaitRoute.js";
 import { relayCallerOf } from "./mcpRelayExecutor.js";
 import { forgetRetiredSends, readRetiredSends } from "./retiredSends.js";
 import { AssistantSenderCredentials } from "./senderCredentials.js";
@@ -887,7 +887,12 @@ function installWorkerWaitRoute(runtime: HostCallRuntime): { dispose(): void } {
         const ended = waiting === null ? agentTurnEndOf(payload, pty) : null;
         const seen = waiting ?? ended;
         if (seen === null) {
-          listener(terminalId, null, payload.state === "working" ? payload.timestamp : undefined);
+          listener(
+            terminalId,
+            null,
+            payload.state === "working" ? payload.timestamp : undefined,
+            payload.state === "exited"
+          );
           return;
         }
         // A turn's end, as opposed to a pane that opened at its prompt (#18343).
@@ -895,7 +900,9 @@ function installWorkerWaitRoute(runtime: HostCallRuntime): { dispose(): void } {
         listener(terminalId, { ...seen, source: "event", ...(fromWorking ? { fromWorking } : {}) });
       });
       // A pane in the trash keeps its PTY through the undo window, but nobody is asked about it.
-      const offTrashed = events.on("terminal:trashed", ({ id }) => listener(id, null));
+      const offTrashed = events.on("terminal:trashed", ({ id }) =>
+        listener(id, null, undefined, true)
+      );
       return () => {
         offState();
         offTrashed();
@@ -904,25 +911,29 @@ function installWorkerWaitRoute(runtime: HostCallRuntime): { dispose(): void } {
     readOpenWaits: async () => {
       const directory = await getLocalAgentDirectory().read({});
       if (directory.coverage !== "ok") return [];
-      // A project lane's own wait is classified as one when it is heard (#18343).
-      return directory.entries.flatMap((entry) =>
-        entry.state === "live" &&
-        entry.agentState === "waiting" &&
-        entry.subject.scope.kind === "project"
-          ? [
-              {
-                terminalId: entry.subject.terminalId,
-                projectId: entry.subject.scope.projectId,
-                incarnation: entry.subject.incarnation,
-                waitingReason: entry.waitingReason,
-                ...(entry.waitingReason === "approval" && entry.approvalKind !== undefined
-                  ? { approvalKind: entry.approvalKind }
-                  : {}),
-                seenAt: entry.since,
-              },
-            ]
-          : []
-      );
+      // A project lane's own wait is classified as one when it is heard (#18343), and an
+      // agent working now is read for when its turn began.
+      return directory.entries.flatMap((entry): OpenWait[] => {
+        if (entry.state !== "live" || entry.subject.scope.kind !== "project") return [];
+        const seen = {
+          terminalId: entry.subject.terminalId,
+          projectId: entry.subject.scope.projectId,
+          incarnation: entry.subject.incarnation,
+          seenAt: entry.since,
+        };
+        if (entry.agentState === "working")
+          return [{ ...seen, waitingReason: null, working: true }];
+        if (entry.agentState !== "waiting") return [];
+        return [
+          {
+            ...seen,
+            waitingReason: entry.waitingReason,
+            ...(entry.waitingReason === "approval" && entry.approvalKind !== undefined
+              ? { approvalKind: entry.approvalKind }
+              : {}),
+          },
+        ];
+      });
     },
     isAssistantTerminal: (terminalId) =>
       helpSessions.isHelpTerminal(terminalId) ||
@@ -931,8 +942,10 @@ function installWorkerWaitRoute(runtime: HostCallRuntime): { dispose(): void } {
     laneOf: laneProjectOf,
     receiverFor: (projectId) => projectReceiver(projectId) ?? globalReceiver(),
     coordinator: globalReceiver,
-    // Not loaded yet, no Assistant can have launched anything through it.
-    launchedByAssistant: (terminalId, generation) =>
+    // Not loaded yet, no Assistant can have launched anything through it. The run the launch
+    // started is the pane's first agent run; a CLI started by hand after it quit is another.
+    launchedByAssistant: (terminalId, generation, agentIncarnation) =>
+      (agentIncarnation === null || agentIncarnation === 0) &&
       notices?.launchedByAssistant(terminalId, generation) === true &&
       getPtyClient()?.getTerminalLaunchAttribution(terminalId)?.launchAgentId !== undefined,
     observeAsks: (listener) => onQuestionAsked(listener),

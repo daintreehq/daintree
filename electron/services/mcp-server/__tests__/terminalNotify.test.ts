@@ -226,14 +226,15 @@ function setup(options: { enabled?: boolean } = {}) {
     submissionToken?: string,
     message: string | null = "done",
     truncated = false,
-    lastStateChange?: number
+    lastStateChange?: number,
+    observedAt = Date.now()
   ) => {
     for (const listener of [...handbackListeners]) {
       listener(
         terminalId,
         {
           message,
-          observedAt: Date.now(),
+          observedAt,
           truncated,
           ...(submissionToken !== undefined ? { submissionToken } : {}),
         },
@@ -433,6 +434,7 @@ describe("TerminalNotifyService", () => {
       await h.service.whenIdle(PANE, { terminalId: "t-a" });
       const turnAt = Date.now();
       await vi.advanceTimersByTimeAsync(1_000);
+      const stoppedAt = Date.now();
       h.settle("t-a", { state: "completed", waitingReason: undefined });
       expect(h.service.coversStop("t-a", turnAt, OWN, true)).toBe("pending-here");
       expect(h.service.coversStop("t-a", turnAt, undefined, true)).toBe("pending");
@@ -440,7 +442,11 @@ describe("TerminalNotifyService", () => {
       await flushNotice();
       expect(h.client.submitted).toHaveLength(1);
       expect(h.service.coversStop("t-a", turnAt, undefined, true)).toBe("told");
-      // As a wait it reported nothing; a turn begun after it is another turn.
+      // Counted from the stop it saw, not from when its line went out.
+      expect(h.service.coversStop("t-a", stoppedAt, undefined, true)).toBe("told");
+      expect(h.service.coversStop("t-a", stoppedAt + 1, undefined, true)).toBeNull();
+      // Another pane's turn, a wait, and a turn begun after it are none of its.
+      expect(h.service.coversStop("t-b", turnAt, undefined, true)).toBeNull();
       expect(h.service.coversStop("t-a", turnAt)).toBeNull();
       expect(h.service.coversStop("t-a", Date.now() + 1, undefined, true)).toBeNull();
     });
@@ -451,13 +457,18 @@ describe("TerminalNotifyService", () => {
       pending.complete({ submissionToken: "tok-1" });
       const turnAt = Date.now();
       await vi.advanceTimersByTimeAsync(100);
-      h.handbackObserved("t-a", "tok-1", "done");
+      // Main got to the marker later than the pane printed it.
+      const markedAt = Date.now() - 50;
+      h.handbackObserved("t-a", "tok-1", "done", false, undefined, markedAt);
       expect(h.service.coversStop("t-a", turnAt, undefined, true)).toBe("pending");
       await flushNotice();
       expect(h.client.submitted).toHaveLength(1);
       // The stop comes after the marker it already reported.
       h.settle("t-a");
       expect(h.service.coversStop("t-a", turnAt, undefined, true)).toBe("told");
+      // A turn begun after the marker, even before main fired it, is another turn.
+      expect(h.service.coversStop("t-a", markedAt + 1, undefined, true)).toBeNull();
+      expect(h.service.coversStop("t-b", turnAt, undefined, true)).toBeNull();
     });
 
     it("may tell a wait while its send's write is unconfirmed", async () => {

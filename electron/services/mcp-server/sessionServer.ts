@@ -92,7 +92,11 @@ import { ACTIONS_LIST_WALK_LIMIT } from "../../../shared/config/mcpIntrospection
 import { buildToolCallResult } from "./toolCallResult.js";
 import { buildImageToolCallResult, isImageResultTool } from "./imageToolResult.js";
 import { buildSurfaceManifest, MCP_SURFACE_TOOL_ID } from "./surfaceManifest.js";
-import { viewlessStatusArgsAreAnswerable, withSignalReceivers } from "./terminalStatus.js";
+import {
+  viewlessStatusArgsAreAnswerable,
+  refitStatusAnswer,
+  withSignalReceivers,
+} from "./terminalStatus.js";
 import { viewlessActionDanger } from "../viewless/viewlessActionCatalog.js";
 import {
   AGENT_LAUNCH_IN_NEW_WORKTREE_TOOL,
@@ -1337,13 +1341,16 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
       if (!statusRead || typeof result !== "object" || result === null || Array.isArray(result)) {
         return result;
       }
-      const read = withSignalReceivers(result as Record<string, unknown>, signalReceiverOf);
-      return queuedSendToken === undefined
-        ? read
-        : {
-            ...read,
-            queuedSend: workerSteerQueue?.status(ownershipOwner, queuedSendToken) ?? null,
-          };
+      const answer = result as Record<string, unknown>;
+      const read = withSignalReceivers(answer, signalReceiverOf);
+      const told =
+        queuedSendToken === undefined
+          ? read
+          : {
+              ...read,
+              queuedSend: workerSteerQueue?.status(ownershipOwner, queuedSendToken) ?? null,
+            };
+      return told === answer ? answer : refitStatusAnswer(told);
     };
     // An api-key client (#12987): no bearer bound it, so its records are held
     // by the session and die with it. Asked of the owner, not the origin — a

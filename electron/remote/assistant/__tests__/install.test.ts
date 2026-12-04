@@ -34,6 +34,8 @@ const mcp = vi.hoisted(() => ({
   opened: [] as Array<{ tier: string; workspaceId: string; caller: Record<string, unknown> }>,
   retired: [] as Array<[string, string]>,
   released: [] as Array<[string, string]>,
+  /** What the route handed status reads to name who hears a worker, in order. */
+  readers: [] as unknown[],
 }));
 
 /** The app's shared database, as the link client's installer finds it. */
@@ -166,7 +168,7 @@ vi.mock("../../../services/McpServerService.js", () => ({
       mcp.retired.push([senderId, helpSessionId]),
     releaseRelayAdoptions: (senderId: string, helpSessionId: string) =>
       mcp.released.push([senderId, helpSessionId]),
-    setSignalReceiverReader: () => {},
+    setSignalReceiverReader: (reader: unknown) => mcp.readers.push(reader),
   },
 }));
 vi.mock("../../../services/mcp-server/hostControlTools.js", async (importOriginal) => {
@@ -443,6 +445,16 @@ describe("installHostControl (#13493)", () => {
     expect(allowed).toMatchObject({ ok: true, value: { outcome: "ok" } });
 
     off();
+  });
+
+  it("lets status reads name who hears a worker while the route runs, and no longer after (#18343)", async () => {
+    mcp.readers.length = 0;
+    const off = installHostControl({ observeHosts: () => [], isHostControlEnabled: () => false });
+    await vi.waitFor(() => expect(mcp.readers).toHaveLength(1));
+    expect(typeof mcp.readers[0]).toBe("function");
+    off();
+    expect(mcp.readers).toHaveLength(2);
+    expect(mcp.readers[1]).toBeNull();
   });
 
   it("lets only the global session that coordinates act, under the work's conversation (#18143)", async () => {

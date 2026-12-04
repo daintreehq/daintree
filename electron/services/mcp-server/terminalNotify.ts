@@ -3218,7 +3218,8 @@ function reportsWait(notice: FiredNotice, terminalId: string, since: number): bo
  */
 function turnReportAt(entry: FiredEntry): number | null {
   const observation = entry.notice.observation;
-  if (observation.kind === "handback") return entry.firedAt;
+  // When the marker was seen, not when main got to it: a later turn may have begun between.
+  if (observation.kind === "handback") return entry.observed?.observedAt ?? entry.firedAt;
   if (observation.kind !== "state" || observation.state === "working") return null;
   return entry.notice.lastTransitionAt ?? entry.firedAt;
 }
