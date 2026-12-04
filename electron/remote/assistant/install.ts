@@ -12,6 +12,7 @@ import {
 } from "../../services/helpSessionRuntime.js";
 import {
   globalAssistantCoordinatorSlot,
+  onGlobalAssistantCoordinatorChanged,
   onGlobalAssistantStandDown,
   peekGlobalAssistantService,
 } from "../../services/globalAssistant.js";
@@ -49,7 +50,7 @@ import {
   agentWaitingOf,
   type AgentWaitingListener,
 } from "../metrics/agentWaiting.js";
-import { onQuestionAsked } from "../../services/decisions/questionAsked.js";
+import { onQuestionAsked, type QuestionAsked } from "../../services/decisions/questionAsked.js";
 import { getRemoteService, registerRemoteService } from "../runtime.js";
 import {
   HostCallRuntime,
@@ -948,7 +949,15 @@ function installWorkerWaitRoute(runtime: HostCallRuntime): { dispose(): void } {
       (agentIncarnation === null || agentIncarnation === 0) &&
       notices?.launchedByAssistant(terminalId, generation) === true &&
       getPtyClient()?.getTerminalLaunchAttribution(terminalId)?.launchAgentId !== undefined,
-    observeAsks: (listener) => onQuestionAsked(listener),
+    observeAsks: (listener) =>
+      onQuestionAsked((asked) => {
+        void askerStillThere(asked).then(
+          (there) => {
+            if (there) listener(asked);
+          },
+          () => {}
+        );
+      }),
     // Not loaded yet, no pane can have asked for a notice.
     coveredByNotice: (terminalId, since, receiverPane, turn) =>
       notices?.noticeCoversStop(terminalId, since, receiverPane, turn) ?? null,
@@ -960,7 +969,7 @@ function installWorkerWaitRoute(runtime: HostCallRuntime): { dispose(): void } {
     newId: () => randomUUID(),
   });
   // A hand-over moves who hears a project with no agent's state changing (#18143).
-  const offHandOver = onGlobalAssistantStandDown(() => route.receiversChanged());
+  const offHandOver = onGlobalAssistantCoordinatorChanged(() => route.receiversChanged());
   return {
     dispose: () => {
       disposed = true;
@@ -976,6 +985,21 @@ function installWorkerWaitRoute(runtime: HostCallRuntime): { dispose(): void } {
  * read: its project's lowest running lane, else the global coordinator, else
  * null. Undefined for a pane that isn't a live worker here.
  */
+/**
+ * The run that asked still holds its pane (#18343): a question commits after
+ * the agent asked, and by then it may have exited, gone to the trash, or given
+ * the pane to another run.
+ */
+export async function askerStillThere(asked: QuestionAsked): Promise<boolean> {
+  const info = await getPtyClient()?.getTerminalAsync(asked.terminalId);
+  if (info == null || info.isExited === true || info.isTrashed === true || info.hasPty === false) {
+    return false;
+  }
+  return (
+    info.agentIncarnation === undefined || String(info.agentIncarnation) === asked.agentIncarnation
+  );
+}
+
 function signalReceiverOf(terminalId: string): string | null | undefined {
   const pty = getPtyClient();
   if (pty === null || pty.getLiveGeneration(terminalId) === null) {

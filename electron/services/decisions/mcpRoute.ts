@@ -130,6 +130,11 @@ export class DecisionsMcpRoute {
 
 export interface DecisionsMcpRouteSources extends PaneAccessSources {
   holdListener: DecisionsHoldListener;
+  /**
+   * Whether a pane's question is still listed open (#18343); undefined while
+   * Decisions isn't running. A question just committed may not be listed yet.
+   */
+  questionOpen?(paneId: string, questionId: string): boolean | undefined;
 }
 
 /** The route a lifetime serves questions on: where launches point agents, and what it closes. */
@@ -207,7 +212,11 @@ export function openDecisionsMcpRoute(
         terminalId: origin.pane_id,
         projectId: origin.project_id,
         launchGeneration: origin.terminal_generation,
+        agentIncarnation: origin.agent_incarnation,
         askedAt: Date.now(),
+        ...(sources.questionOpen !== undefined
+          ? { stillOpen: () => sources.questionOpen?.(origin.pane_id, questionId) }
+          : {}),
       }),
   });
   const route = new DecisionsMcpRoute(bridge, access.authenticator, sources.holdListener);

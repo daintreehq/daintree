@@ -5,6 +5,7 @@ import type { LaneWake } from "../../../services/mcp-server/terminalNotify.js";
 import { formatWorkerWaitLine } from "../../../services/mcp-server/noticeFormat.js";
 import type { OpenRun } from "../HostCallRuntime.js";
 import {
+  WORKER_ASK_LISTED_MS,
   WORKER_WAIT_ATTEMPTS_MAX,
   WORKER_WAIT_PENDING_MAX_MS,
   WORKER_WAIT_PENDING_RECHECK_MS,
@@ -692,6 +693,41 @@ describe("WorkerWaitRoute (#18279)", () => {
       expect(names(queued[2])).toEqual(["w2"]);
     });
 
+    it("holds a queued stop that became a question and a prompt again for a fresh settle", () => {
+      stop("w1");
+      settle();
+      hear("w1", { waitingReason: "question", refined: true });
+      hear("w1", { waitingReason: "prompt", refined: true });
+      expect(queued[0].wake.beforeType()).toBe(false);
+      vi.advanceTimersByTime(WORKER_WAIT_SETTLE_MS - 1);
+      expect(queued).toHaveLength(1);
+      vi.advanceTimersByTime(1);
+      expect(queued.map(signal)).toEqual(["finish", "finish"]);
+    });
+
+    it("holds a stop whose turn start the first read may still name until the read is in", async () => {
+      route.dispose();
+      let resolve!: (waits: readonly OpenWait[]) => void;
+      openWaits = new Promise((done) => (resolve = done));
+      route = make();
+      stop("w1", { seenAt: 9_000 });
+      await vi.advanceTimersByTimeAsync(WORKER_WAIT_SETTLE_MS + WORKER_WAIT_PENDING_RECHECK_MS);
+      expect(queued).toHaveLength(0);
+      resolve([
+        {
+          terminalId: "w1",
+          projectId: "proj-1",
+          incarnation: 3,
+          waitingReason: null,
+          seenAt: 4_000,
+          working: true,
+        },
+      ]);
+      await vi.advanceTimersByTimeAsync(WORKER_WAIT_PENDING_RECHECK_MS);
+      expect(queued.map(names)).toEqual([["w1"]]);
+      expect(noticeSince).toEqual([4_000]);
+    });
+
     it("moves a queued stop that became a question to a wait line once the question holds", () => {
       stop("w1");
       settle();
@@ -796,29 +832,40 @@ describe("WorkerWaitRoute (#18279)", () => {
       listener?.("w2", null, undefined, true);
       expect(queued[1].wake.beforeType()).toBe(true);
       expect(queued[1].wake.workerWaits?.agents.map((agent) => agent.terminalId)).toEqual(["w3"]);
-
-      // A question committed after its agent ended is nobody's to wait on, until the pane stirs.
-      ask("w2", "q-5");
-      vi.advanceTimersByTime(0);
-      expect(queued).toHaveLength(2);
-      work("w2", 9_900);
-      ask("w2", "q-6");
-      vi.advanceTimersByTime(0);
-      expect(queued.slice(2).map(names)).toEqual([["w2"]]);
     });
 
-    it("offers a question nobody heard later while its asker works on, not once it stopped and worked again", () => {
-      ask("w1", "q-1");
-      ask("w2", "q-2");
+    it("offers a question nobody heard later only while Decisions still lists it open", () => {
+      const open = new Set(["q-1"]);
+      const listed = (questionId: string) => () => open.has(questionId);
+      ask("w1", "q-1", { stillOpen: listed("q-1") });
+      ask("w2", "q-2", { stillOpen: listed("q-2") });
+      ask("w3", "q-3", { stillOpen: () => undefined });
       vi.advanceTimersByTime(0);
-      // w1 carries on working; w2 stops, then works again, as when its answer is typed in.
+      expect(queued).toHaveLength(0);
+      // Its asker working on or stopping says nothing of the question; Decisions does.
       work("w1", 9_600);
       stop("w2");
-      work("w2", 9_700);
+      vi.advanceTimersByTime(WORKER_ASK_LISTED_MS);
       receivers.set("proj-1", lane("proj-1", 0));
       listener?.("lead-pane", null);
       vi.advanceTimersByTime(0);
+      expect(queued.map(names)).toEqual([["w1", "w3"]]);
+    });
+
+    it("tells a question at once though Decisions hasn't listed it yet, and drops a queued one closed since", () => {
+      receivers.set("proj-1", lane("proj-1", 0));
+      let open = false;
+      ask("w1", "q-1", { stillOpen: () => open });
+      vi.advanceTimersByTime(0);
       expect(queued.map(names)).toEqual([["w1"]]);
+      open = true;
+      vi.advanceTimersByTime(WORKER_ASK_LISTED_MS);
+      expect(queued[0].wake.recheck()).toEqual({ kind: "ready" });
+      // Answered while its line waited on a busy receiver.
+      open = false;
+      expect(queued[0].wake.beforeType()).toBe(false);
+      vi.advanceTimersByTime(WORKER_WAIT_RETRY_MS);
+      expect(queued).toHaveLength(1);
     });
 
     it("tells a question asked while nobody heard its project to the next Assistant, not after its run ended", () => {

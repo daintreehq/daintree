@@ -33,6 +33,8 @@ export const WORKER_WAIT_ATTEMPTS_MAX = 3;
 export const WORKER_WAIT_PENDING_MAX_MS = 10 * 60_000;
 /** Waits remembered at once; past this the oldest not on a line is forgotten. */
 const EPISODES_MAX = 512;
+/** How long after a question is asked Decisions may not list it yet: only past this does an unlisted one count as closed. */
+export const WORKER_ASK_LISTED_MS = 10_000;
 
 /** What a worker's wait is told for: an approval, a question, or a stop on an error (#18343). */
 const WORKER_REASONS: ReadonlySet<string> = new Set([
@@ -81,6 +83,8 @@ export interface WorkerAsk {
   projectId: string;
   launchGeneration: number;
   askedAt: number;
+  /** Whether Decisions still lists it open for its pane; undefined while it can't say. */
+  stillOpen?: () => boolean | undefined;
 }
 
 export interface WorkerWaitRouteDeps {
@@ -178,11 +182,8 @@ interface Episode {
   told: "none" | "queued" | "typing" | "done";
   /** No Assistant heard its project when it was due: the next one seen starting looks again. */
   unreceived?: true;
-  /**
-   * A question's asker stopped since it asked: its working again means the
-   * answer was typed in, or it moved on, so the question is no longer told.
-   */
-  askerStopped?: true;
+  /** For a question asked: whether Decisions still lists it open. */
+  stillOpen?: () => boolean | undefined;
   /** Lines it was offered on that didn't reach their receiver. */
   attempts: number;
   /** Receivers whose notices the person stopped since it turned actionable: never offered it again. */
@@ -284,8 +285,6 @@ export class WorkerWaitRoute {
   private readonly episodes = new Map<string, Episode>();
   /** When each worker was last seen starting to work: the turn a stop ends. */
   private readonly workingSince = new Map<string, number>();
-  /** Panes whose agent exited or went to the trash, until they stir again: a question committed late is theirs. */
-  private readonly ended = new Map<string, true>();
   /** While the first read of open waits runs: every terminal heard meanwhile, which it skips. */
   private seeding: Set<string> | null = null;
   private timer: ReturnType<typeof setTimeout> | null = null;
@@ -311,7 +310,6 @@ export class WorkerWaitRoute {
     this.timer = null;
     this.episodes.clear();
     this.workingSince.clear();
-    this.ended.clear();
     this.seeding = null;
   }
 
@@ -399,25 +397,19 @@ export class WorkerWaitRoute {
       this.hear(terminalId, project, "lane", heard);
       return;
     }
-    if (ended === true) keepNewest(this.ended, terminalId, true);
-    else this.ended.delete(terminalId);
     if (heard === null) {
       if (workingAt !== undefined) keepNewest(this.workingSince, terminalId, workingAt);
       let dropped = this.episodes.delete(terminalId);
-      // A question stays to be told while its run lives and hasn't worked again after stopping:
-      // an answer is typed into a stopped pane, so that is the answer, or the run moved on.
-      for (const [key, episode] of this.episodes) {
-        if (episode.source !== "ask" || episode.terminalId !== terminalId) continue;
-        if (ended !== true && (workingAt === undefined || episode.askerStopped !== true)) continue;
-        this.episodes.delete(key);
-        dropped = true;
+      // A question stays to be told while the run that asked it lives, working or not.
+      if (ended === true) {
+        for (const [key, episode] of this.episodes) {
+          if (episode.source !== "ask" || episode.terminalId !== terminalId) continue;
+          this.episodes.delete(key);
+          dropped = true;
+        }
       }
       if (dropped) this.schedule();
       return;
-    }
-    for (const episode of this.episodes.values()) {
-      if (episode.source === "ask" && episode.terminalId === terminalId)
-        episode.askerStopped = true;
     }
     if (heard.projectId === null) return;
     this.hear(terminalId, heard.projectId, "worker", heard);
@@ -493,8 +485,6 @@ export class WorkerWaitRoute {
   /** A question a worker asked the person: told to whoever hears its project now, alongside the person. */
   private onAsk(ask: WorkerAsk): void {
     if (this.disposed || this.deps.isAssistantTerminal(ask.terminalId)) return;
-    // Committed after its agent exited or its pane went to the trash: nobody is there to wait on it.
-    if (this.ended.has(ask.terminalId)) return;
     const key = `ask\u0000${ask.questionId}`;
     if (this.episodes.has(key)) return;
     this.remember({
@@ -518,6 +508,7 @@ export class WorkerWaitRoute {
       told: "none",
       attempts: 0,
       stoppedBy: new Set(),
+      ...(ask.stillOpen !== undefined ? { stillOpen: ask.stillOpen } : {}),
     });
     this.schedule();
   }
@@ -547,11 +538,19 @@ export class WorkerWaitRoute {
 
   /**
    * Still the wait it was: nothing replaced it, its pane runs the same launch,
-   * and a project lane's own is still a running lane's.
+   * a project lane's own is still a running lane's, and a question asked is
+   * still open once Decisions has had time to list it.
    */
   private open(episode: Episode): boolean {
     if (this.episodes.get(episode.key) !== episode) return false;
     if (episode.source === "lane" && this.deps.laneOf(episode.terminalId) === null) return false;
+    if (
+      episode.source === "ask" &&
+      this.deps.now() - (episode.actionableAt ?? 0) >= WORKER_ASK_LISTED_MS &&
+      episode.stillOpen?.() === false
+    ) {
+      return false;
+    }
     const generation = this.deps.liveGeneration(episode.terminalId);
     return (
       generation !== null &&
@@ -605,10 +604,22 @@ export class WorkerWaitRoute {
       if (episode.dueAt === null || episode.dueAt > now) continue;
       episode.dueAt = null;
       const signal = signalOf(episode);
-      if (episode.told !== "none" || signal === null || !this.open(episode)) continue;
+      if (episode.told !== "none" || signal === null) continue;
+      if (!this.open(episode)) {
+        // A question answered, withdrawn or gone with its run has nothing left to tell.
+        if (episode.source === "ask" && this.episodes.get(episode.key) === episode) {
+          this.episodes.delete(episode.key);
+        }
+        continue;
+      }
       // Whatever brought it here, a catch-up or a retry, what it is now holds its settle first.
       if (episode.settleAt !== undefined && episode.settleAt > now) {
         episode.dueAt = episode.settleAt;
+        continue;
+      }
+      // A turn whose start the first read may still name waits for it, so its notice counts.
+      if (signal === "finish" && episode.turn?.startedAt === null && this.seeding !== null) {
+        episode.dueAt = now + WORKER_WAIT_PENDING_RECHECK_MS;
         continue;
       }
       const generation = this.deps.liveGeneration(episode.terminalId);
@@ -745,7 +756,8 @@ export class WorkerWaitRoute {
         episode.dueAt = null;
         continue;
       }
-      if (as !== signal) {
+      // Something else now, or something else and back since it was queued: it holds that settle.
+      if (as !== signal || (episode.settleAt !== undefined && episode.settleAt > now)) {
         episode.told = "none";
         episode.dueAt = Math.max(now, episode.settleAt ?? now);
         moved = true;

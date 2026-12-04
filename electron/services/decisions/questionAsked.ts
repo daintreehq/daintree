@@ -10,7 +10,15 @@ export interface QuestionAsked {
   projectId: string;
   /** The PTY launch that asked. */
   launchGeneration: number;
+  /** The agent run inside it that asked, as Decisions recorded it. */
+  agentIncarnation: string;
   askedAt: number;
+  /**
+   * Whether Decisions still lists it open for its pane, read when asked;
+   * undefined while Decisions can't say. A question just committed may not
+   * be listed yet.
+   */
+  stillOpen?: () => boolean | undefined;
 }
 
 export type QuestionAskedListener = (asked: QuestionAsked) => void;

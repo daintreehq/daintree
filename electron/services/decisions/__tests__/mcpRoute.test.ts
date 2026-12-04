@@ -106,6 +106,7 @@ import type { RelayFetch } from "../relayCheck.js";
 import { DecisionsAttachments, type QuestionAttachments } from "../attachmentSpool.js";
 import { DESIGN_REVIEW_FINAL_GATE_ID, createTrustedPolicy } from "../workflowGates.js";
 import { defaultDecisionsSettings } from "../decisionsSettings.js";
+import { onQuestionAsked, type QuestionAsked } from "../questionAsked.js";
 
 const API_KEY = "orchestration-api-key";
 const HELP_TOKEN = "help-session-token";
@@ -401,6 +402,9 @@ describe("/mcp/decisions (#16011)", () => {
   let revoked: Set<string>;
   let fetches: number;
   let questions: DecisionsQuestions | null;
+  /** The pane and question each open-check named, and what it answered (#18343). */
+  let openChecks: Array<[string, string]>;
+  let listedOpen: boolean | undefined;
   /** Relay connections a test started, stopped after it. */
   let connections: RelayConnection[];
 
@@ -461,6 +465,10 @@ describe("/mcp/decisions (#16011)", () => {
       },
       hostId: () => HOST_ID,
       getPtyClient: () => ptyClient,
+      questionOpen: (paneId, questionId) => {
+        openChecks.push([paneId, questionId]);
+        return listedOpen;
+      },
       holdListener: async (id, route) => {
         const hold = await service.holdListener(id, route);
         held = hold.port;
@@ -614,6 +622,37 @@ describe("/mcp/decisions (#16011)", () => {
     });
     expect(read.content[0].text).toContain("Use your normal configured behaviour.");
     expect(fetches).toBe(0);
+  });
+
+  it("tells who asked and which run, never what, and reads whether it is still open on demand (#18343)", async () => {
+    openChecks = [];
+    listedOpen = true;
+    const heard: QuestionAsked[] = [];
+    const off = onQuestionAsked((asked) => heard.push(asked));
+    try {
+      await boot(false);
+      add(pane("pane-a"));
+      const port = await openRoute();
+      const asked = await call(port, "pane-token-pane-a", "ask_human", { question: "Which name?" });
+      const questionId = asked.structuredContent.question_id as string;
+      await vi.waitFor(() => expect(heard).toHaveLength(1));
+      expect(heard[0]).toMatchObject({
+        questionId,
+        terminalId: "pane-a",
+        agentIncarnation: "0",
+      });
+      expect(JSON.stringify(heard[0])).not.toContain("Which name?");
+      expect(openChecks).toEqual([]);
+      expect(heard[0].stillOpen?.()).toBe(true);
+      listedOpen = false;
+      expect(heard[0].stillOpen?.()).toBe(false);
+      expect(openChecks).toEqual([
+        ["pane-a", questionId],
+        ["pane-a", questionId],
+      ]);
+    } finally {
+      off();
+    }
   });
 
   // Daintree takes the relay's thread events (#16231), so `get_decision` returns the library's thread.

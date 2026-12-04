@@ -23,6 +23,14 @@ const queued = vi.hoisted(
     }>
 );
 const generations = vi.hoisted(() => new Map<string, number>());
+/** What the PTY host says of each pane, for a question's asker (#18343). */
+const terminalInfo = vi.hoisted(
+  () =>
+    new Map<
+      string,
+      { isExited?: boolean; isTrashed?: boolean; hasPty?: boolean; agentIncarnation?: number }
+    >()
+);
 /** Who hears help sessions end, and what the MCP server was asked for this machine's own calls. */
 const ended = vi.hoisted(
   () =>
@@ -104,12 +112,17 @@ const globalAssistant = vi.hoisted(() => ({
   /** The session that coordinates (#18143). */
   coordinator: 0,
   standDown: new Set<(sessionId: string) => void>(),
+  coordinatorChanged: new Set<() => void>(),
 }));
 vi.mock("../../../services/globalAssistant.js", () => ({
   globalAssistantCoordinatorSlot: () => globalAssistant.coordinator,
   onGlobalAssistantStandDown: (listener: (sessionId: string) => void) => {
     globalAssistant.standDown.add(listener);
     return () => globalAssistant.standDown.delete(listener);
+  },
+  onGlobalAssistantCoordinatorChanged: (listener: () => void) => {
+    globalAssistant.coordinatorChanged.add(listener);
+    return () => globalAssistant.coordinatorChanged.delete(listener);
   },
   peekGlobalAssistantService: () =>
     globalAssistant.views && {
@@ -130,7 +143,10 @@ vi.mock("../../../services/ProjectStore.js", () => ({
 }));
 vi.mock("../../../utils/machineName.js", () => ({ machineDisplayName: () => "greg-mbp" }));
 vi.mock("../../../window/serviceRefs.js", () => ({
-  getPtyClient: () => ({ getLiveGeneration: (id: string) => generations.get(id) ?? null }),
+  getPtyClient: () => ({
+    getLiveGeneration: (id: string) => generations.get(id) ?? null,
+    getTerminalAsync: async (id: string) => terminalInfo.get(id) ?? null,
+  }),
 }));
 /** Each window's current app view, by id, and how its window stands (#18197). */
 const onScreen = vi.hoisted(() => new Map<number, { visible: boolean; minimized: boolean }>());
@@ -196,6 +212,7 @@ import { GLOBAL_ASSISTANT_ID } from "../../../../shared/config/globalAssistant.j
 import type { HostCallRuntime, ObservedHost } from "../HostCallRuntime.js";
 import type { HostControlLinkClient } from "../HostControlLinkClient.js";
 import {
+  askerStillThere,
   assistantsUseHost,
   installHostControl,
   installHostControlLinkClient,
@@ -455,6 +472,41 @@ describe("installHostControl (#13493)", () => {
     off();
     expect(mcp.readers).toHaveLength(2);
     expect(mcp.readers[1]).toBeNull();
+  });
+
+  it("looks again for whoever hears a project on every coordinator change while the route runs (#18343)", async () => {
+    globalAssistant.coordinatorChanged.clear();
+    const off = installHostControl({ observeHosts: () => [], isHostControlEnabled: () => false });
+    await vi.waitFor(() => expect(globalAssistant.coordinatorChanged.size).toBe(1));
+    off();
+    expect(globalAssistant.coordinatorChanged.size).toBe(0);
+  });
+
+  it("routes a question only while the run that asked still holds its pane (#18343)", async () => {
+    const asked = (terminalId: string) => ({
+      questionId: "q-1",
+      terminalId,
+      projectId: "proj-1",
+      launchGeneration: 1,
+      agentIncarnation: "2",
+      askedAt: 0,
+    });
+    terminalInfo.clear();
+    terminalInfo.set("same", { hasPty: true, agentIncarnation: 2 });
+    terminalInfo.set("unknown-run", { hasPty: true });
+    terminalInfo.set("next-run", { hasPty: true, agentIncarnation: 3 });
+    terminalInfo.set("exited", { hasPty: true, isExited: true, agentIncarnation: 2 });
+    terminalInfo.set("trashed", { hasPty: true, isTrashed: true, agentIncarnation: 2 });
+    terminalInfo.set("no-pty", { hasPty: false, agentIncarnation: 2 });
+    const verdicts = await Promise.all(
+      ["same", "unknown-run", "next-run", "exited", "trashed", "no-pty", "gone"].map(
+        async (id) => [id, await askerStillThere(asked(id))] as const
+      )
+    );
+    expect(verdicts.filter(([, there]) => there).map(([id]) => id)).toEqual([
+      "same",
+      "unknown-run",
+    ]);
   });
 
   it("lets only the global session that coordinates act, under the work's conversation (#18143)", async () => {

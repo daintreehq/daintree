@@ -6,6 +6,7 @@ const asked = (questionId: string): QuestionAsked => ({
   terminalId: "w1",
   projectId: "proj-1",
   launchGeneration: 3,
+  agentIncarnation: "1",
   askedAt: 1_000,
 });
 
