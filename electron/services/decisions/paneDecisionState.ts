@@ -305,6 +305,7 @@ export class PaneDecisionStates {
   private questions: ReadonlyMap<string, number> = new Map();
   private revision = 0;
   private readonly memo: PaneContributionMemo = new WeakMap();
+  private read = false;
 
   constructor(
     private readonly publish: PaneDecisionStatePublisher,
@@ -314,6 +315,14 @@ export class PaneDecisionStates {
 
   get(terminalId: string): PaneDecisionState | null {
     return this.panes.get(terminalId)?.state ?? null;
+  }
+
+  /** Whether a pane lists the question open (#18343); undefined until the rows are read again after a clear. */
+  listsOpen(terminalId: string, questionId: string): boolean | undefined {
+    if (!this.read) return undefined;
+    return (
+      this.get(terminalId)?.openQuestions.some((open) => open.questionId === questionId) ?? false
+    );
   }
 
   /**
@@ -329,6 +338,7 @@ export class PaneDecisionStates {
     questions: ReadonlyMap<string, number> = new Map(),
     closings: PendingClosings = new Map()
   ): void {
+    this.read = true;
     this.questions = questions;
     const next = projectPaneDecisionStates(rows, handled, closings, this.memo);
     for (const [terminalId, held] of [...this.panes]) {
@@ -354,6 +364,7 @@ export class PaneDecisionStates {
   clear(notify: boolean): void {
     const held = [...this.panes];
     this.panes.clear();
+    this.read = false;
     this.questions = new Map();
     // Whatever happens to the views, no run keeps a count once the panes go.
     this.sendAttention();

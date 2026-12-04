@@ -1050,6 +1050,21 @@ describe("PaneDecisionStates", () => {
     expect(after.pushes.map(({ state }) => state.revision)).toEqual([5_000]);
   });
 
+  it("says whether a pane lists a question open only once it has read the rows since a clear (#18343)", () => {
+    const states = new PaneDecisionStates(() => {});
+    expect(states.listsOpen("pane-a", qid(1))).toBeUndefined();
+
+    states.replace([row(1), row(2, { local_status: "expired" })]);
+    expect(states.listsOpen("pane-a", qid(1))).toBe(true);
+    expect(states.listsOpen("pane-a", qid(2))).toBe(false);
+    expect(states.listsOpen("pane-b", qid(1))).toBe(false);
+
+    states.clear(false);
+    expect(states.listsOpen("pane-a", qid(1))).toBeUndefined();
+    states.replace([]);
+    expect(states.listsOpen("pane-a", qid(1))).toBe(false);
+  });
+
   it("keeps its own state when a push throws", () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     const states = new PaneDecisionStates(() => {

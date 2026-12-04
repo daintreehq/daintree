@@ -28,7 +28,13 @@ const terminalInfo = vi.hoisted(
   () =>
     new Map<
       string,
-      { isExited?: boolean; isTrashed?: boolean; hasPty?: boolean; agentIncarnation?: number }
+      {
+        isExited?: boolean;
+        isTrashed?: boolean;
+        hasPty?: boolean;
+        agentIncarnation?: number;
+        agentState?: string;
+      }
     >()
 );
 /** Who hears help sessions end, and what the MCP server was asked for this machine's own calls. */
@@ -498,10 +504,19 @@ describe("installHostControl (#13493)", () => {
     terminalInfo.set("exited", { hasPty: true, isExited: true, agentIncarnation: 2 });
     terminalInfo.set("trashed", { hasPty: true, isTrashed: true, agentIncarnation: 2 });
     terminalInfo.set("no-pty", { hasPty: false, agentIncarnation: 2 });
+    // The CLI quit back to its shell: the pane lives on, its run doesn't.
+    terminalInfo.set("back-to-shell", { hasPty: true, agentState: "exited", agentIncarnation: 2 });
     const verdicts = await Promise.all(
-      ["same", "unknown-run", "next-run", "exited", "trashed", "no-pty", "gone"].map(
-        async (id) => [id, await askerStillThere(asked(id))] as const
-      )
+      [
+        "same",
+        "unknown-run",
+        "next-run",
+        "exited",
+        "trashed",
+        "no-pty",
+        "back-to-shell",
+        "gone",
+      ].map(async (id) => [id, await askerStillThere(asked(id))] as const)
     );
     expect(verdicts.filter(([, there]) => there).map(([id]) => id)).toEqual([
       "same",

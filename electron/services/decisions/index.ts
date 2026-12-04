@@ -844,12 +844,10 @@ function mcpRouteSources(running: () => DecisionsService | null): DecisionsMcpRo
       return projectStore.getProjectById(projectId)?.name ?? null;
     },
     machineName: () => hostname(),
-    // A pane with no state left has no question open.
     questionOpen: (paneId, questionId) => {
       const service = running();
       if (service === null) return undefined;
-      const pane = service.getPaneState(paneId);
-      return pane?.openQuestions.some((question) => question.questionId === questionId) ?? false;
+      return service.questionListedOpen(paneId, questionId);
     },
     holdListener: async (id, route) => {
       // With the MCP server off nothing else loads its module, and the route

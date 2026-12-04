@@ -992,7 +992,13 @@ function installWorkerWaitRoute(runtime: HostCallRuntime): { dispose(): void } {
  */
 export async function askerStillThere(asked: QuestionAsked): Promise<boolean> {
   const info = await getPtyClient()?.getTerminalAsync(asked.terminalId);
-  if (info == null || info.isExited === true || info.isTrashed === true || info.hasPty === false) {
+  if (
+    info == null ||
+    info.isExited === true ||
+    info.isTrashed === true ||
+    info.hasPty === false ||
+    info.agentState === "exited"
+  ) {
     return false;
   }
   return (
