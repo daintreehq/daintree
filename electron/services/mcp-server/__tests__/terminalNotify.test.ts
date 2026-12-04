@@ -453,7 +453,7 @@ describe("TerminalNotifyService", () => {
       await vi.advanceTimersByTimeAsync(100);
       h.handbackObserved("t-a", "tok-1", "done");
       expect(h.service.coversStop("t-a", turnAt, undefined, true)).toBe("pending");
-      await vi.advanceTimersByTimeAsync(NOTIFY_COALESCE_MS + 100);
+      await flushNotice();
       expect(h.client.submitted).toHaveLength(1);
       // The stop comes after the marker it already reported.
       h.settle("t-a");

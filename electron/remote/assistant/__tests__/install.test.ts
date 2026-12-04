@@ -166,6 +166,7 @@ vi.mock("../../../services/McpServerService.js", () => ({
       mcp.retired.push([senderId, helpSessionId]),
     releaseRelayAdoptions: (senderId: string, helpSessionId: string) =>
       mcp.released.push([senderId, helpSessionId]),
+    setSignalReceiverReader: () => {},
   },
 }));
 vi.mock("../../../services/mcp-server/hostControlTools.js", async (importOriginal) => {

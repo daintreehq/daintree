@@ -359,9 +359,7 @@ export interface SessionServerDeps extends OwnedMainExecutors {
    * undefined for a pane that isn't one, null when no Assistant runs to hear
    * it. Absent, status reads leave it out.
    */
-  signalReceiverOf?(
-    terminalId: string
-  ): import("../../../shared/types/terminalStatus.js").TerminalSignalReceiver | null | undefined;
+  signalReceiverOf?(terminalId: string): string | null | undefined;
   workerSteerQueue?: Pick<
     import("../assistants/WorkerSteerQueue.js").WorkerSteerQueue,
     "status" | "cancel"

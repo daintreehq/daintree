@@ -13,7 +13,6 @@ import {
 import {
   VIEWLESS_STATUS_UNAVAILABLE_FIELDS,
   type TerminalInputLine,
-  type TerminalSignalReceiver,
   type TerminalStatusEntry,
   type TerminalStatusResult,
 } from "../../../shared/types/terminalStatus.js";
@@ -94,7 +93,7 @@ const MAX_SUBMISSION_TOKEN_LENGTH = 128;
  */
 export function withSignalReceivers(
   result: Record<string, unknown>,
-  receiverOf: ((terminalId: string) => TerminalSignalReceiver | null | undefined) | undefined
+  receiverOf: ((terminalId: string) => string | null | undefined) | undefined
 ): Record<string, unknown> {
   const terminals = result.terminals;
   if (receiverOf === undefined || !Array.isArray(terminals)) return result;
@@ -107,7 +106,7 @@ export function withSignalReceivers(
     const receiver = receiverOf(entry.terminalId);
     if (receiver === undefined) return row;
     added = true;
-    return { ...entry, signalReceiver: receiver };
+    return { ...entry, heardBy: receiver };
   });
   return added ? { ...result, terminals: rows } : result;
 }

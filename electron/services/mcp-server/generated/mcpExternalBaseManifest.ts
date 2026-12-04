@@ -1962,33 +1962,9 @@ export const MCP_EXTERNAL_BASE_MANIFEST: readonly ActionManifestEntry[] = [
                 required: ["token", "phase"],
                 additionalProperties: false,
               },
-              signalReceiver: {
-                description:
-                  "Assistant that hears this worker's waits, stops and asks unasked: a project lane, else the global one; null if none runs.",
-                anyOf: [
-                  {
-                    type: "object",
-                    properties: {
-                      scope: {
-                        type: "string",
-                        enum: ["project", "global"],
-                      },
-                      lane: {
-                        type: "integer",
-                        minimum: 0,
-                        maximum: 9007199254740991,
-                      },
-                      terminalId: {
-                        type: "string",
-                      },
-                    },
-                    required: ["scope"],
-                    additionalProperties: false,
-                  },
-                  {
-                    type: "null",
-                  },
-                ],
+              heardBy: {
+                description: "Who hears it unasked: lane terminalId, `global` or null.",
+                type: ["string", "null"],
               },
               error: {
                 description:

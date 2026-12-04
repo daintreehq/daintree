@@ -1346,15 +1346,13 @@ describe("withSignalReceivers (#18343)", () => {
       ]),
       (terminalId) =>
         terminalId === "w1"
-          ? { scope: "project", lane: 0, terminalId: "lane" }
+          ? "lane"
           : terminalId === "w2" || terminalId === "shell" || terminalId === "gone"
             ? null
             : undefined
     );
-    expect(
-      (read.terminals as Array<Record<string, unknown>>).map((row) => row.signalReceiver)
-    ).toEqual([
-      { scope: "project", lane: 0, terminalId: "lane" },
+    expect((read.terminals as Array<Record<string, unknown>>).map((row) => row.heardBy)).toEqual([
+      "lane",
       null,
       undefined,
       undefined,

@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type Database from "better-sqlite3";
 import type { HostProjectSummary } from "../../../shared/types/ipc/remoteHosts.js";
-import type { TerminalSignalReceiver } from "../../../shared/types/terminalStatus.js";
+import { HEARD_BY_GLOBAL } from "../../../shared/types/terminalStatus.js";
 import { LOCAL_HOST_ID, type HostId } from "../../../shared/types/remoteHosts.js";
 import { isRemoteEndpointHandle, NO_VIEW_HANDLE } from "../../ipc/endpoint.js";
 import { getLocalAgentDirectory } from "../../services/assistants/localAgentDirectory.js";
@@ -960,7 +960,7 @@ function installWorkerWaitRoute(runtime: HostCallRuntime): { dispose(): void } {
  * read: its project's lowest running lane, else the global coordinator, else
  * null. Undefined for a pane that isn't a live worker here.
  */
-function signalReceiverOf(terminalId: string): TerminalSignalReceiver | null | undefined {
+function signalReceiverOf(terminalId: string): string | null | undefined {
   const pty = getPtyClient();
   if (pty === null || pty.getLiveGeneration(terminalId) === null) {
     return undefined;
@@ -971,6 +971,6 @@ function signalReceiverOf(terminalId: string): TerminalSignalReceiver | null | u
   const projectId = pty.getTerminalProjectId(terminalId);
   if (projectId === null) return undefined;
   const lane = projectReceiver(projectId);
-  if (lane !== null) return { scope: "project", lane: lane.slot, terminalId: lane.terminalId };
-  return globalReceiver() !== null ? { scope: "global" } : null;
+  if (lane !== null) return lane.terminalId;
+  return globalReceiver() !== null ? HEARD_BY_GLOBAL : null;
 }

@@ -191,17 +191,17 @@ export interface TerminalStatusEntry {
   submission?: TerminalSubmissionRecord;
   /**
    * The Assistant that hears this worker's waits, its stops and its questions
-   * to the person unasked (#18343), as main reads it now: the project's
-   * lowest running lane, else the global coordinator; null when none runs.
-   * Absent where it isn't read, such as an Assistant's own pane.
+   * to the person unasked (#18343), as main reads it now: the terminal id of
+   * the project's lowest running lane, else {@link HEARD_BY_GLOBAL} for the
+   * global coordinator; null when none runs. Absent where it isn't read, such
+   * as an Assistant's own pane.
    */
-  signalReceiver?: TerminalSignalReceiver | null;
+  heardBy?: string | null;
   error?: string;
 }
 
-/** Who hears a worker unasked: a project lane by its slot and pane, or the global coordinator. */
-export type TerminalSignalReceiver =
-  { scope: "project"; lane: number; terminalId: string } | { scope: "global" };
+/** `heardBy` naming the global coordinator, where a project lane is named by its terminal id. */
+export const HEARD_BY_GLOBAL = "global";
 
 /**
  * One terminal's `lastOutputChangeAt` as read for the renderer's

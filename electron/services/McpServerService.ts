@@ -97,7 +97,6 @@ import { ReplyWaiterService } from "./mcp-server/replyWaiter.js";
 import { createApprovalWake } from "./mcp-server/approvalWake.js";
 import type { AssistantApproval } from "./mcp-server/noticeFormat.js";
 import type { PaneNotifyState } from "../../shared/types/terminalNotify.js";
-import type { TerminalSignalReceiver } from "../../shared/types/terminalStatus.js";
 import { broadcastToProjectRenderers } from "../ipc/utils.js";
 import { cleanupResourceSubscriptions } from "./mcp-server/sessionServer.js";
 import { HttpLifecycle, sendToPinnedView } from "./mcp-server/httpLifecycle.js";
@@ -256,8 +255,7 @@ export class McpServerService {
   /** Prompts the global Assistant held for a busy worker's next prompt (#16187), on its notice line. */
   private readonly workerSteerQueue: WorkerSteerQueue;
   /** Who hears a worker unasked (#18343), from the standing route while it runs. */
-  private signalReceiverReader:
-    ((terminalId: string) => TerminalSignalReceiver | null | undefined) | null = null;
+  private signalReceiverReader: ((terminalId: string) => string | null | undefined) | null = null;
   /** Sends to a caller's own worker that name `whenBusy` (#18172), held on the queue above. */
   private readonly ownedSend: OwnedWorkerSend = liveOwnedWorkerSend({
     pty: () => getPtyClient(),
@@ -904,7 +902,7 @@ export class McpServerService {
 
   /** The standing route's answer to who hears a worker unasked (#18343); null while none runs. */
   setSignalReceiverReader(
-    reader: ((terminalId: string) => TerminalSignalReceiver | null | undefined) | null
+    reader: ((terminalId: string) => string | null | undefined) | null
   ): void {
     this.signalReceiverReader = reader;
   }
