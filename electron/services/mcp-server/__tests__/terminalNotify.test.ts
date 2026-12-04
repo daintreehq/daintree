@@ -428,6 +428,38 @@ describe("TerminalNotifyService", () => {
       expect(h.service.stoppedSince(OWN, Date.now() + 1)).toBe(false);
     });
 
+    it("tells a turn's end it reported at whatever stop, counted from the turn's start (#18343)", async () => {
+      const h = setup();
+      await h.service.whenIdle(PANE, { terminalId: "t-a" });
+      const turnAt = Date.now();
+      await vi.advanceTimersByTimeAsync(1_000);
+      h.settle("t-a", { state: "completed", waitingReason: undefined });
+      expect(h.service.coversStop("t-a", turnAt, OWN, true)).toBe("pending-here");
+      expect(h.service.coversStop("t-a", turnAt, undefined, true)).toBe("pending");
+      await vi.advanceTimersByTimeAsync(NOTIFY_TARGET_SETTLE_MS);
+      await flushNotice();
+      expect(h.client.submitted).toHaveLength(1);
+      expect(h.service.coversStop("t-a", turnAt, undefined, true)).toBe("told");
+      // As a wait it reported nothing; a turn begun after it is another turn.
+      expect(h.service.coversStop("t-a", turnAt)).toBeNull();
+      expect(h.service.coversStop("t-a", Date.now() + 1, undefined, true)).toBeNull();
+    });
+
+    it("tells a turn's end by the handback that fired while the turn still worked (#18343)", async () => {
+      const h = setup();
+      const pending = await h.service.prepareSend(PANE, "t-a");
+      pending.complete({ submissionToken: "tok-1" });
+      const turnAt = Date.now();
+      await vi.advanceTimersByTimeAsync(100);
+      h.handbackObserved("t-a", "tok-1", "done");
+      expect(h.service.coversStop("t-a", turnAt, undefined, true)).toBe("pending");
+      await vi.advanceTimersByTimeAsync(NOTIFY_COALESCE_MS + 100);
+      expect(h.client.submitted).toHaveLength(1);
+      // The stop comes after the marker it already reported.
+      h.settle("t-a");
+      expect(h.service.coversStop("t-a", turnAt, undefined, true)).toBe("told");
+    });
+
     it("may tell a wait while its send's write is unconfirmed", async () => {
       const h = setup();
       const pending = await h.service.prepareSend(PANE, "t-a");

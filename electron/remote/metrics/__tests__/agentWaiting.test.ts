@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { DaintreeEventMap } from "../../../services/events.js";
-import { agentWaitingOf, type WaitingTerminalFacts } from "../agentWaiting.js";
+import { agentTurnEndOf, agentWaitingOf, type WaitingTerminalFacts } from "../agentWaiting.js";
 import { AgentWaitingPayloadSchema } from "../linkMethods.js";
 
 type StateChange = DaintreeEventMap["agent:state-changed"];
@@ -100,5 +100,29 @@ describe("an agent's wait on the wire (#18170)", () => {
       AgentWaitingPayloadSchema.parse(payload({ approvalKind: "tool" })).approvalKind
     ).toBeUndefined();
     expect(AgentWaitingPayloadSchema.parse(payload({}))).not.toHaveProperty("approvalKind");
+  });
+});
+
+describe("agentTurnEndOf (#18343)", () => {
+  it("reads a turn that ended idle or completed as observations with no reason", () => {
+    expect(agentTurnEndOf(change({ state: "completed", agentIncarnation: 2 }), facts)).toEqual({
+      terminalId: "t1",
+      projectId: "p1",
+      worktreeId: "/work/launched",
+      incarnation: 4,
+      agentIncarnation: 2,
+      waitingReason: null,
+      refined: false,
+      seenAt: 1_000,
+      stoppedAs: "completed",
+    });
+    expect(agentTurnEndOf(change({ state: "idle" }), facts)).toMatchObject({ stoppedAs: "idle" });
+  });
+
+  it("reads nothing of a wait, a pane that was never working, or a terminal being ended", () => {
+    expect(agentTurnEndOf(change(), facts)).toBeNull();
+    expect(agentTurnEndOf(change({ state: "idle", previousState: "waiting" }), facts)).toBeNull();
+    expect(agentTurnEndOf(change({ state: "completed", terminalClosing: true }), facts)).toBeNull();
+    expect(agentTurnEndOf(change({ state: "working", previousState: "idle" }), facts)).toBeNull();
   });
 });

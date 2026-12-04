@@ -513,13 +513,13 @@ export class WorkerWaitRoute {
         (generation === null || !this.deps.launchedByAssistant(episode.terminalId, generation))
       ) {
         // A worker the person started tells nobody when it stops: that would cost a lane a turn each time.
-        episode.told = "done";
+        this.close(episode, signal);
         continue;
       }
       const run = this.receiverOf(episode);
       if (run === null || run.terminalId === episode.terminalId) {
         if (catchesUp(signal)) episode.unreceived = true;
-        else episode.told = "done";
+        else this.close(episode, signal);
         continue;
       }
       const key = runKey(run);
@@ -528,7 +528,7 @@ export class WorkerWaitRoute {
       if (episode.stoppedBy.has(key) || this.deps.receiverStopped(run, since)) {
         episode.stoppedBy.add(key);
         if (catchesUp(signal)) episode.unreceived = true;
-        else episode.told = "done";
+        else this.close(episode, signal);
         continue;
       }
       if (episode.failedTo?.key === key && now < episode.failedTo.retryAt) {
@@ -537,7 +537,7 @@ export class WorkerWaitRoute {
       }
       const { notice, watch } = this.coverage(episode, signal, run, now);
       if (notice === "told" || watch === "told") {
-        episode.told = "done";
+        this.close(episode, signal);
         continue;
       }
       // A line in the receiver's own pane reaches it whenever the route's would, so it waits
@@ -596,11 +596,11 @@ export class WorkerWaitRoute {
         if (outcome.kind === "held") return;
         if (outcome.kind === "unavailable") {
           // Never written, even once typing began (the host refused it at admission).
-          for (const episode of pending) this.release(episode, key);
+          for (const episode of pending) this.release(episode, key, signal);
           this.schedule();
         } else {
           // Delivered, or perhaps written: never told twice.
-          for (const episode of pending) if (episode.told === "typing") episode.told = "done";
+          for (const episode of pending) if (episode.told === "typing") this.close(episode, signal);
         }
         pending = [];
       },
@@ -612,7 +612,7 @@ export class WorkerWaitRoute {
       );
     } catch (error) {
       logger.warn("Couldn't queue a worker wait's notice", { error });
-      for (const episode of pending) this.release(episode, key);
+      for (const episode of pending) this.release(episode, key, signal);
     }
   }
 
@@ -656,7 +656,7 @@ export class WorkerWaitRoute {
       // Told meanwhile by a line the route didn't type: not told twice.
       const { notice, watch } = this.coverage(episode, signal, run, now);
       if (notice === "told" || watch === "told") {
-        episode.told = "done";
+        this.close(episode, signal);
         continue;
       }
       kept.push(episode);
@@ -666,17 +666,33 @@ export class WorkerWaitRoute {
   }
 
   /** A line that never reached its receiver: offered again, to it only after a while, a few times. */
-  private release(episode: Episode, failedTo: string): void {
+  private release(episode: Episode, failedTo: string, signal: WorkerSignal): void {
     if (episode.told !== "queued" && episode.told !== "typing") return;
     episode.attempts += 1;
     if (episode.attempts >= WORKER_WAIT_ATTEMPTS_MAX) {
-      episode.told = "done";
+      this.close(episode, signal);
       return;
     }
     const now = this.deps.now();
     episode.told = "none";
     episode.failedTo = { key: failedTo, retryAt: now + WORKER_WAIT_RETRY_MS };
     if (this.open(episode)) episode.dueAt = now;
+  }
+
+  /**
+   * Nothing more to tell of what it was told as. A turn's end lets go of its
+   * turn instead, so a wait the same stop turns into is still told.
+   */
+  private close(episode: Episode, signal: WorkerSignal): void {
+    if (signal !== "finish") {
+      episode.told = "done";
+      return;
+    }
+    delete episode.turn;
+    delete episode.failedTo;
+    episode.told = "none";
+    episode.attempts = 0;
+    episode.dueAt = null;
   }
 
   /** One timer, to the next wait due; none while nothing is. */

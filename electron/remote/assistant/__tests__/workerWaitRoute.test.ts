@@ -3,7 +3,6 @@ import { GLOBAL_ASSISTANT_ID } from "../../../../shared/config/globalAssistant.j
 import { HOST_WATCH_AGENTS_MAX } from "../../../../shared/types/hostControl.js";
 import type { LaneWake } from "../../../services/mcp-server/terminalNotify.js";
 import { formatWorkerWaitLine } from "../../../services/mcp-server/noticeFormat.js";
-import type { AgentWaitingHeard } from "../../metrics/agentWaiting.js";
 import type { OpenRun } from "../HostCallRuntime.js";
 import {
   WORKER_WAIT_ATTEMPTS_MAX,
@@ -13,7 +12,9 @@ import {
   WORKER_WAIT_SETTLE_MS,
   WorkerWaitRoute,
   type OpenWait,
+  type RouteHeard,
   type WaitCoverage,
+  type WorkerAsk,
 } from "../workerWaitRoute.js";
 
 function lane(projectId: string, slot: number, sessionId = `${projectId}-${slot}`): OpenRun {
@@ -22,7 +23,7 @@ function lane(projectId: string, slot: number, sessionId = `${projectId}-${slot}
 
 const GLOBAL = lane(GLOBAL_ASSISTANT_ID, 0, "global");
 
-function heard(terminalId: string, overrides: Partial<AgentWaitingHeard> = {}): AgentWaitingHeard {
+function heard(terminalId: string, overrides: Partial<RouteHeard> = {}): RouteHeard {
   return {
     source: "event",
     terminalId,
@@ -38,14 +39,21 @@ function heard(terminalId: string, overrides: Partial<AgentWaitingHeard> = {}): 
 }
 
 describe("WorkerWaitRoute (#18279)", () => {
-  let listener: ((terminalId: string, heard: AgentWaitingHeard | null) => void) | null;
+  let listener: ((terminalId: string, heard: RouteHeard | null, workingAt?: number) => void) | null;
+  let askListener: ((ask: WorkerAsk) => void) | null;
   let receivers: Map<string, OpenRun>;
   let globalRun: OpenRun | null;
   let generations: Map<string, number>;
   let assistants: Set<string>;
+  /** Assistant panes that are a project's running lane here, by the project each is. */
+  let lanes: Map<string, string>;
+  /** Workers an Assistant launched. */
+  let launched: Set<string>;
   /** What requested notices say, by terminal, and the `since` each was asked with. */
   let notices: Map<string, WaitCoverage>;
   let noticeSince: number[];
+  /** Whether each notice read asked of a turn's end rather than a wait. */
+  let noticeTurns: boolean[];
   /** What the receiver's watches say, by session and terminal. */
   let watches: Map<string, WaitCoverage>;
   /** Sessions whose panes the person stopped. */
@@ -63,12 +71,22 @@ describe("WorkerWaitRoute (#18279)", () => {
           listener = null;
         };
       },
+      observeAsks: (next) => {
+        askListener = next;
+        return () => {
+          askListener = null;
+        };
+      },
       ...(openWaits !== undefined ? { readOpenWaits: () => openWaits! } : {}),
       isAssistantTerminal: (terminalId) => assistants.has(terminalId),
+      laneOf: (terminalId) => lanes.get(terminalId) ?? null,
       liveGeneration: (terminalId) => generations.get(terminalId) ?? null,
       receiverFor: (projectId) => receivers.get(projectId) ?? globalRun,
-      coveredByNotice: (terminalId, since) => {
+      coordinator: () => globalRun,
+      launchedByAssistant: (terminalId) => launched.has(terminalId),
+      coveredByNotice: (terminalId, since, _receiverPane, turn) => {
         noticeSince.push(since);
+        noticeTurns.push(turn === true);
         return notices.get(terminalId) ?? null;
       },
       coveredByWatch: (run, terminalId) => watches.get(`${run.sessionId}:${terminalId}`) ?? null,
@@ -78,8 +96,22 @@ describe("WorkerWaitRoute (#18279)", () => {
       newId: () => `id-${++ids}`,
     });
 
-  const hear = (terminalId: string, overrides: Partial<AgentWaitingHeard> = {}) =>
+  const hear = (terminalId: string, overrides: Partial<RouteHeard> = {}) =>
     listener?.(terminalId, heard(terminalId, overrides));
+  /** The worker starts a turn at `at`, and ends it as `overrides` say after it. */
+  const work = (terminalId: string, at: number) => listener?.(terminalId, null, at);
+  const stop = (terminalId: string, overrides: Partial<RouteHeard> = {}) =>
+    hear(terminalId, { waitingReason: "prompt", fromWorking: true, seenAt: 9_000, ...overrides });
+  const ask = (terminalId: string, questionId: string, overrides: Partial<WorkerAsk> = {}) =>
+    askListener?.({
+      questionId,
+      terminalId,
+      projectId: "proj-1",
+      launchGeneration: 3,
+      askedAt: 9_500,
+      ...overrides,
+    });
+  const signal = (entry: { wake: LaneWake } | undefined) => entry?.wake.workerWaits?.signal;
   const settle = () => vi.advanceTimersByTime(WORKER_WAIT_SETTLE_MS);
   const names = (entry: { wake: LaneWake } | undefined) =>
     entry?.wake.workerWaits?.agents.map((agent) => agent.terminalId);
@@ -93,12 +125,16 @@ describe("WorkerWaitRoute (#18279)", () => {
     vi.useFakeTimers();
     vi.setSystemTime(10_000);
     listener = null;
+    askListener = null;
     receivers = new Map();
     globalRun = null;
     generations = new Map(Array.from({ length: 12 }, (_, i) => [`w${i + 1}`, 3]));
     assistants = new Set(["lead-pane"]);
+    lanes = new Map();
+    launched = new Set();
     notices = new Map();
     noticeSince = [];
+    noticeTurns = [];
     watches = new Map();
     stopped = new Set();
     queued = [];
@@ -396,5 +432,218 @@ describe("WorkerWaitRoute (#18279)", () => {
     expect(line).toContain("folder-trust prompt");
     expect(line).toContain("Sent unasked");
     expect(line).toContain("terminal.getStatus");
+  });
+  describe("a project lane's own waits (#18343)", () => {
+    beforeEach(() => {
+      assistants.add("lane-2");
+      assistants.add("global-pane");
+      lanes.set("lane-2", "proj-1");
+      generations.set("lane-2", 3);
+      generations.set("global-pane", 3);
+      // The lane would be its own project's receiver: its waits still go above it.
+      receivers.set("proj-1", lane("proj-1", 2));
+    });
+
+    it("tells the coordinator, and only it, of a lane's approval or question", () => {
+      globalRun = GLOBAL;
+      hear("lane-2", { waitingReason: "approval" });
+      settle();
+      expect(queued.map((entry) => entry.lane.helpSessionId)).toEqual(["global"]);
+      expect(signal(queued[0])).toBe("lane");
+      const waits = queued[0].wake.workerWaits!;
+      const line = formatWorkerWaitLine(waits.agents, waits.global, waits.signal);
+      expect(line).toContain("a project Assistant start waiting");
+      expect(line).toContain("host.status on local");
+    });
+
+    it("tells nothing of a lane's error, its plain prompt, or the global Assistant's own wait", () => {
+      globalRun = GLOBAL;
+      hear("lane-2", { waitingReason: "error" });
+      settle();
+      hear("lane-2", { waitingReason: "prompt", fromWorking: true });
+      settle();
+      hear("global-pane", { waitingReason: "question" });
+      settle();
+      expect(queued).toHaveLength(0);
+    });
+
+    it("lets go of a lane's wait once it works again, and holds one until a coordinator runs", () => {
+      globalRun = GLOBAL;
+      hear("lane-2");
+      listener?.("lane-2", null, 9_000);
+      settle();
+      expect(queued).toHaveLength(0);
+
+      globalRun = null;
+      hear("lane-2", { seenAt: 9_500 });
+      settle();
+      expect(queued).toHaveLength(0);
+      globalRun = GLOBAL;
+      listener?.("global-pane", null);
+      vi.advanceTimersByTime(0);
+      expect(queued.map((entry) => entry.lane.helpSessionId)).toEqual(["global"]);
+    });
+
+    it("follows a coordinator hand-over before its line is typed", () => {
+      globalRun = GLOBAL;
+      hear("lane-2");
+      settle();
+      globalRun = lane(GLOBAL_ASSISTANT_ID, 1, "global-1");
+      expect(queued[0].wake.beforeType()).toBe(false);
+      vi.advanceTimersByTime(0);
+      expect(queued.map((entry) => entry.lane.helpSessionId)).toEqual(["global", "global-1"]);
+    });
+  });
+
+  it("tells a worker's stop on an error with its approvals and questions (#18343)", () => {
+    receivers.set("proj-1", lane("proj-1", 0));
+    hear("w1", { waitingReason: "error" });
+    settle();
+    expect(names(queued[0])).toEqual(["w1"]);
+    expect(signal(queued[0])).toBeUndefined();
+    const line = formatWorkerWaitLine(queued[0].wake.workerWaits!.agents);
+    expect(line).toContain("waiting on an error");
+  });
+
+  describe("an Assistant-launched worker's turn end (#18343)", () => {
+    beforeEach(() => {
+      receivers.set("proj-1", lane("proj-1", 0));
+      launched.add("w1");
+    });
+
+    it("tells its project's receiver once the stop holds, counting notices from the turn's start", () => {
+      work("w1", 5_000);
+      stop("w1");
+      vi.advanceTimersByTime(WORKER_WAIT_SETTLE_MS - 1);
+      expect(queued).toHaveLength(0);
+      vi.advanceTimersByTime(1);
+      expect(names(queued[0])).toEqual(["w1"]);
+      expect(signal(queued[0])).toBe("finish");
+      expect(noticeSince).toEqual([5_000]);
+      expect(noticeTurns).toEqual([true]);
+      const waits = queued[0].wake.workerWaits!;
+      expect(formatWorkerWaitLine(waits.agents, waits.global, waits.signal)).toContain(
+        "stopped working and was seen waiting on its prompt"
+      );
+    });
+
+    it("tells a turn that ended idle or completed, saying where it stopped", () => {
+      launched.add("w2");
+      stop("w1", { waitingReason: null, stoppedAs: "idle" });
+      stop("w2", { waitingReason: null, stoppedAs: "completed" });
+      settle();
+      const waits = queued[0].wake.workerWaits!;
+      expect(waits.agents.map((agent) => agent.stoppedAs)).toEqual(["idle", "completed"]);
+      const line = formatWorkerWaitLine(waits.agents, waits.global, waits.signal);
+      expect(line).toContain("stopped working and went idle");
+      expect(line).toContain("2 workers Assistants launched stop");
+    });
+
+    it("tells nothing of a worker the person launched, a pane that opened at its prompt, or work resumed", () => {
+      launched.delete("w1");
+      stop("w1");
+      launched.add("w2");
+      hear("w2", { waitingReason: "prompt" });
+      launched.add("w3");
+      stop("w3");
+      work("w3", 9_100);
+      settle();
+      expect(queued).toHaveLength(0);
+    });
+
+    it("leaves a turn a requested notice told, and holds one it may still tell", () => {
+      launched.add("w2");
+      notices.set("w1", "told");
+      notices.set("w2", "pending-here");
+      stop("w1");
+      stop("w2");
+      settle();
+      expect(queued).toHaveLength(0);
+      notices.set("w2", null);
+      vi.advanceTimersByTime(WORKER_WAIT_PENDING_RECHECK_MS);
+      expect(names(queued[0])).toEqual(["w2"]);
+    });
+
+    it("drops a queued turn end a requested notice told before it was typed", () => {
+      stop("w1");
+      settle();
+      notices.set("w1", "told");
+      expect(queued[0].wake.beforeType()).toBe(false);
+      vi.advanceTimersByTime(WORKER_WAIT_RETRY_MS);
+      expect(queued).toHaveLength(1);
+    });
+
+    it("tells the question a stop becomes as a wait, and a question after a told stop too", () => {
+      stop("w1");
+      hear("w1", { waitingReason: "question", refined: true, seenAt: 9_200 });
+      settle();
+      expect(queued.map(signal)).toEqual([undefined]);
+
+      // A stop told first, then refined into a question without working again.
+      launched.add("w2");
+      stop("w2", { seenAt: 9_300 });
+      settle();
+      typed(queued[1]);
+      hear("w2", { waitingReason: "question", refined: true, seenAt: 9_400 });
+      settle();
+      expect(queued.map(signal)).toEqual([undefined, "finish", undefined]);
+      expect(names(queued[2])).toEqual(["w2"]);
+    });
+
+    it("moves a queued stop that became a question to a wait line", () => {
+      stop("w1");
+      settle();
+      hear("w1", { waitingReason: "approval", refined: true });
+      expect(queued[0].wake.beforeType()).toBe(false);
+      vi.advanceTimersByTime(0);
+      expect(queued.map(signal)).toEqual(["finish", undefined]);
+    });
+
+    it("tells a stop nobody heard to nobody later", () => {
+      receivers.clear();
+      stop("w1");
+      settle();
+      receivers.set("proj-1", lane("proj-1", 0));
+      listener?.("lead-pane", null);
+      vi.advanceTimersByTime(WORKER_WAIT_SETTLE_MS);
+      expect(queued).toHaveLength(0);
+    });
+  });
+
+  describe("a worker's question to the person (#18343)", () => {
+    it("tells its project's receiver at once, once per question, naming nothing of it", () => {
+      receivers.set("proj-1", lane("proj-1", 0));
+      ask("w1", "q-1");
+      ask("w1", "q-1");
+      ask("w1", "q-2", { askedAt: 9_600 });
+      vi.advanceTimersByTime(0);
+      expect(queued).toHaveLength(1);
+      expect(signal(queued[0])).toBe("ask");
+      expect(names(queued[0])).toEqual(["w1", "w1"]);
+      const waits = queued[0].wake.workerWaits!;
+      const line = formatWorkerWaitLine(waits.agents, waits.global, waits.signal);
+      expect(line).toContain("asked the person through Decisions");
+      expect(line).toContain("the question is the person's to answer");
+    });
+
+    it("keeps a question through the asker's own state changes, and drops it with its run", () => {
+      receivers.set("proj-1", lane("proj-1", 0));
+      ask("w1", "q-1");
+      work("w1", 9_700);
+      vi.advanceTimersByTime(0);
+      expect(queued).toHaveLength(1);
+      generations.set("w1", 4);
+      expect(queued[0].wake.beforeType()).toBe(false);
+    });
+
+    it("tells no one of a question asked while nobody hears its project, or from an Assistant", () => {
+      ask("w1", "q-1");
+      vi.advanceTimersByTime(0);
+      receivers.set("proj-1", lane("proj-1", 0));
+      listener?.("lead-pane", null);
+      ask("lead-pane", "q-2");
+      vi.advanceTimersByTime(0);
+      expect(queued).toHaveLength(0);
+    });
   });
 });

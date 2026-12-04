@@ -15,6 +15,7 @@ import {
   buildViewlessTerminalStatus,
   isAgentPaneInWorkspace,
   viewlessStatusArgsAreAnswerable,
+  withSignalReceivers,
 } from "../terminalStatus.js";
 import { MCP_RESPONSE_TEXT_MAX_BYTES } from "../../../../shared/config/mcpLimits.js";
 import { GLOBAL_ASSISTANT_ID } from "../../../../shared/config/globalAssistant.js";
@@ -1324,5 +1325,49 @@ describe("buildViewlessTerminalStatus for a pane restore held (#18171)", () => {
     expect(result.terminals[0]?.error).toBeUndefined();
     expect(d.ptyClient.getSerializedStateAsync).not.toHaveBeenCalled();
     expect(d.ptyClient.getTerminalAsync).not.toHaveBeenCalled();
+  });
+});
+
+describe("withSignalReceivers (#18343)", () => {
+  const result = (terminals: unknown[]) => ({
+    terminals,
+    source: "renderer",
+    unavailableFields: [],
+  });
+
+  it("names who hears each agent row it knows as a worker, and nothing on the others", () => {
+    const read = withSignalReceivers(
+      result([
+        { terminalId: "w1", agentId: "claude", agentState: "working" },
+        { terminalId: "w2", agentId: "codex", agentState: "waiting" },
+        { terminalId: "lane", agentId: "claude", agentState: "working" },
+        { terminalId: "shell", agentId: null, agentState: null },
+        { terminalId: "gone", agentId: "claude", agentState: null, error: "not found" },
+      ]),
+      (terminalId) =>
+        terminalId === "w1"
+          ? { scope: "project", lane: 0, terminalId: "lane" }
+          : terminalId === "w2" || terminalId === "shell" || terminalId === "gone"
+            ? null
+            : undefined
+    );
+    expect(
+      (read.terminals as Array<Record<string, unknown>>).map((row) => row.signalReceiver)
+    ).toEqual([
+      { scope: "project", lane: 0, terminalId: "lane" },
+      null,
+      undefined,
+      undefined,
+      undefined,
+    ]);
+    expect(read.source).toBe("renderer");
+  });
+
+  it("answers with the result itself when it adds nothing", () => {
+    const plain = result([{ terminalId: "w1", agentId: "claude", agentState: "idle" }]);
+    expect(withSignalReceivers(plain, undefined)).toBe(plain);
+    expect(withSignalReceivers(plain, () => undefined)).toBe(plain);
+    const odd = { terminals: "nope" };
+    expect(withSignalReceivers(odd, () => null)).toBe(odd);
   });
 });
