@@ -959,9 +959,12 @@ function installWorkerWaitRoute(runtime: HostCallRuntime): { dispose(): void } {
     now: () => Date.now(),
     newId: () => randomUUID(),
   });
+  // A hand-over moves who hears a project with no agent's state changing (#18143).
+  const offHandOver = onGlobalAssistantStandDown(() => route.receiversChanged());
   return {
     dispose: () => {
       disposed = true;
+      offHandOver();
       notices?.setSignalReceiverReader(null);
       route.dispose();
     },

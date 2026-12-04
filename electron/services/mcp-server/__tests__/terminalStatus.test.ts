@@ -1373,7 +1373,7 @@ describe("withSignalReceivers (#18343)", () => {
 
 describe("refitStatusAnswer (#18343)", () => {
   it("fits the tails again once main's own fields push a fitted answer past the cap", () => {
-    const tail = "x".repeat(MCP_RESPONSE_TEXT_MAX_BYTES);
+    const tail = `${"x".repeat(MCP_RESPONSE_TEXT_MAX_BYTES)}\nnewest line`;
     const fitted = {
       terminals: [{ terminalId: "w1", agentId: "claude", recentOutput: tail }],
       source: "viewless",
@@ -1390,6 +1390,8 @@ describe("refitStatusAnswer (#18343)", () => {
     const [row] = refit.terminals as Array<Record<string, unknown>>;
     expect(row.heardBy).toBe("terminal-lane");
     expect(row.recentOutputTruncated).toBe(true);
+    // The tail keeps its newest line.
+    expect(row.recentOutput).toBe("newest line");
     expect(refit.source).toBe("viewless");
   });
 
