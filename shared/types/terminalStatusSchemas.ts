@@ -165,6 +165,11 @@ export const TerminalStatusEntrySchema = z.object({
   submission: TerminalSubmissionRecordSchema.optional().describe(
     "Delivery record for the named token. Absent without a token or when the terminal could not be read, which differs from holding no record."
   ),
+  heardBy: z
+    .string()
+    .nullable()
+    .optional()
+    .describe("Who hears it unasked: lane terminalId, `global` or null."),
   error: z
     .string()
     .optional()

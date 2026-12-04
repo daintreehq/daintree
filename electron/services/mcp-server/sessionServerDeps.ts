@@ -308,6 +308,8 @@ export interface SessionServerDepsSource {
   isAgentPaneInWorkspace?: (terminalId: string, workspaceId: string) => Promise<boolean>;
   /** Terminal notices. Absent, `terminal.notifyWhenIdle` and `notify: true` answer not-eligible. */
   terminalNotify?: import("./terminalNotify.js").TerminalNotifyHandlers;
+  /** Who hears a worker unasked, for a status read (#18343). */
+  signalReceiverOf?: import("./sessionServer.js").SessionServerDeps["signalReceiverOf"];
   /** Prompts held for busy workers (#16187). */
   workerSteerQueue?: import("./sessionServer.js").SessionServerDeps["workerSteerQueue"];
   replyWaiter?: Pick<import("./replyWaiter.js").ReplyWaiterService, "wait">;
@@ -1267,6 +1269,7 @@ export function createSessionServerDeps(
     isTerminalInPinnedWorkspace,
     ...(deps.replyWaiter !== undefined ? { replyWaiter: deps.replyWaiter } : {}),
     ...(deps.terminalNotify !== undefined ? { terminalNotify: deps.terminalNotify } : {}),
+    ...(deps.signalReceiverOf !== undefined ? { signalReceiverOf: deps.signalReceiverOf } : {}),
     // Only a relayed session or an agent pane holds any: a global Assistant's
     // for a worker (#16187), any assistant's for another assistant (#16620),
     // or either's for its own worker (#18172). Each answers to a principal

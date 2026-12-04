@@ -1962,6 +1962,10 @@ export const MCP_EXTERNAL_BASE_MANIFEST: readonly ActionManifestEntry[] = [
                 required: ["token", "phase"],
                 additionalProperties: false,
               },
+              heardBy: {
+                description: "Who hears it unasked: lane terminalId, `global` or null.",
+                type: ["string", "null"],
+              },
               error: {
                 description:
                   "Set when the terminal was not found, and on each entry a failed batched fetch covered; then the status fields are still set and only that fetch's field is missing. Never fails the call.",

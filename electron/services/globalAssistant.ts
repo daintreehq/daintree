@@ -429,6 +429,26 @@ function settleCoordinator(): void {
   if (coordinator === toldCoordinator) return;
   toldCoordinator = coordinator;
   for (const service of peekGlobalAssistantServices()) service.refresh();
+  for (const listener of [...coordinatorListeners]) {
+    try {
+      listener();
+    } catch (err) {
+      console.warn("[GlobalAssistant] A coordinator listener threw:", err);
+    }
+  }
+}
+
+/** Told each time the coordinating session changes, whether or not one stood down. */
+const coordinatorListeners = new Set<() => void>();
+
+/**
+ * Hear each change of the coordinating session (#18343), including a
+ * hand-over from one that had already exited: whoever waits on the
+ * coordinator to hear something looks again.
+ */
+export function onGlobalAssistantCoordinatorChanged(listener: () => void): () => void {
+  coordinatorListeners.add(listener);
+  return () => coordinatorListeners.delete(listener);
 }
 
 const sessionName = (slot: GlobalAssistantSlot) => `Session ${globalAssistantSessionNumber(slot)}`;

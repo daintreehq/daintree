@@ -14,7 +14,9 @@ vi.mock("../../assistantTerminal.js", () => ({
 import {
   buildViewlessTerminalStatus,
   isAgentPaneInWorkspace,
+  refitStatusAnswer,
   viewlessStatusArgsAreAnswerable,
+  withSignalReceivers,
 } from "../terminalStatus.js";
 import { MCP_RESPONSE_TEXT_MAX_BYTES } from "../../../../shared/config/mcpLimits.js";
 import { GLOBAL_ASSISTANT_ID } from "../../../../shared/config/globalAssistant.js";
@@ -1324,5 +1326,79 @@ describe("buildViewlessTerminalStatus for a pane restore held (#18171)", () => {
     expect(result.terminals[0]?.error).toBeUndefined();
     expect(d.ptyClient.getSerializedStateAsync).not.toHaveBeenCalled();
     expect(d.ptyClient.getTerminalAsync).not.toHaveBeenCalled();
+  });
+});
+
+describe("withSignalReceivers (#18343)", () => {
+  const result = (terminals: unknown[]) => ({
+    terminals,
+    source: "renderer",
+    unavailableFields: [],
+  });
+
+  it("names who hears each agent row it knows as a worker, and nothing on the others", () => {
+    const read = withSignalReceivers(
+      result([
+        { terminalId: "w1", agentId: "claude", agentState: "working" },
+        { terminalId: "w2", agentId: "codex", agentState: "waiting" },
+        { terminalId: "lane", agentId: "claude", agentState: "working" },
+        { terminalId: "shell", agentId: null, agentState: null },
+        { terminalId: "gone", agentId: "claude", agentState: null, error: "not found" },
+        // A launched agent that quit to its shell, and a pane whose PTY is gone.
+        { terminalId: "quit", agentId: "claude", agentState: "exited", hasPty: true },
+        { terminalId: "dead", agentId: "claude", agentState: "idle", hasPty: false },
+      ]),
+      (terminalId) => (terminalId === "w1" ? "lane" : terminalId === "lane" ? undefined : null)
+    );
+    expect((read.terminals as Array<Record<string, unknown>>).map((row) => row.heardBy)).toEqual([
+      "lane",
+      null,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+    ]);
+    expect(read.source).toBe("renderer");
+  });
+
+  it("answers with the result itself when it adds nothing", () => {
+    const plain = result([{ terminalId: "w1", agentId: "claude", agentState: "idle" }]);
+    expect(withSignalReceivers(plain, undefined)).toBe(plain);
+    expect(withSignalReceivers(plain, () => undefined)).toBe(plain);
+    const odd = { terminals: "nope" };
+    expect(withSignalReceivers(odd, () => null)).toBe(odd);
+  });
+});
+
+describe("refitStatusAnswer (#18343)", () => {
+  it("fits the tails again once main's own fields push a fitted answer past the cap", () => {
+    const tail = `${"x".repeat(MCP_RESPONSE_TEXT_MAX_BYTES)}\nnewest line`;
+    const fitted = {
+      terminals: [{ terminalId: "w1", agentId: "claude", recentOutput: tail }],
+      source: "viewless",
+    };
+    // As a producer leaves it: exactly at the cap.
+    const over = JSON.stringify(fitted).length - MCP_RESPONSE_TEXT_MAX_BYTES;
+    fitted.terminals[0].recentOutput = tail.slice(over);
+    expect(JSON.stringify(fitted).length).toBe(MCP_RESPONSE_TEXT_MAX_BYTES);
+    const told = withSignalReceivers(fitted, () => "terminal-lane");
+    expect(JSON.stringify(told).length).toBeGreaterThan(MCP_RESPONSE_TEXT_MAX_BYTES);
+
+    const refit = refitStatusAnswer(told);
+    expect(JSON.stringify(refit).length).toBeLessThanOrEqual(MCP_RESPONSE_TEXT_MAX_BYTES);
+    const [row] = refit.terminals as Array<Record<string, unknown>>;
+    expect(row.heardBy).toBe("terminal-lane");
+    expect(row.recentOutputTruncated).toBe(true);
+    // The tail keeps its newest line.
+    expect(row.recentOutput).toBe("newest line");
+    expect(refit.source).toBe("viewless");
+  });
+
+  it("leaves an answer under the cap, or one with no rows, unchanged", () => {
+    const small = { terminals: [{ terminalId: "w1", recentOutput: "ok", heardBy: null }] };
+    expect(refitStatusAnswer(small)).toEqual(small);
+    const odd = { terminals: "nope" };
+    expect(refitStatusAnswer(odd)).toBe(odd);
   });
 });

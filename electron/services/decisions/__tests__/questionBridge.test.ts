@@ -213,6 +213,41 @@ describe("QuestionBridge", () => {
     expect(await store.listQuestions()).toEqual([]);
   });
 
+  it("reports a question committed anew with who asked, never a matched retry, keeping the receipt (#18343)", async () => {
+    const asked: Array<[QuestionOrigin, string]> = [];
+    const b = new QuestionBridge({
+      source,
+      isCurrent: () => current,
+      onAsked: (origin, questionId) => {
+        asked.push([origin, questionId]);
+        throw new Error("listener failed");
+      },
+    });
+    live = liveBridge();
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+
+    await expect(
+      b.registerQuestion({ origin: ORIGIN, input: { question: "Now?" } })
+    ).resolves.toMatchObject({ questionId: "q_live", duplicate: false });
+    live.registerQuestion.mockResolvedValueOnce({
+      questionId: "q_live",
+      alias: 1,
+      requirement: "human-required" as const,
+      status: "queued" as const,
+      duplicate: true,
+    });
+    await expect(
+      b.registerQuestion({ origin: ORIGIN, input: { question: "Now?" } })
+    ).resolves.toMatchObject({ duplicate: true });
+    live.registerQuestion.mockRejectedValueOnce(new Error("refused"));
+    await expect(
+      b.registerQuestion({ origin: ORIGIN, input: { question: "Again?" } })
+    ).rejects.toThrow("refused");
+
+    expect(asked).toEqual([[ORIGIN, "q_live"]]);
+    expect(warn).toHaveBeenCalledTimes(1);
+  });
+
   it("commits locally between attempts and publishes nothing itself", async () => {
     const b = bridge();
     const result = await b.registerQuestion({ origin: ORIGIN, input: { question: "Later?" } });

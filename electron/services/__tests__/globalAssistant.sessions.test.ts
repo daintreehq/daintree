@@ -400,10 +400,15 @@ describe("global assistant sessions (#18142)", () => {
       second.onChange((state) => told.push([1, state.coordinating]));
       const stoodDown: string[] = [];
       registry.onGlobalAssistantStandDown((sessionId) => stoodDown.push(sessionId));
+      const changedTo: number[] = [];
+      registry.onGlobalAssistantCoordinatorChanged(() =>
+        changedTo.push(registry.globalAssistantCoordinatorSlot())
+      );
       const outgoing = first.getRunningSession()!.sessionId;
       const runs = [first.getRunningSession(), second.getRunningSession()];
 
       await registry.handGlobalAssistantCoordination(1);
+      expect(changedTo).toEqual([1]);
 
       expect(coordinating()).toEqual([false, true, false]);
       // Both windows' states hear it.
@@ -430,6 +435,8 @@ describe("global assistant sessions (#18142)", () => {
         from: second.getRunningSession()!.sessionId,
         to: first.getRunningSession(),
       });
+      // Told once per change, never for a hand-over to the session already coordinating.
+      expect(changedTo).toEqual([1, 0]);
     });
 
     it("refuses a session that isn't open, or one still starting, moving nothing", async () => {

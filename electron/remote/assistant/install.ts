@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type Database from "better-sqlite3";
 import type { HostProjectSummary } from "../../../shared/types/ipc/remoteHosts.js";
+import { HEARD_BY_GLOBAL } from "../../../shared/types/terminalStatus.js";
 import { LOCAL_HOST_ID, type HostId } from "../../../shared/types/remoteHosts.js";
 import { isRemoteEndpointHandle, NO_VIEW_HANDLE } from "../../ipc/endpoint.js";
 import { getLocalAgentDirectory } from "../../services/assistants/localAgentDirectory.js";
@@ -11,6 +12,7 @@ import {
 } from "../../services/helpSessionRuntime.js";
 import {
   globalAssistantCoordinatorSlot,
+  onGlobalAssistantCoordinatorChanged,
   onGlobalAssistantStandDown,
   peekGlobalAssistantService,
 } from "../../services/globalAssistant.js";
@@ -43,7 +45,12 @@ import {
 } from "../../window/webContentsRegistry.js";
 import type { LinkSession } from "../link/session.js";
 import { getLocalSummaryLoop } from "../metrics/localLoop.js";
-import { agentWaitingOf, type AgentWaitingListener } from "../metrics/agentWaiting.js";
+import {
+  agentTurnEndOf,
+  agentWaitingOf,
+  type AgentWaitingListener,
+} from "../metrics/agentWaiting.js";
+import { onQuestionAsked, type QuestionAsked } from "../../services/decisions/questionAsked.js";
 import { getRemoteService, registerRemoteService } from "../runtime.js";
 import {
   HostCallRuntime,
@@ -63,7 +70,7 @@ import {
   LOCAL_RELAY_SENDER_ID,
 } from "./localMcpRelay.js";
 import { withLocalPluginTools } from "./localPluginTools.js";
-import { WorkerWaitRoute } from "./workerWaitRoute.js";
+import { WorkerWaitRoute, type OpenWait } from "./workerWaitRoute.js";
 import { relayCallerOf } from "./mcpRelayExecutor.js";
 import { forgetRetiredSends, readRetiredSends } from "./retiredSends.js";
 import { AssistantSenderCredentials } from "./senderCredentials.js";
@@ -159,6 +166,21 @@ function projectReceiver(projectId: string): OpenRun | null {
   for (const slot of ASSISTANT_SLOTS) {
     const run = runningLocalLane(projectId, slot);
     if (run !== null) return run;
+  }
+  return null;
+}
+
+/**
+ * The project whose lane, running here as this machine's own, `terminalId`
+ * is (#18343): any slot, not just the lowest. Null for the global Assistant's
+ * panes, a pane no lane binds now, and one a remote Shell's view holds.
+ */
+function laneProjectOf(terminalId: string): string | null {
+  for (const lane of helpSessions.listRunningLanes()) {
+    if (isGlobalAssistantId(lane.projectId)) continue;
+    if (runningLocalLane(lane.projectId, lane.slot)?.terminalId === terminalId) {
+      return lane.projectId;
+    }
   }
   return null;
 }
@@ -851,7 +873,9 @@ function installWorkerWaitRoute(runtime: HostCallRuntime): { dispose(): void } {
   let disposed = false;
   void mcpServer()
     .then(({ mcpServerService }) => {
-      if (!disposed) notices = mcpServerService;
+      if (disposed) return;
+      notices = mcpServerService;
+      mcpServerService.setSignalReceiverReader(signalReceiverOf);
     })
     .catch(() => {});
   const route = new WorkerWaitRoute({
@@ -859,11 +883,27 @@ function installWorkerWaitRoute(runtime: HostCallRuntime): { dispose(): void } {
       const offState = events.on("agent:state-changed", (payload) => {
         const terminalId = payload.terminalId;
         if (!terminalId) return;
-        const seen = agentWaitingOf(payload, getPtyClient());
-        listener(terminalId, seen === null ? null : { ...seen, source: "event" });
+        const pty = getPtyClient();
+        const waiting = agentWaitingOf(payload, pty);
+        const ended = waiting === null ? agentTurnEndOf(payload, pty) : null;
+        const seen = waiting ?? ended;
+        if (seen === null) {
+          listener(
+            terminalId,
+            null,
+            payload.state === "working" ? payload.timestamp : undefined,
+            payload.state === "exited"
+          );
+          return;
+        }
+        // A turn's end, as opposed to a pane that opened at its prompt (#18343).
+        const fromWorking = payload.previousState === "working" && payload.terminalClosing !== true;
+        listener(terminalId, { ...seen, source: "event", ...(fromWorking ? { fromWorking } : {}) });
       });
       // A pane in the trash keeps its PTY through the undo window, but nobody is asked about it.
-      const offTrashed = events.on("terminal:trashed", ({ id }) => listener(id, null));
+      const offTrashed = events.on("terminal:trashed", ({ id }) =>
+        listener(id, null, undefined, true)
+      );
       return () => {
         offState();
         offTrashed();
@@ -872,34 +912,55 @@ function installWorkerWaitRoute(runtime: HostCallRuntime): { dispose(): void } {
     readOpenWaits: async () => {
       const directory = await getLocalAgentDirectory().read({});
       if (directory.coverage !== "ok") return [];
-      return directory.entries.flatMap((entry) =>
-        entry.state === "live" &&
-        entry.role === "worker" &&
-        entry.agentState === "waiting" &&
-        entry.subject.scope.kind === "project"
-          ? [
-              {
-                terminalId: entry.subject.terminalId,
-                projectId: entry.subject.scope.projectId,
-                incarnation: entry.subject.incarnation,
-                waitingReason: entry.waitingReason,
-                ...(entry.waitingReason === "approval" && entry.approvalKind !== undefined
-                  ? { approvalKind: entry.approvalKind }
-                  : {}),
-                seenAt: entry.since,
-              },
-            ]
-          : []
-      );
+      // A project lane's own wait is classified as one when it is heard (#18343), and an
+      // agent working now is read for when its turn began.
+      return directory.entries.flatMap((entry): OpenWait[] => {
+        if (entry.state !== "live" || entry.subject.scope.kind !== "project") return [];
+        const seen = {
+          terminalId: entry.subject.terminalId,
+          projectId: entry.subject.scope.projectId,
+          incarnation: entry.subject.incarnation,
+          seenAt: entry.since,
+        };
+        if (entry.agentState === "working")
+          return [{ ...seen, waitingReason: null, working: true }];
+        if (entry.agentState !== "waiting") return [];
+        return [
+          {
+            ...seen,
+            waitingReason: entry.waitingReason,
+            ...(entry.waitingReason === "approval" && entry.approvalKind !== undefined
+              ? { approvalKind: entry.approvalKind }
+              : {}),
+          },
+        ];
+      });
     },
     isAssistantTerminal: (terminalId) =>
       helpSessions.isHelpTerminal(terminalId) ||
       getPtyClient()?.isAssistantTerminal(terminalId) === true,
     liveGeneration: (terminalId) => getPtyClient()?.getLiveGeneration(terminalId) ?? null,
+    laneOf: laneProjectOf,
     receiverFor: (projectId) => projectReceiver(projectId) ?? globalReceiver(),
+    coordinator: globalReceiver,
+    // Not loaded yet, no Assistant can have launched anything through it. The run the launch
+    // started is the pane's first agent run; a CLI started by hand after it quit is another.
+    launchedByAssistant: (terminalId, generation, agentIncarnation) =>
+      (agentIncarnation === null || agentIncarnation === 0) &&
+      notices?.launchedByAssistant(terminalId, generation) === true &&
+      getPtyClient()?.getTerminalLaunchAttribution(terminalId)?.launchAgentId !== undefined,
+    observeAsks: (listener) =>
+      onQuestionAsked((asked) => {
+        void askerStillThere(asked).then(
+          (there) => {
+            if (there) listener(asked);
+          },
+          () => {}
+        );
+      }),
     // Not loaded yet, no pane can have asked for a notice.
-    coveredByNotice: (terminalId, since, receiverPane) =>
-      notices?.noticeCoversStop(terminalId, since, receiverPane) ?? null,
+    coveredByNotice: (terminalId, since, receiverPane, turn) =>
+      notices?.noticeCoversStop(terminalId, since, receiverPane, turn) ?? null,
     receiverStopped: (run, since) =>
       notices?.paneNoticesStoppedSince(run.terminalId, since) ?? false,
     coveredByWatch: (run, terminalId, since) => runtime.watchCoversWait(run, terminalId, since),
@@ -907,10 +968,55 @@ function installWorkerWaitRoute(runtime: HostCallRuntime): { dispose(): void } {
     now: () => Date.now(),
     newId: () => randomUUID(),
   });
+  // A hand-over moves who hears a project with no agent's state changing (#18143).
+  const offHandOver = onGlobalAssistantCoordinatorChanged(() => route.receiversChanged());
   return {
     dispose: () => {
       disposed = true;
+      offHandOver();
+      notices?.setSignalReceiverReader(null);
       route.dispose();
     },
   };
+}
+
+/**
+ * Who hears one of this machine's workers unasked now (#18343), for a status
+ * read: its project's lowest running lane, else the global coordinator, else
+ * null. Undefined for a pane that isn't a live worker here.
+ */
+/**
+ * The run that asked still holds its pane (#18343): a question commits after
+ * the agent asked, and by then it may have exited, gone to the trash, or given
+ * the pane to another run.
+ */
+export async function askerStillThere(asked: QuestionAsked): Promise<boolean> {
+  const info = await getPtyClient()?.getTerminalAsync(asked.terminalId);
+  if (
+    info == null ||
+    info.isExited === true ||
+    info.isTrashed === true ||
+    info.hasPty === false ||
+    info.agentState === "exited"
+  ) {
+    return false;
+  }
+  return (
+    info.agentIncarnation === undefined || String(info.agentIncarnation) === asked.agentIncarnation
+  );
+}
+
+function signalReceiverOf(terminalId: string): string | null | undefined {
+  const pty = getPtyClient();
+  if (pty === null || pty.getLiveGeneration(terminalId) === null) {
+    return undefined;
+  }
+  if (helpSessions.isHelpTerminal(terminalId) || pty.isAssistantTerminal(terminalId)) {
+    return undefined;
+  }
+  const projectId = pty.getTerminalProjectId(terminalId);
+  if (projectId === null) return undefined;
+  const lane = projectReceiver(projectId);
+  if (lane !== null) return lane.terminalId;
+  return globalReceiver() !== null ? HEARD_BY_GLOBAL : null;
 }

@@ -1,7 +1,6 @@
 import {
   HOST_WATCH_AGENTS_MAX,
   HOST_WATCH_DEFAULT_WAITING_REASONS,
-  type HostWatchAgent,
 } from "../../../shared/types/hostControl.js";
 import { isGlobalAssistantId } from "../../../shared/config/globalAssistant.js";
 import { LOCAL_HOST_ID } from "../../../shared/types/remoteHosts.js";
@@ -12,6 +11,7 @@ import {
   type LaneWakeCheck,
   type LaneWakeOutcome,
 } from "../../services/mcp-server/terminalNotify.js";
+import type { WorkerSignal, WorkerSignalAgent } from "../../services/mcp-server/noticeFormat.js";
 import { createLogger } from "../../utils/logger.js";
 import type { AgentWaitingHeard } from "../metrics/agentWaiting.js";
 import type { OpenRun } from "./HostCallRuntime.js";
@@ -33,8 +33,16 @@ export const WORKER_WAIT_ATTEMPTS_MAX = 3;
 export const WORKER_WAIT_PENDING_MAX_MS = 10 * 60_000;
 /** Waits remembered at once; past this the oldest not on a line is forgotten. */
 const EPISODES_MAX = 512;
+/** How long after a question is asked Decisions may not list it yet: only past this does an unlisted one count as closed. */
+export const WORKER_ASK_LISTED_MS = 10_000;
 
-const ROUTED_REASONS: ReadonlySet<string> = new Set(HOST_WATCH_DEFAULT_WAITING_REASONS);
+/** What a worker's wait is told for: an approval, a question, or a stop on an error (#18343). */
+const WORKER_REASONS: ReadonlySet<string> = new Set([
+  ...HOST_WATCH_DEFAULT_WAITING_REASONS,
+  "error",
+]);
+/** What a project lane's own wait is told to the coordinator for (#18343). */
+const LANE_REASONS: ReadonlySet<string> = new Set(HOST_WATCH_DEFAULT_WAITING_REASONS);
 
 /**
  * What another notice says of a wait: `told` once its line went out,
@@ -43,7 +51,10 @@ const ROUTED_REASONS: ReadonlySet<string> = new Set(HOST_WATCH_DEFAULT_WAITING_R
  */
 export type WaitCoverage = "told" | "pending" | "pending-here" | null;
 
-/** A wait already open when the route started, as this machine's directory read it. */
+/**
+ * A wait already open when the route started, as this machine's directory
+ * read it; with `working`, an agent working then, `seenAt` when it started.
+ */
 export interface OpenWait {
   terminalId: string;
   projectId: string;
@@ -51,28 +62,84 @@ export interface OpenWait {
   waitingReason: AgentWaitingHeard["waitingReason"];
   approvalKind?: AgentWaitingHeard["approvalKind"];
   seenAt: number | null;
+  working?: true;
+}
+
+/**
+ * One agent's state as the route hears it: a wait, or a turn's end at `idle`
+ * or `completed` (#18343), which carries no reason.
+ */
+export interface RouteHeard extends AgentWaitingHeard {
+  /** Where a turn ended when not at a wait. */
+  stoppedAs?: "idle" | "completed";
+  /** It left `working` for this: a turn ended here, not a pane that opened at its prompt. */
+  fromWorking?: boolean;
+}
+
+/** A question a worker put to the person through Decisions (#18343): who asked and when, never what. */
+export interface WorkerAsk {
+  questionId: string;
+  terminalId: string;
+  projectId: string;
+  launchGeneration: number;
+  askedAt: number;
+  /** Whether Decisions still lists it open for its pane; undefined while it can't say. */
+  stillOpen?: () => boolean | undefined;
 }
 
 export interface WorkerWaitRouteDeps {
   /**
-   * This machine's agents' state changes: `heard` when one waits, null when
-   * it is anything else or its pane went to the trash. Subscribed for the
-   * route's whole life.
+   * This machine's agents' state changes: `heard` when one waits or ends a
+   * turn, null when it is anything else, with `workingAt` when it started
+   * working and `ended` when its agent exited or its pane went to the trash.
+   * Subscribed for the route's whole life.
    */
-  observe(listener: (terminalId: string, heard: AgentWaitingHeard | null) => void): () => void;
+  observe(
+    listener: (
+      terminalId: string,
+      heard: RouteHeard | null,
+      workingAt?: number,
+      ended?: boolean
+    ) => void
+  ): () => void;
+  /** Questions workers put to the person from now on (#18343). Absent, none is told. */
+  observeAsks?(listener: (ask: WorkerAsk) => void): () => void;
   /** Waits open now, read once at the start, for those that began before it listened. */
   readOpenWaits?(): Promise<readonly OpenWait[]>;
   /** One of the assistants' own panes, project or global: never a worker. */
   isAssistantTerminal(terminalId: string): boolean;
+  /**
+   * The project whose lane, running here as this machine's own, this
+   * Assistant pane is (#18343); null for the global Assistant's panes and
+   * any other.
+   */
+  laneOf(terminalId: string): string | null;
   /** The terminal's live PTY generation; null once it has none. */
   liveGeneration(terminalId: string): number | null;
-  /** Who hears a project's waits now: its lowest running lane, else the global coordinator. */
+  /** Who hears a project's workers now: its lowest running lane, else the global coordinator. */
   receiverFor(projectId: string): OpenRun | null;
+  /** The global Assistant coordinating now, running here: who hears a project lane's own waits. */
+  coordinator(): OpenRun | null;
+  /**
+   * Whether an Assistant launched this exact run, rather than the person or
+   * another agent (#18343): the PTY launch, and the agent run inside it where known.
+   */
+  launchedByAssistant(
+    terminalId: string,
+    launchGeneration: number,
+    agentIncarnation: number | null
+  ): boolean;
   /**
    * What a pane's requested notice says of the wait that turned actionable at
-   * `since`, `receiverPane` being the pane that would hear it from the route.
+   * `since`, `receiverPane` being the pane that would hear it from the route;
+   * with `turn`, of the end of the turn that began at `since` (#18343).
    */
-  coveredByNotice(terminalId: string, since: number, receiverPane: string): WaitCoverage;
+  coveredByNotice(
+    terminalId: string,
+    since: number,
+    receiverPane: string,
+    turn?: boolean
+  ): WaitCoverage;
   /** What an agent watch the receiver armed itself says of that wait: always its own pane's. */
   coveredByWatch(run: OpenRun, terminalId: string, since: number): WaitCoverage;
   /** Whether the person stopped the receiver pane's notices at or after `since`. */
@@ -85,16 +152,27 @@ export interface WorkerWaitRouteDeps {
   newId(): string;
 }
 
-/** One stretch of waiting by one worker run, told at most once. */
+/** One stretch of waiting or one stop by one run, or one question asked, told at most once. */
 interface Episode {
+  /** Its terminal's id, or for a question asked, the question's own key. */
+  key: string;
   terminalId: string;
   projectId: string;
+  /** A worker's state, a project lane's own (#18343), or a question a worker asked (#18343). */
+  source: "worker" | "lane" | "ask";
+  /**
+   * The turn it ended, when it opened as the agent left `working`: when that
+   * turn was seen starting, if it was, and when it ended (#18343).
+   */
+  turn?: { startedAt: number | null; endedAt: number };
   /**
    * When it was first seen on an approval or a question: what another notice
    * must have told for it to count, so one that reported a plain prompt doesn't.
    */
   actionableAt: number | null;
-  latest: AgentWaitingHeard;
+  /** When what it is told as now has held long enough: reset each time that changes. */
+  settleAt?: number;
+  latest: RouteHeard;
   /** When it is next looked at; null while nothing is due. */
   dueAt: number | null;
   /**
@@ -104,6 +182,8 @@ interface Episode {
   told: "none" | "queued" | "typing" | "done";
   /** No Assistant heard its project when it was due: the next one seen starting looks again. */
   unreceived?: true;
+  /** For a question asked: whether Decisions still lists it open. */
+  stillOpen?: () => boolean | undefined;
   /** Lines it was offered on that didn't reach their receiver. */
   attempts: number;
   /** Receivers whose notices the person stopped since it turned actionable: never offered it again. */
@@ -127,11 +207,48 @@ function sameRun(episode: Episode, heard: AgentWaitingHeard): boolean {
   );
 }
 
-function routes(heard: AgentWaitingHeard): boolean {
-  return heard.waitingReason !== null && ROUTED_REASONS.has(heard.waitingReason);
+function reasonIn(reasons: ReadonlySet<string>, heard: RouteHeard): boolean {
+  return (
+    heard.stoppedAs === undefined &&
+    heard.waitingReason !== null &&
+    reasons.has(heard.waitingReason)
+  );
 }
 
-function agentOf(episode: Episode): HostWatchAgent {
+/** Where a turn ends that isn't a wait anyone must answer: idle, completed, or back at its prompt. */
+function endsTurn(heard: RouteHeard): boolean {
+  return (
+    heard.stoppedAs !== undefined ||
+    heard.waitingReason === null ||
+    heard.waitingReason === "prompt"
+  );
+}
+
+/** What an episode is told as now, or null while it is nothing a receiver hears. */
+function signalOf(episode: Episode): WorkerSignal | null {
+  const heard = episode.latest;
+  switch (episode.source) {
+    case "ask":
+      return "ask";
+    case "lane":
+      return reasonIn(LANE_REASONS, heard) ? "lane" : null;
+    case "worker":
+      if (reasonIn(WORKER_REASONS, heard)) return "wait";
+      return episode.turn !== undefined && endsTurn(heard) ? "finish" : null;
+  }
+}
+
+/**
+ * Another line will tell it: one in the receiver's own pane for as long as
+ * that takes, since it reaches the receiver whenever the route's would, and
+ * one in another pane only for a while.
+ */
+function heldBack(notice: WaitCoverage, watch: WaitCoverage, waited: number): boolean {
+  if (notice === "pending-here" || watch === "pending" || watch === "pending-here") return true;
+  return notice === "pending" && waited < WORKER_WAIT_PENDING_MAX_MS;
+}
+
+function agentOf(episode: Episode): WorkerSignalAgent {
   const heard = episode.latest;
   return {
     hostId: LOCAL_HOST_ID,
@@ -145,28 +262,41 @@ function agentOf(episode: Episode): HostWatchAgent {
       ? { approvalKind: heard.approvalKind }
       : {}),
     seenAt: heard.seenAt,
+    ...(heard.stoppedAs !== undefined ? { stoppedAs: heard.stoppedAs } : {}),
   };
 }
 
 /**
- * A project's workers' waits, told unasked to the Assistant that hears the
+ * A project's workers' signals, told unasked to the Assistant that hears the
  * project (#18279): its lowest-numbered running lane, else the global
  * coordinator, else nobody until one starts. Starting an Assistant is the
- * opt-in. One notice per wait, on approval or a question, and none for a wait
- * a pane's requested notice or the receiver's own watch tells. This machine's
- * workers only.
+ * opt-in. One notice per wait on an approval, a question or an error, none
+ * for a wait a pane's requested notice or the receiver's own watch tells.
+ *
+ * Above that (#18343): a project lane's own approvals and questions go to the
+ * coordinator; a turn's end of a worker an Assistant launched goes to its
+ * project's receiver when no notice reported it; and a question a worker put
+ * to the person goes there too, alongside the person and never in their
+ * place. Any of them nobody hears yet waits for the next Assistant, while the
+ * worker is still where it was seen. This machine's agents only.
  */
 export class WorkerWaitRoute {
-  /** Each worker's current wait, by terminal. */
+  /** Each run's current wait or stop by terminal, and each question asked by its own key. */
   private readonly episodes = new Map<string, Episode>();
+  /** When each worker was last seen starting to work: the turn a stop ends. */
+  private readonly workingSince = new Map<string, number>();
   /** While the first read of open waits runs: every terminal heard meanwhile, which it skips. */
   private seeding: Set<string> | null = null;
   private timer: ReturnType<typeof setTimeout> | null = null;
   private unsubscribe: (() => void) | null;
+  private unsubscribeAsks: (() => void) | null;
   private disposed = false;
 
   constructor(private readonly deps: WorkerWaitRouteDeps) {
-    this.unsubscribe = deps.observe((terminalId, heard) => this.onChange(terminalId, heard));
+    this.unsubscribe = deps.observe((terminalId, heard, workingAt, ended) =>
+      this.onChange(terminalId, heard, workingAt, ended)
+    );
+    this.unsubscribeAsks = deps.observeAsks?.((ask) => this.onAsk(ask)) ?? null;
     void this.seed();
   }
 
@@ -174,9 +304,12 @@ export class WorkerWaitRoute {
     this.disposed = true;
     this.unsubscribe?.();
     this.unsubscribe = null;
+    this.unsubscribeAsks?.();
+    this.unsubscribeAsks = null;
     if (this.timer !== null) clearTimeout(this.timer);
     this.timer = null;
     this.episodes.clear();
+    this.workingSince.clear();
     this.seeding = null;
   }
 
@@ -197,6 +330,10 @@ export class WorkerWaitRoute {
     }
     if (this.disposed) return;
     for (const wait of open) {
+      if (wait.working === true) {
+        this.seedTurn(wait, touched.has(wait.terminalId));
+        continue;
+      }
       if (touched.has(wait.terminalId) || this.episodes.has(wait.terminalId)) continue;
       this.onChange(wait.terminalId, {
         source: "event",
@@ -213,31 +350,97 @@ export class WorkerWaitRoute {
     }
   }
 
-  private onChange(terminalId: string, heard: AgentWaitingHeard | null): void {
+  /**
+   * The turn an agent working at the start is in, so a requested notice of
+   * that turn's end still counts: also for a stop heard while the read ran.
+   */
+  private seedTurn(wait: OpenWait, touched: boolean): void {
+    // A start heard since is the later one.
+    if (wait.seenAt === null || this.workingSince.has(wait.terminalId)) return;
+    const episode = this.episodes.get(wait.terminalId);
+    const turn = episode?.turn;
+    if (episode !== undefined && turn !== undefined) {
+      if (
+        turn.startedAt === null &&
+        episode.latest.incarnation === wait.incarnation &&
+        wait.seenAt <= turn.endedAt
+      ) {
+        turn.startedAt = wait.seenAt;
+      }
+      return;
+    }
+    if (!touched) keepNewest(this.workingSince, wait.terminalId, wait.seenAt);
+  }
+
+  /** Whoever hears a project may have changed with nobody's state changing, as at a hand-over. */
+  receiversChanged(): void {
+    if (!this.disposed) this.lookAgainUnreceived();
+  }
+
+  private onChange(
+    terminalId: string,
+    heard: RouteHeard | null,
+    workingAt?: number,
+    ended?: boolean
+  ): void {
     if (this.disposed) return;
     this.seeding?.add(terminalId);
     if (this.deps.isAssistantTerminal(terminalId)) {
       // An Assistant stirring may be one starting: waits nobody heard look again.
       this.lookAgainUnreceived();
+      // Only a project lane's own wait is told, and only to the coordinator above it.
+      const project = heard === null ? null : this.deps.laneOf(terminalId);
+      if (heard === null || project === null) {
+        if (this.episodes.delete(terminalId)) this.schedule();
+        return;
+      }
+      this.hear(terminalId, project, "lane", heard);
       return;
     }
     if (heard === null) {
-      if (this.episodes.delete(terminalId)) this.schedule();
+      if (workingAt !== undefined) keepNewest(this.workingSince, terminalId, workingAt);
+      let dropped = this.episodes.delete(terminalId);
+      // A question stays to be told while the run that asked it lives, working or not.
+      if (ended === true) {
+        for (const [key, episode] of this.episodes) {
+          if (episode.source !== "ask" || episode.terminalId !== terminalId) continue;
+          this.episodes.delete(key);
+          dropped = true;
+        }
+      }
+      if (dropped) this.schedule();
       return;
     }
-    const projectId = heard.projectId;
-    if (projectId === null) return;
+    if (heard.projectId === null) return;
+    this.hear(terminalId, heard.projectId, "worker", heard);
+  }
+
+  private hear(
+    terminalId: string,
+    projectId: string,
+    source: "worker" | "lane",
+    heard: RouteHeard
+  ): void {
     const now = this.deps.now();
     let episode = this.episodes.get(terminalId);
-    // A wait entered afresh, or by another run in the same pane, is a new one.
-    if (episode !== undefined && (!heard.refined || !sameRun(episode, heard))) {
+    // A wait entered afresh, or by another run in the same pane, is a new one. A turn's end
+    // stays one stop through what it settles into, as `completed` does into its prompt.
+    if (
+      episode !== undefined &&
+      (episode.source !== source ||
+        !sameRun(episode, heard) ||
+        (!heard.refined && (episode.turn === undefined || heard.fromWorking === true)))
+    ) {
       this.episodes.delete(terminalId);
       episode = undefined;
     }
+    const before = episode === undefined ? null : signalOf(episode);
     if (episode === undefined) {
       episode = {
+        key: terminalId,
         terminalId,
         projectId,
+        source,
         actionableAt: null,
         latest: heard,
         dueAt: null,
@@ -245,17 +448,68 @@ export class WorkerWaitRoute {
         attempts: 0,
         stoppedBy: new Set(),
       };
+      if (source === "worker" && heard.fromWorking === true) {
+        episode.turn = {
+          startedAt: this.workingSince.get(terminalId) ?? null,
+          endedAt: heard.seenAt ?? now,
+        };
+      }
       this.remember(episode);
     } else {
       episode.latest = heard;
     }
-    // A prompt that becomes a question starts its settle then.
-    if (routes(heard)) {
+    const signal = signalOf(episode);
+    if (signal !== null && signal !== before) episode.settleAt = now + WORKER_WAIT_SETTLE_MS;
+    if (signal === "wait" || signal === "lane") {
+      // A prompt that becomes a question starts its settle then, as does a stop that does.
+      const first = episode.actionableAt === null;
       episode.actionableAt ??= heard.seenAt ?? now;
-      if (episode.told === "none" && episode.dueAt === null && episode.unreceived !== true) {
+      if (
+        episode.told === "none" &&
+        episode.unreceived !== true &&
+        (episode.dueAt === null || first)
+      ) {
         episode.dueAt = now + WORKER_WAIT_SETTLE_MS;
       }
+    } else if (
+      signal === "finish" &&
+      episode.told === "none" &&
+      episode.unreceived !== true &&
+      episode.dueAt === null
+    ) {
+      episode.dueAt = episode.settleAt ?? now + WORKER_WAIT_SETTLE_MS;
     }
+    this.schedule();
+  }
+
+  /** A question a worker asked the person: told to whoever hears its project now, alongside the person. */
+  private onAsk(ask: WorkerAsk): void {
+    if (this.disposed || this.deps.isAssistantTerminal(ask.terminalId)) return;
+    const key = `ask\u0000${ask.questionId}`;
+    if (this.episodes.has(key)) return;
+    this.remember({
+      key,
+      terminalId: ask.terminalId,
+      projectId: ask.projectId,
+      source: "ask",
+      actionableAt: ask.askedAt,
+      latest: {
+        source: "event",
+        terminalId: ask.terminalId,
+        projectId: ask.projectId,
+        worktreeId: null,
+        incarnation: ask.launchGeneration,
+        agentIncarnation: null,
+        waitingReason: null,
+        refined: false,
+        seenAt: ask.askedAt,
+      },
+      dueAt: this.deps.now(),
+      told: "none",
+      attempts: 0,
+      stoppedBy: new Set(),
+      ...(ask.stillOpen !== undefined ? { stillOpen: ask.stillOpen } : {}),
+    });
     this.schedule();
   }
 
@@ -272,19 +526,31 @@ export class WorkerWaitRoute {
   }
 
   private remember(episode: Episode): void {
-    this.episodes.set(episode.terminalId, episode);
+    this.episodes.set(episode.key, episode);
     if (this.episodes.size <= EPISODES_MAX) return;
     // A wait on a line keeps its place: forgetting it would drop the line's word of it.
-    for (const [terminalId, old] of this.episodes) {
+    for (const [key, old] of this.episodes) {
       if (this.episodes.size <= EPISODES_MAX) break;
       if (old.told === "queued" || old.told === "typing" || old === episode) continue;
-      this.episodes.delete(terminalId);
+      this.episodes.delete(key);
     }
   }
 
-  /** Still the wait it was: nothing replaced it, and its pane runs the same launch. */
+  /**
+   * Still the wait it was: nothing replaced it, its pane runs the same launch,
+   * a project lane's own is still a running lane's, and a question asked is
+   * still open once Decisions has had time to list it.
+   */
   private open(episode: Episode): boolean {
-    if (this.episodes.get(episode.terminalId) !== episode) return false;
+    if (this.episodes.get(episode.key) !== episode) return false;
+    if (episode.source === "lane" && this.deps.laneOf(episode.terminalId) === null) return false;
+    if (
+      episode.source === "ask" &&
+      this.deps.now() - (episode.actionableAt ?? 0) >= WORKER_ASK_LISTED_MS &&
+      episode.stillOpen?.() === false
+    ) {
+      return false;
+    }
     const generation = this.deps.liveGeneration(episode.terminalId);
     return (
       generation !== null &&
@@ -292,21 +558,91 @@ export class WorkerWaitRoute {
     );
   }
 
+  /** Who hears it now: the coordinator for a project lane's own wait, else its project's receiver. */
+  private receiverOf(episode: Episode): OpenRun | null {
+    return episode.source === "lane"
+      ? this.deps.coordinator()
+      : this.deps.receiverFor(episode.projectId);
+  }
+
+  /** What it counts from: when a wait turned actionable, when a turn ended, when a question was asked. */
+  private sinceOf(episode: Episode, now: number): number {
+    return episode.turn !== undefined && episode.actionableAt === null
+      ? episode.turn.endedAt
+      : (episode.actionableAt ?? now);
+  }
+
+  /** What a requested notice and the receiver's own watch say of it; nothing of a question asked. */
+  private coverage(
+    episode: Episode,
+    signal: WorkerSignal,
+    run: OpenRun,
+    now: number
+  ): { notice: WaitCoverage; watch: WaitCoverage } {
+    if (signal === "ask") return { notice: null, watch: null };
+    const since = this.sinceOf(episode, now);
+    const turn = signal === "finish" ? episode.turn : undefined;
+    return {
+      notice:
+        turn !== undefined
+          ? this.deps.coveredByNotice(
+              episode.terminalId,
+              turn.startedAt ?? turn.endedAt,
+              run.terminalId,
+              true
+            )
+          : this.deps.coveredByNotice(episode.terminalId, since, run.terminalId),
+      watch: this.deps.coveredByWatch(run, episode.terminalId, since),
+    };
+  }
+
   private flush(): void {
     if (this.disposed) return;
     const now = this.deps.now();
-    const batches = new Map<string, { run: OpenRun; episodes: Episode[] }>();
+    const batches = new Map<string, { run: OpenRun; signal: WorkerSignal; episodes: Episode[] }>();
     for (const episode of this.episodes.values()) {
       if (episode.dueAt === null || episode.dueAt > now) continue;
       episode.dueAt = null;
-      if (episode.told !== "none" || !routes(episode.latest) || !this.open(episode)) continue;
-      const run = this.deps.receiverFor(episode.projectId);
+      const signal = signalOf(episode);
+      if (episode.told !== "none" || signal === null) continue;
+      if (!this.open(episode)) {
+        // A question answered, withdrawn or gone with its run has nothing left to tell.
+        if (episode.source === "ask" && this.episodes.get(episode.key) === episode) {
+          this.episodes.delete(episode.key);
+        }
+        continue;
+      }
+      // Whatever brought it here, a catch-up or a retry, what it is now holds its settle first.
+      if (episode.settleAt !== undefined && episode.settleAt > now) {
+        episode.dueAt = episode.settleAt;
+        continue;
+      }
+      // A turn whose start the first read may still name waits for it, so its notice counts.
+      if (signal === "finish" && episode.turn?.startedAt === null && this.seeding !== null) {
+        episode.dueAt = now + WORKER_WAIT_PENDING_RECHECK_MS;
+        continue;
+      }
+      const generation = this.deps.liveGeneration(episode.terminalId);
+      if (
+        signal === "finish" &&
+        (generation === null ||
+          !this.deps.launchedByAssistant(
+            episode.terminalId,
+            generation,
+            episode.latest.agentIncarnation
+          ))
+      ) {
+        // A worker the person started tells nobody when it stops: that would cost a lane a turn each time.
+        this.close(episode, signal);
+        continue;
+      }
+      const run = this.receiverOf(episode);
       if (run === null || run.terminalId === episode.terminalId) {
         episode.unreceived = true;
         continue;
       }
       const key = runKey(run);
-      const since = episode.actionableAt ?? now;
+      const since = this.sinceOf(episode, now);
       // The person's Stop on a receiver is never undone: the next one is looked for when one starts.
       if (episode.stoppedBy.has(key) || this.deps.receiverStopped(run, since)) {
         episode.stoppedBy.add(key);
@@ -317,34 +653,31 @@ export class WorkerWaitRoute {
         episode.dueAt = episode.failedTo.retryAt;
         continue;
       }
-      const notice = this.deps.coveredByNotice(episode.terminalId, since, run.terminalId);
-      const watch = this.deps.coveredByWatch(run, episode.terminalId, since);
+      const { notice, watch } = this.coverage(episode, signal, run, now);
       if (notice === "told" || watch === "told") {
-        episode.told = "done";
+        this.close(episode, signal);
         continue;
       }
-      // A line in the receiver's own pane reaches it whenever the route's would, so it waits
-      // as long as that; one in another pane holds the wait back only for a while.
-      const here = notice === "pending-here" || watch === "pending" || watch === "pending-here";
-      if (here || (notice === "pending" && now - since < WORKER_WAIT_PENDING_MAX_MS)) {
+      if (heldBack(notice, watch, now - since)) {
         episode.dueAt = now + WORKER_WAIT_PENDING_RECHECK_MS;
         continue;
       }
-      const batch = batches.get(key) ?? { run, episodes: [] };
+      const batchKey = `${key}\u0000${signal}`;
+      const batch = batches.get(batchKey) ?? { run, signal, episodes: [] };
       batch.episodes.push(episode);
-      batches.set(key, batch);
+      batches.set(batchKey, batch);
     }
-    for (const { run, episodes } of batches.values()) {
+    for (const { run, signal, episodes } of batches.values()) {
       // Every one a line tells is named on it.
       for (let at = 0; at < episodes.length; at += HOST_WATCH_AGENTS_MAX) {
-        this.tell(run, episodes.slice(at, at + HOST_WATCH_AGENTS_MAX));
+        this.tell(run, signal, episodes.slice(at, at + HOST_WATCH_AGENTS_MAX));
       }
     }
     this.schedule();
   }
 
   /** One line for one receiver, pinned to it: a wait that moves to another goes to that one. */
-  private tell(run: OpenRun, episodes: Episode[]): void {
+  private tell(run: OpenRun, signal: WorkerSignal, episodes: Episode[]): void {
     const key = runKey(run);
     let pending = [...episodes];
     for (const episode of pending) episode.told = "queued";
@@ -352,6 +685,7 @@ export class WorkerWaitRoute {
     const waits = (): NonNullable<LaneWake["workerWaits"]> => ({
       agents: pending.map(agentOf),
       global,
+      ...(signal !== "wait" ? { signal } : {}),
     });
     const wake: LaneWake = {
       id: `ww-${this.deps.newId()}`,
@@ -360,14 +694,14 @@ export class WorkerWaitRoute {
       maxPendingMs: LANE_WAKE_LONGEST_PENDING_MS,
       recheck: (): LaneWakeCheck => {
         if (this.disposed) return { kind: "unavailable", reason: "relaunched" };
-        pending = this.keep(key, pending);
+        pending = this.keep(key, signal, pending);
         wake.workerWaits = waits();
         return pending.length > 0 ? { kind: "ready" } : { kind: "unavailable", reason: "moved-on" };
       },
       // A false here ends the wake unreported, so `keep` already let go of what it dropped.
       beforeType: () => {
         if (this.disposed) return false;
-        pending = this.keep(key, pending);
+        pending = this.keep(key, signal, pending);
         wake.workerWaits = waits();
         if (pending.length === 0) return false;
         for (const episode of pending) episode.told = "typing";
@@ -377,11 +711,11 @@ export class WorkerWaitRoute {
         if (outcome.kind === "held") return;
         if (outcome.kind === "unavailable") {
           // Never written, even once typing began (the host refused it at admission).
-          for (const episode of pending) this.release(episode, key);
+          for (const episode of pending) this.release(episode, key, signal);
           this.schedule();
         } else {
           // Delivered, or perhaps written: never told twice.
-          for (const episode of pending) if (episode.told === "typing") episode.told = "done";
+          for (const episode of pending) if (episode.told === "typing") this.close(episode, signal);
         }
         pending = [];
       },
@@ -393,56 +727,102 @@ export class WorkerWaitRoute {
       );
     } catch (error) {
       logger.warn("Couldn't queue a worker wait's notice", { error });
-      for (const episode of pending) this.release(episode, key);
+      for (const episode of pending) this.release(episode, key, signal);
     }
   }
 
   /**
-   * The waits a line still carries for its receiver: one that ended drops
-   * out, one back at a plain prompt waits to become actionable again, and one
-   * whose project another Assistant hears now goes to it.
+   * What a line still carries for its receiver: one that ended drops out, one
+   * a requested notice or the receiver's watch told meanwhile is done, one
+   * that another line is about to tell waits for it as `flush` would, one
+   * that is something else now goes as that once it has held, and one whose
+   * receiver changed goes to the new one.
    */
-  private keep(key: string, pending: Episode[]): Episode[] {
+  private keep(key: string, signal: WorkerSignal, pending: Episode[]): Episode[] {
     const kept: Episode[] = [];
     let moved = false;
+    const now = this.deps.now();
     for (const episode of pending) {
       if (episode.told !== "queued") continue;
       if (!this.open(episode)) {
         // Its pane runs another launch now: whatever it waits on is a new wait.
-        if (this.episodes.get(episode.terminalId) === episode)
-          this.episodes.delete(episode.terminalId);
+        if (this.episodes.get(episode.key) === episode) this.episodes.delete(episode.key);
         continue;
       }
-      if (!routes(episode.latest)) {
+      const as = signalOf(episode);
+      if (as === null) {
+        // Back at a plain prompt: it waits to become actionable again.
         episode.told = "none";
         episode.dueAt = null;
         continue;
       }
-      const now = this.deps.receiverFor(episode.projectId);
-      if (now !== null && runKey(now) === key) {
-        kept.push(episode);
-      } else {
+      // Something else now, or something else and back since it was queued: it holds that settle.
+      if (as !== signal || (episode.settleAt !== undefined && episode.settleAt > now)) {
         episode.told = "none";
-        episode.dueAt = this.deps.now();
+        episode.dueAt = Math.max(now, episode.settleAt ?? now);
         moved = true;
+        continue;
       }
+      const run = this.receiverOf(episode);
+      if (run === null || runKey(run) !== key) {
+        episode.told = "none";
+        episode.dueAt = now;
+        moved = true;
+        continue;
+      }
+      // Told meanwhile by a line the route didn't type, or about to be: not told twice.
+      const { notice, watch } = this.coverage(episode, signal, run, now);
+      if (notice === "told" || watch === "told") {
+        this.close(episode, signal);
+        continue;
+      }
+      if (heldBack(notice, watch, now - this.sinceOf(episode, now))) {
+        episode.told = "none";
+        episode.dueAt = now + WORKER_WAIT_PENDING_RECHECK_MS;
+        moved = true;
+        continue;
+      }
+      kept.push(episode);
     }
     if (moved) this.schedule();
     return kept;
   }
 
   /** A line that never reached its receiver: offered again, to it only after a while, a few times. */
-  private release(episode: Episode, failedTo: string): void {
+  private release(episode: Episode, failedTo: string, signal: WorkerSignal): void {
     if (episode.told !== "queued" && episode.told !== "typing") return;
     episode.attempts += 1;
     if (episode.attempts >= WORKER_WAIT_ATTEMPTS_MAX) {
-      episode.told = "done";
+      this.close(episode, signal);
       return;
     }
     const now = this.deps.now();
     episode.told = "none";
     episode.failedTo = { key: failedTo, retryAt: now + WORKER_WAIT_RETRY_MS };
     if (this.open(episode)) episode.dueAt = now;
+  }
+
+  /**
+   * Nothing more to tell of what it was told as. A turn's end lets go of its
+   * turn instead, so a wait the same stop turns into is still told: one it
+   * turned into already, even while the stop's line was written, once it holds.
+   */
+  private close(episode: Episode, signal: WorkerSignal): void {
+    if (signal !== "finish") {
+      episode.told = "done";
+      return;
+    }
+    delete episode.turn;
+    delete episode.failedTo;
+    delete episode.unreceived;
+    episode.told = "none";
+    episode.attempts = 0;
+    if (signalOf(episode) === null) {
+      episode.dueAt = null;
+      return;
+    }
+    episode.dueAt = Math.max(this.deps.now(), episode.settleAt ?? 0);
+    this.schedule();
   }
 
   /** One timer, to the next wait due; none while nothing is. */
@@ -463,5 +843,16 @@ export class WorkerWaitRoute {
       Math.max(0, next - this.deps.now())
     );
     this.timer.unref?.();
+  }
+}
+
+/** Insert as newest, dropping the oldest once the map holds too many. */
+function keepNewest<V>(map: Map<string, V>, key: string, value: V): void {
+  map.delete(key);
+  map.set(key, value);
+  while (map.size > EPISODES_MAX) {
+    const oldest = map.keys().next().value;
+    if (oldest === undefined) break;
+    map.delete(oldest);
   }
 }
