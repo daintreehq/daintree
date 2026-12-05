@@ -1,7 +1,12 @@
 import { EventEmitter } from "node:events";
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { spawn } from "node:child_process";
-import { checkIgnoredPaths, listUntrackedMatchingPatternFile } from "../gitCheckIgnore.js";
+import {
+  checkIgnoredPaths,
+  listDirectoriesHoldingTrackedPaths,
+  listIgnoredDirectories,
+  listUntrackedMatchingPatternFile,
+} from "../gitCheckIgnore.js";
 import { GIT_BLOCK_TIMEOUT_MS } from "../hardenedGit.js";
 import { resolveExecutableForSpawn } from "../windowsExecutable.js";
 
@@ -325,5 +330,80 @@ describe("listUntrackedMatchingPatternFile", () => {
     child.emit("close", 128, null);
 
     await expect(promise).rejects.toThrow("exit 128");
+  });
+});
+
+describe("listIgnoredDirectories", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.useRealTimers();
+  });
+
+  it("keeps only whole ignored directories from porcelain status", async () => {
+    const child = nextChild();
+    const promise = listIgnoredDirectories("/repo");
+    await spawned();
+    child.stdout.emit(
+      "data",
+      Buffer.from(
+        [
+          "?? pkg/",
+          "!! .tmp/",
+          "!! .env",
+          "!! scratch/a.log",
+          "!! pkg/node_modules/",
+          " M src/index.ts",
+          "!! odd name [x]/",
+          "",
+        ].join("\0")
+      )
+    );
+    child.emit("close", 0, null);
+
+    await expect(promise).resolves.toEqual([".tmp", "pkg/node_modules", "odd name [x]"]);
+    const args = spawnArgs();
+    // Only a rule matching the directory itself may exclude it: `traditional`
+    // would collapse a parent whose current files merely all happen to match.
+    expect(args).toContain("--ignored=matching");
+    expect(args).toContain("--untracked-files=normal");
+    expect(args).toContain("-z");
+  });
+
+  it("rejects rather than trust a partial listing", async () => {
+    const child = nextChild();
+    const promise = listIgnoredDirectories("/repo", { maxStdoutBytes: 8 });
+    await spawned();
+    child.stdout.emit("data", Buffer.from("!! .tmp/\0!! dist/\0"));
+    child.emit("close", 0, null);
+
+    await expect(promise).rejects.toThrow("output exceeded 8 bytes");
+  });
+});
+
+describe("listDirectoriesHoldingTrackedPaths", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.useRealTimers();
+  });
+
+  it("asks nothing for an empty list", async () => {
+    await expect(listDirectoriesHoldingTrackedPaths("/repo", [])).resolves.toEqual(new Set());
+    expect(spawn).not.toHaveBeenCalled();
+  });
+
+  it("maps tracked paths back across case and Unicode normal forms", async () => {
+    const nfd = "café";
+    const child = nextChild();
+    const promise = listDirectoriesHoldingTrackedPaths("/repo", [".tmp", "Build", nfd, "dist"]);
+    await spawned();
+    // The index spells both differently from the disk.
+    child.stdout.emit("data", Buffer.from("build/after-pack.cjs\0café/keep.ts\0distant/x\0"));
+    child.emit("close", 0, null);
+
+    await expect(promise).resolves.toEqual(new Set(["Build", nfd]));
+    const args = spawnArgs();
+    expect(args).toContain(":(literal,icase)Build/");
+    expect(args).toContain(`:(literal,icase)${nfd.normalize("NFC")}/`);
+    expect(args).toContain(`:(literal,icase)${nfd}/`);
   });
 });

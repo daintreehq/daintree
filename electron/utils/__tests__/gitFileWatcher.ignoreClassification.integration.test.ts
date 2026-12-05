@@ -131,11 +131,13 @@ describe("worktree burst ignore classification against real git", () => {
     const { root, git } = makeRepo();
     writeFileSync(join(root, ".gitignore"), ".output/\n");
     writeFileSync(join(root, "src.txt"), "committed\n");
-    mkdirSync(join(root, ".output"));
     git(["add", "-A"]);
     git(["commit", "-m", "init"]);
 
+    // Created after the watcher armed, so no discovered exclusion covers it yet
+    // and its writes still reach the classification (#18350).
     const observed = await observe(root, () => {
+      mkdirSync(join(root, ".output"));
       for (let i = 0; i < 15; i++) {
         writeFileSync(join(root, ".output", `chunk-${i}.js`), `build output ${i}\n`);
       }
@@ -224,10 +226,15 @@ describe("remembered relevant paths against real git (#16424)", () => {
     vi.mocked(checkIgnoredPaths).mockClear();
   });
 
-  /** A repo holding a tracked file, an untracked visible one, and an ignored directory. */
+  /**
+   * A repo holding a tracked file, an untracked visible one, and ignored files.
+   * The rule names `.output`'s contents rather than the directory, so git never
+   * reports the directory itself as ignored and the watcher keeps it in its
+   * stream (#18350): these cases are about classifying what is delivered.
+   */
   function seedRepo() {
     const repo = makeRepo();
-    writeFileSync(join(repo.root, ".gitignore"), ".output/\n");
+    writeFileSync(join(repo.root, ".gitignore"), ".output/*\n");
     writeFileSync(join(repo.root, "src.txt"), "committed\n");
     mkdirSync(join(repo.root, ".output"));
     writeFileSync(join(repo.root, ".output", "seed.js"), "build\n");
@@ -292,8 +299,18 @@ describe("remembered relevant paths against real git (#16424)", () => {
   });
 
   it("keeps skipping a rebuilt ignored directory after its delete was refreshed", async () => {
-    const { root } = seedRepo();
+    const { root, git } = makeRepo();
+    writeFileSync(join(root, ".gitignore"), ".output/\n");
+    writeFileSync(join(root, "src.txt"), "committed\n");
+    git(["add", "-A"]);
+    git(["commit", "-m", "init"]);
     const probe = await arm(root);
+    // Created after arming, so the directory is still delivered rather than
+    // excluded by discovery (#18350).
+    await probe(() => {
+      mkdirSync(join(root, ".output"));
+      writeFileSync(join(root, ".output", "seed.js"), "build\n");
+    });
 
     // git reports a deleted `.output` as not ignored, because `.output/` only
     // matches a directory. That is this test's premise, so the burst has to have
@@ -391,47 +408,52 @@ describe("remembered relevant paths against real git (#16424)", () => {
   });
 });
 
-describe("OS-level exclusion of hot directories", () => {
-  it("drops writes under an excluded directory without hiding a source edit", async () => {
-    // mkdtemp lands under /var on macOS, a symlink to /private/var. The
-    // top-level node_modules is an OS-level exclusion; the nested one is only
-    // reachable by the globs, which Parcel applies natively only when the
-    // watcher subscribes at the canonical root.
+// Windows keeps every directory in its stream: its fs.watch adapter has no
+// OS-level exclusion to give them.
+describe.skipIf(process.platform === "win32")("exclusions from what git ignores (#18350)", () => {
+  it("drops a burst under ignored directories while tracked output and negated files stay heard", async () => {
+    // mkdtemp lands under /var on macOS, a symlink to /private/var, so this
+    // also proves the exclusions resolve against the canonical root.
     const { root, git } = makeRepo();
-    writeFileSync(join(root, ".gitignore"), "node_modules/\n");
-    writeFileSync(join(root, "src.txt"), "committed\n");
-    mkdirSync(join(root, "node_modules"));
+    writeFileSync(join(root, ".gitignore"), ".tmp/\nnode_modules/\n.env*\n!.env.example\n");
+    writeFileSync(join(root, ".env.example"), "KEY=\n");
+    mkdirSync(join(root, "build"));
+    writeFileSync(join(root, "build", "after-pack.cjs"), "module.exports = {};\n");
+    mkdirSync(join(root, "tests", "coverage"), { recursive: true });
+    writeFileSync(join(root, "tests", "coverage", "baseline.json"), "{}\n");
+    mkdirSync(join(root, ".tmp"));
     mkdirSync(join(root, "packages", "app", "node_modules"), { recursive: true });
-    writeFileSync(join(root, "packages", "app", "index.ts"), "export {};\n");
     git(["add", "-A"]);
     git(["commit", "-m", "init"]);
 
     const probe = await arm(root);
     const churn = await probe(() => {
       for (let i = 0; i < 15; i++) {
-        for (const modules of [
-          join(root, "node_modules"),
+        for (const scratch of [
+          join(root, ".tmp"),
           join(root, "packages", "app", "node_modules"),
         ]) {
-          mkdirSync(join(modules, `pkg-${i}`));
-          writeFileSync(join(modules, `pkg-${i}`, "index.js"), `module ${i}\n`);
+          mkdirSync(join(scratch, `run-${i}`));
+          writeFileSync(join(scratch, `run-${i}`, "out.log"), `run ${i}\n`);
         }
       }
     });
     expect(churn).toEqual({ changes: 0, fileSignals: 0 });
 
-    const edit = await probe(() => {
-      writeFileSync(join(root, "src.txt"), "modified\n");
-    });
-    expect(edit.changes).toBeGreaterThan(0);
-    expect(edit.fileSignals).toBeGreaterThan(0);
+    for (const tracked of [
+      join(root, "build", "after-pack.cjs"),
+      join(root, "tests", "coverage", "baseline.json"),
+      join(root, ".env.example"),
+    ]) {
+      const edit = await probe(() => appendFileSync(tracked, "// edited\n"));
+      expect(edit.changes, tracked).toBeGreaterThan(0);
+      expect(edit.fileSignals, tracked).toBeGreaterThan(0);
+    }
   });
-});
 
-describe("recursive ignore pattern against the real watcher (#16676)", () => {
-  it("drops nested ignored writes and still hears a root that sits under a `build` directory", async () => {
-    // The pattern is matched against the path below the watch root, so an
-    // ancestor named like an ignored directory must not silence the worktree.
+  it("still hears a root that sits under a directory named like an ignored one", async () => {
+    // The pattern and the exclusions are matched below the watch root, so an
+    // ancestor named `build` or `.git`-adjacent must not silence the worktree.
     const parent = mkdtempSync(join(tmpdir(), "daintree-ignore-"));
     roots.push(parent);
     const root = join(parent, "build", "repo");
@@ -441,9 +463,9 @@ describe("recursive ignore pattern against the real watcher (#16676)", () => {
       stdio: ["ignore", "ignore", "pipe"],
       env: GIT_ENV,
     });
+    writeFileSync(join(root, ".gitignore"), "dist/\n__pycache__/\n");
     mkdirSync(join(root, "packages", "app", "dist"), { recursive: true });
     mkdirSync(join(root, "packages", "app", "__pycache__"), { recursive: true });
-    mkdirSync(join(root, "packages", "lib"), { recursive: true });
     mkdirSync(join(root, "sentinel"));
 
     const reported: Array<readonly string[] | null> = [];
@@ -472,12 +494,9 @@ describe("recursive ignore pattern against the real watcher (#16676)", () => {
     expect(await watcher.start()).toBe(true);
     await subscribed;
 
-    // Created after subscribe, so no OS-level exclusion can cover it.
-    mkdirSync(join(root, "packages", "lib", "node_modules", "pkg"), { recursive: true });
     for (let i = 0; i < 15; i++) {
       writeFileSync(join(root, "packages", "app", "dist", `chunk-${i}.js`), `${i}\n`);
       writeFileSync(join(root, "packages", "app", "__pycache__", `m${i}.pyc`), `${i}\n`);
-      writeFileSync(join(root, "packages", "lib", "node_modules", "pkg", `f${i}.js`), `${i}\n`);
     }
     // Written last: the stream delivers in order, so once the sentinel's
     // directory is reported every churn event that got through has been too.
@@ -490,13 +509,7 @@ describe("recursive ignore pattern against the real watcher (#16676)", () => {
     expect(failed).toBe(false);
     // A null entry is a burst that could not be described: lost events.
     expect(reported).not.toContain(null);
-    const churnDirs = [
-      "packages/app/dist",
-      "packages/app/__pycache__",
-      "packages/lib",
-      "packages/lib/node_modules",
-      "packages/lib/node_modules/pkg",
-    ];
+    const churnDirs = ["packages/app/dist", "packages/app/__pycache__"];
     expect(reported.flat().filter((dir) => dir !== null && churnDirs.includes(dir))).toEqual([]);
   });
 });
