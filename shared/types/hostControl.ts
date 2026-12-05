@@ -246,7 +246,13 @@ export type HostListAgentClis = z.infer<typeof HostListAgentClisSchema>;
  * Shell, nobody (the host runs a relayed change itself), or a holder whose
  * view went and whose place the host is keeping for a moment.
  */
-export const HOST_PROJECT_DRIVERS = ["this-shell", "host", "other-shell", "vacant", "away"] as const;
+export const HOST_PROJECT_DRIVERS = [
+  "this-shell",
+  "host",
+  "other-shell",
+  "vacant",
+  "away",
+] as const;
 export type HostProjectDriver = (typeof HOST_PROJECT_DRIVERS)[number];
 
 export const HostListEntrySchema = z.object({

@@ -274,22 +274,22 @@ export class RelayDrivenElsewhereError extends Error {
             ? `A window on the host itself took control of this project, so this call stopped before changing anything more. Part of it may already have run. The person can take control back in a window on this Shell.`
             : `A window on the host itself has control of this project, not this Shell, so this call can't change it. Nothing was run. The person can open the project on the host in a window on this Shell and take control there.`
         : options?.pluginAction === true
-        ? `${holder} has control of this project, so this plugin action can't run: its dialog is answered in a window on the host. Nothing was run. The person can take control back in a window there.`
-        : options?.local === true
-          ? options.stopped === true
-            ? `${holder} took control of this project, so this call stopped before changing anything more. Part of it may already have run. The person can take it back in a window here.`
-            : `${holder} has control of this project, so this call can't change it. Nothing was run. The person can take it back in a window here.`
-          : options?.withoutView === true
+          ? `${holder} has control of this project, so this plugin action can't run: its dialog is answered in a window on the host. Nothing was run. The person can take control back in a window there.`
+          : options?.local === true
             ? options.stopped === true
-              ? `${holder} took control of this project, so this call stopped before changing anything more. Part of it may already have run. Your calls go through their window once it takes this assistant over.`
-              : holderName !== null
-                ? `${holderName} has control of this project, so this call can't change it. Nothing was run. Your calls go through their window once it takes this assistant over.`
-                : `This assistant isn't attached to a window of this project, and with Host mode off it can only change the project through one. Nothing was run. Open the project in one window here, which takes this assistant over, and retry once it has.`
-            : options?.stopped === true
-              ? `${holder} took control of this project on the host, so this call stopped before changing anything more. Part of it may already have run. The person can take control in a window on this Shell.`
-              : holderName !== null
-                ? `${holderName} has control of this project on the host, so this call can't change it. Nothing was run. The person can take control in a window on this Shell.`
-                : `No window on this Shell has control of this project on the host, so this call can't change it. Nothing was run. The person can open the project on the host in a window here.`
+              ? `${holder} took control of this project, so this call stopped before changing anything more. Part of it may already have run. The person can take it back in a window here.`
+              : `${holder} has control of this project, so this call can't change it. Nothing was run. The person can take it back in a window here.`
+            : options?.withoutView === true
+              ? options.stopped === true
+                ? `${holder} took control of this project, so this call stopped before changing anything more. Part of it may already have run. Your calls go through their window once it takes this assistant over.`
+                : holderName !== null
+                  ? `${holderName} has control of this project, so this call can't change it. Nothing was run. Your calls go through their window once it takes this assistant over.`
+                  : `This assistant isn't attached to a window of this project, and with Host mode off it can only change the project through one. Nothing was run. Open the project in one window here, which takes this assistant over, and retry once it has.`
+              : options?.stopped === true
+                ? `${holder} took control of this project on the host, so this call stopped before changing anything more. Part of it may already have run. The person can take control in a window on this Shell.`
+                : holderName !== null
+                  ? `${holderName} has control of this project on the host, so this call can't change it. Nothing was run. The person can take control in a window on this Shell.`
+                  : `No window on this Shell has control of this project on the host, so this call can't change it. Nothing was run. The person can open the project on the host in a window here.`
     );
     this.name = "RelayDrivenElsewhereError";
     this.workspaceId = workspaceId;
