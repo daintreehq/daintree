@@ -767,10 +767,16 @@ export class WatcherController {
    */
   get watchExclusions(): WorktreeWatchExclusions | undefined {
     const record = this.watchExclusionsRecord;
-    if (record === null || this.gitWatcherMode !== "recursive") return undefined;
-    const current =
-      record.watcher === this.armedWatcher || record.watcher === this.pendingArm?.watcher;
-    return current ? record.exclusions : undefined;
+    return record !== null && this.isCurrentRecursiveWatcher(record.watcher)
+      ? record.exclusions
+      : undefined;
+  }
+
+  private isCurrentRecursiveWatcher(watcher: GitFileWatcher): boolean {
+    return (
+      this.gitWatcherMode === "recursive" &&
+      (watcher === this.armedWatcher || watcher === this.pendingArm?.watcher)
+    );
   }
 
   private handleWatchExclusionsChanged(
@@ -778,6 +784,8 @@ export class WatcherController {
     exclusions: WorktreeWatchExclusions
   ): void {
     if (this.disposed || !this.host.isRunning) return;
+    // A replaced watcher settling late must not overwrite the current one's.
+    if (!this.isCurrentRecursiveWatcher(watcher)) return;
     this.watchExclusionsRecord = { watcher, exclusions };
     this.host.onWatchExclusionsChanged?.();
   }

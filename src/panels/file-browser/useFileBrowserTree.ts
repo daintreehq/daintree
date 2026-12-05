@@ -237,6 +237,13 @@ export interface UseFileBrowserTreeArgs {
    */
   gitChangeTick?: number;
   /**
+   * A poll of listings the worktree's watcher leaves out (#18350). Moves
+   * independently of `changeTick` and always takes the full refresh: it names
+   * no directories, and folded into `changeTick` a burst in the same render
+   * would scope it away.
+   */
+  pollTick?: number;
+  /**
    * Last-known tree structure from the panel record (#11367). When it matches
    * the current identity, the identity reset seeds the listings from it and
    * paints instantly while the live refresh runs; a mismatch (other source,
@@ -389,6 +396,7 @@ export function useFileBrowserTree({
   changeTick,
   changedDirs,
   gitChangeTick,
+  pollTick,
   treeSnapshot,
   sort = DEFAULT_FILE_SORT,
   selectedPath = null,
@@ -1189,22 +1197,27 @@ export function useFileBrowserTree({
   // Live updates. The tick is the worktree's own change signal, so this
   // inherits its coalescing.
   const lastTickRef = useRef(changeTick);
+  const lastPollTickRef = useRef(pollTick);
   useEffect(() => {
-    if (changeTick === lastTickRef.current) return;
+    if (changeTick === lastTickRef.current && pollTick === lastPollTickRef.current) return;
     // Deliberately does NOT record the tick: the initial listing is still in
     // flight, so consuming it here would let that pre-change response stand as
     // final. `hasLoadedRoot` is a dependency, so this re-runs when it lands.
     if (!hasLoadedRoot) return;
     lastTickRef.current = changeTick;
-    const scope = scopeForTick(
-      changedDirs,
-      changeTick,
-      lastChangedDirsAtRef.current,
-      gitChangeTick,
-      lastGitTickRef.current,
-      hasSymlinkedDirectory,
-      rootPath
-    );
+    const pollMoved = pollTick !== lastPollTickRef.current;
+    lastPollTickRef.current = pollTick;
+    const scope = pollMoved
+      ? REFRESH_ALL
+      : scopeForTick(
+          changedDirs,
+          changeTick,
+          lastChangedDirsAtRef.current,
+          gitChangeTick,
+          lastGitTickRef.current,
+          hasSymlinkedDirectory,
+          rootPath
+        );
     // Advanced even when the scope came out "all": the point of a cursor is
     // where the *next* tick continues from, and a full refresh has covered
     // everything up to here just as a scoped one covers its own directories.
@@ -1215,6 +1228,7 @@ export function useFileBrowserTree({
     changeTick,
     changedDirs,
     gitChangeTick,
+    pollTick,
     hasLoadedRoot,
     hasSymlinkedDirectory,
     rootPath,

@@ -547,12 +547,14 @@ export function FilePane({
   // One tick contract for the effect below, whichever side supplied it. The
   // worktree store stays authoritative wherever it has an answer — its tick
   // rides the host's recursive watcher, which is finer and cheaper than a poll,
-  // so the external signal only fills the gaps it leaves. Both are wall-clock
-  // stamps, so the newer one is the change to act on.
-  const changeTick =
-    worktreeChangeTick === undefined || externalChangeTick === undefined
-      ? (worktreeChangeTick ?? externalChangeTick)
-      : Math.max(worktreeChangeTick, externalChangeTick);
+  // so the external signal only fills the gaps it leaves. Inside a worktree the
+  // poll travels beside that tick rather than merged into it: it names no
+  // directories, and the two stamps come from different clocks.
+  const changeTick = worktreeChangeTick ?? externalChangeTick;
+  const pollTick = diffWorktreePath ? externalChangeTick : undefined;
+  // For consumers that only compare identity. Both inputs only ever grow, so
+  // the sum moves whenever either does.
+  const anyChangeTick = pollTick === undefined ? changeTick : (changeTick ?? 0) + pollTick;
 
   const markdownViewerRef = useRef<MarkdownViewerHandle>(null);
   const codeViewerRef = useRef<CodeViewerHandle>(null);
@@ -573,6 +575,7 @@ export function FilePane({
     changeTick,
     gitChangeTick,
     changedDirs,
+    pollTick,
     loadState,
     errorCode,
     canonicalFilePath,
@@ -586,11 +589,11 @@ export function FilePane({
   // refreshes to, so a write elsewhere refetches none of them (#15678).
   const markdownImageTracking = useMemo<MarkdownImageTracking>(
     () => ({
-      trigger: changeTick,
-      signal: { tick: changeTick, gitTick: gitChangeTick, changedDirs },
+      trigger: anyChangeTick,
+      signal: { tick: changeTick, gitTick: gitChangeTick, changedDirs, pollTick },
       worktreePath: diffWorktreePath,
     }),
-    [changeTick, gitChangeTick, changedDirs, diffWorktreePath]
+    [anyChangeTick, changeTick, gitChangeTick, changedDirs, pollTick, diffWorktreePath]
   );
   // Rendered Markdown, the disk text's or a standing draft's.
   const renderMarkdownDocument = (documentPath: string, text: string) => (
@@ -1087,7 +1090,7 @@ export function FilePane({
                 fileName={fileName ?? filePath}
                 rootPath={effectiveRootPath}
                 candidate={pluginEditor}
-                changeTick={changeTick}
+                changeTick={anyChangeTick}
               />
             </Suspense>
           )}
@@ -1127,7 +1130,7 @@ export function FilePane({
                 projectId={projectId}
                 wrapLines={markdownWrapLines}
                 isFocused={isFocused}
-                changeTick={changeTick}
+                changeTick={anyChangeTick}
                 onOpenExternalEditor={() => void handleOpenExternal("editor")}
               />
             </Suspense>

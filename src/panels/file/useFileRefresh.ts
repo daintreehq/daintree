@@ -27,6 +27,7 @@ export function useFileRefresh({
   changeTick,
   gitChangeTick,
   changedDirs,
+  pollTick,
   loadState,
   errorCode,
   canonicalFilePath,
@@ -46,6 +47,8 @@ export function useFileRefresh({
   changeTick: number | undefined;
   gitChangeTick: number | undefined;
   changedDirs: WorktreeChangedDirs | undefined;
+  /** A poll of a file the worktree's watcher leaves out (#18350); always re-reads. */
+  pollTick?: number;
   loadState: LoadState;
   errorCode: FilePaneErrorCode | null;
   canonicalFilePath: string | null;
@@ -128,13 +131,13 @@ export function useFileRefresh({
   // open pane re-reads on all of them. A failed read keeps taking every tick —
   // that is how one that raced a half-written file recovers. Markdown is no
   // exception: its embedded images watch their own directories.
+  // Moves whenever either tick does; both only ever grow.
+  const anyTick = pollTick === undefined ? changeTick : (changeTick ?? 0) + pollTick;
   const fileChangeCount = useFileChangeCount(
-    changeTick,
+    anyTick,
     useMemo(
-      // The combined tick: a poll tick for a file under a watch exclusion
-      // (#18350) describes no directories and must not be scoped away.
-      () => ({ tick: changeTick, gitTick: gitChangeTick, changedDirs }),
-      [changeTick, gitChangeTick, changedDirs]
+      () => ({ tick: changeTick, gitTick: gitChangeTick, changedDirs, pollTick }),
+      [changeTick, gitChangeTick, changedDirs, pollTick]
     ),
     relativeFilePath || null,
     canonicalFilePath !== null &&
@@ -164,7 +167,7 @@ export function useFileRefresh({
     // No `diffWorktreePath` requirement: a file outside every worktree now has
     // a tick of its own, and demanding a containing worktree here is exactly
     // what left those files frozen at whatever they read when opened (#11590).
-    if (!filePath || changeTick === undefined) return;
+    if (!filePath || anyTick === undefined) return;
     // What the pane reads, versus what it watches. Only a change to the former
     // implies an explicit load already happened — `loadFile` is keyed on those
     // two alone, so acquiring a watcher moves `watchRoot` while leaving the read
@@ -175,15 +178,7 @@ export function useFileRefresh({
     // pane cannot otherwise know about.
     if (previous.watchRoot === diffWorktreePath && previous.tick === fileChangeCount) return;
     loadFile("ambient");
-  }, [
-    filePath,
-    effectiveRootPath,
-    diffWorktreePath,
-    changeTick,
-    fileChangeCount,
-    viewMode,
-    loadFile,
-  ]);
+  }, [filePath, effectiveRootPath, diffWorktreePath, anyTick, fileChangeCount, viewMode, loadFile]);
 
   // Which surfaces a background re-read may replace. Images and inlined SVG join
   // "loaded" because both are cheap to re-request and show nothing but the file.

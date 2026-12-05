@@ -34,6 +34,7 @@ type WatcherEvent = { type: string; path?: string };
 vi.mock("../parcelWatcherBackend.js", () => ({
   subscribeParcelWatcher: subscribeMock,
   resolveParcelWatcherExclusions: exclusionsMock,
+  parcelExclusionSlots: () => 8,
   settleParcelWatcherLifecycle: () => Promise.resolve(),
 }));
 
@@ -3931,106 +3932,262 @@ describe("GitFileWatcher", () => {
       expect(WORKTREE_IGNORE_PATTERN.test(path)).toBe(false);
     });
 
-    it("re-arms without a gap when a rule edit changes what git ignores", async () => {
-      vi.mocked(listIgnoredDirectories).mockResolvedValue([".tmp"]);
-      const calls = recordSubscriptions();
-      const onWatchExclusionsChanged = vi.fn();
-      const onWorktreeFilesChanged = vi.fn();
-      const gitWatcher = new GitFileWatcher({
-        worktreePath: "/repo",
+    const REPO = pathResolve("/repo");
+    const at = (...parts: string[]) => pathJoin(REPO, ...parts);
+
+    function startWatcher(extra: Partial<ConstructorParameters<typeof GitFileWatcher>[0]> = {}) {
+      return new GitFileWatcher({
+        worktreePath: REPO,
         branch: "main",
         debounceMs: 300,
         onChange: vi.fn(),
-        onWatchExclusionsChanged,
-        onWorktreeFilesChanged,
         watchWorktree: true,
         worktreeMinDebounceMs: 100,
         worktreeMaxDebounceMs: 100,
+        ...extra,
       });
-      await gitWatcher.start();
-      calls[0].resolve();
-      await flushParcelWatcherCallbacks();
+    }
 
-      // `.tmp/` stops being ignored and `artifacts/` starts.
-      vi.mocked(listIgnoredDirectories).mockResolvedValue(["artifacts"]);
-      fireEvents(calls[0].callback, [{ type: "update", path: "/repo/.gitignore" }]);
-      await vi.advanceTimersByTimeAsync(20_000);
-      await flushParcelWatcherCallbacks();
+    it("re-arms without a gap on macOS when a rule edit changes what git ignores", async () => {
+      const restore = onPlatform("darwin");
+      try {
+        vi.mocked(listIgnoredDirectories).mockResolvedValue([".tmp"]);
+        const calls = recordSubscriptions();
+        const onWatchExclusionsChanged = vi.fn();
+        const onWorktreeFilesChanged = vi.fn();
+        const onWatcherFailed = vi.fn();
+        const gitWatcher = startWatcher({
+          onWatchExclusionsChanged,
+          onWorktreeFilesChanged,
+          onWatcherFailed,
+        });
+        await gitWatcher.start();
+        calls[0].resolve();
+        await flushParcelWatcherCallbacks();
 
-      expect(calls).toHaveLength(2);
-      expect(ignoreOf(calls[1].options)).toEqual([WORKTREE_IGNORE_PATTERN, ".git", "artifacts"]);
-      // The old stream stays live until its replacement is.
-      expect(calls[0].subscription.unsubscribe).not.toHaveBeenCalled();
+        // `.tmp/` stops being ignored and `artifacts/` starts.
+        vi.mocked(listIgnoredDirectories).mockResolvedValue(["artifacts"]);
+        fireEvents(calls[0].callback, [{ type: "update", path: at(".gitignore") }]);
+        await vi.advanceTimersByTimeAsync(20_000);
+        await flushParcelWatcherCallbacks();
 
-      onWorktreeFilesChanged.mockClear();
-      calls[1].resolve();
-      await flushParcelWatcherCallbacks();
-      expect(calls[0].subscription.unsubscribe).toHaveBeenCalledTimes(1);
-      expect(onWatchExclusionsChanged).toHaveBeenLastCalledWith({ dirs: ["artifacts"] });
+        expect(calls).toHaveLength(2);
+        expect(ignoreOf(calls[1].options)).toEqual([WORKTREE_IGNORE_PATTERN, ".git", "artifacts"]);
+        // The old stream stays live until its replacement is.
+        expect(calls[0].subscription.unsubscribe).not.toHaveBeenCalled();
 
-      // `.tmp/` was unheard until now, so what happened there is unknown.
-      await vi.advanceTimersByTimeAsync(150);
-      expect(onWorktreeFilesChanged).toHaveBeenCalledWith(null, true);
+        onWorktreeFilesChanged.mockClear();
+        calls[1].resolve();
+        await flushParcelWatcherCallbacks();
+        expect(calls[0].subscription.unsubscribe).toHaveBeenCalledTimes(1);
+        expect(onWatchExclusionsChanged).toHaveBeenLastCalledWith({ dirs: ["artifacts"] });
 
-      // The retired stream's late events don't count.
-      onWorktreeFilesChanged.mockClear();
-      fireEvents(calls[0].callback, [{ type: "update", path: "/repo/src/a.ts" }]);
-      await vi.advanceTimersByTimeAsync(150);
-      expect(onWorktreeFilesChanged).not.toHaveBeenCalled();
+        // `.tmp/` was unheard until now, so what happened there is unknown.
+        await vi.advanceTimersByTimeAsync(150);
+        expect(onWorktreeFilesChanged).toHaveBeenCalledWith(null, true);
 
-      gitWatcher.dispose();
-      await flushParcelWatcherCallbacks();
+        // A write the old stream saw before release is still a write, but its
+        // failure is no longer the watcher's.
+        onWorktreeFilesChanged.mockClear();
+        fireEvents(calls[0].callback, [{ type: "update", path: at("src", "a.ts") }]);
+        await vi.advanceTimersByTimeAsync(150);
+        expect(onWorktreeFilesChanged).toHaveBeenCalledTimes(1);
+        calls[0].callback(new Error("FSEvents stream invalidated"), []);
+        expect(onWatcherFailed).not.toHaveBeenCalled();
+
+        gitWatcher.dispose();
+        await flushParcelWatcherCallbacks();
+        onWorktreeFilesChanged.mockClear();
+        fireEvents(calls[1].callback, [{ type: "update", path: at("src", "a.ts") }]);
+        await vi.advanceTimersByTimeAsync(150);
+        expect(onWorktreeFilesChanged).not.toHaveBeenCalled();
+      } finally {
+        restore();
+      }
     });
 
-    it("keeps its subscription when the replacement fails to arm", async () => {
-      vi.mocked(listIgnoredDirectories).mockResolvedValue([".tmp"]);
-      const calls = recordSubscriptions();
-      const onWatcherFailed = vi.fn();
-      const gitWatcher = new GitFileWatcher({
-        worktreePath: "/repo",
-        branch: "main",
-        debounceMs: 300,
-        onChange: vi.fn(),
-        onWatcherFailed,
-        watchWorktree: true,
-      });
-      await gitWatcher.start();
-      calls[0].resolve();
-      await flushParcelWatcherCallbacks();
+    it("releases before re-arming on Linux and reports the gap", async () => {
+      const restore = onPlatform("linux");
+      try {
+        vi.mocked(listIgnoredDirectories).mockResolvedValue([".tmp"]);
+        const calls = recordSubscriptions();
+        const onWorktreeFilesChanged = vi.fn();
+        const gitWatcher = startWatcher({ onWorktreeFilesChanged });
+        await gitWatcher.start();
+        calls[0].resolve();
+        await flushParcelWatcherCallbacks();
 
-      vi.mocked(listIgnoredDirectories).mockResolvedValue([".tmp", "artifacts"]);
-      fireEvents(calls[0].callback, [{ type: "update", path: "/repo/.gitignore" }]);
-      await vi.advanceTimersByTimeAsync(20_000);
-      calls[1].reject(new Error("FSEventStreamStart failed"));
-      await flushParcelWatcherCallbacks();
+        // A pure addition: nothing is uncovered, but the gap still is.
+        vi.mocked(listIgnoredDirectories).mockResolvedValue([".tmp", "artifacts"]);
+        fireEvents(calls[0].callback, [{ type: "update", path: at(".gitignore") }]);
+        await vi.advanceTimersByTimeAsync(20_000);
+        await flushParcelWatcherCallbacks();
 
-      expect(onWatcherFailed).not.toHaveBeenCalled();
-      expect(calls[0].subscription.unsubscribe).not.toHaveBeenCalled();
-      gitWatcher.dispose();
-      await flushParcelWatcherCallbacks();
-      expect(calls[0].subscription.unsubscribe).toHaveBeenCalledTimes(1);
+        // Parcel caches the directory tree per root: the old subscription had
+        // to let go of it before the replacement read a fresh one.
+        expect(calls[0].subscription.unsubscribe).toHaveBeenCalledTimes(1);
+        expect(calls).toHaveLength(2);
+        onWorktreeFilesChanged.mockClear();
+        calls[1].resolve();
+        await flushParcelWatcherCallbacks();
+        await vi.advanceTimersByTimeAsync(150);
+        expect(onWorktreeFilesChanged).toHaveBeenCalledWith(null, true);
+
+        gitWatcher.dispose();
+        await flushParcelWatcherCallbacks();
+      } finally {
+        restore();
+      }
+    });
+
+    it("fails the watcher when a Linux replacement can't arm", async () => {
+      const restore = onPlatform("linux");
+      try {
+        vi.mocked(listIgnoredDirectories).mockResolvedValue([".tmp"]);
+        const calls = recordSubscriptions();
+        const onWatcherFailed = vi.fn();
+        const gitWatcher = startWatcher({ onWatcherFailed });
+        await gitWatcher.start();
+        calls[0].resolve();
+        await flushParcelWatcherCallbacks();
+
+        vi.mocked(listIgnoredDirectories).mockResolvedValue([]);
+        fireEvents(calls[0].callback, [{ type: "update", path: at(".gitignore") }]);
+        await vi.advanceTimersByTimeAsync(20_000);
+        calls[1].reject(new Error("inotify_init failed"));
+        await flushParcelWatcherCallbacks();
+
+        expect(onWatcherFailed).toHaveBeenCalledTimes(1);
+        gitWatcher.dispose();
+        await flushParcelWatcherCallbacks();
+      } finally {
+        restore();
+      }
+    });
+
+    it("keeps its subscription on macOS when the replacement fails to arm", async () => {
+      const restore = onPlatform("darwin");
+      try {
+        vi.mocked(listIgnoredDirectories).mockResolvedValue([".tmp"]);
+        const calls = recordSubscriptions();
+        const onWatcherFailed = vi.fn();
+        const onWatchExclusionsChanged = vi.fn();
+        const gitWatcher = startWatcher({ onWatcherFailed, onWatchExclusionsChanged });
+        await gitWatcher.start();
+        calls[0].resolve();
+        await flushParcelWatcherCallbacks();
+
+        vi.mocked(listIgnoredDirectories).mockResolvedValue([".tmp", "artifacts"]);
+        fireEvents(calls[0].callback, [{ type: "update", path: at(".gitignore") }]);
+        await vi.advanceTimersByTimeAsync(20_000);
+        calls[1].reject(new Error("FSEventStreamStart failed"));
+        await flushParcelWatcherCallbacks();
+
+        expect(onWatcherFailed).not.toHaveBeenCalled();
+        expect(calls[0].subscription.unsubscribe).not.toHaveBeenCalled();
+        expect(onWatchExclusionsChanged).toHaveBeenLastCalledWith({ dirs: [".tmp"] });
+        // Only an addition was lost, which costs events, not coverage: no retry.
+        await vi.advanceTimersByTimeAsync(20_000);
+        expect(calls).toHaveLength(2);
+        gitWatcher.dispose();
+        await flushParcelWatcherCallbacks();
+        expect(calls[0].subscription.unsubscribe).toHaveBeenCalledTimes(1);
+      } finally {
+        restore();
+      }
+    });
+
+    it("retries a failed macOS re-arm that would uncover a directory", async () => {
+      const restore = onPlatform("darwin");
+      try {
+        vi.mocked(listIgnoredDirectories).mockResolvedValue([".tmp"]);
+        const calls = recordSubscriptions();
+        const gitWatcher = startWatcher();
+        await gitWatcher.start();
+        calls[0].resolve();
+        await flushParcelWatcherCallbacks();
+
+        vi.mocked(listIgnoredDirectories).mockResolvedValue([]);
+        fireEvents(calls[0].callback, [{ type: "update", path: at(".gitignore") }]);
+        await vi.advanceTimersByTimeAsync(20_000);
+        calls[1].reject(new Error("FSEventStreamStart failed"));
+        await flushParcelWatcherCallbacks();
+
+        await vi.advanceTimersByTimeAsync(20_000);
+        await flushParcelWatcherCallbacks();
+        expect(calls).toHaveLength(3);
+        expect(ignoreOf(calls[2].options)).toEqual([WORKTREE_IGNORE_PATTERN, ".git"]);
+        gitWatcher.dispose();
+        await flushParcelWatcherCallbacks();
+      } finally {
+        restore();
+      }
     });
 
     it("does not re-arm when rediscovery finds the same exclusions", async () => {
       vi.mocked(listIgnoredDirectories).mockResolvedValue([".tmp"]);
       const calls = recordSubscriptions();
-      const gitWatcher = new GitFileWatcher({
-        worktreePath: "/repo",
-        branch: "main",
-        debounceMs: 300,
-        onChange: vi.fn(),
-        watchWorktree: true,
-      });
+      const onWatchExclusionsChanged = vi.fn();
+      const gitWatcher = startWatcher({ onWatchExclusionsChanged });
       await gitWatcher.start();
       calls[0].resolve();
       await flushParcelWatcherCallbacks();
 
-      fireEvents(calls[0].callback, [{ type: "update", path: "/repo/.gitignore" }]);
+      fireEvents(calls[0].callback, [{ type: "update", path: at(".gitignore") }]);
       await vi.advanceTimersByTimeAsync(20_000);
       await flushParcelWatcherCallbacks();
 
       expect(listIgnoredDirectories).toHaveBeenCalledTimes(2);
       expect(calls).toHaveLength(1);
+      expect(onWatchExclusionsChanged).toHaveBeenCalledTimes(1);
+      gitWatcher.dispose();
+      await flushParcelWatcherCallbacks();
+    });
+
+    it("rediscovers on its own while something is excluded", async () => {
+      vi.mocked(listIgnoredDirectories).mockResolvedValue([".tmp"]);
+      const calls = recordSubscriptions();
+      const gitWatcher = startWatcher();
+      await gitWatcher.start();
+      calls[0].resolve();
+      await flushParcelWatcherCallbacks();
+      expect(listIgnoredDirectories).toHaveBeenCalledTimes(1);
+
+      // A rule in `core.excludesFile` raises no event inside the worktree.
+      await vi.advanceTimersByTimeAsync(5 * 60_000 + 3_000);
+      await flushParcelWatcherCallbacks();
+      expect(listIgnoredDirectories).toHaveBeenCalledTimes(2);
+      gitWatcher.dispose();
+      await flushParcelWatcherCallbacks();
+    });
+
+    it("keeps no reconcile timer when only .git is excluded", async () => {
+      const calls = recordSubscriptions();
+      const gitWatcher = startWatcher();
+      await gitWatcher.start();
+      calls[0].resolve();
+      await flushParcelWatcherCallbacks();
+
+      await vi.advanceTimersByTimeAsync(5 * 60_000 + 3_000);
+      expect(listIgnoredDirectories).toHaveBeenCalledTimes(1);
+      gitWatcher.dispose();
+      await flushParcelWatcherCallbacks();
+    });
+
+    it("rediscovers once live when a rule moved while it armed", async () => {
+      vi.mocked(listIgnoredDirectories).mockResolvedValue([".tmp"]);
+      const calls = recordSubscriptions();
+      const gitWatcher = startWatcher();
+      await gitWatcher.start();
+      fireEvents(calls[0].callback, [{ type: "update", path: at(".gitignore") }]);
+      await vi.advanceTimersByTimeAsync(20_000);
+      expect(listIgnoredDirectories).toHaveBeenCalledTimes(1);
+
+      calls[0].resolve();
+      await flushParcelWatcherCallbacks();
+      await vi.advanceTimersByTimeAsync(3_000);
+      await flushParcelWatcherCallbacks();
+      expect(listIgnoredDirectories).toHaveBeenCalledTimes(2);
       gitWatcher.dispose();
       await flushParcelWatcherCallbacks();
     });
@@ -4041,25 +4198,25 @@ describe("GitFileWatcher", () => {
         const quiet = Array.from({ length: 8 }, (_, index) => `quiet${index}`);
         vi.mocked(listIgnoredDirectories).mockResolvedValue([...quiet, "pkg/.tmp"]);
         const calls = recordSubscriptions();
-        const gitWatcher = new GitFileWatcher({
-          worktreePath: "/repo",
-          branch: "main",
-          debounceMs: 300,
-          onChange: vi.fn(),
-          watchWorktree: true,
-        });
+        const gitWatcher = startWatcher();
         await gitWatcher.start();
         expect(ignoreOf(calls[0].options)).not.toContain("pkg/.tmp");
         calls[0].resolve();
         await flushParcelWatcherCallbacks();
 
-        fireEvents(
-          calls[0].callback,
-          Array.from({ length: 500 }, (_, index) => ({
+        const writes = (from: number, count: number) =>
+          Array.from({ length: count }, (_, index) => ({
             type: "create",
-            path: `/repo/pkg/.tmp/run-${index}.log`,
-          }))
-        );
+            path: at("pkg", ".tmp", `run-${from + index}.log`),
+          }));
+        // Short of the threshold: nothing to promote, and a rediscovery that
+        // keeps it delivered keeps its count.
+        fireEvents(calls[0].callback, writes(0, 499));
+        await vi.advanceTimersByTimeAsync(20_000);
+        await flushParcelWatcherCallbacks();
+        expect(calls).toHaveLength(1);
+
+        fireEvents(calls[0].callback, writes(499, 1));
         await vi.advanceTimersByTimeAsync(20_000);
         await flushParcelWatcherCallbacks();
 
@@ -4067,6 +4224,8 @@ describe("GitFileWatcher", () => {
         const promoted = ignoreOf(calls[1].options);
         expect(promoted[1]).toBe("pkg/.tmp");
         expect(promoted).toHaveLength(9);
+        calls[1].resolve();
+        await flushParcelWatcherCallbacks();
         gitWatcher.dispose();
         await flushParcelWatcherCallbacks();
       } finally {

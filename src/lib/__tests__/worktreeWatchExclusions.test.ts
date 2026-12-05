@@ -50,6 +50,8 @@ describe("sameWatchExclusions", () => {
     expect(sameWatchExclusions({ dirs: ["a", "b"] }, { dirs: ["a", "b"] })).toBe(true);
     expect(sameWatchExclusions({ dirs: ["a", "b"] }, { dirs: ["b", "a"] })).toBe(false);
     expect(sameWatchExclusions({ dirs: ["a"] }, undefined)).toBe(false);
+    expect(sameWatchExclusions({ dirs: ["a"] }, { dirs: ["a", "b"] })).toBe(false);
+    expect(sameWatchExclusions({ dirs: ["a", "b"] }, { dirs: ["a"] })).toBe(false);
     expect(sameWatchExclusions(undefined, undefined)).toBe(true);
   });
 });

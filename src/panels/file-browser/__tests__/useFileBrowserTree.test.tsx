@@ -2184,6 +2184,7 @@ describe("useFileBrowserTree failure recovery edge cases (#11620)", () => {
       changeTick: number | undefined;
       changedDirs: ReturnType<typeof burst> | undefined;
       gitChangeTick?: number;
+      pollTick?: number;
       rootPath?: string;
       selectedPath?: string | null;
     }
@@ -2199,6 +2200,7 @@ describe("useFileBrowserTree failure recovery edge cases (#11620)", () => {
             changeTick: props.changeTick,
             changedDirs: props.changedDirs,
             gitChangeTick: props.gitChangeTick,
+            pollTick: props.pollTick,
             rootPath: props.rootPath,
             selectedPath: props.selectedPath ?? null,
           }),
@@ -2809,6 +2811,32 @@ describe("useFileBrowserTree failure recovery edge cases (#11620)", () => {
         gitChangeTick: 150,
         changedDirs: burst(300, 200, ["b"]),
       });
+      await act(() => settle());
+      expect(requested(next).sort()).toEqual(["", "b"]);
+    });
+
+    it("takes the full sweep when a poll tick lands with a scopable burst (#18350)", async () => {
+      mockThreeBranches();
+      const base: TickProps = { changeTick: 1, changedDirs: undefined };
+      const { rerender } = await mountTree(base);
+      await primeCursor(rerender, base);
+
+      // Poll 150 and burst 200 in one commit: the burst chains, but the poll
+      // names no directory and must not be scoped away.
+      const from = listDirectory.mock.calls.length;
+      rerender({ ...base, changeTick: 200, pollTick: 150, changedDirs: burst(200, 100, ["b"]) });
+      await act(() => settle());
+      expect(requested(from).sort()).toEqual(["", "a", "a/deep", "b"]);
+
+      // A poll alone moves the tree even with the worktree tick standing still.
+      const pollOnly = listDirectory.mock.calls.length;
+      rerender({ ...base, changeTick: 200, pollTick: 160, changedDirs: burst(200, 100, ["b"]) });
+      await act(() => settle());
+      expect(requested(pollOnly).sort()).toEqual(["", "a", "a/deep", "b"]);
+
+      // Once accounted for, scoping resumes.
+      const next = listDirectory.mock.calls.length;
+      rerender({ ...base, changeTick: 300, pollTick: 160, changedDirs: burst(300, 200, ["b"]) });
       await act(() => settle());
       expect(requested(next).sort()).toEqual(["", "b"]);
     });

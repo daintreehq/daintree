@@ -441,8 +441,9 @@ export function FileBrowserPane({
     if (!basePath) return EMPTY_PATHS;
     if (isWorktreeSource) {
       if (!watchExclusions) return EMPTY_PATHS;
+      // A selected folder that holds an exclusion is a listing the viewer shows.
       const selectedFile =
-        selectedPath !== null && isWatchExcluded(selectedPath, watchExclusions)
+        selectedPath !== null && isListingWatchExcluded(selectedPath, watchExclusions)
           ? [join(basePath, selectedPath)]
           : [];
       const listings = [rootPath, ...stableExpandedPaths]
@@ -471,12 +472,11 @@ export function FileBrowserPane({
   );
 
   // One tick contract for `useFileBrowserTree`, whichever side supplied it.
-  // Both are wall-clock stamps, so the newer one is the change to act on; a
-  // poll tick carries no directory scope, so the tree re-reads everything.
-  const changeTick =
-    worktreeChangeTick === undefined || externalChangeTick === undefined
-      ? (worktreeChangeTick ?? externalChangeTick)
-      : Math.max(worktreeChangeTick, externalChangeTick);
+  // Inside a worktree the poll only covers what its watcher leaves out, and
+  // travels beside the worktree tick rather than merged into it: it names no
+  // directories, and the two stamps come from different clocks.
+  const changeTick = worktreeChangeTick ?? externalChangeTick;
+  const pollTick = isWorktreeSource ? externalChangeTick : undefined;
 
   // The directories behind the latest raw-filesystem tick (#12244). Handed over
   // whole rather than pre-judged against `changeTick`: the record carries the
@@ -520,6 +520,7 @@ export function FileBrowserPane({
     changeTick,
     changedDirs,
     gitChangeTick,
+    pollTick,
     treeSnapshot,
     sort,
     selectedPath,
@@ -879,12 +880,12 @@ export function FileBrowserPane({
   // the open file 500 times. Carrying the nonce here as well as separately is
   // what re-runs the viewer's classification effect, so a media file stuck in
   // `status: "error"` remounts its preview on Refresh instead of staying dead.
-  const viewerRevision = `${changeTick ?? 0}:${surfaceRefreshNonce}`;
+  const viewerRevision = `${changeTick ?? 0}:${pollTick ?? 0}:${surfaceRefreshNonce}`;
   // What moved behind that revision, so the viewer can tell a write to its own
   // file's directory from one anywhere else in the worktree.
   const viewerChangeSignal = useMemo(
-    () => ({ tick: changeTick, gitTick: gitChangeTick, changedDirs }),
-    [changeTick, gitChangeTick, changedDirs]
+    () => ({ tick: changeTick, gitTick: gitChangeTick, changedDirs, pollTick }),
+    [changeTick, gitChangeTick, changedDirs, pollTick]
   );
 
   // Takes the state it is moving TO rather than flipping what it finds: the

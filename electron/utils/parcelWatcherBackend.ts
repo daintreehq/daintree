@@ -134,6 +134,13 @@ export const MAX_PARCEL_EXCLUSION_PATHS = 8;
  */
 export const MAX_INOTIFY_EXCLUSION_PATHS = 64;
 
+/** How many literal exclusions this platform's backend applies natively. */
+export function parcelExclusionSlots(platform: NodeJS.Platform = process.platform): number {
+  if (platform === "darwin") return MAX_PARCEL_EXCLUSION_PATHS;
+  if (platform === "linux") return MAX_INOTIFY_EXCLUSION_PATHS;
+  return 0;
+}
+
 /**
  * Pick which of `candidates` (paths relative to `root` with `/` separators,
  * highest priority first) to pass as literal `ignore` entries so they become
@@ -161,12 +168,7 @@ export async function resolveParcelWatcherExclusions(
   root: string,
   candidates: readonly string[]
 ): Promise<string[]> {
-  const cap =
-    process.platform === "darwin"
-      ? MAX_PARCEL_EXCLUSION_PATHS
-      : process.platform === "linux"
-        ? MAX_INOTIFY_EXCLUSION_PATHS
-        : 0;
+  const cap = parcelExclusionSlots();
   const chosen: string[] = [];
   // Entries per parent directory, read once each: a directory entry carries the
   // exact on-disk spelling and says whether it is a link, which `lstat` on a

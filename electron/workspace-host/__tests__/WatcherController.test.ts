@@ -169,7 +169,11 @@ describe("WatcherController watch exclusions (#18350)", () => {
   });
 
   it("ignores exclusions from a watcher that has been replaced", async () => {
-    const ctrl = new WatcherController(makeHost() as WatcherControllerHost);
+    const onWatchExclusionsChanged = vi.fn();
+    const ctrl = new WatcherController({
+      ...makeHost(),
+      onWatchExclusionsChanged,
+    } as WatcherControllerHost);
     ctrl.start();
     await settle();
     const stale = capturedWatcherOptions?.onWatchExclusionsChanged as (exclusions: {
@@ -178,8 +182,23 @@ describe("WatcherController watch exclusions (#18350)", () => {
     ctrl.stop();
     ctrl.start();
     await settle();
+    report(["artifacts"]);
+    onWatchExclusionsChanged.mockClear();
 
     stale({ dirs: [".tmp"] });
+
+    expect(ctrl.watchExclusions).toEqual({ dirs: ["artifacts"] });
+    expect(onWatchExclusionsChanged).not.toHaveBeenCalled();
+  });
+
+  it("reports nothing once the watcher falls back to git-only", async () => {
+    const ctrl = new WatcherController(makeHost() as WatcherControllerHost);
+    ctrl.start();
+    await settle();
+    report([".tmp"]);
+
+    (capturedWatcherOptions?.onWatcherFailed as () => void)();
+    await settle();
 
     expect(ctrl.watchExclusions).toBeUndefined();
   });

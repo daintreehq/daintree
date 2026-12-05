@@ -1,6 +1,6 @@
 import type { WorktreeWatchExclusions } from "../../shared/types/workspace-host.js";
 import { listDirectoriesHoldingTrackedPaths, listIgnoredDirectories } from "./gitCheckIgnore.js";
-import { resolveParcelWatcherExclusions } from "./parcelWatcherBackend.js";
+import { parcelExclusionSlots, resolveParcelWatcherExclusions } from "./parcelWatcherBackend.js";
 
 /**
  * The single regex entry the recursive worktree watcher gets: `.git` at any
@@ -36,11 +36,23 @@ const EXCLUSION_NAME_PRIORITY: readonly string[] = [
 /** One discovery spawn on a busy repo; past it the watcher arms without exclusions. */
 const DISCOVERY_TIMEOUT_MS = 5_000;
 /**
- * `git status` also prints every untracked and individually ignored file. A
- * repo past this is better served watching everything than by a partial list.
+ * `git status` also prints every untracked and individually ignored file, so
+ * this has to hold a repo's whole ignored-file list for its directories to be
+ * found at all (about 160k records). Past it the watcher arms with none.
  */
-const DISCOVERY_MAX_STDOUT_BYTES = 1024 * 1024;
+const DISCOVERY_MAX_STDOUT_BYTES = 8 * 1024 * 1024;
 const TRACKED_VETO_MAX_STDOUT_BYTES = 256 * 1024;
+/**
+ * Only the best-ranked candidates are checked against the index and offered a
+ * slot. Bounds the veto's argument list; Linux, the widest backend, has 64.
+ */
+const VETO_CANDIDATE_LIMIT = 128;
+/**
+ * Printable ASCII only. A non-ASCII name can differ from its index spelling by
+ * a case or normal-form fold git's `icase` pathspec doesn't make, so the veto
+ * could miss a tracked file under it; such a directory just stays delivered.
+ */
+const EXCLUDABLE_NAME = /^[\x20-\x7e]+$/;
 
 /** Directories remembered as busy per worktree, kept ahead of the cold ranking. */
 const MAX_HOT_DIRECTORIES = 8;
@@ -107,6 +119,18 @@ export function getHotDirectories(worktreePath: string): readonly string[] {
   return hotDirectoriesByWorktree.get(worktreePath) ?? [];
 }
 
+/**
+ * Whether a busy directory may take a slot in `plan`. Never by displacing one
+ * that earned its slot the same way: an excluded directory can't be measured
+ * again, so two equally busy ones would swap places on every rediscovery.
+ */
+export function hasFreeHotSlot(worktreePath: string, plan: WorktreeIgnorePlan): boolean {
+  const excludedHot = getHotDirectories(worktreePath).filter((dir) =>
+    plan.excludedDirs.includes(dir)
+  );
+  return excludedHot.length < parcelExclusionSlots();
+}
+
 /** Remember `dir` as busy in `worktreePath`, ahead of anything learnt earlier. */
 export function promoteHotDirectory(worktreePath: string, dir: string): void {
   const previous = hotDirectoriesByWorktree.get(worktreePath) ?? [];
@@ -127,11 +151,10 @@ export function resetHotDirectoriesForTests(): void {
 }
 
 /**
- * Directories git ignores as a whole and tracks nothing beneath. Any failure
- * answers "none": watching too much costs events, while excluding a directory
- * that holds a tracked file would hide its edits.
+ * Directories git ignores as a whole, best-ranked first. Any failure answers
+ * "none": watching too much costs events, never correctness.
  */
-async function discoverExcludableDirectories(
+async function discoverIgnoredDirectories(
   worktreePath: string,
   signal: AbortSignal
 ): Promise<string[]> {
@@ -141,13 +164,7 @@ async function discoverExcludableDirectories(
       timeoutMs: DISCOVERY_TIMEOUT_MS,
       maxStdoutBytes: DISCOVERY_MAX_STDOUT_BYTES,
     });
-    if (discovered.length === 0) return [];
-    const holdingTracked = await listDirectoriesHoldingTrackedPaths(worktreePath, discovered, {
-      signal,
-      timeoutMs: DISCOVERY_TIMEOUT_MS,
-      maxStdoutBytes: TRACKED_VETO_MAX_STDOUT_BYTES,
-    });
-    return discovered.filter((dir) => !holdingTracked.has(dir));
+    return discovered.filter((dir) => EXCLUDABLE_NAME.test(dir));
   } catch {
     return [];
   }
@@ -158,19 +175,44 @@ async function discoverExcludableDirectories(
  * or its canonical path on macOS) keeps out of its stream, from the repo's own
  * ignore rules.
  *
- * Only whole directories are ever excluded. An ignored file such as `.env`, and
- * a negated exception such as `!.env.example`, keep reaching the flush, which
- * classifies them per burst as before.
+ * Only whole directories are ever excluded, and never one holding a tracked
+ * path. An ignored file such as `.env`, and a negated exception such as
+ * `!.env.example`, keep reaching the flush, which classifies them per burst.
  */
 export async function resolveWorktreeIgnorePlan(
   worktreePath: string,
   watchRoot: string,
   signal: AbortSignal
 ): Promise<WorktreeIgnorePlan> {
-  const discovered = await discoverExcludableDirectories(worktreePath, signal);
-  const ranked = rankExclusionCandidates([".git", ...discovered], getHotDirectories(worktreePath));
-  const excludedDirs = await resolveParcelWatcherExclusions(watchRoot, ranked);
-  const promotableDirs = discovered.filter(
+  // Windows applies no literal exclusions, so there is nothing to discover.
+  if (parcelExclusionSlots() === 0) return EMPTY_IGNORE_PLAN;
+  const hot = getHotDirectories(worktreePath);
+  const ranked = rankExclusionCandidates(
+    await discoverIgnoredDirectories(worktreePath, signal),
+    hot
+  );
+  const head = ranked.slice(0, VETO_CANDIDATE_LIMIT);
+  let safe: string[] = [];
+  let delivered: string[] = [];
+  if (head.length > 0) {
+    try {
+      const holdingTracked = await listDirectoriesHoldingTrackedPaths(worktreePath, head, {
+        signal,
+        timeoutMs: DISCOVERY_TIMEOUT_MS,
+        maxStdoutBytes: TRACKED_VETO_MAX_STDOUT_BYTES,
+      });
+      safe = head.filter((dir) => !holdingTracked.has(dir));
+      // Past the head nothing was checked; promotion moves one into it.
+      delivered = [...safe, ...ranked.slice(VETO_CANDIDATE_LIMIT)];
+    } catch {
+      // An unchecked directory may hold a tracked file: offer none.
+    }
+  }
+  const excludedDirs = await resolveParcelWatcherExclusions(
+    watchRoot,
+    rankExclusionCandidates([".git", ...safe], hot)
+  );
+  const promotableDirs = delivered.filter(
     (dir) => !excludedDirs.some((excluded) => isWithinDirectory(dir, excluded))
   );
   return { excludedDirs, promotableDirs };

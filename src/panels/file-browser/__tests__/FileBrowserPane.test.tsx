@@ -129,6 +129,7 @@ const {
       changedDirs: undefined as
         { at: number; previousAt: number | null; dirs: readonly string[] | null } | undefined,
       gitChangeTick: undefined as number | undefined,
+      pollTick: undefined as number | undefined,
       sort: undefined as { key: string; direction: string } | undefined,
       selectedPath: undefined as string | null | undefined,
     },
@@ -301,6 +302,7 @@ vi.mock("../useFileBrowserTree", () => ({
     treeArgs.changeTick = args.changeTick;
     treeArgs.changedDirs = args.changedDirs;
     treeArgs.gitChangeTick = args.gitChangeTick;
+    treeArgs.pollTick = args.pollTick;
     treeArgs.sort = args.sort;
     treeArgs.selectedPath = args.selectedPath;
     // The real hook resolves this against its listings map; here the stubbed
@@ -1879,7 +1881,7 @@ describe("promoted workspace-rooted browser (#11489)", () => {
     expect(externalChangeTickMock).not.toHaveBeenCalled();
   });
 
-  it("polls only what a worktree's watcher leaves out, and acts on the newer tick (#18350)", () => {
+  it("polls only what a worktree's watcher leaves out, beside the worktree tick (#18350)", () => {
     worktreeTicks.fs = 450;
     mockPanel.browserWorkspaceRooted = false;
     worktreeMock.watchExclusions = { dirs: [".tmp", "packages/app/node_modules"] };
@@ -1899,17 +1901,24 @@ describe("promoted workspace-rooted browser (#11489)", () => {
       "/repo/.tmp/a",
       "/repo/packages/app",
     ]);
-    expect(treeArgs.changeTick).toBe(900);
+    // Never merged: a poll stamp older than the worktree's would vanish under
+    // `Math.max`, and one batched with a burst would be scoped away.
+    expect(treeArgs.changeTick).toBe(450);
+    expect(treeArgs.pollTick).toBe(900);
   });
 
-  it("keeps the worktree tick when it is the newer one", () => {
-    worktreeTicks.fs = 950;
+  it("polls a selected folder that holds an exclusion, but not a watched file", () => {
     mockPanel.browserWorkspaceRooted = false;
-    worktreeMock.watchExclusions = { dirs: [".tmp"] };
-    externalChangeTickMock.mockReturnValue(900);
+    worktreeMock.watchExclusions = { dirs: ["packages/app/node_modules"] };
+    mockPanel.browserSelectedPath = "packages/app";
     renderPane({ worktreeId: "wt-1" });
+    expect(externalChangeTickMock.mock.calls[0]?.[1]).toEqual(["/repo/packages/app"]);
 
-    expect(treeArgs.changeTick).toBe(950);
+    externalChangeTickMock.mockClear();
+    mockPanel.browserSelectedPath = "src/index.ts";
+    renderPane({ worktreeId: "wt-1" });
+    expect(externalChangeTickMock).not.toHaveBeenCalled();
+    expect(treeArgs.pollTick).toBeUndefined();
   });
 });
 

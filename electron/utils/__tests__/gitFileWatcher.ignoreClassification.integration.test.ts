@@ -415,7 +415,12 @@ describe.skipIf(process.platform === "win32")("exclusions from what git ignores 
     // mkdtemp lands under /var on macOS, a symlink to /private/var, so this
     // also proves the exclusions resolve against the canonical root.
     const { root, git } = makeRepo();
-    writeFileSync(join(root, ".gitignore"), ".tmp/\nnode_modules/\n.env*\n!.env.example\n");
+    // `build/` and `coverage/` are ignored yet hold force-added files: git never
+    // names such a directory as ignored, so its tracked files stay heard.
+    writeFileSync(
+      join(root, ".gitignore"),
+      ".tmp/\nnode_modules/\nbuild/\ncoverage/\n.env*\n!.env.example\n"
+    );
     writeFileSync(join(root, ".env.example"), "KEY=\n");
     mkdirSync(join(root, "build"));
     writeFileSync(join(root, "build", "after-pack.cjs"), "module.exports = {};\n");
@@ -424,6 +429,7 @@ describe.skipIf(process.platform === "win32")("exclusions from what git ignores 
     mkdirSync(join(root, ".tmp"));
     mkdirSync(join(root, "packages", "app", "node_modules"), { recursive: true });
     git(["add", "-A"]);
+    git(["add", "-f", "build/after-pack.cjs", "tests/coverage/baseline.json"]);
     git(["commit", "-m", "init"]);
 
     const probe = await arm(root);
@@ -460,7 +466,9 @@ describe.skipIf(process.platform === "win32")("exclusions from what git ignores 
       stdio: ["ignore", "ignore", "pipe"],
       env: GIT_ENV,
     });
-    writeFileSync(join(root, ".gitignore"), "dist/\n__pycache__/\n");
+    // `build/` is a rule here too: rules apply below the root, never to the
+    // `build` directory the worktree itself sits in.
+    writeFileSync(join(root, ".gitignore"), "build/\ndist/\n__pycache__/\n");
     mkdirSync(join(root, "packages", "app", "dist"), { recursive: true });
     mkdirSync(join(root, "packages", "app", "__pycache__"), { recursive: true });
     mkdirSync(join(root, "sentinel"));
