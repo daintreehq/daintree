@@ -429,10 +429,7 @@ describe.skipIf(process.platform === "win32")("exclusions from what git ignores 
     const probe = await arm(root);
     const churn = await probe(() => {
       for (let i = 0; i < 15; i++) {
-        for (const scratch of [
-          join(root, ".tmp"),
-          join(root, "packages", "app", "node_modules"),
-        ]) {
+        for (const scratch of [join(root, ".tmp"), join(root, "packages", "app", "node_modules")]) {
           mkdirSync(join(scratch, `run-${i}`));
           writeFileSync(join(scratch, `run-${i}`, "out.log"), `run ${i}\n`);
         }

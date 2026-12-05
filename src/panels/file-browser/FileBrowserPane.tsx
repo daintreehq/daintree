@@ -464,7 +464,11 @@ export function FileBrowserPane({
   // Polled from main rather than watched: a scratch or worktree-less project has
   // no workspace host to hang a watcher on, and the poll is its own reconcile
   // (#11590).
-  const externalChangeTick = useExternalChangeTick(basePath, watchedPaths, Boolean(basePath));
+  const externalChangeTick = useExternalChangeTick(
+    basePath,
+    watchedPaths,
+    Boolean(basePath) && (!isWorktreeSource || watchedPaths.length > 0)
+  );
 
   // One tick contract for `useFileBrowserTree`, whichever side supplied it.
   // Both are wall-clock stamps, so the newer one is the change to act on; a

@@ -1013,6 +1013,8 @@ export class GitFileWatcher {
       // `null` rather than an empty batch: events were LOST, so the burst's
       // paths are unknowable and the flush must not classify it as skippable.
       this.handleWorktreeChange(null);
+      // What overflowed may be an ignored directory discovery hasn't named yet.
+      this.scheduleIgnorePlanRefresh();
       return;
     }
 
@@ -1317,6 +1319,7 @@ export class GitFileWatcher {
       }
       if (pending.size > WORKTREE_BURST_PATH_CAP) {
         this.pendingWorktreePaths = null;
+        this.scheduleIgnorePlanRefresh();
         return;
       }
     }
@@ -1507,9 +1510,10 @@ export class GitFileWatcher {
     // An unknown burst may hold a rule edit nothing else reports: an overflow
     // lost the event, and collection stops reading names once a burst is unknown.
     if (burst === null) this.invalidateIgnoreAnswers();
-    // A wide or lost burst may be a new ignored directory filling up, which
-    // stays in the stream until discovery names it.
-    if (burst === null || burst.size >= IGNORE_PLAN_REFRESH_BURST_PATHS) {
+    // A wide burst may be a new ignored directory filling up, which stays in
+    // the stream until discovery names it. Wider ones and lost events ask at
+    // the point they are recognised.
+    if (burst !== null && burst.size >= IGNORE_PLAN_REFRESH_BURST_PATHS) {
       this.scheduleIgnorePlanRefresh();
     }
 

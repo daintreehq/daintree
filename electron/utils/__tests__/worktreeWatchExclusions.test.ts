@@ -150,7 +150,9 @@ describe("ignorePlanExpandsCoverage", () => {
 
 describe("toWatchExclusions", () => {
   it("publishes the excluded directories but not .git", () => {
-    expect(toWatchExclusions({ excludedDirs: ["node_modules", ".git", ".tmp"], promotableDirs: ["x"] })).toEqual({
+    expect(
+      toWatchExclusions({ excludedDirs: ["node_modules", ".git", ".tmp"], promotableDirs: ["x"] })
+    ).toEqual({
       dirs: ["node_modules", ".tmp"],
     });
   });

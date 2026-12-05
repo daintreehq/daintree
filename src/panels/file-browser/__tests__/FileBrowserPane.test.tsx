@@ -147,6 +147,8 @@ const {
       path: "/repo",
       changes: null as { path: string; status: string }[] | null,
       changesRootPath: "/repo",
+      // What the watcher leaves out because git ignores it (#18350).
+      watchExclusions: undefined as { dirs: readonly string[] } | undefined,
     },
   };
 });
@@ -240,6 +242,7 @@ vi.mock("@/hooks/useWorktreeStore", () => ({
           "wt-1",
           {
             path: worktreeMock.path,
+            watchExclusions: worktreeMock.watchExclusions,
             worktreeChanges:
               worktreeTicks.git === undefined && worktreeMock.changes === null
                 ? undefined
@@ -692,6 +695,7 @@ beforeEach(() => {
   worktreeMock.path = "/repo";
   worktreeMock.changes = null;
   worktreeMock.changesRootPath = "/repo";
+  worktreeMock.watchExclusions = undefined;
   treeProps.gitStatusIndex = undefined;
   lifecycleListeners.clear();
   dockState.activeDockTerminalId = null;
@@ -1873,6 +1877,39 @@ describe("promoted workspace-rooted browser (#11489)", () => {
     renderPane({ worktreeId: "wt-1" });
 
     expect(externalChangeTickMock).not.toHaveBeenCalled();
+  });
+
+  it("polls only what a worktree's watcher leaves out, and acts on the newer tick (#18350)", () => {
+    worktreeTicks.fs = 450;
+    mockPanel.browserWorkspaceRooted = false;
+    worktreeMock.watchExclusions = { dirs: [".tmp", "packages/app/node_modules"] };
+    mockPanel.browserSelectedPath = ".tmp/run.log";
+    mockPanel.browserExpandedPaths = ["src", ".tmp", ".tmp/a", "packages", "packages/app"];
+    externalChangeTickMock.mockReturnValue(900);
+    renderPane({ worktreeId: "wt-1" });
+
+    const [root, watched] = externalChangeTickMock.mock.calls[0] ?? [];
+    expect(root).toBe("/repo");
+    // The root and `packages/app` hold an excluded directory's row; `src` and
+    // `packages` are heard by the watcher and are not polled.
+    expect(watched).toEqual([
+      "/repo/.tmp/run.log",
+      "/repo",
+      "/repo/.tmp",
+      "/repo/.tmp/a",
+      "/repo/packages/app",
+    ]);
+    expect(treeArgs.changeTick).toBe(900);
+  });
+
+  it("keeps the worktree tick when it is the newer one", () => {
+    worktreeTicks.fs = 950;
+    mockPanel.browserWorkspaceRooted = false;
+    worktreeMock.watchExclusions = { dirs: [".tmp"] };
+    externalChangeTickMock.mockReturnValue(900);
+    renderPane({ worktreeId: "wt-1" });
+
+    expect(treeArgs.changeTick).toBe(950);
   });
 });
 

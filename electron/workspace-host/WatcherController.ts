@@ -404,6 +404,7 @@ export class WatcherController {
     this.cancelPendingArm();
     this.gitWatcher.clear();
     this.gitWatcherMode = "none";
+    this.dropWatchExclusions();
     if (this.gitWatchDebounceTimer) {
       clearTimeout(this.gitWatchDebounceTimer);
       this.gitWatchDebounceTimer = null;
@@ -667,6 +668,7 @@ export class WatcherController {
     this.cancelPendingArm();
     this.gitWatcher.clear();
     this.gitWatcherMode = "none";
+    this.dropWatchExclusions();
     this.start("git-only");
     if (this.desiredMode() === "recursive") {
       this.scheduleRetry();
@@ -778,6 +780,13 @@ export class WatcherController {
     if (this.disposed || !this.host.isRunning) return;
     this.watchExclusionsRecord = { watcher, exclusions };
     this.host.onWatchExclusionsChanged?.();
+  }
+
+  /** Forget the exclusions of a watcher that is going away, and say so once. */
+  private dropWatchExclusions(): void {
+    if (this.watchExclusionsRecord === null) return;
+    this.watchExclusionsRecord = null;
+    if (!this.disposed && this.host.isRunning) this.host.onWatchExclusionsChanged?.();
   }
 
   /** Same gate as the raw-filesystem signal, for the same reason. */
