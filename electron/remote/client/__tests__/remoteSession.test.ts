@@ -224,10 +224,19 @@ async function startHarness(
     setAttachedFrontendCount: (n) => frontendCounts.push(n),
     describeProject: (projectId) =>
       projectId === "proj-1" ? { projectId, path: "/srv/proj-1", name: "one" } : null,
-    listProjects: () => [
+    listProjects: ({ linkSessionId }) => [
       { id: "proj-1", name: "one", path: "/srv/proj-1", emoji: "🌲", frontendAttached: false },
       // Only the listed fields cross the link, whatever else the store holds.
       { id: "proj-2", name: "two", path: "/srv/proj-2", status: "active" } as never,
+      // Read for the Shell asking (#18355); a value a newer host adds reads as unknown.
+      {
+        id: "proj-3",
+        name: "three",
+        path: "/srv/proj-3",
+        frontendAttached: true,
+        driver: linkSessionId.length > 0 ? "this-shell" : "host",
+      },
+      { id: "proj-4", name: "four", path: "/srv/proj-4", driver: "a-later-kind" } as never,
     ],
     eventsHighWaterBytes: options.eventsLimits?.high,
     maxEndpointsPerSession: options.maxEndpoints,
@@ -943,6 +952,14 @@ describe("remote session wiring", () => {
     await expect(connection.listProjects()).resolves.toEqual([
       { id: "proj-1", name: "one", path: "/srv/proj-1", emoji: "🌲", frontendAttached: false },
       { id: "proj-2", name: "two", path: "/srv/proj-2" },
+      {
+        id: "proj-3",
+        name: "three",
+        path: "/srv/proj-3",
+        frontendAttached: true,
+        driver: "this-shell",
+      },
+      { id: "proj-4", name: "four", path: "/srv/proj-4" },
     ]);
     expect(getEndpointRegistry().getRemote()).toHaveLength(0);
   });

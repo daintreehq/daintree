@@ -1,6 +1,7 @@
 import { z } from "zod";
 import type { HostProjectSummary } from "../../../shared/types/ipc/remoteHosts.js";
 import type { HostPlatform } from "../../../shared/types/remoteHosts.js";
+import { HOST_PROJECT_DRIVERS } from "../../../shared/types/hostControl.js";
 
 /**
  * Session-level CALL methods the Shell and the Host ask each other, beside
@@ -192,6 +193,8 @@ export const HostProjectListSchema = z
         emoji: z.string().max(MAX_PROJECT_EMOJI_LENGTH).optional(),
         /** Absent from a host that predates it (#14122). */
         frontendAttached: z.boolean().optional(),
+        /** Absent from a host that predates it (#18355); a value a newer host adds reads as unknown. */
+        driver: z.enum(HOST_PROJECT_DRIVERS).optional().catch(undefined),
       })
       .strip()
   )

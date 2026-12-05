@@ -845,8 +845,14 @@ export const MCP_GLOBAL_ASSISTANT_BASE_MANIFEST: readonly ActionManifestEntry[] 
                         },
                         frontendAttached: {
                           description:
-                            "A frontend is attached: a view there or a driving Shell. If false, only tools the host runs itself run. Null: unknown.",
+                            "A frontend is reachable: a window there or a driving Shell. Not who has control (see driver). If false, only tools the host runs itself run. Null: unknown.",
                           type: ["boolean", "null"],
+                        },
+                        driver: {
+                          description:
+                            "Who has control: this-shell (yours), host (a window on the host), other-shell, vacant (changes run on the host as you), away (holder gone, retry shortly). Absent: unknown.",
+                          type: "string",
+                          enum: ["this-shell", "host", "other-shell", "vacant", "away"],
                         },
                       },
                       required: ["projectId", "name", "frontendAttached"],

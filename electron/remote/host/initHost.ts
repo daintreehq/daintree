@@ -5,6 +5,7 @@ import { projectStore } from "../../services/ProjectStore.js";
 import type { PtyClient } from "../../services/PtyClient.js";
 import { scratchStore } from "../../services/ScratchStore.js";
 import { isProjectFrontendAttached } from "../../services/mcp-server/frontendAttachment.js";
+import { describeMcpDriver } from "../../services/mcp-server/driveTarget.js";
 import { isWorkspaceKeepResident } from "../../services/workspaceResidency.js";
 import { events } from "../../services/events.js";
 import { setAttachedFrontendCount } from "../../services/PowerSaveBlockerService.js";
@@ -62,14 +63,18 @@ export function initRemoteHostsHost(
         : null;
     },
     // An emoji the Shell's schema would refuse is dropped, not the whole list.
-    listProjects: () =>
-      projectStore.getProjectSummaries().map(({ id, name, path, emoji }) => ({
-        id,
-        name,
-        path,
-        ...(emoji && emoji.length <= MAX_PROJECT_EMOJI_LENGTH ? { emoji } : {}),
-        frontendAttached: isProjectFrontendAttached(id),
-      })),
+    listProjects: ({ linkSessionId }) =>
+      projectStore.getProjectSummaries().map(({ id, name, path, emoji }) => {
+        const driver = describeMcpDriver(id, linkSessionId);
+        return {
+          id,
+          name,
+          path,
+          ...(emoji && emoji.length <= MAX_PROJECT_EMOJI_LENGTH ? { emoji } : {}),
+          frontendAttached: isProjectFrontendAttached(id),
+          ...(driver !== undefined ? { driver } : {}),
+        };
+      }),
     readSshHostKeys: createSshHostKeysReader(),
     assistantLive: assistantLiveFor,
     agentActive: (endpoint) =>
