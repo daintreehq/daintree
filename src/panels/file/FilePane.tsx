@@ -1,4 +1,4 @@
-import { Suspense, lazy, useCallback, useEffect, useMemo, useRef } from "react";
+import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { FileText } from "lucide-react";
 import type { FileViewMode } from "@shared/types/panel";
 import { isFilePanel } from "@shared/types/panel";
@@ -554,6 +554,16 @@ export function FilePane({
   const pollTick = diffWorktreePath ? externalChangeTick : undefined;
   // For consumers that only compare identity: moves whenever either does.
   const anyChangeTick = pollTick === undefined ? changeTick : `${changeTick ?? ""}:${pollTick}`;
+  // The registered editor's contract is numeric. Without a poll it gets the
+  // tick itself, as before; with one, a number that steps past both on every
+  // move, so neither a poll nor a worktree tick can land on a seen value.
+  const [editorTick, setEditorTick] = useState({ source: anyChangeTick, tick: changeTick });
+  let editorChangeTick = editorTick.tick;
+  if (!Object.is(editorTick.source, anyChangeTick)) {
+    editorChangeTick =
+      pollTick === undefined ? changeTick : Math.max(changeTick ?? 0, editorTick.tick ?? 0) + 1;
+    setEditorTick({ source: anyChangeTick, tick: editorChangeTick });
+  }
 
   const markdownViewerRef = useRef<MarkdownViewerHandle>(null);
   const codeViewerRef = useRef<CodeViewerHandle>(null);
@@ -1129,7 +1139,7 @@ export function FilePane({
                 projectId={projectId}
                 wrapLines={markdownWrapLines}
                 isFocused={isFocused}
-                changeTick={anyChangeTick}
+                changeTick={editorChangeTick}
                 onOpenExternalEditor={() => void handleOpenExternal("editor")}
               />
             </Suspense>

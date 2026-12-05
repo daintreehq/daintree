@@ -4145,7 +4145,8 @@ describe("GitFileWatcher", () => {
 
         vi.mocked(listIgnoredDirectories).mockResolvedValue([]);
         fireEvents(calls[0].callback, [{ type: "update", path: at(".gitignore") }]);
-        await vi.advanceTimersByTimeAsync(20_000);
+        // The discovery runs after the 2 s debounce; its replacement fails at once.
+        await vi.advanceTimersByTimeAsync(3_000);
         calls[1].reject(new Error("FSEventStreamStart failed"));
         await flushParcelWatcherCallbacks();
 
