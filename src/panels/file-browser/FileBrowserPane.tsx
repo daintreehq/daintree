@@ -76,7 +76,7 @@ import {
   type FileEntryLike,
 } from "./fileBrowserTree";
 import { useWorkspaceRootPath } from "./useWorkspaceRootPath";
-import { isListingWatchExcluded, isWatchExcluded } from "@/lib/worktreeWatchExclusions";
+import { isListingWatchExcluded } from "@/lib/worktreeWatchExclusions";
 import { FileBrowserViewOptions } from "./FileBrowserViewOptions";
 import { FileBrowserHiddenStrip } from "./FileBrowserHiddenStrip";
 

@@ -299,33 +299,35 @@ describe("remembered relevant paths against real git (#16424)", () => {
   });
 
   it("keeps skipping a rebuilt ignored directory after its delete was refreshed", async () => {
+    // Discovery never excludes a non-ASCII name (#18350), so this directory is
+    // delivered however soon rediscovery runs. U+00B7 has no decomposed form, so
+    // the filesystem can't respell it.
+    const dir = ".output\u00b7";
     const { root, git } = makeRepo();
-    writeFileSync(join(root, ".gitignore"), ".output/\n");
+    writeFileSync(join(root, ".gitignore"), `${dir}/\n`);
     writeFileSync(join(root, "src.txt"), "committed\n");
     git(["add", "-A"]);
     git(["commit", "-m", "init"]);
     const probe = await arm(root);
-    // Created after arming, so the directory is still delivered rather than
-    // excluded by discovery (#18350).
     await probe(() => {
-      mkdirSync(join(root, ".output"));
-      writeFileSync(join(root, ".output", "seed.js"), "build\n");
+      mkdirSync(join(root, dir));
+      writeFileSync(join(root, dir, "seed.js"), "build\n");
     });
 
-    // git reports a deleted `.output` as not ignored, because `.output/` only
+    // git reports a deleted directory as not ignored, because a `dir/` rule only
     // matches a directory. That is this test's premise, so the burst has to have
     // asked about the directory itself.
-    const deleted = await probe(() => rmSync(join(root, ".output"), { recursive: true }));
+    const deleted = await probe(() => rmSync(join(root, dir), { recursive: true }));
     expect(deleted.changes).toBeGreaterThan(0);
-    expect(classificationsOf(".output")).toBeGreaterThan(0);
+    expect(classificationsOf(dir)).toBeGreaterThan(0);
 
     await expectFreshSkip(
       probe,
       () => {
-        mkdirSync(join(root, ".output"));
-        writeFileSync(join(root, ".output", "chunk.js"), "build\n");
+        mkdirSync(join(root, dir));
+        writeFileSync(join(root, dir, "chunk.js"), "build\n");
       },
-      ".output"
+      dir
     );
   });
 
