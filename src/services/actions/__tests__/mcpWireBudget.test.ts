@@ -1160,7 +1160,12 @@ describe("MCP wire budget — aggregate ratchets (§9)", () => {
   // schema is closed, so the field must be advertised; it is one nullable
   // string, and its description was cut to a clause to keep the third-party
   // surface inside its own budget.
-  const MAX_COHORT_PAYLOAD_BYTES = 210_500;
+  // 210_500 → 210_700 for #18355, measured at 210_648 B (+231 over develop's
+  // 210_417): `host.list`'s `driver`, who has control of each project for the
+  // Shell asking, so an Assistant can tell its own Shell's control from a
+  // window on the host. In-app only. The result schema is closed, so the field
+  // must be advertised; its description was cut to the five values first.
+  const MAX_COHORT_PAYLOAD_BYTES = 210_700;
 
   const wireBytes = (t: WireTool) => t.descriptionBytes + t.paramsBytes + t.outputBytes;
 

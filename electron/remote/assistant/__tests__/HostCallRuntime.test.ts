@@ -60,7 +60,13 @@ describe("HostCallRuntime (#13493, #13496)", () => {
     runs = new Map([["a", RUN_A]]);
     control = new Set(["studio"]);
     listHostProjects = vi.fn(async (_hostId: string) => [
-      { id: "proj-2", name: "website", path: "/repos/website", frontendAttached: false },
+      {
+        id: "proj-2",
+        name: "website",
+        path: "/repos/website",
+        frontendAttached: false,
+        driver: "away" as const,
+      },
       { id: "proj-3", name: "api", path: "/repos/api" },
     ]);
     runtime = new HostCallRuntime({
@@ -220,8 +226,9 @@ describe("HostCallRuntime (#13493, #13496)", () => {
           },
           agentsObserved: { working: 2, waiting: 1, idle: 0 },
           // As the host said it; an older host that didn't is unknown, not unattached.
+          // Who has control (#18355) only where the host said.
           projects: [
-            { projectId: "proj-2", name: "website", frontendAttached: false },
+            { projectId: "proj-2", name: "website", frontendAttached: false, driver: "away" },
             { projectId: "proj-3", name: "api", frontendAttached: null },
           ],
           projectInventory: {

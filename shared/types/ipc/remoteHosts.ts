@@ -14,6 +14,7 @@ import type {
   OperationProgress,
   PendingHostPlacement,
 } from "../remoteHosts.js";
+import type { HostProjectDriver } from "../hostControl.js";
 import type { ProjectFocusOnActivateIntent } from "./project.js";
 import type { HostWakeSetup } from "../hostWake.js";
 import type { AppErrorCode } from "../appError.js";
@@ -154,6 +155,8 @@ export interface HostProjectSummary {
    * host reads it (#14122). Absent when the host didn't say.
    */
   frontendAttached?: boolean;
+  /** Who has control of it, as the host read it for the Shell asking (#18355). Absent when the host didn't say. */
+  driver?: HostProjectDriver;
 }
 
 export interface ListHostProjectsPayload {

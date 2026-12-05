@@ -11,7 +11,8 @@ import { resolveMcpDriveTarget } from "./driveTarget.js";
  * - `vacant`: nobody drives it, so the host runs the change itself as that
  *   Shell, without taking the lease.
  * - `elsewhere`: someone else's view holds the lease, or Host-mode routing is
- *   off, so nothing on this machine acts for another one.
+ *   off, so nothing on this machine acts for another one. `hostWindow`: the
+ *   holder is one of this machine's own windows (#18355).
  * - `unavailable`: a holder exists but can't be reached right now. Retriable,
  *   and never acted around.
  *
@@ -27,7 +28,7 @@ import { resolveMcpDriveTarget } from "./driveTarget.js";
 export type RelayWriteStanding =
   | { kind: "own-view" }
   | { kind: "vacant" }
-  | { kind: "elsewhere"; holderName: string | null }
+  | { kind: "elsewhere"; holderName: string | null; hostWindow: boolean }
   | { kind: "unavailable" };
 
 export function relayWriteStanding(
@@ -61,17 +62,20 @@ function standingOf(
     forChange ? { linkSessionId: local ? null : linkSessionId } : undefined
   );
   if (target === null) {
-    return local ? { kind: "own-view" } : { kind: "elsewhere", holderName: null };
+    return local
+      ? { kind: "own-view" }
+      : { kind: "elsewhere", holderName: null, hostWindow: false };
   }
   if (target.state === "vacant") return { kind: "vacant" };
   if (target.state === "unavailable") return { kind: "unavailable" };
+  const hostWindow = target.endpoint.kind === "local-view";
   if (local) {
-    return target.endpoint.kind === "local-view"
+    return hostWindow
       ? { kind: "own-view" }
-      : { kind: "elsewhere", holderName: target.holderName ?? null };
+      : { kind: "elsewhere", holderName: target.holderName ?? null, hostWindow };
   }
   if (linkSessionId !== null && target.endpoint.linkSessionId === linkSessionId) {
     return { kind: "own-view" };
   }
-  return { kind: "elsewhere", holderName: target.holderName ?? null };
+  return { kind: "elsewhere", holderName: target.holderName ?? null, hostWindow };
 }

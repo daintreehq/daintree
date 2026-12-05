@@ -1,4 +1,5 @@
 import type { ClientEndpoint } from "../../ipc/endpoint.js";
+import type { HostProjectDriver } from "../../../shared/types/hostControl.js";
 
 /**
  * Who MCP dispatch should reach for a project, as the drive lease sees it.
@@ -120,6 +121,29 @@ export function isMcpFrontendAttached(projectId: string, shownLocally: boolean):
       return false;
     case "vacant":
       return shownLocally;
+  }
+}
+
+/**
+ * Who has control of `projectId` for the Shell on `linkSessionId` (#18355),
+ * read without telling the lease a change is coming: what a project listing
+ * reports, so an assistant can tell its own Shell's control from a window on
+ * the host. Undefined with no lease installed or a lookup that failed.
+ */
+export function describeMcpDriver(
+  projectId: string,
+  linkSessionId: string
+): HostProjectDriver | undefined {
+  const target = resolveMcpDriveTarget(projectId);
+  if (target === null) return undefined;
+  switch (target.state) {
+    case "vacant":
+      return "vacant";
+    case "unavailable":
+      return target.reason === "reserved" ? "away" : undefined;
+    case "live":
+      if (target.endpoint.kind === "local-view") return "host";
+      return target.endpoint.linkSessionId === linkSessionId ? "this-shell" : "other-shell";
   }
 }
 

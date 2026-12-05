@@ -240,6 +240,21 @@ export const HostListAgentClisSchema = z
   .describe("Installed only: sign-in and quota unknown. Absence unproven.");
 export type HostListAgentClis = z.infer<typeof HostListAgentClisSchema>;
 
+/**
+ * Who changes a host's project right now, as that host reads it for the Shell
+ * asking (#18355): that Shell's own view, a window on the host itself, another
+ * Shell, nobody (the host runs a relayed change itself), or a holder whose
+ * view went and whose place the host is keeping for a moment.
+ */
+export const HOST_PROJECT_DRIVERS = [
+  "this-shell",
+  "host",
+  "other-shell",
+  "vacant",
+  "away",
+] as const;
+export type HostProjectDriver = (typeof HOST_PROJECT_DRIVERS)[number];
+
 export const HostListEntrySchema = z.object({
   hostId: z.string(),
   name: z.string(),
@@ -300,6 +315,12 @@ export const HostListEntrySchema = z.object({
           .nullable()
           .describe(
             "A frontend is attached: a view there or a driving Shell. If false, only tools the host runs itself run. Null: unknown."
+          ),
+        driver: z
+          .enum(HOST_PROJECT_DRIVERS)
+          .optional()
+          .describe(
+            "Who has control: this-shell, host (its own window), other-shell, vacant (host runs supported changes as you), away (retry soon)."
           ),
       })
     )

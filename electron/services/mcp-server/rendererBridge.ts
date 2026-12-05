@@ -240,6 +240,11 @@ export class DriveHolderUnavailableError extends McpRouteBindingError {
  * assistant running with no view (#13511), which has no Shell to send the
  * person to. `local` is one of this machine's own assistants reaching another
  * of its projects (#14024), stopped by a window it can't act through.
+ *
+ * `hostWindow` is a holder that is one of the host's own windows rather than
+ * another machine's (#18355). Its name is the host's hostname, which would
+ * read as someone at the host taking control, so the refusal says what holds
+ * the project instead.
  */
 export class RelayDrivenElsewhereError extends Error {
   readonly code = "DRIVEN_ELSEWHERE";
@@ -249,27 +254,42 @@ export class RelayDrivenElsewhereError extends Error {
   constructor(
     workspaceId: string,
     holderName: string | null,
-    options?: { stopped?: boolean; withoutView?: boolean; local?: boolean; pluginAction?: boolean }
+    options?: {
+      stopped?: boolean;
+      withoutView?: boolean;
+      local?: boolean;
+      pluginAction?: boolean;
+      hostWindow?: boolean;
+    }
   ) {
     const holder = holderName ?? "Another window";
+    const hostWindow = options?.hostWindow === true && options.local !== true;
     super(
-      options?.pluginAction === true
-        ? `${holder} has control of this project, so this plugin action can't run: its dialog is answered in a window on the host. Nothing was run. The person can take control back in a window there.`
-        : options?.local === true
+      hostWindow && options?.pluginAction !== true
+        ? options?.withoutView === true
           ? options.stopped === true
-            ? `${holder} took control of this project, so this call stopped before changing anything more. Part of it may already have run. The person can take it back in a window here.`
-            : `${holder} has control of this project, so this call can't change it. Nothing was run. The person can take it back in a window here.`
-          : options?.withoutView === true
+            ? `A window on this machine took control of this project, so this call stopped before changing anything more. Part of it may already have run. Your calls go through that window once it takes this assistant over.`
+            : `A window on this machine has control of this project, so this call can't change it. Nothing was run. Your calls go through that window once it takes this assistant over.`
+          : options?.stopped === true
+            ? `A window on the host itself took control of this project, so this call stopped before changing anything more. Part of it may already have run. The person can take control back in a window on this Shell.`
+            : `A window on the host itself has control of this project, not this Shell, so this call can't change it. Nothing was run. The person can open the project on the host in a window on this Shell and take control there.`
+        : options?.pluginAction === true
+          ? `${holder} has control of this project, so this plugin action can't run: its dialog is answered in a window on the host. Nothing was run. The person can take control back in a window there.`
+          : options?.local === true
             ? options.stopped === true
-              ? `${holder} took control of this project, so this call stopped before changing anything more. Part of it may already have run. Your calls go through their window once it takes this assistant over.`
-              : holderName !== null
-                ? `${holderName} has control of this project, so this call can't change it. Nothing was run. Your calls go through their window once it takes this assistant over.`
-                : `This assistant isn't attached to a window of this project, and with Host mode off it can only change the project through one. Nothing was run. Open the project in one window here, which takes this assistant over, and retry once it has.`
-            : options?.stopped === true
-              ? `${holder} took control of this project on the host, so this call stopped before changing anything more. Part of it may already have run. The person can take control in a window on this Shell.`
-              : holderName !== null
-                ? `${holderName} has control of this project on the host, so this call can't change it. Nothing was run. The person can take control in a window on this Shell.`
-                : `No window on this Shell has control of this project on the host, so this call can't change it. Nothing was run. The person can open the project on the host in a window here.`
+              ? `${holder} took control of this project, so this call stopped before changing anything more. Part of it may already have run. The person can take it back in a window here.`
+              : `${holder} has control of this project, so this call can't change it. Nothing was run. The person can take it back in a window here.`
+            : options?.withoutView === true
+              ? options.stopped === true
+                ? `${holder} took control of this project, so this call stopped before changing anything more. Part of it may already have run. Your calls go through their window once it takes this assistant over.`
+                : holderName !== null
+                  ? `${holderName} has control of this project, so this call can't change it. Nothing was run. Your calls go through their window once it takes this assistant over.`
+                  : `This assistant isn't attached to a window of this project, and with Host mode off it can only change the project through one. Nothing was run. Open the project in one window here, which takes this assistant over, and retry once it has.`
+              : options?.stopped === true
+                ? `${holder} took control of this project on the host, so this call stopped before changing anything more. Part of it may already have run. The person can take control in a window on this Shell.`
+                : holderName !== null
+                  ? `${holderName} has control of this project on the host, so this call can't change it. Nothing was run. The person can take control in a window on this Shell.`
+                  : `No window on this Shell has control of this project on the host, so this call can't change it. Nothing was run. The person can open the project on the host in a window here.`
     );
     this.name = "RelayDrivenElsewhereError";
     this.workspaceId = workspaceId;
@@ -1458,6 +1478,8 @@ export function createRendererBridge(
     remote?: ClientEndpoint;
     localWebContentsId?: number;
     holderName?: string;
+    /** One of this machine's own windows holds the lease. */
+    hostWindow?: true;
     /** Nobody holds the lease. */
     vacant?: true;
   } | null {
@@ -1468,8 +1490,9 @@ export function createRendererBridge(
     const driver = target.endpoint;
     const named = target.holderName !== undefined ? { holderName: target.holderName } : {};
     if (driver.kind === "remote-view") return { remote: driver, ...named };
+    const own = { ...named, hostWindow: true as const };
     const wc = electronWebContents.fromId(driver.handle);
-    return wc && !wc.isDestroyed() ? { localWebContentsId: wc.id, ...named } : named;
+    return wc && !wc.isDestroyed() ? { localWebContentsId: wc.id, ...own } : own;
   }
 
   /**
@@ -1509,7 +1532,9 @@ export function createRendererBridge(
       const shown = getWebContentsForProject(workspaceId).some((wc) => !wc.isDestroyed());
       if (!shown) throw new NoFrontendAttachedError(workspaceId, actionId);
     }
-    throw new RelayDrivenElsewhereError(workspaceId, driver?.holderName ?? null);
+    throw new RelayDrivenElsewhereError(workspaceId, driver?.holderName ?? null, {
+      hostWindow: driver?.hostWindow === true,
+    });
   }
 
   /**
@@ -1593,6 +1618,7 @@ export function createRendererBridge(
             stopped: changed,
             withoutView,
             local,
+            hostWindow: standing.hostWindow,
           });
       }
     };

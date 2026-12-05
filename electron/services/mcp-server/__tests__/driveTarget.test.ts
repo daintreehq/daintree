@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   _resetMcpDriveTargetResolverForTesting,
+  describeMcpDriver,
   notifyMcpDriveTargetChange,
   onMcpDriveTargetChange,
   setMcpDriveTargetResolver,
@@ -48,5 +49,52 @@ describe("drive target changes", () => {
     offListener();
     notifyMcpDriveTargetChange();
     expect(listener).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("describeMcpDriver (#18355)", () => {
+  afterEach(() => _resetMcpDriveTargetResolverForTesting());
+
+  const endpoint = (kind: "local-view" | "remote-view", linkSessionId?: string, closed = false) =>
+    ({ kind, linkSessionId, isClosed: () => closed }) as never;
+
+  it("tells the asking Shell's own control from a window on the host and another Shell", () => {
+    let target: Parameters<typeof setMcpDriveTargetResolver>[0] = () => ({
+      state: "live",
+      endpoint: endpoint("remote-view", "link-holder"),
+      holderName: "greg-mbp",
+    });
+    setMcpDriveTargetResolver((projectId) => target!(projectId));
+    expect(describeMcpDriver("p", "link-holder")).toBe("this-shell");
+    expect(describeMcpDriver("p", "link-asker")).toBe("other-shell");
+
+    target = () => ({ state: "live", endpoint: endpoint("local-view"), holderName: "studio-03" });
+    expect(describeMcpDriver("p", "link-holder")).toBe("host");
+
+    target = () => ({ state: "vacant" });
+    expect(describeMcpDriver("p", "link-a")).toBe("vacant");
+
+    // A holder whose view just went, inside the lease's grace.
+    target = () => ({ state: "live", endpoint: endpoint("remote-view", "link-a", true) });
+    expect(describeMcpDriver("p", "link-a")).toBe("away");
+  });
+
+  it("says nothing without Host-mode routing or when the lease can't be read", () => {
+    expect(describeMcpDriver("p", "link-a")).toBeUndefined();
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    setMcpDriveTargetResolver(() => {
+      throw new Error("boom");
+    });
+    expect(describeMcpDriver("p", "link-a")).toBeUndefined();
+  });
+
+  it("reads without telling the lease a change is coming", () => {
+    const asked: unknown[] = [];
+    setMcpDriveTargetResolver((projectId, change) => {
+      asked.push([projectId, change]);
+      return { state: "vacant" };
+    });
+    describeMcpDriver("p", "link-a");
+    expect(asked).toEqual([["p", undefined]]);
   });
 });
