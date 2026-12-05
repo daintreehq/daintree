@@ -296,6 +296,7 @@ vi.mock("../useFileBrowserTree", () => ({
     changeTick?: number;
     changedDirs?: { at: number; previousAt: number | null; dirs: readonly string[] | null };
     gitChangeTick?: number;
+    pollTick?: number;
     sort?: { key: string; direction: string };
     selectedPath?: string | null;
   }) => {

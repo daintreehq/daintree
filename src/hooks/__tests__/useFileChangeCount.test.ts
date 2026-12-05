@@ -4,7 +4,7 @@ import { tickMayTouchFile, type FileChangeSignal } from "../useFileChangeCount";
 const scopedTo = (dirs: string[], pollTick?: number): FileChangeSignal => ({
   tick: 200,
   gitTick: undefined,
-  changedDirs: { at: 200, previousAt: 100, dirs },
+  changedDirs: { at: 200, previousAt: 100, dirs, run: "r" },
   pollTick,
 });
 
