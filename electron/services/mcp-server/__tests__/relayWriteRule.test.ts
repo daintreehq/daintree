@@ -61,6 +61,17 @@ describe("relayWriteStanding (#13501)", () => {
     expect(relayWriteStanding("project-1", "link-a")).toEqual({
       kind: "elsewhere",
       holderName: "studio-02",
+      hostWindow: false,
+    });
+  });
+
+  it("tells a Shell refused by one of the host's own windows that it is one (#18355)", () => {
+    const local = { ...view("link-a"), kind: "local-view", linkSessionId: undefined } as never;
+    setMcpDriveTargetResolver(() => ({ state: "live", endpoint: local, holderName: "studio-03" }));
+    expect(relayWriteStanding("project-1", "link-a")).toEqual({
+      kind: "elsewhere",
+      holderName: "studio-03",
+      hostWindow: true,
     });
   });
 
@@ -76,9 +87,11 @@ describe("relayWriteStanding (#13501)", () => {
     expect(relayWriteStanding("project-1", null)).toEqual({ kind: "vacant" });
     const local = { ...view("link-a"), kind: "local-view", linkSessionId: undefined } as never;
     setMcpDriveTargetResolver(() => ({ state: "live", endpoint: local, holderName: "this Mac" }));
+    // One of this machine's own windows, told apart from another machine (#18355).
     expect(relayWriteStanding("project-1", null)).toEqual({
       kind: "elsewhere",
       holderName: "this Mac",
+      hostWindow: true,
     });
   });
 
@@ -86,6 +99,7 @@ describe("relayWriteStanding (#13501)", () => {
     expect(relayWriteStanding("project-1", "link-a")).toEqual({
       kind: "elsewhere",
       holderName: null,
+      hostWindow: false,
     });
   });
 
@@ -116,6 +130,7 @@ describe("relayWriteStanding (#13501)", () => {
       expect(relayWriteStanding("project-1", "local", true)).toEqual({
         kind: "elsewhere",
         holderName: "studio-02",
+        hostWindow: false,
       });
     });
 
@@ -142,6 +157,7 @@ describe("relayWriteStandingNow (#18256)", () => {
     expect(relayWriteStandingNow("project-1", "link-a")).toEqual({
       kind: "elsewhere",
       holderName: "studio-02",
+      hostWindow: false,
     });
     expect(asked).toEqual([
       ["project-1", undefined],

@@ -1329,6 +1329,7 @@ export function createSessionServerDeps(
                   ? new DriveHolderUnavailableError(boundWorkspaceId)
                   : new RelayDrivenElsewhereError(boundWorkspaceId, standing.holderName, {
                       local: relay.local === true,
+                      hostWindow: standing.hostWindow,
                     });
               return { code: "DRIVEN_ELSEWHERE", message: refused.message };
             },
@@ -1354,7 +1355,10 @@ export function createSessionServerDeps(
                       : new RelayDrivenElsewhereError(
                           viewlessProjectId,
                           standing.kind === "elsewhere" ? standing.holderName : null,
-                          { withoutView: true }
+                          {
+                            withoutView: true,
+                            hostWindow: standing.kind === "elsewhere" && standing.hostWindow,
+                          }
                         );
                   return { code: "DRIVEN_ELSEWHERE", message: refused.message };
                 },
