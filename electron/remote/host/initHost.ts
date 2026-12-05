@@ -11,7 +11,7 @@ import { events } from "../../services/events.js";
 import { setAttachedFrontendCount } from "../../services/PowerSaveBlockerService.js";
 import { getMcpServerServiceRef, getPtyClient } from "../../window/serviceRefs.js";
 import { registerRemoteService } from "../runtime.js";
-import { MAX_PROJECT_EMOJI_LENGTH } from "./linkMethods.js";
+import { MAX_LISTED_PROJECTS, MAX_PROJECT_EMOJI_LENGTH } from "./linkMethods.js";
 import { ProjectAgentActivityCache } from "./ProjectAgentActivityCache.js";
 import { createSshHostKeysReader } from "./sshHostKeys.js";
 import type { RemoteViewEndpoint } from "./RemoteViewEndpoint.js";
@@ -63,18 +63,22 @@ export function initRemoteHostsHost(
         : null;
     },
     // An emoji the Shell's schema would refuse is dropped, not the whole list.
+    // Cut to what the link carries before each project's lease is read.
     listProjects: ({ linkSessionId }) =>
-      projectStore.getProjectSummaries().map(({ id, name, path, emoji }) => {
-        const driver = describeMcpDriver(id, linkSessionId);
-        return {
-          id,
-          name,
-          path,
-          ...(emoji && emoji.length <= MAX_PROJECT_EMOJI_LENGTH ? { emoji } : {}),
-          frontendAttached: isProjectFrontendAttached(id),
-          ...(driver !== undefined ? { driver } : {}),
-        };
-      }),
+      projectStore
+        .getProjectSummaries()
+        .slice(0, MAX_LISTED_PROJECTS)
+        .map(({ id, name, path, emoji }) => {
+          const driver = describeMcpDriver(id, linkSessionId);
+          return {
+            id,
+            name,
+            path,
+            ...(emoji && emoji.length <= MAX_PROJECT_EMOJI_LENGTH ? { emoji } : {}),
+            frontendAttached: isProjectFrontendAttached(id),
+            ...(driver !== undefined ? { driver } : {}),
+          };
+        }),
     readSshHostKeys: createSshHostKeysReader(),
     assistantLive: assistantLiveFor,
     agentActive: (endpoint) =>

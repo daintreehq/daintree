@@ -734,9 +734,9 @@ export class DriveLeaseService {
   /**
    * Who a lease goes to when its holder has gone or nobody holds it: another
    * window of the holder's own client or install, then the Host's own screen
-   * while it is in use, then another machine's view (#18355). A window here
-   * that only shows the project while nobody uses this screen is never
-   * granted it: the project stays unheld, which lets every window here drive
+   * while it is in use, then another machine's view (#18355). Short of
+   * continuing a holder of its own client, a window here that only shows the
+   * project while nobody uses this screen is never granted it: the project stays unheld, which lets every window here drive
    * it and a Shell's relayed changes run on the host as that Shell, rather
    * than passing to a screen nobody is at.
    */
@@ -895,6 +895,9 @@ export class DriveLeaseService {
       });
     }
     logger.info("Drive lease released", holderContext(projectId, lease.holder));
+    // A window here already on the project drives it from now on, so the
+    // tenure ends before the release is saved rather than on a later read.
+    this.settleVacatedTenure(projectId);
     this.publish(projectId, null);
   }
 
@@ -1157,8 +1160,11 @@ export function drivenElsewhereError(
   return new AppError({
     code: "DRIVEN_ELSEWHERE",
     message: `${channel} changes ${projectId ?? "a project"}, which another window drives`,
+    // A window on the host is named as one, never by the host's own name (#18355).
     userMessage: holder
-      ? `${holder.clientName} has control of this project. Take control first.`
+      ? holder.isHostLocal
+        ? "A window on the host has control of this project. Take control first."
+        : `${holder.clientName} has control of this project. Take control first.`
       : "Another screen has control of this project. Take control first.",
     context: { channel, projectId },
   });

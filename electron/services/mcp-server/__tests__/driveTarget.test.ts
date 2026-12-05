@@ -61,15 +61,15 @@ describe("describeMcpDriver (#18355)", () => {
   it("tells the asking Shell's own control from a window on the host and another Shell", () => {
     let target: Parameters<typeof setMcpDriveTargetResolver>[0] = () => ({
       state: "live",
-      endpoint: endpoint("remote-view", "link-a"),
+      endpoint: endpoint("remote-view", "link-holder"),
       holderName: "greg-mbp",
     });
     setMcpDriveTargetResolver((projectId) => target!(projectId));
-    expect(describeMcpDriver("p", "link-a")).toBe("this-shell");
-    expect(describeMcpDriver("p", "link-b")).toBe("other-shell");
+    expect(describeMcpDriver("p", "link-holder")).toBe("this-shell");
+    expect(describeMcpDriver("p", "link-asker")).toBe("other-shell");
 
     target = () => ({ state: "live", endpoint: endpoint("local-view"), holderName: "studio-03" });
-    expect(describeMcpDriver("p", "link-a")).toBe("host");
+    expect(describeMcpDriver("p", "link-holder")).toBe("host");
 
     target = () => ({ state: "vacant" });
     expect(describeMcpDriver("p", "link-a")).toBe("vacant");
@@ -91,10 +91,10 @@ describe("describeMcpDriver (#18355)", () => {
   it("reads without telling the lease a change is coming", () => {
     const asked: unknown[] = [];
     setMcpDriveTargetResolver((projectId, change) => {
-      asked.push(change);
+      asked.push([projectId, change]);
       return { state: "vacant" };
     });
     describeMcpDriver("p", "link-a");
-    expect(asked).toEqual([undefined]);
+    expect(asked).toEqual([["p", undefined]]);
   });
 });

@@ -314,13 +314,13 @@ export const HostListEntrySchema = z.object({
           .boolean()
           .nullable()
           .describe(
-            "A frontend is reachable: a window there or a driving Shell. Not who has control (see driver). If false, only tools the host runs itself run. Null: unknown."
+            "A frontend is attached: a view there or a driving Shell. If false, only tools the host runs itself run. Null: unknown."
           ),
         driver: z
           .enum(HOST_PROJECT_DRIVERS)
           .optional()
           .describe(
-            "Who has control: this-shell (yours), host (a window on the host), other-shell, vacant (changes run on the host as you), away (holder gone, retry shortly). Absent: unknown."
+            "Who has control: this-shell, host (its own window), other-shell, vacant (host runs supported changes as you), away (retry soon)."
           ),
       })
     )

@@ -19,6 +19,7 @@ vi.mock("electron", () => ({
 import {
   DRAFTS_CHANGED_DELAY_MS,
   DriveLeaseService,
+  drivenElsewhereError,
   NAVIGATION_CHANGED_DELAY_MS,
   PANELS_CHANGED_DELAY_MS,
   type DriveLeaseReservation,
@@ -435,6 +436,8 @@ describe("DriveLeaseService", () => {
     await settle();
     vi.advanceTimersByTime(GRACE_MS);
 
+    // The window here drives it from the release on, so the laptop's tenure ends with it.
+    expect(service.keepsUnheldTenures()).toBe(false);
     expect(service.getHolder("p")).toBeNull();
     expect(service.isDriving("p", hostWindow)).toBe(true);
     expect(arbitrated()).toEqual([]);
@@ -924,6 +927,29 @@ describe("DriveLeaseService", () => {
     // A resume after the handover does not take it back.
     service.noteEndpointTransport([laptop.endpointId], true);
     expect(service.getHolder("p")).toMatchObject({ endpointId: "local:1" });
+  });
+
+  it("names a window on the host as one when it refuses a change, never by the host's name (#18355)", async () => {
+    const hostWindow = local(1);
+    const laptop = remote("s1:e1", "c1");
+    screenInUse.add("local:1");
+    registry.add(hostWindow);
+    registry.add(laptop);
+    await settle();
+    const holder = service.getHolder("p")!;
+    expect(holder.isHostLocal).toBe(true);
+
+    const refusal = drivenElsewhereError("worktree:create", "p", holder, laptop);
+    expect(refusal.code).toBe("DRIVEN_ELSEWHERE");
+    expect(refusal.userMessage).toBe(
+      "A window on the host has control of this project. Take control first."
+    );
+    expect(refusal.userMessage).not.toContain(holder.clientName);
+
+    service.takeOver("p", laptop);
+    expect(
+      drivenElsewhereError("worktree:create", "p", service.getHolder("p"), hostWindow).userMessage
+    ).toContain(service.getHolder("p")!.clientName);
   });
 
   it("lets a dropped holder resuming late take back a project its grace left unheld (#18355)", async () => {

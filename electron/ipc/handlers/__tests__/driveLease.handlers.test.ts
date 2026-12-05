@@ -39,11 +39,18 @@ function endpoint(
 const ctxOf = (ep: ClientEndpoint) => ({ projectId: ep.projectId, endpoint: ep }) as IpcContext;
 
 let registry: EndpointRegistryImpl;
+/** The Host's own windows someone is using. */
+let screenInUse: Set<string>;
 
 beforeEach(() => {
   registry = new EndpointRegistryImpl();
+  screenInUse = new Set();
   _resetDriveLeaseServiceForTesting(
-    new DriveLeaseService({ registry, applyDriveLeases: () => {} })
+    new DriveLeaseService({
+      registry,
+      applyDriveLeases: () => {},
+      isHostScreenInUse: (ep) => screenInUse.has(ep.endpointId),
+    })
   );
 });
 
@@ -55,9 +62,10 @@ describe("driveLease handlers", () => {
   it("tells each endpoint whether it holds the lease", async () => {
     const hostWindow = endpoint("local:7", "local", "local-view");
     const laptop = endpoint("s1:e1", "c1", "remote-view");
+    screenInUse.add("local:7");
     registry.add(hostWindow);
     registry.add(laptop);
-    // A remote view arriving settles the lease; a read never grants it.
+    // A remote view arriving settles the lease, on the Host's screen in use; a read never grants it.
     await Promise.resolve();
     await Promise.resolve();
 
