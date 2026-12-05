@@ -278,6 +278,8 @@ export function describeHostMenuState(
               state: "Distro not found",
               note: `WSL couldn't find ${connection.blocker.distro}`,
             };
+          case "host-disconnected":
+            return { state: "Disconnected by host", note: null };
           default:
             return { state: "Unavailable", note: null };
         }

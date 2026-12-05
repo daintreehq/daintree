@@ -97,6 +97,11 @@ export interface HostListener {
   attachedClients(): AttachedClientInfo[];
   /** Sessions or endpoints came or went, or a lease moved. */
   onChange(listener: () => void): () => void;
+  /**
+   * End every session of one Shell launch and turn it away until a person
+   * there reconnects. False when it had none (already gone, or never here).
+   */
+  disconnectClient(clientId: string): boolean;
   stop(): Promise<void>;
 }
 
@@ -585,6 +590,14 @@ async function buildHostListener(
     onChange(fn) {
       changeListeners.add(fn);
       return () => changeListeners.delete(fn);
+    },
+    disconnectClient(clientId) {
+      if (stopped) return false;
+      // Its sessions end synchronously, closing their endpoints, so its
+      // leases can go on now rather than wait out the away grace.
+      const ended = server.disconnectClient(clientId);
+      if (ended) lease.releaseClient(clientId);
+      return ended;
     },
     stop() {
       if (stopping) return stopping;

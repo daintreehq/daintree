@@ -934,9 +934,10 @@ test.describe.serial("Remote hosts deep: a Shell drives a Host over real ssh", (
     // The Host's own window can still take it over when someone there wants to.
     const hostTop = await topViewPage(run.a.app);
     expect(hostTop, "the restarted Host has no project view").toBeTruthy();
-    const hostTaken = hostTop!.locator(SEL.remoteHosts.takenFromHostBanner);
-    await expect(hostTaken).toBeVisible({ timeout: 30_000 });
-    await hostTaken.getByRole("button", { name: "Take control" }).click();
+    const hostTaken = hostTop!.locator(SEL.remoteHosts.attachedMachines);
+    await expect(hostTaken).toHaveAttribute("data-has-control", "true", { timeout: 30_000 });
+    await hostTaken.click();
+    await hostTop!.getByRole("menuitem", { name: /^Take control of / }).click();
     await expect(driven).toBeVisible({ timeout: 30_000 });
     // An observer's launch waits in words and starts once this window has control.
     await openTerminal(top);

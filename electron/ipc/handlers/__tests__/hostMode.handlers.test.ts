@@ -56,4 +56,24 @@ describe("hostMode handlers", () => {
     expect(schema.safeParse({ enabled: "true" }).success).toBe(false);
     expect(schema.safeParse({ enabled: true, extra: 1 }).success).toBe(false);
   });
+
+  it("disconnects one machine through the running service, and nothing before it runs", async () => {
+    await expect(ops.disconnectClient!.handler({ clientId: "c1" })).resolves.toBe(false);
+    const service = { disconnectClient: vi.fn(() => true) };
+    registerRemoteService("hostMode", service as never);
+    await expect(ops.disconnectClient!.handler({ clientId: "c1" })).resolves.toBe(true);
+    expect(service.disconnectClient).toHaveBeenCalledWith("c1");
+    // Already gone: the service's own answer, not a constant.
+    service.disconnectClient.mockReturnValueOnce(false);
+    await expect(ops.disconnectClient!.handler({ clientId: "c2" })).resolves.toBe(false);
+  });
+
+  it("takes only a Shell's client id, never this machine's own windows", () => {
+    const schema = ops.disconnectClient!.schema!;
+    expect(schema.safeParse({ clientId: "c1" }).success).toBe(true);
+    expect(schema.safeParse({ clientId: "local" }).success).toBe(false);
+    expect(schema.safeParse({ clientId: "" }).success).toBe(false);
+    expect(schema.safeParse({ clientId: "x".repeat(257) }).success).toBe(false);
+    expect(schema.safeParse({ clientId: "c1", extra: 1 }).success).toBe(false);
+  });
 });

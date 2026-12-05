@@ -2807,6 +2807,10 @@ export interface GeneratedIpcInvokeMap {
     args: [payload: import("./hostMetrics.js").HostFleetSubmitPayload];
     result: void;
   };
+  "host-mode:disconnect-client": {
+    args: [__0: import("./hostMode.js").DisconnectHostClientPayload];
+    result: boolean;
+  };
   "host-mode:get-status": {
     args: [];
     result: import("./hostMode.js").HostModeStatus;
@@ -4228,7 +4232,9 @@ export interface GeneratedIpcInvokeMap {
     result: import("./remoteHosts.js").HostAgentForwardingCheck;
   };
   "remote-hosts:connect": {
-    args: [payload: { hostId: string; restart?: boolean | undefined }];
+    args: [
+      payload: { hostId: string; restart?: boolean | undefined; reconnect?: boolean | undefined },
+    ];
     result: import("../remoteHosts.js").HostConnectionState;
   };
   "remote-hosts:disconnect": {

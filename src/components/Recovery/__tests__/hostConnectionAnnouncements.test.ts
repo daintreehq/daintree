@@ -381,6 +381,14 @@ describe("hostLinkAnnouncement", () => {
     expect(hostLinkAnnouncement("up", "up", "studio-01", true)).toBeNull();
   });
 
+  it("says the host disconnected this machine, not that it couldn't connect", () => {
+    expect(
+      hostLinkAnnouncement("connection-unavailable", "up", "studio-01", true, null, {
+        kind: "host-disconnected",
+      })
+    ).toBe("studio-01 disconnected this machine.");
+  });
+
   it("calls a host never reached unreachable rather than lost", () => {
     expect(hostLinkAnnouncement("lost", "up", "studio-01", false)).toBe(
       "studio-01 is unreachable. Terminals are read-only until it reconnects."

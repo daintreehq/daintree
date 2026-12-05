@@ -144,8 +144,11 @@ export const remoteHostsNamespace = defineIpcNamespace({
     ),
     connect: op(
       REMOTE_HOSTS_METHOD_CHANNELS.connect,
-      async (payload: { hostId: string; restart?: boolean }): Promise<HostConnectionState> =>
-        requireRemoteService("remoteHostsClient").connect(payload)
+      async (payload: {
+        hostId: string;
+        restart?: boolean;
+        reconnect?: boolean;
+      }): Promise<HostConnectionState> => requireRemoteService("remoteHostsClient").connect(payload)
     ),
     disconnect: op(
       REMOTE_HOSTS_METHOD_CHANNELS.disconnect,

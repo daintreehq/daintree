@@ -94,7 +94,8 @@ export function useHostReconnects(liveRows: readonly HostMenuRow[]) {
           if (attempt?.token !== token) return previous;
           return new Map(previous).set(hostId, { ...attempt, view, settled: true });
         });
-      remoteHostsClient.connectAndSettle(hostId).then(
+      // A person's Reconnect: also asks a host that disconnected this machine to let it back in.
+      remoteHostsClient.connectAndSettle(hostId, { reconnect: true }).then(
         // Still "connecting" means the wait ran out unheard; the row reads the live link, and can be asked again.
         (state) => settle(state.status === "connecting" ? null : state),
         (error: unknown) => {

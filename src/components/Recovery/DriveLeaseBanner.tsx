@@ -5,10 +5,11 @@ import { getDriveLeaseBannerCopy, takeControlAriaLabel } from "./recoveryCopy";
 import { takeControl, useTakeControlBusy } from "./takeControl";
 
 /**
- * Another device controls this view's project. This is where the window
- * decides: it says the window is read-only, what and where the project is,
- * who has control, and what taking it does to them, and offers it — on the
- * host's own screen and on a client alike. The panes say it again only where
+ * Another device controls this remote window's project. This is where the
+ * window decides: it says the window is read-only, what and where the project
+ * is, who has control, and what taking it does to them, and offers it. The
+ * host's own screen says the same from its toolbar's connected-machines
+ * button instead (`AttachedMachinesIndicator`). The panes say it again only where
  * the user tried to type. Neutral: nothing is wrong, the project is simply in
  * use somewhere else. The change itself is announced once by the lease state,
  * not by this banner.

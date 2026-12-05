@@ -460,9 +460,11 @@ test.describe.serial("Remote hosts: a Shell drives a Host over real ssh", () => 
     const driven = run.remotePage.locator(SEL.remoteHosts.drivenElsewhereBanner);
     await expect(driven).toHaveCount(0, { timeout: 15_000 });
     const hostScreen = await waitForView(run.a.app, null, run.hostProject.name);
-    const taken = hostScreen.locator(SEL.remoteHosts.takenFromHostBanner);
-    await expect(taken).toBeVisible();
-    await expect(taken.getByRole("button", { name: "Take control" })).toBeVisible();
+    const taken = hostScreen.locator(SEL.remoteHosts.attachedMachines);
+    await expect(taken).toHaveAttribute("data-has-control", "true");
+    await taken.click();
+    await expect(hostScreen.getByRole("menuitem", { name: /^Take control of / })).toBeVisible();
+    await hostScreen.keyboard.press("Escape");
     timings.switchAndTakeOverMs = Date.now() - started;
   });
 

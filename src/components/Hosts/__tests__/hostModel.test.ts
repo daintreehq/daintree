@@ -359,6 +359,13 @@ describe("hostChipStatus", () => {
     });
     const [, other] = rowsFor([entry("h1", "Ubuntu", unusable)]);
     expect(describeHostMenuState(other!)).toEqual({ state: "Unavailable", note: null });
+    const [, disconnected] = rowsFor([
+      entry("h1", "studio-01", { ...parked, blocker: { kind: "host-disconnected" } }),
+    ]);
+    expect(describeHostMenuState(disconnected!)).toEqual({
+      state: "Disconnected by host",
+      note: null,
+    });
     const [, unsaid] = rowsFor([entry("h1", "Ubuntu", parked)]);
     expect(describeHostMenuState(unsaid!)).toEqual({ state: "Unavailable", note: null });
     const [, refused] = rowsFor([

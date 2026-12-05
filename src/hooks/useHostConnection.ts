@@ -1543,13 +1543,19 @@ export function useLinkDownHost(): string | null {
   return block?.kind === "disconnected" ? block.hostName : null;
 }
 
-/** Ask the host link to try again now, starting over if an attempt is stuck. */
+/**
+ * A person's Retry or Reconnect: try again now, starting over if an attempt is
+ * stuck, and ask a host that disconnected this machine to let it back in.
+ */
 export function reconnectHost(): void {
   const hostId = useHostConnectionStore.getState().hostId;
   if (hostId === null) return;
-  safeFireAndForget(window.electron.remoteHosts.connect({ hostId, restart: true }), {
-    context: "Reconnecting to the window's host",
-  });
+  safeFireAndForget(
+    window.electron.remoteHosts.connect({ hostId, restart: true, reconnect: true }),
+    {
+      context: "Reconnecting to the window's host",
+    }
+  );
 }
 
 /**

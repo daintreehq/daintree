@@ -2,7 +2,12 @@ import { z } from "zod";
 import { defineIpcNamespace, op, opValidated } from "../define.js";
 import { getRemoteService, requireRemoteService } from "../../remote/runtime.js";
 import { HOST_MODE_METHOD_CHANNELS } from "./hostMode.preload.js";
-import type { HostModeStatus, SetHostModePayload } from "../../../shared/types/ipc/hostMode.js";
+import { LOCAL_CLIENT_ID } from "../endpoint.js";
+import type {
+  DisconnectHostClientPayload,
+  HostModeStatus,
+  SetHostModePayload,
+} from "../../../shared/types/ipc/hostMode.js";
 
 /** What a machine whose remote runtime never started reports: nothing is listening. */
 function notRunningStatus(): HostModeStatus {
@@ -26,6 +31,16 @@ const setEnabledSchema = z
   })
   .strict();
 
+const disconnectClientSchema = z
+  .object({
+    clientId: z
+      .string()
+      .min(1)
+      .max(256)
+      .refine((id) => id !== LOCAL_CLIENT_ID, "this machine's own windows can't be disconnected"),
+  })
+  .strict();
+
 export const hostModeNamespace = defineIpcNamespace({
   name: "hostMode",
   ops: {
@@ -43,6 +58,12 @@ export const hostModeNamespace = defineIpcNamespace({
     runKeychainPreflight: op(
       HOST_MODE_METHOD_CHANNELS.runKeychainPreflight,
       async (): Promise<HostModeStatus> => requireRemoteService("hostMode").runKeychainPreflight()
+    ),
+    disconnectClient: opValidated(
+      HOST_MODE_METHOD_CHANNELS.disconnectClient,
+      disconnectClientSchema,
+      async ({ clientId }: DisconnectHostClientPayload): Promise<boolean> =>
+        getRemoteService("hostMode")?.disconnectClient(clientId) ?? false
     ),
   },
 });

@@ -362,8 +362,12 @@ export const SEL = {
       '[role="status"]:has-text("Terminals are read-only until"), [role="status"]:has-text("This window connects once"), [role="status"]:has-text("Checking with")',
     /** Another frontend drives the host project this view shows. */
     drivenElsewhereBanner: '[role="status"]:has-text("Read-only ·")',
-    /** On the host's own screen, once a Shell has taken its project over. */
-    takenFromHostBanner: '[role="status"]:has-text("Read-only ·")',
+    /**
+     * On the host's own screen: the toolbar button for machines connected to
+     * it, whose menu offers Take control and Disconnect. `data-has-control`
+     * says whether one has control of a project here.
+     */
+    attachedMachines: '[data-testid="attached-machines-indicator"]',
     projectPickerOption: (projectName: string) =>
       `[role="option"][id^="host-project-picker-"]:has-text("${projectName}")`,
   },

@@ -12,6 +12,7 @@ import { createLogger } from "../../utils/logger.js";
 import { Lane } from "../link/frames.js";
 import {
   ControlKind,
+  HOST_DISCONNECTED_REASON,
   type LinkClientInfo,
   type LinkMessage,
   type RejectMessage,
@@ -173,6 +174,13 @@ function blockerOf(err: unknown): HostConnectionBlocker | null {
   return null;
 }
 
+/** The host's own word that a person there disconnected this launch. */
+function disconnectedByHost(info: LinkCloseInfo | null | undefined): boolean {
+  return info?.by === "remote" && info.reason === HOST_DISCONNECTED_REASON;
+}
+
+const HOST_DISCONNECTED: HostConnectionBlocker = { kind: "host-disconnected" };
+
 /** Past the 5 s ping and its answer: long enough that one is overdue. */
 const QUIET_AFTER_MS = 7_000;
 /** How long after a host was last heard from a "host mode off" still reads as a restart. */
@@ -232,6 +240,14 @@ type HandshakeOutcome =
  * no word from the host (nothing listens on that socket any more). A host
  * that answered otherwise (busy, shutting down, another build) said so itself.
  */
+/** The host's refusals from before its disconnect gate: a HELLO refused so never reached it. */
+const PRE_GATE_REFUSALS: ReadonlySet<string> = new Set([
+  "shutting-down",
+  "unauthorized",
+  "version-mismatch",
+  "protocol",
+]);
+
 function staleKnowledgeMayExplain(outcome: HandshakeOutcome, session: LinkSession): boolean {
   if (outcome.kind === "reject") return outcome.reject.reason === "unauthorized";
   return outcome.kind === "closed" && session.closedWith?.by !== "remote";
@@ -246,6 +262,14 @@ export class LinkClient {
   private attemptAbort: AbortController | null = null;
   /** The next dial asks the host for everything again: a person's Retry. */
   private dialFresh = false;
+  /**
+   * A person here asked to reconnect (its number, 0 for none): the next HELLO
+   * asks a host that disconnected this launch to let it back in. Spent by the
+   * first one the host answers, so an old ask can't undo a later Disconnect.
+   * Never set by an automatic dial, a nudge, or an assistant's bring-back.
+   */
+  private reconnectAsk = 0;
+  private reconnectAsks = 0;
   private connection: LinkTransportConnection | null = null;
   private current: LinkSession | null = null;
   private sessionId: string | null = null;
@@ -338,9 +362,10 @@ export class LinkClient {
     return () => this.sessionListeners.delete(listener);
   }
 
-  start(): void {
+  start(options: { reconnect?: boolean } = {}): void {
     if (this.running) return;
     this.running = true;
+    if (options.reconnect === true) this.reconnectAsk = ++this.reconnectAsks;
     void this.connect();
   }
 
@@ -350,8 +375,11 @@ export class LinkClient {
    * while a slow host answers doesn't cut it off; `restart`, for a person's
    * Retry, abandons it and dials afresh.
    */
-  retryNow(options: { restart?: boolean } = {}): void {
+  retryNow(options: { restart?: boolean; reconnect?: boolean } = {}): void {
     if (!this.running || this.state.status === "connected") return;
+    // Kept until a HELLO carrying it is answered, so a dial this one replaces,
+    // or one that fails before its HELLO, doesn't take the person's ask with it.
+    if (options.reconnect === true) this.reconnectAsk = ++this.reconnectAsks;
     if (this.attemptAbort) {
       if (options.restart !== true) return;
       // The next generation below makes it stale: it lets go of what it opened.
@@ -407,6 +435,7 @@ export class LinkClient {
 
   async stop(): Promise<void> {
     this.running = false;
+    this.reconnectAsk = 0;
     this.generation++;
     this.clearRetry();
     this.attemptAbort?.abort();
@@ -499,12 +528,33 @@ export class LinkClient {
       // Past the transport, the signal reaches nothing: end the session the handshake waits on.
       const abandon = () => this.endAttempt(session, connection);
       abort.signal.addEventListener("abort", abandon, { once: true });
-      const outcome = await this.handshake(session, connection.token);
+      // Read as the HELLO goes, so an ask made while the transport opened rides on it.
+      const ask = this.reconnectAsk;
+      const outcome = await this.handshake(session, connection.token, ask !== 0);
       abort.signal.removeEventListener("abort", abandon);
+      // Turned away for a Disconnect by a HELLO sent before the person asked
+      // to come back: their ask goes in another at once, rather than parking.
+      const reask =
+        disconnectedByHost(session.closedWith) &&
+        this.reconnectAsk !== 0 &&
+        this.reconnectAsk !== ask;
       const refresh =
-        !fresh && connection.remembered === true && staleKnowledgeMayExplain(outcome, session);
+        !reask &&
+        !fresh &&
+        connection.remembered === true &&
+        staleKnowledgeMayExplain(outcome, session);
+      // Spent by any HELLO the host may have taken to its disconnect gate,
+      // answered or not, so it is never replayed into a block made later.
+      // Kept past a refusal from before the gate, for the fresh dial of a
+      // connection that stale knowledge may have sent nowhere, and when asked
+      // again since.
+      const refusedBeforeGate =
+        outcome.kind === "reject" && PRE_GATE_REFUSALS.has(outcome.reject.reason);
+      if (ask !== 0 && !refusedBeforeGate && !refresh && this.reconnectAsk === ask) {
+        this.reconnectAsk = 0;
+      }
       // Held through the fresh dial, so a retryNow can't start another attempt beside it.
-      if (!refresh && this.attemptAbort === abort) this.attemptAbort = null;
+      if (!refresh && !reask && this.attemptAbort === abort) this.attemptAbort = null;
       if (stale()) {
         this.endAttempt(session, connection);
         await this.release(connection);
@@ -535,6 +585,7 @@ export class LinkClient {
       await this.release(connection);
       // Another attempt (a retryNow while this one was releasing) owns the link now.
       if (stale()) return;
+      if (reask) continue;
       if (refresh) {
         logger.debug("Dialling the remote host afresh: what the last link learned didn't hold", {
           hostId: this.options.hostId ?? null,
@@ -560,6 +611,10 @@ export class LinkClient {
         return;
       }
       // A GOODBYE in place of the WELCOME is the host's own answer; a stream that just ended isn't.
+      if (disconnectedByHost(session.closedWith)) {
+        this.fail(outcome.reason, { answered: true, parked: true, blocker: HOST_DISCONNECTED });
+        return;
+      }
       this.fail(outcome.reason, session.closedWith?.by === "remote" ? { answered: true } : {});
       return;
     }
@@ -627,7 +682,11 @@ export class LinkClient {
     return this.lastSeenAt === null ? recorded : Math.max(recorded, this.lastSeenAt);
   }
 
-  private handshake(session: LinkSession, token: string): Promise<HandshakeOutcome> {
+  private handshake(
+    session: LinkSession,
+    token: string,
+    reconnect: boolean
+  ): Promise<HandshakeOutcome> {
     return new Promise((resolve) => {
       let done = false;
       const settle = (outcome: HandshakeOutcome) => {
@@ -663,6 +722,7 @@ export class LinkClient {
             resumeSessionId: this.sessionId,
             resumeSecret: this.sessionId === null ? null : this.resumeSecret,
             messageFragments: true,
+            ...(reconnect ? { reconnect: true as const } : {}),
           },
         });
       } catch (err) {
@@ -681,7 +741,12 @@ export class LinkClient {
     if (session.isClosed) {
       if (session.closedWith) this.noteClose(session.closedWith);
       void this.release(connection);
-      this.fail(session.closedWith?.reason ?? "closed", { answered: true });
+      this.fail(session.closedWith?.reason ?? "closed", {
+        answered: true,
+        ...(disconnectedByHost(session.closedWith)
+          ? { parked: true, blocker: HOST_DISCONNECTED }
+          : {}),
+      });
       return;
     }
     const previousSessionId = this.sessionId;
@@ -800,6 +865,11 @@ export class LinkClient {
       // Release the old forward before the next attempt sets up a new one.
       void this.release(connection).then(() => {
         if (!this.running || generation !== this.generation) return;
+        // A person on the host ended it: only a person here brings it back.
+        if (disconnectedByHost(info)) {
+          this.fail(info.reason, { answered: true, parked: true, blocker: HOST_DISCONNECTED });
+          return;
+        }
         // Reconnect straight away after a session that had been up for a
         // while; one that dies right after the handshake goes through backoff
         // so a host that accepts and immediately drops us isn't hammered.

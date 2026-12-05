@@ -33,6 +33,7 @@ const END_CAUSE: Record<HostLinkEndCause, string> = {
   "session-cap": "too many sessions",
   "session-replaced": "replaced by a newer session from the same install",
   "host-shutdown": "the host shut down",
+  "host-disconnected": "disconnected from the host",
 };
 
 const REFUSAL: Record<HostLinkRefusalReason, string> = {
@@ -41,6 +42,7 @@ const REFUSAL: Record<HostLinkRefusalReason, string> = {
   protocol: "protocol error",
   busy: "too many sessions",
   "shutting-down": "the host was shutting down",
+  disconnected: "disconnected from the host",
 };
 
 /**

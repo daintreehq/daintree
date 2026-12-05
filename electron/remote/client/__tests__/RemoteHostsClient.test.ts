@@ -3612,7 +3612,10 @@ describe("RemoteHostsClient", () => {
   // link, it would keep cutting a slow host off before it could answer.
   it("starts a link over only when a person asks to, never for a caller waiting on it", async () => {
     client.connect({ hostId: "studio-01", restart: true });
-    expect(manager.connect).toHaveBeenLastCalledWith("studio-01", { restart: true });
+    expect(manager.connect).toHaveBeenLastCalledWith("studio-01", {
+      restart: true,
+      reconnect: false,
+    });
     // A person's Retry, and only that, has what was last found there looked at again,
     // before the dial that would go by it.
     expect(onRetry).toHaveBeenCalledExactlyOnceWith("studio-01");
@@ -3620,10 +3623,19 @@ describe("RemoteHostsClient", () => {
       manager.connect.mock.invocationCallOrder.at(-1)!
     );
     client.connect({ hostId: "studio-01" });
-    expect(manager.connect).toHaveBeenLastCalledWith("studio-01", { restart: false });
+    expect(manager.connect).toHaveBeenLastCalledWith("studio-01", {
+      restart: false,
+      reconnect: false,
+    });
     await client.connectAndWait("studio-01", 1_000);
     expect(manager.connect).toHaveBeenLastCalledWith("studio-01");
     expect(onRetry).toHaveBeenCalledTimes(1);
+    // Back in after a host's Disconnect only when a person asks for that too.
+    client.connect({ hostId: "studio-01", restart: true, reconnect: true });
+    expect(manager.connect).toHaveBeenLastCalledWith("studio-01", {
+      restart: true,
+      reconnect: true,
+    });
   });
 
   it("fills each host's summary from the last frame host metrics holds", () => {

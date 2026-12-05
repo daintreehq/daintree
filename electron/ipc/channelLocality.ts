@@ -668,6 +668,7 @@ export const CHANNEL_LOCALITY = {
   "host-metrics:set-following": "shell",
   "host-metrics:list-worktrees": "shell",
   "host-metrics:submit-fleet": "shell",
+  "host-mode:disconnect-client": "shell",
   "host-mode:event": "shell",
   "host-mode:get-status": "shell",
   "host-mode:run-keychain-preflight": "shell",

@@ -97,6 +97,7 @@ export function hostLinkAnnouncement(
       return `WSL couldn't find ${wslMissingSubject(distro, hostName)}. Restore it under that name, then retry.`;
     }
     case "connection-unavailable": {
+      if (blocker?.kind === "host-disconnected") return `${hostName} disconnected this machine.`;
       const reason = blocker?.kind === "unusable" ? asSentence(blocker.message) : "";
       return reason
         ? `Couldn't connect to ${hostName}. ${reason}`
@@ -138,9 +139,9 @@ function blockerIn(state: ReturnType<typeof useHostConnectionStore.getState>) {
  */
 function episodeNote(episode: HostLinkEpisode, blocker: HostConnectionBlocker | null) {
   // Compared as it is said, so the same words padded differently aren't news.
-  return episode === "connection-unavailable" && blocker?.kind === "unusable"
-    ? asSentence(blocker.message) || null
-    : null;
+  if (episode !== "connection-unavailable") return null;
+  if (blocker?.kind === "host-disconnected") return "host-disconnected";
+  return blocker?.kind === "unusable" ? asSentence(blocker.message) || null : null;
 }
 
 /**

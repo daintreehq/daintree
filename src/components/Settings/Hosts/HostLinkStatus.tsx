@@ -36,7 +36,7 @@ export function HostLinkStatus({
   const connect = () => {
     setConnecting(true);
     setConnectError(null);
-    remoteHostsClient.connectAndSettle(hostId, { restart: true }).then(
+    remoteHostsClient.connectAndSettle(hostId, { restart: true, reconnect: true }).then(
       (state) => {
         setConnecting(false);
         if (state.status === "unreachable" && !state.hostModeOff) {

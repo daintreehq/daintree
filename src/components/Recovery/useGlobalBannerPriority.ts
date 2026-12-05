@@ -38,8 +38,10 @@ export type GlobalBannerSlot =
 //   host-connection    — a remote window's link to its host is down or a
 //                        different build; everything the window shows lives there
 //   host-crash         — backend is unusable right now (#8678 motivator)
-//   drive-lease        — another machine drives this view's project, so its
-//                        terminals take no input here until it is taken back
+//   drive-lease        — in a remote window, another device drives this view's
+//                        project, so its terminals take no input here until it
+//                        is taken back (the host's own screen says so in its
+//                        toolbar's connected-machines button instead)
 //   watchdog-disabled  — deadlock detector is gone; protection layer down (#8674)
 //   host-memory-stall  — a terminal host's memory pause isn't recovering (#12375)
 //   safe-mode          — panels weren't restored after a crash loop

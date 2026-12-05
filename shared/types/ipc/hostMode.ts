@@ -36,4 +36,9 @@ export interface SetHostModePayload {
   advertise?: boolean;
 }
 
+export interface DisconnectHostClientPayload {
+  /** The Shell launch to disconnect, as `AttachedClientInfo.clientId` names it. */
+  clientId: string;
+}
+
 export type HostModeEvent = { type: "status-changed"; status: HostModeStatus };

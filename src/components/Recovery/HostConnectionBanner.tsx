@@ -380,7 +380,7 @@ export function HostConnectionBanner() {
         animated={false}
         action={{
           id: "reconnect",
-          label: "Retry",
+          label: blocker?.kind === "host-disconnected" ? "Reconnect" : "Retry",
           icon: RefreshCw,
           variant: "primary",
           onClick: reconnectHost,

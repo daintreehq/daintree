@@ -147,7 +147,7 @@ describe("HostConnectionBanner", () => {
     expect(screen.getByRole("status")).toBeTruthy();
     // Stalled past the window: a way to try now rather than wait for the next dial.
     fireEvent.click(screen.getByRole("button", { name: "Retry" }));
-    expect(connect).toHaveBeenCalledWith({ hostId: "studio-01", restart: true });
+    expect(connect).toHaveBeenCalledWith({ hostId: "studio-01", restart: true, reconnect: true });
   });
 
   it("shows a stalled drop at the settle deadline from when it went down, however often it backs off", () => {
@@ -245,7 +245,7 @@ describe("HostConnectionBanner", () => {
     // Calm: the host's own word that it is coming back.
     expect(glyphSeverity(container)).toBe("warning");
     fireEvent.click(screen.getByRole("button", { name: "Retry" }));
-    expect(connect).toHaveBeenCalledWith({ hostId: "studio-01", restart: true });
+    expect(connect).toHaveBeenCalledWith({ hostId: "studio-01", restart: true, reconnect: true });
   });
 
   it("holds a restart behind the settle window like any other drop", () => {
@@ -274,7 +274,7 @@ describe("HostConnectionBanner", () => {
     );
     fireEvent.click(screen.getByRole("button", { name: "Retry" }));
     // Starts over even when an attempt is stuck, rather than waiting it out.
-    expect(connect).toHaveBeenCalledWith({ hostId: "studio-01", restart: true });
+    expect(connect).toHaveBeenCalledWith({ hostId: "studio-01", restart: true, reconnect: true });
   });
 
   it("is never a live region: back-off swaps would be read out on every cycle", () => {
@@ -294,7 +294,7 @@ describe("HostConnectionBanner", () => {
     // Not a prompt to install: the host may well be set up and on its way back.
     expect(screen.getByRole("status").textContent).not.toContain("set up there");
     fireEvent.click(screen.getByRole("button", { name: "Retry" }));
-    expect(connect).toHaveBeenCalledWith({ hostId: "studio-01", restart: true });
+    expect(connect).toHaveBeenCalledWith({ hostId: "studio-01", restart: true, reconnect: true });
     expect(screen.getByRole("button", { name: "Set up Host mode…" })).toBeTruthy();
   });
 
@@ -354,7 +354,7 @@ describe("HostConnectionBanner", () => {
     expect(banner.textContent).toContain("Restore it under that name in WSL, then retry.");
     expect(banner.textContent?.toLowerCase()).not.toMatch(/ssh|log ?in/);
     fireEvent.click(screen.getByRole("button", { name: "Retry" }));
-    expect(connect).toHaveBeenCalledWith({ hostId: "studio-01", restart: true });
+    expect(connect).toHaveBeenCalledWith({ hostId: "studio-01", restart: true, reconnect: true });
     expect(screen.getByRole("button", { name: "Host details…" })).toBeTruthy();
   });
 
@@ -407,6 +407,22 @@ describe("HostConnectionBanner", () => {
     expect(screen.getByRole("status").textContent).not.toContain("ssh");
   });
 
+  it("says the host disconnected this machine, and reconnects only when asked", () => {
+    seed({
+      status: "unreachable",
+      lastSeenAt: null,
+      detail: "disconnected by host",
+      stoppedRetrying: true,
+      blocker: { kind: "host-disconnected" },
+    });
+    render(<HostConnectionBanner />);
+    expect(screen.getByText("studio-01 disconnected this machine")).toBeTruthy();
+    expect(screen.getByRole("status").textContent).not.toContain("Couldn't connect");
+    expect(connect).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Reconnect" }));
+    expect(connect).toHaveBeenCalledWith({ hostId: "studio-01", restart: true, reconnect: true });
+  });
+
   it("says which build is behind and offers updating that side", () => {
     seed({
       status: "version-mismatch",
@@ -441,7 +457,7 @@ describe("HostConnectionBanner", () => {
     expect(screen.getByRole("button", { name: "Update studio-01" })).toBeTruthy();
     // A fresh handshake, not another installation.
     fireEvent.click(screen.getByRole("button", { name: "Retry" }));
-    expect(connect).toHaveBeenCalledWith({ hostId: "studio-01", restart: true });
+    expect(connect).toHaveBeenCalledWith({ hostId: "studio-01", restart: true, reconnect: true });
 
     // The dial leaves the mismatch; still behind, the same answer comes back,
     // and so does the way to recheck it.
@@ -471,7 +487,7 @@ describe("HostConnectionBanner", () => {
     render(<HostConnectionBanner />);
     expect(screen.getByRole("button", { name: "Update this machine" })).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Retry" }));
-    expect(connect).toHaveBeenCalledWith({ hostId: "studio-01", restart: true });
+    expect(connect).toHaveBeenCalledWith({ hostId: "studio-01", restart: true, reconnect: true });
   });
 
   it("calls builds a commit apart different, not older, and still offers the update", () => {
