@@ -26,6 +26,11 @@ import type {
 import type { ForgeCheckRun } from "@shared/types/ipc/forge";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import {
+  ASSIGNEE_STACK_CUTOUT,
+  ASSIGNEE_STACK_OVERLAP,
+  assigneeStack,
+} from "@/components/ui/avatarStack";
 import { FactSeparator } from "@/components/ui/FactSeparator";
 import { LIST_ROW_HOVER_CLASS } from "@/components/ui/paletteRowStyles";
 import { SECTION_LABEL_CLASS } from "@/components/ui/sectionLabel";
@@ -304,7 +309,8 @@ function ForgeRow({ props, extra }: { props: PluginForgeRowBaseProps; extra: For
   const href = safeDetailsUrl(str(url));
   const person = readPerson(author);
   const people = readPeople(assignees);
-  const [lead, ...others] = people;
+  const { faces, hidden: unshown } = assigneeStack(people);
+  const assignedTo = `Assigned to ${people.map((p) => p.name).join(", ")}`;
   const tags = readLabels(labels);
   const comments = count(commentCount) ?? 0;
   const age = toTimestamp(updatedAt);
@@ -377,30 +383,41 @@ function ForgeRow({ props, extra }: { props: PluginForgeRowBaseProps; extra: For
                 )}
               </span>
             ) : null}
-            {lead ? (
-              // The github row's assignee slot: a count of the rest to the
-              // left, so the one avatar holds a single column down the list.
+            {faces.length > 0 ? (
+              // The github row's assignee slot: an overlapping stack of faces
+              // with any count past the cap to its left.
               <Tooltip>
                 <TooltipTrigger asChild>
                   <span
                     data-rail-slot="assignee"
                     role="img"
-                    aria-label={`Assigned to ${people.map((p) => p.name).join(", ")}`}
+                    aria-label={assignedTo}
                     className="flex shrink-0 items-center gap-1.5"
                   >
-                    {others.length > 0 ? (
+                    {unshown > 0 ? (
                       <span
                         aria-hidden="true"
                         className="text-3xs text-text-secondary tabular-nums"
                       >
-                        +{others.length}
+                        +{unshown}
                       </span>
                     ) : null}
-                    <KitAvatar name={lead.name} src={lead.avatarUrl} size="xs" decorative />
+                    <span className={cn("flex items-center", ASSIGNEE_STACK_OVERLAP)}>
+                      {faces.map((p, index) => (
+                        <KitAvatar
+                          key={`${faces.length - 1 - index}:${p.name}`}
+                          name={p.name}
+                          src={p.avatarUrl}
+                          size="xs"
+                          decorative
+                          className={index < faces.length - 1 ? ASSIGNEE_STACK_CUTOUT : undefined}
+                        />
+                      ))}
+                    </span>
                   </span>
                 </TooltipTrigger>
                 <TooltipContent side="bottom" className={overlayZ}>
-                  {`Assigned to ${people.map((p) => p.name).join(", ")}`}
+                  {assignedTo}
                 </TooltipContent>
               </Tooltip>
             ) : null}
