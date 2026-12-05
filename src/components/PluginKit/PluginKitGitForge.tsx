@@ -26,6 +26,11 @@ import type {
 import type { ForgeCheckRun } from "@shared/types/ipc/forge";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import {
+  ASSIGNEE_STACK_CUTOUT,
+  ASSIGNEE_STACK_OVERLAP,
+  assigneeStack,
+} from "@/components/ui/avatarStack";
 import { FactSeparator } from "@/components/ui/FactSeparator";
 import { LIST_ROW_HOVER_CLASS } from "@/components/ui/paletteRowStyles";
 import { SECTION_LABEL_CLASS } from "@/components/ui/sectionLabel";
@@ -73,19 +78,6 @@ import { useRovingRows, roveFocus, roveKeyDown } from "./kitRovingRows";
 // ForgeStateBadge, IssueRow and PullRequestRow
 
 const FORGE_STATES = ["open", "closed", "merged", "draft"] as const;
-
-// The row's assignee stack: up to three faces, then a count, so the rail keeps
-// one bounded width however many people are on the issue.
-const ASSIGNEE_FACES = 3;
-
-// Each face but the rightmost gives up a crescent where its right-hand
-// neighbour sits: 16px discs overlapping by 6px put that neighbour's centre
-// 18px from this disc's left edge, and the cut is 1.5px wider than it. A mask,
-// not a ring in the surface colour: the row's fill changes on hover and
-// selection, which no one ring colour matches, and forced colors drops
-// box-shadow rings outright, whereas a mask shows whatever is behind.
-const ASSIGNEE_CUTOUT =
-  "[mask-image:radial-gradient(circle_at_18px_50%,transparent_9.5px,black_10px)]";
 
 interface ForgeStateLook {
   Glyph: typeof CircleDot;
@@ -317,10 +309,7 @@ function ForgeRow({ props, extra }: { props: PluginForgeRowBaseProps; extra: For
   const href = safeDetailsUrl(str(url));
   const person = readPerson(author);
   const people = readPeople(assignees);
-  // The lead sits rightmost and holds one column down the list; the others
-  // stack leftwards from it, so the DOM runs right to left.
-  const faces = people.slice(0, ASSIGNEE_FACES).reverse();
-  const unshown = people.length - faces.length;
+  const { faces, hidden: unshown } = assigneeStack(people);
   const assignedTo = `Assigned to ${people.map((p) => p.name).join(", ")}`;
   const tags = readLabels(labels);
   const comments = count(commentCount) ?? 0;
@@ -413,7 +402,7 @@ function ForgeRow({ props, extra }: { props: PluginForgeRowBaseProps; extra: For
                         +{unshown}
                       </span>
                     ) : null}
-                    <span className="flex items-center -space-x-1.5">
+                    <span className={cn("flex items-center", ASSIGNEE_STACK_OVERLAP)}>
                       {faces.map((p, index) => (
                         <KitAvatar
                           key={`${index}:${p.name}`}
@@ -421,7 +410,7 @@ function ForgeRow({ props, extra }: { props: PluginForgeRowBaseProps; extra: For
                           src={p.avatarUrl}
                           size="xs"
                           decorative
-                          className={index < faces.length - 1 ? ASSIGNEE_CUTOUT : undefined}
+                          className={index < faces.length - 1 ? ASSIGNEE_STACK_CUTOUT : undefined}
                         />
                       ))}
                     </span>
