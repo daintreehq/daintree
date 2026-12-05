@@ -593,7 +593,11 @@ async function buildHostListener(
     },
     disconnectClient(clientId) {
       if (stopped) return false;
-      return server.disconnectClient(clientId);
+      // Its sessions end synchronously, closing their endpoints, so its
+      // leases can go on now rather than wait out the away grace.
+      const ended = server.disconnectClient(clientId);
+      if (ended) lease.releaseClient(clientId);
+      return ended;
     },
     stop() {
       if (stopping) return stopping;

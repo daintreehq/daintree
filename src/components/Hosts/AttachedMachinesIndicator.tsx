@@ -182,14 +182,31 @@ export function disconnectConsequence(
   client: AttachedClientInfo,
   names: ReadonlyMap<string, string>
 ): string {
-  const controlled = client.drivingProjectIds.map((id) => names.get(id)).filter(Boolean);
+  const controlled = client.drivingProjectIds.flatMap((id) => {
+    const name = names.get(id);
+    return name ? [name] : [];
+  });
   const loses =
     client.drivingProjectIds.length === 0
       ? ""
       : controlled.length === client.drivingProjectIds.length
-        ? ` and control of ${listFormat.format(controlled as string[])}`
+        ? ` and control of ${listFormat.format(controlled)}`
         : ` and control of ${pluralize(client.drivingProjectIds.length, "project")}`;
   return `${client.clientName} loses its connection to this machine${loses}. Its terminals here keep running. It stays disconnected until someone on it reconnects.`;
+}
+
+/**
+ * The machine a Disconnect names, told apart by when it connected wherever
+ * another launch here shares its name: both rows read the same otherwise.
+ */
+export function disconnectTarget(
+  client: AttachedClientInfo,
+  clients: readonly AttachedClientInfo[]
+): string {
+  const shared = clients.some(
+    (other) => other.clientId !== client.clientId && other.clientName === client.clientName
+  );
+  return shared ? `${client.clientName} (${connectedAt(client).toLowerCase()})` : client.clientName;
 }
 
 /**
@@ -209,6 +226,7 @@ export function AttachedMachinesIndicator() {
   const rosterId = useId();
   const [confirming, setConfirming] = useState<AttachedClientInfo | null>(null);
   const [disconnecting, setDisconnecting] = useState(false);
+  const [failure, setFailure] = useState<string | null>(null);
 
   const controlledHere =
     enabled &&
@@ -223,40 +241,76 @@ export function AttachedMachinesIndicator() {
   const thisProjectId = lease?.projectId ?? null;
   const thisProjectName = (thisProjectId && names.get(thisProjectId)) ?? "this project";
   const holderName = controlledHere?.holder?.clientName ?? "the machine with control";
-  // A holder whose link dropped is off the roster while the lease waits for it.
-  const holderAttached =
-    controlledHere !== null && clients.some((c) => c.clientId === controlledHere.holder?.clientId);
+  // A holder away from this project (its link dropped, or its view closed) is
+  // on no roster row for it while the lease waits for it.
+  const holderListed =
+    controlledHere !== null &&
+    clients.some(
+      (c) =>
+        c.clientId === controlledHere.holder?.clientId &&
+        c.drivingProjectIds.includes(controlledHere.projectId)
+    );
+  const holderAway = controlledHere !== null && controlledHere.holderAwayMs !== undefined;
 
-  const confirm = confirming && (
+  // The roster as it is now, so the consequence follows what the machine holds.
+  const target =
+    confirming && (clients.find((c) => c.clientId === confirming.clientId) ?? confirming);
+  const closeConfirm = () => {
+    setConfirming(null);
+    setFailure(null);
+  };
+  const confirm = target && (
     <ConfirmDialog
       isOpen
       variant="destructive"
-      onClose={() => setConfirming(null)}
+      onClose={closeConfirm}
       isBusy={disconnecting}
       onConfirm={async () => {
         setDisconnecting(true);
+        setFailure(null);
         try {
-          await hostModeClient.disconnectClient(confirming.clientId);
+          // False is a machine already gone: nothing is left to disconnect.
+          await hostModeClient.disconnectClient(target.clientId);
+          closeConfirm();
         } catch (error) {
-          console.warn("[AttachedMachinesIndicator] Disconnecting a machine failed", error);
+          setFailure(error instanceof Error && error.message ? error.message : "Try again.");
         } finally {
           setDisconnecting(false);
-          setConfirming(null);
         }
       }}
-      title={`Disconnect ${confirming.clientName}?`}
-      description={disconnectConsequence(confirming, names)}
+      title={`Disconnect ${disconnectTarget(target, clients)}?`}
+      description={disconnectConsequence(target, names)}
       confirmLabel="Disconnect machine"
-    />
+    >
+      {failure !== null && (
+        <p role="alert" className="text-sm text-status-error">
+          {`Couldn't disconnect ${target.clientName}. ${failure}`}
+        </p>
+      )}
+    </ConfirmDialog>
   );
 
-  if (clients.length === 0 && controlledHere === null) return confirm || null;
+  // The dialog keeps its slot whether or not the button is there, so a last
+  // machine leaving while it is open doesn't remount it.
+  if (clients.length === 0 && controlledHere === null)
+    return (
+      <>
+        {null}
+        {confirm}
+      </>
+    );
 
-  const { who, state } =
-    clients.length > 0
-      ? describeAttachedMachines(clients)
-      : { who: holderName, state: `has control of ${thisProjectName}` };
-  const label = `${who} ${state}`;
+  const summary = clients.length > 0 ? describeAttachedMachines(clients) : { who: "", state: "" };
+  const holding =
+    controlledHere !== null && !holderListed
+      ? `${holderName} has control of ${thisProjectName}${holderAway ? " · away" : ""}`
+      : null;
+  const label =
+    clients.length === 0
+      ? (holding ?? "")
+      : holding !== null
+        ? `${summary.who} ${summary.state} · ${holding}`
+        : `${summary.who} ${summary.state}`;
   const hasControl = controlledHere !== null || clients.some((c) => c.drivingProjectIds.length > 0);
 
   // The menu's rows aren't items, so arrowing through it never reaches them;
@@ -299,7 +353,7 @@ export function AttachedMachinesIndicator() {
           <TooltipContent side="bottom">{label}</TooltipContent>
         </Tooltip>
         <DropdownMenuContent align="start" className="w-88">
-          <DropdownMenuLabel>Connected to this machine</DropdownMenuLabel>
+          {clients.length > 0 && <DropdownMenuLabel>Connected to this machine</DropdownMenuLabel>}
           {clients.map((client) => {
             const { includesThis } = controlledProjects(client, names, thisProjectId);
             return (
@@ -319,16 +373,20 @@ export function AttachedMachinesIndicator() {
               </div>
             );
           })}
-          {controlledHere !== null && !holderAttached && (
-            <div className="px-2 py-1.5">
-              <div className="min-w-0 wrap-anywhere text-sm font-medium text-text-primary">
-                {holderName}
+          {controlledHere !== null && !holderListed && (
+            <>
+              {clients.length > 0 && <DropdownMenuSeparator />}
+              <DropdownMenuLabel>Control of this project</DropdownMenuLabel>
+              <div className="px-2 py-1.5">
+                <div className="min-w-0 wrap-anywhere text-sm font-medium text-text-primary">
+                  {holderName}
+                </div>
+                {/* Not on this project now: the lease waits a while for it to come back. */}
+                <div className="mt-0.5 text-xs text-text-primary">
+                  {`Has control of ${thisProjectName} (open here)${holderAway ? " · away" : ""}`}
+                </div>
               </div>
-              {/* Off the roster: its link dropped, and the lease waits for it a while. */}
-              <div className="mt-0.5 text-xs text-text-primary">
-                {`Has control of ${thisProjectName} (open here) · away`}
-              </div>
-            </div>
+            </>
           )}
           <DropdownMenuSeparator />
           {controlledHere && (
@@ -358,10 +416,11 @@ export function AttachedMachinesIndicator() {
             <DropdownMenuItem
               key={client.clientId}
               destructive
+              focusHandoff
               data-testid="attached-machines-disconnect"
               onSelect={() => setConfirming(client)}
             >
-              <span className="min-w-0 wrap-anywhere">{`Disconnect ${client.clientName}…`}</span>
+              <span className="min-w-0 wrap-anywhere">{`Disconnect ${disconnectTarget(client, clients)}…`}</span>
             </DropdownMenuItem>
           ))}
           <DropdownMenuSeparator />

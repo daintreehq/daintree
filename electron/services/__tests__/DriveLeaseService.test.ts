@@ -474,6 +474,40 @@ describe("DriveLeaseService", () => {
     expect(arbitrated()).toEqual([]);
   });
 
+  it("hands a disconnected launch's projects on at once, without waiting out the grace", async () => {
+    const laptop = remote("s1:e1", "c1");
+    const other = remote("s9:e1", "c2");
+    const tools = remote("s1:e2", "c1", "q");
+    registry.add(laptop);
+    registry.add(other);
+    registry.add(tools);
+    await settle();
+    service.takeOver("p", laptop);
+    expect(service.getHolder("p")?.clientId).toBe("c1");
+    expect(service.getHolder("q")?.clientId).toBe("c1");
+
+    // The host ended its sessions: its endpoints close before the registry settles.
+    laptop.close();
+    tools.close();
+    service.releaseClient("c1");
+    expect(service.getHolder("p")?.clientId).toBe("c2");
+    expect(service.getHolder("q")).toBeNull();
+    expect(changes.at(-1)).toEqual({ projectId: "q", holder: null });
+  });
+
+  it("leaves a lease whose holder is still there, and other launches' leases, alone", async () => {
+    const laptop = remote("s1:e1", "c1");
+    const other = remote("s9:e1", "c2", "q");
+    registry.add(laptop);
+    registry.add(other);
+    await settle();
+    const held = service.getHolder("p")!;
+    service.releaseClient("c1");
+    expect(service.getHolder("p")).toEqual(held);
+    service.releaseClient("c3");
+    expect(service.getHolder("q")?.clientId).toBe("c2");
+  });
+
   it("keeps one tenure while a client holds the project, and starts another for anyone else", async () => {
     const hostWindow = local(1);
     const laptop = remote("s1:e1", "c1");

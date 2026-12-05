@@ -862,6 +862,22 @@ export class DriveLeaseService {
     );
   }
 
+  /**
+   * A person on this host disconnected a Shell launch: what it holds goes on
+   * now, as a grace running out would hand it on, since nothing is coming
+   * back for it. Only once its endpoints have closed; a holder still there
+   * keeps its lease.
+   */
+  releaseClient(clientId: string): void {
+    if (this.disposed) return;
+    for (const [projectId, lease] of [...this.leases]) {
+      if (lease.holder.clientId !== clientId) continue;
+      if (lease.releaseTimer) clearTimeout(lease.releaseTimer);
+      lease.releaseTimer = null;
+      this.release(projectId, lease.holder.leaseId);
+    }
+  }
+
   /** Fenced on the lease id: a grace that outlived a takeover, or a resume, releases nothing. */
   private release(projectId: string, leaseId: number): void {
     const lease = this.leases.get(projectId);

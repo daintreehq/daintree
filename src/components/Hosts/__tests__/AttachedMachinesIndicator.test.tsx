@@ -186,6 +186,65 @@ describe("AttachedMachinesIndicator", () => {
     expect(disconnectClient).not.toHaveBeenCalled();
   });
 
+  it("keeps the dialog open with the reason when the disconnect fails, and retries the same machine", async () => {
+    getStatus.mockResolvedValue(status({ attachedClients: [machine("greg-mbp")] }));
+    disconnectClient.mockRejectedValueOnce(new Error("Host mode isn't running."));
+    const { container } = render(<AttachedMachinesIndicator />);
+    await act(async () => {});
+    openMenu(container);
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Disconnect greg-mbp…" }));
+    await screen.findByRole("alertdialog");
+    fireEvent.click(screen.getByRole("button", { name: "Disconnect machine" }));
+    expect((await screen.findByRole("alert")).textContent).toBe(
+      "Couldn't disconnect greg-mbp. Host mode isn't running."
+    );
+    expect(screen.getByRole("alertdialog")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Disconnect machine" }));
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+    expect(disconnectClient.mock.calls).toEqual([
+      [{ clientId: "id-greg-mbp" }],
+      [{ clientId: "id-greg-mbp" }],
+    ]);
+  });
+
+  it("tells apart two launches sharing a name, and disconnects the one picked", async () => {
+    const earlier = {
+      ...machine("studio"),
+      clientId: "id-a",
+      connectedAt: Date.UTC(2026, 0, 1, 9, 5),
+    };
+    const later = {
+      ...machine("studio"),
+      clientId: "id-b",
+      connectedAt: Date.UTC(2026, 0, 1, 11, 40),
+    };
+    getStatus.mockResolvedValue(status({ attachedClients: [earlier, later] }));
+    const { container } = render(<AttachedMachinesIndicator />);
+    await act(async () => {});
+    openMenu(container);
+    const items = await screen.findAllByRole("menuitem", {
+      name: /^Disconnect studio \(connected at /,
+    });
+    expect(items).toHaveLength(2);
+    expect(items[0]!.textContent).not.toBe(items[1]!.textContent);
+    fireEvent.click(items[1]!);
+    fireEvent.click(await screen.findByRole("button", { name: "Disconnect machine" }));
+    await waitFor(() => expect(disconnectClient).toHaveBeenCalledWith({ clientId: "id-b" }));
+  });
+
+  it("keeps the confirm open, unremounted, when the last machine leaves under it", async () => {
+    getStatus.mockResolvedValue(status({ attachedClients: [machine("greg-mbp", ["p1"])] }));
+    const { container } = render(<AttachedMachinesIndicator />);
+    await act(async () => {});
+    openMenu(container);
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Disconnect greg-mbp…" }));
+    const dialog = await screen.findByRole("alertdialog");
+    expect(dialog.textContent).toContain("and control of 1 project");
+    act(() => push?.({ type: "status-changed", status: status({ attachedClients: [] }) }));
+    expect(pill(container)).toBeNull();
+    expect(screen.getByRole("alertdialog")).toBe(dialog);
+  });
+
   it("says what a disconnect takes from a machine that has control", () => {
     expect(
       disconnectConsequence(machine("greg-mbp", ["p1", "p2"]), new Map([["p1", "Web"]]))
@@ -212,7 +271,7 @@ describe("AttachedMachinesIndicator", () => {
     const { container } = render(<AttachedMachinesIndicator />);
     await act(async () => {});
     expect(pill(container)?.getAttribute("aria-label")).toBe(
-      "greg-mbp has control of this project"
+      "greg-mbp has control of this project · away"
     );
     openMenu(container);
     expect(

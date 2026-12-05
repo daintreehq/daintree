@@ -278,6 +278,7 @@ describe("HostModeService enable and disable", () => {
               isListening: () => !signal.aborted,
               attachedClients: () => [],
               onChange: () => () => {},
+              disconnectClient: () => false,
               stop: stopped,
             });
         }),

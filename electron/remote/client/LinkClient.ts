@@ -255,8 +255,9 @@ export class LinkClient {
   /** The next dial asks the host for everything again: a person's Retry. */
   private dialFresh = false;
   /**
-   * The next dial asks a host that disconnected this launch to let it back in:
-   * a person's Retry after that, never an automatic one.
+   * A person here asked to reconnect, so every dial until a session is up asks
+   * a host that disconnected this launch to let it back in. Never set by an
+   * automatic dial, a nudge, or an assistant's bring-back.
    */
   private reconnectAsked = false;
   private connection: LinkTransportConnection | null = null;
@@ -351,9 +352,10 @@ export class LinkClient {
     return () => this.sessionListeners.delete(listener);
   }
 
-  start(): void {
+  start(options: { reconnect?: boolean } = {}): void {
     if (this.running) return;
     this.running = true;
+    if (options.reconnect === true) this.reconnectAsked = true;
     void this.connect();
   }
 
@@ -363,8 +365,11 @@ export class LinkClient {
    * while a slow host answers doesn't cut it off; `restart`, for a person's
    * Retry, abandons it and dials afresh.
    */
-  retryNow(options: { restart?: boolean } = {}): void {
+  retryNow(options: { restart?: boolean; reconnect?: boolean } = {}): void {
     if (!this.running || this.state.status === "connected") return;
+    // Kept until a session is up, so a dial this one replaces, or one that
+    // fails before its HELLO, doesn't take the person's ask with it.
+    if (options.reconnect === true) this.reconnectAsked = true;
     if (this.attemptAbort) {
       if (options.restart !== true) return;
       // The next generation below makes it stale: it lets go of what it opened.
@@ -373,13 +378,6 @@ export class LinkClient {
     }
     // Rather than trusting what earlier links learned about the host.
     if (options.restart === true) this.dialFresh = true;
-    if (
-      options.restart === true &&
-      this.state.status === "unreachable" &&
-      this.state.blocker?.kind === "host-disconnected"
-    ) {
-      this.reconnectAsked = true;
-    }
     this.clearRetry();
     void this.connect();
   }
@@ -427,6 +425,7 @@ export class LinkClient {
 
   async stop(): Promise<void> {
     this.running = false;
+    this.reconnectAsked = false;
     this.generation++;
     this.clearRetry();
     this.attemptAbort?.abort();
@@ -466,7 +465,6 @@ export class LinkClient {
     let fresh = this.dialFresh;
     this.dialFresh = false;
     const reconnect = this.reconnectAsked;
-    this.reconnectAsked = false;
 
     // At most twice: a connection opened from what earlier links learned gets
     // one fresh dial, in this same attempt, when its handshake fails in a way
@@ -720,6 +718,8 @@ export class LinkClient {
       });
       return;
     }
+    // Let back in, or never kept out: the ask is answered.
+    this.reconnectAsked = false;
     const previousSessionId = this.sessionId;
     const hostRestarted =
       !welcome.resumed &&

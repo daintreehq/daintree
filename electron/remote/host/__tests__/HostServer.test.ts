@@ -1294,10 +1294,23 @@ describe("HostServer disconnecting one Shell", () => {
     const server = await startServer();
     const seen: HostSessionContext[] = [];
     server.onSession((ctx) => seen.push(ctx));
-    const client = startClient(server);
+    const direct = createDirectTransport({ discoveryPath: location.discoveryPath });
+    let opens = 0;
+    const transport: LinkTransport = {
+      ...direct,
+      open: (...args) => {
+        opens++;
+        return direct.open(...args);
+      },
+    };
+    const client = startClient(server, { transport });
     await waitFor(() => client.getState().status === "connected");
     server.disconnectClient("client-a");
     await waitFor(() => client.getState().status === "unreachable");
+    const parkedAt = opens;
+    await new Promise((r) => setTimeout(r, 120));
+    // Parked: well past the backoff, it hasn't dialled again.
+    expect(opens).toBe(parkedAt);
 
     // A Shell that never heard the GOODBYE (or predates it) is told again at the handshake.
     const raw = await rawHello(server.token, "client-a");
@@ -1309,13 +1322,22 @@ describe("HostServer disconnecting one Shell", () => {
       .find((m) => m?.kind === ControlKind.GOODBYE)!.body as { reason: string };
     expect(said.reason).toBe("disconnected by host");
     raw.socket.destroy();
-    // An automatic nudge is turned away the same way.
+
+    // A nudge, and a restart with no person's ask behind it (an assistant's
+    // bring-back), both dial and are both turned away.
     client.retryNow();
+    await waitFor(() => opens === parkedAt + 1);
     await waitFor(() => client.getState().status === "unreachable");
+    client.retryNow({ restart: true });
+    await waitFor(() => opens === parkedAt + 2);
+    await waitFor(() => client.getState().status === "unreachable");
+    const refused = client.getState() as Extract<LinkClientState, { status: "unreachable" }>;
+    expect(refused.blocker).toEqual({ kind: "host-disconnected" });
+    expect(refused.retryAt).toBeNull();
     expect(seen).toHaveLength(1);
 
-    // A person's Retry asks to come back, and is let in.
-    client.retryNow({ restart: true });
+    // A person's Reconnect asks to come back, and is let in.
+    client.retryNow({ restart: true, reconnect: true });
     await waitFor(() => client.getState().status === "connected");
     expect(seen).toHaveLength(2);
     // Let in for good: a later automatic dial isn't turned away.
@@ -1324,6 +1346,30 @@ describe("HostServer disconnecting one Shell", () => {
       again.frames.some((frame) => frameToMessage(frame)?.kind === ControlKind.WELCOME)
     );
     again.socket.destroy();
+  });
+
+  it("keeps a person's ask to reconnect through a dial that fails before its HELLO", async () => {
+    const server = await startServer();
+    const direct = createDirectTransport({ discoveryPath: location.discoveryPath });
+    let failNext = false;
+    const transport: LinkTransport = {
+      ...direct,
+      open: (...args) => {
+        if (failNext) {
+          failNext = false;
+          return Promise.reject(new Error("transport down"));
+        }
+        return direct.open(...args);
+      },
+    };
+    const client = startClient(server, { transport, backoff: { initialMs: 10, maxMs: 20 } });
+    await waitFor(() => client.getState().status === "connected");
+    server.disconnectClient("client-a");
+    await waitFor(() => client.getState().status === "unreachable");
+    failNext = true;
+    client.retryNow({ restart: true, reconnect: true });
+    // The failed dial's backoff retry still carries the ask, and gets in.
+    await waitFor(() => client.getState().status === "connected");
   });
 
   it("answers false for a Shell it has no session for, and turns nobody away", async () => {

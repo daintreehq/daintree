@@ -4232,7 +4232,9 @@ export interface GeneratedIpcInvokeMap {
     result: import("./remoteHosts.js").HostAgentForwardingCheck;
   };
   "remote-hosts:connect": {
-    args: [payload: { hostId: string; restart?: boolean | undefined }];
+    args: [
+      payload: { hostId: string; restart?: boolean | undefined; reconnect?: boolean | undefined },
+    ];
     result: import("../remoteHosts.js").HostConnectionState;
   };
   "remote-hosts:disconnect": {

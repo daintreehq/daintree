@@ -709,10 +709,9 @@ export class HostServer {
             ? "session-replaced"
             : null;
     if (deliberate) {
-      this.expire(
-        { sessionId, clientId, cause: deliberate, reason: close.reason, by: close.by },
-        clientName
-      );
+      // The cause already says it; the GOODBYE's words would only repeat it.
+      const said = deliberate === "host-disconnected" ? {} : { reason: close.reason };
+      this.expire({ sessionId, clientId, cause: deliberate, ...said, by: close.by }, clientName);
       return;
     }
     const grace = this.options.resumeGraceMs ?? DEFAULT_RESUME_GRACE_MS;

@@ -146,7 +146,10 @@ describe("HostDetail connection controls", () => {
       fireEvent.click(screen.getByRole("button", { name: "Retry" }));
     });
     // A person's Retry starts over, even with an attempt under way.
-    expect(client.connectAndSettle).toHaveBeenCalledWith("studio-01", { restart: true });
+    expect(client.connectAndSettle).toHaveBeenCalledWith("studio-01", {
+      restart: true,
+      reconnect: true,
+    });
   });
 
   it("signs in to a host that refused the login, relays ssh's prompt, then connects", async () => {
@@ -208,7 +211,10 @@ describe("HostDetail connection controls", () => {
     // Nothing dials until ssh is in.
     expect(client.connectAndSettle).not.toHaveBeenCalled();
     await act(async () => finish({ status: "signed-in" }));
-    expect(client.connectAndSettle).toHaveBeenCalledWith("studio-01", { restart: true });
+    expect(client.connectAndSettle).toHaveBeenCalledWith("studio-01", {
+      restart: true,
+      reconnect: true,
+    });
     expect(signInListeners.size).toBe(0);
   });
 

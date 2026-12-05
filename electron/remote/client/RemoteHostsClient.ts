@@ -779,15 +779,26 @@ export class RemoteHostsClient {
     throw new AppError({ code: "VALIDATION", message, userMessage: message });
   }
 
-  /** `restart` is a person's Retry: it abandons an attempt already under way and dials afresh. */
-  connect(payload: { hostId: string; restart?: boolean }): HostConnectionState {
+  /**
+   * `restart` abandons an attempt already under way and dials afresh.
+   * `reconnect` is a person's own Retry or Reconnect: it asks a host that
+   * disconnected this machine to let it back in, which no automatic dial,
+   * bring-back or assistant does.
+   */
+  connect(payload: {
+    hostId: string;
+    restart?: boolean;
+    reconnect?: boolean;
+  }): HostConnectionState {
     const hostId = hostIdOf(payload);
     // Being removed or re-pointed: a link dialled now would be to the old machine.
     if (this.retiring.has(hostId)) return this.options.manager.connectionState(hostId);
     this.ensureRouter();
     this.disconnectedByPerson.delete(hostId);
     if (payload.restart === true) this.options.onRetry?.(hostId);
-    return this.options.manager.connect(hostId, { restart: payload.restart === true }).state();
+    return this.options.manager
+      .connect(hostId, { restart: payload.restart === true, reconnect: payload.reconnect === true })
+      .state();
   }
 
   /** Told whenever a host's connection state changes; returns the unsubscribe. */

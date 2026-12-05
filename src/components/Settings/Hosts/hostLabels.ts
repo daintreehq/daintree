@@ -122,8 +122,13 @@ export function connectionLabel(state: HostConnectionState, now: number = Date.n
         lead ?? "Unreachable",
         formatSeen(state.lastSeenAt, now),
         ...(state.stoppedRetrying ? ["not retrying until you connect"] : []),
-        // A transport that said the same thing twice (cloud hosts do) is said once.
-        ...(state.detail && withoutStop(state.detail) !== lead ? [state.detail] : []),
+        // A transport that said the same thing twice (cloud hosts do) is said
+        // once, and the host's own disconnect word is the lead already.
+        ...(state.detail &&
+        withoutStop(state.detail) !== lead &&
+        state.blocker?.kind !== "host-disconnected"
+          ? [state.detail]
+          : []),
       ].join(" · ");
     }
     case "version-mismatch":
