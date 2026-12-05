@@ -96,6 +96,8 @@ let leaseTables: PtyHostDriveLease[][];
 const arbitrated = () => (leaseTables.at(-1) ?? []).map((lease) => lease.projectId);
 let service: DriveLeaseService;
 let changes: DriveLeaseState[];
+/** The Host's own windows someone is using, read by the default service. */
+let screenInUse: Set<string>;
 
 async function settle(): Promise<void> {
   await Promise.resolve();
@@ -108,11 +110,13 @@ beforeEach(() => {
   registry = new EndpointRegistryImpl();
   leaseTables = [];
   changes = [];
+  screenInUse = new Set();
   service = new DriveLeaseService({
     registry,
     releaseGraceMs: GRACE_MS,
     now: () => 1_000,
     applyDriveLeases: (leases) => leaseTables.push(leases),
+    isHostScreenInUse: (endpoint) => screenInUse.has(endpoint.endpointId),
   });
   service.onChange((state) => changes.push(state));
 });
@@ -412,9 +416,31 @@ describe("DriveLeaseService", () => {
     expect(service.getHolder("p")?.clientId).toBe("c1");
     expect(service.isDriving("p", hostWindow)).toBe(false);
 
+    screenInUse.add("local:1");
     vi.advanceTimersByTime(GRACE_MS);
     expect(service.getHolder("p")).toMatchObject({ endpointId: "local:1", isHostLocal: true });
     expect(arbitrated()).toEqual([]);
+  });
+
+  it("leaves a closed holder's project unheld once its grace runs out with nobody at the Host's screen (#18355)", async () => {
+    const hostWindow = local(1);
+    const laptop = remote("s1:e1", "c1");
+    registry.add(hostWindow);
+    registry.add(laptop);
+    await settle();
+    service.takeOver("p", laptop);
+    expect(arbitrated()).toEqual(["p"]);
+
+    laptop.close();
+    await settle();
+    vi.advanceTimersByTime(GRACE_MS);
+
+    expect(service.getHolder("p")).toBeNull();
+    expect(service.isDriving("p", hostWindow)).toBe(true);
+    expect(arbitrated()).toEqual([]);
+    // Lookups name the window that drives it while nobody holds it, and grant nothing.
+    expect(service.nextHolderEndpoint("p")?.endpointId).toBe("local:1");
+    expect(service.getHolder("p")).toBeNull();
   });
 
   it("gives the lease back to the same client when it reopens within the grace window", async () => {
@@ -571,8 +597,9 @@ describe("DriveLeaseService", () => {
 
     it("starts a new tenure once a window on the Host's screen opened the project in the gap", async () => {
       const { laptop, first } = await vacateAfterDriving();
-      // The laptop's view is still registered on p, so the window is granted it.
+      // The laptop's view is still registered on p, so the window in use is granted it.
       const hostWindow = local(1);
+      screenInUse.add("local:1");
       registry.add(hostWindow);
       await settle();
       expect(service.getHolder("p")?.clientId).toBe("local");
@@ -806,7 +833,9 @@ describe("DriveLeaseService", () => {
     expect(service.getHolder("p")?.endpointId).toBe("s1:e1");
     expect(service.getHolderEndpoint("p")).toBeNull();
     vi.advanceTimersByTime(GRACE_MS);
-    expect(service.getHolder("p")?.endpointId).toBe("local:1");
+    // Nobody uses the Host's screen, so its window drives p with nobody holding it.
+    expect(service.getHolder("p")).toBeNull();
+    expect(service.isDriving("p", hostWindow)).toBe(true);
     expect(service.getHolder("q")?.endpointId).toBe("s1:e1");
   });
 
@@ -888,12 +917,32 @@ describe("DriveLeaseService", () => {
     service.takeOver("p", laptop);
 
     service.noteEndpointTransport([laptop.endpointId], false);
+    screenInUse.add("local:1");
     vi.advanceTimersByTime(GRACE_MS);
     expect(service.getHolder("p")).toMatchObject({ endpointId: "local:1" });
 
     // A resume after the handover does not take it back.
     service.noteEndpointTransport([laptop.endpointId], true);
     expect(service.getHolder("p")).toMatchObject({ endpointId: "local:1" });
+  });
+
+  it("lets a dropped holder resuming late take back a project its grace left unheld (#18355)", async () => {
+    const hostWindow = local(1);
+    const laptop = remote("s1:e1", "c1");
+    registry.add(hostWindow);
+    registry.add(laptop);
+    await settle();
+    const taken = service.takeOver("p", laptop);
+
+    service.noteEndpointTransport([laptop.endpointId], false);
+    vi.advanceTimersByTime(GRACE_MS);
+    expect(service.getHolder("p")).toBeNull();
+
+    service.noteEndpointTransport([laptop.endpointId], true);
+    await settle();
+    const back = service.getHolder("p");
+    expect(back?.endpointId).toBe("s1:e1");
+    expect(back!.leaseId).toBeGreaterThan(taken.leaseId);
   });
 
   it("a grace started before a takeover releases nothing afterwards", async () => {
@@ -1002,7 +1051,7 @@ describe("DriveLeaseService", () => {
 
     vi.advanceTimersByTime(GRACE_MS);
     const handedOn = hostWindow.events().at(-1)?.state;
-    expect(handedOn?.holder).toMatchObject({ endpointId: "local:1" });
+    expect(handedOn?.holder).toBeNull();
     expect(handedOn).not.toHaveProperty("holderAwayMs");
   });
 });
@@ -1439,6 +1488,52 @@ describe("DriveLeaseService and the Host's own screen in use (#13285)", () => {
 
     expect(service.getHolder("p")).toMatchObject({ endpointId: "local:2", isHostLocal: true });
   });
+
+  it("leaves a Shell's project with nobody holding it once its grace runs out and nobody uses the Host's screen (#18355)", async () => {
+    const hostWindow = local(2);
+    registry.add(hostWindow);
+    await settle();
+    const laptop = remote("s1:view-45", "shell");
+    registry.add(laptop);
+    await settle();
+    expect(service.takeOver("p", laptop, { ifLeaseId: null })?.endpointId).toBe("s1:view-45");
+
+    laptop.close();
+    await settle();
+    vi.advanceTimersByTime(GRACE_MS);
+
+    expect(service.getHolder("p")).toBeNull();
+    expect(service.getDriveTarget("p")).toEqual({ kind: "vacant" });
+    expect(service.isDriving("p", hostWindow)).toBe(true);
+  });
+
+  it("hands a Shell's project to the Host's screen in use once its grace runs out (#18355)", async () => {
+    const hostWindow = local(2);
+    registry.add(hostWindow);
+    await settle();
+    const laptop = remote("s1:view-45", "shell");
+    registry.add(laptop);
+    await settle();
+    service.takeOver("p", laptop, { ifLeaseId: null });
+
+    laptop.close();
+    await settle();
+    inUse.add("local:2");
+    vi.advanceTimersByTime(GRACE_MS);
+
+    expect(service.getHolder("p")).toMatchObject({ endpointId: "local:2", isHostLocal: true });
+  });
+
+  it("gives a project nobody holds to an arriving Shell over an idle Host window (#18355)", async () => {
+    const hostWindow = local(1);
+    registry.add(hostWindow);
+    await settle();
+    const laptop = remote("s1:e1", "shell");
+    registry.add(laptop);
+    await settle();
+
+    expect(service.getHolder("p")).toMatchObject({ endpointId: "s1:e1" });
+  });
 });
 
 describe("DriveLeaseService across a restart of this app", () => {
@@ -1466,6 +1561,7 @@ describe("DriveLeaseService across a restart of this app", () => {
       now: () => 1_000,
       applyDriveLeases: (leases) => leaseTables.push(leases),
       reservations: memory.store,
+      isHostScreenInUse: (endpoint) => screenInUse.has(endpoint.endpointId),
     });
     return { next, memory };
   }
@@ -1617,8 +1713,25 @@ describe("DriveLeaseService across a restart of this app", () => {
     vi.advanceTimersByTime(GRACE_MS + 1);
     expect(service.isDriving("p", hostWindow)).toBe(false);
 
+    screenInUse.add("local:1");
     vi.advanceTimersByTime(RESTORED_GRACE_MS - GRACE_MS);
     expect(service.getHolder("p")).toMatchObject({ endpointId: "local:1", isHostLocal: true });
+    expect(service.isDriving("p", hostWindow)).toBe(true);
+    expect(memory.saved.at(-1)).toEqual({});
+  });
+
+  it("leaves the project unheld once the grace runs out with nobody at the Host's screen (#18355)", async () => {
+    service.dispose();
+    const { next, memory } = restarted({
+      p: { clientId: "shell-launch-1", clientName: "greg-mbp" },
+    });
+    service = next;
+    const hostWindow = local(1);
+    registry.add(hostWindow);
+    await settle();
+
+    vi.advanceTimersByTime(RESTORED_GRACE_MS + 1);
+    expect(service.getHolder("p")).toBeNull();
     expect(service.isDriving("p", hostWindow)).toBe(true);
     expect(memory.saved.at(-1)).toEqual({});
   });
@@ -2067,9 +2180,9 @@ describe("DriveLeaseService and a relaunched Shell (#13909)", () => {
     });
 
     it("records a holder going away, the grace running out, and the successor", async () => {
-      const hostWindow = local(1);
+      const phone = remote("s2:e1", "c2");
       const laptop = remote("s1:e1", "c1");
-      registry.add(hostWindow);
+      registry.add(phone);
       registry.add(laptop);
       await settle();
       service.takeOver("p", laptop);
