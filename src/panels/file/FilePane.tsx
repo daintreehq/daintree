@@ -1,4 +1,4 @@
-import { Suspense, lazy, useCallback, useEffect, useMemo, useRef } from "react";
+import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { FileText } from "lucide-react";
 import type { FileViewMode } from "@shared/types/panel";
 import { isFilePanel } from "@shared/types/panel";
@@ -40,6 +40,7 @@ import { useProjectStore } from "@/store/projectStore";
 import { usePreferencesStore } from "@/store/preferencesStore";
 import { useWorktreeStore } from "@/hooks/useWorktreeStore";
 import { NO_WATCHED_PATHS, useExternalChangeTick } from "@/hooks/useExternalChangeTick";
+import { isWatchExcluded } from "@/lib/worktreeWatchExclusions";
 import { copyWithToast } from "@/lib/copyWithToast";
 import { canPanelTakeFind } from "@/lib/findInPanel";
 import { SVG_DRAW_ERROR } from "@/lib/svg";
@@ -254,6 +255,22 @@ export function FilePane({
             state.workingTreeChangedAtById.get(worktree.id) ?? 0
           );
           return tick > 0 ? tick : undefined;
+        }
+        return undefined;
+      },
+      [diffWorktreePath]
+    )
+  );
+
+  // What the containing worktree's watcher leaves out (#18350).
+  const worktreeWatchExclusions = useWorktreeStore(
+    useCallback(
+      (state) => {
+        if (!diffWorktreePath) return undefined;
+        for (const worktree of state.worktrees.values()) {
+          if (normalize(worktree.path) === normalize(diffWorktreePath)) {
+            return worktree.watchExclusions;
+          }
         }
         return undefined;
       },
@@ -516,18 +533,40 @@ export function FilePane({
   // cost is one stat every couple of seconds per visible pane (#11590). Rooted
   // at the same path the pane reads through, which for a file outside every
   // project is its own parent directory.
+  //
+  // Inside a worktree the same poll covers a file whose directory the watcher
+  // leaves out because git ignores it (#18350): no tick would ever name it.
   const watchedPaths = useMemo(() => (filePath ? [filePath] : NO_WATCHED_PATHS), [filePath]);
   const externalChangeTick = useExternalChangeTick(
     effectiveRootPath,
     watchedPaths,
-    Boolean(filePath) && !diffWorktreePath
+    Boolean(filePath) &&
+      (!diffWorktreePath || isWatchExcluded(relativeFilePath, worktreeWatchExclusions))
   );
 
   // One tick contract for the effect below, whichever side supplied it. The
   // worktree store stays authoritative wherever it has an answer — its tick
   // rides the host's recursive watcher, which is finer and cheaper than a poll,
-  // so the external signal only ever fills the gap where there is no worktree.
+  // so the external signal only fills the gaps it leaves. Inside a worktree the
+  // poll travels beside that tick rather than merged into it: it names no
+  // directories, and the two stamps come from different clocks.
   const changeTick = worktreeChangeTick ?? externalChangeTick;
+  const pollTick = diffWorktreePath ? externalChangeTick : undefined;
+  // For consumers that only compare identity: moves whenever either does.
+  const anyChangeTick = pollTick === undefined ? changeTick : `${changeTick ?? ""}:${pollTick}`;
+  // The registered editor's contract is numeric. Without a poll it gets the
+  // tick itself, as before; with one, a number that steps past both on every
+  // move, so neither a poll nor a worktree tick can land on a seen value.
+  const [editorTick, setEditorTick] = useState({ source: anyChangeTick, tick: changeTick });
+  let editorChangeTick = editorTick.tick;
+  if (!Object.is(editorTick.source, anyChangeTick)) {
+    // The raw tick, unless polling is on or it would repeat a stepped value.
+    editorChangeTick =
+      pollTick === undefined && changeTick !== editorTick.tick
+        ? changeTick
+        : Math.max(changeTick ?? 0, editorTick.tick ?? 0) + 1;
+    setEditorTick({ source: anyChangeTick, tick: editorChangeTick });
+  }
 
   const markdownViewerRef = useRef<MarkdownViewerHandle>(null);
   const codeViewerRef = useRef<CodeViewerHandle>(null);
@@ -546,9 +585,9 @@ export function FilePane({
     relativeFilePath,
     viewMode,
     changeTick,
-    worktreeChangeTick,
     gitChangeTick,
     changedDirs,
+    pollTick,
     loadState,
     errorCode,
     canonicalFilePath,
@@ -562,11 +601,11 @@ export function FilePane({
   // refreshes to, so a write elsewhere refetches none of them (#15678).
   const markdownImageTracking = useMemo<MarkdownImageTracking>(
     () => ({
-      trigger: changeTick,
-      signal: { tick: worktreeChangeTick, gitTick: gitChangeTick, changedDirs },
+      trigger: anyChangeTick,
+      signal: { tick: changeTick, gitTick: gitChangeTick, changedDirs, pollTick },
       worktreePath: diffWorktreePath,
     }),
-    [changeTick, worktreeChangeTick, gitChangeTick, changedDirs, diffWorktreePath]
+    [anyChangeTick, changeTick, gitChangeTick, changedDirs, pollTick, diffWorktreePath]
   );
   // Rendered Markdown, the disk text's or a standing draft's.
   const renderMarkdownDocument = (documentPath: string, text: string) => (
@@ -1063,7 +1102,7 @@ export function FilePane({
                 fileName={fileName ?? filePath}
                 rootPath={effectiveRootPath}
                 candidate={pluginEditor}
-                changeTick={changeTick}
+                changeTick={anyChangeTick}
               />
             </Suspense>
           )}
@@ -1103,7 +1142,7 @@ export function FilePane({
                 projectId={projectId}
                 wrapLines={markdownWrapLines}
                 isFocused={isFocused}
-                changeTick={changeTick}
+                changeTick={editorChangeTick}
                 onOpenExternalEditor={() => void handleOpenExternal("editor")}
               />
             </Suspense>

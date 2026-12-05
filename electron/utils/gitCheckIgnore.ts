@@ -264,3 +264,83 @@ export async function listUntrackedMatchingPatternFile(
     emptyResultCodes: [],
   });
 }
+
+/**
+ * Directories git ignores as a whole, worktree-relative with `/` separators and
+ * no trailing slash, honouring every ignore source git does: nested
+ * `.gitignore` files, `info/exclude`, `core.excludesFile` and negations.
+ *
+ * `--ignored=matching` is what makes the answer safe to stop watching: it names
+ * a directory only when a rule matches the directory itself, never a parent
+ * whose current contents merely all happen to be ignored (`scratch/` holding
+ * only `*.log` today would hide tomorrow's `scratch/README.md`). git never
+ * collapses a directory that holds a tracked file, so a force-added
+ * `.tmp/keep.ts` keeps `.tmp/` off the list. Nor does it descend into a matched
+ * directory, so a 900k-file scratch tree costs one entry.
+ *
+ * `GIT_OPTIONAL_LOCKS=0` (from the hardened env) keeps this read from
+ * refreshing the index, whose write the caller's own watcher would hear.
+ */
+export async function listIgnoredDirectories(
+  cwd: string,
+  options: CheckIgnoreOptions & { maxStdoutBytes?: number } = {}
+): Promise<string[]> {
+  const tokens = await runGitTokens(
+    cwd,
+    [
+      "status",
+      "--porcelain=v1",
+      "-z",
+      "--ignored=matching",
+      "--untracked-files=normal",
+      "--no-renames",
+      "--ignore-submodules=all",
+    ],
+    { ...options, emptyResultCodes: [] }
+  );
+  const directories: string[] = [];
+  for (const token of tokens) {
+    if (!token.startsWith("!! ") || !token.endsWith("/")) continue;
+    const directory = token.slice(3, -1);
+    if (directory) directories.push(directory);
+  }
+  return directories;
+}
+
+/**
+ * Which of `dirs` (worktree-relative, `/` separators) hold a tracked path, as a
+ * cross-check on `listIgnoredDirectories`. git's own directory collapse skips a
+ * directory holding a tracked file only when the index spells it the same way:
+ * on APFS an index entry `Café/keep.ts` (NFC) under an on-disk `café/` (NFD), or
+ * `Build/x` under `build/`, can slip past it. Pathspecs match case-insensitively
+ * and in both normal forms, and the answer is mapped back the same way.
+ *
+ * Normally prints nothing, since the candidates are ignored directories; a
+ * caller caps the output and treats an overflow as "all of them".
+ */
+export async function listDirectoriesHoldingTrackedPaths(
+  cwd: string,
+  dirs: readonly string[],
+  options: CheckIgnoreOptions & { maxStdoutBytes?: number } = {}
+): Promise<Set<string>> {
+  const held = new Set<string>();
+  if (dirs.length === 0) return held;
+  const pathspecs = new Set<string>();
+  for (const dir of dirs) {
+    for (const spelling of [dir, dir.normalize("NFC"), dir.normalize("NFD")]) {
+      pathspecs.add(`:(literal,icase)${spelling}/`);
+    }
+  }
+  const tokens = await runGitTokens(cwd, ["ls-files", "-z", "--cached", "--", ...pathspecs], {
+    ...options,
+    emptyResultCodes: [],
+  });
+  if (tokens.size === 0) return held;
+  const fold = (value: string): string => value.normalize("NFC").toLowerCase();
+  const tracked = [...tokens].map(fold);
+  for (const dir of dirs) {
+    const prefix = `${fold(dir)}/`;
+    if (tracked.some((path) => path.startsWith(prefix))) held.add(dir);
+  }
+  return held;
+}

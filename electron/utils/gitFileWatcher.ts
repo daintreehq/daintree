@@ -1,4 +1,4 @@
-import type { InotifyLimit } from "../../shared/types/workspace-host.js";
+import type { InotifyLimit, WorktreeWatchExclusions } from "../../shared/types/workspace-host.js";
 import { lstat, readFile, realpath } from "fs/promises";
 import {
   join as pathJoin,
@@ -12,10 +12,22 @@ import { getGitDir } from "./gitUtils.js";
 import { watchDirectory, type DirectoryWatchLease } from "./directoryWatch.js";
 import { checkIgnoredPaths, hasTrackedIgnoredPaths } from "./gitCheckIgnore.js";
 import { OPERATION_SENTINEL_NAMES } from "./gitRepoOperationState.js";
-import { resolveParcelWatcherExclusions, subscribeParcelWatcher } from "./parcelWatcherBackend.js";
+import { subscribeParcelWatcher } from "./parcelWatcherBackend.js";
 import { isRescanRequest } from "./parcelWatcherRescan.js";
 import { logWarn } from "./logger.js";
 import { affectedDirsForBurst } from "./worktreeAffectedDirs.js";
+import {
+  EMPTY_IGNORE_PLAN,
+  WORKTREE_IGNORE_PATTERN,
+  hasFreeHotSlot,
+  ignorePlanExpandsCoverage,
+  isWithinDirectory,
+  promoteHotDirectory,
+  resolveWorktreeIgnorePlan,
+  sameExclusions,
+  toWatchExclusions,
+  type WorktreeIgnorePlan,
+} from "./worktreeWatchExclusions.js";
 
 const LINUX_INOTIFY_LIMIT_HELP =
   "inotify watch limit reached — file watching may be incomplete. " +
@@ -36,69 +48,39 @@ const GIT_CONFIG_FILE_NAME = "config";
 const PACKED_REFS_FILE_NAME = "packed-refs";
 
 /**
- * Names the recursive worktree watcher ignores at any depth: the entry itself
- * and everything beneath it. `.git` covers both a linked worktree's `.git`
- * pointer file and a `.git` directory's contents. Matched case-sensitively.
+ * Delay between the first event that may have moved what git ignores and the
+ * discovery it triggers, so one rule edit or install start costs one spawn.
  */
-const WORKTREE_IGNORED_NAMES = [
-  "node_modules",
-  "dist",
-  "build",
-  ".next",
-  "target",
-  "coverage",
-  ".cache",
-  ".turbo",
-  "out",
-  "__pycache__",
-  ".venv",
-  // Python/Java agent-tooling cache dirs not covered by __pycache__/.venv.
-  // Writes here during sustained tool runs would otherwise trigger a forced
-  // full status chain (~3-5 git spawns) on every debounce flush.
-  ".pytest_cache",
-  ".mypy_cache",
-  ".ruff_cache",
-  "venv",
-  ".tox",
-  ".gradle",
-  ".git",
-] as const;
-
-type WorktreeIgnoredName = (typeof WORKTREE_IGNORED_NAMES)[number];
+const IGNORE_PLAN_REFRESH_DEBOUNCE_MS = 2_000;
 
 /**
- * `WORKTREE_IGNORED_NAMES` as the single ignore entry the recursive watcher
- * gets, tested against the path relative to the watch root with `/`
- * separators. One expression, not a glob per name: @parcel/watcher compiles
- * every entry into its own `std::regex` and runs each against every event on
- * the FSEvents thread, and with a glob per name a write burst pinned that
- * thread until FSEvents dropped events (#16676). Flagless, because the native
- * matcher receives only the source and the Windows adapter rejects flags.
+ * Minimum gap between discoveries. A sustained build keeps producing wide
+ * bursts; each discovery is a `git status`, and a re-arm walks nothing on
+ * macOS but re-walks the tree on Linux.
  */
-export const WORKTREE_IGNORE_PATTERN = new RegExp(
-  `(?:^|/)(?:${WORKTREE_IGNORED_NAMES.map((name) => name.replace(/[.*+?^$()[\]{}|\\]/g, "\\$&")).join("|")})(?:/|$)`
-);
+const IGNORE_PLAN_REFRESH_MIN_INTERVAL_MS = 15_000;
 
 /**
- * Top-level directories to exclude from the recursive stream at the OS level,
- * highest priority first — FSEvents takes at most eight. Typed as ignored
- * names because an exclusion may only stop churn `WORKTREE_IGNORE_PATTERN`
- * would have discarded anyway, so nothing the user cares about goes quiet.
- * `.git` qualifies because the dedicated `fs.watch` handles, not this stream,
- * observe git state.
+ * While something is excluded, rediscover at least this often. Some rule
+ * sources raise no event the watcher can see — `core.excludesFile` lives
+ * outside the repo, and an excluded directory's own deletion is excluded with
+ * it — so this bounds how long a stale exclusion can hide a path.
  */
-const WORKTREE_EXCLUSION_CANDIDATES: readonly WorktreeIgnoredName[] = [
-  "node_modules",
-  ".git",
-  "dist",
-  "build",
-  ".next",
-  "target",
-  "coverage",
-  ".turbo",
-  ".venv",
-  "out",
-];
+const IGNORE_PLAN_RECONCILE_MS = 5 * 60_000;
+
+/**
+ * A burst this wide may be a new ignored directory filling up (a first
+ * `npm install`, a test run's scratch output) that only a fresh discovery
+ * can exclude.
+ */
+const IGNORE_PLAN_REFRESH_BURST_PATHS = 256;
+
+/**
+ * Events under one delivered ignored directory, within one window, that earn
+ * it an OS-level exclusion ahead of the cold ranking.
+ */
+const PROMOTION_EVENT_THRESHOLD = 500;
+const PROMOTION_WINDOW_MS = 60_000;
 
 /**
  * Cap on the paths retained for one burst. Past it the burst degrades to
@@ -215,6 +197,13 @@ export interface GitFileWatcherOptions {
    * Conservative by construction — it only ever over-reports.
    */
   onPathMembershipChanged?: () => void;
+  /**
+   * The directories the recursive watcher keeps out of its stream, each time
+   * that set takes effect: when the subscription goes live and after every
+   * re-arm that changed it. Writes there raise no `onWorktreeFilesChanged`, so
+   * whatever shows them has to look for itself (#18350).
+   */
+  onWatchExclusionsChanged?: (exclusions: WorktreeWatchExclusions) => void;
   /** Watch the working tree recursively for file edits (macOS FSEvents). */
   watchWorktree?: boolean;
   /** Minimum debounce delay for worktree events — first event in a burst fires at this delay. */
@@ -266,6 +255,20 @@ function isLockFileName(changedFileName: string | Buffer | null): boolean {
   return changedFileName.toString().endsWith(".lock");
 }
 
+interface SubscriptionToken {
+  readonly generation: number;
+  retired: boolean;
+}
+
+/**
+ * Parcel options for the recursive subscription: the `.git` pattern, which
+ * also catches a nested repo's `.git` the literals never name, and the plan's
+ * directories as literals, the only form Parcel turns into OS-level exclusions.
+ */
+function worktreeSubscribeOptions(plan: WorktreeIgnorePlan): { ignore: Array<string | RegExp> } {
+  return { ignore: [WORKTREE_IGNORE_PATTERN, ...plan.excludedDirs] };
+}
+
 export class GitFileWatcher {
   private watchers: DirectoryWatchLease[] = [];
   private readonly watchedFilesByDirectory = new Map<string, Set<string>>();
@@ -276,6 +279,31 @@ export class GitFileWatcher {
   private worktreeBurstCount = 0;
   private disposed = false;
   private worktreeSubscription: { unsubscribe(): Promise<void> } | null = null;
+  /**
+   * Fences the live subscription's callback. A swap retires the old one's
+   * token: its failure can no longer fail the watcher, but its late events are
+   * still real writes it saw before release. Closing bumps the generation,
+   * which silences every token issued before.
+   */
+  private subscriptionToken: SubscriptionToken | null = null;
+  private subscriptionGeneration = 0;
+  /** The root the recursive subscription watches, once it has been chosen. */
+  private watchRoot: string | null = null;
+  /** What the live (or arming) subscription keeps out of its stream. */
+  private ignorePlan: WorktreeIgnorePlan = EMPTY_IGNORE_PLAN;
+  private ignorePlanRefreshTimer: NodeJS.Timeout | null = null;
+  /** Aborts discovery's git spawns on dispose. Set while a refresh runs. */
+  private ignorePlanController: AbortController | null = null;
+  /** A trigger landed while a refresh ran; it gets its own once that ends. */
+  private ignorePlanRefreshQueued = false;
+  private lastIgnorePlanResolvedAt = Number.NEGATIVE_INFINITY;
+  private ignorePlanReconcileTimer: NodeJS.Timeout | null = null;
+  /** The plan last reported through `onWatchExclusionsChanged`. */
+  private publishedIgnorePlan: WorktreeIgnorePlan | null = null;
+  /** `promotableDirs` keyed by first path segment, for a cheap per-event lookup. */
+  private promotableByFirstSegment = new Map<string, string[]>();
+  private promotionCounts = new Map<string, number>();
+  private promotionWindowStartedAt = 0;
   private readonly worktreePath: string;
   // Debounce policy is retimed in place by `updateDebouncePolicy` when the app
   // stops being watched, so these are not readonly. A timer already armed
@@ -294,6 +322,8 @@ export class GitFileWatcher {
   private readonly onWorktreeFilesChanged:
     ((affectedDirs: readonly string[] | null, pathMembershipChanged: boolean) => void) | undefined;
   private readonly onPathMembershipChanged: (() => void) | undefined;
+  private readonly onWatchExclusionsChanged:
+    ((exclusions: WorktreeWatchExclusions) => void) | undefined;
   /** Set when the current (unflushed) burst touched `.git/config`. */
   private gitConfigChangePending = false;
   /** Set when the current git-internal burst may have moved path membership. */
@@ -382,6 +412,7 @@ export class GitFileWatcher {
     this.onGitConfigChanged = options.onGitConfigChanged;
     this.onWorktreeFilesChanged = options.onWorktreeFilesChanged;
     this.onPathMembershipChanged = options.onPathMembershipChanged;
+    this.onWatchExclusionsChanged = options.onWatchExclusionsChanged;
     this.onWatcherFailed = options.onWatcherFailed;
     this.onInotifyLimitReached = options.onInotifyLimitReached;
     this.onWorktreeWatcherReady = options.onWorktreeWatcherReady;
@@ -513,19 +544,26 @@ export class GitFileWatcher {
           process.platform === "darwin"
             ? (this.worktreeRealPath ?? this.worktreePath)
             : this.worktreePath;
-        const exclusions = await resolveParcelWatcherExclusions(
-          watchRoot,
-          WORKTREE_EXCLUSION_CANDIDATES
-        );
+        const controller = new AbortController();
+        this.ignorePlanController = controller;
+        let plan: WorktreeIgnorePlan;
+        try {
+          plan = await resolveWorktreeIgnorePlan(this.worktreePath, watchRoot, controller.signal);
+        } finally {
+          // The arm's discovery doesn't start the spacing: an install that
+          // begins right after it should be named within the debounce.
+          if (this.ignorePlanController === controller) this.ignorePlanController = null;
+        }
         if (this.disposed) {
           return false;
         }
+        this.watchRoot = watchRoot;
         // Fire-and-forget: subscribe() schedules the platform watcher
         // asynchronously. Startup failures (ENOSPC, EMFILE) route through
         // onWatcherFailed / onInotifyLimitReached / onEmfileLimitReached
         // callbacks when the Promise rejects. WatcherController.handleWatcherFailed()
         // is already designed for async callback delivery.
-        this.startWorktreeWatcher(watchRoot, exclusions);
+        this.startWorktreeWatcher(watchRoot, plan);
       } else if (!this.disposed) {
         // Git-only coverage is live. Whatever moved the index or HEAD while no
         // watcher held it — a checkout racing the rotation that replaced the
@@ -687,6 +725,24 @@ export class GitFileWatcher {
     this.upstreamRefPath = null;
     this.upstreamFallbackPath = null;
 
+    if (this.ignorePlanRefreshTimer) {
+      clearTimeout(this.ignorePlanRefreshTimer);
+      this.ignorePlanRefreshTimer = null;
+    }
+    if (this.ignorePlanReconcileTimer) {
+      clearTimeout(this.ignorePlanReconcileTimer);
+      this.ignorePlanReconcileTimer = null;
+    }
+    this.ignorePlanController?.abort();
+    this.ignorePlanController = null;
+    this.ignorePlanRefreshQueued = false;
+    this.publishedIgnorePlan = null;
+    this.subscriptionGeneration++;
+    if (this.subscriptionToken) {
+      this.subscriptionToken.retired = true;
+      this.subscriptionToken = null;
+    }
+
     if (this.worktreeSubscription) {
       this.worktreeSubscription.unsubscribe().catch(() => {
         // Subscription already torn down (double-close or native teardown race)
@@ -705,7 +761,7 @@ export class GitFileWatcher {
     }
   }
 
-  private startWorktreeWatcher(watchRoot: string, exclusions: readonly string[]): void {
+  private startWorktreeWatcher(watchRoot: string, plan: WorktreeIgnorePlan): void {
     // The recursive watcher is a dirty signal, never the authoritative state:
     // native queues can overflow or coalesce events on every platform. A null
     // filename from Windows fs.watch becomes a root-level dirty signal in the
@@ -714,30 +770,16 @@ export class GitFileWatcher {
     // change. On macOS, the primary overflow trigger — libuv FSEvents
     // per-directory fd exhaustion — is eliminated by the single-stream-per-
     // subtree design.
-    subscribeParcelWatcher(
-      watchRoot,
-      (err, events) => {
-        if (err) {
-          this.handleWorktreeWatcherError(err, "runtime");
-          return;
-        }
-        if (this.disposed || !events || events.length === 0) return;
-        // The batch drives two things: its size preserves the burstCount
-        // adaptive debounce ramp (100 files in a batch -> burstCount=100 ->
-        // maxDebounce) while the timer is still cleared/set once per batch,
-        // and its paths let the flush decide whether the burst can affect
-        // tracked status at all (#12235).
-        this.handleWorktreeChange(events);
-      },
-      // The pattern stays: the exclusions cover only directories that existed
-      // at subscribe time, only at the top level, and only eight of them.
-      { ignore: [WORKTREE_IGNORE_PATTERN, ...exclusions] }
-    )
+    const token = this.issueSubscriptionToken();
+    this.subscriptionToken = token;
+    this.ignorePlan = plan;
+    subscribeParcelWatcher(watchRoot, this.worktreeCallback(token), worktreeSubscribeOptions(plan))
       .then((sub) => {
-        if (this.disposed) {
-          sub.unsubscribe();
+        if (this.disposed || token.retired) {
+          sub.unsubscribe().catch(() => {});
         } else {
           this.worktreeSubscription = sub;
+          this.applyIgnorePlan(plan);
           // Nothing was watching the working tree until now — at startup, after
           // a pause, a failure or an elevation — so whatever the listing was
           // built from may already be stale. Before the readiness notice, so a
@@ -745,11 +787,267 @@ export class GitFileWatcher {
           this.onPathMembershipChanged?.();
           if (this.disposed) return;
           this.onWorktreeWatcherReady?.();
+          if (this.disposed) return;
+          // A trigger that landed while this armed — a force-add after the
+          // veto read the index — gets its discovery now.
+          if (this.ignorePlanRefreshQueued) {
+            this.ignorePlanRefreshQueued = false;
+            this.scheduleIgnorePlanRefresh();
+          }
         }
       })
       .catch((error: unknown) => {
+        if (token.retired) return;
         this.handleWorktreeWatcherError(error, "startup");
       });
+  }
+
+  private issueSubscriptionToken(): SubscriptionToken {
+    return { generation: this.subscriptionGeneration, retired: false };
+  }
+
+  private worktreeCallback(token: SubscriptionToken) {
+    return (err: Error | null, events: readonly WorktreeEvent[] | null | undefined): void => {
+      if (token.generation !== this.subscriptionGeneration) return;
+      if (err) {
+        // A swapped-out stream can't fail the watcher, but events it dropped
+        // before release were still lost.
+        if (token.retired && !isRescanRequest(err.message ?? "")) return;
+        this.handleWorktreeWatcherError(err, "runtime");
+        return;
+      }
+      if (this.disposed || !events || events.length === 0) return;
+      // The batch drives two things: its size preserves the burstCount
+      // adaptive debounce ramp (100 files in a batch -> burstCount=100 ->
+      // maxDebounce) while the timer is still cleared/set once per batch,
+      // and its paths let the flush decide whether the burst can affect
+      // tracked status at all (#12235).
+      this.handleWorktreeChange(events);
+    };
+  }
+
+  /** Make `plan` the one in force and tell the listener what it hides. */
+  private applyIgnorePlan(plan: WorktreeIgnorePlan): void {
+    this.ignorePlan = plan;
+    // Evidence toward a slot survives a rediscovery that keeps the directory
+    // delivered; a sustained writer would otherwise never reach the threshold.
+    const promotable = new Set(plan.promotableDirs);
+    this.promotionCounts = new Map(
+      [...this.promotionCounts].filter(([dir]) => promotable.has(dir))
+    );
+    this.armIgnorePlanReconcile(plan);
+    const index = new Map<string, string[]>();
+    for (const dir of plan.promotableDirs) {
+      const first = dir.split("/", 1)[0];
+      const bucket = index.get(first);
+      if (bucket) bucket.push(dir);
+      else index.set(first, [dir]);
+    }
+    this.promotableByFirstSegment = index;
+    const published = this.publishedIgnorePlan;
+    if (published !== null && sameExclusions(published, plan)) return;
+    this.publishedIgnorePlan = plan;
+    try {
+      this.onWatchExclusionsChanged?.(toWatchExclusions(plan));
+    } catch (error) {
+      logWarn("Watch exclusions listener threw", {
+        path: this.worktreePath,
+        error: (error as Error)?.message ?? String(error),
+      });
+    }
+  }
+
+  /**
+   * Ask for a fresh discovery of what git ignores. Coalesced, and spaced at
+   * least `IGNORE_PLAN_REFRESH_MIN_INTERVAL_MS` from the last one: every
+   * trigger is a hint that the set may have moved, never proof that it did.
+   */
+  private scheduleIgnorePlanRefresh(): void {
+    if (this.disposed || this.ignorePlanRefreshTimer) return;
+    // Arming, or a refresh in flight: it may have read the index before this
+    // trigger moved it, so ask again once it settles.
+    if (this.ignorePlanController || this.worktreeSubscription === null) {
+      this.ignorePlanRefreshQueued = true;
+      return;
+    }
+    const delay = Math.max(
+      IGNORE_PLAN_REFRESH_DEBOUNCE_MS,
+      this.lastIgnorePlanResolvedAt + IGNORE_PLAN_REFRESH_MIN_INTERVAL_MS - Date.now()
+    );
+    this.ignorePlanRefreshTimer = setTimeout(() => {
+      this.ignorePlanRefreshTimer = null;
+      void this.refreshIgnorePlan();
+    }, delay);
+  }
+
+  private armIgnorePlanReconcile(plan: WorktreeIgnorePlan): void {
+    if (this.ignorePlanReconcileTimer) {
+      clearTimeout(this.ignorePlanReconcileTimer);
+      this.ignorePlanReconcileTimer = null;
+    }
+    // Excluding only `.git` hides nothing a rule could stop covering.
+    if (toWatchExclusions(plan).dirs.length === 0) return;
+    this.ignorePlanReconcileTimer = setTimeout(() => {
+      this.ignorePlanReconcileTimer = null;
+      this.scheduleIgnorePlanRefresh();
+    }, IGNORE_PLAN_RECONCILE_MS);
+    this.ignorePlanReconcileTimer.unref?.();
+  }
+
+  private async refreshIgnorePlan(): Promise<void> {
+    const watchRoot = this.watchRoot;
+    if (this.disposed || watchRoot === null || this.worktreeSubscription === null) return;
+    const controller = new AbortController();
+    this.ignorePlanController = controller;
+    try {
+      const plan = await resolveWorktreeIgnorePlan(this.worktreePath, watchRoot, controller.signal);
+      this.lastIgnorePlanResolvedAt = Date.now();
+      if (this.disposed || controller.signal.aborted || this.worktreeSubscription === null) return;
+      if (sameExclusions(plan, this.ignorePlan)) {
+        this.applyIgnorePlan(plan);
+        return;
+      }
+      await this.swapWorktreeSubscription(watchRoot, plan, controller.signal);
+    } catch (error) {
+      logWarn("Worktree watch exclusions could not be refreshed", {
+        path: this.worktreePath,
+        error: (error as Error)?.message ?? String(error),
+      });
+    } finally {
+      // A refresh that failed or skipped applying its plan must not end the
+      // periodic reconcile that may have started it.
+      if (!this.disposed && this.ignorePlanReconcileTimer === null) {
+        this.armIgnorePlanReconcile(this.ignorePlan);
+      }
+      if (this.ignorePlanController === controller) {
+        this.ignorePlanController = null;
+        if (this.ignorePlanRefreshQueued) {
+          this.ignorePlanRefreshQueued = false;
+          this.scheduleIgnorePlanRefresh();
+        }
+      }
+    }
+  }
+
+  /**
+   * Re-arm with new exclusions. On macOS without a gap: the replacement goes
+   * live before the old stream is released, so a write between the two is
+   * heard by at least one of them; both may report it, which only costs a
+   * coalesced flush. A replacement that fails to arm leaves the old stream in
+   * place, still healthy but with stale exclusions, and tries again later if
+   * it was meant to uncover something.
+   *
+   * Linux releases first. Parcel caches a root's directory tree, read with
+   * the ignores of whichever subscription built it, and a replacement arming
+   * while the old one holds it would install no inotify watch under a
+   * directory that just stopped being excluded. The gap is reported as an
+   * unknown burst, and a replacement that fails there is a watcher failure.
+   */
+  private async swapWorktreeSubscription(
+    watchRoot: string,
+    plan: WorktreeIgnorePlan,
+    signal: AbortSignal
+  ): Promise<void> {
+    const releaseFirst = process.platform === "linux";
+    const previous = this.worktreeSubscription;
+    if (previous === null) return;
+    const previousPlan = this.ignorePlan;
+    const token = this.issueSubscriptionToken();
+    if (releaseFirst) {
+      if (this.subscriptionToken) this.subscriptionToken.retired = true;
+      this.subscriptionToken = null;
+      this.worktreeSubscription = null;
+      try {
+        await previous.unsubscribe();
+      } catch (error) {
+        // Parcel can throw before letting go of the cached tree, and a
+        // replacement built on it would watch nothing it just uncovered.
+        if (this.disposed || signal.aborted) return;
+        this.handleWorktreeWatcherError(error, "startup");
+        return;
+      }
+      if (this.disposed || signal.aborted) return;
+    }
+    let sub: { unsubscribe(): Promise<void> };
+    try {
+      sub = await subscribeParcelWatcher(
+        watchRoot,
+        this.worktreeCallback(token),
+        worktreeSubscribeOptions(plan)
+      );
+    } catch (error) {
+      token.retired = true;
+      if (this.disposed || signal.aborted) return;
+      if (releaseFirst) {
+        this.handleWorktreeWatcherError(error, "startup");
+        return;
+      }
+      logWarn("Worktree watcher kept its exclusions after a re-arm failed", {
+        path: this.worktreePath,
+        error: (error as Error)?.message ?? String(error),
+      });
+      // Queued behind this refresh, so it waits out the minimum interval.
+      if (ignorePlanExpandsCoverage(previousPlan, plan)) this.scheduleIgnorePlanRefresh();
+      return;
+    }
+    if (
+      this.disposed ||
+      signal.aborted ||
+      (!releaseFirst && this.worktreeSubscription !== previous)
+    ) {
+      token.retired = true;
+      sub.unsubscribe().catch(() => {});
+      return;
+    }
+    if (this.subscriptionToken) this.subscriptionToken.retired = true;
+    this.subscriptionToken = token;
+    this.worktreeSubscription = sub;
+    if (!releaseFirst) previous.unsubscribe().catch(() => {});
+    this.applyIgnorePlan(plan);
+    // Writes in the gap, in a directory that was unheard until now, or still
+    // buffered inside the released stream are unknown.
+    this.handleWorktreeChange(null);
+    // A rule edited in the gap reached neither stream, and one delivered while
+    // that unknown burst is pending is folded into it unread.
+    this.scheduleIgnorePlanRefresh();
+  }
+
+  /**
+   * Count events under ignored directories that are still delivered, and
+   * promote one that keeps the stream busy into an exclusion slot. Runs per
+   * event before collection can stop reading paths, with one map lookup each.
+   */
+  private countPromotableEvents(events: readonly WorktreeEvent[]): void {
+    const root = this.watchRoot;
+    if (root === null || this.promotableByFirstSegment.size === 0) return;
+    const now = Date.now();
+    if (now - this.promotionWindowStartedAt > PROMOTION_WINDOW_MS) {
+      this.promotionCounts = new Map();
+      this.promotionWindowStartedAt = now;
+    }
+    const prefix = root.endsWith(pathSep) ? root : root + pathSep;
+    for (const event of events) {
+      const path = event?.path;
+      if (typeof path !== "string" || !path.startsWith(prefix)) continue;
+      let relative = path.slice(prefix.length);
+      if (pathSep === "\\") relative = relative.replaceAll("\\", "/");
+      const slash = relative.indexOf("/");
+      const bucket = this.promotableByFirstSegment.get(
+        slash === -1 ? relative : relative.slice(0, slash)
+      );
+      if (!bucket) continue;
+      const dir = bucket.find((candidate) => isWithinDirectory(relative, candidate));
+      if (dir === undefined) continue;
+      const count = (this.promotionCounts.get(dir) ?? 0) + 1;
+      this.promotionCounts.set(dir, count);
+      if (
+        count === PROMOTION_EVENT_THRESHOLD &&
+        hasFreeHotSlot(this.worktreePath, this.ignorePlan)
+      ) {
+        promoteHotDirectory(this.worktreePath, dir);
+        this.scheduleIgnorePlanRefresh();
+      }
+    }
   }
 
   private handleWorktreeWatcherError(error: unknown, phase: "startup" | "runtime"): void {
@@ -826,6 +1124,8 @@ export class GitFileWatcher {
       // `null` rather than an empty batch: events were LOST, so the burst's
       // paths are unknowable and the flush must not classify it as skippable.
       this.handleWorktreeChange(null);
+      // What overflowed may be an ignored directory discovery hasn't named yet.
+      this.scheduleIgnorePlanRefresh();
       return;
     }
 
@@ -988,7 +1288,12 @@ export class GitFileWatcher {
     // one working-tree event: `git rm --cached` of an ignored file, `git add -f`,
     // a new exclude rule. Not worth telling apart from a commit's reflog write,
     // which is rare next to the content saves this exists to keep cheap.
-    if (pathMembership) this.gitMembershipChangePending = true;
+    if (pathMembership) {
+      this.gitMembershipChangePending = true;
+      // `info/exclude`, `core.excludesFile` in the config, or a commit that
+      // starts or stops tracking a path under an ignored directory.
+      this.scheduleIgnorePlanRefresh();
+    }
 
     // A git-internal write is where the tracked/ignored overlap can change:
     // `git add -f` of an ignored file writes the index, and a checkout can
@@ -1043,6 +1348,7 @@ export class GitFileWatcher {
     // is not reachable from the subscribe callback (it returns early), and is
     // treated as one anonymous event to preserve the old default of 1.
     const eventCount = events === null ? 1 : Math.max(1, events.length);
+    if (events !== null) this.countPromotableEvents(events);
     this.collectWorktreePaths(events);
 
     const burstStart = this.worktreeBurstCount === 0;
@@ -1112,6 +1418,7 @@ export class GitFileWatcher {
         // a tracked file — and that change reaches no watched git-internal
         // file, so the cached answers have to be dropped here too.
         this.invalidateIgnoreAnswers();
+        this.scheduleIgnorePlanRefresh();
         this.pendingWorktreePaths = null;
         return;
       }
@@ -1123,6 +1430,7 @@ export class GitFileWatcher {
       }
       if (pending.size > WORKTREE_BURST_PATH_CAP) {
         this.pendingWorktreePaths = null;
+        this.scheduleIgnorePlanRefresh();
         return;
       }
     }
@@ -1313,6 +1621,12 @@ export class GitFileWatcher {
     // An unknown burst may hold a rule edit nothing else reports: an overflow
     // lost the event, and collection stops reading names once a burst is unknown.
     if (burst === null) this.invalidateIgnoreAnswers();
+    // A wide burst may be a new ignored directory filling up, which stays in
+    // the stream until discovery names it. Wider ones and lost events ask at
+    // the point they are recognised.
+    if (burst !== null && burst.size >= IGNORE_PLAN_REFRESH_BURST_PATHS) {
+      this.scheduleIgnorePlanRefresh();
+    }
 
     // Raw-filesystem signal first, and unconditionally: a browser subscriber
     // that only cares about files-on-disk shouldn't have to wait for the

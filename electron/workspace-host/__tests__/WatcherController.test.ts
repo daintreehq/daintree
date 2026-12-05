@@ -115,6 +115,95 @@ function makeHost(overrides: Partial<MutableHost> = {}): MutableHost {
   };
 }
 
+describe("WatcherController watch exclusions (#18350)", () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+    mockWatcherStartResult = true;
+    mockRecursiveStartResult = undefined;
+    mockGitOnlyStartResult = undefined;
+    mockWatcherStartFiresFailure = false;
+    mockRecursiveSubscriptionGoesLive = true;
+    capturedWatcherOptions = undefined;
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  function report(dirs: string[]): void {
+    const callback = capturedWatcherOptions?.onWatchExclusionsChanged as
+      ((exclusions: { dirs: string[] }) => void) | undefined;
+    callback?.({ dirs });
+  }
+
+  it("reports the current recursive watcher's exclusions and tells the host", async () => {
+    const onWatchExclusionsChanged = vi.fn();
+    const host = makeHost();
+    const ctrl = new WatcherController({
+      ...host,
+      onWatchExclusionsChanged,
+    } as WatcherControllerHost);
+    ctrl.start();
+    await settle();
+
+    report([".tmp"]);
+
+    expect(ctrl.watchExclusions).toEqual({ dirs: [".tmp"] });
+    expect(onWatchExclusionsChanged).toHaveBeenCalledTimes(1);
+  });
+
+  it("drops them, and says so, once the watcher stops", async () => {
+    const onWatchExclusionsChanged = vi.fn();
+    const ctrl = new WatcherController({
+      ...makeHost(),
+      onWatchExclusionsChanged,
+    } as WatcherControllerHost);
+    ctrl.start();
+    await settle();
+    report([".tmp"]);
+
+    ctrl.stop();
+
+    expect(ctrl.watchExclusions).toBeUndefined();
+    expect(onWatchExclusionsChanged).toHaveBeenCalledTimes(2);
+  });
+
+  it("ignores exclusions from a watcher that has been replaced", async () => {
+    const onWatchExclusionsChanged = vi.fn();
+    const ctrl = new WatcherController({
+      ...makeHost(),
+      onWatchExclusionsChanged,
+    } as WatcherControllerHost);
+    ctrl.start();
+    await settle();
+    const stale = capturedWatcherOptions?.onWatchExclusionsChanged as (exclusions: {
+      dirs: string[];
+    }) => void;
+    ctrl.stop();
+    ctrl.start();
+    await settle();
+    report(["artifacts"]);
+    onWatchExclusionsChanged.mockClear();
+
+    stale({ dirs: [".tmp"] });
+
+    expect(ctrl.watchExclusions).toEqual({ dirs: ["artifacts"] });
+    expect(onWatchExclusionsChanged).not.toHaveBeenCalled();
+  });
+
+  it("reports nothing once the watcher falls back to git-only", async () => {
+    const ctrl = new WatcherController(makeHost() as WatcherControllerHost);
+    ctrl.start();
+    await settle();
+    report([".tmp"]);
+
+    (capturedWatcherOptions?.onWatcherFailed as () => void)();
+    await settle();
+
+    expect(ctrl.watchExclusions).toBeUndefined();
+  });
+});
+
 describe("WatcherController", () => {
   beforeEach(() => {
     vi.useFakeTimers();

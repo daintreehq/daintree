@@ -10,12 +10,19 @@ export interface FileChangeSignal {
   tick: number | undefined;
   gitTick: number | undefined;
   changedDirs: WorktreeChangedDirs | undefined;
+  /**
+   * A poll of paths the worktree's watcher leaves out (#18350). It names no
+   * directories and has its own cursor: folded into `tick`, a filesystem burst
+   * in the same render could scope it away.
+   */
+  pollTick?: number;
 }
 
 interface Cursor {
   trigger: unknown;
   at: number | undefined;
   gitTick: number | undefined;
+  pollTick: number | undefined;
   count: number;
 }
 
@@ -39,8 +46,10 @@ export function tickMayTouchFile(
   signal: FileChangeSignal,
   lastAt: number | undefined,
   lastGitTick: number | undefined,
-  relativePath: string
+  relativePath: string,
+  lastPollTick?: number
 ): boolean {
+  if (signal.pollTick !== lastPollTick) return true;
   const record = signal.changedDirs;
   if (record === undefined || record.dirs === null) return true;
   if (record.at !== signal.tick) return true;
@@ -82,6 +91,7 @@ export function useFileChangeCount(
     trigger,
     at: signal?.changedDirs?.at,
     gitTick: signal?.gitTick,
+    pollTick: signal?.pollTick,
     count: 0,
   }));
   if (Object.is(trigger, cursor.trigger)) return cursor.count;
@@ -89,11 +99,12 @@ export function useFileChangeCount(
     signal === undefined ||
     !relativePath ||
     !(typeof scopable === "function" ? scopable(cursor.count) : scopable) ||
-    tickMayTouchFile(signal, cursor.at, cursor.gitTick, relativePath);
+    tickMayTouchFile(signal, cursor.at, cursor.gitTick, relativePath, cursor.pollTick);
   const next: Cursor = {
     trigger,
     at: signal?.changedDirs?.at,
     gitTick: signal?.gitTick,
+    pollTick: signal?.pollTick,
     count: touches ? cursor.count + 1 : cursor.count,
   };
   setCursor(next);

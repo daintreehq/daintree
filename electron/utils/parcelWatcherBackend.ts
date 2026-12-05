@@ -128,43 +128,91 @@ export function parcelWatcherBackendOption(): { backend?: BackendType } {
 export const MAX_PARCEL_EXCLUSION_PATHS = 8;
 
 /**
- * Pick which of `candidates` (child names of `root`, highest priority first)
- * to pass as literal `ignore` entries so they become OS-level exclusions.
+ * Most literal exclusions handed to the inotify backend. Each is a prefix
+ * compare on every event and on every directory the initial walk visits, so
+ * the list stays short even though inotify has no OS-level cap.
+ */
+export const MAX_INOTIFY_EXCLUSION_PATHS = 64;
+
+/** How many literal exclusions this platform's backend applies natively. */
+export function parcelExclusionSlots(platform: NodeJS.Platform = process.platform): number {
+  if (platform === "darwin") return MAX_PARCEL_EXCLUSION_PATHS;
+  if (platform === "linux") return MAX_INOTIFY_EXCLUSION_PATHS;
+  return 0;
+}
+
+/**
+ * Pick which of `candidates` (paths relative to `root` with `/` separators,
+ * highest priority first) to pass as literal `ignore` entries so they become
+ * exclusions below the JavaScript filter.
  *
  * @parcel/watcher compiles globs into a filter that runs after delivery; only
- * non-glob strings reach `FSEventStreamSetExclusionPaths` on macOS. Callers
- * keep their globs — they are still what filters nested matches and anything
- * past the cap — and spread the returned names alongside them. The names stay
- * relative so Parcel resolves them against the subscription root; an absolute
- * path under an ancestor containing `[` or `(` would read as a glob.
+ * non-glob strings reach `FSEventStreamSetExclusionPaths` on macOS, and on
+ * Linux the same literals stop the inotify walk from adding a watch per
+ * directory beneath them. The paths stay relative so Parcel resolves them
+ * against the subscription root; an absolute path under an ancestor containing
+ * `[` or `(` would read as a glob, and so would a candidate containing one,
+ * which is why those are skipped and simply stay delivered.
  *
  * Only real directories qualify: a symlink's contents are not under the
- * watched tree, and a linked worktree's `.git` is a file. Names must match the
- * directory entry exactly — on case-insensitive APFS a lookup of `build` finds
- * `Build/`, which case-sensitive globs leave visible and FSEvents would then
- * silence. Existence is sampled once, so a directory created after subscribe
- * (a fresh `npm install`) is only excluded from the next re-arm on — the
- * caller's globs cover it meanwhile.
+ * watched tree, and a linked worktree's `.git` is a file. Candidates must be
+ * spelled as the directory entries are: on case-insensitive APFS a lookup of
+ * `build` finds `Build/`, which FSEvents would then silence. Existence is
+ * sampled once, so a directory created after subscribe is only excluded from
+ * the next re-arm on.
  *
- * macOS only. Linux's inotify walk already prunes glob matches before adding
- * watches, and the Windows fallback matches literals case-insensitively, so
- * elsewhere literals would add nothing or hide more than the globs do.
+ * Not on Windows: its fs.watch adapter matches literals case-insensitively
+ * after delivery, so there they would hide more than git does and save nothing.
  */
 export async function resolveParcelWatcherExclusions(
   root: string,
   candidates: readonly string[]
 ): Promise<string[]> {
-  if (process.platform !== "darwin") return [];
-  let directories: Set<string>;
-  try {
-    const entries = await readdir(root, { withFileTypes: true });
-    directories = new Set(
-      entries.filter((entry) => entry.isDirectory()).map((entry) => entry.name)
-    );
-  } catch {
-    return [];
+  const cap = parcelExclusionSlots();
+  const chosen: string[] = [];
+  // Entries per parent directory, read once each: a directory entry carries the
+  // exact on-disk spelling and says whether it is a link, which `lstat` on a
+  // case-insensitive volume would not.
+  const listings = new Map<string, Promise<Map<string, boolean> | null>>();
+  const listDirectories = (parent: string): Promise<Map<string, boolean> | null> => {
+    let listing = listings.get(parent);
+    if (!listing) {
+      listing = readdir(resolve(root, parent), { withFileTypes: true }).then(
+        (entries) => new Map(entries.map((entry) => [entry.name, entry.isDirectory()])),
+        () => null
+      );
+      listings.set(parent, listing);
+    }
+    return listing;
+  };
+  for (const candidate of candidates) {
+    if (chosen.length >= cap) break;
+    if (
+      !candidate ||
+      isGlobPattern(candidate) ||
+      candidate.startsWith("/") ||
+      candidate.split("/").some((segment) => segment === "" || segment === "." || segment === "..")
+    ) {
+      continue;
+    }
+    // A candidate beneath one already chosen is covered by it.
+    if (chosen.some((dir) => candidate.startsWith(`${dir}/`))) continue;
+    // Every segment, not just the leaf: a parent spelled in the wrong case
+    // still opens on a case-insensitive volume.
+    const segments = candidate.split("/");
+    let parent = ".";
+    let isRealDirectory = true;
+    for (const segment of segments) {
+      const listing = await listDirectories(parent);
+      if (listing?.get(segment) !== true) {
+        isRealDirectory = false;
+        break;
+      }
+      parent = parent === "." ? segment : `${parent}/${segment}`;
+    }
+    if (isRealDirectory) chosen.push(candidate);
   }
-  return candidates.filter((name) => directories.has(name)).slice(0, MAX_PARCEL_EXCLUSION_PATHS);
+  return chosen;
 }
 
 function slashPath(value: string): string {

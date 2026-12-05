@@ -82,11 +82,20 @@ function makeHost(overrides: Partial<SnapshotBuilderHost> = {}): SnapshotBuilder
     repoState: undefined,
     isDetached: false,
     head: undefined,
+    watchExclusions: undefined,
     ...overrides,
   };
 }
 
 describe("SnapshotBuilder", () => {
+  it("publishes what the watcher leaves out, and nothing when that is empty (#18350)", () => {
+    const withDirs = new SnapshotBuilder(makeHost({ watchExclusions: { dirs: [".tmp"] } })).build();
+    expect(withDirs.watchExclusions).toEqual({ dirs: [".tmp"] });
+
+    const empty = new SnapshotBuilder(makeHost({ watchExclusions: { dirs: [] } })).build();
+    expect(empty.watchExclusions).toBeUndefined();
+  });
+
   it("falls back to legacy flat PR/issue fields when linked is absent", () => {
     const host = makeHost({ prNumber: 42, prTitle: "Legacy PR", issueNumber: 7 });
     const snapshot = new SnapshotBuilder(host).build();

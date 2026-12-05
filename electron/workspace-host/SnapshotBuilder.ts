@@ -9,7 +9,10 @@ import type {
   WorktreeAttachment,
 } from "../../shared/types/worktree.js";
 import type { CIStatusState } from "../../shared/types/forge.js";
-import type { WorktreeSnapshot } from "../../shared/types/workspace-host.js";
+import type {
+  WorktreeSnapshot,
+  WorktreeWatchExclusions,
+} from "../../shared/types/workspace-host.js";
 import type { GitStatusUnanswered, WorktreeChanges, RepoState } from "../../shared/types/git.js";
 import type { PluginWorktreeLinked } from "../../shared/types/plugin.js";
 import { issueNumberBelongsToLinkedPr } from "../../shared/utils/worktreeIssueProjection.js";
@@ -82,6 +85,7 @@ export interface SnapshotBuilderHost {
   readonly fetchNetworkFailed: boolean;
   readonly gitStatusUnanswered: GitStatusUnanswered | null;
   readonly gitStatusWaitingForDownload: boolean;
+  readonly watchExclusions: WorktreeWatchExclusions | undefined;
   readonly hasRemote: boolean | undefined;
   readonly isFetchInFlight: boolean;
   readonly matchedForgeProviderId: string | null;
@@ -237,6 +241,11 @@ export class SnapshotBuilder {
       fetchNetworkFailed: this.host.fetchNetworkFailed || undefined,
       gitStatusUnanswered: this.host.gitStatusUnanswered ?? undefined,
       gitStatusWaitingForDownload: this.host.gitStatusWaitingForDownload || undefined,
+      // Absent rather than empty when nothing is excluded, so a repo that
+      // ignores no directory sends the same snapshot as before #18350.
+      watchExclusions: this.host.watchExclusions?.dirs.length
+        ? this.host.watchExclusions
+        : undefined,
       // Verbatim: `false` is the answer that matters, so it must survive.
       hasRemote: this.host.hasRemote,
       // Read in-flight state authoritatively at snapshot time (lesson #1700)

@@ -95,6 +95,15 @@ export interface PRServiceStatus {
 }
 
 /**
+ * Directories the recursive worktree watcher does not report because git
+ * ignores them, worktree-relative with `/` separators. Each is excluded with
+ * everything beneath it, its own entry included.
+ */
+export interface WorktreeWatchExclusions {
+  readonly dirs: readonly string[];
+}
+
+/**
  * Worktree state snapshot for IPC transport.
  *
  * IMPORTANT: All fields must be serializable via structured clone algorithm.
@@ -295,6 +304,14 @@ export interface WorktreeSnapshot {
 
   /** Git status isn't being run here because `.git` still holds online-only files. */
   gitStatusWaitingForDownload?: boolean;
+
+  /**
+   * What the recursive watcher leaves out of its stream because git ignores it
+   * (#18350). A write there raises no `workingTreeChangedAt`, so a surface
+   * showing such a path polls it instead. Absent while no recursive watcher
+   * is live.
+   */
+  watchExclusions?: WorktreeWatchExclusions;
 
   /**
    * `false` when `git remote` lists nothing: a local-only repo, which has
