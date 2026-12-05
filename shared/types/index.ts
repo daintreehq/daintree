@@ -622,6 +622,7 @@ export type {
   WorkspaceClientConfig,
   WorktreeSnapshot,
   WorktreeTick,
+  WorktreeWatchExclusions,
   WorktreeEventVersion,
   MonitorConfig as WorkspaceMonitorConfig,
   CreateWorktreeOptions as WorkspaceCreateWorktreeOptions,

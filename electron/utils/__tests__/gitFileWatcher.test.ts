@@ -1,12 +1,20 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { statSync, watch, type FSWatcher } from "fs";
 import { lstat, readFile, realpath } from "fs/promises";
-import { createRequire } from "node:module";
 import { join as pathJoin, resolve as pathResolve } from "path";
 import { getGitDir } from "../gitUtils.js";
 import { logWarn } from "../logger.js";
-import { checkIgnoredPaths, hasTrackedIgnoredPaths } from "../gitCheckIgnore.js";
-import { GitFileWatcher, WORKTREE_IGNORE_PATTERN } from "../gitFileWatcher.js";
+import {
+  checkIgnoredPaths,
+  hasTrackedIgnoredPaths,
+  listDirectoriesHoldingTrackedPaths,
+  listIgnoredDirectories,
+} from "../gitCheckIgnore.js";
+import { GitFileWatcher } from "../gitFileWatcher.js";
+import {
+  WORKTREE_IGNORE_PATTERN,
+  resetHotDirectoriesForTests,
+} from "../worktreeWatchExclusions.js";
 import { _resetDirectoryWatchesForTesting } from "../directoryWatch.js";
 import { settleParcelWatcherLifecycle } from "../parcelWatcherBackend.js";
 
@@ -14,38 +22,6 @@ const { subscribeMock, exclusionsMock } = vi.hoisted(() => ({
   subscribeMock: vi.fn(),
   exclusionsMock: vi.fn(),
 }));
-
-/**
- * The recursive watcher's ignore list as it shipped before #16676, one glob
- * per name. Frozen as the behavioural reference `WORKTREE_IGNORE_PATTERN` has
- * to reproduce, so an edit to the name list cannot change what is heard
- * without failing here.
- */
-const LEGACY_WORKTREE_IGNORE_GLOBS = [
-  "**/node_modules/**",
-  "**/dist/**",
-  "**/build/**",
-  "**/.next/**",
-  "**/target/**",
-  "**/coverage/**",
-  "**/.cache/**",
-  "**/.turbo/**",
-  "**/out/**",
-  "**/__pycache__/**",
-  "**/.venv/**",
-  "**/.pytest_cache/**",
-  "**/.mypy_cache/**",
-  "**/.ruff_cache/**",
-  "**/venv/**",
-  "**/.tox/**",
-  "**/.gradle/**",
-  "**/.git",
-  "**/.git/**",
-];
-
-const LEGACY_IGNORED_NAMES = LEGACY_WORKTREE_IGNORE_GLOBS.filter((glob) =>
-  glob.endsWith("/**")
-).map((glob) => glob.slice("**/".length, -"/**".length));
 
 /**
  * The slice of `@parcel/watcher`'s Event the watcher reads. `path` is optional
@@ -97,6 +73,8 @@ vi.mock("../logger.js", () => ({
 vi.mock("../gitCheckIgnore.js", () => ({
   checkIgnoredPaths: vi.fn(),
   hasTrackedIgnoredPaths: vi.fn(),
+  listIgnoredDirectories: vi.fn(),
+  listDirectoriesHoldingTrackedPaths: vi.fn(),
 }));
 
 function createMockWatcher() {
@@ -223,8 +201,10 @@ describe("GitFileWatcher", () => {
     vi.mocked(statSync).mockImplementation((() => ({ dev: 1, ino: 1 })) as never);
     // Default subscribe: resolve immediately so non-worktree tests don't hang
     subscribeMock.mockResolvedValue(createMockSubscription());
-    // No hot directory exists by default, so the ignore list is the globs alone.
+    // git ignores no directory by default, so the ignore list is the pattern alone.
     exclusionsMock.mockResolvedValue([]);
+    vi.mocked(listIgnoredDirectories).mockResolvedValue([]);
+    vi.mocked(listDirectoriesHoldingTrackedPaths).mockResolvedValue(new Set());
   });
 
   afterEach(() => {
@@ -3767,8 +3747,60 @@ describe("GitFileWatcher", () => {
   });
 
   describe("worktree ignore filter", () => {
-    it("passes one flagless pattern with the existing hot directories as literal ignores", async () => {
-      exclusionsMock.mockResolvedValue(["node_modules", ".git", "dist"]);
+    /** Platform override for one case; Parcel literals are macOS/Linux only. */
+    function onPlatform(platform: NodeJS.Platform): () => void {
+      const original = process.platform;
+      Object.defineProperty(process, "platform", { value: platform, configurable: true });
+      return () =>
+        Object.defineProperty(process, "platform", { value: original, configurable: true });
+    }
+
+    /** Every subscribe call, each with its own controllable promise. */
+    function recordSubscriptions() {
+      const calls: Array<{
+        callback: (err: Error | null, events: Array<WatcherEvent>) => void;
+        options: Record<string, unknown> | undefined;
+        subscription: { unsubscribe: ReturnType<typeof vi.fn> };
+        resolve: () => void;
+        reject: (error: Error) => void;
+      }> = [];
+      subscribeMock.mockImplementation(
+        (
+          _dir: string,
+          callback: (err: Error | null, events: Array<WatcherEvent>) => void,
+          options?: Record<string, unknown>
+        ) =>
+          new Promise((resolve, reject) => {
+            const subscription = { unsubscribe: vi.fn().mockResolvedValue(undefined) };
+            calls.push({
+              callback,
+              options,
+              subscription,
+              resolve: () => resolve(subscription),
+              reject,
+            });
+          })
+      );
+      return calls;
+    }
+
+    const ignoreOf = (options: Record<string, unknown> | undefined) =>
+      options?.ignore as Array<string | RegExp>;
+
+    beforeEach(() => {
+      resetHotDirectoriesForTests();
+      // The real resolver's cap, with every candidate existing as a directory.
+      exclusionsMock.mockImplementation(async (_root: string, candidates: string[]) =>
+        candidates.slice(0, 8)
+      );
+    });
+
+    it("excludes the directories git ignores, shallowest and hottest names first", async () => {
+      vi.mocked(listIgnoredDirectories).mockResolvedValue([
+        "packages/app/node_modules",
+        ".tmp",
+        "node_modules",
+      ]);
       const mock = setupSubscribeMock();
       const gitWatcher = new GitFileWatcher({
         worktreePath: "/repo",
@@ -3780,13 +3812,22 @@ describe("GitFileWatcher", () => {
 
       await gitWatcher.start();
 
-      const ignore = mock.getOptions()?.ignore as Array<string | RegExp>;
-      // Parcel compiles every pattern entry into its own regex and runs each
-      // against every event, so the names travel as ONE entry (#16676). Plain
-      // names are what it forwards to FSEventStreamSetExclusionPaths; the
-      // pattern still filters nested matches and anything past the cap.
-      expect(ignore).toEqual([WORKTREE_IGNORE_PATTERN, "node_modules", ".git", "dist"]);
-      // Parcel's wrapper and the Windows adapter both throw on a flag.
+      expect(exclusionsMock.mock.calls[0][1]).toEqual([
+        "node_modules",
+        ".git",
+        ".tmp",
+        "packages/app/node_modules",
+      ]);
+      // One flagless pattern: Parcel compiles every pattern entry into its own
+      // regex and runs each against every event (#16676). Plain paths are what
+      // it forwards to FSEventStreamSetExclusionPaths.
+      expect(ignoreOf(mock.getOptions())).toEqual([
+        WORKTREE_IGNORE_PATTERN,
+        "node_modules",
+        ".git",
+        ".tmp",
+        "packages/app/node_modules",
+      ]);
       expect(WORKTREE_IGNORE_PATTERN.flags).toBe("");
 
       mock.resolve();
@@ -3795,7 +3836,11 @@ describe("GitFileWatcher", () => {
       await flushParcelWatcherCallbacks();
     });
 
-    it("only offers directories the pattern already ignores, node_modules and .git first", async () => {
+    it("never excludes a directory that still holds a tracked file", async () => {
+      vi.mocked(listIgnoredDirectories).mockResolvedValue([".tmp", "Build"]);
+      // git missed the index entry `build/after-pack.cjs` under the on-disk
+      // spelling `Build/`; the cross-check catches it.
+      vi.mocked(listDirectoriesHoldingTrackedPaths).mockResolvedValue(new Set(["Build"]));
       const mock = setupSubscribeMock();
       const gitWatcher = new GitFileWatcher({
         worktreePath: "/repo",
@@ -3807,38 +3852,74 @@ describe("GitFileWatcher", () => {
 
       await gitWatcher.start();
 
-      const candidates = exclusionsMock.mock.calls[0][1] as string[];
-      expect(candidates.slice(0, 2)).toEqual(["node_modules", ".git"]);
-      const pattern = (mock.getOptions()?.ignore as Array<string | RegExp>)[0] as RegExp;
-      for (const name of candidates) {
-        // An exclusion must only ever drop churn the pattern already discards,
-        // or a change the user cares about would go silent.
-        expect(pattern.test(name)).toBe(true);
-        expect(pattern.test(`${name}/pkg/index.js`)).toBe(true);
-      }
-
+      expect(ignoreOf(mock.getOptions())).toEqual([WORKTREE_IGNORE_PATTERN, ".git", ".tmp"]);
       mock.resolve();
       await flushParcelWatcherCallbacks();
       gitWatcher.dispose();
       await flushParcelWatcherCallbacks();
     });
 
-    it.each(LEGACY_IGNORED_NAMES)("ignores %s and everything under it, at any depth", (name) => {
-      for (const path of [
-        name,
-        `${name}/file`,
-        `${name}/a/b.txt`,
-        `src/${name}`,
-        `src/${name}/x.js`,
-        `a/b/${name}/c/d`,
-      ]) {
-        expect(WORKTREE_IGNORE_PATTERN.test(path), path).toBe(true);
-      }
+    it("arms with only .git hidden when git cannot say what it ignores", async () => {
+      vi.mocked(listIgnoredDirectories).mockRejectedValue(new Error("git status timed out"));
+      const mock = setupSubscribeMock();
+      const gitWatcher = new GitFileWatcher({
+        worktreePath: "/repo",
+        branch: "main",
+        debounceMs: 300,
+        onChange: vi.fn(),
+        watchWorktree: true,
+      });
+
+      await expect(gitWatcher.start()).resolves.toBe(true);
+
+      expect(ignoreOf(mock.getOptions())).toEqual([WORKTREE_IGNORE_PATTERN, ".git"]);
+      mock.resolve();
+      await flushParcelWatcherCallbacks();
+      gitWatcher.dispose();
+      await flushParcelWatcherCallbacks();
     });
 
+    it("tells the listener what it excludes once the subscription is live", async () => {
+      vi.mocked(listIgnoredDirectories).mockResolvedValue([".tmp"]);
+      const onWatchExclusionsChanged = vi.fn();
+      const mock = setupSubscribeMock();
+      const gitWatcher = new GitFileWatcher({
+        worktreePath: "/repo",
+        branch: "main",
+        debounceMs: 300,
+        onChange: vi.fn(),
+        onWatchExclusionsChanged,
+        watchWorktree: true,
+      });
+
+      await gitWatcher.start();
+      expect(onWatchExclusionsChanged).not.toHaveBeenCalled();
+
+      mock.resolve();
+      await flushParcelWatcherCallbacks();
+
+      // `.git` is the watcher's own business; nothing shows it.
+      expect(onWatchExclusionsChanged).toHaveBeenCalledWith({ dirs: [".tmp"] });
+      gitWatcher.dispose();
+      await flushParcelWatcherCallbacks();
+    });
+
+    it.each([".git", ".git/HEAD", "sub/.git", "vendor/lib/.git/objects/ab/cd"])(
+      "ignores %s and everything under it, at any depth",
+      (path) => {
+        expect(WORKTREE_IGNORE_PATTERN.test(path)).toBe(true);
+      }
+    );
+
     it.each([
-      // A linked worktree's `.git` is a file, so the bare name is ignored, but
-      // names that merely start with `.git` are ordinary files and stay heard.
+      // Tracked output directories git doesn't ignore are heard (#18350).
+      "build/after-pack.cjs",
+      "tests/coverage/lcov.info",
+      "out/index.js",
+      "node_modules/pkg/index.js",
+      // A negated exception is a file, never an excluded directory.
+      ".env.example",
+      // Names that merely start with `.git` are ordinary files.
       ".github/workflows/ci.yml",
       ".gitignore",
       "src/.gitignore",
@@ -3846,104 +3927,151 @@ describe("GitFileWatcher", () => {
       ".gitmodules",
       ".git.bak/HEAD",
       "x.git",
-      // Whole path segments only.
-      "dist2/index.js",
-      "outer/file.ts",
-      "rebuild/x",
-      "src/build.ts",
-      "node_modules.bak/pkg/index.js",
-      "src/mynode_modules/x",
-      // Case-sensitive, as the globs were.
-      "Build/output.js",
-      "NODE_MODULES/pkg/index.js",
-      "src/index.ts",
     ])("keeps %s visible", (path) => {
       expect(WORKTREE_IGNORE_PATTERN.test(path)).toBe(false);
     });
 
-    it("ignores exactly what the legacy glob list ignored, as Parcel compiled it", () => {
-      // Parcel's wrapper turned each glob into a picomatch regex, so load the
-      // picomatch it resolves rather than whichever copy this file would find.
-      const picomatch = createRequire(createRequire(import.meta.url).resolve("@parcel/watcher"))(
-        "picomatch"
-      ) as {
-        makeRe(glob: string, options: { dot: boolean; windows: boolean }): RegExp;
-      };
-      const legacy = LEGACY_WORKTREE_IGNORE_GLOBS.map((glob) =>
-        picomatch.makeRe(glob, { dot: true, windows: false })
-      );
+    it("re-arms without a gap when a rule edit changes what git ignores", async () => {
+      vi.mocked(listIgnoredDirectories).mockResolvedValue([".tmp"]);
+      const calls = recordSubscriptions();
+      const onWatchExclusionsChanged = vi.fn();
+      const onWorktreeFilesChanged = vi.fn();
+      const gitWatcher = new GitFileWatcher({
+        worktreePath: "/repo",
+        branch: "main",
+        debounceMs: 300,
+        onChange: vi.fn(),
+        onWatchExclusionsChanged,
+        onWorktreeFilesChanged,
+        watchWorktree: true,
+        worktreeMinDebounceMs: 100,
+        worktreeMaxDebounceMs: 100,
+      });
+      await gitWatcher.start();
+      calls[0].resolve();
+      await flushParcelWatcherCallbacks();
 
-      const corpus = new Set([
-        ".github/workflows/ci.yml",
-        ".gitignore",
-        ".gitattributes",
-        ".gitmodules",
-        "README.md",
-        "src/index.ts",
-        "src/build.ts",
-        "rebuild/x",
-        "outer/x",
-        "dist2/x",
-        "a/b/",
-        "ü/build/x",
-        "build/ü",
-        " build/x",
-        "build /x",
-        ".hidden/node_modules",
-        "x/.hidden/dist/y",
-      ]);
-      for (const name of LEGACY_IGNORED_NAMES) {
-        const capitalized = name.replace(/[a-z]/, (letter) => letter.toUpperCase());
-        for (const path of [
-          name,
-          `${name}/`,
-          `${name}/f`,
-          `${name}/.hidden`,
-          `${name}/${name}`,
-          `src/${name}`,
-          `src/${name}/x.js`,
-          `a/b/${name}/c`,
-          `a/${name}/.x/y`,
-          `x${name}`,
-          `${name}2`,
-          `${name}.bak`,
-          `${name}x/y`,
-          `a/x${name}/y`,
-          `a/${name}.bak/y`,
-          `.${name}/x`,
-          name.toUpperCase(),
-          `${name.toUpperCase()}/x`,
-          `${capitalized}/x`,
-          // An unescaped leading dot would match any character here.
-          ...(name.startsWith(".")
-            ? [`x${name.slice(1)}`, `x${name.slice(1)}/f`, `src/x${name.slice(1)}/f`]
-            : []),
-        ]) {
-          corpus.add(path);
-        }
-      }
+      // `.tmp/` stops being ignored and `artifacts/` starts.
+      vi.mocked(listIgnoredDirectories).mockResolvedValue(["artifacts"]);
+      fireEvents(calls[0].callback, [{ type: "update", path: "/repo/.gitignore" }]);
+      await vi.advanceTimersByTimeAsync(20_000);
+      await flushParcelWatcherCallbacks();
 
-      // No `.` or `..` segments: Parcel and the Windows adapter both hand the
-      // matcher a normalized path relative to the root, and picomatch's `**`
-      // never matched such a segment anyway. No newlines either; the case
-      // below covers the one deliberate difference.
-      const disagreements = [...corpus].filter(
-        (path) => legacy.some((glob) => glob.test(path)) !== WORKTREE_IGNORE_PATTERN.test(path)
-      );
-      expect(disagreements).toEqual([]);
-      // The corpus must exercise both answers, or agreement proves nothing.
-      const ignoredCount = [...corpus].filter((path) => WORKTREE_IGNORE_PATTERN.test(path)).length;
-      expect(ignoredCount).toBeGreaterThan(LEGACY_IGNORED_NAMES.length);
-      expect(corpus.size - ignoredCount).toBeGreaterThan(LEGACY_IGNORED_NAMES.length);
+      expect(calls).toHaveLength(2);
+      expect(ignoreOf(calls[1].options)).toEqual([WORKTREE_IGNORE_PATTERN, ".git", "artifacts"]);
+      // The old stream stays live until its replacement is.
+      expect(calls[0].subscription.unsubscribe).not.toHaveBeenCalled();
+
+      onWorktreeFilesChanged.mockClear();
+      calls[1].resolve();
+      await flushParcelWatcherCallbacks();
+      expect(calls[0].subscription.unsubscribe).toHaveBeenCalledTimes(1);
+      expect(onWatchExclusionsChanged).toHaveBeenLastCalledWith({ dirs: ["artifacts"] });
+
+      // `.tmp/` was unheard until now, so what happened there is unknown.
+      await vi.advanceTimersByTimeAsync(150);
+      expect(onWorktreeFilesChanged).toHaveBeenCalledWith(null, true);
+
+      // The retired stream's late events don't count.
+      onWorktreeFilesChanged.mockClear();
+      fireEvents(calls[0].callback, [{ type: "update", path: "/repo/src/a.ts" }]);
+      await vi.advanceTimersByTimeAsync(150);
+      expect(onWorktreeFilesChanged).not.toHaveBeenCalled();
+
+      gitWatcher.dispose();
+      await flushParcelWatcherCallbacks();
     });
 
-    it("ignores a newline-bearing name under an ignored directory, which the globs let through", () => {
-      // picomatch's `**` used a non-dotAll `.`, so a newline anywhere in the
-      // path escaped every glob. The pattern matches whole segments, so the
-      // name below an ignored directory no longer matters.
-      expect(WORKTREE_IGNORE_PATTERN.test("node_modules/pkg/odd\nname.js")).toBe(true);
-      expect(WORKTREE_IGNORE_PATTERN.test("odd\ndir/dist/x.js")).toBe(true);
-      expect(WORKTREE_IGNORE_PATTERN.test("dist\n/x.js")).toBe(false);
+    it("keeps its subscription when the replacement fails to arm", async () => {
+      vi.mocked(listIgnoredDirectories).mockResolvedValue([".tmp"]);
+      const calls = recordSubscriptions();
+      const onWatcherFailed = vi.fn();
+      const gitWatcher = new GitFileWatcher({
+        worktreePath: "/repo",
+        branch: "main",
+        debounceMs: 300,
+        onChange: vi.fn(),
+        onWatcherFailed,
+        watchWorktree: true,
+      });
+      await gitWatcher.start();
+      calls[0].resolve();
+      await flushParcelWatcherCallbacks();
+
+      vi.mocked(listIgnoredDirectories).mockResolvedValue([".tmp", "artifacts"]);
+      fireEvents(calls[0].callback, [{ type: "update", path: "/repo/.gitignore" }]);
+      await vi.advanceTimersByTimeAsync(20_000);
+      calls[1].reject(new Error("FSEventStreamStart failed"));
+      await flushParcelWatcherCallbacks();
+
+      expect(onWatcherFailed).not.toHaveBeenCalled();
+      expect(calls[0].subscription.unsubscribe).not.toHaveBeenCalled();
+      gitWatcher.dispose();
+      await flushParcelWatcherCallbacks();
+      expect(calls[0].subscription.unsubscribe).toHaveBeenCalledTimes(1);
+    });
+
+    it("does not re-arm when rediscovery finds the same exclusions", async () => {
+      vi.mocked(listIgnoredDirectories).mockResolvedValue([".tmp"]);
+      const calls = recordSubscriptions();
+      const gitWatcher = new GitFileWatcher({
+        worktreePath: "/repo",
+        branch: "main",
+        debounceMs: 300,
+        onChange: vi.fn(),
+        watchWorktree: true,
+      });
+      await gitWatcher.start();
+      calls[0].resolve();
+      await flushParcelWatcherCallbacks();
+
+      fireEvents(calls[0].callback, [{ type: "update", path: "/repo/.gitignore" }]);
+      await vi.advanceTimersByTimeAsync(20_000);
+      await flushParcelWatcherCallbacks();
+
+      expect(listIgnoredDirectories).toHaveBeenCalledTimes(2);
+      expect(calls).toHaveLength(1);
+      gitWatcher.dispose();
+      await flushParcelWatcherCallbacks();
+    });
+
+    it("promotes a busy ignored directory into an exclusion slot", async () => {
+      const restore = onPlatform("darwin");
+      try {
+        const quiet = Array.from({ length: 8 }, (_, index) => `quiet${index}`);
+        vi.mocked(listIgnoredDirectories).mockResolvedValue([...quiet, "pkg/.tmp"]);
+        const calls = recordSubscriptions();
+        const gitWatcher = new GitFileWatcher({
+          worktreePath: "/repo",
+          branch: "main",
+          debounceMs: 300,
+          onChange: vi.fn(),
+          watchWorktree: true,
+        });
+        await gitWatcher.start();
+        expect(ignoreOf(calls[0].options)).not.toContain("pkg/.tmp");
+        calls[0].resolve();
+        await flushParcelWatcherCallbacks();
+
+        fireEvents(
+          calls[0].callback,
+          Array.from({ length: 500 }, (_, index) => ({
+            type: "create",
+            path: `/repo/pkg/.tmp/run-${index}.log`,
+          }))
+        );
+        await vi.advanceTimersByTimeAsync(20_000);
+        await flushParcelWatcherCallbacks();
+
+        expect(calls).toHaveLength(2);
+        const promoted = ignoreOf(calls[1].options);
+        expect(promoted[1]).toBe("pkg/.tmp");
+        expect(promoted).toHaveLength(9);
+        gitWatcher.dispose();
+        await flushParcelWatcherCallbacks();
+      } finally {
+        restore();
+      }
     });
 
     it("subscribes at the canonical root on macOS so FSEvents paths match it", async () => {

@@ -29,6 +29,7 @@ import {
   getParcelWatcherLifecycleStats,
   parcelWatcherBackendOption,
   resolveParcelWatcherExclusions,
+  MAX_INOTIFY_EXCLUSION_PATHS,
   subscribeParcelWatcher,
 } from "../parcelWatcherBackend.js";
 
@@ -389,13 +390,49 @@ describe("resolveParcelWatcherExclusions", () => {
     ]);
   });
 
-  it("excludes nothing off macOS, where literals add no OS-level exclusion", async () => {
-    await mkdir(join(root, "node_modules"));
+  it("accepts nested directories spelled as their entries are", async () => {
+    await mkdir(join(root, "packages", "app", "node_modules"), { recursive: true });
+    await mkdir(join(root, "packages", "Web", "dist"), { recursive: true });
 
-    for (const platform of ["linux", "win32"] as const) {
-      setPlatform(platform);
-      await expect(resolveParcelWatcherExclusions(root, ["node_modules"])).resolves.toEqual([]);
-    }
+    await expect(
+      resolveParcelWatcherExclusions(root, [
+        "packages/app/node_modules",
+        "packages/web/dist",
+        "packages/missing/dist",
+      ])
+    ).resolves.toEqual(["packages/app/node_modules"]);
+  });
+
+  it("skips candidates Parcel would read as a glob or that leave the root", async () => {
+    await mkdir(join(root, "[scratch]"));
+    await mkdir(join(root, "tmp"));
+
+    await expect(
+      resolveParcelWatcherExclusions(root, ["[scratch]", "../tmp", "/tmp", "tmp/../tmp", "tmp"])
+    ).resolves.toEqual(["tmp"]);
+  });
+
+  it("drops a candidate already covered by a chosen parent", async () => {
+    await mkdir(join(root, ".tmp", "a"), { recursive: true });
+
+    await expect(resolveParcelWatcherExclusions(root, [".tmp", ".tmp/a"])).resolves.toEqual([
+      ".tmp",
+    ]);
+  });
+
+  it("gives inotify a longer list and Windows none", async () => {
+    const candidates = Array.from({ length: 70 }, (_, index) => `d${index}`);
+    for (const name of candidates) await mkdir(join(root, name));
+
+    setPlatform("linux");
+    const linux = await resolveParcelWatcherExclusions(root, candidates);
+    expect(linux).toHaveLength(MAX_INOTIFY_EXCLUSION_PATHS);
+    expect(linux).toEqual(candidates.slice(0, MAX_INOTIFY_EXCLUSION_PATHS));
+
+    // The fs.watch adapter folds case after delivery, so a literal would hide
+    // more than git ignores and save no work.
+    setPlatform("win32");
+    await expect(resolveParcelWatcherExclusions(root, candidates)).resolves.toEqual([]);
   });
 
   it("returns nothing for a root that does not exist", async () => {

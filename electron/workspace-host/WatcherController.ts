@@ -1,5 +1,5 @@
 import { GitFileWatcher } from "../utils/gitFileWatcher.js";
-import type { InotifyLimit } from "../../shared/types/workspace-host.js";
+import type { InotifyLimit, WorktreeWatchExclusions } from "../../shared/types/workspace-host.js";
 import { invalidateGitStatusCache } from "../utils/git.js";
 import { MutableDisposable, toDisposable, type IDisposable } from "../utils/lifecycle.js";
 
@@ -114,6 +114,12 @@ export interface WatcherControllerHost {
    * file-search cache invalidates on (#13595).
    */
   onPathMembershipChanged?(): void;
+  /**
+   * What the recursive watcher keeps out of its stream changed; read it back
+   * through `watchExclusions`. Lets the host publish it so a surface showing an
+   * excluded path polls it instead of waiting for a tick (#18350).
+   */
+  onWatchExclusionsChanged?(): void;
 }
 
 /**
@@ -139,6 +145,11 @@ export class WatcherController {
    * itself.
    */
   private pendingArm: { watcher: GitFileWatcher; mode: WatcherMode } | null = null;
+  /** The last exclusions a watcher reported, and which watcher it was. */
+  private watchExclusionsRecord: {
+    watcher: GitFileWatcher;
+    exclusions: WorktreeWatchExclusions;
+  } | null = null;
   /**
    * The live watcher, kept alongside the disposable so its debounce policy can
    * be retimed **in place**. Rebuilding it through `update()` would dispose and
@@ -275,6 +286,8 @@ export class WatcherController {
       onWorktreeFilesChanged: (affectedDirs, pathMembershipChanged) =>
         this.handleWorktreeFilesChanged(affectedDirs, pathMembershipChanged),
       onPathMembershipChanged: () => this.handlePathMembershipChanged(),
+      onWatchExclusionsChanged: (exclusions) =>
+        this.handleWatchExclusionsChanged(watcher, exclusions),
       watchWorktree: mode === "recursive",
       ...this.debouncePolicy(),
       worktreeQuietWindowMs: WATCHER_WORKTREE_QUIET_WINDOW_MS,
@@ -742,6 +755,29 @@ export class WatcherController {
   ): void {
     if (this.disposed || !this.host.isRunning) return;
     this.host.onWorktreeFilesChanged?.(affectedDirs, pathMembershipChanged);
+  }
+
+  /**
+   * Directories the current recursive watcher leaves out, or `undefined` while
+   * no recursive watcher is current. Keyed to the watcher that reported them,
+   * so a rotation or a downgrade to git-only drops them without a teardown hook
+   * on every path that replaces the watcher.
+   */
+  get watchExclusions(): WorktreeWatchExclusions | undefined {
+    const record = this.watchExclusionsRecord;
+    if (record === null || this.gitWatcherMode !== "recursive") return undefined;
+    const current =
+      record.watcher === this.armedWatcher || record.watcher === this.pendingArm?.watcher;
+    return current ? record.exclusions : undefined;
+  }
+
+  private handleWatchExclusionsChanged(
+    watcher: GitFileWatcher,
+    exclusions: WorktreeWatchExclusions
+  ): void {
+    if (this.disposed || !this.host.isRunning) return;
+    this.watchExclusionsRecord = { watcher, exclusions };
+    this.host.onWatchExclusionsChanged?.();
   }
 
   /** Same gate as the raw-filesystem signal, for the same reason. */

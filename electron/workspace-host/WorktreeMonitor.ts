@@ -593,6 +593,7 @@ export class WorktreeMonitor {
       onWorktreeFilesChanged: (affectedDirs, pathMembershipChanged) =>
         monitor.handleWorktreeFilesChanged(affectedDirs, pathMembershipChanged),
       onPathMembershipChanged: () => monitor.handlePathMembershipChanged(),
+      onWatchExclusionsChanged: () => monitor.handleWatchExclusionsChanged(),
     };
     this.watcherController = new WatcherController(watcherHost);
 
@@ -791,6 +792,9 @@ export class WorktreeMonitor {
       },
       get gitStatusWaitingForDownload() {
         return monitor.statusDownloadGate === "held";
+      },
+      get watchExclusions() {
+        return monitor.watcherController.watchExclusions;
       },
       get hasRemote() {
         return monitor._hasRemote;
@@ -2820,6 +2824,11 @@ export class WorktreeMonitor {
    */
   private handlePathMembershipChanged(): void {
     this.stampPathMembershipChange();
+    if (this._hasInitialStatus) this.emitUpdate();
+  }
+
+  /** Published on its own: no status pass follows a re-arm to carry it. */
+  private handleWatchExclusionsChanged(): void {
     if (this._hasInitialStatus) this.emitUpdate();
   }
 

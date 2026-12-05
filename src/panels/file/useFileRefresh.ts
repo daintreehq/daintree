@@ -25,7 +25,6 @@ export function useFileRefresh({
   relativeFilePath,
   viewMode,
   changeTick,
-  worktreeChangeTick,
   gitChangeTick,
   changedDirs,
   loadState,
@@ -45,7 +44,6 @@ export function useFileRefresh({
   relativeFilePath: string;
   viewMode: FileViewMode;
   changeTick: number | undefined;
-  worktreeChangeTick: number | undefined;
   gitChangeTick: number | undefined;
   changedDirs: WorktreeChangedDirs | undefined;
   loadState: LoadState;
@@ -133,8 +131,10 @@ export function useFileRefresh({
   const fileChangeCount = useFileChangeCount(
     changeTick,
     useMemo(
-      () => ({ tick: worktreeChangeTick, gitTick: gitChangeTick, changedDirs }),
-      [worktreeChangeTick, gitChangeTick, changedDirs]
+      // The combined tick: a poll tick for a file under a watch exclusion
+      // (#18350) describes no directories and must not be scoped away.
+      () => ({ tick: changeTick, gitTick: gitChangeTick, changedDirs }),
+      [changeTick, gitChangeTick, changedDirs]
     ),
     relativeFilePath || null,
     canonicalFilePath !== null &&

@@ -76,6 +76,7 @@ import {
   type FileEntryLike,
 } from "./fileBrowserTree";
 import { useWorkspaceRootPath } from "./useWorkspaceRootPath";
+import { isListingWatchExcluded, isWatchExcluded } from "@/lib/worktreeWatchExclusions";
 import { FileBrowserViewOptions } from "./FileBrowserViewOptions";
 import { FileBrowserHiddenStrip } from "./FileBrowserHiddenStrip";
 
@@ -411,6 +412,17 @@ export function FileBrowserPane({
 
   const stableExpandedPaths = useMemo(() => expandedPaths ?? EMPTY_PATHS, [expandedPaths]);
 
+  // Directories the worktree's watcher leaves out because git ignores them
+  // (#18350). A write there raises no tick, so what this pane shows of them is
+  // polled below instead.
+  const watchExclusions = useWorktreeStore(
+    useCallback(
+      (state) =>
+        sourceWorktreeId ? state.worktrees.get(sourceWorktreeId)?.watchExclusions : undefined,
+      [sourceWorktreeId]
+    )
+  );
+
   // What a workspace-rooted panel watches, in the order that decides who
   // survives the hook's per-sample cap.
   //
@@ -422,8 +434,24 @@ export function FileBrowserPane({
   // see it, and it is what the viewer beside the tree is showing. Expanded
   // directories fill the rest; a collapsed subtree isn't rendered and is re-read
   // from scratch when it reopens.
+  //
+  // A worktree source polls only what its watcher cannot hear: the selected
+  // file under an exclusion, and the listings an exclusion can change unheard.
   const watchedPaths = useMemo(() => {
-    if (!basePath || isWorktreeSource) return EMPTY_PATHS;
+    if (!basePath) return EMPTY_PATHS;
+    if (isWorktreeSource) {
+      if (!watchExclusions) return EMPTY_PATHS;
+      const selectedFile =
+        selectedPath !== null && isWatchExcluded(selectedPath, watchExclusions)
+          ? [join(basePath, selectedPath)]
+          : [];
+      const listings = [rootPath, ...stableExpandedPaths]
+        .filter((dir) => isListingWatchExcluded(dir, watchExclusions))
+        .map((dir) => join(basePath, dir));
+      return selectedFile.length + listings.length === 0
+        ? EMPTY_PATHS
+        : [...selectedFile, ...listings];
+    }
     const treeRoot = join(basePath, rootPath);
     const selectedFile = selectedPath === null ? [] : [join(basePath, selectedPath)];
     return [
@@ -431,19 +459,20 @@ export function FileBrowserPane({
       ...selectedFile,
       ...stableExpandedPaths.map((relative) => join(basePath, relative)),
     ];
-  }, [basePath, isWorktreeSource, rootPath, selectedPath, stableExpandedPaths]);
+  }, [basePath, isWorktreeSource, rootPath, selectedPath, stableExpandedPaths, watchExclusions]);
 
   // Polled from main rather than watched: a scratch or worktree-less project has
   // no workspace host to hang a watcher on, and the poll is its own reconcile
   // (#11590).
-  const externalChangeTick = useExternalChangeTick(
-    basePath,
-    watchedPaths,
-    Boolean(basePath) && !isWorktreeSource
-  );
+  const externalChangeTick = useExternalChangeTick(basePath, watchedPaths, Boolean(basePath));
 
   // One tick contract for `useFileBrowserTree`, whichever side supplied it.
-  const changeTick = worktreeChangeTick ?? externalChangeTick;
+  // Both are wall-clock stamps, so the newer one is the change to act on; a
+  // poll tick carries no directory scope, so the tree re-reads everything.
+  const changeTick =
+    worktreeChangeTick === undefined || externalChangeTick === undefined
+      ? (worktreeChangeTick ?? externalChangeTick)
+      : Math.max(worktreeChangeTick, externalChangeTick);
 
   // The directories behind the latest raw-filesystem tick (#12244). Handed over
   // whole rather than pre-judged against `changeTick`: the record carries the

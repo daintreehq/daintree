@@ -2,6 +2,7 @@ import type { WorktreeSnapshot, WorktreeEventVersion } from "@shared/types";
 import type { IssueProvenance } from "@shared/types/ipc/worktree";
 import { issueNumberBelongsToLinkedPr } from "@shared/utils/worktreeIssueProjection";
 import { mergeIntentEqual } from "@shared/utils/prMergeIntent";
+import { sameWatchExclusions } from "@/lib/worktreeWatchExclusions";
 
 /**
  * How long a `worktree-removed` tombstone suppresses a late `worktree-update`
@@ -332,6 +333,7 @@ export function snapshotsEqual(a: WorktreeSnapshot, b: WorktreeSnapshot): boolea
     a.gitStatusUnanswered?.reason === b.gitStatusUnanswered?.reason &&
     a.gitStatusUnanswered?.since === b.gitStatusUnanswered?.since &&
     a.gitStatusWaitingForDownload === b.gitStatusWaitingForDownload &&
+    sameWatchExclusions(a.watchExclusions, b.watchExclusions) &&
     a.hasRemote === b.hasRemote &&
     a.isFetchInFlight === b.isFetchInFlight &&
     a.matchedForgeProviderId === b.matchedForgeProviderId &&
