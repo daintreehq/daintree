@@ -1246,9 +1246,7 @@ describe("HostServer disconnecting one Shell", () => {
     const seen: HostSessionContext[] = [];
     const expired: Array<{ clientId: string; cause: string }> = [];
     server.onSession((ctx) => seen.push(ctx));
-    server.onSessionExpired((info) =>
-      expired.push({ clientId: info.clientId, cause: info.cause })
-    );
+    server.onSessionExpired((info) => expired.push({ clientId: info.clientId, cause: info.cause }));
     const target = startClient(server);
     const other = startClient(server, {
       client: { clientId: "client-b", clientName: "studio-02", platform: "darwin" },
