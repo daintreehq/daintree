@@ -255,11 +255,13 @@ export class LinkClient {
   /** The next dial asks the host for everything again: a person's Retry. */
   private dialFresh = false;
   /**
-   * A person here asked to reconnect, so every dial until a session is up asks
-   * a host that disconnected this launch to let it back in. Never set by an
-   * automatic dial, a nudge, or an assistant's bring-back.
+   * A person here asked to reconnect (its number, 0 for none): the next HELLO
+   * asks a host that disconnected this launch to let it back in. Spent by the
+   * first one the host answers, so an old ask can't undo a later Disconnect.
+   * Never set by an automatic dial, a nudge, or an assistant's bring-back.
    */
-  private reconnectAsked = false;
+  private reconnectAsk = 0;
+  private reconnectAsks = 0;
   private connection: LinkTransportConnection | null = null;
   private current: LinkSession | null = null;
   private sessionId: string | null = null;
@@ -355,7 +357,7 @@ export class LinkClient {
   start(options: { reconnect?: boolean } = {}): void {
     if (this.running) return;
     this.running = true;
-    if (options.reconnect === true) this.reconnectAsked = true;
+    if (options.reconnect === true) this.reconnectAsk = ++this.reconnectAsks;
     void this.connect();
   }
 
@@ -367,9 +369,9 @@ export class LinkClient {
    */
   retryNow(options: { restart?: boolean; reconnect?: boolean } = {}): void {
     if (!this.running || this.state.status === "connected") return;
-    // Kept until a session is up, so a dial this one replaces, or one that
-    // fails before its HELLO, doesn't take the person's ask with it.
-    if (options.reconnect === true) this.reconnectAsked = true;
+    // Kept until a HELLO carrying it is answered, so a dial this one replaces,
+    // or one that fails before its HELLO, doesn't take the person's ask with it.
+    if (options.reconnect === true) this.reconnectAsk = ++this.reconnectAsks;
     if (this.attemptAbort) {
       if (options.restart !== true) return;
       // The next generation below makes it stale: it lets go of what it opened.
@@ -425,7 +427,7 @@ export class LinkClient {
 
   async stop(): Promise<void> {
     this.running = false;
-    this.reconnectAsked = false;
+    this.reconnectAsk = 0;
     this.generation++;
     this.clearRetry();
     this.attemptAbort?.abort();
@@ -464,7 +466,6 @@ export class LinkClient {
     this.attemptAbort = abort;
     let fresh = this.dialFresh;
     this.dialFresh = false;
-    const reconnect = this.reconnectAsked;
 
     // At most twice: a connection opened from what earlier links learned gets
     // one fresh dial, in this same attempt, when its handshake fails in a way
@@ -519,8 +520,16 @@ export class LinkClient {
       // Past the transport, the signal reaches nothing: end the session the handshake waits on.
       const abandon = () => this.endAttempt(session, connection);
       abort.signal.addEventListener("abort", abandon, { once: true });
-      const outcome = await this.handshake(session, connection.token, reconnect);
+      // Read as the HELLO goes, so an ask made while the transport opened rides on it.
+      const ask = this.reconnectAsk;
+      const outcome = await this.handshake(session, connection.token, ask !== 0);
       abort.signal.removeEventListener("abort", abandon);
+      // Spent once the host got past its token and build checks to the
+      // disconnect gate (let in, or full), unless asked again since.
+      const heard =
+        outcome.kind === "welcome" ||
+        (outcome.kind === "reject" && outcome.reject.reason === "busy");
+      if (ask !== 0 && heard && this.reconnectAsk === ask) this.reconnectAsk = 0;
       const refresh =
         !fresh && connection.remembered === true && staleKnowledgeMayExplain(outcome, session);
       // Held through the fresh dial, so a retryNow can't start another attempt beside it.
@@ -718,8 +727,6 @@ export class LinkClient {
       });
       return;
     }
-    // Let back in, or never kept out: the ask is answered.
-    this.reconnectAsked = false;
     const previousSessionId = this.sessionId;
     const hostRestarted =
       !welcome.resumed &&

@@ -266,7 +266,7 @@ describe("HostChip reconnecting cloud machines (#18313)", () => {
     const all = reconnectAll(menu)!;
     expect(all.textContent).toBe("Reconnect lease-box");
     fireEvent.click(all);
-    expect(connect.mock.calls).toEqual([[{ hostId: "lease-box" }]]);
+    expect(connect.mock.calls).toEqual([[{ hostId: "lease-box", reconnect: true }]]);
     expect(machines.start).not.toHaveBeenCalled();
     expect(machines.confirmStart).not.toHaveBeenCalled();
     expect(switchWindowHost).not.toHaveBeenCalled();

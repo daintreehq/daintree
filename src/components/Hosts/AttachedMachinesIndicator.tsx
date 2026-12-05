@@ -197,16 +197,23 @@ export function disconnectConsequence(
 
 /**
  * The machine a Disconnect names, told apart by when it connected wherever
- * another launch here shares its name: both rows read the same otherwise.
+ * another launch here shares its name, and by its place among them (oldest
+ * first) when that is the same minute too: both rows read the same otherwise.
  */
 export function disconnectTarget(
   client: AttachedClientInfo,
   clients: readonly AttachedClientInfo[]
 ): string {
-  const shared = clients.some(
-    (other) => other.clientId !== client.clientId && other.clientName === client.clientName
+  const namesakes = clients
+    .filter((other) => other.clientName === client.clientName)
+    .sort((a, b) => a.connectedAt - b.connectedAt || a.clientId.localeCompare(b.clientId));
+  if (namesakes.length < 2) return client.clientName;
+  const when = connectedAt(client).toLowerCase();
+  const sameMinute = namesakes.some(
+    (other) => other.clientId !== client.clientId && connectedAt(other).toLowerCase() === when
   );
-  return shared ? `${client.clientName} (${connectedAt(client).toLowerCase()})` : client.clientName;
+  const place = namesakes.findIndex((other) => other.clientId === client.clientId) + 1;
+  return `${client.clientName} (${when}${sameMinute ? `, #${place}` : ""})`;
 }
 
 /**

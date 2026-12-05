@@ -7,7 +7,11 @@ import type { HostModeEvent, HostModeStatus } from "@shared/types/ipc/hostMode";
 const supported = vi.hoisted(() => ({ value: true }));
 vi.mock("@/lib/remoteHosts", () => ({ isRemoteHostSupported: () => supported.value }));
 
-import { AttachedMachinesIndicator, disconnectConsequence } from "../AttachedMachinesIndicator";
+import {
+  AttachedMachinesIndicator,
+  disconnectConsequence,
+  disconnectTarget,
+} from "../AttachedMachinesIndicator";
 import {
   _resetDriveLeaseBannerForTesting,
   seedDriveLeaseView,
@@ -230,6 +234,17 @@ describe("AttachedMachinesIndicator", () => {
     fireEvent.click(items[1]!);
     fireEvent.click(await screen.findByRole("button", { name: "Disconnect machine" }));
     await waitFor(() => expect(disconnectClient).toHaveBeenCalledWith({ clientId: "id-b" }));
+  });
+
+  it("numbers same-name launches that connected in the same minute", () => {
+    const at = Date.UTC(2026, 0, 1, 9, 5, 10);
+    const a = { ...machine("studio"), clientId: "id-a", connectedAt: at };
+    const b = { ...machine("studio"), clientId: "id-b", connectedAt: at + 20_000 };
+    const other = machine("laptop");
+    const roster = [b, a, other];
+    expect(disconnectTarget(a, roster)).toMatch(/^studio \(connected at .+, #1\)$/);
+    expect(disconnectTarget(b, roster)).toMatch(/^studio \(connected at .+, #2\)$/);
+    expect(disconnectTarget(other, roster)).toBe("laptop");
   });
 
   it("keeps the confirm open, unremounted, when the last machine leaves under it", async () => {

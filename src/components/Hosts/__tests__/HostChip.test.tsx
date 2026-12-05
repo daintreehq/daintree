@@ -507,7 +507,7 @@ describe("HostChip reconnecting hosts in place (#18313)", () => {
     const all = within(menu).getByTestId("host-chip-reconnect-all");
     expect(all.textContent).toBe("Reconnect studio-01");
     fireEvent.click(all);
-    expect(connect.mock.calls).toEqual([[{ hostId: "h1" }]]);
+    expect(connect.mock.calls).toEqual([[{ hostId: "h1", reconnect: true }]]);
   });
 
   it("names the one host it would reconnect", async () => {
@@ -518,7 +518,7 @@ describe("HostChip reconnecting hosts in place (#18313)", () => {
     // One host needs no list of one.
     expect(within(menu).queryByTestId("host-chip-reconnect-one")).toBeNull();
     fireEvent.click(all);
-    expect(connect.mock.calls).toEqual([[{ hostId: "h2" }]]);
+    expect(connect.mock.calls).toEqual([[{ hostId: "h2", reconnect: true }]]);
   });
 
   it("reconnects the window's own host in place when its link is down", async () => {
@@ -527,7 +527,7 @@ describe("HostChip reconnecting hosts in place (#18313)", () => {
       await renderWithHosts([down("h1", "studio-01", unreachable), host("h2", "studio-02")]);
       const menu = await openMenu();
       fireEvent.click(within(menu).getByTestId("host-chip-reconnect-all"));
-      expect(connect.mock.calls).toEqual([[{ hostId: "h1" }]]);
+      expect(connect.mock.calls).toEqual([[{ hostId: "h1", reconnect: true }]]);
       expect(row(menu, "h1").textContent).toContain("Connecting…");
       expect(switchWindowHost).not.toHaveBeenCalled();
     } finally {
@@ -597,7 +597,7 @@ describe("HostChip reconnecting hosts in place (#18313)", () => {
     const menu = await openMenu();
     const item = await openReconnectSubmenu(menu, "h2");
     fireEvent.click(item);
-    expect(connect.mock.calls).toEqual([[{ hostId: "h2" }]]);
+    expect(connect.mock.calls).toEqual([[{ hostId: "h2", reconnect: true }]]);
     expect(switchWindowHost).not.toHaveBeenCalled();
     // It stays listed while it dials, saying so, and can't be asked again meanwhile.
     const again = reconnectItem("h2")!;
@@ -637,7 +637,7 @@ describe("HostChip reconnecting hosts in place (#18313)", () => {
       "Reconnect 2 hosts"
     );
     fireEvent.click(await openReconnectSubmenu(menu, "h2"));
-    expect(connect.mock.calls).toEqual([[{ hostId: "h2" }]]);
+    expect(connect.mock.calls).toEqual([[{ hostId: "h2", reconnect: true }]]);
     expect(reconnectItem("h2")?.textContent).toContain("Connecting…");
     expect(reconnectItem("h1")).not.toBeNull();
   });

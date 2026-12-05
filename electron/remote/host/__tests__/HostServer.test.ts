@@ -1348,6 +1348,57 @@ describe("HostServer disconnecting one Shell", () => {
     again.socket.destroy();
   });
 
+  it("spends a person's ask on the HELLO the host answers, so it can't undo a later Disconnect", async () => {
+    const server = await startServer({ maxSessions: 1 });
+    const seen: HostSessionContext[] = [];
+    server.onSession((ctx) => seen.push(ctx));
+    const direct = createDirectTransport({ discoveryPath: location.discoveryPath });
+    let opens = 0;
+    let gate: Promise<void> = Promise.resolve();
+    let openGate = () => {};
+    const transport: LinkTransport = {
+      ...direct,
+      open: async (...args) => {
+        opens++;
+        await gate;
+        return direct.open(...args);
+      },
+    };
+    const client = startClient(server, { transport });
+    await waitFor(() => client.getState().status === "connected");
+    server.disconnectClient("client-a");
+    await waitFor(() => client.getState().status === "unreachable");
+
+    // The host is full when the person reconnects: the ask is heard (and lifts
+    // the block) but no session comes of it.
+    const other = await rawHello(server.token, "c2");
+    await waitFor(() => seen.length === 2);
+    const before = opens;
+    client.retryNow({ restart: true, reconnect: true });
+    await waitFor(() => {
+      const state = client.getState();
+      return opens > before && state.status === "unreachable" && state.blocker === undefined;
+    });
+    gate = new Promise((resolve) => (openGate = resolve));
+
+    // The same launch gets in another way, and the host disconnects it again.
+    other.socket.destroy();
+    const alias = await rawHello(server.token, "client-a");
+    await waitFor(() => seen.length === 3);
+    expect(server.disconnectClient("client-a")).toBe(true);
+    await closedSocket(alias.socket);
+
+    // The Shell's next automatic dial no longer carries the old ask.
+    const held = opens;
+    openGate();
+    await waitFor(() => opens > held);
+    await waitFor(() => {
+      const state = client.getState();
+      return state.status === "unreachable" && state.blocker?.kind === "host-disconnected";
+    });
+    expect(seen).toHaveLength(3);
+  });
+
   it("keeps a person's ask to reconnect through a dial that fails before its HELLO", async () => {
     const server = await startServer();
     const direct = createDirectTransport({ discoveryPath: location.discoveryPath });
