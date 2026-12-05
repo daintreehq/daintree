@@ -695,7 +695,18 @@ describe("GitHubListItem", () => {
     };
     const { container } = render(<GitHubListItem item={issueWithMany} type="issue" />);
     const slot = screen.getByLabelText(`Assigned to ${logins.join(", ")}`);
-    expect(slot.querySelectorAll("img")).toHaveLength(3);
+    const images = Array.from(slot.querySelectorAll("img"));
+    expect(images.map((img) => new URL(img.getAttribute("src")!).pathname)).toEqual([
+      "/carol.png",
+      "/bob.png",
+      "/alice.png",
+    ]);
+    // Every face but the rightmost is cut where its neighbour overlaps it.
+    expect(Array.from(slot.children).map((face) => face.className.includes("mask-image"))).toEqual([
+      true,
+      true,
+      false,
+    ]);
     expect(container.querySelector('[data-rail-slot="count"]')!.textContent).toBe("+2");
   });
 

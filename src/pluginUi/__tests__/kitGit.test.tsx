@@ -1152,7 +1152,8 @@ describe("round 1 design fixes", () => {
     const slot = screen.getByRole("img", { name: "Assigned to ada, grace, linus" });
     // Three faces and no count, the lead rightmost so it keeps its column.
     expect(slot.textContent).toBe("LGA");
-    expect(slot.querySelectorAll("[data-avatar-strut]")).toHaveLength(3);
+    const faces = [...slot.querySelectorAll("[data-avatar-strut]")];
+    expect(faces.map((face) => face.className.includes("mask-image"))).toEqual([true, true, false]);
   });
 
   it("collapses assignees past three faces into a count, naming everyone", () => {

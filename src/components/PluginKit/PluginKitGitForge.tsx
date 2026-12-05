@@ -405,7 +405,7 @@ function ForgeRow({ props, extra }: { props: PluginForgeRowBaseProps; extra: For
                     <span className={cn("flex items-center", ASSIGNEE_STACK_OVERLAP)}>
                       {faces.map((p, index) => (
                         <KitAvatar
-                          key={`${index}:${p.name}`}
+                          key={`${faces.length - 1 - index}:${p.name}`}
                           name={p.name}
                           src={p.avatarUrl}
                           size="xs"

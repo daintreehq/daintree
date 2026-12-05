@@ -558,7 +558,7 @@ export function GitHubListItem({
                   >
                     {assigneeFaces.map((assignee, index) => (
                       <Avatar
-                        key={`${index}:${assignee.login}`}
+                        key={assignee.login}
                         src={avatarUrlAtSize(assignee.avatarUrl, 32)}
                         name={assignee.login}
                         size="xs"
