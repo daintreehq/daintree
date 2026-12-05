@@ -4017,10 +4017,10 @@ describe("GitFileWatcher", () => {
         calls[0].resolve();
         await flushParcelWatcherCallbacks();
 
-        let subscriptionsAtRelease = -1;
-        calls[0].subscription.unsubscribe.mockImplementation(async () => {
-          subscriptionsAtRelease = calls.length;
-        });
+        let release!: () => void;
+        calls[0].subscription.unsubscribe.mockImplementation(
+          () => new Promise<void>((resolve) => (release = resolve))
+        );
 
         // A pure addition: nothing is uncovered, but the gap still is.
         vi.mocked(listIgnoredDirectories).mockResolvedValue([".tmp", "artifacts"]);
@@ -4028,9 +4028,12 @@ describe("GitFileWatcher", () => {
         await vi.advanceTimersByTimeAsync(20_000);
         await flushParcelWatcherCallbacks();
 
-        // Parcel caches the directory tree per root: the old subscription had
-        // to let go of it before the replacement read a fresh one.
-        expect(subscriptionsAtRelease).toBe(1);
+        // Parcel caches the directory tree per root: the old subscription has
+        // to let go of it before the replacement reads a fresh one.
+        expect(calls[0].subscription.unsubscribe).toHaveBeenCalledTimes(1);
+        expect(calls).toHaveLength(1);
+        release();
+        await flushParcelWatcherCallbacks();
         expect(calls).toHaveLength(2);
         onWorktreeFilesChanged.mockClear();
         calls[1].resolve();
@@ -4150,10 +4153,10 @@ describe("GitFileWatcher", () => {
         calls[1].reject(new Error("FSEventStreamStart failed"));
         await flushParcelWatcherCallbacks();
 
-        // Spaced like any rediscovery, not hammered.
-        await vi.advanceTimersByTimeAsync(5_000);
+        // Spaced 15 s from the last discovery (at 2 s), not hammered.
+        await vi.advanceTimersByTimeAsync(10_000);
         expect(calls).toHaveLength(2);
-        await vi.advanceTimersByTimeAsync(15_000);
+        await vi.advanceTimersByTimeAsync(10_000);
         await flushParcelWatcherCallbacks();
         expect(calls).toHaveLength(3);
         expect(ignoreOf(calls[2].options)).toEqual([WORKTREE_IGNORE_PATTERN, ".git"]);

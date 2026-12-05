@@ -16,6 +16,8 @@ describe("tickMayTouchFile", () => {
 
   it("re-reads when a poll moved, whatever the burst names (#18350)", () => {
     expect(tickMayTouchFile(scopedTo(["src"], 150), 100, undefined, ".tmp/a.log", 140)).toBe(true);
+    // Any move counts, even one a clock correction sent backwards.
+    expect(tickMayTouchFile(scopedTo(["src"], 130), 100, undefined, ".tmp/a.log", 140)).toBe(true);
     expect(tickMayTouchFile(scopedTo(["src"], 150), 100, undefined, ".tmp/a.log", 150)).toBe(false);
   });
 });

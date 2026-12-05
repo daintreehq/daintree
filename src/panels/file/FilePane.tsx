@@ -560,8 +560,11 @@ export function FilePane({
   const [editorTick, setEditorTick] = useState({ source: anyChangeTick, tick: changeTick });
   let editorChangeTick = editorTick.tick;
   if (!Object.is(editorTick.source, anyChangeTick)) {
+    // The raw tick, unless polling is on or it would repeat a stepped value.
     editorChangeTick =
-      pollTick === undefined ? changeTick : Math.max(changeTick ?? 0, editorTick.tick ?? 0) + 1;
+      pollTick === undefined && changeTick !== editorTick.tick
+        ? changeTick
+        : Math.max(changeTick ?? 0, editorTick.tick ?? 0) + 1;
     setEditorTick({ source: anyChangeTick, tick: editorChangeTick });
   }
 

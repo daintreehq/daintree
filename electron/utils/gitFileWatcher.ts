@@ -1007,8 +1007,9 @@ export class GitFileWatcher {
     // Writes in the gap, in a directory that was unheard until now, or still
     // buffered inside the released stream are unknown.
     this.handleWorktreeChange(null);
-    // A rule edited in the gap reached neither stream.
-    if (releaseFirst) this.scheduleIgnorePlanRefresh();
+    // A rule edited in the gap reached neither stream, and one delivered while
+    // that unknown burst is pending is folded into it unread.
+    this.scheduleIgnorePlanRefresh();
   }
 
   /**
