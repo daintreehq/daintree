@@ -131,8 +131,8 @@ export function useFileRefresh({
   // open pane re-reads on all of them. A failed read keeps taking every tick —
   // that is how one that raced a half-written file recovers. Markdown is no
   // exception: its embedded images watch their own directories.
-  // Moves whenever either tick does; both only ever grow.
-  const anyTick = pollTick === undefined ? changeTick : (changeTick ?? 0) + pollTick;
+  // Moves whenever either tick does.
+  const anyTick = pollTick === undefined ? changeTick : `${changeTick ?? ""}:${pollTick}`;
   const fileChangeCount = useFileChangeCount(
     anyTick,
     useMemo(

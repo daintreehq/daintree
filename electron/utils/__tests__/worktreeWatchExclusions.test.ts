@@ -178,6 +178,15 @@ describe("hasFreeHotSlot", () => {
     const mixed = { excludedDirs: ["c", "b", "node_modules"], promotableDirs: ["a", "d"] };
     expect(hasFreeHotSlot("/repo", mixed)).toBe(true);
   });
+
+  it("stops at what history can remember, even with slots to spare", () => {
+    vi.mocked(parcelExclusionSlots).mockReturnValue(64);
+    const hot = Array.from({ length: 8 }, (_, index) => `hot${index}`);
+    for (const dir of hot) promoteHotDirectory("/repo", dir);
+    expect(
+      hasFreeHotSlot("/repo", { excludedDirs: [...hot, "node_modules"], promotableDirs: ["x"] })
+    ).toBe(false);
+  });
 });
 
 describe("ignorePlanExpandsCoverage", () => {

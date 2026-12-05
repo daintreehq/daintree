@@ -914,6 +914,11 @@ export class GitFileWatcher {
         error: (error as Error)?.message ?? String(error),
       });
     } finally {
+      // A refresh that failed or skipped applying its plan must not end the
+      // periodic reconcile that may have started it.
+      if (!this.disposed && this.ignorePlanReconcileTimer === null) {
+        this.armIgnorePlanReconcile(this.ignorePlan);
+      }
       if (this.ignorePlanController === controller) {
         this.ignorePlanController = null;
         if (this.ignorePlanRefreshQueued) {
@@ -952,7 +957,15 @@ export class GitFileWatcher {
       if (this.subscriptionToken) this.subscriptionToken.retired = true;
       this.subscriptionToken = null;
       this.worktreeSubscription = null;
-      await previous.unsubscribe().catch(() => {});
+      try {
+        await previous.unsubscribe();
+      } catch (error) {
+        // Parcel can throw before letting go of the cached tree, and a
+        // replacement built on it would watch nothing it just uncovered.
+        if (this.disposed || signal.aborted) return;
+        this.handleWorktreeWatcherError(error, "startup");
+        return;
+      }
       if (this.disposed || signal.aborted) return;
     }
     let sub: { unsubscribe(): Promise<void> };
@@ -991,11 +1004,11 @@ export class GitFileWatcher {
     this.worktreeSubscription = sub;
     if (!releaseFirst) previous.unsubscribe().catch(() => {});
     this.applyIgnorePlan(plan);
-    // Writes in the gap, or in a directory that was unheard until now, are
-    // unknown.
-    if (releaseFirst || ignorePlanExpandsCoverage(previousPlan, plan)) {
-      this.handleWorktreeChange(null);
-    }
+    // Writes in the gap, in a directory that was unheard until now, or still
+    // buffered inside the released stream are unknown.
+    this.handleWorktreeChange(null);
+    // A rule edited in the gap reached neither stream.
+    if (releaseFirst) this.scheduleIgnorePlanRefresh();
   }
 
   /**

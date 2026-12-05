@@ -4017,6 +4017,11 @@ describe("GitFileWatcher", () => {
         calls[0].resolve();
         await flushParcelWatcherCallbacks();
 
+        let subscriptionsAtRelease = -1;
+        calls[0].subscription.unsubscribe.mockImplementation(async () => {
+          subscriptionsAtRelease = calls.length;
+        });
+
         // A pure addition: nothing is uncovered, but the gap still is.
         vi.mocked(listIgnoredDirectories).mockResolvedValue([".tmp", "artifacts"]);
         fireEvents(calls[0].callback, [{ type: "update", path: at(".gitignore") }]);
@@ -4025,7 +4030,7 @@ describe("GitFileWatcher", () => {
 
         // Parcel caches the directory tree per root: the old subscription had
         // to let go of it before the replacement read a fresh one.
-        expect(calls[0].subscription.unsubscribe).toHaveBeenCalledTimes(1);
+        expect(subscriptionsAtRelease).toBe(1);
         expect(calls).toHaveLength(2);
         onWorktreeFilesChanged.mockClear();
         calls[1].resolve();
@@ -4033,6 +4038,37 @@ describe("GitFileWatcher", () => {
         await vi.advanceTimersByTimeAsync(150);
         expect(onWorktreeFilesChanged).toHaveBeenCalledWith(null, true);
 
+        // And a rule edited in the gap reached neither stream, so it asks again.
+        await vi.advanceTimersByTimeAsync(20_000);
+        await flushParcelWatcherCallbacks();
+        expect(listIgnoredDirectories).toHaveBeenCalledTimes(3);
+
+        gitWatcher.dispose();
+        await flushParcelWatcherCallbacks();
+      } finally {
+        restore();
+      }
+    });
+
+    it("fails the watcher rather than re-arm over a Linux stream that wouldn't release", async () => {
+      const restore = onPlatform("linux");
+      try {
+        vi.mocked(listIgnoredDirectories).mockResolvedValue([".tmp"]);
+        const calls = recordSubscriptions();
+        const onWatcherFailed = vi.fn();
+        const gitWatcher = startWatcher({ onWatcherFailed });
+        await gitWatcher.start();
+        calls[0].resolve();
+        await flushParcelWatcherCallbacks();
+        calls[0].subscription.unsubscribe.mockRejectedValue(new Error("Unable to remove watcher"));
+
+        vi.mocked(listIgnoredDirectories).mockResolvedValue([]);
+        fireEvents(calls[0].callback, [{ type: "update", path: at(".gitignore") }]);
+        await vi.advanceTimersByTimeAsync(20_000);
+        await flushParcelWatcherCallbacks();
+
+        expect(onWatcherFailed).toHaveBeenCalledTimes(1);
+        expect(calls).toHaveLength(1);
         gitWatcher.dispose();
         await flushParcelWatcherCallbacks();
       } finally {
@@ -4087,7 +4123,7 @@ describe("GitFileWatcher", () => {
         expect(calls[0].subscription.unsubscribe).not.toHaveBeenCalled();
         expect(onWatchExclusionsChanged).toHaveBeenLastCalledWith({ dirs: [".tmp"] });
         // Only an addition was lost, which costs events, not coverage: no retry.
-        await vi.advanceTimersByTimeAsync(20_000);
+        await vi.advanceTimersByTimeAsync(60_000);
         expect(calls).toHaveLength(2);
         gitWatcher.dispose();
         await flushParcelWatcherCallbacks();
@@ -4113,7 +4149,10 @@ describe("GitFileWatcher", () => {
         calls[1].reject(new Error("FSEventStreamStart failed"));
         await flushParcelWatcherCallbacks();
 
-        await vi.advanceTimersByTimeAsync(20_000);
+        // Spaced like any rediscovery, not hammered.
+        await vi.advanceTimersByTimeAsync(5_000);
+        expect(calls).toHaveLength(2);
+        await vi.advanceTimersByTimeAsync(15_000);
         await flushParcelWatcherCallbacks();
         expect(calls).toHaveLength(3);
         expect(ignoreOf(calls[2].options)).toEqual([WORKTREE_IGNORE_PATTERN, ".git"]);
@@ -4170,6 +4209,22 @@ describe("GitFileWatcher", () => {
 
       await vi.advanceTimersByTimeAsync(5 * 60_000 + 3_000);
       expect(listIgnoredDirectories).toHaveBeenCalledTimes(1);
+      gitWatcher.dispose();
+      await flushParcelWatcherCallbacks();
+    });
+
+    it("names a new ignored directory within the debounce after arming", async () => {
+      const calls = recordSubscriptions();
+      const gitWatcher = startWatcher();
+      await gitWatcher.start();
+      calls[0].resolve();
+      await flushParcelWatcherCallbacks();
+
+      // The arm's own discovery doesn't start the 15 s spacing.
+      fireEvents(calls[0].callback, [{ type: "update", path: at(".gitignore") }]);
+      await vi.advanceTimersByTimeAsync(3_000);
+      await flushParcelWatcherCallbacks();
+      expect(listIgnoredDirectories).toHaveBeenCalledTimes(2);
       gitWatcher.dispose();
       await flushParcelWatcherCallbacks();
     });

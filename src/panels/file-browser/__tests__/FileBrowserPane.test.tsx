@@ -1908,6 +1908,17 @@ describe("promoted workspace-rooted browser (#11489)", () => {
     expect(treeArgs.pollTick).toBe(900);
   });
 
+  it("keeps the worktree tick even when the poll's stamp is older", () => {
+    worktreeTicks.fs = 950;
+    mockPanel.browserWorkspaceRooted = false;
+    worktreeMock.watchExclusions = { dirs: [".tmp"] };
+    externalChangeTickMock.mockReturnValue(900);
+    renderPane({ worktreeId: "wt-1" });
+
+    expect(treeArgs.changeTick).toBe(950);
+    expect(treeArgs.pollTick).toBe(900);
+  });
+
   it("polls a selected folder that holds an exclusion, but not a watched file", () => {
     mockPanel.browserWorkspaceRooted = false;
     worktreeMock.watchExclusions = { dirs: ["packages/app/node_modules"] };

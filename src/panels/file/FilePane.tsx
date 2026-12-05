@@ -552,9 +552,8 @@ export function FilePane({
   // directories, and the two stamps come from different clocks.
   const changeTick = worktreeChangeTick ?? externalChangeTick;
   const pollTick = diffWorktreePath ? externalChangeTick : undefined;
-  // For consumers that only compare identity. Both inputs only ever grow, so
-  // the sum moves whenever either does.
-  const anyChangeTick = pollTick === undefined ? changeTick : (changeTick ?? 0) + pollTick;
+  // For consumers that only compare identity: moves whenever either does.
+  const anyChangeTick = pollTick === undefined ? changeTick : `${changeTick ?? ""}:${pollTick}`;
 
   const markdownViewerRef = useRef<MarkdownViewerHandle>(null);
   const codeViewerRef = useRef<CodeViewerHandle>(null);

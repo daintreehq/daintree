@@ -128,7 +128,9 @@ export function hasFreeHotSlot(worktreePath: string, plan: WorktreeIgnorePlan): 
   const excludedHot = getHotDirectories(worktreePath).filter((dir) =>
     plan.excludedDirs.includes(dir)
   );
-  return excludedHot.length < parcelExclusionSlots();
+  // Bounded by what history can hold too: past that, a newcomer would evict a
+  // remembered directory, which would then fall back into the stream.
+  return excludedHot.length < Math.min(parcelExclusionSlots(), MAX_HOT_DIRECTORIES);
 }
 
 /** Remember `dir` as busy in `worktreePath`, ahead of anything learnt earlier. */
