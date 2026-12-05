@@ -532,12 +532,6 @@ export class LinkClient {
       const ask = this.reconnectAsk;
       const outcome = await this.handshake(session, connection.token, ask !== 0);
       abort.signal.removeEventListener("abort", abandon);
-      // Spent by any HELLO the host may have taken to its disconnect gate,
-      // answered or not: kept only past a refusal from before it. Never
-      // replayed into a block made later. Unless asked again since.
-      const refusedBeforeGate =
-        outcome.kind === "reject" && PRE_GATE_REFUSALS.has(outcome.reject.reason);
-      if (ask !== 0 && !refusedBeforeGate && this.reconnectAsk === ask) this.reconnectAsk = 0;
       // Turned away for a Disconnect by a HELLO sent before the person asked
       // to come back: their ask goes in another at once, rather than parking.
       const reask =
@@ -549,6 +543,16 @@ export class LinkClient {
         !fresh &&
         connection.remembered === true &&
         staleKnowledgeMayExplain(outcome, session);
+      // Spent by any HELLO the host may have taken to its disconnect gate,
+      // answered or not, so it is never replayed into a block made later.
+      // Kept past a refusal from before the gate, for the fresh dial of a
+      // connection that stale knowledge may have sent nowhere, and when asked
+      // again since.
+      const refusedBeforeGate =
+        outcome.kind === "reject" && PRE_GATE_REFUSALS.has(outcome.reject.reason);
+      if (ask !== 0 && !refusedBeforeGate && !refresh && this.reconnectAsk === ask) {
+        this.reconnectAsk = 0;
+      }
       // Held through the fresh dial, so a retryNow can't start another attempt beside it.
       if (!refresh && !reask && this.attemptAbort === abort) this.attemptAbort = null;
       if (stale()) {
