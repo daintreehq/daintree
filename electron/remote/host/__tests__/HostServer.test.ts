@@ -1399,6 +1399,45 @@ describe("HostServer disconnecting one Shell", () => {
     expect(seen).toHaveLength(3);
   });
 
+  it("dials again with a person's ask made while a HELLO without it was on its way", async () => {
+    const server = await startServer();
+    const seen: HostSessionContext[] = [];
+    server.onSession((ctx) => seen.push(ctx));
+    const direct = createDirectTransport({ discoveryPath: location.discoveryPath });
+    let askOnNextHello = false;
+    const shell: { client?: LinkClient } = {};
+    const transport: LinkTransport = {
+      ...direct,
+      open: async (...args) => {
+        const connection = await direct.open(...args);
+        if (askOnNextHello) {
+          askOnNextHello = false;
+          const write = connection.socket.write.bind(connection.socket);
+          let first = true;
+          connection.socket.write = ((...writeArgs: Parameters<typeof write>) => {
+            const written = write(...writeArgs);
+            if (first) {
+              first = false;
+              // The HELLO is out without the ask; the person asks just after.
+              shell.client?.retryNow({ reconnect: true });
+            }
+            return written;
+          }) as typeof connection.socket.write;
+        }
+        return connection;
+      },
+    };
+    const client = startClient(server, { transport });
+    shell.client = client;
+    await waitFor(() => client.getState().status === "connected");
+    server.disconnectClient("client-a");
+    await waitFor(() => client.getState().status === "unreachable");
+    askOnNextHello = true;
+    client.retryNow();
+    await waitFor(() => client.getState().status === "connected");
+    expect(seen).toHaveLength(2);
+  });
+
   it("keeps a person's ask to reconnect through a dial that fails before its HELLO", async () => {
     const server = await startServer();
     const direct = createDirectTransport({ discoveryPath: location.discoveryPath });

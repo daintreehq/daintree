@@ -240,6 +240,14 @@ type HandshakeOutcome =
  * no word from the host (nothing listens on that socket any more). A host
  * that answered otherwise (busy, shutting down, another build) said so itself.
  */
+/** The host's refusals from before its disconnect gate: a HELLO refused so never reached it. */
+const PRE_GATE_REFUSALS: ReadonlySet<string> = new Set([
+  "shutting-down",
+  "unauthorized",
+  "version-mismatch",
+  "protocol",
+]);
+
 function staleKnowledgeMayExplain(outcome: HandshakeOutcome, session: LinkSession): boolean {
   if (outcome.kind === "reject") return outcome.reject.reason === "unauthorized";
   return outcome.kind === "closed" && session.closedWith?.by !== "remote";
@@ -524,16 +532,25 @@ export class LinkClient {
       const ask = this.reconnectAsk;
       const outcome = await this.handshake(session, connection.token, ask !== 0);
       abort.signal.removeEventListener("abort", abandon);
-      // Spent once the host got past its token and build checks to the
-      // disconnect gate (let in, or full), unless asked again since.
-      const heard =
-        outcome.kind === "welcome" ||
-        (outcome.kind === "reject" && outcome.reject.reason === "busy");
-      if (ask !== 0 && heard && this.reconnectAsk === ask) this.reconnectAsk = 0;
+      // Spent by any HELLO the host may have taken to its disconnect gate,
+      // answered or not: kept only past a refusal from before it. Never
+      // replayed into a block made later. Unless asked again since.
+      const refusedBeforeGate =
+        outcome.kind === "reject" && PRE_GATE_REFUSALS.has(outcome.reject.reason);
+      if (ask !== 0 && !refusedBeforeGate && this.reconnectAsk === ask) this.reconnectAsk = 0;
+      // Turned away for a Disconnect by a HELLO sent before the person asked
+      // to come back: their ask goes in another at once, rather than parking.
+      const reask =
+        disconnectedByHost(session.closedWith) &&
+        this.reconnectAsk !== 0 &&
+        this.reconnectAsk !== ask;
       const refresh =
-        !fresh && connection.remembered === true && staleKnowledgeMayExplain(outcome, session);
+        !reask &&
+        !fresh &&
+        connection.remembered === true &&
+        staleKnowledgeMayExplain(outcome, session);
       // Held through the fresh dial, so a retryNow can't start another attempt beside it.
-      if (!refresh && this.attemptAbort === abort) this.attemptAbort = null;
+      if (!refresh && !reask && this.attemptAbort === abort) this.attemptAbort = null;
       if (stale()) {
         this.endAttempt(session, connection);
         await this.release(connection);
@@ -564,6 +581,7 @@ export class LinkClient {
       await this.release(connection);
       // Another attempt (a retryNow while this one was releasing) owns the link now.
       if (stale()) return;
+      if (reask) continue;
       if (refresh) {
         logger.debug("Dialling the remote host afresh: what the last link learned didn't hold", {
           hostId: this.options.hostId ?? null,
