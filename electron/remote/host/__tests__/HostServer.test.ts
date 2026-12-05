@@ -1240,6 +1240,105 @@ describe("HostServer session resume", () => {
   });
 });
 
+describe("HostServer disconnecting one Shell", () => {
+  it("ends that Shell's sessions, leaves the others, and the Shell stops retrying", async () => {
+    const server = await startServer({ resumeGraceMs: 60_000 });
+    const seen: HostSessionContext[] = [];
+    const expired: Array<{ clientId: string; cause: string }> = [];
+    server.onSession((ctx) => seen.push(ctx));
+    server.onSessionExpired((info) =>
+      expired.push({ clientId: info.clientId, cause: info.cause })
+    );
+    const target = startClient(server);
+    const other = startClient(server, {
+      client: { clientId: "client-b", clientName: "studio-02", platform: "darwin" },
+    });
+    await waitFor(() => target.getState().status === "connected");
+    await waitFor(() => other.getState().status === "connected");
+
+    expect(server.disconnectClient("client-a")).toBe(true);
+    await waitFor(() => target.getState().status === "unreachable");
+    const state = target.getState() as Extract<LinkClientState, { status: "unreachable" }>;
+    expect(state.retryAt).toBeNull();
+    expect(state.blocker).toEqual({ kind: "host-disconnected" });
+    expect(expired).toEqual([{ clientId: "client-a", cause: "host-disconnected" }]);
+    // Well past the backoff: nothing dials again on its own.
+    await new Promise((r) => setTimeout(r, 120));
+    expect(seen.filter((ctx) => ctx.client.clientId === "client-a")).toHaveLength(1);
+    expect(other.getState().status).toBe("connected");
+    expect(server.sessions.map((ctx) => ctx.client.clientId)).toEqual(["client-b"]);
+    // Nothing left of it to end.
+    expect(server.disconnectClient("client-a")).toBe(false);
+  });
+
+  it("ends a session it holds for resume at once, rather than waiting out the grace", async () => {
+    const server = await startServer({ resumeGraceMs: 60_000 });
+    const seen: HostSessionContext[] = [];
+    const detached: string[] = [];
+    const expired: Array<{ sessionId: string; cause: string }> = [];
+    server.onSession((ctx) => seen.push(ctx));
+    server.onSessionDetached((info) => detached.push(info.sessionId));
+    server.onSessionExpired((info) =>
+      expired.push({ sessionId: info.sessionId, cause: info.cause })
+    );
+    const client = startClient(server, { backoff: { initialMs: 5_000, maxMs: 5_000, jitter: 0 } });
+    await waitFor(() => seen.length === 1);
+    const sessionId = seen[0]!.sessionId;
+    (seen[0]!.session as unknown as { socket: net.Socket }).socket.destroy();
+    await waitFor(() => detached.includes(sessionId));
+    expect(expired).toEqual([]);
+    expect(server.disconnectClient("client-a")).toBe(true);
+    expect(expired).toEqual([{ sessionId, cause: "host-disconnected" }]);
+    void client;
+  });
+
+  it("turns away its automatic HELLOs and lets it back in when a person there reconnects", async () => {
+    const server = await startServer();
+    const seen: HostSessionContext[] = [];
+    server.onSession((ctx) => seen.push(ctx));
+    const client = startClient(server);
+    await waitFor(() => client.getState().status === "connected");
+    server.disconnectClient("client-a");
+    await waitFor(() => client.getState().status === "unreachable");
+
+    // A Shell that never heard the GOODBYE (or predates it) is told again at the handshake.
+    const raw = await rawHello(server.token, "client-a");
+    await waitFor(() =>
+      raw.frames.some((frame) => frameToMessage(frame)?.kind === ControlKind.GOODBYE)
+    );
+    const said = raw.frames
+      .map((frame) => frameToMessage(frame))
+      .find((m) => m?.kind === ControlKind.GOODBYE)!.body as { reason: string };
+    expect(said.reason).toBe("disconnected by host");
+    raw.socket.destroy();
+    // An automatic nudge is turned away the same way.
+    client.retryNow();
+    await waitFor(() => client.getState().status === "unreachable");
+    expect(seen).toHaveLength(1);
+
+    // A person's Retry asks to come back, and is let in.
+    client.retryNow({ restart: true });
+    await waitFor(() => client.getState().status === "connected");
+    expect(seen).toHaveLength(2);
+    // Let in for good: a later automatic dial isn't turned away.
+    const again = await rawHello(server.token, "client-a");
+    await waitFor(() =>
+      again.frames.some((frame) => frameToMessage(frame)?.kind === ControlKind.WELCOME)
+    );
+    again.socket.destroy();
+  });
+
+  it("answers false for a Shell it has no session for, and turns nobody away", async () => {
+    const server = await startServer();
+    expect(server.disconnectClient("nobody")).toBe(false);
+    const raw = await rawHello(server.token, "nobody");
+    await waitFor(() =>
+      raw.frames.some((frame) => frameToMessage(frame)?.kind === ControlKind.WELCOME)
+    );
+    raw.socket.destroy();
+  });
+});
+
 describe("HostServer and a Shell that gives up on a resume handshake (#15877)", () => {
   /** A connected Shell loses its link, and its redial, asking to resume, reaches a stalled host. */
   async function resumeIntoAStall(options: { stalledDialGivesUpAfterMs?: number } = {}) {

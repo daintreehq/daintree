@@ -407,6 +407,22 @@ describe("HostConnectionBanner", () => {
     expect(screen.getByRole("status").textContent).not.toContain("ssh");
   });
 
+  it("says the host disconnected this machine, and reconnects only when asked", () => {
+    seed({
+      status: "unreachable",
+      lastSeenAt: null,
+      detail: "disconnected by host",
+      stoppedRetrying: true,
+      blocker: { kind: "host-disconnected" },
+    });
+    render(<HostConnectionBanner />);
+    expect(screen.getByText("studio-01 disconnected this machine")).toBeTruthy();
+    expect(screen.getByRole("status").textContent).not.toContain("Couldn't connect");
+    expect(connect).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Reconnect" }));
+    expect(connect).toHaveBeenCalledWith({ hostId: "studio-01", restart: true });
+  });
+
   it("says which build is behind and offers updating that side", () => {
     seed({
       status: "version-mismatch",

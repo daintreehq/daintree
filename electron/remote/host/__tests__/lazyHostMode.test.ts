@@ -35,6 +35,7 @@ function fakeService() {
     stopListening: vi.fn(async () => {}),
     refreshStartAtLogin: vi.fn(async () => {}),
     getAttachedClients: vi.fn(() => realStatus().attachedClients),
+    disconnectClient: vi.fn((_clientId: string) => true),
     getStatus: vi.fn(async () => realStatus("getStatus")),
     setEnabled: vi.fn(async (_payload: SetHostModePayload) => realStatus("setEnabled")),
     enableFromSetup: vi.fn(async () => realStatus("enableFromSetup")),
