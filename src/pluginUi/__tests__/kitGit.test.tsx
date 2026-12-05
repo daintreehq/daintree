@@ -1133,7 +1133,7 @@ describe("round 1 design fixes", () => {
     expect(screen.getByTestId("link").textContent).toBe("src/a.ts");
   });
 
-  it("marks the selected row current, and draws one assignee with a count", () => {
+  it("marks the selected row current, and draws every assignee's face up to the cap", () => {
     render(
       withTooltips(
         createElement(kit.IssueRow, {
@@ -1150,7 +1150,68 @@ describe("round 1 design fixes", () => {
       "true"
     );
     const slot = screen.getByRole("img", { name: "Assigned to ada, grace, linus" });
-    expect(slot.textContent).toContain("+2");
+    // Three faces and no count, the lead rightmost so it keeps its column.
+    expect(slot.textContent).toBe("LGA");
+    expect(slot.querySelectorAll("[data-avatar-strut]")).toHaveLength(3);
+  });
+
+  it("collapses assignees past three faces into a count, naming everyone", () => {
+    render(
+      withTooltips(
+        createElement(kit.IssueRow, {
+          number: 4,
+          title: "Crowded",
+          state: "open",
+          assignees: [
+            { name: "ada" },
+            { name: "grace" },
+            { name: "linus" },
+            { name: "ken" },
+            { name: "barbara" },
+          ],
+        })
+      )
+    );
+    const slot = screen.getByRole("img", {
+      name: "Assigned to ada, grace, linus, ken, barbara",
+    });
+    expect(slot.textContent).toBe("+2LGA");
+    const faces = slot.querySelectorAll("[data-avatar-strut]");
+    expect(faces).toHaveLength(3);
+    // Every face but the rightmost is cut where its neighbour overlaps it.
+    const cut = [...faces].map((face) => face.className.includes("mask-image"));
+    expect(cut).toEqual([true, true, false]);
+  });
+
+  it("draws a lone assignee as one uncut face, and no slot without assignees", () => {
+    render(
+      withTooltips(
+        createElement(
+          "div",
+          null,
+          createElement(kit.IssueRow, {
+            number: 5,
+            title: "Solo",
+            state: "open",
+            assignees: [{ name: "ada" }],
+            "data-testid": "solo",
+          }),
+          createElement(kit.IssueRow, {
+            number: 6,
+            title: "Nobody",
+            state: "open",
+            assignees: [],
+            "data-testid": "nobody",
+          })
+        )
+      )
+    );
+    const slot = screen.getByRole("img", { name: "Assigned to ada" });
+    expect(slot.textContent).toBe("A");
+    const faces = slot.querySelectorAll("[data-avatar-strut]");
+    expect(faces).toHaveLength(1);
+    expect(faces[0]!.className.includes("mask-image")).toBe(false);
+    expect(screen.getByTestId("nobody").querySelector('[data-rail-slot="assignee"]')).toBeNull();
   });
 });
 

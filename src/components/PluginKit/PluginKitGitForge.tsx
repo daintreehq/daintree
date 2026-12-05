@@ -74,6 +74,19 @@ import { useRovingRows, roveFocus, roveKeyDown } from "./kitRovingRows";
 
 const FORGE_STATES = ["open", "closed", "merged", "draft"] as const;
 
+// The row's assignee stack: up to three faces, then a count, so the rail keeps
+// one bounded width however many people are on the issue.
+const ASSIGNEE_FACES = 3;
+
+// Each face but the rightmost gives up a crescent where its right-hand
+// neighbour sits: 16px discs overlapping by 6px put that neighbour's centre
+// 18px from this disc's left edge, and the cut is 1.5px wider than it. A mask,
+// not a ring in the surface colour: the row's fill changes on hover and
+// selection, which no one ring colour matches, and forced colors drops
+// box-shadow rings outright, whereas a mask shows whatever is behind.
+const ASSIGNEE_CUTOUT =
+  "[mask-image:radial-gradient(circle_at_18px_50%,transparent_9.5px,black_10px)]";
+
 interface ForgeStateLook {
   Glyph: typeof CircleDot;
   tone: string;
@@ -304,7 +317,11 @@ function ForgeRow({ props, extra }: { props: PluginForgeRowBaseProps; extra: For
   const href = safeDetailsUrl(str(url));
   const person = readPerson(author);
   const people = readPeople(assignees);
-  const [lead, ...others] = people;
+  // The lead sits rightmost and holds one column down the list; the others
+  // stack leftwards from it, so the DOM runs right to left.
+  const faces = people.slice(0, ASSIGNEE_FACES).reverse();
+  const unshown = people.length - faces.length;
+  const assignedTo = `Assigned to ${people.map((p) => p.name).join(", ")}`;
   const tags = readLabels(labels);
   const comments = count(commentCount) ?? 0;
   const age = toTimestamp(updatedAt);
@@ -377,30 +394,41 @@ function ForgeRow({ props, extra }: { props: PluginForgeRowBaseProps; extra: For
                 )}
               </span>
             ) : null}
-            {lead ? (
-              // The github row's assignee slot: a count of the rest to the
-              // left, so the one avatar holds a single column down the list.
+            {faces.length > 0 ? (
+              // The github row's assignee slot: an overlapping stack of faces
+              // with any count past the cap to its left.
               <Tooltip>
                 <TooltipTrigger asChild>
                   <span
                     data-rail-slot="assignee"
                     role="img"
-                    aria-label={`Assigned to ${people.map((p) => p.name).join(", ")}`}
+                    aria-label={assignedTo}
                     className="flex shrink-0 items-center gap-1.5"
                   >
-                    {others.length > 0 ? (
+                    {unshown > 0 ? (
                       <span
                         aria-hidden="true"
                         className="text-3xs text-text-secondary tabular-nums"
                       >
-                        +{others.length}
+                        +{unshown}
                       </span>
                     ) : null}
-                    <KitAvatar name={lead.name} src={lead.avatarUrl} size="xs" decorative />
+                    <span className="flex items-center -space-x-1.5">
+                      {faces.map((p, index) => (
+                        <KitAvatar
+                          key={`${index}:${p.name}`}
+                          name={p.name}
+                          src={p.avatarUrl}
+                          size="xs"
+                          decorative
+                          className={index < faces.length - 1 ? ASSIGNEE_CUTOUT : undefined}
+                        />
+                      ))}
+                    </span>
                   </span>
                 </TooltipTrigger>
                 <TooltipContent side="bottom" className={overlayZ}>
-                  {`Assigned to ${people.map((p) => p.name).join(", ")}`}
+                  {assignedTo}
                 </TooltipContent>
               </Tooltip>
             ) : null}
