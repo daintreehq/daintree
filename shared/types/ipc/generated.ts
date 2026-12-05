@@ -2807,6 +2807,10 @@ export interface GeneratedIpcInvokeMap {
     args: [payload: import("./hostMetrics.js").HostFleetSubmitPayload];
     result: void;
   };
+  "host-mode:disconnect-client": {
+    args: [__0: import("./hostMode.js").DisconnectHostClientPayload];
+    result: boolean;
+  };
   "host-mode:get-status": {
     args: [];
     result: import("./hostMode.js").HostModeStatus;

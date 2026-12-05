@@ -1858,6 +1858,7 @@ export const CHANNELS = {
   HOST_MODE_GET_STATUS: "host-mode:get-status",
   HOST_MODE_SET_ENABLED: "host-mode:set-enabled",
   HOST_MODE_RUN_KEYCHAIN_PREFLIGHT: "host-mode:run-keychain-preflight",
+  HOST_MODE_DISCONNECT_CLIENT: "host-mode:disconnect-client",
   HOST_MODE_EVENT: "host-mode:event",
   DEVICE_ANSWER_GET_STATUS: "device-answer:get-status",
   DEVICE_ANSWER_SET_ENABLED: "device-answer:set-enabled",

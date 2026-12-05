@@ -24,6 +24,12 @@ export function parkedLinkError(
         userMessage: `WSL couldn't find ${subject}. Restore it under that name, then try again.`,
       });
     }
+    case "host-disconnected":
+      return new AppError({
+        code: "HOST_CONNECTION_UNUSABLE",
+        message: `${hostName} disconnected this machine`,
+        userMessage: `${hostName} disconnected this machine. Reconnect to it to use it again.`,
+      });
     case "unusable": {
       const said = sentence(blocker.message);
       if (said) {

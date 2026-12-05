@@ -62,6 +62,8 @@ export function createLazyHostMode(deps: LazyHostModeDeps): HostMode {
         : Promise.resolve(),
     refreshStartAtLogin: () => ensure().then((s) => s?.refreshStartAtLogin()),
     getAttachedClients: () => service?.getAttachedClients() ?? [],
+    // Nothing is attached before the service loads, so there is nobody to disconnect.
+    disconnectClient: (clientId) => service?.disconnectClient(clientId) ?? false,
     getStatus: () =>
       service !== null || loading !== null || deps.readSettings().enabled
         ? ensure().then((s) => s?.getStatus() ?? idleStatus())

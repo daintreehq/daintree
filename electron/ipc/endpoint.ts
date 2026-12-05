@@ -93,7 +93,8 @@ export type RemoteSessionExpiryCause =
   | "grace-expired"
   | "session-cap"
   | "session-replaced"
-  | "host-shutdown";
+  | "host-shutdown"
+  | "host-disconnected";
 
 /** Why a remote view's endpoint closed: the Shell closed it, or its session expired. */
 export type RemoteEndpointCloseCause = "client-closed" | RemoteSessionExpiryCause;

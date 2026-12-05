@@ -70,6 +70,7 @@ export const HelloSchema = z.object({
   resumeSessionId: id.nullable(),
   resumeSecret: z.string().max(256).nullable().optional(),
   messageFragments: z.boolean().optional(),
+  reconnect: z.literal(true).optional().catch(undefined),
 });
 
 const WelcomeSchema = z.object({

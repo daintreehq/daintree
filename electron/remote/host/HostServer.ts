@@ -8,7 +8,12 @@ import {
   type HostHandshakeInfo,
   type HostPreviousEnd,
 } from "../../../shared/types/remoteHosts.js";
-import { ControlKind, type HelloMessage, type LinkClientInfo } from "../link/messages.js";
+import {
+  ControlKind,
+  HOST_DISCONNECTED_REASON,
+  type HelloMessage,
+  type LinkClientInfo,
+} from "../link/messages.js";
 import { Lane } from "../link/frames.js";
 import { LinkSession, type LinkCloseInfo, type LinkSessionOptions } from "../link/session.js";
 import { assertSocketPathFits, type HostSocketLocation } from "./hostSocketPath.js";
@@ -158,6 +163,14 @@ export class HostServer {
   private readonly resumable = new Map<string, Resumable>();
   /** Attached sessions whose Shell proved itself on a newer one: ended as soon as they park. */
   private readonly superseded = new Set<string>();
+  /** Attached sessions this host is disconnecting: ended as soon as they park. */
+  private readonly disconnecting = new Set<string>();
+  /**
+   * Shell launches a person here disconnected. Turned away until a person
+   * there asks to reconnect, or until this server closes: a launch's id is
+   * new each run, so the set only holds launches that are still running.
+   */
+  private readonly disconnected = new Set<string>();
   private readonly pendingHandshakes = new Set<LinkSession>();
   /**
    * Each session's resume secret, handed out only in its WELCOME, and the one
@@ -355,6 +368,8 @@ export class HostServer {
     }
     for (const ctx of [...this.live.values()]) ctx.session.close("shutting-down");
     this.live.clear();
+    this.disconnecting.clear();
+    this.disconnected.clear();
     for (const entry of this.resumable.values()) clearTimeout(entry.timer);
     this.resumable.clear();
     this.resumeSecrets.clear();
@@ -499,6 +514,16 @@ export class HostServer {
       this.logRefused(hello, "protocol", { detail: "reserved client id" });
       session.reject({ reason: "protocol", handshake: null, detail: null });
       return;
+    }
+    if (this.disconnected.has(clientId)) {
+      if (hello.reconnect !== true) {
+        // A GOODBYE, not a REJECT: older Shells read only the REJECT reasons
+        // they know, and this one says the same as the live link was told.
+        this.logRefused(hello, "disconnected");
+        session.close(HOST_DISCONNECTED_REASON);
+        return;
+      }
+      this.disconnected.delete(clientId);
     }
     let sessionId: string | null = null;
     const resumeId = hello.resumeSessionId;
@@ -678,9 +703,11 @@ export class HostServer {
       ? "protocol-error"
       : close.by === "remote"
         ? "goodbye"
-        : this.superseded.delete(sessionId)
-          ? "session-replaced"
-          : null;
+        : this.disconnecting.delete(sessionId)
+          ? "host-disconnected"
+          : this.superseded.delete(sessionId)
+            ? "session-replaced"
+            : null;
     if (deliberate) {
       this.expire(
         { sessionId, clientId, cause: deliberate, reason: close.reason, by: close.by },
@@ -742,6 +769,38 @@ export class HostServer {
       { sessionId, clientId: parked.clientId, cause: "session-replaced" },
       parked.clientName
     );
+    return true;
+  }
+
+  /**
+   * A person on this host disconnected one Shell launch: every session it
+   * has, attached or parked, ends now, and it is turned away until a person
+   * there asks to reconnect. Answers whether it had any session to end.
+   */
+  disconnectClient(clientId: string): boolean {
+    const attached = [...this.live.values()].filter((ctx) => ctx.client.clientId === clientId);
+    const parked = [...this.resumable.values()].filter((entry) => entry.clientId === clientId);
+    if (attached.length === 0 && parked.length === 0) return false;
+    this.disconnected.add(clientId);
+    logger.info("Disconnecting a remote Shell", {
+      clientId,
+      attached: attached.length,
+      parked: parked.length,
+    });
+    for (const ctx of attached) {
+      this.superseded.delete(ctx.sessionId);
+      this.disconnecting.add(ctx.sessionId);
+      // Parks synchronously on close, which ends it at once as host-disconnected.
+      ctx.session.close(HOST_DISCONNECTED_REASON);
+    }
+    for (const entry of parked) {
+      clearTimeout(entry.timer);
+      this.resumable.delete(entry.sessionId);
+      this.expire(
+        { sessionId: entry.sessionId, clientId, cause: "host-disconnected" },
+        entry.clientName
+      );
+    }
     return true;
   }
 

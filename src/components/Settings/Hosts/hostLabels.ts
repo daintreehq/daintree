@@ -82,6 +82,7 @@ export function stagedUpdateLabel(staged: StagedHostUpdate): string {
 function parkedLead(blocker: HostConnectionBlocker | undefined): string | null {
   if (blocker?.kind === "wsl-distro-missing") return `WSL couldn't find ${blocker.distro}`;
   if (blocker?.kind === "unusable") return withoutStop(blocker.message) || null;
+  if (blocker?.kind === "host-disconnected") return "Disconnected by the host";
   return null;
 }
 

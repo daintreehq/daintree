@@ -363,6 +363,7 @@ const LinkEventSchema = z.discriminatedUnion("kind", [
         "session-cap",
         "session-replaced",
         "host-shutdown",
+        "host-disconnected",
       ]),
       reason: historyText.nullable(),
     })
@@ -371,7 +372,14 @@ const LinkEventSchema = z.discriminatedUnion("kind", [
     .object({
       ...seen,
       kind: z.literal("refused"),
-      reason: z.enum(["unauthorized", "version-mismatch", "protocol", "busy", "shutting-down"]),
+      reason: z.enum([
+        "unauthorized",
+        "version-mismatch",
+        "protocol",
+        "busy",
+        "shutting-down",
+        "disconnected",
+      ]),
       detail: historyText.nullable(),
       count: count.min(1),
       lastAt: epochMs,

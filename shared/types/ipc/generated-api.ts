@@ -1158,6 +1158,9 @@ export interface GeneratedElectronAPI {
     ): Promise<IpcInvokeMap["host-metrics:submit-fleet"]["result"]>;
   };
   hostMode: {
+    disconnectClient(
+      ...args: IpcInvokeMap["host-mode:disconnect-client"]["args"]
+    ): Promise<IpcInvokeMap["host-mode:disconnect-client"]["result"]>;
     getStatus(
       ...args: IpcInvokeMap["host-mode:get-status"]["args"]
     ): Promise<IpcInvokeMap["host-mode:get-status"]["result"]>;

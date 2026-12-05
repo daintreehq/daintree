@@ -14,6 +14,11 @@ export const hostModeClient = {
     return window.electron.hostMode.runKeychainPreflight();
   },
 
+  /** Whether the machine had a session here to end; false when it was already gone. */
+  disconnectClient: (clientId: string): Promise<boolean> => {
+    return window.electron.hostMode.disconnectClient({ clientId });
+  },
+
   onEvent: (callback: (event: HostModeEvent) => void): (() => void) => {
     return window.electron.hostMode.onEvent(callback);
   },

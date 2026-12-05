@@ -240,6 +240,15 @@ export class HostModeService {
     return this.listener?.isListening() === true ? this.listener.attachedClients() : [];
   }
 
+  /**
+   * Disconnect one attached machine, leaving hosting on for everyone else. Its
+   * sessions ending reach the status push through the listener's own change.
+   */
+  disconnectClient(clientId: string): boolean {
+    if (this.disposed || this.listener?.isListening() !== true) return false;
+    return this.listener.disconnectClient(clientId);
+  }
+
   getStatus(): Promise<HostModeStatus> {
     return this.observe().then(() => this.snapshot());
   }
