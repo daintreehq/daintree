@@ -649,6 +649,32 @@ describe("terminalClient MessagePort data routing", () => {
       expect(received).toEqual([["abcd", 4, "host"]]);
     });
 
+    it("replays a buffered batch as one entry, cut at its grant edges", async () => {
+      const port = acquirePort();
+      const acks = collectAcks(port);
+      port.postMessage({
+        type: "data",
+        id: "term-early",
+        data: "abcd",
+        bytes: 4,
+        streamEnd: 4,
+        answered: [2, 4],
+      });
+      await later(50);
+
+      expect(acks).toEqual([
+        { type: "ack", id: "term-early", bytes: 4, settled: [2, 4], returned: [2, 4] },
+      ]);
+      const received: Received[] = [];
+      terminalClient.onData("term-early", (data, streamEnd, grant) =>
+        received.push([text(data), streamEnd, grant])
+      );
+      expect(received).toEqual([
+        ["ab", 2, "withheld"],
+        ["cd", 4, "host"],
+      ]);
+    });
+
     it("keeps every run's ack when a callback acks synchronously", async () => {
       const port = acquirePort();
       const acks = collectAcks(port);
@@ -682,25 +708,35 @@ describe("terminalClient MessagePort data routing", () => {
       ]);
     });
 
-    it("hands back what a trashed pane was granted and never parsed", async () => {
+    it("lets a trashed pane settle what it still parses, and hand back the rest", async () => {
       const port = acquirePort();
       const acks = collectAcks(port);
       terminalClient.onData("term-1", () => {});
       port.postMessage({
         type: "data",
         id: "term-1",
-        data: "abcd",
-        bytes: 4,
-        streamEnd: 4,
-        answered: [0, 4],
+        data: "abcdefgh",
+        bytes: 8,
+        streamEnd: 8,
+        answered: [0, 8],
       });
       await later(50);
 
       void terminalClient.trash("term-1");
       await later(50);
+      expect(acks).toEqual([]);
+
+      // Its queued write parses, then the pane is torn down.
+      terminalClient.acknowledgePortData("term-1", 0, 1, undefined, {
+        range: { start: 0, end: 4 },
+        returned: [],
+      });
+      terminalClient.discardPortAcks("term-1");
+      await later(50);
 
       expect(acks).toEqual([
-        { type: "ack", id: "term-1", bytes: 0, settled: [0, 4], returned: [0, 4] },
+        { type: "ack", id: "term-1", bytes: 0, settled: [0, 4] },
+        { type: "ack", id: "term-1", bytes: 0, settled: [4, 8], returned: [4, 8] },
       ]);
     });
 

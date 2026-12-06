@@ -122,7 +122,11 @@ export interface HostContext {
   sendEvent: (event: PtyHostEvent) => void;
   getPauseCoordinator: (id: string) => PtyPauseCoordinator | undefined;
   getOrCreatePauseCoordinator: (id: string) => PtyPauseCoordinator | undefined;
-  disconnectWindow: (windowId: number, reason: string) => void;
+  disconnectWindow: (
+    windowId: number,
+    reason: string,
+    options?: { rendererGone?: boolean }
+  ) => void;
   disconnectTerminalWorkerPort: (windowId: number, terminalId: string, reason: string) => void;
   recomputeActivityTiers: (nextProjectId: string | null) => void;
   tryReplayAndResume: (id: string) => void;

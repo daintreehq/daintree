@@ -432,6 +432,8 @@ export function createConnectionHandlers(ctx: HostContext): HandlerMap {
               data: batchDataToString(batch.data),
               portRecoveryWebContentsId: rendererConnections.get(windowId)?.holderWebContentsId,
               streamEnd: batch.streamEnd,
+              // An engaged worker is granted nothing, so the host answers it (#18367).
+              hostAnswers: true,
             });
           }
           disconnectTerminalWorkerPort(windowId, terminalId, "postMessage-error");
@@ -536,7 +538,11 @@ export function createConnectionHandlers(ctx: HostContext): HandlerMap {
     },
 
     "disconnect-port": (msg) => {
-      disconnectWindow(msg.windowId, "explicit-disconnect");
+      disconnectWindow(
+        msg.windowId,
+        "explicit-disconnect",
+        msg.rendererGone === true ? { rendererGone: true } : undefined
+      );
     },
 
     // FUTURE_SAB: This handler is unreachable in production — the only caller

@@ -689,7 +689,11 @@ function disconnectTerminalWorkerPort(windowId: number, terminalId: string, reas
 }
 
 /** Disconnect a window's renderer port and clean up its resources */
-function disconnectWindow(windowId: number, reason: string): void {
+function disconnectWindow(
+  windowId: number,
+  reason: string,
+  options?: { rendererGone?: boolean }
+): void {
   // Dedicated worker-ingest ports die with the window connection — routing
   // for them is meaningless once the window port is gone, and a leaked
   // producer port queues unboundedly (#6283). Runs before the early return:
@@ -723,14 +727,16 @@ function disconnectWindow(windowId: number, reason: string): void {
   // restore snapshot is the recovery path). dispose() below discards the
   // chunks without any bookkeeping of its own. Where this window's view was
   // granted them, it never will answer them, so the host does (#18367). What
-  // was posted stays the view's: it parses what reached it after its port goes.
+  // was posted stays the view's, as it parses what reached it after its port
+  // goes, unless its renderer died with it.
   for (const { id, bytes, answered } of conn.batcher.getPendingByteSnapshot()) {
     dropAccumulator.droppedBytes += bytes;
     dropAccumulator.dataLossCount += 1;
     recordTerminalDrop(id, bytes);
     if (answered) ptyManager.settleReplies(id, conn.replyOwner, [], answered);
   }
-  ptyManager.settleReplyOwner(conn.replyOwner);
+  if (options?.rendererGone) ptyManager.returnReplyOwner(conn.replyOwner);
+  else ptyManager.settleReplyOwner(conn.replyOwner);
   // Dispose batcher (drops buffered data — port is closing)
   conn.batcher.dispose();
   // Snapshot the paused set BEFORE resumeAll: resumeAll clears the manager's

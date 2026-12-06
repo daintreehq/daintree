@@ -1050,6 +1050,11 @@ export class TerminalProcess {
     this.replyOwnership.settleOwner(owner);
   }
 
+  /** `owner`'s renderer died: the host answers everything it held. */
+  returnReplyOwner(owner: number): void {
+    this.writeReplies(this.replyOwnership.returnOwner(owner));
+  }
+
   private createWorkerAnalysisDelegate(): WorkerAnalysisDelegate {
     return {
       onActivityState: (spawnedAt, state, metadata) =>

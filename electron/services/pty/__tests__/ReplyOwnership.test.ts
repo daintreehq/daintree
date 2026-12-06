@@ -139,6 +139,19 @@ describe("ReplyOwnership (#18367)", () => {
     expect(owner.settle(OTHER, [10, 20], [10, 20])).toEqual(["r15"]);
   });
 
+  it("hands the host what a crashed view held, and keeps what it settled", () => {
+    const owner = new ReplyOwnership(0);
+    owner.grant(0, 10, VIEW);
+    owner.grant(10, 20, VIEW);
+    owner.grant(20, 30, OTHER);
+    owner.settle(VIEW, [0, 10]);
+    expect(hostWrites(owner, [5, 15])).toEqual([]);
+
+    expect(owner.returnOwner(VIEW)).toEqual(["r15"]);
+    expect(hostWrites(owner, [18, 25])).toEqual(["r18"]);
+    expect(owner.settle(OTHER, [20, 30], [20, 30])).toEqual(["r25"]);
+  });
+
   it("drops the oldest held reply past its cap, and says so once", () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     const owner = new ReplyOwnership(0);

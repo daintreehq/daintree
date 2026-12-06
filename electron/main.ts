@@ -836,7 +836,7 @@ if (!gotTheLock) {
         // safety-timeout pause loop wedged for the entire reload window (#6244).
         if (win.isDestroyed()) return;
         try {
-          getPtyClient()?.disconnectMessagePort(win.id);
+          getPtyClient()?.disconnectMessagePort(win.id, { rendererGone: true });
         } catch (err) {
           console.warn("[main] disconnectMessagePort failed during crash:", err);
         }

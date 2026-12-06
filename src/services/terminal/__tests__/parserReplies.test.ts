@@ -98,7 +98,10 @@ describe("ParserReplySource (#18367)", () => {
     expect(isRendererOnlyReply("\x1b[12;1R")).toBe(false);
     expect(isRendererOnlyReply("\x1b[0n")).toBe(false);
     expect(isRendererOnlyReply("\x1b[8;24;80t")).toBe(false);
-    expect(isRendererOnlyReply("\x1b]10;rgb:ff/ff/ff\x1b\\")).toBe(false);
+    // The host strips the OSC 10/11 queries it answers, so a pane only sees the rest.
+    expect(isRendererOnlyReply("\x1b]10;rgb:ff/ff/ff\x1b\\")).toBe(true);
+    expect(isRendererOnlyReply("\x1b]11;rgb:00/00/00\x07")).toBe(true);
+    expect(isRendererOnlyReply("\x1b]110;\x07")).toBe(false);
     // Only a report that starts with one.
     expect(isRendererOnlyReply("\x1b[3;1R\x1b[4;480;640t")).toBe(false);
   });

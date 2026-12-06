@@ -65,9 +65,10 @@ type TerminalDataCallback = (
 ) => void;
 
 const dataCallbacks = new Map<string, Set<TerminalDataCallback>>();
+// `answered` holds a port chunk's grants, already handed back to the host.
 const earlyDataBuffer = new Map<
   string,
-  Array<{ data: string | Uint8Array; streamEnd?: number; grant?: ReplyGrant }>
+  Array<{ data: string | Uint8Array; streamEnd?: number; answered?: number[] }>
 >();
 const earlyDataBufferBytes = new Map<string, number>();
 const pendingPortAckBytes = new Map<string, number[]>();
@@ -79,18 +80,6 @@ function returningAck(id: string, bytes: number, grants: number[]) {
   return grants.length > 0
     ? { type: "ack" as const, id, bytes, settled: grants, returned: grants }
     : { type: "ack" as const, id, bytes };
-}
-
-// A pane that goes away before parsing what it was granted hands it all back:
-// a trashed terminal's process lives on and may still wait for an answer.
-function returnOutstandingGrants(id: string): void {
-  const grants = outstandingGrants.takeAll(id);
-  if (!messagePort || grants.length === 0) return;
-  try {
-    messagePort.postMessage(returningAck(id, 0, grants));
-  } catch {
-    // Port closed — the host settles this port's grants when it lets it go
-  }
 }
 
 function deliver(
@@ -408,23 +397,9 @@ function installPortDataHandler(port: MessagePort): void {
           buf = [];
           earlyDataBuffer.set(msg.id, buf);
         }
-        if (answered) {
-          // What this view was granted went back with the ack: the host answers
-          // it now, and the pane only what the host can't make.
-          const segments = grantSegments(start, streamEnd!, answered);
-          for (const segment of segments) {
-            buf.push({
-              data:
-                segments.length === 1
-                  ? msg.data
-                  : sliceBytes(msg.data, segment.start - start, segment.end - start),
-              streamEnd: segment.end,
-              grant: segment.granted ? "host" : "withheld",
-            });
-          }
-        } else {
-          buf.push({ data: msg.data, streamEnd });
-        }
+        buf.push(
+          answered ? { data: msg.data, streamEnd, answered: grants } : { data: msg.data, streamEnd }
+        );
         let bytes = (earlyDataBufferBytes.get(msg.id) ?? 0) + earlyChunkSize(msg.data);
         // Evict oldest-first so the buffer holds the most recent output; the
         // attach-time flush is best-effort anyway and the serialized restore
@@ -792,7 +767,7 @@ export const terminalClient = {
     earlyDataBuffer.delete(id);
     earlyDataBufferBytes.delete(id);
     pendingPortAckBytes.delete(id);
-    returnOutstandingGrants(id);
+    outstandingGrants.delete(id);
     portAckGenerations.delete(id);
     pendingEchoProbes.delete(id);
     settleWorkerPortRequest(id, null);
@@ -806,7 +781,7 @@ export const terminalClient = {
     earlyDataBuffer.delete(id);
     earlyDataBufferBytes.delete(id);
     pendingPortAckBytes.delete(id);
-    returnOutstandingGrants(id);
+    outstandingGrants.delete(id);
     portAckGenerations.delete(id);
     pendingEchoProbes.delete(id);
     settleWorkerPortRequest(id, null);
@@ -820,7 +795,8 @@ export const terminalClient = {
     earlyDataBuffer.delete(id);
     earlyDataBufferBytes.delete(id);
     pendingPortAckBytes.delete(id);
-    returnOutstandingGrants(id);
+    // Its grants stay: a trashed pane keeps parsing what it had queued and
+    // settles them as it goes, or hands them back when it is torn down (#18367).
     portAckGenerations.delete(id);
     pendingEchoProbes.delete(id);
     settleWorkerPortRequest(id, null);
@@ -847,7 +823,24 @@ export const terminalClient = {
     if (buffered) {
       earlyDataBuffer.delete(id);
       earlyDataBufferBytes.delete(id);
-      for (const chunk of buffered) deliver([callback], chunk.data, chunk.streamEnd, chunk.grant);
+      for (const chunk of buffered) {
+        if (chunk.answered === undefined) {
+          deliver([callback], chunk.data, chunk.streamEnd, undefined);
+          continue;
+        }
+        // What this view was granted went back with the early ack: the host
+        // answers it now, and the pane only what the host can't make (#18367).
+        const end = chunk.streamEnd!;
+        const begin = end - utf8Length(chunk.data);
+        const segments = grantSegments(begin, end, chunk.answered);
+        for (const segment of segments) {
+          const data =
+            segments.length === 1
+              ? chunk.data
+              : sliceBytes(chunk.data, segment.start - begin, segment.end - begin);
+          deliver([callback], data, segment.end, segment.granted ? "host" : "withheld");
+        }
+      }
     }
 
     // IPC fallback: always dispatch IPC data. The pty-host ensures each data chunk is sent

@@ -120,6 +120,15 @@ export class ReplyOwnership {
     this.retained = this.retained.filter((entry) => entry.owner !== owner);
   }
 
+  /**
+   * `owner`'s renderer died: nothing it held will be parsed, so its held
+   * grants fall to the host. Returns the held replies the host now writes.
+   */
+  returnOwner(owner: number): string[] {
+    this.runs = mergeRuns(this.runs.filter((run) => run.owner !== owner || run.settled));
+    return this.release((entry) => entry.owner === owner);
+  }
+
   private find(tag: number): Run | undefined {
     for (const run of this.runs) {
       if (run.start >= tag) return undefined;

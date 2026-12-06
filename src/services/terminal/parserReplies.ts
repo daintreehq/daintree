@@ -128,9 +128,11 @@ export class ParserReplySource {
 
 // Reports the host mirror never makes, so a pane that may not answer the
 // queries in its output still sends them: pixel sizes (CSI 14t, 16t), theme
-// colours (OSC 4 and 12, CSI ?996n) and the cell size (OSC 1337).
+// colours (OSC 4 and 12, CSI ?996n) and the cell size (OSC 1337). OSC 10 and
+// 11 too: the host answers those only ahead of the renderer, stripping each
+// query it answers, so any that reaches a pane is the pane's.
 // eslint-disable-next-line no-control-regex
-const RENDERER_ONLY_REPLY_RE = /^\x1b(?:\[[46];\d+;\d+t|\](?:4|12|1337);|\[\?997;\d+n)/;
+const RENDERER_ONLY_REPLY_RE = /^\x1b(?:\[[46];\d+;\d+t|\](?:4|10|11|12|1337);|\[\?997;\d+n)/;
 
 export function isRendererOnlyReply(data: string): boolean {
   return RENDERER_ONLY_REPLY_RE.test(data);

@@ -249,6 +249,10 @@ export class PtyManager extends EventEmitter {
   }
 
   /** `owner`'s connection is gone: what it was posted stays its own to answer. */
+  returnReplyOwner(owner: number): void {
+    for (const terminal of this.registry.getAll()) terminal.returnReplyOwner(owner);
+  }
+
   settleReplyOwner(owner: number): void {
     for (const terminal of this.registry.getAll()) terminal.settleReplyOwner(owner);
   }

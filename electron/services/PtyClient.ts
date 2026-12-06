@@ -1558,8 +1558,11 @@ export class PtyClient extends EventEmitter {
     });
   }
 
-  /** Notify the owning shard that a window's MessagePort should be disconnected */
-  disconnectMessagePort(windowId: number): void {
+  /**
+   * Notify the owning shard that a window's MessagePort should be disconnected.
+   * `rendererGone` says the view holding it crashed and parses nothing more.
+   */
+  disconnectMessagePort(windowId: number, options?: { rendererGone?: boolean }): void {
     for (const shard of this.shards.values()) {
       shard.pendingMessagePorts.delete(windowId);
     }
@@ -1568,10 +1571,11 @@ export class PtyClient extends EventEmitter {
     this.windowProjectContexts.delete(windowId);
     this.windowFocusedTerminals.delete(windowId);
     this.windowPortHolders.delete(windowId);
-    (this.shards.get(portKey ?? DEFAULT_SHARD_KEY) ?? this.defaultShard).send({
-      type: "disconnect-port",
-      windowId,
-    });
+    (this.shards.get(portKey ?? DEFAULT_SHARD_KEY) ?? this.defaultShard).send(
+      options?.rendererGone
+        ? { type: "disconnect-port", windowId, rendererGone: true }
+        : { type: "disconnect-port", windowId }
+    );
     this.scheduleIdleSweep();
   }
 

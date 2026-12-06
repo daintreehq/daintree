@@ -834,6 +834,39 @@ describe("worker-ingest dedicated ports (#10960)", () => {
     expect(settleReplies.mock.calls).toEqual([["term-1", conn.replyOwner, [], [0, 2]]]);
   });
 
+  it("leaves a failed worker batch's queries to the host on its recovery copy (#18367)", () => {
+    const h = makeWorkerIngestHarness();
+    h.handlers["connect-port"]({ windowId: 1, holderWebContentsId: 101 }, [h.windowPort] as never);
+    h.handlers["connect-terminal-port"]({ windowId: 1, id: "term-1" }, [h.dedicatedPort] as never);
+    h.dedicatedPort.postMessage = () => {
+      throw new Error("port closed");
+    };
+
+    const conn = h.ctx.terminalWorkerConnections.get(1)!.get("term-1")!;
+    conn.batcher.write("term-1", new Uint8Array([0x61, 0x62]), 2, true, true, false, 2);
+
+    expect(h.ctx.sendEvent).toHaveBeenCalledWith(
+      expect.objectContaining({
+        type: "data",
+        id: "term-1",
+        portRecoveryWebContentsId: 101,
+        streamEnd: 2,
+        hostAnswers: true,
+      })
+    );
+  });
+
+  it("says when a port's view crashed, so the host answers what it held (#18367)", () => {
+    const h = makeWorkerIngestHarness();
+    h.handlers["disconnect-port"]({ windowId: 1, rendererGone: true } as never);
+    h.handlers["disconnect-port"]({ windowId: 2 } as never);
+
+    expect(vi.mocked(h.ctx.disconnectWindow).mock.calls).toEqual([
+      [1, "explicit-disconnect", { rendererGone: true }],
+      [2, "explicit-disconnect", undefined],
+    ]);
+  });
+
   it("names each port connection apart in the reply ledgers (#18367)", () => {
     const h = makeWorkerIngestHarness();
     h.handlers["connect-port"]({ windowId: 1 }, [h.windowPort] as never);
