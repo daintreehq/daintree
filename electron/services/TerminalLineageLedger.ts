@@ -596,6 +596,7 @@ export class TerminalLineageLedger {
   private loggedCapWarning = false;
   private pendingIdentification = new Set<number>();
   private identifyInFlight = false;
+  private exitRecheckInFlight = false;
   private lastPersistedJson: string | null = null;
   private disposed = false;
   /**
@@ -967,35 +968,23 @@ export class TerminalLineageLedger {
    * The cost is one batched `ps` per sweep and only while orphans exist, which
    * is already the exceptional case.
    *
-   * A closed root's descendants are re-checked too, attached or not: the same
-   * read says whether one has begun exiting, which is what tells a process
-   * stuck in its exit apart from one the close left running (#18383).
+   * The same read records each identity's exit state; a closed root's
+   * still-attached descendants get theirs from {@link scheduleExitStateRecheck}.
    */
   private scheduleIdentification(): void {
+    this.scheduleExitStateRecheck();
     const orphanChecks: number[] = [];
-    const recheck: number[] = [];
-    // Only PIDs already detached when the probe went out may adopt from its
-    // answer: one that detaches while the probe is in flight could have been
-    // recycled after the probe read it. A detached PID still awaiting its first
-    // identity counts, as it always has.
-    const adoptable = new Set<number>();
-    // Windows' probe carries no exit state, and its census already checks
-    // creation times, so re-asking about attached descendants buys nothing.
-    const readsExitState = process.platform !== "win32";
     for (const entry of this.roots.values()) {
       for (const [pid, tracked] of entry.pids) {
-        if (tracked.orphaned) adoptable.add(pid);
-        if (!tracked.startTime) continue;
-        if (tracked.orphaned) orphanChecks.push(pid);
-        else if (readsExitState && entry.state === "closing") recheck.push(pid);
+        if (tracked.orphaned && tracked.startTime) orphanChecks.push(pid);
       }
     }
     if (this.identifyInFlight) return;
     const newPids = [...this.pendingIdentification];
-    if (newPids.length === 0 && orphanChecks.length === 0 && recheck.length === 0) return;
+    if (newPids.length === 0 && orphanChecks.length === 0) return;
     this.pendingIdentification.clear();
 
-    const pids = [...new Set([...newPids, ...orphanChecks, ...recheck])];
+    const pids = [...new Set([...newPids, ...orphanChecks])];
     this.identifyInFlight = true;
     void probeStartTimesDetailed(pids)
       .then(({ startTimes, unresolved, states }) => {
@@ -1032,7 +1021,7 @@ export class TerminalLineageLedger {
             this.trackedCount--;
           }
         }
-        this.adoptFromConfirmedOrphans(startTimes, adoptable);
+        this.adoptFromConfirmedOrphans(startTimes);
         // A PID the probe could not resolve stays permanently unsignallable
         // unless it goes back in the queue.
         for (const pid of unresolved) this.pendingIdentification.add(pid);
@@ -1049,6 +1038,54 @@ export class TerminalLineageLedger {
   }
 
   /**
+   * Read the exit state of a closed root's identified descendants that are
+   * still attached, which nothing else re-probes: it is what tells a process
+   * stuck in its exit apart from one the close left running (#18383). Its own
+   * probe, so it never delays or authorizes the identification pass's
+   * adoptions. A start time that no longer matches drops the entry, exactly as
+   * the orphan re-check does. Windows' probe carries no exit state, and its
+   * census already checks creation times, so it is skipped there.
+   */
+  private scheduleExitStateRecheck(): void {
+    if (this.exitRecheckInFlight || process.platform === "win32") return;
+    const pids: number[] = [];
+    for (const entry of this.roots.values()) {
+      if (entry.state !== "closing") continue;
+      for (const [pid, tracked] of entry.pids) {
+        if (tracked.startTime && !tracked.orphaned) pids.push(pid);
+      }
+    }
+    if (pids.length === 0) return;
+    this.exitRecheckInFlight = true;
+    void probeStartTimesDetailed(pids)
+      .then(({ startTimes, unresolved, states }) => {
+        if (this.disposed) return;
+        let dropped = false;
+        for (const entry of this.roots.values()) {
+          for (const pid of pids) {
+            const tracked = entry.pids.get(pid);
+            if (!tracked?.startTime || unresolved.has(pid)) continue;
+            const startTime = startTimes.get(pid);
+            if (startTime === undefined) continue;
+            if (startTime === tracked.startTime) {
+              const state = states.get(pid);
+              if (state) tracked.exitState = state;
+              continue;
+            }
+            entry.pids.delete(pid);
+            this.trackedCount--;
+            dropped = true;
+          }
+        }
+        if (dropped) this.persist();
+      })
+      .catch(() => {})
+      .finally(() => {
+        this.exitRecheckInFlight = false;
+      });
+  }
+
+  /**
    * Admit the current children of every orphan this probe just confirmed.
    *
    * A wrapper that detaches and then forks a build owns that build, and nothing
@@ -1061,15 +1098,12 @@ export class TerminalLineageLedger {
    * time confirmed by *this* probe. Doing it during the sweep instead would
    * always act on an identity that is at least one probe old.
    */
-  private adoptFromConfirmedOrphans(
-    startTimes: Map<number, string>,
-    adoptable: ReadonlySet<number>
-  ): void {
+  private adoptFromConfirmedOrphans(startTimes: Map<number, string>): void {
     const census = this.lastCensus;
     if (!census) return;
     for (const entry of this.roots.values()) {
       for (const [pid, tracked] of [...entry.pids]) {
-        if (!tracked.orphaned || !tracked.startTime || !adoptable.has(pid)) continue;
+        if (!tracked.orphaned || !tracked.startTime) continue;
         if (startTimes.get(pid) !== tracked.startTime) continue;
         // The census, not now: this runs a full probe round-trip after the
         // sweep that enumerated these children, and `observedAtMs` is the

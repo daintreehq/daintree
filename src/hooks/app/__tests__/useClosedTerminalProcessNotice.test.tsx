@@ -260,20 +260,21 @@ describe("useClosedTerminalProcessNotice (#13174)", () => {
       expect(notifyMock).not.toHaveBeenCalled();
     });
 
-    it("never counts a re-read of the same host reading as a second sighting", async () => {
+    it("never counts a quick re-read as a second sighting", async () => {
       getSnapshotMock.mockResolvedValue(snapshotWith([]));
       renderHook(() => useClosedTerminalProcessNotice(() => {}));
       await settle();
 
-      const frozen = { ...snapshotWith([exiting(14246, STUCK_EXITING_NOTICE_KB * 2)]) };
-      getSnapshotMock.mockResolvedValue(frozen);
-      await poll();
-      await poll();
-      expect(notifyMock).not.toHaveBeenCalled();
-
       getSnapshotMock.mockResolvedValue(
         snapshotWith([exiting(14246, STUCK_EXITING_NOTICE_KB * 2)])
       );
+      await poll();
+      // The view leaves and comes back: an immediate read of the same state.
+      act(() => view.listener?.(false));
+      act(() => view.listener?.(true));
+      await settle();
+      expect(notifyMock).not.toHaveBeenCalled();
+
       await poll();
       expect(notifyMock).toHaveBeenCalledTimes(1);
     });

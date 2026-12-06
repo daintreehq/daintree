@@ -28,8 +28,8 @@ function stateKey(process: ProcessInventoryClosedProcess): string {
 /**
  * The processes the notice speaks for: everything still running, and the ones
  * stuck exiting while they hold enough memory to matter. A process counts as
- * stuck only once two host readings apart have seen it exiting, so one caught
- * for an instant on its way out never raises a notice.
+ * stuck only once it has been listed exiting for a full poll interval, so one
+ * caught for an instant on its way out never raises a notice.
  */
 function noticeable(
   processes: readonly ProcessInventoryClosedProcess[],
@@ -97,7 +97,9 @@ export function useClosedTerminalProcessNotice(onView: () => void): void {
     let inFlight = false;
     // Whether a complete reading has set the baseline yet.
     let baselined = false;
-    // When (by the host's census time) each listed process was first seen exiting.
+    // When this view first saw each listed process exiting. The view's own
+    // clock: the inventory's census time is the oldest across hosts, which
+    // says nothing about when any one process was read.
     let exitingSince = new Map<string, number>();
     // What the notice already spoke for (or what the baseline held), so a
     // group that dips under the memory threshold and back isn't news again,
@@ -170,11 +172,12 @@ export function useClosedTerminalProcessNotice(onView: () => void): void {
             if (!snapshot.complete || !snapshot.samplesAvailable) return;
             const processes = snapshot.closedTerminalProcesses;
             const all = new Set(processes.map(stateKey));
+            const now = Date.now();
             const since = new Map<string, number>();
             for (const process of processes) {
               if (process.exiting !== true) continue;
               const key = stateKey(process);
-              since.set(key, exitingSince.get(key) ?? snapshot.sampledAt);
+              since.set(key, exitingSince.get(key) ?? now);
             }
             exitingSince = since;
             if (!baselined) {
@@ -182,10 +185,11 @@ export function useClosedTerminalProcessNotice(onView: () => void): void {
               noticed = all;
               return;
             }
-            // A re-read of the same host reading isn't a second observation.
+            // A quick re-read (the view coming back into sight) isn't a
+            // second observation; a full poll interval later is.
             const { running, exiting, keys } = noticeable(
               processes,
-              (process) => (since.get(stateKey(process)) ?? Infinity) < snapshot.sampledAt
+              (process) => now - (since.get(stateKey(process)) ?? now) >= CLOSED_PROCESS_POLL_MS
             );
             // Identities are pid + start time, so one that left never returns,
             // and a process only ever moves from running to exiting: what is

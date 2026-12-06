@@ -1182,42 +1182,50 @@ describe("TerminalLineageLedger", () => {
     );
 
     it.skipIf(isWindows)(
-      "adopts only from descendants already detached when the identity probe went out",
+      "reads exit state in a probe of its own that never adopts children",
       async () => {
         const CHILD_PID = ORPHAN_PID + 7;
         let release: () => void = () => {};
-        let holdNext = false;
+        let call = 0;
         mockExecFileAsync.mockImplementation(async (_file: string, args: string[]) => {
           const pids = readRequestedPids(args);
-          if (holdNext) {
-            holdNext = false;
+          call++;
+          if (call === 1) {
+            // The closed root's attached recheck: held while the tree changes.
             await new Promise<void>((resolve) => (release = resolve));
+            return { stdout: psOutputWithStat(pids, { [ORPHAN_PID]: "UE" }), stderr: "" };
           }
-          return { stdout: psOutputWithStat(pids, {}), stderr: "" };
+          // The identification pass finds the detached PID gone, so it
+          // authorizes nothing.
+          throw Object.assign(new Error("exit 1"), { code: 1, stdout: "" });
         });
         const ledger = new TerminalLineageLedger(null);
-        // The shell lingers, so its child is still attached when the root closes.
         const census = new FakeCensus([
           { pid: 100, ppid: 10 },
           { pid: ORPHAN_PID, ppid: 100 },
         ]);
-        await trackedUnder(ledger, census);
+        ledger.registerRoot(100, origin);
+        mockExecFileAsync.mockImplementationOnce(async (_file: string, args: string[]) => ({
+          stdout: psOutputWithStat(readRequestedPids(args), {}),
+          stderr: "",
+        }));
+        ledger.reconcile(census);
+        await flush();
         ledger.markRootClosing(100);
 
-        // The attached re-check goes out and is held...
-        holdNext = true;
         ledger.reconcile(census);
-        // ...while the PID detaches and gains a child.
         census.set([
           { pid: ORPHAN_PID, ppid: 1 },
           { pid: CHILD_PID, ppid: ORPHAN_PID },
         ]);
         ledger.reconcile(census);
+        await flush();
         const before = ledger.getTrackedCount();
         release();
         await flush();
 
         expect(ledger.getTrackedCount()).toBe(before);
+        expect(ledger.getClosedSurvivors(0)[0]?.exiting).toBe(true);
       }
     );
 
