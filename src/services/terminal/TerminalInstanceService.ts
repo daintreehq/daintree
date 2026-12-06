@@ -2029,6 +2029,16 @@ class TerminalInstanceService {
   }
 
   /**
+   * Where the hidden-view-skip repaint stands, for the reveal-correctness E2E
+   * bridge: `pending` while a skip notice still owes this pane a repaint,
+   * `running` while a repaint pass is under way. Production code should not
+   * use this.
+   */
+  getHiddenRepaintStateForE2E(id: string): { pending: boolean; running: boolean } {
+    return { pending: this.hiddenSkipRepaints.has(id), running: this.hiddenSkipRepaintRunning };
+  }
+
+  /**
    * Per-surface WebGL pool snapshot for the E2E leak-regression bridges. Lives
    * on the paint-plane surface (rather than a bracket-notation reach into the
    * private `webGLManager`) so a fabric routes the read to the surface that
@@ -4277,6 +4287,37 @@ function attachE2ETerminalBridges(terminalInstanceService: TerminalPaintPlane): 
   Object.assign(window, {
     __daintreeGetTerminalForE2E: (panelId: string): Terminal | null =>
       terminalInstanceService.getInstanceForE2E(panelId)?.terminal ?? null,
+  });
+
+  // Test-only, for the reveal-correctness oracle (e2e/helpers/revealOracle.ts).
+  // The oracle is an xterm built the way createManagedTerminal builds this
+  // pane's (same package, options, reflow patch and eager addons, so the same
+  // Unicode widths) but never opened: the spec feeds it every byte the pane
+  // should have parsed and compares the two cell for cell. The repaint state
+  // tells the spec when a reveal's hidden-view-skip repaint has run, so it
+  // compares once, after it, rather than polling until the two happen to match.
+  Object.assign(window, {
+    __daintreeCreateOracleTerminalForE2E: async (panelId: string): Promise<Terminal | null> => {
+      const managed = terminalInstanceService.getInstanceForE2E(panelId);
+      if (!managed) return null;
+      const { Terminal: XtermTerminal } = await loadXtermCore();
+      const oracle = new XtermTerminal(
+        Object.fromEntries(Object.entries(managed.terminal.options))
+      );
+      applyXtermReflowFastpath(oracle);
+      await setupTerminalAddons(oracle);
+      return oracle;
+    },
+    __daintreeGetTerminalRepaintStateForE2E: (
+      panelId: string
+    ): { pending: boolean; running: boolean; restoreInProgress: boolean } | null => {
+      const managed = terminalInstanceService.getInstanceForE2E(panelId);
+      if (!managed) return null;
+      return {
+        ...terminalInstanceService.getHiddenRepaintStateForE2E(panelId),
+        restoreInProgress: managed.isSerializedRestoreInProgress,
+      };
+    },
   });
 
   // Test-only WebGL leak-regression bridges (#9540). Attached via Object.assign
