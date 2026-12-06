@@ -294,6 +294,17 @@ describe("ProjectResourceBadge — popover memory honesty", () => {
       expect(typeof fallback === "function" ? fallback() : null).toBe(
         container.querySelector("button")
       );
+
+      // A modal still open underneath keeps focus inside it instead.
+      const underneath = document.createElement("div");
+      underneath.setAttribute("role", "dialog");
+      underneath.setAttribute("aria-modal", "true");
+      document.body.appendChild(underneath);
+      try {
+        expect(typeof fallback === "function" ? fallback() : undefined).toBeNull();
+      } finally {
+        underneath.remove();
+      }
     } finally {
       useProcessesDialogStore.setState({ isOpen: false, hostMounted: false });
     }

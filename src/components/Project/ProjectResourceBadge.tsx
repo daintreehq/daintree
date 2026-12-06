@@ -36,6 +36,7 @@ import { pluralize, pluralNoun } from "@/lib/pluralize";
 import { formatAgo, formatBufferEstimate } from "./processesView";
 import { useClosedTerminalProcessNotice } from "@/hooks/app/useClosedTerminalProcessNotice";
 import { useProcessesDialogStore } from "@/store/processesDialogStore";
+import { topmostOpenModal } from "@/lib/openModalFocus";
 import { isLivePluginTask, usePluginTaskStore } from "@/store/pluginTaskStore";
 import { PluginTaskList } from "@/components/Plugin/PluginTaskList";
 
@@ -590,9 +591,11 @@ export function ProjectResourceBadge({
   const popoverContentRef = useRef<HTMLDivElement>(null);
   const readoutRef = useRef<HTMLButtonElement>(null);
   // The dialog is the view's (`ProcessesDialogHost`), so the palette can open
-  // it too. However it opened, a close whose opener has gone comes back here.
+  // it too. However it opened, a close whose opener has gone comes back here,
+  // unless a modal is still open underneath: the dialog falls back into it.
   useEffect(() => {
-    const fallback = () => (readoutRef.current?.isConnected ? readoutRef.current : null);
+    const fallback = () =>
+      readoutRef.current?.isConnected && !topmostOpenModal(null) ? readoutRef.current : null;
     const store = useProcessesDialogStore.getState();
     store.setFallbackFocus(fallback);
     return () => {
