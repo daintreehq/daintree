@@ -87,7 +87,7 @@ function createHarness(terminalIds: string[], projectId: string, extra: string[]
       1,
       {
         port: { postMessage: vi.fn() },
-        batcher: { write: batcherWrite },
+        batcher: { write: batcherWrite, noteAnswering: vi.fn() },
         holderWebContentsId: 101,
       } as unknown as RendererConnection,
     ],
@@ -124,6 +124,8 @@ function createHarness(terminalIds: string[], projectId: string, extra: string[]
     emitReliabilityMetric: vi.fn(),
     sendEvent,
     metricsEnabled: () => false,
+    mayDriveFrom: () => true,
+    mayDriveLocally: () => true,
   });
 
   const ctx = {
@@ -276,11 +278,20 @@ describe("visual routing for a project no window shows (#16497)", () => {
     );
   });
 
-  it("reports a skip after a snapshot request again", () => {
+  it("reports a skip after a view restores from a snapshot again, and only then (#18367)", () => {
     const h = createHarness(["a1"], "proj-a");
     show(h, "proj-b");
     runAgents(h, ["a1"], IPC_MAX_PAUSE_MS);
     const notices = () => statusEvents(h).filter((e) => e.reason === HIDDEN_VIEW_SKIP_REASON);
+    expect(notices()).toHaveLength(1);
+
+    // A read for anything but a view (an assistant, Canopy) repaints nothing.
+    h.queries["get-serialized-state"]!({
+      type: "get-serialized-state",
+      id: "a1",
+      requestId: "r0",
+    } as never);
+    runAgents(h, ["a1"], 200);
     expect(notices()).toHaveLength(1);
 
     // The view repaints from a snapshot while the host still has its project
@@ -289,6 +300,7 @@ describe("visual routing for a project no window shows (#16497)", () => {
       type: "get-serialized-state",
       id: "a1",
       requestId: "r1",
+      viewParsedThrough: null,
     } as never);
     runAgents(h, ["a1"], 200);
     expect(notices()).toHaveLength(2);
@@ -488,14 +500,24 @@ describe("visual routing for a project whose every view is frozen (#17038)", () 
     expect(notices(h)).toHaveLength(1);
   });
 
-  it("copies again once the project's views thaw", () => {
+  it("copies again once the project's views thaw and one repaints, not before (#18367)", () => {
     const h = createHarness(["t1"], "proj-a");
     show(h, "proj-b");
     freeze(h, ["proj-a"]);
     h.router.routeOutput("t1", REDRAW, undefined);
     expect(ipcDataFor(h, "t1")).toHaveLength(0);
 
+    // Thawed views missed what was skipped, so they get nothing mid-stream.
     freeze(h, []);
+    h.router.routeOutput("t1", REDRAW, undefined);
+    expect(ipcDataFor(h, "t1")).toHaveLength(0);
+
+    h.queries["get-serialized-state"]!({
+      type: "get-serialized-state",
+      id: "t1",
+      requestId: "r1",
+      viewParsedThrough: null,
+    } as never);
     h.router.routeOutput("t1", REDRAW, undefined);
 
     expect(ipcDataFor(h, "t1")).toHaveLength(1);

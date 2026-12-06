@@ -12,8 +12,8 @@ import { PartialEscapeTracker } from "../../../../shared/utils/terminalPartialEs
 import type { AgentState } from "../../../../shared/types/agent.js";
 import { ActivityMonitor, type ProcessStateValidator } from "../../ActivityMonitor.js";
 import { buildActivityMonitorOptions, buildPatternConfig } from "../terminalActivityPatterns.js";
-import { installHeadlessResponder } from "../headlessResponder.js";
 import { installRendererReplyParity, type RendererReplyParity } from "./rendererReplyParity.js";
+import { forEachReplySegment, ReplyTagQueue, type ReplyTagSegments } from "./replyTags.js";
 import { Osc94Parser } from "../Osc94Parser.js";
 import { ParseBarrier, SubmissionCaptureHost } from "../SubmissionOutputCapture.js";
 import { SynchronizedFrameDetector } from "../SynchronizedFrameDetector.js";
@@ -85,8 +85,8 @@ export class AnalysisSession {
   private headlessTerminal: HeadlessTerminalType | null;
   private serializeAddon: SerializeAddonType | null;
   private frameDetector: SynchronizedFrameDetector | null = null;
-  private responderDisposable: { dispose: () => void } | null = null;
   private replyParity: RendererReplyParity | null;
+  private readonly replyTags = new ReplyTagQueue();
   private restoreBannerStart: IMarker | null = null;
   private restoreBannerEnd: IMarker | null = null;
 
@@ -154,6 +154,7 @@ export class AnalysisSession {
           data,
           epoch: this.epoch,
           spawnedAt: this.spawnedAt,
+          replyTag: this.replyTags.current,
         }),
       { isOffGrid: () => mirrorParkedOffGrid(terminal) }
     );
@@ -198,7 +199,8 @@ export class AnalysisSession {
   feedChunk(
     data: string,
     flags: { agentLive: boolean; agentState?: AgentState },
-    epoch?: number
+    epoch?: number,
+    replyTags?: ReplyTagSegments
   ): void {
     if (this.disposed || !this.headlessTerminal) return;
     // Data always belongs to this session's create-generation, but track the
@@ -212,12 +214,8 @@ export class AnalysisSession {
 
     this.monitor?.onData(data);
 
-    if (!this.agentLive && (data.includes("\x1b[6n") || data.includes("\x1b[5n"))) {
-      this.ensureResponder();
-    }
-
     const parsed = this.parseBarrier.noteFed();
-    this.headlessTerminal.write(data, () => {
+    this.writeTagged(this.headlessTerminal, data, replyTags, () => {
       this.parserTail.feed(data);
       this.monitor?.noteParsed();
       // xterm's onRender event fires before this callback and invalidates only
@@ -231,15 +229,20 @@ export class AnalysisSession {
     });
   }
 
-  feedPrelude(data: string): void {
+  feedPrelude(data: string, replyTag?: number): void {
     if (this.disposed || !this.headlessTerminal) return;
     const parsed = this.parseBarrier.noteFed();
-    this.headlessTerminal.write(data, () => {
-      this.parserTail.feed(data);
-      this.submissionCaptures.sync();
-      parsed();
-      this.scheduleDigest();
-    });
+    this.writeTagged(
+      this.headlessTerminal,
+      data,
+      replyTag === undefined ? undefined : [data.length, replyTag],
+      () => {
+        this.parserTail.feed(data);
+        this.submissionCaptures.sync();
+        parsed();
+        this.scheduleDigest();
+      }
+    );
   }
 
   /**
@@ -534,14 +537,6 @@ export class AnalysisSession {
       clearTimeout(this.digestTimer);
       this.digestTimer = null;
     }
-    if (this.responderDisposable) {
-      try {
-        this.responderDisposable.dispose();
-      } catch {
-        // Ignore disposal errors
-      }
-      this.responderDisposable = null;
-    }
     this.replyParity?.dispose();
     this.replyParity = null;
     this.viewportSnapshotCache.detach();
@@ -656,10 +651,23 @@ export class AnalysisSession {
     }
   }
 
-  private ensureResponder(): void {
-    if (this.disposed || this.responderDisposable || !this.headlessTerminal) return;
-    this.responderDisposable = installHeadlessResponder(this.headlessTerminal, (data) => {
-      this.emit({ type: "pty-response", terminalId: this.terminalId, data });
+  /**
+   * Writes `data` to the mirror one tagged segment at a time, so a reply carries
+   * the tag of the chunk it answers; `onParsed` runs once the whole payload has
+   * parsed.
+   */
+  private writeTagged(
+    terminal: HeadlessTerminalType,
+    data: string,
+    replyTags: ReplyTagSegments | undefined,
+    onParsed: () => void
+  ): void {
+    forEachReplySegment(data, replyTags, (slice, tag, last) => {
+      this.replyTags.push(tag);
+      terminal.write(slice, () => {
+        this.replyTags.shift();
+        if (last) onParsed();
+      });
     });
   }
 

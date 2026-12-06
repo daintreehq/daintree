@@ -2423,7 +2423,10 @@ describe("TerminalRestoreController replay fidelity (real xterm)", () => {
       const chunks = ["one\r\n", "two"];
       const run = await repaintAfterSkip(chunks, { painted: 0, skipped: 1, parsed: 2 });
 
-      expect(getSerializedState).toHaveBeenCalledWith("t1", { tailRows: 0 });
+      expect(getSerializedState).toHaveBeenCalledWith("t1", {
+        tailRows: 0,
+        viewParsedThrough: null,
+      });
       expect(run.outcome).toBe("complete");
       expect(run.result).toEqual(await uninterruptedVisible(chunks));
     });
@@ -2545,7 +2548,10 @@ describe("TerminalRestoreController replay fidelity (real xterm)", () => {
       );
       await settle(run.terminal);
 
-      expect(getSerializedState.mock.calls.at(-1)).toEqual(["t1"]);
+      expect(getSerializedState.mock.calls.at(-1)).toEqual([
+        "t1",
+        { viewParsedThrough: run.pane.stream.end },
+      ]);
       expect(screen(run.terminal)).toEqual(await uninterrupted(chunks));
     });
 
@@ -2667,6 +2673,61 @@ describe("TerminalRestoreController replay fidelity (real xterm)", () => {
       expect(firstChunks[0]!.startsWith(PARSER_GROUND + "\x1b[?1h\x1b[?2004h")).toBe(true);
       expect(live.modes.applicationCursorKeysMode).toBe(true);
       expect(live.modes.bracketedPasteMode).toBe(true);
+    });
+  });
+
+  describe("telling the host how far a pane parsed (#18367)", () => {
+    beforeEach(() => {
+      getSerializedState.mockReset();
+      gridScrollback = 200;
+    });
+
+    it("reports the end of the last chunk it painted, then the fence its restore set", async () => {
+      const chunks = ["one\r\n", "two\x1b[6n\r\n", "three\r\n"];
+      const terminal = makeGrid();
+      const pane = makePane(terminal);
+      pane.deliver(chunks[0]!);
+      await flush(terminal);
+      const snapshot = await hostSnapshot(chunks, 3);
+      // The rest arrives while the fetch is out; the snapshot covers it, so the
+      // pane drops it unparsed and the host answers the query in it.
+      getSerializedState.mockImplementationOnce(async () => {
+        pane.deliver(chunks[1]!);
+        pane.deliver(chunks[2]!);
+        return snapshot;
+      });
+
+      await pane.restorer.fetchAndRestore("t1");
+      await settle(terminal);
+      getSerializedState.mockResolvedValueOnce(snapshot);
+      await pane.restorer.fetchAndRestore("t1");
+
+      expect(getSerializedState.mock.calls).toEqual([
+        ["t1", { viewParsedThrough: utf8Length(chunks[0]!) }],
+        ["t1", { viewParsedThrough: pane.stream.end }],
+      ]);
+    });
+
+    it("claims nothing for a pane that has been sent nothing", async () => {
+      const terminal = makeGrid();
+      const pane = makePane(terminal);
+      getSerializedState.mockResolvedValueOnce(await hostSnapshot(["$ "], 1));
+
+      await pane.restorer.fetchAndRestore("t1");
+
+      expect(getSerializedState).toHaveBeenCalledWith("t1", { viewParsedThrough: null });
+    });
+
+    it("forgets what it parsed when a reset starts the host's stream over", async () => {
+      const live = makeTerminal(40, 5);
+      const { controller, managed } = makeController(live);
+      managed.streamParsedThrough = 5000;
+      managed.streamReceivedFrom = 4000;
+
+      await controller.applyReset("t1", null, { cols: 40, rows: 5 });
+
+      expect(managed.streamParsedThrough).toBeUndefined();
+      expect(managed.streamReceivedFrom).toBeUndefined();
     });
   });
 

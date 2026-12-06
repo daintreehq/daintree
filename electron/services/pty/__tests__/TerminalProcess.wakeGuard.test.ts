@@ -1242,9 +1242,16 @@ describe("TerminalProcess screen read before a guarded Enter (#17984)", () => {
     return (terminal as unknown as { analysis: AnalysisBackend }).analysis;
   }
 
-  /** What went to the pty, without the colour replies the host answers on the agent's behalf. */
+  /**
+   * What went to the pty, without the replies the host makes to the agent's
+   * queries: its colours, and with no view here to answer, the rest (#18367).
+   */
   function written(): string[] {
-    return ptyWriteMock.mock.calls.map((c) => c[0]).filter((data) => !data.startsWith("\x1b]"));
+    const isReply = (data: string) =>
+      data.startsWith("\x1b]") ||
+      data.startsWith("\x1bP") ||
+      (data.startsWith("\x1b[") && !data.startsWith("\x1b[200~"));
+    return ptyWriteMock.mock.calls.map((c) => c[0]).filter((data) => !isReply(data));
   }
 
   function enterDelayOf(terminal: TerminalProcess): number {

@@ -22,9 +22,8 @@ const OSC_11_QUERY_STRIP_RE = /\x1b\]11;\?(?:\x07|\x1b\\)/g;
  * TUI does not hang.
  *
  * Caller owns the gate (whether the terminal is agent-live) and any cheap
- * fast-path heuristic. Write errors are swallowed silently — matching the
- * `headlessResponder` pattern — because the strip-on-success invariant
- * preserves the fail-open behavior.
+ * fast-path heuristic. Write errors are swallowed silently, because the
+ * strip-on-success invariant preserves the fail-open behavior.
  */
 export function handleOscColorQueries(
   data: string,

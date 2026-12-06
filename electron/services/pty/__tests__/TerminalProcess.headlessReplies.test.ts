@@ -1,19 +1,29 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { IPty } from "node-pty";
+import { Terminal as HeadlessTerminal } from "@xterm/headless";
 import { TerminalProcess } from "../TerminalProcess.js";
 import type { SpawnContext } from "../terminalSpawn.js";
 
 vi.mock("node-pty", () => ({ spawn: vi.fn() }));
 
-const CPR_QUERY = "\x1b[6n";
-const CPR_REPLY = "\x1b[1;1R";
 const DSR_QUERY = "\x1b[5n";
 const DSR_REPLY = "\x1b[0n";
 
+/** A cursor report from its own cell, so each query's reply says which it was. */
+function cpr(n: number): { query: string; reply: string } {
+  const row = (n % 24) + 1;
+  const col = Math.floor(n / 24) + 1;
+  return { query: `\x1b[${row};${col}H\x1b[6n`, reply: `\x1b[${row};${col}R` };
+}
+
+type Owner = "view" | "host";
+
 let ptyWrite: ReturnType<typeof vi.fn<(data: string) => void>>;
 let feedPty: ((data: string) => void) | null;
+// Whether the router hands the next chunk to a view that answers queries.
 let viewAnswers: boolean;
 let terminals: TerminalProcess[];
+let views: HeadlessTerminal[];
 let nextId = 0;
 
 function createMockPty(): IPty {
@@ -35,106 +45,284 @@ function createMockPty(): IPty {
   return pty as IPty;
 }
 
-function createPlainTerminal(withProbe = true): TerminalProcess {
-  return createTerminal(withProbe);
-}
-
-function createTerminal(withProbe: boolean, launchAgentId?: string): TerminalProcess {
+function createTerminal(launchAgentId?: string): TerminalProcess {
   const ctx: SpawnContext = { shell: "/bin/zsh", args: ["-l"], env: {} };
+  const ref: { proc?: TerminalProcess } = {};
+  // Routing decides, as the pty-host does, while the chunk is emitted: before
+  // the mirror parses it and long before its replies come back.
+  const emitData = (
+    _id: string,
+    data: string | Uint8Array,
+    streamEnd: number | undefined,
+    encoded?: Uint8Array
+  ) => {
+    if (!viewAnswers || streamEnd === undefined) return;
+    const bytes =
+      encoded?.byteLength ?? (typeof data === "string" ? Buffer.byteLength(data) : data.length);
+    ref.proc!.noteViewAnswers(streamEnd - bytes, streamEnd);
+  };
   const proc = new TerminalProcess(
     `t${++nextId}`,
     { cwd: process.cwd(), cols: 80, rows: 24, kind: "terminal", projectId: "p1", launchAgentId },
-    { emitData: () => {}, onExit: () => {} },
+    { emitData, onExit: () => {} },
     {
       agentStateService: { handleActivityState: () => {} } as never,
       ptyPool: null,
       processTreeCache: null,
-      ...(withProbe ? { hasAnsweringView: () => viewAnswers } : {}),
     },
     ctx,
     createMockPty()
   );
+  ref.proc = proc;
   terminals.push(proc);
   return proc;
+}
+
+/** A view's xterm.js, answering the queries it parses into the same PTY. */
+function createView(): (chunk: string) => Promise<void> {
+  const view = new HeadlessTerminal({ cols: 80, rows: 24, allowProposedApi: true });
+  view.onData((data) => ptyWrite(data));
+  views.push(view);
+  return (chunk) => new Promise<void>((resolve) => view.write(chunk, resolve));
 }
 
 function ptyWrites(): string[] {
   return ptyWrite.mock.calls.map(([data]) => data);
 }
 
-// Replies are decided as the mirror parses, on its own schedule. A marker
-// after the query lands in the mirror's screen only once the query is parsed.
-async function feedAndParse(proc: TerminalProcess, data: string, marker: string): Promise<void> {
-  feedPty!(data + marker);
-  await vi.waitFor(() => {
-    const line = proc.getInfo().headlessTerminal?.buffer.active.getLine(0);
-    expect(line?.translateToString(true)).toContain(marker);
+/**
+ * Feeds each chunk to the terminal, routed by `owners[i]`; a view handed a
+ * chunk parses it too. Waits until the mirror and the view parsed them all.
+ */
+async function feedChunks(
+  proc: TerminalProcess,
+  chunks: readonly string[],
+  owners: readonly Owner[],
+  view?: (chunk: string) => Promise<void>
+): Promise<void> {
+  const parsed: Promise<void>[] = [];
+  chunks.forEach((chunk, i) => {
+    viewAnswers = owners[i] === "view";
+    feedPty!(chunk);
+    if (viewAnswers && view) parsed.push(view(chunk));
   });
+  await Promise.all(parsed);
+  await settle(proc);
 }
 
-describe("TerminalProcess headless replies (#18185)", () => {
+// The serialize drains the mirror, so every reply to what was fed is out.
+async function settle(proc: TerminalProcess): Promise<void> {
+  await proc.getSerializedStateAsync();
+}
+
+describe("TerminalProcess query ownership (#18367)", () => {
   beforeEach(() => {
     ptyWrite = vi.fn<(data: string) => void>();
     feedPty = null;
     viewAnswers = false;
     terminals = [];
+    views = [];
   });
 
   afterEach(() => {
     // The mock PTY's pid is no process of ours; teardown only signals it.
     vi.spyOn(process, "kill").mockImplementation(() => true);
     for (const proc of terminals) proc.dispose();
+    for (const view of views) view.dispose();
     vi.restoreAllMocks();
   });
 
-  it("answers a plain terminal's queries when no view is parsing it", async () => {
-    const proc = createPlainTerminal();
+  it("answers the queries in a chunk no view was handed", async () => {
+    const proc = createTerminal();
 
-    await feedAndParse(proc, CPR_QUERY + DSR_QUERY, "a");
+    await feedChunks(proc, [cpr(2).query + DSR_QUERY], ["host"]);
 
-    expect(ptyWrites()).toEqual([CPR_REPLY, DSR_REPLY]);
+    expect(ptyWrites()).toEqual([cpr(2).reply, DSR_REPLY]);
   });
 
-  it("leaves the replies to the view while one parses the terminal's output", async () => {
-    const proc = createPlainTerminal();
-    viewAnswers = true;
+  it("leaves to the view every query in a chunk it was handed, like gh auth login's prompt (#18185)", async () => {
+    const proc = createTerminal();
+    const view = createView();
 
-    await feedAndParse(proc, CPR_QUERY + DSR_QUERY, "a");
+    await feedChunks(
+      proc,
+      [cpr(2).query + DSR_QUERY, "? Where do you use GitHub?"],
+      ["view", "view"],
+      view
+    );
+
+    // One reply each, and both the view's.
+    expect(ptyWrites()).toEqual([cpr(2).reply, DSR_REPLY]);
+  });
+
+  it("decides by who was handed the chunk, not by who parses when the reply is ready", async () => {
+    const proc = createTerminal();
+    const view = createView();
+    // All four are routed before the mirror parses any of them.
+    const queries = [cpr(2), cpr(3), cpr(4), cpr(5)];
+
+    await feedChunks(
+      proc,
+      queries.map((q) => q.query),
+      ["host", "view", "view", "host"],
+      view
+    );
+
+    expect(ptyWrites().sort()).toEqual(queries.map((q) => q.reply).sort());
+  });
+
+  it("gives a query immediately before, at and after a view starts parsing exactly one reply", async () => {
+    const proc = createTerminal();
+    const view = createView();
+    // The last chunk before the view, the first it is handed, and the next.
+    const queries = [cpr(2), cpr(3), cpr(4)];
+
+    await feedChunks(
+      proc,
+      [`a${queries[0]!.query}`, `${queries[1]!.query}b`, queries[2]!.query],
+      ["host", "view", "view"],
+      view
+    );
+
+    expect(ptyWrites().sort()).toEqual(queries.map((q) => q.reply).sort());
+  });
+
+  it("gives a query immediately before, at and after a view stops parsing exactly one reply", async () => {
+    const proc = createTerminal();
+    const view = createView();
+    const queries = [cpr(2), cpr(3), cpr(4)];
+
+    await feedChunks(
+      proc,
+      [`a${queries[0]!.query}`, `${queries[1]!.query}b`, queries[2]!.query],
+      ["view", "host", "host"],
+      view
+    );
+
+    expect(ptyWrites().sort()).toEqual(queries.map((q) => q.reply).sort());
+  });
+
+  it("gives a query split as a view stops to the host, which saw its end", async () => {
+    const proc = createTerminal();
+    const view = createView();
+    const query = cpr(2);
+
+    await feedChunks(
+      proc,
+      [query.query.slice(0, -2), query.query.slice(-2)],
+      ["view", "host"],
+      view
+    );
+
+    expect(ptyWrites()).toEqual([query.reply]);
+  });
+
+  it("gives a query split as a view starts to the view, which restores holding its start", async () => {
+    const proc = createTerminal();
+    const view = createView();
+    const query = cpr(3);
+    // A view starts from a snapshot whose continuation carries the escape
+    // sequence the mirror was inside, so it parses the whole query.
+    feedPty!(query.query.slice(0, -1));
+    await view(query.query.slice(0, -1));
+
+    await feedChunks(proc, [query.query.slice(-1)], ["view"], view);
+
+    expect(ptyWrites()).toEqual([query.reply]);
+  });
+
+  it("answers each query exactly once through rapid flapping", async () => {
+    const proc = createTerminal();
+    const view = createView();
+    const queries = Array.from({ length: 120 }, (_, i) => cpr(i));
+    const owners = queries.map((_, i): Owner => (i % 3 === 1 || i % 2 === 1 ? "host" : "view"));
+
+    await feedChunks(
+      proc,
+      queries.map((q) => q.query),
+      owners,
+      view
+    );
+
+    expect(owners.filter((owner) => owner === "host").length).toBeGreaterThan(30);
+    expect(owners.filter((owner) => owner === "view").length).toBeGreaterThan(30);
+    expect(ptyWrites().sort()).toEqual(queries.map((q) => q.reply).sort());
+  });
+
+  it("answers an agent terminal's queries the same way", async () => {
+    const proc = createTerminal("claude");
+    const view = createView();
+    expect(proc.getInfo().launchAgentId).toBe("claude");
+
+    await feedChunks(proc, [cpr(2).query, cpr(3).query], ["view", "host"], view);
+
+    expect(ptyWrites().sort()).toEqual([cpr(2).reply, cpr(3).reply].sort());
+  });
+
+  it("answers for a view that a restore made skip what it was sent, and only once", async () => {
+    const proc = createTerminal();
+    await feedChunks(proc, [cpr(2).query, cpr(3).query, cpr(4).query], ["view", "view", "view"]);
+    expect(ptyWrites()).toEqual([]);
+    const parsedThrough = Buffer.byteLength(cpr(2).query);
+
+    // The view parsed the first chunk; the snapshot covers the rest, which it drops.
+    await proc.getSerializedStateAsync(undefined, parsedThrough);
+    await proc.getSerializedStateAsync(undefined, parsedThrough);
+
+    expect(ptyWrites()).toEqual([cpr(3).reply, cpr(4).reply]);
+  });
+
+  it("answers nothing for a view that restores having parsed all it was sent", async () => {
+    const proc = createTerminal();
+    await feedChunks(proc, [cpr(2).query], ["view"]);
+
+    await proc.getSerializedStateAsync(undefined, Buffer.byteLength(cpr(2).query));
 
     expect(ptyWrites()).toEqual([]);
   });
 
-  it("decides per reply, after the responder is already installed", async () => {
-    const proc = createPlainTerminal();
+  it("answers the queries in chunks that died unsent with a view's port", async () => {
+    const proc = createTerminal();
+    const sent = cpr(2).query;
+    const unsent = cpr(3).query;
+    await feedChunks(proc, [sent, unsent], ["view", "view"]);
 
-    await feedAndParse(proc, CPR_QUERY, "a");
-    expect(ptyWrites()).toEqual([CPR_REPLY]);
+    const end = Buffer.byteLength(sent + unsent);
+    proc.revokeViewAnswers(end - Buffer.byteLength(unsent), end);
 
-    viewAnswers = true;
-    await feedAndParse(proc, DSR_QUERY + CPR_QUERY, "b");
-    expect(ptyWrites()).toEqual([CPR_REPLY]);
-
-    viewAnswers = false;
-    await feedAndParse(proc, DSR_QUERY, "c");
-    expect(ptyWrites()).toEqual([CPR_REPLY, DSR_REPLY]);
+    expect(ptyWrites()).toEqual([cpr(3).reply]);
   });
 
-  it("never answers an agent terminal from the host, whether or not a view parses it (#18364)", async () => {
-    const proc = createTerminal(true, "claude");
-    const queries = CPR_QUERY + DSR_QUERY + "\x1b[c\x1b[>q\x1b[18t\x1b[?1004h";
-
-    await feedAndParse(proc, queries, "a");
+  it("answers a revoked chunk's query even when the mirror parses it after the revoke", async () => {
+    const proc = createTerminal();
     viewAnswers = true;
-    await feedAndParse(proc, queries, "b");
-
+    feedPty!(cpr(2).query);
+    const end = Buffer.byteLength(cpr(2).query);
+    proc.revokeViewAnswers(0, end);
     expect(ptyWrites()).toEqual([]);
+
+    await settle(proc);
+
+    expect(ptyWrites()).toEqual([cpr(2).reply]);
   });
 
-  it("keeps answering when nothing reports on views", async () => {
-    const proc = createPlainTerminal(false);
+  it("survives a PTY that throws on its reply", async () => {
+    const proc = createTerminal();
+    ptyWrite.mockImplementation(() => {
+      throw new Error("EIO");
+    });
 
-    await feedAndParse(proc, CPR_QUERY, "a");
+    await expect(feedChunks(proc, [cpr(2).query], ["host"])).resolves.toBeUndefined();
+    expect(ptyWrite).toHaveBeenCalledWith(cpr(2).reply);
+  });
 
-    expect(ptyWrites()).toEqual([CPR_REPLY]);
+  it("never counts its own reply as input", async () => {
+    const proc = createTerminal();
+    const before = proc.getInfo().lastInputTime;
+
+    await feedChunks(proc, [cpr(2).query], ["host"]);
+
+    expect(ptyWrites()).toEqual([cpr(2).reply]);
+    expect(proc.getInfo().lastInputTime).toBe(before);
   });
 });

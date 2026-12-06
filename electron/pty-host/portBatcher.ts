@@ -44,6 +44,9 @@ interface PendingTerminal {
   // Stream offset just past the last chunk. A merged batch carries only this,
   // so the entry must hold a contiguous run of the stream.
   streamEnd: number | undefined;
+  // Stream ranges, as flat (start, end] pairs, of the chunks this window's
+  // view was the one answering queries in (#18367).
+  answered?: number[];
 }
 
 export interface PortBatcherFailedBatch {
@@ -237,14 +240,36 @@ export class PortBatcher {
    * `disconnectWindow` before `dispose()` so bytes about to be dropped with
    * the closing port are accounted as data loss instead of vanishing
    * silently — dispose() discards `pendingChunks` without any drop
-   * bookkeeping of its own.
+   * bookkeeping of its own. `answered` carries the ranges noted with
+   * `noteAnswering`, whose queries the view will now never answer.
    */
-  getPendingByteSnapshot(): Array<{ id: string; bytes: number }> {
-    const out: Array<{ id: string; bytes: number }> = [];
+  getPendingByteSnapshot(): Array<{ id: string; bytes: number; answered?: number[] }> {
+    const out: Array<{ id: string; bytes: number; answered?: number[] }> = [];
     for (const [id, entry] of this.pendingChunks) {
-      if (entry.bytes > 0) out.push({ id, bytes: entry.bytes });
+      if (entry.bytes === 0) continue;
+      out.push(
+        entry.answered
+          ? { id, bytes: entry.bytes, answered: [...entry.answered] }
+          : { id, bytes: entry.bytes }
+      );
     }
     return out;
+  }
+
+  /**
+   * The chunk covering (start, end], just written, went to a view that answers
+   * the terminal's queries (#18367). Kept only while the chunk is pending: once
+   * posted, it reached that view.
+   */
+  noteAnswering(id: string, start: number, end: number): void {
+    const entry = this.pendingChunks.get(id);
+    if (!entry || entry.streamEnd !== end) return;
+    const answered = (entry.answered ??= []);
+    if (answered.length > 0 && answered[answered.length - 1] === start) {
+      answered[answered.length - 1] = end;
+    } else {
+      answered.push(start, end);
+    }
   }
 
   flushTerminal(id: string): void {

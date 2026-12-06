@@ -380,6 +380,12 @@ export interface ManagedTerminal {
   // without painting. Offsets only grow for a host's lifetime, so it never
   // covers newer output; a host restart starts them over and clears it.
   streamFence?: number;
+  // How far into the stream this pane has parsed output, the restore fence
+  // included, and where the first chunk it was sent started. A restore tells
+  // the host, which answers the queries in what the snapshot makes it drop
+  // unparsed (#18367). Cleared with the fence.
+  streamParsedThrough?: number;
+  streamReceivedFrom?: number;
   // Follows every write to `terminal`, so a serialize of this xterm can hand
   // over the escape sequence it is in the middle of.
   parserTail?: PartialEscapeTracker;

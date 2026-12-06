@@ -1,5 +1,11 @@
 import { describe, it, expect } from "vitest";
-import { dropLeadingBytes, streamRangeOf, stripCoveredOutput, utf8Length } from "../streamFence";
+import {
+  dropLeadingBytes,
+  streamRangeOf,
+  stripCoveredOutput,
+  utf8Length,
+  viewParsedThrough,
+} from "../streamFence";
 
 const encoder = new TextEncoder();
 const decode = (bytes: Uint8Array) => new TextDecoder().decode(bytes);
@@ -61,5 +67,12 @@ describe("streamFence", () => {
       expect(stripCoveredOutput(undefined, "abc", { start: 0, end: 3 })).toBe("abc");
       expect(stripCoveredOutput(50, "abc", undefined)).toBe("abc");
     });
+  });
+
+  it("tells a restore how far the pane parsed, else where its first chunk began (#18367)", () => {
+    expect(viewParsedThrough({ streamParsedThrough: 40, streamReceivedFrom: 10 })).toBe(40);
+    expect(viewParsedThrough({ streamReceivedFrom: 10 })).toBe(10);
+    expect(viewParsedThrough({ streamParsedThrough: 0, streamReceivedFrom: 10 })).toBe(0);
+    expect(viewParsedThrough({})).toBeNull();
   });
 });

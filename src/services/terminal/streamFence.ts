@@ -91,3 +91,26 @@ export function dropLeadingBytes(data: string | Uint8Array, bytes: number): stri
   }
   return data.slice(i);
 }
+
+/**
+ * What a restore tells the host about this pane (#18367): how far it parsed
+ * the stream, else where the first chunk it was sent started, else nothing it
+ * was sent. The fenced snapshot makes it drop the rest unparsed.
+ */
+export function viewParsedThrough(managed: {
+  streamParsedThrough?: number;
+  streamReceivedFrom?: number;
+}): number | null {
+  return managed.streamParsedThrough ?? managed.streamReceivedFrom ?? null;
+}
+
+/** Forget every stream offset: a reset or a restarted host starts the stream over. */
+export function clearStreamOffsets(managed: {
+  streamFence?: number;
+  streamParsedThrough?: number;
+  streamReceivedFrom?: number;
+}): void {
+  managed.streamFence = undefined;
+  managed.streamParsedThrough = undefined;
+  managed.streamReceivedFrom = undefined;
+}

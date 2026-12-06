@@ -493,7 +493,14 @@ export type PtyHostRequest =
     }
   | { type: "replay-history"; id: string; maxLines: number; requestId: string }
   | { type: "reset-terminal-modes"; id: string; requestId: string }
-  | { type: "get-serialized-state"; id: string; requestId: string; tailRows?: number }
+  | {
+      type: "get-serialized-state";
+      id: string;
+      requestId: string;
+      tailRows?: number;
+      /** Present when a view restores from the snapshot; see `SerializeReadOptions`. */
+      viewParsedThrough?: number | null;
+    }
   | {
       type: "init-buffers";
       visualBuffers: SharedArrayBuffer[];

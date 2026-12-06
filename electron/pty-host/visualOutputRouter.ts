@@ -8,6 +8,7 @@ import {
 import { isSmokeTestTerminalId } from "../../shared/utils/smokeTestTerminals.js";
 import { isHostSignInTerminalId } from "../../shared/config/terminalScreenPersistence.js";
 import type { PtyManager } from "../services/PtyManager.js";
+import type { TerminalInfo } from "../services/pty/types.js";
 import {
   IPC_HIDDEN_VIEW_MAX_QUEUE_BYTES,
   PORT_BATCH_INTERACTIVE_INPUT_WINDOW_MS,
@@ -56,19 +57,27 @@ export interface VisualOutputRouterDeps {
   ) => void;
   sendEvent: (event: PtyHostEvent) => void;
   metricsEnabled: () => boolean;
+  /** Whether input from this port connection would reach the terminal. */
+  mayDriveFrom: (terminalId: string, connectionId: number) => boolean;
+  /** Whether input from this machine's own views would reach the terminal. */
+  mayDriveLocally: (terminalId: string) => boolean;
 }
 
 export interface VisualOutputRouter {
   /**
    * `encoded`, when given with a string `data`, is that string as UTF-8 in a
    * standalone buffer nothing else holds, so no route encodes it again.
+   *
+   * Returns whether a view that answers the terminal's queries was handed the
+   * chunk (#18367). That view answers every query ending in it; the host's
+   * mirror answers those of any other chunk.
    */
   routeOutput(
     id: string,
     data: string | Uint8Array,
     streamEnd: number | undefined,
     encoded?: Uint8Array
-  ): void;
+  ): boolean;
   tryReplayAndResume(id: string): void;
   resumePausedTerminal(id: string): void;
   /** Swaps out the per-terminal throughput tally accumulated since the last call. */
@@ -96,6 +105,8 @@ export function createVisualOutputRouter(deps: VisualOutputRouterDeps): VisualOu
     emitReliabilityMetric: emitReliabilityMetricWithTracking,
     sendEvent,
     metricsEnabled,
+    mayDriveFrom,
+    mayDriveLocally,
   } = deps;
 
   const textDecoder = new TextDecoder();
@@ -118,12 +129,54 @@ export function createVisualOutputRouter(deps: VisualOutputRouterDeps): VisualOu
     return typeof data === "string" ? data : textDecoder.decode(data);
   }
 
+  /**
+   * Whether a window port that takes a terminal's chunk answers its queries:
+   * one scoped to exactly the terminal's project, since a window with no
+   * project yet (a project picker) is routed every terminal's bytes but
+   * hydrates none of a project's, while a projectless terminal is shown by the
+   * unbound window it belongs to. A remote endpoint counts only while its
+   * client is there to read, since its bridge keeps the port open while the
+   * client is away, and a terminal its renderer moved onto a parse worker
+   * doesn't count, since that worker answers nothing. Nor does a view whose
+   * input the terminal would refuse.
+   */
+  function portAnswers(
+    id: string,
+    windowId: number,
+    conn: RendererConnection,
+    workerConn: TerminalWorkerConnection | undefined,
+    projectId: string | null
+  ): boolean {
+    return (
+      windowProjectMap.get(windowId) === projectId &&
+      conn.clientAway !== true &&
+      workerConn?.engaged !== true &&
+      mayDriveFrom(id, windowId)
+    );
+  }
+
+  /**
+   * Whether the views the IPC fallback reaches without a port answer a
+   * terminal's queries: the project's port-less views, unless every one may
+   * be frozen and the terminal is plain (they parse nothing until they thaw,
+   * and its copies are skipped from the first byte), or input from them would
+   * be refused.
+   */
+  function fallbackViewsAnswer(id: string, terminalInfo: TerminalInfo | undefined): boolean {
+    // Main forwards a sign-in's output to no window, only its own mirror.
+    if (isHostSignInTerminalId(id)) return false;
+    const projectId = terminalInfo?.projectId ?? null;
+    if (projectId === null || !fallbackEligibleProjects.has(projectId)) return false;
+    if (frozenViewProjects.has(projectId) && !isTerminalAgentLive(terminalInfo!)) return false;
+    return mayDriveLocally(id);
+  }
+
   function routeOutput(
     id: string,
     data: string | Uint8Array,
     streamEnd: number | undefined,
     encoded?: Uint8Array
-  ): void {
+  ): boolean {
     const utf8 = typeof data === "string" ? encoded : undefined;
     // Read before a sole batcher can take the buffer.
     const utf8Length = utf8?.byteLength;
@@ -181,6 +234,10 @@ export function createVisualOutputRouter(deps: VisualOutputRouterDeps): VisualOu
       termProjectId !== null && fallbackEligibleProjects.has(termProjectId);
     const portDeliveredWebContentsIds: number[] = [];
     let portTargetFound = false;
+    // Whether a view that answers queries took this chunk, and whether one
+    // whose port refused it will get it from the IPC fallback instead.
+    let viewAnswers = false;
+    let answeringPortRefused = false;
 
     if (
       !isSuspended &&
@@ -259,6 +316,18 @@ export function createVisualOutputRouter(deps: VisualOutputRouterDeps): VisualOu
                   recentInput,
                   streamEnd
                 );
+          if (accepted ? !viewAnswers : !answeringPortRefused) {
+            if (portAnswers(id, windowId, conn, workerConn, termProjectId)) {
+              if (accepted) {
+                viewAnswers = true;
+                if (streamEnd !== undefined) {
+                  conn.batcher.noteAnswering(id, streamEnd - byteCount, streamEnd);
+                }
+              } else {
+                answeringPortRefused = true;
+              }
+            }
+          }
           if (accepted) {
             visualWritten = true;
             // Identified by the view Main brokered the port to, not by window:
@@ -535,8 +604,13 @@ export function createVisualOutputRouter(deps: VisualOutputRouterDeps): VisualOu
         !isTerminalAgentLive(terminalInfo);
       const dataString = audienceFrozen ? "" : toStringForIpc(data);
       const dataBytes = audienceFrozen ? 0 : (utf8Length ?? Buffer.byteLength(dataString, "utf8"));
+      // Once a copy is skipped, the cached views miss every later one too
+      // until a view restores from a snapshot (#18367). Resumed copies would
+      // land on a parser that missed bytes, cut through the middle of a query
+      // whose start only the host saw.
       if (
         audienceFrozen ||
+        ipcQueueManager.isSkippingHidden(id) ||
         ipcQueueManager.getHiddenQueuedBytes(id) + dataBytes > IPC_HIDDEN_VIEW_MAX_QUEUE_BYTES
       ) {
         // Nothing is lost: the host mirror holds every byte. The cached views
@@ -554,6 +628,7 @@ export function createVisualOutputRouter(deps: VisualOutputRouterDeps): VisualOu
         ipcQueueManager.addHiddenBytes(id, dataBytes);
         sendEvent({ type: "data", id, data: dataString, streamEnd });
         ipcDataEmitted = true;
+        if (!viewAnswers) viewAnswers = fallbackViewsAnswer(id, terminalInfo);
       }
     } else if (sendIpcFallback) {
       // Fallback: If ring buffer failed or isn't set up, use IPC with backpressure
@@ -614,7 +689,7 @@ export function createVisualOutputRouter(deps: VisualOutputRouterDeps): VisualOu
           // filled by copies that charge without pausing (supplementary ones)
           // would drop every later chunk with no safety timer left to clear it.
           ipcQueueManager.applyBackpressure(id, utilization);
-          return; // Drop this chunk to prevent OOM
+          return viewAnswers; // Drop this chunk to prevent OOM
         }
       } else {
         ipcQueueManager.addBytes(id, dataBytes);
@@ -629,6 +704,11 @@ export function createVisualOutputRouter(deps: VisualOutputRouterDeps): VisualOu
             : { type: "data", id, data: dataString, streamEnd }
         );
         ipcDataEmitted = true;
+        // Main sends it to every view of the project but the ports that took
+        // it, so a refused answering port gets it here.
+        if (!viewAnswers) {
+          viewAnswers = answeringPortRefused || fallbackViewsAnswer(id, terminalInfo);
+        }
 
         // Apply backpressure if queue exceeds high watermark — but never on a
         // supplementary copy, per the comment on `isSupplementaryFallback`.
@@ -676,6 +756,8 @@ export function createVisualOutputRouter(deps: VisualOutputRouterDeps): VisualOu
         }
       }
     }
+
+    return viewAnswers;
   }
 
   // Ack-driven backpressure helpers for SAB path

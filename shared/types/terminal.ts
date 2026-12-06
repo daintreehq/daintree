@@ -113,6 +113,13 @@ export interface SerializedTerminalSnapshot extends TerminalGeometry {
 export interface SerializeReadOptions {
   /** Scrollback rows to include beyond the visible screen; omit for the whole buffer. */
   tailRows?: number;
+  /**
+   * Set only by a view restoring from the snapshot (#18367): the stream offset
+   * through which it parsed the output it was sent, or `null` when it parsed
+   * none. The fenced snapshot makes it drop what it was sent past that
+   * unparsed, so the host answers the queries there.
+   */
+  viewParsedThrough?: number | null;
 }
 
 /**

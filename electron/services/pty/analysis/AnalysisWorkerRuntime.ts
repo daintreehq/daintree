@@ -225,10 +225,10 @@ export class AnalysisWorkerRuntime {
         return session.restorePersistedSession();
       }
       case "data":
-        this.sessions.get(msg.terminalId)?.feedChunk(msg.data, msg.flags, msg.epoch);
+        this.sessions.get(msg.terminalId)?.feedChunk(msg.data, msg.flags, msg.epoch, msg.replyTags);
         return;
       case "prelude":
-        this.sessions.get(msg.terminalId)?.feedPrelude(msg.data);
+        this.sessions.get(msg.terminalId)?.feedPrelude(msg.data, msg.replyTag);
         return;
       case "resize":
         this.sessions.get(msg.terminalId)?.resize(msg.cols, msg.rows);

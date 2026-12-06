@@ -26,7 +26,7 @@ import { NO_PADDING_PAINT, type TerminalPaddingPaint } from "./terminalPaddingPa
 import { tallyScrollbackRestoreStates } from "./scrollbackRestoreAggregate";
 import { setupTerminalAddons, createImageAddon, createSearchAddon } from "./TerminalAddonManager";
 import { TerminalOutputIngestService } from "./TerminalOutputIngestService";
-import { streamRangeOf, type StreamRange } from "./streamFence";
+import { clearStreamOffsets, streamRangeOf, type StreamRange } from "./streamFence";
 import { PartialEscapeTracker } from "@shared/utils/terminalPartialEscapeTail";
 import { TerminalParserHandler } from "./TerminalParserHandler";
 import { TerminalUnseenOutputTracker, UnseenOutputSnapshot } from "./TerminalUnseenOutputTracker";
@@ -1839,6 +1839,9 @@ class TerminalInstanceService {
         receiving.hasReceivedOutput = true;
       }
       const range = streamRangeOf(data, streamEnd);
+      if (range && receiving && receiving.streamReceivedFrom === undefined) {
+        receiving.streamReceivedFrom = range.start;
+      }
       // Worker-ingest diversion (issue #10960): while a terminal is in (or
       // transitioning through) worker mode, main-thread chunks route into the
       // controller — it acks them immediately and lands them on the mirror
@@ -3532,7 +3535,7 @@ class TerminalInstanceService {
     this.instances.forEach((managed, id) => {
       // A restarted host numbers its streams from scratch, so a fence from the
       // old one would swallow the new host's first output.
-      managed.streamFence = undefined;
+      clearStreamOffsets(managed);
       try {
         // Fine under ConPTY too: Main announces the restart before it replays
         // the spawns, so this lands ahead of the new console's first frame, and
