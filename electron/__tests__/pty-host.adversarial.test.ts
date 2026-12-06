@@ -2905,7 +2905,7 @@ describe("pty-host adversarial", () => {
       // A dead renderer parses nothing it was posted, so the host answers it
       // all, released together so the replies keep their order.
       const parentPort = await loadHost();
-      await connect(parentPort, 9, 101);
+      const port = await connect(parentPort, 9, 101);
       await connect(parentPort, 4, 202);
       hostState.batchers[0].pendingSnapshot = [{ id: "t1", bytes: 40, answered: [380, 420] }];
 
@@ -2923,6 +2923,7 @@ describe("pty-host adversarial", () => {
       expect(returned[0]![0]).not.toBe(9);
       expect(manager().settleReplies).not.toHaveBeenCalled();
       expect(hostState.batchers[0].dispose).toHaveBeenCalledTimes(1);
+      expect(port.close).toHaveBeenCalledTimes(1);
     });
 
     it("RENDERER_GONE_OF_ANOTHER_VIEW_LEAVES_THE_PORT_ALONE", async () => {
@@ -2943,7 +2944,9 @@ describe("pty-host adversarial", () => {
       hostState.batchers[0].pendingSnapshot = [{ id: "t1", bytes: 40, answered: [380, 420] }];
 
       port.emit("close");
-      expect(manager().settleReplies).not.toHaveBeenCalled();
+      // What never reached the view is the host's at once; what was posted waits.
+      const owner = manager().settleReplies.mock.calls[0]?.[1];
+      expect(manager().settleReplies.mock.calls).toEqual([["t1", owner, [], [380, 420]]]);
       expect(manager().settleReplyOwner).not.toHaveBeenCalled();
 
       parentPort.emit("message", { type: "renderer-gone", windowId: 9, webContentsId: 303 });
@@ -2952,9 +2955,18 @@ describe("pty-host adversarial", () => {
 
       parentPort.emit("message", { type: "renderer-gone", windowId: 9, webContentsId: 101 });
       await flushMicrotasks();
-      expect(manager().returnReplyOwner).toHaveBeenCalledTimes(1);
-      expect(manager().settleReplies).not.toHaveBeenCalled();
+      expect(manager().returnReplyOwner.mock.calls).toEqual([[owner]]);
       expect(manager().settleReplyOwner).not.toHaveBeenCalled();
+    });
+
+    it("A_REMOTE_ENDPOINTS_CLOSED_PORT_SETTLES_AT_ONCE", async () => {
+      // No renderer to hear from: its bridge settled what it posted as it posted it.
+      const parentPort = await loadHost();
+      const port = await connect(parentPort, -3, -3);
+
+      port.emit("close");
+
+      expect(manager().settleReplyOwner).toHaveBeenCalledTimes(1);
     });
 
     it("A_CLOSED_PORT_STAYS_ITS_VIEWS_WHEN_THE_VIEW_CONNECTS_AGAIN", async () => {
@@ -2970,6 +2982,9 @@ describe("pty-host adversarial", () => {
       // What never reached it is the host's; what was posted stays the view's.
       expect(manager().settleReplies.mock.calls).toEqual([["t1", owner, [], [380, 420]]]);
       expect(manager().settleReplyOwner.mock.calls).toEqual([[owner]]);
+      expect(manager().settleReplies.mock.invocationCallOrder[0]).toBeLessThan(
+        manager().settleReplyOwner.mock.invocationCallOrder[0]!
+      );
       expect(manager().returnReplyOwner).not.toHaveBeenCalled();
 
       // Word of a crash after that names a port the host no longer holds.

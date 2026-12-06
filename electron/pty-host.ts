@@ -694,20 +694,14 @@ interface UnpostedGrants {
 }
 
 // The reply owner of a window's port that closed or failed under its view,
-// with that view and the grants it was never posted, until a crash notice or
-// the view's next port says whether what it was posted will be parsed (#18367).
-const closedReplyOwners = new Map<
-  number,
-  { owner: number; holder: number | undefined; unposted: UnpostedGrants[] }
->();
+// with that view, until a crash notice or the view's next port says whether
+// what it was posted will be parsed (#18367).
+const closedReplyOwners = new Map<number, { owner: number; holder: number }>();
 
 function settleClosedReplyOwner(windowId: number): void {
   const closed = closedReplyOwners.get(windowId);
   if (!closed) return;
   closedReplyOwners.delete(windowId);
-  for (const { id, answered } of closed.unposted) {
-    ptyManager.settleReplies(id, closed.owner, [], answered);
-  }
   ptyManager.settleReplyOwner(closed.owner);
 }
 
@@ -783,13 +777,16 @@ function disconnectWindow(
     ptyManager.returnReplyOwner(conn.replyOwner);
   } else if (
     (reason === "port-close" || reason === "postMessage-error") &&
+    windowId >= 0 &&
     conn.holderWebContentsId !== undefined
   ) {
+    for (const { id, answered } of unposted) {
+      ptyManager.settleReplies(id, conn.replyOwner, [], answered);
+    }
     settleClosedReplyOwner(windowId);
     closedReplyOwners.set(windowId, {
       owner: conn.replyOwner,
       holder: conn.holderWebContentsId,
-      unposted,
     });
   } else {
     for (const { id, answered } of unposted) {

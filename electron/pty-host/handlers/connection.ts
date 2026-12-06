@@ -187,7 +187,7 @@ export function createConnectionHandlers(ctx: HostContext): HandlerMap {
           );
           // The view gets these off the IPC path, where it can settle no grant,
           // so what it was granted goes back to the host with the rest of what
-          // it held, once the host knows whether the view is alive (#18367).
+          // never reached it (#18367).
           const unposted: Array<{ id: string; answered: number[] }> = [];
           for (const batch of failedBatches) {
             if (batch.bytes <= 0) continue;
