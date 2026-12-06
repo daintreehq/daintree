@@ -48,6 +48,7 @@ import { TerminalAgentStateController } from "./TerminalAgentStateController";
 import {
   TerminalRestoreController,
   type FetchAndRestoreOptions,
+  type ScreenRepaintOutcome,
 } from "./TerminalRestoreController";
 import {
   TerminalReflowController,
@@ -1525,9 +1526,13 @@ class TerminalInstanceService {
   }
 
   /**
-   * One repaint at a time: a reveal can find every busy pane of the project
-   * marked, and each restore writes a whole snapshot into its xterm. A pane
-   * whose repaint fails keeps its obligation.
+   * Every marked pane's screen first, then the history behind each (#18363).
+   * A screen is a few dozen rows and the history can be the whole scrollback,
+   * so every pane a reveal finds stale shows its current screen before any of
+   * them replays its history. One restore at a time, visible panes first: each
+   * writes a snapshot into its xterm. A pane whose screen or history fails, or
+   * whose view is cached again before its history lands, keeps its obligation
+   * and repaints both next time.
    */
   private repaintHiddenSkips(includeExhausted = false): void {
     if (this.hiddenSkipRepaintRunning) {
@@ -1540,35 +1545,61 @@ class TerminalInstanceService {
     // Keyed by the instance the attempt ran against, so a failure never
     // carries over to a pane recreated under the same id.
     const failed = new Map<string, { managed: ManagedTerminal; failures: number }>();
+    const historyOwed = new Map<string, { managed: ManagedTerminal; failures: number }>();
     void (async () => {
       try {
-        // Map iteration also visits ids marked while an earlier one restores.
-        for (const [id, failures] of this.hiddenSkipRepaints) {
-          if (isProjectViewCached()) break;
-          // Only a reactivation retries a pane out of timed attempts; a timer or
-          // another pane's notice leaves it for that (or its own next notice).
-          if (!includeExhausted && failures >= HIDDEN_SKIP_REPAINT_TIMED_ATTEMPTS) continue;
-          this.hiddenSkipRepaints.delete(id);
+        // Also takes ids marked while an earlier one restores.
+        for (let next = this.takeHiddenSkip(includeExhausted); next;) {
+          const [id, failures] = next;
           // The latest attempt's outcome is the one that counts.
           failed.delete(id);
+          historyOwed.delete(id);
           const managed = this.instances.get(id);
-          if (!managed) continue;
           // The worker mirror paints its own snapshots, which a host repaint
           // would race; history release stays out of worker mode for the same
           // reason.
+          if (managed && !this.workerIngestController.getIngest(id)?.shouldDivert()) {
+            const outcome = await this.repaintSkippedScreen(id, managed);
+            if (outcome === "failed") failed.set(id, { managed, failures: failures + 1 });
+            else if (outcome === "history-owed") historyOwed.set(id, { managed, failures });
+          }
+          next = isProjectViewCached() ? undefined : this.takeHiddenSkip(includeExhausted);
+        }
+        for (const [id, { managed, failures }] of historyOwed) {
+          if (isProjectViewCached()) break;
+          historyOwed.delete(id);
+          // A fresh notice re-marked it: the next pass repaints it whole.
+          if (this.hiddenSkipRepaints.has(id) || this.instances.get(id) !== managed) continue;
           if (this.workerIngestController.getIngest(id)?.shouldDivert()) continue;
           let restored = false;
           try {
-            restored = await this.restoreController.fetchAndRestore(id, { authoritative: true });
+            restored = await this.historyRelease.refillBehindScreen(id, (ready) =>
+              this.restoreController.fetchAndRestore(id, {
+                authoritative: true,
+                // Cached again during its frames: the next activation owes it.
+                beforeReset: async () => (await ready()) && !isProjectViewCached(),
+              })
+            );
           } catch (error) {
-            logWarn(`[TerminalInstanceService] ${id}: repaint after hidden-view skip threw`, {
+            logWarn(`[TerminalInstanceService] ${id}: history after hidden-view skip threw`, {
               error,
             });
           }
-          if (!restored) failed.set(id, { managed, failures: failures + 1 });
+          if (restored) continue;
+          if (isProjectViewCached()) {
+            historyOwed.set(id, { managed, failures });
+            break;
+          }
+          failed.set(id, { managed, failures: failures + 1 });
         }
       } finally {
         this.hiddenSkipRepaintRunning = false;
+        // Recached before its history landed: the screen is current, and the
+        // next activation owes the rest.
+        for (const [id, { managed, failures }] of historyOwed) {
+          if (this.hiddenSkipRepaints.has(id) || this.instances.get(id) !== managed) continue;
+          this.hiddenSkipRepaints.set(id, failures);
+        }
         let retry = false;
         for (const [id, { managed, failures }] of failed) {
           // A fresh notice meanwhile already re-marked it with a clean count.
@@ -1583,6 +1614,40 @@ class TerminalInstanceService {
         else if (retry) this.scheduleHiddenSkipRetry();
       }
     })();
+  }
+
+  /**
+   * The next marked pane to repaint, visible panes first, taken off the map.
+   * Only a reactivation retries a pane out of timed attempts; a timer or
+   * another pane's notice leaves it for that (or its own next notice).
+   */
+  private takeHiddenSkip(includeExhausted: boolean): [string, number] | undefined {
+    let next: [string, number] | undefined;
+    for (const [id, failures] of this.hiddenSkipRepaints) {
+      if (!includeExhausted && failures >= HIDDEN_SKIP_REPAINT_TIMED_ATTEMPTS) continue;
+      if (this.instances.get(id)?.isVisible) {
+        next = [id, failures];
+        break;
+      }
+      next ??= [id, failures];
+    }
+    if (next) this.hiddenSkipRepaints.delete(next[0]);
+    return next;
+  }
+
+  private async repaintSkippedScreen(
+    id: string,
+    managed: ManagedTerminal
+  ): Promise<ScreenRepaintOutcome> {
+    // A reader scrolled back into history needs it under them: the full
+    // restore keeps their distance from the bottom.
+    if (managed.isUserScrolledBack) return "history-owed";
+    try {
+      return await this.restoreController.repaintScreen(id);
+    } catch (error) {
+      logWarn(`[TerminalInstanceService] ${id}: repaint after hidden-view skip threw`, { error });
+      return "failed";
+    }
   }
 
   private scheduleHiddenSkipRetry(): void {

@@ -63,6 +63,7 @@ import type { AnalysisChunkFlags } from "../analysisWorkerProtocol.js";
 import type {
   SerializeReadOptions,
   SerializedTerminalSnapshot,
+  SnapshotContinuation,
 } from "../../../../shared/types/terminal.js";
 
 // Floor between agent-output content comparisons (noteAgentOutputActivity).
@@ -481,15 +482,17 @@ export class InThreadAnalysisBackend implements AnalysisBackend {
           resolve(serializeTerminal(this.id, terminal));
           return;
         }
-        // A capped read carries no continuation, matching the worker's.
-        if (tailRows !== undefined) {
-          resolve(serializeTerminalTail(this.id, terminal, tailRows));
-          return;
-        }
-        const snapshot = serializeTerminal(this.id, terminal);
-        resolve(
-          snapshot && { ...snapshot, continuation: { pendingEscapeTail: this.parserTail.tail } }
-        );
+        // A capped read is fenced like a full one, matching the worker's.
+        const snapshot =
+          tailRows !== undefined
+            ? serializeTerminalTail(this.id, terminal, tailRows)
+            : serializeTerminal(this.id, terminal);
+        const pendingEscapeTail = this.parserTail.tail;
+        // Not in the snapshot: the frame is mid-draw until the block ends.
+        const continuation: SnapshotContinuation = headless.modes.synchronizedOutputMode
+          ? { pendingEscapeTail, synchronizedOutput: true }
+          : { pendingEscapeTail };
+        resolve(snapshot && { ...snapshot, continuation });
       });
     });
   }

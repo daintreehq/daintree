@@ -49,6 +49,7 @@ import type {
 import type {
   SerializeReadOptions,
   SerializedTerminalSnapshot,
+  SnapshotContinuation,
 } from "../../../../shared/types/terminal.js";
 
 // Mirrors AGENT_OUTPUT_NOTE_MIN_INTERVAL_MS in TerminalProcess: floor between
@@ -445,16 +446,26 @@ export class AnalysisSession {
   serialize(options?: SerializeReadOptions): Promise<SerializedTerminalSnapshot | null> {
     const tailRows = options?.tailRows;
     return this.drainThen(() => {
+      let snapshot: SerializedTerminalSnapshot | null;
       if (tailRows !== undefined) {
         const [data, partial] = this.serializeTail(tailRows);
         const tail = this.withGeometry(data);
-        return tail && partial ? { ...tail, partial: true } : tail;
+        snapshot = tail && partial ? { ...tail, partial: true } : tail;
+      } else {
+        snapshot = this.withGeometry(this.serializeFull());
       }
-      const snapshot = this.withGeometry(this.serializeFull());
       // Read in the same drain callback as the serialize, so the tail and the
-      // screen describe the same parsed prefix of the stream.
-      return snapshot && { ...snapshot, continuation: { pendingEscapeTail: this.parserTail.tail } };
+      // screen describe the same parsed prefix of the stream. A capped read is
+      // fenced too: a repaint can start from the screen alone (#18363).
+      return snapshot && { ...snapshot, continuation: this.readContinuation() };
     });
+  }
+
+  private readContinuation(): SnapshotContinuation {
+    const pendingEscapeTail = this.parserTail.tail;
+    return this.headlessTerminal?.modes.synchronizedOutputMode
+      ? { pendingEscapeTail, synchronizedOutput: true }
+      : { pendingEscapeTail };
   }
 
   /** The visible screen once everything fed has parsed; see `AnalysisBackend.serializeScreen`. */

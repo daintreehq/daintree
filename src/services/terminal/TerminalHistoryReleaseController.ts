@@ -20,14 +20,31 @@ export interface TerminalHistoryReleaseControllerDeps {
 // end xterm's sync drain and drop what is queued behind it (see streamFence).
 const WRITE_BARRIER = new Uint8Array(0);
 
-// Paint-hold owner, distinct from a cached view's, so neither lifts the other.
+// Paint-hold owners, distinct from a cached view's and from each other, so
+// none lifts another's.
 const REFILL_PAINT_HOLD = "history-refill";
+const SKIP_HISTORY_PAINT_HOLD = "skip-history";
 
 export const HISTORY_LOST_NOTICE =
   "\r\n\x1b[90m[Earlier output was released while this terminal was hidden and can't be restored]\x1b[0m\r\n";
 
-function nextFrame(): Promise<void> {
-  return new Promise((resolve) => requestAnimationFrame(() => resolve()));
+// A window that stops producing frames (hidden, minimized) must not hold a
+// refill for long: a skip repaint waits for its frames with live output held,
+// and the skip repaints queued behind a release refill wait for it.
+const REFILL_FRAME_CAP_MS = 100;
+
+// xterm drops a disposed pane's queued write callbacks, so a barrier behind
+// them would never settle, and with it the skip repaints queued behind it.
+const WRITE_BARRIER_TIMEOUT_MS = 5000;
+
+function nextFrame(capMs: number): Promise<void> {
+  return new Promise((resolve) => {
+    const timer = setTimeout(resolve, capMs);
+    requestAnimationFrame(() => {
+      clearTimeout(timer);
+      resolve();
+    });
+  });
 }
 
 /**
@@ -194,56 +211,145 @@ export class TerminalHistoryReleaseController {
   }
 
   /**
+   * Put back the history behind a screen a skip repaint just painted
+   * (#18363). `restore` reads the host's whole buffer at once, so the read
+   * follows the screen's as closely as it can, and calls `ready` before it
+   * resets the pane: the screen gets its frames, then painting is held on it
+   * until the replay is done. Typing stays live, as it always has on the
+   * repaint path; the screen was painted for it, and the replay leads with the
+   * snapshot's input modes.
+   */
+  async refillBehindScreen(
+    id: string,
+    restore: (ready: () => Promise<boolean>) => Promise<boolean>
+  ): Promise<boolean> {
+    const managed = this.deps.getInstance(id);
+    if (!managed) return false;
+    // One refill per pane at a time, so a release refill never takes the
+    // restore window over mid-replay, and its exit line is written after this
+    // reset rather than under it.
+    while (managed.historyRefill) await managed.historyRefill;
+    if (this.deps.getInstance(id) !== managed) return false;
+    let restored = false;
+    const run = this.replayUnderHold(id, managed, {
+      paintHold: SKIP_HISTORY_PAINT_HOLD,
+      holdInput: false,
+      frameCapMs: REFILL_FRAME_CAP_MS,
+      restore,
+    }).then((result) => {
+      restored = result === true;
+    });
+    managed.historyRefill = run.catch(() => undefined);
+    try {
+      await run;
+    } finally {
+      managed.historyRefill = undefined;
+      if (this.deps.getInstance(id) === managed) this.settleBehindScreen(id, managed, restored);
+    }
+    return restored;
+  }
+
+  // What a release refill or an exit held off meanwhile would have done.
+  private settleBehindScreen(id: string, managed: ManagedTerminal, restored: boolean): void {
+    if (!managed.ptyExited) {
+      // A cached view's panes are synced again when its tiers come back.
+      if (this.deps.isViewObservable()) this.sync(id);
+      return;
+    }
+    if (managed.historyReleased) this.refill(id, managed);
+    else if (restored || !managed.exitLineShown) this.writeExitLine(managed);
+  }
+
+  private async runRefill(id: string, managed: ManagedTerminal, capped: boolean): Promise<boolean> {
+    const restored = await this.replayUnderHold(id, managed, {
+      paintHold: REFILL_PAINT_HOLD,
+      holdInput: true,
+      frameCapMs: REFILL_FRAME_CAP_MS,
+      restore: async (ready) => (await ready()) && this.deps.fetchAndRestore(id),
+    });
+    if (restored === null) return false;
+    // A capped restore still owes the rest of the snapshot to the reveal;
+    // a failed one is final for an exited session, whose mirror is gone.
+    if (restored ? !capped : managed.ptyExited) managed.historyRefillPending = false;
+    return restored;
+  }
+
+  /**
    * The live screen is already current, so the pane paints that first. Then
    * painting is held on that frame while the restore resets and replays the
-   * snapshot underneath — a large one replays in chunks across several frames
-   * — and typing is held with it, so nothing is sent against a buffer that is
+   * snapshot underneath — a large one replays in chunks across several frames.
+   * A refill holds typing with it, so nothing is sent against a buffer that is
    * mid-replay (bracketed paste is off until the snapshot's tail turns it back
    * on); the program's own queries are still answered. Output arriving
    * meanwhile is held by the restore window and replayed after the snapshot,
-   * as on a cold project switch. The paint hold covers the whole refill, so a
+   * as on a cold project switch. The paint hold covers the whole replay, so a
    * pane hidden and shown again mid-replay never sees it either.
+   *
+   * `restore` calls `ready` before it resets anything; `ready` is false when
+   * the pane was replaced meanwhile. Null when nothing was ever held.
    */
-  private async runRefill(id: string, managed: ManagedTerminal, capped: boolean): Promise<boolean> {
-    if (managed.isVisible) {
-      // One frame for xterm to schedule its paint of the revealed pane, one
-      // for that paint to land.
-      await nextFrame();
-      await nextFrame();
+  private async replayUnderHold(
+    id: string,
+    managed: ManagedTerminal,
+    options: {
+      paintHold: string;
+      holdInput: boolean;
+      frameCapMs: number;
+      restore: (ready: () => Promise<boolean>) => Promise<boolean>;
     }
-    if (this.deps.getInstance(id) !== managed) return false;
-
-    const holdPaint = managed.isOpened;
-    if (holdPaint) suspendXtermRender(managed.terminal, REFILL_PAINT_HOLD);
-    managed.historyRefilling = true;
-    this.deps.applyInputLock(managed);
+  ): Promise<boolean | null> {
+    let held = false;
+    let holdPaint = false;
+    const ready = async (): Promise<boolean> => {
+      if (managed.isVisible) {
+        // One frame for xterm to schedule its paint of the revealed pane, one
+        // for that paint to land.
+        await nextFrame(options.frameCapMs);
+        await nextFrame(options.frameCapMs);
+      }
+      if (held || this.deps.getInstance(id) !== managed) return false;
+      held = true;
+      holdPaint = managed.isOpened;
+      if (holdPaint) suspendXtermRender(managed.terminal, options.paintHold);
+      if (options.holdInput) {
+        managed.historyRefilling = true;
+        this.deps.applyInputLock(managed);
+      }
+      return true;
+    };
     try {
-      const restored = await this.deps.fetchAndRestore(id);
+      const restored = await options.restore(ready);
+      if (!held) return null;
+      if (this.deps.getInstance(id) !== managed) return restored;
       // A small snapshot's restore resolves once queued. Its write callback
       // closes the window in a microtask and hands the held output to xterm;
       // the second barrier lands behind that output, so the modes it sets are
       // in force before typing resumes.
       await this.writeBarrier(managed, true);
       await this.writeBarrier(managed, false);
-      // A capped restore still owes the rest of the snapshot to the reveal;
-      // a failed one is final for an exited session, whose mirror is gone.
-      if (restored ? !capped : managed.ptyExited) managed.historyRefillPending = false;
       return restored;
     } finally {
-      managed.historyRefilling = false;
-      if (this.deps.getInstance(id) === managed) this.deps.applyInputLock(managed);
-      if (holdPaint) resumeXtermRender(managed.terminal, REFILL_PAINT_HOLD);
+      if (held && options.holdInput) {
+        managed.historyRefilling = false;
+        if (this.deps.getInstance(id) === managed) this.deps.applyInputLock(managed);
+      }
+      if (holdPaint) resumeXtermRender(managed.terminal, options.paintHold);
     }
   }
 
   private writeBarrier(managed: ManagedTerminal, afterMicrotasks: boolean): Promise<void> {
     return new Promise((resolve) => {
+      const timer = setTimeout(resolve, WRITE_BARRIER_TIMEOUT_MS);
+      const done = () => {
+        clearTimeout(timer);
+        resolve();
+      };
       try {
         managed.terminal.write(WRITE_BARRIER, () =>
-          afterMicrotasks ? queueMicrotask(resolve) : resolve()
+          afterMicrotasks ? queueMicrotask(done) : done()
         );
       } catch {
-        resolve();
+        done();
       }
     });
   }

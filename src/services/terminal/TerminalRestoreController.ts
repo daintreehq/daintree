@@ -7,6 +7,9 @@ import type { SnapshotContinuation, TerminalGeometry } from "@shared/types/termi
 import { isUsableTerminalGeometry } from "@shared/types/terminal";
 import { PARSER_GROUND } from "@shared/utils/terminalPartialEscapeTail";
 import type { StreamRange } from "./streamFence";
+import { resumeXtermRender, suspendXtermRender } from "./xtermRenderSuspension";
+
+const SKIP_SCREEN_PAINT_HOLD = "skip-screen";
 
 function classifyRestoreError(error: unknown): TerminalScrollbackRestoreError {
   const timestamp = Date.now();
@@ -34,6 +37,14 @@ function hasBeenFed(managed: ManagedTerminal): boolean {
 export type MissingOutputRecoveryOutcome =
   "recovered" | "no-host-output" | "live-output" | "stale" | "failed";
 
+/**
+ * How a screen-first repaint ended: `"complete"` when the screen held the
+ * whole buffer, `"history-owed"` when the history behind it still has to be
+ * restored (or the screen could not be painted on its own and the full
+ * restore has to do both), `"failed"` when nothing was painted.
+ */
+export type ScreenRepaintOutcome = "complete" | "history-owed" | "failed";
+
 export interface FetchAndRestoreOptions {
   /**
    * Hold the reset until every write xterm already accepted has parsed. A
@@ -58,6 +69,11 @@ export interface FetchAndRestoreOptions {
    * a chunk behind the barrier); the caller retries.
    */
   authoritative?: boolean;
+  /**
+   * Runs once the snapshot is in hand, before the pane is reset, while the
+   * window still holds live output. False gives the restore up.
+   */
+  beforeReset?: () => Promise<boolean>;
 }
 
 // Bounds the barrier `settlePendingWrites` waits on. A parser that can't get
@@ -65,6 +81,47 @@ export interface FetchAndRestoreOptions {
 const PENDING_WRITES_SETTLE_TIMEOUT_MS = 5000;
 
 const ABORTED = Symbol("aborted");
+
+const SYNCHRONIZED_OUTPUT_BEGIN = "\x1b[?2026h";
+
+// The modes SerializeAddon appends after the content, one at a time from the
+// end, behind the scroll region it writes last. Only those that change what a
+// key or a paste sends are lifted ahead of the replay. Focus reporting answers
+// its own set with a report, and mouse tracking would report clicks without
+// the SGR encoding the snapshot leaves out.
+// eslint-disable-next-line no-control-regex -- the escapes SerializeAddon writes
+const TRAILING_SERIALIZED_MODE = /\x1b\[(\?\d+[hl]|4h)$/;
+// eslint-disable-next-line no-control-regex -- the escapes SerializeAddon writes
+const TRAILING_SCROLL_REGION = /\x1b\[\d+;\d+r$/;
+const INPUT_MODES = new Set(["?1h", "?66h", "?2004h"]);
+const SERIALIZED_MODES_MAX_LENGTH = 160;
+
+/**
+ * The input modes a serialized snapshot ends on, to set ahead of its content.
+ * A reset clears them and the snapshot only sets them again once its last row
+ * has parsed, so typing into a pane mid-replay would otherwise be encoded for
+ * a terminal the program never asked for: an arrow without DECCKM, a paste
+ * without its brackets.
+ */
+export function leadingInputModes(serializedState: string): string {
+  let rest = serializedState
+    .slice(-SERIALIZED_MODES_MAX_LENGTH)
+    .replace(TRAILING_SCROLL_REGION, "");
+  let modes = "";
+  for (let match = TRAILING_SERIALIZED_MODE.exec(rest); match;) {
+    if (INPUT_MODES.has(match[1]!)) modes = match[0] + modes;
+    rest = rest.slice(0, match.index);
+    match = TRAILING_SERIALIZED_MODE.exec(rest);
+  }
+  return modes;
+}
+
+// A zero-length write still runs its callback in order; an empty string would
+// end xterm's sync drain and drop what is queued behind it (see streamFence).
+const WRITE_BARRIER = new Uint8Array(0);
+
+type FetchedRestore =
+  { kind: "restored"; partial: boolean } | { kind: "unfenced" } | { kind: "failed" };
 
 function untilAborted<T>(work: Promise<T>, signal: AbortSignal): Promise<T | typeof ABORTED> {
   if (signal.aborted) return Promise.resolve(ABORTED);
@@ -298,9 +355,15 @@ export class TerminalRestoreController {
    * against the live stream. Without the fence the chunk after the snapshot
    * may be one it already contains, and that chunk would complete the tail
    * into a command no one sent (#12791).
+   *
+   * A synchronized-output block the source was inside is reopened ahead of
+   * the escape, which it would otherwise interrupt, so the rest of the frame
+   * after the fence lands as one paint (#18363).
    */
   private restoreTail(continuation: SnapshotContinuation | undefined): string {
-    return continuation?.streamOffset !== undefined ? (continuation.pendingEscapeTail ?? "") : "";
+    if (continuation?.streamOffset === undefined) return "";
+    const sync = continuation.synchronizedOutput ? SYNCHRONIZED_OUTPUT_BEGIN : "";
+    return sync + (continuation.pendingEscapeTail ?? "");
   }
 
   /**
@@ -361,7 +424,11 @@ export class TerminalRestoreController {
       managed.terminal.reset();
       wrote = true;
       this.alignToCaptureGeometry(managed, captureGeometry);
-      const payload = PARSER_GROUND + serializedState + this.restoreTail(continuation);
+      const payload =
+        PARSER_GROUND +
+        leadingInputModes(serializedState) +
+        serializedState +
+        this.restoreTail(continuation);
       managed.parserTail?.feed(payload);
       managed.terminal.write(payload, () => {
         // Hop out of the write callback before touching geometry. The callback
@@ -442,8 +509,9 @@ export class TerminalRestoreController {
         wrote = true;
         this.alignToCaptureGeometry(managed, captureGeometry);
 
-        // CAN rides the first chunk and the tail the last, so chunking and
-        // yielding stay a function of the snapshot alone.
+        // CAN and the input modes ride the first chunk and the tail the last,
+        // so chunking and yielding stay a function of the snapshot alone.
+        const head = PARSER_GROUND + leadingInputModes(serializedState);
         const tail = this.restoreTail(continuation);
         let offset = 0;
         const total = serializedState.length;
@@ -462,9 +530,7 @@ export class TerminalRestoreController {
             INCREMENTAL_RESTORE_CONFIG.chunkBytes
           );
           const chunk =
-            (offset === 0 ? PARSER_GROUND : "") +
-            slice +
-            (offset + slice.length >= total ? tail : "");
+            (offset === 0 ? head : "") + slice + (offset + slice.length >= total ? tail : "");
           offset += slice.length;
 
           let timeoutHandle!: ReturnType<typeof setTimeout>;
@@ -628,12 +694,85 @@ export class TerminalRestoreController {
   }
 
   async fetchAndRestore(id: string, options: FetchAndRestoreOptions = {}): Promise<boolean> {
+    return (await this.fetchAndRestoreRead(id, options, false)).kind === "restored";
+  }
+
+  /**
+   * Repaint the pane from a host snapshot of just its visible screen, as the
+   * authoritative `fetchAndRestore` would from the whole buffer (#18363). The
+   * screen is cheap to read and replay whatever the history behind it holds,
+   * so a pane that missed output shows its current screen first.
+   *
+   * Only a fenced snapshot is painted: output after its offset then lands
+   * exactly once. One without a fence (an older host, a worker mirror that
+   * lost output) is left to the full restore, which the caller runs next.
+   * Resolves once the snapshot has parsed and the output held meanwhile has
+   * been handed back to xterm, so a restore that follows finds the pane free.
+   */
+  async repaintScreen(id: string): Promise<ScreenRepaintOutcome> {
+    const managed = this.deps.getInstance(id);
+    let scrolledBack = false;
+    let held = false;
+    try {
+      const result = await this.fetchAndRestoreRead(
+        id,
+        {
+          authoritative: true,
+          // A reader who scrolled back while the screen was read needs the
+          // history under them, which only the full restore keeps.
+          beforeReset: async () => {
+            scrolledBack = managed?.isUserScrolledBack === true;
+            if (scrolledBack) return false;
+            // xterm draws the reset grid at once and parses the snapshot on a
+            // later task, so a frame in between would show the pane blank. The
+            // stale screen stays up until the new one has parsed instead.
+            if (managed?.isOpened) {
+              held = suspendXtermRender(managed.terminal, SKIP_SCREEN_PAINT_HOLD);
+            }
+            return true;
+          },
+        },
+        true
+      );
+      if (result.kind === "unfenced" || scrolledBack) return "history-owed";
+      if (result.kind === "failed") return "failed";
+      if (managed && this.deps.getInstance(id) === managed) await this.parsed(managed);
+      return result.partial ? "history-owed" : "complete";
+    } finally {
+      if (held && managed) resumeXtermRender(managed.terminal, SKIP_SCREEN_PAINT_HOLD);
+    }
+  }
+
+  private parsed(managed: ManagedTerminal): Promise<void> {
+    return new Promise((resolve) => {
+      // A pane torn down meanwhile never runs the callback.
+      const timer = setTimeout(resolve, PENDING_WRITES_SETTLE_TIMEOUT_MS);
+      const done = () => {
+        clearTimeout(timer);
+        resolve();
+      };
+      try {
+        // Lands behind the snapshot; the microtask hop lets its write callback
+        // close the window and replay the held output first.
+        managed.terminal.write(WRITE_BARRIER, () => queueMicrotask(done));
+      } catch {
+        done();
+      }
+    });
+  }
+
+  private async fetchAndRestoreRead(
+    id: string,
+    options: FetchAndRestoreOptions,
+    screenOnly: boolean
+  ): Promise<FetchedRestore> {
+    const failed: FetchedRestore = { kind: "failed" };
     const managed = this.deps.getInstance(id);
     if (!managed) {
       logWarn(`Cannot fetch-and-restore: terminal ${id} not found`);
-      return false;
+      return failed;
     }
-    if (options.authoritative && managed.isSerializedRestoreInProgress) return false;
+    if (options.authoritative && managed.isSerializedRestoreInProgress) return failed;
 
     // Deliberately does NOT bump restoreGeneration: that would cancel any
     // in-flight replay, and a fetch that then came back null would have killed
@@ -655,7 +794,7 @@ export class TerminalRestoreController {
 
     // Gives up before anything is written: the window closes if it's still
     // ours, and output held meanwhile replays unless a newer restore owns it.
-    const abandon = (): false => {
+    const abandon = (): FetchedRestore => {
       releaseIfStillOwned();
       if (
         this.deps.getInstance(id) === managed &&
@@ -663,11 +802,13 @@ export class TerminalRestoreController {
       ) {
         this.replayDeferred(id, managed);
       }
-      return false;
+      return failed;
     };
 
     try {
-      const fetching = terminalClient.getSerializedState(id);
+      const fetching = screenOnly
+        ? terminalClient.getSerializedState(id, { tailRows: 0 })
+        : terminalClient.getSerializedState(id);
       // Awaited below; this only keeps a rejection that lands while the barrier
       // is pending from being reported as unhandled.
       fetching.catch(() => undefined);
@@ -692,10 +833,27 @@ export class TerminalRestoreController {
       const current = this.deps.getInstance(id);
       if (current !== managed || managed.restoreGeneration !== restoreGeneration) {
         releaseIfStillOwned();
-        return false;
+        return failed;
       }
       // An abort can still land between the fetch settling and this resuming.
       if (options.signal?.aborted) return abandon();
+      // Without a fence nothing says which held chunks the screen already
+      // shows; the full restore after it repaints with today's guarantees.
+      if (screenOnly && snapshot && snapshot.continuation?.streamOffset === undefined) {
+        abandon();
+        return { kind: "unfenced" };
+      }
+      if (options.beforeReset) {
+        if (!snapshot || !(await options.beforeReset())) return abandon();
+        if (
+          this.deps.getInstance(id) !== managed ||
+          managed.restoreGeneration !== restoreGeneration
+        ) {
+          releaseIfStillOwned();
+          return failed;
+        }
+        if (options.signal?.aborted) return abandon();
+      }
 
       // restoreFetchedState will take over the isSerializedRestoreInProgress flag
       const data = snapshot?.data ?? null;
@@ -716,8 +874,9 @@ export class TerminalRestoreController {
         if (managed.restoreGeneration === restoreGeneration) {
           this.replayDeferred(id, managed);
         }
+        return failed;
       }
-      return result;
+      return { kind: "restored", partial: snapshot?.partial === true };
     } catch (error) {
       releaseIfStillOwned();
       managed.lastScrollbackRestoreError = classifyRestoreError(error);
@@ -730,7 +889,7 @@ export class TerminalRestoreController {
       ) {
         this.replayDeferred(id, managed);
       }
-      return false;
+      return failed;
     }
   }
 
