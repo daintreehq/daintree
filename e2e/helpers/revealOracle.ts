@@ -21,7 +21,7 @@
  * the fixture's echo of it is recorded like any other output.
  */
 
-import { appendFileSync, mkdtempSync, readFileSync, writeFileSync } from "fs";
+import { appendFileSync, existsSync, mkdtempSync, readFileSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import path from "path";
 import { expect, type ElectronApplication, type Page } from "@playwright/test";
@@ -268,9 +268,12 @@ export class RevealFixture {
       panel,
       `${shellQuote(process.execPath)} ${shellQuote(program)} ${shellQuote(dir)}`
     );
-    await expect
-      .poll(() => fixture.ackOffset(0), { timeout: T_LONG, message: "fixture started" })
-      .not.toBeNull();
+    try {
+      await expect.poll(() => fixture.ackOffset(0), { timeout: T_LONG }).not.toBeNull();
+    } catch {
+      const shown = (await fixture.subjectBufferText()).trimEnd().split("\n").slice(-15).join("\n");
+      throw new Error(`reveal fixture did not start; the pane shows:\n${shown}`);
+    }
     await fixture.waitForSubjectSeq(0);
     return fixture;
   }
@@ -280,6 +283,7 @@ export class RevealFixture {
   }
 
   events(): FixtureEvent[] {
+    if (!existsSync(path.join(this.dir, EVENTS_FILE))) return [];
     return readFileSync(path.join(this.dir, EVENTS_FILE), "utf8")
       .split("\n")
       .filter((line) => line.trim())
@@ -440,13 +444,13 @@ export class RevealFixture {
                   query: string,
                   isRegex: boolean,
                   terminalIds?: string[]
-                ) => Promise<Array<{ terminalId: string }>>;
+                ) => Promise<{ matches: Array<{ terminalId: string }> }>;
               };
             };
           }
         ).electron?.terminal;
-        const matches = (await api?.searchSemanticBuffers?.(query, false, [id])) ?? [];
-        return matches.some((match) => match.terminalId === id);
+        const result = await api?.searchSemanticBuffers?.(query, false, [id]);
+        return (result?.matches ?? []).some((match) => match.terminalId === id);
       },
       { id: this.panelId, query: text }
     );

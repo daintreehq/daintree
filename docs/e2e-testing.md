@@ -44,7 +44,7 @@ npx playwright test --project=core --headed                          # Watch the
 Tests are split into ten Playwright projects:
 
 - **core** — Lightweight deterministic release-gate smoke (3 specs: the restart-persistence journey, agent promotion in a terminal, and the worktree lifecycle). This is the Playwright e2e smoke suite (`npm run test:e2e:core`), distinct from the Electron stability soak (`npm run test:smoke`). See [test:smoke vs Playwright core](#testsmoke-vs-playwright-core) below.
-- **full-terminal** — Typed terminal I/O (copy, paste, search, links, context menu), PTY mechanics, scrollback, layout, recipes, output flood, context injection, fleet broadcast, and the MCP terminal-notice and orchestration journey.
+- **full-terminal** — Typed terminal I/O (copy, paste, search, links, context menu), PTY mechanics, scrollback, layout, recipes, output flood, context injection, fleet broadcast, the MCP terminal-notice and orchestration journey, and the reveal-correctness gate for cached terminals (`cached-terminal-reveal.spec.ts`, POSIX only).
 - **full-worktree** — Worktree lifecycle, project switching, git detection, cross-project flows, agent and scrollback restore across relaunch.
 - **full-presets** — Agent presets, recipes, CCR, and what a preset launch actually hands the agent.
 - **full-platform** — Settings, persistence, a11y, keyboard, OS-shell surfaces, oauth, security.
@@ -79,7 +79,7 @@ Current launch call sites (`launchApp` / `launchWithSamplePlugin`) per gated buc
 | Project         | Spec files | Launch call sites |
 | --------------- | ---------- | ----------------- |
 | core            | 3          | 5                 |
-| full-terminal   | 11         | 12                |
+| full-terminal   | 12         | 13                |
 | full-worktree   | 14         | 18                |
 | full-presets    | 5          | 7                 |
 | full-platform   | 12         | 16                |

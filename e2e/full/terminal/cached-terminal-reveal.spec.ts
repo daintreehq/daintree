@@ -181,31 +181,44 @@ async function writeHidden(
 }
 
 /**
- * Before a reveal: the host skipped what was written while hidden, and the
- * pane holds the notice that it owes a repaint. Without this, a scenario whose
- * output was quietly delivered instead would pass without testing the path.
+ * Whether the pane holds a hidden-view-skip notice owing it a repaint: the host
+ * skipped what was written while hidden and said so. Without this, a scenario
+ * whose output was quietly delivered instead would pass without testing the
+ * path.
  */
-async function expectRepaintOwed(subject: RevealSubject, fixture: RevealFixture): Promise<void> {
-  if (!subject.expectSkip) return;
-  await expect
-    .poll(async () => (await fixture.repaintState())?.pending ?? false, {
-      timeout: T_MEDIUM,
-      message: "a hidden-view-skip notice marked the pane for repaint",
-    })
-    .toBe(true);
-  expect(await fixture.skipNotices(), "skip notices received").toBeGreaterThan(0);
+async function repaintOwed(fixture: RevealFixture): Promise<boolean> {
+  try {
+    await expect
+      .poll(async () => (await fixture.repaintState())?.pending ?? false, { timeout: T_MEDIUM })
+      .toBe(true);
+    return (await fixture.skipNotices()) > 0;
+  } catch {
+    return false;
+  }
 }
 
-/** Reveal, let the repaint run, and compare before anything live is written. */
+async function expectRepaintOwed(subject: RevealSubject, fixture: RevealFixture): Promise<void> {
+  if (!subject.expectSkip) return;
+  expect(await repaintOwed(fixture), "a hidden-view-skip notice marked the pane for repaint").toBe(
+    true
+  );
+}
+
+/**
+ * Reveal, let the repaint run, and compare before anything live is written.
+ * The comparison runs before the coverage assertion, so a gap that was never
+ * repainted fails on the cells it left wrong rather than on the bookkeeping.
+ */
 async function revealAndCompare(
   subject: RevealSubject,
   fixture: RevealFixture,
   checkpoint: string
 ): Promise<void> {
-  await expectRepaintOwed(subject, fixture);
+  const owed = subject.expectSkip ? await repaintOwed(fixture) : true;
   await revealSubject();
   await fixture.waitForRepaintIdle();
   await fixture.expectMatchesOracle(checkpoint);
+  expect(owed, `${checkpoint}: a hidden-view-skip notice marked the pane for repaint`).toBe(true);
 }
 
 /** Write while visible, wait for the subject to parse it, compare. */
