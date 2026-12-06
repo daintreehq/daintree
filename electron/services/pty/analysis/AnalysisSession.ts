@@ -445,14 +445,17 @@ export class AnalysisSession {
   serialize(options?: SerializeReadOptions): Promise<SerializedTerminalSnapshot | null> {
     const tailRows = options?.tailRows;
     return this.drainThen(() => {
+      let snapshot: SerializedTerminalSnapshot | null;
       if (tailRows !== undefined) {
         const [data, partial] = this.serializeTail(tailRows);
         const tail = this.withGeometry(data);
-        return tail && partial ? { ...tail, partial: true } : tail;
+        snapshot = tail && partial ? { ...tail, partial: true } : tail;
+      } else {
+        snapshot = this.withGeometry(this.serializeFull());
       }
-      const snapshot = this.withGeometry(this.serializeFull());
       // Read in the same drain callback as the serialize, so the tail and the
-      // screen describe the same parsed prefix of the stream.
+      // screen describe the same parsed prefix of the stream. A capped read is
+      // fenced too: a repaint can start from the screen alone (#18363).
       return snapshot && { ...snapshot, continuation: { pendingEscapeTail: this.parserTail.tail } };
     });
   }

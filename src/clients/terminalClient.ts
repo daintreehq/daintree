@@ -32,6 +32,7 @@ import {
   isValidTerminalGeometry,
   normalizeTerminalGridDimension,
   toSnapshotContinuation,
+  type SerializeReadOptions,
 } from "@shared/types/terminal";
 import { isImageAttachmentPath, MAX_SUBMIT_IMAGE_PATHS } from "@shared/utils/imageAttachmentInput";
 import { PERF_MARKS } from "@shared/perf/marks";
@@ -1099,8 +1100,13 @@ export const terminalClient = {
    * Returns full terminal state including colors, formatting, cursor position.
    * Used for fast restoration on app reload.
    */
-  getSerializedState: (terminalId: string): Promise<SerializedTerminalSnapshot | null> => {
-    return window.electron.terminal.getSerializedState(terminalId);
+  getSerializedState: (
+    terminalId: string,
+    options?: SerializeReadOptions
+  ): Promise<SerializedTerminalSnapshot | null> => {
+    return options
+      ? window.electron.terminal.getSerializedState(terminalId, options)
+      : window.electron.terminal.getSerializedState(terminalId);
   },
 
   /**

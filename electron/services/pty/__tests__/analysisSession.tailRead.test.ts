@@ -45,6 +45,14 @@ describe("AnalysisSession tail reads", () => {
     );
   });
 
+  it("carries the parser continuation read with the screen (#18363)", async () => {
+    const session = makeSession();
+    feed(session, "first\r\nsecond\x1b[3");
+    const screen = await session.serialize({ tailRows: 0 });
+    expect(screen?.data).toContain("second");
+    expect(screen?.continuation).toEqual({ pendingEscapeTail: "\x1b[3" });
+  });
+
   it("is not partial when the buffer already fits", async () => {
     const session = makeSession();
     feed(session, "a\r\nb\r\nc\r\n");

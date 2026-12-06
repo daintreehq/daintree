@@ -481,12 +481,11 @@ export class InThreadAnalysisBackend implements AnalysisBackend {
           resolve(serializeTerminal(this.id, terminal));
           return;
         }
-        // A capped read carries no continuation, matching the worker's.
-        if (tailRows !== undefined) {
-          resolve(serializeTerminalTail(this.id, terminal, tailRows));
-          return;
-        }
-        const snapshot = serializeTerminal(this.id, terminal);
+        // A capped read is fenced like a full one, matching the worker's.
+        const snapshot =
+          tailRows !== undefined
+            ? serializeTerminalTail(this.id, terminal, tailRows)
+            : serializeTerminal(this.id, terminal);
         resolve(
           snapshot && { ...snapshot, continuation: { pendingEscapeTail: this.parserTail.tail } }
         );
