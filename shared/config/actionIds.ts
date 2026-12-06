@@ -385,6 +385,7 @@ export const BUILT_IN_ACTION_IDS = [
   // -- diagnosticsActions --
   "diagnostics.openReview",
   "diagnostics.openWhySlow",
+  "diagnostics.openProcesses",
 
   // -- errorActions --
   "errors.clearAll",

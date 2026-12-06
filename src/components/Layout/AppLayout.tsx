@@ -18,6 +18,7 @@ import { WakeContinueDialog } from "@/components/WakeContinue/WakeContinueDialog
 import { DecisionQuestionHost } from "@/components/Decisions/DecisionQuestionHost";
 import { DecisionsAttentionHost } from "@/components/Decisions/DecisionsAttentionHost";
 import { DecisionsInboxHost } from "@/components/Decisions/DecisionsInboxHost";
+import { ProcessesDialogHost } from "@/components/Project/ProcessesDialogHost";
 import { ChordIndicator } from "./ChordIndicator";
 
 import { AllClearOverlay } from "../AllClearOverlay";
@@ -990,6 +991,7 @@ export function AppLayout({
       {isHydrated && <DecisionsAttentionHost />}
       {/* Every question on this computer, from any window, whatever project it shows (#17231). */}
       {isHydrated && <DecisionsInboxHost />}
+      {isHydrated && <ProcessesDialogHost />}
       <div
         {...(chromeInert ? { inert: true } : {})}
         className="flex-1 flex flex-col overflow-hidden"
