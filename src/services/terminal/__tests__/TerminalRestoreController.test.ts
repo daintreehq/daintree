@@ -2385,9 +2385,7 @@ describe("TerminalRestoreController replay fidelity (real xterm)", () => {
                 expect(run.outcome, label).toBe("history-owed");
                 // Every delivered chunk settles its ledger once, painted or fenced off.
                 expect(run.pane.acks.ipcBytes, label).toBe(
-                  utf8Length(
-                    [...chunks.slice(0, painted), ...chunks.slice(resumed)].join("")
-                  )
+                  utf8Length([...chunks.slice(0, painted), ...chunks.slice(resumed)].join(""))
                 );
               }
             }
@@ -2462,9 +2460,9 @@ describe("TerminalRestoreController replay fidelity (real xterm)", () => {
       // was painted on the screen and the full snapshot holds it too.
       getSerializedState.mockResolvedValueOnce(await hostSnapshot(chunks, chunks.length));
 
-      await expect(
-        run.pane.restorer.fetchAndRestore("t1", { authoritative: true })
-      ).resolves.toBe(true);
+      await expect(run.pane.restorer.fetchAndRestore("t1", { authoritative: true })).resolves.toBe(
+        true
+      );
       await settle(run.terminal);
 
       expect(screen(run.terminal)).toEqual(await uninterrupted(chunks));

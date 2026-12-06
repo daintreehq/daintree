@@ -85,7 +85,16 @@ const SYNCHRONIZED_OUTPUT_BEGIN = "\x1b[?2026h";
 // end. Only those that change what a key, paste, click or focus sends are
 // lifted ahead of the replay: the rest change how the content lays out.
 const TRAILING_SERIALIZED_MODE = /\x1b\[(\?\d+[hl]|4h)$/;
-const INPUT_MODES = new Set(["?1h", "?66h", "?2004h", "?1004h", "?9h", "?1000h", "?1002h", "?1003h"]);
+const INPUT_MODES = new Set([
+  "?1h",
+  "?66h",
+  "?2004h",
+  "?1004h",
+  "?9h",
+  "?1000h",
+  "?1002h",
+  "?1003h",
+]);
 const SERIALIZED_MODES_MAX_LENGTH = 160;
 
 /**
@@ -98,7 +107,7 @@ const SERIALIZED_MODES_MAX_LENGTH = 160;
 export function leadingInputModes(serializedState: string): string {
   let rest = serializedState.slice(-SERIALIZED_MODES_MAX_LENGTH);
   let modes = "";
-  for (let match = TRAILING_SERIALIZED_MODE.exec(rest); match; ) {
+  for (let match = TRAILING_SERIALIZED_MODE.exec(rest); match;) {
     if (INPUT_MODES.has(match[1]!)) modes = match[0] + modes;
     rest = rest.slice(0, match.index);
     match = TRAILING_SERIALIZED_MODE.exec(rest);
@@ -111,9 +120,7 @@ export function leadingInputModes(serializedState: string): string {
 const WRITE_BARRIER = new Uint8Array(0);
 
 type FetchedRestore =
-  | { kind: "restored"; partial: boolean }
-  | { kind: "unfenced" }
-  | { kind: "failed" };
+  { kind: "restored"; partial: boolean } | { kind: "unfenced" } | { kind: "failed" };
 
 function untilAborted<T>(work: Promise<T>, signal: AbortSignal): Promise<T | typeof ABORTED> {
   if (signal.aborted) return Promise.resolve(ABORTED);
@@ -522,9 +529,7 @@ export class TerminalRestoreController {
             INCREMENTAL_RESTORE_CONFIG.chunkBytes
           );
           const chunk =
-            (offset === 0 ? head : "") +
-            slice +
-            (offset + slice.length >= total ? tail : "");
+            (offset === 0 ? head : "") + slice + (offset + slice.length >= total ? tail : "");
           offset += slice.length;
 
           let timeoutHandle!: ReturnType<typeof setTimeout>;

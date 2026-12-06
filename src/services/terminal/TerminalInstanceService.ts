@@ -1549,7 +1549,7 @@ class TerminalInstanceService {
     void (async () => {
       try {
         // Also takes ids marked while an earlier one restores.
-        for (let next = this.takeHiddenSkip(includeExhausted); next; ) {
+        for (let next = this.takeHiddenSkip(includeExhausted); next;) {
           const [id, failures] = next;
           // The latest attempt's outcome is the one that counts.
           failed.delete(id);
