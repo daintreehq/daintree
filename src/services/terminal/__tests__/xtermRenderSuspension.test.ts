@@ -170,6 +170,7 @@ describe("xtermRenderSuspension", () => {
     frame(0, 23);
 
     expect(renderService.rendered).toEqual([]);
+    expect(renderService._needsFullRefresh).toBe(true);
   });
 
   it("renders queued frames again once every owner has let go", () => {

@@ -2456,6 +2456,30 @@ describe("TerminalRestoreController replay fidelity (real xterm)", () => {
       }
     });
 
+    it("lets go of the hold when a newer restore takes the pane after it was taken", async () => {
+      const terminal = makeGrid();
+      const pane = makePane(terminal);
+      pane.deliver(HISTORY);
+      await flush(terminal);
+      getSerializedState.mockResolvedValueOnce(await hostScreen([HISTORY, "more"], 2));
+      const calls: string[] = [];
+      vi.mocked(suspendXtermRender).mockImplementation((_term, owner) => {
+        calls.push(`suspend ${owner}`);
+        pane.managed.restoreGeneration++;
+        return true;
+      });
+      vi.mocked(resumeXtermRender).mockImplementation((_term, owner) => {
+        calls.push(`resume ${owner}`);
+      });
+      try {
+        await expect(pane.restorer.repaintScreen("t1")).resolves.toBe("failed");
+        expect(calls).toEqual(["suspend skip-screen", "resume skip-screen"]);
+      } finally {
+        vi.mocked(suspendXtermRender).mockReset();
+        vi.mocked(resumeXtermRender).mockReset();
+      }
+    });
+
     it("holds nothing for a reader who scrolled back", async () => {
       const terminal = makeGrid();
       const pane = makePane(terminal);
