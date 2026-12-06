@@ -54,6 +54,7 @@ import {
   readIntEnv,
   sampleProcesses,
   type CachedStreamingResult,
+  type LatencySummary,
   type RateTier,
   type WindowProcess,
   type WindowRenderer,
@@ -170,7 +171,7 @@ async function dispatch(page: Page, actionId: string, args: unknown): Promise<an
  * broken instrumentation, not as a quiet view.
  */
 async function installRendererCounters(page: Page, ids: string[]): Promise<void> {
-  await page.evaluate((ids) => {
+  const missing = await page.evaluate((ids) => {
     const w = window as any;
     w.__cachedViewBench?.dispose();
     // Inline, not imported: this body is serialised into the page.
@@ -219,7 +220,11 @@ async function installRendererCounters(page: Page, ids: string[]): Promise<void>
       }
     }
     w.__cachedViewBench = state;
+    return ids.filter((id) => state.instances[id] === null);
   }, ids);
+  // A terminal without an xterm at install would never count a parse, and a
+  // sibling agent could carry the view's integrity check for it.
+  expect(missing, "every terminal has an xterm to count on").toEqual([]);
 }
 
 interface RendererSnapshot {
@@ -240,7 +245,7 @@ async function readRendererCounters(page: Page): Promise<RendererSnapshot> {
     const intact =
       !!state &&
       Object.entries(state.instances).every(
-        ([id, term]) => term === null || w.__daintreeGetTerminalForE2E(id) === term
+        ([id, term]) => term !== null && w.__daintreeGetTerminalForE2E(id) === term
       );
     return {
       sentinel: state?.sentinel ?? null,
@@ -537,6 +542,7 @@ interface WindowEvidence {
   result: WindowResult;
   halves: Array<{
     slot: number;
+    terminalId: string;
     first: { bytes: number; parsed: number };
     second: { bytes: number; parsed: number };
   }>;
@@ -559,20 +565,31 @@ async function measureWindow(
   const readAll = () => Promise.all(slots.map((s) => readRendererCounters(s.page)));
   const taskAll = () => Promise.all(slots.map((s) => taskDurationMs(cdps.get(s.slot)!)));
 
+  // Each counter family is divided by the span between its own two reads, so
+  // a slow CDP or IPC reply at an edge never stretches another's numerator.
+  const timed = async <T>(read: () => Promise<T>): Promise<[T, number]> => {
+    const value = await read();
+    return [value, performance.now()];
+  };
   await startMainLag(ctx.app);
-  const mainA = await readMainProbe(ctx.app, false);
-  const tasksA = await taskAll();
-  const countersA = await readAll();
+  const [mainA, tMainA] = await timed(() => readMainProbe(ctx.app, false));
+  const [tasksA, tTasksA] = await timed(taskAll);
+  const [countersA, tCountersA] = await timed(readAll);
   const samplerA = sampleProcesses(sampler);
-  const startedAt = Date.now();
+  const startedAt = performance.now();
   await sleep(WINDOW_MS / 2);
   const countersMid = await readAll();
-  await sleep(Math.max(0, WINDOW_MS - (Date.now() - startedAt)));
+  await sleep(Math.max(0, WINDOW_MS - (performance.now() - startedAt)));
   const samplerB = sampleProcesses(sampler);
-  const elapsedMs = Date.now() - startedAt;
-  const countersB = await readAll();
-  const tasksB = await taskAll();
-  const mainB = await readMainProbe(ctx.app, true);
+  const elapsedMs = (samplerB.atUs - samplerA.atUs) / 1000;
+  const [countersB, tCountersB] = await timed(readAll);
+  const [tasksB, tTasksB] = await timed(taskAll);
+  const [mainB, tMainB] = await timed(() => readMainProbe(ctx.app, true));
+  const spans = {
+    countersMs: tCountersB - tCountersA,
+    cdpMs: tTasksB - tTasksA,
+    mainMs: tMainB - tMainA,
+  };
 
   for (const [i, s] of slots.entries()) {
     for (const snap of [countersA[i]!, countersMid[i]!, countersB[i]!]) {
@@ -613,16 +630,21 @@ async function measureWindow(
       taskDurationMs: ta != null && tb != null && tb >= ta ? tb - ta : null,
     };
   });
-  const halves = slots.map((s, i) => {
-    const a = sumCounters(countersA[i]!);
-    const m = sumCounters(countersMid[i]!);
-    const b = sumCounters(countersB[i]!);
-    return {
-      slot: s.slot,
-      first: { bytes: m.ingressBytes - a.ingressBytes, parsed: m.parsed - a.parsed },
-      second: { bytes: b.ingressBytes - m.ingressBytes, parsed: b.parsed - m.parsed },
-    };
-  });
+  // Per agent, not per view: one streaming agent must not cover for a
+  // sibling whose output stopped arriving.
+  const halves = slots.flatMap((s, i) =>
+    s.agentIds.map((id) => {
+      const a = countersA[i]!.counters[id]!;
+      const m = countersMid[i]!.counters[id]!;
+      const b = countersB[i]!.counters[id]!;
+      return {
+        slot: s.slot,
+        terminalId: id,
+        first: { bytes: m.ingressBytes - a.ingressBytes, parsed: m.parsed - a.parsed },
+        second: { bytes: b.ingressBytes - m.ingressBytes, parsed: b.parsed - m.parsed },
+      };
+    })
+  );
   const relayBySlot: Record<number, number> = {};
   const skipsBySlot: Record<number, number> = {};
   for (const s of slots) {
@@ -636,6 +658,7 @@ async function measureWindow(
   const result: WindowResult = {
     index,
     elapsedMs,
+    spans,
     processes,
     gpu: { footprintKb: gpuFootprint, ioSurfaceResidentKb: ioSurface },
     renderers,
@@ -644,6 +667,7 @@ async function measureWindow(
       lagP99Ms: lag && lag.count > 0 ? excessDelayMs(lag.p99Ns, LAG_RESOLUTION_MS) : null,
       lagMaxMs: lag && lag.count > 0 ? excessDelayMs(lag.maxNs, LAG_RESOLUTION_MS) : null,
       relayBytes: Object.values(relayBySlot).reduce((sum, b) => sum + b, 0),
+      relayBytesBySlot: relayBySlot,
     },
   };
   const cached = renderers.filter((r) => r.role === "cached");
@@ -705,7 +729,8 @@ function readMarks(metricsPath: string): MarkRecord[] {
 async function waitForSwitchMarks(
   metricsPath: string,
   consumed: Set<string>,
-  projectId: string
+  projectId: string,
+  nonce: string | null
 ): Promise<string | null> {
   const deadline = Date.now() + 20_000;
   let switchId: string | null = null;
@@ -718,8 +743,14 @@ async function waitForSwitchMarks(
     );
     switchId = (received.at(-1)?.meta?.switchId as string | undefined) ?? switchId;
     if (switchId) {
-      const group = groupMarksBySwitch(readMarks(metricsPath)).bySwitch.get(switchId);
-      if (group && findMark(group.marks, SWITCH_MARK.SETTLED)) return switchId;
+      // The renderer flushes the nonce mark on its own schedule, so a settled
+      // switch can still be missing it; a painted nonce waits for its mark too.
+      const grouped = groupMarksBySwitch(readMarks(metricsPath));
+      const group = grouped.bySwitch.get(switchId);
+      const nonceMarked =
+        nonce === null ||
+        (grouped.byNonce.get(nonce) ?? []).some((r) => r.mark === SWITCH_MARK.NONCE_PAINTED);
+      if (group && findMark(group.marks, SWITCH_MARK.SETTLED) && nonceMarked) return switchId;
     }
     await sleep(100);
   }
@@ -772,7 +803,12 @@ async function timedSwitch(
   await page.keyboard.type(nonce);
   const nonceHit = await waitForProbeDone(page, 6_000);
   await page.keyboard.press("Control+U");
-  const switchId = await waitForSwitchMarks(metricsPath, consumed, target.projectId);
+  const switchId = await waitForSwitchMarks(
+    metricsPath,
+    consumed,
+    target.projectId,
+    nonceHit ? nonce : null
+  );
   if (switchId) consumed.add(switchId);
   const grouped = groupMarksBySwitch(readMarks(metricsPath));
   const group = switchId ? grouped.bySwitch.get(switchId) : undefined;
@@ -858,6 +894,14 @@ async function runSwitches(ctx: AppContext, slots: Slot[], metricsPath: string) 
       .map((s) => s[key]);
   const rescued = (kind: "warm" | "cold") =>
     samples.filter((s) => s.kind === kind && s.focusRescued).length;
+  const warmRevealByTarget: Record<string, LatencySummary> = {};
+  for (const target of slots.slice(1)) {
+    warmRevealByTarget[target.slot] = latencySummary(
+      samples
+        .filter((s) => s.kind === "warm" && s.targetSlot === target.slot)
+        .map((s) => s.revealMs)
+    );
+  }
   return {
     samples,
     summary: {
@@ -865,6 +909,7 @@ async function runSwitches(ctx: AppContext, slots: Slot[], metricsPath: string) 
         reveal: latencySummary(of("warm", "revealMs")),
         nonce: latencySummary(of("warm", "noncePaintedMs")),
         focusRescued: rescued("warm"),
+        revealByTarget: warmRevealByTarget,
       },
       cold: {
         reveal: latencySummary(of("cold", "revealMs")),
@@ -987,7 +1032,11 @@ async function runSmoke(ctx: AppContext, slots: Slot[], stopDir: string) {
             const snapshot = await (window as any).electron.terminal.getSerializedState(id);
             const hostTail = String(snapshot?.data ?? "")
               .split(/\r?\n/)
-              .map((line: string) => line.replace(/\u001b\[[0-9;?]*[A-Za-z]/g, "").trim())
+              .map((line: string) =>
+                line
+                  .replace(new RegExp(`${String.fromCharCode(27)}\\[[0-9;?]*[A-Za-z]`, "g"), "")
+                  .trim()
+              )
               .filter(Boolean)
               .slice(-3);
             return {
@@ -1095,10 +1144,10 @@ async function runTier(tier: RateTier): Promise<void> {
     const cachedHalves = evidence.flatMap((e) =>
       e.halves.filter((h) => h.slot !== 0).map((h) => ({ window: e.result.index, ...h }))
     );
+    const streamed = (h: (typeof cachedHalves)[number]) =>
+      h.first.bytes > 0 && h.second.bytes > 0 && h.first.parsed > 0 && h.second.parsed > 0;
     const integrity = {
-      cachedIngressBothHalves: cachedHalves.every(
-        (h) => h.first.bytes > 0 && h.second.bytes > 0 && h.first.parsed > 0 && h.second.parsed > 0
-      ),
+      cachedIngressBothHalves: cachedHalves.every(streamed),
       cachedRelayEveryWindow: evidence.every((e) =>
         slots.slice(1).every((s) => (e.relayBySlot[s.slot] ?? 0) > 0)
       ),
@@ -1110,7 +1159,19 @@ async function runTier(tier: RateTier): Promise<void> {
         .filter((s) => s.kind === "cold")
         .every((s) => s.actualCache === "cold" && s.newWebContents),
       noncesPainted: (switches?.samples ?? []).every((s) => s.nonceHit),
+      switchTimingsComplete: (switches?.samples ?? []).every(
+        (s) => Number.isFinite(s.revealMs) && (s.focusRescued || Number.isFinite(s.noncePaintedMs))
+      ),
     };
+    // A run whose apparatus failed still writes its evidence, but the compare
+    // refuses it: a broken run reads as a cheap one.
+    const valid =
+      integrity.smokeOk &&
+      integrity.warmSwitchesWarm &&
+      integrity.coldSwitchesCold &&
+      integrity.noncesPainted &&
+      integrity.switchTimingsComplete &&
+      (!EXPECT_INGRESS || (integrity.cachedIngressBothHalves && integrity.cachedRelayEveryWindow));
     const result: CachedStreamingResult & Record<string, unknown> = {
       schema: 1,
       label: LABEL,
@@ -1138,6 +1199,12 @@ async function runTier(tier: RateTier): Promise<void> {
         webglRequested: true,
         webglActiveOnVisibleAgent: webgl,
         lagResolutionMs: LAG_RESOLUTION_MS,
+        // Both stay on for every window, so they are part of what each window
+        // costs: the lag histogram's timer wakes Main 1000/resolution times a
+        // second, and perf capture appends sampled marks for the switch timing.
+        mainLagTimerHz: 1000 / LAG_RESOLUTION_MS,
+        perfCapture: true,
+        expectIngress: EXPECT_INGRESS,
       },
       topology: {
         mainPid: ctx.app.process().pid,
@@ -1164,6 +1231,7 @@ async function runTier(tier: RateTier): Promise<void> {
       stopRecords: records,
       smoke,
       integrity,
+      valid,
     };
     result.headline = headlineMetrics(result);
     mkdirSync(OUTPUT_DIR, { recursive: true });
@@ -1192,13 +1260,17 @@ async function runTier(tier: RateTier): Promise<void> {
     expect(integrity.warmSwitchesWarm, "warm switches stayed warm on the same view").toBe(true);
     expect(integrity.coldSwitchesCold, "forced-cold switches were cold").toBe(true);
     expect(integrity.noncesPainted, "every switch nonce painted").toBe(true);
+    expect(
+      (switches?.samples ?? []).filter(
+        (s) =>
+          !Number.isFinite(s.revealMs) || (!s.focusRescued && !Number.isFinite(s.noncePaintedMs))
+      ),
+      "every switch has its reveal and nonce timings"
+    ).toEqual([]);
     if (EXPECT_INGRESS) {
       expect(
-        cachedHalves.filter(
-          (h) =>
-            !(h.first.bytes > 0 && h.second.bytes > 0 && h.first.parsed > 0 && h.second.parsed > 0)
-        ),
-        "cached views receive and parse output in both halves of every window"
+        cachedHalves.filter((h) => !streamed(h)),
+        "every cached agent's output arrives and parses in both halves of every window"
       ).toEqual([]);
       expect(integrity.cachedRelayEveryWindow, "Main relayed output to every cached view").toBe(
         true

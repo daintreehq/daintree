@@ -107,6 +107,7 @@ function lineStreamSource(streamMs: number): string[] {
 function tuiStreamSource(tui: TuiStream): string[] {
   const frameMs = Math.max(1, Math.round(1000 / tui.framesPerSec));
   return [
+    `const FRAME_MS = ${frameMs};`,
     "const fs = require('fs');",
     "const nodePath = require('path');",
     `const STOP_DIR = ${JSON.stringify(tui.stopDir)};`,
@@ -117,6 +118,7 @@ function tuiStreamSource(tui: TuiStream): string[] {
     "let skippedFrames = 0;",
     "let statusDrawn = false;",
     "let blocked = false;",
+    "let workStartedAt = 0;",
     "const emit = (text) => {",
     "  emittedBytes += Buffer.byteLength(text);",
     "  if (!process.stdout.write(text) && !blocked) {",
@@ -126,6 +128,9 @@ function tuiStreamSource(tui: TuiStream): string[] {
     "};",
     "const clearStatus = () => (statusDrawn ? '\\r\\u001b[2K' : '');",
     "const frame = () => {",
+    "  const due = Math.floor((performance.now() - workStartedAt) / FRAME_MS);",
+    "  const late = due - (tick + skippedFrames + 1);",
+    "  if (late > 0) skippedFrames += late;",
     "  if (blocked) { skippedFrames++; return; }",
     "  tick++;",
     "  let text = clearStatus();",
@@ -139,6 +144,7 @@ function tuiStreamSource(tui: TuiStream): string[] {
     "const startWork = () => {",
     "  if (oscTimer) return;",
     "  emit(OSC_WORKING);",
+    "  workStartedAt = performance.now() - tick * FRAME_MS - skippedFrames * FRAME_MS;",
     "  oscTimer = setInterval(() => emit(OSC_WORKING), 1000);",
     `  streamTimer = setInterval(frame, ${frameMs});`,
     "};",
@@ -170,10 +176,12 @@ export interface Fixture {
 
 /**
  * Opt-in TUI stream for the fake agent. Each frame clears the one-row status
- * line the way Claude Code redraws its spinner (`CSI 1A`, CR, `CSI 2K`),
- * prints `linesPerFrame` transcript rows and redraws the status. The tty runs
- * raw, so control tokens are never echoed onto the screen, and a frame the
- * PTY cannot take yet (stdout backpressure) is skipped, not queued. On
+ * line the way a TUI redraws its spinner (CR, `CSI 2K`), prints
+ * `linesPerFrame` transcript rows and redraws the status. The tty runs raw, so
+ * control tokens are never echoed onto the screen. A frame the PTY cannot take
+ * is skipped, not queued: a write that reports backpressure skips the frames
+ * until `drain`, and since TTY writes on macOS and Linux block instead, every
+ * frame deadline that passed while the agent was stuck counts as skipped too. On
  * IDLE_TOKEN the agent prints one final line and records it, with its frame
  * count and bytes, in `<stopDir>/<DAINTREE_PANE_ID>.json`.
  */

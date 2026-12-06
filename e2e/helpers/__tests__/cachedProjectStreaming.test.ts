@@ -44,10 +44,24 @@ describe("parseRateTiers", () => {
     expect(tiers[1]).toMatchObject({ framesPerSec: 60, linesPerFrame: 3 });
   });
 
-  it("rejects unknown and out-of-range tiers", () => {
+  it("accepts the smallest custom tier", () => {
+    expect(parseRateTiers("1x1")).toEqual([{ name: "1x1", framesPerSec: 1, linesPerFrame: 1 }]);
+  });
+
+  it("rejects unknown, malformed and out-of-range tiers", () => {
     expect(() => parseRateTiers("turbo")).toThrow(/unknown rate tier/);
+    expect(() => parseRateTiers("constructor")).toThrow(/unknown rate tier/);
+    expect(() => parseRateTiers("x60x3")).toThrow(/unknown rate tier/);
+    expect(() => parseRateTiers("60x3x")).toThrow(/unknown rate tier/);
     expect(() => parseRateTiers("0x4")).toThrow(/out of range/);
     expect(() => parseRateTiers("20x0")).toThrow(/out of range/);
+    expect(() => parseRateTiers("1001x1")).toThrow(/out of range/);
+    expect(() => parseRateTiers("20x501")).toThrow(/out of range/);
+  });
+
+  it("rejects an empty list and a tier named twice", () => {
+    expect(() => parseRateTiers(" , ")).toThrow(/no rate tier/);
+    expect(() => parseRateTiers("fleet, fleet")).toThrow(/named twice/);
   });
 });
 
@@ -55,10 +69,12 @@ describe("excessDelayMs", () => {
   it("subtracts the sampling period and floors at zero", () => {
     expect(excessDelayMs(62_500_000, 50)).toBeCloseTo(12.5);
     expect(excessDelayMs(40_000_000, 50)).toBe(0);
+    expect(excessDelayMs(20_000_000, 16)).toBeCloseTo(4);
   });
 
   it("reads a non-finite percentile as missing, never as zero", () => {
     expect(excessDelayMs(NaN, 50)).toBeNull();
+    expect(excessDelayMs(Infinity, 50)).toBeNull();
   });
 });
 
@@ -77,7 +93,7 @@ TOTAL                              2.1G   201.7M    11.3M       0K       0K     
   it("sums the resident column of every IOSurface row, not the dirty column", () => {
     const summary = parseVmmapSummary(
       vmmap(`IOSurface                         96.0M    64.0M     8.0M       0K       0K       0K       0K        3
-IOSurface (reserved)              16.0M     2.0M       0K       0K       0K       0K       0K        1
+IOSurface (nonvolatile)           16.0M     2.0M       0K       0K       0K       0K       0K        1
 MALLOC_SMALL                      24.0M     112K     112K       0K       0K       0K       0K        3`)
     );
     expect(ioSurfaceResidentKb(summary)).toBe(66 * 1024);
@@ -95,9 +111,20 @@ MALLOC_SMALL                      24.0M     112K     112K       0K       0K     
 
 describe("processWindow", () => {
   it("reports own CPU as a percent of one core and wakeups per second", () => {
-    const before = snapshot(0, [sample(7, { selfNs: 1e9, idleWakeups: 100, interruptWakeups: 4 })]);
-    const after = snapshot(2_000_000, [
-      sample(7, { selfNs: 1.5e9, idleWakeups: 300, interruptWakeups: 10 }),
+    const sibling = sample(8, { selfNs: 9e9, idleWakeups: 9_000, interruptWakeups: 900 });
+    const before = snapshot(5_000_000, [
+      sibling,
+      sample(7, { selfNs: 1e9, idleWakeups: 100, interruptWakeups: 4, childNs: 1e9 }),
+    ]);
+    const after = snapshot(7_000_000, [
+      { ...sibling, selfNs: 19e9, idleWakeups: 19_000 },
+      sample(7, {
+        selfNs: 1.5e9,
+        idleWakeups: 300,
+        interruptWakeups: 10,
+        childNs: 5e9,
+        childIdleWakeups: 700,
+      }),
     ]);
     expect(processWindow(before, after, 7)).toEqual({
       pid: 7,
@@ -107,16 +134,43 @@ describe("processWindow", () => {
     });
   });
 
-  it("has no reading for a pid reused by a different process or missing at an edge", () => {
-    const before = snapshot(0, [sample(7, { startUs: 1, selfNs: 5e9 })]);
-    const reused = snapshot(1_000_000, [sample(7, { startUs: 2, selfNs: 1e6 })]);
+  it("has no reading for a pid reused by a different process", () => {
+    const before = snapshot(0, [sample(7, { startUs: 1, selfNs: 1e6 })]);
+    // The newcomer has more CPU than the original, so only the start time tells them apart.
+    const reused = snapshot(1_000_000, [sample(7, { startUs: 2, selfNs: 5e9 })]);
     expect(processWindow(before, reused, 7)).toBeNull();
-    expect(processWindow(before, snapshot(1_000_000, []), 7)).toBeNull();
-    expect(processWindow(before, snapshot(0, [sample(7, { startUs: 1 })]), 7)).toBeNull();
+  });
+
+  it("has no reading for a pid missing at either edge or a window that does not move forward", () => {
+    const at = (atUs: number, rows: ProcessSample[]) => snapshot(atUs, rows);
+    expect(processWindow(at(0, [sample(7)]), at(1_000_000, []), 7)).toBeNull();
+    expect(processWindow(at(0, []), at(1_000_000, [sample(7)]), 7)).toBeNull();
+    expect(processWindow(at(1_000_000, [sample(7)]), at(1_000_000, [sample(7)]), 7)).toBeNull();
+    expect(processWindow(at(2_000_000, [sample(7)]), at(1_000_000, [sample(7)]), 7)).toBeNull();
   });
 });
 
 describe("olsSlope", () => {
+  it("fits a least-squares line through scattered points, not their endpoints", () => {
+    // Endpoints alone give 0.75 and no adjacent pair gives 0.4.
+    expect(
+      olsSlope([
+        { t: 0, y: 1 },
+        { t: 1, y: 3 },
+        { t: 2, y: 3 },
+        { t: 3, y: 1 },
+        { t: 4, y: 4 },
+        { t: Number.NaN, y: 100 },
+      ])
+    ).toBeCloseTo(0.4);
+    expect(
+      olsSlope([
+        { t: 0, y: 1 },
+        { t: 2, y: 5 },
+      ])
+    ).toBe(2);
+  });
+
   it("fits uneven timestamps", () => {
     expect(
       olsSlope([
@@ -141,20 +195,31 @@ describe("olsSlope", () => {
 
 describe("latencySummary", () => {
   it("drops failed samples and reads nearest-rank percentiles", () => {
-    expect(latencySummary([NaN, 30, 10, 20, 40])).toEqual({ n: 4, p50: 20, p95: 40 });
+    expect(latencySummary([NaN, 30, 10, Infinity, 50, 20, 40])).toEqual({ n: 5, p50: 30, p95: 50 });
     expect(latencySummary([NaN])).toEqual({ n: 0, p50: null, p95: null });
+  });
+
+  it("reads p95 below the maximum once there are twenty samples", () => {
+    const values = Array.from({ length: 20 }, (_, i) => 20 - i);
+    expect(latencySummary(values)).toEqual({ n: 20, p50: 10, p95: 19 });
   });
 });
 
 describe("spread", () => {
   it("resolves 2x only when the range does not reach double its minimum", () => {
-    expect(spread([10, 12, 19.9]).resolution).toBe("resolves-2x");
-    expect(spread([10, 12, 20]).resolution).toBe("too-noisy-for-2x");
+    expect(spread([19.9, 10, 12]).resolution).toBe("resolves-2x");
+    expect(spread([20, 12, 10]).resolution).toBe("too-noisy-for-2x");
+    expect(spread([10, 12, 25]).resolution).toBe("too-noisy-for-2x");
   });
 
   it("has no ratio for a series that touches zero or goes negative", () => {
-    expect(spread([0, 3, 4]).resolution).toBe("not-a-ratio");
-    expect(spread([-2, 3]).maxOverMin).toBeNull();
+    for (const values of [
+      [0, 3, 4],
+      [-2, 3],
+    ]) {
+      expect(spread(values)).toMatchObject({ resolution: "not-a-ratio", maxOverMin: null });
+    }
+    expect(spread([2, 3]).maxOverMin).toBe(1.5);
   });
 
   it("says nothing about noise from one value, and gives an IQR from four", () => {
@@ -162,6 +227,7 @@ describe("spread", () => {
     expect(spread([]).median).toBeNull();
     expect(spread([1, 2, 3]).iqr).toBeNull();
     expect(spread([1, 2, 3, 4, 100]).iqr).toBe(2);
+    expect(spread([1, 2, 3, 4])).toMatchObject({ median: 2.5, iqr: 1.5 });
   });
 });
 
@@ -196,6 +262,14 @@ describe("headlineMetrics", () => {
           interruptWakeupsPerSec: 2,
         },
         {
+          role: "gpu",
+          pid: 6,
+          footprintKb: null,
+          cpuPercentOfCore: 3,
+          idleWakeupsPerSec: 1,
+          interruptWakeupsPerSec: 1,
+        },
+        {
           role: "workspace-host:a",
           pid: 4,
           footprintKb: 512,
@@ -206,7 +280,7 @@ describe("headlineMetrics", () => {
         {
           role: "workspace-host:b",
           pid: 5,
-          footprintKb: 512,
+          footprintKb: 1536,
           cpuPercentOfCore: 1,
           idleWakeupsPerSec: 1,
           interruptWakeupsPerSec: 2,
@@ -233,13 +307,19 @@ describe("headlineMetrics", () => {
         {
           slot: 2,
           role: "cached",
-          ingressBytes: cachedBytes,
+          ingressBytes: cachedBytes * 3,
           parseCallbacks: 40,
-          renders: 0,
+          renders: 6,
           taskDurationMs: null,
         },
       ],
-      main: { lagP50Ms: 0, lagP99Ms: 3, lagMaxMs: null, relayBytes: 4096 },
+      main: {
+        lagP50Ms: 0,
+        lagP99Ms: 3,
+        lagMaxMs: null,
+        relayBytes: 4096,
+        relayBytesBySlot: { "1": 1024, "2": 3072 },
+      },
     };
   }
 
@@ -255,8 +335,12 @@ describe("headlineMetrics", () => {
     },
     windows,
     switches: {
-      warm: { reveal: { n: 3, p50: 40, p95: 90 }, nonce: { n: 3, p50: 60, p95: null } },
-      cold: { reveal: { n: 0, p50: null, p95: null }, nonce: { n: 0, p50: null, p95: null } },
+      warm: {
+        reveal: { n: 20, p50: 40, p95: 90 },
+        nonce: { n: 19, p50: 60, p95: 120 },
+        revealByTarget: { "1": { n: 10, p50: 35, p95: 80 } },
+      },
+      cold: { reveal: { n: 0, p50: null, p95: null }, nonce: { n: 1, p50: 400, p95: 400 } },
     },
     soak: { slopeMbPerHourBySlot: { "1": 4.5, "2": null } },
   });
@@ -264,11 +348,36 @@ describe("headlineMetrics", () => {
   it("sums cached renderers and workspace hosts, normalising rates by each window's length", () => {
     const m = headlineMetrics(result([window(0, 2000, 1024), window(1, 4000, 1024)]));
     expect(m["footprintMb.renderer:cached"]).toEqual([6, 6]);
-    expect(m["footprintMb.workspace-host"]).toEqual([1, 1]);
-    expect(m["cached.ingressKBps"]).toEqual([1, 0.5]);
+    expect(m["footprintMb.workspace-host"]).toEqual([2, 2]);
+    expect(m["cached.ingressKBps"]).toEqual([2, 1]);
     expect(m["cached.parsePerSec"]).toEqual([30, 15]);
+    expect(m["cached.rendersPerSec"]).toEqual([3, 1.5]);
     expect(m["main.relayKBps"]).toEqual([2, 1]);
     expect(m["gpu.ioSurfaceResidentMb"]).toEqual([2, 2]);
+  });
+
+  it("reports each cached view and process alongside the totals", () => {
+    const m = headlineMetrics(result([window(0, 2000, 1024)]));
+    expect(m["footprintMb.renderer:cached-1"]).toEqual([2]);
+    expect(m["footprintMb.renderer:cached-2"]).toEqual([4]);
+    expect(m["footprintMb.workspace-host:b"]).toEqual([1.5]);
+    expect(m["view.ingressKBps.cached-1"]).toEqual([0.5]);
+    expect(m["view.ingressKBps.cached-2"]).toEqual([1.5]);
+    expect(m["view.taskMsPerSec.cached-1"]).toEqual([50]);
+    expect(m["view.taskMsPerSec.cached-2"]).toBeUndefined();
+    expect(m["main.relayKBps.slot-2"]).toEqual([1.5]);
+  });
+
+  it("divides each counter family by the span its own reads covered", () => {
+    const w = {
+      ...window(0, 2000, 1024),
+      spans: { countersMs: 4000, cdpMs: 1000, mainMs: 8000 },
+    };
+    w.renderers[2]!.taskDurationMs = 300;
+    const m = headlineMetrics(result([w]));
+    expect(m["cached.ingressKBps"]).toEqual([1]);
+    expect(m["cached.taskMsPerSec"]).toEqual([400]);
+    expect(m["main.relayKBps"]).toEqual([0.5]);
   });
 
   it("leaves a metric out where any part of it is missing rather than reading it as zero", () => {
@@ -280,13 +389,23 @@ describe("headlineMetrics", () => {
     expect(m["main.lagMaxMs"]).toBeUndefined();
     expect(m["main.lagP50Ms"]).toEqual([0]);
     expect(m["footprintMb.gpu"]).toBeUndefined();
+    expect(m["cpuPercent.gpu"]).toEqual([3]);
+  });
+
+  it("leaves out a p95 read from fewer than twenty samples, where it is the maximum", () => {
+    expect(
+      headlineMetrics(result([window(0, 2000, 1024)]))["switch.warmNonceP95Ms"]
+    ).toBeUndefined();
   });
 
   it("carries switch percentiles and soak slopes once per run", () => {
     const m = headlineMetrics(result([window(0, 2000, 1024), window(1, 2000, 1024)]));
+    expect(m["switch.warmRevealP50Ms"]).toEqual([40]);
     expect(m["switch.warmRevealP95Ms"]).toEqual([90]);
-    expect(m["switch.warmNonceP95Ms"]).toBeUndefined();
+    expect(m["switch.warmNonceP50Ms"]).toEqual([60]);
+    expect(m["switch.warmRevealP50Ms.slot-1"]).toEqual([35]);
     expect(m["switch.coldRevealMs"]).toBeUndefined();
+    expect(m["switch.coldNonceMs"]).toEqual([400]);
     expect(m["soak.rendererMbPerHour.1"]).toEqual([4.5]);
     expect(m["soak.rendererMbPerHour.2"]).toBeUndefined();
   });

@@ -32,27 +32,29 @@ export const RATE_TIERS: Record<string, RateTier> = {
 };
 
 export function parseRateTiers(spec: string): RateTier[] {
-  return spec
+  const tokens = spec
     .split(",")
     .map((token) => token.trim())
-    .filter(Boolean)
-    .map((token) => {
-      const named = RATE_TIERS[token];
-      if (named) return named;
-      const custom = /^(\d+)x(\d+)$/.exec(token);
-      if (!custom)
-        throw new Error(`unknown rate tier "${token}" (fleet, saturation or <fps>x<lines>)`);
-      const framesPerSec = Number(custom[1]);
-      const linesPerFrame = Number(custom[2]);
-      if (framesPerSec < 1 || framesPerSec > 1000 || linesPerFrame < 1) {
-        throw new Error(`rate tier "${token}" is out of range`);
-      }
-      return { name: token, framesPerSec, linesPerFrame };
-    });
+    .filter(Boolean);
+  if (tokens.length === 0) throw new Error("no rate tier named");
+  if (new Set(tokens).size !== tokens.length) throw new Error(`rate tier named twice: ${spec}`);
+  return tokens.map((token) => {
+    const named = Object.hasOwn(RATE_TIERS, token) ? RATE_TIERS[token] : undefined;
+    if (named) return named;
+    const custom = /^(\d+)x(\d+)$/.exec(token);
+    if (!custom)
+      throw new Error(`unknown rate tier "${token}" (fleet, saturation or <fps>x<lines>)`);
+    const framesPerSec = Number(custom[1]);
+    const linesPerFrame = Number(custom[2]);
+    if (framesPerSec < 1 || framesPerSec > 1000 || linesPerFrame < 1 || linesPerFrame > 500) {
+      throw new Error(`rate tier "${token}" is out of range`);
+    }
+    return { name: token, framesPerSec, linesPerFrame };
+  });
 }
 
 export function readIntEnv(name: string, fallback: number, min: number, max: number): number {
-  const raw = process.env[name];
+  const raw = process.env[name]?.trim();
   const value = raw === undefined || raw === "" ? fallback : Number(raw);
   if (!Number.isInteger(value) || value < min || value > max) {
     throw new Error(`${name} must be an integer from ${min} to ${max}, got ${raw}`);
@@ -184,7 +186,13 @@ export interface WindowRenderer {
 
 export interface WindowResult {
   index: number;
+  /** The process sampler's own interval: the denominator of CPU and wakeups. */
   elapsedMs: number;
+  /**
+   * The span between each counter family's two reads, the denominator of its
+   * rates. Absent in a result that predates it, where elapsedMs stands in.
+   */
+  spans?: { countersMs: number; cdpMs: number; mainMs: number };
   processes: WindowProcess[];
   gpu: { footprintKb: number | null; ioSurfaceResidentKb: number | null };
   renderers: WindowRenderer[];
@@ -193,6 +201,7 @@ export interface WindowResult {
     lagP99Ms: number | null;
     lagMaxMs: number | null;
     relayBytes: number;
+    relayBytesBySlot?: Record<string, number>;
   };
 }
 
@@ -201,6 +210,7 @@ export interface SwitchKindSummary {
   /** Excludes samples whose pane needed a focus rescue; those are counted instead. */
   nonce: LatencySummary;
   focusRescued?: number;
+  revealByTarget?: Record<string, LatencySummary>;
 }
 
 export interface SwitchSummary {
@@ -224,12 +234,16 @@ export interface CachedStreamingResult {
   soak: { slopeMbPerHourBySlot: Record<string, number | null> } | null;
 }
 
+/** A nearest-rank p95 from fewer samples than this is the maximum under another name. */
+export const MIN_P95_SAMPLES = 20;
+
 /**
  * The metrics a before/after or A-vs-A comparison is read on, one value per
- * measurement window (per run for switch percentiles and soak slopes). Rates
- * are normalised by each window's actual length so a long or short window is
- * comparable. Cached renderers are summed: the question is what all of them
- * cost together.
+ * measurement window (per run for switch percentiles and soak slopes). Each
+ * rate is divided by the span its own counters covered. Cached renderers and
+ * workspace hosts are summed, since the question is what all of them cost
+ * together, and also reported per process and per view, so one view getting
+ * cheaper cannot hide another getting dearer.
  */
 export function headlineMetrics(result: CachedStreamingResult): Record<string, number[]> {
   const out: Record<string, number[]> = {};
@@ -238,17 +252,15 @@ export function headlineMetrics(result: CachedStreamingResult): Record<string, n
     (out[key] ??= []).push(value);
   };
   for (const w of result.windows) {
-    const seconds = w.elapsedMs / 1000;
+    const counterSeconds = (w.spans?.countersMs ?? w.elapsedMs) / 1000;
+    const cdpSeconds = (w.spans?.cdpMs ?? w.elapsedMs) / 1000;
+    const mainSeconds = (w.spans?.mainMs ?? w.elapsedMs) / 1000;
     const byRole = new Map<string, WindowProcess[]>();
+    const add = (key: string, p: WindowProcess) => byRole.set(key, [...(byRole.get(key) ?? []), p]);
     for (const p of w.processes) {
-      const family = p.role.startsWith("renderer:cached")
-        ? "renderer:cached"
-        : p.role.startsWith("workspace-host")
-          ? "workspace-host"
-          : p.role;
-      const list = byRole.get(family) ?? [];
-      list.push(p);
-      byRole.set(family, list);
+      add(p.role, p);
+      if (p.role.startsWith("renderer:cached")) add("renderer:cached", p);
+      else if (p.role.startsWith("workspace-host")) add("workspace-host", p);
     }
     for (const [role, list] of byRole) {
       const sum = (pick: (p: WindowProcess) => number | null) => {
@@ -277,29 +289,48 @@ export function headlineMetrics(result: CachedStreamingResult): Record<string, n
       w.gpu.ioSurfaceResidentKb === null ? null : w.gpu.ioSurfaceResidentKb / 1024
     );
     const cached = w.renderers.filter((r) => r.role === "cached");
-    if (cached.length > 0 && seconds > 0) {
-      push("cached.ingressKBps", cached.reduce((s, r) => s + r.ingressBytes, 0) / 1024 / seconds);
-      push("cached.parsePerSec", cached.reduce((s, r) => s + r.parseCallbacks, 0) / seconds);
-      push("cached.rendersPerSec", cached.reduce((s, r) => s + r.renders, 0) / seconds);
-      if (cached.every((r) => r.taskDurationMs !== null)) {
-        push(
-          "cached.taskMsPerSec",
-          cached.reduce((s, r) => s + (r.taskDurationMs ?? 0), 0) / seconds
-        );
+    if (cached.length > 0 && counterSeconds > 0) {
+      const sum = (pick: (r: WindowRenderer) => number) => cached.reduce((s, r) => s + pick(r), 0);
+      push("cached.ingressKBps", sum((r) => r.ingressBytes) / 1024 / counterSeconds);
+      push("cached.parsePerSec", sum((r) => r.parseCallbacks) / counterSeconds);
+      push("cached.rendersPerSec", sum((r) => r.renders) / counterSeconds);
+    }
+    if (cached.length > 0 && cdpSeconds > 0 && cached.every((r) => r.taskDurationMs !== null)) {
+      push("cached.taskMsPerSec", cached.reduce((s, r) => s + r.taskDurationMs!, 0) / cdpSeconds);
+    }
+    for (const r of w.renderers) {
+      const view = `${r.role}-${r.slot}`;
+      if (counterSeconds > 0) {
+        push(`view.ingressKBps.${view}`, r.ingressBytes / 1024 / counterSeconds);
+        push(`view.parsePerSec.${view}`, r.parseCallbacks / counterSeconds);
+        push(`view.rendersPerSec.${view}`, r.renders / counterSeconds);
+      }
+      if (cdpSeconds > 0 && r.taskDurationMs !== null) {
+        push(`view.taskMsPerSec.${view}`, r.taskDurationMs / cdpSeconds);
       }
     }
-    if (seconds > 0) push("main.relayKBps", w.main.relayBytes / 1024 / seconds);
+    if (mainSeconds > 0) {
+      push("main.relayKBps", w.main.relayBytes / 1024 / mainSeconds);
+      for (const [slot, bytes] of Object.entries(w.main.relayBytesBySlot ?? {})) {
+        push(`main.relayKBps.slot-${slot}`, bytes / 1024 / mainSeconds);
+      }
+    }
     push("main.lagP50Ms", w.main.lagP50Ms);
     push("main.lagP99Ms", w.main.lagP99Ms);
     push("main.lagMaxMs", w.main.lagMaxMs);
   }
   if (result.switches) {
-    push("switch.warmRevealP50Ms", result.switches.warm.reveal.p50);
-    push("switch.warmRevealP95Ms", result.switches.warm.reveal.p95);
-    push("switch.warmNonceP50Ms", result.switches.warm.nonce.p50);
-    push("switch.warmNonceP95Ms", result.switches.warm.nonce.p95);
-    push("switch.coldRevealMs", result.switches.cold.reveal.p50);
-    push("switch.coldNonceMs", result.switches.cold.nonce.p50);
+    const { warm, cold } = result.switches;
+    const p95 = (summary: LatencySummary) => (summary.n >= MIN_P95_SAMPLES ? summary.p95 : null);
+    push("switch.warmRevealP50Ms", warm.reveal.p50);
+    push("switch.warmRevealP95Ms", p95(warm.reveal));
+    push("switch.warmNonceP50Ms", warm.nonce.p50);
+    push("switch.warmNonceP95Ms", p95(warm.nonce));
+    for (const [slot, summary] of Object.entries(warm.revealByTarget ?? {})) {
+      push(`switch.warmRevealP50Ms.slot-${slot}`, summary.p50);
+    }
+    push("switch.coldRevealMs", cold.reveal.p50);
+    push("switch.coldNonceMs", cold.nonce.p50);
   }
   for (const [slot, slope] of Object.entries(result.soak?.slopeMbPerHourBySlot ?? {})) {
     push(`soak.rendererMbPerHour.${slot}`, slope);
