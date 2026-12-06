@@ -242,7 +242,7 @@ export function useClosedTerminalProcessNotice(onView: () => void): void {
       cancelled = true;
       stop();
       offObservability();
-      // Its action opens this badge's dialog, which is going away with it.
+      // Its action belongs to the badge that raised it, which is going away.
       clearNotice();
     };
   }, []);

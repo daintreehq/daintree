@@ -2,6 +2,7 @@ import { z } from "zod";
 import type { ActionCallbacks, ActionRegistry } from "../actionTypes";
 import { useDiagnosticsReviewStore } from "@/store/diagnosticsReviewStore";
 import { useDiagnosticsStore } from "@/store/diagnosticsStore";
+import { useProcessesDialogStore } from "@/store/processesDialogStore";
 
 const scopeSchema = z.object({
   timeWindowMs: z.number().int().positive().optional(),
@@ -57,6 +58,27 @@ export function registerDiagnosticsActions(
     keywords: ["performance", "lag", "pty", "webgl"],
     run: async () => {
       useDiagnosticsStore.getState().openDock("whySlow");
+    },
+  }));
+
+  actions.set("diagnostics.openProcesses", () => ({
+    id: "diagnostics.openProcesses",
+    title: "Running processes",
+    description:
+      "Open the Running processes dialog for the machine this view shows: CPU and memory of every terminal across projects, plugin processes, and processes still running after their terminal closed. Only opens the view; ending a process is the user's own, confirmed step.",
+    paletteDescription: "See CPU and memory per process, and end the ones left running",
+    category: "diagnostics",
+    kind: "command",
+    danger: "safe",
+    scope: "renderer",
+    nonRepeatable: true,
+    keywords: ["memory", "kill", "cpu", "end process", "task manager"],
+    run: async () => {
+      if (!useProcessesDialogStore.getState().open()) {
+        throw new Error(
+          "Running processes can't open while this view is loading or in the background"
+        );
+      }
     },
   }));
 }
