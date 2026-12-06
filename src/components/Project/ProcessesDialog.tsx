@@ -200,8 +200,21 @@ function describeClosedKillShortfall(
     );
   }
   if (parts.length === 0) return null;
+  const exiting = describeClosedKillExiting(result);
+  if (exiting) parts.push(exiting);
   const ended = result.ended + result.notTracked;
   return `Ended ${ended} of ${pluralize(requested, "process", "processes")}. ${parts.join(" ")}`;
+}
+
+/**
+ * Processes the kill found exiting took a fatal signal and are past what
+ * another can do; they aren't survivors, so they're reported apart from them.
+ */
+function describeClosedKillExiting(result: ClosedProcessKillResult): string | null {
+  if (result.exiting === 0) return null;
+  return `${pluralize(result.exiting, "process is", "processes are")} still exiting. The system releases ${
+    result.exiting === 1 ? "its" : "their"
+  } memory when the exit finishes.`;
 }
 
 /** The order rows and groups were drawn in when the pointer or focus arrived. */
@@ -428,6 +441,7 @@ export function ProcessesDialog({
   const [focusInTable, setFocusInTable] = useState(false);
   const [heldOrder, setHeldOrder] = useState<HeldOrder | null>(null);
   const [killError, setKillError] = useState<string | null>(null);
+  const [killNote, setKillNote] = useState<string | null>(null);
   // Killed rows stay hidden until the next read stops listing them: the kill
   // lands before the census notices. Keyed by PTY generation, so a pane that
   // restarts on exit reappears as the new process it is.
@@ -479,6 +493,7 @@ export function ProcessesDialog({
       setDevSessionTerminalIds(null);
       setTerminalBuffers(null);
       setKillError(null);
+      setKillNote(null);
       setKillTarget(null);
       setClosedKillTarget(null);
     }
@@ -562,6 +577,7 @@ export function ProcessesDialog({
     terminals.length + plugins.length + closedGroups.length === 0;
   const requestKill = (terminal: ProcessInventoryTerminal) => {
     setKillError(null);
+    setKillNote(null);
     const generation = openGenerationRef.current;
     const request = ++killRequestRef.current;
     const isCurrent = () =>
@@ -616,6 +632,7 @@ export function ProcessesDialog({
 
   const requestClosedKill = (group: ClosedProcessGroup) => {
     setKillError(null);
+    setKillNote(null);
     // Supersedes a terminal Kill still resolving its dev-preview lookup, so the
     // two confirms can never both open.
     killRequestRef.current += 1;
@@ -637,7 +654,12 @@ export function ProcessesDialog({
         setIsKilling(false);
         setClosedKillTarget(null);
         const shortfall = describeClosedKillShortfall(result, targets.length);
-        if (shortfall === null) {
+        const exiting = describeClosedKillExiting(result);
+        if (shortfall === null && exiting !== null) {
+          // The counts don't say which rows are exiting; the refresh below
+          // shows them as such and drops the ones that ended.
+          setKillNote(`Kill from '${group.title}' sent. ${exiting}`);
+        } else if (shortfall === null) {
           focusPlanRef.current = { ids: neighbours };
           setEndedClosedKeys((prev) => {
             const next = new Set(prev);
@@ -803,7 +825,54 @@ export function ProcessesDialog({
     );
   };
 
+  // Took a fatal signal and began exiting, but the kernel hasn't finished: the
+  // memory is really held, and no kill can release it, so none is offered.
+  const renderExitingGroup = (group: ClosedProcessGroup) => {
+    const count = group.processes.length;
+    const only = count === 1 ? group.processes[0] : undefined;
+    return (
+      <tr
+        key={group.key}
+        className="h-9 border-t border-border-subtle"
+        data-testid="exiting-process-row"
+      >
+        <IdentityCell
+          title={group.title}
+          tail={["Stopped, waiting on the system", describeClosedMembers(group.processes)]}
+          detail={[
+            count > 1
+              ? `${pluralize(count, "process", "processes")} stopped and still exiting`
+              : "Stopped and still exiting",
+            `No signal can end ${count > 1 ? "them" : "it"}. The memory is freed when the system finishes the exit, or at the next restart`,
+            group.processes
+              .map((process) => `${processName(process.comm) ?? "process"} (PID ${process.pid})`)
+              .join(", "),
+          ]}
+          state={<Badge tone="outline">Closed {formatAgo(now - group.closedAt)}</Badge>}
+        />
+        <Reading
+          label="PID"
+          value={only ? String(only.pid) : null}
+          missing={`${count} processes`}
+        />
+        <Reading
+          label="CPU cores"
+          value={group.cpuPercent === null ? null : formatCpuCell(group.cpuPercent)}
+          primary
+        />
+        <Reading
+          label="Memory"
+          value={group.memoryKb === null ? null : formatMemoryCell(group.memoryKb)}
+          primary
+        />
+        {showBuffers && emptyCell}
+        {canKill && emptyCell}
+      </tr>
+    );
+  };
+
   const renderClosedGroup = (group: ClosedProcessGroup) => {
+    if (group.exiting) return renderExitingGroup(group);
     const count = group.processes.length;
     const killId = `${CLOSED_KILL_PREFIX}${group.key}`;
     const action = count === 1 ? "Kill process" : `Kill ${count} processes`;
@@ -880,13 +949,19 @@ export function ProcessesDialog({
     top: number;
     rows: Array<{ key: string; node: ReactNode }>;
   }> = groups.map((group) => {
-    const leftover = group.closed.reduce((sum, closed) => sum + closed.processes.length, 0);
+    const count = (exiting: boolean) =>
+      group.closed
+        .filter((closed) => closed.exiting === exiting)
+        .reduce((sum, closed) => sum + closed.processes.length, 0);
+    const leftover = count(false);
+    const exiting = count(true);
     return {
       key: group.key,
       label: group.label,
       counts: [
         group.terminals.length > 0 ? pluralize(group.terminals.length, "terminal") : null,
         leftover > 0 ? `${pluralize(leftover, "process", "processes")} left running` : null,
+        exiting > 0 ? `${pluralize(exiting, "process", "processes")} stuck exiting` : null,
       ]
         .filter((part): part is string => part !== null)
         .join(" · "),
@@ -1004,6 +1079,11 @@ export function ProcessesDialog({
             {killError && (
               <Callout severity="error" size="compact" role="alert">
                 {killError}
+              </Callout>
+            )}
+            {killNote && (
+              <Callout severity="info" size="compact" role="status">
+                {killNote}
               </Callout>
             )}
             {readFailed && (

@@ -2787,8 +2787,9 @@ export class PtyClient extends EventEmitter {
     const answered = results.filter((r): r is ClosedProcessKillResult => r !== null);
     const ended = answered.reduce((sum, r) => sum + r.ended, 0);
     const stillRunning = answered.reduce((sum, r) => sum + r.stillRunning, 0);
+    const exiting = answered.reduce((sum, r) => sum + r.exiting, 0);
     const unchecked = answered.reduce((sum, r) => sum + r.unchecked, 0);
-    const accounted = ended + stillRunning + unchecked;
+    const accounted = ended + stillRunning + exiting + unchecked;
     // Every answering shard reports each target it doesn't own as untracked, so
     // a target is untracked only when every shard said so. If any shard didn't
     // answer, the targets nobody claimed may be that shard's.
@@ -2796,11 +2797,18 @@ export class PtyClient extends EventEmitter {
       return {
         ended,
         stillRunning,
+        exiting,
         unchecked: unchecked + Math.max(0, list.length - accounted),
         notTracked: 0,
       };
     }
-    return { ended, stillRunning, unchecked, notTracked: Math.max(0, list.length - accounted) };
+    return {
+      ended,
+      stillRunning,
+      exiting,
+      unchecked,
+      notTracked: Math.max(0, list.length - accounted),
+    };
   }
 
   /**

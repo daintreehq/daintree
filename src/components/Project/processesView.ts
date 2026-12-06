@@ -358,6 +358,12 @@ export interface ClosedProcessGroup {
   projectLabel: string | null;
   closedAt: number;
   processes: ProcessInventoryClosedProcess[];
+  /**
+   * Every process here has begun exiting and waits on the system to release
+   * it. A terminal's exiting and running processes are separate groups, since
+   * only the running ones can be killed.
+   */
+  exiting: boolean;
   /** Summed over processes the census still had a reading for. */
   memoryKb: number | null;
   cpuPercent: number | null;
@@ -380,7 +386,7 @@ function originKey(process: ProcessInventoryClosedProcess): string {
     : `unknown#${process.closedAt}`;
 }
 
-function sumMemory(processes: readonly ProcessInventoryClosedProcess[]): number | null {
+export function sumMemory(processes: readonly ProcessInventoryClosedProcess[]): number | null {
   let total: number | null = null;
   for (const process of processes) {
     if (process.memoryKb === null) continue;
@@ -404,7 +410,8 @@ export function groupClosedProcesses(
 ): ClosedProcessGroup[] {
   const groups = new Map<string, ClosedProcessGroup>();
   for (const process of processes) {
-    const key = originKey(process);
+    const exiting = process.exiting === true;
+    const key = exiting ? `${originKey(process)}:exiting` : originKey(process);
     let group = groups.get(key);
     if (!group) {
       const projectId = process.origin?.projectId;
@@ -415,6 +422,7 @@ export function groupClosedProcesses(
         projectLabel: projectId ? (process.projectName ?? "Unknown project") : null,
         closedAt: process.closedAt,
         processes: [],
+        exiting,
         memoryKb: null,
         cpuPercent: null,
       };
@@ -454,6 +462,13 @@ export function describeClosedSummary(processes: readonly ProcessInventoryClosed
     : `${count} from closed terminals · ${formatApproxMemory(memoryKb)}`;
 }
 
+/** "2 processes stuck exiting · ~9.0 GB" */
+export function describeExitingSummary(processes: readonly ProcessInventoryClosedProcess[]): string {
+  const memoryKb = sumMemory(processes);
+  const count = `${pluralize(processes.length, "process", "processes")} stuck exiting`;
+  return memoryKb === null ? count : `${count} · ${formatApproxMemory(memoryKb)}`;
+}
+
 export function closedProcessKey(process: ClosedProcessKillTarget): string {
   return `${process.pid}@${process.startTime}`;
 }
@@ -485,6 +500,13 @@ export function describeCleanupReport(report: ProcessCleanupReport | null): {
   if (report.stillRunning > 0) {
     parts.push(
       `${pluralize(report.stillRunning, "process was", "processes were")} still running after being asked to stop.`
+    );
+  }
+  if (report.exiting && report.exiting > 0) {
+    parts.push(
+      `${pluralize(report.exiting, "process was", "processes were")} exiting, waiting on the system to release ${
+        report.exiting === 1 ? "it" : "them"
+      }.`
     );
   }
   if (report.unchecked > 0) {

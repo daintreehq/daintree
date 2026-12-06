@@ -88,7 +88,13 @@ export function createProcessesNamespace(deps: Pick<HandlerDependencies, "ptyCli
               target.startTime.length > 0
           );
           if (!deps.ptyClient) {
-            return { ended: 0, stillRunning: 0, unchecked: valid.length, notTracked: 0 };
+            return {
+              ended: 0,
+              stillRunning: 0,
+              exiting: 0,
+              unchecked: valid.length,
+              notTracked: 0,
+            };
           }
           await assertDrivesRecordedProjects(ctx, deps.ptyClient, valid);
           return deps.ptyClient.killClosedTerminalProcesses(valid);

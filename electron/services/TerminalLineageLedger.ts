@@ -8,6 +8,7 @@ import { resilientAtomicWriteFileSync } from "../utils/fs.js";
 import { windowsSystemTool } from "../utils/windowsExecutable.js";
 import { killWindowsProcessTrees } from "../utils/windowsTreeKill.js";
 import type { ClosedProcessOrigin } from "../../shared/types/processes.js";
+import { classifyProcessStat, type ProcessExitState } from "./processExitState.js";
 
 const execFileAsync = promisify(execFile);
 
@@ -103,6 +104,11 @@ interface TrackedPid {
   observedAtMs: number;
   /** True when the last census showed this PID outside the root's live tree. */
   orphaned: boolean;
+  /**
+   * What the last identity probe that matched this start time saw of its exit.
+   * Absent until a probe that reads state has confirmed it.
+   */
+  exitState?: ProcessExitState;
 }
 
 /**
@@ -118,6 +124,8 @@ export interface ClosedLineageSurvivor {
   rootPid: number;
   origin: LineageOrigin | null;
   closedAtMs: number;
+  /** The last identity probe saw it exiting: it took a fatal signal and the kernel hasn't released it. */
+  exiting: boolean;
 }
 
 interface RootEntry {
@@ -184,6 +192,11 @@ interface ProbeResult {
    * silently discards a live survivor.
    */
   unresolved: Set<number>;
+  /**
+   * Exit state per PID, read in the same row as its start time so it always
+   * belongs to that identity. Empty where the probe carries none (Windows).
+   */
+  states: Map<number, ProcessExitState>;
 }
 
 /**
@@ -226,6 +239,28 @@ function parsePsStartTimes(stdout: string): Map<number, string> {
   return out;
 }
 
+/**
+ * `ps -o pid=,lstart=,stat=` rows. STAT is the last column so the start time
+ * keeps the same permissive capture {@link parsePsStartTimes} uses; a row
+ * whose last token isn't a STAT (a Windows ISO stamp, an `lstart` year) has no
+ * state rather than a truncated start time.
+ */
+function parsePsIdentityRows(stdout: string): Map<number, { startTime: string; stat?: string }> {
+  const out = new Map<number, { startTime: string; stat?: string }>();
+  for (const line of stdout.split("\n")) {
+    const match = line.match(/^\s*(\d+)\s+(.+?)(?:\s+([A-Z][A-Za-z<>+]*))?\s*$/);
+    if (!match) continue;
+    const pid = parseInt(match[1], 10);
+    if (!Number.isInteger(pid) || pid <= 0) continue;
+    // Flat copy, as in parsePsStartTimes (lesson #10410).
+    out.set(pid, {
+      startTime: Buffer.from(match[2]).toString(),
+      ...(match[3] ? { stat: match[3] } : {}),
+    });
+  }
+  return out;
+}
+
 function stripBom(text: string): string {
   return text.replace(/^\uFEFF/, "");
 }
@@ -261,7 +296,14 @@ function windowsStartTimeScript(pids: number[]): string {
 async function probeStartTimesDetailed(pids: number[]): Promise<ProbeResult> {
   const startTimes = new Map<number, string>();
   const unresolved = new Set<number>();
-  if (pids.length === 0) return { startTimes, unresolved };
+  const states = new Map<number, ProcessExitState>();
+  if (pids.length === 0) return { startTimes, unresolved, states };
+  const take = (stdout: string): void => {
+    for (const [pid, row] of parsePsIdentityRows(stripBom(stdout))) {
+      startTimes.set(pid, row.startTime);
+      if (row.stat) states.set(pid, classifyProcessStat(row.stat));
+    }
+  };
 
   for (const group of chunk(pids, PROBE_CHUNK_SIZE)) {
     try {
@@ -283,22 +325,16 @@ async function probeStartTimesDetailed(pids: number[]): Promise<ProbeResult> {
                 signal: AbortSignal.timeout(PROBE_TIMEOUT_MS),
               }
             )
-          : await execFileAsync("ps", ["-o", "pid=,lstart=", "-p", group.join(",")], {
+          : await execFileAsync("ps", ["-o", "pid=,lstart=,stat=", "-p", group.join(",")], {
               encoding: "utf8",
               shell: false,
               env: PROBE_ENV,
               signal: AbortSignal.timeout(PROBE_TIMEOUT_MS),
             });
-      for (const [pid, startTime] of parsePsStartTimes(stripBom(stdout))) {
-        startTimes.set(pid, startTime);
-      }
+      take(stdout);
     } catch (err) {
       const stdout = (err as { stdout?: string })?.stdout;
-      if (typeof stdout === "string" && stdout.length > 0) {
-        for (const [pid, startTime] of parsePsStartTimes(stripBom(stdout))) {
-          startTimes.set(pid, startTime);
-        }
-      }
+      if (typeof stdout === "string" && stdout.length > 0) take(stdout);
       // A numeric `code` is the child's exit status, so the probe *ran* — `ps`
       // exits 1 when none of the requested PIDs exist, which is a real answer
       // ("all gone"), not a failure. A string code (ENOENT, ABORT_ERR) means
@@ -313,7 +349,7 @@ async function probeStartTimesDetailed(pids: number[]): Promise<ProbeResult> {
     }
   }
 
-  return { startTimes, unresolved };
+  return { startTimes, unresolved, states };
 }
 
 /** {@link probeStartTimesDetailed} without the failure flag. */
@@ -706,10 +742,26 @@ export class TerminalLineageLedger {
   }
 
   /**
+   * Record exit states a reap just read, so the next inventory shows them
+   * without waiting for a sweep. Applies only where the recorded start time
+   * still matches the one the reap verified.
+   */
+  noteExitStates(
+    observed: readonly { pid: number; startTime: string; exitState: ProcessExitState }[]
+  ): void {
+    for (const { pid, startTime, exitState } of observed) {
+      for (const entry of this.roots.values()) {
+        const tracked = entry.pids.get(pid);
+        if (tracked && tracked.startTime === startTime) tracked.exitState = exitState;
+      }
+    }
+  }
+
+  /**
    * Identified descendants still tracked under a root that closed at least
    * `graceMs` ago. The census prunes the ones the OS no longer lists and the
-   * identification pass re-verifies every orphan's start time each sweep, so
-   * what remains is what was last seen running as the process we recorded —
+   * identification pass re-verifies each one's start time and exit state every
+   * sweep, so what remains is what was last seen as the process we recorded —
    * an observation from the last successful sweep, not a fresh probe. Anyone
    * signalling one of these must re-verify it first.
    */
@@ -725,12 +777,15 @@ export class TerminalLineageLedger {
         if (pid === rootPid || !tracked.startTime || isForbiddenTarget(pid)) continue;
         // A PID can't be a survivor of one root while another root holds it.
         if (this.roots.has(pid)) continue;
+        // Exited, waiting only for its parent to collect the status.
+        if (tracked.exitState === "zombie") continue;
         out.push({
           pid,
           startTime: tracked.startTime,
           rootPid,
           origin: entry.origin,
           closedAtMs: entry.closedAtMs,
+          exiting: tracked.exitState === "exiting",
         });
       }
     }
@@ -906,12 +961,18 @@ export class TerminalLineageLedger {
    * Without this, a stale identity would keep authorising adoptions forever.
    * The cost is one batched `ps` per sweep and only while orphans exist, which
    * is already the exceptional case.
+   *
+   * A closed root's descendants are re-checked too, attached or not: the same
+   * read says whether one has begun exiting, which is what tells a process
+   * stuck in its exit apart from one the close left running (#18383).
    */
   private scheduleIdentification(): void {
     const orphanChecks: number[] = [];
     for (const entry of this.roots.values()) {
       for (const [pid, tracked] of entry.pids) {
-        if (tracked.orphaned && tracked.startTime) orphanChecks.push(pid);
+        if (tracked.startTime && (tracked.orphaned || entry.state === "closing")) {
+          orphanChecks.push(pid);
+        }
       }
     }
     if (this.identifyInFlight) return;
@@ -922,7 +983,7 @@ export class TerminalLineageLedger {
     const pids = [...new Set([...newPids, ...orphanChecks])];
     this.identifyInFlight = true;
     void probeStartTimesDetailed(pids)
-      .then(({ startTimes, unresolved }) => {
+      .then(({ startTimes, unresolved, states }) => {
         if (this.disposed) return;
         for (const entry of this.roots.values()) {
           for (const [pid, tracked] of [...entry.pids]) {
@@ -933,7 +994,11 @@ export class TerminalLineageLedger {
               // Unresolved means we could not tell, which is never grounds to
               // forget it; absent means the census will prune it shortly.
               if (unresolved.has(pid) || startTime === undefined) continue;
-              if (startTime === tracked.startTime) continue;
+              if (startTime === tracked.startTime) {
+                const state = states.get(pid);
+                if (state) tracked.exitState = state;
+                continue;
+              }
               entry.pids.delete(pid);
               this.trackedCount--;
               continue;
@@ -942,6 +1007,8 @@ export class TerminalLineageLedger {
             if (!startTime) continue;
             if (couldPredateObservation(startTime, tracked.observedAtMs)) {
               tracked.startTime = startTime;
+              const state = states.get(pid);
+              if (state) tracked.exitState = state;
               continue;
             }
             // Born after we saw the ancestry: the PID was recycled between the
@@ -1154,8 +1221,15 @@ export interface LineageReapOutcome {
   ended: number;
   /** Of {@link found}, the ones still listed under the same identity afterwards. */
   stillRunning: number;
+  /**
+   * Of {@link found}, the ones a probe saw exiting: past any signal, waiting on
+   * the kernel to finish. Not signalled again, and kept in {@link survivors}.
+   */
+  exiting: number;
   /** Entries no probe could answer for, before or after signalling. */
   unchecked: number;
+  /** The exiting entries, for a caller that records what it saw. */
+  exitingEntries: PersistedLineageEntry[];
 }
 
 const POST_KILL_CHECK_DELAY_MS = 100;
@@ -1215,12 +1289,32 @@ export async function reapLineageEntries(
     found: 0,
     ended: 0,
     stillRunning: 0,
+    exiting: 0,
     unchecked: 0,
+    exitingEntries: [],
   };
   const candidates = entries.filter((e) => !isForbiddenTarget(e.pid));
   if (candidates.length === 0) return outcome;
 
-  const { startTimes, unresolved } = await probeStartTimesDetailed(candidates.map((e) => e.pid));
+  // A process already exiting is past what a signal can do, and a zombie has
+  // exited; neither is signalled, and neither is "still running".
+  const settle = (entry: PersistedLineageEntry, state: ProcessExitState | undefined): boolean => {
+    if (state === "zombie") {
+      outcome.ended++;
+      return true;
+    }
+    if (state === "exiting") {
+      outcome.exiting++;
+      outcome.survivors.push(entry);
+      outcome.exitingEntries.push(entry);
+      return true;
+    }
+    return false;
+  };
+
+  const { startTimes, unresolved, states } = await probeStartTimesDetailed(
+    candidates.map((e) => e.pid)
+  );
   // "Absent" and "could not tell" are different facts — `ps` may be blocked by
   // the utility-process sandbox. Keep every entry we could not resolve, even
   // when other chunks answered.
@@ -1228,8 +1322,9 @@ export async function reapLineageEntries(
   outcome.survivors.push(...retained);
   outcome.unchecked = retained.length;
 
-  const confirmed = candidates.filter((e) => startTimes.get(e.pid) === e.startTime);
-  outcome.found = confirmed.length;
+  const matched = candidates.filter((e) => startTimes.get(e.pid) === e.startTime);
+  outcome.found = matched.length;
+  const confirmed = matched.filter((e) => !settle(e, states.get(e.pid)));
   if (confirmed.length === 0) return outcome;
 
   console.log(
@@ -1266,6 +1361,7 @@ export async function reapLineageEntries(
         outcome.ended++;
         continue;
       }
+      if (settle(entry, after.states.get(entry.pid))) continue;
       if (killValidated(entry.pid, "SIGKILL")) {
         signalled.push(entry);
       } else {
@@ -1286,6 +1382,7 @@ export async function reapLineageEntries(
       outcome.survivors.push(entry);
       outcome.unchecked++;
     } else if (final.startTimes.get(entry.pid) === entry.startTime) {
+      if (settle(entry, final.states.get(entry.pid))) continue;
       outcome.survivors.push(entry);
       outcome.stillRunning++;
     } else {
@@ -1304,6 +1401,7 @@ export interface LineageReapReport {
   found: number;
   ended: number;
   stillRunning: number;
+  exiting: number;
   unchecked: number;
   /** When the most recent reap that found or could not check anything finished. */
   lastAt: number;
@@ -1313,11 +1411,19 @@ let reapReport: LineageReapReport | null = null;
 
 function recordReapOutcome(outcome: LineageReapOutcome): void {
   if (outcome.found === 0 && outcome.unchecked === 0) return;
-  const prev = reapReport ?? { found: 0, ended: 0, stillRunning: 0, unchecked: 0, lastAt: 0 };
+  const prev = reapReport ?? {
+    found: 0,
+    ended: 0,
+    stillRunning: 0,
+    exiting: 0,
+    unchecked: 0,
+    lastAt: 0,
+  };
   reapReport = {
     found: prev.found + outcome.found,
     ended: prev.ended + outcome.ended,
     stillRunning: prev.stillRunning + outcome.stillRunning,
+    exiting: prev.exiting + outcome.exiting,
     unchecked: prev.unchecked + outcome.unchecked,
     lastAt: Date.now(),
   };
@@ -1359,7 +1465,9 @@ async function reapLineageFile(filePath: string): Promise<void> {
       found: 0,
       ended: 0,
       stillRunning: 0,
+      exiting: 0,
       unchecked: survivors.length,
+      exitingEntries: [],
     });
   }
 

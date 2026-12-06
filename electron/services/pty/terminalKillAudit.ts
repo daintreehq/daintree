@@ -3,6 +3,7 @@ import { basename } from "node:path";
 import { promisify } from "node:util";
 import { createLogger } from "../../utils/logger.js";
 import { PROBE_ENV } from "../TerminalLineageLedger.js";
+import { classifyProcessStat, type ProcessExitState } from "../processExitState.js";
 
 const logger = createLogger("pty-host:TerminalKill");
 const execFileAsync = promisify(execFile);
@@ -15,7 +16,9 @@ export interface ProcessRow {
   /** `lstart` in the kill census's form, or null when the row could not be parsed. */
   startTime: string | null;
   name: string | null;
-  zombie: boolean;
+  /** The raw `ps` STAT field. */
+  stat: string;
+  exitState: ProcessExitState;
 }
 
 /** Rows for the PIDs that still exist, or null when the probe could not run. */
@@ -26,8 +29,15 @@ export interface Survivor {
   name: string | null;
 }
 
+export interface ExitingTarget extends Survivor {
+  stat: string;
+}
+
 export interface SurvivorCheckResult {
+  /** Still running as the same process. */
   survivors: Survivor[];
+  /** Took the kill and began exiting, but the kernel hasn't released them. */
+  exiting: ExitingTarget[];
   /** PIDs whose identity could not be established either way. */
   unresolved: number[];
 }
@@ -74,29 +84,32 @@ export function parseProcessRows(stdout: string): Map<number, ProcessRow> {
     out.set(pid, {
       startTime: match[3] ?? null,
       name: name ? basename(name).slice(0, 64) : null,
-      zombie: match[2].startsWith("Z"),
+      stat: match[2],
+      exitState: classifyProcessStat(match[2]),
     });
   }
   return out;
 }
 
 /**
- * Which of the recorded targets are still running as the same process. A PID
- * only counts when its start time still matches the one recorded at kill time,
- * so a number the OS has since handed to something unrelated is never blamed
- * on the terminal. Zombies have exited and are not survivors.
+ * Which of the recorded targets are still running as the same process, and
+ * which have begun exiting but not finished. A PID only counts when its start
+ * time still matches the one recorded at kill time, so a number the OS has
+ * since handed to something unrelated is never blamed on the terminal.
+ * Zombies have exited and are neither.
  */
 export async function findSurvivors(
   identities: ReadonlyMap<number, string>,
   probe: ProcessProbe = probeProcesses
 ): Promise<SurvivorCheckResult> {
   const pids = [...identities.keys()];
-  if (pids.length === 0) return { survivors: [], unresolved: [] };
+  if (pids.length === 0) return { survivors: [], exiting: [], unresolved: [] };
 
   const rows = await probe(pids);
-  if (!rows) return { survivors: [], unresolved: pids };
+  if (!rows) return { survivors: [], exiting: [], unresolved: pids };
 
   const survivors: Survivor[] = [];
+  const exiting: ExitingTarget[] = [];
   const unresolved: number[] = [];
   for (const pid of pids) {
     const row = rows.get(pid);
@@ -105,10 +118,11 @@ export async function findSurvivors(
       unresolved.push(pid);
       continue;
     }
-    if (row.startTime !== identities.get(pid) || row.zombie) continue;
-    survivors.push({ pid, name: row.name });
+    if (row.startTime !== identities.get(pid) || row.exitState === "zombie") continue;
+    if (row.exitState === "exiting") exiting.push({ pid, name: row.name, stat: row.stat });
+    else survivors.push({ pid, name: row.name });
   }
-  return { survivors, unresolved };
+  return { survivors, exiting, unresolved };
 }
 
 function formatPids(pids: readonly number[]): string {
@@ -117,6 +131,10 @@ function formatPids(pids: readonly number[]): string {
 
 function formatSurvivors(survivors: readonly Survivor[]): string {
   return survivors.map((s) => `${s.pid}(${s.name ?? "?"})`).join(",");
+}
+
+function formatExiting(exiting: readonly ExitingTarget[]): string {
+  return exiting.map((s) => `${s.pid}(${s.name ?? "?"}, ${s.stat})`).join(",");
 }
 
 export function logTerminalKill(
@@ -178,14 +196,25 @@ export async function runSurvivorCheck(
     );
     return;
   }
-  const { survivors, unresolved } = result;
+  const { survivors, exiting, unresolved } = result;
   const unresolvedNote = unresolved.length > 0 ? `, unverified: ${formatPids(unresolved)}` : "";
   if (survivors.length > 0) {
     logger.warn(
       `Terminal ${terminalId} left processes running after kill (reason: ${reason}): ` +
         `${formatSurvivors(survivors)}${unresolvedNote}`
     );
-  } else if (unresolved.length > 0) {
+  }
+  if (exiting.length > 0) {
+    // Not a failed kill: these took the signal, and only the kernel finishing
+    // their exit (or a restart) releases them.
+    logger.warn(
+      `Terminal ${terminalId} has processes exiting after kill, waiting on the kernel to release them ` +
+        `(reason: ${reason}): ${formatExiting(exiting)}` +
+        (survivors.length > 0 ? "" : unresolvedNote)
+    );
+  }
+  if (survivors.length > 0 || exiting.length > 0) return;
+  if (unresolved.length > 0) {
     logger.warn(
       `Survivor check incomplete for terminal ${terminalId} (reason: ${reason}): ` +
         `no survivors confirmed${unresolvedNote}`

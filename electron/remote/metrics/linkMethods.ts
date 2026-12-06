@@ -499,6 +499,7 @@ const ClosedProcessSchema = z
       .strip()
       .nullable(),
     closedAt: epochMs,
+    exiting: z.boolean().optional(),
     projectName: name.nullable(),
   })
   .strip();
@@ -539,6 +540,7 @@ export const ProcessInventorySchema = z
         found: tally,
         ended: tally,
         stillRunning: tally,
+        exiting: tally.optional(),
         unchecked: tally,
         lastAt: epochMs,
       })
