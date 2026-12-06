@@ -4304,8 +4304,13 @@ function attachE2ETerminalBridges(terminalInstanceService: TerminalPaintPlane): 
       const oracle = new XtermTerminal(
         Object.fromEntries(Object.entries(managed.terminal.options))
       );
-      applyXtermReflowFastpath(oracle);
-      await setupTerminalAddons(oracle);
+      try {
+        applyXtermReflowFastpath(oracle);
+        await setupTerminalAddons(oracle);
+      } catch (error) {
+        oracle.dispose();
+        throw error;
+      }
       return oracle;
     },
     __daintreeGetTerminalRepaintStateForE2E: (

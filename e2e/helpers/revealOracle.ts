@@ -88,11 +88,20 @@ function revealFixtureProgram(
     fs.appendFileSync(outputFile, bytes);
     offset += bytes.length;
     let written = 0;
+    let lastProgress = Date.now();
     while (written < bytes.length) {
+      let wrote = 0;
       try {
-        written += fs.writeSync(1, bytes, written, bytes.length - written);
+        wrote = fs.writeSync(1, bytes, written, bytes.length - written);
       } catch (error) {
         if ((error as { code?: string }).code !== "EAGAIN") throw error;
+      }
+      if (wrote > 0) {
+        written += wrote;
+        lastProgress = Date.now();
+      } else if (Date.now() - lastProgress > 10_000) {
+        throw new Error(`reveal fixture: the PTY took no output for 10s at offset ${offset}`);
+      } else {
         Atomics.wait(sleeper, 0, 0, 2);
       }
     }
@@ -144,13 +153,14 @@ function revealFixtureProgram(
     if (size <= consumed) return;
     const fd = fs.openSync(controlFile, "r");
     const chunk = Buffer.alloc(size - consumed);
+    let read: number;
     try {
-      fs.readSync(fd, chunk, 0, chunk.length, consumed);
+      read = fs.readSync(fd, chunk, 0, chunk.length, consumed);
     } finally {
       fs.closeSync(fd);
     }
-    consumed = size;
-    pending = Buffer.concat([pending, chunk]);
+    consumed += read;
+    pending = Buffer.concat([pending, chunk.subarray(0, read)]);
     let newline = pending.indexOf(0x0a);
     while (newline !== -1) {
       const line = pending.subarray(0, newline).toString("utf8");
@@ -234,6 +244,8 @@ export interface RevealCompareResult {
  */
 export class RevealFixture {
   private seq = 0;
+  /** The host stream offset of the fixture's first byte, learned at launch. */
+  private prefix = 0;
 
   private constructor(
     readonly page: Page,
@@ -275,6 +287,11 @@ export class RevealFixture {
       throw new Error(`reveal fixture did not start; the pane shows:\n${shown}`);
     }
     await fixture.waitForSubjectSeq(0);
+    // The shell is blocked on the fixture and the fixture is quiet, so the host
+    // has emitted exactly the shell's prefix plus the fixture's first output.
+    // Read while the pane is shown, so no skip run is in progress to disturb.
+    const launched = await fixture.hostSnapshotContinuation();
+    fixture.prefix = launched.streamOffset - fixture.output().length;
     return fixture;
   }
 
@@ -284,10 +301,10 @@ export class RevealFixture {
 
   events(): FixtureEvent[] {
     if (!existsSync(path.join(this.dir, EVENTS_FILE))) return [];
-    return readFileSync(path.join(this.dir, EVENTS_FILE), "utf8")
-      .split("\n")
-      .filter((line) => line.trim())
-      .map((line) => JSON.parse(line) as FixtureEvent);
+    const lines = readFileSync(path.join(this.dir, EVENTS_FILE), "utf8").split("\n");
+    // The last entry is either empty or a record the fixture is still appending.
+    lines.pop();
+    return lines.filter((line) => line.trim()).map((line) => JSON.parse(line) as FixtureEvent);
   }
 
   output(): Buffer {
@@ -384,13 +401,13 @@ export class RevealFixture {
   }
 
   subjectBufferText(): Promise<string> {
-    return this.page.evaluate(
-      (id) =>
-        (
-          window as unknown as { __daintreeReadTerminalBuffer?: (panelId: string) => string }
-        ).__daintreeReadTerminalBuffer?.(id) ?? "",
-      this.panelId
-    );
+    return this.page.evaluate((id) => {
+      const read = (
+        window as unknown as { __daintreeReadTerminalBuffer?: (panelId: string) => string }
+      ).__daintreeReadTerminalBuffer;
+      if (typeof read !== "function") throw new Error("terminal buffer bridge missing");
+      return read(id);
+    }, this.panelId);
   }
 
   subjectGeometry(): Promise<{ cols: number; rows: number } | null> {
@@ -408,21 +425,32 @@ export class RevealFixture {
   }
 
   /**
-   * Write `data`, a sentinel on a line of its own, then `tail`, and resolve
-   * once the host has read through the sentinel. The fixture's ack only means
-   * the bytes reached the PTY; a reveal before the host reads them would
-   * snapshot a prefix and leave the rest to arrive live. The sentinel is found
-   * with the host's semantic-buffer search, which, unlike a snapshot request,
-   * leaves the skip-notice latch under test alone. A `tail` that ends inside an
-   * escape sequence needs `marker: false`.
+   * Write `data`, then a sentinel, then `tail`, and resolve once the host has
+   * read all of it. The fixture's ack only means the bytes reached the PTY; a
+   * reveal before the host reads them would snapshot a prefix and leave the
+   * rest to arrive live.
+   *
+   * The sentinel is found with the host's semantic-buffer search, which, unlike
+   * a snapshot request, leaves the skip-notice latch under test alone. It is
+   * printed at the start of the cursor's row between DECSC and DECRC, so the
+   * cursor, its attributes and the parser state come back exactly as `data`
+   * left them; only those few cells change, identically for the oracle.
+   *
+   * A `tail` (bytes that must stay unfinished, such as half an escape sequence)
+   * follows the sentinel, so the sentinel cannot prove the host read it. For
+   * that write the barrier is the host's stream offset from a snapshot, which
+   * also reports the escape tail the host's parser is holding. A snapshot
+   * request resets the skip latch, so use a tail only on the last write before
+   * a reveal, once the pane already owes its repaint.
    */
   async writeThroughHost(
     data: string,
-    options: { tail?: string; marker?: boolean } = {}
-  ): Promise<number> {
+    options: { tail?: string } = {}
+  ): Promise<{ seq: number; pendingEscapeTail?: string }> {
     const sentinel = `#h${this.seq + 1}#`;
-    const seq = await this.write(`${data}\r${sentinel}\r${options.tail ?? ""}`, {
-      marker: options.marker,
+    const tail = options.tail ?? "";
+    const seq = await this.write(`${data}\x1b7\r${sentinel}\r\x1b8${tail}`, {
+      marker: tail === "",
     });
     await expect
       .poll(() => this.hostHas(sentinel), {
@@ -430,7 +458,43 @@ export class RevealFixture {
         message: `host read fixture write ${seq}`,
       })
       .toBe(true);
-    return seq;
+    if (tail === "") return { seq };
+    const end = this.prefix + this.output().length;
+    let continuation: { streamOffset: number; pendingEscapeTail?: string } = { streamOffset: -1 };
+    await expect
+      .poll(
+        async () => {
+          continuation = await this.hostSnapshotContinuation();
+          return continuation.streamOffset;
+        },
+        { timeout: T_LONG, message: `host read fixture write ${seq} through its tail` }
+      )
+      .toBeGreaterThanOrEqual(end);
+    return { seq, pendingEscapeTail: continuation.pendingEscapeTail };
+  }
+
+  /** The continuation of a fresh host snapshot. Resets the host's skip latch. */
+  private hostSnapshotContinuation(): Promise<{
+    streamOffset: number;
+    pendingEscapeTail?: string;
+  }> {
+    return this.page.evaluate(async (id) => {
+      const api = (
+        window as unknown as {
+          electron?: {
+            terminal?: {
+              getSerializedState?: (terminalId: string) => Promise<{
+                continuation?: { streamOffset?: number; pendingEscapeTail?: string };
+              } | null>;
+            };
+          };
+        }
+      ).electron?.terminal;
+      const snapshot = await api?.getSerializedState?.(id);
+      const streamOffset = snapshot?.continuation?.streamOffset;
+      if (typeof streamOffset !== "number") throw new Error(`no host stream offset for ${id}`);
+      return { streamOffset, pendingEscapeTail: snapshot?.continuation?.pendingEscapeTail };
+    }, this.panelId);
   }
 
   private hostHas(text: string): Promise<boolean> {
@@ -550,26 +614,42 @@ export class RevealFixture {
 
   /**
    * Hold the callback of the next restore write (the one that starts with the
-   * parser-ground CAN every snapshot replay leads with), so the restore window
-   * stays open until {@link releaseHeldRestore}. The bytes are parsed as
-   * usual; only the completion is withheld.
+   * parser-ground CAN every snapshot replay leads with, and carries a
+   * completion callback), so the restore window stays open until
+   * {@link releaseHeldRestore}. The bytes are parsed as usual; only the
+   * completion is withheld.
    */
   async holdNextRestore(): Promise<void> {
     await this.page.evaluate((id) => {
       const w = window as unknown as {
         __daintreeGetTerminalForE2E?: (panelId: string) => Terminal | null;
-        __daintreeRevealHold?: { armed: boolean; held: (() => void) | null };
+        __daintreeRevealHold?: Record<string, RevealHold>;
       };
+      interface RevealHold {
+        terminal: Terminal;
+        armed: boolean;
+        held: (() => void) | null;
+        released: boolean;
+      }
       const terminal = w.__daintreeGetTerminalForE2E?.(id);
       if (!terminal) throw new Error(`no xterm for ${id}`);
-      const hold = { armed: true, held: null as (() => void) | null };
-      w.__daintreeRevealHold = hold;
+      const holds = (w.__daintreeRevealHold ??= {});
+      if (holds[id]) throw new Error(`a restore hold is already installed for ${id}`);
+      const hold: RevealHold = { terminal, armed: true, held: null, released: false };
+      holds[id] = hold;
       const original = terminal.write.bind(terminal);
       terminal.write = (data: string | Uint8Array, callback?: () => void): void => {
-        if (hold.armed && typeof data === "string" && data.charCodeAt(0) === 0x18) {
+        // A data-loss marker also leads with CAN but has no completion to hold.
+        if (
+          hold.armed &&
+          typeof callback === "function" &&
+          typeof data === "string" &&
+          data.charCodeAt(0) === 0x18
+        ) {
           hold.armed = false;
           original(data, () => {
-            hold.held = callback ?? (() => undefined);
+            if (hold.released) callback();
+            else hold.held = callback;
           });
           return;
         }
@@ -581,25 +661,56 @@ export class RevealFixture {
   /** True once a restore write is parsed and its callback is being held. */
   restoreHeld(): Promise<boolean> {
     return this.page.evaluate(
-      () =>
-        (window as unknown as { __daintreeRevealHold?: { held: unknown } }).__daintreeRevealHold
-          ?.held != null
+      (id) =>
+        (
+          window as unknown as {
+            __daintreeRevealHold?: Record<string, { held: unknown }>;
+          }
+        ).__daintreeRevealHold?.[id]?.held != null,
+      this.panelId
     );
   }
 
+  /**
+   * Complete the held restore and take the hook off the xterm it was put on.
+   * Safe to call when nothing is held, so cleanup can always call it.
+   */
   async releaseHeldRestore(): Promise<void> {
     await this.page.evaluate((id) => {
       const w = window as unknown as {
-        __daintreeGetTerminalForE2E?: (panelId: string) => Terminal | null;
-        __daintreeRevealHold?: { armed: boolean; held: (() => void) | null };
+        __daintreeRevealHold?: Record<
+          string,
+          { terminal: Terminal; held: (() => void) | null; released: boolean; armed: boolean }
+        >;
       };
-      const terminal = w.__daintreeGetTerminalForE2E?.(id);
+      const hold = w.__daintreeRevealHold?.[id];
+      if (!hold) return;
+      delete w.__daintreeRevealHold?.[id];
+      hold.armed = false;
+      hold.released = true;
       // The wrapper is an own property; deleting it restores the prototype's.
-      if (terminal) Reflect.deleteProperty(terminal, "write");
-      const hold = w.__daintreeRevealHold;
-      w.__daintreeRevealHold = undefined;
-      hold?.held?.();
+      Reflect.deleteProperty(hold.terminal, "write");
+      const held = hold.held;
+      hold.held = null;
+      held?.();
     }, this.panelId);
+  }
+
+  /** Remove this pane's page-side hooks and counters. */
+  async dispose(): Promise<void> {
+    await this.releaseHeldRestore().catch(() => undefined);
+    await this.page
+      .evaluate((id) => {
+        const reveal = (
+          window as unknown as {
+            __daintreeReveal?: { seq: Record<string, number>; skips: Record<string, number> };
+          }
+        ).__daintreeReveal;
+        if (!reveal) return;
+        delete reveal.seq[id];
+        delete reveal.skips[id];
+      }, this.panelId)
+      .catch(() => undefined);
   }
 }
 
@@ -617,7 +728,7 @@ async function compareInPage(args: {
   type Buffer = Terminal["buffer"]["active"];
   interface Core {
     buffer?: { scrollTop?: number; scrollBottom?: number };
-    coreMouseService?: { activeEncoding?: string };
+    mouseStateService?: { activeEncoding?: string };
     _inputHandler?: { _parser?: { currentState?: number } };
   }
   const w = window as unknown as {
@@ -682,7 +793,7 @@ async function compareInPage(args: {
         normalCursorY: terminal.buffer.normal.cursorY,
         scrollTop: core?.buffer?.scrollTop,
         scrollBottom: core?.buffer?.scrollBottom,
-        mouseEncoding: core?.coreMouseService?.activeEncoding,
+        mouseEncoding: core?.mouseStateService?.activeEncoding,
         parserState: core?._inputHandler?._parser?.currentState,
         ...terminal.modes,
       } as Record<string, unknown>,
@@ -712,6 +823,16 @@ async function compareInPage(args: {
       diffs.push(
         `geometry: expected ${expected.cols}x${expected.rows}, got ${actual.cols}x${actual.rows}`
       );
+    }
+    // Private xterm fields: an upgrade that renames one must fail here, not
+    // read as undefined on both sides and compare equal.
+    for (const key of ["scrollTop", "scrollBottom", "mouseEncoding", "parserState"]) {
+      for (const [side, state] of [
+        ["oracle", expected],
+        ["subject", actual],
+      ] as const) {
+        if (state.scalars[key] === undefined) diffs.push(`${key}: unreadable on the ${side}`);
+      }
     }
     for (const key of Object.keys(expected.scalars)) {
       const a = JSON.stringify(expected.scalars[key]);
