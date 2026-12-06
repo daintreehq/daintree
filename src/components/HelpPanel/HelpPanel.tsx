@@ -555,6 +555,17 @@ export function HelpPanel({
     supportedInstalledAgentIdsKey,
     supportedInstalledAgentIds,
   ]);
+  // A conversation let go of from elsewhere (#18358) is no longer one to resume:
+  // offering it would start a fresh session where the person expects theirs.
+  useEffect(
+    () =>
+      window.electron?.help?.onKeptConversationForgotten?.(({ projectId, slot }) =>
+        setResumablePending((pending) =>
+          pending && pending.workspaceId === projectId && pending.slot === slot ? null : pending
+        )
+      ),
+    []
+  );
 
   // Cross-workspace and cross-lane bleed guard: an A→B switch (of workspace or
   // of tab) re-runs the peek effect, but B's peek resolves asynchronously, so

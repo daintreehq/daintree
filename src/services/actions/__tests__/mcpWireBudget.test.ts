@@ -1165,7 +1165,11 @@ describe("MCP wire budget — aggregate ratchets (§9)", () => {
   // Shell asking, so an Assistant can tell its own Shell's control from a
   // window on the host. In-app only. The result schema is closed, so the field
   // must be advertised; its description was cut to the five values first.
-  const MAX_COHORT_PAYLOAD_BYTES = 210_700;
+  // 210_700 → 211_400 for #18358, measured at 211_307 B: `assistant.forget`, a
+  // tool of its own with closed args and result schemas, and `keptSlots`'
+  // `hasConversationId` on `assistant.list`, which says why a kept slot's resume
+  // is refused. In-app only; both descriptions were trimmed first.
+  const MAX_COHORT_PAYLOAD_BYTES = 211_400;
 
   const wireBytes = (t: WireTool) => t.descriptionBytes + t.paramsBytes + t.outputBytes;
 

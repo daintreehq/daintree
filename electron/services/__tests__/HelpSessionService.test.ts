@@ -4059,6 +4059,248 @@ describe("HelpSessionService", () => {
         expect(backing.get(slotKey("proj-1", 0))?.agentSessionId).toBe("claude-conv-2");
       });
 
+      describe("a resume keeps its pointer's date until its run is seen working (#18358)", () => {
+        const lane = slotKey("proj-1", 0);
+        const OLD = 1_000;
+
+        /** A lane keeping conv-1 from long ago, nothing running in it. */
+        async function keptFromLongAgo() {
+          const first = await launchLane("term-old", "conv-1");
+          await service.revokeSession(first.sessionId);
+          backing.set(lane, { ...backing.get(lane)!, capturedAt: OLD });
+          return structuredClone(backing.get(lane));
+        }
+
+        it("leaves the entry exactly as it was when the resumed run never shows working", async () => {
+          const before = await keptFromLongAgo();
+
+          const resumed = await launchLane("term-resume", "conv-1");
+          expect(backing.get(lane)).toEqual(before);
+          // Its CLI refused the conversation and the launcher gave up.
+          await service.revokeSession(resumed.sessionId);
+
+          expect(backing.get(lane)).toEqual(before);
+        });
+
+        it("keeps the date through a capture of a run nothing has seen working", async () => {
+          const before = await keptFromLongAgo();
+          const resumed = await launchLane("term-resume", "conv-1");
+
+          await service.revokeSession(resumed.sessionId, { captureHibernation: true });
+
+          expect(backing.get(lane)?.capturedAt).toBe(OLD);
+          expect(backing.get(lane)?.agentSessionId).toBe(before?.agentSessionId);
+        });
+
+        it("dates the pointer once the launcher confirms the run, and only once", async () => {
+          await keptFromLongAgo();
+          const resumed = await launchLane("term-resume", "conv-1");
+
+          await service.confirmLaneResume(resumed.sessionId);
+          const dated = backing.get(lane)?.capturedAt ?? 0;
+          expect(dated).toBeGreaterThan(OLD);
+          backing.set(lane, { ...backing.get(lane)!, capturedAt: OLD });
+          await service.confirmLaneResume(resumed.sessionId);
+
+          expect(backing.get(lane)?.capturedAt).toBe(OLD);
+        });
+
+        it("dates the pointer when input reaches the resumed agent, and not on its own output", async () => {
+          const pty = new EventEmitter();
+          service.watchStandingRuns(pty as never);
+          await keptFromLongAgo();
+          await launchLane("term-resume", "conv-1");
+          const change = (trigger: "output" | "input") =>
+            events.emit("agent:state-changed", {
+              terminalId: "term-resume",
+              timestamp: Date.now(),
+              state: "working",
+              previousState: "idle",
+              trigger,
+              confidence: 1,
+            });
+
+          change("output");
+          await Promise.resolve();
+          expect(backing.get(lane)?.capturedAt).toBe(OLD);
+          change("input");
+          await Promise.resolve();
+
+          expect(backing.get(lane)?.capturedAt).toBeGreaterThan(OLD);
+        });
+
+        it("keeps the date when the capture hands back the id the resume launched with", async () => {
+          await keptFromLongAgo();
+          const resumed = await launchLane("term-resume", "conv-1");
+          mockPtyGracefulKill.mockResolvedValueOnce("conv-1");
+          hibernationStore.set.mockClear();
+
+          await service.revokeSession(resumed.sessionId, { captureHibernation: true });
+
+          // Captured and written, with the date held.
+          expect(hibernationStore.set).toHaveBeenCalledWith(
+            lane,
+            expect.objectContaining({ agentSessionId: "conv-1", capturedAt: OLD })
+          );
+          expect(backing.get(lane)?.capturedAt).toBe(OLD);
+        });
+
+        it("keeps the date of the conversation a fork launches from until it is seen working", async () => {
+          await keptFromLongAgo();
+          const forked = await service.provisionSession(provisionInput());
+          if (!forked) throw new Error("expected provision");
+          expect(service.markTerminalForToken(forked.token, "term-fork")).toBe(true);
+
+          await service.recordLaneLaunchForToken(forked.token, "conv-1", {
+            forkedConversation: true,
+          });
+
+          expect(backing.get(lane)?.capturedAt).toBe(OLD);
+        });
+
+        it("keeps the cold-return flag a capture left on the entry", async () => {
+          await keptFromLongAgo();
+          backing.set(lane, { ...backing.get(lane)!, panelWasOpen: true } as Entry);
+          const before = structuredClone(backing.get(lane));
+
+          const resumed = await launchLane("term-resume", "conv-1");
+
+          expect(backing.get(lane)).toEqual(before);
+          // Seen working, the run has spent the cold return the capture offered.
+          await service.confirmLaneResume(resumed.sessionId);
+          expect(backing.get(lane)).not.toHaveProperty("panelWasOpen");
+        });
+
+        it("dates a launch of any other conversation at once, as before", async () => {
+          await keptFromLongAgo();
+
+          await launchLane("term-other", "conv-2");
+
+          expect(backing.get(lane)?.capturedAt).toBeGreaterThan(OLD);
+        });
+
+        it("dates a fresh start in the same conversation's place at once", async () => {
+          await keptFromLongAgo();
+          const restarted = await service.provisionSession(provisionInput());
+          if (!restarted) throw new Error("expected provision");
+          expect(service.markTerminalForToken(restarted.token, "term-fresh")).toBe(true);
+
+          await service.recordLaneLaunchForToken(restarted.token, "conv-1", {
+            freshConversation: true,
+          });
+
+          expect(backing.get(lane)?.capturedAt).toBeGreaterThan(OLD);
+        });
+      });
+
+      describe("forgetting a stopped lane's kept conversation (#18358)", () => {
+        const lane = slotKey("proj-1", 0);
+        const identity = () => {
+          const kept = service.listKeptLanes("proj-1").find((entry) => entry.slot === 0);
+          if (!kept) throw new Error("expected a kept lane");
+          const { agentId, agentSessionId, capturedAt, revision } = kept;
+          return { agentId, agentSessionId, capturedAt, revision };
+        };
+        async function keptLane() {
+          const first = await launchLane("term-old", "conv-1");
+          await service.revokeSession(first.sessionId);
+        }
+
+        it("clears the pointer as closing its tab does, and tells the views", async () => {
+          await keptLane();
+          const forgotten = vi.fn();
+          service.addKeptLaneForgottenListener(forgotten);
+
+          await expect(service.forgetKeptLane("proj-1", 0, identity())).resolves.toEqual({
+            status: "forgotten",
+          });
+
+          expect(backing.has(lane)).toBe(false);
+          expect(service.listPendingHibernationSlots("proj-1")).toEqual([]);
+          expect(forgotten).toHaveBeenCalledExactlyOnceWith("proj-1", 0, {
+            agentId: "claude",
+            agentSessionId: "conv-1",
+          });
+        });
+
+        it("refuses a lane an assistant runs in, leaving its pointer", async () => {
+          await launchLane("term-live", "conv-1");
+          const forgotten = vi.fn();
+          service.addKeptLaneForgottenListener(forgotten);
+
+          await expect(service.forgetKeptLane("proj-1", 0)).resolves.toEqual({
+            status: "refused",
+            reason: "running",
+          });
+          expect(backing.get(lane)?.agentSessionId).toBe("conv-1");
+          expect(forgotten).not.toHaveBeenCalled();
+        });
+
+        it("refuses a lane being resumed", async () => {
+          await keptLane();
+          const claim = await service.claimLaneResume("proj-1", 0);
+          expect(claim.status).toBe("claimed");
+
+          await expect(service.forgetKeptLane("proj-1", 0, identity())).resolves.toEqual({
+            status: "refused",
+            reason: "busy",
+          });
+          expect(backing.has(lane)).toBe(true);
+        });
+
+        it("refuses once the lane keeps another conversation than the one named", async () => {
+          await keptLane();
+          const seen = identity();
+          const other = await launchLane("term-other", "conv-2");
+          await service.revokeSession(other.sessionId);
+
+          await expect(service.forgetKeptLane("proj-1", 0, seen)).resolves.toEqual({
+            status: "refused",
+            reason: "changed",
+          });
+          expect(backing.get(lane)?.agentSessionId).toBe("conv-2");
+        });
+
+        it("refuses a relaunch of the same conversation since it was read", async () => {
+          await keptLane();
+          const seen = identity();
+          const again = await launchLane("term-again", "conv-1");
+          await service.revokeSession(again.sessionId);
+          backing.set(lane, { ...backing.get(lane)!, capturedAt: seen.capturedAt });
+
+          await expect(service.forgetKeptLane("proj-1", 0, seen)).resolves.toEqual({
+            status: "refused",
+            reason: "changed",
+          });
+        });
+
+        it("lists a stopped lane for the person, marked busy while it is being resumed", async () => {
+          await keptLane();
+          expect(service.listStoppedKeptLanes("proj-1")).toEqual([
+            expect.objectContaining({ slot: 0, agentSessionId: "conv-1", busy: false }),
+          ]);
+
+          const claim = await service.claimLaneResume("proj-1", 0);
+          expect(claim.status).toBe("claimed");
+          expect(service.listStoppedKeptLanes("proj-1")).toEqual([
+            expect.objectContaining({ slot: 0, busy: true }),
+          ]);
+        });
+
+        it("never lists a lane an assistant runs in", async () => {
+          await launchLane("term-live", "conv-1");
+          expect(service.listKeptLanes("proj-1")).toHaveLength(1);
+          expect(service.listStoppedKeptLanes("proj-1")).toEqual([]);
+        });
+
+        it("has nothing to forget in a lane that keeps nothing", async () => {
+          await expect(service.forgetKeptLane("proj-1", 2)).resolves.toEqual({
+            status: "refused",
+            reason: "none",
+          });
+        });
+      });
+
       describe("conversation ownership (#17919)", () => {
         // Provisioning wires conversation ownership to the MCP server's ledger.
         const listener = {
@@ -5145,8 +5387,14 @@ describe("HelpSessionService", () => {
           });
 
           expect(service.listKeptLanes("proj-1")).toEqual([
-            { slot: 1, agentId: "claude", agentSessionId: "claude-conv-9", capturedAt: 1_000 },
-            { slot: 3, agentId: "codex", agentSessionId: "", capturedAt: 2_000 },
+            {
+              slot: 1,
+              agentId: "claude",
+              agentSessionId: "claude-conv-9",
+              capturedAt: 1_000,
+              revision: 0,
+            },
+            { slot: 3, agentId: "codex", agentSessionId: "", capturedAt: 2_000, revision: 0 },
           ]);
           expect(service.listKeptLanes("")).toEqual([]);
         });
@@ -5736,15 +5984,6 @@ describe("HelpSessionService", () => {
             resolveGraceful = resolve;
           })
       );
-      // Surface the #9639 empty-sentinel placeholder the eviction path wrote
-      // synchronously before awaiting gracefulKill.
-      hibernationStore.get.mockReturnValueOnce({
-        agentId: "claude",
-        agentSessionId: "",
-        cwd: "/help/peek-race",
-        capturedAt: Date.now(),
-      });
-
       const sess = await service.provisionSession({
         ...provisionInput(),
         projectViewWebContentsId: 60,
@@ -5755,6 +5994,16 @@ describe("HelpSessionService", () => {
 
       // Eviction-revoke kicks off and hangs on gracefulKill.
       const revokePromise = service.revokeByWebContentsId(60);
+
+      // Surface the #9639 empty-sentinel placeholder the eviction path wrote
+      // synchronously before awaiting gracefulKill. Staged here, at the read it
+      // stands for: the launch reads the lane's pointer too (#18358).
+      hibernationStore.get.mockReturnValueOnce({
+        agentId: "claude",
+        agentSessionId: "",
+        cwd: "/help/peek-race",
+        capturedAt: Date.now(),
+      });
 
       // Renderer peeks mid-flight — pure read, no consumption.
       const peeked = service.peekPendingHibernation("proj-peek-race", 0);

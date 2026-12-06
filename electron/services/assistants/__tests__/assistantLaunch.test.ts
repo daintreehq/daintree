@@ -342,6 +342,38 @@ describe("startAssistantWithoutView (#13511, #13496)", () => {
       });
     });
 
+    it("confirms a resumed run to its lane only once it reaches its prompt (#18358)", async () => {
+      const confirmResume = vi.fn(async () => {});
+      deps.confirmResume = confirmResume;
+      screens = [["› earlier work", "", "› Ask Codex to do anything"].join("\n")];
+      const request = { slot: 2, agentId: "claude", startedBy: UPDATE_RESTART, resume } as const;
+
+      await start(request);
+      expect(confirmResume).toHaveBeenCalledExactlyOnceWith("session-1");
+      // Any resume, not only the one an update's restart asks for.
+      confirmResume.mockClear();
+      await start({ slot: 2, agentId: "claude", resume });
+      expect(confirmResume).toHaveBeenCalledOnce();
+
+      confirmResume.mockClear();
+      deps.spawn.mockResolvedValueOnce(false);
+      await expect(start(request)).resolves.toMatchObject({ status: "refused" });
+      screens = ["Error: no conversation found"];
+      await expect(start(request)).resolves.toMatchObject({ status: "started", ready: false });
+      running = false;
+      await expect(start(request)).resolves.toMatchObject({ status: "refused" });
+      expect(confirmResume).not.toHaveBeenCalled();
+    });
+
+    it("never confirms a fresh start, which has no kept date to hold", async () => {
+      const confirmResume = vi.fn(async () => {});
+      deps.confirmResume = confirmResume;
+
+      await start();
+
+      expect(confirmResume).not.toHaveBeenCalled();
+    });
+
     it("never moves to another slot or agent, or starts with nothing to resume", async () => {
       deps.provision.mockRejectedValueOnce(
         Object.assign(new Error("busy"), { code: "LANE_OCCUPIED" })

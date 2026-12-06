@@ -222,6 +222,12 @@ export const LazyGlobalAssistantResumeConfirmDialog = lazy(() =>
   }))
 );
 
+export const LazyKeptConversationsDialog = lazy(() =>
+  import("./components/HelpPanel/KeptConversationsDialog").then((m) => ({
+    default: m.KeptConversationsDialog,
+  }))
+);
+
 export const LazyRecipeRunConfirmDialog = lazy(() =>
   import("./components/TerminalRecipe/RecipeRunConfirmDialog").then((m) => ({
     default: m.RecipeRunConfirmDialog,

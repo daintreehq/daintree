@@ -233,7 +233,37 @@ export interface KeptLane {
   /** Empty when the lane never learned its conversation's id. */
   agentSessionId: string;
   capturedAt: number;
+  /** The lane's launch revision as it was read (#18358). */
+  revision: number;
 }
+
+/**
+ * The kept conversation a person was shown before agreeing to let it go
+ * (#18358): a forget clears the lane only while its pointer still says this.
+ */
+export interface KeptLaneIdentity {
+  agentId: string;
+  agentSessionId: string;
+  capturedAt: number;
+  /** The lane's launch revision when it was read; every launch into it or discard moves it. */
+  revision: number;
+}
+
+/**
+ * How forgetting a stopped lane's kept conversation went (#18358). Refused
+ * with nothing changed: `none` keeps nothing, `running` has an assistant
+ * running or starting there, `busy` is being resumed or captured, `changed`
+ * keeps another conversation than the one named.
+ */
+/** Told which conversation a lane let go of, so a view drops only its copy of that one. */
+export type KeptLaneForgottenListener = (
+  projectId: string,
+  slot: number,
+  conversation: { agentId: string; agentSessionId: string }
+) => void;
+
+export type ForgetKeptLaneOutcome =
+  { status: "forgotten" } | { status: "refused"; reason: "none" | "running" | "busy" | "changed" };
 
 /** What `claimLaneResume` got: the lane's pointer, or why there is none to take. */
 export type LaneResumeClaim =
@@ -454,6 +484,13 @@ interface HelpSessionRecord {
    */
   switchStaged?: true;
   /**
+   * Its spawn reopened the conversation the lane's pointer already names, and
+   * nothing has shown that run working yet (#18358). Until something does, the
+   * pointer keeps the date it had, so a resume that fails never buys the
+   * conversation another stretch before it expires.
+   */
+  resumeUnconfirmed?: true;
+  /**
    * Renderer `ActionContext` snapshot bound at provision time. Returned by
    * `getActionContextForToken` so the MCP handshake can pin every tool call
    * to the worktree/terminal the user had focused when they launched the
@@ -661,6 +698,7 @@ export class HelpSessionService {
   // its release by `claimLaneResume`.
   private readonly resumingSlotKeys = new Set<string>();
   private readonly laneDetachedListeners = new Set<(projectId: string) => void>();
+  private readonly keptLaneForgottenListeners = new Set<KeptLaneForgottenListener>();
   // Each lane's live run (#18177), by slot key.
   private readonly laneRuns = new Map<string, LaneRun>();
   // The runs an orderly quit is stopping (#18177): their ends from then on are
@@ -744,6 +782,17 @@ export class HelpSessionService {
     this.laneDetachedListeners.add(listener);
     return () => {
       this.laneDetachedListeners.delete(listener);
+    };
+  }
+
+  /**
+   * A stopped lane's kept conversation was forgotten on purpose (#18358), so
+   * views drop the copy they mirror of it.
+   */
+  addKeptLaneForgottenListener(listener: KeptLaneForgottenListener): () => void {
+    this.keptLaneForgottenListeners.add(listener);
+    return () => {
+      this.keptLaneForgottenListeners.delete(listener);
     };
   }
 
@@ -1840,7 +1889,7 @@ export class HelpSessionService {
             agentId: record.agentId,
             agentSessionId: record.agentSessionId ?? "",
             cwd: record.sessionPath,
-            capturedAt: Date.now(),
+            capturedAt: this.captureDateFor(record, slotKey),
             panelWasOpen: panelOpenAtCapture,
             ...ownershipOf(record),
           })
@@ -1935,7 +1984,12 @@ export class HelpSessionService {
           agentId: record.agentId,
           agentSessionId: capturedAgentSessionId,
           cwd: record.sessionPath,
-          capturedAt: Date.now(),
+          // The id a resume was launched with comes back before its CLI has
+          // opened anything, so it confirms nothing (#18358).
+          capturedAt:
+            capturedAgentSessionId === record.agentSessionId
+              ? this.captureDateFor(record, slotKey)
+              : Date.now(),
           panelWasOpen,
           ...this.ownershipAfterCapture(slotKey, {
             agentId: record.agentId,
@@ -2163,6 +2217,20 @@ export class HelpSessionService {
     // A spawn that ran something other than the switch asked for is an
     // ordinary launch from here on.
     delete record.switchingTo;
+    // Read before the launch touches the lane: a reopen, or a fork, of exactly
+    // what the pointer names keeps its date until the run is seen working
+    // (#18358), so a spawn that never ran refreshes nothing.
+    const kept = this.pendingHibernationStore.get(slotKey);
+    const heldCapturedAt =
+      kept !== null &&
+      options?.freshConversation === undefined &&
+      agentSessionId !== undefined &&
+      agentSessionId !== "" &&
+      kept.agentId === record.agentId &&
+      kept.agentSessionId === agentSessionId &&
+      kept.cwd === record.sessionPath
+        ? kept.capturedAt
+        : undefined;
     // A fork runs a conversation its id names nothing of: what it launches is
     // its bearer's alone, and the one it forked from stays the lane's previous.
     const conversationOwnershipId =
@@ -2179,7 +2247,13 @@ export class HelpSessionService {
       slotKey,
       agentSessionId ?? "",
       conversationOwnershipId,
-      options
+      heldCapturedAt !== undefined
+        ? {
+            ...options,
+            heldCapturedAt,
+            ...(kept?.panelWasOpen !== undefined ? { heldPanelWasOpen: kept.panelWasOpen } : {}),
+          }
+        : options
     );
   }
 
@@ -2192,12 +2266,19 @@ export class HelpSessionService {
     slotKey: string,
     agentSessionId: string,
     conversationOwnershipId: string | undefined,
-    options?: { forkedConversation?: true; spawnRefused?: true }
+    options?: {
+      forkedConversation?: true;
+      spawnRefused?: true;
+      heldCapturedAt?: number;
+      heldPanelWasOpen?: boolean;
+    }
   ): Promise<void> {
     const store = this.pendingHibernationStore;
     if (!store) return Promise.resolve();
     record.agentSessionId = agentSessionId || undefined;
     record.conversationOwnershipId = conversationOwnershipId;
+    if (options?.heldCapturedAt !== undefined) record.resumeUnconfirmed = true;
+    else delete record.resumeUnconfirmed;
     this.bumpLaneRevision(slotKey);
     // The launch that held the claim has spent it.
     this.claimsBySlotKey.delete(slotKey);
@@ -2205,8 +2286,12 @@ export class HelpSessionService {
       agentId: record.agentId,
       agentSessionId,
       cwd: record.sessionPath,
-      capturedAt: Date.now(),
+      capturedAt: options?.heldCapturedAt ?? Date.now(),
       ...(conversationOwnershipId !== undefined ? { conversationOwnershipId } : {}),
+      // An unconfirmed reopen leaves the entry as it was, the cold-return flag included.
+      ...(options?.heldPanelWasOpen !== undefined
+        ? { panelWasOpen: options.heldPanelWasOpen }
+        : {}),
     };
     // The lane's run (#18177): none for a spawn the PTY client refused, which
     // never ran, and a fork's is never confirmed. A kept lane's is marked in
@@ -2250,6 +2335,45 @@ export class HelpSessionService {
       switchingTo.agentSessionId,
       this.laneConversationTakingWork(slotKey, record.agentId, switchingTo)
     );
+  }
+
+  /**
+   * A resumed run was seen working (#18358): the viewless launcher found it at
+   * its prompt, or input reached its agent. Its pointer takes today's date,
+   * while it still names the conversation the run reopened. Once per run.
+   */
+  confirmLaneResume(sessionId: string): Promise<void> {
+    const record = this.sessionsById.get(sessionId);
+    const store = this.pendingHibernationStore;
+    if (!record || record.revoked || record.resumeUnconfirmed !== true) return Promise.resolve();
+    delete record.resumeUnconfirmed;
+    const slotKey = assistantSlotKey(record.projectId, record.slot);
+    const entry = store?.get(slotKey);
+    if (
+      !store ||
+      !entry ||
+      entry.agentId !== record.agentId ||
+      entry.agentSessionId !== record.agentSessionId ||
+      entry.cwd !== record.sessionPath
+    ) {
+      return Promise.resolve();
+    }
+    // A run seen working has spent the cold-return the capture offered.
+    const { panelWasOpen: _spent, ...confirmed } = entry;
+    return store.set(slotKey, { ...confirmed, capturedAt: Date.now() });
+  }
+
+  /**
+   * The date a capture placeholder carries: the pointer's own while the run is
+   * a resume nothing has seen working (#18358), else now.
+   */
+  private captureDateFor(record: HelpSessionRecord, slotKey: string): number {
+    const entry = this.pendingHibernationStore?.get(slotKey);
+    return record.resumeUnconfirmed === true &&
+      entry?.agentId === record.agentId &&
+      entry.agentSessionId === (record.agentSessionId ?? "")
+      ? entry.capturedAt
+      : Date.now();
   }
 
   /** Whether a capture of the lane's run is still on its way to its pointer (#18169). */
@@ -2572,15 +2696,33 @@ export class HelpSessionService {
     const offAgentExit = events.on("agent:exited", ({ terminalId, exitKind }) => {
       if (exitKind === "subcommand") this.noteStandingRunEnded(terminalId);
     });
+    // Input reaching a resumed agent shows its conversation in use (#18358).
+    const offAgentInput = events.on("agent:state-changed", (change) => {
+      if (change.state !== "working" || change.trigger !== "input") return;
+      if (change.terminalClosing === true || !change.terminalId) return;
+      this.noteLaneInput(change.terminalId);
+    });
     this.standingRunsPty = pty;
     this.unwatchStandingRuns = () => {
       pty.off("exit", onExit);
       pty.off("spawn-result", onSpawnResult);
       pty.off("incarnation-lost", onIncarnationLost);
       offAgentExit();
+      offAgentInput();
       this.standingRunsPty = null;
       this.unwatchStandingRuns = null;
     };
+  }
+
+  /** Input reached the agent in `terminalId`: a resumed run bound to it is confirmed (#18358). */
+  noteLaneInput(terminalId: string): void {
+    for (const [sessionId, bound] of this.terminalBySessionId) {
+      if (bound !== terminalId) continue;
+      if (this.sessionsById.get(sessionId)?.resumeUnconfirmed !== true) continue;
+      void this.confirmLaneResume(sessionId).catch((err) => {
+        console.warn("[HelpSessionService] Dating a resumed lane's pointer failed:", err);
+      });
+    }
   }
 
   /**
@@ -2748,10 +2890,34 @@ export class HelpSessionService {
               agentId: entry.agentId,
               agentSessionId: entry.agentSessionId,
               capturedAt: entry.capturedAt,
+              revision: this.keptLaneRevision(projectId, slot),
             },
           ]
         : [];
     });
+  }
+
+  /** The lane's launch revision, which a forget quotes back to prove the lane unchanged (#18358). */
+  keptLaneRevision(projectId: string, slot: number): number {
+    return this.laneRevisionBySlotKey.get(assistantSlotKey(projectId, slot)) ?? 0;
+  }
+
+  /**
+   * The project's stopped lanes keeping a conversation (#18358), for the person
+   * to look over: no assistant runs or is starting in any of them. `busy` is a
+   * lane being resumed or captured, which a forget refuses until it settles.
+   */
+  listStoppedKeptLanes(projectId: string): Array<KeptLane & { busy: boolean }> {
+    return this.listKeptLanes(projectId)
+      .filter((lane) => !this.laneOccupant(projectId, lane.slot))
+      .map((lane) => {
+        const slotKey = assistantSlotKey(projectId, lane.slot);
+        const busy =
+          this.claimsBySlotKey.has(slotKey) ||
+          this.resumingSlotKeys.has(slotKey) ||
+          this.pendingCapturesBySlotKey.has(slotKey);
+        return { ...lane, busy };
+      });
   }
 
   /** Whether a lane keeps a conversation, or a view has claimed it to resume, so a start mustn't take it. */
@@ -2913,6 +3079,58 @@ export class HelpSessionService {
     await (options
       ? this.pendingHibernationStore.clear(slotKey, options)
       : this.pendingHibernationStore.clear(slotKey));
+  }
+
+  /**
+   * Forget the conversation a stopped lane keeps (#18358), the way closing its
+   * tab does (`discardConversation`), only while the lane is still stopped and
+   * keeps the conversation `expected` names, when one is given. Under the
+   * lane's lock, so a provision under way has registered its session first.
+   * The agent's own transcript is untouched; only Daintree's link to it goes.
+   */
+  async forgetKeptLane(
+    projectId: string,
+    slot: number,
+    expected?: KeptLaneIdentity
+  ): Promise<ForgetKeptLaneOutcome> {
+    const store = this.pendingHibernationStore;
+    if (!projectId || !store) return { status: "refused", reason: "none" };
+    const slotKey = assistantSlotKey(projectId, slot);
+    let forgotten: { agentId: string; agentSessionId: string } | undefined;
+    const outcome = await this.withLaneLock(slotKey, async (): Promise<ForgetKeptLaneOutcome> => {
+      const entry = store.get(slotKey);
+      if (!entry) return { status: "refused", reason: "none" };
+      if (this.laneOccupant(projectId, slot)) return { status: "refused", reason: "running" };
+      if (
+        this.claimsBySlotKey.has(slotKey) ||
+        this.resumingSlotKeys.has(slotKey) ||
+        this.pendingCapturesBySlotKey.has(slotKey)
+      ) {
+        return { status: "refused", reason: "busy" };
+      }
+      if (
+        expected !== undefined &&
+        (entry.agentId !== expected.agentId ||
+          entry.agentSessionId !== expected.agentSessionId ||
+          entry.capturedAt !== expected.capturedAt ||
+          this.keptLaneRevision(projectId, slot) !== expected.revision)
+      ) {
+        return { status: "refused", reason: "changed" };
+      }
+      forgotten = { agentId: entry.agentId, agentSessionId: entry.agentSessionId };
+      await this.discardConversation(projectId, slot);
+      return { status: "forgotten" };
+    });
+    if (outcome.status === "forgotten" && forgotten) {
+      for (const listener of [...this.keptLaneForgottenListeners]) {
+        try {
+          listener(projectId, slot, forgotten);
+        } catch (err) {
+          console.warn("[HelpSessionService] Kept-lane forgotten listener failed:", err);
+        }
+      }
+    }
+    return outcome;
   }
 
   /**

@@ -34,6 +34,10 @@ import {
   declineGlobalAssistantResume,
   useGlobalAssistantResumeConfirmStore,
 } from "@/store/globalAssistantResumeConfirmStore";
+import {
+  closeKeptConversations,
+  useKeptConversationsDialogStore,
+} from "@/store/keptConversationsDialogStore";
 import { dismissFailedUiPrompt, usePluginPromptStore } from "@/store/pluginPromptStore";
 import { declineFailedMcpConfirmation } from "@/store/mcpConfirmStore";
 import { usePluginConfirmStore } from "@/store/pluginConfirmStore";
@@ -74,6 +78,7 @@ import {
   LazyScheduleRunConfirmDialog,
   LazyGlobalAssistantReplaceConfirmDialog,
   LazyGlobalAssistantResumeConfirmDialog,
+  LazyKeptConversationsDialog,
   LazyPluginArchiveInstallConfirmDialog,
   LazyPluginMcpConfirmDialog,
   LazyPluginQuickPickDialog,
@@ -313,6 +318,8 @@ export function ModalHostLayer({
   const globalReplaceRequestSeq = useGlobalAssistantReplaceConfirmStore((s) => s.requestSeq);
   // Mounted only once an earlier global conversation was asked for (#18169).
   const globalResumeRequestSeq = useGlobalAssistantResumeConfirmStore((s) => s.requestSeq);
+  // Mounted only once the capacity warning has offered the kept conversations (#18358).
+  const keptConversationsRequestSeq = useKeptConversationsDialogStore((s) => s.requestSeq);
 
   return (
     <>
@@ -570,6 +577,18 @@ export function ModalHostLayer({
         >
           <Suspense fallback={null}>
             <LazyGlobalAssistantResumeConfirmDialog />
+          </Suspense>
+        </ErrorBoundary>
+      )}
+      {isStateLoaded && keptConversationsRequestSeq > 0 && (
+        <ErrorBoundary
+          variant="component"
+          componentName="KeptConversationsDialog"
+          resetKeys={[keptConversationsRequestSeq]}
+          onError={() => closeKeptConversations()}
+        >
+          <Suspense fallback={null}>
+            <LazyKeptConversationsDialog />
           </Suspense>
         </ErrorBoundary>
       )}

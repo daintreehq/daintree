@@ -180,6 +180,7 @@ export interface SessionServerDepsSource {
       | "approvalOnly"
       | "approvalReason"
       | "authorization"
+      | "hostPreview"
       | "requester"
       | "delegationOffer"
       | "onDelegationApproved"
@@ -1177,6 +1178,35 @@ export function createSessionServerDeps(
       );
     };
 
+  /**
+   * Ask the user about a change main makes for Daintree's own assistant
+   * (#18358), showing main's account of it, in the window the session is
+   * pinned to. With no pin there is nobody to ask, so this rejects and the
+   * change is refused rather than made unasked.
+   */
+  const requestAssistantApproval: import("./sessionServer.js").SessionServerDeps["requestAssistantApproval"] =
+    (actionId, args, preview) => {
+      const id = deps.sessionStore.sessionWebContentsMap.get(sessionId);
+      if (id === undefined || !pinnedDispatch) {
+        return Promise.reject(
+          new Error("No Daintree window shows this assistant, so nobody can be asked.")
+        );
+      }
+      return pinnedDispatch(
+        id,
+        actionId,
+        args,
+        false,
+        deps.sessionStore.sessionContextMap.get(sessionId),
+        sessionOrigin,
+        {
+          approvalOnly: true,
+          hostPreview: preview,
+          ...(assistantRequester !== undefined ? { requester: assistantRequester } : {}),
+        }
+      );
+    };
+
   const getCachedManifest: import("./sessionServer.js").SessionServerDeps["getCachedManifest"] =
     () => {
       // Pinned sessions never read the shared manifest cache (it could serve
@@ -1226,6 +1256,7 @@ export function createSessionServerDeps(
       ? { paneSkipConfirmations: true }
       : {}),
     requestCloseApproval,
+    requestAssistantApproval,
     handleWaitUntilIdle: deps.handleWaitUntilIdle,
     handleWaitUntilIdleBatch: deps.handleWaitUntilIdleBatch,
     handleSkillsSearch: (rawArgs) =>

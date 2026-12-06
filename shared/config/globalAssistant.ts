@@ -238,6 +238,8 @@ export const GLOBAL_WITHHELD_TOOLS: ReadonlySet<string> = new Set([
   "terminal.closeAll",
   "worktree.delete",
   "copyTree.injectToTerminal",
+  // A project's own stopped slots (#18358): a global caller has none, and is refused.
+  "assistant.forget",
   "diagnostics.openReview",
   // Brings the user's backgrounded pane forward or relaunches their conversation,
   // and the pane it opens is never recorded as the assistant's.

@@ -1,7 +1,7 @@
 import { ASSISTANT_SLOTS, assistantSlotKey } from "@shared/config/assistantSlots";
 import { getEffectiveAgentConfig } from "@shared/config/agentRegistry";
 import type { HelpLaunchOptions } from "@/controllers/HelpSessionController";
-import type { HelpHibernateSession } from "@/store/helpPanelStore";
+import { useHelpPanelStore, type HelpHibernateSession } from "@/store/helpPanelStore";
 import { isListedAssistantAgent } from "./pastSessionsNote";
 
 /** What main keeps for one lane of a workspace, read through its non-consuming peek. */
@@ -43,6 +43,59 @@ export async function readKeptLanes(workspaceId: string): Promise<KeptLane[] | n
         ]
       : [];
   });
+}
+
+/**
+ * A stopped session of the workspace that keeps a conversation and has no tab
+ * in this view (#18358): one main keeps, or one only this view's mirror holds.
+ */
+export type KeptConversation =
+  | {
+      source: "main";
+      slot: number;
+      agentId: string;
+      /** Empty when the lane never learned its conversation's id. */
+      agentSessionId: string;
+      capturedAt: number;
+      revision: number;
+      /** Being resumed or saved right now. */
+      busy: boolean;
+    }
+  | { source: "mirror"; slot: number; agentId: string; agentSessionId: string };
+
+/**
+ * The workspace's kept conversations with no tab here, in slot order: what
+ * main keeps for its stopped lanes, then what only this view's mirror holds.
+ * Rejects when the read fails.
+ */
+export async function readKeptConversations(workspaceId: string): Promise<KeptConversation[]> {
+  const help = window.electron?.help;
+  if (!help?.listKeptConversations) return [];
+  const [stopped, slots] = await Promise.all([
+    help.listKeptConversations(workspaceId),
+    help.listPendingHibernationSlots?.(workspaceId) ?? Promise.resolve([] as number[]),
+  ]);
+  const { sessions, hibernateSessions } = useHelpPanelStore.getState();
+  const tabbed = (slot: number) => slot in sessions;
+  const fromMain: KeptConversation[] = stopped
+    .filter((lane) => !tabbed(lane.slot))
+    .map((lane) => ({ source: "main", ...lane }));
+  // Main keeps or runs something in these, so the mirror isn't the only copy.
+  const mainHolds = new Set<number>([...slots, ...stopped.map((lane) => lane.slot)]);
+  const fromMirror: KeptConversation[] = ASSISTANT_SLOTS.flatMap((slot) => {
+    const entry = hibernateSessions[assistantSlotKey(workspaceId, slot)];
+    return entry && !mainHolds.has(slot) && !tabbed(slot)
+      ? [
+          {
+            source: "mirror" as const,
+            slot,
+            agentId: entry.agentId,
+            agentSessionId: entry.sessionId,
+          },
+        ]
+      : [];
+  });
+  return [...fromMain, ...fromMirror].sort((a, b) => a.slot - b.slot);
 }
 
 /**

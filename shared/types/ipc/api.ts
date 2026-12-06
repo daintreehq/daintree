@@ -2660,6 +2660,15 @@ export interface ElectronAPI extends GeneratedElectronAPI {
     onGlobalAssistantChanged(
       callback: (state: import("./help.js").GlobalAssistantView) => void
     ): () => void;
+    /** A stopped lane's kept conversation was forgotten on purpose (#18358). */
+    onKeptConversationForgotten(
+      callback: (lane: {
+        projectId: string;
+        slot: number;
+        agentId: string;
+        agentSessionId: string;
+      }) => void
+    ): () => void;
   };
   // helpAssistant's invoke methods are generated; the persona push is hand-wired.
   helpAssistant: GeneratedElectronAPI["helpAssistant"] & {
