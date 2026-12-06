@@ -20,6 +20,7 @@ import {
   isE2EFaultMode,
   isE2EMode,
   isIdleHarness,
+  isGpuMemoryHarness,
 } from "./setup/runtimeFlags.js";
 import { installE2EBackgroundWindows } from "./setup/e2eBackgroundWindows.js";
 import path from "path";
@@ -361,7 +362,12 @@ const disabledFeatures = ["BackForwardCache", "Translate"];
 if (isE2EMode && isE2EFakeMicrophone) disabledFeatures.push("AudioServiceSandbox");
 app.commandLine.appendSwitch("disable-features", disabledFeatures.join(","));
 
-if (isE2EMode && isE2EBackgroundWindows && process.platform === "darwin") {
+// The GPU memory harness (#18370) measures while the developer keeps working,
+// so its window must never take focus or cover anything.
+if (
+  ((isE2EMode && isE2EBackgroundWindows) || isGpuMemoryHarness) &&
+  process.platform === "darwin"
+) {
   installE2EBackgroundWindows();
 }
 
@@ -444,8 +450,9 @@ if (!gotTheLock) {
   registerGlobalErrorHandlers();
 
   // Dev-only listener and fd sweeps are not part of what users run, so the
-  // idle harness (#12521) keeps them out of its reading.
-  if (!app.isPackaged && !isIdleHarness) {
+  // idle (#12521) and GPU memory (#18370) harnesses keep them out of their
+  // readings, and the listener sweep's exit would end a harness run at boot.
+  if (!app.isPackaged && !isIdleHarness && !isGpuMemoryHarness) {
     startDevDiagnostics();
   }
 
@@ -533,6 +540,7 @@ if (!gotTheLock) {
   let powerMonitorInitialized = false;
   let focusThrottleInitialized = false;
   let idleHarnessStarted = false;
+  let gpuMemoryHarnessStarted = false;
 
   // Host mode (Remote Hosts): this process also serves remote Shells. A launch
   // that asks for it starts the backend with no window; either way it keeps
@@ -1087,6 +1095,19 @@ if (!gotTheLock) {
         ({ runIdleHarnessAndExit }) => runIdleHarnessAndExit(win, pvm, appView),
         (error: unknown) => {
           console.error("[IDLE-HARNESS] FAILED — could not load the harness:", error);
+          app.exit(1);
+        }
+      );
+    }
+
+    // GPU memory harness (#18370): same placement and once-per-process rule as
+    // the idle harness above.
+    if (isGpuMemoryHarness && !gpuMemoryHarnessStarted) {
+      gpuMemoryHarnessStarted = true;
+      void import("./services/gpuMemoryHarness.js").then(
+        ({ runGpuMemoryHarnessAndExit }) => runGpuMemoryHarnessAndExit(win, pvm, appView),
+        (error: unknown) => {
+          console.error("[GPU-MEMORY-HARNESS] FAILED — could not load the harness:", error);
           app.exit(1);
         }
       );

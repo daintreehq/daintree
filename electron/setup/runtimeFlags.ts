@@ -22,6 +22,7 @@ export const E2E_CRASH_DUMPS_DIR_ARG = "--daintree-e2e-crash-dumps-dir=";
 export const E2E_SIDELOAD_PLUGIN_DIR_ARG = "--daintree-e2e-sideload-plugin-dir=";
 export const FREEZE_HARNESS_ARG = "--daintree-freeze-harness";
 export const IDLE_HARNESS_ARG = "--daintree-idle-harness";
+export const GPU_MEMORY_HARNESS_ARG = "--daintree-gpu-memory-harness";
 
 function hasArg(flag: string): boolean {
   return process.argv.includes(flag);
@@ -128,6 +129,15 @@ export function getIsIdleHarness(): boolean {
   return !isPackaged && hasArg(IDLE_HARNESS_ARG);
 }
 
+/**
+ * GPU memory harness mode (#18370). Boots the real app in a never-focused
+ * background window, opens a fixture of projects with terminals and reads the
+ * GPU process's IOSurface memory while they sit cached. Never packaged.
+ */
+export function getIsGpuMemoryHarness(): boolean {
+  return !isPackaged && hasArg(GPU_MEMORY_HARNESS_ARG);
+}
+
 export const isE2EMode = getIsE2EMode();
 export const isE2ESkipFirstRunDialogs = getIsE2ESkipFirstRunDialogs();
 export const isE2EFaultMode = getIsE2EFaultMode();
@@ -138,4 +148,5 @@ export const e2eCrashDumpsDir = getE2ECrashDumpsDir();
 export const e2eSideloadPluginDir = getE2ESideloadPluginDir();
 export const isFreezeHarness = getIsFreezeHarness();
 export const isIdleHarness = getIsIdleHarness();
+export const isGpuMemoryHarness = getIsGpuMemoryHarness();
 export const smokeTestStart = isSmokeTest ? Date.now() : 0;
