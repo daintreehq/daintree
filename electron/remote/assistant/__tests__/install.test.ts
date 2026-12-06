@@ -23,6 +23,8 @@ const queued = vi.hoisted(
     }>
 );
 const generations = vi.hoisted(() => new Map<string, number>());
+/** Each pane's project, as the PTY host knows it. */
+const terminalProjects = vi.hoisted(() => new Map<string, string>());
 /** What the PTY host says of each pane, for a question's asker (#18343). */
 const terminalInfo = vi.hoisted(
   () =>
@@ -110,6 +112,7 @@ vi.mock("../../../services/HelpSessionService.js", () => ({
       return () => ended.delete(listener);
     },
     ensureAssistantControl: async () => {},
+    isHelpTerminal: (id: string) => [...running.values()].some((run) => run.terminalId === id),
   },
 }));
 const globalAssistant = vi.hoisted(() => ({
@@ -152,6 +155,8 @@ vi.mock("../../../window/serviceRefs.js", () => ({
   getPtyClient: () => ({
     getLiveGeneration: (id: string) => generations.get(id) ?? null,
     getTerminalAsync: async (id: string) => terminalInfo.get(id) ?? null,
+    getTerminalProjectId: (id: string) => terminalProjects.get(id) ?? null,
+    isAssistantTerminal: (id: string) => [...running.values()].some((run) => run.terminalId === id),
   }),
 }));
 /** Each window's current app view, by id, and how its window stands (#18197). */
@@ -286,6 +291,7 @@ afterEach(() => {
   conversations.clear();
   views.clear();
   generations.clear();
+  terminalProjects.clear();
   queued.length = 0;
   hostControl.runtime = null;
   mcp.opened.length = 0;
@@ -478,6 +484,47 @@ describe("installHostControl (#13493)", () => {
     off();
     expect(mcp.readers).toHaveLength(2);
     expect(mcp.readers[1]).toBeNull();
+  });
+
+  it("has a project lane hear its workers whichever machine's view runs it here, or none (#18343)", async () => {
+    mcp.readers.length = 0;
+    const off = installHostControl({ observeHosts: () => [], isHostControlEnabled: () => false });
+    await vi.waitFor(() => expect(mcp.readers).toHaveLength(1));
+    const heardBy = mcp.readers[0] as (terminalId: string) => string | null | undefined;
+    // A Shell's view of this host's project holds a negative handle; a lane a
+    // Shell started here, or one left running when its view went, holds none.
+    running.set("proj-1:0", {
+      sessionId: "shell-view",
+      terminalId: "t-shell-view",
+      projectViewWebContentsId: -7,
+    });
+    running.set("proj-2:0", {
+      sessionId: "viewless",
+      terminalId: "t-viewless",
+      projectViewWebContentsId: 0,
+    });
+    generations.set("t-shell-view", 1);
+    generations.set("t-viewless", 1);
+    for (const [worker, projectId] of [
+      ["w-1", "proj-1"],
+      ["w-2", "proj-2"],
+      ["w-3", "proj-3"],
+    ] as const) {
+      generations.set(worker, 1);
+      terminalProjects.set(worker, projectId);
+    }
+    expect(["w-1", "w-2", "w-3"].map(heardBy)).toEqual(["t-shell-view", "t-viewless", null]);
+    // A lane's own pane is no worker of anyone's.
+    expect(heardBy("t-shell-view")).toBeUndefined();
+
+    // The lowest slot hears, over one in this machine's own view; a lane whose terminal is gone hears nobody.
+    runLocally("proj-1", 1, "here");
+    expect(heardBy("w-1")).toBe("t-shell-view");
+    generations.delete("t-shell-view");
+    expect(heardBy("w-1")).toBe("t-here");
+    generations.delete("t-here");
+    expect(heardBy("w-1")).toBeNull();
+    off();
   });
 
   it("looks again for whoever hears a project on every coordinator change while the route runs (#18343)", async () => {
