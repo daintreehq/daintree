@@ -19,7 +19,11 @@ export interface GrantSegment {
 }
 
 /** `(start, end]` cut at the edges of the grants in `answered`. */
-export function grantSegments(start: number, end: number, answered: readonly number[]): GrantSegment[] {
+export function grantSegments(
+  start: number,
+  end: number,
+  answered: readonly number[]
+): GrantSegment[] {
   const segments: GrantSegment[] = [];
   let at = start;
   for (let i = 0; i + 1 < answered.length; i += 2) {

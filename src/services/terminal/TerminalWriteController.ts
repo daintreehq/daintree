@@ -1,10 +1,5 @@
 import type { ManagedTerminal } from "./types";
-import {
-  noteParsedRange,
-  stripCoveredOutput,
-  utf8Length,
-  type StreamRange,
-} from "./streamFence";
+import { noteParsedRange, stripCoveredOutput, utf8Length, type StreamRange } from "./streamFence";
 import type { ReplyTag } from "./parserReplies";
 import { PERF_MARKS } from "@shared/perf/marks";
 import { markRendererPerformance } from "@/utils/performance";
@@ -344,7 +339,8 @@ export class TerminalWriteController {
     let handBack = false;
     if (range) {
       const fence = managed.streamFence;
-      paintFrom = fence !== undefined && range.start < fence ? Math.min(fence, range.end) : range.start;
+      paintFrom =
+        fence !== undefined && range.start < fence ? Math.min(fence, range.end) : range.start;
       if (granted && paintFrom > range.start) {
         // Ahead of whatever the pane answers in the rest, as the stream has them.
         this.deps.acknowledgePortData(id, 0, 0, generation, {

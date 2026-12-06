@@ -168,9 +168,7 @@ export class TerminalWorkerIngestController {
             data.byteLength,
             1,
             undefined,
-            range?.grant === "granted"
-              ? { range, returned: [range.start, range.end] }
-              : undefined
+            range?.grant === "granted" ? { range, returned: [range.start, range.end] } : undefined
           );
         }
       },

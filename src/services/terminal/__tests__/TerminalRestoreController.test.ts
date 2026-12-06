@@ -2654,10 +2654,7 @@ describe("TerminalRestoreController replay fidelity (real xterm)", () => {
       );
       await settle(run.terminal);
 
-      expect(getSerializedState.mock.calls.at(-1)).toEqual([
-        "t1",
-        { forView: true },
-      ]);
+      expect(getSerializedState.mock.calls.at(-1)).toEqual(["t1", { forView: true }]);
       expect(screen(run.terminal)).toEqual(await uninterrupted(chunks));
     });
 

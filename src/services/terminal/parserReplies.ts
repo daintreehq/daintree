@@ -56,7 +56,12 @@ export class ParserReplySource {
     const inputHandler = core?._inputHandler;
     const write = writeBuffer?.write;
     const parse = inputHandler?.parse;
-    if (!writeBuffer || !inputHandler || typeof write !== "function" || typeof parse !== "function") {
+    if (
+      !writeBuffer ||
+      !inputHandler ||
+      typeof write !== "function" ||
+      typeof parse !== "function"
+    ) {
       return null;
     }
     const source = new ParserReplySource();

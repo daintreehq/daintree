@@ -157,7 +157,7 @@ describe("get-flow-control-snapshot handler", () => {
         }),
       } as unknown as RendererConnection["portQueueManager"],
       batcher: {} as RendererConnection["batcher"],
-    replyOwner: 1,
+      replyOwner: 1,
     };
     const ctx = makeCtx({
       ipcQueueManager: {

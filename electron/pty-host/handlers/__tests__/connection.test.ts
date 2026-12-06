@@ -783,8 +783,12 @@ describe("worker-ingest dedicated ports (#10960)", () => {
       data: { type: "ack", id: "term-1", bytes: 2, settled: [0, 2], returned: [1, 2] },
     });
     // Malformed ranges settle nothing, and the bytes still drain.
-    h.windowPort.emit("message", { data: { type: "ack", id: "term-1", bytes: 0, settled: [0, "2"] } });
-    h.windowPort.emit("message", { data: { type: "ack", id: "term-1", bytes: 0, settled: [2, 1] } });
+    h.windowPort.emit("message", {
+      data: { type: "ack", id: "term-1", bytes: 0, settled: [0, "2"] },
+    });
+    h.windowPort.emit("message", {
+      data: { type: "ack", id: "term-1", bytes: 0, settled: [2, 1] },
+    });
     h.windowPort.emit("message", { data: { type: "ack", id: "term-1", bytes: 0 } });
 
     expect(settleReplies.mock.calls).toEqual([["term-1", conn.replyOwner, [0, 2], [1, 2]]]);

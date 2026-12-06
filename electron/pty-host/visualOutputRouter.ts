@@ -202,7 +202,8 @@ export function createVisualOutputRouter(deps: VisualOutputRouterDeps): VisualOu
   }
 
   function grantFallback(id: string, streamEnd: number | undefined, bytes: number): void {
-    if (streamEnd !== undefined) grantReplies(id, streamEnd - bytes, streamEnd, FALLBACK_REPLY_OWNER);
+    if (streamEnd !== undefined)
+      grantReplies(id, streamEnd - bytes, streamEnd, FALLBACK_REPLY_OWNER);
   }
 
   function routeOutput(

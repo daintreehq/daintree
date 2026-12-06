@@ -77,7 +77,11 @@ export class ReplyOwnership {
    */
   hostAnswers(tag: number, reply: string): boolean {
     let passed = 0;
-    while (passed < this.runs.length && this.runs[passed]!.end < tag && this.runs[passed]!.settled) {
+    while (
+      passed < this.runs.length &&
+      this.runs[passed]!.end < tag &&
+      this.runs[passed]!.settled
+    ) {
       passed++;
     }
     if (passed > 0) this.runs.splice(0, passed);
@@ -89,7 +93,9 @@ export class ReplyOwnership {
       this.retained.shift();
       if (!this.warnedRetainedCap) {
         this.warnedRetainedCap = true;
-        console.warn("[ReplyOwnership] A view left too many queries unsettled; dropping the oldest");
+        console.warn(
+          "[ReplyOwnership] A view left too many queries unsettled; dropping the oldest"
+        );
       }
     }
     return false;
@@ -145,7 +151,13 @@ export class ReplyOwnership {
         continue;
       }
       if (run.start < from) next.push({ ...run, end: from });
-      if (keep) next.push({ ...run, start: Math.max(run.start, from), end: Math.min(run.end, to), settled: true });
+      if (keep)
+        next.push({
+          ...run,
+          start: Math.max(run.start, from),
+          end: Math.min(run.end, to),
+          settled: true,
+        });
       if (run.end > to) next.push({ ...run, start: to });
     }
     this.runs = mergeRuns(next);
@@ -183,7 +195,12 @@ function mergeRuns(runs: Run[]): Run[] {
   for (const run of runs) {
     if (run.end <= run.start) continue;
     const last = merged[merged.length - 1];
-    if (last && last.end === run.start && last.owner === run.owner && last.settled === run.settled) {
+    if (
+      last &&
+      last.end === run.start &&
+      last.owner === run.owner &&
+      last.settled === run.settled
+    ) {
       last.end = run.end;
     } else {
       merged.push({ ...run });

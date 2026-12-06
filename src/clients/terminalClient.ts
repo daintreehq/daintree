@@ -49,12 +49,7 @@ import {
 } from "@/services/terminal/inputGate";
 import type { ReplyGrant, StreamRange } from "@/services/terminal/streamFence";
 import { sliceBytes, utf8Length } from "@/services/terminal/streamFence";
-import {
-  grantSegments,
-  intersectRanges,
-  OutstandingGrants,
-  readAnswered,
-} from "./replyGrants";
+import { grantSegments, intersectRanges, OutstandingGrants, readAnswered } from "./replyGrants";
 
 let messagePort: MessagePort | null = null;
 let expectedToken: string | null = null;

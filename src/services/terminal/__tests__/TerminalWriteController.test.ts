@@ -145,12 +145,11 @@ describe("TerminalWriteController.write", () => {
   });
 
   describe("who answers the queries it writes (#18367)", () => {
-    const tags = () =>
-      vi.mocked(managed.parserReplies!.write).mock.calls.map((call) => call[2]);
+    const tags = () => vi.mocked(managed.parserReplies!.write).mock.calls.map((call) => call[2]);
     const settlements = () =>
-      vi.mocked(deps.acknowledgePortData).mock.calls.flatMap((call) =>
-        call[4] ? [{ ...call[4] }] : []
-      );
+      vi
+        .mocked(deps.acknowledgePortData)
+        .mock.calls.flatMap((call) => (call[4] ? [{ ...call[4] }] : []));
 
     beforeEach(() => {
       managed.parserReplies = {

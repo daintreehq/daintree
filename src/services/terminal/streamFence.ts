@@ -103,7 +103,11 @@ export function dropLeadingBytes(data: string | Uint8Array, bytes: number): stri
 }
 
 /** The UTF-8 bytes `from` to `to` of `data`, cut at character boundaries the host produced. */
-export function sliceBytes(data: string | Uint8Array, from: number, to: number): string | Uint8Array {
+export function sliceBytes(
+  data: string | Uint8Array,
+  from: number,
+  to: number
+): string | Uint8Array {
   if (typeof data !== "string") return data.subarray(from, to);
   const tail = dropLeadingBytes(data, from);
   return tail.slice(0, tail.length - dropLeadingBytes(tail, to - from).length);

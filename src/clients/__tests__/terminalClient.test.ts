@@ -652,8 +652,22 @@ describe("terminalClient MessagePort data routing", () => {
       const port = acquirePort();
       const acks = collectAcks(port);
       terminalClient.onData("term-1", () => {});
-      port.postMessage({ type: "data", id: "term-1", data: "abcd", bytes: 4, streamEnd: 4, answered: [0, 4] });
-      port.postMessage({ type: "data", id: "term-1", data: "efgh", bytes: 4, streamEnd: 8, answered: [4, 8] });
+      port.postMessage({
+        type: "data",
+        id: "term-1",
+        data: "abcd",
+        bytes: 4,
+        streamEnd: 4,
+        answered: [0, 4],
+      });
+      port.postMessage({
+        type: "data",
+        id: "term-1",
+        data: "efgh",
+        bytes: 4,
+        streamEnd: 8,
+        answered: [4, 8],
+      });
       await later(50);
 
       terminalClient.acknowledgePortData("term-1", 0, 1, undefined, {
