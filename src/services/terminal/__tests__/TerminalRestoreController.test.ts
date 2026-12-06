@@ -2372,7 +2372,7 @@ describe("TerminalRestoreController replay fidelity (real xterm)", () => {
     };
 
     for (const [name, chunks] of Object.entries(WORKLOADS)) {
-      it(`repaints a ${name} with output before, during and after the read applied once`, async () => {
+      it(`repaints ${name} with output before, during and after the read applied once`, async () => {
         const expected = await uninterruptedVisible(chunks);
         for (let painted = 0; painted <= 1; painted++) {
           for (let skipped = 1; painted + skipped < chunks.length; skipped++) {
