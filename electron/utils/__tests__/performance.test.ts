@@ -134,20 +134,24 @@ describe("startEventLoopLagMonitor", () => {
   });
 
   it("rate-limits warnings to one per 10 seconds", () => {
-    stopFn = startEventLoopLagMonitor(1000, 100);
+    const describe = vi.fn(() => ({}));
+    stopFn = startEventLoopLagMonitor(1000, 100, undefined, { describe });
 
     // Lag observed at 6s, confirmed on the next tick → warns
     tickAt(6000);
     tickAt(7200);
     expect(logWarn).toHaveBeenCalledTimes(1);
 
-    // The 200ms lag observed at 7.2s is confirmed here but rate-limited
+    // The 200ms lag observed at 7.2s is confirmed here but rate-limited, and
+    // a sample that won't be logged is never attributed.
     tickAt(17500);
     expect(logWarn).toHaveBeenCalledTimes(1);
+    expect(describe).toHaveBeenCalledTimes(1);
 
-    // Lag observed at 17.5s (>10s after the last warning) → warns
+    // Lag observed at 17.5s (>10s after the last warning) → warns, over its own window
     tickAt(18500);
     expect(logWarn).toHaveBeenCalledTimes(2);
+    expect(describe).toHaveBeenLastCalledWith(8200, 17500);
   });
 
   it("cleanup clears the interval", () => {

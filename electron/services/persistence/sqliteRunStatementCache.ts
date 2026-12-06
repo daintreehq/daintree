@@ -78,7 +78,7 @@ export function installSqliteRunStatementCache(
       return isolatedStatement;
     };
 
-    return new Proxy(runStatement, {
+    const proxy: AnyStatement = new Proxy(runStatement, {
       get: (_target, property) => {
         if (property === "run" && !isolatedStatement) {
           runClaimed = true;
@@ -110,9 +110,16 @@ export function installSqliteRunStatementCache(
             }
           };
         }
-        return value.bind(statement);
+        // raw(), pluck(), bind() and safeIntegers() return the statement for
+        // chaining; handing back the proxy keeps the chained call timed (Drizzle
+        // reads through `stmt.raw().all()`).
+        return (...args: unknown[]) => {
+          const result = (value as (...a: unknown[]) => unknown).apply(statement, args);
+          return result === statement ? proxy : result;
+        };
       },
-    }) as Database.Statement<BindParameters, Result>;
+    });
+    return proxy as unknown as Database.Statement<BindParameters, Result>;
   } as Database.Database["prepare"];
 
   Object.defineProperty(prototype, INSTALL_MARK, { value: true });

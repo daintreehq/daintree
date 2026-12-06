@@ -239,3 +239,25 @@ describe("SQLite run statement cache native compatibility", () => {
     }
   });
 });
+
+describe("SQLite statement stall attribution", () => {
+  it("times reads made through a chained raw() or pluck(), as Drizzle makes them", async () => {
+    const { describeStall, startStallAttribution } =
+      await import("../../../utils/stallAttribution.js");
+    const { performance } = await import("node:perf_hooks");
+    const db = new Database(":memory:");
+    const stop = startStallAttribution({ floorMs: 0 });
+    try {
+      db.exec("CREATE TABLE items (id INTEGER PRIMARY KEY)");
+      const from = performance.now();
+      expect(db.prepare("SELECT id FROM items").raw().all()).toEqual([]);
+      expect(db.prepare("SELECT COUNT(*) FROM items").pluck().get()).toBe(0);
+      const sources = describeStall(from, performance.now() + 1).causes.map((c) => c.source);
+
+      expect(sources).toEqual(expect.arrayContaining(["sqlite:all", "sqlite:get"]));
+    } finally {
+      stop();
+      db.close();
+    }
+  });
+});

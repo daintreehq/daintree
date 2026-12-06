@@ -1,4 +1,4 @@
-import { constants, performance, PerformanceObserver } from "node:perf_hooks";
+import { performance, PerformanceObserver } from "node:perf_hooks";
 
 /**
  * Names what ran during a main-process stall (#18371). The lag monitor only
@@ -38,13 +38,19 @@ let filled = 0;
 let active = false;
 let floorMs = DEFAULT_FLOOR_MS;
 let gcObserver: PerformanceObserver | null = null;
+let session = 0;
+// A span or GC entry that began before this session belongs to an earlier one.
+let sessionStartedAt = 0;
 
+// `perf_hooks.constants` values, inlined: many tests mock node:perf_hooks
+// without them, and every module importing this one would fail to load.
 const GC_KIND_NAMES = new Map<number, string>([
-  [constants.NODE_PERFORMANCE_GC_MAJOR, "major"],
-  [constants.NODE_PERFORMANCE_GC_MINOR, "minor"],
-  [constants.NODE_PERFORMANCE_GC_INCREMENTAL, "incremental"],
-  [constants.NODE_PERFORMANCE_GC_WEAKCB, "weakcb"],
+  [4, "major"],
+  [1, "minor"],
+  [8, "incremental"],
+  [16, "weakcb"],
 ]);
+const GC_FLAGS_FORCED = 4;
 
 function record(kind: string, name: string, startedAt: number, endedAt: number): void {
   kinds[nextSlot] = kind;
@@ -62,7 +68,7 @@ export function spanStart(): number {
 
 /** Close a section opened by {@link spanStart}; kept only when it ran past the floor. */
 export function spanEnd(startedAt: number, kind: string, name: string): void {
-  if (startedAt < 0 || !active) return;
+  if (startedAt < sessionStartedAt || !active) return;
   const endedAt = performance.now();
   if (endedAt - startedAt < floorMs) return;
   record(kind, name, startedAt, endedAt);
@@ -89,31 +95,47 @@ export function attributeCall<A extends unknown[], R>(
   };
 }
 
-const MAX_LABEL_LENGTH = 64;
+// Protocol message types are short kebab-case literals. Anything else, such as
+// a malformed message carrying text in `type`, is reported as unknown.
+const PROTOCOL_LABEL = /^[a-z][a-z0-9]*(?:[-:][a-z0-9]+)*$/;
+const MAX_LABEL_LENGTH = 48;
 
 /** A utility-process message's protocol type, the only part of it a span may carry. */
 export function hostMessageLabel(message: unknown): string {
   const type = (message as { type?: unknown } | null)?.type;
-  return typeof type === "string" && type.length <= MAX_LABEL_LENGTH ? type : "unknown";
+  return typeof type === "string" && type.length <= MAX_LABEL_LENGTH && PROTOCOL_LABEL.test(type)
+    ? type
+    : "unknown";
 }
 
 function gcName(detail: unknown): string {
   const { kind, flags } = (detail ?? {}) as { kind?: number; flags?: number };
   const base = (kind !== undefined && GC_KIND_NAMES.get(kind)) || "unknown";
-  return typeof flags === "number" && (flags & constants.NODE_PERFORMANCE_GC_FLAGS_FORCED) !== 0
-    ? `${base}-forced`
-    : base;
+  return typeof flags === "number" && (flags & GC_FLAGS_FORCED) !== 0 ? `${base}-forced` : base;
+}
+
+function unionMs(intervals: Array<[number, number]>): number {
+  const sorted = [...intervals].sort((a, b) => a[0] - b[0]);
+  let total = 0;
+  let coveredTo = -Infinity;
+  for (const [from, to] of sorted) {
+    if (to <= coveredTo) continue;
+    total += to - Math.max(from, coveredTo);
+    coveredTo = to;
+  }
+  return total;
 }
 
 /**
  * Spans that overlapped `[windowStart, windowEnd]`, credited only for the part
- * inside it, merged by source. `attributedMs` is the union of those overlaps,
- * so a nested span and its caller don't count twice. A stall with no
- * overlapping span reports no causes and all of its time as unattributed.
+ * inside it. Time is a union, per source and overall, so a nested span and its
+ * caller, or a re-entrant call of the same source, never count twice. A stall
+ * with no overlapping span reports no causes and all of its time as
+ * unattributed.
  */
 export function describeStall(windowStart: number, windowEnd: number): StallAttribution {
   const windowMs = Math.max(0, windowEnd - windowStart);
-  const bySource = new Map<string, number>();
+  const bySource = new Map<string, Array<[number, number]>>();
   const intervals: Array<[number, number]> = [];
   // Oldest first: a nested span ends, and is recorded, before its caller, so
   // on equal overlap the more specific source stays ahead after the stable sort.
@@ -123,22 +145,17 @@ export function describeStall(windowStart: number, windowEnd: number): StallAttr
     const to = Math.min(ends[slot]!, windowEnd);
     if (to <= from) continue;
     const source = `${kinds[slot]}:${names[slot]}`;
-    bySource.set(source, (bySource.get(source) ?? 0) + (to - from));
+    const own = bySource.get(source);
+    if (own) own.push([from, to]);
+    else bySource.set(source, [[from, to]]);
     intervals.push([from, to]);
   }
-  intervals.sort((a, b) => a[0] - b[0]);
-  let attributed = 0;
-  let coveredTo = -Infinity;
-  for (const [from, to] of intervals) {
-    if (to <= coveredTo) continue;
-    attributed += to - Math.max(from, coveredTo);
-    coveredTo = to;
-  }
   const causes = [...bySource]
-    .sort((a, b) => b[1] - a[1])
+    .map(([source, own]) => ({ source, ms: unionMs(own) }))
+    .sort((a, b) => b.ms - a.ms)
     .slice(0, MAX_CAUSES)
-    .map(([source, ms]) => ({ source, ms: Math.round(ms) }));
-  const attributedMs = Math.round(Math.min(attributed, windowMs));
+    .map(({ source, ms }) => ({ source, ms: Math.round(ms) }));
+  const attributedMs = Math.round(Math.min(unionMs(intervals), windowMs));
   return {
     causes,
     attributedMs,
@@ -158,14 +175,17 @@ export interface StallAttributionOptions {
  */
 export function startStallAttribution(options: StallAttributionOptions = {}): () => void {
   stopStallAttribution();
+  const mine = ++session;
   floorMs = options.floorMs ?? DEFAULT_FLOOR_MS;
+  sessionStartedAt = performance.now();
   active = true;
   try {
     const observer = new PerformanceObserver((list) => {
       if (!active) return;
       for (const entry of list.getEntries()) {
-        if (entry.duration < floorMs) continue;
-        record("gc", gcName(entry.detail), entry.startTime, entry.startTime + entry.duration);
+        if (entry.duration < floorMs || entry.startTime < sessionStartedAt) continue;
+        const { detail } = entry as PerformanceEntry & { detail?: unknown };
+        record("gc", gcName(detail), entry.startTime, entry.startTime + entry.duration);
       }
     });
     observer.observe({ type: "gc" });
@@ -173,7 +193,10 @@ export function startStallAttribution(options: StallAttributionOptions = {}): ()
   } catch {
     // GC entries are optional evidence; spans still attribute without them.
   }
-  return stopStallAttribution;
+  return () => {
+    // A stale stop handle must not end the session that replaced its own.
+    if (session === mine) stopStallAttribution();
+  };
 }
 
 function stopStallAttribution(): void {

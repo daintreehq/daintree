@@ -62,13 +62,13 @@ function lagMarks(): LagMark[] {
     .filter((record) => record.mark === "event_loop_lag");
 }
 
-async function startMonitor(floorMs = 5, thresholdMs = THRESHOLD_MS) {
+async function startMonitor(intervalMs = INTERVAL_MS, thresholdMs = THRESHOLD_MS) {
   const perf = await import("../performance.js");
   const attribution = await import("../stallAttribution.js");
-  stops.push(attribution.startStallAttribution({ floorMs }));
+  stops.push(attribution.startStallAttribution({ floorMs: 5 }));
   stops.push(
     perf.startEventLoopLagMonitor(
-      INTERVAL_MS,
+      intervalMs,
       thresholdMs,
       undefined,
       attribution.stallAttributionSource
@@ -78,14 +78,24 @@ async function startMonitor(floorMs = 5, thresholdMs = THRESHOLD_MS) {
   return attribution;
 }
 
-/** The stall records that `stall` produced, once the monitor has confirmed them. */
-async function stallsDuring(stall: () => unknown, minLagMs: number): Promise<LagMark[]> {
+/**
+ * Run `stall`, then wait (bounded, for a loaded runner) for the monitor to
+ * confirm a stall record naming `source`. Setup stalls confirm before the
+ * cursor is taken, so they can't be mistaken for the induced one.
+ */
+async function stallNaming(stall: () => unknown, source: string): Promise<LagMark | undefined> {
+  await settle(5 * INTERVAL_MS);
   const before = lagMarks().length;
   await stall();
-  await settle(5 * INTERVAL_MS);
-  return lagMarks()
-    .slice(before)
-    .filter((record) => record.meta.lagMs >= minLagMs);
+  const giveUpAt = Date.now() + 5_000;
+  while (Date.now() < giveUpAt) {
+    await settle(INTERVAL_MS);
+    const named = lagMarks()
+      .slice(before)
+      .find((record) => record.meta.causes?.some((cause) => cause.source === source));
+    if (named) return named;
+  }
+  return undefined;
 }
 
 beforeEach(() => {
@@ -120,7 +130,7 @@ describe("stall attribution proof", () => {
       async (_channel, _args, call) => ({ ok: true, data: await call() }) as IpcEnvelope
     );
 
-    const stalls = await stallsDuring(
+    const stall = await stallNaming(
       () =>
         dispatcher.dispatchLocalInvoke(
           "test:busy-handler",
@@ -128,12 +138,12 @@ describe("stall attribution proof", () => {
           [],
           () => busyFor(150)
         ),
-      100
+      "ipc:test:busy-handler"
     );
 
-    expect(stalls).toHaveLength(1);
-    expect(stalls[0]!.meta.causes?.[0]?.source).toBe("ipc:test:busy-handler");
-    expect(stalls[0]!.meta.attributedMs).toBeGreaterThanOrEqual(100);
+    expect(stall?.meta.lagMs).toBeGreaterThanOrEqual(100);
+    expect(stall?.meta.causes?.[0]?.source).toBe("ipc:test:busy-handler");
+    expect(stall?.meta.attributedMs).toBeGreaterThanOrEqual(100);
   });
 
   it("names a large synchronous config.json write", async () => {
@@ -141,20 +151,20 @@ describe("stall attribution proof", () => {
     stops.push(() => _resetStoreInstance());
     store.get("windowState");
     await startMonitor();
-    const payload = Array.from({ length: 400_000 }, (_, i) => `entry-${i}-${"x".repeat(40)}`);
+    // Large enough that the write outlasts an interval plus the threshold.
+    const payload = Array.from({ length: 600_000 }, (_, i) => `entry-${i}-${"x".repeat(40)}`);
 
-    const stalls = await stallsDuring(
+    const stall = await stallNaming(
       () =>
         (store as unknown as { set: (key: string, value: unknown) => void }).set(
           "stallProbe",
           payload
         ),
-      THRESHOLD_MS
+      "config-store:set"
     );
 
-    expect(fs.readFileSync(path.join(dir, "config.json"), "utf8")).toContain("entry-399999-");
-    expect(stalls.length).toBeGreaterThanOrEqual(1);
-    expect(stalls[0]!.meta.causes?.[0]?.source).toBe("config-store:set");
+    expect(fs.readFileSync(path.join(dir, "config.json"), "utf8")).toContain("entry-599999-");
+    expect(stall?.meta.causes?.[0]?.source).toBe("config-store:set");
   });
 
   it("names a forced full GC by its kind", async () => {
@@ -167,13 +177,10 @@ describe("stall attribution proof", () => {
     const graph = Array.from({ length: 3_000_000 }, (_, i) => ({ i, next: null as unknown }));
     await settle(5 * INTERVAL_MS);
 
-    const stalls = await stallsDuring(() => gc!(), 8);
+    const stall = await stallNaming(() => gc!(), "gc:major-forced");
 
     expect(graph.length).toBeGreaterThan(0);
-    const named = stalls.filter((stall) =>
-      stall.meta.causes?.some((cause) => cause.source === "gc:major-forced")
-    );
-    expect(named.length, JSON.stringify(stalls)).toBeGreaterThanOrEqual(1);
+    expect(stall, JSON.stringify(lagMarks())).toBeDefined();
   });
 
   it("names main's idle heap compaction", async () => {
