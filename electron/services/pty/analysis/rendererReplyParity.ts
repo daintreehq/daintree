@@ -20,11 +20,13 @@ import { TERMINAL_IMAGE_ADDON_OPTIONS } from "../../../../shared/config/terminal
  * theme colours (OSC 4/12, CSI ?996n; OSC 10/11 belong to OscResponder),
  * focus-in, kitty placement and the display acknowledgement of
  * transmit-and-display, a kitty upload sent in chunks, and a kitty command over
- * xterm's 10 MB string limit. After a kitty upload the host cannot follow it
- * leaves kitty commands with data to the renderer until a reset, and while a
- * restore parks the mirror on the saved grid it gives no reply that reads the
- * grid. Images also move the renderer's cursor where the mirror's stays put,
- * so a CPR after one can differ.
+ * xterm's 10 MB string limit, which the host never sees (so replies to the
+ * kitty commands after one can differ). After a kitty upload the host cannot
+ * follow it leaves kitty commands with data to the renderer until a reset, and
+ * while a restore parks the mirror on the saved grid it gives no reply that
+ * reads the grid; output parsed in that window is laid out on the saved grid,
+ * so a later CPR can differ. Images also move the renderer's cursor where the
+ * mirror's stays put, so a CPR after one can differ.
  *
  * Who writes these replies to the PTY is not decided here; the caller gets
  * every one through `onReply`.
@@ -268,7 +270,8 @@ class KittyGraphicsQuery {
   handle(data: string): void {
     const semicolon = data.indexOf(";");
     const control = semicolon === -1 ? data : data.slice(0, semicolon);
-    if (control.length > KITTY_MAX_CONTROL_DATA) return;
+    // The addon's limit counts code points.
+    if ([...control].length > KITTY_MAX_CONTROL_DATA) return;
     const cmd = parseKittyCommand(control);
     if (cmd.id !== undefined && cmd.imageNumber !== undefined) {
       this.respond(cmd.id, "EINVAL:cannot specify both i and I keys", cmd.quiet ?? 0);
@@ -276,7 +279,7 @@ class KittyGraphicsQuery {
     }
     const action = cmd.action ?? "t";
     if (action === KITTY_DELETE) {
-      this.delete(cmd);
+      this.delete(cmd, semicolon === -1 ? 0 : [...data.slice(semicolon + 1)].length);
       return;
     }
     if (semicolon === -1) {
@@ -335,7 +338,14 @@ class KittyGraphicsQuery {
     this.lost = false;
   }
 
-  private delete(cmd: KittyCommand): void {
+  private delete(cmd: KittyCommand, dataLength: number): void {
+    // The addon counts a delete's data against the upload it names when that
+    // data reaches it in a later parse, which can drop the upload instead.
+    const key = cmd.id ?? this.lastUploadKey ?? 0;
+    if ((this.uploads.get(key) ?? 0) + dataLength > KITTY_MAX_ENCODED_BYTES) {
+      this.lost = true;
+      return;
+    }
     const selector = cmd.deleteSelector ?? "a";
     if (selector === "a" || selector === "A") {
       this.reset();

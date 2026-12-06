@@ -68,8 +68,10 @@ function createRenderer(cols: number, rows: number): Side {
   };
 }
 
-// A slot rebuilt before, so a candidate stamped with any other generation shows.
+// A slot rebuilt before, so a candidate stamped with any other generation or
+// registration shows.
 const WORKER_EPOCH = 3;
+const WORKER_SPAWNED_AT = 1234;
 
 function createWorkerHost(cols: number, rows: number, options: HostOptions = {}): Side {
   const { agent = true, restoreId } = options;
@@ -80,7 +82,8 @@ function createWorkerHost(cols: number, rows: number, options: HostOptions = {})
   let nextRequest = 0;
   const runtime = new AnalysisWorkerRuntime((msg) => {
     if (msg.type === "reply-candidate") {
-      replies.push(msg.epoch === WORKER_EPOCH ? msg.data : `epoch ${msg.epoch}: ${msg.data}`);
+      const stamped = msg.epoch === WORKER_EPOCH && msg.spawnedAt === WORKER_SPAWNED_AT;
+      replies.push(stamped ? msg.data : `epoch ${msg.epoch} at ${msg.spawnedAt}: ${msg.data}`);
     }
     if (msg.type === "pty-response") forwarded.push(msg.data);
     if (msg.type === "response") answered.get(msg.requestId)?.();
@@ -92,7 +95,7 @@ function createWorkerHost(cols: number, rows: number, options: HostOptions = {})
     rows,
     scrollback: 1000,
     restore: restoreId !== undefined,
-    spawnedAt: 1,
+    spawnedAt: WORKER_SPAWNED_AT,
     epoch: WORKER_EPOCH,
   });
   return {
@@ -371,6 +374,11 @@ describe("host mirror reply parity with the renderer (#18364)", () => {
     }
   );
 
+  it("counts kitty control data in code points, as the addon does", async () => {
+    const { renderer } = await expectParity([`${ESC}_Gi=5,a=q,x=${"\u{1F600}".repeat(300)}${ST}`]);
+    expect(renderer).toEqual([`${ESC}_Gi=5;OK${ST}`]);
+  });
+
   it("answers a query in the mirror's very first chunk", async () => {
     // The old responder was installed lazily, by a chunk holding a whole CPR or
     // DSR, so a first-chunk DA1 had no reply.
@@ -612,6 +620,10 @@ describe("host mirror replies across a restore (#18364)", () => {
       // back: the parked grid is 40x12, the live one 80x24.
       const replies = await run(host, [`${ESC}[c${ESC}[18t${ESC}[c${ESC}[18t`]);
       expect(replies.filter((reply) => reply.endsWith("c"))).toHaveLength(2);
+      // Once the replay has handed the grid back, the size is answered again.
+      host.feed(`${ESC}[18t`);
+      await host.drain();
+      expect(replies.at(-1)).toBe(`${ESC}[8;24;80t`);
       expect(replies.filter((reply) => reply.endsWith("t") && reply !== `${ESC}[8;24;80t`)).toEqual(
         []
       );

@@ -179,8 +179,9 @@ describe("AnalysisWorkerPool", () => {
       ({ type: "reply-candidate", terminalId: "t1", data, epoch, spawnedAt }) as const;
 
     first.emit("message", candidate("A", 0));
-    // An earlier registration under the same id.
-    first.emit("message", candidate("stale registration", 0, 999));
+    // Other registrations under the same id.
+    first.emit("message", candidate("earlier registration", 0, 999));
+    first.emit("message", candidate("later registration", 0, 1001));
     expect(delegate.onReplyCandidate.mock.calls).toEqual([["A"]]);
 
     // A rebuilt slot's mirror starts over; what the old generation parsed is gone.

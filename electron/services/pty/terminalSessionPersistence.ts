@@ -299,12 +299,18 @@ export function mirrorReplayInFlight(headlessTerminal: HeadlessTerminalType): bo
  * what the PTY's views see (#18364).
  */
 export function mirrorParkedOffGrid(headlessTerminal: HeadlessTerminalType): boolean {
-  const window = replayWindows.get(headlessTerminal);
+  const target =
+    replayWindows.get(headlessTerminal)?.target ?? closingReplays.get(headlessTerminal);
   return (
-    window !== undefined &&
-    (window.target.cols !== headlessTerminal.cols || window.target.rows !== headlessTerminal.rows)
+    target !== undefined &&
+    (target.cols !== headlessTerminal.cols || target.rows !== headlessTerminal.rows)
   );
 }
+
+// The grid a closing replay is resizing to. xterm parses queued writes before a
+// resize applies, so output can still be parsed on the parked grid after the
+// window has closed.
+const closingReplays = new WeakMap<HeadlessTerminalType, { cols: number; rows: number }>();
 
 /**
  * Park `headlessTerminal` on the grid a snapshot was captured at for the
@@ -353,11 +359,13 @@ function closeReplayWindow(headlessTerminal: HeadlessTerminalType): void {
   // live-typing ergonomic, not something to change globally.
   const previous = headlessTerminal.options.reflowCursorLine;
   headlessTerminal.options.reflowCursorLine = true;
+  closingReplays.set(headlessTerminal, { cols, rows });
   try {
     headlessTerminal.resize(cols, rows);
   } catch (error) {
     console.warn(`[terminalSessionPersistence] Failed to restore session geometry:`, error);
   } finally {
+    closingReplays.delete(headlessTerminal);
     headlessTerminal.options.reflowCursorLine = previous;
   }
 }
