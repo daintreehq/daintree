@@ -47,7 +47,9 @@ import {
   parseFootprintJson,
   parseGpuMemoryHarnessConfig,
   parseVmmapSummary,
-  summariseMemoryInfra,
+  parseMemoryInfraTrace,
+  allocatorSizes,
+  groupSharedImages,
   toMb,
   topAllocators,
   topCategories,
@@ -157,13 +159,19 @@ async function readVmmapIOSurface(pid: number) {
   }
 }
 
+/**
+ * One detailed MemoryInfra dump, read for the GPU process's shared images by
+ * purpose and client. `views` maps a renderer pid to its fixture project so the
+ * report names projects rather than pids.
+ */
 async function captureMemoryInfra(
   dir: string,
   keepDir: string | null,
   label: string,
-  pids: { gpu: number; views: ViewSample[] }
+  gpu: number,
+  views: readonly ViewSample[]
 ) {
-  const file = path.join(dir, `memory-infra-${Date.now()}.json`);
+  const file = path.join(dir, `memory-infra-${Date.now()}.pftrace`);
   try {
     await contentTracing.startRecording({
       included_categories: ["disabled-by-default-memory-infra"],
@@ -177,18 +185,28 @@ async function captureMemoryInfra(
     }
     if (keepDir) {
       await mkdir(keepDir, { recursive: true });
-      await copyFile(file, path.join(keepDir, `${label.replace(/[^\w.-]+/g, "_")}-${Date.now()}.json`));
+      const name = `${label.replace(/[^\w.-]+/g, "_")}-${Date.now()}.pftrace`;
+      await copyFile(file, path.join(keepDir, name));
     }
-    const byPid = summariseMemoryInfra(await readFile(file, "utf8"));
-    const mb = (entries: Array<[string, number]>) =>
-      Object.fromEntries(entries.map(([name, bytes]) => [name, toMb(bytes)]));
+    const byPid = parseMemoryInfraTrace(new Uint8Array(await readFile(file)));
+    const gpuNodes = byPid.get(gpu);
+    if (!gpuNodes) return { error: "the trace has no MemoryInfra snapshot of the GPU process" };
+    const projectByPid = new Map(
+      views.filter((v) => v.pid !== null).map((v) => [v.pid!, `p${v.project}:${v.state}`])
+    );
     return {
-      gpu: mb(topAllocators(byPid.get(pids.gpu) ?? {})),
-      views: pids.views.map((view) => ({
-        project: view.project,
-        state: view.state,
-        allocators:
-          view.pid === null ? null : mb(topAllocators(byPid.get(view.pid) ?? {}, 512 * 1024)),
+      allocatorsMb: Object.fromEntries(
+        topAllocators(allocatorSizes(gpuNodes)).map(([name, bytes]) => [name, toMb(bytes)])
+      ),
+      sharedImages: groupSharedImages(gpuNodes).map((group) => ({
+        type: group.type,
+        kind: group.kind,
+        client:
+          group.clientPid === null
+            ? "browser"
+            : (projectByPid.get(group.clientPid) ?? `pid ${group.clientPid}`),
+        count: group.count,
+        mb: toMb(group.bytes),
       })),
     };
   } catch (error) {
@@ -309,7 +327,7 @@ async function takeSample(
 
   const vmmap = await readVmmapIOSurface(ctx.gpuPid);
   const memoryInfraReport = memoryInfra
-    ? await captureMemoryInfra(ctx.toolDir, ctx.config.traceDir, label, { gpu: ctx.gpuPid, views })
+    ? await captureMemoryInfra(ctx.toolDir, ctx.config.traceDir, label, ctx.gpuPid, views)
     : null;
 
   const sample = {
@@ -523,15 +541,14 @@ export async function runGpuMemoryHarness(
     log("CHECK: fixture materialised — projects=%d", projects.length);
 
     const lastSwitchAtMs = Date.now();
-    for (const [i, dwell] of config.dwellMs.entries()) {
+    for (const dwell of config.dwellMs) {
       await delay(lastSwitchAtMs + dwell - Date.now());
-      const last = i === config.dwellMs.length - 1;
       record(
         await takeSample(
           ctx,
           `cached@${Math.round(dwell / 1000)}s`,
           { active: 1, cached: config.cachedViews },
-          last && config.memoryInfra
+          config.memoryInfra
         )
       );
     }

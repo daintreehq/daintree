@@ -23,6 +23,7 @@
  *   --dwell=S,S,...      seconds after the last switch to sample (default 5,35,95)
  *   --evict              destroy the cached views after the last dwell and sample again
  *   --memory-infra       add a Chromium MemoryInfra dump at the last cached sample and after eviction
+ *   --chromium-arg=ARG   pass a Chromium switch through, e.g. --chromium-arg=--enable-features=X (repeatable)
  *   --trace-dir=PATH     keep the raw MemoryInfra traces there
  *   --readings=N         footprint readings per sample, median reported (default 3)
  *   --runs=N             fresh-process repetitions (default 1)
@@ -77,6 +78,7 @@ const DEFAULTS = {
   label: null,
   json: null,
   traceDir: null,
+  chromiumArgs: [],
 };
 const MAX_CACHED = 4;
 const MAX_TERMINALS = 12;
@@ -87,7 +89,7 @@ const MAX_DUMP_CHARS = 64_000;
 
 /** Parse argv into options, or return the problems. Unknown flags are errors. */
 export function parseArgs(argv) {
-  const options = { ...DEFAULTS, dwell: [...DEFAULTS.dwell] };
+  const options = { ...DEFAULTS, dwell: [...DEFAULTS.dwell], chromiumArgs: [] };
   const errors = [];
   const count = (flag, value, max) => {
     if (value === "0") return 0;
@@ -147,6 +149,10 @@ export function parseArgs(argv) {
         if (!value) errors.push("--label needs a name");
         else options.label = value;
         break;
+      case "--chromium-arg":
+        if (!value || !value.startsWith("--")) errors.push("--chromium-arg needs a --switch");
+        else options.chromiumArgs.push(value);
+        break;
       case "--trace-dir":
         if (!value) errors.push("--trace-dir needs a path");
         else options.traceDir = path.resolve(value);
@@ -188,9 +194,9 @@ export function cellConfig(options) {
 }
 
 export function harnessArgs(options) {
-  return options.scale === null
-    ? [...HARNESS_ARGS]
-    : [...HARNESS_ARGS, `--force-device-scale-factor=${options.scale}`];
+  const args = [...HARNESS_ARGS, ...options.chromiumArgs];
+  if (options.scale !== null) args.push(`--force-device-scale-factor=${options.scale}`);
+  return args;
 }
 
 export function extractResult(output) {

@@ -242,61 +242,183 @@ export function parseVmmapSummary(text: string): Map<string, VmmapRow> {
   return out;
 }
 
-interface TraceEvent {
-  ph?: string;
-  pid?: number;
-  ts?: number;
-  args?: { dumps?: { level_of_detail?: string; allocators?: Record<string, unknown> } };
+/**
+ * Electron's `contentTracing.stopRecording` writes a Perfetto protobuf trace,
+ * not JSON. Only the MemoryInfra snapshots are read, so this is a minimal
+ * wire-format walker over the few messages involved rather than a protobuf
+ * dependency. Field numbers are Perfetto's
+ * (`protos/perfetto/trace/memory_graph.proto`):
+ *
+ *   Trace.packet = 1; TracePacket.memory_tracker_snapshot = 73
+ *   MemoryTrackerSnapshot.process_memory_dumps = 3
+ *   ProcessSnapshot { pid = 1; allocator_dumps = 2 }
+ *   MemoryNode { absolute_name = 2; size_bytes = 4; entries = 5 }
+ *   MemoryNodeEntry { name = 1; value_uint64 = 3; value_string = 4 }
+ *
+ * Varints are read as doubles: ids and timestamps may lose precision, but
+ * nothing here uses them, and byte sizes stay well inside 2^53.
+ */
+const TRACE_PACKET = 1;
+const MEMORY_TRACKER_SNAPSHOT = 73;
+const PROCESS_MEMORY_DUMPS = 3;
+const PROCESS_PID = 1;
+const ALLOCATOR_DUMPS = 2;
+const NODE_NAME = 2;
+const NODE_SIZE = 4;
+const NODE_ENTRIES = 5;
+const ENTRY_NAME = 1;
+const ENTRY_UINT = 3;
+const ENTRY_STRING = 4;
+
+type WireField = { field: number; varint: number | null; bytes: Uint8Array | null };
+
+function* wireFields(buf: Uint8Array): Generator<WireField> {
+  let i = 0;
+  const readVarint = (): number => {
+    let value = 0;
+    let scale = 1;
+    for (;;) {
+      if (i >= buf.length) throw new Error("truncated varint");
+      const byte = buf[i++]!;
+      value += (byte & 0x7f) * scale;
+      if (byte < 0x80) return value;
+      scale *= 128;
+    }
+  };
+  while (i < buf.length) {
+    const key = readVarint();
+    const field = Math.floor(key / 8);
+    const wireType = key % 8;
+    if (wireType === 0) {
+      yield { field, varint: readVarint(), bytes: null };
+    } else if (wireType === 1 || wireType === 5) {
+      i += wireType === 1 ? 8 : 4;
+      yield { field, varint: null, bytes: null };
+    } else if (wireType === 2) {
+      const length = readVarint();
+      if (i + length > buf.length) throw new Error("truncated field");
+      yield { field, varint: null, bytes: buf.subarray(i, i + length) };
+      i += length;
+    } else {
+      throw new Error(`unsupported wire type ${wireType}`);
+    }
+  }
 }
 
-function allocatorSize(node: unknown): number | null {
-  const size = (node as { attrs?: { size?: { value?: unknown; units?: unknown } } })?.attrs?.size;
-  if (!size || size.units !== "bytes" || typeof size.value !== "string") return null;
-  const value = Number.parseInt(size.value, 16);
-  return Number.isFinite(value) ? value : null;
+const utf8 = new TextDecoder();
+
+export interface MemoryNode {
+  name: string;
+  size: number | null;
+  strings: Record<string, string>;
+}
+
+function readNode(buf: Uint8Array): MemoryNode {
+  const node: MemoryNode = { name: "", size: null, strings: {} };
+  let sizeEntry: number | null = null;
+  for (const f of wireFields(buf)) {
+    if (f.field === NODE_NAME && f.bytes) node.name = utf8.decode(f.bytes);
+    else if (f.field === NODE_SIZE && f.varint !== null) node.size = f.varint;
+    else if (f.field === NODE_ENTRIES && f.bytes) {
+      let name = "";
+      let uint: number | null = null;
+      let str: string | null = null;
+      for (const e of wireFields(f.bytes)) {
+        if (e.field === ENTRY_NAME && e.bytes) name = utf8.decode(e.bytes);
+        else if (e.field === ENTRY_UINT && e.varint !== null) uint = e.varint;
+        else if (e.field === ENTRY_STRING && e.bytes) str = utf8.decode(e.bytes);
+      }
+      if (str !== null) node.strings[name] = str;
+      if (name === "size" && uint !== null) sizeEntry = uint;
+    }
+  }
+  if (node.size === null) node.size = sizeEntry;
+  return node;
 }
 
 /**
- * Per process, the allocator sizes of the last detailed MemoryInfra dump,
- * keyed by allocator name truncated to `depth` path segments. Only nodes at
- * exactly that depth or shallower are read, never summed from their children,
- * because a parent's size already includes them.
+ * Per process, the allocator nodes of the last MemoryInfra snapshot in the
+ * trace. A malformed trace yields what was read before the damage.
  */
-export function summariseMemoryInfra(
-  traceText: string,
-  depth = 2
-): Map<number, Record<string, number>> {
-  const out = new Map<number, Record<string, number>>();
-  let doc: unknown;
+export function parseMemoryInfraTrace(buf: Uint8Array): Map<number, MemoryNode[]> {
+  const out = new Map<number, MemoryNode[]>();
   try {
-    doc = JSON.parse(traceText);
+    for (const packet of wireFields(buf)) {
+      if (packet.field !== TRACE_PACKET || !packet.bytes) continue;
+      for (const pf of wireFields(packet.bytes)) {
+        if (pf.field !== MEMORY_TRACKER_SNAPSHOT || !pf.bytes) continue;
+        for (const sf of wireFields(pf.bytes)) {
+          if (sf.field !== PROCESS_MEMORY_DUMPS || !sf.bytes) continue;
+          let pid: number | null = null;
+          const nodes: MemoryNode[] = [];
+          for (const df of wireFields(sf.bytes)) {
+            if (df.field === PROCESS_PID && df.varint !== null) pid = df.varint;
+            else if (df.field === ALLOCATOR_DUMPS && df.bytes) nodes.push(readNode(df.bytes));
+          }
+          if (pid !== null) out.set(pid, nodes);
+        }
+      }
+    }
   } catch {
-    return out;
-  }
-  const events: TraceEvent[] = Array.isArray(doc)
-    ? (doc as TraceEvent[])
-    : ((doc as { traceEvents?: TraceEvent[] })?.traceEvents ?? []);
-  const latest = new Map<number, { ts: number; allocators: Record<string, unknown> }>();
-  for (const event of events) {
-    if (event.ph !== "v" || typeof event.pid !== "number") continue;
-    const dumps = event.args?.dumps;
-    if (!dumps?.allocators || dumps.level_of_detail !== "detailed") continue;
-    const ts = event.ts ?? 0;
-    const previous = latest.get(event.pid);
-    if (!previous || ts >= previous.ts) {
-      latest.set(event.pid, { ts, allocators: dumps.allocators });
-    }
-  }
-  for (const [pid, { allocators }] of latest) {
-    const sizes: Record<string, number> = {};
-    for (const [name, node] of Object.entries(allocators)) {
-      if (name.split("/").length > depth) continue;
-      const size = allocatorSize(node);
-      if (size !== null) sizes[name] = size;
-    }
-    out.set(pid, sizes);
+    // Keep the snapshots read before the damage.
   }
   return out;
+}
+
+/** Sizes of the nodes at `depth` path segments or shallower, by name. */
+export function allocatorSizes(nodes: readonly MemoryNode[], depth = 1): Record<string, number> {
+  const sizes: Record<string, number> = {};
+  for (const node of nodes) {
+    if (node.size === null || node.name.split("/").length > depth) continue;
+    sizes[node.name] = node.size;
+  }
+  return sizes;
+}
+
+export interface SharedImageGroup {
+  /** Backing type, e.g. "IOSurface" or "WrappedGraphiteTexture". */
+  type: string;
+  /** What the image is for: the debug label without its client pid. */
+  kind: string;
+  /** The client renderer named in the label, or null for the browser's own. */
+  clientPid: number | null;
+  count: number;
+  bytes: number;
+}
+
+/**
+ * The GPU process's shared images grouped by backing type, purpose and client.
+ * Chromium labels each one (`GpuRasterTile_Pid:43591`,
+ * `WebGLDrawingBuffer_Pid:43591`, `VizBufferQueue`), which is what ties an
+ * IOSurface in the GPU process to the renderer it was made for. Only leaves are
+ * counted — a compound image's elements, or an image with none — so nothing is
+ * counted twice.
+ */
+export function groupSharedImages(nodes: readonly MemoryNode[]): SharedImageGroup[] {
+  const prefix = "gpu/shared_images/";
+  const names = new Set(nodes.map((node) => node.name));
+  const parents = new Set<string>();
+  for (const name of names) {
+    const slash = name.lastIndexOf("/");
+    if (slash > 0) parents.add(name.slice(0, slash));
+  }
+  const groups = new Map<string, SharedImageGroup>();
+  for (const node of nodes) {
+    if (!node.name.startsWith(prefix) || parents.has(node.name)) continue;
+    // client_0x.../mailbox_... or client_0x.../mailbox_.../element_N
+    if (node.name.split("/").length < 4) continue;
+    const type = node.strings.type ?? "?";
+    const label = node.strings["debug label"] ?? "?";
+    const match = /^(.*?)_Pid:(\d+)$/.exec(label);
+    const kind = match ? match[1]! : label;
+    const clientPid = match ? Number(match[2]) : null;
+    const key = `${type}|${kind}|${clientPid ?? ""}`;
+    const group = groups.get(key) ?? { type, kind, clientPid, count: 0, bytes: 0 };
+    group.count += 1;
+    group.bytes += node.size ?? 0;
+    groups.set(key, group);
+  }
+  return [...groups.values()].sort((a, b) => b.bytes - a.bytes);
 }
 
 /**
