@@ -8,7 +8,7 @@ import {
 } from "../TerminalRestoreController";
 import { TerminalWriteController } from "../TerminalWriteController";
 import { INCREMENTAL_RESTORE_CONFIG, type ManagedTerminal } from "../types";
-import { streamRangeOf, utf8Length } from "../streamFence";
+import { streamRangeOf, utf8Length, type ReplyGrant } from "../streamFence";
 import type { SuggestedCommandLinks } from "../SuggestedCommandLinksAddon";
 import type { SerializedTerminalSnapshot } from "@shared/types/terminal";
 import { PARSER_GROUND, PartialEscapeTracker } from "@shared/utils/terminalPartialEscapeTail";
@@ -2043,10 +2043,13 @@ describe("TerminalRestoreController replay fidelity (real xterm)", () => {
       parserTail: new PartialEscapeTracker(),
     });
     const acks = { port: 0, ipcBytes: 0 };
+    // The granted ranges the pane hands back to the host (#18367).
+    const returned: number[][] = [];
     const writer = new TerminalWriteController({
       getInstance: (id) => (id === "t1" ? managed : undefined),
-      acknowledgePortData: (_id, _bytes, chunkCount) => {
+      acknowledgePortData: (_id, _bytes, chunkCount, _generation, settlement) => {
         acks.port += chunkCount;
+        if (settlement && settlement.returned.length > 0) returned.push(settlement.returned);
       },
       acknowledgeData: (_id, bytes) => {
         acks.ipcBytes += bytes;
@@ -2061,20 +2064,26 @@ describe("TerminalRestoreController replay fidelity (real xterm)", () => {
     const stream = { end: 0 };
     // What the ingest path does per delivered chunk: stamp its stream range at
     // receipt, then hand it to the write controller.
-    const ingest = (data: string | Uint8Array, streamEnd?: number): void => {
-      writer.write("t1", data, 1, streamRangeOf(data, streamEnd));
+    const ingest = (data: string | Uint8Array, streamEnd?: number, grant?: ReplyGrant): void => {
+      writer.write("t1", data, 1, streamRangeOf(data, streamEnd, grant));
     };
     // A view without a MessagePort reads terminal:data through the preload
     // multiplexer, which must hand the chunk's offset on (#16259).
     const ipc = new FakeIpcRenderer();
     createTerminalDataMultiplexer(ipc.asPreloadIpc()).on("t1", ingest);
     // Port chunks arrive as UTF-8 bytes, IPC chunks as strings.
-    const deliver = (chunk: string, via: "ipc" | "port" = "ipc"): void => {
+    // A local window port grants the queries in its chunks to the pane (#18367).
+    const deliver = (chunk: string, via: "ipc" | "port" | "granted" = "ipc"): void => {
       stream.end += utf8Length(chunk);
       if (via === "ipc") ipc.emit(CHANNELS.TERMINAL_DATA, {}, "t1", chunk, stream.end);
-      else ingest(new TextEncoder().encode(chunk), stream.end);
+      else
+        ingest(
+          new TextEncoder().encode(chunk),
+          stream.end,
+          via === "granted" ? "granted" : undefined
+        );
     };
-    return { managed, restorer, deliver, acks, stream };
+    return { managed, restorer, deliver, acks, stream, returned };
   }
 
   async function uninterrupted(chunks: string[]): Promise<ReturnType<typeof screen>> {
@@ -2435,7 +2444,7 @@ describe("TerminalRestoreController replay fidelity (real xterm)", () => {
       expect(getSerializedState).toHaveBeenCalledWith("t1", {
         tailRows: 0,
         markHistory: true,
-        viewParsedThrough: null,
+        forView: true,
       });
       expect(run.outcome).toBe("complete");
       expect(run.result).toEqual(await uninterruptedVisible(chunks));
@@ -2647,7 +2656,7 @@ describe("TerminalRestoreController replay fidelity (real xterm)", () => {
 
       expect(getSerializedState.mock.calls.at(-1)).toEqual([
         "t1",
-        { viewParsedThrough: run.pane.stream.end },
+        { forView: true },
       ]);
       expect(screen(run.terminal)).toEqual(await uninterrupted(chunks));
     });
@@ -2773,58 +2782,76 @@ describe("TerminalRestoreController replay fidelity (real xterm)", () => {
     });
   });
 
-  describe("telling the host how far a pane parsed (#18367)", () => {
+  describe("placing the pane's parser at a restore (#18367)", () => {
     beforeEach(() => {
       getSerializedState.mockReset();
       gridScrollback = 200;
     });
 
-    it("reports the end of the last chunk it painted, then the fence its restore set", async () => {
-      const chunks = ["one\r\n", "two\x1b[6n\r\n", "three\r\n"];
+    it("hands back the granted output its fence drops, and answers what follows", async () => {
+      const chunks = ["one\r\n", "two\x1b[6n\r\n", "three\r\n", "four"];
       const terminal = makeGrid();
       const pane = makePane(terminal);
-      pane.deliver(chunks[0]!);
+      pane.deliver(chunks[0]!, "granted");
       await flush(terminal);
       const snapshot = await hostSnapshot(chunks, 3);
       // The rest arrives while the fetch is out; the snapshot covers it, so the
-      // pane drops it unparsed and the host answers the query in it.
+      // pane drops it unparsed and hands its queries back to the host.
       getSerializedState.mockImplementationOnce(async () => {
-        pane.deliver(chunks[1]!);
-        pane.deliver(chunks[2]!);
+        pane.deliver(chunks[1]!, "granted");
+        pane.deliver(chunks[2]!, "granted");
         return snapshot;
       });
 
       await pane.restorer.fetchAndRestore("t1");
       await settle(terminal);
-      getSerializedState.mockResolvedValueOnce(snapshot);
-      await pane.restorer.fetchAndRestore("t1");
+      pane.deliver(chunks[3]!, "granted");
+      await flush(terminal);
 
-      expect(getSerializedState.mock.calls).toEqual([
-        ["t1", { viewParsedThrough: utf8Length(chunks[0]!) }],
-        ["t1", { viewParsedThrough: pane.stream.end }],
+      expect(getSerializedState.mock.calls).toEqual([["t1", { forView: true }]]);
+      const fence = utf8Length(chunks.slice(0, 3).join(""));
+      const first = utf8Length(chunks[0]!);
+      expect(pane.returned).toEqual([
+        [first, first + utf8Length(chunks[1]!)],
+        [first + utf8Length(chunks[1]!), fence],
       ]);
+      expect(pane.managed.streamParsedThrough).toBe(pane.stream.end);
+      expect(pane.managed.streamDirty).toBe(false);
     });
 
-    it("claims nothing for a pane that has been sent nothing", async () => {
-      const terminal = makeGrid();
-      const pane = makePane(terminal);
-      getSerializedState.mockResolvedValueOnce(await hostSnapshot(["$ "], 1));
+    it("leaves the parser unplaced by a snapshot without a fence, or one whose tail is a stand-in", async () => {
+      const unfencedTerminal = makeGrid();
+      const unfenced = makePane(unfencedTerminal);
+      unfenced.deliver("$ ", "granted");
+      await flush(unfencedTerminal);
+      getSerializedState.mockResolvedValueOnce(await hostSnapshot(["$ ", "ls"], 2, false));
+      await unfenced.restorer.fetchAndRestore("t1");
+      await settle(unfencedTerminal);
+      expect(unfenced.managed.streamDirty).toBe(true);
 
-      await pane.restorer.fetchAndRestore("t1");
-
-      expect(getSerializedState).toHaveBeenCalledWith("t1", { viewParsedThrough: null });
+      const standInTerminal = makeGrid();
+      const standIn = makePane(standInTerminal);
+      getSerializedState.mockResolvedValueOnce({
+        ...(await hostSnapshot(["$ "], 1)),
+        continuation: { pendingEscapeTail: "\x1b[0?", streamOffset: 2 },
+      });
+      await standIn.restorer.fetchAndRestore("t1");
+      await settle(standInTerminal);
+      expect(standIn.managed.streamDirty).toBe(true);
+      expect(standIn.managed.streamParsedThrough).toBe(2);
     });
 
-    it("forgets what it parsed when a reset starts the host's stream over", async () => {
+    it("forgets where it parsed when a reset starts the host's stream over", async () => {
       const live = makeTerminal(40, 5);
       const { controller, managed } = makeController(live);
       managed.streamParsedThrough = 5000;
-      managed.streamReceivedFrom = 4000;
+      managed.streamDirty = true;
 
       await controller.applyReset("t1", null, { cols: 40, rows: 5 });
+      await settle(live);
 
       expect(managed.streamParsedThrough).toBeUndefined();
-      expect(managed.streamReceivedFrom).toBeUndefined();
+      expect(managed.streamDirty).toBeUndefined();
     });
   });
 

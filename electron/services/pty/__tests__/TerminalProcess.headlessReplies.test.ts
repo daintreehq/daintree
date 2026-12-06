@@ -17,11 +17,16 @@ function cpr(n: number): { query: string; reply: string } {
 }
 
 type Owner = "view" | "host";
+type Range = [number, number];
+
+const VIEW_OWNER = 1;
 
 let ptyWrite: ReturnType<typeof vi.fn<(data: string) => void>>;
 let feedPty: ((data: string) => void) | null;
-// Whether the router hands the next chunk to a view that answers queries.
+// Whether the router grants the next chunk to a view that answers queries,
+// and the range of the last chunk it granted.
 let viewAnswers: boolean;
+let lastGrant: Range | null;
 let terminals: TerminalProcess[];
 let views: HeadlessTerminal[];
 let nextId = 0;
@@ -59,7 +64,8 @@ function createTerminal(launchAgentId?: string): TerminalProcess {
     if (!viewAnswers || streamEnd === undefined) return;
     const bytes =
       encoded?.byteLength ?? (typeof data === "string" ? Buffer.byteLength(data) : data.length);
-    ref.proc!.noteViewAnswers(streamEnd - bytes, streamEnd);
+    lastGrant = [streamEnd - bytes, streamEnd];
+    ref.proc!.grantReplies(streamEnd - bytes, streamEnd, VIEW_OWNER);
   };
   const proc = new TerminalProcess(
     `t${++nextId}`,
@@ -91,23 +97,30 @@ function ptyWrites(): string[] {
 }
 
 /**
- * Feeds each chunk to the terminal, routed by `owners[i]`; a view handed a
- * chunk parses it too. Waits until the mirror and the view parsed them all.
+ * Feeds each chunk to the terminal, routed by `owners[i]`; a view granted a
+ * chunk parses it too, and settles it in its ack once parsed. Waits until the
+ * mirror and the view parsed them all. Returns the granted ranges.
  */
 async function feedChunks(
   proc: TerminalProcess,
   chunks: readonly string[],
   owners: readonly Owner[],
   view?: (chunk: string) => Promise<void>
-): Promise<void> {
+): Promise<Range[]> {
   const parsed: Promise<void>[] = [];
+  const grants: Range[] = [];
   chunks.forEach((chunk, i) => {
     viewAnswers = owners[i] === "view";
+    lastGrant = null;
     feedPty!(chunk);
-    if (viewAnswers && view) parsed.push(view(chunk));
+    const grant = lastGrant as Range | null;
+    if (!grant) return;
+    grants.push(grant);
+    if (view) parsed.push(view(chunk).then(() => proc.settleReplies(VIEW_OWNER, grant)));
   });
   await Promise.all(parsed);
   await settle(proc);
+  return grants;
 }
 
 // The serialize drains the mirror, so every reply to what was fed is out.
@@ -120,6 +133,7 @@ describe("TerminalProcess query ownership (#18367)", () => {
     ptyWrite = vi.fn<(data: string) => void>();
     feedPty = null;
     viewAnswers = false;
+    lastGrant = null;
     terminals = [];
     views = [];
   });
@@ -259,47 +273,65 @@ describe("TerminalProcess query ownership (#18367)", () => {
     expect(ptyWrites().sort()).toEqual([cpr(2).reply, cpr(3).reply].sort());
   });
 
-  it("answers for a view that a restore made skip what it was sent, and only once", async () => {
+  it("holds a granted query's reply until the view settles it, then answers what it hands back", async () => {
     const proc = createTerminal();
-    await feedChunks(proc, [cpr(2).query, cpr(3).query, cpr(4).query], ["view", "view", "view"]);
+    const grants = await feedChunks(proc, [cpr(2).query, cpr(3).query], ["view", "view"]);
+    // The mirror has parsed both; neither is the host's yet.
     expect(ptyWrites()).toEqual([]);
-    const parsedThrough = Buffer.byteLength(cpr(2).query);
 
-    // The view parsed the first chunk; the snapshot covers the rest, which it drops.
-    await proc.getSerializedStateAsync(undefined, parsedThrough);
-    await proc.getSerializedStateAsync(undefined, parsedThrough);
-
-    expect(ptyWrites()).toEqual([cpr(3).reply, cpr(4).reply]);
-  });
-
-  it("answers nothing for a view that restores having parsed all it was sent", async () => {
-    const proc = createTerminal();
-    await feedChunks(proc, [cpr(2).query], ["view"]);
-
-    await proc.getSerializedStateAsync(undefined, Buffer.byteLength(cpr(2).query));
-
-    expect(ptyWrites()).toEqual([]);
-  });
-
-  it("answers the queries in chunks that died unsent with a view's port", async () => {
-    const proc = createTerminal();
-    const sent = cpr(2).query;
-    const unsent = cpr(3).query;
-    await feedChunks(proc, [sent, unsent], ["view", "view"]);
-
-    const end = Buffer.byteLength(sent + unsent);
-    proc.revokeViewAnswers(end - Buffer.byteLength(unsent), end);
+    // The view parsed the first and handed back the second.
+    proc.settleReplies(VIEW_OWNER, [...grants[0]!, ...grants[1]!], grants[1]!);
+    proc.settleReplies(VIEW_OWNER, [...grants[0]!, ...grants[1]!], grants[1]!);
 
     expect(ptyWrites()).toEqual([cpr(3).reply]);
   });
 
-  it("answers a revoked chunk's query even when the mirror parses it after the revoke", async () => {
+  it("answers for a view that a restore made skip what it was sent, and only once", async () => {
+    const proc = createTerminal();
+    const view = createView();
+    await feedChunks(proc, [cpr(2).query], ["view"], view);
+    const dropped = await feedChunks(proc, [cpr(3).query, cpr(4).query], ["view", "view"]);
+
+    // The fence drops the rest unparsed; its acks hand them back.
+    const range = [dropped[0]![0], dropped[1]![1]];
+    proc.settleReplies(VIEW_OWNER, range, range);
+    proc.settleReplies(VIEW_OWNER, range, range);
+
+    expect(ptyWrites()).toEqual([cpr(2).reply, cpr(3).reply, cpr(4).reply]);
+  });
+
+  it("answers the queries in chunks that died unsent with a view's port", async () => {
+    const proc = createTerminal();
+    const [, unsent] = await feedChunks(proc, [cpr(2).query, cpr(3).query], ["view", "view"]);
+
+    // As the port's disconnect does: what was never posted goes back, and
+    // what was posted stays the view's.
+    proc.settleReplies(VIEW_OWNER, [], unsent!);
+    proc.settleReplyOwner(VIEW_OWNER);
+
+    expect(ptyWrites()).toEqual([cpr(3).reply]);
+  });
+
+  it("answers a handed-back chunk's query even when the mirror parses it after", async () => {
     const proc = createTerminal();
     viewAnswers = true;
     feedPty!(cpr(2).query);
     const end = Buffer.byteLength(cpr(2).query);
-    proc.revokeViewAnswers(0, end);
+    proc.settleReplies(VIEW_OWNER, [0, end], [0, end]);
     expect(ptyWrites()).toEqual([]);
+
+    await settle(proc);
+
+    expect(ptyWrites()).toEqual([cpr(2).reply]);
+  });
+
+  it("leaves a view that acks before the mirror parses its chunk to answer it alone", async () => {
+    const proc = createTerminal();
+    const view = createView();
+    viewAnswers = true;
+    feedPty!(cpr(2).query);
+    await view(cpr(2).query);
+    proc.settleReplies(VIEW_OWNER, [0, Buffer.byteLength(cpr(2).query)]);
 
     await settle(proc);
 
@@ -312,7 +344,7 @@ describe("TerminalProcess query ownership (#18367)", () => {
       throw new Error("EIO");
     });
 
-    await expect(feedChunks(proc, [cpr(2).query], ["host"])).resolves.toBeUndefined();
+    await expect(feedChunks(proc, [cpr(2).query], ["host"])).resolves.toEqual([]);
     expect(ptyWrite).toHaveBeenCalledWith(cpr(2).reply);
   });
 

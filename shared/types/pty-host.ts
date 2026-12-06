@@ -1988,7 +1988,18 @@ export interface TerminalReliabilityMetricPayload {
 export type RendererToPtyHostMessage =
   | { type: "write"; id: string; data: string; traceId?: string }
   | { type: "resize"; id: string; cols: number; rows: number }
-  | { type: "ack"; id: string; bytes: number }
+  | {
+      type: "ack";
+      id: string;
+      bytes: number;
+      /**
+       * Flat `[start, end, ...]` stream ranges of output the host granted this
+       * view (`answered` on `data`) that it has now parsed or dropped, and of
+       * those, the ones whose queries it hands back to the host (#18367).
+       */
+      settled?: number[];
+      returned?: number[];
+    }
   // Worker-ingest routing control (issue #10960). `engage` flips the host's
   // routing for this terminal from the window port to its dedicated worker
   // port; the host answers with `worker-ingest-engaged` on the window port,
@@ -2035,6 +2046,13 @@ export type PtyHostToRendererMessage =
       bytes: number;
       /** End offset in the renderer-bound stream (see SnapshotContinuation). */
       streamEnd?: number;
+      /**
+       * Only on a local window's port, with `streamEnd`: flat `[start, end,
+       * ...]` stream ranges of this batch whose queries the view answers
+       * (#18367). The host answers the rest. Absent everywhere else, where
+       * the view answers what it parses.
+       */
+      answered?: number[];
     }
   | {
       type: "tier-changed";

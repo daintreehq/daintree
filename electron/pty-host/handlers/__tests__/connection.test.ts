@@ -764,6 +764,59 @@ describe("worker-ingest dedicated ports (#10960)", () => {
     expect(conn().clientAway).toBe(true);
   });
 
+  it("posts a local view's grants with its output and settles them from its acks (#18367)", () => {
+    const h = makeWorkerIngestHarness();
+    const settleReplies = vi.fn();
+    Object.assign(h.ctx.ptyManager, { settleReplies });
+    h.handlers["connect-port"]({ windowId: 1 }, [h.windowPort] as never);
+    const conn = h.ctx.rendererConnections.get(1)!;
+
+    // An echo flushes as it is written.
+    conn.batcher.write("term-1", new Uint8Array([0x61, 0x62]), 2, true, true, false, 2, true);
+    expect(h.windowPort.posted.find((msg) => msg.type === "data")).toMatchObject({
+      id: "term-1",
+      streamEnd: 2,
+      answered: [0, 2],
+    });
+
+    h.windowPort.emit("message", {
+      data: { type: "ack", id: "term-1", bytes: 2, settled: [0, 2], returned: [1, 2] },
+    });
+    // Malformed ranges settle nothing, and the bytes still drain.
+    h.windowPort.emit("message", { data: { type: "ack", id: "term-1", bytes: 0, settled: [0, "2"] } });
+    h.windowPort.emit("message", { data: { type: "ack", id: "term-1", bytes: 0, settled: [2, 1] } });
+    h.windowPort.emit("message", { data: { type: "ack", id: "term-1", bytes: 0 } });
+
+    expect(settleReplies.mock.calls).toEqual([["term-1", conn.replyOwner, [0, 2], [1, 2]]]);
+    expect(h.windowQm.removeBytes).toHaveBeenCalledTimes(4);
+  });
+
+  it("settles a remote endpoint's grants as they are posted, and sends none (#18367)", () => {
+    const h = makeWorkerIngestHarness();
+    const settleReplies = vi.fn();
+    Object.assign(h.ctx.ptyManager, { settleReplies });
+    h.handlers["connect-port"]({ windowId: -7 }, [h.windowPort] as never);
+    const conn = h.ctx.rendererConnections.get(-7)!;
+
+    conn.batcher.write("term-1", new Uint8Array([0x61, 0x62]), 2, true, true, false, 2, true);
+
+    const posted = h.windowPort.posted.find((msg) => msg.type === "data")!;
+    expect(posted.streamEnd).toBe(2);
+    expect(posted).not.toHaveProperty("answered");
+    expect(settleReplies.mock.calls).toEqual([["term-1", conn.replyOwner, [0, 2]]]);
+  });
+
+  it("names each port connection apart in the reply ledgers (#18367)", () => {
+    const h = makeWorkerIngestHarness();
+    h.handlers["connect-port"]({ windowId: 1 }, [h.windowPort] as never);
+    h.handlers["connect-port"]({ windowId: 2 }, [makeNodePort()] as never);
+
+    const first = h.ctx.rendererConnections.get(1)!.replyOwner;
+    const second = h.ctx.rendererConnections.get(2)!.replyOwner;
+    expect(first).toBeGreaterThan(0);
+    expect(second).not.toBe(first);
+  });
+
   it("a local renderer port is never away, whatever it posts", () => {
     const h = makeWorkerIngestHarness();
     h.handlers["connect-port"]({ windowId: 1 }, [h.windowPort] as never);

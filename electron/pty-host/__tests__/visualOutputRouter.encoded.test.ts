@@ -30,7 +30,7 @@ function createRouter(
     writes.push(write);
     rendererConnections.set(window, {
       port: { postMessage: vi.fn() },
-      batcher: { write, noteAnswering: vi.fn() },
+      batcher: { write },
       holderWebContentsId: 100 + window,
     } as unknown as RendererConnection);
   }
@@ -70,6 +70,8 @@ function createRouter(
     metricsEnabled: () => options.metrics ?? false,
     mayDriveFrom: () => true,
     mayDriveLocally: () => true,
+    grantReplies: vi.fn(),
+    withdrawReplies: vi.fn(),
   });
   return { router, writes, frame, events, ipcQueue };
 }

@@ -249,8 +249,8 @@ export class PortBatcher {
    * `disconnectWindow` before `dispose()` so bytes about to be dropped with
    * the closing port are accounted as data loss instead of vanishing
    * silently — dispose() discards `pendingChunks` without any drop
-   * bookkeeping of its own. `answered` carries the ranges noted with
-   * `noteAnswering`, whose queries the view will now never answer.
+   * bookkeeping of its own. `answered` carries the pending ranges granted to
+   * the view, whose queries it will now never answer (#18367).
    */
   getPendingByteSnapshot(): Array<{ id: string; bytes: number; answered?: number[] }> {
     const out: Array<{ id: string; bytes: number; answered?: number[] }> = [];

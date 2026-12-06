@@ -22,6 +22,7 @@ function makeRendererConnection(): RendererConnection {
       clearQueue: vi.fn(),
     } as unknown as RendererConnection["portQueueManager"],
     batcher: {} as RendererConnection["batcher"],
+    replyOwner: 1,
   };
 }
 

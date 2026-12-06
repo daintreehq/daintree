@@ -249,8 +249,10 @@ vi.mock("../services/PtyManager.js", () => {
     setAnalysisWorkerPool = vi.fn();
     setGracefulCaptureHost = vi.fn();
     setFinalScreenKeeper = vi.fn();
-    noteViewAnswers = vi.fn();
-    revokeViewAnswers = vi.fn();
+    grantReplies = vi.fn();
+    withdrawReplies = vi.fn();
+    settleReplies = vi.fn();
+    settleReplyOwner = vi.fn();
     mayDriveFrom = vi.fn(() => true);
     mayDriveLocally = vi.fn(() => true);
     setActivityMonitorTier = vi.fn();
@@ -713,7 +715,6 @@ vi.mock("../pty-host/index.js", async () => {
     dispose = vi.fn();
     flushTerminal = vi.fn();
     write = vi.fn(() => false);
-    noteAnswering = vi.fn();
     // Buffered-but-unflushed bytes, seeded by tests to simulate data batched
     // for a port that is about to close.
     pendingSnapshot: Array<{ id: string; bytes: number; answered?: number[] }> = [];
@@ -2848,8 +2849,8 @@ describe("pty-host adversarial", () => {
   });
 
   it("DISCONNECT_HANDS_THE_HOST_THE_QUERIES_IN_UNSENT_BYTES", async () => {
-    // The view a batched chunk was handed to never parses it once the port
-    // closes, so the host answers the queries it was answering (#18367).
+    // The view a batched chunk was granted to never parses it once the port
+    // closes, so the host answers the queries in it (#18367).
     const parentPort = await loadHost();
     hostState.terminals.set("t1", createTerminal("t1", "project-1"));
     const port = createRendererPort();
@@ -2866,11 +2867,15 @@ describe("pty-host adversarial", () => {
     parentPort.emit("message", { type: "disconnect-port", windowId: 1 });
     await flushMicrotasks();
 
-    const manager = hostState.currentPtyManager as unknown as { revokeViewAnswers: TestMock };
-    expect(manager.revokeViewAnswers.mock.calls).toEqual([
-      ["t1", 380, 420],
-      ["t1", 450, 500],
-    ]);
+    // What was posted stays the view's: it parses what reached it.
+    const manager = hostState.currentPtyManager as unknown as {
+      settleReplies: TestMock;
+      settleReplyOwner: TestMock;
+    };
+    const owner = manager.settleReplyOwner.mock.calls[0]?.[0];
+    expect(typeof owner).toBe("number");
+    expect(manager.settleReplies.mock.calls).toEqual([["t1", owner, [], [380, 420, 450, 500]]]);
+    expect(manager.settleReplyOwner.mock.calls).toEqual([[owner]]);
   });
 
   it("DISCONNECT_CLEARS_WINDOW_PAUSE_SOURCE_TRACKING", async () => {

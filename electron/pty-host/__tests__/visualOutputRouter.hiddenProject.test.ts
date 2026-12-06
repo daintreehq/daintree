@@ -98,7 +98,7 @@ function createHarness(
       1,
       {
         port: { postMessage: vi.fn() },
-        batcher: { write: batcherWrite, noteAnswering: vi.fn() },
+        batcher: { write: batcherWrite },
         holderWebContentsId: 101,
       } as unknown as RendererConnection,
     ],
@@ -140,6 +140,8 @@ function createHarness(
     metricsEnabled: () => false,
     mayDriveFrom: () => true,
     mayDriveLocally: () => true,
+    grantReplies: vi.fn(),
+    withdrawReplies: vi.fn(),
   });
 
   const ctx = {
@@ -212,7 +214,7 @@ function restore(h: Harness, id: string): void {
     type: "get-serialized-state",
     id,
     requestId: `restore-${id}`,
-    viewParsedThrough: null,
+    forView: true,
   } as never);
 }
 
@@ -348,7 +350,7 @@ describe("visual routing for a project no window shows (#16497)", () => {
       type: "get-serialized-state",
       id: "a1",
       requestId: "r1",
-      viewParsedThrough: null,
+      forView: true,
     } as never);
     runAgents(h, ["a1"], 200);
     expect(notices()).toHaveLength(2);
@@ -569,7 +571,7 @@ describe("visual routing for a project whose every view is frozen (#17038)", () 
       type: "get-serialized-state",
       id: "t1",
       requestId: "r1",
-      viewParsedThrough: null,
+      forView: true,
     } as never);
     h.router.routeOutput("t1", REDRAW, undefined);
 

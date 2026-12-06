@@ -114,7 +114,8 @@ describe("TerminalProcess worker-mode analysis events", () => {
       spawnedAt,
       replyTag,
     });
-    terminal.noteViewAnswers(0, 10);
+    terminal.grantReplies(0, 10, 1);
+    terminal.settleReplies(1, [0, 10]);
 
     worker.emit("message", candidate("\x1b[1;1R", 10));
     worker.emit("message", candidate("\x1b[2;1R", 20));

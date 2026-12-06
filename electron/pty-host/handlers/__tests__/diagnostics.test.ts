@@ -19,6 +19,7 @@ function makePortConnection(
       getQueueSnapshot: vi.fn(() => snapshot),
     } as unknown as RendererConnection["portQueueManager"],
     batcher: {} as RendererConnection["batcher"],
+    replyOwner: 1,
   };
 }
 
@@ -156,6 +157,7 @@ describe("get-flow-control-snapshot handler", () => {
         }),
       } as unknown as RendererConnection["portQueueManager"],
       batcher: {} as RendererConnection["batcher"],
+    replyOwner: 1,
     };
     const ctx = makeCtx({
       ipcQueueManager: {

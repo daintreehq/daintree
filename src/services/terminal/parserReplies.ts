@@ -104,7 +104,8 @@ export class ParserReplySource {
   }
 
   private tagFor(data: unknown): ReplyTag | null {
-    if (this.writes[0]?.data === data) return this.writes[0].tag;
+    const oldest = this.writes[0];
+    if (oldest?.data === data) return oldest.tag;
     const index = this.writes.findIndex((entry) => entry.data === data);
     if (index < 0) return null;
     // Writes ahead of it were dropped without a callback, as a sync drain

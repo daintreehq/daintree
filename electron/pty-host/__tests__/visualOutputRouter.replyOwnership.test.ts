@@ -5,6 +5,10 @@ import type { RendererConnection, TerminalWorkerConnection } from "../handlers/t
 import type { PtyHostEvent } from "../../../shared/types/pty-host.js";
 import { IPC_MAX_QUEUE_BYTES } from "../../services/pty/types.js";
 import { HOST_SIGN_IN_TERMINAL_PREFIX } from "../../../shared/config/terminalScreenPersistence.js";
+import { FALLBACK_REPLY_OWNER } from "../../services/pty/ReplyOwnership.js";
+
+const OWNER = 7;
+const SECOND_OWNER = 8;
 
 interface Options {
   /** The project window 1 shows, if it has a port; omitted, no window port. */
@@ -13,6 +17,8 @@ interface Options {
   portFailed?: boolean;
   /** Whether window 1's batcher takes the chunk. */
   accepts?: boolean;
+  /** A second window, holding its own port, shows the terminal's project too. */
+  secondWindow?: boolean;
   /** Projects with views that hold no port, as Main reports them. */
   eligible?: string[];
   frozen?: string[];
@@ -42,18 +48,38 @@ function setup(options: Options = {}) {
   const sendEvent = (event: PtyHostEvent) => events.push(event);
   const batcherWrite = vi.fn(() => options.accepts ?? true);
   const workerBatcherWrite = vi.fn(() => true);
-  const noteAnswering = vi.fn();
+  const secondBatcherWrite = vi.fn(() => true);
+  const grants: Array<[string, number, number, number]> = [];
+  const grantReplies = vi.fn((id: string, start: number, end: number, owner: number) => {
+    grants.push([id, start, end, owner]);
+  });
+  const withdrawReplies = vi.fn((id: string, start: number, end: number, owner: number) => {
+    const last = grants[grants.length - 1];
+    if (last && last[0] === id && last[1] === start && last[2] === end && last[3] === owner) {
+      grants.pop();
+    }
+  });
   const rendererConnections = new Map<number, RendererConnection>();
   const windowProjectMap = new Map<number, string | null>();
   const terminalWorkerConnections = new Map<number, Map<string, TerminalWorkerConnection>>();
   if (options.shown !== undefined) {
     rendererConnections.set(1, {
       port: { postMessage: vi.fn() },
-      batcher: { write: batcherWrite, noteAnswering },
+      batcher: { write: batcherWrite },
       holderWebContentsId: 101,
+      replyOwner: OWNER,
       ...(options.clientAway ? { clientAway: true } : {}),
     } as unknown as RendererConnection);
     windowProjectMap.set(1, options.shown);
+    if (options.secondWindow) {
+      rendererConnections.set(2, {
+        port: { postMessage: vi.fn() },
+        batcher: { write: secondBatcherWrite },
+        holderWebContentsId: 102,
+        replyOwner: SECOND_OWNER,
+      } as unknown as RendererConnection);
+      windowProjectMap.set(2, options.shown);
+    }
     if (options.workerEngaged) {
       terminalWorkerConnections.set(
         1,
@@ -62,7 +88,7 @@ function setup(options: Options = {}) {
             terminalId,
             {
               engaged: true,
-              batcher: { write: workerBatcherWrite, noteAnswering },
+              batcher: { write: workerBatcherWrite },
             } as unknown as TerminalWorkerConnection,
           ],
         ])
@@ -107,6 +133,8 @@ function setup(options: Options = {}) {
     metricsEnabled: () => false,
     mayDriveFrom: () => options.drivesFromPort ?? true,
     mayDriveLocally: () => options.drivesLocally ?? true,
+    grantReplies,
+    withdrawReplies,
   });
   let streamEnd = 0;
   const route = (data = "\x1b[6n") => {
@@ -123,26 +151,41 @@ function setup(options: Options = {}) {
     rendererConnections,
     windowProjectMap,
     batcherWrite,
+    secondBatcherWrite,
     workerBatcherWrite,
-    noteAnswering,
+    grants,
   };
 }
 
 describe("who answers a chunk's queries, as the router hands it out (#18367)", () => {
   it("is the view whose port takes the chunk for the project it shows", () => {
-    const { route, batcherWrite, noteAnswering, terminalId } = setup({ shown: "proj-a" });
+    const { route, batcherWrite, grants, terminalId } = setup({ shown: "proj-a" });
     expect(route()).toBe(true);
     expect(route("\x1b[5n")).toBe(true);
-    expect(batcherWrite).toHaveBeenCalledTimes(2);
-    // Its batcher knows which pending bytes its view answers, should they die unsent.
-    expect(noteAnswering.mock.calls).toEqual([
-      [terminalId, 0, 4],
-      [terminalId, 4, 8],
+    expect(grants).toEqual([
+      [terminalId, 0, 4, OWNER],
+      [terminalId, 4, 8, OWNER],
     ]);
+    // The grant travels with the chunk, so the view knows to answer it.
+    expect(batcherWrite.mock.calls.map((call) => (call as unknown[])[7])).toEqual([true, true]);
+  });
+
+  it("is only the first of two views that could answer", () => {
+    const { route, batcherWrite, secondBatcherWrite, grants, terminalId } = setup({
+      shown: "proj-a",
+      secondWindow: true,
+    });
+    expect(route()).toBe(true);
+    expect(grants).toEqual([[terminalId, 0, 4, OWNER]]);
+    expect((batcherWrite.mock.calls[0] as unknown[])[7]).toBe(true);
+    // The other still paints the chunk, told not to answer it.
+    expect((secondBatcherWrite.mock.calls[0] as unknown[])[7]).toBe(false);
   });
 
   it("is the host when no view is sent the chunk", () => {
-    expect(setup().route()).toBe(false);
+    const { route, grants } = setup();
+    expect(route()).toBe(false);
+    expect(grants).toEqual([]);
   });
 
   it("is the host when the only port shows another project or none", () => {
@@ -166,19 +209,22 @@ describe("who answers a chunk's queries, as the router hands it out (#18367)", (
   });
 
   it("is the host when the view's input would be refused", () => {
-    const { route, batcherWrite, noteAnswering } = setup({
+    const { route, batcherWrite, grants } = setup({
       shown: "proj-a",
       drivesFromPort: false,
     });
     expect(route()).toBe(false);
     // The spectator still paints the chunk.
     expect(batcherWrite).toHaveBeenCalledTimes(1);
-    expect(noteAnswering).not.toHaveBeenCalled();
+    expect(grants).toEqual([]);
   });
 
   it("is a view whose full port fails over to Main's fallback", () => {
     // Main marks the project eligible once the view holds no confirmed port.
-    expect(setup({ shown: "proj-a", accepts: false, eligible: ["proj-a"] }).route()).toBe(true);
+    const eligible = setup({ shown: "proj-a", accepts: false, eligible: ["proj-a"] });
+    expect(eligible.route()).toBe(true);
+    // The refused port's grant is withdrawn; the fallback's views answer.
+    expect(eligible.grants).toEqual([[eligible.terminalId, 0, 4, FALLBACK_REPLY_OWNER]]);
     // A full batcher with no sibling: the primary fallback reaches that view.
     expect(setup({ shown: "proj-a", accepts: false }).route()).toBe(true);
   });
@@ -186,6 +232,7 @@ describe("who answers a chunk's queries, as the router hands it out (#18367)", (
   it("is a cached view the fallback sends the chunk to", () => {
     const cached = setup({ eligible: ["proj-a"] });
     expect(cached.route()).toBe(true);
+    expect(cached.grants).toEqual([[cached.terminalId, 0, 4, FALLBACK_REPLY_OWNER]]);
     expect(cached.ipcCopies()).toBeGreaterThan(0);
     // The views still get the copy, but their replies would be refused.
     const refused = setup({ eligible: ["proj-a"], drivesLocally: false });

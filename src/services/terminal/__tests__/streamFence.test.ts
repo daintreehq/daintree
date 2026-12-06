@@ -1,10 +1,13 @@
 import { describe, it, expect } from "vitest";
 import {
+  clearStreamOffsets,
   dropLeadingBytes,
+  noteParsedRange,
+  sliceBytes,
   streamRangeOf,
   stripCoveredOutput,
   utf8Length,
-  viewParsedThrough,
+  type StreamParseState,
 } from "../streamFence";
 
 const encoder = new TextEncoder();
@@ -69,10 +72,53 @@ describe("streamFence", () => {
     });
   });
 
-  it("tells a restore how far the pane parsed, else where its first chunk began (#18367)", () => {
-    expect(viewParsedThrough({ streamParsedThrough: 40, streamReceivedFrom: 10 })).toBe(40);
-    expect(viewParsedThrough({ streamReceivedFrom: 10 })).toBe(10);
-    expect(viewParsedThrough({ streamParsedThrough: 0, streamReceivedFrom: 10 })).toBe(0);
-    expect(viewParsedThrough({})).toBeNull();
+  describe("whether a parser took the stream in order (#18367)", () => {
+    it("starts at the first range it parses and stays clean while ranges follow on", () => {
+      const state: StreamParseState = {};
+      expect(noteParsedRange(state, 40, 50)).toBe(true);
+      expect(noteParsedRange(state, 50, 60)).toBe(true);
+      expect(state.streamParsedThrough).toBe(60);
+    });
+
+    it("turns dirty at a gap or a repeat, and stays dirty", () => {
+      const gap: StreamParseState = {};
+      noteParsedRange(gap, 0, 10);
+      expect(noteParsedRange(gap, 12, 20)).toBe(false);
+      expect(noteParsedRange(gap, 20, 30)).toBe(false);
+      expect(gap.streamParsedThrough).toBe(30);
+
+      // A straggler from the other transport, behind what was already parsed.
+      const repeat: StreamParseState = {};
+      noteParsedRange(repeat, 0, 10);
+      expect(noteParsedRange(repeat, 5, 8)).toBe(false);
+      expect(repeat.streamParsedThrough).toBe(10);
+    });
+
+    it("starts over when the stream does", () => {
+      const state: StreamParseState = { streamFence: 5 };
+      noteParsedRange(state, 0, 10);
+      noteParsedRange(state, 20, 30);
+      clearStreamOffsets(state);
+      expect(state).toEqual({
+        streamFence: undefined,
+        streamParsedThrough: undefined,
+        streamDirty: undefined,
+      });
+      expect(noteParsedRange(state, 100, 110)).toBe(true);
+    });
+  });
+
+  it("stamps a chunk with its grant only when it has one", () => {
+    expect(streamRangeOf("abc", 10, "granted")).toEqual({ start: 7, end: 10, grant: "granted" });
+    expect(streamRangeOf("abc", 10)).toEqual({ start: 7, end: 10 });
+    expect(streamRangeOf("abc", undefined, "withheld")).toBeUndefined();
+  });
+
+  it("cuts a chunk at byte offsets on either transport", () => {
+    const text = "a\u00e9\u4e2d\ud83d\ude00z";
+    // a(1) é(2) 中(3) 😀(4) z(1)
+    expect(sliceBytes(text, 1, 6)).toBe("\u00e9\u4e2d");
+    expect(sliceBytes(text, 6, 11)).toBe("\ud83d\ude00z");
+    expect(painted(sliceBytes(encoder.encode(text), 3, 10))).toBe("\u4e2d\ud83d\ude00");
   });
 });

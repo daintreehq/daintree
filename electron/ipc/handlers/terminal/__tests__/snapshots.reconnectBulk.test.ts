@@ -1670,39 +1670,23 @@ describe("terminal:get-serialized-state — a view restoring from the snapshot (
     );
   }
 
-  it("hands the host how far a local view parsed, nothing parsed included", async () => {
-    await read({ viewParsedThrough: 120 });
-    await read({ viewParsedThrough: null, tailRows: 4.5 });
+  it("tells the host when a local view restores from the read", async () => {
+    await read({ forView: true });
+    await read({ forView: true, tailRows: 4.5 });
     await read({ tailRows: 10 });
     await read(undefined);
+    await read({ forView: "yes" });
 
     expect(ptyClient.getSerializedStateAsync.mock.calls).toEqual([
-      ["t1", { viewParsedThrough: 120 }],
-      ["t1", { tailRows: 4, viewParsedThrough: null }],
+      ["t1", { forView: true }],
+      ["t1", { tailRows: 4, forView: true }],
       ["t1", { tailRows: 10 }],
       ["t1", undefined],
+      ["t1", undefined],
     ]);
   });
 
-  it("drops an offset that is no stream position", async () => {
-    await read({ viewParsedThrough: Number.NaN });
-    await read({ viewParsedThrough: "12" });
-    await read({ viewParsedThrough: -1 });
-    await read({ viewParsedThrough: 12.5 });
-    await read({ viewParsedThrough: 2 ** 53 });
-    await read({ viewParsedThrough: 0 });
-
-    expect(ptyClient.getSerializedStateAsync.mock.calls).toEqual([
-      ["t1", undefined],
-      ["t1", undefined],
-      ["t1", undefined],
-      ["t1", undefined],
-      ["t1", undefined],
-      ["t1", { viewParsedThrough: 0 }],
-    ]);
-  });
-
-  it("drops a remote view's offset, which counts a stream this host's ledger doesn't", async () => {
+  it("drops a remote view's marker, which this host's cached-view ledger doesn't cover", async () => {
     const endpoint = {
       endpointId: "remote:s:v",
       clientId: "shell",
@@ -1715,15 +1699,10 @@ describe("terminal:get-serialized-state — a view restoring from the snapshot (
       isClosed: () => false,
     } as unknown as ClientEndpoint;
 
-    for (const viewParsedThrough of [120, null]) {
-      const envelope = await readRemote({ viewParsedThrough }, endpoint);
-      if (!envelope.ok) throw new Error(JSON.stringify(envelope.error));
-    }
+    const envelope = await readRemote({ forView: true }, endpoint);
+    if (!envelope.ok) throw new Error(JSON.stringify(envelope.error));
 
-    expect(ptyClient.getSerializedStateAsync.mock.calls).toEqual([
-      ["t1", undefined],
-      ["t1", undefined],
-    ]);
+    expect(ptyClient.getSerializedStateAsync.mock.calls).toEqual([["t1", undefined]]);
   });
 });
 
@@ -1749,7 +1728,7 @@ describe("terminal:get-serialized-state history reads (#18366)", () => {
         historyMark: 7,
         tailRows: 0,
         markHistory: true,
-        viewParsedThrough: 12,
+        forView: true,
       })
     ).resolves.toEqual(HISTORY);
     expect(ptyClient.getSerializedStateAsync).toHaveBeenCalledWith("t-a", { historyMark: 7 });

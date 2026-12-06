@@ -386,8 +386,9 @@ export class TerminalRestoreController {
   ): void {
     if (continuation?.streamOffset === undefined) {
       // Live output after an unplaced snapshot meets a parser the snapshot
-      // left in ground, wherever the stream stood (#18367).
-      managed.streamDirty = true;
+      // left in ground, wherever the stream stood (#18367). A stream that
+      // starts over, or one the pane has yet to parse, starts it afresh.
+      managed.streamDirty = managed.streamParsedThrough !== undefined ? true : undefined;
       return;
     }
     managed.streamFence = Math.max(managed.streamFence ?? 0, continuation.streamOffset);

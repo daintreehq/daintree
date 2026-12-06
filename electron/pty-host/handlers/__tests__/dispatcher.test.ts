@@ -202,54 +202,34 @@ describe("createPtyHostMessageDispatcher", () => {
     });
   });
 
-  it("hands a view's parse offset to the snapshot, and clears skips only for a view (#18367)", async () => {
+  it("clears skips only for a read a view restores from, and moves no query (#18367)", async () => {
     const ctx = makeCtx();
     ctx.ptyManager.getSerializedStateAsync = vi.fn(async () => null);
-    (ctx.ptyManager as unknown as { mayDriveLocally: (id: string) => boolean }).mayDriveLocally = (
-      id
-    ) => id !== "e";
     const clearHiddenSkip = vi.fn();
     (
       ctx.ipcQueueManager as unknown as { clearHiddenSkip: typeof clearHiddenSkip }
     ).clearHiddenSkip = clearHiddenSkip;
     const dispatch = createPtyHostMessageDispatcher(ctx);
 
-    dispatch({ type: "get-serialized-state", id: "a", requestId: "r1", viewParsedThrough: 40 });
-    dispatch({ type: "get-serialized-state", id: "b", requestId: "r2", viewParsedThrough: null });
-    dispatch({ type: "get-serialized-state", id: "c", requestId: "r3", tailRows: 5 });
-    dispatch({ type: "get-serialized-state", id: "d", requestId: "r4" });
-    dispatch({ type: "get-serialized-state", id: "e", requestId: "r5", viewParsedThrough: 7 });
-    await new Promise((r) => setTimeout(r, 0));
-
-    // A view that parsed nothing claims nothing: a pane it replaced may have
-    // answered what came before. Nor does one whose replies would be refused.
-    expect(vi.mocked(ctx.ptyManager.getSerializedStateAsync).mock.calls).toEqual([
-      ["a", undefined, 40],
-      ["b", undefined, undefined],
-      ["c", { tailRows: 5 }, undefined],
-      ["d", undefined, undefined],
-      ["e", undefined, undefined],
-    ]);
-    expect(clearHiddenSkip.mock.calls).toEqual([["a"], ["b"], ["e"]]);
-  });
-
-  it("claims nothing for a local view while a remote client drives the terminal (#18367)", async () => {
-    const ctx = makeCtx();
-    ctx.ptyManager.getSerializedStateAsync = vi.fn(async () => null);
-    (ctx.ptyManager as unknown as { mayDriveLocally: () => boolean }).mayDriveLocally = () => false;
-    const clearHiddenSkip = vi.fn();
-    (
-      ctx.ipcQueueManager as unknown as { clearHiddenSkip: typeof clearHiddenSkip }
-    ).clearHiddenSkip = clearHiddenSkip;
-    const dispatch = createPtyHostMessageDispatcher(ctx);
-
-    dispatch({ type: "get-serialized-state", id: "a", requestId: "r1", viewParsedThrough: 40 });
+    dispatch({ type: "get-serialized-state", id: "a", requestId: "r1", forView: true });
+    dispatch({ type: "get-serialized-state", id: "b", requestId: "r2", tailRows: 5 });
+    dispatch({ type: "get-serialized-state", id: "c", requestId: "r3" });
+    dispatch({
+      type: "get-serialized-state",
+      id: "d",
+      requestId: "r4",
+      forView: true,
+      historyMark: 3,
+    });
     await new Promise((r) => setTimeout(r, 0));
 
     expect(vi.mocked(ctx.ptyManager.getSerializedStateAsync).mock.calls).toEqual([
-      ["a", undefined, undefined],
+      ["a", undefined],
+      ["b", { tailRows: 5 }],
+      ["c", undefined],
+      ["d", { historyMark: 3 }],
     ]);
-    // The view still repainted, so the cached views' copies resume.
+    // History rows repaint no view, so a skip noted since still needs one.
     expect(clearHiddenSkip.mock.calls).toEqual([["a"]]);
   });
 

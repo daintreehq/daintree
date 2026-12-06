@@ -644,6 +644,23 @@ describe("reply tags (#18367)", () => {
     expect(tags).toEqual([100, 200, 200]);
   });
 
+  it("tags a Kitty header's conflict with the chunk that ends the header, where the renderer answers it", async () => {
+    const header = `${ESC}_Gi=1,I=2;`;
+    const renderer = openSide(createRenderer, 80, 24);
+    // The renderer answers before the payload arrives.
+    await run(renderer, [header]);
+    expect(renderer.replies).toHaveLength(1);
+    for (const [name, create] of HOSTS) {
+      const host = openSide(create, 80, 24, { agent: false });
+      await run(host, [header, `AAAA${ST}`]);
+      expect({ host: name, replies: host.replies, tags: host.tags }).toEqual({
+        host: name,
+        replies: renderer.replies,
+        tags: [header.length],
+      });
+    }
+  });
+
   it("gives a plain terminal's mirror the same replies an agent's has", async () => {
     const steps = [`${DSR}${ESC}[6n${ESC}[18t`, `${ESC}[?1;1;0S`];
     const agent = await repliesOf(createWorkerHost, steps);

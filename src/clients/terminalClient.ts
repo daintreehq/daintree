@@ -78,18 +78,12 @@ const earlyDataBufferBytes = new Map<string, number>();
 const pendingPortAckBytes = new Map<string, number[]>();
 const outstandingGrants = new OutstandingGrants();
 
-// Hand grants back to the host (#18367): the view will answer none of them.
-function returnGrants(port: MessagePort | null, id: string, bytes: number, grants: number[]): void {
-  if (!port || (bytes === 0 && grants.length === 0)) return;
-  try {
-    port.postMessage(
-      grants.length > 0
-        ? { type: "ack", id, bytes, settled: grants, returned: grants }
-        : { type: "ack", id, bytes }
-    );
-  } catch {
-    // Port closed — ack lost, safety timeout will resume PTY
-  }
+// An ack that hands `grants` back to the host (#18367): the view will answer
+// none of the queries in them.
+function returningAck(id: string, bytes: number, grants: number[]) {
+  return grants.length > 0
+    ? { type: "ack" as const, id, bytes, settled: grants, returned: grants }
+    : { type: "ack" as const, id, bytes };
 }
 
 function deliver(
@@ -391,7 +385,11 @@ function installPortDataHandler(port: MessagePort): void {
         // to keep the PTY host queue draining during startup. A buffered chunk
         // may be evicted before anything parses it, so its grants go back.
         const grants = answered ? intersectRanges(answered, [start, streamEnd!]) : [];
-        returnGrants(port, msg.id, byteCount, grants);
+        try {
+          port.postMessage(returningAck(msg.id, byteCount, grants));
+        } catch {
+          // Port closed — ack lost, safety timeout will resume PTY
+        }
 
         if (closedIds.has(msg.id)) return;
         let buf = earlyDataBuffer.get(msg.id);
@@ -1124,7 +1122,12 @@ export const terminalClient = {
     for (const entry of queue ?? []) {
       bytes += entry;
     }
-    returnGrants(messagePort, id, bytes, grants);
+    if (!messagePort || (bytes === 0 && grants.length === 0)) return;
+    try {
+      messagePort.postMessage(returningAck(id, bytes, grants));
+    } catch {
+      // Port closed — ack lost, safety timeout will resume PTY
+    }
   },
 
   /**
