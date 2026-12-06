@@ -128,6 +128,15 @@ describe("AnalysisSession history marks (#18366)", () => {
     expect(history).toMatchObject({ data: "", historyLines: 0 });
   });
 
+  it("reads no rows once a scrollback clear dropped them and the rows after", async () => {
+    const session = makeSession();
+    feed(session, numbered(0, 10));
+    const screen = await session.serialize({ tailRows: 0, markHistory: true });
+    feed(session, numbered(10, 20) + "\x1b[3J");
+    const history = await session.serializeHistory(screen!.historyMark!.token);
+    expect(history).toMatchObject({ data: "", historyLines: 0 });
+  });
+
   it("reads only the rows a full ring kept", async () => {
     const session = makeSession(20, 4, 20);
     feed(session, numbered(0, 30));

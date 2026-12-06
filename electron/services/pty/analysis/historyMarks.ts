@@ -67,10 +67,10 @@ interface Mark {
  * `mark` runs in the same drain step as the screen serialize, so the marked row
  * is the screen's first row at the snapshot's fence. Rows above it are history
  * the mirror only ever loses from the oldest end: a full ring or a scrollback
- * clear trims them, and a trim that reaches the marked row disposes the
- * marker. Everything else that could move the cut — a resize (reflow), a row
- * inserted or deleted at or above it, a reset — gives the mark up, and the view
- * falls back to a full restore.
+ * clear trims them, as it would in a continuously fed pane. Everything else
+ * that could move the cut — a resize (reflow), a row inserted or deleted at or
+ * above it, a reset — gives the mark up, and the view falls back to a full
+ * restore.
  */
 export class HistoryMarks {
   private current: Mark | null = null;
@@ -146,8 +146,10 @@ export class HistoryMarks {
   ): SerializedTerminalSnapshot | null {
     if (!terminal || !addon || terminal !== mark.terminal) return null;
     if (normalBufferOf(terminal) !== mark.normal) return null;
-    if (!mark.valid || mark.marker.isDisposed) return null;
+    if (!mark.valid) return null;
     if (terminal.cols !== mark.cols || terminal.rows !== mark.rows) return null;
+    // A trim that reached the marked row disposed it at line -1: a full ring
+    // or a scrollback clear left nothing above it.
     const lines = mark.marker.line;
     if (lines <= 0) return { data: "", cols: terminal.cols, rows: terminal.rows, historyLines: 0 };
     const data = addon.serialize({
