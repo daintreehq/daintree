@@ -3280,9 +3280,7 @@ export class PtyClient extends EventEmitter {
         id,
         requestId,
         ...(options?.tailRows !== undefined ? { tailRows: options.tailRows } : {}),
-        ...(options?.viewParsedThrough !== undefined
-          ? { viewParsedThrough: options.viewParsedThrough }
-          : {}),
+        ...(options?.forView ? { forView: true as const } : {}),
         ...(options?.markHistory ? { markHistory: true as const } : {}),
         ...(options?.historyMark !== undefined ? { historyMark: options.historyMark } : {}),
       }),

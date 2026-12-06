@@ -722,15 +722,15 @@ function disconnectWindow(windowId: number, reason: string): void {
   // (they were headed to a renderer that will never receive them; the wake/
   // restore snapshot is the recovery path). dispose() below discards the
   // chunks without any bookkeeping of its own. Where this window's view was
-  // the one answering them, it never will, so the host does (#18367).
-  for (const { id, bytes, answered = [] } of conn.batcher.getPendingByteSnapshot()) {
+  // granted them, it never will answer them, so the host does (#18367). What
+  // was posted stays the view's: it parses what reached it after its port goes.
+  for (const { id, bytes, answered } of conn.batcher.getPendingByteSnapshot()) {
     dropAccumulator.droppedBytes += bytes;
     dropAccumulator.dataLossCount += 1;
     recordTerminalDrop(id, bytes);
-    for (let i = 0; i + 1 < answered.length; i += 2) {
-      ptyManager.revokeViewAnswers(id, answered[i]!, answered[i + 1]!);
-    }
+    if (answered) ptyManager.settleReplies(id, conn.replyOwner, [], answered);
   }
+  ptyManager.settleReplyOwner(conn.replyOwner);
   // Dispose batcher (drops buffered data — port is closing)
   conn.batcher.dispose();
   // Snapshot the paused set BEFORE resumeAll: resumeAll clears the manager's
@@ -811,6 +811,8 @@ const visualOutputRouter = createVisualOutputRouter({
   metricsEnabled,
   mayDriveFrom: (id, connectionId) => ptyManager.mayDriveFrom(id, connectionId),
   mayDriveLocally: (id) => ptyManager.mayDriveLocally(id),
+  grantReplies: (id, start, end, owner) => ptyManager.grantReplies(id, start, end, owner),
+  withdrawReplies: (id, start, end, owner) => ptyManager.withdrawReplies(id, start, end, owner),
 });
 
 const resourceGovernor = new ResourceGovernor({
@@ -958,14 +960,9 @@ const resourceGovernor = new ResourceGovernor({
 ptyManager.on(
   "data",
   (id: string, data: string | Uint8Array, _routing, streamEnd, encoded?: Uint8Array) => {
-    // Read before routing, which can hand the buffer off.
-    const bytes =
-      encoded?.byteLength ?? (typeof data === "string" ? Buffer.byteLength(data) : data.byteLength);
-    // Who answers the queries in this chunk is settled here, by who was handed
-    // it, and the mirror's replies look it up later (#18367).
-    if (visualOutputRouter.routeOutput(id, data, streamEnd, encoded) && streamEnd !== undefined) {
-      ptyManager.noteViewAnswers(id, streamEnd - bytes, streamEnd);
-    }
+    // Who answers the queries in this chunk is granted as it is routed, and
+    // the mirror's replies look it up later (#18367).
+    visualOutputRouter.routeOutput(id, data, streamEnd, encoded);
   }
 );
 

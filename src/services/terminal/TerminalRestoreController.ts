@@ -9,8 +9,8 @@ import type {
   TerminalGeometry,
 } from "@shared/types/terminal";
 import { isUsableTerminalGeometry } from "@shared/types/terminal";
-import { PARSER_GROUND } from "@shared/utils/terminalPartialEscapeTail";
-import { clearStreamOffsets, viewParsedThrough, type StreamRange } from "./streamFence";
+import { PARSER_GROUND, isOverflowStandIn } from "@shared/utils/terminalPartialEscapeTail";
+import { clearStreamOffsets, type StreamRange } from "./streamFence";
 import { resumeXtermRender, suspendXtermRender } from "./xtermRenderSuspension";
 
 const SKIP_SCREEN_PAINT_HOLD = "skip-screen";
@@ -384,9 +384,17 @@ export class TerminalRestoreController {
     managed: ManagedTerminal,
     continuation: SnapshotContinuation | undefined
   ): void {
-    if (continuation?.streamOffset === undefined) return;
+    if (continuation?.streamOffset === undefined) {
+      // Live output after an unplaced snapshot meets a parser the snapshot
+      // left in ground, wherever the stream stood (#18367).
+      managed.streamDirty = true;
+      return;
+    }
     managed.streamFence = Math.max(managed.streamFence ?? 0, continuation.streamOffset);
-    managed.streamParsedThrough = Math.max(managed.streamParsedThrough ?? 0, managed.streamFence);
+    // The parser now stands where the snapshot does, unless the sequence it
+    // was inside outgrew the tail and a stand-in took its place.
+    managed.streamParsedThrough = managed.streamFence;
+    managed.streamDirty = isOverflowStandIn(continuation.pendingEscapeTail ?? "");
   }
 
   restoreFromSerialized(
@@ -435,6 +443,9 @@ export class TerminalRestoreController {
       // the last live chunk stopped (xterm.js #5019): mid-sequence, it would
       // eat the head of the snapshot.
       managed.terminal.reset();
+      // Until the fence commits, the parser stands where the snapshot does,
+      // not where the stream does (#18367).
+      managed.streamDirty = true;
       wrote = true;
       this.alignToCaptureGeometry(managed, captureGeometry);
       const payload =
@@ -522,6 +533,7 @@ export class TerminalRestoreController {
         }
 
         managed.terminal.reset();
+        managed.streamDirty = true;
         wrote = true;
         this.alignToCaptureGeometry(managed, captureGeometry);
 
@@ -841,12 +853,9 @@ export class TerminalRestoreController {
     };
 
     try {
-      const parsedThrough = viewParsedThrough(managed);
       const fetching = terminalClient.getSerializedState(
         id,
-        screenOnly
-          ? { tailRows: 0, markHistory: true, viewParsedThrough: parsedThrough }
-          : { viewParsedThrough: parsedThrough }
+        screenOnly ? { tailRows: 0, markHistory: true, forView: true } : { forView: true }
       );
       // Awaited below; this only keeps a rejection that lands while the barrier
       // is pending from being reported as unhandled.
@@ -965,9 +974,7 @@ export class TerminalRestoreController {
     };
 
     try {
-      const snapshot = await terminalClient.getSerializedState(id, {
-        viewParsedThrough: viewParsedThrough(managed),
-      });
+      const snapshot = await terminalClient.getSerializedState(id, { forView: true });
 
       if (
         this.deps.getInstance(id) !== managed ||

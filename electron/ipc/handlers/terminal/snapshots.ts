@@ -107,7 +107,6 @@ export function registerTerminalSnapshotHandlers(deps: HandlerDependencies): () 
         readOptions.historyMark = historyMark;
       } else {
         const tailRows = options?.tailRows;
-        const viewParsedThrough = options?.viewParsedThrough;
         if (typeof tailRows === "number" && Number.isFinite(tailRows) && tailRows >= 0) {
           readOptions.tailRows = Math.floor(tailRows);
           // Only a screen-only read leaves exactly the history a mark describes.
@@ -116,15 +115,9 @@ export function registerTerminalSnapshotHandlers(deps: HandlerDependencies): () 
           }
         }
         // A view on another machine reads this host's stream over its own link,
-        // which the host's cached-view and answering bookkeeping doesn't cover.
-        if (
-          ctx.endpoint?.kind !== "remote-view" &&
-          (viewParsedThrough === null ||
-            (typeof viewParsedThrough === "number" &&
-              Number.isSafeInteger(viewParsedThrough) &&
-              viewParsedThrough >= 0))
-        ) {
-          readOptions.viewParsedThrough = viewParsedThrough;
+        // which the host's cached-view bookkeeping doesn't cover.
+        if (ctx.endpoint?.kind !== "remote-view" && options?.forView === true) {
+          readOptions.forView = true;
         }
       }
       const serializedState = await ptyClient.getSerializedStateAsync(

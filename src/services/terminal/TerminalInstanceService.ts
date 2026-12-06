@@ -407,8 +407,8 @@ class TerminalInstanceService {
 
     this.writeController = new TerminalWriteController({
       getInstance: (id) => this.instances.get(id),
-      acknowledgePortData: (id, bytes, chunkCount, generation) =>
-        terminalClient.acknowledgePortData(id, bytes, chunkCount, generation),
+      acknowledgePortData: (id, bytes, chunkCount, generation, settlement) =>
+        terminalClient.acknowledgePortData(id, bytes, chunkCount, generation, settlement),
       getPortAckGeneration: (id) => terminalClient.getPortAckGeneration(id),
       acknowledgeData: (id, bytes) => terminalClient.acknowledgeData(id, bytes),
       notifyWriteComplete: (id, bytes) => this.dataBuffer.notifyWriteComplete(id, bytes),
@@ -2030,7 +2030,7 @@ class TerminalInstanceService {
     // Wire the host→renderer tier reconciliation on first terminal creation.
     this.ensureHostTierSubscription();
 
-    const unsubData = terminalClient.onData(id, (data: string | Uint8Array, streamEnd?: number) => {
+    const unsubData = terminalClient.onData(id, (data, streamEnd, grant) => {
       this.burstController.onEchoData(id);
       if (this.dataBuffer.isPolling()) return;
       // Receipt is stamped at ingress, not at paint: a chunk still held in the
@@ -2041,10 +2041,7 @@ class TerminalInstanceService {
       if (receiving && (typeof data === "string" ? data.length : data.byteLength) > 0) {
         receiving.hasReceivedOutput = true;
       }
-      const range = streamRangeOf(data, streamEnd);
-      if (range && receiving && receiving.streamReceivedFrom === undefined) {
-        receiving.streamReceivedFrom = range.start;
-      }
+      const range = streamRangeOf(data, streamEnd, grant);
       // Worker-ingest diversion (issue #10960): while a terminal is in (or
       // transitioning through) worker mode, main-thread chunks route into the
       // controller — it acks them immediately and lands them on the mirror

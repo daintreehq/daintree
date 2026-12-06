@@ -25,6 +25,7 @@ import { isProjectShownNowhere } from "./cachedViewDelivery.js";
 import type { IpcQueueManager } from "./ipcQueue.js";
 import type { PtyPauseCoordinator } from "./PtyPauseCoordinator.js";
 import type { RendererConnection, TerminalWorkerConnection } from "./handlers/types.js";
+import { FALLBACK_REPLY_OWNER } from "../services/pty/ReplyOwnership.js";
 
 /**
  * Everything the visual-output fanout reads, owned by the pty-host entry. The
@@ -70,6 +71,13 @@ export interface VisualOutputRouterDeps {
   mayDriveFrom: (terminalId: string, connectionId: number) => boolean;
   /** Whether input from this machine's own views would reach the terminal. */
   mayDriveLocally: (terminalId: string) => boolean;
+  /**
+   * The queries in the chunk covering (start, end] are `owner`'s to answer
+   * (#18367): a port connection's `replyOwner`, or the IPC fallback's views.
+   */
+  grantReplies: (terminalId: string, start: number, end: number, owner: number) => void;
+  /** The port the grant of (start, end] went to refused the chunk. */
+  withdrawReplies: (terminalId: string, start: number, end: number, owner: number) => void;
 }
 
 export interface VisualOutputRouter {
@@ -78,8 +86,9 @@ export interface VisualOutputRouter {
    * standalone buffer nothing else holds, so no route encodes it again.
    *
    * Returns whether a view that answers the terminal's queries was handed the
-   * chunk (#18367). That view answers every query ending in it; the host's
-   * mirror answers those of any other chunk.
+   * chunk (#18367). The chunk is granted to that view, which answers every
+   * query ending in it unless it gives the chunk back; the host's mirror
+   * answers those of any other chunk.
    */
   routeOutput(
     id: string,
@@ -118,6 +127,8 @@ export function createVisualOutputRouter(deps: VisualOutputRouterDeps): VisualOu
     metricsEnabled,
     mayDriveFrom,
     mayDriveLocally,
+    grantReplies,
+    withdrawReplies,
   } = deps;
 
   const textDecoder = new TextDecoder();
@@ -188,6 +199,10 @@ export function createVisualOutputRouter(deps: VisualOutputRouterDeps): VisualOu
     if (projectId === null || !fallbackEligibleProjects.has(projectId)) return false;
     if (frozenViewProjects.has(projectId) && !isTerminalAgentLive(terminalInfo!)) return false;
     return mayDriveLocally(id);
+  }
+
+  function grantFallback(id: string, streamEnd: number | undefined, bytes: number): void {
+    if (streamEnd !== undefined) grantReplies(id, streamEnd - bytes, streamEnd, FALLBACK_REPLY_OWNER);
   }
 
   function routeOutput(
@@ -323,6 +338,13 @@ export function createVisualOutputRouter(deps: VisualOutputRouterDeps): VisualOu
           // never written for an engaged terminal, so nothing double-delivers.
           const workerConn = terminalWorkerConnections.get(windowId)?.get(id);
           const sink = workerConn?.engaged ? workerConn : conn;
+          // One answering view per chunk. The grant is in the ledger before
+          // the write, which can post the batch before it returns.
+          const answers =
+            (!viewAnswers || !answeringPortRefused) &&
+            portAnswers(id, windowId, conn, workerConn, termProjectId);
+          const grants = answers && !viewAnswers && streamEnd !== undefined;
+          if (grants) grantReplies(id, streamEnd - byteCount, streamEnd, conn.replyOwner);
           const accepted =
             streamEnd === undefined
               ? sink.batcher.write(id, chunk, byteCount, owned, interactive, recentInput)
@@ -333,18 +355,15 @@ export function createVisualOutputRouter(deps: VisualOutputRouterDeps): VisualOu
                   owned,
                   interactive,
                   recentInput,
-                  streamEnd
+                  streamEnd,
+                  grants
                 );
-          if (accepted ? !viewAnswers : !answeringPortRefused) {
-            if (portAnswers(id, windowId, conn, workerConn, termProjectId)) {
-              if (accepted) {
-                viewAnswers = true;
-                if (streamEnd !== undefined) {
-                  conn.batcher.noteAnswering(id, streamEnd - byteCount, streamEnd);
-                }
-              } else {
-                answeringPortRefused = true;
-              }
+          if (answers) {
+            if (accepted) {
+              viewAnswers = true;
+            } else {
+              if (grants) withdrawReplies(id, streamEnd - byteCount, streamEnd, conn.replyOwner);
+              answeringPortRefused = true;
             }
           }
           if (accepted) {
@@ -662,7 +681,10 @@ export function createVisualOutputRouter(deps: VisualOutputRouterDeps): VisualOu
         ipcQueueManager.addHiddenBytes(id, dataBytes);
         sendEvent({ type: "data", id, data: dataString, streamEnd });
         ipcDataEmitted = true;
-        if (!viewAnswers) viewAnswers = fallbackViewsAnswer(id, terminalInfo);
+        if (!viewAnswers && fallbackViewsAnswer(id, terminalInfo)) {
+          viewAnswers = true;
+          grantFallback(id, streamEnd, dataBytes);
+        }
       }
     } else if (sendIpcFallback) {
       // Fallback: If ring buffer failed or isn't set up, use IPC with backpressure
@@ -740,8 +762,9 @@ export function createVisualOutputRouter(deps: VisualOutputRouterDeps): VisualOu
         ipcDataEmitted = true;
         // Main sends it to every view of the project but the ports that took
         // it, so a refused answering port gets it here.
-        if (!viewAnswers) {
-          viewAnswers = answeringPortRefused || fallbackViewsAnswer(id, terminalInfo);
+        if (!viewAnswers && (answeringPortRefused || fallbackViewsAnswer(id, terminalInfo))) {
+          viewAnswers = true;
+          grantFallback(id, streamEnd, dataBytes);
         }
 
         // Apply backpressure if queue exceeds high watermark — but never on a

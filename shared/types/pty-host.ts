@@ -505,7 +505,7 @@ export type PtyHostRequest =
       requestId: string;
       tailRows?: number;
       /** Present when a view restores from the snapshot; see `SerializeReadOptions`. */
-      viewParsedThrough?: number | null;
+      forView?: true;
       markHistory?: true;
       historyMark?: number;
     }

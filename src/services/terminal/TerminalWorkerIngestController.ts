@@ -152,7 +152,7 @@ export class TerminalWorkerIngestController {
           scrollback: current?.terminal.options.scrollback ?? 1000,
         };
       },
-      ackDiverted: (data) => {
+      ackDiverted: (data, range) => {
         // Delivery source is encoded in the chunk type (the same invariant
         // TerminalWriteController's ackBytes rule rests on): port chunks are
         // always Uint8Array, IPC chunks always strings. Settle exactly one
@@ -161,7 +161,17 @@ export class TerminalWorkerIngestController {
         if (typeof data === "string") {
           terminalClient.acknowledgeData(id, utf8ByteLength(data));
         } else {
-          terminalClient.acknowledgePortData(id, data.byteLength, 1);
+          // The main parser never sees it, so the queries the view was
+          // granted in it go back to the host (#18367).
+          terminalClient.acknowledgePortData(
+            id,
+            data.byteLength,
+            1,
+            undefined,
+            range?.grant === "granted"
+              ? { range, returned: [range.start, range.end] }
+              : undefined
+          );
         }
       },
       drainPendingWrites: async () => {

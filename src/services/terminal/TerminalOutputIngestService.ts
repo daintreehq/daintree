@@ -495,6 +495,9 @@ export class TerminalOutputIngestService {
       // run of the stream (or chunks that carry no offsets at all).
       const nextRange = queue.ranges[count];
       if (range === undefined ? nextRange !== undefined : nextRange?.start !== range.end) break;
+      // Nor may it mix output whose queries the pane answers with output
+      // whose queries it doesn't (#18367).
+      if (range && nextRange?.grant !== range.grant) break;
       const size = this.chunkByteSize(next);
       if (taken + size > batchCap) break;
       taken += size;

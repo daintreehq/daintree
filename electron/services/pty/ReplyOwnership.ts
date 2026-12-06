@@ -1,110 +1,193 @@
-const MAX_VIEW_RANGES = 1024;
-const RETAINED_REPLY_MS = 5_000;
-const MAX_RETAINED_REPLIES = 64;
+const MAX_RUNS = 4096;
+const MAX_RETAINED_REPLIES = 1024;
+
+/**
+ * The owner of a chunk the IPC fallback hands to the port-less views of a
+ * project. Main reaches them without saying which one parsed what, so those
+ * views answer as they always have and nothing comes back to settle.
+ */
+export const FALLBACK_REPLY_OWNER = 0;
+
+interface Run {
+  start: number;
+  end: number;
+  owner: number;
+  // The owner has the chunk and answers its queries; until then they are held.
+  settled: boolean;
+}
 
 /**
  * Who answers each query in one terminal's output (#18367): whoever was handed
- * the chunk the query ended in. The output router records every chunk it
- * handed to a view that answers queries; any other chunk is the host's, and
- * the host writes the mirror's reply to queries ending in it.
+ * the chunk the query ended in. The output router grants each chunk to at most
+ * one view that answers queries; any other chunk is the host's, and the host
+ * writes the mirror's reply to queries ending in it.
+ *
+ * A grant is held until its owner settles it: a local view reports, in the
+ * acknowledgement of the batch it parsed, which granted ranges it answered and
+ * which it returns (parsed from a broken stream, dropped under a restore
+ * fence, never parsed); any other owner settles once the batch is posted. The
+ * mirror's replies for a held grant wait for that, so a view that goes away
+ * before parsing what it was granted leaves those queries to the host, and a
+ * reply is never written by both.
  *
  * Offsets are UTF-8 bytes of the renderer-bound stream, and a chunk is named by
  * the offset just past it, the tag its mirror feed and replies carry.
  */
 export class ReplyOwnership {
-  // View-handed ranges (starts[i], ends[i]], ascending and disjoint.
-  private starts: number[] = [];
-  private ends: number[] = [];
-  private retained: Array<{ tag: number; data: string; at: number }> = [];
+  // Granted ranges (start, end], ascending and disjoint.
+  private runs: Run[] = [];
+  // Mirror replies for held grants, in stream order.
+  private retained: Array<{ tag: number; data: string; owner: number }> = [];
+  private warnedRetainedCap = false;
 
   /** `streamBase` is where this process's stream starts; earlier chunks belong to a predecessor. */
   constructor(private readonly streamBase: number) {}
 
-  /** The chunk covering (start, end] was handed to a view that answers its queries. */
-  noteViewAnswers(start: number, end: number): void {
+  /**
+   * The chunk covering (start, end] was granted to `owner`. A grant to the IPC
+   * fallback is settled from the start.
+   */
+  grant(start: number, end: number, owner: number): void {
     if (end <= start || start < this.streamBase) return;
-    const last = this.ends.length - 1;
-    if (last >= 0) {
-      if (start < this.ends[last]!) return;
-      if (start === this.ends[last]) {
-        this.ends[last] = end;
+    const settled = owner === FALLBACK_REPLY_OWNER;
+    const last = this.runs[this.runs.length - 1];
+    if (last) {
+      if (start < last.end) return;
+      if (start === last.end && last.owner === owner && last.settled === settled) {
+        last.end = end;
         return;
       }
     }
-    this.starts.push(start);
-    this.ends.push(end);
-    if (this.starts.length > MAX_VIEW_RANGES) {
-      this.starts.splice(0, MAX_VIEW_RANGES / 2);
-      this.ends.splice(0, MAX_VIEW_RANGES / 2);
-    }
+    this.runs.push({ start, end, owner, settled });
+    if (this.runs.length > MAX_RUNS) this.trimRuns();
+  }
+
+  /** The grant of (start, end] just made to `owner` was refused by its port. */
+  withdraw(start: number, end: number, owner: number): void {
+    const last = this.runs[this.runs.length - 1];
+    if (!last || last.owner !== owner || last.end !== end || last.start > start) return;
+    if (last.start === start) this.runs.pop();
+    else last.end = start;
   }
 
   /**
    * Whether the host writes `reply`, the mirror's answer to a query that ended
-   * in the chunk tagged `tag`. Replies arrive in stream order, so every range
-   * that ends before this one is settled. A reply left to a view is kept for a
-   * moment, in case that view drops the chunk unparsed (see `revoke`).
+   * in the chunk tagged `tag`. Replies arrive in stream order, so a settled
+   * grant that ends before this one will never be asked about again.
    */
-  hostAnswers(tag: number, reply: string, now: number): boolean {
-    let settled = 0;
-    while (settled < this.ends.length && this.ends[settled]! < tag) settled++;
-    if (settled > 0) {
-      this.starts.splice(0, settled);
-      this.ends.splice(0, settled);
+  hostAnswers(tag: number, reply: string): boolean {
+    let passed = 0;
+    while (passed < this.runs.length && this.runs[passed]!.end < tag && this.runs[passed]!.settled) {
+      passed++;
     }
-    if (this.starts.length === 0 || this.starts[0]! >= tag) return true;
-    this.pruneRetained(now);
-    this.retained.push({ tag, data: reply, at: now });
-    if (this.retained.length > MAX_RETAINED_REPLIES) this.retained.shift();
+    if (passed > 0) this.runs.splice(0, passed);
+    const run = this.find(tag);
+    if (!run) return true;
+    if (run.settled) return false;
+    this.retained.push({ tag, data: reply, owner: run.owner });
+    if (this.retained.length > MAX_RETAINED_REPLIES) {
+      this.retained.shift();
+      if (!this.warnedRetainedCap) {
+        this.warnedRetainedCap = true;
+        console.warn("[ReplyOwnership] A view left too many queries unsettled; dropping the oldest");
+      }
+    }
     return false;
   }
 
   /**
-   * The view handed (from, to] will never parse it: it restored past those
-   * chunks from a snapshot, or they died unsent with its port. Their queries
-   * fall to the host, both the replies held back for them, returned in stream
-   * order, and any the mirror has yet to make.
+   * `owner` has the ranges in `confirmed` (flat `[start, end, ...]` pairs) and
+   * answers their queries, except the parts in `returned`, which fall to the
+   * host. Returns the held replies the host now writes, in stream order.
    */
-  revoke(from: number, to: number, now: number): string[] {
-    if (to <= from) return [];
-    const starts: number[] = [];
-    const ends: number[] = [];
-    for (let i = 0; i < this.starts.length; i++) {
-      const start = this.starts[i]!;
-      const end = this.ends[i]!;
-      if (end <= from || start >= to) {
-        starts.push(start);
-        ends.push(end);
+  settle(owner: number, confirmed: readonly number[], returned: readonly number[] = []): string[] {
+    for (let i = 0; i + 1 < returned.length; i += 2) {
+      this.reassign(owner, returned[i]!, returned[i + 1]!, false);
+    }
+    for (let i = 0; i + 1 < confirmed.length; i += 2) {
+      this.reassign(owner, confirmed[i]!, confirmed[i + 1]!, true);
+    }
+    return this.release((entry) => entry.owner === owner && !this.isHeldFor(entry.tag, owner));
+  }
+
+  /**
+   * `owner`'s connection is gone, and its acknowledgements with it. What it
+   * was posted stays its own to answer: a view keeps parsing what reached it
+   * after its port is replaced.
+   */
+  settleOwner(owner: number): void {
+    for (const run of this.runs) if (run.owner === owner) run.settled = true;
+    this.runs = mergeRuns(this.runs);
+    this.retained = this.retained.filter((entry) => entry.owner !== owner);
+  }
+
+  private find(tag: number): Run | undefined {
+    for (const run of this.runs) {
+      if (run.start >= tag) return undefined;
+      if (tag <= run.end) return run;
+    }
+    return undefined;
+  }
+
+  private isHeldFor(tag: number, owner: number): boolean {
+    const run = this.find(tag);
+    return run !== undefined && run.owner === owner && !run.settled;
+  }
+
+  // The held part of `owner`'s grants inside (from, to] becomes settled (it
+  // keeps them) or is removed (the host takes it).
+  private reassign(owner: number, from: number, to: number, keep: boolean): void {
+    if (to <= from) return;
+    const next: Run[] = [];
+    for (const run of this.runs) {
+      if (run.owner !== owner || run.settled || run.end <= from || run.start >= to) {
+        next.push(run);
         continue;
       }
-      if (start < from) {
-        starts.push(start);
-        ends.push(from);
-      }
-      if (end > to) {
-        starts.push(to);
-        ends.push(end);
-      }
+      if (run.start < from) next.push({ ...run, end: from });
+      if (keep) next.push({ ...run, start: Math.max(run.start, from), end: Math.min(run.end, to), settled: true });
+      if (run.end > to) next.push({ ...run, start: to });
     }
-    this.starts = starts;
-    this.ends = ends;
+    this.runs = mergeRuns(next);
+  }
 
-    this.pruneRetained(now);
-    if (this.retained.length === 0) return [];
-    const revoked: string[] = [];
+  // Takes the held replies that `taken` picks: the host writes those whose
+  // range it now holds, and drops those their view answered.
+  private release(taken: (entry: { tag: number; owner: number }) => boolean): string[] {
+    const written: string[] = [];
     this.retained = this.retained.filter((entry) => {
-      if (entry.tag <= from || entry.tag > to) return true;
-      revoked.push(entry.data);
+      if (!taken(entry)) return true;
+      const run = this.find(entry.tag);
+      if (!run) written.push(entry.data);
       return false;
     });
-    return revoked;
+    return written;
   }
 
-  private pruneRetained(now: number): void {
-    let stale = 0;
-    while (stale < this.retained.length && now - this.retained[stale]!.at > RETAINED_REPLY_MS) {
-      stale++;
-    }
-    if (stale > 0) this.retained.splice(0, stale);
+  // Settled runs go first: forgetting one can only matter to a mirror that is
+  // far behind. A held run that old belongs to a view that stopped settling.
+  private trimRuns(): void {
+    const excess = this.runs.length - MAX_RUNS / 2;
+    let dropped = 0;
+    this.runs = this.runs.filter((run) => {
+      if (dropped >= excess || !run.settled) return true;
+      dropped++;
+      return false;
+    });
+    if (this.runs.length > MAX_RUNS) this.runs.splice(0, this.runs.length - MAX_RUNS / 2);
   }
+}
+
+function mergeRuns(runs: Run[]): Run[] {
+  const merged: Run[] = [];
+  for (const run of runs) {
+    if (run.end <= run.start) continue;
+    const last = merged[merged.length - 1];
+    if (last && last.end === run.start && last.owner === run.owner && last.settled === run.settled) {
+      last.end = run.end;
+    } else {
+      merged.push({ ...run });
+    }
+  }
+  return merged;
 }

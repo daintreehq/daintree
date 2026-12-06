@@ -1,5 +1,11 @@
 import type { ManagedTerminal } from "./types";
-import { stripCoveredOutput, type StreamRange } from "./streamFence";
+import {
+  noteParsedRange,
+  stripCoveredOutput,
+  utf8Length,
+  type StreamRange,
+} from "./streamFence";
+import type { ReplyTag } from "./parserReplies";
 import { PERF_MARKS } from "@shared/perf/marks";
 import { markRendererPerformance } from "@/utils/performance";
 import { isProjectViewCached, subscribeProjectViewLifecycle } from "@/lib/viewCacheState";
@@ -100,7 +106,15 @@ export interface WriteControllerDeps {
   // one pending port-ack FIFO entry, so the ack must settle all of them.
   // generation: the port-ack generation the chunk was queued under; a remote
   // reset since then retired its FIFO entries (see terminalClient).
-  acknowledgePortData: (id: string, bytes: number, chunkCount: number, generation: number) => void;
+  // settlement: for output the host granted this pane, the stream range the
+  // ack covers and the parts of it whose queries the pane hands back (#18367).
+  acknowledgePortData: (
+    id: string,
+    bytes: number,
+    chunkCount: number,
+    generation: number,
+    settlement?: ReplySettlement
+  ) => void;
   // The terminal's current port-ack generation. Absent (tests, local-only
   // wiring) reads as 0, which never changes for a local view.
   getPortAckGeneration?: (id: string) => number;
@@ -113,6 +127,14 @@ export interface WriteControllerDeps {
   // to drive the BURST refresh tier from real activity instead of focus.
   onWrite?: (id: string) => void;
 }
+
+export interface ReplySettlement {
+  range: StreamRange;
+  /** Flat `[start, end, ...]` ranges inside `range` the pane did not answer. */
+  returned: number[];
+}
+
+const LEGACY_TAG: ReplyTag = { grant: "legacy", clean: true };
 
 /**
  * Owns the write fast-path: hibernation/restore acknowledgement shortcuts,
@@ -313,15 +335,60 @@ export class TerminalWriteController {
     // when a restore fence says the snapshot already holds these bytes. A
     // fully covered batch still writes "" so its bookkeeping settles in order.
     const paint = stripCoveredOutput(managed.streamFence, data, range);
-    if (range && (typeof paint === "string" ? paint.length : paint.byteLength) > 0) {
-      managed.streamParsedThrough = Math.max(managed.streamParsedThrough ?? 0, range.end);
+    // Who answers the queries in it (#18367). What the fence drops never
+    // reaches the parser, and a parser that missed bytes can't be trusted
+    // with the rest, so the host answers both where the pane was granted them.
+    const granted = range?.grant === "granted";
+    let tag = LEGACY_TAG;
+    let paintFrom = 0;
+    let handBack = false;
+    if (range) {
+      const fence = managed.streamFence;
+      paintFrom = fence !== undefined && range.start < fence ? Math.min(fence, range.end) : range.start;
+      if (granted && paintFrom > range.start) {
+        // Ahead of whatever the pane answers in the rest, as the stream has them.
+        this.deps.acknowledgePortData(id, 0, 0, generation, {
+          range: { start: range.start, end: paintFrom },
+          returned: [range.start, paintFrom],
+        });
+      }
+      if (paintFrom < range.end) {
+        const clean = noteParsedRange(managed, paintFrom, range.end);
+        tag = { grant: range.grant ?? "legacy", clean };
+        handBack = granted && !clean;
+      }
     }
     managed.parserTail?.feedAny(paint);
     const slices = sliceChunk(paint);
+    const replies = managed.parserReplies;
+    const write = (slice: string | Uint8Array, callback?: () => void): void => {
+      if (replies) replies.write(terminal, slice, tag, callback);
+      else if (callback) terminal.write(slice, callback);
+      else terminal.write(slice);
+    };
+    // Granted output settles slice by slice: xterm yields between slices, and
+    // a pane torn down in between has answered only the ones it parsed.
+    const settlementOf = (start: number, end: number): ReplySettlement => ({
+      range: { start, end },
+      returned: handBack && end > start ? [start, end] : [],
+    });
+    let settledFrom = paintFrom;
     for (let i = 0; i < slices.length - 1; i++) {
-      terminal.write(slices[i]!);
+      const slice = slices[i]!;
+      if (!granted) {
+        write(slice);
+        continue;
+      }
+      const from = settledFrom;
+      settledFrom += utf8Length(slice);
+      const settlement = settlementOf(from, settledFrom);
+      write(slice, () => {
+        if (this.deps.getInstance(id) !== managed) return;
+        this.deps.acknowledgePortData(id, 0, 0, generation, settlement);
+      });
     }
-    terminal.write(slices[slices.length - 1]!, () => {
+    const finalSettlement = granted ? settlementOf(settledFrom, range!.end) : undefined;
+    write(slices[slices.length - 1]!, () => {
       if (this.deps.getInstance(id) !== managed) return;
 
       managed.pendingWrites = Math.max(0, (managed.pendingWrites ?? 1) - 1);
@@ -332,7 +399,11 @@ export class TerminalWriteController {
       // that must land on the far side of that snapshot (#12398).
       this.deps.incrementUnseen(id, managed.isUserScrolledBack, chunkCount);
 
-      this.deps.acknowledgePortData(id, renderedBytes, chunkCount, generation);
+      if (finalSettlement) {
+        this.deps.acknowledgePortData(id, renderedBytes, chunkCount, generation, finalSettlement);
+      } else {
+        this.deps.acknowledgePortData(id, renderedBytes, chunkCount, generation);
+      }
       if (ackBytes !== null) {
         this.deps.acknowledgeData(id, ackBytes);
       }

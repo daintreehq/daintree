@@ -36,6 +36,8 @@ export interface RendererConnection {
    * connections start away until their bridge says the client is there.
    */
   clientAway?: boolean;
+  /** This connection's name in the terminals' reply ledgers (#18367). */
+  replyOwner: number;
 }
 
 /**

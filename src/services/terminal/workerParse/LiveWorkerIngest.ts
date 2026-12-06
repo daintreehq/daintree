@@ -37,7 +37,7 @@ export interface LiveWorkerIngestDeps {
    * session buffering/replay, so TerminalWriteController's ack sites never see
    * them — same immediate-ack precedent as terminalClient's early buffer.
    */
-  ackDiverted(data: string | Uint8Array): void;
+  ackDiverted(data: string | Uint8Array, range?: StreamRange): void;
   /**
    * Re-sync the mirror from the host's canonical serialized state after a
    * worker crash — bytes parsed only by the dead worker never reached the
@@ -135,7 +135,7 @@ export class LiveWorkerIngest {
    */
   feedDiverted(data: string | Uint8Array, range?: StreamRange): void {
     if (this.disposedFlag) return;
-    this.deps.ackDiverted(data);
+    this.deps.ackDiverted(data, range);
     if (this.releasing || this.engaging || !this.session) {
       this.releasingBuffer.push({ data, range });
       return;
