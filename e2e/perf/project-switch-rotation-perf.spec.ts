@@ -43,6 +43,15 @@ import {
   type SampleTimings,
   type SwitchTraceStep,
 } from "../helpers/switchRotation";
+import {
+  evaluateInProjectView,
+  getAttachedProjectId,
+  isProbeFocused,
+  pageForProject,
+  probeInstallScript,
+  waitForAttached,
+  waitForProbeDone,
+} from "../helpers/projectSwitchProbe";
 
 // Real-UI project-switch rotation benchmark. Every isolated sample drives the
 // shortcut, palette or toolbar the user would, waits for the target view to
@@ -142,124 +151,7 @@ function gitHead(): string {
   }
 }
 
-// ── Main-process view access ─────────────────────────────
-
-async function getAttachedProjectId(): Promise<string | null> {
-  return ctx.app.evaluate(async ({ BrowserWindow }) => {
-    const win = BrowserWindow.getAllWindows()[0];
-    if (!win || win.isDestroyed()) return null;
-    const views = (win.contentView?.children ?? []) as Electron.WebContentsView[];
-    for (let i = views.length - 1; i >= 0; i--) {
-      const wc = views[i]?.webContents;
-      if (!wc || wc.isDestroyed()) continue;
-      const id = await wc
-        .executeJavaScript("window.__DAINTREE_INITIAL_PROJECT__?.id ?? null", true)
-        .catch(() => null);
-      if (typeof id === "string" && id.length > 0) return id;
-    }
-    return null;
-  });
-}
-
-interface ViewEval<T> {
-  found: boolean;
-  value: T | null;
-  error?: string;
-}
-
-/** Run a script inside the (possibly hidden, cached) view for a project. */
-async function evaluateInProjectView<T>(projectId: string, script: string): Promise<ViewEval<T>> {
-  return ctx.app.evaluate(
-    async ({ BrowserWindow }, { projectId, script }) => {
-      const g = globalThis as Record<string, unknown>;
-      const pvm = (g.__daintreeGetPvm as (() => any) | undefined)?.();
-      const candidates: Electron.WebContents[] = [];
-      for (const entry of pvm?.getAllViews?.() ?? []) {
-        const wc = entry?.view?.webContents as Electron.WebContents | undefined;
-        if (wc && !wc.isDestroyed()) candidates.push(wc);
-      }
-      if (candidates.length === 0) {
-        const win = BrowserWindow.getAllWindows()[0];
-        for (const view of (win?.contentView?.children ?? []) as Electron.WebContentsView[]) {
-          const wc = view?.webContents;
-          if (wc && !wc.isDestroyed()) candidates.push(wc);
-        }
-      }
-      for (const wc of candidates) {
-        const id = await wc
-          .executeJavaScript("window.__DAINTREE_INITIAL_PROJECT__?.id ?? null", true)
-          .catch(() => null);
-        if (id !== projectId) continue;
-        try {
-          const value = await Promise.race([
-            wc.executeJavaScript(script, true),
-            new Promise((_, reject) =>
-              setTimeout(() => reject(new Error("view eval timeout")), 10_000)
-            ),
-          ]);
-          return { found: true, value: value as any };
-        } catch (error) {
-          return { found: true, value: null, error: String(error) };
-        }
-      }
-      return { found: false, value: null };
-    },
-    { projectId, script }
-  );
-}
-
-// ── Nonce probe (runs inside the target view) ────────────
-
-function probeInstallScript(panelId: string, nonce: string): string {
-  return `(() => {
-    const w = window;
-    const getTerm = w.__daintreeGetTerminalForE2E;
-    const term = typeof getTerm === "function" ? getTerm(${JSON.stringify(panelId)}) : null;
-    if (!term) return { armed: false, reason: "no-terminal" };
-    if (w.__switchProbe && typeof w.__switchProbe.dispose === "function") w.__switchProbe.dispose();
-    const nonce = ${JSON.stringify(nonce)};
-    const panelId = ${JSON.stringify(panelId)};
-    const state = { nonce, panelId, hits: 0, done: false, paintedAt: null, frameAt: null, dispose: null, renders: 0, lastScan: null };
-    const scan = () => {
-      // The echo lands on the cursor row, which on a tall, fresh pane is row 0,
-      // so scan the whole viewport rather than the buffer tail.
-      const buf = term.buffer.active;
-      const start = buf.baseY;
-      const end = Math.min(buf.length, start + term.rows);
-      let hits = 0;
-      for (let i = Math.max(0, start); i < end; i++) {
-        const line = buf.getLine(i);
-        if (line && line.translateToString(true).includes(nonce)) hits++;
-      }
-      return hits;
-    };
-    const sub = term.onRender(() => {
-      state.renders += 1;
-      if (state.done) return;
-      const hits = scan();
-      state.lastScan = hits;
-      if (hits === 0) return;
-      state.hits = hits;
-      state.done = true;
-      state.paintedAt = performance.now();
-      if (typeof w.__daintreeMarkPerf === "function") {
-        w.__daintreeMarkPerf("project_switch.nonce_painted", { nonce, panelId });
-      }
-      requestAnimationFrame(() => {
-        state.frameAt = performance.now();
-        if (typeof w.__daintreeMarkPerf === "function") {
-          w.__daintreeMarkPerf("project_switch.nonce_frame", { nonce, panelId });
-        }
-      });
-    });
-    state.dispose = () => sub.dispose();
-    w.__switchProbe = state;
-    return { armed: true };
-  })()`;
-}
-
-const PROBE_READ_SCRIPT =
-  "window.__switchProbe ? { done: window.__switchProbe.done, hits: window.__switchProbe.hits, nonce: window.__switchProbe.nonce, markHook: typeof window.__daintreeMarkPerf, renders: window.__switchProbe.renders, lastScan: window.__switchProbe.lastScan } : null";
+// ── Nonce leak check (runs inside each view) ─────────────
 
 /** Count buffer lines containing each nonce across the given panels, whole scrollback. */
 function nonceCountScript(panelIds: string[], nonces: string[]): string {
@@ -557,85 +449,6 @@ async function driveSwitch(
   return { pressedAt: fallbackAt, fallback: true };
 }
 
-async function waitForAttached(targetProjectId: string, timeoutMs: number): Promise<boolean> {
-  const deadline = Date.now() + timeoutMs;
-  while (Date.now() < deadline) {
-    if ((await getAttachedProjectId()) === targetProjectId) return true;
-    await sleep(10);
-  }
-  return false;
-}
-
-async function pageForProject(projectId: string): Promise<Page> {
-  for (let attempt = 0; attempt < 5; attempt++) {
-    const page = await getActiveAppWindow(ctx.app, 60_000, { requireProject: true });
-    const id = await page
-      .evaluate(() => (window as any).__DAINTREE_INITIAL_PROJECT__?.id ?? null)
-      .catch(() => null);
-    if (id === projectId) return page;
-    await sleep(100);
-  }
-  throw new Error(`active page never resolved to project ${projectId}`);
-}
-
-async function isProbeFocused(page: Page, probePanelId: string): Promise<boolean> {
-  return page
-    .evaluate((id) => {
-      const el = document.activeElement;
-      return Boolean(
-        el &&
-        el.classList.contains("xterm-helper-textarea") &&
-        el.closest(`[data-panel-id="${id}"]`) !== null
-      );
-    }, probePanelId)
-    .catch(() => false);
-}
-
-let warnedMissingMarkHook = false;
-
-async function waitForProbeDone(page: Page, timeoutMs: number): Promise<boolean> {
-  const deadline = Date.now() + timeoutMs;
-  while (Date.now() < deadline) {
-    const probe = (await page.evaluate(PROBE_READ_SCRIPT).catch(() => null)) as {
-      done: boolean;
-      markHook?: string;
-    } | null;
-    if (probe && probe.markHook !== "function" && !warnedMissingMarkHook) {
-      warnedMissingMarkHook = true;
-      console.log(`[rotation] probe has no __daintreeMarkPerf (typeof=${probe.markHook})`);
-    }
-    if (probe?.done) return true;
-    await sleep(25);
-  }
-  const diag = await page
-    .evaluate(() => {
-      const w = window as any;
-      const probe = w.__switchProbe;
-      const term = probe ? w.__daintreeGetTerminalForE2E?.(probe.panelId) : null;
-      const buf = term?.buffer?.active;
-      const tail: string[] = [];
-      if (buf) {
-        for (let i = Math.max(0, buf.length - 4); i < buf.length; i++) {
-          tail.push(buf.getLine(i)?.translateToString(true) ?? "");
-        }
-      }
-      return {
-        probe: probe
-          ? { done: probe.done, renders: probe.renders, lastScan: probe.lastScan }
-          : null,
-        bufLength: buf?.length ?? null,
-        baseY: buf?.baseY ?? null,
-        cursorY: buf?.cursorY ?? null,
-        rows: term?.rows ?? null,
-        tail,
-        activeElement: document.activeElement?.className?.toString().slice(0, 60) ?? null,
-      };
-    })
-    .catch((e) => ({ evaluateError: String(e) }));
-  console.log(`[rotation] probe not done: ${JSON.stringify(diag)}`);
-  return false;
-}
-
 interface SettleResult {
   settled: boolean;
   backstop: boolean;
@@ -758,10 +571,10 @@ perfDescribe("Resilience: project-switch rotation (real UI, nonce-to-paint)", ()
     // Unmeasured warm-all rotation, visiting in reverse so the MRU stack ends
     // up in fixture order: head = project 0.
     for (const id of [...projectIds].reverse()) {
-      if ((await getAttachedProjectId()) === id) continue;
+      if ((await getAttachedProjectId(ctx.app)) === id) continue;
       const page = await getActiveAppWindow(ctx.app, 60_000, { requireProject: true });
       await dispatchOn(page, "project.switch", { projectId: id });
-      expect(await waitForAttached(id, 60_000), `warm-all switch to ${id}`).toBe(true);
+      expect(await waitForAttached(ctx.app, id, 60_000), `warm-all switch to ${id}`).toBe(true);
       await sleep(1_000);
     }
     await sleep(2_000);
@@ -796,13 +609,14 @@ perfDescribe("Resilience: project-switch rotation (real UI, nonce-to-paint)", ()
 
       let probeArmedAfterSwitch = false;
       const preArm = await evaluateInProjectView<{ armed: boolean }>(
+        ctx.app,
         step.targetProjectId,
         probeScript
       );
       if (!preArm.found || !preArm.value?.armed) probeArmedAfterSwitch = true;
 
       const recordsBefore = readMarks().length;
-      const currentPage = await pageForProject(step.fromProjectId);
+      const currentPage = await pageForProject(ctx.app, step.fromProjectId);
       console.log(
         `[rotation] step #${step.index} d${step.depth} ${step.entryPoint} ${states.get(step.fromProjectId)?.fixtureName} -> ${target.fixtureName} (${step.expectedCache})`
       );
@@ -814,9 +628,9 @@ perfDescribe("Resilience: project-switch rotation (real UI, nonce-to-paint)", ()
         recordsBefore
       );
 
-      const attached = await waitForAttached(step.targetProjectId, 20_000);
+      const attached = await waitForAttached(ctx.app, step.targetProjectId, 20_000);
       if (!attached) attachedMismatches++;
-      const targetPage = await pageForProject(step.targetProjectId);
+      const targetPage = await pageForProject(ctx.app, step.targetProjectId);
 
       if (probeArmedAfterSwitch) {
         await expect
@@ -1000,7 +814,7 @@ perfDescribe("Resilience: project-switch rotation (real UI, nonce-to-paint)", ()
         mruStack.unshift(target);
         finalTarget = target;
       }
-      const attachedMatchedTarget = await waitForAttached(finalTarget, 60_000);
+      const attachedMatchedTarget = await waitForAttached(ctx.app, finalTarget, 60_000);
       // Every switch the burst produced, in arrival order; settle on the last.
       let mainReceiveds = readMarks()
         .slice(recordsBefore)
@@ -1053,6 +867,7 @@ perfDescribe("Resilience: project-switch rotation (real UI, nonce-to-paint)", ()
     for (const state of states.values()) {
       const panelIds = [state.workload.probePanelId, ...state.workload.agentPanelIds];
       const result = await evaluateInProjectView<NonceCount>(
+        ctx.app,
         state.info.id,
         nonceCountScript(panelIds, nonces)
       );

@@ -4,7 +4,7 @@ import { chmodSync, mkdirSync, mkdtempSync, writeFileSync, rmSync } from "fs";
 import { execSync } from "child_process";
 import path from "path";
 import { tmpdir } from "os";
-import { launchApp, type AppContext } from "../helpers/launch";
+import { launchApp, type AppContext, type LaunchOptions } from "../helpers/launch";
 import { openAndOnboardProject } from "../helpers/project";
 import { T_LONG } from "../helpers/timeouts";
 
@@ -84,6 +84,83 @@ function git(cmd: string, cwd: string): void {
   execSync(`git ${cmd}`, { cwd, stdio: "ignore" });
 }
 
+// The default WORK stream: one numbered line every `streamMs`.
+function lineStreamSource(streamMs: number): string[] {
+  return [
+    "const startWork = () => {",
+    "  if (oscTimer) return;",
+    "  process.stdout.write(OSC_WORKING);",
+    "  oscTimer = setInterval(() => process.stdout.write(OSC_WORKING), 1000);",
+    "  streamTimer = setInterval(() => {",
+    "    tick++;",
+    "    process.stdout.write('working... step ' + tick + '\\n');",
+    `  }, ${streamMs});`,
+    "};",
+    "const stopWork = () => {",
+    "  if (oscTimer) { clearInterval(oscTimer); oscTimer = null; }",
+    "  if (streamTimer) { clearInterval(streamTimer); streamTimer = null; }",
+    "  process.stdout.write(OSC_IDLE);",
+    "};",
+  ];
+}
+
+function tuiStreamSource(tui: TuiStream): string[] {
+  const frameMs = Math.max(1, Math.round(1000 / tui.framesPerSec));
+  return [
+    "const fs = require('fs');",
+    "const nodePath = require('path');",
+    `const STOP_DIR = ${JSON.stringify(tui.stopDir)};`,
+    `const LINES_PER_FRAME = ${Math.max(1, Math.floor(tui.linesPerFrame))};`,
+    "const PANE = process.env.DAINTREE_PANE_ID || ('pid-' + process.pid);",
+    "if (process.stdin.isTTY) process.stdin.setRawMode(true);",
+    "let emittedBytes = 0;",
+    "let skippedFrames = 0;",
+    "let statusDrawn = false;",
+    "let blocked = false;",
+    "const emit = (text) => {",
+    "  emittedBytes += Buffer.byteLength(text);",
+    "  if (!process.stdout.write(text) && !blocked) {",
+    "    blocked = true;",
+    "    process.stdout.once('drain', () => { blocked = false; });",
+    "  }",
+    "};",
+    "const clearStatus = () => (statusDrawn ? '\\r\\u001b[2K' : '');",
+    "const frame = () => {",
+    "  if (blocked) { skippedFrames++; return; }",
+    "  tick++;",
+    "  let text = clearStatus();",
+    "  for (let i = 0; i < LINES_PER_FRAME; i++) {",
+    "    text += '\\u001b[36m\\u23fa\\u001b[0m Edit src/module-' + (tick % 12) + '.ts step ' + tick + '.' + i + ' \\u001b[2m(+' + ((tick * 7 + i) % 97) + ' -' + ((tick * 3 + i) % 41) + ')\\u001b[0m\\r\\n';",
+    "  }",
+    "  text += '\\u001b[33m\\u273b\\u001b[0m Working\\u2026 ' + tick + ' \\u001b[2m(esc to interrupt)\\u001b[0m';",
+    "  statusDrawn = true;",
+    "  emit(text);",
+    "};",
+    "const startWork = () => {",
+    "  if (oscTimer) return;",
+    "  emit(OSC_WORKING);",
+    "  oscTimer = setInterval(() => emit(OSC_WORKING), 1000);",
+    `  streamTimer = setInterval(frame, ${frameMs});`,
+    "};",
+    "const stopWork = () => {",
+    "  const wasWorking = !!oscTimer;",
+    "  if (oscTimer) { clearInterval(oscTimer); oscTimer = null; }",
+    "  if (streamTimer) { clearInterval(streamTimer); streamTimer = null; }",
+    "  if (!wasWorking) { process.stdout.write(OSC_IDLE); return; }",
+    "  const lastLine = 'done ' + PANE.slice(-8) + ' after step ' + tick;",
+    "  const text = clearStatus() + lastLine + '\\r\\n' + OSC_IDLE;",
+    "  statusDrawn = false;",
+    "  emittedBytes += Buffer.byteLength(text);",
+    "  process.stdout.write(text, () => {",
+    "    const record = { paneId: PANE, sequence: tick, lastLine, emittedBytes, skippedFrames };",
+    "    const file = nodePath.join(STOP_DIR, PANE + '.json');",
+    "    fs.writeFileSync(file + '.tmp', JSON.stringify(record));",
+    "    fs.renameSync(file + '.tmp', file);",
+    "  });",
+    "};",
+  ];
+}
+
 export interface Fixture {
   dir: string;
   worktreeDirs: string[];
@@ -91,15 +168,41 @@ export interface Fixture {
   cleanup: () => void;
 }
 
+/**
+ * Opt-in TUI stream for the fake agent. Each frame clears the one-row status
+ * line the way Claude Code redraws its spinner (`CSI 1A`, CR, `CSI 2K`),
+ * prints `linesPerFrame` transcript rows and redraws the status. The tty runs
+ * raw, so control tokens are never echoed onto the screen, and a frame the
+ * PTY cannot take yet (stdout backpressure) is skipped, not queued. On
+ * IDLE_TOKEN the agent prints one final line and records it, with its frame
+ * count and bytes, in `<stopDir>/<DAINTREE_PANE_ID>.json`.
+ */
+export interface TuiStream {
+  framesPerSec: number;
+  linesPerFrame: number;
+  stopDir: string;
+}
+
+/** What a TUI-mode agent recorded when it stopped streaming. */
+export interface TuiStopRecord {
+  paneId: string;
+  sequence: number;
+  lastLine: string;
+  emittedBytes: number;
+  skippedFrames: number;
+}
+
 // Fresh repo + (scale-1) sibling git worktrees + a fake `claude` CLI that
 // boots instantly (no trust prompt) and flips working/idle on stdin tokens.
 // The OSC 9;4 heartbeat drives the working state viewport-independently
 // (#8753); WORK mode also streams a short line every `streamMs` (150 by default), which exercises
 // terminal output but not panelStatusBuffer (see the activity workload).
-export function prepareFixture(scale: number, streamMs = 150): Fixture {
+// `tui` swaps that line stream for TuiStream frames; without it the byte tape
+// is unchanged.
+export function prepareFixture(scale: number, streamMs = 150, tui?: TuiStream): Fixture {
   const dir = mkdtempSync(path.join(tmpdir(), `daintree-e2e-store-fanout-${scale}-`));
   try {
-    return buildFixture(scale, dir, streamMs);
+    return buildFixture(scale, dir, streamMs, tui);
   } catch (error) {
     // A failed git/chmod step would otherwise leak the temp repo and the
     // sibling worktree root.
@@ -112,7 +215,12 @@ export function prepareFixture(scale: number, streamMs = 150): Fixture {
   }
 }
 
-function buildFixture(scale: number, dir: string, streamMs: number): Fixture {
+function buildFixture(
+  scale: number,
+  dir: string,
+  streamMs: number,
+  tui: TuiStream | undefined
+): Fixture {
   git("init -b main", dir);
   git('config user.email "test@daintree.dev"', dir);
   git('config user.name "Daintree Test"', dir);
@@ -144,25 +252,15 @@ function buildFixture(scale: number, dir: string, streamMs: number): Fixture {
       "let oscTimer = null;",
       "let streamTimer = null;",
       "let tick = 0;",
-      "const startWork = () => {",
-      "  if (oscTimer) return;",
-      "  process.stdout.write(OSC_WORKING);",
-      "  oscTimer = setInterval(() => process.stdout.write(OSC_WORKING), 1000);",
-      "  streamTimer = setInterval(() => {",
-      "    tick++;",
-      "    process.stdout.write('working... step ' + tick + '\\n');",
-      `  }, ${streamMs});`,
-      "};",
-      "const stopWork = () => {",
-      "  if (oscTimer) { clearInterval(oscTimer); oscTimer = null; }",
-      "  if (streamTimer) { clearInterval(streamTimer); streamTimer = null; }",
-      "  process.stdout.write(OSC_IDLE);",
-      "};",
+      ...(tui ? tuiStreamSource(tui) : lineStreamSource(streamMs)),
       "const keepAlive = setInterval(() => {}, 1000);",
       "const shutdown = () => { stopWork(); clearInterval(keepAlive); process.exit(0); };",
       `const TITLE = ${JSON.stringify(TITLE_TOKEN)};`,
+      // Raw mode can split a token across reads, so TUI mode matches against
+      // a short tail of everything received.
+      ...(tui ? ["let inputTail = '';"] : []),
       "process.stdin.on('data', (chunk) => {",
-      "  const input = String(chunk);",
+      `  const input = ${tui ? "(inputTail = (inputTail + String(chunk)).slice(-512))" : "String(chunk)"};`,
       "  const ti = input.lastIndexOf(TITLE);",
       "  if (ti >= 0) {",
       "    const text = input.slice(ti + TITLE.length).split(/[\\r\\n]/)[0];",
@@ -172,6 +270,7 @@ function buildFixture(scale: number, dir: string, streamMs: number): Fixture {
       "  const ii = input.lastIndexOf(IDLE);",
       "  if (wi >= 0 && wi > ii) startWork();",
       "  else if (ii >= 0) stopWork();",
+      ...(tui ? ["  if (wi >= 0 || ii >= 0) inputTail = '';"] : []),
       "});",
       "process.stdin.on('end', shutdown);",
       "process.stdin.on('close', shutdown);",
@@ -220,13 +319,19 @@ function buildFixture(scale: number, dir: string, streamMs: number): Fixture {
 // rendering). The local-macOS default of --disable-gpu --in-process-gpu makes a
 // compositor fault under sustained terminal streaming fatal to the whole app —
 // observed as a mid-flip "graceful shutdown" cascade that killed the measured view.
-export function launchFanoutApp(fixture: Fixture): Promise<AppContext> {
+export function launchFanoutApp(
+  fixture: Fixture,
+  options: Pick<LaunchOptions, "headed" | "windowSize"> & { env?: Record<string, string> } = {}
+): Promise<AppContext> {
   return launchApp({
     enableWebgl: true,
+    headed: options.headed,
+    windowSize: options.windowSize,
     env: {
       PATH: `${fixture.fakeBinDir}${path.delimiter}${process.env.PATH ?? ""}`,
       DAINTREE_CLI_PATH_PREPEND: fixture.fakeBinDir,
       DAINTREE_IDENTITY_DEBUG_PASS: "1",
+      ...options.env,
     },
   });
 }
@@ -265,8 +370,18 @@ export async function startFanoutSession(
   options: FanoutSessionOptions
 ): Promise<FanoutSession> {
   ctx.window = await openAndOnboardProject(ctx.app, ctx.window, fixture.dir, options.projectName);
-  const page = ctx.window;
+  return launchFanoutAgents(ctx.window, scale, options);
+}
 
+/**
+ * The session body of startFanoutSession for a project that is already open
+ * and in front on `page`: one fake agent per worktree, main's agent visible.
+ */
+export async function launchFanoutAgents(
+  page: Page,
+  scale: number,
+  options: Omit<FanoutSessionOptions, "projectName">
+): Promise<FanoutSession> {
   // The probe only exists in bench builds — fail loudly unless the caller is
   // deliberately measuring a production bundle.
   const probeState = await page.evaluate(() => {
