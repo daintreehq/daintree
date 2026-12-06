@@ -7,11 +7,13 @@ import {
 } from "../TerminalHistoryReleaseController";
 import { restoreScrollback } from "../TerminalScrollbackController";
 import {
+  CACHED_VIEW_HISTORY_RELEASE_DWELL_MS,
   HISTORY_RELEASE_DWELL_MS,
   RELEASED_SCROLLBACK_LINES,
   type ManagedTerminal,
 } from "../types";
 import { getScrollbackForType } from "@/utils/scrollbackConfig";
+import { estimateTerminalBufferBytes } from "@shared/config/terminalBufferMemory";
 
 const mockScrollbackStore = { scrollbackLines: 5000 };
 vi.mock("@/store/scrollbackStore", () => ({
@@ -69,7 +71,10 @@ function makeManaged(overrides: Record<string, unknown> = {}): ManagedTerminal {
 describe("TerminalHistoryReleaseController (#14220)", () => {
   let instances: Map<string, ManagedTerminal>;
   let observable: boolean;
+  let cached: boolean;
   let workerIngest: boolean;
+  let recoverBehindScreen: ReturnType<typeof vi.fn<(id: string, managed: ManagedTerminal) => void>>;
+  let onReleasedWhileCached: ReturnType<typeof vi.fn<() => void>>;
   let fetchAndRestore: ReturnType<typeof vi.fn<(id: string) => Promise<boolean>>>;
   let inputHeldDuringFetch: boolean[];
   let localWrites: string[];
@@ -84,7 +89,10 @@ describe("TerminalHistoryReleaseController (#14220)", () => {
     renderSuspension.resumeXtermRender.mockClear();
     instances = new Map();
     observable = true;
+    cached = false;
     workerIngest = false;
+    recoverBehindScreen = vi.fn();
+    onReleasedWhileCached = vi.fn();
     mockPerformanceModeStore.performanceMode = false;
     inputHeldDuringFetch = [];
     localWrites = [];
@@ -96,12 +104,15 @@ describe("TerminalHistoryReleaseController (#14220)", () => {
       getInstance: (id) => instances.get(id),
       fetchAndRestore,
       isViewObservable: () => observable,
+      isViewCached: () => cached,
       isWorkerIngestEnabled: () => workerIngest,
       applyInputLock: (managed) => {
         managed.isInputLocked =
           managed.inputLockedByUser === true || managed.historyRefilling === true;
       },
       writeLocal: (_managed, data) => localWrites.push(data),
+      recoverBehindScreen,
+      onReleasedWhileCached,
     });
   });
 
@@ -190,7 +201,7 @@ describe("TerminalHistoryReleaseController (#14220)", () => {
     ["a post-complete hook reads the buffer", (m) => (m.postCompleteHook = vi.fn()), () => {}],
     ["a reader pins the history", (m) => (m.historyPins = 1), () => {}],
     ["the PTY has exited", (m) => (m.ptyExited = true), () => {}],
-    ["the view is not observable", () => {}, () => (observable = false)],
+    ["an active view's window is hidden", () => {}, () => (observable = false)],
     ["worker ingest is on", () => {}, () => (workerIngest = true)],
     ["performance mode is on", () => {}, () => (mockPerformanceModeStore.performanceMode = true)],
     [
@@ -647,5 +658,278 @@ describe("TerminalHistoryReleaseController (#14220)", () => {
     } finally {
       terminal.dispose();
     }
+  });
+
+  describe("in a cached project view (#18368)", () => {
+    function cache(): void {
+      cached = true;
+      observable = false;
+      for (const id of instances.keys()) controller.sync(id);
+    }
+
+    function reactivate(): void {
+      cached = false;
+      observable = true;
+      for (const id of instances.keys()) controller.sync(id);
+    }
+
+    function releaseCached(id: string, managed: ManagedTerminal): ManagedTerminal {
+      instances.set(id, managed);
+      cache();
+      vi.advanceTimersByTime(CACHED_VIEW_HISTORY_RELEASE_DWELL_MS);
+      expect(managed.historyReleased).toBe(true);
+      return managed;
+    }
+
+    it("releases every pane after the cached dwell, on screen, focused or hidden", () => {
+      const textarea = document.createElement("textarea");
+      document.body.appendChild(textarea);
+      textarea.focus();
+      const focused = makeManaged();
+      (focused.terminal as { textarea?: HTMLTextAreaElement }).textarea = textarea;
+      const panes = {
+        visible: makeManaged({ isVisible: true, isFocused: true }),
+        focused,
+        hidden: makeManaged(),
+        plain: makeManaged({ isVisible: true, runtimeAgentId: undefined }),
+      };
+      for (const [id, managed] of Object.entries(panes)) instances.set(id, managed);
+      controller.sync("hidden");
+      expect(document.activeElement).toBe(textarea);
+      cache();
+
+      vi.advanceTimersByTime(CACHED_VIEW_HISTORY_RELEASE_DWELL_MS - 1);
+      for (const managed of Object.values(panes)) expect(managed.historyReleased).toBeFalsy();
+
+      vi.advanceTimersByTime(1);
+      for (const managed of Object.values(panes)) {
+        expect(managed.historyReleased).toBe(true);
+        expect(managed.terminal.options.scrollback).toBe(RELEASED_SCROLLBACK_LINES);
+        expect(managed.cachedHistoryOwed).toBe("pending");
+      }
+      expect(onReleasedWhileCached).toHaveBeenCalledTimes(4);
+    });
+
+    it("leaves a quick switch back alone, and a hidden pane's own dwell where it was", () => {
+      const visible = makeManaged({ isVisible: true });
+      const hidden = makeManaged();
+      instances.set("visible", visible);
+      instances.set("hidden", hidden);
+      controller.sync("visible");
+      controller.sync("hidden");
+      vi.advanceTimersByTime(HISTORY_RELEASE_DWELL_MS - CACHED_VIEW_HISTORY_RELEASE_DWELL_MS);
+
+      cache();
+      vi.advanceTimersByTime(CACHED_VIEW_HISTORY_RELEASE_DWELL_MS - 1000);
+      reactivate();
+      vi.advanceTimersByTime(CACHED_VIEW_HISTORY_RELEASE_DWELL_MS);
+
+      expect(visible.historyReleased).toBeFalsy();
+      // Its ten minutes ran on through the cache, and it lapsed on screen.
+      expect(hidden.historyReleased).toBe(true);
+      expect(hidden.cachedHistoryOwed).toBeUndefined();
+      expect(onReleasedWhileCached).not.toHaveBeenCalled();
+    });
+
+    it("releases a hidden pane whose own dwell lapses while the view is cached", () => {
+      const managed = makeManaged();
+      instances.set("t1", managed);
+      controller.sync("t1");
+      vi.advanceTimersByTime(HISTORY_RELEASE_DWELL_MS - 1000);
+      cache();
+      vi.advanceTimersByTime(1000);
+
+      expect(managed.historyReleased).toBe(true);
+      expect(managed.cachedHistoryOwed).toBe("pending");
+    });
+
+    it.each(guards.filter(([label]) => label !== "an active view's window is hidden"))(
+      "keeps history while %s",
+      (_label, pin, setEnv) => {
+        const managed = makeManaged({ isVisible: true });
+        pin(managed);
+        setEnv();
+        instances.set("t1", managed);
+        cache();
+
+        vi.advanceTimersByTime(CACHED_VIEW_HISTORY_RELEASE_DWELL_MS * 3);
+        expect(managed.historyReleased).toBeFalsy();
+        expect(managed.terminal.options.scrollback).toBe(AGENT_CEILING);
+      }
+    );
+
+    it.each([
+      [
+        "the history is still being put back",
+        (m: ManagedTerminal) => (m.historyRefill = Promise.resolve()),
+      ],
+      [
+        "rows are reserved for its history",
+        (m: ManagedTerminal) =>
+          (m.historyBackfill = {} as NonNullable<ManagedTerminal["historyBackfill"]>),
+      ],
+    ])("keeps history while %s", (_label, pin) => {
+      const managed = makeManaged({ isVisible: true });
+      pin(managed);
+      instances.set("t1", managed);
+      cache();
+
+      vi.advanceTimersByTime(CACHED_VIEW_HISTORY_RELEASE_DWELL_MS * 3);
+      expect(managed.historyReleased).toBeFalsy();
+    });
+
+    it("looks again after another cached dwell once a transient guard clears", () => {
+      const managed = makeManaged({ isVisible: true });
+      vi.mocked(managed.terminal.hasSelection).mockReturnValue(true);
+      instances.set("t1", managed);
+      cache();
+      vi.advanceTimersByTime(CACHED_VIEW_HISTORY_RELEASE_DWELL_MS);
+      expect(managed.historyReleased).toBeFalsy();
+
+      vi.mocked(managed.terminal.hasSelection).mockReturnValue(false);
+      vi.advanceTimersByTime(CACHED_VIEW_HISTORY_RELEASE_DWELL_MS - 1);
+      expect(managed.historyReleased).toBeFalsy();
+      vi.advanceTimersByTime(1);
+      expect(managed.historyReleased).toBe(true);
+    });
+
+    it("stops looking once the session has exited", () => {
+      const managed = makeManaged({ isVisible: true, ptyExited: true });
+      instances.set("t1", managed);
+      cache();
+      vi.advanceTimersByTime(CACHED_VIEW_HISTORY_RELEASE_DWELL_MS);
+      expect(managed.historyReleased).toBeFalsy();
+      expect(managed.cachedReleaseTimer).toBeUndefined();
+    });
+
+    it("drops a cached dwell armed for an instance a restart replaced", () => {
+      const old = makeManaged({ isVisible: true });
+      instances.set("t1", old);
+      cache();
+      const replacement = makeManaged({ isVisible: true });
+      instances.set("t1", replacement);
+
+      vi.advanceTimersByTime(CACHED_VIEW_HISTORY_RELEASE_DWELL_MS);
+      expect(old.historyReleased).toBeFalsy();
+      expect(old.terminal.options.scrollback).toBe(AGENT_CEILING);
+      expect(replacement.historyReleased).toBeFalsy();
+      expect(onReleasedWhileCached).not.toHaveBeenCalled();
+    });
+
+    it("cancel stops a pending cached release", () => {
+      const managed = makeManaged({ isVisible: true });
+      instances.set("t1", managed);
+      cache();
+      controller.cancel(managed);
+      expect(managed.cachedReleaseTimer).toBeUndefined();
+      vi.advanceTimersByTime(CACHED_VIEW_HISTORY_RELEASE_DWELL_MS);
+      expect(managed.historyReleased).toBeFalsy();
+    });
+
+    it("puts the history back behind the screen once shown, never through the refill", async () => {
+      const managed = releaseCached("t1", makeManaged({ isVisible: true, isOpened: true }));
+
+      reactivate();
+      // Tier, focus and visibility edges all re-run the sync.
+      controller.sync("t1");
+      await vi.advanceTimersByTimeAsync(200);
+
+      expect(recoverBehindScreen).toHaveBeenCalledExactlyOnceWith("t1", managed);
+      expect(managed.cachedHistoryOwed).toBe("queued");
+      expect(fetchAndRestore).not.toHaveBeenCalled();
+      expect(managed.isInputLocked).toBeFalsy();
+      expect(renderSuspension.suspendXtermRender).not.toHaveBeenCalled();
+    });
+
+    it("keeps a pane hidden at reactivation at the floor until it is shown", async () => {
+      const managed = releaseCached("t1", makeManaged());
+
+      reactivate();
+      vi.advanceTimersByTime(HISTORY_RELEASE_DWELL_MS);
+      expect(recoverBehindScreen).not.toHaveBeenCalled();
+      expect(managed.terminal.options.scrollback).toBe(RELEASED_SCROLLBACK_LINES);
+
+      await reveal("t1");
+      expect(recoverBehindScreen).toHaveBeenCalledExactlyOnceWith("t1", managed);
+      expect(fetchAndRestore).not.toHaveBeenCalled();
+    });
+
+    it("gives the capacity back for the repaint, unless a pressure cap holds a hidden pane", () => {
+      const shown = releaseCached("shown", makeManaged({ isVisible: true }));
+      const hidden = releaseCached("hidden", makeManaged());
+      const capped = releaseCached("capped", makeManaged({ scrollbackPressureCapped: true }));
+      const cappedShown = releaseCached(
+        "cappedShown",
+        makeManaged({ isVisible: true, scrollbackPressureCapped: true })
+      );
+
+      for (const managed of [shown, hidden, capped, cappedShown]) {
+        controller.reclaimCapacity(managed);
+      }
+
+      for (const managed of [shown, hidden, cappedShown]) {
+        expect(managed.historyReleased).toBe(false);
+        expect(managed.terminal.options.scrollback).toBe(AGENT_CEILING);
+      }
+      // Its reveal lifts the cap; until then the rows behind a repainted
+      // screen could hold only the floor.
+      expect(capped.historyReleased).toBe(true);
+      expect(capped.terminal.options.scrollback).toBe(RELEASED_SCROLLBACK_LINES);
+    });
+
+    it("reads the history at once when a session released in cache exits", async () => {
+      const managed = releaseCached("t1", makeManaged({ isVisible: true }));
+
+      controller.noteExit("t1", EXIT_LINE);
+      await vi.advanceTimersByTimeAsync(200);
+      expect(fetchAndRestore).toHaveBeenCalledOnce();
+      expect(managed.cachedHistoryOwed).toBeUndefined();
+      expect(localWrites).toEqual([EXIT_LINE]);
+
+      reactivate();
+      await vi.advanceTimersByTimeAsync(200);
+      expect(recoverBehindScreen).not.toHaveBeenCalled();
+      expect(fetchAndRestore).toHaveBeenCalledOnce();
+    });
+
+    it("cuts a real agent-width xterm's history bytes by over 10x while it keeps parsing", async () => {
+      // xterm parses on a real timer, so only the dwell runs on the fake clock.
+      vi.useRealTimers();
+      const rows = 40;
+      const cols = 180;
+      const terminal = new Terminal({
+        cols,
+        rows,
+        scrollback: AGENT_CEILING,
+        allowProposedApi: true,
+      });
+      const write = (data: string) => new Promise<void>((resolve) => terminal.write(data, resolve));
+      const historyBytes = () =>
+        estimateTerminalBufferBytes(Math.max(0, terminal.buffer.normal.length - rows), cols);
+      try {
+        let payload = "";
+        for (let i = 0; i < AGENT_CEILING + rows; i++) payload += `line ${i}\r\n`;
+        await write(payload);
+        const before = historyBytes();
+
+        const managed = makeManaged({
+          isVisible: true,
+          terminal: Object.assign(terminal, { hasSelection: () => false }),
+        });
+        vi.useFakeTimers();
+        releaseCached("t1", managed);
+        vi.useRealTimers();
+
+        expect(historyBytes() * 10).toBeLessThan(before);
+        await write("after release\r\n");
+        expect(
+          terminal.buffer.normal
+            .getLine(terminal.buffer.normal.baseY + terminal.buffer.normal.cursorY - 1)
+            ?.translateToString(true)
+        ).toBe("after release");
+      } finally {
+        terminal.dispose();
+      }
+    });
   });
 });

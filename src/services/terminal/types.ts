@@ -485,6 +485,21 @@ export interface ManagedTerminal {
   // refill lands, so a failed one is retried on the next reveal.
   historyRefillPending?: boolean;
   historyRefill?: Promise<void>;
+  // The dwell of a pane whose project view is cached (#18368), beside the
+  // hidden-pane one so a quick switch back leaves that deadline alone.
+  cachedReleaseTimer?: ReturnType<typeof setTimeout>;
+  // Released while its project view was cached (#18368). Its history comes
+  // back behind a screen repaint, as a skipped pane's does, not through the
+  // refill: `pending` until the pane is shown again, `queued` once the repaint
+  // pass owes it, cleared when that pass puts the history back.
+  cachedHistoryOwed?: "pending" | "queued";
+  // Settles once a queued pane's screen has been repainted, so a search waits
+  // for the rows reserved behind it rather than running over the floor.
+  cachedHistoryScreen?: { settled: Promise<void>; settle: () => void };
+  // A skipped pane's screen repaint is reading its snapshot. The reset it ends
+  // with would replay over an exit's refill and marker, so an exit meanwhile
+  // holds both until the screen has landed.
+  screenRepaintPending?: boolean;
   // History rows reserved behind a skip repaint's screen, still to be filled
   // from the host mirror (#18366).
   historyBackfill?: HistoryBackfillJob;
@@ -522,6 +537,12 @@ export const SCROLLBACK_REDUCE_COOLDOWN_MS = 2000;
 // (#14220). Long enough that ordinary navigation between worktrees and tabs
 // never pays a restore.
 export const HISTORY_RELEASE_DWELL_MS = 10 * 60 * 1000;
+
+// How long a cached project view's panes keep their history (#18368). Nobody
+// can see them, and showing the project puts the history back behind the live
+// screen without holding typing or output, so this is far shorter. Long enough
+// that switching straight back pays nothing.
+export const CACHED_VIEW_HISTORY_RELEASE_DWELL_MS = 2 * 60 * 1000;
 
 // Capacity a released terminal keeps. Covers the `@terminal` token's 100-line
 // read while costing well under a megabyte at agent widths.

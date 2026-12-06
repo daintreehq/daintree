@@ -736,10 +736,12 @@ export class TerminalRestoreController {
    * lost output) is left to the full restore, which the caller runs next.
    * Resolves once the snapshot has parsed and the output held meanwhile has
    * been handed back to xterm, so a restore that follows finds the pane free.
+   * `onReset` runs just before the pane is reset for the snapshot.
    */
   async repaintScreen(
     id: string,
-    onParsed?: (snapshot: SerializedTerminalSnapshot) => void
+    onParsed?: (snapshot: SerializedTerminalSnapshot) => void,
+    onReset?: () => void
   ): Promise<ScreenRepaintOutcome> {
     const managed = this.deps.getInstance(id);
     let scrolledBack = false;
@@ -760,6 +762,7 @@ export class TerminalRestoreController {
             if (managed?.isOpened) {
               held = suspendXtermRender(managed.terminal, SKIP_SCREEN_PAINT_HOLD);
             }
+            onReset?.();
             return true;
           },
           onParsed,

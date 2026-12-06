@@ -272,6 +272,10 @@ class TerminalInstanceService {
    */
   private hiddenSkipRepaints = new Map<string, number>();
   private hiddenSkipRepaintRunning = false;
+  // While reactivation re-derives every pane, the panes it queues wait for
+  // its own pass, which takes visible ones first.
+  private reactivationSweep = false;
+  private cachedBufferReportScheduled = false;
   // A pass requested while one runs, run when it ends: the running pass may
   // already be past the pane the request was for.
   private hiddenSkipRepaintRerun: { includeExhausted: boolean } | null = null;
@@ -385,9 +389,12 @@ class TerminalInstanceService {
       getInstance: (id) => this.instances.get(id),
       fetchAndRestore: (id) => this.restoreController.fetchAndRestore(id),
       isViewObservable: isProjectViewObservable,
+      isViewCached: isProjectViewCached,
       isWorkerIngestEnabled: isPaintFabricWorkerIngestEnabled,
       applyInputLock: (managed) => this.applyInputLock(managed),
       writeLocal,
+      recoverBehindScreen: (id, managed) => this.queueCachedHistory(id, managed),
+      onReleasedWhileCached: () => this.scheduleCachedBufferReport(),
     });
 
     this.historyBackfill = new TerminalHistoryBackfillController({
@@ -617,6 +624,10 @@ class TerminalInstanceService {
     this.reportWhySlowDiagnostics(true);
     for (const [id, managed] of this.instances) {
       if (managed.isOpened) suspendXtermRender(managed.terminal);
+      // Starts the cached dwell (#18368). Not left to the demotion's tier
+      // callback: a pane already BACKGROUND, or a view cached in a hidden
+      // window, gets no tier change.
+      this.historyRelease.sync(id);
       if (managed.lastAppliedTier === TerminalRefreshTier.BACKGROUND) {
         // Already background here, so the policy would send nothing — but the
         // host keeps one cadence per terminal, and a sibling window showing
@@ -637,7 +648,87 @@ class TerminalInstanceService {
     for (const managed of this.instances.values()) {
       resumeXtermRender(managed.terminal);
     }
-    this.repaintHiddenSkips(true);
+    // Stops the cached dwell, and queues each pane on screen whose history
+    // was released while cached for this pass (#18368).
+    this.reactivationSweep = true;
+    try {
+      for (const id of this.instances.keys()) this.historyRelease.sync(id);
+    } finally {
+      this.reactivationSweep = false;
+    }
+    // After the rest of this edge: restoring tiers applies a resize deferred
+    // while cached, which a screen read already in flight would park instead,
+    // and the rows reserved behind that screen would then not fit.
+    queueMicrotask(() => {
+      if (!isProjectViewCached()) this.repaintHiddenSkips(true);
+    });
+  }
+
+  /**
+   * A pane whose history was released while this view was cached is shown
+   * again (#18368). It takes the skipped pane's path: its screen is repainted
+   * first, then the history fills rows reserved behind it, with nothing held.
+   */
+  private queueCachedHistory(id: string, managed: ManagedTerminal): void {
+    if (!managed.cachedHistoryScreen) {
+      let settle = (): void => {};
+      const settled = new Promise<void>((resolve) => {
+        settle = resolve;
+      });
+      managed.cachedHistoryScreen = { settled, settle };
+    }
+    // Shown again, it gets fresh attempts, even where a skip notice already
+    // spent them while it was hidden.
+    this.hiddenSkipRepaints.set(id, 0);
+    if (!this.reactivationSweep && !isProjectViewCached()) this.repaintHiddenSkips();
+  }
+
+  private settleCachedHistoryScreen(managed: ManagedTerminal): void {
+    const screen = managed.cachedHistoryScreen;
+    if (!screen) return;
+    managed.cachedHistoryScreen = undefined;
+    screen.settle();
+  }
+
+  // Only the attempt a search waits on lets it go: one that started before
+  // the pane was shown, or that a newer notice superseded, leaves the search
+  // for the attempt that repaints it next.
+  private settleAttemptScreen(
+    id: string,
+    managed: ManagedTerminal,
+    waiter: ManagedTerminal["cachedHistoryScreen"]
+  ): void {
+    if (!waiter || managed.cachedHistoryScreen !== waiter) return;
+    if (this.hiddenSkipRepaints.has(id) && !isProjectViewCached()) return;
+    this.settleCachedHistoryScreen(managed);
+  }
+
+  // The pane holds its history again, unless a newer notice owes it another
+  // repaint. One still released (hidden, or kept at the floor by a pressure
+  // cap) was repainted only to the floor and is owed the rest when shown.
+  private settleCachedHistory(id: string, managed: ManagedTerminal): void {
+    if (this.instances.get(id) !== managed || this.hiddenSkipRepaints.has(id)) return;
+    if (!managed.cachedHistoryOwed) return;
+    if (managed.historyReleased) {
+      managed.cachedHistoryOwed = "pending";
+      // Shown while it was repainted at the floor, its reveal found it queued.
+      this.historyRelease.sync(id);
+      return;
+    }
+    managed.cachedHistoryOwed = undefined;
+  }
+
+  // Main samples buffers only from active views, so a release in a cached
+  // view would otherwise leave its readout at the pre-release counts. The
+  // primary reports for every surface.
+  private scheduleCachedBufferReport(): void {
+    const primary = TerminalInstanceService.liveServices.values().next().value ?? this;
+    if (primary.cachedBufferReportScheduled) return;
+    primary.cachedBufferReportScheduled = true;
+    queueMicrotask(() => {
+      primary.cachedBufferReportScheduled = false;
+      primary.reportWhySlowDiagnostics(true);
+    });
   }
 
   /**
@@ -1568,7 +1659,20 @@ class TerminalInstanceService {
     // Keyed by the instance the attempt ran against, so a failure never
     // carries over to a pane recreated under the same id.
     const failed = new Map<string, { managed: ManagedTerminal; failures: number }>();
-    const historyOwed = new Map<string, { managed: ManagedTerminal; failures: number }>();
+    const historyOwed = new Map<
+      string,
+      {
+        managed: ManagedTerminal;
+        failures: number;
+        waiter: ManagedTerminal["cachedHistoryScreen"];
+      }
+    >();
+    // Searches still waiting for a history with no rows reserved behind its
+    // screen, released once that history has been tried.
+    const searchesWaiting = new Map<
+      string,
+      { managed: ManagedTerminal; waiter: ManagedTerminal["cachedHistoryScreen"] }
+    >();
     void (async () => {
       try {
         // Also takes ids marked while an earlier one restores.
@@ -1582,13 +1686,23 @@ class TerminalInstanceService {
           // would race; history release stays out of worker mode for the same
           // reason.
           if (managed && !this.workerIngestController.getIngest(id)?.shouldDivert()) {
+            const waiter = managed.cachedHistoryScreen;
             const outcome = await this.repaintSkippedScreen(id, managed);
+            // Reserved rows are in place for a search to wait on instead.
+            if (outcome !== "history-owed" || managed.historyBackfill) {
+              this.settleAttemptScreen(id, managed, waiter);
+            } else if (waiter) {
+              searchesWaiting.set(id, { managed, waiter });
+            }
             if (outcome === "failed") failed.set(id, { managed, failures: failures + 1 });
-            else if (outcome === "history-owed") historyOwed.set(id, { managed, failures });
+            else if (outcome === "history-owed") {
+              historyOwed.set(id, { managed, failures, waiter });
+            } else this.settleCachedHistory(id, managed);
           }
           next = isProjectViewCached() ? undefined : this.takeHiddenSkip(includeExhausted);
         }
-        for (const [id, { managed, failures }] of historyOwed) {
+        for (const [id, owed] of historyOwed) {
+          const { managed, failures, waiter } = owed;
           if (isProjectViewCached()) break;
           historyOwed.delete(id);
           // A fresh notice re-marked it: the next pass repaints it whole.
@@ -1600,13 +1714,25 @@ class TerminalInstanceService {
           }
           if (managed.historyBackfill) {
             const backfill = await this.historyBackfill.run(id, managed);
-            if (backfill === "filled") continue;
+            if (backfill === "filled") {
+              this.settleCachedHistory(id, managed);
+              continue;
+            }
             if (backfill === "cancelled") {
               if (isProjectViewCached()) {
-                historyOwed.set(id, { managed, failures });
+                historyOwed.set(id, owed);
                 break;
               }
-              // A fresh notice, an exit's own restore or a teardown took it over.
+              // A fresh notice, an exit's own restore or a teardown took it
+              // over. A remote reset took only the rows: history released in
+              // a cached view is still owed, and is tried again.
+              if (
+                managed.cachedHistoryOwed &&
+                !this.hiddenSkipRepaints.has(id) &&
+                this.instances.get(id) === managed
+              ) {
+                failed.set(id, { managed, failures: failures + 1 });
+              }
               continue;
             }
             if (this.hiddenSkipRepaints.has(id) || this.instances.get(id) !== managed) continue;
@@ -1628,15 +1754,23 @@ class TerminalInstanceService {
               error,
             });
           }
-          if (restored) continue;
+          searchesWaiting.delete(id);
+          this.settleAttemptScreen(id, managed, waiter);
+          if (restored) {
+            this.settleCachedHistory(id, managed);
+            continue;
+          }
           if (isProjectViewCached()) {
-            historyOwed.set(id, { managed, failures });
+            historyOwed.set(id, owed);
             break;
           }
           failed.set(id, { managed, failures: failures + 1 });
         }
       } finally {
         this.hiddenSkipRepaintRunning = false;
+        for (const [id, { managed, waiter }] of searchesWaiting) {
+          this.settleAttemptScreen(id, managed, waiter);
+        }
         // Recached before its history landed: the screen is current, and the
         // next activation owes the rest.
         for (const [id, { managed, failures }] of historyOwed) {
@@ -1687,15 +1821,36 @@ class TerminalInstanceService {
     // restore keeps their distance from the bottom.
     // History read for an earlier screen has no place behind the next one.
     this.historyBackfill.release(managed);
+    // Released while cached and shown again: the rows reserved behind the new
+    // screen, or a full restore, need the capacity the release took (#18368).
+    // A pane still hidden is repainted at the floor and owed the rest.
+    if (managed.cachedHistoryOwed === "queued") this.historyRelease.reclaimCapacity(managed);
     if (managed.isUserScrolledBack) return "history-owed";
+    const exitedBefore = managed.ptyExited === true;
+    let overExitLine = false;
+    let outcome: ScreenRepaintOutcome = "failed";
+    managed.screenRepaintPending = true;
     try {
-      return await this.restoreController.repaintScreen(id, (snapshot) =>
-        this.historyBackfill.reserve(managed, snapshot)
+      outcome = await this.restoreController.repaintScreen(
+        id,
+        (snapshot) => this.historyBackfill.reserve(managed, snapshot),
+        () => {
+          overExitLine = managed.exitLineShown === true;
+        }
       );
     } catch (error) {
       logWarn(`[TerminalInstanceService] ${id}: repaint after hidden-view skip threw`, { error });
-      return "failed";
+    } finally {
+      managed.screenRepaintPending = undefined;
     }
+    if (managed.ptyExited && this.instances.get(id) === managed) {
+      // An exit during the read held its refill and marker for the screen.
+      // One before it had its marker reset away: it goes back after the
+      // session's last output, which has replayed by now.
+      if (!exitedBefore) this.historyRelease.finishExit(id, managed);
+      else if (overExitLine && outcome !== "failed") this.historyRelease.restoreExitLine(managed);
+    }
+    return outcome;
   }
 
   private scheduleHiddenSkipRetry(): void {
@@ -2039,6 +2194,21 @@ class TerminalInstanceService {
   async ensureSearchAddon(id: string): Promise<ManagedTerminal["searchAddon"]> {
     const managed = this.instances.get(id);
     if (!managed) return null;
+    const cachedHistory = managed.cachedHistoryScreen;
+    if (cachedHistory) {
+      // Released while cached and waiting on the repaint that reserves rows
+      // for its whole history (#18368). Until then it holds only the floor,
+      // or rows an earlier repaint reserved at the floor.
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      await Promise.race([
+        cachedHistory.settled,
+        new Promise<void>((resolve) => {
+          timer = setTimeout(resolve, SEARCH_BACKFILL_WAIT_MS);
+        }),
+      ]);
+      clearTimeout(timer);
+      if (this.instances.get(id) !== managed) return null;
+    }
     if (managed.historyBackfill) {
       // A search over rows still reserved behind the screen would miss what
       // they are about to hold (#18366).
@@ -3910,6 +4080,7 @@ class TerminalInstanceService {
     this.restoreController.destroy(id);
     this.historyRelease.cancel(managed);
     this.historyBackfill.cancel(managed);
+    this.settleCachedHistoryScreen(managed);
     this.burstController.destroy(id);
     this.writeController.forget(id);
     this.recoveryNotices.cancel(id);
