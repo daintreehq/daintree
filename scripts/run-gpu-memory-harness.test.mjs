@@ -26,19 +26,25 @@ describe("launch contract", () => {
   });
 
   it("never turns the GPU off: the GPU process is what it measures", () => {
-    const args = harnessArgs(parseArgs(["--scale=1"]).options);
-    expect(args).not.toContain("--disable-gpu");
-    expect(args).toContain("--force-device-scale-factor=1");
+    for (const argv of [[], ["--scale=1"]]) {
+      const args = harnessArgs(parseArgs(argv).options);
+      expect(args.some((arg) => arg.startsWith("--disable-gpu"))).toBe(false);
+    }
+    expect(harnessArgs(parseArgs(["--scale=1"]).options)).toContain(
+      "--force-device-scale-factor=1"
+    );
+    expect(parseArgs(["--chromium-arg=--disable-gpu"]).errors).toBeDefined();
   });
 
-  it("builds a config the app accepts", () => {
+  it("builds a config the app accepts, carrying the options through", () => {
     for (const argv of [[], ["--cached=0", "--terminals=0"], ["--evict", "--memory-infra"]]) {
       const parsed = parseArgs(argv);
       expect(parsed.errors).toBeUndefined();
-      expect(
-        parseGpuMemoryHarnessConfig(JSON.stringify(cellConfig(parsed.options)))
-      ).toHaveProperty("config");
+      const sent = cellConfig(parsed.options);
+      expect(parseGpuMemoryHarnessConfig(JSON.stringify(sent))).toEqual({ config: sent });
     }
+    const config = cellConfig(parseArgs(["--evict", "--memory-infra"]).options);
+    expect(config.evict && config.memoryInfra).toBe(true);
   });
 });
 
@@ -55,6 +61,9 @@ describe("parseArgs", () => {
       "--runs=3",
       "--label=aa",
       "--chromium-arg=--enable-logging",
+      "--memory-infra",
+      "--trace-dir=traces",
+      "--json=out.json",
     ]);
     expect(options).toMatchObject({
       cached: 2,
@@ -68,7 +77,10 @@ describe("parseArgs", () => {
       runs: 3,
       label: "aa",
       chromiumArgs: ["--enable-logging"],
+      memoryInfra: true,
     });
+    expect(options.traceDir).toMatch(/traces$/);
+    expect(options.json).toMatch(/out\.json$/);
     expect(cellName(options)).toBe("aa-k2-t0-2400x1400-dpr1");
     expect(cellConfig(options).dwellMs).toEqual([10_000, 60_000]);
   });
@@ -82,6 +94,10 @@ describe("parseArgs", () => {
       "--evict=false",
       "--runs=0",
       "--chromium-arg=enable-logging",
+      "--chromium-arg=--",
+      "--chromium-arg=--user-data-dir=/tmp/x",
+      "--label=a b",
+      "--readings=0",
       "--nope",
     ]) {
       expect(parseArgs([arg]).errors, arg).toBeDefined();
@@ -108,26 +124,31 @@ describe("judgeRun", () => {
       judgeRun({ code: 1, output, timedOut: false }, { valid: false, failures: ["a", "b"] })
     ).toBe("a; b");
     expect(judgeRun({ code: 1, signal: null, output, timedOut: false }, ok)).toMatch(/code 1/);
+    expect(judgeRun({ code: 0, signal: null, output: "", timedOut: false }, ok)).toBe(
+      "no COMPLETE marker"
+    );
+    const failed = `${output}\n[GPU-MEMORY-HARNESS] FAILED x`;
+    expect(judgeRun({ code: 0, signal: null, output: failed, timedOut: false }, ok)).toBe(
+      "harness reported a failure"
+    );
   });
 });
 
 describe("summariseRuns", () => {
   it("aggregates each sample label across runs", () => {
-    const run = (mb) => ({
-      samples: [
-        {
-          label: "cached@35s",
-          gpu: {
-            footprintMb: mb,
-            iosurfaceDirtyMb: mb / 2,
-            iosurfaceRegions: 10,
-            vmmap: { IOSurface: { residentMb: mb / 2 } },
-          },
-        },
-      ],
+    const sample = (label, mb) => ({
+      label,
+      gpu: {
+        footprintMb: mb,
+        iosurfaceDirtyMb: mb / 2,
+        iosurfaceRegions: 10,
+        vmmap: { IOSurface: { residentMb: mb / 2 } },
+      },
     });
+    const run = (mb) => ({ samples: [sample("cached@35s", mb), sample("evicted", mb / 10)] });
     const summary = summariseRuns([run(100), run(300), run(200)]);
     expect(summary["cached@35s"].footprintMb).toEqual({ n: 3, min: 100, median: 200, max: 300 });
     expect(summary["cached@35s"].vmmapIOSurfaceResidentMb.median).toBe(100);
+    expect(summary.evicted.footprintMb).toEqual({ n: 3, min: 10, median: 20, max: 30 });
   });
 });

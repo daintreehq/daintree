@@ -19,7 +19,7 @@
       "rasterization": "enabled"
     }
   },
-  "note": "Playwright-free: the app runs in its background-window mode (mapped, opacity 0, never activated or focused), so cached views are genuinely hidden (every cached view reported document.visibilityState \"hidden\"). iosurfaceMb is the dirty size of the IOSurface category in `footprint` (equal to vmmap resident). sharedImagesMb is Chromium MemoryInfra: the GPU process's shared images grouped by debug label, attributed to the client renderer named in the label; these are virtual sizes and include VizBufferQueue buffers that are mostly not resident. Per-view cost = (iosurface at cached@35s - iosurface after eviction) / K.",
+  "note": "Playwright-free: the app runs in its background-window mode (mapped, opacity 0, never activated or focused), so cached views are genuinely hidden (every cached view reported document.visibilityState \"hidden\"). iosurfaceMb is the dirty size of the IOSurface category in `footprint`; vmmapIOSurfaceResidentMb is a separate vmmap reading taken after it, within 3% of it. sharedImagesMb is Chromium MemoryInfra: the GPU process's shared images grouped by debug label, attributed to the client renderer named in the label; these are allocation sizes, not resident sizes. Memory values are MiB (bytes / 1024^2). Per-view cost = (iosurface at cached@35s - iosurface after eviction) / K.",
   "config": {
     "contentWidth": 1600,
     "contentHeight": 1000,
@@ -45,7 +45,9 @@
             "iosurfaceRegions": 42,
             "vmmapIOSurfaceResidentMb": 130.5,
             "unmappedGraphicsMb": 58.3,
-            "sharedImagesMb": null
+            "efficiencyFreeze": false,
+            "sharedImagesMb": null,
+            "views": []
           },
           "cached@5s": {
             "gpuFootprintMb": 829,
@@ -53,6 +55,7 @@
             "iosurfaceRegions": 55,
             "vmmapIOSurfaceResidentMb": 222.7,
             "unmappedGraphicsMb": 528.5,
+            "efficiencyFreeze": false,
             "sharedImagesMb": {
               "active:GpuRasterTile": {
                 "count": 20,
@@ -82,7 +85,18 @@
                 "count": 1,
                 "mb": 0.0
               }
-            }
+            },
+            "views": [
+              {
+                "project": 1,
+                "state": "active",
+                "pid": 37119,
+                "visibilityState": "visible",
+                "xtermCount": 4,
+                "webglCanvases": 8,
+                "devicePixelRatio": 2
+              }
+            ]
           },
           "cached@35s": {
             "gpuFootprintMb": 827.5,
@@ -90,6 +104,7 @@
             "iosurfaceRegions": 55,
             "vmmapIOSurfaceResidentMb": 222.7,
             "unmappedGraphicsMb": 528.5,
+            "efficiencyFreeze": false,
             "sharedImagesMb": {
               "active:GpuRasterTile": {
                 "count": 20,
@@ -119,7 +134,18 @@
                 "count": 1,
                 "mb": 0.0
               }
-            }
+            },
+            "views": [
+              {
+                "project": 1,
+                "state": "active",
+                "pid": 37119,
+                "visibilityState": "visible",
+                "xtermCount": 4,
+                "webglCanvases": 8,
+                "devicePixelRatio": 2
+              }
+            ]
           }
         }
       ]
@@ -139,7 +165,9 @@
             "iosurfaceRegions": 41,
             "vmmapIOSurfaceResidentMb": 130.3,
             "unmappedGraphicsMb": 57.1,
-            "sharedImagesMb": null
+            "efficiencyFreeze": false,
+            "sharedImagesMb": null,
+            "views": []
           },
           "cached@5s": {
             "gpuFootprintMb": 952.1,
@@ -147,6 +175,7 @@
             "iosurfaceRegions": 86,
             "vmmapIOSurfaceResidentMb": 336.3,
             "unmappedGraphicsMb": 528.4,
+            "efficiencyFreeze": false,
             "sharedImagesMb": {
               "browser:VizBufferQueue": {
                 "count": 6,
@@ -192,7 +221,27 @@
                 "count": 1,
                 "mb": 0.0
               }
-            }
+            },
+            "views": [
+              {
+                "project": 1,
+                "state": "active",
+                "pid": 52552,
+                "visibilityState": "visible",
+                "xtermCount": 4,
+                "webglCanvases": 8,
+                "devicePixelRatio": 2
+              },
+              {
+                "project": 2,
+                "state": "cached",
+                "pid": 51006,
+                "visibilityState": "hidden",
+                "xtermCount": 4,
+                "webglCanvases": 8,
+                "devicePixelRatio": 2
+              }
+            ]
           },
           "cached@35s": {
             "gpuFootprintMb": 914.2,
@@ -200,6 +249,7 @@
             "iosurfaceRegions": 81,
             "vmmapIOSurfaceResidentMb": 322,
             "unmappedGraphicsMb": 511,
+            "efficiencyFreeze": false,
             "sharedImagesMb": {
               "browser:VizBufferQueue": {
                 "count": 6,
@@ -241,7 +291,27 @@
                 "count": 1,
                 "mb": 0.0
               }
-            }
+            },
+            "views": [
+              {
+                "project": 1,
+                "state": "active",
+                "pid": 52552,
+                "visibilityState": "visible",
+                "xtermCount": 4,
+                "webglCanvases": 8,
+                "devicePixelRatio": 2
+              },
+              {
+                "project": 2,
+                "state": "cached",
+                "pid": 51006,
+                "visibilityState": "hidden",
+                "xtermCount": 4,
+                "webglCanvases": 0,
+                "devicePixelRatio": 2
+              }
+            ]
           },
           "evicted": {
             "gpuFootprintMb": 771.5,
@@ -249,6 +319,7 @@
             "iosurfaceRegions": 52,
             "vmmapIOSurfaceResidentMb": 210,
             "unmappedGraphicsMb": 506.9,
+            "efficiencyFreeze": false,
             "sharedImagesMb": {
               "active:GpuRasterTile": {
                 "count": 19,
@@ -278,7 +349,27 @@
                 "count": 1,
                 "mb": 0.0
               }
-            }
+            },
+            "views": [
+              {
+                "project": 1,
+                "state": "active",
+                "pid": 52552,
+                "visibilityState": "visible",
+                "xtermCount": 4,
+                "webglCanvases": 8,
+                "devicePixelRatio": 2
+              },
+              {
+                "project": 2,
+                "state": "none",
+                "pid": null,
+                "visibilityState": null,
+                "xtermCount": null,
+                "webglCanvases": null,
+                "devicePixelRatio": null
+              }
+            ]
           }
         }
       ]
@@ -298,7 +389,9 @@
             "iosurfaceRegions": 39,
             "vmmapIOSurfaceResidentMb": 130.2,
             "unmappedGraphicsMb": 58.3,
-            "sharedImagesMb": null
+            "efficiencyFreeze": false,
+            "sharedImagesMb": null,
+            "views": []
           },
           "cached@5s": {
             "gpuFootprintMb": 1080.4,
@@ -306,6 +399,7 @@
             "iosurfaceRegions": 120,
             "vmmapIOSurfaceResidentMb": 456.6,
             "unmappedGraphicsMb": 528.4,
+            "efficiencyFreeze": false,
             "sharedImagesMb": {
               "browser:VizBufferQueue": {
                 "count": 9,
@@ -351,7 +445,36 @@
                 "count": 2,
                 "mb": 0.0
               }
-            }
+            },
+            "views": [
+              {
+                "project": 1,
+                "state": "active",
+                "pid": 72100,
+                "visibilityState": "visible",
+                "xtermCount": 4,
+                "webglCanvases": 8,
+                "devicePixelRatio": 2
+              },
+              {
+                "project": 2,
+                "state": "cached",
+                "pid": 70419,
+                "visibilityState": "hidden",
+                "xtermCount": 4,
+                "webglCanvases": 8,
+                "devicePixelRatio": 2
+              },
+              {
+                "project": 3,
+                "state": "cached",
+                "pid": 68902,
+                "visibilityState": "hidden",
+                "xtermCount": 4,
+                "webglCanvases": 8,
+                "devicePixelRatio": 2
+              }
+            ]
           },
           "cached@35s": {
             "gpuFootprintMb": 1039.5,
@@ -359,7 +482,37 @@
             "iosurfaceRegions": 110,
             "vmmapIOSurfaceResidentMb": 427.6,
             "unmappedGraphicsMb": 527,
-            "sharedImagesMb": null
+            "efficiencyFreeze": false,
+            "sharedImagesMb": null,
+            "views": [
+              {
+                "project": 1,
+                "state": "active",
+                "pid": 72100,
+                "visibilityState": "visible",
+                "xtermCount": 4,
+                "webglCanvases": 8,
+                "devicePixelRatio": 2
+              },
+              {
+                "project": 2,
+                "state": "cached",
+                "pid": 70419,
+                "visibilityState": "hidden",
+                "xtermCount": 4,
+                "webglCanvases": 0,
+                "devicePixelRatio": 2
+              },
+              {
+                "project": 3,
+                "state": "cached",
+                "pid": 68902,
+                "visibilityState": "hidden",
+                "xtermCount": 4,
+                "webglCanvases": 0,
+                "devicePixelRatio": 2
+              }
+            ]
           },
           "evicted": {
             "gpuFootprintMb": 781.4,
@@ -367,6 +520,7 @@
             "iosurfaceRegions": 47,
             "vmmapIOSurfaceResidentMb": 208.2,
             "unmappedGraphicsMb": 501.8,
+            "efficiencyFreeze": false,
             "sharedImagesMb": {
               "active:GpuRasterTile": {
                 "count": 19,
@@ -396,7 +550,36 @@
                 "count": 1,
                 "mb": 0.0
               }
-            }
+            },
+            "views": [
+              {
+                "project": 1,
+                "state": "active",
+                "pid": 72100,
+                "visibilityState": "visible",
+                "xtermCount": 4,
+                "webglCanvases": 8,
+                "devicePixelRatio": 2
+              },
+              {
+                "project": 2,
+                "state": "none",
+                "pid": null,
+                "visibilityState": null,
+                "xtermCount": null,
+                "webglCanvases": null,
+                "devicePixelRatio": null
+              },
+              {
+                "project": 3,
+                "state": "none",
+                "pid": null,
+                "visibilityState": null,
+                "xtermCount": null,
+                "webglCanvases": null,
+                "devicePixelRatio": null
+              }
+            ]
           }
         }
       ]
@@ -416,7 +599,9 @@
             "iosurfaceRegions": 46,
             "vmmapIOSurfaceResidentMb": 130.5,
             "unmappedGraphicsMb": 57.6,
-            "sharedImagesMb": null
+            "efficiencyFreeze": false,
+            "sharedImagesMb": null,
+            "views": []
           },
           "cached@5s": {
             "gpuFootprintMb": 1083.3,
@@ -424,6 +609,7 @@
             "iosurfaceRegions": 129,
             "vmmapIOSurfaceResidentMb": 456.4,
             "unmappedGraphicsMb": 528.8,
+            "efficiencyFreeze": false,
             "sharedImagesMb": {
               "browser:VizBufferQueue": {
                 "count": 9,
@@ -469,7 +655,36 @@
                 "count": 2,
                 "mb": 0.0
               }
-            }
+            },
+            "views": [
+              {
+                "project": 1,
+                "state": "active",
+                "pid": 20316,
+                "visibilityState": "visible",
+                "xtermCount": 4,
+                "webglCanvases": 8,
+                "devicePixelRatio": 2
+              },
+              {
+                "project": 2,
+                "state": "cached",
+                "pid": 18664,
+                "visibilityState": "hidden",
+                "xtermCount": 4,
+                "webglCanvases": 8,
+                "devicePixelRatio": 2
+              },
+              {
+                "project": 3,
+                "state": "cached",
+                "pid": 16886,
+                "visibilityState": "hidden",
+                "xtermCount": 4,
+                "webglCanvases": 8,
+                "devicePixelRatio": 2
+              }
+            ]
           },
           "cached@35s": {
             "gpuFootprintMb": 1043.8,
@@ -477,6 +692,7 @@
             "iosurfaceRegions": 118,
             "vmmapIOSurfaceResidentMb": 426.4,
             "unmappedGraphicsMb": 535.5,
+            "efficiencyFreeze": false,
             "sharedImagesMb": {
               "browser:VizBufferQueue": {
                 "count": 9,
@@ -518,7 +734,36 @@
                 "count": 1,
                 "mb": 0.0
               }
-            }
+            },
+            "views": [
+              {
+                "project": 1,
+                "state": "active",
+                "pid": 20316,
+                "visibilityState": "visible",
+                "xtermCount": 4,
+                "webglCanvases": 8,
+                "devicePixelRatio": 2
+              },
+              {
+                "project": 2,
+                "state": "cached",
+                "pid": 18664,
+                "visibilityState": "hidden",
+                "xtermCount": 4,
+                "webglCanvases": 0,
+                "devicePixelRatio": 2
+              },
+              {
+                "project": 3,
+                "state": "cached",
+                "pid": 16886,
+                "visibilityState": "hidden",
+                "xtermCount": 4,
+                "webglCanvases": 0,
+                "devicePixelRatio": 2
+              }
+            ]
           },
           "evicted": {
             "gpuFootprintMb": 781.3,
@@ -526,6 +771,7 @@
             "iosurfaceRegions": 57,
             "vmmapIOSurfaceResidentMb": 207,
             "unmappedGraphicsMb": 501.9,
+            "efficiencyFreeze": false,
             "sharedImagesMb": {
               "active:GpuRasterTile": {
                 "count": 19,
@@ -555,7 +801,36 @@
                 "count": 1,
                 "mb": 0.0
               }
-            }
+            },
+            "views": [
+              {
+                "project": 1,
+                "state": "active",
+                "pid": 20316,
+                "visibilityState": "visible",
+                "xtermCount": 4,
+                "webglCanvases": 8,
+                "devicePixelRatio": 2
+              },
+              {
+                "project": 2,
+                "state": "none",
+                "pid": null,
+                "visibilityState": null,
+                "xtermCount": null,
+                "webglCanvases": null,
+                "devicePixelRatio": null
+              },
+              {
+                "project": 3,
+                "state": "none",
+                "pid": null,
+                "visibilityState": null,
+                "xtermCount": null,
+                "webglCanvases": null,
+                "devicePixelRatio": null
+              }
+            ]
           }
         }
       ]
@@ -575,7 +850,9 @@
             "iosurfaceRegions": 45,
             "vmmapIOSurfaceResidentMb": 130.5,
             "unmappedGraphicsMb": 58.3,
-            "sharedImagesMb": null
+            "efficiencyFreeze": false,
+            "sharedImagesMb": null,
+            "views": []
           },
           "cached@5s": {
             "gpuFootprintMb": 1088.8,
@@ -583,6 +860,7 @@
             "iosurfaceRegions": 125,
             "vmmapIOSurfaceResidentMb": 463.8,
             "unmappedGraphicsMb": 529.2,
+            "efficiencyFreeze": false,
             "sharedImagesMb": {
               "browser:VizBufferQueue": {
                 "count": 9,
@@ -628,7 +906,36 @@
                 "count": 2,
                 "mb": 0.0
               }
-            }
+            },
+            "views": [
+              {
+                "project": 1,
+                "state": "active",
+                "pid": 75307,
+                "visibilityState": "visible",
+                "xtermCount": 4,
+                "webglCanvases": 8,
+                "devicePixelRatio": 2
+              },
+              {
+                "project": 2,
+                "state": "cached",
+                "pid": 73775,
+                "visibilityState": "hidden",
+                "xtermCount": 4,
+                "webglCanvases": 8,
+                "devicePixelRatio": 2
+              },
+              {
+                "project": 3,
+                "state": "cached",
+                "pid": 72535,
+                "visibilityState": "hidden",
+                "xtermCount": 4,
+                "webglCanvases": 8,
+                "devicePixelRatio": 2
+              }
+            ]
           },
           "cached@35s": {
             "gpuFootprintMb": 1042.7,
@@ -636,6 +943,7 @@
             "iosurfaceRegions": 113,
             "vmmapIOSurfaceResidentMb": 432.9,
             "unmappedGraphicsMb": 527.3,
+            "efficiencyFreeze": false,
             "sharedImagesMb": {
               "browser:VizBufferQueue": {
                 "count": 9,
@@ -677,7 +985,36 @@
                 "count": 1,
                 "mb": 0.0
               }
-            }
+            },
+            "views": [
+              {
+                "project": 1,
+                "state": "active",
+                "pid": 75307,
+                "visibilityState": "visible",
+                "xtermCount": 4,
+                "webglCanvases": 8,
+                "devicePixelRatio": 2
+              },
+              {
+                "project": 2,
+                "state": "cached",
+                "pid": 73775,
+                "visibilityState": "hidden",
+                "xtermCount": 4,
+                "webglCanvases": 0,
+                "devicePixelRatio": 2
+              },
+              {
+                "project": 3,
+                "state": "cached",
+                "pid": 72535,
+                "visibilityState": "hidden",
+                "xtermCount": 4,
+                "webglCanvases": 0,
+                "devicePixelRatio": 2
+              }
+            ]
           },
           "evicted": {
             "gpuFootprintMb": 787.9,
@@ -685,6 +1022,7 @@
             "iosurfaceRegions": 50,
             "vmmapIOSurfaceResidentMb": 213.5,
             "unmappedGraphicsMb": 502,
+            "efficiencyFreeze": false,
             "sharedImagesMb": {
               "active:GpuRasterTile": {
                 "count": 19,
@@ -714,7 +1052,36 @@
                 "count": 1,
                 "mb": 0.0
               }
-            }
+            },
+            "views": [
+              {
+                "project": 1,
+                "state": "active",
+                "pid": 75307,
+                "visibilityState": "visible",
+                "xtermCount": 4,
+                "webglCanvases": 8,
+                "devicePixelRatio": 2
+              },
+              {
+                "project": 2,
+                "state": "none",
+                "pid": null,
+                "visibilityState": null,
+                "xtermCount": null,
+                "webglCanvases": null,
+                "devicePixelRatio": null
+              },
+              {
+                "project": 3,
+                "state": "none",
+                "pid": null,
+                "visibilityState": null,
+                "xtermCount": null,
+                "webglCanvases": null,
+                "devicePixelRatio": null
+              }
+            ]
           }
         }
       ]
@@ -734,7 +1101,9 @@
             "iosurfaceRegions": 39,
             "vmmapIOSurfaceResidentMb": 130.3,
             "unmappedGraphicsMb": 57.6,
-            "sharedImagesMb": null
+            "efficiencyFreeze": false,
+            "sharedImagesMb": null,
+            "views": []
           },
           "cached@5s": {
             "gpuFootprintMb": 1312.8,
@@ -742,6 +1111,7 @@
             "iosurfaceRegions": 187,
             "vmmapIOSurfaceResidentMb": 676.1,
             "unmappedGraphicsMb": 528.4,
+            "efficiencyFreeze": false,
             "sharedImagesMb": {
               "browser:VizBufferQueue": {
                 "count": 15,
@@ -787,7 +1157,54 @@
                 "count": 1,
                 "mb": 0.0
               }
-            }
+            },
+            "views": [
+              {
+                "project": 1,
+                "state": "active",
+                "pid": 96899,
+                "visibilityState": "visible",
+                "xtermCount": 4,
+                "webglCanvases": 8,
+                "devicePixelRatio": 2
+              },
+              {
+                "project": 2,
+                "state": "cached",
+                "pid": 94798,
+                "visibilityState": "hidden",
+                "xtermCount": 4,
+                "webglCanvases": 8,
+                "devicePixelRatio": 2
+              },
+              {
+                "project": 3,
+                "state": "cached",
+                "pid": 93276,
+                "visibilityState": "hidden",
+                "xtermCount": 4,
+                "webglCanvases": 8,
+                "devicePixelRatio": 2
+              },
+              {
+                "project": 4,
+                "state": "cached",
+                "pid": 91538,
+                "visibilityState": "hidden",
+                "xtermCount": 4,
+                "webglCanvases": 8,
+                "devicePixelRatio": 2
+              },
+              {
+                "project": 5,
+                "state": "cached",
+                "pid": 90187,
+                "visibilityState": "hidden",
+                "xtermCount": 4,
+                "webglCanvases": 0,
+                "devicePixelRatio": 2
+              }
+            ]
           },
           "cached@35s": {
             "gpuFootprintMb": 1255,
@@ -795,6 +1212,7 @@
             "iosurfaceRegions": 175,
             "vmmapIOSurfaceResidentMb": 645.1,
             "unmappedGraphicsMb": 535.3,
+            "efficiencyFreeze": false,
             "sharedImagesMb": {
               "browser:VizBufferQueue": {
                 "count": 15,
@@ -836,7 +1254,54 @@
                 "count": 1,
                 "mb": 0.0
               }
-            }
+            },
+            "views": [
+              {
+                "project": 1,
+                "state": "active",
+                "pid": 96899,
+                "visibilityState": "visible",
+                "xtermCount": 4,
+                "webglCanvases": 8,
+                "devicePixelRatio": 2
+              },
+              {
+                "project": 2,
+                "state": "cached",
+                "pid": 94798,
+                "visibilityState": "hidden",
+                "xtermCount": 4,
+                "webglCanvases": 0,
+                "devicePixelRatio": 2
+              },
+              {
+                "project": 3,
+                "state": "cached",
+                "pid": 93276,
+                "visibilityState": "hidden",
+                "xtermCount": 4,
+                "webglCanvases": 0,
+                "devicePixelRatio": 2
+              },
+              {
+                "project": 4,
+                "state": "cached",
+                "pid": 91538,
+                "visibilityState": "hidden",
+                "xtermCount": 4,
+                "webglCanvases": 0,
+                "devicePixelRatio": 2
+              },
+              {
+                "project": 5,
+                "state": "cached",
+                "pid": 90187,
+                "visibilityState": "hidden",
+                "xtermCount": 4,
+                "webglCanvases": 0,
+                "devicePixelRatio": 2
+              }
+            ]
           },
           "evicted": {
             "gpuFootprintMb": 789.6,
@@ -844,6 +1309,7 @@
             "iosurfaceRegions": 50,
             "vmmapIOSurfaceResidentMb": 207,
             "unmappedGraphicsMb": 501.8,
+            "efficiencyFreeze": false,
             "sharedImagesMb": {
               "active:GpuRasterTile": {
                 "count": 19,
@@ -873,7 +1339,54 @@
                 "count": 1,
                 "mb": 0.0
               }
-            }
+            },
+            "views": [
+              {
+                "project": 1,
+                "state": "active",
+                "pid": 96899,
+                "visibilityState": "visible",
+                "xtermCount": 4,
+                "webglCanvases": 8,
+                "devicePixelRatio": 2
+              },
+              {
+                "project": 2,
+                "state": "none",
+                "pid": null,
+                "visibilityState": null,
+                "xtermCount": null,
+                "webglCanvases": null,
+                "devicePixelRatio": null
+              },
+              {
+                "project": 3,
+                "state": "none",
+                "pid": null,
+                "visibilityState": null,
+                "xtermCount": null,
+                "webglCanvases": null,
+                "devicePixelRatio": null
+              },
+              {
+                "project": 4,
+                "state": "none",
+                "pid": null,
+                "visibilityState": null,
+                "xtermCount": null,
+                "webglCanvases": null,
+                "devicePixelRatio": null
+              },
+              {
+                "project": 5,
+                "state": "none",
+                "pid": null,
+                "visibilityState": null,
+                "xtermCount": null,
+                "webglCanvases": null,
+                "devicePixelRatio": null
+              }
+            ]
           }
         },
         {
@@ -883,7 +1396,9 @@
             "iosurfaceRegions": 39,
             "vmmapIOSurfaceResidentMb": 130.3,
             "unmappedGraphicsMb": 57.1,
-            "sharedImagesMb": null
+            "efficiencyFreeze": false,
+            "sharedImagesMb": null,
+            "views": []
           },
           "cached@5s": {
             "gpuFootprintMb": 1329.3,
@@ -891,7 +1406,55 @@
             "iosurfaceRegions": 185,
             "vmmapIOSurfaceResidentMb": 700.9,
             "unmappedGraphicsMb": 527.2,
-            "sharedImagesMb": null
+            "efficiencyFreeze": false,
+            "sharedImagesMb": null,
+            "views": [
+              {
+                "project": 1,
+                "state": "active",
+                "pid": 25419,
+                "visibilityState": "visible",
+                "xtermCount": 4,
+                "webglCanvases": 8,
+                "devicePixelRatio": 2
+              },
+              {
+                "project": 2,
+                "state": "cached",
+                "pid": 23691,
+                "visibilityState": "hidden",
+                "xtermCount": 4,
+                "webglCanvases": 8,
+                "devicePixelRatio": 2
+              },
+              {
+                "project": 3,
+                "state": "cached",
+                "pid": 22261,
+                "visibilityState": null,
+                "xtermCount": null,
+                "webglCanvases": null,
+                "devicePixelRatio": null
+              },
+              {
+                "project": 4,
+                "state": "cached",
+                "pid": 20614,
+                "visibilityState": "hidden",
+                "xtermCount": 4,
+                "webglCanvases": 0,
+                "devicePixelRatio": 2
+              },
+              {
+                "project": 5,
+                "state": "cached",
+                "pid": 18885,
+                "visibilityState": null,
+                "xtermCount": null,
+                "webglCanvases": null,
+                "devicePixelRatio": null
+              }
+            ]
           },
           "cached@35s": {
             "gpuFootprintMb": 1292.8,
@@ -899,6 +1462,7 @@
             "iosurfaceRegions": 178,
             "vmmapIOSurfaceResidentMb": 678.8,
             "unmappedGraphicsMb": 527.2,
+            "efficiencyFreeze": false,
             "sharedImagesMb": {
               "browser:VizBufferQueue": {
                 "count": 15,
@@ -940,7 +1504,54 @@
                 "count": 1,
                 "mb": 0.0
               }
-            }
+            },
+            "views": [
+              {
+                "project": 1,
+                "state": "active",
+                "pid": 25419,
+                "visibilityState": "visible",
+                "xtermCount": 4,
+                "webglCanvases": 8,
+                "devicePixelRatio": 2
+              },
+              {
+                "project": 2,
+                "state": "cached",
+                "pid": 23691,
+                "visibilityState": "hidden",
+                "xtermCount": 4,
+                "webglCanvases": 0,
+                "devicePixelRatio": 2
+              },
+              {
+                "project": 3,
+                "state": "cached",
+                "pid": 22261,
+                "visibilityState": "hidden",
+                "xtermCount": 4,
+                "webglCanvases": 0,
+                "devicePixelRatio": 2
+              },
+              {
+                "project": 4,
+                "state": "cached",
+                "pid": 20614,
+                "visibilityState": "hidden",
+                "xtermCount": 4,
+                "webglCanvases": 0,
+                "devicePixelRatio": 2
+              },
+              {
+                "project": 5,
+                "state": "cached",
+                "pid": 18885,
+                "visibilityState": "hidden",
+                "xtermCount": 4,
+                "webglCanvases": 0,
+                "devicePixelRatio": 2
+              }
+            ]
           },
           "evicted": {
             "gpuFootprintMb": 814.4,
@@ -948,6 +1559,7 @@
             "iosurfaceRegions": 54,
             "vmmapIOSurfaceResidentMb": 250,
             "unmappedGraphicsMb": 485.9,
+            "efficiencyFreeze": false,
             "sharedImagesMb": {
               "browser:RenderPassOverlay": {
                 "count": 4,
@@ -977,7 +1589,54 @@
                 "count": 1,
                 "mb": 0.0
               }
-            }
+            },
+            "views": [
+              {
+                "project": 1,
+                "state": "active",
+                "pid": 25419,
+                "visibilityState": "visible",
+                "xtermCount": 4,
+                "webglCanvases": 8,
+                "devicePixelRatio": 2
+              },
+              {
+                "project": 2,
+                "state": "none",
+                "pid": null,
+                "visibilityState": null,
+                "xtermCount": null,
+                "webglCanvases": null,
+                "devicePixelRatio": null
+              },
+              {
+                "project": 3,
+                "state": "none",
+                "pid": null,
+                "visibilityState": null,
+                "xtermCount": null,
+                "webglCanvases": null,
+                "devicePixelRatio": null
+              },
+              {
+                "project": 4,
+                "state": "none",
+                "pid": null,
+                "visibilityState": null,
+                "xtermCount": null,
+                "webglCanvases": null,
+                "devicePixelRatio": null
+              },
+              {
+                "project": 5,
+                "state": "none",
+                "pid": null,
+                "visibilityState": null,
+                "xtermCount": null,
+                "webglCanvases": null,
+                "devicePixelRatio": null
+              }
+            ]
           }
         },
         {
@@ -987,7 +1646,9 @@
             "iosurfaceRegions": 36,
             "vmmapIOSurfaceResidentMb": 130.2,
             "unmappedGraphicsMb": 58.3,
-            "sharedImagesMb": null
+            "efficiencyFreeze": false,
+            "sharedImagesMb": null,
+            "views": []
           },
           "cached@5s": {
             "gpuFootprintMb": 1325.5,
@@ -995,6 +1656,7 @@
             "iosurfaceRegions": 192,
             "vmmapIOSurfaceResidentMb": 673.4,
             "unmappedGraphicsMb": 529.9,
+            "efficiencyFreeze": false,
             "sharedImagesMb": {
               "cached:GpuRasterTile": {
                 "count": 76,
@@ -1040,7 +1702,54 @@
                 "count": 1,
                 "mb": 0.0
               }
-            }
+            },
+            "views": [
+              {
+                "project": 1,
+                "state": "active",
+                "pid": 52035,
+                "visibilityState": "visible",
+                "xtermCount": 4,
+                "webglCanvases": 8,
+                "devicePixelRatio": 2
+              },
+              {
+                "project": 2,
+                "state": "cached",
+                "pid": 50314,
+                "visibilityState": "hidden",
+                "xtermCount": 4,
+                "webglCanvases": 8,
+                "devicePixelRatio": 2
+              },
+              {
+                "project": 3,
+                "state": "cached",
+                "pid": 48355,
+                "visibilityState": "hidden",
+                "xtermCount": 4,
+                "webglCanvases": 8,
+                "devicePixelRatio": 2
+              },
+              {
+                "project": 4,
+                "state": "cached",
+                "pid": 46858,
+                "visibilityState": "hidden",
+                "xtermCount": 4,
+                "webglCanvases": 8,
+                "devicePixelRatio": 2
+              },
+              {
+                "project": 5,
+                "state": "cached",
+                "pid": 45273,
+                "visibilityState": "hidden",
+                "xtermCount": 4,
+                "webglCanvases": 0,
+                "devicePixelRatio": 2
+              }
+            ]
           },
           "cached@35s": {
             "gpuFootprintMb": 1256.4,
@@ -1048,6 +1757,7 @@
             "iosurfaceRegions": 176,
             "vmmapIOSurfaceResidentMb": 642.4,
             "unmappedGraphicsMb": 527,
+            "efficiencyFreeze": false,
             "sharedImagesMb": {
               "cached:GpuRasterTile": {
                 "count": 76,
@@ -1089,7 +1799,54 @@
                 "count": 1,
                 "mb": 0.0
               }
-            }
+            },
+            "views": [
+              {
+                "project": 1,
+                "state": "active",
+                "pid": 52035,
+                "visibilityState": "visible",
+                "xtermCount": 4,
+                "webglCanvases": 8,
+                "devicePixelRatio": 2
+              },
+              {
+                "project": 2,
+                "state": "cached",
+                "pid": 50314,
+                "visibilityState": "hidden",
+                "xtermCount": 4,
+                "webglCanvases": 0,
+                "devicePixelRatio": 2
+              },
+              {
+                "project": 3,
+                "state": "cached",
+                "pid": 48355,
+                "visibilityState": "hidden",
+                "xtermCount": 4,
+                "webglCanvases": 0,
+                "devicePixelRatio": 2
+              },
+              {
+                "project": 4,
+                "state": "cached",
+                "pid": 46858,
+                "visibilityState": "hidden",
+                "xtermCount": 4,
+                "webglCanvases": 0,
+                "devicePixelRatio": 2
+              },
+              {
+                "project": 5,
+                "state": "cached",
+                "pid": 45273,
+                "visibilityState": "hidden",
+                "xtermCount": 4,
+                "webglCanvases": 0,
+                "devicePixelRatio": 2
+              }
+            ]
           },
           "evicted": {
             "gpuFootprintMb": 789.3,
@@ -1097,6 +1854,7 @@
             "iosurfaceRegions": 54,
             "vmmapIOSurfaceResidentMb": 210.1,
             "unmappedGraphicsMb": 501.8,
+            "efficiencyFreeze": false,
             "sharedImagesMb": {
               "active:GpuRasterTile": {
                 "count": 19,
@@ -1122,7 +1880,54 @@
                 "count": 1,
                 "mb": 0.0
               }
-            }
+            },
+            "views": [
+              {
+                "project": 1,
+                "state": "active",
+                "pid": 52035,
+                "visibilityState": "visible",
+                "xtermCount": 4,
+                "webglCanvases": 8,
+                "devicePixelRatio": 2
+              },
+              {
+                "project": 2,
+                "state": "none",
+                "pid": null,
+                "visibilityState": null,
+                "xtermCount": null,
+                "webglCanvases": null,
+                "devicePixelRatio": null
+              },
+              {
+                "project": 3,
+                "state": "none",
+                "pid": null,
+                "visibilityState": null,
+                "xtermCount": null,
+                "webglCanvases": null,
+                "devicePixelRatio": null
+              },
+              {
+                "project": 4,
+                "state": "none",
+                "pid": null,
+                "visibilityState": null,
+                "xtermCount": null,
+                "webglCanvases": null,
+                "devicePixelRatio": null
+              },
+              {
+                "project": 5,
+                "state": "none",
+                "pid": null,
+                "visibilityState": null,
+                "xtermCount": null,
+                "webglCanvases": null,
+                "devicePixelRatio": null
+              }
+            ]
           }
         }
       ]
@@ -1142,7 +1947,9 @@
             "iosurfaceRegions": 39,
             "vmmapIOSurfaceResidentMb": 130.3,
             "unmappedGraphicsMb": 57.6,
-            "sharedImagesMb": null
+            "efficiencyFreeze": false,
+            "sharedImagesMb": null,
+            "views": []
           },
           "cached@5s": {
             "gpuFootprintMb": 841,
@@ -1150,6 +1957,7 @@
             "iosurfaceRegions": 73,
             "vmmapIOSurfaceResidentMb": 269.8,
             "unmappedGraphicsMb": 508.4,
+            "efficiencyFreeze": false,
             "sharedImagesMb": {
               "browser:VizBufferQueue": {
                 "count": 9,
@@ -1171,7 +1979,36 @@
                 "count": 3,
                 "mb": 48.8
               }
-            }
+            },
+            "views": [
+              {
+                "project": 1,
+                "state": "active",
+                "pid": 78251,
+                "visibilityState": "visible",
+                "xtermCount": 0,
+                "webglCanvases": 0,
+                "devicePixelRatio": 2
+              },
+              {
+                "project": 2,
+                "state": "cached",
+                "pid": 76641,
+                "visibilityState": "hidden",
+                "xtermCount": 0,
+                "webglCanvases": 0,
+                "devicePixelRatio": 2
+              },
+              {
+                "project": 3,
+                "state": "cached",
+                "pid": 75057,
+                "visibilityState": "hidden",
+                "xtermCount": 0,
+                "webglCanvases": 0,
+                "devicePixelRatio": 2
+              }
+            ]
           },
           "cached@35s": {
             "gpuFootprintMb": 841.2,
@@ -1179,6 +2016,7 @@
             "iosurfaceRegions": 73,
             "vmmapIOSurfaceResidentMb": 269.8,
             "unmappedGraphicsMb": 507.3,
+            "efficiencyFreeze": false,
             "sharedImagesMb": {
               "browser:VizBufferQueue": {
                 "count": 9,
@@ -1200,7 +2038,36 @@
                 "count": 3,
                 "mb": 48.8
               }
-            }
+            },
+            "views": [
+              {
+                "project": 1,
+                "state": "active",
+                "pid": 78251,
+                "visibilityState": "visible",
+                "xtermCount": 0,
+                "webglCanvases": 0,
+                "devicePixelRatio": 2
+              },
+              {
+                "project": 2,
+                "state": "cached",
+                "pid": 76641,
+                "visibilityState": "hidden",
+                "xtermCount": 0,
+                "webglCanvases": 0,
+                "devicePixelRatio": 2
+              },
+              {
+                "project": 3,
+                "state": "cached",
+                "pid": 75057,
+                "visibilityState": "hidden",
+                "xtermCount": 0,
+                "webglCanvases": 0,
+                "devicePixelRatio": 2
+              }
+            ]
           },
           "evicted": {
             "gpuFootprintMb": 232.2,
@@ -1208,6 +2075,7 @@
             "iosurfaceRegions": 40,
             "vmmapIOSurfaceResidentMb": 138.1,
             "unmappedGraphicsMb": 57.8,
+            "efficiencyFreeze": false,
             "sharedImagesMb": {
               "browser:RenderPassOverlay": {
                 "count": 3,
@@ -1225,7 +2093,36 @@
                 "count": 3,
                 "mb": 48.8
               }
-            }
+            },
+            "views": [
+              {
+                "project": 1,
+                "state": "active",
+                "pid": 78251,
+                "visibilityState": "visible",
+                "xtermCount": 0,
+                "webglCanvases": 0,
+                "devicePixelRatio": 2
+              },
+              {
+                "project": 2,
+                "state": "none",
+                "pid": null,
+                "visibilityState": null,
+                "xtermCount": null,
+                "webglCanvases": null,
+                "devicePixelRatio": null
+              },
+              {
+                "project": 3,
+                "state": "none",
+                "pid": null,
+                "visibilityState": null,
+                "xtermCount": null,
+                "webglCanvases": null,
+                "devicePixelRatio": null
+              }
+            ]
           }
         }
       ]
@@ -1245,7 +2142,9 @@
             "iosurfaceRegions": 44,
             "vmmapIOSurfaceResidentMb": 130.5,
             "unmappedGraphicsMb": 57.6,
-            "sharedImagesMb": null
+            "efficiencyFreeze": false,
+            "sharedImagesMb": null,
+            "views": []
           },
           "cached@5s": {
             "gpuFootprintMb": 1236.2,
@@ -1253,6 +2152,7 @@
             "iosurfaceRegions": 172,
             "vmmapIOSurfaceResidentMb": 585.2,
             "unmappedGraphicsMb": 527.7,
+            "efficiencyFreeze": false,
             "sharedImagesMb": {
               "cached:GpuRasterTile": {
                 "count": 44,
@@ -1298,7 +2198,36 @@
                 "count": 2,
                 "mb": 0.0
               }
-            }
+            },
+            "views": [
+              {
+                "project": 1,
+                "state": "active",
+                "pid": 99751,
+                "visibilityState": "visible",
+                "xtermCount": 8,
+                "webglCanvases": 16,
+                "devicePixelRatio": 2
+              },
+              {
+                "project": 2,
+                "state": "cached",
+                "pid": 98179,
+                "visibilityState": "hidden",
+                "xtermCount": 8,
+                "webglCanvases": 16,
+                "devicePixelRatio": 2
+              },
+              {
+                "project": 3,
+                "state": "cached",
+                "pid": 96601,
+                "visibilityState": "hidden",
+                "xtermCount": 8,
+                "webglCanvases": 16,
+                "devicePixelRatio": 2
+              }
+            ]
           },
           "cached@35s": {
             "gpuFootprintMb": 1148.6,
@@ -1306,6 +2235,7 @@
             "iosurfaceRegions": 154,
             "vmmapIOSurfaceResidentMb": 529.2,
             "unmappedGraphicsMb": 525.8,
+            "efficiencyFreeze": false,
             "sharedImagesMb": {
               "cached:GpuRasterTile": {
                 "count": 44,
@@ -1347,7 +2277,36 @@
                 "count": 1,
                 "mb": 0.0
               }
-            }
+            },
+            "views": [
+              {
+                "project": 1,
+                "state": "active",
+                "pid": 99751,
+                "visibilityState": "visible",
+                "xtermCount": 8,
+                "webglCanvases": 16,
+                "devicePixelRatio": 2
+              },
+              {
+                "project": 2,
+                "state": "cached",
+                "pid": 98179,
+                "visibilityState": "hidden",
+                "xtermCount": 8,
+                "webglCanvases": 0,
+                "devicePixelRatio": 2
+              },
+              {
+                "project": 3,
+                "state": "cached",
+                "pid": 96601,
+                "visibilityState": "hidden",
+                "xtermCount": 8,
+                "webglCanvases": 0,
+                "devicePixelRatio": 2
+              }
+            ]
           },
           "evicted": {
             "gpuFootprintMb": 843.1,
@@ -1355,6 +2314,7 @@
             "iosurfaceRegions": 69,
             "vmmapIOSurfaceResidentMb": 259.2,
             "unmappedGraphicsMb": 500.5,
+            "efficiencyFreeze": false,
             "sharedImagesMb": {
               "active:GpuRasterTile": {
                 "count": 22,
@@ -1380,7 +2340,36 @@
                 "count": 1,
                 "mb": 0.0
               }
-            }
+            },
+            "views": [
+              {
+                "project": 1,
+                "state": "active",
+                "pid": 99751,
+                "visibilityState": "visible",
+                "xtermCount": 8,
+                "webglCanvases": 16,
+                "devicePixelRatio": 2
+              },
+              {
+                "project": 2,
+                "state": "none",
+                "pid": null,
+                "visibilityState": null,
+                "xtermCount": null,
+                "webglCanvases": null,
+                "devicePixelRatio": null
+              },
+              {
+                "project": 3,
+                "state": "none",
+                "pid": null,
+                "visibilityState": null,
+                "xtermCount": null,
+                "webglCanvases": null,
+                "devicePixelRatio": null
+              }
+            ]
           }
         }
       ]
@@ -1400,7 +2389,9 @@
             "iosurfaceRegions": 46,
             "vmmapIOSurfaceResidentMb": 357.5,
             "unmappedGraphicsMb": 159.9,
-            "sharedImagesMb": null
+            "efficiencyFreeze": false,
+            "sharedImagesMb": null,
+            "views": []
           },
           "cached@5s": {
             "gpuFootprintMb": 2220.3,
@@ -1408,6 +2399,7 @@
             "iosurfaceRegions": 127,
             "vmmapIOSurfaceResidentMb": 1433.6,
             "unmappedGraphicsMb": 696.2,
+            "efficiencyFreeze": false,
             "sharedImagesMb": {
               "browser:VizBufferQueue": {
                 "count": 9,
@@ -1453,7 +2445,36 @@
                 "count": 2,
                 "mb": 0.0
               }
-            }
+            },
+            "views": [
+              {
+                "project": 1,
+                "state": "active",
+                "pid": 23072,
+                "visibilityState": "visible",
+                "xtermCount": 4,
+                "webglCanvases": 8,
+                "devicePixelRatio": 2
+              },
+              {
+                "project": 2,
+                "state": "cached",
+                "pid": 21775,
+                "visibilityState": "hidden",
+                "xtermCount": 4,
+                "webglCanvases": 8,
+                "devicePixelRatio": 2
+              },
+              {
+                "project": 3,
+                "state": "cached",
+                "pid": 20255,
+                "visibilityState": "hidden",
+                "xtermCount": 4,
+                "webglCanvases": 8,
+                "devicePixelRatio": 2
+              }
+            ]
           },
           "cached@35s": {
             "gpuFootprintMb": 2100.6,
@@ -1461,6 +2482,7 @@
             "iosurfaceRegions": 117,
             "vmmapIOSurfaceResidentMb": 1331.2,
             "unmappedGraphicsMb": 694.4,
+            "efficiencyFreeze": false,
             "sharedImagesMb": {
               "browser:VizBufferQueue": {
                 "count": 9,
@@ -1502,7 +2524,36 @@
                 "count": 1,
                 "mb": 0.0
               }
-            }
+            },
+            "views": [
+              {
+                "project": 1,
+                "state": "active",
+                "pid": 23072,
+                "visibilityState": "visible",
+                "xtermCount": 4,
+                "webglCanvases": 8,
+                "devicePixelRatio": 2
+              },
+              {
+                "project": 2,
+                "state": "cached",
+                "pid": 21775,
+                "visibilityState": "hidden",
+                "xtermCount": 4,
+                "webglCanvases": 0,
+                "devicePixelRatio": 2
+              },
+              {
+                "project": 3,
+                "state": "cached",
+                "pid": 20255,
+                "visibilityState": "hidden",
+                "xtermCount": 4,
+                "webglCanvases": 0,
+                "devicePixelRatio": 2
+              }
+            ]
           },
           "evicted": {
             "gpuFootprintMb": 1404.3,
@@ -1510,6 +2561,7 @@
             "iosurfaceRegions": 54,
             "vmmapIOSurfaceResidentMb": 624.8,
             "unmappedGraphicsMb": 690.3,
+            "efficiencyFreeze": false,
             "sharedImagesMb": {
               "active:GpuRasterTile": {
                 "count": 19,
@@ -1539,7 +2591,36 @@
                 "count": 1,
                 "mb": 0.0
               }
-            }
+            },
+            "views": [
+              {
+                "project": 1,
+                "state": "active",
+                "pid": 23072,
+                "visibilityState": "visible",
+                "xtermCount": 4,
+                "webglCanvases": 8,
+                "devicePixelRatio": 2
+              },
+              {
+                "project": 2,
+                "state": "none",
+                "pid": null,
+                "visibilityState": null,
+                "xtermCount": null,
+                "webglCanvases": null,
+                "devicePixelRatio": null
+              },
+              {
+                "project": 3,
+                "state": "none",
+                "pid": null,
+                "visibilityState": null,
+                "xtermCount": null,
+                "webglCanvases": null,
+                "devicePixelRatio": null
+              }
+            ]
           }
         }
       ]
@@ -1563,7 +2644,9 @@
             "iosurfaceRegions": 38,
             "vmmapIOSurfaceResidentMb": 32.8,
             "unmappedGraphicsMb": 16.3,
-            "sharedImagesMb": null
+            "efficiencyFreeze": false,
+            "sharedImagesMb": null,
+            "views": []
           },
           "cached@5s": {
             "gpuFootprintMb": 663.7,
@@ -1571,6 +2654,7 @@
             "iosurfaceRegions": 122,
             "vmmapIOSurfaceResidentMb": 118.8,
             "unmappedGraphicsMb": 456.7,
+            "efficiencyFreeze": false,
             "sharedImagesMb": {
               "browser:VizBufferQueue": {
                 "count": 9,
@@ -1616,7 +2700,36 @@
                 "count": 2,
                 "mb": 0.0
               }
-            }
+            },
+            "views": [
+              {
+                "project": 1,
+                "state": "active",
+                "pid": 47206,
+                "visibilityState": "visible",
+                "xtermCount": 4,
+                "webglCanvases": 8,
+                "devicePixelRatio": 1
+              },
+              {
+                "project": 2,
+                "state": "cached",
+                "pid": 45688,
+                "visibilityState": "hidden",
+                "xtermCount": 4,
+                "webglCanvases": 8,
+                "devicePixelRatio": 1
+              },
+              {
+                "project": 3,
+                "state": "cached",
+                "pid": 44060,
+                "visibilityState": "hidden",
+                "xtermCount": 4,
+                "webglCanvases": 8,
+                "devicePixelRatio": 1
+              }
+            ]
           },
           "cached@35s": {
             "gpuFootprintMb": 638.6,
@@ -1624,6 +2737,7 @@
             "iosurfaceRegions": 112,
             "vmmapIOSurfaceResidentMb": 110,
             "unmappedGraphicsMb": 456.2,
+            "efficiencyFreeze": false,
             "sharedImagesMb": {
               "browser:VizBufferQueue": {
                 "count": 9,
@@ -1665,7 +2779,36 @@
                 "count": 1,
                 "mb": 0.0
               }
-            }
+            },
+            "views": [
+              {
+                "project": 1,
+                "state": "active",
+                "pid": 47206,
+                "visibilityState": "visible",
+                "xtermCount": 4,
+                "webglCanvases": 8,
+                "devicePixelRatio": 1
+              },
+              {
+                "project": 2,
+                "state": "cached",
+                "pid": 45688,
+                "visibilityState": "hidden",
+                "xtermCount": 4,
+                "webglCanvases": 0,
+                "devicePixelRatio": 1
+              },
+              {
+                "project": 3,
+                "state": "cached",
+                "pid": 44060,
+                "visibilityState": "hidden",
+                "xtermCount": 4,
+                "webglCanvases": 0,
+                "devicePixelRatio": 1
+              }
+            ]
           },
           "evicted": {
             "gpuFootprintMb": 566.8,
@@ -1673,6 +2816,7 @@
             "iosurfaceRegions": 60,
             "vmmapIOSurfaceResidentMb": 53.3,
             "unmappedGraphicsMb": 446.6,
+            "efficiencyFreeze": false,
             "sharedImagesMb": {
               "active:GpuRasterTile": {
                 "count": 19,
@@ -1702,14 +2846,43 @@
                 "count": 1,
                 "mb": 0.0
               }
-            }
+            },
+            "views": [
+              {
+                "project": 1,
+                "state": "active",
+                "pid": 47206,
+                "visibilityState": "visible",
+                "xtermCount": 4,
+                "webglCanvases": 8,
+                "devicePixelRatio": 1
+              },
+              {
+                "project": 2,
+                "state": "none",
+                "pid": null,
+                "visibilityState": null,
+                "xtermCount": null,
+                "webglCanvases": null,
+                "devicePixelRatio": null
+              },
+              {
+                "project": 3,
+                "state": "none",
+                "pid": null,
+                "visibilityState": null,
+                "xtermCount": null,
+                "webglCanvases": null,
+                "devicePixelRatio": null
+              }
+            ]
           }
         }
       ]
     }
   },
   "experiments": {
-    "description": "Levers tried for releasing a cached view's surfaces while keeping it warm. Each was a temporary patch on this branch (env-gated, not shipped); fixture K=1, 2 terminals, 1600x1000.",
+    "description": "Levers tried for releasing a cached view's surfaces while keeping it warm. Each was a temporary, env-gated patch on the investigation branch and is not shipped: features were appended to the enable-features list in electron/setup/environment.ts (a --chromium-arg would be overridden by it), hide-before-detach swapped the two calls in ProjectViewLifecycleController.deactivateEntry, pressure was sent through CDP Memory.simulatePressureNotification (browser process, at 40 s), and the freeze called pvm.setEfficiencyFreeze(true) before the dwell. Fixture K=1, 2 terminals, 1600x1000 DIP at DPR 2. Memory values are MiB (bytes / 1024^2).",
     "arms": {
       "baseline": {
         "description": "K=1, 2 terminals, production order (detach, then hide)",
@@ -1718,6 +2891,18 @@
           "cached@5s": 350.5,
           "cached@35s": 334.9,
           "evicted": 216.6
+        },
+        "gpuFootprintMb": {
+          "boot": 280.8,
+          "cached@5s": 957.4,
+          "cached@35s": 936.8,
+          "evicted": 810.1
+        },
+        "unmappedGraphicsMb": {
+          "boot": 58.3,
+          "cached@5s": 530.2,
+          "cached@35s": 529.4,
+          "evicted": 525.3
         },
         "cachedViewSharedImagesMb": {
           "cached@5s": {
@@ -1763,6 +2948,18 @@
           "cached@35s": 334.9,
           "evicted": 216.6
         },
+        "gpuFootprintMb": {
+          "boot": 274.6,
+          "cached@5s": 956.3,
+          "cached@35s": 935.9,
+          "evicted": 809.2
+        },
+        "unmappedGraphicsMb": {
+          "boot": 57.3,
+          "cached@5s": 529.3,
+          "cached@35s": 528.4,
+          "evicted": 524.3
+        },
         "cachedViewSharedImagesMb": {
           "cached@5s": {
             "cached:GpuRasterTile": {
@@ -1807,6 +3004,18 @@
           "cached@35s": 334.9,
           "evicted": 213.8
         },
+        "gpuFootprintMb": {
+          "boot": 279.4,
+          "cached@5s": 956.1,
+          "cached@35s": 936.1,
+          "evicted": 790.1
+        },
+        "unmappedGraphicsMb": {
+          "boot": 58.3,
+          "cached@5s": 529.3,
+          "cached@35s": 528.4,
+          "evicted": 508.3
+        },
         "cachedViewSharedImagesMb": {
           "cached@5s": {
             "cached:GpuRasterTile": {
@@ -1850,6 +3059,18 @@
           "cached@5s": 343.2,
           "cached@35s": 327.6,
           "evicted": 213.8
+        },
+        "gpuFootprintMb": {
+          "boot": 232.7,
+          "cached@5s": 956.5,
+          "cached@35s": 937.5,
+          "evicted": 786.3
+        },
+        "unmappedGraphicsMb": {
+          "boot": 57.6,
+          "cached@5s": 528.4,
+          "cached@35s": 528.4,
+          "evicted": 503.2
         },
         "cachedViewSharedImagesMb": {
           "cached@5s": {
@@ -1899,6 +3120,26 @@
           "cached@420s": 329.3,
           "evicted": 216.6
         },
+        "gpuFootprintMb": {
+          "boot": 274.5,
+          "cached@5s": 957.6,
+          "cached@35s": 937.8,
+          "cached@95s": 895.9,
+          "cached@200s": 896.5,
+          "cached@330s": 488,
+          "cached@420s": 487.3,
+          "evicted": 565.6
+        },
+        "unmappedGraphicsMb": {
+          "boot": 57.6,
+          "cached@5s": 530.2,
+          "cached@35s": 529.4,
+          "cached@95s": 504.1,
+          "cached@200s": 504.1,
+          "cached@330s": 101.3,
+          "cached@420s": 101.3,
+          "evicted": 80.1
+        },
         "cachedViewSharedImagesMb": {
           "cached@5s": {},
           "cached@35s": {},
@@ -1918,6 +3159,22 @@
           "cached@200s": 356.8,
           "cached@330s": 356.8,
           "cached@420s": 356.8
+        },
+        "gpuFootprintMb": {
+          "boot": 281.3,
+          "cached@5s": 966.7,
+          "cached@35s": 969.5,
+          "cached@200s": 928,
+          "cached@330s": 498,
+          "cached@420s": 519.3
+        },
+        "unmappedGraphicsMb": {
+          "boot": 58.3,
+          "cached@5s": 531.1,
+          "cached@35s": 529.4,
+          "cached@200s": 504.1,
+          "cached@330s": 80.1,
+          "cached@420s": 101.3
         },
         "cachedViewSharedImagesMb": {
           "cached@5s": {
@@ -2005,6 +3262,20 @@
           "cached@50s": 334.9,
           "cached@80s": 329.3
         },
+        "gpuFootprintMb": {
+          "boot": 279.6,
+          "cached@5s": 957.4,
+          "cached@35s": 937.9,
+          "cached@50s": 936.1,
+          "cached@80s": 895.8
+        },
+        "unmappedGraphicsMb": {
+          "boot": 57.6,
+          "cached@5s": 530.2,
+          "cached@35s": 529.4,
+          "cached@50s": 529.4,
+          "cached@80s": 504.1
+        },
         "cachedViewSharedImagesMb": {
           "cached@5s": {
             "cached:GpuRasterTile": {
@@ -2063,6 +3334,20 @@
           "cached@35s": 335.2,
           "cached@50s": 335.2,
           "cached@80s": 329.5
+        },
+        "gpuFootprintMb": {
+          "boot": 280.5,
+          "cached@5s": 964.5,
+          "cached@35s": 942.4,
+          "cached@50s": 935.3,
+          "cached@80s": 900.9
+        },
+        "unmappedGraphicsMb": {
+          "boot": 57.6,
+          "cached@5s": 531.1,
+          "cached@35s": 529.4,
+          "cached@50s": 525.3,
+          "cached@80s": 504.1
         },
         "cachedViewSharedImagesMb": {
           "cached@5s": {
@@ -2123,6 +3408,20 @@
           "cached@80s": 361,
           "evicted": 218.8
         },
+        "gpuFootprintMb": {
+          "boot": 269,
+          "cached@5s": 969.4,
+          "cached@35s": 968.5,
+          "cached@80s": 927.6,
+          "evicted": 784.9
+        },
+        "unmappedGraphicsMb": {
+          "boot": 57.1,
+          "cached@5s": 528.4,
+          "cached@35s": 528.4,
+          "cached@80s": 503.2,
+          "evicted": 503.2
+        },
         "cachedViewSharedImagesMb": {
           "cached@5s": {
             "cached:GpuRasterTile": {
@@ -2176,6 +3475,152 @@
             "cached:CanvasResourceRasterGmbMappable": {
               "count": 1,
               "mb": 0.0
+            }
+          },
+          "evicted": {}
+        }
+      },
+      "EvictionUnlocksResources+HideDelegatedFrameHostMac": {
+        "description": "both features appended to the app's enable-features",
+        "iosurfaceMb": {
+          "boot": 130.2,
+          "cached@5s": 350.8,
+          "cached@35s": 335.1,
+          "cached@95s": 329.5,
+          "evicted": 214.1
+        },
+        "gpuFootprintMb": {
+          "boot": 233,
+          "cached@5s": 960.4,
+          "cached@35s": 939.4,
+          "cached@95s": 897.7,
+          "evicted": 766
+        },
+        "unmappedGraphicsMb": {
+          "boot": 58.3,
+          "cached@5s": 530.2,
+          "cached@35s": 529.4,
+          "cached@95s": 504.1,
+          "evicted": 509.3
+        },
+        "cachedViewSharedImagesMb": {
+          "cached@5s": {
+            "cached:GpuRasterTile": {
+              "count": 20,
+              "mb": 93.1
+            },
+            "cached:WebGLDrawingBuffer": {
+              "count": 5,
+              "mb": 36.6
+            },
+            "cached:CanvasResourceRaster": {
+              "count": 3,
+              "mb": 1.4
+            },
+            "cached:CanvasResourceRasterGmbMappable": {
+              "count": 1,
+              "mb": 0.0
+            }
+          },
+          "cached@35s": {
+            "cached:GpuRasterTile": {
+              "count": 20,
+              "mb": 93.1
+            },
+            "cached:WebGLDrawingBuffer": {
+              "count": 3,
+              "mb": 21.9
+            },
+            "cached:CanvasResourceRaster": {
+              "count": 2,
+              "mb": 0.4
+            }
+          },
+          "cached@95s": {
+            "cached:GpuRasterTile": {
+              "count": 20,
+              "mb": 93.1
+            },
+            "cached:WebGLDrawingBuffer": {
+              "count": 3,
+              "mb": 21.9
+            },
+            "cached:CanvasResourceRaster": {
+              "count": 2,
+              "mb": 0.4
+            }
+          },
+          "evicted": {}
+        }
+      },
+      "EvictionUnlocksResources": {
+        "description": "the feature appended to the app's enable-features",
+        "iosurfaceMb": {
+          "boot": 130.5,
+          "cached@5s": 352,
+          "cached@35s": 336.4,
+          "cached@95s": 330.8,
+          "evicted": 222.6
+        },
+        "gpuFootprintMb": {
+          "boot": 229.8,
+          "cached@5s": 960,
+          "cached@35s": 935.3,
+          "cached@95s": 723.7,
+          "evicted": 619.5
+        },
+        "unmappedGraphicsMb": {
+          "boot": 57.6,
+          "cached@5s": 530.7,
+          "cached@35s": 529.7,
+          "cached@95s": 332.3,
+          "evicted": 332.3
+        },
+        "cachedViewSharedImagesMb": {
+          "cached@5s": {
+            "cached:GpuRasterTile": {
+              "count": 20,
+              "mb": 93.1
+            },
+            "cached:WebGLDrawingBuffer": {
+              "count": 4,
+              "mb": 29.3
+            },
+            "cached:CanvasResourceRaster": {
+              "count": 3,
+              "mb": 1.4
+            },
+            "cached:CanvasResourceRasterGmbMappable": {
+              "count": 1,
+              "mb": 0.0
+            }
+          },
+          "cached@35s": {
+            "cached:GpuRasterTile": {
+              "count": 20,
+              "mb": 93.1
+            },
+            "cached:WebGLDrawingBuffer": {
+              "count": 2,
+              "mb": 14.6
+            },
+            "cached:CanvasResourceRaster": {
+              "count": 2,
+              "mb": 0.4
+            }
+          },
+          "cached@95s": {
+            "cached:GpuRasterTile": {
+              "count": 20,
+              "mb": 93.1
+            },
+            "cached:WebGLDrawingBuffer": {
+              "count": 2,
+              "mb": 14.6
+            },
+            "cached:CanvasResourceRaster": {
+              "count": 2,
+              "mb": 0.4
             }
           },
           "evicted": {}

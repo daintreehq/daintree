@@ -22,8 +22,9 @@
  *   --scale=N            force the device scale factor (default: the display's own)
  *   --dwell=S,S,...      seconds after the last switch to sample (default 5,35,95)
  *   --evict              destroy the cached views after the last dwell and sample again
- *   --memory-infra       add a Chromium MemoryInfra dump at the last cached sample and after eviction
- *   --chromium-arg=ARG   pass a Chromium switch through, e.g. --chromium-arg=--enable-features=X (repeatable)
+ *   --memory-infra       add a Chromium MemoryInfra dump to every sample after boot
+ *   --chromium-arg=ARG   pass a Chromium switch through, e.g. --chromium-arg=--enable-logging (repeatable);
+ *                        --enable-features is not one: the app sets its own and Chromium keeps the last
  *   --trace-dir=PATH     keep the raw MemoryInfra traces there
  *   --readings=N         footprint readings per sample, median reported (default 3)
  *   --runs=N             fresh-process repetitions (default 1)
@@ -146,12 +147,18 @@ export function parseArgs(argv) {
         if (parsePositiveInt(value, null, 100) === null) errors.push("--runs needs 1-100");
         break;
       case "--label":
-        if (!value) errors.push("--label needs a name");
+        // The label is printed inside the app's log lines the runner parses.
+        if (!value || !/^[\w.-]+$/.test(value))
+          errors.push("--label needs a name of [A-Za-z0-9_.-]");
         else options.label = value;
         break;
       case "--chromium-arg":
-        if (!value || !value.startsWith("--")) errors.push("--chromium-arg needs a --switch");
-        else options.chromiumArgs.push(value);
+        if (!value || !/^--\w/.test(value)) errors.push("--chromium-arg needs a --switch");
+        // A bare `--` ends the switches ahead of the harness's own profile
+        // directory, and these two would measure something else.
+        else if (/^--(user-data-dir|disable-gpu)(=|$)/.test(value)) {
+          errors.push(`--chromium-arg ${value} would change what the harness measures`);
+        } else options.chromiumArgs.push(value);
         break;
       case "--trace-dir":
         if (!value) errors.push("--trace-dir needs a path");

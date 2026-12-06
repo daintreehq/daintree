@@ -72,6 +72,10 @@ const PROJECT_PAINT_SETTLE_MS = 4_000;
 const BOOT_SETTLE_MS = 5_000;
 const CLEANUP_KILL_TIMEOUT_MS = 10_000;
 const MEMORY_INFRA_DUMP_MS = 2_500;
+/** Electron can leave a trace's stop pending when its endpoint fails to write. */
+const TRACING_TIMEOUT_MS = 15_000;
+/** How late a sample's first reading may start against its dwell label. */
+const DWELL_TOLERANCE_MS = 5_000;
 /** A periodic dump can miss the GPU process inside one window; one retry covers it. */
 const MEMORY_INFRA_ATTEMPTS = 2;
 const FIXTURE_SHELL = "/bin/sh";
@@ -175,15 +179,23 @@ async function captureMemoryInfra(
 ) {
   const file = path.join(dir, `memory-infra-${Date.now()}.pftrace`);
   try {
-    await contentTracing.startRecording({
-      included_categories: ["disabled-by-default-memory-infra"],
-      excluded_categories: ["*"],
-      memory_dump_config: { triggers: [{ mode: "detailed", periodic_interval_ms: 1_000 }] },
-    } as Electron.TraceConfig);
+    await withTimeout(
+      contentTracing.startRecording({
+        included_categories: ["disabled-by-default-memory-infra"],
+        excluded_categories: ["*"],
+        memory_dump_config: { triggers: [{ mode: "detailed", periodic_interval_ms: 1_000 }] },
+      } as Electron.TraceConfig),
+      TRACING_TIMEOUT_MS,
+      "tracing did not start"
+    );
     try {
       await delay(MEMORY_INFRA_DUMP_MS);
     } finally {
-      await contentTracing.stopRecording(file);
+      await withTimeout(
+        contentTracing.stopRecording(file),
+        TRACING_TIMEOUT_MS,
+        "tracing did not stop"
+      );
     }
     if (keepDir) {
       await mkdir(keepDir, { recursive: true });
@@ -260,7 +272,8 @@ async function takeSample(
   ctx: SampleContext,
   label: string,
   expected: { active: number; cached: number },
-  memoryInfra: boolean
+  memoryInfra: boolean,
+  dueAtMs: number | null = null
 ) {
   const atMs = Date.now();
   const pid = gpuPid();
@@ -314,6 +327,11 @@ async function takeSample(
   const rendererPids = views.map((view) => view.pid).filter((p): p is number => p !== null);
   const gpuReadings: FootprintReading[] = [];
   const rendererReadings = new Map<number, FootprintReading[]>();
+  // A sample read well after its dwell label measures a different moment.
+  const lateMs = dueAtMs === null ? null : Date.now() - dueAtMs;
+  if (lateMs !== null && lateMs > DWELL_TOLERANCE_MS) {
+    failures.push(`${label}: first reading started ${lateMs}ms after its dwell`);
+  }
   for (let i = 0; i < ctx.config.readings; i++) {
     if (i > 0) await delay(READING_GAP_MS);
     const readings = await readFootprints([ctx.gpuPid, ...rendererPids], ctx.toolDir);
@@ -343,11 +361,15 @@ async function takeSample(
   const memoryInfraReport = memoryInfra
     ? await captureMemoryInfraWithRetry(ctx, label, views)
     : null;
+  if (memoryInfraReport && "error" in memoryInfraReport) {
+    failures.push(`${label}: ${memoryInfraReport.error}`);
+  }
 
   const sample = {
     label,
     atMs,
     sinceStartMs: atMs - ctx.startedAtMs,
+    lateMs,
     gpu: {
       pid: ctx.gpuPid,
       footprintMb: toMb(median(gpuReadings.map((r) => r.physFootprint))),
@@ -558,7 +580,8 @@ export async function runGpuMemoryHarness(
           ctx,
           `cached@${Math.round(dwell / 1000)}s`,
           { active: 1, cached: config.cachedViews },
-          config.memoryInfra
+          config.memoryInfra,
+          lastSwitchAtMs + dwell
         )
       );
     }

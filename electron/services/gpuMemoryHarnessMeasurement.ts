@@ -293,6 +293,7 @@ function* wireFields(buf: Uint8Array): Generator<WireField> {
       yield { field, varint: readVarint(), bytes: null };
     } else if (wireType === 1 || wireType === 5) {
       i += wireType === 1 ? 8 : 4;
+      if (i > buf.length) throw new Error("truncated fixed-width field");
       yield { field, varint: null, bytes: null };
     } else if (wireType === 2) {
       const length = readVarint();

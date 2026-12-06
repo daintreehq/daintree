@@ -110,6 +110,7 @@ describe("parseVmmapSummary", () => {
     "",
     "                                 VIRTUAL   RESIDENT      DIRTY    SWAPPED ALLOCATION      BYTES REGION",
     "MALLOC ZONE                         SIZE       SIZE       SIZE       SIZE      COUNT  ALLOCATED  COUNT",
+    "Stray                             1.0M     1.0M     1.0M       0K       0K       0K       0K        1 ",
   ].join("\n");
 
   it("keys rows by region type, names with spaces included", () => {
@@ -128,6 +129,7 @@ describe("parseVmmapSummary", () => {
 
   it("stops at the end of the region table", () => {
     expect(parseVmmapSummary(text).has("MALLOC ZONE")).toBe(false);
+    expect(parseVmmapSummary(text).has("Stray")).toBe(false);
   });
 
   it("reads bare byte counts and unit suffixes", () => {
@@ -181,7 +183,7 @@ describe("parseMemoryInfraTrace and groupSharedImages", () => {
         node("iosurface", 481 * MB),
         node("gpu/shared_images", null),
         node("gpu/shared_images/client_0xE", null),
-        node(image, null, { type: "CompoundImageBacking" }),
+        node(image, 5 * MB, { type: "CompoundImageBacking" }),
         node(`${image}/element_0`, 5 * MB, {
           type: "IOSurface",
           "debug label": "GpuRasterTile_Pid:4321",
@@ -214,6 +216,13 @@ describe("parseMemoryInfraTrace and groupSharedImages", () => {
     ]);
   });
 
+  it("drops a snapshot whose fixed-width field runs past its message", () => {
+    const damaged = new Uint8Array(
+      field(1, field(73, field(3, [...field(1, 300), ...varint(2 * 8 + 1), 1, 2, 3])))
+    );
+    expect(parseMemoryInfraTrace(damaged).size).toBe(0);
+  });
+
   it("keeps what it read before a truncated tail", () => {
     const truncated = new Uint8Array([...buf, ...field(1, [0x9a, 0x05])].slice(0, buf.length + 3));
     expect(parseMemoryInfraTrace(truncated).size).toBe(2);
@@ -231,8 +240,12 @@ describe("checkViews", () => {
   });
 
   it("fails a cached view whose document is still visible", () => {
-    const visible = [views[0]!, { ...views[1]!, visibilityState: "visible" }];
-    expect(checkViews("s", { active: 1, cached: 1 }, visible).join()).toMatch(/reports visible/);
+    const visible = [
+      views[0]!,
+      views[1]!,
+      { project: 3, state: "cached", pid: 3, visibilityState: "visible" },
+    ];
+    expect(checkViews("s", { active: 1, cached: 2 }, visible).join()).toMatch(/reports visible/);
   });
 
   it("fails a view taken by eviction and a shared renderer", () => {
