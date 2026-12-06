@@ -48,17 +48,18 @@ describe("kept conversations over IPC (#18358)", () => {
   });
 
   it("forgets only the conversation the dialog showed, passing its identity on", async () => {
-    await expect(
-      handleForgetKeptConversation(viewOf("p1"), "p1", 2, expected)
-    ).resolves.toEqual({ status: "forgotten" });
+    await expect(handleForgetKeptConversation(viewOf("p1"), "p1", 2, expected)).resolves.toEqual({
+      status: "forgotten",
+    });
     expect(service.forgetKeptLane).toHaveBeenCalledWith("p1", 2, expected);
   });
 
   it("answers main's refusal as it came", async () => {
     service.forgetKeptLane.mockResolvedValue({ status: "refused", reason: "changed" } as never);
-    await expect(
-      handleForgetKeptConversation(viewOf("p1"), "p1", 2, expected)
-    ).resolves.toEqual({ status: "refused", reason: "changed" });
+    await expect(handleForgetKeptConversation(viewOf("p1"), "p1", 2, expected)).resolves.toEqual({
+      status: "refused",
+      reason: "changed",
+    });
   });
 
   it("refuses another project, a global session, no lane, and an identity that isn't one", async () => {

@@ -256,8 +256,7 @@ export interface KeptLaneIdentity {
  * keeps another conversation than the one named.
  */
 export type ForgetKeptLaneOutcome =
-  | { status: "forgotten" }
-  | { status: "refused"; reason: "none" | "running" | "busy" | "changed" };
+  { status: "forgotten" } | { status: "refused"; reason: "none" | "running" | "busy" | "changed" };
 
 /** What `claimLaneResume` got: the lane's pointer, or why there is none to take. */
 export type LaneResumeClaim =
@@ -692,7 +691,9 @@ export class HelpSessionService {
   // its release by `claimLaneResume`.
   private readonly resumingSlotKeys = new Set<string>();
   private readonly laneDetachedListeners = new Set<(projectId: string) => void>();
-  private readonly keptLaneForgottenListeners = new Set<(projectId: string, slot: number) => void>();
+  private readonly keptLaneForgottenListeners = new Set<
+    (projectId: string, slot: number) => void
+  >();
   // Each lane's live run (#18177), by slot key.
   private readonly laneRuns = new Map<string, LaneRun>();
   // The runs an orderly quit is stopping (#18177): their ends from then on are

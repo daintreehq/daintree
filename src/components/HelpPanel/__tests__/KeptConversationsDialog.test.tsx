@@ -118,7 +118,9 @@ describe("KeptConversationsDialog (#18358)", () => {
       })
     );
     expect(await screen.findByTestId("kept-conversations-empty")).toBeTruthy();
-    expect(useHelpPanelStore.getState().hibernateSessions[assistantSlotKey("p1", 3)]).toBeUndefined();
+    expect(
+      useHelpPanelStore.getState().hibernateSessions[assistantSlotKey("p1", 3)]
+    ).toBeUndefined();
   });
 
   it("keeps it when declined", async () => {
@@ -129,7 +131,9 @@ describe("KeptConversationsDialog (#18358)", () => {
     fireEvent.click(within(row!).getByRole("button", { name: "Discard conversation" }));
     fireEvent.click(await screen.findByRole("button", { name: "Keep it" }));
 
-    await waitFor(() => expect(screen.queryByText("Discard Session 4's kept conversation?")).toBeNull());
+    await waitFor(() =>
+      expect(screen.queryByText("Discard Session 4's kept conversation?")).toBeNull()
+    );
     expect(forgetKeptConversation).not.toHaveBeenCalled();
   });
 
@@ -145,7 +149,10 @@ describe("KeptConversationsDialog (#18358)", () => {
 
     await waitFor(() =>
       expect(notify).toHaveBeenCalledWith(
-        expect.objectContaining({ title: "Conversation kept", message: expect.stringContaining("different conversation") })
+        expect.objectContaining({
+          title: "Conversation kept",
+          message: expect.stringContaining("different conversation"),
+        })
       )
     );
     expect(useHelpPanelStore.getState().hibernateSessions[assistantSlotKey("p1", 3)]).toBeDefined();
@@ -163,7 +170,9 @@ describe("KeptConversationsDialog (#18358)", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Discard kept conversation" }));
 
     await waitFor(() =>
-      expect(useHelpPanelStore.getState().hibernateSessions[assistantSlotKey("p1", 1)]).toBeUndefined()
+      expect(
+        useHelpPanelStore.getState().hibernateSessions[assistantSlotKey("p1", 1)]
+      ).toBeUndefined()
     );
     expect(forgetKeptConversation).not.toHaveBeenCalled();
   });
@@ -176,6 +185,8 @@ describe("KeptConversationsDialog (#18358)", () => {
     const [row] = await rows();
     expect(row!.textContent).toContain("being resumed or saved");
     const discard = within(row!).getByRole("button", { name: "Discard conversation" });
-    expect(discard.getAttribute("aria-disabled") ?? (discard as HTMLButtonElement).disabled.toString()).toMatch(/true/);
+    expect(
+      discard.getAttribute("aria-disabled") ?? (discard as HTMLButtonElement).disabled.toString()
+    ).toMatch(/true/);
   });
 });

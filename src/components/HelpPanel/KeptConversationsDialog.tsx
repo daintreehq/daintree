@@ -179,9 +179,7 @@ export function KeptConversationsDialog() {
             </ul>
           )}
         </AppDialog.Body>
-        <AppDialog.Footer
-          secondaryAction={{ label: "Close", onClick: closeKeptConversations }}
-        />
+        <AppDialog.Footer secondaryAction={{ label: "Close", onClick: closeKeptConversations }} />
       </AppDialog>
       <ConfirmDialog
         isOpen={isOpen && pending !== null}
@@ -189,9 +187,7 @@ export function KeptConversationsDialog() {
           if (!discarding) setPending(null);
         }}
         zIndex="nested"
-        title={
-          pending ? `Discard ${sessionSlotLabel(pending.slot)}'s kept conversation?` : ""
-        }
+        title={pending ? `Discard ${sessionSlotLabel(pending.slot)}'s kept conversation?` : ""}
         description={pending ? discardConsequence(pending) : undefined}
         confirmLabel="Discard kept conversation"
         cancelLabel="Keep it"

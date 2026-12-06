@@ -776,8 +776,7 @@ export async function handleForgetKeptConversation(
   rawSlot: number,
   expected: { agentId: string; agentSessionId: string; capturedAt: number; revision: number }
 ): Promise<
-  | { status: "forgotten" }
-  | { status: "refused"; reason: "none" | "running" | "busy" | "changed" }
+  { status: "forgotten" } | { status: "refused"; reason: "none" | "running" | "busy" | "changed" }
 > {
   const refusedNone = { status: "refused", reason: "none" } as const;
   if (typeof projectId !== "string" || !projectId || isGlobalAssistantId(projectId)) {
