@@ -6,7 +6,7 @@ What changes when cached views of a project no window shows stop receiving its p
 
 Harness and method as in [`2026-12-06-cached-project-streaming.md`](2026-12-06-cached-project-streaming.md), with `CACHED_VIEW_WORKLOAD=plain`: each project runs four copies of the same TUI stream from a program started in a shell, never detected as an agent. Each program writes its own frame count to a progress file once a second, which is the evidence it kept streaming that doesn't depend on what any view received.
 
-One build, `gitHead` b68785ad7a, for every launch. The two arms differ only in the app's environment:
+One build, `gitHead` b68785ad7a, for every launch. That build predates #18367, which keeps a terminal's cached copies skipped, once one is skipped, until a view restores from a snapshot. That changes nothing in the skip arm, where no copy is sent, and only over-budget stretches in the rollback arm. The two arms differ only in the app's environment:
 
 - **A, rollback**: `DAINTREE_CACHED_VIEW_PLAIN_DELIVERY=1`, today's delivery, where an unfrozen cached view is fed up to the hidden budget. Run with `CACHED_VIEW_EXPECT_INGRESS=1`, so the result is invalid unless every cached pane received and parsed output in both halves of every window and Main relayed to every cached view.
 - **B, skip**: the default. Run with `CACHED_VIEW_EXPECT_INGRESS=0`, so the result is invalid unless every cached pane received and parsed nothing in both halves of every window, Main relayed nothing to any cached view, and every cached program's progress count still rose in each half.
