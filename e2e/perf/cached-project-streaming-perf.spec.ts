@@ -562,34 +562,34 @@ async function measureWindow(
   const processCensus = await census(ctx.app);
   const roles = rolesFor(mainPid, slots, processCensus);
 
-  const readAll = () => Promise.all(slots.map((s) => readRendererCounters(s.page)));
-  const taskAll = () => Promise.all(slots.map((s) => taskDurationMs(cdps.get(s.slot)!)));
+  // Every reading is stamped when its own reply lands, and each view's rates
+  // are divided by the span between its own two reads, so a slow CDP or IPC
+  // reply at an edge never stretches another counter's numerator.
+  const stamp = <T>(read: Promise<T>): Promise<[T, number]> =>
+    read.then((value) => [value, performance.now()]);
+  const unzip = <T>(rows: Array<[T, number]>): [T[], number[]] => [
+    rows.map((r) => r[0]),
+    rows.map((r) => r[1]),
+  ];
+  const readAll = async () =>
+    unzip(await Promise.all(slots.map((s) => stamp(readRendererCounters(s.page)))));
+  const taskAll = async () =>
+    unzip(await Promise.all(slots.map((s) => stamp(taskDurationMs(cdps.get(s.slot)!)))));
 
-  // Each counter family is divided by the span between its own two reads, so
-  // a slow CDP or IPC reply at an edge never stretches another's numerator.
-  const timed = async <T>(read: () => Promise<T>): Promise<[T, number]> => {
-    const value = await read();
-    return [value, performance.now()];
-  };
   await startMainLag(ctx.app);
-  const [mainA, tMainA] = await timed(() => readMainProbe(ctx.app, false));
-  const [tasksA, tTasksA] = await timed(taskAll);
-  const [countersA, tCountersA] = await timed(readAll);
+  const [mainA, tMainA] = await stamp(readMainProbe(ctx.app, false));
+  const [tasksA, tTasksA] = await taskAll();
+  const [countersA, tCountersA] = await readAll();
   const samplerA = sampleProcesses(sampler);
   const startedAt = performance.now();
   await sleep(WINDOW_MS / 2);
-  const countersMid = await readAll();
+  const [countersMid] = await readAll();
   await sleep(Math.max(0, WINDOW_MS - (performance.now() - startedAt)));
   const samplerB = sampleProcesses(sampler);
   const elapsedMs = (samplerB.atUs - samplerA.atUs) / 1000;
-  const [countersB, tCountersB] = await timed(readAll);
-  const [tasksB, tTasksB] = await timed(taskAll);
-  const [mainB, tMainB] = await timed(() => readMainProbe(ctx.app, true));
-  const spans = {
-    countersMs: tCountersB - tCountersA,
-    cdpMs: tTasksB - tTasksA,
-    mainMs: tMainB - tMainA,
-  };
+  const [countersB, tCountersB] = await readAll();
+  const [tasksB, tTasksB] = await taskAll();
+  const [mainB, tMainB] = await stamp(readMainProbe(ctx.app, true));
 
   for (const [i, s] of slots.entries()) {
     for (const snap of [countersA[i]!, countersMid[i]!, countersB[i]!]) {
@@ -627,16 +627,20 @@ async function measureWindow(
       ingressBytes: b.ingressBytes - a.ingressBytes,
       parseCallbacks: b.parsed - a.parsed,
       renders: b.renders - a.renders,
+      counterSpanMs: tCountersB[i]! - tCountersA[i]!,
       taskDurationMs: ta != null && tb != null && tb >= ta ? tb - ta : null,
+      cdpSpanMs: tTasksB[i]! - tTasksA[i]!,
     };
   });
   // Per agent, not per view: one streaming agent must not cover for a
   // sibling whose output stopped arriving.
+  const none = { ingressBytes: 0, parsed: 0 };
   const halves = slots.flatMap((s, i) =>
     s.agentIds.map((id) => {
-      const a = countersA[i]!.counters[id]!;
-      const m = countersMid[i]!.counters[id]!;
-      const b = countersB[i]!.counters[id]!;
+      // A counter that vanished reads as no progress, which the integrity check reports.
+      const a = countersA[i]!.counters[id] ?? none;
+      const m = countersMid[i]!.counters[id] ?? none;
+      const b = countersB[i]!.counters[id] ?? none;
       return {
         slot: s.slot,
         terminalId: id,
@@ -658,7 +662,7 @@ async function measureWindow(
   const result: WindowResult = {
     index,
     elapsedMs,
-    spans,
+    mainSpanMs: tMainB - tMainA,
     processes,
     gpu: { footprintKb: gpuFootprint, ioSurfaceResidentKb: ioSurface },
     renderers,
@@ -734,6 +738,7 @@ async function waitForSwitchMarks(
 ): Promise<string | null> {
   const deadline = Date.now() + 20_000;
   let switchId: string | null = null;
+  let settledAt: number | null = null;
   while (Date.now() < deadline) {
     const received = readMarks(metricsPath).filter(
       (r) =>
@@ -750,7 +755,12 @@ async function waitForSwitchMarks(
       const nonceMarked =
         nonce === null ||
         (grouped.byNonce.get(nonce) ?? []).some((r) => r.mark === SWITCH_MARK.NONCE_PAINTED);
-      if (group && findMark(group.marks, SWITCH_MARK.SETTLED) && nonceMarked) return switchId;
+      if (group && findMark(group.marks, SWITCH_MARK.SETTLED)) {
+        settledAt ??= Date.now();
+        // A nonce mark that never lands fails the sample's timing check; it
+        // should not also cost every later switch the full deadline.
+        if (nonceMarked || Date.now() - settledAt > 5_000) return switchId;
+      }
     }
     await sleep(100);
   }
@@ -1173,7 +1183,7 @@ async function runTier(tier: RateTier): Promise<void> {
       integrity.switchTimingsComplete &&
       (!EXPECT_INGRESS || (integrity.cachedIngressBothHalves && integrity.cachedRelayEveryWindow));
     const result: CachedStreamingResult & Record<string, unknown> = {
-      schema: 1,
+      schema: 2,
       label: LABEL,
       createdAt: new Date().toISOString(),
       gitHead: gitHead(),

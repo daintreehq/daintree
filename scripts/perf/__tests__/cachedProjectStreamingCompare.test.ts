@@ -25,16 +25,16 @@ afterEach(() => {
 function run(
   name: string,
   relayBytes: number,
-  overrides: { gitHead?: string; agents?: number; valid?: boolean } = {}
+  overrides: { gitHead?: string; agents?: number; valid?: boolean; schema?: number } = {}
 ): string {
   const file = path.join(dir, `${name}.json`);
   writeFileSync(
     file,
     JSON.stringify({
-      schema: 1,
+      schema: overrides.schema ?? 2,
       label: name,
       gitHead: overrides.gitHead ?? "abc",
-      valid: overrides.valid ?? true,
+      ...(overrides.valid === undefined ? { valid: true } : { valid: overrides.valid }),
       machine: { cpu: "Test CPU", cores: 8 },
       config: {
         rate: { name: "fleet", framesPerSec: 20, linesPerFrame: 1 },
@@ -46,6 +46,7 @@ function run(
         {
           index: 0,
           elapsedMs: 1000,
+          mainSpanMs: 1000,
           processes: [],
           gpu: { footprintKb: null, ioSurfaceResidentKb: null },
           renderers: [],
@@ -86,11 +87,19 @@ describe("compareRow", () => {
     expect(compareRow("m", spread([]), spread([1, 2]))).toMatch(/insufficient$/);
   });
 
-  it("gives a signed difference, not a ratio, when a median is not positive", () => {
+  it("gives a signed difference, not a ratio, when either side touches zero or goes negative", () => {
     const row = compareRow("slope", spread([-2, -2]), spread([3, 3]));
     expect(row).toContain("Δ+5.0");
     expect(row).not.toContain("×");
     expect(row).toContain("ranges separate");
+    expect(compareRow("slope", spread([-1, 2, 3]), spread([4, 4]))).toContain("Δ+2.0");
+    expect(compareRow("slope", spread([0, 5, 5]), spread([1, 1]))).toContain("Δ-4.0");
+  });
+
+  it("puts each side's median in its column and the ratio of medians after", () => {
+    expect(compareRow("m", spread([1, 2, 9]), spread([4, 6, 20]))).toMatch(
+      /^m\s+2\.0 →\s+6\.0\s+×3\.00\s+ranges overlap/
+    );
   });
 });
 
@@ -105,6 +114,22 @@ describe("main", () => {
     expect(err.join("\n")).toContain("broken.json");
   });
 
+  it("refuses a result from another schema, whose metrics mean something else", () => {
+    expect(main([run("a", 1024), run("old", 1024, { schema: 1 })])).toBe(1);
+    expect(err.join("\n")).toMatch(/old\.json is result schema 1/);
+  });
+
+  it("refuses an empty results directory rather than printing nothing", () => {
+    expect(main([dir])).toBe(1);
+    expect(err.join("\n")).toMatch(/no results/);
+  });
+
+  it("refuses one side of a comparison mixing builds", () => {
+    const before = [run("a", 1024), run("b", 1024, { gitHead: "def" })];
+    expect(main(["--before", ...before, "--after", run("c", 2048)])).toBe(1);
+    expect(err.join("\n")).toMatch(/different builds/);
+  });
+
   it("refuses A-vs-A runs from different builds", () => {
     expect(main([run("a", 1024), run("b", 1024, { gitHead: "def" })])).toBe(1);
     expect(err.join("\n")).toMatch(/different builds/);
@@ -117,8 +142,9 @@ describe("main", () => {
     expect(err.join("\n")).toMatch(/share no workload/);
   });
 
-  it("compares medians of matching workloads", () => {
-    expect(main(["--before", run("a", 1024), "--after", run("b", 3072)])).toBe(0);
-    expect(out.find((l) => l.startsWith("main.relayKBps"))).toContain("×3.00");
+  it("compares medians of matching workloads, pooling every run on a side", () => {
+    const after = [run("b", 2048), run("c", 4096)];
+    expect(main(["--before", run("a", 1024), "--after", ...after])).toBe(0);
+    expect(out.find((l) => l.startsWith("main.relayKBps "))).toContain("×3.00");
   });
 });

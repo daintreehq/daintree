@@ -181,18 +181,19 @@ export interface WindowRenderer {
   ingressBytes: number;
   parseCallbacks: number;
   renders: number;
+  /** Between this view's two counter reads: the denominator of its ingress, parse and render rates. */
+  counterSpanMs: number;
   taskDurationMs: number | null;
+  /** Between this view's two CDP reads: the denominator of its task rate. */
+  cdpSpanMs: number;
 }
 
 export interface WindowResult {
   index: number;
   /** The process sampler's own interval: the denominator of CPU and wakeups. */
   elapsedMs: number;
-  /**
-   * The span between each counter family's two reads, the denominator of its
-   * rates. Absent in a result that predates it, where elapsedMs stands in.
-   */
-  spans?: { countersMs: number; cdpMs: number; mainMs: number };
+  /** Between the two Main probe reads: the denominator of relay rates. */
+  mainSpanMs: number;
   processes: WindowProcess[];
   gpu: { footprintKb: number | null; ioSurfaceResidentKb: number | null };
   renderers: WindowRenderer[];
@@ -218,8 +219,11 @@ export interface SwitchSummary {
   cold: SwitchKindSummary;
 }
 
+/** Bumped whenever a headline metric's meaning changes; the compare refuses a mix. */
+export const RESULT_SCHEMA = 2;
+
 export interface CachedStreamingResult {
-  schema: 1;
+  schema: typeof RESULT_SCHEMA;
   label: string;
   gitHead: string | null;
   config: {
@@ -252,15 +256,21 @@ export function headlineMetrics(result: CachedStreamingResult): Record<string, n
     (out[key] ??= []).push(value);
   };
   for (const w of result.windows) {
-    const counterSeconds = (w.spans?.countersMs ?? w.elapsedMs) / 1000;
-    const cdpSeconds = (w.spans?.cdpMs ?? w.elapsedMs) / 1000;
-    const mainSeconds = (w.spans?.mainMs ?? w.elapsedMs) / 1000;
+    const mainSeconds = w.mainSpanMs / 1000;
     const byRole = new Map<string, WindowProcess[]>();
     const add = (key: string, p: WindowProcess) => byRole.set(key, [...(byRole.get(key) ?? []), p]);
     for (const p of w.processes) {
-      add(p.role, p);
-      if (p.role.startsWith("renderer:cached")) add("renderer:cached", p);
-      else if (p.role.startsWith("workspace-host")) add("workspace-host", p);
+      if (p.role.startsWith("renderer:cached")) {
+        add("renderer:cached", p);
+        // Cached renderers are named by slot, so each one is a stable series.
+        if (p.role !== "renderer:cached") add(p.role, p);
+      } else if (p.role.startsWith("workspace-host")) {
+        // Workspace hosts are named by their fixture's temporary path, which
+        // changes every run: only their total can be followed across runs.
+        add("workspace-host", p);
+      } else {
+        add(p.role, p);
+      }
     }
     for (const [role, list] of byRole) {
       const sum = (pick: (p: WindowProcess) => number | null) => {
@@ -288,26 +298,34 @@ export function headlineMetrics(result: CachedStreamingResult): Record<string, n
       "gpu.ioSurfaceResidentMb",
       w.gpu.ioSurfaceResidentKb === null ? null : w.gpu.ioSurfaceResidentKb / 1024
     );
-    const cached = w.renderers.filter((r) => r.role === "cached");
-    if (cached.length > 0 && counterSeconds > 0) {
-      const sum = (pick: (r: WindowRenderer) => number) => cached.reduce((s, r) => s + pick(r), 0);
-      push("cached.ingressKBps", sum((r) => r.ingressBytes) / 1024 / counterSeconds);
-      push("cached.parsePerSec", sum((r) => r.parseCallbacks) / counterSeconds);
-      push("cached.rendersPerSec", sum((r) => r.renders) / counterSeconds);
-    }
-    if (cached.length > 0 && cdpSeconds > 0 && cached.every((r) => r.taskDurationMs !== null)) {
-      push("cached.taskMsPerSec", cached.reduce((s, r) => s + r.taskDurationMs!, 0) / cdpSeconds);
-    }
-    for (const r of w.renderers) {
-      const view = `${r.role}-${r.slot}`;
-      if (counterSeconds > 0) {
-        push(`view.ingressKBps.${view}`, r.ingressBytes / 1024 / counterSeconds);
-        push(`view.parsePerSec.${view}`, r.parseCallbacks / counterSeconds);
-        push(`view.rendersPerSec.${view}`, r.renders / counterSeconds);
+    const rates = w.renderers.map((r) => {
+      const counterSeconds = r.counterSpanMs / 1000;
+      const cdpSeconds = r.cdpSpanMs / 1000;
+      const per = (value: number, seconds: number) => (seconds > 0 ? value / seconds : null);
+      return {
+        renderer: r,
+        ingressKBps: per(r.ingressBytes / 1024, counterSeconds),
+        parsePerSec: per(r.parseCallbacks, counterSeconds),
+        rendersPerSec: per(r.renders, counterSeconds),
+        taskMsPerSec: r.taskDurationMs === null ? null : per(r.taskDurationMs, cdpSeconds),
+      };
+    });
+    type RateKey = "ingressKBps" | "parsePerSec" | "rendersPerSec" | "taskMsPerSec";
+    const cached = rates.filter((r) => r.renderer.role === "cached");
+    for (const key of [
+      "ingressKBps",
+      "parsePerSec",
+      "rendersPerSec",
+      "taskMsPerSec",
+    ] as RateKey[]) {
+      const values = cached.map((r) => r[key]);
+      if (values.length > 0 && values.every((v) => v !== null)) {
+        push(
+          `cached.${key}`,
+          (values as number[]).reduce((s, v) => s + v, 0)
+        );
       }
-      if (cdpSeconds > 0 && r.taskDurationMs !== null) {
-        push(`view.taskMsPerSec.${view}`, r.taskDurationMs / cdpSeconds);
-      }
+      for (const r of rates) push(`view.${key}.${r.renderer.role}-${r.renderer.slot}`, r[key]);
     }
     if (mainSeconds > 0) {
       push("main.relayKBps", w.main.relayBytes / 1024 / mainSeconds);

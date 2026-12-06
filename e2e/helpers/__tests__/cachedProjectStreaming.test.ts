@@ -44,8 +44,11 @@ describe("parseRateTiers", () => {
     expect(tiers[1]).toMatchObject({ framesPerSec: 60, linesPerFrame: 3 });
   });
 
-  it("accepts the smallest custom tier", () => {
-    expect(parseRateTiers("1x1")).toEqual([{ name: "1x1", framesPerSec: 1, linesPerFrame: 1 }]);
+  it("accepts custom tiers at both ends of the range", () => {
+    expect(parseRateTiers("1x1, 1000x500")).toEqual([
+      { name: "1x1", framesPerSec: 1, linesPerFrame: 1 },
+      { name: "1000x500", framesPerSec: 1000, linesPerFrame: 500 },
+    ]);
   });
 
   it("rejects unknown, malformed and out-of-range tiers", () => {
@@ -62,6 +65,7 @@ describe("parseRateTiers", () => {
   it("rejects an empty list and a tier named twice", () => {
     expect(() => parseRateTiers(" , ")).toThrow(/no rate tier/);
     expect(() => parseRateTiers("fleet, fleet")).toThrow(/named twice/);
+    expect(() => parseRateTiers("60x3,60x3")).toThrow(/named twice/);
   });
 });
 
@@ -75,6 +79,7 @@ describe("excessDelayMs", () => {
   it("reads a non-finite percentile as missing, never as zero", () => {
     expect(excessDelayMs(NaN, 50)).toBeNull();
     expect(excessDelayMs(Infinity, 50)).toBeNull();
+    expect(excessDelayMs(-Infinity, 50)).toBeNull();
   });
 });
 
@@ -236,6 +241,7 @@ describe("headlineMetrics", () => {
     return {
       index,
       elapsedMs,
+      mainSpanMs: elapsedMs,
       processes: [
         {
           role: "main",
@@ -294,7 +300,9 @@ describe("headlineMetrics", () => {
           ingressBytes: 1e9,
           parseCallbacks: 1e6,
           renders: 1e6,
+          counterSpanMs: elapsedMs,
           taskDurationMs: 9e9,
+          cdpSpanMs: elapsedMs,
         },
         {
           slot: 1,
@@ -302,7 +310,9 @@ describe("headlineMetrics", () => {
           ingressBytes: cachedBytes,
           parseCallbacks: 20,
           renders: 0,
+          counterSpanMs: elapsedMs,
           taskDurationMs: 100,
+          cdpSpanMs: elapsedMs,
         },
         {
           slot: 2,
@@ -310,7 +320,9 @@ describe("headlineMetrics", () => {
           ingressBytes: cachedBytes * 3,
           parseCallbacks: 40,
           renders: 6,
+          counterSpanMs: elapsedMs,
           taskDurationMs: null,
+          cdpSpanMs: elapsedMs,
         },
       ],
       main: {
@@ -324,7 +336,7 @@ describe("headlineMetrics", () => {
   }
 
   const result = (windows: WindowResult[]): CachedStreamingResult => ({
-    schema: 1,
+    schema: 2,
     label: "t",
     gitHead: null,
     config: {
@@ -338,7 +350,10 @@ describe("headlineMetrics", () => {
       warm: {
         reveal: { n: 20, p50: 40, p95: 90 },
         nonce: { n: 19, p50: 60, p95: 120 },
-        revealByTarget: { "1": { n: 10, p50: 35, p95: 80 } },
+        revealByTarget: {
+          "1": { n: 10, p50: 35, p95: 80 },
+          "2": { n: 10, p50: 45, p95: 85 },
+        },
       },
       cold: { reveal: { n: 0, p50: null, p95: null }, nonce: { n: 1, p50: 400, p95: 400 } },
     },
@@ -360,7 +375,8 @@ describe("headlineMetrics", () => {
     const m = headlineMetrics(result([window(0, 2000, 1024)]));
     expect(m["footprintMb.renderer:cached-1"]).toEqual([2]);
     expect(m["footprintMb.renderer:cached-2"]).toEqual([4]);
-    expect(m["footprintMb.workspace-host:b"]).toEqual([1.5]);
+    expect(m["view.parsePerSec.cached-2"]).toEqual([20]);
+    expect(m["view.rendersPerSec.cached-2"]).toEqual([3]);
     expect(m["view.ingressKBps.cached-1"]).toEqual([0.5]);
     expect(m["view.ingressKBps.cached-2"]).toEqual([1.5]);
     expect(m["view.taskMsPerSec.cached-1"]).toEqual([50]);
@@ -368,16 +384,36 @@ describe("headlineMetrics", () => {
     expect(m["main.relayKBps.slot-2"]).toEqual([1.5]);
   });
 
-  it("divides each counter family by the span its own reads covered", () => {
-    const w = {
-      ...window(0, 2000, 1024),
-      spans: { countersMs: 4000, cdpMs: 1000, mainMs: 8000 },
+  it("totals workspace hosts without a per-host series, whose names change every run", () => {
+    const m = headlineMetrics(result([window(0, 2000, 1024)]));
+    expect(Object.keys(m).filter((k) => k.includes("workspace-host:"))).toEqual([]);
+    expect(m["cpuPercent.workspace-host"]).toEqual([2]);
+  });
+
+  it("never counts a process twice when its role is the family name itself", () => {
+    const w = window(0, 2000, 1024);
+    w.processes = w.processes.map((p) =>
+      p.role === "renderer:cached-1" ? { ...p, role: "renderer:cached" } : p
+    );
+    expect(headlineMetrics(result([w]))["footprintMb.renderer:cached"]).toEqual([6]);
+  });
+
+  it("divides each view's counters by the span its own reads covered", () => {
+    const w = { ...window(0, 2000, 1024), mainSpanMs: 8000 };
+    w.renderers[1] = { ...w.renderers[1]!, counterSpanMs: 1000, cdpSpanMs: 4000 };
+    w.renderers[2] = {
+      ...w.renderers[2]!,
+      counterSpanMs: 4000,
+      cdpSpanMs: 1000,
+      taskDurationMs: 300,
     };
-    w.renderers[2]!.taskDurationMs = 300;
     const m = headlineMetrics(result([w]));
-    expect(m["cached.ingressKBps"]).toEqual([1]);
-    expect(m["cached.taskMsPerSec"]).toEqual([400]);
+    expect(m["view.ingressKBps.cached-1"]).toEqual([1]);
+    expect(m["view.ingressKBps.cached-2"]).toEqual([0.75]);
+    expect(m["cached.ingressKBps"]).toEqual([1.75]);
+    expect(m["cached.taskMsPerSec"]).toEqual([325]);
     expect(m["main.relayKBps"]).toEqual([0.5]);
+    expect(m["main.relayKBps.slot-1"]).toEqual([0.125]);
   });
 
   it("leaves a metric out where any part of it is missing rather than reading it as zero", () => {
@@ -404,6 +440,7 @@ describe("headlineMetrics", () => {
     expect(m["switch.warmRevealP95Ms"]).toEqual([90]);
     expect(m["switch.warmNonceP50Ms"]).toEqual([60]);
     expect(m["switch.warmRevealP50Ms.slot-1"]).toEqual([35]);
+    expect(m["switch.warmRevealP50Ms.slot-2"]).toEqual([45]);
     expect(m["switch.coldRevealMs"]).toBeUndefined();
     expect(m["switch.coldNonceMs"]).toEqual([400]);
     expect(m["soak.rendererMbPerHour.1"]).toEqual([4.5]);

@@ -3,6 +3,7 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 import {
   headlineMetrics,
+  RESULT_SCHEMA,
   spread,
   type CachedStreamingResult,
   type SpreadSummary,
@@ -22,10 +23,10 @@ import {
 // pooled across one. A run whose apparatus checks failed is refused, not
 // counted: a view that stopped receiving output reads as a cheap one.
 
-type Loaded = CachedStreamingResult & {
+type Loaded = Omit<CachedStreamingResult, "schema"> & {
+  schema: number;
   valid?: boolean;
-  integrity?: Record<string, boolean>;
-  machine?: { cpu?: string | null; cores?: number };
+  machine?: { cpu?: string | null; cores?: number; memoryGb?: number };
 };
 
 function load(target: string): Array<{ file: string; result: Loaded }> {
@@ -37,15 +38,19 @@ function load(target: string): Array<{ file: string; result: Loaded }> {
   return files.map((file) => ({ file, result: JSON.parse(readFileSync(file, "utf8")) as Loaded }));
 }
 
-function isValid(result: Loaded): boolean {
-  if (typeof result.valid === "boolean") return result.valid;
-  return !!result.integrity && Object.values(result.integrity).every(Boolean);
-}
-
 export function workloadKey(result: Loaded): string {
-  const { rate, cachedProjects, agentsPerProject, windowMs } = result.config;
-  const machine = `${result.machine?.cpu ?? "unknown cpu"}/${result.machine?.cores ?? "?"}`;
-  return `${rate.name} (${rate.framesPerSec} fps x ${rate.linesPerFrame}) · ${cachedProjects} cached x ${agentsPerProject} agents · ${windowMs} ms windows · ${machine}`;
+  const c = result.config;
+  const m = result.machine;
+  const parts = [
+    `${c.rate.name} (${c.rate.framesPerSec} fps x ${c.rate.linesPerFrame})`,
+    `${c.cachedProjects} cached x ${c.agentsPerProject} agents`,
+    `${c.windowMs} ms windows`,
+    `${String(c.switchReps ?? "?")} warm reps / ${String(c.coldSwitches ?? "?")} cold`,
+    `${c.headed ? "headed" : "headless"} ${JSON.stringify(c.windowSize ?? null)}`,
+    `webgl ${String(c.webglActiveOnVisibleAgent ?? "?")}`,
+    `${m?.cpu ?? "unknown cpu"} ${m?.cores ?? "?"} cores ${m?.memoryGb ?? "?"} GB`,
+  ];
+  return parts.join(" · ");
 }
 
 interface Group {
@@ -56,15 +61,26 @@ interface Group {
 function group(targets: string[]): Map<string, Group> {
   const groups = new Map<string, Group>();
   const refused: string[] = [];
-  for (const { file, result } of targets.flatMap(load)) {
-    if (!isValid(result)) {
+  const loaded = targets.flatMap(load);
+  if (loaded.length === 0) throw new Error(`no results in ${targets.join(", ")}`);
+  for (const { file, result } of loaded) {
+    if (result.schema !== RESULT_SCHEMA) {
+      throw new Error(
+        `${file} is result schema ${result.schema}; this compare reads ${RESULT_SCHEMA}`
+      );
+    }
+    // The producer sets `valid` from its own integrity checks and whether it
+    // expected cached ingress; anything but an explicit true is refused.
+    if (result.valid !== true) {
       refused.push(file);
       continue;
     }
     const key = workloadKey(result);
     const g = groups.get(key) ?? { heads: new Set<string>(), metrics: {} };
     g.heads.add(result.gitHead ?? "unknown");
-    for (const [metric, values] of Object.entries(headlineMetrics(result))) {
+    for (const [metric, values] of Object.entries(
+      headlineMetrics(result as CachedStreamingResult)
+    )) {
       (g.metrics[metric] ??= []).push(...values);
     }
     groups.set(key, g);
@@ -73,6 +89,12 @@ function group(targets: string[]): Map<string, Group> {
     throw new Error(
       `runs whose apparatus checks failed (see their "integrity"):\n  ${refused.join("\n  ")}`
     );
+  }
+  // One side of a comparison, or one A-vs-A set, is one build.
+  for (const [key, g] of groups) {
+    if (g.heads.size > 1) {
+      throw new Error(`runs of ${key} come from different builds: ${[...g.heads].join(", ")}`);
+    }
   }
   return groups;
 }
@@ -88,7 +110,7 @@ export function compareRow(key: string, before: SpreadSummary, after: SpreadSumm
   if (before.median === null || after.median === null) return `${head}  insufficient`;
   // A ratio of a series that touches zero or changes sign says nothing.
   const change =
-    before.median > 0 && after.median > 0
+    before.min! > 0 && after.min! > 0
       ? `×${fmt(after.median / before.median, 2)}`
       : `Δ${after.median - before.median >= 0 ? "+" : ""}${fmt(after.median - before.median)}`;
   const separated = after.max! < before.min! || after.min! > before.max!;
@@ -125,11 +147,6 @@ export function main(argv: string[]): number {
     const arms = parseArms(argv);
     if ("runs" in arms) {
       for (const [key, g] of group(arms.runs)) {
-        if (g.heads.size > 1) {
-          throw new Error(
-            `A-vs-A runs of ${key} come from different builds: ${[...g.heads].join(", ")}`
-          );
-        }
         console.log(`\n── A-vs-A spread, ${key} ──`);
         for (const metric of Object.keys(g.metrics).sort())
           console.log(noiseRow(metric, spread(g.metrics[metric]!)));
