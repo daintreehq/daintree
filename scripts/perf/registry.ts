@@ -424,6 +424,19 @@ export const REGISTRY: Record<string, Command> = {
     gate: "RUN_PERF_EMPTY_VIEW",
     build: "build:e2e",
   }),
+  "cached-project-streaming": playwrightBench({
+    summary:
+      "What cached project views cost while their agents stream: footprint, CPU, ingress, Main relay and lag, switch latency (macOS)",
+    kind: "mechanism",
+    spec: "e2e/perf/cached-project-streaming-perf.spec.ts",
+    gate: "RUN_PERF_CACHED_PROJECT_STREAMING",
+    build: "build:e2e",
+  }),
+  "cached-project-streaming-compare": {
+    summary: "A-vs-A spread or before/after medians for cached-project-streaming results",
+    kind: "diagnostic",
+    runner: tsxScript("cached-project-streaming-compare.ts"),
+  },
   "empty-view-memory-compare": {
     summary: "Compare two sets of empty-view-memory results by per-phase medians",
     kind: "diagnostic",

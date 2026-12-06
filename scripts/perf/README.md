@@ -829,6 +829,18 @@ npm run perf project-switch-rotation-compare -- --marginal .tmp/perf-results/pro
 
 The compare refuses (exit 2) when the two runs' configs differ in anything but label or seed; `--marginal` refuses unless they differ only in cap, and prints the footprint per extra cached view alongside the per-depth latency it buys. Weighted quantiles use depth weights 1:0.55, 2:0.25, 3:0.12, 4:0.08. A bare run is a reading, not a result: a claim that switching got faster goes through `.agents/skills/optimize`, which re-measures the champion arm in the same session.
 
+## Cached project views while agents stream (`perf cached-project-streaming`)
+
+`npm run perf cached-project-streaming` (macOS) opens one visible and N cached projects in one window, each running M fanout-fixture agents that print TUI frames (a transcript row plus a status-line redraw), and measures what the cached views cost while those agents keep streaming. Each measurement window brackets per-process physical footprint (main, each renderer by project, pty-host, workspace hosts, GPU), the GPU's IOSurface resident size beside its footprint, own CPU as a percent of one core and wakeups from `scripts/idle-harness-sampler.c`, each view's IPC terminal ingress, xterm parse callbacks, renders and CDP task duration, and Main's event-loop lag and `terminal:data` bytes relayed per view. Warm and forced-cold switches are then timed to a typed nonce, and every agent's last visible line is checked against the line it recorded printing last. An opt-in soak (`CACHED_VIEW_SOAK_MINUTES` ≥ 30) fits renderer footprint growth in MB/hour. Knobs are in the spec header; each rate tier (`fleet`, `saturation`, `<fps>x<lines>`) runs in a fresh app. On develop every cached view must show ingress and parse progress in both halves of every window, or the harness is not exercising the path; set `CACHED_VIEW_EXPECT_INGRESS=0` for a build that deliberately stops feeding cached views.
+
+```bash
+npm run perf cached-project-streaming
+npm run perf cached-project-streaming-compare -- .tmp/perf-results/cached-project-streaming/a .tmp/perf-results/cached-project-streaming/b
+npm run perf cached-project-streaming-compare -- --before <runs...> --after <runs...>
+```
+
+With runs only, the compare prints each headline metric's same-build spread and whether it can resolve a 2x change (`max < 2 × min`). Headline metrics carry totals (all cached renderers, all workspace hosts) beside a series per cached view and per slot, each rate divided by the span its own reads covered. The compare groups results by workload, harness settings and machine, and refuses a run its own integrity checks failed (`valid: false`), a result from another schema, and a side that mixes builds: a view that stopped receiving output would otherwise read as a cheap one. Baseline and noise: `docs/performance/2026-12-06-cached-project-streaming.md`.
+
 ## GPU/compositor traces (`--trace`)
 
 `--trace` makes the packaged app self-start Electron's `contentTracing` (categories `viz,gpu,cc,blink,toplevel,startup`) for the full startup-to-quit window, writing one trace per run to `.tmp/perf-results/trace-run-N.json`. This is the way to see why the compositor takes time between `main_window_shown` and the first painted frame.
