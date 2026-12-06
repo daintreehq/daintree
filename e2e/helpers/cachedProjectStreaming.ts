@@ -31,6 +31,17 @@ export const RATE_TIERS: Record<string, RateTier> = {
   saturation: { name: "saturation", framesPerSec: 100, linesPerFrame: 10 },
 };
 
+export type StreamWorkload = "agent" | "plain";
+
+/** `CACHED_VIEW_WORKLOAD`: fake agents (the default) or the same stream from plain terminals. */
+export function parseWorkload(spec: string | undefined): StreamWorkload {
+  const value = (spec ?? "agent").trim() || "agent";
+  if (value !== "agent" && value !== "plain") {
+    throw new Error(`CACHED_VIEW_WORKLOAD must be agent or plain, not "${value}"`);
+  }
+  return value;
+}
+
 export function parseRateTiers(spec: string): RateTier[] {
   const tokens = spec
     .split(",")

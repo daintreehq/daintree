@@ -116,6 +116,7 @@ export class PtyManager extends EventEmitter {
   private lineageLedger: LineageKillSource | null = null;
   private imagePathProbe: ImagePathProbe | null = null;
   private gracefulCaptureHost: GracefulCaptureHost | null = null;
+  private finalScreenKeeper: ((id: string) => boolean) | null = null;
   private analysisWorkerPool: AnalysisWorkerPool | null = null;
   private activeProjectId: string | null = null;
   private sabModeEnabled = false;
@@ -201,6 +202,15 @@ export class PtyManager extends EventEmitter {
 
   setImagePathProbe(probe: ImagePathProbe): void {
     this.imagePathProbe = probe;
+  }
+
+  /**
+   * Whether the pty-host skipped any copy of an exiting terminal's output for
+   * its views (#18365). Such a terminal keeps its final screen as a preserved
+   * one does: a view that missed output can only repaint it from the host.
+   */
+  setFinalScreenKeeper(keeper: ((id: string) => boolean) | null): void {
+    this.finalScreenKeeper = keeper;
   }
 
   /**
@@ -641,6 +651,8 @@ export class PtyManager extends EventEmitter {
               );
               return;
             }
+            // Asked before the exit event: its listeners clear what was skipped.
+            if (this.finalScreenKeeper?.(termId)) terminalProcess.keepFinalScreenOnExit();
             const preserved = terminalProcess.shouldPreserveOnExit(exitCode);
             this.emit(
               "exit",

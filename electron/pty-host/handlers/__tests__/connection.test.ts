@@ -37,6 +37,7 @@ function makeCtx(stateRef: {
     windowProjectMap: new Map(),
     fallbackEligibleProjects: new Set(),
     frozenViewProjects: new Set(),
+    cachedViewProjects: new Set(),
     windowFocusedTerminalMap: new Map(),
     ipcDataMirrorTerminals: new Set(),
     // Mirror the production wiring: getter/setter pairs read & write the

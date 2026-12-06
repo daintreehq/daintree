@@ -68,6 +68,7 @@ interface MockTerminalRecord {
   wasKilled?: boolean;
   isExited?: boolean;
   lastInputTime?: number;
+  launchAgentId?: string;
 }
 
 interface InspectablePauseCoordinator {
@@ -146,6 +147,8 @@ interface InspectableIpcQueueManager {
   noteHiddenSkip: TestMock;
   isSkippingHidden: TestMock;
   clearHiddenSkip: TestMock;
+  hasSkippedHidden: TestMock;
+  forgetRepaint: TestMock;
   dispose: TestMock;
 }
 
@@ -212,6 +215,11 @@ function createTerminal(id: string, projectId?: string): MockTerminalRecord {
   };
 }
 
+/** An agent's cached views keep their budgeted copies (#18365). */
+function createAgentTerminal(id: string, projectId?: string): MockTerminalRecord {
+  return { ...createTerminal(id, projectId), launchAgentId: "claude" };
+}
+
 function createParentPort(): MockParentPort {
   return Object.assign(new MiniEmitter(), {
     postMessage: vi.fn(),
@@ -240,6 +248,7 @@ vi.mock("../services/PtyManager.js", () => {
     setPtyPool = vi.fn();
     setAnalysisWorkerPool = vi.fn();
     setGracefulCaptureHost = vi.fn();
+    setFinalScreenKeeper = vi.fn();
     noteViewAnswers = vi.fn();
     revokeViewAnswers = vi.fn();
     mayDriveFrom = vi.fn(() => true);
@@ -626,7 +635,9 @@ vi.mock("../pty-host/index.js", async () => {
     getHiddenQueuedBytes = vi.fn((id: string) => this.hiddenQueuedBytes.get(id) ?? 0);
     isPaused = vi.fn(() => false);
     hiddenSkipNotified = new Set<string>();
+    everSkipped = new Set<string>();
     noteHiddenSkip = vi.fn((id: string) => {
+      this.everSkipped.add(id);
       if (this.hiddenSkipNotified.has(id)) return false;
       this.hiddenSkipNotified.add(id);
       return true;
@@ -634,6 +645,10 @@ vi.mock("../pty-host/index.js", async () => {
     isSkippingHidden = vi.fn((id: string) => this.hiddenSkipNotified.has(id));
     clearHiddenSkip = vi.fn((id: string) => {
       this.hiddenSkipNotified.delete(id);
+    });
+    hasSkippedHidden = vi.fn((id: string) => this.everSkipped.has(id));
+    forgetRepaint = vi.fn((id: string) => {
+      this.everSkipped.delete(id);
     });
     dispose = vi.fn();
     getQueueSnapshot = vi.fn(() => ({ totalPendingBytes: 0, perTerminal: [] }));
@@ -1674,7 +1689,7 @@ describe("pty-host adversarial", () => {
     // views alone, which may drain on throttled timers or never. Pausing for
     // them would hold a busy agent in back-to-back safety-timer cycles.
     const parentPort = await loadHost();
-    hostState.terminals.set("t1", createTerminal("t1", "project-1"));
+    hostState.terminals.set("t1", createAgentTerminal("t1", "project-1"));
 
     const port = createRendererPort();
     parentPort.emit("message", {
@@ -1706,7 +1721,7 @@ describe("pty-host adversarial", () => {
     // forget that it showed project-1, or project-1 counts as on screen and
     // its output stays on the pausing primary path.
     const parentPort = await loadHost();
-    hostState.terminals.set("t1", createTerminal("t1", "project-1"));
+    hostState.terminals.set("t1", createAgentTerminal("t1", "project-1"));
     const port1 = createRendererPort();
     const port2 = createRendererPort();
     parentPort.emit("message", {
@@ -1743,7 +1758,7 @@ describe("pty-host adversarial", () => {
 
   it("HIDDEN_PROJECT_OVER_BUDGET_SKIPS_WITH_ONE_REPAINT_NOTICE (#16497)", async () => {
     const parentPort = await loadHost();
-    hostState.terminals.set("t1", createTerminal("t1", "project-1"));
+    hostState.terminals.set("t1", createAgentTerminal("t1", "project-1"));
 
     const port = createRendererPort();
     parentPort.emit("message", {
@@ -1777,6 +1792,59 @@ describe("pty-host adversarial", () => {
     await flushMicrotasks();
     expect(ipcQueue.clearQueue).toHaveBeenCalledWith("t1");
     expect(ipcQueue.hiddenQueuedBytes.get("t1")).toBeUndefined();
+  });
+
+  it.each([
+    ["skips", undefined],
+    ["keeps budgeted copies under the rollback", "1"],
+  ])("HIDDEN_PROJECT_PLAIN_TERMINAL_%s (#18365)", async (_label, rollback) => {
+    vi.stubEnv("DAINTREE_CACHED_VIEW_PLAIN_DELIVERY", rollback);
+    try {
+      const parentPort = await loadHost();
+      hostState.terminals.set("t1", createTerminal("t1", "project-1"));
+      const port = createRendererPort();
+      parentPort.emit("message", {
+        data: { type: "connect-port", windowId: 1, holderWebContentsId: 101 },
+        ports: [port],
+      });
+      parentPort.emit("message", {
+        type: "set-active-project",
+        windowId: 1,
+        projectId: "project-2",
+      });
+      parentPort.emit("message", {
+        type: "set-cached-view-projects",
+        projectIds: ["project-1"],
+      });
+      await flushMicrotasks();
+      parentPort.postMessage.mockClear();
+
+      for (let i = 0; i < 3; i++) {
+        (hostState.currentPtyManager as MiniEmitter).emit("data", "t1", "step\r\n");
+      }
+      await flushMicrotasks();
+
+      const notices = terminalStatusPayloads(parentPort).filter(
+        (payload) => payload.reason === HIDDEN_VIEW_SKIP_REASON
+      );
+      // The terminal keeps its final screen on exit while its views owe a
+      // repaint of what was skipped.
+      const keepsFinalScreen = (
+        hostState.currentPtyManager as unknown as { setFinalScreenKeeper: TestMock }
+      ).setFinalScreenKeeper.mock.calls[0]![0] as (id: string) => boolean;
+      if (rollback) {
+        expect(dataPayloads(parentPort)).toHaveLength(3);
+        expect(notices).toHaveLength(0);
+        expect(keepsFinalScreen("t1")).toBe(false);
+      } else {
+        expect(dataPayloads(parentPort)).toHaveLength(0);
+        expect(notices).toHaveLength(1);
+        expect(keepsFinalScreen("t1")).toBe(true);
+      }
+      expect(hostState.ipcQueueManagers[0].applyBackpressure).not.toHaveBeenCalled();
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 
   it("SUPPLEMENTARY_FALLBACK_AT_CAPACITY_KEEPS_THE_TERMINAL_LIVE (#12557)", async () => {

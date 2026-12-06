@@ -31,6 +31,8 @@ function run(
     valid?: boolean;
     schema?: number;
     windows?: number;
+    workload?: "agent" | "plain";
+    plainDeliveryRollback?: boolean;
   } = {}
 ): string {
   const file = path.join(dir, `${name}.json`);
@@ -48,6 +50,10 @@ function run(
         agentsPerProject: overrides.agents ?? 2,
         windows: overrides.windows ?? 1,
         windowMs: 1000,
+        ...(overrides.workload && { workload: overrides.workload }),
+        ...(overrides.plainDeliveryRollback !== undefined && {
+          plainDeliveryRollback: overrides.plainDeliveryRollback,
+        }),
       },
       windows: [
         {
@@ -162,6 +168,27 @@ describe("main", () => {
     const after = run("b", 2048, { agents: 4 });
     expect(main(["--before", before, "--after", after])).toBe(1);
     expect(err.join("\n")).toMatch(/share no workload/);
+  });
+
+  it("never compares plain terminals with agents, and reads an unmarked run as agents", () => {
+    expect(
+      main(["--before", run("a", 1024), "--after", run("b", 2048, { workload: "plain" })])
+    ).toBe(1);
+    expect(err.join("\n")).toMatch(/share no workload/);
+    expect(
+      main(["--before", run("c", 1024), "--after", run("d", 2048, { workload: "agent" })])
+    ).toBe(0);
+  });
+
+  it("keeps the plain-delivery rollback out of the default's pool, but compares the two", () => {
+    const rollback = run("a", 1024, { workload: "plain", plainDeliveryRollback: true });
+    const skip = run("b", 0, { workload: "plain", plainDeliveryRollback: false });
+    expect(main([rollback, skip])).toBe(1);
+    expect(err.join("\n")).toMatch(/mix the plain-delivery rollback/);
+    expect(main(["--before", rollback, "--after", skip])).toBe(0);
+    // A result from before the switch existed ran today's delivery.
+    expect(main([rollback, run("c", 1024, { workload: "plain" })])).toBe(0);
+    expect(main([skip, run("d", 0, { workload: "plain" })])).toBe(1);
   });
 
   it("compares medians of matching workloads, pooling every run on a side", () => {

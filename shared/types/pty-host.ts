@@ -427,6 +427,12 @@ export type PtyHostRequest =
   // the project only piles up for the warm paint gate. Main owns the freeze
   // and pushes the whole set on change.
   | { type: "set-frozen-view-projects"; projectIds: string[] }
+  // Projects with a local view, every one of which is cached (#18365). While
+  // no window shows such a project its plain terminals' output is skipped for
+  // those views. Main clears a project the moment one of its views is
+  // reactivated, ahead of the project switch, and pushes the whole set on
+  // change.
+  | { type: "set-cached-view-projects"; projectIds: string[] }
   // The drive leases a remote client is party to. Input and resizes from any
   // port other than the holder's are dropped for their terminals. Main owns
   // the lease and replaces the whole table on change.

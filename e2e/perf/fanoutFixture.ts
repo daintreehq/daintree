@@ -104,7 +104,7 @@ function lineStreamSource(streamMs: number): string[] {
   ];
 }
 
-function tuiStreamSource(tui: TuiStream): string[] {
+function tuiStreamSource(tui: TuiStream, plain = false): string[] {
   const frameMs = Math.max(1, Math.round(1000 / tui.framesPerSec));
   return [
     `const FRAME_MS = ${frameMs};`,
@@ -112,7 +112,9 @@ function tuiStreamSource(tui: TuiStream): string[] {
     "const nodePath = require('path');",
     `const STOP_DIR = ${JSON.stringify(tui.stopDir)};`,
     `const LINES_PER_FRAME = ${Math.max(1, Math.floor(tui.linesPerFrame))};`,
-    "const PANE = process.env.DAINTREE_PANE_ID || ('pid-' + process.pid);",
+    plain
+      ? "const PANE = process.argv[2] || ('pid-' + process.pid);"
+      : "const PANE = process.env.DAINTREE_PANE_ID || ('pid-' + process.pid);",
     "if (process.stdin.isTTY) process.stdin.setRawMode(true);",
     "let emittedBytes = 0;",
     "let skippedFrames = 0;",
@@ -148,7 +150,9 @@ function tuiStreamSource(tui: TuiStream): string[] {
     "  if (oscTimer) return;",
     "  emit(OSC_WORKING);",
     "  workStartedAt = performance.now() - tick * FRAME_MS - skippedFrames * FRAME_MS;",
-    "  oscTimer = setInterval(() => emit(OSC_WORKING), 1000);",
+    plain
+      ? "  oscTimer = setInterval(() => { const file = nodePath.join(STOP_DIR, PANE + '.progress'); fs.writeFileSync(file + '.tmp', String(tick)); fs.renameSync(file + '.tmp', file); }, 1000);"
+      : "  oscTimer = setInterval(() => emit(OSC_WORKING), 1000);",
     `  streamTimer = setInterval(frame, ${frameMs});`,
     "};",
     "const stopWork = () => {",
@@ -168,6 +172,53 @@ function tuiStreamSource(tui: TuiStream): string[] {
     "  });",
     "};",
   ];
+}
+
+function fakeCliSource(streamMs: number, tui: TuiStream | undefined, plain: boolean): string {
+  return [
+    "#!/usr/bin/env node",
+    "if (process.argv.includes('--version')) {",
+    "  console.log('claude code v9.9.9');",
+    "  process.exit(0);",
+    "}",
+    `const WORK = ${JSON.stringify(WORK_TOKEN)};`,
+    `const IDLE = ${JSON.stringify(IDLE_TOKEN)};`,
+    plain ? "const OSC_WORKING = '';" : "const OSC_WORKING = '\\u001b]9;4;1;0\\u0007';",
+    plain ? "const OSC_IDLE = '';" : "const OSC_IDLE = '\\u001b]9;4;0;0\\u0007';",
+    plain
+      ? `process.stdout.write(${JSON.stringify(READY_TOKEN)} + '\\n');`
+      : `process.stdout.write('╭─ fake claude ─╮\\n│ fanout bench │\\n╰──────────────╯\\n' + ${JSON.stringify(READY_TOKEN)} + '\\n');`,
+    "process.stdin.resume();",
+    "process.stdin.setEncoding('utf8');",
+    "let oscTimer = null;",
+    "let streamTimer = null;",
+    "let tick = 0;",
+    ...(tui ? tuiStreamSource(tui, plain) : lineStreamSource(streamMs)),
+    "const keepAlive = setInterval(() => {}, 1000);",
+    "const shutdown = () => { stopWork(); clearInterval(keepAlive); process.exit(0); };",
+    `const TITLE = ${JSON.stringify(TITLE_TOKEN)};`,
+    // Raw mode can split a token across reads, so TUI mode matches against
+    // a short tail of everything received.
+    ...(tui ? ["let inputTail = '';"] : []),
+    "process.stdin.on('data', (chunk) => {",
+    `  const input = ${tui ? "(inputTail = (inputTail + String(chunk)).slice(-512))" : "String(chunk)"};`,
+    "  const ti = input.lastIndexOf(TITLE);",
+    "  if (ti >= 0) {",
+    "    const text = input.slice(ti + TITLE.length).split(/[\\r\\n]/)[0];",
+    "    process.stdout.write('\\u001b]0;' + text + '\\u0007');",
+    "  }",
+    "  const wi = input.lastIndexOf(WORK);",
+    "  const ii = input.lastIndexOf(IDLE);",
+    "  if (wi >= 0 && wi > ii) startWork();",
+    "  else if (ii >= 0) stopWork();",
+    ...(tui ? ["  if (wi >= 0 || ii >= 0) inputTail = '';"] : []),
+    "});",
+    "process.stdin.on('end', shutdown);",
+    "process.stdin.on('close', shutdown);",
+    "process.on('SIGINT', shutdown);",
+    "process.on('SIGTERM', shutdown);",
+    "",
+  ].join("\n");
 }
 
 export interface Fixture {
@@ -193,6 +244,16 @@ export interface TuiStream {
   linesPerFrame: number;
   stopDir: string;
 }
+
+/**
+ * The same TUI stream as a plain program: run from a shell, it is never
+ * detected as an agent, so its output takes a plain terminal's routing. It
+ * prints no banner and no OSC 9;4 heartbeat, takes its pane id as its first
+ * argument, and also writes `<stopDir>/<pane>.progress` once a second with the
+ * frames it has printed, so a reader can tell it kept streaming whatever its
+ * views received.
+ */
+export const PLAIN_TUI_COMMAND = "daintree-tui-fixture";
 
 /** What a TUI-mode agent recorded when it stopped streaming. */
 export interface TuiStopRecord {
@@ -245,52 +306,12 @@ function buildFixture(
   const fakeBinDir = path.join(dir, ".e2e-bin");
   mkdirSync(fakeBinDir, { recursive: true });
   const implName = process.platform === "win32" ? "claude.js" : "claude";
-  writeFileSync(
-    path.join(fakeBinDir, implName),
-    [
-      "#!/usr/bin/env node",
-      "if (process.argv.includes('--version')) {",
-      "  console.log('claude code v9.9.9');",
-      "  process.exit(0);",
-      "}",
-      `const WORK = ${JSON.stringify(WORK_TOKEN)};`,
-      `const IDLE = ${JSON.stringify(IDLE_TOKEN)};`,
-      "const OSC_WORKING = '\\u001b]9;4;1;0\\u0007';",
-      "const OSC_IDLE = '\\u001b]9;4;0;0\\u0007';",
-      `process.stdout.write('╭─ fake claude ─╮\\n│ fanout bench │\\n╰──────────────╯\\n' + ${JSON.stringify(READY_TOKEN)} + '\\n');`,
-      "process.stdin.resume();",
-      "process.stdin.setEncoding('utf8');",
-      "let oscTimer = null;",
-      "let streamTimer = null;",
-      "let tick = 0;",
-      ...(tui ? tuiStreamSource(tui) : lineStreamSource(streamMs)),
-      "const keepAlive = setInterval(() => {}, 1000);",
-      "const shutdown = () => { stopWork(); clearInterval(keepAlive); process.exit(0); };",
-      `const TITLE = ${JSON.stringify(TITLE_TOKEN)};`,
-      // Raw mode can split a token across reads, so TUI mode matches against
-      // a short tail of everything received.
-      ...(tui ? ["let inputTail = '';"] : []),
-      "process.stdin.on('data', (chunk) => {",
-      `  const input = ${tui ? "(inputTail = (inputTail + String(chunk)).slice(-512))" : "String(chunk)"};`,
-      "  const ti = input.lastIndexOf(TITLE);",
-      "  if (ti >= 0) {",
-      "    const text = input.slice(ti + TITLE.length).split(/[\\r\\n]/)[0];",
-      "    process.stdout.write('\\u001b]0;' + text + '\\u0007');",
-      "  }",
-      "  const wi = input.lastIndexOf(WORK);",
-      "  const ii = input.lastIndexOf(IDLE);",
-      "  if (wi >= 0 && wi > ii) startWork();",
-      "  else if (ii >= 0) stopWork();",
-      ...(tui ? ["  if (wi >= 0 || ii >= 0) inputTail = '';"] : []),
-      "});",
-      "process.stdin.on('end', shutdown);",
-      "process.stdin.on('close', shutdown);",
-      "process.on('SIGINT', shutdown);",
-      "process.on('SIGTERM', shutdown);",
-      "",
-    ].join("\n")
-  );
+  writeFileSync(path.join(fakeBinDir, implName), fakeCliSource(streamMs, tui, false));
   chmodSync(path.join(fakeBinDir, implName), 0o755);
+  if (tui && process.platform !== "win32") {
+    writeFileSync(path.join(fakeBinDir, PLAIN_TUI_COMMAND), fakeCliSource(streamMs, tui, true));
+    chmodSync(path.join(fakeBinDir, PLAIN_TUI_COMMAND), 0o755);
+  }
   if (process.platform === "win32") {
     writeFileSync(
       path.join(fakeBinDir, "claude.cmd"),
@@ -372,6 +393,12 @@ export interface FanoutSessionOptions {
   requireProbe: boolean;
   /** Runs after the settle and before the first agent launch. */
   beforeAgentLaunch?: (page: Page) => Promise<void>;
+  /**
+   * `plain` opens a shell per worktree and runs {@link PLAIN_TUI_COMMAND} in
+   * it instead of launching an agent (needs a fixture prepared with a TUI
+   * stream). Default `agent`.
+   */
+  workload?: "agent" | "plain";
 }
 
 export async function startFanoutSession(
@@ -382,6 +409,63 @@ export async function startFanoutSession(
 ): Promise<FanoutSession> {
   ctx.window = await openAndOnboardProject(ctx.app, ctx.window, fixture.dir, options.projectName);
   return launchFanoutAgents(ctx.window, scale, options);
+}
+
+/** The pty-host's own record of a terminal, read through the preload. */
+async function terminalInfo(
+  page: Page,
+  id: string
+): Promise<{ detectedAgentId?: string; launchAgentId?: string } | null> {
+  return page.evaluate(
+    async (id) => (await (window as any).electron.terminal.getInfo(id)) ?? null,
+    id
+  );
+}
+
+/**
+ * A shell in the worktree running the plain TUI program, ready for WORK_TOKEN.
+ * Its pane id goes on the command line, since a pooled shell's environment
+ * can predate the pane.
+ */
+async function launchPlainTui(page: Page, worktreeId: string): Promise<string> {
+  await page.evaluate((id) => (window as any).electron.worktree.setActive(id), worktreeId);
+  const terminalId: string | null = await page.evaluate(async () => {
+    const envelope = await (window as any).__daintreeDispatchAction(
+      "terminal.new",
+      { focusPolicy: "preserve" },
+      { source: "test" }
+    );
+    return envelope?.ok ? (envelope.result?.terminalId ?? null) : null;
+  });
+  expect(terminalId, `plain terminal in ${worktreeId}`).toBeTruthy();
+  const id = terminalId!;
+  const started = async () => {
+    const state = await page.evaluate(
+      async (id) => (await (window as any).electron.terminal.getSerializedState(id)) ?? null,
+      id
+    );
+    const text = typeof state === "string" ? state : String(state?.data ?? "");
+    return text.includes(READY_TOKEN);
+  };
+  // A shell still starting can drop typeahead, so the command is retyped
+  // until the program announces itself.
+  for (let attempt = 0; attempt < 5 && !(await started()); attempt++) {
+    await page.evaluate(([id, data]) => (window as any).electron.terminal.write(id, data), [
+      id,
+      `${PLAIN_TUI_COMMAND} ${id}\r`,
+    ] as const);
+    try {
+      await expect.poll(started, { timeout: 10_000 }).toBe(true);
+    } catch {
+      // Retyped on the next attempt.
+    }
+  }
+  expect(await started(), `${PLAIN_TUI_COMMAND} started in ${id}`).toBe(true);
+  const info = await terminalInfo(page, id);
+  expect(info, `terminal info for ${id}`).not.toBeNull();
+  expect(info?.detectedAgentId, `${id} is not detected as an agent`).toBeUndefined();
+  expect(info?.launchAgentId, `${id} was not launched as an agent`).toBeUndefined();
+  return id;
 }
 
 /**
@@ -440,7 +524,12 @@ export async function launchFanoutAgents(
   // Retried because the very first dispatch can race the availability
   // probe on slow starts.
   const launched: string[] = [];
+  const plain = options.workload === "plain";
   for (const wt of worktrees.slice(0, scale)) {
+    if (plain) {
+      launched.push(await launchPlainTui(page, wt.id));
+      continue;
+    }
     let terminalId: string | null = null;
     for (let attempt = 0; attempt < 20 && !terminalId; attempt++) {
       terminalId = await page.evaluate(async (worktreeId) => {
@@ -478,7 +567,7 @@ export async function launchFanoutAgents(
       timeout: 120_000,
       intervals: [500, 1000],
     })
-    .toBe("claude");
+    .toBe(plain ? null : "claude");
   const queueSettleMs = Math.max(5_000, (scale - 6) * 1_100 + 4_000);
   await page.waitForTimeout(queueSettleMs);
 

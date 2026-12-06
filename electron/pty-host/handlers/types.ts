@@ -90,6 +90,8 @@ export interface HostContext {
    * Read only while no window shows the project.
    */
   frozenViewProjects: Set<string>;
+  /** Projects whose every local view is cached, pushed by Main (#18365). */
+  cachedViewProjects: Set<string>;
   /**
    * Per-window UI-focused terminal id, pushed from the renderer's
    * `focusedId` (terminalFocusSlice). Read by each window's PortQueueManager

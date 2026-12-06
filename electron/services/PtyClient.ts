@@ -568,6 +568,8 @@ export class PtyClient extends EventEmitter {
   private fallbackEligibleProjects: string[] = [];
   /** Last frozen-view project set pushed to the shards (#17038); replayed on shard boot. */
   private frozenViewProjects: string[] = [];
+  /** Last cached-view project set pushed to the shards (#18365); replayed on shard boot. */
+  private cachedViewProjects: string[] = [];
   /** Drive leases a remote client is party to; replayed on shard boot. */
   private driveLeases: PtyHostDriveLease[] = [];
   /** Per-connection holder identity, echoed to the host on every (re)connect (#12557). */
@@ -683,6 +685,7 @@ export class PtyClient extends EventEmitter {
         lastProcessTreePollIntervalMs: this.lastProcessTreePollIntervalMs,
         fallbackEligibleProjects: this.fallbackEligibleProjects,
         frozenViewProjects: this.frozenViewProjects,
+        cachedViewProjects: this.cachedViewProjects,
         driveLeases: this.driveLeases,
       }),
       hasPortRefreshConsumers: () => Boolean(this.onPortRefresh) || this.auxPortRefresh.size > 0,
@@ -2235,6 +2238,20 @@ export class PtyClient extends EventEmitter {
     this.frozenViewProjects = [...projectIds];
     for (const shard of this.shards.values()) {
       shard.send({ type: "set-frozen-view-projects", projectIds: this.frozenViewProjects });
+    }
+  }
+
+  /**
+   * Tell every shard which projects have only cached views (#18365). While no
+   * window shows such a project, the host stops copying its plain terminals'
+   * output to them, and their panes repaint from the host mirror when they
+   * return. Sent to every shard for the same reason as
+   * {@link setFallbackEligibleProjects}.
+   */
+  setCachedViewProjects(projectIds: string[]): void {
+    this.cachedViewProjects = [...projectIds];
+    for (const shard of this.shards.values()) {
+      shard.send({ type: "set-cached-view-projects", projectIds: this.cachedViewProjects });
     }
   }
 

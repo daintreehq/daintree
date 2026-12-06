@@ -141,8 +141,13 @@ class MockTerminalProcess {
     return !!this.info.detectedAgentId;
   }
 
+  finalScreenOwed = false;
+  keepFinalScreenOnExit = vi.fn(() => {
+    this.finalScreenOwed = true;
+  });
+
   shouldPreserveOnExit(): boolean {
-    return false;
+    return this.finalScreenOwed;
   }
 
   gracefulShutdown(): Promise<string | null> {
@@ -924,6 +929,54 @@ describe("PtyManager gracefulKillByProject partial capture (#12180)", () => {
 // Session-preserving teardowns signal-kill plain shells, which node-pty reports
 // as code 0. Their exits carry a mark so the renderer keeps the pane in the
 // layout it restores on reopen instead of auto-trashing it (#13841).
+describe("PtyManager final screen for skipped views (#18365)", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    shared.terminals.clear();
+    shared.created.length = 0;
+    shared.computeSpawnContext.mockReturnValue({ env: {}, shell: "/bin/zsh", args: ["-l"] });
+    shared.acquirePtyProcess.mockImplementation(() => createPtyProcess());
+  });
+
+  it("keeps an exiting terminal whose views still owe a repaint, and asks before the exit event", () => {
+    const manager = new PtyManager();
+    const owed = new Set(["shell"]);
+    manager.setFinalScreenKeeper((id) => owed.has(id));
+    manager.spawn("shell", spawnOptions({ projectId: "project-a" }));
+    manager.spawn("other", spawnOptions({ projectId: "project-a" }));
+    const [shell, other] = shared.created;
+    const exits: Array<{ id: string; preserved: boolean | undefined }> = [];
+    manager.on(
+      "exit",
+      (
+        id: string,
+        _code: number,
+        _signal?: number,
+        _gen?: number,
+        _session?: boolean,
+        _spawnedAt?: number,
+        preserved?: boolean
+      ) => {
+        // The host's exit listener clears what was skipped.
+        owed.delete(id);
+        exits.push({ id, preserved });
+      }
+    );
+
+    shell!.callbacks.onExit("shell", 1);
+    other!.callbacks.onExit("other", 1);
+
+    expect(shell!.keepFinalScreenOnExit).toHaveBeenCalledTimes(1);
+    expect(other!.keepFinalScreenOnExit).not.toHaveBeenCalled();
+    expect(exits).toEqual([
+      { id: "shell", preserved: true },
+      { id: "other", preserved: false },
+    ]);
+    expect(manager.getTerminal("shell")).toBeDefined();
+    expect(manager.getTerminal("other")).toBeUndefined();
+  });
+});
+
 describe("PtyManager session-preserving teardown exits (#13841)", () => {
   beforeEach(() => {
     vi.clearAllMocks();

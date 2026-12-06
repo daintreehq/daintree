@@ -50,6 +50,7 @@ import {
   latencySummary,
   olsSlope,
   parseRateTiers,
+  parseWorkload,
   processWindow,
   readIntEnv,
   RESULT_SCHEMA,
@@ -98,8 +99,14 @@ import {
 //   CACHED_VIEW_SWITCH_REPS      warm switches to each cached project (default 10)
 //   CACHED_VIEW_COLD_SWITCHES    forced-cold switches (default 3)
 //   CACHED_VIEW_SOAK_MINUTES     opt-in soak for footprint growth, 0 or >= 30 (default 0)
-//   CACHED_VIEW_EXPECT_INGRESS   0 for a build that stops feeding cached views
-//                                (default 1: develop must show live ingress)
+//   CACHED_VIEW_EXPECT_INGRESS   0 for a build that stops feeding cached views: then
+//                                every cached pane must receive and parse nothing
+//                                while its producer keeps streaming (default 1:
+//                                develop must show live ingress)
+//   CACHED_VIEW_WORKLOAD         agent (default) or plain: the same TUI stream from
+//                                a program run in a shell, never detected as an agent
+//   DAINTREE_CACHED_VIEW_PLAIN_DELIVERY=1  forwarded to the app: the rollback that
+//                                feeds plain terminals' cached views again (#18365)
 //   CACHED_VIEW_HEADED=1         show the window (default: background window)
 //   CACHED_VIEW_LABEL / CACHED_VIEW_OUTPUT_DIR
 //
@@ -119,6 +126,8 @@ if (SOAK_MINUTES > 0 && SOAK_MINUTES < 30) {
   throw new Error("CACHED_VIEW_SOAK_MINUTES must be 0 or at least 30");
 }
 const EXPECT_INGRESS = process.env.CACHED_VIEW_EXPECT_INGRESS !== "0";
+const WORKLOAD = parseWorkload(process.env.CACHED_VIEW_WORKLOAD);
+const PLAIN_DELIVERY_ROLLBACK = process.env.DAINTREE_CACHED_VIEW_PLAIN_DELIVERY === "1";
 const HEADED = process.env.CACHED_VIEW_HEADED === "1";
 const LABEL = process.env.CACHED_VIEW_LABEL ?? "run";
 const OUTPUT_DIR =
@@ -136,7 +145,7 @@ interface Slot {
   projectId: string;
   page: Page;
   worktrees: FanoutWorktree[];
-  /** Agent terminal ids, in `worktrees` order. */
+  /** Streaming terminal ids, agents or plain, in `worktrees` order. */
   agentIds: string[];
   probePanelId: string;
   webContentsId: number;
@@ -474,7 +483,7 @@ async function projectIdOf(page: Page): Promise<string> {
  * nonce and starts the stream while the project is still in front, so each
  * agent is live before its view is cached. Ends with slot 0 in front.
  */
-async function setupSlots(ctx: AppContext, fixtures: Fixture[]): Promise<Slot[]> {
+async function setupSlots(ctx: AppContext, fixtures: Fixture[], stopDir: string): Promise<Slot[]> {
   const slots: Slot[] = [];
   for (let i = 0; i < fixtures.length; i++) {
     const name = `Cached streaming ${i}`;
@@ -483,10 +492,14 @@ async function setupSlots(ctx: AppContext, fixtures: Fixture[]): Promise<Slot[]>
         ? await startFanoutSession(ctx, AGENTS, fixtures[0]!, {
             projectName: name,
             requireProbe: false,
+            workload: WORKLOAD,
           })
         : await (async () => {
             ctx.window = await addAndSwitchToProject(ctx.app, ctx.window, fixtures[i]!.dir, name);
-            return launchFanoutAgents(ctx.window, AGENTS, { requireProbe: false });
+            return launchFanoutAgents(ctx.window, AGENTS, {
+              requireProbe: false,
+              workload: WORKLOAD,
+            });
           })();
     const page = session.page;
     if (i === 0) {
@@ -519,9 +532,18 @@ async function setupSlots(ctx: AppContext, fixtures: Fixture[]): Promise<Slot[]>
         WORK_TOKEN,
       ] as const);
     }
-    await expect
-      .poll(() => session.gridPanel.getAttribute("data-agent-state"), { timeout: 60_000 })
-      .toBe("working");
+    if (WORKLOAD === "plain") {
+      await expect
+        .poll(() => agentIds.every((id) => (readProgress(stopDir, id) ?? 0) > 0), {
+          timeout: 60_000,
+          message: `slot ${i} plain programs report progress`,
+        })
+        .toBe(true);
+    } else {
+      await expect
+        .poll(() => session.gridPanel.getAttribute("data-agent-state"), { timeout: 60_000 })
+        .toBe("working");
+    }
     slots.push({
       slot: i,
       name,
@@ -552,6 +574,19 @@ async function setupSlots(ctx: AppContext, fixtures: Fixture[]): Promise<Slot[]>
   return slots;
 }
 
+/**
+ * Frames a plain program has printed, from its own progress file: evidence
+ * it kept streaming that does not depend on what any view received.
+ */
+function readProgress(stopDir: string, id: string): number | null {
+  try {
+    const value = Number(readFileSync(path.join(stopDir, `${id}.progress`), "utf8"));
+    return Number.isFinite(value) ? value : null;
+  } catch {
+    return null;
+  }
+}
+
 // ── One measurement window ───────────────────────────────
 
 interface WindowEvidence {
@@ -559,8 +594,8 @@ interface WindowEvidence {
   halves: Array<{
     slot: number;
     terminalId: string;
-    first: { bytes: number; parsed: number };
-    second: { bytes: number; parsed: number };
+    first: { bytes: number; parsed: number; produced: number | null };
+    second: { bytes: number; parsed: number; produced: number | null };
   }>;
   relayBySlot: Record<number, number>;
   skipsBySlot: Record<number, number>;
@@ -572,7 +607,8 @@ async function measureWindow(
   slots: Slot[],
   cdps: Map<number, CDPSession>,
   sampler: string,
-  index: number
+  index: number,
+  stopDir: string
 ): Promise<WindowEvidence> {
   const mainPid = ctx.app.process().pid!;
   const processCensus = await census(ctx.app);
@@ -582,20 +618,25 @@ async function measureWindow(
   // rate is divided by the span between that process's two readings, so
   // neither a slow reply nor another view's delay enters a denominator.
   const readAll = () => Promise.all(slots.map((s) => readRendererCounters(s.page)));
+  const progressAll = () =>
+    new Map(slots.flatMap((s) => s.agentIds.map((id) => [id, readProgress(stopDir, id)] as const)));
   const taskAll = () => Promise.all(slots.map((s) => taskDuration(cdps.get(s.slot)!)));
 
   await startMainLag(ctx.app);
   const mainA = await readMainProbe(ctx.app, false);
   const tasksA = await taskAll();
   const countersA = await readAll();
+  const progressA = progressAll();
   const samplerA = sampleProcesses(sampler);
   const startedAt = performance.now();
   await sleep(WINDOW_MS / 2);
   const countersMid = await readAll();
+  const progressMid = progressAll();
   await sleep(Math.max(0, WINDOW_MS - (performance.now() - startedAt)));
   const samplerB = sampleProcesses(sampler);
   const elapsedMs = (samplerB.atUs - samplerA.atUs) / 1000;
   const countersB = await readAll();
+  const progressB = progressAll();
   const tasksB = await taskAll();
   const mainB = await readMainProbe(ctx.app, true);
 
@@ -649,11 +690,22 @@ async function measureWindow(
       const a = countersA[i]!.counters[id] ?? none;
       const m = countersMid[i]!.counters[id] ?? none;
       const b = countersB[i]!.counters[id] ?? none;
+      // Only a plain program writes progress; an agent's reads null.
+      const produced = (from: number | null | undefined, to: number | null | undefined) =>
+        from == null || to == null ? null : to - from;
       return {
         slot: s.slot,
         terminalId: id,
-        first: { bytes: m.ingressBytes - a.ingressBytes, parsed: m.parsed - a.parsed },
-        second: { bytes: b.ingressBytes - m.ingressBytes, parsed: b.parsed - m.parsed },
+        first: {
+          bytes: m.ingressBytes - a.ingressBytes,
+          parsed: m.parsed - a.parsed,
+          produced: produced(progressA.get(id), progressMid.get(id)),
+        },
+        second: {
+          bytes: b.ingressBytes - m.ingressBytes,
+          parsed: b.parsed - m.parsed,
+          produced: produced(progressMid.get(id), progressB.get(id)),
+        },
       };
     })
   );
@@ -1081,7 +1133,8 @@ const perfDescribe =
 
 perfDescribe("Perf: cached project views while their agents stream", () => {
   for (const tier of TIERS) {
-    test(`${CACHED} cached x ${AGENTS} agents at ${tier.name}`, async () => {
+    const streams = WORKLOAD === "plain" ? "plain terminals" : "agents";
+    test(`${CACHED} cached x ${AGENTS} ${streams} at ${tier.name}`, async () => {
       test.setTimeout(3_600_000 + SOAK_MINUTES * 60_000);
       await runTier(tier);
     });
@@ -1115,9 +1168,10 @@ async function runTier(tier: RateTier): Promise<void> {
         DAINTREE_PERF_CAPTURE: "1",
         DAINTREE_PERF_METRICS_FILE: metricsPath,
         DAINTREE_E2E_SYSTEM_AVAILABLE_MEMORY_MB: "40000",
+        DAINTREE_CACHED_VIEW_PLAIN_DELIVERY: PLAIN_DELIVERY_ROLLBACK ? "1" : "0",
       },
     });
-    const slots = await setupSlots(ctx, fixtures);
+    const slots = await setupSlots(ctx, fixtures, stopDir);
     await sleep(SETTLE_MS);
     await assertTopology(ctx.app, slots, "settled");
 
@@ -1138,7 +1192,7 @@ async function runTier(tier: RateTier): Promise<void> {
 
     const evidence = [];
     for (let i = 0; i < WINDOWS; i++) {
-      evidence.push(await measureWindow(ctx, slots, cdps, sampler, i));
+      evidence.push(await measureWindow(ctx, slots, cdps, sampler, i, stopDir));
     }
     const soak = SOAK_MINUTES > 0 ? await runSoak(ctx, slots) : null;
 
@@ -1164,11 +1218,21 @@ async function runTier(tier: RateTier): Promise<void> {
     );
     const streamed = (h: (typeof cachedHalves)[number]) =>
       h.first.bytes > 0 && h.second.bytes > 0 && h.first.parsed > 0 && h.second.parsed > 0;
+    const silent = (h: (typeof cachedHalves)[number]) =>
+      h.first.bytes === 0 && h.second.bytes === 0 && h.first.parsed === 0 && h.second.parsed === 0;
+    // A silent pane counts only beside proof its program kept printing.
+    const produced = (h: (typeof cachedHalves)[number]) =>
+      (h.first.produced ?? 0) > 0 && (h.second.produced ?? 0) > 0;
     const integrity = {
       cachedIngressBothHalves: cachedHalves.every(streamed),
       cachedRelayEveryWindow: evidence.every((e) =>
         slots.slice(1).every((s) => (e.relayBySlot[s.slot] ?? 0) > 0)
       ),
+      cachedSilentBothHalves: cachedHalves.every(silent),
+      cachedRelayNone: evidence.every((e) =>
+        slots.slice(1).every((s) => (e.relayBySlot[s.slot] ?? 0) === 0)
+      ),
+      cachedProducersStreamed: WORKLOAD === "plain" ? cachedHalves.every(produced) : null,
       smokeOk: smoke.every((r) => r.ok),
       warmSwitchesWarm: (switches?.samples ?? [])
         .filter((s) => s.kind === "warm")
@@ -1189,7 +1253,11 @@ async function runTier(tier: RateTier): Promise<void> {
       integrity.coldSwitchesCold &&
       integrity.noncesPainted &&
       integrity.switchTimingsComplete &&
-      (!EXPECT_INGRESS || (integrity.cachedIngressBothHalves && integrity.cachedRelayEveryWindow));
+      (EXPECT_INGRESS
+        ? integrity.cachedIngressBothHalves && integrity.cachedRelayEveryWindow
+        : integrity.cachedSilentBothHalves &&
+          integrity.cachedRelayNone &&
+          integrity.cachedProducersStreamed === true);
     const result: CachedStreamingResult & Record<string, unknown> = {
       schema: RESULT_SCHEMA,
       label: LABEL,
@@ -1223,6 +1291,8 @@ async function runTier(tier: RateTier): Promise<void> {
         mainLagTimerHz: 1000 / LAG_RESOLUTION_MS,
         perfCapture: true,
         expectIngress: EXPECT_INGRESS,
+        workload: WORKLOAD,
+        plainDeliveryRollback: PLAIN_DELIVERY_ROLLBACK,
       },
       topology: {
         mainPid: ctx.app.process().pid,
@@ -1293,6 +1363,16 @@ async function runTier(tier: RateTier): Promise<void> {
       expect(integrity.cachedRelayEveryWindow, "Main relayed output to every cached view").toBe(
         true
       );
+    } else {
+      expect(
+        cachedHalves.filter((h) => !silent(h)),
+        "no cached pane receives or parses output in either half of any window"
+      ).toEqual([]);
+      expect(integrity.cachedRelayNone, "Main relayed nothing to any cached view").toBe(true);
+      expect(
+        cachedHalves.filter((h) => !produced(h)),
+        "every cached pane's program kept printing in both halves of every window"
+      ).toEqual([]);
     }
   } finally {
     for (const cdp of cdps.values()) await cdp.detach().catch(() => {});

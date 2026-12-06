@@ -73,6 +73,7 @@ import {
 } from "./pty-host/handlers/index.js";
 import { PluginPtyProcessManager } from "./pty-host/services/PluginPtyProcessManager.js";
 import { createVisualOutputRouter } from "./pty-host/visualOutputRouter.js";
+import { readSkipPlainCachedViewCopies } from "./pty-host/cachedViewDelivery.js";
 import {
   beginWindowsExitBatch,
   flushWindowsExitBatch,
@@ -518,6 +519,10 @@ const windowProjectMap = new Map<number, string | null>();
 const fallbackEligibleProjects = new Set<string>();
 // Projects whose every view may be CDP-frozen, pushed by Main (#17038).
 const frozenViewProjects = new Set<string>();
+// Projects whose every local view is cached, pushed by Main (#18365).
+const cachedViewProjects = new Set<string>();
+// Read once: a rollback takes an app relaunch, never a rebuild (#18365).
+const skipPlainCachedViewCopies = readSkipPlainCachedViewCopies();
 // Per-window UI-focused terminal id (from the renderer's focusedId). Read by
 // each window's PortQueueManager/PortBatcher to prioritize the focused pane.
 const windowFocusedTerminalMap = new Map<number, string | null>();
@@ -553,6 +558,11 @@ const ipcQueueManager = new IpcQueueManager({
   emitTerminalStatus: (...args) => backpressureManager.emitTerminalStatus(...args),
   emitReliabilityMetric: (payload) => emitReliabilityMetricWithTracking(payload, "ipc"),
 });
+// A terminal that had any copy skipped keeps its final screen on exit: a pane
+// still repainting, or another view not yet repainted, can only read it here.
+ptyManager.setFinalScreenKeeper(
+  (id) => skipPlainCachedViewCopies && ipcQueueManager.hasSkippedHidden(id)
+);
 
 // PortQueueManager deps factory — creates per-window instances with unique pause tokens
 function createPortQueueManager(windowId: number): PortQueueManager {
@@ -782,6 +792,8 @@ const visualOutputRouter = createVisualOutputRouter({
   windowProjectMap,
   fallbackEligibleProjects,
   frozenViewProjects,
+  cachedViewProjects,
+  skipPlainCachedViewCopies,
   ipcDataMirrorTerminals,
   packetFramer,
   getVisualBuffers: () => visualBuffers,
@@ -1016,6 +1028,8 @@ ptyManager.on(
 
     // Clean up IPC data mirror state
     ipcDataMirrorTerminals.delete(id);
+    // Read for this exit already: a kept final screen is served from here on.
+    ipcQueueManager.forgetRepaint(id);
 
     // Drop-tally entry dies with the terminal — the flow-control snapshot only
     // reports live terminals, and the map stays bounded across long sessions.
@@ -1035,6 +1049,7 @@ ptyManager.on(
 );
 
 ptyManager.on("terminal-removed", (id: string) => {
+  ipcQueueManager.forgetRepaint(id);
   sendEvent({ type: "terminal-removed", id });
 });
 
@@ -1402,6 +1417,7 @@ const hostContext: HostContext = {
   windowProjectMap,
   fallbackEligibleProjects,
   frozenViewProjects,
+  cachedViewProjects,
   windowFocusedTerminalMap,
   ipcDataMirrorTerminals,
   analysisWorkerPool,
