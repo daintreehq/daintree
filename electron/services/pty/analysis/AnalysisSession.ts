@@ -17,6 +17,7 @@ import { forEachReplySegment, ReplyTagQueue, type ReplyTagSegments } from "./rep
 import { Osc94Parser } from "../Osc94Parser.js";
 import { ParseBarrier, SubmissionCaptureHost } from "../SubmissionOutputCapture.js";
 import { SynchronizedFrameDetector } from "../SynchronizedFrameDetector.js";
+import { HistoryMarks } from "./historyMarks.js";
 import {
   applySessionRestore,
   mirrorNeedsResize,
@@ -99,6 +100,9 @@ export class AnalysisSession {
   // Fed from parse callbacks, so it tracks what the mirror has parsed rather
   // than what has merely been queued to it.
   private readonly parserTail = new PartialEscapeTracker();
+  private readonly historyMarks = new HistoryMarks();
+  // A freed mirror never calls a queued drain back.
+  private readonly pendingHistoryReads = new Set<(value: null) => void>();
 
   // Host-pushed mirrors (refreshed per data chunk + on out-of-band pushes).
   private agentLive = false;
@@ -457,10 +461,29 @@ export class AnalysisSession {
       } else {
         snapshot = this.withGeometry(this.serializeFull());
       }
+      if (!snapshot) return null;
       // Read in the same drain callback as the serialize, so the tail and the
       // screen describe the same parsed prefix of the stream. A capped read is
       // fenced too: a repaint can start from the screen alone (#18363).
-      return snapshot && { ...snapshot, continuation: this.readContinuation() };
+      const fenced = { ...snapshot, continuation: this.readContinuation() };
+      const historyMark =
+        options?.markHistory && tailRows === 0 && fenced.partial && this.headlessTerminal
+          ? this.historyMarks.mark(this.headlessTerminal)
+          : null;
+      return historyMark ? { ...fenced, historyMark } : fenced;
+    });
+  }
+
+  /** The rows above a screen read's mark, once everything fed has parsed (#18366). */
+  serializeHistory(token: number): Promise<SerializedTerminalSnapshot | null> {
+    return new Promise((resolve) => {
+      const settle = (value: SerializedTerminalSnapshot | null): void => {
+        if (this.pendingHistoryReads.delete(settle)) resolve(value);
+      };
+      this.pendingHistoryReads.add(settle);
+      void this.drainThen(() =>
+        this.historyMarks.read(this.headlessTerminal, this.serializeAddon, token)
+      ).then(settle, () => settle(null));
     });
   }
 
@@ -539,6 +562,8 @@ export class AnalysisSession {
     }
     this.replyParity?.dispose();
     this.replyParity = null;
+    this.historyMarks.release();
+    for (const settle of [...this.pendingHistoryReads]) settle(null);
     this.viewportSnapshotCache.detach();
     if (this.headlessTerminal) {
       try {

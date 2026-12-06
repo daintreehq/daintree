@@ -500,6 +500,8 @@ export type PtyHostRequest =
       tailRows?: number;
       /** Present when a view restores from the snapshot; see `SerializeReadOptions`. */
       viewParsedThrough?: number | null;
+      markHistory?: true;
+      historyMark?: number;
     }
   | {
       type: "init-buffers";

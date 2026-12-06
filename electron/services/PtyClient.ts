@@ -3258,6 +3258,8 @@ export class PtyClient extends EventEmitter {
         ...(options?.viewParsedThrough !== undefined
           ? { viewParsedThrough: options.viewParsedThrough }
           : {}),
+        ...(options?.markHistory ? { markHistory: true as const } : {}),
+        ...(options?.historyMark !== undefined ? { historyMark: options.historyMark } : {}),
       }),
       { method: "get-serialized-state", timeoutMs: PTY_TIMEOUTS["get-serialized-state"] }
     );

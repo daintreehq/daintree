@@ -1726,3 +1726,43 @@ describe("terminal:get-serialized-state — a view restoring from the snapshot (
     ]);
   });
 });
+
+describe("terminal:get-serialized-state history reads (#18366)", () => {
+  const HISTORY = { data: "old rows", cols: 80, rows: 24, historyLines: 3 };
+  const ptyClient = {
+    getSerializedStateAsync: vi.fn(async () => HISTORY as SerializedTerminalSnapshot),
+  };
+  let dispose: (() => void) | undefined;
+
+  beforeEach(() => {
+    ptyClient.getSerializedStateAsync.mockClear();
+    dispose = registerTerminalSnapshotHandlers({ ptyClient } as unknown as HandlerDependencies);
+  });
+
+  afterEach(() => {
+    dispose?.();
+  });
+
+  it("asks for nothing but the marked rows", async () => {
+    await expect(
+      getHandler(CHANNELS.TERMINAL_GET_SERIALIZED_STATE)(senderEvent(SENDER_A), "t-a", {
+        historyMark: 7,
+        tailRows: 0,
+        markHistory: true,
+        viewParsedThrough: 12,
+      })
+    ).resolves.toEqual(HISTORY);
+    expect(ptyClient.getSerializedStateAsync).toHaveBeenCalledWith("t-a", { historyMark: 7 });
+  });
+
+  for (const historyMark of [-1, 1.5, Number.NaN, 2 ** 53, "7", null]) {
+    it(`reads nothing for a malformed mark (${String(historyMark)})`, async () => {
+      await expect(
+        getHandler(CHANNELS.TERMINAL_GET_SERIALIZED_STATE)(senderEvent(SENDER_A), "t-a", {
+          historyMark,
+        })
+      ).resolves.toBeNull();
+      expect(ptyClient.getSerializedStateAsync).not.toHaveBeenCalled();
+    });
+  }
+});

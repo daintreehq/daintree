@@ -98,22 +98,34 @@ export function registerTerminalSnapshotHandlers(deps: HandlerDependencies): () 
       // A sign-in's screen is read only by the dialog that started it (#18196).
       if (isHostSignInTerminalId(terminalId)) return null;
 
-      const tailRows = options?.tailRows;
-      const viewParsedThrough = options?.viewParsedThrough;
+      const historyMark = options?.historyMark;
       const readOptions: SerializeReadOptions = {};
-      if (typeof tailRows === "number" && Number.isFinite(tailRows) && tailRows >= 0) {
-        readOptions.tailRows = Math.floor(tailRows);
-      }
-      // A view on another machine reads this host's stream over its own link,
-      // which the host's cached-view and answering bookkeeping doesn't cover.
-      if (
-        ctx.endpoint?.kind !== "remote-view" &&
-        (viewParsedThrough === null ||
-          (typeof viewParsedThrough === "number" &&
-            Number.isSafeInteger(viewParsedThrough) &&
-            viewParsedThrough >= 0))
-      ) {
-        readOptions.viewParsedThrough = viewParsedThrough;
+      if (historyMark !== undefined) {
+        // History rows repaint no view, so they claim nothing either, and a
+        // malformed token reads nothing rather than a whole snapshot.
+        if (!Number.isSafeInteger(historyMark) || historyMark < 0) return null;
+        readOptions.historyMark = historyMark;
+      } else {
+        const tailRows = options?.tailRows;
+        const viewParsedThrough = options?.viewParsedThrough;
+        if (typeof tailRows === "number" && Number.isFinite(tailRows) && tailRows >= 0) {
+          readOptions.tailRows = Math.floor(tailRows);
+          // Only a screen-only read leaves exactly the history a mark describes.
+          if (readOptions.tailRows === 0 && options?.markHistory === true) {
+            readOptions.markHistory = true;
+          }
+        }
+        // A view on another machine reads this host's stream over its own link,
+        // which the host's cached-view and answering bookkeeping doesn't cover.
+        if (
+          ctx.endpoint?.kind !== "remote-view" &&
+          (viewParsedThrough === null ||
+            (typeof viewParsedThrough === "number" &&
+              Number.isSafeInteger(viewParsedThrough) &&
+              viewParsedThrough >= 0))
+        ) {
+          readOptions.viewParsedThrough = viewParsedThrough;
+        }
       }
       const serializedState = await ptyClient.getSerializedStateAsync(
         terminalId,

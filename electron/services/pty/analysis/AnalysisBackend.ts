@@ -122,6 +122,13 @@ export interface AnalysisBackend {
    * read that failed. Host-internal; it never answers a view.
    */
   serializeScreen(): Promise<SerializedTerminalSnapshot | null>;
+  /**
+   * The normal-buffer rows above the screen a `markHistory` read marked, read
+   * once every byte fed before the call has parsed (#18366). Null when the
+   * mark is spent, expired or superseded, or when the mirror can no longer say
+   * exactly which rows those are; the view then restores in full.
+   */
+  serializeHistory(token: number): Promise<SerializedTerminalSnapshot | null>;
   serializeForPersistence(): Promise<SerializedTerminalSnapshot | null>;
   /** Drain pending parses, then capture both preserved + persistence forms. */
   captureFinalSnapshot(): Promise<AnalysisFinalCapture>;

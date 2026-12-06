@@ -1706,3 +1706,38 @@ describe("TerminalProcess.setWorktreeId", () => {
     expect(info.title).toBe("claude");
   });
 });
+
+describe("TerminalProcess — history rows behind a screen read (#18366)", () => {
+  async function settled<T>(read: Promise<T>): Promise<T> {
+    await vi.advanceTimersByTimeAsync(50);
+    return read;
+  }
+
+  function numbered(from: number, to: number): string {
+    let out = "";
+    for (let i = from; i < to; i++) out += `row ${i}\r\n`;
+    return out;
+  }
+
+  it("answers a history read still queued behind the mirror once the mirror is released", async () => {
+    vi.useFakeTimers();
+    const pty = createControllablePty();
+    const terminal = createTerminal(pty, { kind: "terminal" }, undefined, "t-history-released");
+    try {
+      await emitDataAndFlush(pty, numbered(0, 60));
+      const screen = await settled(
+        terminal.getSerializedStateAsync({ tailRows: 0, markHistory: true })
+      );
+      // Queued, not yet parsed, when the read asks the mirror to drain.
+      pty.emitData(numbered(60, 400));
+      const reading = terminal.getSerializedStateAsync({
+        historyMark: screen!.historyMark!.token,
+      });
+      getInThreadAnalysis(terminal).release();
+      await expect(settled(reading)).resolves.toBeNull();
+    } finally {
+      terminal.dispose();
+      vi.useRealTimers();
+    }
+  });
+});

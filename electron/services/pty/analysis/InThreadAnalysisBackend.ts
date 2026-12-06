@@ -60,6 +60,7 @@ import type {
   MonitorStartOptions,
 } from "./AnalysisBackend.js";
 import type { AnalysisChunkFlags } from "../analysisWorkerProtocol.js";
+import { HistoryMarks } from "./historyMarks.js";
 import type {
   SerializeReadOptions,
   SerializedTerminalSnapshot,
@@ -157,6 +158,9 @@ export class InThreadAnalysisBackend implements AnalysisBackend {
   private _restoreBannerStart: IMarker | null = null;
   private _restoreBannerEnd: IMarker | null = null;
   private readonly parserTail = new PartialEscapeTracker();
+  private readonly historyMarks = new HistoryMarks();
+  // A cleared mirror queue never calls a pending flush back.
+  private readonly pendingHistoryReads = new Set<(value: null) => void>();
   /** Created by the first submission capture (#16210); a terminal never sent to pays nothing. */
   private submissionCaptures: SubmissionCaptureHost | undefined;
   private capturePublish: SubmissionCapturePublish | undefined;
@@ -482,12 +486,46 @@ export class InThreadAnalysisBackend implements AnalysisBackend {
           tailRows !== undefined
             ? serializeTerminalTail(this.id, terminal, tailRows)
             : serializeTerminal(this.id, terminal);
+        if (!snapshot) {
+          resolve(null);
+          return;
+        }
         const pendingEscapeTail = this.parserTail.tail;
         // Not in the snapshot: the frame is mid-draw until the block ends.
         const continuation: SnapshotContinuation = headless.modes.synchronizedOutputMode
           ? { pendingEscapeTail, synchronizedOutput: true }
           : { pendingEscapeTail };
-        resolve(snapshot && { ...snapshot, continuation });
+        const historyMark =
+          options?.markHistory && tailRows === 0 && snapshot.partial
+            ? this.historyMarks.mark(headless)
+            : null;
+        resolve(
+          historyMark ? { ...snapshot, continuation, historyMark } : { ...snapshot, continuation }
+        );
+      });
+    });
+  }
+
+  serializeHistory(token: number): Promise<SerializedTerminalSnapshot | null> {
+    const terminal = this.terminalInfo;
+    const headless = terminal.headlessTerminal;
+    if (!headless) {
+      this.historyMarks.release();
+      return Promise.resolve(null);
+    }
+    return new Promise((resolve) => {
+      const settle = (value: SerializedTerminalSnapshot | null): void => {
+        if (this.pendingHistoryReads.delete(settle)) resolve(value);
+      };
+      this.pendingHistoryReads.add(settle);
+      headlessMirrorScheduler.flush(this.id, headless, () => {
+        settle(
+          this.historyMarks.read(
+            terminal.headlessTerminal === headless ? headless : null,
+            terminal.serializeAddon ?? null,
+            token
+          )
+        );
       });
     });
   }
@@ -590,6 +628,8 @@ export class InThreadAnalysisBackend implements AnalysisBackend {
     this.parseBarrier.reset();
     this.agentOutputTemperature.reset();
     this.agentOutputContentSnapshot = undefined;
+    this.historyMarks.release();
+    for (const settle of [...this.pendingHistoryReads]) settle(null);
     this.viewportSnapshotCache.detach();
     // The owner normally stops the monitor first, but the parser hook must not
     // outlive the mirror either way.

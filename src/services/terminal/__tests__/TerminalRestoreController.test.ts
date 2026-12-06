@@ -2339,7 +2339,11 @@ describe("TerminalRestoreController replay fidelity (real xterm)", () => {
     async function repaintAfterSkip(
       chunks: string[],
       cut: { painted: number; skipped: number; parsed: number; late?: number },
-      options: { withContinuation?: boolean; via?: "ipc" | "port" } = {}
+      options: {
+        withContinuation?: boolean;
+        via?: "ipc" | "port";
+        onParsed?: (snapshot: SerializedTerminalSnapshot, terminal: Terminal) => void;
+      } = {}
     ) {
       const terminal = makeGrid();
       const pane = makePane(terminal);
@@ -2355,7 +2359,11 @@ describe("TerminalRestoreController replay fidelity (real xterm)", () => {
         for (const chunk of chunks.slice(resumed, chunks.length - late)) deliver(chunk);
         return snapshot;
       });
-      const outcome = await pane.restorer.repaintScreen("t1");
+      const onParsed = options.onParsed;
+      const outcome = await pane.restorer.repaintScreen(
+        "t1",
+        onParsed && ((parsedSnapshot) => onParsed(parsedSnapshot, terminal))
+      );
       await settle(terminal);
       for (const chunk of chunks.slice(chunks.length - late)) deliver(chunk);
       await settle(terminal);
@@ -2423,12 +2431,75 @@ describe("TerminalRestoreController replay fidelity (real xterm)", () => {
       const chunks = ["one\r\n", "two"];
       const run = await repaintAfterSkip(chunks, { painted: 0, skipped: 1, parsed: 2 });
 
+      // The host is asked to keep the rows above the screen for a backfill (#18366).
       expect(getSerializedState).toHaveBeenCalledWith("t1", {
         tailRows: 0,
+        markHistory: true,
         viewParsedThrough: null,
       });
       expect(run.outcome).toBe("complete");
       expect(run.result).toEqual(await uninterruptedVisible(chunks));
+    });
+
+    it("hands the parsed screen over before the output held during the read", async () => {
+      const chunks = [HISTORY, "screen", "\r\nduring the read"];
+      const atHook: Array<{ snapshot: SerializedTerminalSnapshot; lines: string[] }> = [];
+      const run = await repaintAfterSkip(
+        chunks,
+        { painted: 0, skipped: 2, parsed: 2 },
+        {
+          onParsed: (snapshot, terminal) =>
+            atHook.push({ snapshot, lines: visible(terminal).lines }),
+        }
+      );
+      expect(atHook).toHaveLength(1);
+      expect(atHook[0]!.snapshot.cols).toBe(run.terminal.cols);
+      expect(atHook[0]!.lines.at(-1)).toBe("screen");
+      expect(atHook[0]!.lines.join("\n")).not.toContain("during the read");
+      expect(run.result).toEqual(await uninterruptedVisible(chunks));
+    });
+
+    it("hands a large snapshot over once its last slice has parsed, before the held output", async () => {
+      gridScrollback = 12000;
+      const filler = Array.from({ length: 11000 }, (_, i) => `line ${i} ${"x".repeat(24)}\r\n`);
+      const chunks = [filler.join("") + "screen", "\r\nduring the read"];
+      const terminal = makeGrid();
+      const pane = makePane(terminal);
+      // The first chunk was skipped while hidden.
+      pane.stream.end += utf8Length(chunks[0]!);
+      const mirror = makeGrid();
+      const addon = new SerializeAddon();
+      mirror.loadAddon(addon);
+      await new Promise<void>((resolve) => mirror.write(chunks[0]!, resolve));
+      const full: SerializedTerminalSnapshot = {
+        data: addon.serialize(),
+        cols: mirror.cols,
+        rows: mirror.rows,
+        continuation: { pendingEscapeTail: "", streamOffset: utf8Length(chunks[0]!) },
+      };
+      expect(full.data.length).toBeGreaterThan(INCREMENTAL_RESTORE_CONFIG.indicatorThresholdBytes);
+      getSerializedState.mockImplementationOnce(async () => {
+        pane.deliver(chunks[1]!);
+        return full;
+      });
+      const atHook: string[][] = [];
+      await pane.restorer.fetchAndRestore("t1", {
+        onParsed: () => atHook.push(visible(terminal).lines),
+      });
+      await settle(terminal);
+      expect(atHook).toHaveLength(1);
+      expect(atHook[0]!.at(-1)).toBe("screen");
+      expect(atHook[0]!.join("\n")).not.toContain("during the read");
+      expect(visible(terminal).lines.at(-1)).toBe("during the read");
+    });
+
+    it("does not run the hook for a screen that never parsed", async () => {
+      const onParsed = vi.fn();
+      getSerializedState.mockResolvedValueOnce(null);
+      const terminal = makeGrid();
+      const pane = makePane(terminal);
+      await expect(pane.restorer.repaintScreen("t1", onParsed)).resolves.toBe("failed");
+      expect(onParsed).not.toHaveBeenCalled();
     });
 
     it("keeps the stale screen painted from the reset until the new screen has parsed", async () => {

@@ -1,4 +1,5 @@
 import { test, expect, type Locator, type Page } from "@playwright/test";
+import type { Terminal } from "@xterm/xterm";
 import { launchApp, closeApp, type AppContext } from "../../helpers/launch";
 import { createFixtureRepo, type FixtureRepo } from "../../helpers/fixtures";
 import { openAndOnboardProject } from "../../helpers/project";
@@ -271,6 +272,66 @@ async function revealAndCompare(
   ).toBe(true);
 }
 
+/**
+ * Count the snapshot restores written into the subject from now on: each
+ * replay leads with the parser-ground CAN and carries a completion callback.
+ * A screen-first repaint writes one; falling back to a full history restore
+ * writes a second.
+ */
+async function countRestoreWrites(panelId: string): Promise<() => Promise<number>> {
+  await subjectPage.evaluate((id) => {
+    const w = window as unknown as {
+      __daintreeGetTerminalForE2E?: (panelId: string) => Terminal | null;
+      __daintreeRestoreWrites?: Record<string, number>;
+    };
+    const terminal = w.__daintreeGetTerminalForE2E?.(id);
+    if (!terminal) throw new Error(`no xterm for ${id}`);
+    const counts = (w.__daintreeRestoreWrites ??= {});
+    counts[id] = 0;
+    const original = terminal.write.bind(terminal);
+    terminal.write = (data: string | Uint8Array, callback?: () => void): void => {
+      if (
+        typeof callback === "function" &&
+        typeof data === "string" &&
+        data.charCodeAt(0) === 0x18
+      ) {
+        counts[id] = (counts[id] ?? 0) + 1;
+      }
+      original(data, callback);
+    };
+  }, panelId);
+  return () =>
+    subjectPage.evaluate((id) => {
+      const w = window as unknown as {
+        __daintreeGetTerminalForE2E?: (panelId: string) => Terminal | null;
+        __daintreeRestoreWrites?: Record<string, number>;
+      };
+      const count = w.__daintreeRestoreWrites?.[id] ?? 0;
+      delete w.__daintreeRestoreWrites?.[id];
+      const terminal = w.__daintreeGetTerminalForE2E?.(id);
+      // The wrapper is an own property; deleting it restores the prototype's.
+      if (terminal) Reflect.deleteProperty(terminal, "write");
+      return count;
+    }, panelId);
+}
+
+/** The text a copy of the subject's oldest rows would put on the clipboard. */
+function copyOldestRows(panelId: string, count: number): Promise<string> {
+  return subjectPage.evaluate(
+    ({ id, count }) => {
+      const terminal = (
+        window as unknown as { __daintreeGetTerminalForE2E?: (panelId: string) => Terminal | null }
+      ).__daintreeGetTerminalForE2E?.(id);
+      if (!terminal) throw new Error(`no xterm for ${id}`);
+      terminal.selectLines(0, count - 1);
+      const text = terminal.getSelection();
+      terminal.clearSelection();
+      return text;
+    },
+    { id: panelId, count }
+  );
+}
+
 /** Write while visible, wait for the subject to parse it, compare. */
 async function writeVisibleAndCompare(
   fixture: RevealFixture,
@@ -496,6 +557,78 @@ test.describe("cached terminal reveal", () => {
         await closeSubjectTerminal(fixture, panelId);
       }
     });
+
+    // Only a skipped pane repaints its screen first.
+    if (subject.delivery === "skipped") {
+      test(`${subject.name}: history fills in behind the screen while the pane stays live`, async () => {
+        const { panel, panelId } = await openSubjectTerminal();
+        let fixture: RevealFixture | null = null;
+        let restoreWrites: (() => Promise<number>) | null = null;
+        try {
+          fixture = await RevealFixture.launch(subjectPage, panelId);
+          await subject.verify(panelId);
+          const { cols } = startGeometry(fixture);
+
+          await writeVisibleAndCompare(fixture, numberedLines(1, 40, cols), "visible baseline");
+          await hideSubject(subject);
+          let next = 41;
+          for (let batch = 0; batch < 10; batch++) {
+            await writeHidden(subject, fixture, numberedLines(next, 60, cols), {
+              absent: `line ${String(next).padStart(4, "0")}`,
+            });
+            next += 60;
+          }
+          await expectRevealPath(subject, fixture);
+          restoreWrites = await countRestoreWrites(panelId);
+          await revealSubject();
+
+          // Output and typing straight after the reveal, while the history may
+          // still be filling in behind the screen: neither waits for it.
+          const live = await fixture.write(numberedLines(next, 5, cols));
+          next += 5;
+          await fixture.waitForSubjectSeq(live);
+          await fixture.setEcho(true);
+          await panel.locator(".xterm-helper-textarea").focus();
+          await subjectPage.keyboard.type("nonce9b1d", { delay: 15 });
+          await expect
+            .poll(() => fixture!.stdin(), {
+              timeout: T_MEDIUM,
+              message: "program received the nonce",
+            })
+            .toContain("nonce9b1d");
+
+          await expect
+            .poll(() => fixture!.output().toString("latin1"), {
+              timeout: T_MEDIUM,
+              message: "program echoed the nonce",
+            })
+            .toContain("nonce9b1d");
+
+          await fixture.waitForRepaintIdle();
+          // A marker behind the echo, so the comparison sees the echo painted.
+          await writeVisibleAndCompare(fixture, "", "history filled in behind live output");
+          const writes = await restoreWrites();
+          restoreWrites = null;
+          expect(
+            writes,
+            "the screen was restored once and its history filled in, not restored"
+          ).toBe(1);
+          // Two rows, in case the ring left the oldest one mid-way through a wrapped line.
+          expect(await copyOldestRows(panelId, 2), "the oldest rows copy as text").toMatch(
+            /line \d{4} | end/
+          );
+
+          await writeVisibleAndCompare(
+            fixture,
+            numberedLines(next, 5, cols),
+            "live after the fill"
+          );
+        } finally {
+          await restoreWrites?.().catch(() => undefined);
+          await closeSubjectTerminal(fixture, panelId);
+        }
+      });
+    }
 
     test(`${subject.name}: an Ink-style composer and an alternate-screen TUI repaint exactly`, async () => {
       const { panel, panelId } = await openSubjectTerminal();

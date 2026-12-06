@@ -106,6 +106,10 @@ import {
 } from "./paintFabric/paintFabricConfig";
 import { TerminalWorkerIngestController } from "./TerminalWorkerIngestController";
 import { TerminalHistoryReleaseController } from "./TerminalHistoryReleaseController";
+import {
+  TerminalHistoryBackfillController,
+  createHistoryParser,
+} from "./TerminalHistoryBackfillController";
 import { PERF_MARKS } from "@shared/perf/marks";
 import { markRendererPerformance } from "@/utils/performance";
 import { stripAnsiAndOscCodes } from "@shared/utils/urlUtils";
@@ -140,6 +144,9 @@ const SUPPRESSED_VIEW_WEBGL_RELEASE_DELAY_MS = 20_000;
 // past that it waits for the next reactivation or its own next skip notice.
 const HIDDEN_SKIP_REPAINT_TIMED_ATTEMPTS = 3;
 const HIDDEN_SKIP_REPAINT_RETRY_MS = 1000;
+// Long enough for a pane's history to land behind its screen; a fill still
+// pending after this is searched as it stands.
+const SEARCH_BACKFILL_WAIT_MS = 3000;
 
 // Cached (#12514) or in a hidden window (#12798): either way nobody can see
 // these terminals, so no foreground tier, burst or WebGL context is earned.
@@ -237,6 +244,7 @@ class TerminalInstanceService {
   private resizePassScheduler: TerminalResizePassScheduler;
   private workerIngestController: TerminalWorkerIngestController;
   private historyRelease: TerminalHistoryReleaseController;
+  private historyBackfill: TerminalHistoryBackfillController;
   private revealController: TerminalRevealController;
   private attachRecovery: TerminalAttachRecoveryController;
   private unsubTierChanged: (() => void) | null = null;
@@ -370,6 +378,7 @@ class TerminalInstanceService {
       incrementUnseen: (id, isScrolledBack) =>
         this.unseenTracker.incrementUnseen(id, isScrolledBack),
       fetchAndRestore: (id) => this.restoreController.fetchAndRestore(id),
+      releaseHistoryBackfill: (managed) => this.historyBackfill.release(managed),
     });
 
     this.historyRelease = new TerminalHistoryReleaseController({
@@ -379,6 +388,14 @@ class TerminalInstanceService {
       isWorkerIngestEnabled: isPaintFabricWorkerIngestEnabled,
       applyInputLock: (managed) => this.applyInputLock(managed),
       writeLocal,
+    });
+
+    this.historyBackfill = new TerminalHistoryBackfillController({
+      getInstance: (id) => this.instances.get(id),
+      readHistory: (id, token) => terminalClient.getSerializedState(id, { historyMark: token }),
+      createParser: createHistoryParser,
+      isViewCached: isProjectViewCached,
+      followOutput: (id) => this.resumeAutoScroll(id),
     });
 
     this.writeController = new TerminalWriteController({
@@ -1520,7 +1537,11 @@ class TerminalInstanceService {
    * request is reported again.
    */
   noteHiddenOutputSkipped(id: string): void {
-    if (!this.instances.has(id)) return;
+    const managed = this.instances.get(id);
+    if (!managed) return;
+    // History read for the old screen no longer has a place behind the next
+    // one, and its blank rows must not wait on that repaint succeeding.
+    this.historyBackfill.release(managed);
     this.hiddenSkipRepaints.set(id, 0);
     if (!isProjectViewCached()) this.repaintHiddenSkips();
   }
@@ -1529,10 +1550,12 @@ class TerminalInstanceService {
    * Every marked pane's screen first, then the history behind each (#18363).
    * A screen is a few dozen rows and the history can be the whole scrollback,
    * so every pane a reveal finds stale shows its current screen before any of
-   * them replays its history. One restore at a time, visible panes first: each
-   * writes a snapshot into its xterm. A pane whose screen or history fails, or
-   * whose view is cached again before its history lands, keeps its obligation
-   * and repaints both next time.
+   * them gets its history. One restore at a time, visible panes first: each
+   * writes a snapshot into its xterm. The history goes into rows reserved
+   * behind the screen, without a reset or any hold (#18366); a pane whose rows
+   * can't be placed exactly takes a full restore instead. A pane whose screen
+   * or history fails, or whose view is cached again before its history lands,
+   * keeps its obligation and repaints both next time.
    */
   private repaintHiddenSkips(includeExhausted = false): void {
     if (this.hiddenSkipRepaintRunning) {
@@ -1570,6 +1593,26 @@ class TerminalInstanceService {
           historyOwed.delete(id);
           // A fresh notice re-marked it: the next pass repaints it whole.
           if (this.hiddenSkipRepaints.has(id) || this.instances.get(id) !== managed) continue;
+          if (this.workerIngestController.getIngest(id)?.shouldDivert()) {
+            // The worker seeds from this buffer: no blank rows in it.
+            this.historyBackfill.release(managed);
+            continue;
+          }
+          if (managed.historyBackfill) {
+            const backfill = await this.historyBackfill.run(id, managed);
+            if (backfill === "filled") continue;
+            if (backfill === "cancelled") {
+              if (isProjectViewCached()) {
+                historyOwed.set(id, { managed, failures });
+                break;
+              }
+              // A fresh notice, an exit's own restore or a teardown took it over.
+              continue;
+            }
+            if (this.hiddenSkipRepaints.has(id) || this.instances.get(id) !== managed) continue;
+          }
+          // The worker mirror paints its own snapshots, which a host restore
+          // would race.
           if (this.workerIngestController.getIngest(id)?.shouldDivert()) continue;
           let restored = false;
           try {
@@ -1597,6 +1640,7 @@ class TerminalInstanceService {
         // Recached before its history landed: the screen is current, and the
         // next activation owes the rest.
         for (const [id, { managed, failures }] of historyOwed) {
+          this.historyBackfill.release(managed);
           if (this.hiddenSkipRepaints.has(id) || this.instances.get(id) !== managed) continue;
           this.hiddenSkipRepaints.set(id, failures);
         }
@@ -1641,9 +1685,13 @@ class TerminalInstanceService {
   ): Promise<ScreenRepaintOutcome> {
     // A reader scrolled back into history needs it under them: the full
     // restore keeps their distance from the bottom.
+    // History read for an earlier screen has no place behind the next one.
+    this.historyBackfill.release(managed);
     if (managed.isUserScrolledBack) return "history-owed";
     try {
-      return await this.restoreController.repaintScreen(id);
+      return await this.restoreController.repaintScreen(id, (snapshot) =>
+        this.historyBackfill.reserve(managed, snapshot)
+      );
     } catch (error) {
       logWarn(`[TerminalInstanceService] ${id}: repaint after hidden-view skip threw`, { error });
       return "failed";
@@ -1991,6 +2039,12 @@ class TerminalInstanceService {
   async ensureSearchAddon(id: string): Promise<ManagedTerminal["searchAddon"]> {
     const managed = this.instances.get(id);
     if (!managed) return null;
+    if (managed.historyBackfill) {
+      // A search over rows still reserved behind the screen would miss what
+      // they are about to hold (#18366).
+      await this.historyBackfill.whenSettled(managed, SEARCH_BACKFILL_WAIT_MS);
+      if (this.instances.get(id) !== managed) return null;
+    }
     if (managed.searchAddon) return managed.searchAddon;
     if (managed.searchAddonPromise) return managed.searchAddonPromise;
 
@@ -3855,6 +3909,7 @@ class TerminalInstanceService {
     this.agentStateController.destroy(id);
     this.restoreController.destroy(id);
     this.historyRelease.cancel(managed);
+    this.historyBackfill.cancel(managed);
     this.burstController.destroy(id);
     this.writeController.forget(id);
     this.recoveryNotices.cancel(id);

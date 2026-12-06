@@ -1280,3 +1280,50 @@ describe("WorkerAnalysisBackend process-state mirror (#17043)", () => {
     expect(pushes()).toHaveLength(1);
   });
 });
+
+describe("WorkerAnalysisBackend history marks (#18366)", () => {
+  function markingBackend() {
+    let latest = 0;
+    const pool: AnalysisPoolHost = {
+      post: () => true,
+      request: (_id, op, read) => {
+        if (op === "serialize") {
+          latest++;
+          return Promise.resolve({
+            data: "screen",
+            cols: 80,
+            rows: 24,
+            partial: true,
+            continuation: { pendingEscapeTail: "" },
+            historyMark: { token: latest, lines: 5 },
+          });
+        }
+        if (op === "serialize-history") {
+          // The worker keeps only the newest mark.
+          return Promise.resolve(
+            read?.historyMark === latest
+              ? { data: "rows", cols: 80, rows: 24, historyLines: 5 }
+              : null
+          );
+        }
+        return Promise.resolve(null);
+      },
+      unregister: () => {},
+    };
+    const backend = new WorkerAnalysisBackend(makeSpec("t1"), makeDelegate(), pool);
+    backend.init();
+    return backend;
+  }
+
+  it("leaves a newer mark readable after a superseded token is refused", async () => {
+    const backend = markingBackend();
+    const first = await backend.serialize({ tailRows: 0, markHistory: true });
+    const second = await backend.serialize({ tailRows: 0, markHistory: true });
+    expect(await backend.serializeHistory(first!.historyMark!.token)).toBeNull();
+    expect(await backend.serializeHistory(second!.historyMark!.token)).toMatchObject({
+      historyLines: 5,
+    });
+    // Spent.
+    expect(await backend.serializeHistory(second!.historyMark!.token)).toBeNull();
+  });
+});
