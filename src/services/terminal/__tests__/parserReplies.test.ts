@@ -15,6 +15,7 @@ const GRANTED: ReplyTag = { grant: "granted", clean: true };
 const DIRTY: ReplyTag = { grant: "granted", clean: false };
 const WITHHELD: ReplyTag = { grant: "withheld", clean: true };
 const LEGACY: ReplyTag = { grant: "legacy", clean: false };
+const HOST: ReplyTag = { grant: "host", clean: true };
 
 let terminals: Terminal[] = [];
 
@@ -98,6 +99,8 @@ describe("ParserReplySource (#18367)", () => {
     expect(isRendererOnlyReply("\x1b[0n")).toBe(false);
     expect(isRendererOnlyReply("\x1b[8;24;80t")).toBe(false);
     expect(isRendererOnlyReply("\x1b]10;rgb:ff/ff/ff\x1b\\")).toBe(false);
+    // Only a report that starts with one.
+    expect(isRendererOnlyReply("\x1b[3;1R\x1b[4;480;640t")).toBe(false);
   });
 
   it("answers granted output only from a clean parser, and withheld output never", () => {
@@ -107,6 +110,14 @@ describe("ParserReplySource (#18367)", () => {
     expect(mayAnswerQuery(WITHHELD, cpr)).toBe(false);
     expect(mayAnswerQuery(WITHHELD, "\x1b[4;480;640t")).toBe(false);
     expect(mayAnswerQuery(LEGACY, cpr)).toBe(true);
+    expect(mayAnswerQuery({ grant: "legacy", clean: true }, cpr)).toBe(true);
+    expect(mayAnswerQuery({ grant: "withheld", clean: false }, cpr)).toBe(false);
+  });
+
+  it("leaves output the host answers only the reports the host can't make", () => {
+    expect(mayAnswerQuery(HOST, "\x1b[3;1R")).toBe(false);
+    expect(mayAnswerQuery(HOST, "\x1b[4;480;640t")).toBe(true);
+    expect(mayAnswerQuery(HOST, "\x1b]1337;ReportCellSize=16;8\x07")).toBe(true);
   });
 
   it("leaves a pane without the internals it needs answering everything", () => {

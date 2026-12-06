@@ -50,8 +50,7 @@ function replaceProjectSet(target: Set<string>, projectIds: unknown, type: strin
   for (const projectId of projectIds as string[]) target.add(projectId);
 }
 
-// Reply owners name port connections in a terminal's reply ledger; 0 is the
-// IPC fallback's (FALLBACK_REPLY_OWNER).
+// Reply owners name port connections in a terminal's reply ledger.
 let lastReplyOwner = 0;
 function allocateReplyOwner(): number {
   lastReplyOwner += 1;
@@ -197,10 +196,13 @@ export function createConnectionHandlers(ctx: HostContext): HandlerMap {
               data: batchDataToString(batch.data),
               portRecoveryWebContentsId: holderWebContentsId,
               streamEnd: batch.streamEnd,
+              hostAnswers: true,
             });
-            // The view parses it off the IPC path, which carries no grants,
-            // and answers it as it answers everything it parses there.
-            if (batch.answered) ptyManager.settleReplies(batch.id, replyOwner, batch.answered);
+            // The view gets it off the IPC path, where it can settle no grant,
+            // so what it was granted goes back to the host (#18367).
+            if (batch.answered && batch.answered.length > 0) {
+              ptyManager.settleReplies(batch.id, replyOwner, [], batch.answered);
+            }
           }
           disconnectWindow(windowId, "postMessage-error");
         },

@@ -69,7 +69,6 @@ function createRouter(
     sendEvent,
     metricsEnabled: () => options.metrics ?? false,
     mayDriveFrom: () => true,
-    mayDriveLocally: () => true,
     grantReplies: vi.fn(),
     withdrawReplies: vi.fn(),
   });

@@ -408,7 +408,9 @@ class TerminalInstanceService {
     this.writeController = new TerminalWriteController({
       getInstance: (id) => this.instances.get(id),
       acknowledgePortData: (id, bytes, chunkCount, generation, settlement) =>
-        terminalClient.acknowledgePortData(id, bytes, chunkCount, generation, settlement),
+        settlement
+          ? terminalClient.acknowledgePortData(id, bytes, chunkCount, generation, settlement)
+          : terminalClient.acknowledgePortData(id, bytes, chunkCount, generation),
       getPortAckGeneration: (id) => terminalClient.getPortAckGeneration(id),
       acknowledgeData: (id, bytes) => terminalClient.acknowledgeData(id, bytes),
       notifyWriteComplete: (id, bytes) => this.dataBuffer.notifyWriteComplete(id, bytes),

@@ -81,6 +81,18 @@ function returningAck(id: string, bytes: number, grants: number[]) {
     : { type: "ack" as const, id, bytes };
 }
 
+// A pane that goes away before parsing what it was granted hands it all back:
+// a trashed terminal's process lives on and may still wait for an answer.
+function returnOutstandingGrants(id: string): void {
+  const grants = outstandingGrants.takeAll(id);
+  if (!messagePort || grants.length === 0) return;
+  try {
+    messagePort.postMessage(returningAck(id, 0, grants));
+  } catch {
+    // Port closed — the host settles this port's grants when it lets it go
+  }
+}
+
 function deliver(
   cbs: Iterable<TerminalDataCallback>,
   data: string | Uint8Array,
@@ -365,14 +377,18 @@ function installPortDataHandler(port: MessagePort): void {
         // A batch whose grant changes partway is delivered as one chunk per
         // run, so every write is answered one way; each run keeps its own
         // ack entry, and their byte counts add up to the batch's.
+        // Every run is queued before any is delivered: a callback can ack
+        // synchronously and retire the queue array under a later run.
         const segments = grantSegments(start, streamEnd!, answered);
         for (const segment of segments) {
-          const whole = segments.length === 1;
-          const data = whole
-            ? msg.data
-            : sliceBytes(msg.data, segment.start - start, segment.end - start);
-          queue.push(whole ? byteCount : segment.end - segment.start);
+          queue.push(segments.length === 1 ? byteCount : segment.end - segment.start);
           if (segment.granted) outstandingGrants.add(msg.id, segment.start, segment.end);
+        }
+        for (const segment of segments) {
+          const data =
+            segments.length === 1
+              ? msg.data
+              : sliceBytes(msg.data, segment.start - start, segment.end - start);
           deliver(cbs, data, segment.end, segment.granted ? "granted" : "withheld");
         }
       } else {
@@ -392,11 +408,23 @@ function installPortDataHandler(port: MessagePort): void {
           buf = [];
           earlyDataBuffer.set(msg.id, buf);
         }
-        buf.push(
-          answered
-            ? { data: msg.data, streamEnd, grant: "withheld" }
-            : { data: msg.data, streamEnd }
-        );
+        if (answered) {
+          // What this view was granted went back with the ack: the host answers
+          // it now, and the pane only what the host can't make.
+          const segments = grantSegments(start, streamEnd!, answered);
+          for (const segment of segments) {
+            buf.push({
+              data:
+                segments.length === 1
+                  ? msg.data
+                  : sliceBytes(msg.data, segment.start - start, segment.end - start),
+              streamEnd: segment.end,
+              grant: segment.granted ? "host" : "withheld",
+            });
+          }
+        } else {
+          buf.push({ data: msg.data, streamEnd });
+        }
         let bytes = (earlyDataBufferBytes.get(msg.id) ?? 0) + earlyChunkSize(msg.data);
         // Evict oldest-first so the buffer holds the most recent output; the
         // attach-time flush is best-effort anyway and the serialized restore
@@ -764,7 +792,7 @@ export const terminalClient = {
     earlyDataBuffer.delete(id);
     earlyDataBufferBytes.delete(id);
     pendingPortAckBytes.delete(id);
-    outstandingGrants.delete(id);
+    returnOutstandingGrants(id);
     portAckGenerations.delete(id);
     pendingEchoProbes.delete(id);
     settleWorkerPortRequest(id, null);
@@ -778,7 +806,7 @@ export const terminalClient = {
     earlyDataBuffer.delete(id);
     earlyDataBufferBytes.delete(id);
     pendingPortAckBytes.delete(id);
-    outstandingGrants.delete(id);
+    returnOutstandingGrants(id);
     portAckGenerations.delete(id);
     pendingEchoProbes.delete(id);
     settleWorkerPortRequest(id, null);
@@ -792,7 +820,7 @@ export const terminalClient = {
     earlyDataBuffer.delete(id);
     earlyDataBufferBytes.delete(id);
     pendingPortAckBytes.delete(id);
-    outstandingGrants.delete(id);
+    returnOutstandingGrants(id);
     portAckGenerations.delete(id);
     pendingEchoProbes.delete(id);
     settleWorkerPortRequest(id, null);
@@ -830,9 +858,10 @@ export const terminalClient = {
     // switch when windowProjectMap hasn't updated yet).
     const ipcCleanup = window.electron.terminal.onData(
       id,
-      (data: string | Uint8Array, streamEnd?: number) => {
+      (data: string | Uint8Array, streamEnd?: number, grant?: "host") => {
         if (streamEnd === undefined) callback(data);
-        else callback(data, streamEnd);
+        else if (grant === undefined) callback(data, streamEnd);
+        else callback(data, streamEnd, grant);
       }
     );
 

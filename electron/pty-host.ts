@@ -810,7 +810,6 @@ const visualOutputRouter = createVisualOutputRouter({
   sendEvent,
   metricsEnabled,
   mayDriveFrom: (id, connectionId) => ptyManager.mayDriveFrom(id, connectionId),
-  mayDriveLocally: (id) => ptyManager.mayDriveLocally(id),
   grantReplies: (id, start, end, owner) => ptyManager.grantReplies(id, start, end, owner),
   withdrawReplies: (id, start, end, owner) => ptyManager.withdrawReplies(id, start, end, owner),
 });

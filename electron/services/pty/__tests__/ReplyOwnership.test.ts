@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { FALLBACK_REPLY_OWNER, ReplyOwnership } from "../ReplyOwnership.js";
+import { ReplyOwnership } from "../ReplyOwnership.js";
 
 const VIEW = 1;
 const OTHER = 2;
@@ -109,13 +109,6 @@ describe("ReplyOwnership (#18367)", () => {
     expect(owner.settle(VIEW, [0, 10])).toEqual([]);
   });
 
-  it("leaves the fallback's chunks to the views it reaches without holding them", () => {
-    const owner = new ReplyOwnership(0);
-    owner.grant(0, 10, FALLBACK_REPLY_OWNER);
-
-    expect(hostWrites(owner, [5, 10, 11])).toEqual(["r11"]);
-  });
-
   it("answers a chunk whose port refused it after all", () => {
     const owner = new ReplyOwnership(0);
     owner.grant(0, 10, VIEW);
@@ -156,6 +149,24 @@ describe("ReplyOwnership (#18367)", () => {
     expect(written).toHaveLength(1024);
     expect(written[0]).toBe("r77");
     expect(warn).toHaveBeenCalledTimes(1);
+  });
+
+  it("forgets first the settled grants the mirror has passed", () => {
+    const owner = new ReplyOwnership(0);
+    // A held grant up front keeps the settled runs behind it from passing.
+    owner.grant(0, 10, OTHER);
+    for (let i = 1; i <= 4095; i++) owner.grant(i * 20, i * 20 + 10, VIEW);
+    const settled: number[] = [];
+    for (let i = 1; i <= 4095; i++) settled.push(i * 20, i * 20 + 10);
+    owner.settle(VIEW, settled);
+    // The mirror has replied as far as the thousandth.
+    expect(hostWrites(owner, [1000 * 20 + 5])).toEqual([]);
+
+    owner.grant(4096 * 20, 4096 * 20 + 10, VIEW);
+    // Grants ahead of the mirror survive the trim, so their replies stay the view's.
+    expect(hostWrites(owner, [1500 * 20 + 5, 4095 * 20 + 5])).toEqual([]);
+    expect(owner.settle(OTHER, [0, 10], [0, 10])).toEqual([]);
+    expect(hostWrites(owner, [4096 * 20 + 5])).toEqual([]);
   });
 
   it("forgets settled grants before held ones when it has to forget", () => {

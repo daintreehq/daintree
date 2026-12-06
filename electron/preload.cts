@@ -1024,8 +1024,10 @@ function buildElectronApi(): ElectronAPI {
 
       // Tuple payload [id, data] dispatched via the shared multiplexer above
       // Accepts both string and Uint8Array/Buffer (binary optimization for reduced GC pressure)
-      onData: (id: string, callback: (data: string | Uint8Array, streamEnd?: number) => void) =>
-        _terminalDataOn(id, callback),
+      onData: (
+        id: string,
+        callback: (data: string | Uint8Array, streamEnd?: number, grant?: "host") => void
+      ) => _terminalDataOn(id, callback),
 
       onExit: (callback: (id: string, exitCode: number, context?: TerminalExitContext) => void) =>
         _eventBusOn("terminal:exit", (payload) => {

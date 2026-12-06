@@ -8,7 +8,6 @@ import {
 import { isSmokeTestTerminalId } from "../../shared/utils/smokeTestTerminals.js";
 import { isHostSignInTerminalId } from "../../shared/config/terminalScreenPersistence.js";
 import type { PtyManager } from "../services/PtyManager.js";
-import type { TerminalInfo } from "../services/pty/types.js";
 import {
   IPC_HIDDEN_VIEW_MAX_QUEUE_BYTES,
   PORT_BATCH_INTERACTIVE_INPUT_WINDOW_MS,
@@ -25,7 +24,6 @@ import { isProjectShownNowhere } from "./cachedViewDelivery.js";
 import type { IpcQueueManager } from "./ipcQueue.js";
 import type { PtyPauseCoordinator } from "./PtyPauseCoordinator.js";
 import type { RendererConnection, TerminalWorkerConnection } from "./handlers/types.js";
-import { FALLBACK_REPLY_OWNER } from "../services/pty/ReplyOwnership.js";
 
 /**
  * Everything the visual-output fanout reads, owned by the pty-host entry. The
@@ -69,8 +67,6 @@ export interface VisualOutputRouterDeps {
   metricsEnabled: () => boolean;
   /** Whether input from this port connection would reach the terminal. */
   mayDriveFrom: (terminalId: string, connectionId: number) => boolean;
-  /** Whether input from this machine's own views would reach the terminal. */
-  mayDriveLocally: (terminalId: string) => boolean;
   /**
    * The queries in the chunk covering (start, end] are `owner`'s to answer
    * (#18367): a port connection's `replyOwner`, or the IPC fallback's views.
@@ -126,7 +122,6 @@ export function createVisualOutputRouter(deps: VisualOutputRouterDeps): VisualOu
     sendEvent,
     metricsEnabled,
     mayDriveFrom,
-    mayDriveLocally,
     grantReplies,
     withdrawReplies,
   } = deps;
@@ -183,27 +178,6 @@ export function createVisualOutputRouter(deps: VisualOutputRouterDeps): VisualOu
       workerConn?.engaged !== true &&
       mayDriveFrom(id, windowId)
     );
-  }
-
-  /**
-   * Whether the views the IPC fallback reaches without a port answer a
-   * terminal's queries: the project's port-less views, unless every one may
-   * be frozen and the terminal is plain (they parse nothing until they thaw,
-   * and its copies are skipped from the first byte), or input from them would
-   * be refused.
-   */
-  function fallbackViewsAnswer(id: string, terminalInfo: TerminalInfo | undefined): boolean {
-    // Main forwards a sign-in's output to no window, only its own mirror.
-    if (isHostSignInTerminalId(id)) return false;
-    const projectId = terminalInfo?.projectId ?? null;
-    if (projectId === null || !fallbackEligibleProjects.has(projectId)) return false;
-    if (frozenViewProjects.has(projectId) && !isTerminalAgentLive(terminalInfo!)) return false;
-    return mayDriveLocally(id);
-  }
-
-  function grantFallback(id: string, streamEnd: number | undefined, bytes: number): void {
-    if (streamEnd !== undefined)
-      grantReplies(id, streamEnd - bytes, streamEnd, FALLBACK_REPLY_OWNER);
   }
 
   function routeOutput(
@@ -680,12 +654,10 @@ export function createVisualOutputRouter(deps: VisualOutputRouterDeps): VisualOu
         skipHiddenCopy(id);
       } else {
         ipcQueueManager.addHiddenBytes(id, dataBytes);
-        sendEvent({ type: "data", id, data: dataString, streamEnd });
+        // A copy off the IPC path carries no grant its views could settle,
+        // so the host answers its queries (#18367).
+        sendEvent({ type: "data", id, data: dataString, streamEnd, hostAnswers: true });
         ipcDataEmitted = true;
-        if (!viewAnswers && fallbackViewsAnswer(id, terminalInfo)) {
-          viewAnswers = true;
-          grantFallback(id, streamEnd, dataBytes);
-        }
       }
     } else if (sendIpcFallback) {
       // Fallback: If ring buffer failed or isn't set up, use IPC with backpressure
@@ -755,18 +727,21 @@ export function createVisualOutputRouter(deps: VisualOutputRouterDeps): VisualOu
         // Send the data via IPC. The delivered-view list is omitted entirely in
         // the ordinary case so the wire shape and Main's fan-out are untouched
         // whenever no port-less view forced the fallback open.
+        // Its views can't settle a grant over IPC, so the host answers the
+        // chunk's queries, a refused answering port's included (#18367).
         sendEvent(
           portDeliveredWebContentsIds.length > 0
-            ? { type: "data", id, data: dataString, portDeliveredWebContentsIds, streamEnd }
-            : { type: "data", id, data: dataString, streamEnd }
+            ? {
+                type: "data",
+                id,
+                data: dataString,
+                portDeliveredWebContentsIds,
+                streamEnd,
+                hostAnswers: true,
+              }
+            : { type: "data", id, data: dataString, streamEnd, hostAnswers: true }
         );
         ipcDataEmitted = true;
-        // Main sends it to every view of the project but the ports that took
-        // it, so a refused answering port gets it here.
-        if (!viewAnswers && (answeringPortRefused || fallbackViewsAnswer(id, terminalInfo))) {
-          viewAnswers = true;
-          grantFallback(id, streamEnd, dataBytes);
-        }
 
         // Apply backpressure if queue exceeds high watermark — but never on a
         // supplementary copy, per the comment on `isSupplementaryFallback`.

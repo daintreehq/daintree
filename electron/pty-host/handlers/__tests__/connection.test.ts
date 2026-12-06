@@ -810,6 +810,30 @@ describe("worker-ingest dedicated ports (#10960)", () => {
     expect(settleReplies.mock.calls).toEqual([["term-1", conn.replyOwner, [0, 2]]]);
   });
 
+  it("hands the host a failed batch's grants, and its recovery copy says so (#18367)", () => {
+    const h = makeWorkerIngestHarness();
+    const settleReplies = vi.fn();
+    Object.assign(h.ctx.ptyManager, { settleReplies });
+    h.handlers["connect-port"]({ windowId: 1, holderWebContentsId: 101 }, [h.windowPort] as never);
+    const conn = h.ctx.rendererConnections.get(1)!;
+    h.windowPort.postMessage = () => {
+      throw new Error("port closed");
+    };
+
+    conn.batcher.write("term-1", new Uint8Array([0x61, 0x62]), 2, true, true, false, 2, true);
+
+    expect(h.ctx.sendEvent).toHaveBeenCalledWith(
+      expect.objectContaining({
+        type: "data",
+        id: "term-1",
+        portRecoveryWebContentsId: 101,
+        streamEnd: 2,
+        hostAnswers: true,
+      })
+    );
+    expect(settleReplies.mock.calls).toEqual([["term-1", conn.replyOwner, [], [0, 2]]]);
+  });
+
   it("names each port connection apart in the reply ledgers (#18367)", () => {
     const h = makeWorkerIngestHarness();
     h.handlers["connect-port"]({ windowId: 1 }, [h.windowPort] as never);

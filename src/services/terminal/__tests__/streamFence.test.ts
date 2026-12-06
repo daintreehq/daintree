@@ -92,6 +92,12 @@ describe("streamFence", () => {
       noteParsedRange(repeat, 0, 10);
       expect(noteParsedRange(repeat, 5, 8)).toBe(false);
       expect(repeat.streamParsedThrough).toBe(10);
+
+      // A straggler that overlaps what was parsed and runs past it.
+      const overlap: StreamParseState = {};
+      noteParsedRange(overlap, 0, 10);
+      expect(noteParsedRange(overlap, 6, 14)).toBe(false);
+      expect(overlap.streamParsedThrough).toBe(14);
     });
 
     it("starts over when the stream does", () => {
@@ -111,6 +117,8 @@ describe("streamFence", () => {
   it("stamps a chunk with its grant only when it has one", () => {
     expect(streamRangeOf("abc", 10, "granted")).toEqual({ start: 7, end: 10, grant: "granted" });
     expect(streamRangeOf("abc", 10)).toEqual({ start: 7, end: 10 });
+    expect(streamRangeOf("abc", 10, "withheld")).toEqual({ start: 7, end: 10, grant: "withheld" });
+    expect(streamRangeOf("abc", 10, "host")).toEqual({ start: 7, end: 10, grant: "host" });
     expect(streamRangeOf("abc", undefined, "withheld")).toBeUndefined();
   });
 

@@ -5,11 +5,13 @@
 // the snapshot it just wrote (#12791).
 
 /**
- * Who answers the queries in a chunk from a local window port (#18367):
- * `granted`, the pane, or `withheld`, the host or another view. A chunk from
- * anywhere else carries none, and the pane answers it as it always has.
+ * Who answers the queries in a chunk from this machine's host (#18367):
+ * `granted`, the pane; `withheld`, the host or another view; `host`, the host,
+ * which leaves the pane only the reports it can't make (output off the IPC
+ * path, or handed back before the pane could parse it). A chunk from a remote
+ * host carries none, and the pane answers it as it always has.
  */
-export type ReplyGrant = "granted" | "withheld";
+export type ReplyGrant = "granted" | "withheld" | "host";
 
 export interface StreamRange {
   start: number;

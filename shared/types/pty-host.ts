@@ -778,6 +778,12 @@ export type PtyHostEvent =
       portRecoveryWebContentsId?: number;
       /** End offset in the renderer-bound stream (see SnapshotContinuation). */
       streamEnd?: number;
+      /**
+       * The host answers the queries in this chunk (#18367): an IPC copy
+       * carries no grant a view could settle, so its views answer only the
+       * reports the host can't make.
+       */
+      hostAnswers?: true;
     }
   // A window's renderer connection is gone (#12557). Main clears its record of
   // that window's port holder so the view stops being treated as reachable by

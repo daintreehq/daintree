@@ -2,10 +2,11 @@ import type { Terminal } from "@xterm/xterm";
 
 /**
  * Whether this pane answers the queries in one xterm write (#18367):
- * - `legacy`: output that came without grants (the IPC fallback, a remote
- *   host, a repaint), which the pane answers as it always has;
+ * - `legacy`: output that came without grants (a remote host, a repaint),
+ *   which the pane answers as it always has;
  * - `granted`: the host granted the pane the queries in it;
- * - `withheld`: another view, or the host, answers them.
+ * - `withheld`: another view, or the host, answers them;
+ * - `host`: the host answers them, all but the reports only a renderer makes.
  *
  * `clean` says the pane's parser met the write in the stream's own state: it
  * had parsed everything before it, in order, since the stream began or a
@@ -13,7 +14,7 @@ import type { Terminal } from "@xterm/xterm";
  * start, so the host, which saw all of it, answers instead.
  */
 export interface ReplyTag {
-  grant: "legacy" | "granted" | "withheld";
+  grant: "legacy" | "granted" | "withheld" | "host";
   clean: boolean;
 }
 
@@ -143,6 +144,8 @@ export function mayAnswerQuery(tag: ReplyTag | null, data: string): boolean {
       return true;
     case "withheld":
       return false;
+    case "host":
+      return isRendererOnlyReply(data);
     case "granted":
       return tag.clean || isRendererOnlyReply(data);
   }

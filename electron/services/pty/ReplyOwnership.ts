@@ -1,13 +1,6 @@
 const MAX_RUNS = 4096;
 const MAX_RETAINED_REPLIES = 1024;
 
-/**
- * The owner of a chunk the IPC fallback hands to the port-less views of a
- * project. Main reaches them without saying which one parsed what, so those
- * views answer as they always have and nothing comes back to settle.
- */
-export const FALLBACK_REPLY_OWNER = 0;
-
 interface Run {
   start: number;
   end: number;
@@ -39,26 +32,25 @@ export class ReplyOwnership {
   // Mirror replies for held grants, in stream order.
   private retained: Array<{ tag: number; data: string; owner: number }> = [];
   private warnedRetainedCap = false;
+  // The latest chunk the mirror has replied for: replies come in stream order,
+  // so a settled run ending before it is never asked about again.
+  private mirrorAt = -Infinity;
 
   /** `streamBase` is where this process's stream starts; earlier chunks belong to a predecessor. */
   constructor(private readonly streamBase: number) {}
 
-  /**
-   * The chunk covering (start, end] was granted to `owner`. A grant to the IPC
-   * fallback is settled from the start.
-   */
+  /** The chunk covering (start, end] was granted to `owner`. */
   grant(start: number, end: number, owner: number): void {
     if (end <= start || start < this.streamBase) return;
-    const settled = owner === FALLBACK_REPLY_OWNER;
     const last = this.runs[this.runs.length - 1];
     if (last) {
       if (start < last.end) return;
-      if (start === last.end && last.owner === owner && last.settled === settled) {
+      if (start === last.end && last.owner === owner && !last.settled) {
         last.end = end;
         return;
       }
     }
-    this.runs.push({ start, end, owner, settled });
+    this.runs.push({ start, end, owner, settled: false });
     if (this.runs.length > MAX_RUNS) this.trimRuns();
   }
 
@@ -76,6 +68,7 @@ export class ReplyOwnership {
    * grant that ends before this one will never be asked about again.
    */
   hostAnswers(tag: number, reply: string): boolean {
+    if (tag > this.mirrorAt) this.mirrorAt = tag;
     let passed = 0;
     while (
       passed < this.runs.length &&
@@ -176,9 +169,12 @@ export class ReplyOwnership {
     return written;
   }
 
-  // Settled runs go first: forgetting one can only matter to a mirror that is
-  // far behind. A held run that old belongs to a view that stopped settling.
+  // Settled runs the mirror has passed go first, as they are never asked
+  // about again; then the oldest settled runs, which only a mirror far behind
+  // still needs. A held run that old belongs to a view that stopped settling.
   private trimRuns(): void {
+    this.runs = this.runs.filter((run) => !run.settled || run.end >= this.mirrorAt);
+    if (this.runs.length <= MAX_RUNS) return;
     const excess = this.runs.length - MAX_RUNS / 2;
     let dropped = 0;
     this.runs = this.runs.filter((run) => {
