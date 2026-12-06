@@ -142,15 +142,20 @@ export class TerminalHistoryReleaseController {
 
   /**
    * Give a pane released while cached its capacity back, ahead of the screen
-   * repaint whose reserved rows its history fills. A hidden pane under a
-   * memory-pressure cap keeps the cap.
+   * repaint whose reserved rows its history fills. A pane not yet laid out on
+   * screen under a memory-pressure cap stays released: its reveal lifts the
+   * cap, and only then can the rows behind its screen hold the history.
    */
   reclaimCapacity(managed: ManagedTerminal): void {
     if (!managed.historyReleased) return;
+    if (managed.scrollbackPressureCapped && !managed.isVisible) return;
     managed.historyReleased = false;
-    restoreScrollback(managed, {
-      shrinkOnly: managed.scrollbackPressureCapped === true && !managed.isVisible,
-    });
+    restoreScrollback(managed);
+  }
+
+  /** Write the exit marker again after a reset replayed over it. */
+  restoreExitLine(managed: ManagedTerminal): void {
+    if (managed.ptyExited) this.writeExitLine(managed);
   }
 
   private cancelCached(managed: ManagedTerminal): void {

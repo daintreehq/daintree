@@ -691,9 +691,11 @@ describe("TerminalHistoryReleaseController (#14220)", () => {
         visible: makeManaged({ isVisible: true, isFocused: true }),
         focused,
         hidden: makeManaged(),
+        plain: makeManaged({ isVisible: true, runtimeAgentId: undefined }),
       };
       for (const [id, managed] of Object.entries(panes)) instances.set(id, managed);
       controller.sync("hidden");
+      expect(document.activeElement).toBe(textarea);
       cache();
 
       vi.advanceTimersByTime(CACHED_VIEW_HISTORY_RELEASE_DWELL_MS - 1);
@@ -705,7 +707,7 @@ describe("TerminalHistoryReleaseController (#14220)", () => {
         expect(managed.terminal.options.scrollback).toBe(RELEASED_SCROLLBACK_LINES);
         expect(managed.cachedHistoryOwed).toBe("pending");
       }
-      expect(onReleasedWhileCached).toHaveBeenCalledTimes(3);
+      expect(onReleasedWhileCached).toHaveBeenCalledTimes(4);
     });
 
     it("leaves a quick switch back alone, and a hidden pane's own dwell where it was", () => {
@@ -785,18 +787,43 @@ describe("TerminalHistoryReleaseController (#14220)", () => {
       expect(managed.historyReleased).toBeFalsy();
 
       vi.mocked(managed.terminal.hasSelection).mockReturnValue(false);
-      vi.advanceTimersByTime(CACHED_VIEW_HISTORY_RELEASE_DWELL_MS);
+      vi.advanceTimersByTime(CACHED_VIEW_HISTORY_RELEASE_DWELL_MS - 1);
+      expect(managed.historyReleased).toBeFalsy();
+      vi.advanceTimersByTime(1);
       expect(managed.historyReleased).toBe(true);
     });
 
+    it("stops looking once the session has exited", () => {
+      const managed = makeManaged({ isVisible: true, ptyExited: true });
+      instances.set("t1", managed);
+      cache();
+      vi.advanceTimersByTime(CACHED_VIEW_HISTORY_RELEASE_DWELL_MS);
+      expect(managed.historyReleased).toBeFalsy();
+      expect(managed.cachedReleaseTimer).toBeUndefined();
+    });
+
     it("drops a cached dwell armed for an instance a restart replaced", () => {
-      instances.set("t1", makeManaged({ isVisible: true }));
+      const old = makeManaged({ isVisible: true });
+      instances.set("t1", old);
       cache();
       const replacement = makeManaged({ isVisible: true });
       instances.set("t1", replacement);
 
       vi.advanceTimersByTime(CACHED_VIEW_HISTORY_RELEASE_DWELL_MS);
+      expect(old.historyReleased).toBeFalsy();
+      expect(old.terminal.options.scrollback).toBe(AGENT_CEILING);
       expect(replacement.historyReleased).toBeFalsy();
+      expect(onReleasedWhileCached).not.toHaveBeenCalled();
+    });
+
+    it("cancel stops a pending cached release", () => {
+      const managed = makeManaged({ isVisible: true });
+      instances.set("t1", managed);
+      cache();
+      controller.cancel(managed);
+      expect(managed.cachedReleaseTimer).toBeUndefined();
+      vi.advanceTimersByTime(CACHED_VIEW_HISTORY_RELEASE_DWELL_MS);
+      expect(managed.historyReleased).toBeFalsy();
     });
 
     it("puts the history back behind the screen once shown, never through the refill", async () => {
@@ -827,16 +854,26 @@ describe("TerminalHistoryReleaseController (#14220)", () => {
       expect(fetchAndRestore).not.toHaveBeenCalled();
     });
 
-    it("gives the capacity back for the repaint, keeping a hidden pane's pressure cap", () => {
+    it("gives the capacity back for the repaint, unless a pressure cap holds a hidden pane", () => {
       const shown = releaseCached("shown", makeManaged({ isVisible: true }));
+      const hidden = releaseCached("hidden", makeManaged());
       const capped = releaseCached("capped", makeManaged({ scrollbackPressureCapped: true }));
+      const cappedShown = releaseCached(
+        "cappedShown",
+        makeManaged({ isVisible: true, scrollbackPressureCapped: true })
+      );
 
-      controller.reclaimCapacity(shown);
-      controller.reclaimCapacity(capped);
+      for (const managed of [shown, hidden, capped, cappedShown]) {
+        controller.reclaimCapacity(managed);
+      }
 
-      expect(shown.historyReleased).toBe(false);
-      expect(shown.terminal.options.scrollback).toBe(AGENT_CEILING);
-      expect(capped.historyReleased).toBe(false);
+      for (const managed of [shown, hidden, cappedShown]) {
+        expect(managed.historyReleased).toBe(false);
+        expect(managed.terminal.options.scrollback).toBe(AGENT_CEILING);
+      }
+      // Its reveal lifts the cap; until then the rows behind a repainted
+      // screen could hold only the floor.
+      expect(capped.historyReleased).toBe(true);
       expect(capped.terminal.options.scrollback).toBe(RELEASED_SCROLLBACK_LINES);
     });
 
