@@ -294,6 +294,19 @@ export function mirrorReplayInFlight(headlessTerminal: HeadlessTerminalType): bo
 }
 
 /**
+ * Whether a session replay holds this mirror on a grid other than the one it
+ * will return to, so what the mirror reports about its grid and cursor is not
+ * what the PTY's views see (#18364).
+ */
+export function mirrorParkedOffGrid(headlessTerminal: HeadlessTerminalType): boolean {
+  const window = replayWindows.get(headlessTerminal);
+  return (
+    window !== undefined &&
+    (window.target.cols !== headlessTerminal.cols || window.target.rows !== headlessTerminal.rows)
+  );
+}
+
+/**
  * Park `headlessTerminal` on the grid a snapshot was captured at for the
  * duration of its replay, remembering the grid to return to.
  *

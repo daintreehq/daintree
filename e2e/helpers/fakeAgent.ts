@@ -30,6 +30,7 @@ import {
 import path from "path";
 import type { Page } from "@playwright/test";
 import { T_MEDIUM } from "./timeouts";
+import { FAKE_AGENT_QUERY } from "./fakeAgentQuery";
 
 export const FAKE_AGENT_STOP = "__DAINTREE_FAKE_CLAUDE_STOP__";
 export const FAKE_AGENT_IDLE = "__DAINTREE_FAKE_CLAUDE_IDLE__";
@@ -39,8 +40,6 @@ export const FAKE_AGENT_STREAM_OFF = "__DAINTREE_FAKE_CLAUDE_STREAM_OFF__";
 
 export const FAKE_AGENT_MARK_OUTPUT = "FAKE_CLAUDE_MARK_";
 export const FAKE_AGENT_DEFAULT_VERSION = "9.9.9";
-/** What the `query` command and a focus-in (`queryOnFocus`) print: CPR, DA1 and OSC 11. */
-export const FAKE_AGENT_QUERY = "\u001b[6n\u001b[c\u001b]11;?\u0007";
 
 export type FakeAgentCommand =
   "work" | "idle" | "stream-on" | "stream-off" | "mark" | "query" | "handback";

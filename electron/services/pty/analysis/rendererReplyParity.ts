@@ -18,24 +18,33 @@ import { TERMINAL_IMAGE_ADDON_OPTIONS } from "../../../../shared/config/terminal
  * It answers nothing that needs the renderer's display or image store: pixel
  * sizes (CSI 14t/16t, the SIXEL canvas geometry, OSC 1337 ReportCellSize),
  * theme colours (OSC 4/12, CSI ?996n; OSC 10/11 belong to OscResponder),
- * focus-in, kitty placement and transmit-and-display, a kitty upload sent in
- * chunks, and a kitty command over xterm's 10 MB string limit. Images also
- * move the renderer's cursor where the mirror's stays put, so a CPR after one
- * can differ.
+ * focus-in, kitty placement and the display acknowledgement of
+ * transmit-and-display, a kitty upload sent in chunks, and a kitty command over
+ * xterm's 10 MB string limit. After a kitty upload the host cannot follow it
+ * leaves kitty commands with data to the renderer until a reset, and while a
+ * restore parks the mirror on the saved grid it gives no reply that reads the
+ * grid. Images also move the renderer's cursor where the mirror's stays put,
+ * so a CPR after one can differ.
  *
  * Who writes these replies to the PTY is not decided here; the caller gets
  * every one through `onReply`.
  */
 export function installRendererReplyParity(
   terminal: HeadlessTerminalType,
-  onReply: (data: string) => void
+  onReply: (data: string) => void,
+  options: { isOffGrid?: () => boolean } = {}
 ): RendererReplyParity {
   let withheld = 0;
-  const emit = (data: string): void => {
-    if (withheld === 0) onReply(data);
+  // A restore parks the mirror on the grid its snapshot was saved at until the
+  // replay lands, where the renderer is already on the live one; a reply that
+  // reads the grid would describe the wrong one meanwhile.
+  const emit = (data: string, readsGrid = false): void => {
+    if (withheld > 0) return;
+    if (readsGrid && options.isOffGrid?.()) return;
+    onReply(data);
   };
-  const graphics = new GraphicsAttributes();
   const kitty = new KittyGraphicsQuery(emit);
+  const graphics = new GraphicsAttributes(() => kitty.reset());
 
   // The image addon turns this on in the renderer. xterm only calls a CSI t
   // handler for a window operation the options allow.
@@ -43,11 +52,11 @@ export function installRendererReplyParity(
   terminal.options.windowOptions = { ...windowOptions, getWinSizeChars: true };
 
   const disposables: IDisposable[] = [
-    terminal.onData((data) => emit(rewriteHeadlessReply(data))),
+    terminal.onData((data) => emit(rewriteHeadlessReply(data), readsGrid(data))),
     terminal.parser.registerCsiHandler({ final: "t" }, (params) => {
       if (firstParam(params) !== 18) return false;
       // Consumed, so the headless parser never sends it anywhere else.
-      emit(`\x1b[8;${terminal.rows};${terminal.cols}t`);
+      emit(`\x1b[8;${terminal.rows};${terminal.cols}t`, true);
       return true;
     }),
     terminal.parser.registerCsiHandler({ prefix: "?", final: "S" }, (params) => {
@@ -56,8 +65,9 @@ export function installRendererReplyParity(
       return true;
     }),
     terminal.parser.registerCsiHandler({ prefix: "?", final: "h" }, (params) => {
+      // Each top-level 1004 reports; a subparameter is no mode of its own.
       for (const param of params) {
-        if ((Array.isArray(param) ? param[0] : param) === 1004) emit(FOCUS_OUT_REPORT);
+        if (param === 1004) emit(FOCUS_OUT_REPORT);
       }
       return false;
     }),
@@ -125,6 +135,13 @@ const RENDERER_DA1_REPLY = "\x1b[?62;4;9;22c";
 // eslint-disable-next-line no-control-regex
 const HEADLESS_XTVERSION_REPLY = /^\x1bP>\|xterm\.js\([^)]*\)\x1b\\$/;
 const FOCUS_OUT_REPORT = "\x1b[O";
+// CPR and DEC CPR give the cursor's place, DECRQSS for DECSTBM the margins.
+// eslint-disable-next-line no-control-regex
+const GRID_REPLY = /^\x1b\[\??\d+;\d+R$|^\x1bP1\$r\d+;\d+r\x1b\\$/;
+
+function readsGrid(reply: string): boolean {
+  return GRID_REPLY.test(reply);
+}
 
 function rewriteHeadlessReply(data: string): string {
   if (data === HEADLESS_DA1_REPLY) return RENDERER_DA1_REPLY;
@@ -153,6 +170,9 @@ const GA_ACTION_ERROR = 2;
 class GraphicsAttributes {
   private paletteLimit = SIXEL_PALETTE_LIMIT_DEFAULT;
 
+  // The addon resets its image protocol handlers along with the palette limit.
+  constructor(private readonly resetProtocolHandlers: () => void) {}
+
   reset(): void {
     this.paletteLimit = SIXEL_PALETTE_LIMIT_DEFAULT;
   }
@@ -169,6 +189,7 @@ class GraphicsAttributes {
           return report(`${GA_SUCCESS};${this.paletteLimit}`);
         case GA_SET_DEFAULT:
           this.paletteLimit = SIXEL_PALETTE_LIMIT_DEFAULT;
+          this.resetProtocolHandlers();
           return report(`${GA_SUCCESS};${this.paletteLimit}`);
         case GA_SET: {
           const value = params[2];
@@ -202,20 +223,24 @@ class GraphicsAttributes {
 }
 
 // Mirrors @xterm/addon-image's kitty graphics handler for the replies that need
-// no image storage or rendering: the capability query (a=q) and a transmit's
-// acknowledgement (a=t), each whole in one APC, an i/I conflict, and an
+// no image storage or rendering: the capability query (a=q), a transmit's
+// acknowledgement (a=t), the errors transmit-and-display (a=T) gives before it
+// displays anything, each whole in one APC, an i/I conflict, and an
 // unsupported action.
 const KITTY_MAX_CONTROL_DATA = 512;
 const KITTY_BYTES_PER_PIXEL_RGB = 3;
 const KITTY_BYTES_PER_PIXEL_RGBA = 4;
 const KITTY_FORMAT_RGBA = 32;
 const KITTY_FORMAT_PNG = 100;
-// Placement and transmit-and-display answer from the image store and the
-// renderer; delete never answers.
-const KITTY_UNANSWERED_ACTIONS: ReadonlySet<string> = new Set(["T", "p", "d"]);
+// The base64 the addon accepts for one image, from its default 32 MiB limit.
+const KITTY_MAX_ENCODED_BYTES = Math.ceil((33_554_432 * 4) / 3);
+// Placement answers from the image store; delete never answers.
+const KITTY_PLACEMENT = "p";
+const KITTY_DELETE = "d";
 
 interface KittyCommand {
   action?: string;
+  deleteSelector?: string;
   transmission?: string;
   format?: number;
   id?: number;
@@ -231,8 +256,12 @@ class KittyGraphicsQuery {
   // under. It drops one whose later chunk fails to decode, which this keeps, so
   // the set holds every upload the renderer does and the host never answers a
   // chunk the renderer counts as part of one.
-  private readonly uploads = new Set<number>();
+  private readonly uploads = new Map<number, number>();
   private lastUploadKey: number | undefined;
+  // Set when an upload could have gone a way the host cannot follow (data the
+  // decoder may reject part way, the renderer's size limit): until a reset puts
+  // both sides back in step, commands with data are left to the renderer.
+  private lost = false;
 
   constructor(private readonly emit: (data: string) => void) {}
 
@@ -246,29 +275,46 @@ class KittyGraphicsQuery {
       return;
     }
     const action = cmd.action ?? "t";
+    if (action === KITTY_DELETE) {
+      this.delete(cmd);
+      return;
+    }
     if (semicolon === -1) {
       if (action === "q") {
         this.respond(cmd.id ?? 0, "OK", cmd.quiet ?? 0);
-      } else if (action !== "d" && action !== "p" && cmd.id !== undefined) {
+      } else if (action !== KITTY_PLACEMENT && cmd.id !== undefined) {
         // Without a payload even a transmit is an unsupported action.
         this.respond(cmd.id, "EINVAL:unsupported action", cmd.quiet ?? 0);
       }
       return;
     }
-    if (action === "d") return;
-    const payload = data.slice(semicolon + 1);
+    if (this.lost) return;
+    // The renderer's decoder reads each character as the byte it ends in.
+    const payload = toBytes(data.slice(semicolon + 1));
     // A chunked upload is answered at its last chunk, against the chunks the
     // renderer has kept, so the host leaves every chunk of one unanswered.
     // Later chunks may leave out the id; they belong to the last upload begun.
     const key = cmd.id ?? this.lastUploadKey ?? 0;
+    const pending = this.uploads.get(key);
+    const sent = (pending ?? 0) + payload.length;
+    // Where the decoder rejects a chunk, or the upload outgrows the renderer's
+    // limit, it drops the upload at a point only it knows; padding ends a
+    // stream, so it may reject the chunk after one that pads.
+    const followable =
+      sent <= KITTY_MAX_ENCODED_BYTES &&
+      (cmd.more === 1 ? BASE64_ALPHABET : BASE64_ALPHABET_PADDED).test(payload);
     if (cmd.more === 1) {
-      if (payload.length > 0) {
-        this.uploads.add(key);
+      if (!followable) {
+        this.lost = true;
+      } else if (payload.length > 0) {
+        this.uploads.set(key, sent);
         this.lastUploadKey = key;
       }
       return;
     }
-    if (this.uploads.delete(key)) {
+    if (pending !== undefined) {
+      if (!followable) this.lost = true;
+      this.uploads.delete(key);
       this.lastUploadKey = undefined;
       return;
     }
@@ -276,7 +322,9 @@ class KittyGraphicsQuery {
       this.query(cmd, payload);
     } else if (action === "t") {
       this.transmit(cmd, payload);
-    } else if (!KITTY_UNANSWERED_ACTIONS.has(action) && cmd.id !== undefined) {
+    } else if (action === "T") {
+      this.transmitAndDisplay(cmd, payload);
+    } else if (action !== KITTY_PLACEMENT && cmd.id !== undefined) {
       this.respond(cmd.id, "EINVAL:unsupported action", cmd.quiet ?? 0);
     }
   }
@@ -284,6 +332,17 @@ class KittyGraphicsQuery {
   reset(): void {
     this.uploads.clear();
     this.lastUploadKey = undefined;
+    this.lost = false;
+  }
+
+  private delete(cmd: KittyCommand): void {
+    const selector = cmd.deleteSelector ?? "a";
+    if (selector === "a" || selector === "A") {
+      this.reset();
+    } else if ((selector === "i" || selector === "I") && cmd.id !== undefined) {
+      this.uploads.delete(cmd.id);
+      if (this.lastUploadKey === cmd.id) this.lastUploadKey = undefined;
+    }
   }
 
   private transmit(cmd: KittyCommand, payload: string): void {
@@ -298,6 +357,17 @@ class KittyGraphicsQuery {
       this.respond(cmd.id, "EINVAL:invalid base64 data", quiet);
     } else if (length > 0) {
       this.respond(cmd.id, "OK", quiet);
+    }
+  }
+
+  // The display's own acknowledgement comes from the renderer, after these.
+  private transmitAndDisplay(cmd: KittyCommand, payload: string): void {
+    if (cmd.id === undefined) return;
+    const quiet = cmd.quiet ?? 0;
+    if (decodedBase64Length(payload) === null) {
+      this.respond(cmd.id, "EINVAL:invalid base64 data", quiet);
+    } else if ((cmd.transmission ?? "d") !== "d") {
+      this.respond(cmd.id, "EINVAL:unsupported transmission medium", quiet);
     }
   }
 
@@ -359,6 +429,9 @@ function parseKittyCommand(control: string): KittyCommand {
       case "t":
         cmd.transmission = value;
         break;
+      case "d":
+        cmd.deleteSelector = value;
+        break;
       case "f":
         cmd.format = parseInt(value, 10);
         break;
@@ -386,6 +459,13 @@ function parseKittyCommand(control: string): KittyCommand {
 }
 
 const BASE64_ALPHABET = /^[A-Za-z0-9+/]*$/;
+const BASE64_ALPHABET_PADDED = /^[A-Za-z0-9+/]*={0,2}$/;
+
+function toBytes(text: string): string {
+  let bytes = "";
+  for (const char of text) bytes += String.fromCharCode(char.codePointAt(0)! & 0xff);
+  return bytes;
+}
 
 /** Decoded byte count of strict RFC 4648 base64 (padding optional), or null when invalid. */
 function decodedBase64Length(payload: string): number | null {

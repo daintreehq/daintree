@@ -20,6 +20,7 @@ import { SynchronizedFrameDetector } from "../SynchronizedFrameDetector.js";
 import {
   applySessionRestore,
   mirrorNeedsResize,
+  mirrorParkedOffGrid,
   mirrorReplayInFlight,
   readSessionRestore,
   resizeMirror,
@@ -84,7 +85,7 @@ export class AnalysisSession {
   private serializeAddon: SerializeAddonType | null;
   private frameDetector: SynchronizedFrameDetector | null = null;
   private responderDisposable: { dispose: () => void } | null = null;
-  private readonly replyParity: RendererReplyParity;
+  private replyParity: RendererReplyParity | null;
   private restoreBannerStart: IMarker | null = null;
   private restoreBannerEnd: IMarker | null = null;
 
@@ -143,8 +144,17 @@ export class AnalysisSession {
     this.serializeAddon = serializeAddon;
     this.viewportSnapshotCache.attach(terminal);
     // Before anything is written, so the first query parsed has its reply.
-    this.replyParity = installRendererReplyParity(terminal, (data) =>
-      this.emit({ type: "reply-candidate", terminalId: this.terminalId, data, epoch: this.epoch })
+    this.replyParity = installRendererReplyParity(
+      terminal,
+      (data) =>
+        this.emit({
+          type: "reply-candidate",
+          terminalId: this.terminalId,
+          data,
+          epoch: this.epoch,
+          spawnedAt: this.spawnedAt,
+        }),
+      { isOffGrid: () => mirrorParkedOffGrid(terminal) }
     );
 
     this.osc94Parser = new Osc94Parser({
@@ -172,9 +182,8 @@ export class AnalysisSession {
       const terminal = this.headlessTerminal;
       if (this.disposed || !terminal) return;
       if (payload) {
-        const result = this.replyParity.withholdDuring(() =>
-          applySessionRestore(terminal, this.terminalId, payload)
-        );
+        const restore = () => applySessionRestore(terminal, this.terminalId, payload);
+        const result = this.replyParity ? this.replyParity.withholdDuring(restore) : restore();
         if (result.restored) {
           this.restoreBannerStart = result.bannerStartMarker;
           this.restoreBannerEnd = result.bannerEndMarker;
@@ -522,7 +531,8 @@ export class AnalysisSession {
       }
       this.responderDisposable = null;
     }
-    this.replyParity.dispose();
+    this.replyParity?.dispose();
+    this.replyParity = null;
     this.viewportSnapshotCache.detach();
     if (this.headlessTerminal) {
       try {

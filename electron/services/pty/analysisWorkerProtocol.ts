@@ -213,6 +213,7 @@ export type WorkerToHostMessage =
       terminalId: string;
       data: string;
       epoch: number;
+      spawnedAt: number;
     }
   | {
       /** A submission capture's output, as it grows and when it ends (#16210). */

@@ -175,18 +175,25 @@ describe("AnalysisWorkerPool", () => {
     const delegate = { ...makeDelegate(), onReplyCandidate: vi.fn() };
     pool.createBackend(makeSpec("t1"), delegate);
     const first = workers[0];
+    const candidate = (data: string, epoch: number, spawnedAt = 1000) =>
+      ({ type: "reply-candidate", terminalId: "t1", data, epoch, spawnedAt }) as const;
 
-    first.emit("message", { type: "reply-candidate", terminalId: "t1", data: "A", epoch: 0 });
-    expect(delegate.onReplyCandidate).toHaveBeenCalledWith("A");
+    first.emit("message", candidate("A", 0));
+    // An earlier registration under the same id.
+    first.emit("message", candidate("stale registration", 0, 999));
+    expect(delegate.onReplyCandidate.mock.calls).toEqual([["A"]]);
 
     // A rebuilt slot's mirror starts over; what the old generation parsed is gone.
     first.emit("exit", 1);
     await vi.advanceTimersByTimeAsync(600);
     const replacement = workers[1];
-    replacement.emit("message", { type: "reply-candidate", terminalId: "t1", data: "B", epoch: 0 });
-    replacement.emit("message", { type: "reply-candidate", terminalId: "t1", data: "C", epoch: 1 });
+    replacement.emit("message", candidate("B", 0));
+    replacement.emit("message", candidate("C", 1));
+    replacement.emit("message", candidate("D", 2));
 
     expect(delegate.onReplyCandidate.mock.calls).toEqual([["A"], ["C"]]);
+    // A candidate is never a reply the PTY gets.
+    expect(delegate.onPtyResponse).not.toHaveBeenCalled();
   });
 
   it("respawns a dead worker once and rebuilds its slots with fresh, persist-suppressed state", async () => {

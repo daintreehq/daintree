@@ -23,6 +23,7 @@ import { Osc94Parser } from "../Osc94Parser.js";
 import { SynchronizedFrameDetector } from "../SynchronizedFrameDetector.js";
 import {
   mirrorNeedsResize,
+  mirrorParkedOffGrid,
   mirrorReplayInFlight,
   resizeMirror,
   restoreSessionFromFile,
@@ -139,7 +140,7 @@ export class InThreadAnalysisBackend implements AnalysisBackend {
     onIdle: (now) => this.activityMonitor?.onOscProgressIdle(now),
   });
   private headlessResponderDisposable: { dispose: () => void } | null = null;
-  private readonly replyParity: RendererReplyParity;
+  private replyParity: RendererReplyParity | null;
   private synchronizedFrameDetector: SynchronizedFrameDetector | null = null;
   private readonly agentOutputTemperature = new AgentActivityTemperature();
   private agentOutputContentSnapshot: VisibleContentSnapshot | undefined;
@@ -184,8 +185,10 @@ export class InThreadAnalysisBackend implements AnalysisBackend {
     this.terminalInfo.serializeAddon = serializeAddon;
     this.viewportSnapshotCache.attach(headlessTerminal);
     // Before anything is written, so the first query parsed has its reply.
-    this.replyParity = installRendererReplyParity(headlessTerminal, (data) =>
-      this.deps.onReplyCandidate?.(data)
+    this.replyParity = installRendererReplyParity(
+      headlessTerminal,
+      (data) => this.deps.onReplyCandidate?.(data),
+      { isOffGrid: () => mirrorParkedOffGrid(headlessTerminal) }
     );
     this.restoreSessionIfPresent(headlessTerminal);
     this.createdAt = Date.now();
@@ -198,9 +201,8 @@ export class InThreadAnalysisBackend implements AnalysisBackend {
     // persistence kill switch and an explicit `restore: false` into `restore`.
     if (!this.deps.restore) return;
 
-    const result = this.replyParity.withholdDuring(() =>
-      restoreSessionFromFile(headlessTerminal, this.id)
-    );
+    const restore = () => restoreSessionFromFile(headlessTerminal, this.id);
+    const result = this.replyParity ? this.replyParity.withholdDuring(restore) : restore();
     if (result.restored) {
       this._restoreBannerStart = result.bannerStartMarker;
       this._restoreBannerEnd = result.bannerEndMarker;
@@ -609,7 +611,9 @@ export class InThreadAnalysisBackend implements AnalysisBackend {
       }
       this.headlessResponderDisposable = null;
     }
-    this.replyParity.dispose();
+    // A preserved terminal keeps this backend; the mirror must not stay with it.
+    this.replyParity?.dispose();
+    this.replyParity = null;
     try {
       terminal.headlessTerminal.dispose();
     } catch {

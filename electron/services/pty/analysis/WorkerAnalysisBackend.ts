@@ -676,8 +676,11 @@ export class WorkerAnalysisBackend implements AnalysisBackend {
         this.delegate.onPtyResponse(msg.data);
         return;
       case "reply-candidate":
-        // A superseded generation's mirror parsed output this slot has dropped.
-        if (msg.epoch === this.feedEpoch) this.delegate.onReplyCandidate?.(msg.data);
+        // A superseded generation's mirror, or an earlier registration's under
+        // the same id, parsed output this slot does not hold.
+        if (msg.epoch === this.feedEpoch && msg.spawnedAt === this.spec.spawnedAt) {
+          this.delegate.onReplyCandidate?.(msg.data);
+        }
         return;
       case "submission-capture":
         this.takeCaptureEvent(msg);

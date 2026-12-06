@@ -142,8 +142,9 @@ const REPLY_PRODUCERS: Record<
   },
   "addon-image/src/kitty/KittyGraphicsHandler.ts#KittyGraphicsHandler._handleTransmitDisplay": {
     sites: 2,
-    host: "renderer-only",
-    covers: "kitty transmit-and-display, after rendering",
+    host: "parity",
+    covers:
+      "kitty transmit-and-display's invalid data error; the display's own reply is the renderer's",
   },
   "xterm/src/browser/CoreBrowserTerminal.ts#CoreBrowserTerminal._handleTextAreaFocus": {
     sites: 1,
@@ -248,7 +249,8 @@ function scanReplyProducers(packageRoot: string, sourceDirs: string[]): Record<s
               (callee.name.text === "input" && node.arguments.length === 2))) ||
           (ts.isIdentifier(callee) && callee.text === "f");
         if (isReply) {
-          const key = `${path.relative(packageRoot, file)}#${next.cls ?? "-"}.${next.fn ?? "-"}`;
+          const relative = path.relative(packageRoot, file).split(path.sep).join("/");
+          const key = `${relative}#${next.cls ?? "-"}.${next.fn ?? "-"}`;
           sites[key] = (sites[key] ?? 0) + 1;
         }
       }
