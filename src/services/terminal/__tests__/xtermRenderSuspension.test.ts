@@ -160,6 +160,18 @@ describe("xtermRenderSuspension", () => {
     expect(renderService._needsFullRefresh).toBe(true);
   });
 
+  it("holds frames while an owner holds even after the pause flag was forced off", () => {
+    // The reflow controller clears `_isPaused` around a reflow; the hold is
+    // the owners', not the flag's.
+    const { terminal, renderService, frame } = makeTerminal();
+    suspendXtermRender(terminal, "skip-history");
+    renderService._isPaused = false;
+
+    frame(0, 23);
+
+    expect(renderService.rendered).toEqual([]);
+  });
+
   it("renders queued frames again once every owner has let go", () => {
     const { terminal, renderService, frame } = makeTerminal();
     frame(0, 1);

@@ -7,6 +7,9 @@ import type { SnapshotContinuation, TerminalGeometry } from "@shared/types/termi
 import { isUsableTerminalGeometry } from "@shared/types/terminal";
 import { PARSER_GROUND } from "@shared/utils/terminalPartialEscapeTail";
 import type { StreamRange } from "./streamFence";
+import { resumeXtermRender, suspendXtermRender } from "./xtermRenderSuspension";
+
+const SKIP_SCREEN_PAINT_HOLD = "skip-screen";
 
 function classifyRestoreError(error: unknown): TerminalScrollbackRestoreError {
   const timestamp = Date.now();
@@ -709,23 +712,35 @@ export class TerminalRestoreController {
   async repaintScreen(id: string): Promise<ScreenRepaintOutcome> {
     const managed = this.deps.getInstance(id);
     let scrolledBack = false;
-    const result = await this.fetchAndRestoreRead(
-      id,
-      {
-        authoritative: true,
-        // A reader who scrolled back while the screen was read needs the
-        // history under them, which only the full restore keeps.
-        beforeReset: async () => {
-          scrolledBack = managed?.isUserScrolledBack === true;
-          return !scrolledBack;
+    let held = false;
+    try {
+      const result = await this.fetchAndRestoreRead(
+        id,
+        {
+          authoritative: true,
+          // A reader who scrolled back while the screen was read needs the
+          // history under them, which only the full restore keeps.
+          beforeReset: async () => {
+            scrolledBack = managed?.isUserScrolledBack === true;
+            if (scrolledBack) return false;
+            // xterm draws the reset grid at once and parses the snapshot on a
+            // later task, so a frame in between would show the pane blank. The
+            // stale screen stays up until the new one has parsed instead.
+            if (managed?.isOpened) {
+              held = suspendXtermRender(managed.terminal, SKIP_SCREEN_PAINT_HOLD);
+            }
+            return true;
+          },
         },
-      },
-      true
-    );
-    if (result.kind === "unfenced" || scrolledBack) return "history-owed";
-    if (result.kind === "failed") return "failed";
-    if (managed && this.deps.getInstance(id) === managed) await this.parsed(managed);
-    return result.partial ? "history-owed" : "complete";
+        true
+      );
+      if (result.kind === "unfenced" || scrolledBack) return "history-owed";
+      if (result.kind === "failed") return "failed";
+      if (managed && this.deps.getInstance(id) === managed) await this.parsed(managed);
+      return result.partial ? "history-owed" : "complete";
+    } finally {
+      if (held && managed) resumeXtermRender(managed.terminal, SKIP_SCREEN_PAINT_HOLD);
+    }
   }
 
   private parsed(managed: ManagedTerminal): Promise<void> {

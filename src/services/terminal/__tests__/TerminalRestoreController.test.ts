@@ -13,6 +13,7 @@ import type { SuggestedCommandLinks } from "../SuggestedCommandLinksAddon";
 import type { SerializedTerminalSnapshot } from "@shared/types/terminal";
 import { PARSER_GROUND, PartialEscapeTracker } from "@shared/utils/terminalPartialEscapeTail";
 import { terminalClient } from "@/clients";
+import { resumeXtermRender, suspendXtermRender } from "../xtermRenderSuspension";
 import { CHANNELS } from "../../../../electron/ipc/channels";
 import { createTerminalDataMultiplexer } from "../../../../electron/preload/terminalData";
 import { FakeIpcRenderer } from "../../../../electron/preload/__tests__/fakeIpcRenderer";
@@ -37,6 +38,16 @@ vi.mock("@/utils/logger", () => ({
 vi.mock("@/utils/performance", () => ({
   markRendererPerformance: vi.fn(),
 }));
+
+// Headless xterm has no renderer to pause, so the paint hold is observed here.
+vi.mock("../xtermRenderSuspension", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../xtermRenderSuspension")>();
+  return {
+    ...actual,
+    suspendXtermRender: vi.fn(actual.suspendXtermRender),
+    resumeXtermRender: vi.fn(actual.resumeXtermRender),
+  };
+});
 
 describe("TerminalRestoreController", () => {
   let controller: TerminalRestoreController;
@@ -2415,6 +2426,47 @@ describe("TerminalRestoreController replay fidelity (real xterm)", () => {
       expect(getSerializedState).toHaveBeenCalledWith("t1", { tailRows: 0 });
       expect(run.outcome).toBe("complete");
       expect(run.result).toEqual(await uninterruptedVisible(chunks));
+    });
+
+    it("keeps the stale screen painted from the reset until the new screen has parsed", async () => {
+      const chunks = [HISTORY, "\x1b[2K\r spinner 1", "\x1b[2K\r spinner 2", "\r\n done"];
+      const seen: Array<{ call: string; owner: string | undefined; screen: string[] }> = [];
+      const lines = (term: unknown) => visible(term as Terminal).lines;
+      vi.mocked(suspendXtermRender).mockImplementation((term, owner) => {
+        seen.push({ call: "suspend", owner, screen: lines(term) });
+        return true;
+      });
+      vi.mocked(resumeXtermRender).mockImplementation((term, owner) => {
+        seen.push({ call: "resume", owner, screen: lines(term) });
+      });
+      try {
+        const run = await repaintAfterSkip(chunks, { painted: 2, skipped: 2, parsed: 4 });
+
+        expect(run.result).toEqual(await uninterruptedVisible(chunks));
+        expect(seen.map(({ call, owner }) => [call, owner])).toEqual([
+          ["suspend", "skip-screen"],
+          ["resume", "skip-screen"],
+        ]);
+        // Held before the reset blanked the pane, released once the snapshot parsed.
+        expect(seen[0]!.screen.join("\n")).toContain("spinner 1");
+        expect(seen[1]!.screen).toEqual(run.result.lines);
+      } finally {
+        vi.mocked(suspendXtermRender).mockReset();
+        vi.mocked(resumeXtermRender).mockReset();
+      }
+    });
+
+    it("holds nothing for a reader who scrolled back", async () => {
+      const terminal = makeGrid();
+      const pane = makePane(terminal);
+      pane.deliver(HISTORY);
+      await flush(terminal);
+      pane.managed.isUserScrolledBack = true;
+      getSerializedState.mockResolvedValueOnce(await hostScreen([HISTORY, "more"], 2));
+      vi.mocked(suspendXtermRender).mockClear();
+
+      await expect(pane.restorer.repaintScreen("t1")).resolves.toBe("history-owed");
+      expect(suspendXtermRender).not.toHaveBeenCalled();
     });
 
     it("lands a synchronized-output block cut at the read as one frame", async () => {
