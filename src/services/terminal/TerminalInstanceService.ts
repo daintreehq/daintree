@@ -144,6 +144,9 @@ const SUPPRESSED_VIEW_WEBGL_RELEASE_DELAY_MS = 20_000;
 // past that it waits for the next reactivation or its own next skip notice.
 const HIDDEN_SKIP_REPAINT_TIMED_ATTEMPTS = 3;
 const HIDDEN_SKIP_REPAINT_RETRY_MS = 1000;
+// Long enough for a pane's history to land behind its screen; a fill still
+// pending after this is searched as it stands.
+const SEARCH_BACKFILL_WAIT_MS = 3000;
 
 // Cached (#12514) or in a hidden window (#12798): either way nobody can see
 // these terminals, so no foreground tier, burst or WebGL context is earned.
@@ -375,6 +378,7 @@ class TerminalInstanceService {
       incrementUnseen: (id, isScrolledBack) =>
         this.unseenTracker.incrementUnseen(id, isScrolledBack),
       fetchAndRestore: (id) => this.restoreController.fetchAndRestore(id),
+      releaseHistoryBackfill: (managed) => this.historyBackfill.release(managed),
     });
 
     this.historyRelease = new TerminalHistoryReleaseController({
@@ -2032,6 +2036,12 @@ class TerminalInstanceService {
   async ensureSearchAddon(id: string): Promise<ManagedTerminal["searchAddon"]> {
     const managed = this.instances.get(id);
     if (!managed) return null;
+    if (managed.historyBackfill) {
+      // A search over rows still reserved behind the screen would miss what
+      // they are about to hold (#18366).
+      await this.historyBackfill.whenSettled(managed, SEARCH_BACKFILL_WAIT_MS);
+      if (this.instances.get(id) !== managed) return null;
+    }
     if (managed.searchAddon) return managed.searchAddon;
     if (managed.searchAddonPromise) return managed.searchAddonPromise;
 

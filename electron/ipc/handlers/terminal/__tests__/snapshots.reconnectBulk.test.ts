@@ -1728,56 +1728,19 @@ describe("terminal:get-serialized-state — a view restoring from the snapshot (
 });
 
 describe("terminal:get-serialized-state history reads (#18366)", () => {
-  const HISTORY = {
-    data: "old rows",
-    cols: 80,
-    rows: 24,
-    historyLines: 3,
-    historyThrough: 4096,
-  };
-
-  function remoteView(): ClientEndpoint {
-    return {
-      endpointId: "remote:s:v",
-      clientId: "shell",
-      projectId: "project-a",
-      kind: "remote-view",
-      handle: -3,
-      send: vi.fn(),
-      request: vi.fn(),
-      onClose: () => ({ dispose: () => undefined }),
-      isClosed: () => false,
-    } as unknown as ClientEndpoint;
-  }
-  const client: ClientRef = {
-    clientId: "shell",
-    clientName: "s",
-    platform: "darwin",
-    kind: "remote",
-  };
-
-  let dispose: (() => void) | undefined;
+  const HISTORY = { data: "old rows", cols: 80, rows: 24, historyLines: 3 };
   const ptyClient = {
     getSerializedStateAsync: vi.fn(async () => HISTORY as SerializedTerminalSnapshot),
-    getTerminalProjectId: () => "project-a",
-    getTerminalAsync: vi.fn(async (id: string) => TERMINALS.get(id) ?? null),
   };
+  let dispose: (() => void) | undefined;
 
   beforeEach(() => {
     ptyClient.getSerializedStateAsync.mockClear();
     dispose = registerTerminalSnapshotHandlers({ ptyClient } as unknown as HandlerDependencies);
-    getIpcDispatcher().setInvokeEnveloper(async (_channel, _args, run) => {
-      try {
-        return { ok: true, data: await run() } as never;
-      } catch (error) {
-        return { ok: false, error } as never;
-      }
-    });
   });
 
   afterEach(() => {
     dispose?.();
-    getIpcDispatcher().setInvokeEnveloper(null);
   });
 
   it("asks for nothing but the marked rows", async () => {
@@ -1792,7 +1755,7 @@ describe("terminal:get-serialized-state history reads (#18366)", () => {
     expect(ptyClient.getSerializedStateAsync).toHaveBeenCalledWith("t-a", { historyMark: 7 });
   });
 
-  for (const historyMark of [-1, 1.5, Number.NaN, "7", null]) {
+  for (const historyMark of [-1, 1.5, Number.NaN, 2 ** 53, "7", null]) {
     it(`reads nothing for a malformed mark (${String(historyMark)})`, async () => {
       await expect(
         getHandler(CHANNELS.TERMINAL_GET_SERIALIZED_STATE)(senderEvent(SENDER_A), "t-a", {
@@ -1802,15 +1765,4 @@ describe("terminal:get-serialized-state history reads (#18366)", () => {
       expect(ptyClient.getSerializedStateAsync).not.toHaveBeenCalled();
     });
   }
-
-  it("keeps this host's stream offset from a view reading over its own link", async () => {
-    const envelope = await getIpcDispatcher().invokeForEndpoint(
-      { endpoint: remoteView(), client },
-      CHANNELS.TERMINAL_GET_SERIALIZED_STATE,
-      ["t-a", { historyMark: 7 }]
-    );
-    if (!envelope.ok) throw new Error(JSON.stringify(envelope.error));
-    const { historyThrough: _local, ...rest } = HISTORY;
-    expect(envelope.data).toEqual(rest);
-  });
 });

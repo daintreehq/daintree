@@ -81,12 +81,6 @@ function normalBufferOf(terminal: Terminal): NormalBuffer | null {
 // CircularList.splice spreads its items into arguments.
 const SPLICE_BATCH = 4096;
 
-// How long a fill waits for the pane to parse as far as the host had when it
-// read the rows. Output reaches the pane promptly, so this only runs out when
-// delivery has stalled; the fill then goes ahead without it.
-const CATCH_UP_TIMEOUT_MS = 2000;
-const CATCH_UP_POLL_MS = 16;
-
 /** The search addon's row cache, cleared when rows move under it. */
 interface SearchLineCacheHolder {
   _lineCache?: { value?: { _destroyLinesCache?: () => void } };
@@ -137,6 +131,9 @@ export interface HistoryBackfillJob {
   /** The restore that reserved the rows; a newer one owns the pane. */
   restoreGeneration: number;
   subscriptions: IDisposable[];
+  /** Resolves once the rows are filled or given up. */
+  settled: Promise<void>;
+  settle: () => void;
 }
 
 export interface HistoryBackfillDeps {
@@ -150,7 +147,6 @@ export interface HistoryBackfillDeps {
   isViewCached: () => boolean;
   yieldToUI?: () => Promise<void>;
   wait?: (ms: number) => Promise<void>;
-  now?: () => number;
   /** Back at the bottom and following output again, as the pane's own scrolling would. */
   followOutput?: (id: string) => void;
 }
@@ -166,8 +162,13 @@ export interface HistoryBackfillDeps {
  * as it would there: a full ring evicts the oldest reserved rows first, and a
  * scrollback clear removes them all. `run` reads those rows from the host,
  * parses them in slices into a terminal of their own, and fills whichever
- * reserved rows are still there in one step. Filling a row moves nothing, so
- * the viewport, a selection and every marker stay where they are.
+ * reserved rows are still there in one step, matched from the newest. Filling
+ * a row moves nothing, so the viewport, a selection and every marker stay
+ * where they are.
+ *
+ * The reserved rows are never trimmed to what the host still holds: the pane's
+ * own stream evicts or clears them as it would a continuously fed pane's, and
+ * a row the host lost first stays blank until then.
  *
  * A reflow would rewrap blank rows that stand for real ones, so a resize
  * before the fill gives the job up for a full restore.
@@ -175,12 +176,10 @@ export interface HistoryBackfillDeps {
 export class TerminalHistoryBackfillController {
   private readonly yieldToUI: () => Promise<void>;
   private readonly wait: (ms: number) => Promise<void>;
-  private readonly now: () => number;
 
   constructor(private readonly deps: HistoryBackfillDeps) {
     this.yieldToUI = deps.yieldToUI ?? yieldToScheduler;
     this.wait = deps.wait ?? ((ms) => new Promise((resolve) => setTimeout(resolve, ms)));
-    this.now = deps.now ?? (() => performance.now());
   }
 
   /**
@@ -205,6 +204,10 @@ export class TerminalHistoryBackfillController {
     if (normal.ybase !== 0 || normal.lines.length !== terminal.rows) return;
 
     const reserved = Math.min(mark.lines, normal.lines.maxLength - normal.lines.length);
+    let settle = (): void => {};
+    const settled = new Promise<void>((resolve) => {
+      settle = resolve;
+    });
     const job: HistoryBackfillJob = {
       token: mark.token,
       terminal,
@@ -218,6 +221,8 @@ export class TerminalHistoryBackfillController {
       cancelled: false,
       restoreGeneration: managed.restoreGeneration,
       subscriptions: [],
+      settled,
+      settle,
     };
     try {
       for (let left = job.reserved; left > 0; left -= SPLICE_BATCH) {
@@ -256,6 +261,16 @@ export class TerminalHistoryBackfillController {
     managed.historyBackfill = job;
     this.forgetSearchLines(managed);
     if (terminal.buffer.active.type === "normal") invalidateXtermViewportScrollCache(terminal);
+  }
+
+  /**
+   * Resolves once the pane's reserved rows are filled or given up, or after
+   * `timeoutMs`, so a search reads what they hold rather than blanks.
+   */
+  whenSettled(managed: ManagedTerminal, timeoutMs: number): Promise<void> {
+    const job = managed.historyBackfill;
+    if (!job) return Promise.resolve();
+    return Promise.race([job.settled, this.wait(timeoutMs)]);
   }
 
   /** Stop a pending backfill and drop the rows it reserved. */
@@ -349,50 +364,22 @@ export class TerminalHistoryBackfillController {
     }
     if (parsed && history.historyWrapped) parsed.setWrapped(0, true);
 
-    // Rows the host lost before its read, the pane loses once it has parsed
-    // as far: a full ring evicts them, a scrollback clear or a reset drops
-    // them. Dropping them sooner would free ring slots the continuous pane
-    // never had, and its next scroll would land differently.
-    const caughtUp = await this.catchUp(id, managed, job, history.historyThrough);
-    if (caughtUp !== null) return caughtUp;
+    const stoppedLate = this.stopped(id, managed, job);
+    if (stoppedLate) return stoppedLate;
     if (managed.terminal !== job.terminal) return "restore";
     const owed = this.owed(job);
     if (owed === 0) return "filled";
     if (!this.placeable(managed, job)) return "restore";
-    // The reserved rows still standing are the newest of those reserved, and
-    // the newest `count` history rows are what the host still holds.
+    // Both ends meet at the row above the screen at the fence. Rows lost from
+    // the oldest end since (a full ring, a scrollback clear) are gone from the
+    // host already, or from the pane once it parses that far; either way the
+    // newest of each still line up.
     const lines = job.normal.lines;
-    for (let row = 0; parsed && row < owed; row++) {
-      const source = count - owed + row;
-      if (source >= 0) lines.set(row, parsed.lines.get(source)!);
+    for (let row = Math.max(0, owed - count); parsed && row < owed; row++) {
+      lines.set(row, parsed.lines.get(count - owed + row)!);
     }
-    // Only when the pane holds more history than the host does: its ring is
-    // larger, or it never caught up.
-    this.dropRemaining(managed, job, count);
     this.afterFill(managed, owed);
     return "filled";
-  }
-
-  /**
-   * Wait until the pane has parsed the stream as far as the host had when it
-   * read the rows. A stop or a cache ends the wait; a stalled stream gives up
-   * on it after a while, and the fill goes ahead.
-   */
-  private async catchUp(
-    id: string,
-    managed: ManagedTerminal,
-    job: HistoryBackfillJob,
-    through: number | undefined
-  ): Promise<HistoryBackfillOutcome | null> {
-    if (through === undefined) return this.stopped(id, managed, job);
-    const deadline = this.now() + CATCH_UP_TIMEOUT_MS;
-    for (;;) {
-      const stopped = this.stopped(id, managed, job);
-      if (stopped) return stopped;
-      const parsed = managed.streamParsedThrough;
-      if (parsed === undefined || parsed >= through || this.now() >= deadline) return null;
-      await this.wait(CATCH_UP_POLL_MS);
-    }
   }
 
   /** Reserved rows still in the buffer. */
@@ -419,12 +406,6 @@ export class TerminalHistoryBackfillController {
     const terminal = job.terminal;
     if (terminal.cols !== job.cols || terminal.rows !== job.rows) return false;
     return normalBufferOf(terminal) === job.normal;
-  }
-
-  /** Drop the oldest reserved rows the host no longer holds history for. */
-  private dropRemaining(managed: ManagedTerminal, job: HistoryBackfillJob, held: number): void {
-    const extra = this.owed(job) - held;
-    if (extra > 0) this.trimOldest(managed, job, extra);
   }
 
   private dropReserved(managed: ManagedTerminal, job: HistoryBackfillJob): void {
@@ -483,13 +464,6 @@ export class TerminalHistoryBackfillController {
   private afterFill(managed: ManagedTerminal, owed: number): void {
     const terminal = managed.terminal;
     this.forgetSearchLines(managed);
-    try {
-      // A search showing results runs again once a write has parsed; on a
-      // quiet pane, this is that write.
-      terminal.write("");
-    } catch {
-      // Torn down meanwhile.
-    }
     if (terminal.buffer.active.type !== "normal") return;
     // Only a reader scrolled back into the reserved rows sees them change.
     if (terminal.buffer.active.viewportY < owed) this.repaint(managed);
@@ -517,5 +491,6 @@ export class TerminalHistoryBackfillController {
     } catch {
       // As above.
     }
+    job.settle();
   }
 }

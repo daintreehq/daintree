@@ -157,15 +157,19 @@ describe("AnalysisSession history marks (#18366)", () => {
   });
 
   for (const change of ["inserted", "deleted"] as const) {
-    it(`gives the mark up when a row is ${change} at or above it`, async () => {
-      const session = makeSession();
-      feed(session, numbered(0, 10));
-      const screen = await session.serialize({ tailRows: 0, markHistory: true });
-      const normal = mirrorNormal(session);
-      if (change === "inserted") normal.lines.splice(0, 0, normal.getBlankLine(undefined));
-      else normal.lines.splice(0, 1);
-      expect(await session.serializeHistory(screen!.historyMark!.token)).toBeNull();
-    });
+    for (const at of ["above", "at"] as const) {
+      it(`gives the mark up when a row is ${change} ${at} it`, async () => {
+        const session = makeSession();
+        feed(session, numbered(0, 10));
+        const screen = await session.serialize({ tailRows: 0, markHistory: true });
+        const normal = mirrorNormal(session);
+        // The marked row is the newest history row, just above the screen.
+        const index = at === "at" ? screen!.historyMark!.lines - 1 : 0;
+        if (change === "inserted") normal.lines.splice(index, 0, normal.getBlankLine(undefined));
+        else normal.lines.splice(index, 1);
+        expect(await session.serializeHistory(screen!.historyMark!.token)).toBeNull();
+      });
+    }
   }
 
   it("reads no rows once a scrollback clear dropped them", async () => {

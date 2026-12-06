@@ -137,13 +137,9 @@ export function registerTerminalSnapshotHandlers(deps: HandlerDependencies): () 
           `terminal:getSerializedState(${terminalId}): ${serializedState ? `${serializedState.data.length} bytes @ ${serializedState.cols}x${serializedState.rows}` : "null"}`
         );
       }
-      if (ctx.endpoint?.kind !== "remote-view") return serializedState;
-      if (serializedState?.historyThrough !== undefined) {
-        // This host's offsets, not those of the remote view's own link.
-        const { historyThrough: _local, ...history } = serializedState;
-        return history;
-      }
-      return vouchForStreamOffsets(serializedState);
+      return ctx.endpoint?.kind === "remote-view"
+        ? vouchForStreamOffsets(serializedState)
+        : serializedState;
     } catch (error) {
       const errorMessage = formatErrorMessage(error, "Failed to get serialized terminal state");
       throw new Error(`Failed to get serialized terminal state: ${errorMessage}`);

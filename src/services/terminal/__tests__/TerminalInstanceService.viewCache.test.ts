@@ -90,6 +90,7 @@ vi.mock("@xterm/addon-webgl", () => ({
 
 type ViewCacheTestService = {
   instances: Map<string, ManagedTerminal>;
+  ensureSearchAddon: (id: string) => Promise<ManagedTerminal["searchAddon"]>;
   rendererPolicy: {
     applyRendererPolicy: (id: string, tier: TerminalRefreshTier) => void;
     reassertBackgroundTier: (id: string) => void;
@@ -122,6 +123,8 @@ type ViewCacheTestService = {
   historyBackfill: {
     reserve: (managed: ManagedTerminal, snapshot: SerializedTerminalSnapshot) => void;
     run: (id: string, managed: ManagedTerminal) => Promise<HistoryBackfillOutcome>;
+    release: (managed: ManagedTerminal) => void;
+    whenSettled: (managed: ManagedTerminal, timeoutMs: number) => Promise<void>;
   };
   historyRelease: {
     refillBehindScreen: (
@@ -857,6 +860,8 @@ describe("TerminalInstanceService repaint after a hidden-view skip (#16497)", ()
           marker: null,
           subscriptions: [],
           cancelled: false,
+          settled: Promise.resolve(),
+          settle: () => {},
         } as unknown as HistoryBackfillJob;
       });
       vi.spyOn(service.historyBackfill, "run").mockImplementation(
@@ -917,6 +922,33 @@ describe("TerminalInstanceService repaint after a hidden-view skip (#16497)", ()
       emit("active");
       await settleMicrotasks();
       expect(passes()).toEqual(["screen:a", "backfill:a", "screen:a"]);
+    });
+
+    it("holds a search until the rows hold their history", async () => {
+      const addon = {} as NonNullable<ManagedTerminal["searchAddon"]>;
+      const managed = makeManaged({ searchAddon: addon });
+      service.instances.set("a", managed);
+      service.noteHiddenOutputSkipped("a");
+      await settleMicrotasks();
+      restores[0]!.settle("history-owed");
+      await settleMicrotasks();
+      let settle: () => void = () => {};
+      const whenSettled = vi.spyOn(service.historyBackfill, "whenSettled").mockReturnValue(
+        new Promise<void>((resolve) => {
+          settle = resolve;
+        })
+      );
+
+      let found: ManagedTerminal["searchAddon"] | undefined;
+      void service.ensureSearchAddon("a").then((result) => {
+        found = result;
+      });
+      await settleMicrotasks();
+      expect(whenSettled).toHaveBeenCalledWith(managed, expect.any(Number));
+      expect(found).toBeUndefined();
+      settle();
+      await settleMicrotasks();
+      expect(found).toBe(addon);
     });
 
     it("drops the rows when the worker mirror takes the pane over before they are filled", async () => {

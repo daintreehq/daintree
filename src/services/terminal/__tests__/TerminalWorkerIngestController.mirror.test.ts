@@ -106,6 +106,24 @@ describe("TerminalWorkerIngestController mirror writes", () => {
     }
   });
 
+  it("drops rows reserved for history before the worker seeds from the pane (#18366)", async () => {
+    capturedIngestDeps.length = 0;
+    const releaseHistoryBackfill = vi.fn<(managed: ManagedTerminal) => void>();
+    const controller = new TerminalWorkerIngestController({
+      getInstance: () => managed,
+      getQueuedBytes: () => 0,
+      resumeFlush: vi.fn(),
+      incrementUnseen,
+      fetchAndRestore: vi.fn(async () => true),
+      releaseHistoryBackfill,
+    });
+    controller.applyWorkerIngestPolicy("t1", TerminalRefreshTier.BACKGROUND, managed);
+    const deps = capturedIngestDeps[0];
+    if (!deps) throw new Error("worker ingest was not created");
+    await expect(deps.drainPendingWrites()).resolves.toBe(true);
+    expect(releaseHistoryBackfill).toHaveBeenCalledWith(managed);
+  });
+
   it("flags a snapshot apply as Daintree's own clear until its parse callback", () => {
     const onApplied = vi.fn();
     applySnapshotToMirror(mirror, "first", onApplied);

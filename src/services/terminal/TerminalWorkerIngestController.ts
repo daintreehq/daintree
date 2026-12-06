@@ -21,6 +21,8 @@ export interface TerminalWorkerIngestControllerDeps {
   resumeFlush: (id: string) => void;
   incrementUnseen: (id: string, isScrolledBack: boolean) => void;
   fetchAndRestore: (id: string) => Promise<boolean>;
+  /** Drops rows still reserved for history, which the worker must not seed from. */
+  releaseHistoryBackfill?: (managed: ManagedTerminal) => void;
 }
 
 /**
@@ -177,6 +179,7 @@ export class TerminalWorkerIngestController {
             (current.pendingWrites ?? 0) === 0 &&
             !current.isSerializedRestoreInProgress
           ) {
+            this.deps.releaseHistoryBackfill?.(current);
             return true;
           }
           if (Date.now() > deadline) return false;

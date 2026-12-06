@@ -1719,32 +1719,6 @@ describe("TerminalProcess — history rows behind a screen read (#18366)", () =>
     return out;
   }
 
-  it("says how far into the stream the history rows were read", async () => {
-    vi.useFakeTimers();
-    const pty = createControllablePty();
-    const terminal = createTerminal(pty, { kind: "terminal" }, undefined, "t-history-through");
-    try {
-      const first = numbered(0, 60);
-      await emitDataAndFlush(pty, first);
-      const screen = await settled(
-        terminal.getSerializedStateAsync({ tailRows: 0, markHistory: true })
-      );
-      expect(screen?.historyMark).toBeDefined();
-      expect(screen?.continuation?.streamOffset).toBe(Buffer.byteLength(first));
-
-      const second = "more ✓\r\n";
-      await emitDataAndFlush(pty, second);
-      const history = await settled(
-        terminal.getSerializedStateAsync({ historyMark: screen!.historyMark!.token })
-      );
-      expect(history?.historyLines).toBe(screen!.historyMark!.lines);
-      expect(history?.historyThrough).toBe(Buffer.byteLength(first + second));
-    } finally {
-      terminal.dispose();
-      vi.useRealTimers();
-    }
-  });
-
   it("answers a history read still queued behind the mirror once the mirror is released", async () => {
     vi.useFakeTimers();
     const pty = createControllablePty();
