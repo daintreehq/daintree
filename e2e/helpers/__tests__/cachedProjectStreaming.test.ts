@@ -12,6 +12,7 @@ import {
   olsSlope,
   parseRateTiers,
   processWindow,
+  RESULT_SCHEMA,
   spread,
   type CachedStreamingResult,
   type WindowResult,
@@ -336,7 +337,7 @@ describe("headlineMetrics", () => {
   }
 
   const result = (windows: WindowResult[]): CachedStreamingResult => ({
-    schema: 2,
+    schema: RESULT_SCHEMA,
     label: "t",
     gitHead: null,
     config: {

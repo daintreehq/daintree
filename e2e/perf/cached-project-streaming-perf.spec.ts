@@ -52,6 +52,7 @@ import {
   parseRateTiers,
   processWindow,
   readIntEnv,
+  RESULT_SCHEMA,
   sampleProcesses,
   type CachedStreamingResult,
   type LatencySummary,
@@ -1190,7 +1191,7 @@ async function runTier(tier: RateTier): Promise<void> {
       integrity.switchTimingsComplete &&
       (!EXPECT_INGRESS || (integrity.cachedIngressBothHalves && integrity.cachedRelayEveryWindow));
     const result: CachedStreamingResult & Record<string, unknown> = {
-      schema: 2,
+      schema: RESULT_SCHEMA,
       label: LABEL,
       createdAt: new Date().toISOString(),
       gitHead: gitHead(),

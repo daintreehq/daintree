@@ -220,7 +220,7 @@ export interface SwitchSummary {
 }
 
 /** Bumped whenever a headline metric's meaning changes; the compare refuses a mix. */
-export const RESULT_SCHEMA = 2;
+export const RESULT_SCHEMA = 3;
 
 export interface CachedStreamingResult {
   schema: typeof RESULT_SCHEMA;

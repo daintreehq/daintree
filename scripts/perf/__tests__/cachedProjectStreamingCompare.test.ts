@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { spread } from "../../../e2e/helpers/cachedProjectStreaming";
+import { RESULT_SCHEMA, spread } from "../../../e2e/helpers/cachedProjectStreaming";
 import { compareRow, main, parseArms } from "../cached-project-streaming-compare";
 
 let dir: string;
@@ -37,7 +37,7 @@ function run(
   writeFileSync(
     file,
     JSON.stringify({
-      schema: overrides.schema ?? 2,
+      schema: overrides.schema ?? RESULT_SCHEMA,
       label: name,
       gitHead: overrides.gitHead === undefined ? "abc" : overrides.gitHead,
       ...(overrides.valid === undefined ? { valid: true } : { valid: overrides.valid }),
