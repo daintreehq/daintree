@@ -90,7 +90,10 @@ export async function createHistoryParser(
   grid: { cols: number; rows: number; scrollback: number }
 ): Promise<Terminal> {
   const { Terminal: XtermTerminal } = await loadXtermCore();
-  const parser = new XtermTerminal({ ...Object.fromEntries(Object.entries(live.options)), ...grid });
+  const parser = new XtermTerminal({
+    ...Object.fromEntries(Object.entries(live.options)),
+    ...grid,
+  });
   try {
     if (parser.unicode.activeVersion !== live.unicode.activeVersion) {
       await activateUnicode11(parser);
@@ -304,7 +307,7 @@ export class TerminalHistoryBackfillController {
       scrollback: count + history.rows,
     });
     adopt(parser);
-    for (let offset = 0; offset < history.data.length; ) {
+    for (let offset = 0; offset < history.data.length;) {
       const slice = safeChunkSlice(history.data, offset, INCREMENTAL_RESTORE_CONFIG.chunkBytes);
       offset += slice.length;
       await new Promise<void>((resolve) => parser.write(slice, resolve));

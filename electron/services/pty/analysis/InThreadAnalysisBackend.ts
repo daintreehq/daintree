@@ -498,9 +498,7 @@ export class InThreadAnalysisBackend implements AnalysisBackend {
             ? this.historyMarks.mark(headless)
             : null;
         resolve(
-          historyMark
-            ? { ...snapshot, continuation, historyMark }
-            : { ...snapshot, continuation }
+          historyMark ? { ...snapshot, continuation, historyMark } : { ...snapshot, continuation }
         );
       });
     });
