@@ -561,7 +561,7 @@ const ipcQueueManager = new IpcQueueManager({
 // A terminal whose cached views were skipped and not yet repainted keeps its
 // final screen on exit, or a pane kept for its failure would never show it.
 ptyManager.setFinalScreenKeeper(
-  (id) => skipPlainCachedViewCopies && ipcQueueManager.owesRepaint(id)
+  (id) => skipPlainCachedViewCopies && ipcQueueManager.hasSkippedHidden(id)
 );
 
 // PortQueueManager deps factory — creates per-window instances with unique pause tokens

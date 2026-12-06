@@ -206,15 +206,16 @@ describe("TerminalProcess onExit — master fd release (#9539)", () => {
 });
 
 describe("TerminalProcess final screen owed to skipped views (#18365)", () => {
-  it("preserves a plain terminal that fails once its final screen is owed", () => {
+  it("preserves a plain terminal on any exit once its final screen is owed", () => {
     const plain = createTerminal(createControllablePty());
     expect(plain.shouldPreserveOnExit(1)).toBe(false);
+    expect(plain.shouldPreserveOnExit(0)).toBe(false);
 
     plain.keepFinalScreenOnExit();
 
     expect(plain.shouldPreserveOnExit(1)).toBe(true);
-    // A clean exit's pane is trashed, so there is no failure to show.
-    expect(plain.shouldPreserveOnExit(0)).toBe(false);
+    // A pane kept for review after a clean exit needs it as much.
+    expect(plain.shouldPreserveOnExit(0)).toBe(true);
   });
 
   it("preserves nothing the user killed", () => {
@@ -223,6 +224,7 @@ describe("TerminalProcess final screen owed to skipped views (#18365)", () => {
     plain.getInfo().wasKilled = true;
 
     expect(plain.shouldPreserveOnExit(1)).toBe(false);
+    expect(plain.shouldPreserveOnExit(0)).toBe(false);
   });
 });
 

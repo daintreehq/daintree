@@ -45,6 +45,9 @@ export class IpcQueueManager {
   // Unlike the notice latch, showing the project doesn't clear it: the panes
   // repaint one at a time after that (#18365).
   private readonly repaintOwed = new Set<string>();
+  // Terminals that had any copy skipped in this incarnation. A repaint can
+  // still be under way, or owed to another view, when the terminal exits.
+  private readonly everSkipped = new Set<string>();
   private totalQueuedBytes = 0;
 
   constructor(private readonly deps: IpcQueueDeps) {}
@@ -190,6 +193,7 @@ export class IpcQueueManager {
       this.hiddenQueuedBytes.set(id, (this.hiddenQueuedBytes.get(id) ?? 0) + carried);
     }
     this.repaintOwed.add(id);
+    this.everSkipped.add(id);
     if (this.hiddenSkipNotified.has(id)) return false;
     this.hiddenSkipNotified.add(id);
     return true;
@@ -200,9 +204,15 @@ export class IpcQueueManager {
     return this.repaintOwed.has(id);
   }
 
+  /** Whether any copy of `id`'s output was skipped since it spawned. */
+  hasSkippedHidden(id: string): boolean {
+    return this.everSkipped.has(id);
+  }
+
   /** The terminal is gone, and with it any repaint its views owed. */
   forgetRepaint(id: string): void {
     this.repaintOwed.delete(id);
+    this.everSkipped.delete(id);
   }
 
   /**
@@ -402,6 +412,7 @@ export class IpcQueueManager {
     this.hiddenQueuedBytes.clear();
     this.hiddenSkipNotified.clear();
     this.repaintOwed.clear();
+    this.everSkipped.clear();
     this.totalQueuedBytes = 0;
   }
 }

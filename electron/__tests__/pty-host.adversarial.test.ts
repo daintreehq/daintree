@@ -148,6 +148,7 @@ interface InspectableIpcQueueManager {
   isSkippingHidden: TestMock;
   clearHiddenSkip: TestMock;
   owesRepaint: TestMock;
+  hasSkippedHidden: TestMock;
   forgetRepaint: TestMock;
   dispose: TestMock;
 }
@@ -638,6 +639,7 @@ vi.mock("../pty-host/index.js", async () => {
     repaintOwed = new Set<string>();
     noteHiddenSkip = vi.fn((id: string) => {
       this.repaintOwed.add(id);
+      this.everSkipped.add(id);
       if (this.hiddenSkipNotified.has(id)) return false;
       this.hiddenSkipNotified.add(id);
       return true;
@@ -647,9 +649,12 @@ vi.mock("../pty-host/index.js", async () => {
       this.hiddenSkipNotified.delete(id);
       this.repaintOwed.delete(id);
     });
+    everSkipped = new Set<string>();
     owesRepaint = vi.fn((id: string) => this.repaintOwed.has(id));
+    hasSkippedHidden = vi.fn((id: string) => this.everSkipped.has(id));
     forgetRepaint = vi.fn((id: string) => {
       this.repaintOwed.delete(id);
+      this.everSkipped.delete(id);
     });
     dispose = vi.fn();
     getQueueSnapshot = vi.fn(() => ({ totalPendingBytes: 0, perTerminal: [] }));
