@@ -320,6 +320,25 @@ describe("TerminalHistoryBackfillController", () => {
     expect(state(pane).rows.some((row) => /c\d/.test(row))).toBe(false);
   });
 
+  it("fills nothing once a browser clear has disposed the reserved rows' marker", async () => {
+    // The browser build's clear() disposes every marker in place, without
+    // the trim the headless build reports.
+    const { outcome, pane } = await runScenario({
+      cols: 8,
+      rows: 3,
+      before: lines(10, "m"),
+      meddle: (terminal) =>
+        (
+          terminal as unknown as { _core: { buffers: { normal: { clearAllMarkers(): void } } } }
+        )._core.buffers.normal.clearAllMarkers(),
+    });
+    expect(outcome).toBe("filled");
+    const rows = state(pane).rows;
+    // Above the three screen rows: only the reserved rows, none of them filled.
+    expect(rows.length).toBeGreaterThan(3);
+    expect(rows.slice(0, rows.length - 3).every((row) => row.trim() === "")).toBe(true);
+  });
+
   it("stops when the view is cached again, dropping its reserved rows", async () => {
     let cached = false;
     const { outcome, pane, managed } = await runScenario({
