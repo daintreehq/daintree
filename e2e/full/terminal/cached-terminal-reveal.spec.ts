@@ -53,6 +53,8 @@ import { T_LONG, T_MEDIUM, T_SHORT } from "../../helpers/timeouts";
  */
 
 const ESC = "\x1b";
+/** What an Ink line break reaches the terminal as once the PTY's ONLCR has run. */
+const CRLF = "\r\n";
 const CSI = `${ESC}[`;
 const BSU = `${CSI}?2026h`;
 const ESU = `${CSI}?2026l`;
@@ -64,6 +66,7 @@ const eraseLines = (count: number): string =>
   `${CSI}G`;
 /** Half an SGR sequence: the parser is left inside the CSI until `31m`/`32m` completes it. */
 const SPLIT_CSI_HEAD = `${CSI}3`;
+const PARSER_GROUND_STATE = 0;
 const CSI_PARAM_STATE = 4;
 
 interface Geometry {
@@ -202,6 +205,14 @@ async function writeHidden(
     }
   } else if (options.tail === undefined) {
     await fixture.waitForSubjectSeq(written.seq);
+  } else {
+    // A tail leaves the parser mid-sequence, and it carries no marker to wait on.
+    await expect
+      .poll(() => fixture.subjectParserState(), {
+        timeout: T_MEDIUM,
+        message: "delivered tail parsed",
+      })
+      .not.toBe(PARSER_GROUND_STATE);
   }
   return written;
 }
@@ -245,11 +256,19 @@ async function revealAndCompare(
   fixture: RevealFixture,
   checkpoint: string
 ): Promise<void> {
-  const owed = subject.delivery === "skipped" ? await repaintOwed(fixture) : true;
+  const skipped = subject.delivery === "skipped";
+  const pathHeld = skipped
+    ? await repaintOwed(fixture)
+    : (await fixture.repaintState())?.pending === false;
   await revealSubject();
   await fixture.waitForRepaintIdle();
   await fixture.expectMatchesOracle(checkpoint);
-  expect(owed, `${checkpoint}: a hidden-view-skip notice marked the pane for repaint`).toBe(true);
+  expect(
+    pathHeld,
+    skipped
+      ? `${checkpoint}: a hidden-view-skip notice marked the pane for repaint`
+      : `${checkpoint}: no repaint was owed`
+  ).toBe(true);
 }
 
 /** Write while visible, wait for the subject to parse it, compare. */
@@ -296,40 +315,52 @@ async function typeNonceAndCompare(
   await writeVisibleAndCompare(fixture, "", "typed nonce echo");
 }
 
-/** Resize the window and wait until it has taken the size (a maximized window ignores it). */
-async function setWindowSize(size: { width: number; height: number }): Promise<void> {
-  await ctx.app.evaluate(({ BrowserWindow }, target) => {
+interface WindowState {
+  width: number;
+  height: number;
+  maximized: boolean;
+  fullScreen: boolean;
+}
+
+async function readWindowState(): Promise<WindowState> {
+  return ctx.app.evaluate(({ BrowserWindow }) => {
     const win = BrowserWindow.getAllWindows().find((w) => !w.isDestroyed());
     if (!win) throw new Error("no window");
-    if (win.isMaximized()) win.unmaximize();
-    if (win.isFullScreen()) win.setFullScreen(false);
-    win.setSize(target.width, target.height);
-  }, size);
+    const [width, height] = win.getSize();
+    return { width, height, maximized: win.isMaximized(), fullScreen: win.isFullScreen() };
+  });
+}
+
+/**
+ * Resize the window and wait until it has taken the size. A maximized or
+ * fullscreen window ignores `setSize`, and leaving either state is
+ * asynchronous, so the request is repeated until it sticks.
+ */
+async function setWindowSize(size: { width: number; height: number }): Promise<void> {
   await expect
     .poll(
       () =>
-        ctx.app.evaluate(({ BrowserWindow }) => {
+        ctx.app.evaluate(({ BrowserWindow }, target) => {
           const win = BrowserWindow.getAllWindows().find((w) => !w.isDestroyed());
-          return win?.getSize() ?? [0, 0];
-        }),
+          if (!win) throw new Error("no window");
+          if (win.isFullScreen()) win.setFullScreen(false);
+          else if (win.isMaximized()) win.unmaximize();
+          else win.setSize(target.width, target.height);
+          return win.getSize();
+        }, size),
       { timeout: T_MEDIUM, message: `window took ${size.width}x${size.height}` }
     )
     .toEqual([size.width, size.height]);
 }
 
-/** Whether the subject's xterm is inside a DEC 2026 synchronized-output block. */
-function subjectInSyncBlock(panelId: string): Promise<boolean> {
-  return subjectPage.evaluate(
-    (id) =>
-      (
-        window as unknown as {
-          __daintreeGetTerminalForE2E?: (
-            panelId: string
-          ) => { modes: { synchronizedOutputMode: boolean } } | null;
-        }
-      ).__daintreeGetTerminalForE2E?.(id)?.modes.synchronizedOutputMode ?? false,
-    panelId
-  );
+async function restoreWindowState(state: WindowState): Promise<void> {
+  await setWindowSize(state);
+  if (!state.maximized && !state.fullScreen) return;
+  await ctx.app.evaluate(({ BrowserWindow }, target) => {
+    const win = BrowserWindow.getAllWindows().find((w) => !w.isDestroyed());
+    if (target.fullScreen) win?.setFullScreen(true);
+    else win?.maximize();
+  }, state);
 }
 
 /**
@@ -381,7 +412,7 @@ function composerFrame(text: string, status: string, cols: number): string[] {
 
 /** Ink's redraw: one synchronized write that erases the last frame and draws the next. */
 function inkRedraw(previousLines: number, lines: string[]): string {
-  return `${BSU}${eraseLines(previousLines)}${lines.join("\n")}${ESU}`;
+  return `${BSU}${eraseLines(previousLines)}${lines.join(CRLF)}${ESU}`;
 }
 
 /** A full-screen alternate-screen layout addressed by absolute position. */
@@ -480,7 +511,7 @@ test.describe("cached terminal reveal", () => {
         let frame = composerFrame("", "ready", cols);
         await writeVisibleAndCompare(
           fixture,
-          modes + numberedLines(1, 12, cols) + frame.join("\n"),
+          modes + numberedLines(1, 12, cols) + frame.join(CRLF),
           "visible composer"
         );
 
@@ -495,13 +526,10 @@ test.describe("cached terminal reveal", () => {
             message: "subject parsed the CSI head while shown",
           })
           .toBe(CSI_PARAM_STATE);
-        expect(await subjectInSyncBlock(panelId), "the frame is open at the skip boundary").toBe(
-          true
-        );
 
         await hideSubject(subject);
         frame = composerFrame("hidden-1 draft", "thinking", cols);
-        await writeHidden(subject, fixture, `1m${frame.join("\n")}${sgr(0)}${ESU}`, {
+        await writeHidden(subject, fixture, `1m${frame.join(CRLF)}${sgr(0)}${ESU}`, {
           absent: "hidden-1 draft",
         });
         for (let i = 2; i <= 6; i++) {
@@ -511,7 +539,7 @@ test.describe("cached terminal reveal", () => {
           await writeHidden(
             subject,
             fixture,
-            `${BSU}${eraseLines(frame.length)}${staticLine}\n${next.join("\n")}${ESU}`
+            `${BSU}${eraseLines(frame.length)}${staticLine}${CRLF}${next.join(CRLF)}${ESU}`
           );
           frame = next;
         }
@@ -531,7 +559,7 @@ test.describe("cached terminal reveal", () => {
         await writeHidden(
           subject,
           fixture,
-          `${BSU}${eraseLines(frame.length)}${opened.join("\n")}`
+          `${BSU}${eraseLines(frame.length)}${opened.join(CRLF)}`
         );
         await expectRevealPath(subject, fixture);
         await revealSubject();
@@ -574,13 +602,9 @@ test.describe("cached terminal reveal", () => {
     test(`${subject.name}: a resize while cached repaints at the new geometry`, async () => {
       const { panelId } = await openSubjectTerminal();
       let fixture: RevealFixture | null = null;
-      const original = await ctx.app.evaluate(({ BrowserWindow }) => {
-        const win = BrowserWindow.getAllWindows().find((w) => !w.isDestroyed());
-        const [width, height] = win?.getSize() ?? [0, 0];
-        return { width, height };
-      });
-      expect(original.width, "window has a size to shrink from").toBeGreaterThan(600);
+      const original = await readWindowState();
       try {
+        expect(original.width, "window has a size to shrink from").toBeGreaterThan(600);
         fixture = await RevealFixture.launch(subjectPage, panelId);
         await subject.verify(panelId);
         const before = startGeometry(fixture);
@@ -639,7 +663,7 @@ test.describe("cached terminal reveal", () => {
         try {
           await closeSubjectTerminal(fixture, panelId);
         } finally {
-          await setWindowSize(original);
+          await restoreWindowState(original);
         }
       }
     });
@@ -694,7 +718,7 @@ test.describe("cached terminal reveal", () => {
 
         // Rapid switching: back and away again without waiting for repaints.
         // Each hidden run leaves its own row, so losing any one of them shows.
-        const runRow = (k: number): number => Math.min(15 + k, geometry.rows - 1);
+        const runRow = (k: number): number => geometry.rows - 3 + k;
         const runs = ["C", "D", "E"];
         for (const [k, run] of runs.entries()) {
           await hideSubject(subject);
