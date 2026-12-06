@@ -159,7 +159,19 @@ function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
+/**
+ * The commit the app under test was built from, which its stamp records: the
+ * checkout can move on while a run is going, so its HEAD is only a fallback.
+ */
 function gitHead(): string | null {
+  try {
+    const stamp = JSON.parse(
+      readFileSync(path.join(process.cwd(), "dist-electron", "build-info.json"), "utf8")
+    ) as { commit?: unknown };
+    if (typeof stamp.commit === "string" && stamp.commit !== "unknown") return stamp.commit;
+  } catch {
+    // No stamp: an older build.
+  }
   try {
     return execFileSync("git", ["rev-parse", "HEAD"], { encoding: "utf8" }).trim();
   } catch {
@@ -1331,7 +1343,9 @@ async function runTier(tier: RateTier): Promise<void> {
       SWITCH_REPS > 0 || COLD_SWITCHES > 0 ? await runSwitches(ctx, slots, metricsPath) : null;
     const { records, smoke } = await runSmoke(ctx, slots, stopDir);
     const agentStates = stateParity(
-      await waitForIdleTransitions(ctx.app),
+      WORKLOAD === "agent"
+        ? await waitForIdleTransitions(ctx.app)
+        : await readStateRecorder(ctx.app),
       stateTokens,
       new Set(slots.flatMap((s) => s.agentIds)),
       windowSpan
@@ -1363,6 +1377,11 @@ async function runTier(tier: RateTier): Promise<void> {
         slots.slice(1).every((s) => (e.relayBySlot[s.slot] ?? 0) === 0)
       ),
       cachedProducersStreamed: cachedHalves.every(produced),
+      // Every agent's state changed, and changed again after its IDLE token:
+      // without that, the parity record says nothing about either arm.
+      agentStatesRecorded:
+        WORKLOAD === "plain" ||
+        (agentStates.afterIdleMissing === 0 && !("(none)" in agentStates.sequences)),
       smokeOk: smoke.every((r) => r.ok),
       warmSwitchesWarm: (switches?.samples ?? [])
         .filter((s) => s.kind === "warm")
@@ -1379,6 +1398,7 @@ async function runTier(tier: RateTier): Promise<void> {
     // refuses it: a broken run reads as a cheap one.
     const valid =
       integrity.smokeOk &&
+      integrity.agentStatesRecorded &&
       integrity.warmSwitchesWarm &&
       integrity.coldSwitchesCold &&
       integrity.noncesPainted &&
