@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { Terminal } from "@xterm/headless";
 import { SerializeAddon } from "@xterm/addon-serialize";
-import { mouseEncodingSuffix, trackMouseEncoding } from "../analysis/mouseEncoding.js";
+import { trackMouseEncoding, withMouseEncoding } from "../analysis/mouseEncoding.js";
 
 const SGR = "\x1b[?1006h";
 
@@ -23,43 +23,50 @@ describe("mouse encoding in mirror snapshots", () => {
     return terminal;
   }
 
-  it("restores SGR or SGR-pixel reporting only while a tracking mode is on", async () => {
+  it("restores SGR or SGR-pixel reporting, which outlives a tracking toggle", async () => {
     const terminal = mirror();
+    expect(withMouseEncoding("screen", terminal)).toBe("screen");
+
+    await write(terminal, "\x1b[?1000h\x1b[?1016h\x1b[?1000l");
+    expect(withMouseEncoding("screen", terminal)).toBe("screen\x1b[?1016h");
+
     await write(terminal, SGR);
-    expect(mouseEncodingSuffix(terminal)).toBe("");
-
-    await write(terminal, "\x1b[?1000h");
-    expect(mouseEncodingSuffix(terminal)).toBe(SGR);
-
-    await write(terminal, "\x1b[?1016h");
-    expect(mouseEncodingSuffix(terminal)).toBe("\x1b[?1016h");
+    expect(withMouseEncoding("screen", terminal)).toBe(`screen${SGR}`);
   });
 
-  it("drops the encoding when the program resets it or the terminal", async () => {
+  it("drops the encoding when the program resets either one or the terminal", async () => {
     const terminal = mirror();
-    await write(terminal, "\x1b[?1002;1006h");
-    expect(mouseEncodingSuffix(terminal)).toBe(SGR);
+    await write(terminal, "\x1b[?1002;1006h\x1b[?1006l");
+    expect(withMouseEncoding("screen", terminal)).toBe("screen");
 
-    await write(terminal, "\x1b[?1006l");
-    expect(mouseEncodingSuffix(terminal)).toBe("");
+    await write(terminal, "\x1b[?1016h\x1b[?1016l");
+    expect(withMouseEncoding("screen", terminal)).toBe("screen");
 
-    await write(terminal, "\x1b[?1006h\x1bc\x1b[?1000h");
-    expect(mouseEncodingSuffix(terminal)).toBe("");
+    await write(terminal, `${SGR}\x1bc\x1b[?1000h`);
+    expect(withMouseEncoding("screen", terminal)).toBe("screen");
+  });
+
+  it("goes ahead of the scroll region a snapshot ends on, where the input modes are read", async () => {
+    const terminal = mirror();
+    await write(terminal, SGR);
+    expect(withMouseEncoding("screen\x1b[?2004h\x1b[2;20r", terminal)).toBe(
+      `screen\x1b[?2004h${SGR}\x1b[2;20r`
+    );
   });
 
   it("keeps SGR reporting through a repaint, which the serializer alone loses", async () => {
     const source = mirror();
     const addon = new SerializeAddon();
     source.loadAddon(addon);
-    await write(source, "\x1b[?1000h\x1b[?1006hhello");
+    await write(source, `\x1b[?1000h${SGR}hello`);
 
     const plain = mirror();
     await write(plain, addon.serialize());
     expect(plain.modes.mouseTrackingMode).toBe("vt200");
-    expect(mouseEncodingSuffix(plain)).toBe("");
+    expect(withMouseEncoding("", plain)).toBe("");
 
     const repainted = mirror();
-    await write(repainted, addon.serialize() + mouseEncodingSuffix(source));
-    expect(mouseEncodingSuffix(repainted)).toBe(SGR);
+    await write(repainted, withMouseEncoding(addon.serialize(), source));
+    expect(withMouseEncoding("", repainted)).toBe(SGR);
   });
 });

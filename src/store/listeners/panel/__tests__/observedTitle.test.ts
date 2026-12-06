@@ -15,7 +15,9 @@ vi.mock("@/clients", () => ({
   },
 }));
 vi.mock("@/store/panelStore", () => ({
-  usePanelStore: { getState: () => ({ updateLastObservedTitle }) },
+  usePanelStore: {
+    getState: () => ({ panelsById: { t1: { id: "t1" } }, updateLastObservedTitle }),
+  },
 }));
 
 import { setupObservedTitleListeners } from "../observedTitle";
@@ -27,11 +29,13 @@ describe("setupObservedTitleListeners (#18369)", () => {
     vi.clearAllMocks();
   });
 
-  it("labels the pane from the host's title and marks it newer than a record read before it", () => {
+  it("labels the pane from the host's title and marks a title a pane took as newer than a record", () => {
     const listeners = setupObservedTitleListeners();
     const mark = observedTitleEventMark();
 
     titleHandlers[0]!({ id: "t1", title: "Fix the login flow" });
+    // No pane took this one, so a record read before it still says more.
+    titleHandlers[0]!({ id: "t2", title: "Run the tests" });
 
     expect(updateLastObservedTitle).toHaveBeenCalledWith("t1", "Fix the login flow");
     expect(observedTitleChangedSince("t1", mark)).toBe(true);

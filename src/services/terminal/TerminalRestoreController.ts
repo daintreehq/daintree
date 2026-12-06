@@ -97,8 +97,8 @@ const SYNCHRONIZED_OUTPUT_BEGIN = "\x1b[?2026h";
 // The modes SerializeAddon appends after the content, one at a time from the
 // end, behind the scroll region it writes last. Only those that change what a
 // key or a paste sends are lifted ahead of the replay. Focus reporting answers
-// its own set with a report, and mouse tracking would report clicks without
-// the SGR encoding the snapshot leaves out.
+// its own set with a report, and mouse tracking would report clicks before the
+// SGR encoding the host appends to the snapshot is set.
 // eslint-disable-next-line no-control-regex -- the escapes SerializeAddon writes
 const TRAILING_SERIALIZED_MODE = /\x1b\[(\?\d+[hl]|4h)$/;
 // eslint-disable-next-line no-control-regex -- the escapes SerializeAddon writes

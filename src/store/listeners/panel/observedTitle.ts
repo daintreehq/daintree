@@ -12,8 +12,10 @@ export function setupObservedTitleListeners(): DisposableStore {
   d.add(
     toDisposable(
       terminalClient.onObservedTitle((payload) => {
-        noteObservedTitleEvent(payload.id);
-        usePanelStore.getState().updateLastObservedTitle(payload.id, payload.title);
+        const store = usePanelStore.getState();
+        // Only a title a pane took is newer than a record read before it.
+        if (store.panelsById[payload.id]) noteObservedTitleEvent(payload.id);
+        store.updateLastObservedTitle(payload.id, payload.title);
       })
     )
   );

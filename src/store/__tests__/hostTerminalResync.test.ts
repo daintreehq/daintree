@@ -429,7 +429,7 @@ describe("resyncHostTerminals", () => {
   });
 
   it("labels a pane with the title the host observed while this view was away (#18369)", async () => {
-    panel("t-1", { lastStateChange: 50, agentIncarnation: 1 });
+    panel("t-1", { lastStateChange: 50, agentIncarnation: 1, lastObservedTitle: "Before" });
     panel("t-2", { lastStateChange: 50, agentIncarnation: 1 });
     const record = {
       cwd: "/",

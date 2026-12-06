@@ -215,6 +215,11 @@ describe("AgentTitleObserver (#18369)", () => {
     observer.observe("Fix the login flow");
     vi.advanceTimersByTime(OBSERVED_TITLE_DEBOUNCE_MS);
     expect(titles).toEqual(["Fix the login flow"]);
+
+    // Nothing of the abandoned title is left to come back with the label.
+    observer.identityChanged();
+    vi.advanceTimersByTime(OBSERVED_TITLE_DEBOUNCE_MS);
+    expect(titles).toEqual(["Fix the login flow", "Fix the login flow"]);
   });
 
   it("publishes nothing pending once disposed", () => {
