@@ -46,7 +46,6 @@ function makeCtx(overrides: Partial<HostContext> = {}): HostContext {
       terminalTypes: [],
     })),
     markChecked: vi.fn(),
-    updateObservedTitle: vi.fn(),
     updateTitle: vi.fn(),
     noteLiveAgentSessionId: vi.fn(),
     updateWorktreeId: vi.fn(),

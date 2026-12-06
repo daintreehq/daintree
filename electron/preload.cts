@@ -267,6 +267,7 @@ import type {
   TerminalStatusPayload,
   TerminalSubmitStatusPayload,
   TerminalFirstPromptPayload,
+  TerminalObservedTitlePayload,
   SpawnResult,
   TerminalResourceBatchPayload,
   BroadcastWriteResultPayload,
@@ -1139,6 +1140,9 @@ function buildElectronApi(): ElectronAPI {
       onFirstPrompt: (callback: (data: TerminalFirstPromptPayload) => void): (() => void) =>
         _eventBusOn("terminal:first-prompt", callback),
 
+      onObservedTitle: (callback: (data: TerminalObservedTitlePayload) => void): (() => void) =>
+        _eventBusOn("terminal:observed-title", callback),
+
       onNotifyState: (callback: (data: PaneNotifyState) => void): (() => void) =>
         _eventBusOn("terminal:notify-state", callback),
 
@@ -1189,12 +1193,6 @@ function buildElectronApi(): ElectronAPI {
 
       onBroadcastWriteResult: (callback: (data: BroadcastWriteResultPayload) => void) =>
         _typedOn(CHANNELS.TERMINAL_BROADCAST_WRITE_RESULT, callback),
-
-      reportTitleState: (id: string, state: "working" | "waiting") =>
-        ipcRenderer.send(CHANNELS.TERMINAL_AGENT_TITLE_STATE, { id, state }),
-
-      updateObservedTitle: (id: string, title: string) =>
-        ipcRenderer.send(CHANNELS.TERMINAL_UPDATE_OBSERVED_TITLE, { id, title }),
 
       updateTitle: (id: string, title: string, titleMode: PanelTitleMode) =>
         ipcRenderer.send(CHANNELS.TERMINAL_UPDATE_TITLE, { id, title, titleMode }),

@@ -103,8 +103,6 @@ describe("TerminalInstanceService E2E terminal-bridge gate", () => {
   beforeEach(() => {
     (window as unknown as Record<string, unknown>).electron = {
       terminal: {
-        reportTitleState: vi.fn(),
-        updateObservedTitle: vi.fn(),
       },
       clipboard: {
         writeSelection: vi.fn().mockResolvedValue(undefined),

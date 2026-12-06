@@ -242,10 +242,6 @@ export function createLifecycleHandlers(ctx: HostContext): HandlerMap {
       ptyManager.markChecked(msg.id);
     },
 
-    "update-observed-title": (msg) => {
-      ptyManager.updateObservedTitle(msg.id, msg.title);
-    },
-
     "update-title": (msg) => {
       ptyManager.updateTitle(msg.id, msg.title, msg.titleMode);
     },

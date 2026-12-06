@@ -313,15 +313,6 @@ export interface ManagedTerminal {
   // Directing state: renderer-only ephemeral state for user typing into waiting agent
   canonicalAgentState?: AgentState;
 
-  // Title-based state detection hysteresis (per-terminal)
-  titleReportTimer?: number;
-  pendingTitleState?: "working" | "waiting";
-
-  // Last-meaningful-title tracking for agent session history
-  observedTitleTimer?: number;
-  pendingObservedTitle?: string;
-  lastObservedTitleSent?: string;
-
   // Input lock state (read-only monitor mode)
   isInputLocked?: boolean;
 

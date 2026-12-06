@@ -359,7 +359,7 @@ export const EVENT_META: Record<keyof DaintreeEventMap, EventMetadata> = {
     category: "agent",
     requiresContext: false,
     requiresTimestamp: true,
-    description: "A mounted terminal reported a new title from its agent",
+    description: "The host observed a new title from a terminal's agent",
   },
   "terminal:worktree-changed": {
     category: "agent",
@@ -1081,8 +1081,8 @@ export type DaintreeEventMap = {
   };
 
   /**
-   * A mounted terminal sent main the agent's new title (#16230), once it was
-   * forwarded to the authoritative record. Apart from `terminal:title-changed`
+   * The host observed the agent's new title (#16230, #18369) and put it on the
+   * authoritative record. Apart from `terminal:title-changed`
    * so the fleet doesn't re-read every terminal each time an agent retitles;
    * Decisions' terminal snapshots retitle the pane on the phone.
    */

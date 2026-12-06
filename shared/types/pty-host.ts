@@ -446,7 +446,6 @@ export type PtyHostRequest =
   | { type: "get-snapshot"; id: string; requestId: string }
   | { type: "get-all-snapshots"; requestId: string }
   | { type: "mark-checked"; id: string }
-  | { type: "update-observed-title"; id: string; title: string }
   | { type: "note-live-agent-session-id"; id: string; sessionId: string; launchGeneration: number }
   | { type: "update-title"; id: string; title: string; titleMode: PanelTitleMode }
   // `null` is an explicit clear, not "unchanged". A panel really can leave a
@@ -856,6 +855,9 @@ export type PtyHostEvent =
   // renderer needs a closed state union it can drive a pill/banner from rather
   // than a free-form string it would have to pattern-match.
   | { type: "submit-status"; id: string; state: TerminalSubmitStatusState }
+  // The agent's run took a new title, observed by the host from its output
+  // (#18369) and already on its record. Normalized and length-capped.
+  | { type: "observed-title"; id: string; title: string }
   // A submission carrying a first-prompt candidate had its Enter written to an
   // agent (#15521). Carries prompt text, so it never reaches a log or the
   // event bus.
@@ -1790,6 +1792,12 @@ export interface TerminalSubmitStatusPayload {
 export interface TerminalFirstPromptPayload {
   id: string;
   firstPrompt: TerminalFirstPrompt;
+}
+
+/** An agent run's new title, as the host observed it from the output (#18369). */
+export interface TerminalObservedTitlePayload {
+  id: string;
+  title: string;
 }
 
 /**

@@ -14,7 +14,6 @@ import type { TerminalResizePayload } from "../../../types/index.js";
 import { TerminalResizePayloadSchema } from "../../../schemas/ipc.js";
 import type { PtyHostActivityTier } from "../../../../shared/types/pty-host.js";
 import { normalizeTerminalGridDimension } from "../../../../shared/types/terminal.js";
-import { normalizeObservedTitle } from "../../../../shared/utils/isUselessTitle.js";
 import { isPanelTitleMode, type PanelTitleMode } from "../../../../shared/types/panel.js";
 import { peekDriveLeaseService } from "../../../services/DriveLeaseService.js";
 import { events } from "../../../services/events.js";
@@ -416,46 +415,6 @@ export function registerTerminalIOHandlers(deps: HandlerDependencies): () => voi
     }
   };
   handlers.push(onWithContext(CHANNELS.TERMINAL_ACKNOWLEDGE_DATA, handleTerminalAcknowledgeData));
-
-  const handleTerminalAgentTitleState = (
-    ctx: IpcContext,
-    payload: { id: string; state: string }
-  ) => {
-    try {
-      if (!payload || typeof payload !== "object") return;
-      const { id, state } = payload;
-      if (typeof id !== "string" || !id) return;
-      if (isRefusedForRemoteCaller(ctx, id)) return;
-      if (state !== "working" && state !== "waiting") return;
-
-      const event = state === "working" ? { type: "busy" } : { type: "prompt" };
-      ptyClient.transitionState(id, event, "title", 0.98);
-    } catch (error) {
-      console.error("[IPC] Error handling agent title state:", error);
-    }
-  };
-  handlers.push(onWithContext(CHANNELS.TERMINAL_AGENT_TITLE_STATE, handleTerminalAgentTitleState));
-
-  const handleTerminalUpdateObservedTitle = (
-    ctx: IpcContext,
-    payload: { id: string; title: string }
-  ) => {
-    try {
-      if (!payload || typeof payload !== "object") return;
-      const { id, title } = payload;
-      if (typeof id !== "string" || !id) return;
-      if (isRefusedForRemoteCaller(ctx, id)) return;
-      const normalized = normalizeObservedTitle(title);
-      if (!normalized) return;
-      ptyClient.updateObservedTitle(id, normalized);
-      events.emit("terminal:observed-title-changed", { id, timestamp: Date.now() });
-    } catch (error) {
-      console.error("[IPC] Error handling observed title update:", error);
-    }
-  };
-  handlers.push(
-    onWithContext(CHANNELS.TERMINAL_UPDATE_OBSERVED_TITLE, handleTerminalUpdateObservedTitle)
-  );
 
   // A rename lives in the renderer panel store, but the record the fleet
   // overview, session journal and shutdown records read is the pty-host's.

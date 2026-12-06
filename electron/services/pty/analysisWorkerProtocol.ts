@@ -236,6 +236,17 @@ export type WorkerToHostMessage =
       replyTag?: number;
     }
   | {
+      /**
+       * A title the program set, as the mirror parsed it (#18369). `epoch`
+       * and `spawnedAt` name the output it came from, as for a reply.
+       */
+      type: "title";
+      terminalId: string;
+      title: string;
+      epoch: number;
+      spawnedAt: number;
+    }
+  | {
       /** A submission capture's output, as it grows and when it ends (#16210). */
       type: "submission-capture";
       terminalId: string;

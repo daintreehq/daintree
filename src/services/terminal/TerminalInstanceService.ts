@@ -934,8 +934,6 @@ class TerminalInstanceService {
       onActiveWheel: (id) => this.burstController.onActiveWheel(id),
       onUserScrollIntent: (id) => this.burstController.onUserScrollIntent(id),
       onEnterPressed: (id) => this.onEnterPressed(id),
-      updateLastObservedTitle: (id, title) =>
-        usePanelStore.getState().updateLastObservedTitle(id, title),
     };
   }
 
@@ -4122,16 +4120,6 @@ class TerminalInstanceService {
     if (managed.tierChangeTimer !== undefined) {
       clearTimeout(managed.tierChangeTimer);
       managed.tierChangeTimer = undefined;
-    }
-    if (managed.titleReportTimer !== undefined) {
-      clearTimeout(managed.titleReportTimer);
-      managed.titleReportTimer = undefined;
-      managed.pendingTitleState = undefined;
-    }
-    if (managed.observedTitleTimer !== undefined) {
-      clearTimeout(managed.observedTitleTimer);
-      managed.observedTitleTimer = undefined;
-      managed.pendingObservedTitle = undefined;
     }
     managed.resizeSuppressionToken = undefined;
     if (managed.webGLRestoreTimer !== undefined) {

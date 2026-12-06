@@ -296,6 +296,10 @@ export function routeHostEvent(event: PtyHostEvent, deps: PtyEventRouterDeps): b
       emitter.emit("submit-status", { id: event.id, state: event.state });
       return true;
 
+    case "observed-title":
+      emitter.emit("observed-title", event.id, event.title);
+      return true;
+
     case "first-prompt-written":
       callbacks.onFirstPromptWritten?.(event.id, event.launchGeneration, event.firstPrompt);
       return true;

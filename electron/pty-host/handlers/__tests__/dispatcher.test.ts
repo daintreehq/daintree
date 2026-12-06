@@ -45,7 +45,6 @@ function makeCtx(overrides: Partial<HostContext> = {}): HostContext {
       terminalTypes: [],
     })),
     markChecked: vi.fn(),
-    updateObservedTitle: vi.fn(),
     transitionState: vi.fn(() => true),
     trimScrollback: vi.fn(() => ({ trimmed: 7, skipped: 0 })),
     trimIdleAnalysisSessions: vi.fn(() => ({ trimmed: 2, skipped: 5 })),

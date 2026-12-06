@@ -1135,6 +1135,10 @@ ptyManager.on("error", (id: string, error: string) => {
   sendEvent({ type: "error", id, error });
 });
 
+ptyManager.on("observed-title", (id: string, title: string) => {
+  sendEvent({ type: "observed-title", id, title });
+});
+
 // Submit-lane status (#11875). Only fires for submits that cross a threshold
 // or fail, so this is a rare event, not a per-submit pulse.
 ptyManager.on(

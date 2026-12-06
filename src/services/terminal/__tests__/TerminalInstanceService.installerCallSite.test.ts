@@ -177,8 +177,6 @@ describe("TerminalInstanceService — installTerminalBoundListeners call-site pa
 
     (window as unknown as Record<string, unknown>).electron = {
       terminal: {
-        reportTitleState: vi.fn(),
-        updateObservedTitle: vi.fn(),
       },
       clipboard: {
         writeSelection: vi.fn().mockResolvedValue(undefined),

@@ -162,7 +162,7 @@ describe("TerminalInstanceService - visibility-driven WebGL lease", () => {
     vi.resetModules();
 
     (window as unknown as Record<string, unknown>).electron = {
-      terminal: { reportTitleState: vi.fn() },
+      terminal: {},
     };
 
     service = (await (

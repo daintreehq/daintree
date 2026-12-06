@@ -138,6 +138,7 @@ import type {
   TerminalResizeResult,
   TerminalSubmitStatusPayload,
   TerminalFirstPromptPayload,
+  TerminalObservedTitlePayload,
   TerminalStatusPayload,
   TerminalResourceBatchPayload,
   BroadcastWriteResultPayload,
@@ -1643,6 +1644,8 @@ export interface IpcEventMap {
   // Carries prompt text (#15521): sent only to this machine's views of the
   // owning project, never relayed off the bus or to a remote view.
   "terminal:first-prompt": TerminalFirstPromptPayload;
+  // An agent run's new title, to the owning project's views (#18369).
+  "terminal:observed-title": TerminalObservedTitlePayload;
   // Every terminal currently handed to an orchestrating pane (#12490). The
   // whole list on each change: it is small and rarely changes.
   "terminal:adoptions-changed": import("./mcpServer.js").TerminalAdoptionEntry[];
@@ -2869,6 +2872,7 @@ export type IpcEventBusMap = Pick<
   | "terminal:status"
   | "terminal:submit-status"
   | "terminal:first-prompt"
+  | "terminal:observed-title"
   // Terminals handed to an orchestrating pane (global broadcast)
   | "terminal:adoptions-changed"
   | "terminal:canopy-size-holds-changed"

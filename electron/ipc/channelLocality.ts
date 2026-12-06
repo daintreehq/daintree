@@ -1360,7 +1360,6 @@ export const CHANNEL_LOCALITY = {
   "terminal-when-done:set": "shell",
   "terminal:acknowledge-data": "host",
   "terminal:activity": "host",
-  "terminal:agent-title-state": "host",
   "terminal:batch-double-escape": "host",
   "terminal:broadcast-write": "host",
   "terminal:broadcast-write-result": "host",
@@ -1406,7 +1405,6 @@ export const CHANNEL_LOCALITY = {
   "terminal:submit": "host",
   "terminal:trash": "host",
   "terminal:trashed": "host",
-  "terminal:update-observed-title": "host",
   "terminal:update-title": "host",
   "terminal:update-worktree-id": "host",
   "update:available": "shell",
@@ -1646,6 +1644,7 @@ export const EVENT_LOCALITY: Readonly<Record<string, ChannelLocality>> = {
   "terminal:spawn-result": "host",
   "terminal:submit-status": "host",
   "terminal:first-prompt": "host",
+  "terminal:observed-title": "host",
   "terminal:notify-state": "host",
   "terminal:decision-state": "host",
   // The owner machine's switch and relay connection, like its settings.

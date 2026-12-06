@@ -12,6 +12,7 @@ import type { ProcessTreeCache } from "../../ProcessTreeCache.js";
 import type { PatternDetectionConfig } from "../AgentPatternDetector.js";
 import type { TerminalInfo } from "../types.js";
 import { installRendererReplyParity, type RendererReplyParity } from "./rendererReplyParity.js";
+import { installTitleTap, type TitleTap } from "./titleTap.js";
 import { ReplyTagQueue } from "./replyTags.js";
 import { headlessMirrorScheduler } from "../HeadlessMirrorScheduler.js";
 import {
@@ -108,6 +109,8 @@ export interface InThreadAnalysisDeps {
    * (#18364), with the tag of the chunk the query ended in (#18367).
    */
   onReplyCandidate?(data: string, replyTag: number | undefined): void;
+  /** Every title the program set, as the mirror parsed it (#18369). */
+  onTitleChange?(title: string): void;
   /** The mirror's non-empty viewport lines, one trailing read per burst. */
   onViewport(lines: string[]): void;
   /** Agent-output temperature crossed into busy for a settled agent. */
@@ -143,6 +146,7 @@ export class InThreadAnalysisBackend implements AnalysisBackend {
     onIdle: (now) => this.activityMonitor?.onOscProgressIdle(now),
   });
   private replyParity: RendererReplyParity | null;
+  private titleTap: TitleTap | null;
   private synchronizedFrameDetector: SynchronizedFrameDetector | null = null;
   private readonly agentOutputTemperature = new AgentActivityTemperature();
   private agentOutputContentSnapshot: VisibleContentSnapshot | undefined;
@@ -196,6 +200,7 @@ export class InThreadAnalysisBackend implements AnalysisBackend {
       (data) => this.deps.onReplyCandidate?.(data, this.replyTags.current),
       { isOffGrid: () => mirrorParkedOffGrid(headlessTerminal) }
     );
+    this.titleTap = installTitleTap(headlessTerminal, (title) => this.deps.onTitleChange?.(title));
     this.restoreSessionIfPresent(headlessTerminal);
     this.createdAt = Date.now();
   }
@@ -208,7 +213,9 @@ export class InThreadAnalysisBackend implements AnalysisBackend {
     if (!this.deps.restore) return;
 
     const restore = () => restoreSessionFromFile(headlessTerminal, this.id);
-    const result = this.replyParity ? this.replyParity.withholdDuring(restore) : restore();
+    const replay = () =>
+      this.replyParity ? this.replyParity.withholdDuring(restore) : restore();
+    const result = this.titleTap ? this.titleTap.withholdDuring(replay) : replay();
     if (result.restored) {
       this._restoreBannerStart = result.bannerStartMarker;
       this._restoreBannerEnd = result.bannerEndMarker;
@@ -644,6 +651,8 @@ export class InThreadAnalysisBackend implements AnalysisBackend {
     // A preserved terminal keeps this backend; the mirror must not stay with it.
     this.replyParity?.dispose();
     this.replyParity = null;
+    this.titleTap?.dispose();
+    this.titleTap = null;
     try {
       terminal.headlessTerminal.dispose();
     } catch {
