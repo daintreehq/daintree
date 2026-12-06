@@ -230,12 +230,63 @@ describe("useClosedTerminalProcessNotice (#13174)", () => {
         snapshotWith([exiting(14246, heavy - 1), exiting(46726, heavy + 1)])
       );
       await poll();
+      // 46726 has been seen exiting once; it isn't stuck yet.
+      expect(notifyMock).not.toHaveBeenCalled();
+
+      await poll();
 
       expect(notifyMock).toHaveBeenCalledTimes(1);
       const payload = notifyMock.mock.calls[0]?.[0] as NoticePayload;
       expect(payload.title).toBe("2 processes stuck exiting · ~1.0 GB");
       expect(payload.message).not.toMatch(/still running/i);
       expect(payload.message).toContain("restart");
+    });
+
+    it("never calls a process stuck when one reading caught it on its way out", async () => {
+      getSnapshotMock.mockResolvedValue(snapshotWith([]));
+      renderHook(() => useClosedTerminalProcessNotice(() => {}));
+      await settle();
+
+      getSnapshotMock.mockResolvedValue(snapshotWith([exiting(14246, STUCK_EXITING_NOTICE_KB * 2)]));
+      await poll();
+      getSnapshotMock.mockResolvedValue(snapshotWith([]));
+      await poll();
+
+      expect(notifyMock).not.toHaveBeenCalled();
+    });
+
+    it("announces a heavy process that stops running and stays stuck exiting", async () => {
+      getSnapshotMock.mockResolvedValue(snapshotWith([closed(201, STUCK_EXITING_NOTICE_KB)]));
+      renderHook(() => useClosedTerminalProcessNotice(() => {}));
+      await settle();
+
+      getSnapshotMock.mockResolvedValue(snapshotWith([exiting(201, STUCK_EXITING_NOTICE_KB)]));
+      await poll();
+      await poll();
+
+      expect(notifyMock).toHaveBeenCalledTimes(1);
+      expect((notifyMock.mock.calls[0]?.[0] as NoticePayload).title).toBe(
+        "1 process stuck exiting · ~1.0 GB"
+      );
+    });
+
+    it("doesn't announce the same stuck processes again after their memory dips and returns", async () => {
+      getSnapshotMock.mockResolvedValue(snapshotWith([]));
+      renderHook(() => useClosedTerminalProcessNotice(() => {}));
+      await settle();
+
+      getSnapshotMock.mockResolvedValue(snapshotWith([exiting(14246, STUCK_EXITING_NOTICE_KB)]));
+      await poll();
+      await poll();
+      expect(notifyMock).toHaveBeenCalledTimes(1);
+      notifications.list = [{ id: "notice-1", dismissed: true }];
+
+      getSnapshotMock.mockResolvedValue(snapshotWith([exiting(14246, STUCK_EXITING_NOTICE_KB - 1)]));
+      await poll();
+      getSnapshotMock.mockResolvedValue(snapshotWith([exiting(14246, STUCK_EXITING_NOTICE_KB)]));
+      await poll();
+
+      expect(notifyMock).toHaveBeenCalledTimes(1);
     });
 
     it("withdraws a running notice when its process turns out to be exiting", async () => {
@@ -263,11 +314,15 @@ describe("useClosedTerminalProcessNotice (#13174)", () => {
         snapshotWith([closed(201), exiting(14246, STUCK_EXITING_NOTICE_KB)])
       );
       await poll();
+      await poll();
 
-      const payload = notifyMock.mock.calls[0]?.[0] as NoticePayload;
+      expect(notifyMock).toHaveBeenCalledTimes(2);
+      const payload = notifyMock.mock.calls[1]?.[0] as NoticePayload;
       expect(payload.title).toBe(
         "1 process from closed terminals · ~1.0 GB · 1 process stuck exiting · ~1.0 GB"
       );
+      expect(payload.message).toContain("still running");
+      expect(payload.message).toContain("stuck exiting");
     });
   });
 

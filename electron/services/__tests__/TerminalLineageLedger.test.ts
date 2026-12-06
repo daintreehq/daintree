@@ -1128,8 +1128,9 @@ describe("TerminalLineageLedger", () => {
     it.skipIf(isWindows)(
       "re-checks a closed root's still-attached descendants for their exit state",
       async () => {
+        const stats: Record<number, string> = {};
         mockExecFileAsync.mockImplementation(async (_file: string, args: string[]) => ({
-          stdout: psOutputWithStat(readRequestedPids(args), { [ORPHAN_PID]: "UE" }),
+          stdout: psOutputWithStat(readRequestedPids(args), stats),
           stderr: "",
         }));
         const ledger = new TerminalLineageLedger(null);
@@ -1141,13 +1142,100 @@ describe("TerminalLineageLedger", () => {
         ledger.registerRoot(100, origin);
         ledger.reconcile(census);
         await flush();
+        stats[ORPHAN_PID] = "UE";
+        // Still active: an attached descendant is not re-asked.
+        ledger.reconcile(census);
+        await flush();
         ledger.markRootClosing(100);
+        expect(ledger.getClosedSurvivors(0)[0]?.exiting).toBe(false);
+
         ledger.reconcile(census);
         await flush();
 
         expect(ledger.getClosedSurvivors(0)[0]?.exiting).toBe(true);
       }
     );
+
+    it.skipIf(isWindows)(
+      "reads Linux's traced-stop and macOS's unknown states without touching the start time",
+      async () => {
+        const stats: Record<number, string> = { [ORPHAN_PID]: "t" };
+        mockExecFileAsync.mockImplementation(async (_file: string, args: string[]) => ({
+          stdout: psOutputWithStat(readRequestedPids(args), stats),
+          stderr: "",
+        }));
+        const ledger = new TerminalLineageLedger(null);
+        const census = new FakeCensus([
+          { pid: 100, ppid: 10 },
+          { pid: ORPHAN_PID, ppid: 100 },
+        ]);
+        await trackedUnder(ledger, census);
+        ledger.markRootClosing(100);
+        stats[ORPHAN_PID] = "?E";
+        ledger.reconcile(census);
+        await flush();
+
+        expect(ledger.getClosedSurvivors(0)).toEqual([
+          expect.objectContaining({ startTime: startTimeFor(ORPHAN_PID), exiting: true }),
+        ]);
+      }
+    );
+
+    it.skipIf(isWindows)(
+      "adopts only from descendants already detached when the identity probe went out",
+      async () => {
+        const CHILD_PID = ORPHAN_PID + 7;
+        let release: () => void = () => {};
+        let holdNext = false;
+        mockExecFileAsync.mockImplementation(async (_file: string, args: string[]) => {
+          const pids = readRequestedPids(args);
+          if (holdNext) {
+            holdNext = false;
+            await new Promise<void>((resolve) => (release = resolve));
+          }
+          return { stdout: psOutputWithStat(pids, {}), stderr: "" };
+        });
+        const ledger = new TerminalLineageLedger(null);
+        // The shell lingers, so its child is still attached when the root closes.
+        const census = new FakeCensus([
+          { pid: 100, ppid: 10 },
+          { pid: ORPHAN_PID, ppid: 100 },
+        ]);
+        await trackedUnder(ledger, census);
+        ledger.markRootClosing(100);
+
+        // The attached re-check goes out and is held...
+        holdNext = true;
+        ledger.reconcile(census);
+        // ...while the PID detaches and gains a child.
+        census.set([
+          { pid: ORPHAN_PID, ppid: 1 },
+          { pid: CHILD_PID, ppid: ORPHAN_PID },
+        ]);
+        ledger.reconcile(census);
+        const before = ledger.getTrackedCount();
+        release();
+        await flush();
+
+        expect(ledger.getTrackedCount()).toBe(before);
+      }
+    );
+
+    it("never brings a zombie back from an older exiting observation", async () => {
+      const ledger = new TerminalLineageLedger(null);
+      const census = new FakeCensus([
+        { pid: 100, ppid: 10 },
+        { pid: ORPHAN_PID, ppid: 100 },
+      ]);
+      await trackedUnder(ledger, census);
+      ledger.markRootClosing(100);
+      const identity = { pid: ORPHAN_PID, startTime: startTimeFor(ORPHAN_PID) };
+
+      ledger.noteExitStates([{ ...identity, exitState: "zombie" }]);
+      ledger.noteExitStates([{ ...identity, exitState: "exiting" }]);
+
+      expect(ledger.getClosedSurvivors(0)).toEqual([]);
+    });
 
     it("records an exit state a reap observed only for the identity it verified", async () => {
       const ledger = new TerminalLineageLedger(null);

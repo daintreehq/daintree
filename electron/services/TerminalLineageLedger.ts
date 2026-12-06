@@ -248,7 +248,9 @@ function parsePsStartTimes(stdout: string): Map<number, string> {
 function parsePsIdentityRows(stdout: string): Map<number, { startTime: string; stat?: string }> {
   const out = new Map<number, { startTime: string; stat?: string }>();
   for (const line of stdout.split("\n")) {
-    const match = line.match(/^\s*(\d+)\s+(.+?)(?:\s+([A-Z][A-Za-z<>+]*))?\s*$/);
+    // STAT starts with a state letter (Linux `t` included) or macOS's `?`; an
+    // `lstart` year or an ISO stamp never matches it.
+    const match = line.match(/^\s*(\d+)\s+(.+?)(?:\s+([A-Za-z?][A-Za-z<>+?]*))?\s*$/);
     if (!match) continue;
     const pid = parseInt(match[1], 10);
     if (!Number.isInteger(pid) || pid <= 0) continue;
@@ -752,7 +754,10 @@ export class TerminalLineageLedger {
     for (const { pid, startTime, exitState } of observed) {
       for (const entry of this.roots.values()) {
         const tracked = entry.pids.get(pid);
-        if (tracked && tracked.startTime === startTime) tracked.exitState = exitState;
+        // A zombie has finished; an older observation never brings it back.
+        if (tracked && tracked.startTime === startTime && tracked.exitState !== "zombie") {
+          tracked.exitState = exitState;
+        }
       }
     }
   }
@@ -968,19 +973,27 @@ export class TerminalLineageLedger {
    */
   private scheduleIdentification(): void {
     const orphanChecks: number[] = [];
+    const recheck: number[] = [];
+    // Windows' probe carries no exit state, and its census already checks
+    // creation times, so re-asking about attached descendants buys nothing.
+    const readsExitState = process.platform !== "win32";
     for (const entry of this.roots.values()) {
       for (const [pid, tracked] of entry.pids) {
-        if (tracked.startTime && (tracked.orphaned || entry.state === "closing")) {
-          orphanChecks.push(pid);
-        }
+        if (!tracked.startTime) continue;
+        if (tracked.orphaned) orphanChecks.push(pid);
+        else if (readsExitState && entry.state === "closing") recheck.push(pid);
       }
     }
     if (this.identifyInFlight) return;
     const newPids = [...this.pendingIdentification];
-    if (newPids.length === 0 && orphanChecks.length === 0) return;
+    if (newPids.length === 0 && orphanChecks.length === 0 && recheck.length === 0) return;
     this.pendingIdentification.clear();
 
-    const pids = [...new Set([...newPids, ...orphanChecks])];
+    // Only PIDs already detached when the probe went out may adopt from its
+    // answer: one that detaches while the probe is in flight could have been
+    // recycled after the probe read it (#18383 review).
+    const adoptable = new Set(orphanChecks);
+    const pids = [...new Set([...newPids, ...orphanChecks, ...recheck])];
     this.identifyInFlight = true;
     void probeStartTimesDetailed(pids)
       .then(({ startTimes, unresolved, states }) => {
@@ -1017,7 +1030,7 @@ export class TerminalLineageLedger {
             this.trackedCount--;
           }
         }
-        this.adoptFromConfirmedOrphans(startTimes);
+        this.adoptFromConfirmedOrphans(startTimes, adoptable);
         // A PID the probe could not resolve stays permanently unsignallable
         // unless it goes back in the queue.
         for (const pid of unresolved) this.pendingIdentification.add(pid);
@@ -1046,12 +1059,15 @@ export class TerminalLineageLedger {
    * time confirmed by *this* probe. Doing it during the sweep instead would
    * always act on an identity that is at least one probe old.
    */
-  private adoptFromConfirmedOrphans(startTimes: Map<number, string>): void {
+  private adoptFromConfirmedOrphans(
+    startTimes: Map<number, string>,
+    adoptable: ReadonlySet<number>
+  ): void {
     const census = this.lastCensus;
     if (!census) return;
     for (const entry of this.roots.values()) {
       for (const [pid, tracked] of [...entry.pids]) {
-        if (!tracked.orphaned || !tracked.startTime) continue;
+        if (!tracked.orphaned || !tracked.startTime || !adoptable.has(pid)) continue;
         if (startTimes.get(pid) !== tracked.startTime) continue;
         // The census, not now: this runs a full probe round-trip after the
         // sweep that enumerated these children, and `observedAtMs` is the

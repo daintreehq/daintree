@@ -656,7 +656,7 @@ describe("ProcessesDialog (#13175)", () => {
       expect(screen.queryByRole("button", { name: /^Kill/ })).toBeNull();
       const group = row.closest("tbody");
       const heading = document.getElementById(group?.getAttribute("aria-labelledby") ?? "");
-      expect(heading?.textContent).toContain("2 processes stuck exiting");
+      expect(heading?.textContent).toContain("2 processes exiting");
       expect(heading?.textContent).not.toContain("left running");
     });
 
@@ -676,7 +676,12 @@ describe("ProcessesDialog (#13175)", () => {
       await renderOpen();
 
       expect(screen.getByTestId("closed-process-row")).toBeTruthy();
-      expect(screen.getByTestId("exiting-process-row")).toBeTruthy();
+      const row = screen.getByTestId("exiting-process-row");
+      expect(row.querySelector("[data-process-kill]")).toBeNull();
+      const heading = document.getElementById(
+        row.closest("tbody")?.getAttribute("aria-labelledby") ?? ""
+      );
+      expect(heading?.textContent).toContain("1 process left running · 1 process exiting");
       fireEvent.click(screen.getByRole("button", { name: "Kill 1 process from 'npm run dev'" }));
       await screen.findByRole("alertdialog");
       await act(async () => {
@@ -706,9 +711,11 @@ describe("ProcessesDialog (#13175)", () => {
       });
 
       const status = await screen.findByRole("status");
-      expect(status.textContent).toContain("1 process is still exiting.");
+      expect(status.textContent).toContain("From 'npm run dev': 1 process is still exiting.");
       expect(status.textContent).toContain("releases its memory when the exit finishes");
       expect(screen.queryByRole("alert")).toBeNull();
+      // The counts don't say which row is exiting, so none is hidden ahead of the read.
+      expect(screen.getByTestId("closed-process-row")).toBeTruthy();
     });
 
     it("a slow terminal Kill lookup can't open a second confirm over a closed-terminal one", async () => {

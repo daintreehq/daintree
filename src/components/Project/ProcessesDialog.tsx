@@ -471,6 +471,8 @@ export function ProcessesDialog({
     setHeldOrder(null);
     // A kill still out belongs to the generation just ended and will not report back here.
     setIsKilling(false);
+    // What a kill saw is about that moment; the next opening reads afresh.
+    setKillNote(null);
     if (!isOpen || !canKill) {
       setKillTarget(null);
       setClosedKillTarget(null);
@@ -657,8 +659,10 @@ export function ProcessesDialog({
         const exiting = describeClosedKillExiting(result);
         if (shortfall === null && exiting !== null) {
           // The counts don't say which rows are exiting; the refresh below
-          // shows them as such and drops the ones that ended.
-          setKillNote(`Kill from '${group.title}' sent. ${exiting}`);
+          // shows them as such, without this row's Kill, and drops the ones
+          // that ended. Focus goes where it would after a full kill.
+          focusPlanRef.current = { ids: neighbours };
+          setKillNote(`From '${group.title}': ${exiting}`);
         } else if (shortfall === null) {
           focusPlanRef.current = { ids: neighbours };
           setEndedClosedKeys((prev) => {
@@ -961,7 +965,7 @@ export function ProcessesDialog({
       counts: [
         group.terminals.length > 0 ? pluralize(group.terminals.length, "terminal") : null,
         leftover > 0 ? `${pluralize(leftover, "process", "processes")} left running` : null,
-        exiting > 0 ? `${pluralize(exiting, "process", "processes")} stuck exiting` : null,
+        exiting > 0 ? `${pluralize(exiting, "process", "processes")} exiting` : null,
       ]
         .filter((part): part is string => part !== null)
         .join(" · "),

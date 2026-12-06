@@ -20,25 +20,31 @@ export const CLOSED_PROCESS_POLL_MS = 15_000;
 export const STUCK_EXITING_NOTICE_KB = 1024 * 1024;
 const SUPERSEDE_KEY = "closed-terminal-processes";
 
+/** Identity and state, so a process that stops running and starts exiting reads as a change. */
+function stateKey(process: ProcessInventoryClosedProcess): string {
+  return `${closedProcessKey(process)}:${process.exiting === true ? "exiting" : "running"}`;
+}
+
 /**
- * The processes the notice speaks for: everything still running, and the
- * exiting ones only while they hold enough memory to matter. Keyed by identity
- * and state, so a process that stops running and starts exiting counts as a
- * change.
+ * The processes the notice speaks for: everything still running, and the ones
+ * stuck exiting while they hold enough memory to matter. A process counts as
+ * stuck only once the previous reading also saw it exiting, so one caught for
+ * an instant on its way out never raises a notice.
  */
-function noticeable(processes: readonly ProcessInventoryClosedProcess[]): {
+function noticeable(
+  processes: readonly ProcessInventoryClosedProcess[],
+  previous: ReadonlySet<string>
+): {
   running: ProcessInventoryClosedProcess[];
   exiting: ProcessInventoryClosedProcess[];
   keys: string[];
 } {
   const running = processes.filter((process) => process.exiting !== true);
-  const allExiting = processes.filter((process) => process.exiting === true);
-  const exiting = (sumMemory(allExiting) ?? 0) >= STUCK_EXITING_NOTICE_KB ? allExiting : [];
-  const keys = [
-    ...running.map((process) => `${closedProcessKey(process)}:running`),
-    ...exiting.map((process) => `${closedProcessKey(process)}:exiting`),
-  ];
-  return { running, exiting, keys };
+  const stuck = processes.filter(
+    (process) => process.exiting === true && previous.has(stateKey(process))
+  );
+  const exiting = (sumMemory(stuck) ?? 0) >= STUCK_EXITING_NOTICE_KB ? stuck : [];
+  return { running, exiting, keys: [...running, ...exiting].map(stateKey) };
 }
 
 function describeNotice(
@@ -57,7 +63,7 @@ function describeNotice(
   if (running.length === 0) {
     return {
       title: describeExitingSummary(exiting),
-      message: `Stopped when their terminals closed, but not yet released. ${released} See them in Running processes.`,
+      message: `Started in terminals that have since closed, and stopped, but not yet released. ${released} See them in Running processes.`,
     };
   }
   return {
@@ -91,7 +97,14 @@ export function useClosedTerminalProcessNotice(onView: () => void): void {
   useEffect(() => {
     let cancelled = false;
     let inFlight = false;
-    let seen: Set<string> | null = null;
+    // Every process in the last complete reading, by identity and state.
+    let listed: Set<string> | null = null;
+    // What the notice already spoke for (or what the baseline held), so a
+    // group that dips under the memory threshold and back isn't news again,
+    // and a dismissed notice stays dismissed.
+    let noticed = new Set<string>();
+    // What the notice standing now speaks for.
+    let shown = new Set<string>();
     let noticeId: string | null = null;
     let timer: ReturnType<typeof setInterval> | null = null;
 
@@ -155,21 +168,31 @@ export function useClosedTerminalProcessNotice(onView: () => void): void {
             // processes rather than proving them gone. Only a complete, fresh
             // reading may set the baseline, announce, or withdraw.
             if (!snapshot.complete || !snapshot.samplesAvailable) return;
-            const { running, exiting, keys } = noticeable(snapshot.closedTerminalProcesses);
-            const previous = seen;
-            // Identities are pid + start time, so one that left never returns,
-            // and a process only ever moves from running to exiting: the
-            // current set is all the memory dedup needs.
-            const current = new Set(keys);
-            seen = current;
-            if (previous === null) return;
-            if (keys.length === 0) {
-              clearNotice();
+            const processes = snapshot.closedTerminalProcesses;
+            const all = new Set(processes.map(stateKey));
+            const previous = listed;
+            listed = all;
+            if (previous === null) {
+              noticed = all;
               return;
             }
-            const fresh = keys.some((key) => !previous.has(key));
-            const shrank = [...previous].some((key) => !current.has(key)) && noticeStanding();
-            if (fresh || shrank) announce(running, exiting);
+            const { running, exiting, keys } = noticeable(processes, previous);
+            // Identities are pid + start time, so one that left never returns,
+            // and a process only ever moves from running to exiting: what is
+            // listed now bounds what the dedup needs to remember.
+            const fresh = keys.some((key) => !noticed.has(key));
+            noticed = new Set([...noticed].filter((key) => all.has(key)).concat(keys));
+            const current = new Set(keys);
+            const shrank = [...shown].some((key) => !current.has(key)) && noticeStanding();
+            if (keys.length === 0) {
+              clearNotice();
+              shown = current;
+              return;
+            }
+            if (fresh || shrank) {
+              announce(running, exiting);
+              shown = current;
+            }
           },
           () => {
             // A failed read says nothing about what's running; the processes
