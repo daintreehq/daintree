@@ -1394,6 +1394,13 @@ describe("PtyClient fabric", () => {
       expect(messagesOfType(shardA.child, "set-focused-terminal")).toEqual([
         { type: "set-focused-terminal", windowId: 1, id: "t1" },
       ]);
+
+      // So does word of a dead view, which only the port's shard can act on (#18367).
+      client.noteRendererGone(1, 101);
+      expect(messagesOfType(shardA.child, "renderer-gone")).toEqual([
+        { type: "renderer-gone", windowId: 1, webContentsId: 101 },
+      ]);
+      expect(messagesOfType(defaultShard().child, "renderer-gone")).toEqual([]);
       client.dispose();
     });
 

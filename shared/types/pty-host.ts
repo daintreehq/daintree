@@ -437,9 +437,10 @@ export type PtyHostRequest =
   // port other than the holder's are dropped for their terminals. Main owns
   // the lease and replaces the whole table on change.
   | { type: "set-drive-leases"; leases: PtyHostDriveLease[] }
-  // `rendererGone`: the view holding the port crashed, so nothing posted to it
-  // will be parsed and the host answers the queries it held (#18367).
-  | { type: "disconnect-port"; windowId: number; rendererGone?: true }
+  | { type: "disconnect-port"; windowId: number }
+  // A view's renderer died (#18367): if it held this window's port, nothing
+  // posted to it will be parsed, so the host answers the queries it held.
+  | { type: "renderer-gone"; windowId: number; webContentsId: number }
   | { type: "kill-by-project"; projectId: string; requestId: string }
   | { type: "get-project-stats"; projectId: string; requestId: string }
   | { type: "get-snapshot"; id: string; requestId: string }

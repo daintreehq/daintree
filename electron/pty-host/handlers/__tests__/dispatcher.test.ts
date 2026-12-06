@@ -104,6 +104,8 @@ function makeCtx(overrides: Partial<HostContext> = {}): HostContext {
     getPauseCoordinator: vi.fn(),
     getOrCreatePauseCoordinator: vi.fn(),
     disconnectWindow: vi.fn(),
+    rendererGone: vi.fn(),
+    settleClosedReplyOwner: vi.fn(),
     recomputeActivityTiers: vi.fn(),
     tryReplayAndResume: vi.fn(),
     resumePausedTerminal: vi.fn(),

@@ -2879,27 +2879,105 @@ describe("pty-host adversarial", () => {
     expect(manager.settleReplyOwner.mock.calls).toEqual([[owner]]);
   });
 
-  it("DISCONNECT_OF_A_CRASHED_VIEW_HANDS_THE_HOST_ITS_POSTED_QUERIES", async () => {
-    // A crashed renderer parses nothing it was posted, so the host answers
-    // every query it held rather than leaving them to it (#18367).
-    const parentPort = await loadHost();
-    hostState.terminals.set("t1", createTerminal("t1", "project-1"));
-    const port = createRendererPort();
-    parentPort.emit("message", {
-      data: { type: "connect-port", windowId: 1, holderWebContentsId: 101 },
-      ports: [port],
-    });
-    await flushMicrotasks();
-
-    parentPort.emit("message", { type: "disconnect-port", windowId: 1, rendererGone: true });
-    await flushMicrotasks();
-
-    const manager = hostState.currentPtyManager as unknown as {
+  describe("a view that dies holding a port (#18367)", () => {
+    type ReplyManager = {
+      settleReplies: TestMock;
       settleReplyOwner: TestMock;
       returnReplyOwner: TestMock;
     };
-    expect(manager.returnReplyOwner).toHaveBeenCalledTimes(1);
-    expect(manager.settleReplyOwner).not.toHaveBeenCalled();
+    const manager = () => hostState.currentPtyManager as unknown as ReplyManager;
+
+    async function connect(
+      parentPort: Awaited<ReturnType<typeof loadHost>>,
+      windowId: number,
+      holderWebContentsId: number
+    ): Promise<MockRendererPort> {
+      const port = createRendererPort();
+      parentPort.emit("message", {
+        data: { type: "connect-port", windowId, holderWebContentsId },
+        ports: [port],
+      });
+      await flushMicrotasks();
+      return port;
+    }
+
+    it("RENDERER_GONE_HANDS_THE_HOST_EVERYTHING_ITS_HOLDER_HELD", async () => {
+      // A dead renderer parses nothing it was posted, so the host answers it
+      // all, released together so the replies keep their order.
+      const parentPort = await loadHost();
+      await connect(parentPort, 9, 101);
+      await connect(parentPort, 4, 202);
+      hostState.batchers[0].pendingSnapshot = [{ id: "t1", bytes: 40, answered: [380, 420] }];
+
+      parentPort.emit("message", { type: "renderer-gone", windowId: 9, webContentsId: 101 });
+      await flushMicrotasks();
+      parentPort.emit("message", { type: "disconnect-port", windowId: 4 });
+      await flushMicrotasks();
+
+      const returned = manager().returnReplyOwner.mock.calls;
+      const settled = manager().settleReplyOwner.mock.calls;
+      expect(returned).toHaveLength(1);
+      expect(settled).toHaveLength(1);
+      // Each port's own ledger name, not its window's.
+      expect(settled[0]![0]).toBe(returned[0]![0] + 1);
+      expect(returned[0]![0]).not.toBe(9);
+      expect(manager().settleReplies).not.toHaveBeenCalled();
+      expect(hostState.batchers[0].dispose).toHaveBeenCalledTimes(1);
+    });
+
+    it("RENDERER_GONE_OF_ANOTHER_VIEW_LEAVES_THE_PORT_ALONE", async () => {
+      const parentPort = await loadHost();
+      await connect(parentPort, 9, 101);
+
+      parentPort.emit("message", { type: "renderer-gone", windowId: 9, webContentsId: 303 });
+      await flushMicrotasks();
+
+      expect(manager().returnReplyOwner).not.toHaveBeenCalled();
+      expect(manager().settleReplyOwner).not.toHaveBeenCalled();
+      expect(hostState.batchers[0].dispose).not.toHaveBeenCalled();
+    });
+
+    it("A_CLOSED_PORT_IS_RETURNED_WHEN_ITS_VIEW_TURNS_OUT_TO_HAVE_DIED", async () => {
+      const parentPort = await loadHost();
+      const port = await connect(parentPort, 9, 101);
+      hostState.batchers[0].pendingSnapshot = [{ id: "t1", bytes: 40, answered: [380, 420] }];
+
+      port.emit("close");
+      expect(manager().settleReplies).not.toHaveBeenCalled();
+      expect(manager().settleReplyOwner).not.toHaveBeenCalled();
+
+      parentPort.emit("message", { type: "renderer-gone", windowId: 9, webContentsId: 303 });
+      await flushMicrotasks();
+      expect(manager().returnReplyOwner).not.toHaveBeenCalled();
+
+      parentPort.emit("message", { type: "renderer-gone", windowId: 9, webContentsId: 101 });
+      await flushMicrotasks();
+      expect(manager().returnReplyOwner).toHaveBeenCalledTimes(1);
+      expect(manager().settleReplies).not.toHaveBeenCalled();
+      expect(manager().settleReplyOwner).not.toHaveBeenCalled();
+    });
+
+    it("A_CLOSED_PORT_STAYS_ITS_VIEWS_WHEN_THE_VIEW_CONNECTS_AGAIN", async () => {
+      const parentPort = await loadHost();
+      const port = await connect(parentPort, 9, 101);
+      hostState.batchers[0].pendingSnapshot = [{ id: "t1", bytes: 40, answered: [380, 420] }];
+      port.emit("close");
+
+      await connect(parentPort, 9, 101);
+
+      const owner = manager().settleReplyOwner.mock.calls[0]?.[0];
+      expect(typeof owner).toBe("number");
+      // What never reached it is the host's; what was posted stays the view's.
+      expect(manager().settleReplies.mock.calls).toEqual([["t1", owner, [], [380, 420]]]);
+      expect(manager().settleReplyOwner.mock.calls).toEqual([[owner]]);
+      expect(manager().returnReplyOwner).not.toHaveBeenCalled();
+
+      // Word of a crash after that names a port the host no longer holds.
+      parentPort.emit("message", { type: "renderer-gone", windowId: 9, webContentsId: 101 });
+      await flushMicrotasks();
+      expect(manager().returnReplyOwner).toHaveBeenCalledTimes(1);
+      expect(manager().returnReplyOwner.mock.calls[0]![0]).not.toBe(owner);
+    });
   });
 
   it("DISCONNECT_CLEARS_WINDOW_PAUSE_SOURCE_TRACKING", async () => {

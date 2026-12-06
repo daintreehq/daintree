@@ -125,8 +125,12 @@ export interface HostContext {
   disconnectWindow: (
     windowId: number,
     reason: string,
-    options?: { rendererGone?: boolean }
+    options?: { rendererGone?: boolean; unposted?: Array<{ id: string; answered: number[] }> }
   ) => void;
+  /** The view `webContentsId` of `windowId` died (#18367). */
+  rendererGone: (windowId: number, webContentsId: number) => void;
+  /** Settle as its view's the reply owner of a port that closed under `windowId`. */
+  settleClosedReplyOwner: (windowId: number) => void;
   disconnectTerminalWorkerPort: (windowId: number, terminalId: string, reason: string) => void;
   recomputeActivityTiers: (nextProjectId: string | null) => void;
   tryReplayAndResume: (id: string) => void;

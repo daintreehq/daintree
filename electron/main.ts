@@ -836,12 +836,20 @@ if (!gotTheLock) {
         // safety-timeout pause loop wedged for the entire reload window (#6244).
         if (win.isDestroyed()) return;
         try {
-          getPtyClient()?.disconnectMessagePort(win.id, { rendererGone: true });
+          getPtyClient()?.disconnectMessagePort(win.id);
         } catch (err) {
           console.warn("[main] disconnectMessagePort failed during crash:", err);
         }
       },
       onViewRendererGone: (wc) => {
+        // A dead renderer parses nothing it was posted: if it held the
+        // window's terminal port, the host answers the queries it held (#18367).
+        // Sent ahead of the crash hook's port teardown and of any reload.
+        try {
+          if (!win.isDestroyed()) getPtyClient()?.noteRendererGone(win.id, wc.id);
+        } catch (err) {
+          console.warn("[main] noteRendererGone failed:", err);
+        }
         // Capture-revoke help sessions pinned to the dead renderer (#9151,
         // #12954), on every non-clean death of any project view — active,
         // cached, or outgoing mid-switch — before the recovery branch is

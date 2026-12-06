@@ -147,6 +147,9 @@ export function createConnectionHandlers(ctx: HostContext): HandlerMap {
       if (existing) {
         disconnectWindow(windowId, "port-replace");
       }
+      // A port that closed under this window's view without word of a crash:
+      // the view is alive and connecting again, so what it was posted is its own.
+      ctx.settleClosedReplyOwner(windowId);
 
       const perWindowQueueManager = createPortQueueManager(windowId);
       // The ledger's name for this connection's view (#18367). A local view
@@ -182,8 +185,15 @@ export function createConnectionHandlers(ctx: HostContext): HandlerMap {
             `[PtyHost] Port postMessage failed for window ${windowId}; falling back to IPC and disconnecting the port:`,
             error
           );
+          // The view gets these off the IPC path, where it can settle no grant,
+          // so what it was granted goes back to the host with the rest of what
+          // it held, once the host knows whether the view is alive (#18367).
+          const unposted: Array<{ id: string; answered: number[] }> = [];
           for (const batch of failedBatches) {
             if (batch.bytes <= 0) continue;
+            if (batch.answered && batch.answered.length > 0) {
+              unposted.push({ id: batch.id, answered: batch.answered });
+            }
             // Addressed to this view alone (#12557). Everyone else already
             // has these bytes: sibling windows took them on their own ports,
             // and port-less views took them from the supplementary IPC
@@ -198,13 +208,8 @@ export function createConnectionHandlers(ctx: HostContext): HandlerMap {
               streamEnd: batch.streamEnd,
               hostAnswers: true,
             });
-            // The view gets it off the IPC path, where it can settle no grant,
-            // so what it was granted goes back to the host (#18367).
-            if (batch.answered && batch.answered.length > 0) {
-              ptyManager.settleReplies(batch.id, replyOwner, [], batch.answered);
-            }
           }
-          disconnectWindow(windowId, "postMessage-error");
+          disconnectWindow(windowId, "postMessage-error", { unposted });
         },
       });
       receivedPort.start();
@@ -538,11 +543,12 @@ export function createConnectionHandlers(ctx: HostContext): HandlerMap {
     },
 
     "disconnect-port": (msg) => {
-      disconnectWindow(
-        msg.windowId,
-        "explicit-disconnect",
-        msg.rendererGone === true ? { rendererGone: true } : undefined
-      );
+      disconnectWindow(msg.windowId, "explicit-disconnect");
+    },
+
+    "renderer-gone": (msg) => {
+      if (typeof msg.windowId !== "number" || typeof msg.webContentsId !== "number") return;
+      ctx.rendererGone(msg.windowId, msg.webContentsId);
     },
 
     // FUTURE_SAB: This handler is unreachable in production — the only caller

@@ -67,6 +67,8 @@ function makeCtx(stateRef: {
     getPauseCoordinator: vi.fn(),
     getOrCreatePauseCoordinator: vi.fn(),
     disconnectWindow: vi.fn(),
+    rendererGone: vi.fn(),
+    settleClosedReplyOwner: vi.fn(),
     recomputeActivityTiers: vi.fn(),
     tryReplayAndResume: vi.fn(),
     resumePausedTerminal: vi.fn(),
@@ -810,7 +812,7 @@ describe("worker-ingest dedicated ports (#10960)", () => {
     expect(settleReplies.mock.calls).toEqual([["term-1", conn.replyOwner, [0, 2]]]);
   });
 
-  it("hands the host a failed batch's grants, and its recovery copy says so (#18367)", () => {
+  it("holds a failed batch's grants for the host, and its recovery copy says so (#18367)", () => {
     const h = makeWorkerIngestHarness();
     const settleReplies = vi.fn();
     Object.assign(h.ctx.ptyManager, { settleReplies });
@@ -831,7 +833,11 @@ describe("worker-ingest dedicated ports (#10960)", () => {
         hostAnswers: true,
       })
     );
-    expect(settleReplies.mock.calls).toEqual([["term-1", conn.replyOwner, [], [0, 2]]]);
+    // Handed back with what the view held, once the host knows whether it died.
+    expect(settleReplies).not.toHaveBeenCalled();
+    expect(vi.mocked(h.ctx.disconnectWindow).mock.calls).toEqual([
+      [1, "postMessage-error", { unposted: [{ id: "term-1", answered: [0, 2] }] }],
+    ]);
   });
 
   it("leaves a failed worker batch's queries to the host on its recovery copy (#18367)", () => {
@@ -856,15 +862,14 @@ describe("worker-ingest dedicated ports (#10960)", () => {
     );
   });
 
-  it("says when a port's view crashed, so the host answers what it held (#18367)", () => {
+  it("passes on which view died, and settles a closed port's owner on the next (#18367)", () => {
     const h = makeWorkerIngestHarness();
-    h.handlers["disconnect-port"]({ windowId: 1, rendererGone: true } as never);
-    h.handlers["disconnect-port"]({ windowId: 2 } as never);
+    h.handlers["renderer-gone"]({ windowId: 1, webContentsId: 101 } as never);
+    h.handlers["renderer-gone"]({ windowId: 1 } as never);
+    expect(vi.mocked(h.ctx.rendererGone).mock.calls).toEqual([[1, 101]]);
 
-    expect(vi.mocked(h.ctx.disconnectWindow).mock.calls).toEqual([
-      [1, "explicit-disconnect", { rendererGone: true }],
-      [2, "explicit-disconnect", undefined],
-    ]);
+    h.handlers["connect-port"]({ windowId: 1, holderWebContentsId: 102 }, [h.windowPort] as never);
+    expect(vi.mocked(h.ctx.settleClosedReplyOwner).mock.calls).toEqual([[1]]);
   });
 
   it("names each port connection apart in the reply ledgers (#18367)", () => {
