@@ -5352,8 +5352,14 @@ describe("HelpSessionService", () => {
           });
 
           expect(service.listKeptLanes("proj-1")).toEqual([
-            { slot: 1, agentId: "claude", agentSessionId: "claude-conv-9", capturedAt: 1_000 },
-            { slot: 3, agentId: "codex", agentSessionId: "", capturedAt: 2_000 },
+            {
+              slot: 1,
+              agentId: "claude",
+              agentSessionId: "claude-conv-9",
+              capturedAt: 1_000,
+              revision: 0,
+            },
+            { slot: 3, agentId: "codex", agentSessionId: "", capturedAt: 2_000, revision: 0 },
           ]);
           expect(service.listKeptLanes("")).toEqual([]);
         });
@@ -5943,15 +5949,6 @@ describe("HelpSessionService", () => {
             resolveGraceful = resolve;
           })
       );
-      // Surface the #9639 empty-sentinel placeholder the eviction path wrote
-      // synchronously before awaiting gracefulKill.
-      hibernationStore.get.mockReturnValueOnce({
-        agentId: "claude",
-        agentSessionId: "",
-        cwd: "/help/peek-race",
-        capturedAt: Date.now(),
-      });
-
       const sess = await service.provisionSession({
         ...provisionInput(),
         projectViewWebContentsId: 60,
@@ -5962,6 +5959,16 @@ describe("HelpSessionService", () => {
 
       // Eviction-revoke kicks off and hangs on gracefulKill.
       const revokePromise = service.revokeByWebContentsId(60);
+
+      // Surface the #9639 empty-sentinel placeholder the eviction path wrote
+      // synchronously before awaiting gracefulKill. Staged here, at the read it
+      // stands for: the launch reads the lane's pointer too (#18358).
+      hibernationStore.get.mockReturnValueOnce({
+        agentId: "claude",
+        agentSessionId: "",
+        cwd: "/help/peek-race",
+        capturedAt: Date.now(),
+      });
 
       // Renderer peeks mid-flight — pure read, no consumption.
       const peeked = service.peekPendingHibernation("proj-peek-race", 0);

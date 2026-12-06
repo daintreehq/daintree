@@ -47,16 +47,13 @@ describe("AssistantListResultSchema keptSlots (#16763)", () => {
     global: null,
   };
 
-  it("is part of every listing, and names each kept slot's agent and when it was kept", () => {
+  it("is part of every listing, and names each kept slot's agent, when it was kept, and whether it has an id", () => {
     expect(AssistantListResultSchema.safeParse(listing).success).toBe(false);
-    expect(
-      AssistantListResultSchema.safeParse({
-        ...listing,
-        keptSlots: [{ slot: 1, agentId: "claude", capturedAt: 1_000 }],
-      }).success
-    ).toBe(true);
-    const kept = { slot: 1, agentId: "claude", capturedAt: 1_000 };
-    for (const field of ["slot", "agentId", "capturedAt"] as const) {
+    const kept = { slot: 1, agentId: "claude", capturedAt: 1_000, hasConversationId: true };
+    expect(AssistantListResultSchema.safeParse({ ...listing, keptSlots: [kept] }).success).toBe(
+      true
+    );
+    for (const field of ["slot", "agentId", "capturedAt", "hasConversationId"] as const) {
       const { [field]: _dropped, ...rest } = kept;
       expect(
         AssistantListResultSchema.safeParse({ ...listing, keptSlots: [rest] }).success,
