@@ -1,4 +1,9 @@
-import { type ManagedTerminal, HISTORY_RELEASE_DWELL_MS, RELEASED_SCROLLBACK_LINES } from "./types";
+import {
+  type ManagedTerminal,
+  CACHED_VIEW_HISTORY_RELEASE_DWELL_MS,
+  HISTORY_RELEASE_DWELL_MS,
+  RELEASED_SCROLLBACK_LINES,
+} from "./types";
 import { restoreScrollback } from "./TerminalScrollbackController";
 import { resumeXtermRender, suspendXtermRender } from "./xtermRenderSuspension";
 import { usePerformanceModeStore } from "@/store/performanceModeStore";
@@ -9,11 +14,20 @@ export interface TerminalHistoryReleaseControllerDeps {
   fetchAndRestore: (id: string) => Promise<boolean>;
   /** Whether this project view is active and its window can be seen. */
   isViewObservable: () => boolean;
+  /** Whether main has this project view cached. */
+  isViewCached: () => boolean;
   isWorkerIngestEnabled: () => boolean;
   /** Re-derive the pane's input lock after the refill's hold changes. */
   applyInputLock: (managed: ManagedTerminal) => void;
   /** Write Daintree's own text into the pane, outside the PTY stream. */
   writeLocal: (managed: ManagedTerminal, data: string) => void;
+  /**
+   * Repaint a pane released while its view was cached from its current
+   * screen, then fill the history behind it, as a skipped pane's (#18366).
+   */
+  recoverBehindScreen: (id: string, managed: ManagedTerminal) => void;
+  /** A release while cached, which main's buffer readout won't sample. */
+  onReleasedWhileCached?: () => void;
 }
 
 // A zero-length write still runs its callback in order; an empty string would
@@ -59,6 +73,11 @@ function nextFrame(capMs: number): Promise<void> {
  *
  * The dwell follows visibility rather than tier: a hidden agent's output lifts
  * it to BURST and back on every write, so a tier-driven timer would never run.
+ *
+ * A cached project view's panes can't be seen at all, laid out on screen or
+ * not, so they release after a much shorter dwell of their own (#18368). Their
+ * history comes back when the pane is shown again, behind a screen repaint
+ * and without holding typing or output, the way a skipped pane's does.
  */
 export class TerminalHistoryReleaseController {
   constructor(private deps: TerminalHistoryReleaseControllerDeps) {}
@@ -67,8 +86,23 @@ export class TerminalHistoryReleaseController {
   sync(id: string): void {
     const managed = this.deps.getInstance(id);
     if (!managed) return;
+    if (this.deps.isViewCached()) {
+      // A hidden pane's own dwell keeps running underneath.
+      if (!managed.historyReleased && managed.cachedReleaseTimer === undefined) {
+        this.armCached(id, managed);
+      }
+      return;
+    }
+    this.cancelCached(managed);
     if (this.isShown(managed)) {
       this.cancel(managed);
+      if (managed.cachedHistoryOwed) {
+        if (managed.cachedHistoryOwed === "pending") {
+          managed.cachedHistoryOwed = "queued";
+          this.deps.recoverBehindScreen(id, managed);
+        }
+        return;
+      }
       if (managed.historyReleased || managed.historyRefillPending) this.refill(id, managed);
       return;
     }
@@ -93,14 +127,36 @@ export class TerminalHistoryReleaseController {
     managed.ptyExited = true;
     managed.exitLine = exitLine;
     this.cancel(managed);
+    // The exit-time refill below reads the mirror while it is still there.
+    managed.cachedHistoryOwed = undefined;
     if (managed.historyReleased) this.refill(id, managed);
     if (!managed.historyRefill) this.writeExitLine(managed);
   }
 
   cancel(managed: ManagedTerminal): void {
+    this.cancelCached(managed);
     if (managed.historyReleaseTimer === undefined) return;
     clearTimeout(managed.historyReleaseTimer);
     managed.historyReleaseTimer = undefined;
+  }
+
+  /**
+   * Give a pane released while cached its capacity back, ahead of the screen
+   * repaint whose reserved rows its history fills. A hidden pane under a
+   * memory-pressure cap keeps the cap.
+   */
+  reclaimCapacity(managed: ManagedTerminal): void {
+    if (!managed.historyReleased) return;
+    managed.historyReleased = false;
+    restoreScrollback(managed, {
+      shrinkOnly: managed.scrollbackPressureCapped === true && !managed.isVisible,
+    });
+  }
+
+  private cancelCached(managed: ManagedTerminal): void {
+    if (managed.cachedReleaseTimer === undefined) return;
+    clearTimeout(managed.cachedReleaseTimer);
+    managed.cachedReleaseTimer = undefined;
   }
 
   // Visibility is authoritative for being on screen. Focus is read from the
@@ -129,8 +185,23 @@ export class TerminalHistoryReleaseController {
     }, HISTORY_RELEASE_DWELL_MS);
   }
 
+  private armCached(id: string, managed: ManagedTerminal): void {
+    managed.cachedReleaseTimer = setTimeout(() => {
+      if (this.deps.getInstance(id) !== managed) return;
+      managed.cachedReleaseTimer = undefined;
+      // Back on screen meanwhile; its reactivation re-derived the rest.
+      if (!this.deps.isViewCached() || managed.historyReleased) return;
+      if (this.canRelease(managed)) {
+        this.release(managed);
+        return;
+      }
+      if (!managed.ptyExited) this.armCached(id, managed);
+    }, CACHED_VIEW_HISTORY_RELEASE_DWELL_MS);
+  }
+
   private canRelease(managed: ManagedTerminal): boolean {
-    if (!this.deps.isViewObservable()) return false;
+    // An active view in a hidden window is still the project on screen.
+    if (!this.deps.isViewObservable() && !this.deps.isViewCached()) return false;
     // Worker snapshots seed the worker's authority from this capacity, and
     // performance mode already keeps almost nothing to release.
     if (this.deps.isWorkerIngestEnabled()) return false;
@@ -159,12 +230,16 @@ export class TerminalHistoryReleaseController {
       return;
     }
     managed.historyReleased = true;
+    const cached = this.deps.isViewCached();
+    if (cached) managed.cachedHistoryOwed = "pending";
     logInfo("Released history of a long-hidden terminal", {
       retainedLines: retained,
       keptLines: RELEASED_SCROLLBACK_LINES,
       cols: terminal.cols,
       kind: managed.kind,
+      cached,
     });
+    if (cached) this.deps.onReleasedWhileCached?.();
   }
 
   private refill(id: string, managed: ManagedTerminal): void {

@@ -1,6 +1,10 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { ManagedTerminal } from "../types";
+import {
+  CACHED_VIEW_HISTORY_RELEASE_DWELL_MS,
+  RELEASED_SCROLLBACK_LINES,
+  type ManagedTerminal,
+} from "../types";
 import type { FetchAndRestoreOptions, ScreenRepaintOutcome } from "../TerminalRestoreController";
 import type {
   HistoryBackfillJob,
@@ -127,6 +131,7 @@ type ViewCacheTestService = {
     whenSettled: (managed: ManagedTerminal, timeoutMs: number) => Promise<void>;
   };
   historyRelease: {
+    sync: (id: string) => void;
     refillBehindScreen: (
       id: string,
       restore: (ready: () => Promise<boolean>) => Promise<boolean>
@@ -1184,5 +1189,235 @@ describe("TerminalInstanceService repaint after a hidden-view skip (#16497)", ()
     await settleMicrotasks();
 
     expect(restores.map((r) => r.id)).toEqual(["b"]);
+  });
+});
+
+describe("TerminalInstanceService history released while its view is cached (#18368)", () => {
+  const SCREEN: SerializedTerminalSnapshot = {
+    data: "",
+    cols: 180,
+    rows: 24,
+    historyMark: { token: 1, lines: 4000 },
+  };
+  let service: ViewCacheTestService;
+  let screens: Array<{
+    id: string;
+    released: boolean | undefined;
+    capacity: number | undefined;
+    settle: (outcome: ScreenRepaintOutcome) => void;
+  }>;
+
+  async function settleMicrotasks(): Promise<void> {
+    for (let i = 0; i < 10; i++) await Promise.resolve();
+  }
+
+  function makeReleasable(overrides: Partial<ManagedTerminal> = {}): ManagedTerminal {
+    const normal = { length: 3000 };
+    return makeManaged({
+      isVisible: true,
+      kind: "terminal",
+      runtimeAgentId: "claude",
+      terminal: {
+        options: { scrollback: 5000 },
+        rows: 24,
+        cols: 180,
+        buffer: { active: normal, normal, alternate: { length: 24 } },
+        hasSelection: () => false,
+        write: vi.fn((_data: unknown, callback?: () => void) => callback?.()),
+      } as unknown as ManagedTerminal["terminal"],
+      ...overrides,
+    });
+  }
+
+  function releaseWhileCached(managed: ManagedTerminal): void {
+    service.instances.set("a", managed);
+    emit("cached");
+    vi.advanceTimersByTime(CACHED_VIEW_HISTORY_RELEASE_DWELL_MS);
+    expect(managed.historyReleased).toBe(true);
+    expect(managed.terminal.options.scrollback).toBe(RELEASED_SCROLLBACK_LINES);
+  }
+
+  beforeEach(async () => {
+    vi.resetModules();
+    viewCache.cached = false;
+    viewCache.hidden = false;
+    viewCache.listeners.clear();
+    viewCache.visibilityListeners.clear();
+    service = (await (
+      await import("../terminalInstanceServiceAccessor")
+    ).load()) as unknown as ViewCacheTestService;
+    vi.useFakeTimers();
+    service.instances.clear();
+    vi.spyOn(service.rendererPolicy, "applyRendererPolicy").mockImplementation(() => {});
+    vi.spyOn(service.rendererPolicy, "reassertBackgroundTier").mockImplementation(() => {});
+    vi.spyOn(service.webGLManager, "releaseContext").mockImplementation(() => {});
+    vi.spyOn(service.webGLManager, "pinFocus").mockImplementation(() => {});
+    screens = [];
+    vi.spyOn(service.restoreController, "repaintScreen").mockImplementation(
+      (id, onParsed) =>
+        new Promise<ScreenRepaintOutcome>((resolve) => {
+          const managed = service.instances.get(id);
+          screens.push({
+            id,
+            released: managed?.historyReleased,
+            capacity: managed?.terminal.options.scrollback,
+            settle: (outcome) => {
+              if (outcome === "history-owed") onParsed?.(SCREEN);
+              resolve(outcome);
+            },
+          });
+        })
+    );
+    vi.spyOn(service.historyBackfill, "reserve").mockImplementation((managed) => {
+      managed.historyBackfill = {
+        terminal: managed.terminal,
+        marker: null,
+        subscriptions: [],
+        cancelled: false,
+        settled: Promise.resolve(),
+        settle: () => {},
+      } as unknown as HistoryBackfillJob;
+    });
+    vi.spyOn(service.historyBackfill, "run").mockImplementation(async (_id, managed) => {
+      managed.historyBackfill = undefined;
+      return "filled";
+    });
+    vi.spyOn(service.historyRelease, "refillBehindScreen").mockResolvedValue(true);
+    vi.spyOn(service.restoreController, "fetchAndRestore").mockResolvedValue(true);
+  });
+
+  afterEach(() => {
+    for (const managed of service.instances.values()) {
+      clearTimeout(managed.historyReleaseTimer);
+      clearTimeout(managed.cachedReleaseTimer);
+    }
+    service.instances.clear();
+    vi.restoreAllMocks();
+    vi.useRealTimers();
+    service.dispose();
+  });
+
+  it("repaints the screen at full capacity on return, then fills the history behind it", async () => {
+    const managed = makeReleasable();
+    releaseWhileCached(managed);
+    expect(managed.cachedHistoryOwed).toBe("pending");
+
+    emit("active");
+    await settleMicrotasks();
+    expect(screens.map((screen) => screen.id)).toEqual(["a"]);
+    // Capacity back before the snapshot parses, or only the floor's worth of
+    // rows could be reserved behind it.
+    expect(screens[0]!.released).toBe(false);
+    expect(screens[0]!.capacity).toBeGreaterThan(RELEASED_SCROLLBACK_LINES);
+    // Nothing went through the refill that holds typing.
+    expect(service.restoreController.fetchAndRestore).not.toHaveBeenCalled();
+    expect(managed.isInputLocked).toBeFalsy();
+
+    screens[0]!.settle("history-owed");
+    await settleMicrotasks();
+    expect(service.historyBackfill.reserve).toHaveBeenCalledWith(managed, SCREEN);
+    expect(service.historyBackfill.run).toHaveBeenCalledWith("a", managed);
+    expect(service.historyRelease.refillBehindScreen).not.toHaveBeenCalled();
+    expect(managed.cachedHistoryOwed).toBeUndefined();
+
+    emit("revealed");
+    await settleMicrotasks();
+    expect(screens).toHaveLength(1);
+  });
+
+  it("starts the cached dwell for a background pane in a window that was already hidden", () => {
+    setHidden(true);
+    const managed = makeReleasable({
+      isVisible: false,
+      lastAppliedTier: TerminalRefreshTier.BACKGROUND,
+    });
+    releaseWhileCached(managed);
+    expect(managed.cachedHistoryOwed).toBe("pending");
+  });
+
+  it("leaves a pane hidden at return at the floor until it is shown", async () => {
+    const managed = makeReleasable({ isVisible: false });
+    releaseWhileCached(managed);
+
+    emit("active");
+    await settleMicrotasks();
+    expect(screens).toEqual([]);
+    expect(managed.terminal.options.scrollback).toBe(RELEASED_SCROLLBACK_LINES);
+
+    managed.isVisible = true;
+    service.historyRelease.sync("a");
+    await settleMicrotasks();
+    expect(screens.map((screen) => screen.id)).toEqual(["a"]);
+    expect(service.restoreController.fetchAndRestore).not.toHaveBeenCalled();
+  });
+
+  it("holds a search until its screen is repainted and the rows behind it reserved", async () => {
+    const addon = {} as NonNullable<ManagedTerminal["searchAddon"]>;
+    const managed = makeReleasable({ searchAddon: addon });
+    releaseWhileCached(managed);
+    emit("active");
+    await settleMicrotasks();
+    vi.mocked(service.historyBackfill.run).mockReturnValue(new Promise(() => {}));
+    let settleRows: () => void = () => {};
+    const whenSettled = vi.spyOn(service.historyBackfill, "whenSettled").mockReturnValue(
+      new Promise<void>((resolve) => {
+        settleRows = resolve;
+      })
+    );
+
+    let found: ManagedTerminal["searchAddon"] | undefined;
+    void service.ensureSearchAddon("a").then((result) => {
+      found = result;
+    });
+    await settleMicrotasks();
+    expect(found).toBeUndefined();
+    expect(whenSettled).not.toHaveBeenCalled();
+
+    screens[0]!.settle("history-owed");
+    await settleMicrotasks();
+    expect(whenSettled).toHaveBeenCalledWith(managed, expect.any(Number));
+    expect(found).toBeUndefined();
+    settleRows();
+    await settleMicrotasks();
+    expect(found).toBe(addon);
+  });
+
+  it("still owes the history when the view is cached again during the repaint", async () => {
+    const managed = makeReleasable();
+    releaseWhileCached(managed);
+    emit("active");
+    await settleMicrotasks();
+
+    emit("cached");
+    screens[0]!.settle("history-owed");
+    await settleMicrotasks();
+    expect(service.historyBackfill.run).not.toHaveBeenCalled();
+    expect(managed.cachedHistoryOwed).toBe("queued");
+    expect(managed.historyBackfill).toBeUndefined();
+
+    emit("active");
+    await settleMicrotasks();
+    expect(screens).toHaveLength(2);
+    screens[1]!.settle("complete");
+    await settleMicrotasks();
+    expect(managed.cachedHistoryOwed).toBeUndefined();
+  });
+
+  it("releases the pane again after another cached dwell, and owes it again", async () => {
+    const managed = makeReleasable();
+    releaseWhileCached(managed);
+    emit("active");
+    await settleMicrotasks();
+    screens[0]!.settle("complete");
+    await settleMicrotasks();
+    expect(managed.cachedHistoryOwed).toBeUndefined();
+
+    emit("cached");
+    vi.advanceTimersByTime(CACHED_VIEW_HISTORY_RELEASE_DWELL_MS);
+    expect(managed.historyReleased).toBe(true);
+    expect(managed.cachedHistoryOwed).toBe("pending");
+    emit("active");
+    await settleMicrotasks();
+    expect(screens).toHaveLength(2);
   });
 });
