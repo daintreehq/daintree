@@ -28,17 +28,18 @@ const SKIP_HISTORY_PAINT_HOLD = "skip-history";
 export const HISTORY_LOST_NOTICE =
   "\r\n\x1b[90m[Earlier output was released while this terminal was hidden and can't be restored]\x1b[0m\r\n";
 
-// A skip repaint waits for its frames with live output held, and a window
-// that stops producing frames (hidden, minimized) must not hold it for long.
-const HELD_OUTPUT_FRAME_CAP_MS = 100;
+// A window that stops producing frames (hidden, minimized) must not hold a
+// refill for long: a skip repaint waits for its frames with live output held,
+// and the skip repaints queued behind a release refill wait for it.
+const REFILL_FRAME_CAP_MS = 100;
 
 // xterm drops a disposed pane's queued write callbacks, so a barrier behind
 // them would never settle, and with it the skip repaints queued behind it.
 const WRITE_BARRIER_TIMEOUT_MS = 5000;
 
-function nextFrame(capMs?: number): Promise<void> {
+function nextFrame(capMs: number): Promise<void> {
   return new Promise((resolve) => {
-    const timer = capMs === undefined ? undefined : setTimeout(resolve, capMs);
+    const timer = setTimeout(resolve, capMs);
     requestAnimationFrame(() => {
       clearTimeout(timer);
       resolve();
@@ -233,7 +234,7 @@ export class TerminalHistoryReleaseController {
     const run = this.replayUnderHold(id, managed, {
       paintHold: SKIP_HISTORY_PAINT_HOLD,
       holdInput: false,
-      frameCapMs: HELD_OUTPUT_FRAME_CAP_MS,
+      frameCapMs: REFILL_FRAME_CAP_MS,
       restore,
     }).then((result) => {
       restored = result === true;
@@ -251,7 +252,8 @@ export class TerminalHistoryReleaseController {
   // What a release refill or an exit held off meanwhile would have done.
   private settleBehindScreen(id: string, managed: ManagedTerminal, restored: boolean): void {
     if (!managed.ptyExited) {
-      this.sync(id);
+      // A cached view's panes are synced again when its tiers come back.
+      if (this.deps.isViewObservable()) this.sync(id);
       return;
     }
     if (managed.historyReleased) this.refill(id, managed);
@@ -262,6 +264,7 @@ export class TerminalHistoryReleaseController {
     const restored = await this.replayUnderHold(id, managed, {
       paintHold: REFILL_PAINT_HOLD,
       holdInput: true,
+      frameCapMs: REFILL_FRAME_CAP_MS,
       restore: async (ready) => (await ready()) && this.deps.fetchAndRestore(id),
     });
     if (restored === null) return false;
@@ -291,7 +294,7 @@ export class TerminalHistoryReleaseController {
     options: {
       paintHold: string;
       holdInput: boolean;
-      frameCapMs?: number;
+      frameCapMs: number;
       restore: (ready: () => Promise<boolean>) => Promise<boolean>;
     }
   ): Promise<boolean | null> {

@@ -469,6 +469,17 @@ describe("TerminalHistoryReleaseController (#14220)", () => {
       expect(restore).toHaveBeenCalledOnce();
     });
 
+    it("leaves a release refill it held off to a cached view's next reveal", async () => {
+      const managed = makeManaged();
+      instances.set("t1", managed);
+      observable = false;
+
+      await expect(controller.refillBehindScreen("t1", async (ready) => ready())).resolves.toBe(
+        true
+      );
+      expect(managed.historyReleaseTimer).toBeUndefined();
+    });
+
     it("lets go of a pane whose write callbacks never run", async () => {
       const managed = makeManaged({ isOpened: true });
       vi.mocked(managed.terminal.write).mockImplementation(() => undefined);
@@ -479,6 +490,19 @@ describe("TerminalHistoryReleaseController (#14220)", () => {
       await expect(pending).resolves.toBe(true);
       expect(renderSuspension.resumeXtermRender).toHaveBeenCalledOnce();
     });
+  });
+
+  it("refills a revealed pane in a window that has stopped drawing frames", async () => {
+    releaseHidden("t1");
+    vi.stubGlobal("requestAnimationFrame", () => 0);
+    const managed = instances.get("t1")!;
+    managed.isVisible = true;
+    controller.sync("t1");
+
+    await vi.advanceTimersByTimeAsync(199);
+    expect(fetchAndRestore).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(fetchAndRestore).toHaveBeenCalledOnce();
   });
 
   it("retries a failed refill on the next reveal", async () => {
