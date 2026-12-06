@@ -406,6 +406,38 @@ describe("TerminalHistoryBackfillController", () => {
     expect(state(pane).screen).toEqual(["", "", "t8", "t9", ""]);
   });
 
+  it("restores in full when a line edit removed reserved rows a taller grid pulled on screen", async () => {
+    // Deleting the newest reserved row disposes its marker, which must not
+    // read as history trimmed away.
+    const { outcome, pane } = await runScenario({
+      cols: 8,
+      rows: 3,
+      before: lines(10, "d"),
+      reserved: (managed) => managed.terminal.resize(8, 5),
+      beforeRead: "\x1b[2;1H\x1b[M",
+    });
+    expect(outcome).toBe("restore");
+    // Left for the full restore's reset: nothing says how many remain.
+    const normal = normalOf(pane);
+    expect(normal.lines.length - normal.ybase).toBe(pane.rows);
+  });
+
+  it("counts a showing search's matches again once the rows are filled", async () => {
+    const updateMatches = vi.fn();
+    const { outcome } = await runScenario({
+      cols: 8,
+      rows: 3,
+      before: lines(10, "q"),
+      reserved: (managed) => {
+        managed.searchAddon = {
+          _updateMatches: updateMatches,
+        } as unknown as ManagedTerminal["searchAddon"];
+      },
+    });
+    expect(outcome).toBe("filled");
+    expect(updateMatches).toHaveBeenCalledTimes(1);
+  });
+
   it("lets output follow again once dropped rows took a reader's scroll position", async () => {
     let cached = false;
     const { outcome, pane } = await runScenario({

@@ -378,7 +378,6 @@ class TerminalInstanceService {
       incrementUnseen: (id, isScrolledBack) =>
         this.unseenTracker.incrementUnseen(id, isScrolledBack),
       fetchAndRestore: (id) => this.restoreController.fetchAndRestore(id),
-      releaseHistoryBackfill: (managed) => this.historyBackfill.release(managed),
     });
 
     this.historyRelease = new TerminalHistoryReleaseController({
@@ -1593,11 +1592,8 @@ class TerminalInstanceService {
           historyOwed.delete(id);
           // A fresh notice re-marked it: the next pass repaints it whole.
           if (this.hiddenSkipRepaints.has(id) || this.instances.get(id) !== managed) continue;
-          if (this.workerIngestController.getIngest(id)?.shouldDivert()) {
-            // The worker seeds from this buffer: no blank rows in it.
-            this.historyBackfill.release(managed);
-            continue;
-          }
+          // Filled even for a pane the worker mirror is taking over: it only
+          // writes rows of the local buffer, and the worker's seed waits for it.
           if (managed.historyBackfill) {
             const backfill = await this.historyBackfill.run(id, managed);
             if (backfill === "filled") continue;
@@ -1611,6 +1607,9 @@ class TerminalInstanceService {
             }
             if (this.hiddenSkipRepaints.has(id) || this.instances.get(id) !== managed) continue;
           }
+          // The worker mirror paints its own snapshots, which a host restore
+          // would race.
+          if (this.workerIngestController.getIngest(id)?.shouldDivert()) continue;
           let restored = false;
           try {
             restored = await this.historyRelease.refillBehindScreen(id, (ready) =>

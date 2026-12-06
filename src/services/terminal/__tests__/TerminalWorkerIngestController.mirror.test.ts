@@ -106,22 +106,42 @@ describe("TerminalWorkerIngestController mirror writes", () => {
     }
   });
 
-  it("drops rows reserved for history before the worker seeds from the pane (#18366)", async () => {
-    capturedIngestDeps.length = 0;
-    const releaseHistoryBackfill = vi.fn<(managed: ManagedTerminal) => void>();
-    const controller = new TerminalWorkerIngestController({
-      getInstance: () => managed,
-      getQueuedBytes: () => 0,
-      resumeFlush: vi.fn(),
-      incrementUnseen,
-      fetchAndRestore: vi.fn(async () => true),
-      releaseHistoryBackfill,
+  describe("the engage quiesce with rows reserved for history (#18366)", () => {
+    function drain(): Promise<boolean> {
+      const deps = capturedIngestDeps[0];
+      if (!deps) throw new Error("worker ingest was not created");
+      return deps.drainPendingWrites();
+    }
+
+    it("waits for them to fill before the worker seeds from the pane", async () => {
+      vi.useFakeTimers();
+      try {
+        managed.historyBackfill = {} as ManagedTerminal["historyBackfill"];
+        let quiesced: boolean | undefined;
+        void drain().then((result) => {
+          quiesced = result;
+        });
+        await vi.advanceTimersByTimeAsync(100);
+        expect(quiesced).toBeUndefined();
+        managed.historyBackfill = undefined;
+        await vi.advanceTimersByTimeAsync(20);
+        expect(quiesced).toBe(true);
+      } finally {
+        vi.useRealTimers();
+      }
     });
-    controller.applyWorkerIngestPolicy("t1", TerminalRefreshTier.BACKGROUND, managed);
-    const deps = capturedIngestDeps[0];
-    if (!deps) throw new Error("worker ingest was not created");
-    await expect(deps.drainPendingWrites()).resolves.toBe(true);
-    expect(releaseHistoryBackfill).toHaveBeenCalledWith(managed);
+
+    it("gives the engage up when they are still blank at the deadline", async () => {
+      vi.useFakeTimers();
+      try {
+        managed.historyBackfill = {} as ManagedTerminal["historyBackfill"];
+        const quiesced = drain();
+        await vi.advanceTimersByTimeAsync(6000);
+        await expect(quiesced).resolves.toBe(false);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
   });
 
   it("flags a snapshot apply as Daintree's own clear until its parse callback", () => {

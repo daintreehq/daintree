@@ -21,8 +21,6 @@ export interface TerminalWorkerIngestControllerDeps {
   resumeFlush: (id: string) => void;
   incrementUnseen: (id: string, isScrolledBack: boolean) => void;
   fetchAndRestore: (id: string) => Promise<boolean>;
-  /** Drops rows still reserved for history, which the worker must not seed from. */
-  releaseHistoryBackfill?: (managed: ManagedTerminal) => void;
 }
 
 /**
@@ -174,12 +172,14 @@ export class TerminalWorkerIngestController {
         for (;;) {
           const current = this.deps.getInstance(id);
           if (!current) return false;
+          // Rows reserved behind the screen are blank until their history
+          // lands (#18366), and the worker would seed from the blanks.
           if (
             this.deps.getQueuedBytes(id) === 0 &&
             (current.pendingWrites ?? 0) === 0 &&
-            !current.isSerializedRestoreInProgress
+            !current.isSerializedRestoreInProgress &&
+            !current.historyBackfill
           ) {
-            this.deps.releaseHistoryBackfill?.(current);
             return true;
           }
           if (Date.now() > deadline) return false;

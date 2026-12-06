@@ -84,6 +84,14 @@ const SPLICE_BATCH = 4096;
 /** The search addon's row cache, cleared when rows move under it. */
 interface SearchLineCacheHolder {
   _lineCache?: { value?: { _destroyLinesCache?: () => void } };
+  /** Runs a search showing results again, as output parsing does. */
+  _updateMatches?: () => void;
+}
+
+function searchAddonOf(
+  managed: ManagedTerminal
+): (NonNullable<ManagedTerminal["searchAddon"]> & SearchLineCacheHolder) | null {
+  return managed.searchAddon;
 }
 
 /**
@@ -326,7 +334,9 @@ export class TerminalHistoryBackfillController {
     const history = await this.deps.readHistory(id, job.token).catch(() => null);
     const stopped = this.stopped(id, managed, job);
     if (stopped) return stopped;
-    if (managed.terminal !== job.terminal) return "restore";
+    // A reflow or a line edit that reached the reserved rows can dispose their
+    // marker too, and must not pass for a trim.
+    if (job.displaced || managed.terminal !== job.terminal) return "restore";
     // Trimmed, cleared or reset away, as in a continuously fed pane, whatever
     // the host could still say about them.
     if (this.owed(job) === 0) return "filled";
@@ -366,7 +376,7 @@ export class TerminalHistoryBackfillController {
 
     const stoppedLate = this.stopped(id, managed, job);
     if (stoppedLate) return stoppedLate;
-    if (managed.terminal !== job.terminal) return "restore";
+    if (job.displaced || managed.terminal !== job.terminal) return "restore";
     const owed = this.owed(job);
     if (owed === 0) return "filled";
     if (!this.placeable(managed, job)) return "restore";
@@ -452,10 +462,7 @@ export class TerminalHistoryBackfillController {
    */
   private forgetSearchLines(managed: ManagedTerminal): void {
     try {
-      (
-        managed.searchAddon as
-          (NonNullable<ManagedTerminal["searchAddon"]> & SearchLineCacheHolder) | null
-      )?._lineCache?.value?._destroyLinesCache?.();
+      searchAddonOf(managed)?._lineCache?.value?._destroyLinesCache?.();
     } catch {
       // Private shape absent; the cache expires on its own.
     }
@@ -464,6 +471,12 @@ export class TerminalHistoryBackfillController {
   private afterFill(managed: ManagedTerminal, owed: number): void {
     const terminal = managed.terminal;
     this.forgetSearchLines(managed);
+    try {
+      // A search that ran over the blank rows counts what they hold now.
+      searchAddonOf(managed)?._updateMatches?.();
+    } catch {
+      // Private shape absent; the next output refreshes it.
+    }
     if (terminal.buffer.active.type !== "normal") return;
     // Only a reader scrolled back into the reserved rows sees them change.
     if (terminal.buffer.active.viewportY < owed) this.repaint(managed);

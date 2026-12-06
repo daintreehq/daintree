@@ -951,12 +951,11 @@ describe("TerminalInstanceService repaint after a hidden-view skip (#16497)", ()
       expect(found).toBe(addon);
     });
 
-    it("drops the rows when the worker mirror takes the pane over before they are filled", async () => {
+    it("fills the rows of a pane the worker mirror is taking over, but never restores it", async () => {
       const managed = makeManaged();
       service.instances.set("a", managed);
       service.noteHiddenOutputSkipped("a");
       await settleMicrotasks();
-      const release = vi.spyOn(service.historyBackfill, "release");
       const ingest = (
         service as unknown as {
           workerIngestController: { getIngest(id: string): { shouldDivert(): boolean } | null };
@@ -966,9 +965,13 @@ describe("TerminalInstanceService repaint after a hidden-view skip (#16497)", ()
 
       restores[0]!.settle("history-owed");
       await settleMicrotasks();
-      expect(release).toHaveBeenCalledWith(managed);
-      expect(managed.historyBackfill).toBeUndefined();
-      expect(passes()).toEqual(["screen:a"]);
+      // Its seed waits for the rows to hold their history.
+      expect(passes()).toEqual(["screen:a", "backfill:a"]);
+      // A host restore would race the worker's own snapshots.
+      restores[1]!.settle("restore");
+      await settleMicrotasks();
+      expect(passes()).toEqual(["screen:a", "backfill:a"]);
+      expect(service.historyRelease.refillBehindScreen).not.toHaveBeenCalled();
     });
 
     it("gives the fill up for a whole repaint when the pane skips more output", async () => {
