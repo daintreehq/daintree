@@ -1963,9 +1963,12 @@ export class TerminalProcess {
     // History rows are only ever read off a live mirror, never a preserved
     // snapshot, which would come back as a whole screen.
     if (options?.historyMark !== undefined) {
-      return terminal.preservedSnapshot !== undefined
-        ? Promise.resolve(null)
-        : this.analysis.serializeHistory(options.historyMark);
+      if (terminal.preservedSnapshot !== undefined) return Promise.resolve(null);
+      // As for a screen read below: the read drains exactly what was emitted.
+      const historyThrough = this.emittedBytes;
+      return this.analysis
+        .serializeHistory(options.historyMark)
+        .then((history) => history && { ...history, historyThrough });
     }
     // Preserved snapshot served — stamp access time so eviction (issue #10839)
     // treats it as currently-viewed. Checked host-side in both modes; the

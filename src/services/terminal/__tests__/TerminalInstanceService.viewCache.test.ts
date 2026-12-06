@@ -919,6 +919,26 @@ describe("TerminalInstanceService repaint after a hidden-view skip (#16497)", ()
       expect(passes()).toEqual(["screen:a", "backfill:a", "screen:a"]);
     });
 
+    it("drops the rows when the worker mirror takes the pane over before they are filled", async () => {
+      const managed = makeManaged();
+      service.instances.set("a", managed);
+      service.noteHiddenOutputSkipped("a");
+      await settleMicrotasks();
+      const release = vi.spyOn(service.historyBackfill, "release");
+      const ingest = (
+        service as unknown as {
+          workerIngestController: { getIngest(id: string): { shouldDivert(): boolean } | null };
+        }
+      ).workerIngestController;
+      vi.spyOn(ingest, "getIngest").mockReturnValue({ shouldDivert: () => true });
+
+      restores[0]!.settle("history-owed");
+      await settleMicrotasks();
+      expect(release).toHaveBeenCalledWith(managed);
+      expect(managed.historyBackfill).toBeUndefined();
+      expect(passes()).toEqual(["screen:a"]);
+    });
+
     it("gives the fill up for a whole repaint when the pane skips more output", async () => {
       const managed = makeManaged();
       service.instances.set("a", managed);
@@ -927,8 +947,11 @@ describe("TerminalInstanceService repaint after a hidden-view skip (#16497)", ()
       restores[0]!.settle("history-owed");
       await settleMicrotasks();
       const job = managed.historyBackfill;
+      const release = vi.spyOn(service.historyBackfill, "release");
 
       service.noteHiddenOutputSkipped("a");
+      // Its blank rows go now, not when the next repaint resets the pane.
+      expect(release).toHaveBeenCalledWith(managed);
       expect(job?.cancelled).toBe(true);
       expect(managed.historyBackfill).toBeUndefined();
       restores[1]!.settle("cancelled");

@@ -100,12 +100,10 @@ export function registerTerminalSnapshotHandlers(deps: HandlerDependencies): () 
 
       const historyMark = options?.historyMark;
       const readOptions: SerializeReadOptions = {};
-      if (
-        typeof historyMark === "number" &&
-        Number.isSafeInteger(historyMark) &&
-        historyMark >= 0
-      ) {
-        // History rows repaint no view, so they claim nothing either.
+      if (historyMark !== undefined) {
+        // History rows repaint no view, so they claim nothing either, and a
+        // malformed token reads nothing rather than a whole snapshot.
+        if (!Number.isSafeInteger(historyMark) || historyMark < 0) return null;
         readOptions.historyMark = historyMark;
       } else {
         const tailRows = options?.tailRows;
@@ -139,9 +137,13 @@ export function registerTerminalSnapshotHandlers(deps: HandlerDependencies): () 
           `terminal:getSerializedState(${terminalId}): ${serializedState ? `${serializedState.data.length} bytes @ ${serializedState.cols}x${serializedState.rows}` : "null"}`
         );
       }
-      return ctx.endpoint?.kind === "remote-view"
-        ? vouchForStreamOffsets(serializedState)
-        : serializedState;
+      if (ctx.endpoint?.kind !== "remote-view") return serializedState;
+      if (serializedState?.historyThrough !== undefined) {
+        // This host's offsets, not those of the remote view's own link.
+        const { historyThrough: _local, ...history } = serializedState;
+        return history;
+      }
+      return vouchForStreamOffsets(serializedState);
     } catch (error) {
       const errorMessage = formatErrorMessage(error, "Failed to get serialized terminal state");
       throw new Error(`Failed to get serialized terminal state: ${errorMessage}`);

@@ -78,6 +78,7 @@ function managedFor(terminal: Terminal): ManagedTerminal {
     terminal: terminal as unknown as XtermTerminal,
     pendingRestoreGeometry: undefined,
     searchAddon: null,
+    restoreGeneration: 0,
   } as unknown as ManagedTerminal;
 }
 
@@ -87,6 +88,8 @@ interface Scenario {
   scrollback?: number;
   /** Everything before the screen read (the fence). */
   before: string;
+  /** Rows the host and the continuous pane shrink to once `before` is written. */
+  rowsAfter?: number;
   /** Reaches the host and the pane after the fence, before the history read. */
   beforeRead?: string;
   /** Reaches the pane after the history read, before its rows are filled. */
@@ -98,6 +101,13 @@ interface Scenario {
   viewCached?: () => boolean;
   /** Runs against the pane once its rows are reserved, before the backfill starts. */
   reserved?: (managed: ManagedTerminal) => void;
+  /**
+   * The pane is still behind the host's read: it parses `beforeRead` only once
+   * the backfill waits for it, or not before the backfill is done.
+   */
+  paneLags?: "catches-up" | "stalls";
+  /** Runs each time the backfill waits for the pane to catch up. */
+  waiting?: () => void;
 }
 
 async function runScenario(scenario: Scenario): Promise<{
@@ -106,16 +116,20 @@ async function runScenario(scenario: Scenario): Promise<{
   continuous: Terminal;
   managed: ManagedTerminal;
 }> {
-  const { cols, rows, scrollback = 1000 } = scenario;
+  const { cols, scrollback = 1000 } = scenario;
+  const rows = scenario.rowsAfter ?? scenario.rows;
   const beforeRead = scenario.beforeRead ?? "";
   const beforeFill = scenario.beforeFill ?? "";
   const after = scenario.after ?? "";
 
-  const continuous = mirror(cols, rows, scrollback);
-  await write(continuous.terminal, scenario.before + beforeRead + beforeFill + after);
+  const continuous = mirror(cols, scenario.rows, scrollback);
+  await write(continuous.terminal, scenario.before);
+  continuous.terminal.resize(cols, rows);
+  await write(continuous.terminal, beforeRead + beforeFill + after);
 
-  const host = mirror(cols, rows, scrollback);
+  const host = mirror(cols, scenario.rows, scrollback);
   await write(host.terminal, scenario.before);
+  host.terminal.resize(cols, rows);
   const marks = new HistoryMarks();
   const data = host.serialize.serialize({ scrollback: 0 });
   const historyMark = marks.mark(host.terminal);
@@ -125,6 +139,9 @@ async function runScenario(scenario: Scenario): Promise<{
   const pane = mirror(cols, rows, scrollback);
   await write(pane.terminal, data);
   const managed = managedFor(pane.terminal);
+  // Stream offsets: 0 at the fence, 1 once `beforeRead` has gone out.
+  managed.streamParsedThrough = 0;
+  let clock = 0;
   let readHistory = false;
   let filled = false;
   const controller = new TerminalHistoryBackfillController({
@@ -132,8 +149,18 @@ async function runScenario(scenario: Scenario): Promise<{
     readHistory: async (_id, token) => {
       await write(host.terminal, beforeRead);
       readHistory = true;
-      return marks.read(host.terminal, host.serialize, token);
+      const history = marks.read(host.terminal, host.serialize, token);
+      return history && { ...history, historyThrough: 1 };
     },
+    wait: async (ms) => {
+      clock += ms;
+      scenario.waiting?.();
+      if (scenario.paneLags === "catches-up" && managed.streamParsedThrough === 0) {
+        await write(pane.terminal, beforeRead);
+        managed.streamParsedThrough = 1;
+      }
+    },
+    now: () => clock,
     createParser: async (_live, grid) =>
       new Terminal({ ...grid, allowProposedApi: true }) as unknown as XtermTerminal,
     isViewCached: () => scenario.viewCached?.() ?? false,
@@ -149,8 +176,12 @@ async function runScenario(scenario: Scenario): Promise<{
   controller.reserve(managed, snapshot);
   expect(managed.historyBackfill, "the pane reserved rows for its history").toBeDefined();
   scenario.reserved?.(managed);
-  await write(pane.terminal, beforeRead);
+  if (!scenario.paneLags) {
+    await write(pane.terminal, beforeRead);
+    managed.streamParsedThrough = 1;
+  }
   const outcome = await controller.run("t", managed);
+  if (managed.streamParsedThrough === 0) await write(pane.terminal, beforeRead);
   if (!filled) {
     await write(pane.terminal, beforeFill);
     await scenario.meddle?.(pane.terminal);
@@ -221,6 +252,62 @@ describe("TerminalHistoryBackfillController", () => {
     expect(state(pane)).toEqual(state(continuous));
   });
 
+  it("fills only once the pane has parsed as far as the host had when it read the rows", async () => {
+    // The host's ring evicted P before its read. Dropping P's reserved row
+    // before the pane evicts it itself would leave the pane's ring a slot
+    // short of full, and its DECRC would land on another row.
+    const { outcome, pane, continuous } = await runScenario({
+      cols: 6,
+      rows: 3,
+      scrollback: 2,
+      before: "P\r\nQ\r\nS\r\nT\r\nU",
+      beforeRead: "\x1b7\r\nV\x1b8!",
+      paneLags: "catches-up",
+    });
+    expect(outcome).toBe("filled");
+    expect(state(pane)).toEqual(state(continuous));
+  });
+
+  it("fills anyway once the pane has stalled behind the host's read for a while", async () => {
+    let waits = 0;
+    const { outcome, pane } = await runScenario({
+      cols: 8,
+      rows: 3,
+      before: lines(10, "w"),
+      beforeRead: "\r\nmore",
+      paneLags: "stalls",
+      waiting: () => {
+        waits++;
+      },
+    });
+    expect(outcome).toBe("filled");
+    expect(waits).toBeGreaterThan(1);
+    expect(waits).toBeLessThan(1000);
+    expect(state(pane).rows.slice(0, 7)).toEqual(
+      lines(7, "w")
+        .split("\r\n")
+        .slice(0, 7)
+        .map((row) => " " + row)
+    );
+  });
+
+  it("stops waiting for the pane when the view is cached again", async () => {
+    let cached = false;
+    const { outcome, managed } = await runScenario({
+      cols: 8,
+      rows: 3,
+      before: lines(10, "v"),
+      beforeRead: "\r\nmore",
+      paneLags: "stalls",
+      viewCached: () => cached,
+      waiting: () => {
+        cached = true;
+      },
+    });
+    expect(outcome).toBe("cancelled");
+    expect(managed.historyBackfill).toBeUndefined();
+  });
+
   it("keeps history a full ring evicted while it was read out of the pane", async () => {
     const { outcome, pane, continuous } = await runScenario({
       cols: 10,
@@ -282,6 +369,17 @@ describe("TerminalHistoryBackfillController", () => {
     expect(state(pane)).toEqual(state(continuous));
   });
 
+  it("repairs a wrapped row on a one-row grid, where the serializer has no row to move up into", async () => {
+    const { outcome, pane, continuous } = await runScenario({
+      cols: 6,
+      rows: 2,
+      before: "abcdefg\x1b[1;4H\x1b[K\x1b[2;2H\r\nX\r\nY",
+      rowsAfter: 1,
+    });
+    expect(outcome).toBe("filled");
+    expect(state(pane)).toEqual(state(continuous));
+  });
+
   it("joins the screen's first row to the history row it continues", async () => {
     const { outcome, pane, continuous } = await runScenario({
       cols: 6,
@@ -326,6 +424,37 @@ describe("TerminalHistoryBackfillController", () => {
     expect(outcome).toBe("restore");
     const rows = state(pane).rows;
     expect(rows.slice(0, rows.length - 3).some((row) => row.trim() === "")).toBe(false);
+  });
+
+  it("leaves the screen whole when a taller grid pulled reserved rows down into it", async () => {
+    const { outcome, pane } = await runScenario({
+      cols: 8,
+      rows: 3,
+      before: lines(10, "t"),
+      reserved: (managed) => managed.terminal.resize(8, 5),
+    });
+    expect(outcome).toBe("restore");
+    // The two reserved rows the grid pulled down stay blank on screen until
+    // the full restore replaces them.
+    expect(normalOf(pane).ybase).toBe(0);
+    expect(state(pane).screen).toEqual(["", "", "t8", "t9", ""]);
+  });
+
+  it("lets output follow again once dropped rows took a reader's scroll position", async () => {
+    let cached = false;
+    const { outcome, pane } = await runScenario({
+      cols: 8,
+      rows: 3,
+      before: lines(10, "u"),
+      viewCached: () => cached,
+      reserved: (managed) => managed.terminal.scrollLines(-4),
+      meddle: () => {
+        cached = true;
+      },
+    });
+    expect(outcome).toBe("cancelled");
+    await write(pane, lines(6, "new"));
+    expect(pane.buffer.active.viewportY).toBe(pane.buffer.active.baseY);
   });
 
   it("leaves nothing to fill after a local clear", async () => {
@@ -438,6 +567,53 @@ describe("TerminalHistoryBackfillController", () => {
     });
     expect(managed.historyBackfill).toBeUndefined();
     expect(normalOf(pane.terminal).ybase).toBe(0);
+  });
+
+  it("leaves nothing to fill when a local clear came before a read the host refused", async () => {
+    const pane = mirror(8, 3);
+    await write(pane.terminal, "screen");
+    const managed = managedFor(pane.terminal);
+    const controller = new TerminalHistoryBackfillController({
+      getInstance: () => managed,
+      readHistory: async () => {
+        pane.terminal.clear();
+        return null;
+      },
+      createParser: vi.fn(),
+      isViewCached: () => false,
+    });
+    controller.reserve(managed, {
+      data: "",
+      cols: 8,
+      rows: 3,
+      historyMark: { token: 1, lines: 4 },
+    });
+    await expect(controller.run("t", managed)).resolves.toBe("filled");
+  });
+
+  it("gives the rows up to a newer restore that started while they were read", async () => {
+    const pane = mirror(8, 3);
+    await write(pane.terminal, "screen");
+    const managed = managedFor(pane.terminal);
+    const readHistory = vi.fn(async () => {
+      managed.restoreGeneration++;
+      return { data: "old\r\n", cols: 8, rows: 3, historyLines: 1 };
+    });
+    const createParser = vi.fn();
+    const controller = new TerminalHistoryBackfillController({
+      getInstance: () => managed,
+      readHistory,
+      createParser,
+      isViewCached: () => false,
+    });
+    controller.reserve(managed, {
+      data: "",
+      cols: 8,
+      rows: 3,
+      historyMark: { token: 1, lines: 1 },
+    });
+    await expect(controller.run("t", managed)).resolves.toBe("cancelled");
+    expect(createParser).not.toHaveBeenCalled();
   });
 
   it("restores in full when the host can no longer say which rows the screen left out", async () => {

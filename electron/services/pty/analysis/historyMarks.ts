@@ -64,13 +64,14 @@ interface Mark {
  * The rows a screen-only read left out, kept findable on the mirror until the
  * view that read the screen asks for them (#18366).
  *
- * `mark` runs in the same drain step as the screen serialize, so the marked row
- * is the screen's first row at the snapshot's fence. Rows above it are history
- * the mirror only ever loses from the oldest end: a full ring or a scrollback
- * clear trims them, as it would in a continuously fed pane. Everything else
- * that could move the cut — a resize (reflow), a row inserted or deleted at or
- * above it — gives the mark up, and the view falls back to a full restore. A
- * reset leaves no history to read.
+ * `mark` runs in the same drain step as the screen serialize and marks the
+ * newest row above that screen. Erasing, inserting or deleting screen rows
+ * never reaches it (an erased row loses its markers), and the rows up to it
+ * are history the mirror only ever loses from the oldest end: a full ring or a
+ * scrollback clear trims them, as it would in a continuously fed pane, and a
+ * reset drops them all. Anything else that could move the cut — a resize
+ * (reflow), a row inserted or deleted at or above the mark — gives the mark
+ * up, and the view falls back to a full restore.
  */
 export class HistoryMarks {
   private current: Mark | null = null;
@@ -79,7 +80,7 @@ export class HistoryMarks {
     this.release();
     const normal = normalBufferOf(terminal);
     if (!normal) return null;
-    // The row SerializeAddon's screen read starts at.
+    // The row SerializeAddon's screen read starts at; history ends just above.
     const top = normal.lines.length - terminal.rows;
     if (top <= 0) return null;
     const mark: Mark = {
@@ -109,7 +110,7 @@ export class HistoryMarks {
           mark.valid = false;
         })
       );
-      mark.marker = normal.addMarker(top);
+      mark.marker = normal.addMarker(top - 1);
     } catch {
       this.dispose(mark);
       return null;
@@ -121,7 +122,7 @@ export class HistoryMarks {
   }
 
   /**
-   * The normal-buffer rows above the marked row, as they stand now, at the
+   * The normal-buffer rows up to the marked row, as they stand now, at the
    * mirror's grid. `null` when the mark is gone or no longer describes the cut.
    * The mark is spent either way.
    */
@@ -151,8 +152,8 @@ export class HistoryMarks {
     if (!mark.valid) return null;
     if (terminal.cols !== mark.cols || terminal.rows !== mark.rows) return null;
     // A trim that reached the marked row disposed it at line -1: a full ring
-    // or a scrollback clear left nothing above it.
-    const lines = mark.marker.line;
+    // or a scrollback clear left nothing up to it.
+    const lines = mark.marker.line + 1;
     if (lines <= 0) return empty;
     const data = addon.serialize({
       range: { start: 0, end: lines - 1 },

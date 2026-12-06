@@ -101,6 +101,8 @@ export class AnalysisSession {
   // than what has merely been queued to it.
   private readonly parserTail = new PartialEscapeTracker();
   private readonly historyMarks = new HistoryMarks();
+  // A freed mirror never calls a queued drain back.
+  private readonly pendingHistoryReads = new Set<(value: null) => void>();
 
   // Host-pushed mirrors (refreshed per data chunk + on out-of-band pushes).
   private agentLive = false;
@@ -474,9 +476,15 @@ export class AnalysisSession {
 
   /** The rows above a screen read's mark, once everything fed has parsed (#18366). */
   serializeHistory(token: number): Promise<SerializedTerminalSnapshot | null> {
-    return this.drainThen(() =>
-      this.historyMarks.read(this.headlessTerminal, this.serializeAddon, token)
-    );
+    return new Promise((resolve) => {
+      const settle = (value: SerializedTerminalSnapshot | null): void => {
+        if (this.pendingHistoryReads.delete(settle)) resolve(value);
+      };
+      this.pendingHistoryReads.add(settle);
+      void this.drainThen(() =>
+        this.historyMarks.read(this.headlessTerminal, this.serializeAddon, token)
+      ).then(settle, () => settle(null));
+    });
   }
 
   private readContinuation(): SnapshotContinuation {
@@ -555,6 +563,7 @@ export class AnalysisSession {
     this.replyParity?.dispose();
     this.replyParity = null;
     this.historyMarks.release();
+    for (const settle of [...this.pendingHistoryReads]) settle(null);
     this.viewportSnapshotCache.detach();
     if (this.headlessTerminal) {
       try {

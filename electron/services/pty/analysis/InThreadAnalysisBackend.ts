@@ -159,6 +159,8 @@ export class InThreadAnalysisBackend implements AnalysisBackend {
   private _restoreBannerEnd: IMarker | null = null;
   private readonly parserTail = new PartialEscapeTracker();
   private readonly historyMarks = new HistoryMarks();
+  // A cleared mirror queue never calls a pending flush back.
+  private readonly pendingHistoryReads = new Set<(value: null) => void>();
   /** Created by the first submission capture (#16210); a terminal never sent to pays nothing. */
   private submissionCaptures: SubmissionCaptureHost | undefined;
   private capturePublish: SubmissionCapturePublish | undefined;
@@ -512,8 +514,12 @@ export class InThreadAnalysisBackend implements AnalysisBackend {
       return Promise.resolve(null);
     }
     return new Promise((resolve) => {
+      const settle = (value: SerializedTerminalSnapshot | null): void => {
+        if (this.pendingHistoryReads.delete(settle)) resolve(value);
+      };
+      this.pendingHistoryReads.add(settle);
       headlessMirrorScheduler.flush(this.id, headless, () => {
-        resolve(
+        settle(
           this.historyMarks.read(
             terminal.headlessTerminal === headless ? headless : null,
             terminal.serializeAddon ?? null,
@@ -623,6 +629,7 @@ export class InThreadAnalysisBackend implements AnalysisBackend {
     this.agentOutputTemperature.reset();
     this.agentOutputContentSnapshot = undefined;
     this.historyMarks.release();
+    for (const settle of [...this.pendingHistoryReads]) settle(null);
     this.viewportSnapshotCache.detach();
     // The owner normally stops the monitor first, but the parser hook must not
     // outlive the mirror either way.

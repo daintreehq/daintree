@@ -145,8 +145,8 @@ export class WorkerAnalysisBackend implements AnalysisBackend {
   // When the mirror last lost output, or was created: what it reports covers
   // only the stream since. Moved on by every loss; see `loseContinuity`.
   private continuousSince = Date.now();
-  // The continuity the latest history mark was taken under (#18366).
-  private historyMarkContinuity: number | undefined;
+  // The latest history mark and the continuity it was taken under (#18366).
+  private historyMarkContinuity: { token: number; since: number } | undefined;
   private viewportLines: string[] = [];
   private cursorLine: string | null = null;
   private bracketedPasteMode = false;
@@ -581,7 +581,9 @@ export class WorkerAnalysisBackend implements AnalysisBackend {
     );
     const snapshot = asSnapshot(result);
     if (!snapshot || (flushed && !this.continuityLost)) {
-      if (snapshot?.historyMark) this.historyMarkContinuity = since;
+      if (snapshot?.historyMark) {
+        this.historyMarkContinuity = { token: snapshot.historyMark.token, since };
+      }
       return snapshot;
     }
     // Held output the worker never received is missing from this snapshot,
@@ -592,13 +594,14 @@ export class WorkerAnalysisBackend implements AnalysisBackend {
 
   async serializeHistory(token: number): Promise<SerializedTerminalSnapshot | null> {
     if (this.inactive()) return null;
-    const since = this.historyMarkContinuity;
+    const mark = this.historyMarkContinuity;
+    // A superseded token leaves the newer mark for the view that holds it.
+    if (mark?.token !== token) return null;
     this.historyMarkContinuity = undefined;
+    const since = mark.since;
     // A mirror that lost output since the mark could have moved the cut in a
     // way the view's pane never did.
-    if (since === undefined || since !== this.continuousSince || !this.flushHeldFeed()) {
-      return null;
-    }
+    if (since !== this.continuousSince || !this.flushHeldFeed()) return null;
     const history = asSnapshot(
       await this.pool.request(this.spec.terminalId, "serialize-history", { historyMark: token })
     );

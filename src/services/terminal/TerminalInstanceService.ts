@@ -391,6 +391,7 @@ class TerminalInstanceService {
       readHistory: (id, token) => terminalClient.getSerializedState(id, { historyMark: token }),
       createParser: createHistoryParser,
       isViewCached: isProjectViewCached,
+      followOutput: (id) => this.resumeAutoScroll(id),
     });
 
     this.writeController = new TerminalWriteController({
@@ -1534,9 +1535,9 @@ class TerminalInstanceService {
   noteHiddenOutputSkipped(id: string): void {
     const managed = this.instances.get(id);
     if (!managed) return;
-    // The repaint that follows resets the pane; history read for the old
-    // screen no longer has a place in it.
-    this.historyBackfill.cancel(managed);
+    // History read for the old screen no longer has a place behind the next
+    // one, and its blank rows must not wait on that repaint succeeding.
+    this.historyBackfill.release(managed);
     this.hiddenSkipRepaints.set(id, 0);
     if (!isProjectViewCached()) this.repaintHiddenSkips();
   }
@@ -1588,7 +1589,11 @@ class TerminalInstanceService {
           historyOwed.delete(id);
           // A fresh notice re-marked it: the next pass repaints it whole.
           if (this.hiddenSkipRepaints.has(id) || this.instances.get(id) !== managed) continue;
-          if (this.workerIngestController.getIngest(id)?.shouldDivert()) continue;
+          if (this.workerIngestController.getIngest(id)?.shouldDivert()) {
+            // The worker seeds from this buffer: no blank rows in it.
+            this.historyBackfill.release(managed);
+            continue;
+          }
           if (managed.historyBackfill) {
             const backfill = await this.historyBackfill.run(id, managed);
             if (backfill === "filled") continue;

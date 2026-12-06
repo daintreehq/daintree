@@ -119,6 +119,12 @@ export interface SerializedTerminalSnapshot extends TerminalGeometry {
   historyLines?: number;
   /** On a `historyMark` read: the oldest row continues a row the host no longer holds. */
   historyWrapped?: true;
+  /**
+   * On a `historyMark` read: the offset in the renderer-bound output stream
+   * the rows were read at. Rows the host lost by then (a full ring, a
+   * scrollback clear) a view loses too once it has parsed that far.
+   */
+  historyThrough?: number;
 }
 
 /**

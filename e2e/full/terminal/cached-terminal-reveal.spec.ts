@@ -558,70 +558,77 @@ test.describe("cached terminal reveal", () => {
       }
     });
 
-    test(`${subject.name}: history fills in behind the screen while the pane stays live`, async () => {
-      test.skip(subject.delivery !== "skipped", "only a skipped pane repaints its screen first");
-      const { panel, panelId } = await openSubjectTerminal();
-      let fixture: RevealFixture | null = null;
-      let restoreWrites: (() => Promise<number>) | null = null;
-      try {
-        fixture = await RevealFixture.launch(subjectPage, panelId);
-        await subject.verify(panelId);
-        const { cols } = startGeometry(fixture);
+    // Only a skipped pane repaints its screen first.
+    if (subject.delivery === "skipped") {
+      test(`${subject.name}: history fills in behind the screen while the pane stays live`, async () => {
+        const { panel, panelId } = await openSubjectTerminal();
+        let fixture: RevealFixture | null = null;
+        let restoreWrites: (() => Promise<number>) | null = null;
+        try {
+          fixture = await RevealFixture.launch(subjectPage, panelId);
+          await subject.verify(panelId);
+          const { cols } = startGeometry(fixture);
 
-        await writeVisibleAndCompare(fixture, numberedLines(1, 40, cols), "visible baseline");
-        await hideSubject(subject);
-        let next = 41;
-        for (let batch = 0; batch < 10; batch++) {
-          await writeHidden(subject, fixture, numberedLines(next, 60, cols), {
-            absent: `line ${String(next).padStart(4, "0")}`,
-          });
-          next += 60;
+          await writeVisibleAndCompare(fixture, numberedLines(1, 40, cols), "visible baseline");
+          await hideSubject(subject);
+          let next = 41;
+          for (let batch = 0; batch < 10; batch++) {
+            await writeHidden(subject, fixture, numberedLines(next, 60, cols), {
+              absent: `line ${String(next).padStart(4, "0")}`,
+            });
+            next += 60;
+          }
+          await expectRevealPath(subject, fixture);
+          restoreWrites = await countRestoreWrites(panelId);
+          await revealSubject();
+
+          // Output and typing straight after the reveal, while the history may
+          // still be filling in behind the screen: neither waits for it.
+          const live = await fixture.write(numberedLines(next, 5, cols));
+          next += 5;
+          await fixture.waitForSubjectSeq(live);
+          await fixture.setEcho(true);
+          await panel.locator(".xterm-helper-textarea").focus();
+          await subjectPage.keyboard.type("nonce9b1d", { delay: 15 });
+          await expect
+            .poll(() => fixture!.stdin(), {
+              timeout: T_MEDIUM,
+              message: "program received the nonce",
+            })
+            .toContain("nonce9b1d");
+
+          await expect
+            .poll(() => fixture!.output().toString("latin1"), {
+              timeout: T_MEDIUM,
+              message: "program echoed the nonce",
+            })
+            .toContain("nonce9b1d");
+
+          await fixture.waitForRepaintIdle();
+          // A marker behind the echo, so the comparison sees the echo painted.
+          await writeVisibleAndCompare(fixture, "", "history filled in behind live output");
+          const writes = await restoreWrites();
+          restoreWrites = null;
+          expect(
+            writes,
+            "the screen was restored once and its history filled in, not restored"
+          ).toBe(1);
+          // Two rows, in case the ring left the oldest one mid-way through a wrapped line.
+          expect(await copyOldestRows(panelId, 2), "the oldest rows copy as text").toMatch(
+            /line \d{4} | end/
+          );
+
+          await writeVisibleAndCompare(
+            fixture,
+            numberedLines(next, 5, cols),
+            "live after the fill"
+          );
+        } finally {
+          await restoreWrites?.().catch(() => undefined);
+          await closeSubjectTerminal(fixture, panelId);
         }
-        await expectRevealPath(subject, fixture);
-        restoreWrites = await countRestoreWrites(panelId);
-        await revealSubject();
-
-        // Output and typing straight after the reveal, while the history may
-        // still be filling in behind the screen: neither waits for it.
-        const live = await fixture.write(numberedLines(next, 5, cols));
-        next += 5;
-        await fixture.waitForSubjectSeq(live);
-        await fixture.setEcho(true);
-        await panel.locator(".xterm-helper-textarea").focus();
-        await subjectPage.keyboard.type("nonce9b1d", { delay: 15 });
-        await expect
-          .poll(() => fixture!.stdin(), {
-            timeout: T_MEDIUM,
-            message: "program received the nonce",
-          })
-          .toContain("nonce9b1d");
-
-        await expect
-          .poll(() => fixture!.output().toString("latin1"), {
-            timeout: T_MEDIUM,
-            message: "program echoed the nonce",
-          })
-          .toContain("nonce9b1d");
-
-        await fixture.waitForRepaintIdle();
-        // A marker behind the echo, so the comparison sees the echo painted.
-        await writeVisibleAndCompare(fixture, "", "history filled in behind live output");
-        const writes = await restoreWrites();
-        restoreWrites = null;
-        expect(writes, "the screen was restored once and its history filled in, not restored").toBe(
-          1
-        );
-        // Two rows, in case the ring left the oldest one mid-way through a wrapped line.
-        expect(await copyOldestRows(panelId, 2), "the oldest rows copy as text").toMatch(
-          /line \d{4} | end/
-        );
-
-        await writeVisibleAndCompare(fixture, numberedLines(next, 5, cols), "live after the fill");
-      } finally {
-        await restoreWrites?.().catch(() => undefined);
-        await closeSubjectTerminal(fixture, panelId);
-      }
-    });
+      });
+    }
 
     test(`${subject.name}: an Ink-style composer and an alternate-screen TUI repaint exactly`, async () => {
       const { panel, panelId } = await openSubjectTerminal();

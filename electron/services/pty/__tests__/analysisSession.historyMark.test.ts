@@ -27,6 +27,26 @@ function feed(session: AnalysisSession, data: string): void {
   session.feedChunk(data, { agentLive: false });
 }
 
+interface MirrorLines {
+  splice(start: number, deleteCount: number, ...items: unknown[]): void;
+}
+
+/** The mirror's normal buffer, to move rows the way no escape sequence can. */
+function mirrorNormal(session: AnalysisSession): {
+  lines: MirrorLines;
+  getBlankLine(attr: undefined): unknown;
+} {
+  return (
+    session as unknown as {
+      headlessTerminal: {
+        _core: {
+          buffers: { normal: { lines: MirrorLines; getBlankLine(attr: undefined): unknown } };
+        };
+      };
+    }
+  ).headlessTerminal._core.buffers.normal;
+}
+
 function numbered(from: number, to: number): string {
   let text = "";
   for (let i = from; i < to; i++) text += `row ${i}\r\n`;
@@ -57,6 +77,7 @@ describe("AnalysisSession history marks (#18366)", () => {
     const screen = await session.serialize({ tailRows: 0, markHistory: true });
     // 30 rows and the empty one the cursor sits on: 27 above a 4-row screen.
     expect(screen?.historyMark).toMatchObject({ lines: 27 });
+    expect(screen?.historyMark?.seamWrapped).toBeUndefined();
     expect(screen?.data).toContain("row 29");
     expect(screen?.data).not.toContain("row 26");
 
@@ -65,6 +86,9 @@ describe("AnalysisSession history marks (#18366)", () => {
     const history = await session.serializeHistory(screen!.historyMark!.token);
     expect(history?.historyLines).toBe(27);
     expect(history?.continuation).toBeUndefined();
+    expect(history?.historyWrapped).toBeUndefined();
+    // Nothing from the screen the view already holds.
+    expect(history?.data).not.toContain("row 27");
     const rows = await parseRows(history!.data, history!.cols, history!.rows, 27);
     expect(rows[0]).toBe("row 0");
     expect(rows[26]).toBe("row 26");
@@ -110,14 +134,39 @@ describe("AnalysisSession history marks (#18366)", () => {
     expect(await session.serializeHistory(screen!.historyMark!.token)).toBeNull();
   });
 
-  it("gives the mark up when a row is inserted above the marked one", async () => {
+  it("gives the mark up when a resize goes away and comes back", async () => {
     const session = makeSession();
     feed(session, numbered(0, 10));
     const screen = await session.serialize({ tailRows: 0, markHistory: true });
-    // Insert-line at the screen's top row pushes the marked row down.
-    feed(session, "\x1b[1;1H\x1b[L");
+    session.resize(8, 4);
+    session.resize(20, 4);
     expect(await session.serializeHistory(screen!.historyMark!.token)).toBeNull();
   });
+
+  it("keeps the mark through lines inserted, deleted and erased on the screen", async () => {
+    const session = makeSession();
+    feed(session, numbered(0, 10));
+    const screen = await session.serialize({ tailRows: 0, markHistory: true });
+    // Insert and delete at the screen's top row, then clear the screen.
+    feed(session, "\x1b[1;1H\x1b[L\x1b[M\x1b[2J\x1b[1J");
+    const history = await session.serializeHistory(screen!.historyMark!.token);
+    expect(history?.historyLines).toBe(screen!.historyMark!.lines);
+    const rows = await parseRows(history!.data, history!.cols, history!.rows, 7);
+    expect(rows[0]).toBe("row 0");
+    expect(rows[6]).toBe("row 6");
+  });
+
+  for (const change of ["inserted", "deleted"] as const) {
+    it(`gives the mark up when a row is ${change} at or above it`, async () => {
+      const session = makeSession();
+      feed(session, numbered(0, 10));
+      const screen = await session.serialize({ tailRows: 0, markHistory: true });
+      const normal = mirrorNormal(session);
+      if (change === "inserted") normal.lines.splice(0, 0, normal.getBlankLine(undefined));
+      else normal.lines.splice(0, 1);
+      expect(await session.serializeHistory(screen!.historyMark!.token)).toBeNull();
+    });
+  }
 
   it("reads no rows once a scrollback clear dropped them", async () => {
     const session = makeSession();
@@ -159,6 +208,13 @@ describe("AnalysisSession history marks (#18366)", () => {
     expect(rows[14]).toBe("row 26");
   });
 
+  it("says when the screen's first row continues the newest history row", async () => {
+    const session = makeSession(4, 2);
+    feed(session, "aaaabbbbcc");
+    const screen = await session.serialize({ tailRows: 0, markHistory: true });
+    expect(screen?.historyMark).toMatchObject({ lines: 1, seamWrapped: true });
+  });
+
   it("says when the oldest row it holds continues a row the ring evicted", async () => {
     const session = makeSession(4, 2, 2);
     feed(session, "aaaabbbbccccddddeeee");
@@ -177,6 +233,26 @@ describe("AnalysisSession history marks (#18366)", () => {
     expect(history?.historyLines).toBe(7);
     expect(history?.data).not.toContain("menu");
     expect(history?.data).not.toContain("\x1b[?1049h");
+  });
+
+  it("carries no terminal modes, which the view's own screen already set", async () => {
+    const session = makeSession();
+    feed(session, "\x1b[?2004h\x1b[?1h" + numbered(0, 10));
+    const screen = await session.serialize({ tailRows: 0, markHistory: true });
+    const history = await session.serializeHistory(screen!.historyMark!.token);
+    expect(history?.data).toContain("row 0");
+    expect(history?.data).not.toContain("\x1b[?2004h");
+    expect(history?.data).not.toContain("\x1b[?1h");
+  });
+
+  it("answers a read still waiting on the mirror when the session is freed", async () => {
+    const session = makeSession();
+    feed(session, numbered(0, 10));
+    const screen = await session.serialize({ tailRows: 0, markHistory: true });
+    feed(session, numbered(10, 400));
+    const reading = session.serializeHistory(screen!.historyMark!.token);
+    session.free();
+    await expect(reading).resolves.toBeNull();
   });
 
   it("lets an unread mark expire, and frees it with the session", async () => {
