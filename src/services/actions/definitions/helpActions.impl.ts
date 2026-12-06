@@ -33,6 +33,7 @@ import { extractHelpSessionErrorCode } from "@/utils/clientHelpSessionError";
 import { getDefaultAgentId } from "@/lib/resolveAgentId";
 import { loadCustomLaunchFlags } from "@/lib/assistantLaunchFlags";
 import { ensureHelpPanelRuntime } from "@/lib/helpPanelRuntimeGate";
+import { openKeptConversations } from "@/store/keptConversationsDialogStore";
 import { claimedHelpLaneKeys } from "@/lib/helpLaneClaims";
 import { requestTour } from "@/components/Tour/tourRequests";
 import { readTourStatus, tourCandidates } from "@/components/Tour/tourStatus";
@@ -555,6 +556,11 @@ async function startHelpSessionWithAgent(
                   "The other assistant slots hold conversations that past sessions can't bring back. Close a session to start another.",
                 priority: "high",
                 context: { eventKind: "uiFeedback" },
+                // The slots without a tab are otherwise out of reach (#18358).
+                action: {
+                  label: "Manage kept conversations",
+                  onClick: () => openKeptConversations(workspace.id),
+                },
               }
             : {
                 type: "warning",

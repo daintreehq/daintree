@@ -793,10 +793,11 @@ export class AssistantTerminalControl {
       `${agent} conversation, last recorded ${capturedAtLabel(kept.capturedAt)}.`,
       kept.agentSessionId === ""
         ? "No conversation id was recorded for it, so it can't be resumed from this slot."
-        : `Daintree stops keeping it in slot ${slot}; ${agent} keeps its own transcript.`,
+        : `Daintree stops keeping it for this session; ${agent} keeps its own transcript.`,
       "The slot is then free for a new session.",
     ];
-    return { kept, preview: { subject: `Assistant slot ${slot}`, lines } };
+    // Named as the person's panel numbers its sessions, from 1.
+    return { kept, preview: { subject: `Assistant session ${slot + 1}`, lines } };
   }
 
   /**

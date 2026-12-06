@@ -3804,6 +3804,9 @@ function buildElectronApi(): ElectronAPI {
       onGlobalAssistantChanged: (
         callback: (state: import("../shared/types/ipc/help.js").GlobalAssistantView) => void
       ) => _typedOn(CHANNELS.HELP_GLOBAL_ASSISTANT_CHANGED, callback),
+
+      onKeptConversationForgotten: (callback: (lane: { projectId: string; slot: number }) => void) =>
+        _typedOn(CHANNELS.HELP_KEPT_CONVERSATION_FORGOTTEN, callback),
     },
 
     perf: {

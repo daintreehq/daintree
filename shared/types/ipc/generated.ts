@@ -2599,6 +2599,16 @@ export interface GeneratedIpcInvokeMap {
     ];
     result: void;
   };
+  "help:forget-kept-conversation": {
+    args: [
+      projectId: string,
+      rawSlot: number,
+      expected: { agentId: string; agentSessionId: string; capturedAt: number; revision: number },
+    ];
+    result:
+      | { status: "forgotten" }
+      | { status: "refused"; reason: "running" | "busy" | "none" | "changed" };
+  };
   "help:get-folder-path": {
     args: [];
     result: string | null;
@@ -2691,6 +2701,10 @@ export interface GeneratedIpcInvokeMap {
   "help:global-assistant-state": {
     args: [slot?: number | undefined];
     result: import("./help.js").GlobalAssistantView;
+  };
+  "help:list-kept-conversations": {
+    args: [projectId: string];
+    result: import("../../../electron/ipc/handlers/help.js").KeptConversationRow[];
   };
   "help:list-past-sessions": {
     args: [projectId: string, options?: { listing?: boolean | undefined } | undefined];

@@ -2879,6 +2879,24 @@ export class HelpSessionService {
     return this.laneRevisionBySlotKey.get(assistantSlotKey(projectId, slot)) ?? 0;
   }
 
+  /**
+   * The project's stopped lanes keeping a conversation (#18358), for the person
+   * to look over: no assistant runs or is starting in any of them. `busy` is a
+   * lane being resumed or captured, which a forget refuses until it settles.
+   */
+  listStoppedKeptLanes(projectId: string): Array<KeptLane & { busy: boolean }> {
+    return this.listKeptLanes(projectId)
+      .filter((lane) => !this.laneOccupant(projectId, lane.slot))
+      .map((lane) => {
+        const slotKey = assistantSlotKey(projectId, lane.slot);
+        const busy =
+          this.claimsBySlotKey.has(slotKey) ||
+          this.resumingSlotKeys.has(slotKey) ||
+          this.pendingCapturesBySlotKey.has(slotKey);
+        return { ...lane, busy };
+      });
+  }
+
   /** Whether a lane keeps a conversation, or a view has claimed it to resume, so a start mustn't take it. */
   private laneKeepsConversation(slotKey: string): boolean {
     return this.pendingHibernationStore?.get(slotKey) != null || this.claimsBySlotKey.has(slotKey);

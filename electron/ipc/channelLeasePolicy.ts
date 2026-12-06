@@ -376,6 +376,9 @@ export const CHANNEL_LEASE_POLICY = {
   "help-assistant:set-settings": "free",
   "help:adopt-detached-session": "driver",
   "help:discard-conversation": "driver",
+  "help:list-kept-conversations": "free",
+  "help:forget-kept-conversation": "driver",
+  "help:kept-conversation-forgotten": "free",
   "help:get-keep-running": "free",
   "help:set-keep-running": "driver",
   "help:get-folder-path": "free",
@@ -1023,6 +1026,7 @@ export const CHANNEL_LEASE_TARGETS = {
   "git:unstage-hunks": CWD_FIELD,
   "help:adopt-detached-session": PROJECT_ARG,
   "help:discard-conversation": PROJECT_ARG,
+  "help:forget-kept-conversation": PROJECT_ARG,
   "help:set-keep-running": PROJECT_ARG,
   "help:provision-session": [
     { from: "project", at: [0, "projectId"] },

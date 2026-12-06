@@ -4239,6 +4239,25 @@ describe("HelpSessionService", () => {
           });
         });
 
+        it("lists a stopped lane for the person, marked busy while it is being resumed", async () => {
+          await keptLane();
+          expect(service.listStoppedKeptLanes("proj-1")).toEqual([
+            expect.objectContaining({ slot: 0, agentSessionId: "conv-1", busy: false }),
+          ]);
+
+          const claim = await service.claimLaneResume("proj-1", 0);
+          expect(claim.status).toBe("claimed");
+          expect(service.listStoppedKeptLanes("proj-1")).toEqual([
+            expect.objectContaining({ slot: 0, busy: true }),
+          ]);
+        });
+
+        it("never lists a lane an assistant runs in", async () => {
+          await launchLane("term-live", "conv-1");
+          expect(service.listKeptLanes("proj-1")).toHaveLength(1);
+          expect(service.listStoppedKeptLanes("proj-1")).toEqual([]);
+        });
+
         it("has nothing to forget in a lane that keeps nothing", async () => {
           await expect(service.forgetKeptLane("proj-1", 2)).resolves.toEqual({
             status: "refused",

@@ -237,6 +237,15 @@ export function HelpPanel({
   useEffect(() => {
     if (!isVisible) setHasDomFocus(false);
   }, [isVisible]);
+  // A kept conversation let go of anywhere (#18358) goes from this view's mirror
+  // too, or the mirror would keep counting its session as taken.
+  useEffect(
+    () =>
+      window.electron?.help?.onKeptConversationForgotten?.(({ projectId, slot }) =>
+        useHelpPanelStore.getState().clearHibernateSession(projectId, slot)
+      ),
+    []
+  );
   const [showEndSessionConfirm, setShowEndSessionConfirm] = useState(false);
   const [showAgentSwitchConfirm, setShowAgentSwitchConfirm] = useState(false);
   // The switch request the effect last acted on, so one Settings pick drives at

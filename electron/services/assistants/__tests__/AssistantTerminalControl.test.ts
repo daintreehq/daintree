@@ -274,7 +274,7 @@ describe("AssistantTerminalControl (#13496)", () => {
       const { kept: read, preview } = control.keptSlotToForget(LOCAL, { slot: 4 });
 
       expect(read).toBe(keptCodex);
-      expect(preview.subject).toBe("Assistant slot 4");
+      expect(preview.subject).toBe("Assistant session 5");
       expect(preview.lines.join("\n")).toContain("Codex");
       expect(preview.lines.join("\n")).toContain("2026");
       expect(preview.lines.join("\n")).toContain("No conversation id was recorded");

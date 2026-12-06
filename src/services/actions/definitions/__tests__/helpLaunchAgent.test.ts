@@ -126,6 +126,7 @@ import {
 import { useHelpPanelStore } from "@/store/helpPanelStore";
 import { useGlobalAssistantReplaceConfirmStore } from "@/store/globalAssistantReplaceConfirmStore";
 import { useGlobalAssistantResumeConfirmStore } from "@/store/globalAssistantResumeConfirmStore";
+import { useKeptConversationsDialogStore } from "@/store/keptConversationsDialogStore";
 import { usePluginRuntimeStore } from "@/store/pluginRuntimeStore";
 import { claimedHelpLaneKeys } from "@/lib/helpLaneClaims";
 import { ASSISTANT_SLOTS } from "@shared/config/assistantSlots";
@@ -1958,6 +1959,13 @@ describe("help.newSessionWithAgent (#13442)", () => {
     expect(mockNotify).toHaveBeenCalledWith(
       expect.objectContaining({ title: "No room for another session" })
     );
+    // The slots without a tab are reachable from the warning itself (#18358).
+    const { action } = mockNotify.mock.calls.at(-1)![0] as {
+      action: { label: string; onClick: () => void };
+    };
+    expect(action.label).toBe("Manage kept conversations");
+    action.onClick();
+    expect(useKeptConversationsDialogStore.getState().projectId).toBe(PROJECT.id);
   });
 
   it("never starts an agent that can't resume over a kept conversation, which it would leave attached", async () => {
