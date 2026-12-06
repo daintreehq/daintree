@@ -469,8 +469,9 @@ describe("host mirror reply parity with the renderer (#18364)", () => {
     ]);
   });
 
-  // The renderer answers a chunked kitty upload at its last chunk; the host
-  // leaves that one reply to it and answers everything around it alike.
+  // From an upload's first chunk until a reset, the renderer may count any
+  // kitty command with data as part of an upload, so the host leaves those
+  // replies to it and answers everything else alike.
   const startUpload = (id: number, action = "q"): string =>
     `${ESC}_Gi=${id},a=${action},m=1,f=24,s=1,v=1;AA${ST}`;
   const wholeQuery = (id: number): string => `${ESC}_Gi=${id},a=q,f=24,s=1,v=1;AAAA${ST}`;
@@ -490,7 +491,7 @@ describe("host mirror reply parity with the renderer (#18364)", () => {
         `${ESC}_Gm=0;AA${ST}`,
         `${ESC}_Gi=7,a=q${ST}`,
       ],
-      [ok(5)],
+      [ok(6), ok(6), ok(5)],
     ],
     [
       "two uploads at once",
@@ -505,10 +506,14 @@ describe("host mirror reply parity with the renderer (#18364)", () => {
     ],
     [
       "a last chunk without an id, then the same id again",
-      [startUpload(5, "t"), `${ESC}_Gm=0;AA${ST}`, wholeQuery(5)],
+      [startUpload(5, "t"), `${ESC}_Gm=0;AA${ST}`, wholeQuery(5), `${ESC}_Gi=7,a=q${ST}`],
+      [ok(5), ok(5)],
+    ],
+    [
+      "an empty first chunk",
+      [`${ESC}_Gi=5,a=q,m=1;${ST}`, wholeQuery(5), `${ESC}_Gi=7,a=q${ST}`],
       [ok(5)],
     ],
-    ["an empty first chunk", [`${ESC}_Gi=5,a=q,m=1;${ST}`, wholeQuery(5)], []],
     ["an upload cut short by RIS", [startUpload(5), `${ESC}c`, wholeQuery(5)], []],
     ["an upload cut short by DECSTR", [startUpload(5), `${ESC}[!p`, wholeQuery(5)], []],
     [
@@ -533,6 +538,13 @@ describe("host mirror reply parity with the renderer (#18364)", () => {
       [],
     ],
     [
+      // With data a delete may count against the upload it names and drop
+      // that one instead of running.
+      "an upload followed by a delete-all with data",
+      [startUpload(5), `${ESC}_Ga=d,d=a;AAAA${ST}`, wholeQuery(6), `${ESC}_Gi=7,a=q${ST}`],
+      [ok(6)],
+    ],
+    [
       // The renderer's decoder may reject such an upload at a point the host
       // cannot see, so the host leaves commands with data alone until a reset.
       "an upload the decoder rejects",
@@ -548,18 +560,34 @@ describe("host mirror reply parity with the renderer (#18364)", () => {
     ],
     [
       "an upload without an id",
-      [`${ESC}_Ga=t,m=1;AAAA${ST}`, `${ESC}_Gm=0;AAAA${ST}`, `${ESC}_Gi=7,a=t;AAAA${ST}`],
-      [],
+      [
+        `${ESC}_Ga=t,m=1;AAAA${ST}`,
+        `${ESC}_Gm=0;AAAA${ST}`,
+        `${ESC}_Gi=7,a=t;AAAA${ST}`,
+        `${ESC}_Gi=8,a=q${ST}`,
+      ],
+      [ok(7)],
     ],
   ];
 
   it.each(CHUNKED_UPLOADS)(
-    "leaves only the reply to a chunked kitty upload to the renderer: %s",
+    "leaves kitty commands with data after an upload begins to the renderer: %s",
     async (_name, steps, rendererOnly) => {
       const { renderer } = await expectParity(steps, { rendererOnly });
       expect(renderer.length).toBeGreaterThan(rendererOnly.length);
     }
   );
+
+  it("follows an upload whose one chunk runs past xterm's 10 MB string limit", async () => {
+    // The image addon reads such a chunk in parts and keeps the upload, so the
+    // next command for that id is its last chunk and answers quietly.
+    const { renderer } = await expectParity([
+      `${ESC}_Gi=5,a=t,m=1,q=1;${"A".repeat(10_000_004)}${ST}`,
+      `${ESC}_Gi=5,a=T,t=f;AAAA${ST}`,
+      `${ESC}_Gi=7,a=q${ST}`,
+    ]);
+    expect(renderer).toEqual([ok(7)]);
+  }, 60_000);
 });
 
 describe("the plain-terminal responder alongside the candidates (#18185)", () => {
