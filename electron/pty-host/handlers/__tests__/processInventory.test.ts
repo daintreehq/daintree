@@ -229,8 +229,12 @@ const origin = {
   spawnedAt: 10,
 };
 
-function survivor(pid: number, startTime = `start-${pid}`): ClosedLineageSurvivor {
-  return { pid, startTime, rootPid: 100, origin, closedAtMs: 5_000 };
+function survivor(
+  pid: number,
+  startTime = `start-${pid}`,
+  exiting = false
+): ClosedLineageSurvivor {
+  return { pid, startTime, rootPid: 100, origin, closedAtMs: 5_000, exiting };
 }
 
 function makeClosedCtx(
@@ -238,6 +242,7 @@ function makeClosedCtx(
   procs: Record<number, { comm: string; memoryKb: number; cpuPercent: number }> = {}
 ) {
   const getClosedSurvivors = vi.fn((_graceMs?: number) => survivors ?? []);
+  const noteExitStates = vi.fn();
   const ctx = {
     ptyManager: { getAll: () => [], isInTrash: () => false, getTerminal: () => undefined },
     processTreeCache: {
@@ -246,9 +251,9 @@ function makeClosedCtx(
       getLastError: () => null,
       getLastRefreshTime: () => 1_000,
     },
-    lineageLedger: survivors === null ? undefined : { getClosedSurvivors },
+    lineageLedger: survivors === null ? undefined : { getClosedSurvivors, noteExitStates },
   } as unknown as HostContext;
-  return { ctx, getClosedSurvivors };
+  return { ctx, getClosedSurvivors, noteExitStates };
 }
 
 describe("closed-terminal processes in the host inventory (#13174)", () => {
@@ -290,13 +295,27 @@ describe("closed-terminal processes in the host inventory (#13174)", () => {
     expect(buildProcessInventory(makeClosedCtx(null).ctx, []).closedTerminalProcesses).toEqual([]);
   });
 
+  it("marks a survivor seen exiting, keeping its memory", () => {
+    const { ctx } = makeClosedCtx([survivor(14246, "start-14246", true), survivor(201)], {
+      14246: { comm: "node", memoryKb: 4_700_000, cpuPercent: 0 },
+    });
+
+    const [exiting, running] = listClosedTerminalProcesses(ctx);
+    expect(exiting).toEqual(
+      expect.objectContaining({ pid: 14246, exiting: true, memoryKb: 4_700_000 })
+    );
+    expect(running).not.toHaveProperty("exiting");
+  });
+
   it("signals only identities the ledger holds, matched on pid and start time", async () => {
     mockReap.mockResolvedValue({
       survivors: [],
       found: 1,
       ended: 1,
       stillRunning: 0,
+      exiting: 0,
       unchecked: 0,
+      exitingEntries: [],
     });
     const { ctx, getClosedSurvivors } = makeClosedCtx([survivor(201), survivor(202)]);
 
@@ -314,7 +333,7 @@ describe("closed-terminal processes in the host inventory (#13174)", () => {
     expect(getClosedSurvivors).toHaveBeenCalledWith(0);
     expect(mockReap).toHaveBeenCalledTimes(1);
     expect(mockReap.mock.calls[0][0]).toEqual([{ pid: 201, startTime: "start-201", rootPid: 100 }]);
-    expect(result).toEqual({ ended: 1, stillRunning: 0, unchecked: 0, notTracked: 2 });
+    expect(result).toEqual({ ended: 1, stillRunning: 0, exiting: 0, unchecked: 0, notTracked: 2 });
   });
 
   it("signals nothing when no target is owned", async () => {
@@ -323,7 +342,7 @@ describe("closed-terminal processes in the host inventory (#13174)", () => {
     const result = await killClosedTerminalProcesses(ctx, [{ pid: 999, startTime: "x" }]);
 
     expect(mockReap).not.toHaveBeenCalled();
-    expect(result).toEqual({ ended: 0, stillRunning: 0, unchecked: 0, notTracked: 1 });
+    expect(result).toEqual({ ended: 0, stillRunning: 0, exiting: 0, unchecked: 0, notTracked: 1 });
   });
 
   it("counts a target already gone at the first probe as ended, and passes through what it couldn't check", async () => {
@@ -332,7 +351,9 @@ describe("closed-terminal processes in the host inventory (#13174)", () => {
       found: 1,
       ended: 0,
       stillRunning: 1,
+      exiting: 0,
       unchecked: 1,
+      exitingEntries: [],
     });
     const { ctx } = makeClosedCtx([survivor(201), survivor(202), survivor(203)]);
 
@@ -342,6 +363,30 @@ describe("closed-terminal processes in the host inventory (#13174)", () => {
       { pid: 203, startTime: "start-203" },
     ]);
 
-    expect(result).toEqual({ ended: 1, stillRunning: 1, unchecked: 1, notTracked: 0 });
+    expect(result).toEqual({ ended: 1, stillRunning: 1, exiting: 0, unchecked: 1, notTracked: 0 });
+  });
+
+  it("reports a target found exiting as exiting, not as surviving the kill, and records it", async () => {
+    const stuck = { pid: 14246, startTime: "start-14246", rootPid: 100 };
+    mockReap.mockResolvedValue({
+      survivors: [stuck],
+      found: 2,
+      ended: 1,
+      stillRunning: 0,
+      exiting: 1,
+      unchecked: 0,
+      exitingEntries: [stuck],
+    });
+    const { ctx, noteExitStates } = makeClosedCtx([survivor(14246), survivor(201)]);
+
+    const result = await killClosedTerminalProcesses(ctx, [
+      { pid: 14246, startTime: "start-14246" },
+      { pid: 201, startTime: "start-201" },
+    ]);
+
+    expect(result).toEqual({ ended: 1, stillRunning: 0, exiting: 1, unchecked: 0, notTracked: 0 });
+    expect(noteExitStates).toHaveBeenCalledWith([
+      { pid: 14246, startTime: "start-14246", exitState: "exiting" },
+    ]);
   });
 });
