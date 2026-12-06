@@ -121,7 +121,8 @@ type ViewCacheTestService = {
     fetchAndRestore: (id: string, options?: FetchAndRestoreOptions) => Promise<boolean>;
     repaintScreen: (
       id: string,
-      onParsed?: (snapshot: SerializedTerminalSnapshot) => void
+      onParsed?: (snapshot: SerializedTerminalSnapshot) => void,
+      onReset?: () => void
     ) => Promise<ScreenRepaintOutcome>;
   };
   historyBackfill: {
@@ -1497,43 +1498,113 @@ describe("TerminalInstanceService history released while its view is cached (#18
     expect(screens.map((screen) => screen.id)).toEqual(["a"]);
   });
 
-  it("writes the exit marker back over the reset of a screen repaint", async () => {
+  function noteExit(line: string): void {
+    (
+      service.historyRelease as unknown as { noteExit: (id: string, line: string) => void }
+    ).noteExit("a", line);
+  }
+
+  it("writes the exit marker back over the reset of a later screen repaint", async () => {
     const managed = makeReleasable();
     managed.terminal.write = vi.fn() as unknown as ManagedTerminal["terminal"]["write"];
     const exitLine = "\r\n[Process exited with code 1]\r\n";
-    releaseWhileCached(managed);
-    emit("active");
-    await settleMicrotasks();
-    const release = service.historyRelease as unknown as {
-      noteExit: (id: string, line: string) => void;
-    };
-    release.noteExit("a", exitLine);
     const markers = () =>
       vi.mocked(managed.terminal.write).mock.calls.filter(([data]) => data === exitLine).length;
+    service.instances.set("a", managed);
+    noteExit(exitLine);
     expect(markers()).toBe(1);
 
+    service.noteHiddenOutputSkipped("a");
+    await settleMicrotasks();
     screens[0]!.settle("complete");
     await settleMicrotasks();
     expect(markers()).toBe(2);
   });
 
-  it("leaves an exit marker written after the reset where it is", async () => {
-    const managed = makeReleasable();
-    managed.terminal.write = vi.fn() as unknown as ManagedTerminal["terminal"]["write"];
-    const exitLine = "\r\n[Process exited with code 0]\r\n";
+  it.each([
+    ["before", true],
+    ["after", false],
+  ])(
+    "holds the marker of an exit during a screen read, reset or not %s it, until the screen lands",
+    async (_label, resetFirst) => {
+      const managed = makeReleasable();
+      managed.terminal.write = vi.fn() as unknown as ManagedTerminal["terminal"]["write"];
+      const exitLine = "\r\n[Process exited with code 0]\r\n";
+      const markers = () =>
+        vi.mocked(managed.terminal.write).mock.calls.filter(([data]) => data === exitLine).length;
+      releaseWhileCached(managed);
+      emit("active");
+      await settleMicrotasks();
+      if (resetFirst) screens[0]!.reset();
+      noteExit(exitLine);
+      // Queued now, it could parse after the reset and land twice.
+      expect(markers()).toBe(0);
+
+      screens[0]!.settle("complete");
+      await settleMicrotasks();
+      expect(markers()).toBe(1);
+      expect(managed.screenRepaintPending).toBeUndefined();
+    }
+  );
+
+  it("holds the exit-time refill of a pane still released until its screen read lands", async () => {
+    const managed = makeReleasable({ isVisible: false });
     releaseWhileCached(managed);
+    service.noteHiddenOutputSkipped("a");
     emit("active");
     await settleMicrotasks();
-    screens[0]!.reset();
-    (
-      service.historyRelease as unknown as { noteExit: (id: string, line: string) => void }
-    ).noteExit("a", exitLine);
+    expect(managed.historyReleased).toBe(true);
+    const refill = vi
+      .spyOn(service.historyRelease as unknown as { refill: () => void }, "refill")
+      .mockImplementation(() => {});
+
+    noteExit("\r\n[Process exited with code 0]\r\n");
+    // The screen's reset would land on the refill's replay and fail it.
+    expect(refill).not.toHaveBeenCalled();
 
     screens[0]!.settle("complete");
     await settleMicrotasks();
-    expect(
-      vi.mocked(managed.terminal.write).mock.calls.filter(([data]) => data === exitLine)
-    ).toHaveLength(1);
+    expect(refill).toHaveBeenCalledExactlyOnceWith("a", managed);
+    expect(managed.cachedHistoryOwed).toBeUndefined();
+  });
+
+  it("holds a search past rows reserved at the floor until the full-capacity repaint", async () => {
+    const addon = {} as NonNullable<ManagedTerminal["searchAddon"]>;
+    const managed = makeReleasable({ isVisible: false, searchAddon: addon });
+    let fillFloor = (): void => {};
+    vi.mocked(service.historyBackfill.run).mockImplementationOnce(
+      (_id, owner) =>
+        new Promise((resolve) => {
+          fillFloor = () => {
+            owner.historyBackfill = undefined;
+            resolve("filled");
+          };
+        })
+    );
+    vi.spyOn(service.historyBackfill, "whenSettled").mockResolvedValue(undefined);
+    releaseWhileCached(managed);
+    service.noteHiddenOutputSkipped("a");
+    emit("active");
+    await settleMicrotasks();
+    screens[0]!.settle("history-owed");
+    await settleMicrotasks();
+    expect(managed.historyBackfill).toBeDefined();
+
+    // Shown while the floor-sized fill is still reading.
+    managed.isVisible = true;
+    service.historyRelease.sync("a");
+    let found: ManagedTerminal["searchAddon"] | undefined;
+    void service.ensureSearchAddon("a").then((result) => {
+      found = result;
+    });
+    fillFloor();
+    await settleMicrotasks();
+    expect(screens).toHaveLength(2);
+    expect(found).toBeUndefined();
+
+    screens[1]!.settle("complete");
+    await settleMicrotasks();
+    expect(found).toBe(addon);
   });
 
   it("holds a search until the attempt that started after the pane was shown", async () => {

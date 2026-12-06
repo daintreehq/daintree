@@ -129,6 +129,12 @@ export class TerminalHistoryReleaseController {
     this.cancel(managed);
     // The exit-time refill below reads the mirror while it is still there.
     managed.cachedHistoryOwed = undefined;
+    if (managed.screenRepaintPending) return;
+    this.finishExit(id, managed);
+  }
+
+  /** An exit's refill and marker, once any screen repaint it waited on landed. */
+  finishExit(id: string, managed: ManagedTerminal): void {
     if (managed.historyReleased) this.refill(id, managed);
     if (!managed.historyRefill) this.writeExitLine(managed);
   }

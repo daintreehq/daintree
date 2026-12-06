@@ -496,6 +496,10 @@ export interface ManagedTerminal {
   // Settles once a queued pane's screen has been repainted, so a search waits
   // for the rows reserved behind it rather than running over the floor.
   cachedHistoryScreen?: { settled: Promise<void>; settle: () => void };
+  // A skipped pane's screen repaint is reading its snapshot. The reset it ends
+  // with would replay over an exit's refill and marker, so an exit meanwhile
+  // holds both until the screen has landed.
+  screenRepaintPending?: boolean;
   // History rows reserved behind a skip repaint's screen, still to be filled
   // from the host mirror (#18366).
   historyBackfill?: HistoryBackfillJob;

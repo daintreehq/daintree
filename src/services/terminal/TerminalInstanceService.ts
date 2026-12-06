@@ -1824,25 +1824,31 @@ class TerminalInstanceService {
     // A pane still hidden is repainted at the floor and owed the rest.
     if (managed.cachedHistoryOwed === "queued") this.historyRelease.reclaimCapacity(managed);
     if (managed.isUserScrolledBack) return "history-owed";
+    const exitedBefore = managed.ptyExited === true;
     let overExitLine = false;
+    let outcome: ScreenRepaintOutcome = "failed";
+    managed.screenRepaintPending = true;
     try {
-      const outcome = await this.restoreController.repaintScreen(
+      outcome = await this.restoreController.repaintScreen(
         id,
         (snapshot) => this.historyBackfill.reserve(managed, snapshot),
         () => {
           overExitLine = managed.exitLineShown === true;
         }
       );
-      // The reset cleared an exit marker written before it; the session's
-      // last output has replayed by now, so the marker goes back after it.
-      if (overExitLine && outcome !== "failed" && this.instances.get(id) === managed) {
-        this.historyRelease.restoreExitLine(managed);
-      }
-      return outcome;
     } catch (error) {
       logWarn(`[TerminalInstanceService] ${id}: repaint after hidden-view skip threw`, { error });
-      return "failed";
+    } finally {
+      managed.screenRepaintPending = undefined;
     }
+    if (managed.ptyExited && this.instances.get(id) === managed) {
+      // An exit during the read held its refill and marker for the screen.
+      // One before it had its marker reset away: it goes back after the
+      // session's last output, which has replayed by now.
+      if (!exitedBefore) this.historyRelease.finishExit(id, managed);
+      else if (overExitLine && outcome !== "failed") this.historyRelease.restoreExitLine(managed);
+    }
+    return outcome;
   }
 
   private scheduleHiddenSkipRetry(): void {
@@ -2187,9 +2193,10 @@ class TerminalInstanceService {
     const managed = this.instances.get(id);
     if (!managed) return null;
     const cachedHistory = managed.cachedHistoryScreen;
-    if (cachedHistory && !managed.historyBackfill) {
-      // Released while cached and about to have rows reserved for its
-      // history (#18368); until then it holds only the floor.
+    if (cachedHistory) {
+      // Released while cached and waiting on the repaint that reserves rows
+      // for its whole history (#18368). Until then it holds only the floor,
+      // or rows an earlier repaint reserved at the floor.
       let timer: ReturnType<typeof setTimeout> | undefined;
       await Promise.race([
         cachedHistory.settled,
