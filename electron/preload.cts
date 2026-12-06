@@ -16,7 +16,11 @@ import { deserializeError } from "../shared/utils/ipcErrorSerialization.js";
 import type { AppErrorCode } from "../shared/types/appError.js";
 import type { PanelTitleMode } from "../shared/types/panel.js";
 import type { HostMemoryPauseSnapshot } from "../shared/types/pty-host.js";
-import type { TerminalExitContext, TerminalKillOptions } from "../shared/types/terminal.js";
+import type {
+  SerializeReadOptions,
+  TerminalExitContext,
+  TerminalKillOptions,
+} from "../shared/types/terminal.js";
 import type { RendererInputBlockingSnapshot } from "../shared/types/ipc/system.js";
 import type { DeploymentTarget } from "../shared/types/forge.js";
 import type {
@@ -1092,10 +1096,7 @@ function buildElectronApi(): ElectronAPI {
       replayHistory: (terminalId: string, maxLines?: number) =>
         _unwrappingInvoke(CHANNELS.TERMINAL_REPLAY_HISTORY, { terminalId, maxLines }),
 
-      getSerializedState: (
-        terminalId: string,
-        options?: { tailRows?: number; viewParsedThrough?: number | null }
-      ) =>
+      getSerializedState: (terminalId: string, options?: SerializeReadOptions) =>
         options === undefined
           ? _unwrappingInvoke(CHANNELS.TERMINAL_GET_SERIALIZED_STATE, terminalId)
           : _unwrappingInvoke(CHANNELS.TERMINAL_GET_SERIALIZED_STATE, terminalId, options),
