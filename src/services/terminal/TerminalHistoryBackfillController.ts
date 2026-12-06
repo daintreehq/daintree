@@ -135,6 +135,8 @@ export interface HistoryBackfillJob {
   rows: number;
   /** Something reflowed or moved the reserved rows. */
   displaced: boolean;
+  /** A line inserted or deleted at or above them, which can dispose their marker. */
+  edited: boolean;
   cancelled: boolean;
   /** The restore that reserved the rows; a newer one owns the pane. */
   restoreGeneration: number;
@@ -226,6 +228,7 @@ export class TerminalHistoryBackfillController {
       cols: terminal.cols,
       rows: terminal.rows,
       displaced: false,
+      edited: false,
       cancelled: false,
       restoreGeneration: managed.restoreGeneration,
       subscriptions: [],
@@ -248,7 +251,7 @@ export class TerminalHistoryBackfillController {
       if (job.reserved > 0) {
         // Before the marker, so they see its line before xterm moves it.
         const moved = (event: LineEvent): void => {
-          if (job.marker && event.index <= job.marker.line) job.displaced = true;
+          if (job.marker && event.index <= job.marker.line) job.displaced = job.edited = true;
         };
         job.subscriptions.push(
           normal.lines.onInsert(moved),
@@ -334,9 +337,9 @@ export class TerminalHistoryBackfillController {
     const history = await this.deps.readHistory(id, job.token).catch(() => null);
     const stopped = this.stopped(id, managed, job);
     if (stopped) return stopped;
-    // A reflow or a line edit that reached the reserved rows can dispose their
-    // marker too, and must not pass for a trim.
-    if (job.displaced || managed.terminal !== job.terminal) return "restore";
+    // A line edit that reached the reserved rows can dispose their marker too,
+    // and must not pass for a trim or a clear.
+    if (job.edited || managed.terminal !== job.terminal) return "restore";
     // Trimmed, cleared or reset away, as in a continuously fed pane, whatever
     // the host could still say about them.
     if (this.owed(job) === 0) return "filled";
@@ -376,7 +379,7 @@ export class TerminalHistoryBackfillController {
 
     const stoppedLate = this.stopped(id, managed, job);
     if (stoppedLate) return stoppedLate;
-    if (job.displaced || managed.terminal !== job.terminal) return "restore";
+    if (job.edited || managed.terminal !== job.terminal) return "restore";
     const owed = this.owed(job);
     if (owed === 0) return "filled";
     if (!this.placeable(managed, job)) return "restore";

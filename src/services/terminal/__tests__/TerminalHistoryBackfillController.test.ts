@@ -422,6 +422,21 @@ describe("TerminalHistoryBackfillController", () => {
     expect(normal.lines.length - normal.ybase).toBe(pane.rows);
   });
 
+  it("leaves nothing to fill after a local clear, even on a resized pane", async () => {
+    const { outcome, pane } = await runScenario({
+      cols: 8,
+      rows: 3,
+      before: lines(10, "e"),
+      meddle: (terminal) => {
+        terminal.resize(8, 5);
+        terminal.clear();
+      },
+    });
+    // A full restore would bring back the history the clear removed.
+    expect(outcome).toBe("filled");
+    expect(state(pane).rows.some((row) => /e\d/.test(row))).toBe(false);
+  });
+
   it("counts a showing search's matches again once the rows are filled", async () => {
     const updateMatches = vi.fn();
     const { outcome } = await runScenario({
