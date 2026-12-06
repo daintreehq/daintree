@@ -119,6 +119,7 @@ export function listClosedTerminalProcesses(ctx: HostContext): HostClosedTermina
       cpuPercent: proc ? proc.cpuPercent : null,
       origin: survivor.origin,
       closedAt: survivor.closedAtMs,
+      ...(survivor.exiting ? { exiting: true } : {}),
     });
   }
   return out;
@@ -140,6 +141,7 @@ export async function killClosedTerminalProcesses(
   const result: ClosedProcessKillResult = {
     ended: 0,
     stillRunning: 0,
+    exiting: 0,
     unchecked: 0,
     notTracked: 0,
   };
@@ -173,10 +175,18 @@ export async function killClosedTerminalProcesses(
     owned.map(({ pid, startTime, rootPid }) => ({ pid, startTime, rootPid })),
     { reason: "from closed terminals at the user's request", windowsTree: false }
   );
+  ledger.noteExitStates(
+    outcome.exitingEntries.map(({ pid, startTime }) => ({
+      pid,
+      startTime,
+      exitState: "exiting" as const,
+    }))
+  );
   // A target the first probe already found gone, or under another start time,
   // ended before we signalled it — the same observation as one that ended after.
-  result.ended = owned.length - outcome.stillRunning - outcome.unchecked;
+  result.ended = owned.length - outcome.stillRunning - outcome.exiting - outcome.unchecked;
   result.stillRunning = outcome.stillRunning;
+  result.exiting = outcome.exiting;
   result.unchecked = outcome.unchecked;
   return result;
 }

@@ -6,6 +6,7 @@ import {
   describeClosedMembers,
   describeClosedOrigin,
   describeClosedSummary,
+  describeExitingSummary,
   groupClosedProcesses,
   describeMembers,
   describeTerminalKind,
@@ -153,6 +154,24 @@ describe("closed-terminal processes (#13174)", () => {
     expect(groups[0]?.projectLabel).toBe("Cedar");
   });
 
+  it("keeps a terminal's exiting processes in a group of their own (#18383)", () => {
+    const groups = groupClosedProcesses([
+      closed(1),
+      closed(2, { exiting: true, memoryKb: 4_700_000 }),
+      closed(3, { exiting: true, memoryKb: 4_700_000 }),
+    ]);
+
+    expect(groups.map((g) => [g.exiting, g.processes.map((p) => p.pid)])).toEqual([
+      [true, [2, 3]],
+      [false, [1]],
+    ]);
+    expect(groups[0]?.memoryKb).toBe(9_400_000);
+    expect(groups[0]?.key).not.toBe(groups[1]?.key);
+    expect(describeExitingSummary(groups[0]!.processes)).toBe(
+      "2 processes stuck exiting · ~9.0 GB"
+    );
+  });
+
   it("leaves memory unknown rather than zero when the census had no reading", () => {
     const [group] = groupClosedProcesses([closed(1, { memoryKb: null })]);
     expect(group?.memoryKb).toBeNull();
@@ -194,6 +213,19 @@ describe("closed-terminal processes (#13174)", () => {
       describeCleanupReport({ found: 2, ended: 0, stillRunning: 2, unchecked: 0, lastAt: 1 })
         ?.severity
     ).toBe("warning");
+    expect(
+      describeCleanupReport({
+        found: 2,
+        ended: 0,
+        stillRunning: 0,
+        exiting: 2,
+        unchecked: 0,
+        lastAt: 1,
+      })
+    ).toEqual({
+      text: "2 processes were exiting, waiting on the system to release them.",
+      severity: "neutral",
+    });
   });
 });
 

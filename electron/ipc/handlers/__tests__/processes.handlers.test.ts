@@ -177,6 +177,7 @@ describe("ending a closed terminal's processes under drive leases", () => {
     const killClosedTerminalProcesses = vi.fn(async () => ({
       ended: 1,
       stillRunning: 0,
+      exiting: 0,
       unchecked: 0,
       notTracked: 0,
     }));

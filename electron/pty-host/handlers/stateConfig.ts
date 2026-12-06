@@ -126,7 +126,13 @@ export function createStateConfigHandlers(ctx: HostContext): HandlerMap {
       void killClosedTerminalProcesses(ctx, targets)
         .catch((err: unknown) => {
           console.warn("[PtyHost] Closed-terminal process kill failed:", err);
-          return { ended: 0, stillRunning: 0, unchecked: targets.length, notTracked: 0 };
+          return {
+            ended: 0,
+            stillRunning: 0,
+            exiting: 0,
+            unchecked: targets.length,
+            notTracked: 0,
+          };
         })
         .then((result) => {
           sendEvent({ type: "closed-terminal-processes-killed", requestId: msg.requestId, result });
