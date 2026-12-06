@@ -558,6 +558,9 @@ const ipcQueueManager = new IpcQueueManager({
   emitTerminalStatus: (...args) => backpressureManager.emitTerminalStatus(...args),
   emitReliabilityMetric: (payload) => emitReliabilityMetricWithTracking(payload, "ipc"),
 });
+// A terminal whose cached views were skipped and not yet repainted keeps its
+// final screen on exit, or a pane kept for its failure would never show it.
+ptyManager.setFinalScreenKeeper((id) => ipcQueueManager.isSkippingHidden(id));
 
 // PortQueueManager deps factory — creates per-window instances with unique pause tokens
 function createPortQueueManager(windowId: number): PortQueueManager {

@@ -332,6 +332,7 @@ export class TerminalProcess {
   private inputController!: TerminalInputController;
   private ptyDataPipeline!: PtyDataPipeline;
   private preservedSnapshotCapture!: PreservedSnapshotCapture;
+  private finalScreenOwed = false;
   private readonly processTreeKiller: ProcessTreeKiller;
   private readonly lifecycle = new TerminalProcessLifecycle();
   private replyOwnership!: ReplyOwnership;
@@ -2034,7 +2035,17 @@ export class TerminalProcess {
     return true;
   }
 
+  /**
+   * Keep this terminal's final screen when it exits, whatever ran in it: its
+   * views skipped output and can only repaint it from the host (#18365).
+   * Sticky, so every reader of the exit agrees.
+   */
+  keepFinalScreenOnExit(): void {
+    this.finalScreenOwed = true;
+  }
+
   shouldPreserveOnExit(exitCode: number): boolean {
+    if (this.finalScreenOwed && !this.terminalInfo.wasKilled) return true;
     // Preserve the panel if it ever hosted an agent (either launched with a
     // hint or runtime-promoted). Plain terminals exit-and-trash; terminals
     // that had an agent at some point stay around so the user can inspect

@@ -178,10 +178,10 @@ export class IpcQueueManager {
    * for the first skip since the last {@link clearHiddenSkip}, which is when
    * those views need telling.
    */
-  noteHiddenSkip(id: string): boolean {
+  noteHiddenSkip(id: string, carryDebt = true): boolean {
     // Skipped from the first hidden chunk, the terminal never reaches
     // addHiddenBytes, so its primary debt moves here instead.
-    const carried = this.carryPrimaryDebt(id);
+    const carried = carryDebt ? this.carryPrimaryDebt(id) : 0;
     if (carried > 0) {
       this.hiddenQueuedBytes.set(id, (this.hiddenQueuedBytes.get(id) ?? 0) + carried);
     }

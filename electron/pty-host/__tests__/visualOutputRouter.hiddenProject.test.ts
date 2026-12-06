@@ -714,6 +714,59 @@ describe("visual routing for a plain terminal in a cached view that isn't frozen
     expect(notices(h)).toHaveLength(1);
   });
 
+  it("leaves primary debt where it was under the rollback, as before (#18365)", () => {
+    const h = createHarness(["t1"], "proj-a", [], { skipPlainCachedViewCopies: false });
+    show(h, "proj-a");
+    h.batcherWrite.mockReturnValue(false);
+    h.router.routeOutput("t1", REDRAW, undefined);
+    show(h, "proj-b");
+    h.connection["set-frozen-view-projects"]!({
+      type: "set-frozen-view-projects",
+      projectIds: ["proj-a"],
+    } as never);
+
+    h.router.routeOutput("t1", REDRAW, undefined);
+
+    expect(notices(h)).toHaveLength(1);
+    expect(h.ipcQueue.getQueuedBytes("t1")).toBe(REDRAW_BYTES);
+    expect(h.ipcQueue.getHiddenQueuedBytes("t1")).toBe(0);
+  });
+
+  it("skips for a shard with no window left once Main says the project is all cached", () => {
+    // The shard's last window moved to a project on another shard.
+    const h = createHarness(["t1"], "proj-a");
+    h.rendererConnections.clear();
+    h.windowProjectMap.clear();
+    h.router.routeOutput("t1", REDRAW, undefined);
+    expect(ipcDataFor(h, "t1")).toHaveLength(1);
+
+    setCached(h, ["proj-a"]);
+    h.router.routeOutput("t1", REDRAW, undefined);
+    expect(ipcDataFor(h, "t1")).toHaveLength(1);
+    expect(notices(h)).toHaveLength(1);
+  });
+
+  it("feeds nothing beside a picker's port until a view restores, once a copy was skipped", () => {
+    const h = createHarness(["t1"], "proj-a");
+    h.windowProjectMap.set(1, null);
+    h.windowProjectMap.set(2, "proj-b");
+    h.fallbackEligibleProjects.add("proj-a");
+    setCached(h, ["proj-a"]);
+    h.router.routeOutput("t1", REDRAW, undefined);
+    expect(notices(h)).toHaveLength(1);
+
+    // Main reactivated the view, but it has not repainted yet: a copy now
+    // would land on a parser that missed the skipped bytes.
+    setCached(h, []);
+    expect(h.router.routeOutput("t1", REDRAW, 8)).toBe(false);
+    expect(ipcDataFor(h, "t1")).toHaveLength(0);
+
+    restore(h, "t1");
+    h.router.routeOutput("t1", REDRAW, undefined);
+    expect(ipcDataFor(h, "t1")).toHaveLength(1);
+    expect(notices(h)).toHaveLength(1);
+  });
+
   it("keeps a project shown in any window, or a startup with no project routed, on today's delivery", () => {
     const shown = createHarness(["t1"], "proj-a");
     show(shown, "proj-a", 1);

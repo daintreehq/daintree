@@ -16,6 +16,10 @@ interface Options {
   /** Projects with views that hold no port, as Main reports them. */
   eligible?: string[];
   frozen?: string[];
+  /** Projects whose every view is cached, as Main reports them (#18365). */
+  cached?: string[];
+  /** The rollback: plain terminals' cached views are fed again. */
+  plainDelivery?: boolean;
   clientAway?: boolean;
   workerEngaged?: boolean;
   drivesFromPort?: boolean;
@@ -88,6 +92,8 @@ function setup(options: Options = {}) {
     windowProjectMap,
     fallbackEligibleProjects: new Set(options.eligible ?? []),
     frozenViewProjects: new Set(options.frozen ?? []),
+    cachedViewProjects: new Set(options.cached ?? []),
+    skipPlainCachedViewCopies: options.plainDelivery !== true,
     ipcDataMirrorTerminals: new Set(),
     packetFramer: {} as never,
     getVisualBuffers: () => [],
@@ -185,6 +191,16 @@ describe("who answers a chunk's queries, as the router hands it out (#18367)", (
     const refused = setup({ eligible: ["proj-a"], drivesLocally: false });
     expect(refused.route()).toBe(false);
     expect(refused.ipcCopies()).toBeGreaterThan(0);
+  });
+
+  it("is the host for a plain terminal whose views are all cached, unless rolled back (#18365)", () => {
+    const skipped = setup({ eligible: ["proj-a"], cached: ["proj-a"] });
+    expect(skipped.route()).toBe(false);
+    expect(skipped.ipcCopies()).toBe(0);
+    expect(setup({ eligible: ["proj-a"], cached: ["proj-a"], agent: true }).route()).toBe(true);
+    const rollback = setup({ eligible: ["proj-a"], cached: ["proj-a"], plainDelivery: true });
+    expect(rollback.route()).toBe(true);
+    expect(rollback.ipcCopies()).toBeGreaterThan(0);
   });
 
   it("is the host for a plain terminal whose cached views may all be frozen", () => {

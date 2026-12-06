@@ -408,14 +408,25 @@ async function waitForNewGrid(fixture: RevealFixture, previous: Geometry): Promi
   await expect
     .poll(
       async () => {
-        const last = fixture.resizes().at(-1);
+        // One read of the resize log per poll, so the grid and its position
+        // in the log belong together.
+        const resizes = fixture.resizes();
+        const last = resizes.at(-1);
         const now = await fixture.subjectGeometry();
-        if (!last || !now || last.cols === previous.cols) return false;
-        if (last.cols !== now.cols || last.rows !== now.rows) return false;
+        if (
+          !last ||
+          !now ||
+          last.cols === previous.cols ||
+          last.cols !== now.cols ||
+          last.rows !== now.rows
+        ) {
+          seen = null;
+          return false;
+        }
         // The layout can pass through a grid on its way to the final one, and
-        // the pane and its PTY agree on that one too: only a grid that holds
-        // from one poll to the next is the one the reveal settles at.
-        const key = `${last.cols}x${last.rows}:${fixture.resizes().length}`;
+        // the pane and its PTY agree on that one too: only a grid that holds,
+        // with no resize in between, is the one the reveal settles at.
+        const key = `${last.cols}x${last.rows}:${resizes.length}`;
         const held = key === seen;
         seen = key;
         reached.grid = { cols: last.cols, rows: last.rows };

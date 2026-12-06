@@ -246,6 +246,7 @@ vi.mock("../services/PtyManager.js", () => {
     setPtyPool = vi.fn();
     setAnalysisWorkerPool = vi.fn();
     setGracefulCaptureHost = vi.fn();
+    setFinalScreenKeeper = vi.fn();
     noteViewAnswers = vi.fn();
     revokeViewAnswers = vi.fn();
     mayDriveFrom = vi.fn(() => true);
@@ -1818,12 +1819,19 @@ describe("pty-host adversarial", () => {
       const notices = terminalStatusPayloads(parentPort).filter(
         (payload) => payload.reason === HIDDEN_VIEW_SKIP_REASON
       );
+      // The terminal keeps its final screen on exit while its views owe a
+      // repaint of what was skipped.
+      const keepsFinalScreen = (
+        hostState.currentPtyManager as unknown as { setFinalScreenKeeper: TestMock }
+      ).setFinalScreenKeeper.mock.calls[0]![0] as (id: string) => boolean;
       if (rollback) {
         expect(dataPayloads(parentPort)).toHaveLength(3);
         expect(notices).toHaveLength(0);
+        expect(keepsFinalScreen("t1")).toBe(false);
       } else {
         expect(dataPayloads(parentPort)).toHaveLength(0);
         expect(notices).toHaveLength(1);
+        expect(keepsFinalScreen("t1")).toBe(true);
       }
       expect(hostState.ipcQueueManagers[0].applyBackpressure).not.toHaveBeenCalled();
     } finally {

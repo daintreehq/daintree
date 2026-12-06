@@ -131,7 +131,8 @@ export function createVisualOutputRouter(deps: VisualOutputRouterDeps): VisualOu
   // Nothing is lost: the host mirror holds every byte. The cached views only
   // need to know they must repaint, once per run of skips.
   function skipHiddenCopy(id: string): void {
-    if (ipcQueueManager.noteHiddenSkip(id)) {
+    // The rollback restores today's queue accounting too (#18365).
+    if (ipcQueueManager.noteHiddenSkip(id, skipPlainCachedViewCopies)) {
       sendEvent({
         type: "terminal-status",
         id,
@@ -409,11 +410,14 @@ export function createVisualOutputRouter(deps: VisualOutputRouterDeps): VisualOu
     // cached views of it. Visibility comes from the window map, not the
     // connected ports: a window keeps its project through a failed port (its
     // view is then a shown, primary IPC consumer), and a hidden project stays
-    // hidden when the last port fails.
+    // hidden when the last port fails. An empty map is startup, unless Main
+    // says every view of the project is cached: a shard whose last window
+    // moved to a project on another shard has no window left at all.
     const onlyCachedViews =
       termProjectId !== null &&
       !isSmokeTestTerminalId(id) &&
-      isProjectShownNowhere(termProjectId, windowProjectMap);
+      (isProjectShownNowhere(termProjectId, windowProjectMap) ||
+        (windowProjectMap.size === 0 && cachedViewProjects.has(termProjectId)));
     // ...and no port can take its output either. A project picker's window
     // takes every project's bytes on its port, which leaves the fallback to
     // the cached views as a supplementary copy.
@@ -625,7 +629,13 @@ export function createVisualOutputRouter(deps: VisualOutputRouterDeps): VisualOu
         (isHiddenFallback && frozenViewProjects.has(termProjectId as string)));
 
     let ipcDataEmitted = false;
-    if (skipCachedCopy) {
+    // Beside a project picker's port the copy is supplementary, and the views
+    // that missed a skipped copy still get nothing mid-stream until one
+    // restores (#18367).
+    if (
+      skipCachedCopy ||
+      (sendIpcFallback && onlyCachedViews && ipcQueueManager.isSkippingHidden(id))
+    ) {
       skipHiddenCopy(id);
     } else if (isHiddenFallback) {
       // Its own block, ahead of the primary fallback below: a different

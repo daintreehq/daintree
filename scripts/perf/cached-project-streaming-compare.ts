@@ -99,6 +99,16 @@ function group(targets: string[]): Map<string, Group> {
   if (heads.size > 1) {
     throw new Error(`these runs come from different builds: ${[...heads].join(", ")}`);
   }
+  // ...and one delivery: the #18365 rollback on the same build is a treatment,
+  // never noise. Results from before the switch existed ran today's delivery.
+  const rollbacks = new Set(
+    loaded.map(({ result }) => result.config.plainDeliveryRollback === true)
+  );
+  if (rollbacks.size > 1) {
+    throw new Error(
+      "these runs mix the plain-delivery rollback with the default; compare them as --before and --after"
+    );
+  }
   return groups;
 }
 
