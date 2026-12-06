@@ -42,6 +42,7 @@ import {
   settleSpawnConfirmation,
 } from "./spawnConfirmation.js";
 import type { HandlerDependencies } from "../../types.js";
+import { spanEnd, spanStart } from "../../../utils/stallAttribution.js";
 
 /**
  * Hands each project view the pause-duration entries and clears for its own
@@ -96,7 +97,7 @@ export function registerTerminalEventHandlers(deps: HandlerDependencies): () => 
   // views must get every byte the host sends. (A project no window shows is
   // capped host-side; panes that missed output repaint from the host snapshot
   // when their view returns, signalled by a `hidden-view-skip` status.)
-  const handlePtyData = (
+  const relayPtyData = (
     id: string,
     data: string | Uint8Array,
     routing?: PtyDataRouting,
@@ -146,6 +147,19 @@ export function registerTerminalEventHandlers(deps: HandlerDependencies): () => 
       data,
       ...offsetArg
     );
+  };
+  const handlePtyData = (
+    id: string,
+    data: string | Uint8Array,
+    routing?: PtyDataRouting,
+    streamEnd?: number
+  ) => {
+    const startedAt = spanStart();
+    try {
+      relayPtyData(id, data, routing, streamEnd);
+    } finally {
+      spanEnd(startedAt, "terminal", "data-relay");
+    }
   };
   ptyClient.on("data", handlePtyData);
   handlers.push(() => ptyClient.off("data", handlePtyData));

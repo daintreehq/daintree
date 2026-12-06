@@ -21,6 +21,7 @@ import { WorktreeSetupRpcServer } from "./worktreeSetupRpcServer.js";
 import { createLogger, ingestHostLogEvent } from "../utils/logger.js";
 import { describeProcessDeath } from "./processDeathDescription.js";
 import { mainBootAbsMs, markPerformance } from "../utils/performance.js";
+import { hostMessageLabel, spanEnd, spanStart } from "../utils/stallAttribution.js";
 import { formatErrorMessage } from "../../shared/utils/errorMessage.js";
 import { getForgeProviderImplEntries } from "./forgeProviderRegistry.js";
 import type { ForgeProviderMatcher } from "../../shared/utils/forgeHostnames.js";
@@ -1060,7 +1061,12 @@ export class WorkspaceHostProcess extends EventEmitter {
     this.installHostLogForwarding();
 
     this.child.on("message", (msg: WorkspaceHostEvent) => {
-      this.handleHostEvent(msg);
+      const startedAt = spanStart();
+      try {
+        this.handleHostEvent(msg);
+      } finally {
+        spanEnd(startedAt, "workspace-host", hostMessageLabel(msg));
+      }
     });
 
     this.child.on("error", (error) => {

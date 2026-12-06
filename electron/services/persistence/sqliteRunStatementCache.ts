@@ -1,4 +1,5 @@
 import Database from "better-sqlite3";
+import { spanEnd, spanStart } from "../../utils/stallAttribution.js";
 
 const INSTALL_MARK = Symbol.for("daintree.sqliteRunStatementCache.installed");
 const MAX_CACHED_RUN_STATEMENTS = 128;
@@ -77,7 +78,7 @@ export function installSqliteRunStatementCache(
       return isolatedStatement;
     };
 
-    return new Proxy(runStatement, {
+    const proxy: AnyStatement = new Proxy(runStatement, {
       get: (_target, property) => {
         if (property === "run" && !isolatedStatement) {
           runClaimed = true;
@@ -85,17 +86,40 @@ export function installSqliteRunStatementCache(
             const statement = runStatement.busy
               ? (originalPrepare.call(this, source) as AnyStatement)
               : runStatement;
-            const result = statement.run(...params);
-            touchCachedStatement(this, source, runStatement);
-            return result;
+            const startedAt = spanStart();
+            try {
+              const result = statement.run(...params);
+              touchCachedStatement(this, source, runStatement);
+              return result;
+            } finally {
+              spanEnd(startedAt, "sqlite", "run");
+            }
           };
         }
 
         const statement = isolate();
         const value = Reflect.get(statement, property, statement);
-        return typeof value === "function" ? value.bind(statement) : value;
+        if (typeof value !== "function") return value;
+        if (property === "run" || property === "get" || property === "all") {
+          return (...params: unknown[]) => {
+            const startedAt = spanStart();
+            try {
+              return (value as (...args: unknown[]) => unknown).apply(statement, params);
+            } finally {
+              spanEnd(startedAt, "sqlite", property);
+            }
+          };
+        }
+        // raw(), pluck(), bind() and safeIntegers() return the statement for
+        // chaining; handing back the proxy keeps the chained call timed (Drizzle
+        // reads through `stmt.raw().all()`).
+        return (...args: unknown[]) => {
+          const result = (value as (...a: unknown[]) => unknown).apply(statement, args);
+          return result === statement ? proxy : result;
+        };
       },
-    }) as Database.Statement<BindParameters, Result>;
+    });
+    return proxy as unknown as Database.Statement<BindParameters, Result>;
   } as Database.Database["prepare"];
 
   Object.defineProperty(prototype, INSTALL_MARK, { value: true });

@@ -5,6 +5,7 @@ import { deserializeError, wrapError } from "../../shared/utils/ipcErrorSerializ
 import { AppError } from "../utils/errorTypes.js";
 import { createLogger } from "../utils/logger.js";
 import { createKeyedLogLimiter } from "../utils/keyedLogLimiter.js";
+import { attributeCall } from "../utils/stallAttribution.js";
 import { requiresDriveLease } from "./channelLeasePolicy.js";
 import { getChannelLocality } from "./channelLocality.js";
 import { notifyIpcEnvelopeRejected } from "./envelopeRejections.js";
@@ -247,18 +248,19 @@ export class IpcDispatcherImpl implements IpcDispatcher<IpcContext> {
     channel: string,
     args: unknown[]
   ): Promise<IpcEnvelope> {
-    const listener = this.invokeListeners.get(channel);
-    const refusal = this.refuseOverLink(channel, listener !== undefined);
+    const registered = this.invokeListeners.get(channel);
+    const refusal = this.refuseOverLink(channel, registered !== undefined);
     if (refusal) {
       return this.enveloper(channel, args, () => {
         throw refusal;
       });
     }
     const ctx = buildEndpointContext(invocation);
+    const listener = attributeCall("ipc", channel, registered!);
     return this.enveloper(channel, args, () =>
       afterLease(this.checkLinkCallScope(channel, invocation.endpoint, args), () =>
         afterLease(this.checkLinkCallLease(channel, invocation.endpoint, args), () =>
-          listener!(ctx, ...args)
+          listener(ctx, ...args)
         )
       )
     );
@@ -274,7 +276,9 @@ export class IpcDispatcherImpl implements IpcDispatcher<IpcContext> {
     void this.enveloper(channel, args, () =>
       afterLease(this.checkLinkCallScope(channel, invocation.endpoint, args), () =>
         afterLease(this.checkLinkCallLease(channel, invocation.endpoint, args), () => {
-          for (const listener of [...listeners!]) listener(ctx, ...args);
+          for (const listener of [...listeners!]) {
+            attributeCall("ipc", channel, listener)(ctx, ...args);
+          }
         })
       )
     ).then((envelope) => {
@@ -315,8 +319,9 @@ export class IpcDispatcherImpl implements IpcDispatcher<IpcContext> {
     args: unknown[],
     listener: LocalInvokeListener
   ): Promise<IpcEnvelope> {
+    const timed = attributeCall("ipc", channel, listener);
     return trackStartupInvoke(event.sender, channel, () =>
-      this.routeLocalInvoke(channel, event, args, listener)
+      this.routeLocalInvoke(channel, event, args, timed)
     ) as Promise<IpcEnvelope>;
   }
 
@@ -401,8 +406,9 @@ export class IpcDispatcherImpl implements IpcDispatcher<IpcContext> {
     channel: string,
     event: IpcMainEvent,
     args: unknown[],
-    listener: LocalSendListener
+    rawListener: LocalSendListener
   ): unknown {
+    const listener = attributeCall("ipc", channel, rawListener);
     const router = this.router;
     const hostId = router ? router.hostForSender(event.sender.id) : null;
     if (router === null || hostId === null) {

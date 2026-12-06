@@ -3,6 +3,7 @@ import {
   resolveExposedGc,
   IDLE_HEAP_COMPACT_CHECK_INTERVAL_MS,
 } from "./pty/analysis/idleHeapCompactor.js";
+import { spanEnd, spanStart } from "../utils/stallAttribution.js";
 
 /**
  * Idle heap compaction for the MAIN isolate. Boot, project switches, config
@@ -20,7 +21,18 @@ import {
 const HEAP_GROWTH_ACTIVITY_BYTES = 2 * 1024 * 1024;
 
 export function startMainIdleHeapCompaction(): () => void {
-  const compactor = new IdleHeapCompactor(resolveExposedGc());
+  const gc = resolveExposedGc();
+  const compactor = new IdleHeapCompactor(
+    gc &&
+      (() => {
+        const startedAt = spanStart();
+        try {
+          gc();
+        } finally {
+          spanEnd(startedAt, "gc", "idle-compaction");
+        }
+      })
+  );
   let lastHeapUsed = process.memoryUsage().heapUsed;
   const timer = setInterval(() => {
     const heapUsed = process.memoryUsage().heapUsed;
