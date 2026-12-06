@@ -2400,23 +2400,27 @@ describe("TerminalRestoreController replay fidelity (real xterm)", () => {
     };
 
     for (const [name, chunks] of Object.entries(WORKLOADS)) {
-      it(`repaints ${name} with output before, during and after the read applied once`, async () => {
-        const expected = await uninterruptedVisible(chunks);
+      describe(`repaints ${name} with output before, during and after the read applied once`, () => {
+        // Each cut drives real xterm writes through timers. Give each group of
+        // cuts its own deadline so the whole matrix can run on Windows.
         for (let painted = 0; painted <= 1; painted++) {
           for (let skipped = 1; painted + skipped < chunks.length; skipped++) {
             const resumed = painted + skipped;
-            for (let parsed = resumed; parsed <= chunks.length; parsed++) {
-              for (let late = 0; late <= chunks.length - resumed; late++) {
-                const label = `painted=${painted} skipped=${skipped} parsed=${parsed} late=${late}`;
-                const run = await repaintAfterSkip(chunks, { painted, skipped, parsed, late });
-                expect(run.result, label).toEqual(expected);
-                expect(run.outcome, label).toBe("history-owed");
-                // Every delivered chunk settles its ledger once, painted or fenced off.
-                expect(run.pane.acks.ipcBytes, label).toBe(
-                  utf8Length([...chunks.slice(0, painted), ...chunks.slice(resumed)].join(""))
-                );
+            it(`painted=${painted} skipped=${skipped}`, async () => {
+              const expected = await uninterruptedVisible(chunks);
+              for (let parsed = resumed; parsed <= chunks.length; parsed++) {
+                for (let late = 0; late <= chunks.length - resumed; late++) {
+                  const label = `parsed=${parsed} late=${late}`;
+                  const run = await repaintAfterSkip(chunks, { painted, skipped, parsed, late });
+                  expect(run.result, label).toEqual(expected);
+                  expect(run.outcome, label).toBe("history-owed");
+                  // Every delivered chunk settles its ledger once, painted or fenced off.
+                  expect(run.pane.acks.ipcBytes, label).toBe(
+                    utf8Length([...chunks.slice(0, painted), ...chunks.slice(resumed)].join(""))
+                  );
+                }
               }
-            }
+            });
           }
         }
       });

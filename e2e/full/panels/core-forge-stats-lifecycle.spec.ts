@@ -272,7 +272,7 @@ test.describe.serial("Panels: Forge stats pill lifecycle", () => {
       await expect(dialog.locator('text="E2E issue one"')).toBeVisible({ timeout: T_MEDIUM });
     });
 
-    test("keeps every row's assignee avatar in one column", async () => {
+    test("keeps each row's lead assignee avatar in one column", async () => {
       // The reported defect: the trailing rail was a right-anchored flex row of
       // conditional slots, so a neighbour appearing to the RIGHT of the avatar
       // — a worktree glyph, or the "+N" more-assignees count — pushed it ~20px
@@ -286,11 +286,12 @@ test.describe.serial("Panels: Forge stats pill lifecycle", () => {
         makeFixtureIssue(201, "One assignee", {
           assignees: [{ login: "alice", avatarUrl: "", rawData: null }],
         }),
-        makeFixtureIssue(202, "Three assignees, so the row also carries a +2", {
+        makeFixtureIssue(202, "Four assignees, so the row also carries a +1", {
           assignees: [
             { login: "alice", avatarUrl: "", rawData: null },
             { login: "bob", avatarUrl: "", rawData: null },
             { login: "carol", avatarUrl: "", rawData: null },
+            { login: "erin", avatarUrl: "", rawData: null },
           ],
         }),
         makeFixtureIssue(203, "One assignee and a long title that will truncate hard", {
@@ -303,11 +304,12 @@ test.describe.serial("Panels: Forge stats pill lifecycle", () => {
       await openIssuesDropdown(window);
       await expect(window.locator(SEL.github.item(201))).toBeVisible({ timeout: T_LONG });
 
-      const slots = window.locator('[role="img"][aria-label^="Assigned to"]');
-      // Measure the complete column in one render frame and poll through the
-      // dropdown's entry/layout transition. Sequential boundingBox() calls can
-      // otherwise mix frames or observe an element while it is briefly hidden.
-      await expectAlignedColumn(slots, 3);
+      // The stack grows to the left, so measure its rightmost face, which is
+      // the lead assignee and should sit in the same column in every row.
+      const leadAvatars = window.locator(
+        '[role="img"][aria-label^="Assigned to"] > [data-avatar-strut]:last-child'
+      );
+      await expectAlignedColumn(leadAvatars, 3);
 
       // And the anchor they hang off — the actions menu — is itself a column.
       const menus = window.locator('[aria-label^="Actions for #"]');
