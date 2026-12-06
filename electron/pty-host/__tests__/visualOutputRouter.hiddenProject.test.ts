@@ -47,13 +47,21 @@ interface Harness {
 interface HarnessOptions {
   /** False runs the rollback: only a frozen audience skips plain output. */
   skipPlainCachedViewCopies?: boolean;
+  /**
+   * False runs the agents' rollback: their copies stay on the hidden budget
+   * (#18369). The plain rollback implies it, as in the host.
+   */
+  skipAgentCachedViewCopies?: boolean;
 }
 
 function createHarness(
   terminalIds: string[],
   projectId: string,
   extra: string[] = [],
-  { skipPlainCachedViewCopies = true }: HarnessOptions = {}
+  {
+    skipPlainCachedViewCopies = true,
+    skipAgentCachedViewCopies = skipPlainCachedViewCopies,
+  }: HarnessOptions = {}
 ): Harness {
   // `extra` terminals belong to proj-b, the project the window usually shows.
   const terminals = new Map<string, Terminal>(
@@ -127,6 +135,7 @@ function createHarness(
     frozenViewProjects,
     cachedViewProjects,
     skipPlainCachedViewCopies,
+    skipAgentCachedViewCopies,
     ipcDataMirrorTerminals,
     packetFramer: {} as never,
     getVisualBuffers: () => [],
@@ -184,7 +193,8 @@ function createHarness(
 
 const PROJECTS = ["proj-a", "proj-b"];
 
-/** Agent terminals keep their cached views' copies, up to the hidden budget. */
+const AGENT_DELIVERY = { skipAgentCachedViewCopies: false };
+
 function launchAgents(h: Harness, ids: string[]): void {
   for (const id of ids) h.terminals.get(id)!.launchAgentId = "claude";
 }
@@ -264,7 +274,7 @@ describe("visual routing for a project no window shows (#16497)", () => {
   });
 
   it("keeps busy agents running behind a cached view that never acks, then starts the next hidden stretch from an empty queue", () => {
-    const h = createHarness(AGENTS, "proj-a");
+    const h = createHarness(AGENTS, "proj-a", [], AGENT_DELIVERY);
     launchAgents(h, AGENTS);
     h.ipcDataMirrorTerminals.add("a1");
     show(h, "proj-b");
@@ -379,7 +389,7 @@ describe("visual routing for a project no window shows (#16497)", () => {
 
   it("keeps hidden debt out of the aggregate gate that paces the project on screen", () => {
     const hidden = Array.from({ length: 24 }, (_, i) => `h${i}`);
-    const h = createHarness(hidden, "proj-a", ["s1"]);
+    const h = createHarness(hidden, "proj-a", ["s1"], AGENT_DELIVERY);
     launchAgents(h, hidden);
     show(h, "proj-b");
     // Frozen cached panes fill their budgets: together far past the aggregate
@@ -659,8 +669,8 @@ describe("visual routing for a plain terminal in a cached view that isn't frozen
     ]);
   });
 
-  it("keeps an agent's copies on the hidden budget, and skips again once the agent is gone", () => {
-    const h = createHarness(["t1"], "proj-a");
+  it("keeps an agent's copies on the hidden budget under the agents' rollback, and skips again once the agent is gone", () => {
+    const h = createHarness(["t1"], "proj-a", [], AGENT_DELIVERY);
     show(h, "proj-b");
     h.router.routeOutput("t1", REDRAW, undefined);
     expect(ipcDataFor(h, "t1")).toHaveLength(0);
@@ -868,5 +878,108 @@ describe("visual routing for a plain terminal in a cached view that isn't frozen
     expect(h.batcherWrite).toHaveBeenCalledTimes(1);
     expect(ipcDataFor(h, "t1")).toHaveLength(0);
     expect(notices(h)).toHaveLength(1);
+  });
+});
+
+describe("visual routing for an agent terminal in a cached view (#18369)", () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  const notices = (h: Harness) =>
+    statusEvents(h).filter((e) => e.reason === HIDDEN_VIEW_SKIP_REASON);
+
+  it("copies nothing of a busy agent's output, never holds it, and owes one repaint", () => {
+    const h = createHarness(["a1"], "proj-a");
+    launchAgents(h, ["a1"]);
+    h.ipcDataMirrorTerminals.add("a1");
+    show(h, "proj-b");
+
+    const durationMs = IPC_MAX_PAUSE_MS * 4;
+    const written = runAgents(h, ["a1"], durationMs);
+
+    expect(written.get("a1")).toBe(durationMs / TICK_MS);
+    expect(h.rawPauses.get("a1")).toBe(0);
+    expect(ipcDataFor(h, "a1")).toHaveLength(0);
+    expect(h.ipcQueue.getHiddenQueuedBytes("a1")).toBe(0);
+    expect(h.ipcQueue.getQueuedBytes("a1")).toBe(0);
+    expect(h.batcherWrite).not.toHaveBeenCalled();
+    expect(notices(h).map((e) => e.id)).toEqual(["a1"]);
+    expect(h.ipcQueue.hasSkippedHidden("a1")).toBe(true);
+    // Main-side monitors still see every chunk.
+    expect(h.events.filter((e) => e.type === "data-mirror")).toHaveLength(written.get("a1")!);
+  });
+
+  it("feeds the cached view up to its budget under either rollback", () => {
+    for (const rollback of [AGENT_DELIVERY, { skipPlainCachedViewCopies: false }]) {
+      const h = createHarness(["a1"], "proj-a", [], rollback);
+      launchAgents(h, ["a1"]);
+      show(h, "proj-b");
+
+      runAgents(h, ["a1"], IPC_MAX_PAUSE_MS * 2);
+
+      expect(ipcDataFor(h, "a1")).toHaveLength(
+        Math.floor(IPC_HIDDEN_VIEW_MAX_QUEUE_BYTES / REDRAW_BYTES)
+      );
+      expect(h.rawPauses.get("a1")).toBe(0);
+      expect(notices(h)).toHaveLength(1);
+    }
+  });
+
+  it("leaves a plain terminal skipped under the agents' rollback", () => {
+    const h = createHarness(["t1"], "proj-a", [], AGENT_DELIVERY);
+    show(h, "proj-b");
+    h.router.routeOutput("t1", REDRAW, undefined);
+    expect(ipcDataFor(h, "t1")).toHaveLength(0);
+    expect(notices(h)).toHaveLength(1);
+  });
+
+  it("keeps an agent in a project shown in any window on today's delivery", () => {
+    const h = createHarness(["a1"], "proj-a");
+    launchAgents(h, ["a1"]);
+    show(h, "proj-a", 1);
+    show(h, "proj-b", 2);
+    h.router.routeOutput("a1", REDRAW, undefined);
+    expect(h.batcherWrite).toHaveBeenCalledTimes(1);
+    expect(notices(h)).toHaveLength(0);
+  });
+
+  it("skips an agent's copy beside a project picker's port", () => {
+    const h = createHarness(["a1"], "proj-a");
+    launchAgents(h, ["a1"]);
+    h.windowProjectMap.set(1, null);
+    h.windowProjectMap.set(2, "proj-b");
+    h.fallbackEligibleProjects.add("proj-a");
+    setCached(h, ["proj-a"]);
+
+    h.router.routeOutput("a1", REDRAW, undefined);
+
+    expect(h.batcherWrite).toHaveBeenCalledTimes(1);
+    expect(ipcDataFor(h, "a1")).toHaveLength(0);
+    expect(notices(h)).toHaveLength(1);
+  });
+
+  it("feeds the view from the port once its project is shown, and skips again when hidden", () => {
+    const h = createHarness(["a1"], "proj-a");
+    launchAgents(h, ["a1"]);
+    show(h, "proj-b");
+    runAgents(h, ["a1"], 200);
+    expect(notices(h)).toHaveLength(1);
+
+    show(h, "proj-a");
+    restore(h, "a1");
+    h.router.routeOutput("a1", REDRAW, undefined);
+    expect(h.batcherWrite).toHaveBeenCalledTimes(1);
+    expect(ipcDataFor(h, "a1")).toHaveLength(0);
+
+    show(h, "proj-b");
+    h.router.routeOutput("a1", REDRAW, undefined);
+    expect(h.batcherWrite).toHaveBeenCalledTimes(1);
+    expect(ipcDataFor(h, "a1")).toHaveLength(0);
+    expect(notices(h)).toHaveLength(2);
   });
 });

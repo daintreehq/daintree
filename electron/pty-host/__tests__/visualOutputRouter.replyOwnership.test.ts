@@ -23,6 +23,8 @@ interface Options {
   cached?: string[];
   /** The rollback: plain terminals' cached views are fed again. */
   plainDelivery?: boolean;
+  /** The agents' rollback: their cached views are fed again (#18369). */
+  agentDelivery?: boolean;
   clientAway?: boolean;
   workerEngaged?: boolean;
   drivesFromPort?: boolean;
@@ -116,6 +118,7 @@ function setup(options: Options = {}) {
     frozenViewProjects: new Set(options.frozen ?? []),
     cachedViewProjects: new Set(options.cached ?? []),
     skipPlainCachedViewCopies: options.plainDelivery !== true,
+    skipAgentCachedViewCopies: options.plainDelivery !== true && options.agentDelivery !== true,
     ipcDataMirrorTerminals: new Set(),
     packetFramer: {} as never,
     getVisualBuffers: () => [],
@@ -238,10 +241,28 @@ describe("who answers a chunk's queries, as the router hands it out (#18367)", (
     expect(cached.grants).toEqual([]);
     expect(cached.ipcCopies()).toBe(1);
     expect(cached.hostAnswered()).toBe(true);
-    const agent = setup({ eligible: ["proj-a"], cached: ["proj-a"], agent: true });
+    const agent = setup({
+      eligible: ["proj-a"],
+      cached: ["proj-a"],
+      agent: true,
+      agentDelivery: true,
+    });
     expect(agent.route()).toBe(false);
     expect(agent.ipcCopies()).toBe(1);
     expect(agent.hostAnswered()).toBe(true);
+  });
+
+  it("skips an agent's copies to views that are all cached, unless rolled back (#18369)", () => {
+    const skipped = setup({ eligible: ["proj-a"], cached: ["proj-a"], agent: true });
+    expect(skipped.route()).toBe(false);
+    expect(skipped.ipcCopies()).toBe(0);
+    expect(skipped.grants).toEqual([]);
+    for (const rollback of [{ agentDelivery: true }, { plainDelivery: true }]) {
+      const fed = setup({ eligible: ["proj-a"], cached: ["proj-a"], agent: true, ...rollback });
+      expect(fed.route()).toBe(false);
+      expect(fed.ipcCopies()).toBe(1);
+      expect(fed.hostAnswered()).toBe(true);
+    }
   });
 
   it("is the host beside a port's view, whose sibling's copy grants nothing", () => {
