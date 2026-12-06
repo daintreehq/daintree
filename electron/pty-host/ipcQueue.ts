@@ -41,12 +41,9 @@ export class IpcQueueManager {
   // Terminals whose cached views missed output since a view last restored
   // from a snapshot: they were told once, and get no copies until then.
   private readonly hiddenSkipNotified = new Set<string>();
-  // Terminals whose skipped output no view has repainted from a snapshot yet.
-  // Unlike the notice latch, showing the project doesn't clear it: the panes
-  // repaint one at a time after that (#18365).
-  private readonly repaintOwed = new Set<string>();
-  // Terminals that had any copy skipped in this incarnation. A repaint can
-  // still be under way, or owed to another view, when the terminal exits.
+  // Terminals that had any copy skipped in this incarnation. Showing the
+  // project or a view restoring doesn't clear it: the panes repaint one at a
+  // time, a read can still be in flight, or owed to another view, at exit.
   private readonly everSkipped = new Set<string>();
   private totalQueuedBytes = 0;
 
@@ -192,16 +189,10 @@ export class IpcQueueManager {
     if (carried > 0) {
       this.hiddenQueuedBytes.set(id, (this.hiddenQueuedBytes.get(id) ?? 0) + carried);
     }
-    this.repaintOwed.add(id);
     this.everSkipped.add(id);
     if (this.hiddenSkipNotified.has(id)) return false;
     this.hiddenSkipNotified.add(id);
     return true;
-  }
-
-  /** Whether a view still owes a repaint of output skipped for it. */
-  owesRepaint(id: string): boolean {
-    return this.repaintOwed.has(id);
   }
 
   /** Whether any copy of `id`'s output was skipped since it spawned. */
@@ -211,7 +202,6 @@ export class IpcQueueManager {
 
   /** The terminal is gone, and with it any repaint its views owed. */
   forgetRepaint(id: string): void {
-    this.repaintOwed.delete(id);
     this.everSkipped.delete(id);
   }
 
@@ -230,7 +220,6 @@ export class IpcQueueManager {
    */
   clearHiddenSkip(id: string): void {
     this.hiddenSkipNotified.delete(id);
-    this.repaintOwed.delete(id);
   }
 
   applyBackpressure(id: string, utilization: number): boolean {
@@ -411,7 +400,6 @@ export class IpcQueueManager {
     this.queuedBytes.clear();
     this.hiddenQueuedBytes.clear();
     this.hiddenSkipNotified.clear();
-    this.repaintOwed.clear();
     this.everSkipped.clear();
     this.totalQueuedBytes = 0;
   }

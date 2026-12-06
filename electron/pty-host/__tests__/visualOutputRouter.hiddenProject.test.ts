@@ -767,46 +767,21 @@ describe("visual routing for a plain terminal in a cached view that isn't frozen
     expect(h.ipcQueue.getQueuedBytes("t1")).toBe(2 * REDRAW_BYTES);
   });
 
-  it("owes a repaint until a view restores, through the project being shown", () => {
+  it("remembers a skip through the project being shown and a view restoring, until exit", () => {
     const h = createHarness(["t1"], "proj-a");
     show(h, "proj-b");
     h.router.routeOutput("t1", REDRAW, undefined);
-    expect(h.ipcQueue.owesRepaint("t1")).toBe(true);
+    expect(h.ipcQueue.hasSkippedHidden("t1")).toBe(true);
 
-    // Showing clears the notice latch, but the pane has not repainted yet.
+    // Showing clears the notice latch, but the panes repaint one at a time,
+    // and a snapshot read can still be in flight at exit.
     show(h, "proj-a");
     expect(h.ipcQueue.isSkippingHidden("t1")).toBe(false);
-    expect(h.ipcQueue.owesRepaint("t1")).toBe(true);
-
     restore(h, "t1");
-    expect(h.ipcQueue.owesRepaint("t1")).toBe(false);
-    // A snapshot read can still be under way, or owed to another view.
     expect(h.ipcQueue.hasSkippedHidden("t1")).toBe(true);
+
     h.ipcQueue.forgetRepaint("t1");
     expect(h.ipcQueue.hasSkippedHidden("t1")).toBe(false);
-  });
-
-  it("leaves queries to the host until a shown view restores, unless rolled back", () => {
-    const h = createHarness(["t1"], "proj-a");
-    show(h, "proj-a");
-    expect(h.router.routeOutput("t1", REDRAW, 4)).toBe(true);
-    show(h, "proj-b");
-    h.router.routeOutput("t1", REDRAW, 8);
-
-    // The returning pane missed the skipped bytes, so a query it is handed
-    // the end of is the host's to answer.
-    show(h, "proj-a");
-    expect(h.router.routeOutput("t1", REDRAW, 12)).toBe(false);
-    expect(h.batcherWrite).toHaveBeenCalledTimes(2);
-
-    restore(h, "t1");
-    expect(h.router.routeOutput("t1", REDRAW, 16)).toBe(true);
-
-    const rollback = createHarness(["t1"], "proj-a", [], { skipPlainCachedViewCopies: false });
-    show(rollback, "proj-b");
-    rollback.ipcQueue.noteHiddenSkip("t1", false);
-    show(rollback, "proj-a");
-    expect(rollback.router.routeOutput("t1", REDRAW, 4)).toBe(true);
   });
 
   it("feeds nothing beside a picker's port until a view restores, once a copy was skipped", () => {

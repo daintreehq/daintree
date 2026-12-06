@@ -170,18 +170,8 @@ export function createVisualOutputRouter(deps: VisualOutputRouterDeps): VisualOu
       windowProjectMap.get(windowId) === projectId &&
       conn.clientAway !== true &&
       workerConn?.engaged !== true &&
-      !restorePending(id) &&
       mayDriveFrom(id, windowId)
     );
-  }
-
-  /**
-   * A view that missed skipped output answers nothing until one restores from
-   * a snapshot: it could be handed the end of a query it never saw the start
-   * of. The host mirror saw all of it.
-   */
-  function restorePending(id: string): boolean {
-    return skipPlainCachedViewCopies && ipcQueueManager.owesRepaint(id);
   }
 
   /**
@@ -197,7 +187,6 @@ export function createVisualOutputRouter(deps: VisualOutputRouterDeps): VisualOu
     const projectId = terminalInfo?.projectId ?? null;
     if (projectId === null || !fallbackEligibleProjects.has(projectId)) return false;
     if (frozenViewProjects.has(projectId) && !isTerminalAgentLive(terminalInfo!)) return false;
-    if (restorePending(id)) return false;
     return mayDriveLocally(id);
   }
 
