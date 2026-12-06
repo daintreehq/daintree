@@ -96,6 +96,43 @@ describe("startEventLoopLagMonitor", () => {
     });
   });
 
+  it("asks attribution about the stall window and appends its answer to the warning", () => {
+    const describe = vi.fn(() => ({
+      causes: [{ source: "ipc:worktree:list", ms: 4900 }],
+      attributedMs: 4900,
+      unattributedMs: 100,
+    }));
+    stopFn = startEventLoopLagMonitor(1000, 100, undefined, { describe });
+
+    tickAt(6000);
+    expect(describe).not.toHaveBeenCalled();
+    tickAt(7000);
+
+    // The tick due at 1000 ran at 6000: the stall filled that span.
+    expect(describe).toHaveBeenCalledWith(1000, 6000);
+    const [message, context] = vi.mocked(logWarn).mock.calls[0]!;
+    expect(message).toBe("Event loop lag detected");
+    expect(context).toEqual({
+      lagMs: 5000,
+      intervalMs: 1000,
+      causes: [{ source: "ipc:worktree:list", ms: 4900 }],
+      attributedMs: 4900,
+      unattributedMs: 100,
+    });
+    // Log parsers read `lagMs` as the first field of the line.
+    expect(Object.keys(context!).slice(0, 2)).toEqual(["lagMs", "intervalMs"]);
+  });
+
+  it("skips attribution for a sample it will not log", () => {
+    const describe = vi.fn(() => ({}));
+    stopFn = startEventLoopLagMonitor(1000, 100, undefined, { describe });
+
+    tickAt(1200);
+    tickAt(2200);
+
+    expect(describe).not.toHaveBeenCalled();
+  });
+
   it("rate-limits warnings to one per 10 seconds", () => {
     stopFn = startEventLoopLagMonitor(1000, 100);
 
