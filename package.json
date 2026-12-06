@@ -138,6 +138,7 @@
     "test:smoke": "node scripts/run-smoke.mjs",
     "test:freeze-harness": "node scripts/run-freeze-harness.mjs",
     "test:idle-harness": "node scripts/run-idle-harness.mjs",
+    "test:gpu-memory-harness": "node scripts/run-gpu-memory-harness.mjs",
     "test:smoke:packaged": "node scripts/run-packaged-smoke.mjs",
     "design:shots": "node scripts/design-review-shots.mjs",
     "tour:audio": "tsx scripts/tour/generate-audio.ts",
