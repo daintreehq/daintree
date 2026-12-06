@@ -206,6 +206,16 @@ function show(h: Harness, projectId: string, windowId = 1): void {
   for (const pid of PROJECTS) if (pid !== projectId) h.fallbackEligibleProjects.add(pid);
 }
 
+/** A view restores `id` from a host snapshot, which has everything skipped so far. */
+function restore(h: Harness, id: string): void {
+  h.queries["get-serialized-state"]!({
+    type: "get-serialized-state",
+    id,
+    requestId: `restore-${id}`,
+    viewParsedThrough: null,
+  } as never);
+}
+
 function setCached(h: Harness, projectIds: string[]): void {
   h.connection["set-cached-view-projects"]!({
     type: "set-cached-view-projects",
@@ -631,6 +641,19 @@ describe("visual routing for a plain terminal in a cached view that isn't frozen
     expect(notices(h)).toHaveLength(1);
   });
 
+  it("leaves a skipped chunk's queries to the host, and a delivered one's to the views", () => {
+    const skip = createHarness(["t1"], "proj-a");
+    show(skip, "proj-b");
+    expect(skip.router.routeOutput("t1", REDRAW, 4)).toBe(false);
+
+    const rollbackDelivery = createHarness(["t1"], "proj-a", [], {
+      skipPlainCachedViewCopies: false,
+    });
+    show(rollbackDelivery, "proj-b");
+    expect(rollbackDelivery.router.routeOutput("t1", REDRAW, 4)).toBe(true);
+    expect(ipcDataFor(rollbackDelivery, "t1")).toHaveLength(1);
+  });
+
   it("keeps an agent's copies on the hidden budget, and skips again once the agent is gone", () => {
     const h = createHarness(["t1"], "proj-a");
     show(h, "proj-b");
@@ -638,8 +661,13 @@ describe("visual routing for a plain terminal in a cached view that isn't frozen
     expect(ipcDataFor(h, "t1")).toHaveLength(0);
     expect(notices(h)).toHaveLength(1);
 
-    // An agent started in the shell: its xterm answers its queries from here on.
+    // An agent started in the shell. Its views missed the plain output, so
+    // they stay unfed until one restores from a snapshot (#18367); from then
+    // on its copies are back on the budget.
     h.terminals.get("t1")!.launchAgentId = "claude";
+    h.router.routeOutput("t1", REDRAW, undefined);
+    expect(ipcDataFor(h, "t1")).toHaveLength(0);
+    restore(h, "t1");
     h.router.routeOutput("t1", REDRAW, undefined);
     expect(ipcDataFor(h, "t1")).toHaveLength(1);
     expect(h.ipcQueue.getHiddenQueuedBytes("t1")).toBe(REDRAW_BYTES);
@@ -647,8 +675,8 @@ describe("visual routing for a plain terminal in a cached view that isn't frozen
     h.terminals.get("t1")!.launchAgentId = undefined;
     h.router.routeOutput("t1", REDRAW, undefined);
     expect(ipcDataFor(h, "t1")).toHaveLength(1);
-    // The run of skips that began before the agent is still unrepainted.
-    expect(notices(h)).toHaveLength(1);
+    // A new run of skips since the restore, so the views are told again.
+    expect(notices(h)).toHaveLength(2);
   });
 
   it("skips the copy beside a project picker's port, which shows no project", () => {
@@ -709,7 +737,12 @@ describe("visual routing for a plain terminal in a cached view that isn't frozen
 
     // Main reactivated proj-a's view: it is no longer cached, though the
     // project switch that moves the window's port has not reached the host.
+    // The view repaints from a snapshot for the skip it was told of, and is
+    // fed from there instead of being told of another.
     setCached(h, []);
+    h.router.routeOutput("t1", REDRAW, undefined);
+    expect(ipcDataFor(h, "t1")).toHaveLength(0);
+    restore(h, "t1");
     h.router.routeOutput("t1", REDRAW, undefined);
 
     expect(ipcDataFor(h, "t1")).toHaveLength(1);
