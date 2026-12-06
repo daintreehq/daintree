@@ -4163,9 +4163,12 @@ describe("HelpSessionService", () => {
           backing.set(lane, { ...backing.get(lane)!, panelWasOpen: true } as Entry);
           const before = structuredClone(backing.get(lane));
 
-          await launchLane("term-resume", "conv-1");
+          const resumed = await launchLane("term-resume", "conv-1");
 
           expect(backing.get(lane)).toEqual(before);
+          // Seen working, the run has spent the cold return the capture offered.
+          await service.confirmLaneResume(resumed.sessionId);
+          expect(backing.get(lane)).not.toHaveProperty("panelWasOpen");
         });
 
         it("dates a launch of any other conversation at once, as before", async () => {
@@ -4214,7 +4217,10 @@ describe("HelpSessionService", () => {
 
           expect(backing.has(lane)).toBe(false);
           expect(service.listPendingHibernationSlots("proj-1")).toEqual([]);
-          expect(forgotten).toHaveBeenCalledExactlyOnceWith("proj-1", 0);
+          expect(forgotten).toHaveBeenCalledExactlyOnceWith("proj-1", 0, {
+            agentId: "claude",
+            agentSessionId: "conv-1",
+          });
         });
 
         it("refuses a lane an assistant runs in, leaving its pointer", async () => {

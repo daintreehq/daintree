@@ -1176,8 +1176,12 @@ function installDetachedAssistantAdoption(): () => void {
 function installKeptConversationForgottenBroadcast(): () => void {
   let off: (() => void) | null = null;
   const cancelWatch = whenHelpSessionServiceLoads((helpSessionService) => {
-    off = helpSessionService.addKeptLaneForgottenListener((projectId, slot) => {
-      broadcastToRenderer(CHANNELS.HELP_KEPT_CONVERSATION_FORGOTTEN, { projectId, slot });
+    off = helpSessionService.addKeptLaneForgottenListener((projectId, slot, conversation) => {
+      broadcastToRenderer(CHANNELS.HELP_KEPT_CONVERSATION_FORGOTTEN, {
+        projectId,
+        slot,
+        ...conversation,
+      });
     });
   });
   return () => {

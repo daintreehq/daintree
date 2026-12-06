@@ -1018,7 +1018,11 @@ describe("one assistant addressing another (#13496)", () => {
       const unreachable = vi.fn(async () => {
         throw new Error("No Daintree window shows this assistant, so nobody can be asked.");
       }) as unknown as NonNullable<SessionServerDeps["requestAssistantApproval"]>;
-      for (const requestAssistantApproval of [unreachable, undefined]) {
+      // Answered without a decision: the view never put the question.
+      const unasked = vi.fn(async () => ({
+        result: { ok: false as const, error: { code: "NOT_FOUND", message: "Unknown action." } },
+      })) as unknown as NonNullable<SessionServerDeps["requestAssistantApproval"]>;
+      for (const requestAssistantApproval of [unreachable, unasked, undefined]) {
         const { deps, control } = assistantDeps({
           caller: CALLER,
           ...(requestAssistantApproval ? { requestAssistantApproval } : {}),

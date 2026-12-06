@@ -2365,7 +2365,12 @@ export interface IpcEventMap {
   "agent-cli-copies:changed": { agentId: string };
   "help:global-assistant-changed": import("./help.js").GlobalAssistantView;
   /** A stopped lane's kept conversation was forgotten on purpose (#18358): drop its mirror. */
-  "help:kept-conversation-forgotten": { projectId: string; slot: number };
+  "help:kept-conversation-forgotten": {
+    projectId: string;
+    slot: number;
+    agentId: string;
+    agentSessionId: string;
+  };
 
   // Plugin action registry events
   "plugin:actions-changed": {

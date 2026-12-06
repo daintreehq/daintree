@@ -3806,7 +3806,12 @@ function buildElectronApi(): ElectronAPI {
       ) => _typedOn(CHANNELS.HELP_GLOBAL_ASSISTANT_CHANGED, callback),
 
       onKeptConversationForgotten: (
-        callback: (lane: { projectId: string; slot: number }) => void
+        callback: (lane: {
+          projectId: string;
+          slot: number;
+          agentId: string;
+          agentSessionId: string;
+        }) => void
       ) => _typedOn(CHANNELS.HELP_KEPT_CONVERSATION_FORGOTTEN, callback),
     },
 

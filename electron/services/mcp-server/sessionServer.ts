@@ -3637,6 +3637,13 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
                     `Nobody answered the question about forgetting slot ${parsed.data.slot}'s conversation in time. Nothing was forgotten.`
                   );
                 }
+                if (approval.confirmationDecision === undefined) {
+                  // The view never put the question to the person.
+                  return refuseAssistant(
+                    CONFIRMATION_REQUIRED_CODE,
+                    "No Daintree window could ask the person. Nothing was forgotten."
+                  );
+                }
                 if (approval.confirmationDecision !== "approved") {
                   return refuseAssistant(
                     USER_REJECTED_CODE,

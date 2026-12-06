@@ -1,4 +1,5 @@
 import { useEffect } from "react";
+import { assistantSlotKey } from "@shared/config/assistantSlots";
 import { useHelpPanelStore } from "@/store/helpPanelStore";
 
 /**
@@ -10,8 +11,16 @@ import { useHelpPanelStore } from "@/store/helpPanelStore";
 export function useKeptConversationForgottenSync(): void {
   useEffect(
     () =>
-      window.electron?.help?.onKeptConversationForgotten?.(({ projectId, slot }) =>
-        useHelpPanelStore.getState().clearHibernateSession(projectId, slot)
+      window.electron?.help?.onKeptConversationForgotten?.(
+        ({ projectId, slot, agentId, agentSessionId }) => {
+          // Only the conversation let go of: a view thawing late may by then
+          // mirror a newer one in the same session, which stays.
+          const store = useHelpPanelStore.getState();
+          const mirror = store.hibernateSessions[assistantSlotKey(projectId, slot)];
+          if (mirror?.agentId === agentId && mirror.sessionId === agentSessionId) {
+            store.clearHibernateSession(projectId, slot);
+          }
+        }
       ),
     []
   );

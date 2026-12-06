@@ -255,6 +255,13 @@ export interface KeptLaneIdentity {
  * running or starting there, `busy` is being resumed or captured, `changed`
  * keeps another conversation than the one named.
  */
+/** Told which conversation a lane let go of, so a view drops only its copy of that one. */
+export type KeptLaneForgottenListener = (
+  projectId: string,
+  slot: number,
+  conversation: { agentId: string; agentSessionId: string }
+) => void;
+
 export type ForgetKeptLaneOutcome =
   { status: "forgotten" } | { status: "refused"; reason: "none" | "running" | "busy" | "changed" };
 
@@ -691,9 +698,7 @@ export class HelpSessionService {
   // its release by `claimLaneResume`.
   private readonly resumingSlotKeys = new Set<string>();
   private readonly laneDetachedListeners = new Set<(projectId: string) => void>();
-  private readonly keptLaneForgottenListeners = new Set<
-    (projectId: string, slot: number) => void
-  >();
+  private readonly keptLaneForgottenListeners = new Set<KeptLaneForgottenListener>();
   // Each lane's live run (#18177), by slot key.
   private readonly laneRuns = new Map<string, LaneRun>();
   // The runs an orderly quit is stopping (#18177): their ends from then on are
@@ -784,7 +789,7 @@ export class HelpSessionService {
    * A stopped lane's kept conversation was forgotten on purpose (#18358), so
    * views drop the copy they mirror of it.
    */
-  addKeptLaneForgottenListener(listener: (projectId: string, slot: number) => void): () => void {
+  addKeptLaneForgottenListener(listener: KeptLaneForgottenListener): () => void {
     this.keptLaneForgottenListeners.add(listener);
     return () => {
       this.keptLaneForgottenListeners.delete(listener);
@@ -2353,7 +2358,9 @@ export class HelpSessionService {
     ) {
       return Promise.resolve();
     }
-    return store.set(slotKey, { ...entry, capturedAt: Date.now() });
+    // A run seen working has spent the cold-return the capture offered.
+    const { panelWasOpen: _spent, ...confirmed } = entry;
+    return store.set(slotKey, { ...confirmed, capturedAt: Date.now() });
   }
 
   /**
@@ -3089,6 +3096,7 @@ export class HelpSessionService {
     const store = this.pendingHibernationStore;
     if (!projectId || !store) return { status: "refused", reason: "none" };
     const slotKey = assistantSlotKey(projectId, slot);
+    let forgotten: { agentId: string; agentSessionId: string } | undefined;
     const outcome = await this.withLaneLock(slotKey, async (): Promise<ForgetKeptLaneOutcome> => {
       const entry = store.get(slotKey);
       if (!entry) return { status: "refused", reason: "none" };
@@ -3109,13 +3117,14 @@ export class HelpSessionService {
       ) {
         return { status: "refused", reason: "changed" };
       }
+      forgotten = { agentId: entry.agentId, agentSessionId: entry.agentSessionId };
       await this.discardConversation(projectId, slot);
       return { status: "forgotten" };
     });
-    if (outcome.status === "forgotten") {
+    if (outcome.status === "forgotten" && forgotten) {
       for (const listener of [...this.keptLaneForgottenListeners]) {
         try {
-          listener(projectId, slot);
+          listener(projectId, slot, forgotten);
         } catch (err) {
           console.warn("[HelpSessionService] Kept-lane forgotten listener failed:", err);
         }
