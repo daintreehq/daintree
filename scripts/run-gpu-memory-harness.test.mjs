@@ -35,9 +35,9 @@ describe("launch contract", () => {
     for (const argv of [[], ["--cached=0", "--terminals=0"], ["--evict", "--memory-infra"]]) {
       const parsed = parseArgs(argv);
       expect(parsed.errors).toBeUndefined();
-      expect(parseGpuMemoryHarnessConfig(JSON.stringify(cellConfig(parsed.options)))).toHaveProperty(
-        "config"
-      );
+      expect(
+        parseGpuMemoryHarnessConfig(JSON.stringify(cellConfig(parsed.options)))
+      ).toHaveProperty("config");
     }
   });
 });

@@ -155,10 +155,7 @@ function field(num: number, payload: number[] | string | number): number[] {
   return [...varint(num * 8 + 2), ...varint(bytes.length), ...bytes];
 }
 function entry(name: string, value: string | number): number[] {
-  return [
-    ...field(1, name),
-    ...(typeof value === "string" ? field(4, value) : field(3, value)),
-  ];
+  return [...field(1, name), ...(typeof value === "string" ? field(4, value) : field(3, value))];
 }
 function node(name: string, size: number | null, strings: Record<string, string> = {}): number[] {
   return field(2, [

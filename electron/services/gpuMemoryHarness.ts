@@ -355,9 +355,7 @@ async function takeSample(
       peakMb: toMb(median(gpuReadings.map((r) => r.physFootprintPeak ?? Number.NaN))),
       iosurfaceDirtyMb: toMb(median(gpuReadings.map((r) => categoryDirty(r, "IOSurface")))),
       iosurfaceRegions: median(gpuReadings.map((r) => r.categories.IOSurface?.regions ?? 0)),
-      ioAcceleratorDirtyMb: toMb(
-        median(gpuReadings.map((r) => categoryDirty(r, "IOAccelerator")))
-      ),
+      ioAcceleratorDirtyMb: toMb(median(gpuReadings.map((r) => categoryDirty(r, "IOAccelerator")))),
       // One reading's breakdown, so the categories add up to one footprint.
       categoriesMb: gpuReadings[0]
         ? Object.fromEntries(topCategories(gpuReadings[0]).map(([name, b]) => [name, toMb(b)]))
@@ -374,9 +372,7 @@ async function takeSample(
     String(sample.gpu.footprintMb),
     String(sample.gpu.iosurfaceDirtyMb),
     String(sample.gpu.iosurfaceRegions),
-    String(
-      "IOSurface" in vmmap && vmmap.IOSurface ? (vmmap.IOSurface.residentMb ?? "?") : "?"
-    ),
+    String("IOSurface" in vmmap && vmmap.IOSurface ? (vmmap.IOSurface.residentMb ?? "?") : "?"),
     views
       .map(
         (v) =>
