@@ -4,9 +4,19 @@
 // what lets a restore drop the chunks that were delivered but are already in
 // the snapshot it just wrote (#12791).
 
+/**
+ * Who answers the queries in a chunk from this machine's host (#18367):
+ * `granted`, the pane; `withheld`, the host or another view; `host`, the host,
+ * which leaves the pane only the reports it can't make (output off the IPC
+ * path, or handed back before the pane could parse it). A chunk from a remote
+ * host carries none, and the pane answers it as it always has.
+ */
+export type ReplyGrant = "granted" | "withheld" | "host";
+
 export interface StreamRange {
   start: number;
   end: number;
+  grant?: ReplyGrant;
 }
 
 // A zero-length write still runs its callback in order. It must not be "":
@@ -22,10 +32,12 @@ const NOTHING_TO_PAINT = new Uint8Array(0);
  */
 export function streamRangeOf(
   data: string | Uint8Array,
-  streamEnd: number | undefined
+  streamEnd: number | undefined,
+  grant?: ReplyGrant
 ): StreamRange | undefined {
   if (streamEnd === undefined) return undefined;
-  return { start: streamEnd - utf8Length(data), end: streamEnd };
+  const start = streamEnd - utf8Length(data);
+  return grant ? { start, end: streamEnd, grant } : { start, end: streamEnd };
 }
 
 /**
@@ -92,25 +104,43 @@ export function dropLeadingBytes(data: string | Uint8Array, bytes: number): stri
   return data.slice(i);
 }
 
-/**
- * What a restore tells the host about this pane (#18367): how far it parsed
- * the stream, else where the first chunk it was sent started, else nothing it
- * was sent. The fenced snapshot makes it drop the rest unparsed.
- */
-export function viewParsedThrough(managed: {
+/** The UTF-8 bytes `from` to `to` of `data`, cut at character boundaries the host produced. */
+export function sliceBytes(
+  data: string | Uint8Array,
+  from: number,
+  to: number
+): string | Uint8Array {
+  if (typeof data !== "string") return data.subarray(from, to);
+  const tail = dropLeadingBytes(data, from);
+  return tail.slice(0, tail.length - dropLeadingBytes(tail, to - from).length);
+}
+
+/** Where a pane's parser stands in its terminal's stream. */
+export interface StreamParseState {
+  streamFence?: number;
+  // How far the parser has taken the stream, and whether it took every byte
+  // up to there in order since it started or was last restored from a fenced
+  // snapshot (#18367). A parser that missed or repeated bytes can meet a
+  // query's end without its start, so the host answers for it instead.
   streamParsedThrough?: number;
-  streamReceivedFrom?: number;
-}): number | null {
-  return managed.streamParsedThrough ?? managed.streamReceivedFrom ?? null;
+  streamDirty?: boolean;
+}
+
+/**
+ * The parser is about to take `(start, end]`. Returns whether it meets them in
+ * the stream's own state: everything before them parsed, in order. The first
+ * range a pane parses starts it.
+ */
+export function noteParsedRange(state: StreamParseState, start: number, end: number): boolean {
+  const through = state.streamParsedThrough;
+  if (through !== undefined && start !== through) state.streamDirty = true;
+  state.streamParsedThrough = through === undefined ? end : Math.max(through, end);
+  return state.streamDirty !== true;
 }
 
 /** Forget every stream offset: a reset or a restarted host starts the stream over. */
-export function clearStreamOffsets(managed: {
-  streamFence?: number;
-  streamParsedThrough?: number;
-  streamReceivedFrom?: number;
-}): void {
-  managed.streamFence = undefined;
-  managed.streamParsedThrough = undefined;
-  managed.streamReceivedFrom = undefined;
+export function clearStreamOffsets(state: StreamParseState): void {
+  state.streamFence = undefined;
+  state.streamParsedThrough = undefined;
+  state.streamDirty = undefined;
 }

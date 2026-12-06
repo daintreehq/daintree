@@ -438,6 +438,9 @@ export type PtyHostRequest =
   // the lease and replaces the whole table on change.
   | { type: "set-drive-leases"; leases: PtyHostDriveLease[] }
   | { type: "disconnect-port"; windowId: number }
+  // A view's renderer died (#18367): if it held this window's port, nothing
+  // posted to it will be parsed, so the host answers the queries it held.
+  | { type: "renderer-gone"; windowId: number; webContentsId: number }
   | { type: "kill-by-project"; projectId: string; requestId: string }
   | { type: "get-project-stats"; projectId: string; requestId: string }
   | { type: "get-snapshot"; id: string; requestId: string }
@@ -505,7 +508,7 @@ export type PtyHostRequest =
       requestId: string;
       tailRows?: number;
       /** Present when a view restores from the snapshot; see `SerializeReadOptions`. */
-      viewParsedThrough?: number | null;
+      forView?: true;
       markHistory?: true;
       historyMark?: number;
     }
@@ -778,6 +781,12 @@ export type PtyHostEvent =
       portRecoveryWebContentsId?: number;
       /** End offset in the renderer-bound stream (see SnapshotContinuation). */
       streamEnd?: number;
+      /**
+       * The host answers the queries in this chunk (#18367): an IPC copy
+       * carries no grant a view could settle, so its views answer only the
+       * reports the host can't make.
+       */
+      hostAnswers?: true;
     }
   // A window's renderer connection is gone (#12557). Main clears its record of
   // that window's port holder so the view stops being treated as reachable by
@@ -1988,7 +1997,18 @@ export interface TerminalReliabilityMetricPayload {
 export type RendererToPtyHostMessage =
   | { type: "write"; id: string; data: string; traceId?: string }
   | { type: "resize"; id: string; cols: number; rows: number }
-  | { type: "ack"; id: string; bytes: number }
+  | {
+      type: "ack";
+      id: string;
+      bytes: number;
+      /**
+       * Flat `[start, end, ...]` stream ranges of output the host granted this
+       * view (`answered` on `data`) that it has now parsed or dropped, and of
+       * those, the ones whose queries it hands back to the host (#18367).
+       */
+      settled?: number[];
+      returned?: number[];
+    }
   // Worker-ingest routing control (issue #10960). `engage` flips the host's
   // routing for this terminal from the window port to its dedicated worker
   // port; the host answers with `worker-ingest-engaged` on the window port,
@@ -2035,6 +2055,13 @@ export type PtyHostToRendererMessage =
       bytes: number;
       /** End offset in the renderer-bound stream (see SnapshotContinuation). */
       streamEnd?: number;
+      /**
+       * Only on a local window's port, with `streamEnd`: flat `[start, end,
+       * ...]` stream ranges of this batch whose queries the view answers
+       * (#18367). The host answers the rest. Absent everywhere else, where
+       * the view answers what it parses.
+       */
+      answered?: number[];
     }
   | {
       type: "tier-changed";

@@ -110,7 +110,10 @@ export function registerTerminalEventHandlers(deps: HandlerDependencies): () => 
     if (isHostSignInTerminalId(id)) return;
     // Omitted rather than sent as a trailing `undefined` when the host had no
     // offset, so the wire shape of an unfenced chunk is unchanged.
-    const offsetArg = streamEnd === undefined ? [] : [streamEnd];
+    // The host's ownership of the chunk's queries rides after the offset it
+    // is measured against (#18367).
+    const offsetArg =
+      streamEnd === undefined ? [] : routing?.hostAnswers ? [streamEnd, "host"] : [streamEnd];
     // Recovery for one view whose port threw mid-flush (#12557). Every other
     // destination already has these bytes, so this goes to that view alone — a
     // re-broadcast would double-deliver to the siblings that took it on their

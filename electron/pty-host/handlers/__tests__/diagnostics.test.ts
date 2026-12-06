@@ -19,6 +19,7 @@ function makePortConnection(
       getQueueSnapshot: vi.fn(() => snapshot),
     } as unknown as RendererConnection["portQueueManager"],
     batcher: {} as RendererConnection["batcher"],
+    replyOwner: 1,
   };
 }
 
@@ -68,6 +69,8 @@ function makeCtx(overrides: Partial<HostContext> = {}): HostContext {
     getPauseCoordinator: vi.fn(() => undefined),
     getOrCreatePauseCoordinator: vi.fn(),
     disconnectWindow: vi.fn(),
+    rendererGone: vi.fn(),
+    settleClosedReplyOwner: vi.fn(),
     recomputeActivityTiers: vi.fn(),
     tryReplayAndResume: vi.fn(),
     resumePausedTerminal: vi.fn(),
@@ -156,6 +159,7 @@ describe("get-flow-control-snapshot handler", () => {
         }),
       } as unknown as RendererConnection["portQueueManager"],
       batcher: {} as RendererConnection["batcher"],
+      replyOwner: 1,
     };
     const ctx = makeCtx({
       ipcQueueManager: {

@@ -1,114 +1,198 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { ReplyOwnership } from "../ReplyOwnership.js";
 
-const R = "\x1b[1;1R";
+const VIEW = 1;
+const OTHER = 2;
+
+// Every reply the host writes for tags `tags`, whether at once or on a later settlement.
+function hostWrites(owner: ReplyOwnership, tags: number[]): string[] {
+  const written: string[] = [];
+  for (const tag of tags) {
+    const reply = `r${tag}`;
+    if (owner.hostAnswers(tag, reply)) written.push(reply);
+  }
+  return written;
+}
 
 describe("ReplyOwnership (#18367)", () => {
-  it("leaves a query to the view that was handed its chunk and the rest to the host", () => {
-    const owner = new ReplyOwnership(0);
-    owner.noteViewAnswers(10, 20);
-    const answered = [10, 11, 15, 20, 21, 30].map((tag) => owner.hostAnswers(tag, R, 0));
+  afterEach(() => vi.restoreAllMocks());
 
-    expect(answered).toEqual([true, false, false, false, true, true]);
+  it("answers the queries in chunks no view was granted, and holds the rest", () => {
+    const owner = new ReplyOwnership(0);
+    owner.grant(10, 20, VIEW);
+
+    expect(hostWrites(owner, [10, 11, 15, 20, 21, 30])).toEqual(["r10", "r21", "r30"]);
+  });
+
+  it("drops the held replies of a grant its view settles, whichever lands first", () => {
+    const mirrorFirst = new ReplyOwnership(0);
+    mirrorFirst.grant(0, 10, VIEW);
+    expect(hostWrites(mirrorFirst, [5])).toEqual([]);
+    expect(mirrorFirst.settle(VIEW, [0, 10])).toEqual([]);
+
+    const ackFirst = new ReplyOwnership(0);
+    ackFirst.grant(0, 10, VIEW);
+    expect(ackFirst.settle(VIEW, [0, 10])).toEqual([]);
+    // The mirror can trail the view's ack; the settled grant still covers it.
+    expect(hostWrites(ackFirst, [5, 10])).toEqual([]);
+  });
+
+  it("writes the held replies of a grant its view hands back, once, whichever lands first", () => {
+    const mirrorFirst = new ReplyOwnership(0);
+    mirrorFirst.grant(0, 10, VIEW);
+    expect(hostWrites(mirrorFirst, [4, 8])).toEqual([]);
+    expect(mirrorFirst.settle(VIEW, [0, 10], [0, 10])).toEqual(["r4", "r8"]);
+    expect(mirrorFirst.settle(VIEW, [0, 10], [0, 10])).toEqual([]);
+
+    const ackFirst = new ReplyOwnership(0);
+    ackFirst.grant(0, 10, VIEW);
+    expect(ackFirst.settle(VIEW, [0, 10], [0, 10])).toEqual([]);
+    expect(hostWrites(ackFirst, [4, 8])).toEqual(["r4", "r8"]);
+  });
+
+  it("splits a grant the view answered only part of", () => {
+    // Fence-dropped up to 30, parsed and answered after it.
+    const owner = new ReplyOwnership(0);
+    owner.grant(0, 60, VIEW);
+    expect(hostWrites(owner, [10, 30, 31, 60])).toEqual([]);
+
+    expect(owner.settle(VIEW, [0, 60], [0, 30])).toEqual(["r10", "r30"]);
+    expect(hostWrites(owner, [45])).toEqual([]);
   });
 
   it("gives each side exactly the chunks on its side of a transition", () => {
-    // Before, at and after a view starts parsing at 40 and stops at 60.
+    // Before, at and after a view starts answering at 40 and stops at 60.
     const owner = new ReplyOwnership(0);
-    owner.noteViewAnswers(40, 50);
-    owner.noteViewAnswers(50, 60);
-    const answered = [39, 40, 41, 50, 59, 60, 61].map((tag) => owner.hostAnswers(tag, R, 0));
+    owner.grant(40, 50, VIEW);
+    owner.grant(50, 60, VIEW);
+    owner.settle(VIEW, [40, 60]);
 
-    expect(answered).toEqual([true, true, false, false, false, false, true]);
+    expect(hostWrites(owner, [39, 40, 41, 50, 59, 60, 61])).toEqual(["r39", "r40", "r61"]);
   });
 
-  it("follows rapid flapping chunk by chunk", () => {
+  it("follows rapid flapping between two views and the host chunk by chunk", () => {
+    // Held replies stay under their cap: 300 chunks, two queries each.
+    const chunks = 300;
+    const holderOf = (i: number) => (i % 3 === 0 ? null : i % 3 === 1 ? VIEW : OTHER);
     const owner = new ReplyOwnership(0);
-    const expected: boolean[] = [];
-    for (let i = 0; i < 2000; i++) {
-      const viewAnswers = i % 3 !== 0;
-      if (viewAnswers) owner.noteViewAnswers(i * 10, i * 10 + 10);
-      expected.push(!viewAnswers);
+    for (let i = 0; i < chunks; i++) {
+      const holder = holderOf(i);
+      if (holder !== null) owner.grant(i * 10, i * 10 + 10, holder);
     }
-    // A tag inside each chunk as well as at its end.
-    const answered = Array.from({ length: 2000 }, (_, i) => [
-      owner.hostAnswers(i * 10 + 5, R, 0),
-      owner.hostAnswers(i * 10 + 10, R, 0),
-    ]);
+    const repliesOf = (holder: number | null) =>
+      Array.from({ length: chunks }, (_, i) => i)
+        .filter((i) => holderOf(i) === holder)
+        .flatMap((i) => [`r${i * 10 + 5}`, `r${i * 10 + 10}`]);
+    const rangesOf = (holder: number) =>
+      Array.from({ length: chunks }, (_, i) => i)
+        .filter((i) => holderOf(i) === holder)
+        .flatMap((i) => [i * 10, i * 10 + 10]);
 
-    expect(answered).toEqual(expected.map((host) => [host, host]));
+    const mirror = hostWrites(
+      owner,
+      Array.from({ length: chunks }, (_, i) => [i * 10 + 5, i * 10 + 10]).flat()
+    );
+    // The other view hands back everything it was granted; the view keeps its own.
+    const returned = owner.settle(OTHER, rangesOf(OTHER), rangesOf(OTHER));
+
+    expect(owner.settle(VIEW, rangesOf(VIEW))).toEqual([]);
+    expect(mirror).toEqual(repliesOf(null));
+    expect(returned).toEqual(repliesOf(OTHER));
   });
 
-  it("keeps the latest chunks a view was handed when it has to forget old ones", () => {
+  it("ignores a hand-back from a view that wasn't granted the range", () => {
     const owner = new ReplyOwnership(0);
-    // 1,100 runs with gaps between them, so none merge.
-    for (let i = 0; i < 1100; i++) owner.noteViewAnswers(i * 20, i * 20 + 10);
+    owner.grant(0, 10, VIEW);
+    expect(hostWrites(owner, [5])).toEqual([]);
 
-    expect(owner.hostAnswers(1098 * 20 + 5, R, 0)).toBe(false);
-    expect(owner.hostAnswers(1098 * 20 + 15, R, 0)).toBe(true);
-    expect(owner.hostAnswers(1099 * 20 + 10, R, 0)).toBe(false);
+    expect(owner.settle(OTHER, [0, 10], [0, 10])).toEqual([]);
+    expect(owner.settle(VIEW, [0, 10])).toEqual([]);
   });
 
-  it("ignores chunks from before its stream began, and not after", () => {
+  it("answers a chunk whose port refused it after all", () => {
+    const owner = new ReplyOwnership(0);
+    owner.grant(0, 10, VIEW);
+    owner.grant(10, 20, VIEW);
+    owner.withdraw(10, 20, VIEW);
+
+    expect(hostWrites(owner, [5, 15])).toEqual(["r15"]);
+  });
+
+  it("ignores chunks from before its stream began", () => {
     const owner = new ReplyOwnership(100);
-    owner.noteViewAnswers(99, 105);
-    owner.noteViewAnswers(90, 110);
-    expect(owner.hostAnswers(105, R, 0)).toBe(true);
-    expect(owner.hostAnswers(110, R, 0)).toBe(true);
+    owner.grant(99, 105, VIEW);
+    owner.grant(90, 110, VIEW);
+    expect(hostWrites(owner, [105, 110])).toEqual(["r105", "r110"]);
 
-    owner.noteViewAnswers(110, 120);
-    expect(owner.hostAnswers(120, R, 0)).toBe(false);
+    owner.grant(110, 120, VIEW);
+    expect(hostWrites(owner, [120])).toEqual([]);
   });
 
-  it("hands the host a view's replies for chunks it will never parse, once each", () => {
+  it("leaves what a connection that went away was posted to its view", () => {
     const owner = new ReplyOwnership(0);
-    owner.noteViewAnswers(0, 30);
-    expect(owner.hostAnswers(10, "a", 0)).toBe(false);
-    expect(owner.hostAnswers(20, "b", 0)).toBe(false);
-    expect(owner.hostAnswers(30, "c", 0)).toBe(false);
+    owner.grant(0, 10, VIEW);
+    owner.grant(10, 20, OTHER);
+    expect(hostWrites(owner, [5, 15])).toEqual([]);
 
-    // Parsed through 10, restored from a snapshot of everything up to 25.
-    expect(owner.revoke(10, 25, 0)).toEqual(["b"]);
-    expect(owner.revoke(0, 30, 0)).toEqual(["a", "c"]);
-    expect(owner.revoke(0, 30, 0)).toEqual([]);
+    owner.settleOwner(VIEW);
+    expect(hostWrites(owner, [8])).toEqual([]);
+    expect(owner.settle(OTHER, [10, 20], [10, 20])).toEqual(["r15"]);
   });
 
-  it("gives the host the queries in a revoked chunk the mirror has yet to parse", () => {
+  it("hands the host what a crashed view held, and keeps what it settled", () => {
     const owner = new ReplyOwnership(0);
-    owner.noteViewAnswers(0, 100);
+    owner.grant(0, 10, VIEW);
+    owner.grant(10, 20, VIEW);
+    owner.grant(20, 30, OTHER);
+    owner.settle(VIEW, [0, 10]);
+    expect(hostWrites(owner, [5, 15])).toEqual([]);
 
-    expect(owner.revoke(20, 40, 0)).toEqual([]);
-    const answered = [10, 20, 21, 30, 40, 41, 100].map((tag) => owner.hostAnswers(tag, R, 0));
-    expect(answered).toEqual([false, false, true, true, true, false, false]);
+    expect(owner.returnOwner(VIEW)).toEqual(["r15"]);
+    expect(hostWrites(owner, [18, 25])).toEqual(["r18"]);
+    expect(owner.settle(OTHER, [20, 30], [20, 30])).toEqual(["r25"]);
   });
 
-  it("revokes nothing for a view that parsed through the snapshot", () => {
+  it("drops the oldest held reply past its cap, and says so once", () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     const owner = new ReplyOwnership(0);
-    owner.noteViewAnswers(0, 10);
-    owner.hostAnswers(10, "a", 0);
+    owner.grant(0, 5000, VIEW);
+    for (let tag = 1; tag <= 1100; tag++) owner.hostAnswers(tag, `r${tag}`);
 
-    expect(owner.revoke(10, 10, 0)).toEqual([]);
-    expect(owner.revoke(0, 10, 0)).toEqual(["a"]);
+    const written = owner.settle(VIEW, [0, 5000], [0, 5000]);
+    expect(written).toHaveLength(1024);
+    expect(written[0]).toBe("r77");
+    expect(warn).toHaveBeenCalledTimes(1);
   });
 
-  it("keeps a view's replies for five seconds", () => {
+  it("forgets first the settled grants the mirror has passed", () => {
     const owner = new ReplyOwnership(0);
-    owner.noteViewAnswers(0, 1000);
-    owner.hostAnswers(1, "kept", 0);
-    owner.hostAnswers(2, "expired", 0);
+    // A held grant up front keeps the settled runs behind it from passing.
+    owner.grant(0, 10, OTHER);
+    for (let i = 1; i <= 4095; i++) owner.grant(i * 20, i * 20 + 10, VIEW);
+    const settled: number[] = [];
+    for (let i = 1; i <= 4095; i++) settled.push(i * 20, i * 20 + 10);
+    owner.settle(VIEW, settled);
+    // The mirror has replied as far as the thousandth.
+    expect(hostWrites(owner, [1000 * 20 + 5])).toEqual([]);
 
-    expect(owner.revoke(0, 1, 5_000)).toEqual(["kept"]);
-    expect(owner.revoke(1, 2, 5_001)).toEqual([]);
+    owner.grant(4096 * 20, 4096 * 20 + 10, VIEW);
+    // Grants ahead of the mirror survive the trim, so their replies stay the view's.
+    expect(hostWrites(owner, [1500 * 20 + 5, 4095 * 20 + 5])).toEqual([]);
+    expect(owner.settle(OTHER, [0, 10], [0, 10])).toEqual([]);
+    expect(hostWrites(owner, [4096 * 20 + 5])).toEqual([]);
   });
 
-  it("keeps only a view's latest 64 replies", () => {
+  it("forgets settled grants before held ones when it has to forget", () => {
     const owner = new ReplyOwnership(0);
-    owner.noteViewAnswers(0, 1000);
-    for (let i = 0; i < 70; i++) owner.hostAnswers(1 + i, `r${i}`, 0);
+    // 4,096 runs with gaps between them, so none merge; the last ten held.
+    for (let i = 0; i < 4096; i++) owner.grant(i * 20, i * 20 + 10, VIEW);
+    const settled: number[] = [];
+    for (let i = 0; i < 4086; i++) settled.push(i * 20, i * 20 + 10);
+    owner.settle(VIEW, settled);
+    owner.grant(4096 * 20, 4096 * 20 + 10, VIEW);
 
-    const revoked = owner.revoke(0, 1000, 0);
-    expect(revoked).toHaveLength(64);
-    expect(revoked[0]).toBe("r6");
-    expect(revoked.at(-1)).toBe("r69");
+    expect(hostWrites(owner, [5, 4086 * 20 + 5, 4096 * 20 + 5])).toEqual(["r5"]);
+    const held = [4086 * 20, 4096 * 20 + 10];
+    expect(owner.settle(VIEW, held, held)).toEqual([`r${4086 * 20 + 5}`, `r${4096 * 20 + 5}`]);
   });
 });

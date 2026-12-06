@@ -98,7 +98,7 @@ function createHarness(
       1,
       {
         port: { postMessage: vi.fn() },
-        batcher: { write: batcherWrite, noteAnswering: vi.fn() },
+        batcher: { write: batcherWrite },
         holderWebContentsId: 101,
       } as unknown as RendererConnection,
     ],
@@ -139,7 +139,8 @@ function createHarness(
     sendEvent,
     metricsEnabled: () => false,
     mayDriveFrom: () => true,
-    mayDriveLocally: () => true,
+    grantReplies: vi.fn(),
+    withdrawReplies: vi.fn(),
   });
 
   const ctx = {
@@ -212,7 +213,7 @@ function restore(h: Harness, id: string): void {
     type: "get-serialized-state",
     id,
     requestId: `restore-${id}`,
-    viewParsedThrough: null,
+    forView: true,
   } as never);
 }
 
@@ -348,7 +349,7 @@ describe("visual routing for a project no window shows (#16497)", () => {
       type: "get-serialized-state",
       id: "a1",
       requestId: "r1",
-      viewParsedThrough: null,
+      forView: true,
     } as never);
     runAgents(h, ["a1"], 200);
     expect(notices()).toHaveLength(2);
@@ -569,7 +570,7 @@ describe("visual routing for a project whose every view is frozen (#17038)", () 
       type: "get-serialized-state",
       id: "t1",
       requestId: "r1",
-      viewParsedThrough: null,
+      forView: true,
     } as never);
     h.router.routeOutput("t1", REDRAW, undefined);
 
@@ -641,17 +642,21 @@ describe("visual routing for a plain terminal in a cached view that isn't frozen
     expect(notices(h)).toHaveLength(1);
   });
 
-  it("leaves a skipped chunk's queries to the host, and a delivered one's to the views", () => {
+  it("leaves the queries to the host whether a cached view's copy is skipped or sent (#18367)", () => {
     const skip = createHarness(["t1"], "proj-a");
     show(skip, "proj-b");
     expect(skip.router.routeOutput("t1", REDRAW, 4)).toBe(false);
+    expect(ipcDataFor(skip, "t1")).toHaveLength(0);
 
     const rollbackDelivery = createHarness(["t1"], "proj-a", [], {
       skipPlainCachedViewCopies: false,
     });
     show(rollbackDelivery, "proj-b");
-    expect(rollbackDelivery.router.routeOutput("t1", REDRAW, 4)).toBe(true);
-    expect(ipcDataFor(rollbackDelivery, "t1")).toHaveLength(1);
+    expect(rollbackDelivery.router.routeOutput("t1", REDRAW, 4)).toBe(false);
+    // The copy carries no grant its views could settle; they answer only what the host can't.
+    expect(ipcDataFor(rollbackDelivery, "t1")).toEqual([
+      expect.objectContaining({ streamEnd: 4, hostAnswers: true }),
+    ]);
   });
 
   it("keeps an agent's copies on the hidden budget, and skips again once the agent is gone", () => {

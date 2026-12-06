@@ -842,6 +842,14 @@ if (!gotTheLock) {
         }
       },
       onViewRendererGone: (wc) => {
+        // A dead renderer parses nothing it was posted: if it held the
+        // window's terminal port, the host answers the queries it held (#18367).
+        // Sent ahead of the crash hook's port teardown and of any reload.
+        try {
+          if (!win.isDestroyed()) getPtyClient()?.noteRendererGone(win.id, wc.id);
+        } catch (err) {
+          console.warn("[main] noteRendererGone failed:", err);
+        }
         // Capture-revoke help sessions pinned to the dead renderer (#9151,
         // #12954), on every non-clean death of any project view — active,
         // cached, or outgoing mid-switch — before the recovery branch is

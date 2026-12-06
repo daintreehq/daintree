@@ -361,6 +361,9 @@ export class TerminalAttachRecoveryController {
       }
       Object.assign(managed, addons);
       managed.terminal = terminal;
+      // A fresh parser starts in ground, wherever the stream stood, so it
+      // answers no query of the host's until a fenced restore places it.
+      managed.streamDirty = true;
       // The receipt flag describes the buffer, and this one is empty. The
       // replay below restamps it on success; on failure the pane is back to
       // never-fed, so missing-output recovery may take it on (#12754).

@@ -319,6 +319,14 @@ class KittyGraphicsQuery implements StreamingApcHandler {
       }
       this.control += String.fromCodePoint(...codes.subarray(start, stop));
       if (this.inControl) return;
+      // The addon checks the header the moment it ends and answers a bad one
+      // there, in the chunk that holds the semicolon (#18367).
+      const cmd = parseKittyCommand(this.control);
+      if (cmd.id !== undefined && cmd.imageNumber !== undefined) {
+        this.respond(cmd.id, "EINVAL:cannot specify both i and I keys", cmd.quiet ?? 0);
+        this.aborted = true;
+        return;
+      }
       from = stop + 1;
     }
     this.dataLength += end - from;

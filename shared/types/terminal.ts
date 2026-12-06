@@ -138,18 +138,18 @@ export interface SerializeReadOptions {
   /** Scrollback rows to include beyond the visible screen; omit for the whole buffer. */
   tailRows?: number;
   /**
-   * Set only by a view restoring from the snapshot (#18367): the stream offset
-   * through which it parsed the output it was sent, or `null` when it parsed
-   * none. The fenced snapshot makes it drop what it was sent past that
-   * unparsed, so the host answers the queries there.
+   * Set only by a view restoring from the snapshot (#18365): it repaints from
+   * this read, so every copy skipped for the terminal's cached views so far is
+   * covered. The queries in output its fence then drops go back to the host
+   * in its acknowledgements, not here (#18367).
    */
-  viewParsedThrough?: number | null;
+  forView?: true;
   /** With `tailRows: 0`: keep the rows above the screen for a `historyMark` read. */
   markHistory?: true;
   /**
    * Read the rows above a marked screen instead of a snapshot. Resolves null
    * when the host could no longer say exactly which rows those are. Repaints
-   * no view, so it never carries `viewParsedThrough`.
+   * no view, so it never carries `forView`.
    */
   historyMark?: number;
 }

@@ -688,8 +688,45 @@ function disconnectTerminalWorkerPort(windowId: number, terminalId: string, reas
   );
 }
 
-/** Disconnect a window's renderer port and clean up its resources */
-function disconnectWindow(windowId: number, reason: string): void {
+interface UnpostedGrants {
+  id: string;
+  answered: number[];
+}
+
+// The reply owner of a window's port that closed or failed under its view,
+// with that view, until a crash notice or the view's next port says whether
+// what it was posted will be parsed (#18367).
+const closedReplyOwners = new Map<number, { owner: number; holder: number }>();
+
+function settleClosedReplyOwner(windowId: number): void {
+  const closed = closedReplyOwners.get(windowId);
+  if (!closed) return;
+  closedReplyOwners.delete(windowId);
+  ptyManager.settleReplyOwner(closed.owner);
+}
+
+function rendererGone(windowId: number, webContentsId: number): void {
+  const conn = rendererConnections.get(windowId);
+  if (conn && conn.holderWebContentsId === webContentsId) {
+    disconnectWindow(windowId, "renderer-gone", { rendererGone: true });
+    return;
+  }
+  const closed = closedReplyOwners.get(windowId);
+  if (closed && closed.holder === webContentsId) {
+    closedReplyOwners.delete(windowId);
+    ptyManager.returnReplyOwner(closed.owner);
+  }
+}
+
+/**
+ * Disconnect a window's renderer port and clean up its resources. `unposted`
+ * names grants of batches that failed to post, which the view never got.
+ */
+function disconnectWindow(
+  windowId: number,
+  reason: string,
+  options?: { rendererGone?: boolean; unposted?: UnpostedGrants[] }
+): void {
   // Dedicated worker-ingest ports die with the window connection — routing
   // for them is meaningless once the window port is gone, and a leaked
   // producer port queues unboundedly (#6283). Runs before the early return:
@@ -707,6 +744,7 @@ function disconnectWindow(windowId: number, reason: string): void {
   if (reason === "explicit-disconnect") {
     windowProjectMap.delete(windowId);
     windowFocusedTerminalMap.delete(windowId);
+    settleClosedReplyOwner(windowId);
   }
 
   const conn = rendererConnections.get(windowId);
@@ -722,14 +760,39 @@ function disconnectWindow(windowId: number, reason: string): void {
   // (they were headed to a renderer that will never receive them; the wake/
   // restore snapshot is the recovery path). dispose() below discards the
   // chunks without any bookkeeping of its own. Where this window's view was
-  // the one answering them, it never will, so the host does (#18367).
-  for (const { id, bytes, answered = [] } of conn.batcher.getPendingByteSnapshot()) {
+  // granted them, it never will answer them, so the host does (#18367). What
+  // was posted stays the view's, as it parses what reached it after its port
+  // goes, unless its renderer died with it: then the host answers everything
+  // the view held, released at once so the replies keep their order. A port
+  // that closed or failed under its view waits for word of which it was.
+  const rendererDied = options?.rendererGone === true;
+  const unposted = [...(options?.unposted ?? [])];
+  for (const { id, bytes, answered } of conn.batcher.getPendingByteSnapshot()) {
     dropAccumulator.droppedBytes += bytes;
     dropAccumulator.dataLossCount += 1;
     recordTerminalDrop(id, bytes);
-    for (let i = 0; i + 1 < answered.length; i += 2) {
-      ptyManager.revokeViewAnswers(id, answered[i]!, answered[i + 1]!);
+    if (answered) unposted.push({ id, answered });
+  }
+  if (rendererDied) {
+    ptyManager.returnReplyOwner(conn.replyOwner);
+  } else if (
+    (reason === "port-close" || reason === "postMessage-error") &&
+    windowId >= 0 &&
+    conn.holderWebContentsId !== undefined
+  ) {
+    for (const { id, answered } of unposted) {
+      ptyManager.settleReplies(id, conn.replyOwner, [], answered);
     }
+    settleClosedReplyOwner(windowId);
+    closedReplyOwners.set(windowId, {
+      owner: conn.replyOwner,
+      holder: conn.holderWebContentsId,
+    });
+  } else {
+    for (const { id, answered } of unposted) {
+      ptyManager.settleReplies(id, conn.replyOwner, [], answered);
+    }
+    ptyManager.settleReplyOwner(conn.replyOwner);
   }
   // Dispose batcher (drops buffered data — port is closing)
   conn.batcher.dispose();
@@ -810,7 +873,8 @@ const visualOutputRouter = createVisualOutputRouter({
   sendEvent,
   metricsEnabled,
   mayDriveFrom: (id, connectionId) => ptyManager.mayDriveFrom(id, connectionId),
-  mayDriveLocally: (id) => ptyManager.mayDriveLocally(id),
+  grantReplies: (id, start, end, owner) => ptyManager.grantReplies(id, start, end, owner),
+  withdrawReplies: (id, start, end, owner) => ptyManager.withdrawReplies(id, start, end, owner),
 });
 
 const resourceGovernor = new ResourceGovernor({
@@ -958,14 +1022,9 @@ const resourceGovernor = new ResourceGovernor({
 ptyManager.on(
   "data",
   (id: string, data: string | Uint8Array, _routing, streamEnd, encoded?: Uint8Array) => {
-    // Read before routing, which can hand the buffer off.
-    const bytes =
-      encoded?.byteLength ?? (typeof data === "string" ? Buffer.byteLength(data) : data.byteLength);
-    // Who answers the queries in this chunk is settled here, by who was handed
-    // it, and the mirror's replies look it up later (#18367).
-    if (visualOutputRouter.routeOutput(id, data, streamEnd, encoded) && streamEnd !== undefined) {
-      ptyManager.noteViewAnswers(id, streamEnd - bytes, streamEnd);
-    }
+    // Who answers the queries in this chunk is granted as it is routed, and
+    // the mirror's replies look it up later (#18367).
+    visualOutputRouter.routeOutput(id, data, streamEnd, encoded);
   }
 );
 
@@ -1455,6 +1514,8 @@ const hostContext: HostContext = {
   getPauseCoordinator,
   getOrCreatePauseCoordinator,
   disconnectWindow,
+  rendererGone,
+  settleClosedReplyOwner,
   disconnectTerminalWorkerPort,
   recomputeActivityTiers,
   tryReplayAndResume: visualOutputRouter.tryReplayAndResume,

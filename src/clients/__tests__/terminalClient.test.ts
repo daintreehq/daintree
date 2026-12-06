@@ -555,6 +555,267 @@ describe("terminalClient MessagePort data routing", () => {
     });
   });
 
+  describe("grants of a local window's output (#18367)", () => {
+    type Received = [string, number | undefined, string | undefined];
+    const text = (data: string | Uint8Array) =>
+      typeof data === "string" ? data : new TextDecoder().decode(data);
+
+    function collectAcks(port: MessagePort): Record<string, unknown>[] {
+      const acks: Record<string, unknown>[] = [];
+      port.addEventListener("message", (event: MessageEvent) => {
+        const msg = event.data as Record<string, unknown>;
+        if (msg?.type === "ack") acks.push(msg);
+      });
+      port.start();
+      return acks;
+    }
+
+    const later = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+
+    it("delivers a batch cut at its grant edges, and settles it by range", async () => {
+      const port = acquirePort();
+      const acks = collectAcks(port);
+      const received: Received[] = [];
+      terminalClient.onData("term-1", (data, streamEnd, grant) =>
+        received.push([text(data), streamEnd, grant])
+      );
+      // Offsets 100..110; the view answers 102..106 only.
+      port.postMessage({
+        type: "data",
+        id: "term-1",
+        data: "aabbbbcccc",
+        bytes: 10,
+        streamEnd: 110,
+        answered: [102, 106],
+      });
+      await later(50);
+
+      expect(received).toEqual([
+        ["aa", 102, "withheld"],
+        ["bbbb", 106, "granted"],
+        ["cccc", 110, "withheld"],
+      ]);
+
+      // One coalesced write of all three runs; the view handed back 104..106.
+      terminalClient.acknowledgePortData("term-1", 0, 3, undefined, {
+        range: { start: 100, end: 110 },
+        returned: [104, 110],
+      });
+      // Settled once: a repeat finds nothing outstanding and nothing to ack.
+      terminalClient.acknowledgePortData("term-1", 0, 0, undefined, {
+        range: { start: 100, end: 110 },
+        returned: [],
+      });
+      await later(50);
+
+      expect(acks).toEqual([
+        { type: "ack", id: "term-1", bytes: 10, settled: [102, 106], returned: [104, 106] },
+      ]);
+    });
+
+    it("delivers output without grants as before", async () => {
+      const port = acquirePort();
+      const received: Received[] = [];
+      terminalClient.onData("term-1", (data, streamEnd, grant) =>
+        received.push([text(data), streamEnd, grant])
+      );
+      port.postMessage({ type: "data", id: "term-1", data: "abc", bytes: 3, streamEnd: 3 });
+      await later(50);
+
+      expect(received).toEqual([["abc", 3, undefined]]);
+    });
+
+    it("hands back the grants of output buffered before anyone listens", async () => {
+      const port = acquirePort();
+      const acks = collectAcks(port);
+      port.postMessage({
+        type: "data",
+        id: "term-early",
+        data: "abcd",
+        bytes: 4,
+        streamEnd: 4,
+        answered: [0, 4],
+      });
+      await later(50);
+
+      expect(acks).toEqual([
+        { type: "ack", id: "term-early", bytes: 4, settled: [0, 4], returned: [0, 4] },
+      ]);
+      const received: Received[] = [];
+      terminalClient.onData("term-early", (data, streamEnd, grant) =>
+        received.push([text(data), streamEnd, grant])
+      );
+      // The host answers it now; the pane only what the host can't make.
+      expect(received).toEqual([["abcd", 4, "host"]]);
+    });
+
+    it("replays a buffered batch as one entry, cut at its grant edges", async () => {
+      const port = acquirePort();
+      const acks = collectAcks(port);
+      port.postMessage({
+        type: "data",
+        id: "term-early",
+        data: "abcd",
+        bytes: 4,
+        streamEnd: 4,
+        answered: [2, 4],
+      });
+      await later(50);
+
+      expect(acks).toEqual([
+        { type: "ack", id: "term-early", bytes: 4, settled: [2, 4], returned: [2, 4] },
+      ]);
+      const received: Received[] = [];
+      terminalClient.onData("term-early", (data, streamEnd, grant) =>
+        received.push([text(data), streamEnd, grant])
+      );
+      expect(received).toEqual([
+        ["ab", 2, "withheld"],
+        ["cd", 4, "host"],
+      ]);
+    });
+
+    it("keeps every run's ack when a callback acks synchronously", async () => {
+      const port = acquirePort();
+      const acks = collectAcks(port);
+      // As the worker divert does: ack each chunk as it arrives.
+      terminalClient.onData("term-1", (_data, streamEnd, grant) => {
+        const end = streamEnd!;
+        const start = end === 2 ? 0 : 2;
+        terminalClient.acknowledgePortData(
+          "term-1",
+          0,
+          1,
+          undefined,
+          grant === "granted"
+            ? { range: { start, end }, returned: [start, end] }
+            : { range: { start, end }, returned: [] }
+        );
+      });
+      port.postMessage({
+        type: "data",
+        id: "term-1",
+        data: "abcd",
+        bytes: 4,
+        streamEnd: 4,
+        answered: [2, 4],
+      });
+      await later(50);
+
+      expect(acks).toEqual([
+        { type: "ack", id: "term-1", bytes: 2 },
+        { type: "ack", id: "term-1", bytes: 2, settled: [2, 4], returned: [2, 4] },
+      ]);
+    });
+
+    it("lets a trashed pane settle what it still parses, and hand back the rest", async () => {
+      const port = acquirePort();
+      const acks = collectAcks(port);
+      terminalClient.onData("term-1", () => {});
+      port.postMessage({
+        type: "data",
+        id: "term-1",
+        data: "abcdefgh",
+        bytes: 8,
+        streamEnd: 8,
+        answered: [0, 8],
+      });
+      await later(50);
+
+      void terminalClient.trash("term-1");
+      await later(50);
+      expect(acks).toEqual([]);
+
+      // Its queued write parses, then the pane is torn down.
+      terminalClient.acknowledgePortData("term-1", 0, 1, undefined, {
+        range: { start: 0, end: 4 },
+        returned: [],
+      });
+      terminalClient.discardPortAcks("term-1");
+      await later(50);
+
+      expect(acks).toEqual([
+        { type: "ack", id: "term-1", bytes: 0, settled: [0, 4] },
+        { type: "ack", id: "term-1", bytes: 0, settled: [4, 8], returned: [4, 8] },
+      ]);
+    });
+
+    it("hands back on discard what is still granted once every byte is acked", async () => {
+      const port = acquirePort();
+      const acks = collectAcks(port);
+      terminalClient.onData("term-1", () => {});
+      port.postMessage({
+        type: "data",
+        id: "term-1",
+        data: "abcd",
+        bytes: 4,
+        streamEnd: 4,
+        answered: [0, 4],
+      });
+      await later(50);
+
+      // An IPC write's completion took the byte entry, settling no grant.
+      terminalClient.acknowledgePortData("term-1", 0, 1);
+      terminalClient.discardPortAcks("term-1");
+      await later(50);
+
+      expect(acks).toEqual([
+        { type: "ack", id: "term-1", bytes: 4 },
+        { type: "ack", id: "term-1", bytes: 0, settled: [0, 4], returned: [0, 4] },
+      ]);
+    });
+
+    it("passes on that the host answers a chunk off the IPC path", () => {
+      const received: Received[] = [];
+      terminalClient.onData("term-1", (data, streamEnd, grant) =>
+        received.push([text(data), streamEnd, grant])
+      );
+      const ipc = ipcOnDataHandlers.find((entry) => entry.id === "term-1")!;
+      (ipc.cb as (data: string, streamEnd?: number, grant?: "host") => void)("ab", 2, "host");
+      ipc.cb("cd", 4);
+
+      expect(received).toEqual([
+        ["ab", 2, "host"],
+        ["cd", 4, undefined],
+      ]);
+    });
+
+    it("hands back on discard what the view was granted and never parsed", async () => {
+      const port = acquirePort();
+      const acks = collectAcks(port);
+      terminalClient.onData("term-1", () => {});
+      port.postMessage({
+        type: "data",
+        id: "term-1",
+        data: "abcd",
+        bytes: 4,
+        streamEnd: 4,
+        answered: [0, 4],
+      });
+      port.postMessage({
+        type: "data",
+        id: "term-1",
+        data: "efgh",
+        bytes: 4,
+        streamEnd: 8,
+        answered: [4, 8],
+      });
+      await later(50);
+
+      terminalClient.acknowledgePortData("term-1", 0, 1, undefined, {
+        range: { start: 0, end: 4 },
+        returned: [],
+      });
+      terminalClient.discardPortAcks("term-1");
+      await later(50);
+
+      expect(acks).toEqual([
+        { type: "ack", id: "term-1", bytes: 4, settled: [0, 4] },
+        { type: "ack", id: "term-1", bytes: 4, settled: [4, 8], returned: [4, 8] },
+      ]);
+    });
+  });
+
   it("port replacement clears the pending-ack FIFO — stale entries never debit the fresh generation", () => {
     // Generation A: two chunks delivered live, FIFO holds [10, 20]. The host
     // side of this port (its PortQueueManager ledger) dies with the

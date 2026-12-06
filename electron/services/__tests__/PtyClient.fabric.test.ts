@@ -1369,6 +1369,10 @@ describe("PtyClient fabric", () => {
       const portA = createMockPort();
       client.connectMessagePort(1, portA as never);
       expect(messagesOfType(defaultShard().child, "connect-port")).toHaveLength(1);
+      client.noteRendererGone(1, 100);
+      expect(messagesOfType(defaultShard().child, "renderer-gone")).toEqual([
+        { type: "renderer-gone", windowId: 1, webContentsId: 100 },
+      ]);
 
       // Activating a project on another shard triggers a targeted re-mint.
       client.setActiveProject(1, "project-a", "/projects/a");
@@ -1394,6 +1398,13 @@ describe("PtyClient fabric", () => {
       expect(messagesOfType(shardA.child, "set-focused-terminal")).toEqual([
         { type: "set-focused-terminal", windowId: 1, id: "t1" },
       ]);
+
+      // So does word of a dead view, which only the port's shard can act on (#18367).
+      client.noteRendererGone(1, 101);
+      expect(messagesOfType(shardA.child, "renderer-gone")).toEqual([
+        { type: "renderer-gone", windowId: 1, webContentsId: 101 },
+      ]);
+      expect(messagesOfType(defaultShard().child, "renderer-gone")).toHaveLength(1);
       client.dispose();
     });
 

@@ -432,7 +432,7 @@ export interface ElectronAPI extends GeneratedElectronAPI {
     locate(id: string): Promise<TerminalLocation>;
     onData(
       id: string,
-      callback: (data: string | Uint8Array, streamEnd?: number) => void
+      callback: (data: string | Uint8Array, streamEnd?: number, grant?: "host") => void
     ): () => void;
     onExit(
       callback: (id: string, exitCode: number, context?: TerminalExitContext) => void

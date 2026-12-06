@@ -22,6 +22,7 @@ import {
 import { installViewportAnchorController } from "./TerminalViewportAnchorController";
 import { MouseWheelClassifier } from "./mouseWheelClassifier";
 import { isHostSwitchPending } from "./inputGate";
+import { ParserReplySource, mayAnswerQuery } from "./parserReplies";
 import { getTerminalMetrics } from "@/config/xtermConfig";
 import { hashPerfLine, PERF_MARKS } from "@shared/perf/marks";
 import { isRendererPerfCaptureActive, markRendererPerformance } from "@/utils/performance";
@@ -345,6 +346,8 @@ export function installTerminalBoundListeners(
   deps: TerminalListenerInstallDeps
 ): void {
   const hostElement = managed.hostElement;
+  // Before anything writes to this xterm: every write must pass through it.
+  managed.parserReplies = ParserReplySource.install(terminal);
   const initialIsAltBuffer = terminal.buffer.active.type === "alternate";
   const wasAltBuffer = managed.isAltBuffer === true;
   managed.isAltBuffer = initialIsAltBuffer;
@@ -1061,6 +1064,10 @@ export function installTerminalBoundListeners(
     }
   };
   const inputDisposable = terminal.onData((data) => {
+    // A report on output whose queries the host or another view answers, or
+    // on Daintree's own repaint, which asked nothing (#18367).
+    const replyTag = managed.parserReplies?.current();
+    if (replyTag !== undefined && !mayAnswerQuery(replyTag, data)) return;
     // Input that is dropped never reaches the joiner, so a half typed while
     // blocked can't surface with whatever is typed after the block lifts.
     if (managed.isInputLocked || isHostSwitchPending()) {

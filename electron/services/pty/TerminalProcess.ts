@@ -1001,14 +1001,15 @@ export class TerminalProcess {
   /**
    * The mirror's reply to a query that ended in the chunk tagged `replyTag`
    * (#18367). The host answers it exactly when no view that answers queries
-   * was handed that chunk, as the router recorded it, so a view starting or
-   * stopping between the query and the reply moves no query to a second
-   * owner. Untagged output is Daintree's own and asks the program nothing.
-   * Written straight to the PTY, never as input the activity detector reads.
+   * was granted that chunk, or the view it was granted to gave it back, so a
+   * view starting or stopping between the query and the reply moves no query
+   * to a second owner. Untagged output is Daintree's own and asks the program
+   * nothing. Written straight to the PTY, never as input the activity
+   * detector reads.
    */
   private answerQuery(data: string, replyTag: number | undefined): void {
     if (replyTag === undefined) return;
-    if (!this.replyOwnership.hostAnswers(replyTag, data, Date.now())) return;
+    if (!this.replyOwnership.hostAnswers(replyTag, data)) return;
     this.writeReplies([data]);
   }
 
@@ -1024,19 +1025,34 @@ export class TerminalProcess {
   }
 
   /**
-   * The router handed the chunk covering (start, end] of this terminal's
-   * renderer stream to a view that answers its queries (#18367).
+   * The router granted the chunk covering (start, end] of this terminal's
+   * renderer stream to `owner`, a view that answers its queries (#18367).
    */
-  noteViewAnswers(start: number, end: number): void {
-    this.replyOwnership.noteViewAnswers(start, end);
+  grantReplies(start: number, end: number, owner: number): void {
+    this.replyOwnership.grant(start, end, owner);
+  }
+
+  /** The port the grant of (start, end] went to refused the chunk. */
+  withdrawReplies(start: number, end: number, owner: number): void {
+    this.replyOwnership.withdraw(start, end, owner);
   }
 
   /**
-   * The chunks covering (from, to] will never reach the view they were handed
-   * to, so the host answers their queries.
+   * `owner` answers the queries in the granted ranges `confirmed`, except
+   * those in `returned`, which the host answers (flat `[start, end, ...]`).
    */
-  revokeViewAnswers(from: number, to: number): void {
-    this.writeReplies(this.replyOwnership.revoke(from, to, Date.now()));
+  settleReplies(owner: number, confirmed: readonly number[], returned?: readonly number[]): void {
+    this.writeReplies(this.replyOwnership.settle(owner, confirmed, returned));
+  }
+
+  /** `owner`'s connection is gone: what it was posted stays its own to answer. */
+  settleReplyOwner(owner: number): void {
+    this.replyOwnership.settleOwner(owner);
+  }
+
+  /** `owner`'s renderer died: the host answers everything it held. */
+  returnReplyOwner(owner: number): void {
+    this.writeReplies(this.replyOwnership.returnOwner(owner));
   }
 
   private createWorkerAnalysisDelegate(): WorkerAnalysisDelegate {
@@ -1950,15 +1966,8 @@ export class TerminalProcess {
     return serializeTerminal(this.id, this.terminalInfo);
   }
 
-  /**
-   * `viewParsedThrough`, given when a view that may answer restores from this
-   * snapshot, is how far into the stream that view parsed what it was sent:
-   * the fenced snapshot makes it drop the rest unparsed, so the host answers
-   * the queries in it.
-   */
   getSerializedStateAsync(
-    options?: SerializeReadOptions,
-    viewParsedThrough?: number
+    options?: SerializeReadOptions
   ): Promise<SerializedTerminalSnapshot | null> {
     const terminal = this.terminalInfo;
     // History rows are only ever read off a live mirror, never a preserved
@@ -1981,11 +1990,6 @@ export class TerminalProcess {
     const streamOffset = this.emittedBytes;
     return this.analysis.serialize(options).then((snapshot) => {
       if (!snapshot?.continuation) return snapshot;
-      // Every reply to a query the snapshot covers has come back by now: the
-      // mirror parsed those chunks before it serialized.
-      if (viewParsedThrough !== undefined) {
-        this.writeReplies(this.replyOwnership.revoke(viewParsedThrough, streamOffset, Date.now()));
-      }
       return { ...snapshot, continuation: { ...snapshot.continuation, streamOffset } };
     });
   }

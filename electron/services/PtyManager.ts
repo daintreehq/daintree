@@ -222,17 +222,39 @@ export class PtyManager extends EventEmitter {
   }
 
   /**
-   * The output router handed the chunk covering (start, end] of `id`'s
-   * renderer stream to a view that answers its queries (#18367). Any chunk
-   * never reported here is answered by the host's mirror.
+   * The output router granted the chunk covering (start, end] of `id`'s
+   * renderer stream to `owner`, a view that answers its queries (#18367). Any
+   * chunk never granted, or given back, is answered by the host's mirror.
    */
-  noteViewAnswers(id: string, start: number, end: number): void {
-    this.registry.get(id)?.noteViewAnswers(start, end);
+  grantReplies(id: string, start: number, end: number, owner: number): void {
+    this.registry.get(id)?.grantReplies(start, end, owner);
   }
 
-  /** The chunks covering (from, to] of terminal `id` died unsent with a view's port. */
-  revokeViewAnswers(id: string, from: number, to: number): void {
-    this.registry.get(id)?.revokeViewAnswers(from, to);
+  /** The port the grant of (start, end] of terminal `id` went to refused the chunk. */
+  withdrawReplies(id: string, start: number, end: number, owner: number): void {
+    this.registry.get(id)?.withdrawReplies(start, end, owner);
+  }
+
+  /**
+   * `owner` answers the queries in the granted ranges `confirmed` of terminal
+   * `id`, except those in `returned`, which the host answers.
+   */
+  settleReplies(
+    id: string,
+    owner: number,
+    confirmed: readonly number[],
+    returned?: readonly number[]
+  ): void {
+    this.registry.get(id)?.settleReplies(owner, confirmed, returned);
+  }
+
+  /** `owner`'s connection is gone: what it was posted stays its own to answer. */
+  returnReplyOwner(owner: number): void {
+    for (const terminal of this.registry.getAll()) terminal.returnReplyOwner(owner);
+  }
+
+  settleReplyOwner(owner: number): void {
+    for (const terminal of this.registry.getAll()) terminal.settleReplyOwner(owner);
   }
 
   /**
@@ -1310,14 +1332,13 @@ export class PtyManager extends EventEmitter {
    */
   async getSerializedStateAsync(
     id: string,
-    options?: SerializeReadOptions,
-    viewParsedThrough?: number
+    options?: SerializeReadOptions
   ): Promise<SerializedTerminalSnapshot | null> {
     const terminal = this.registry.get(id);
     if (!terminal) {
       return null;
     }
-    return terminal.getSerializedStateAsync(options, viewParsedThrough);
+    return terminal.getSerializedStateAsync(options);
   }
 
   // node-pty records the slave device path at spawn, so this is a property read; probing

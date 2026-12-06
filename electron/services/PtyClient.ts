@@ -1558,6 +1558,19 @@ export class PtyClient extends EventEmitter {
     });
   }
 
+  /**
+   * A view of `windowId` died (#18367). The shard holding the window's port
+   * answers the queries that view held, if the port was its.
+   */
+  noteRendererGone(windowId: number, webContentsId: number): void {
+    const portKey = this.windowPortShard.get(windowId);
+    (this.shards.get(portKey ?? DEFAULT_SHARD_KEY) ?? this.defaultShard).send({
+      type: "renderer-gone",
+      windowId,
+      webContentsId,
+    });
+  }
+
   /** Notify the owning shard that a window's MessagePort should be disconnected */
   disconnectMessagePort(windowId: number): void {
     for (const shard of this.shards.values()) {
@@ -3280,9 +3293,7 @@ export class PtyClient extends EventEmitter {
         id,
         requestId,
         ...(options?.tailRows !== undefined ? { tailRows: options.tailRows } : {}),
-        ...(options?.viewParsedThrough !== undefined
-          ? { viewParsedThrough: options.viewParsedThrough }
-          : {}),
+        ...(options?.forView ? { forView: true as const } : {}),
         ...(options?.markHistory ? { markHistory: true as const } : {}),
         ...(options?.historyMark !== undefined ? { historyMark: options.historyMark } : {}),
       }),

@@ -265,6 +265,23 @@ describe("terminal event handlers — terminal:data routing (#12514)", () => {
       expect(dataSends(cachedB)).toHaveLength(0);
     });
 
+    it("tells the recovered view the host answers the batch's queries (#18367)", () => {
+      ptyClient.emit(
+        "data",
+        "term-a",
+        "recovered",
+        { portRecoveryWebContentsId: activeA.id, hostAnswers: true },
+        42
+      );
+      ptyClient.emit("data", "term-a", "copy", { hostAnswers: true }, 50);
+
+      expect(dataSends(activeA)).toEqual([
+        [CHANNELS.TERMINAL_DATA, "term-a", "recovered", 42, "host"],
+        [CHANNELS.TERMINAL_DATA, "term-a", "copy", 50, "host"],
+      ]);
+      expect(dataSends(cachedA)).toEqual([[CHANNELS.TERMINAL_DATA, "term-a", "copy", 50, "host"]]);
+    });
+
     it("drops a recovery batch whose view is already gone (#12557)", () => {
       // Nothing can be addressed, and smearing it across the project would
       // duplicate into every view that already has it.

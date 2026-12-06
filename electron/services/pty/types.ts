@@ -356,6 +356,8 @@ export interface TerminalInfo extends TerminalPublicState {
 export interface PtyDataRouting {
   portDeliveredWebContentsIds?: number[];
   portRecoveryWebContentsId?: number;
+  /** The host answers this chunk's queries; its views only what it can't (#18367). */
+  hostAnswers?: true;
 }
 
 export interface PtyManagerEvents {

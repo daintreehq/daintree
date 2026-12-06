@@ -13,6 +13,7 @@ import type { TerminalGeometry } from "@shared/types/terminal";
 import type { TerminalResizeResult } from "@shared/types/pty-host";
 import type { PartialEscapeTracker } from "@shared/utils/terminalPartialEscapeTail";
 import type { StreamRange } from "./streamFence";
+import type { ParserReplySource } from "./parserReplies";
 import type { SuggestedCommandLinks } from "./SuggestedCommandLinksAddon";
 
 export type RefreshTierProvider = () => TerminalRefreshTier;
@@ -381,12 +382,14 @@ export interface ManagedTerminal {
   // without painting. Offsets only grow for a host's lifetime, so it never
   // covers newer output; a host restart starts them over and clears it.
   streamFence?: number;
-  // How far into the stream this pane has parsed output, the restore fence
-  // included, and where the first chunk it was sent started. A restore tells
-  // the host, which answers the queries in what the snapshot makes it drop
-  // unparsed (#18367). Cleared with the fence.
+  // How far into the stream this pane's parser has taken output, and whether
+  // it took all of it in order (see streamFence's StreamParseState). Cleared
+  // with the fence.
   streamParsedThrough?: number;
-  streamReceivedFrom?: number;
+  streamDirty?: boolean;
+  // Tells the reports xterm makes while parsing from input, and which write
+  // they came from (#18367). Null when this xterm doesn't allow it.
+  parserReplies?: ParserReplySource | null;
   // Follows every write to `terminal`, so a serialize of this xterm can hand
   // over the escape sequence it is in the middle of.
   parserTail?: PartialEscapeTracker;
