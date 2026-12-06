@@ -72,6 +72,8 @@ const PROJECT_PAINT_SETTLE_MS = 4_000;
 const BOOT_SETTLE_MS = 5_000;
 const CLEANUP_KILL_TIMEOUT_MS = 10_000;
 const MEMORY_INFRA_DUMP_MS = 2_500;
+/** A periodic dump can miss the GPU process inside one window; one retry covers it. */
+const MEMORY_INFRA_ATTEMPTS = 2;
 const FIXTURE_SHELL = "/bin/sh";
 
 /**
@@ -216,6 +218,18 @@ async function captureMemoryInfra(
   }
 }
 
+async function captureMemoryInfraWithRetry(
+  ctx: SampleContext,
+  label: string,
+  views: readonly ViewSample[]
+) {
+  let report = await captureMemoryInfra(ctx.toolDir, ctx.config.traceDir, label, ctx.gpuPid, views);
+  for (let attempt = 1; attempt < MEMORY_INFRA_ATTEMPTS && "error" in report; attempt++) {
+    report = await captureMemoryInfra(ctx.toolDir, ctx.config.traceDir, label, ctx.gpuPid, views);
+  }
+  return report;
+}
+
 interface ViewSample extends ViewObservation {
   xtermCount: number | null;
   webglCanvases: number | null;
@@ -327,7 +341,7 @@ async function takeSample(
 
   const vmmap = await readVmmapIOSurface(ctx.gpuPid);
   const memoryInfraReport = memoryInfra
-    ? await captureMemoryInfra(ctx.toolDir, ctx.config.traceDir, label, ctx.gpuPid, views)
+    ? await captureMemoryInfraWithRetry(ctx, label, views)
     : null;
 
   const sample = {
