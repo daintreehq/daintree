@@ -255,7 +255,7 @@ const SILENT_QUERIES: Record<string, string> = {
   "DA1 with a parameter": `${ESC}[1c`,
   "DA2 with a parameter": `${ESC}[>1c`,
   "XTVERSION with a parameter": `${ESC}[>1q`,
-  "modifyOtherKeys": `${ESC}[>4;?m`,
+  modifyOtherKeys: `${ESC}[>4;?m`,
   "Claude Code's OSC 7501": `${ESC}]7501;?\x07`,
   "XTSMGRAPHICS without an action": `${ESC}[?1S`,
   "window title": `${ESC}[21t`,
@@ -283,10 +283,13 @@ const RENDERER_ONLY_QUERIES: Record<string, string> = {
 };
 
 describe("host mirror reply parity with the renderer (#18364)", () => {
-  it.each(Object.entries(ANSWERED_QUERIES))("answers %s like the renderer", async (_name, query) => {
-    const { renderer } = await expectParity([query]);
-    expect(renderer.length).toBeGreaterThan(0);
-  });
+  it.each(Object.entries(ANSWERED_QUERIES))(
+    "answers %s like the renderer",
+    async (_name, query) => {
+      const { renderer } = await expectParity([query]);
+      expect(renderer.length).toBeGreaterThan(0);
+    }
+  );
 
   it.each(Object.entries(ANSWERED_QUERIES))(
     "answers %s split at every byte like the renderer",
@@ -297,10 +300,13 @@ describe("host mirror reply parity with the renderer (#18364)", () => {
     }
   );
 
-  it.each(Object.entries(SILENT_QUERIES))("stays silent on %s, as the renderer does", async (_name, query) => {
-    const { renderer } = await expectParity([query, `${ESC}[5n`]);
-    expect(renderer).toEqual([`${ESC}[0n`]);
-  });
+  it.each(Object.entries(SILENT_QUERIES))(
+    "stays silent on %s, as the renderer does",
+    async (_name, query) => {
+      const { renderer } = await expectParity([query, `${ESC}[5n`]);
+      expect(renderer).toEqual([`${ESC}[0n`]);
+    }
+  );
 
   it("answers a query in the mirror's very first chunk", async () => {
     // The old responder was installed lazily, by a chunk holding a whole CPR or
