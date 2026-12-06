@@ -1403,6 +1403,78 @@ describe("TerminalInstanceService history released while its view is cached (#18
     expect(managed.cachedHistoryOwed).toBeUndefined();
   });
 
+  it("starts the repaint only once the return has restored tiers and their deferred resizes", async () => {
+    const managed = makeReleasable();
+    releaseWhileCached(managed);
+    const order: string[] = [];
+    vi.mocked(service.rendererPolicy.applyRendererPolicy).mockImplementation(() => {
+      order.push("tier");
+    });
+    vi.mocked(service.restoreController.repaintScreen).mockImplementation(async () => {
+      order.push("screen");
+      return "complete";
+    });
+
+    emit("active");
+    await settleMicrotasks();
+    expect(order).toEqual(["tier", "screen"]);
+  });
+
+  it("owes a hidden pressure-capped pane the rest of its history once it is shown", async () => {
+    const managed = makeReleasable({ isVisible: false, scrollbackPressureCapped: true });
+    releaseWhileCached(managed);
+    // A skip notice repaints it on return even though it is hidden.
+    service.noteHiddenOutputSkipped("a");
+    emit("active");
+    await settleMicrotasks();
+    expect(screens).toHaveLength(1);
+    // The cap held the capacity at the floor through the fill.
+    expect(screens[0]!.capacity).toBe(RELEASED_SCROLLBACK_LINES);
+    screens[0]!.settle("history-owed");
+    await settleMicrotasks();
+    expect(service.historyBackfill.run).toHaveBeenCalledOnce();
+    expect(managed.cachedHistoryOwed).toBe("pending");
+
+    managed.isVisible = true;
+    managed.scrollbackPressureCapped = undefined;
+    managed.terminal.options.scrollback = 5000;
+    service.historyRelease.sync("a");
+    await settleMicrotasks();
+    expect(screens).toHaveLength(2);
+    screens[1]!.settle("history-owed");
+    await settleMicrotasks();
+    expect(managed.cachedHistoryOwed).toBeUndefined();
+  });
+
+  it("holds a search through the full restore when no rows could be reserved", async () => {
+    const addon = {} as NonNullable<ManagedTerminal["searchAddon"]>;
+    const managed = makeReleasable({ searchAddon: addon });
+    releaseWhileCached(managed);
+    emit("active");
+    await settleMicrotasks();
+    vi.mocked(service.historyBackfill.reserve).mockImplementation(() => {});
+    let restore: (restored: boolean) => void = () => {};
+    vi.mocked(service.historyRelease.refillBehindScreen).mockReturnValue(
+      new Promise<boolean>((resolve) => {
+        restore = resolve;
+      })
+    );
+
+    let found: ManagedTerminal["searchAddon"] | undefined;
+    void service.ensureSearchAddon("a").then((result) => {
+      found = result;
+    });
+    screens[0]!.settle("history-owed");
+    await settleMicrotasks();
+    expect(service.historyRelease.refillBehindScreen).toHaveBeenCalledOnce();
+    expect(found).toBeUndefined();
+
+    restore(true);
+    await settleMicrotasks();
+    expect(found).toBe(addon);
+    expect(managed.cachedHistoryOwed).toBeUndefined();
+  });
+
   it("releases the pane again after another cached dwell, and owes it again", async () => {
     const managed = makeReleasable();
     releaseWhileCached(managed);

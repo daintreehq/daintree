@@ -656,7 +656,12 @@ class TerminalInstanceService {
     } finally {
       this.reactivationSweep = false;
     }
-    this.repaintHiddenSkips(true);
+    // After the rest of this edge: restoring tiers applies a resize deferred
+    // while cached, which a screen read already in flight would park instead,
+    // and the rows reserved behind that screen would then not fit.
+    queueMicrotask(() => {
+      if (!isProjectViewCached()) this.repaintHiddenSkips(true);
+    });
   }
 
   /**
@@ -689,6 +694,12 @@ class TerminalInstanceService {
   private settleCachedHistory(id: string, managed: ManagedTerminal): void {
     if (this.instances.get(id) !== managed || this.hiddenSkipRepaints.has(id)) return;
     if (managed.historyReleased) return;
+    // A hidden pane under a memory-pressure cap was filled only to the cap;
+    // showing it lifts the cap and owes it the rest.
+    if (managed.scrollbackPressureCapped && !managed.isVisible) {
+      managed.cachedHistoryOwed = "pending";
+      return;
+    }
     managed.cachedHistoryOwed = undefined;
   }
 
@@ -1632,6 +1643,9 @@ class TerminalInstanceService {
     // carries over to a pane recreated under the same id.
     const failed = new Map<string, { managed: ManagedTerminal; failures: number }>();
     const historyOwed = new Map<string, { managed: ManagedTerminal; failures: number }>();
+    // Searches still waiting for a history with no rows reserved behind its
+    // screen, released once that history has been tried.
+    const searchesWaiting = new Set<ManagedTerminal>();
     void (async () => {
       try {
         // Also takes ids marked while an earlier one restores.
@@ -1646,8 +1660,12 @@ class TerminalInstanceService {
           // reason.
           if (managed && !this.workerIngestController.getIngest(id)?.shouldDivert()) {
             const outcome = await this.repaintSkippedScreen(id, managed);
-            // Reserved rows, if any, are in place for a search to wait on.
-            this.settleCachedHistoryScreen(managed);
+            // Reserved rows are in place for a search to wait on instead.
+            if (outcome !== "history-owed" || managed.historyBackfill) {
+              this.settleCachedHistoryScreen(managed);
+            } else {
+              searchesWaiting.add(managed);
+            }
             if (outcome === "failed") failed.set(id, { managed, failures: failures + 1 });
             else if (outcome === "history-owed") historyOwed.set(id, { managed, failures });
             else this.settleCachedHistory(id, managed);
@@ -1697,6 +1715,8 @@ class TerminalInstanceService {
               error,
             });
           }
+          searchesWaiting.delete(managed);
+          this.settleCachedHistoryScreen(managed);
           if (restored) {
             this.settleCachedHistory(id, managed);
             continue;
@@ -1709,6 +1729,7 @@ class TerminalInstanceService {
         }
       } finally {
         this.hiddenSkipRepaintRunning = false;
+        for (const managed of searchesWaiting) this.settleCachedHistoryScreen(managed);
         // Recached before its history landed: the screen is current, and the
         // next activation owes the rest.
         for (const [id, { managed, failures }] of historyOwed) {
