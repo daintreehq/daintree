@@ -86,6 +86,7 @@ export interface ShardGlobalConfig {
   lastProcessTreePollIntervalMs: number | null;
   fallbackEligibleProjects: string[];
   frozenViewProjects: string[];
+  cachedViewProjects: string[];
   driveLeases: PtyHostDriveLease[];
 }
 
@@ -465,6 +466,12 @@ export class ShardRecoveryCoordinator {
     // until the set next changes.
     if (config.frozenViewProjects.length > 0) {
       shard.send({ type: "set-frozen-view-projects", projectIds: config.frozenViewProjects });
+    }
+
+    // A shard that booted without it keeps copying plain output into cached
+    // views until the set next changes.
+    if (config.cachedViewProjects.length > 0) {
+      shard.send({ type: "set-cached-view-projects", projectIds: config.cachedViewProjects });
     }
 
     // Without it a restarted shard lets any port type into or resize terminals

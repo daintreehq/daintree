@@ -68,6 +68,7 @@ interface MockTerminalRecord {
   wasKilled?: boolean;
   isExited?: boolean;
   lastInputTime?: number;
+  launchAgentId?: string;
 }
 
 interface InspectablePauseCoordinator {
@@ -210,6 +211,11 @@ function createTerminal(id: string, projectId?: string): MockTerminalRecord {
     wasKilled: false,
     isExited: false,
   };
+}
+
+/** An agent's cached views keep their budgeted copies (#18365). */
+function createAgentTerminal(id: string, projectId?: string): MockTerminalRecord {
+  return { ...createTerminal(id, projectId), launchAgentId: "claude" };
 }
 
 function createParentPort(): MockParentPort {
@@ -1674,7 +1680,7 @@ describe("pty-host adversarial", () => {
     // views alone, which may drain on throttled timers or never. Pausing for
     // them would hold a busy agent in back-to-back safety-timer cycles.
     const parentPort = await loadHost();
-    hostState.terminals.set("t1", createTerminal("t1", "project-1"));
+    hostState.terminals.set("t1", createAgentTerminal("t1", "project-1"));
 
     const port = createRendererPort();
     parentPort.emit("message", {
@@ -1706,7 +1712,7 @@ describe("pty-host adversarial", () => {
     // forget that it showed project-1, or project-1 counts as on screen and
     // its output stays on the pausing primary path.
     const parentPort = await loadHost();
-    hostState.terminals.set("t1", createTerminal("t1", "project-1"));
+    hostState.terminals.set("t1", createAgentTerminal("t1", "project-1"));
     const port1 = createRendererPort();
     const port2 = createRendererPort();
     parentPort.emit("message", {
@@ -1743,7 +1749,7 @@ describe("pty-host adversarial", () => {
 
   it("HIDDEN_PROJECT_OVER_BUDGET_SKIPS_WITH_ONE_REPAINT_NOTICE (#16497)", async () => {
     const parentPort = await loadHost();
-    hostState.terminals.set("t1", createTerminal("t1", "project-1"));
+    hostState.terminals.set("t1", createAgentTerminal("t1", "project-1"));
 
     const port = createRendererPort();
     parentPort.emit("message", {
@@ -1777,6 +1783,52 @@ describe("pty-host adversarial", () => {
     await flushMicrotasks();
     expect(ipcQueue.clearQueue).toHaveBeenCalledWith("t1");
     expect(ipcQueue.hiddenQueuedBytes.get("t1")).toBeUndefined();
+  });
+
+  it.each([
+    ["skips", undefined],
+    ["keeps budgeted copies under the rollback", "1"],
+  ])("HIDDEN_PROJECT_PLAIN_TERMINAL_%s (#18365)", async (_label, rollback) => {
+    vi.stubEnv("DAINTREE_CACHED_VIEW_PLAIN_DELIVERY", rollback);
+    try {
+      const parentPort = await loadHost();
+      hostState.terminals.set("t1", createTerminal("t1", "project-1"));
+      const port = createRendererPort();
+      parentPort.emit("message", {
+        data: { type: "connect-port", windowId: 1, holderWebContentsId: 101 },
+        ports: [port],
+      });
+      parentPort.emit("message", {
+        type: "set-active-project",
+        windowId: 1,
+        projectId: "project-2",
+      });
+      parentPort.emit("message", {
+        type: "set-cached-view-projects",
+        projectIds: ["project-1"],
+      });
+      await flushMicrotasks();
+      parentPort.postMessage.mockClear();
+
+      for (let i = 0; i < 3; i++) {
+        (hostState.currentPtyManager as MiniEmitter).emit("data", "t1", "step\r\n");
+      }
+      await flushMicrotasks();
+
+      const notices = terminalStatusPayloads(parentPort).filter(
+        (payload) => payload.reason === HIDDEN_VIEW_SKIP_REASON
+      );
+      if (rollback) {
+        expect(dataPayloads(parentPort)).toHaveLength(3);
+        expect(notices).toHaveLength(0);
+      } else {
+        expect(dataPayloads(parentPort)).toHaveLength(0);
+        expect(notices).toHaveLength(1);
+      }
+      expect(hostState.ipcQueueManagers[0].applyBackpressure).not.toHaveBeenCalled();
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 
   it("SUPPLEMENTARY_FALLBACK_AT_CAPACITY_KEEPS_THE_TERMINAL_LIVE (#12557)", async () => {

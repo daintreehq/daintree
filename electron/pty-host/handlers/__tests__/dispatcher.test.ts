@@ -92,6 +92,7 @@ function makeCtx(overrides: Partial<HostContext> = {}): HostContext {
     windowProjectMap: new Map(),
     fallbackEligibleProjects: new Set(),
     frozenViewProjects: new Set(),
+    cachedViewProjects: new Set(),
     windowFocusedTerminalMap: new Map(),
     ipcDataMirrorTerminals: new Set(),
     visualBuffers: [],

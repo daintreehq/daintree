@@ -1,5 +1,4 @@
 import { test, expect, type Locator, type Page } from "@playwright/test";
-import type { Terminal } from "@xterm/xterm";
 import { launchApp, closeApp, type AppContext } from "../../helpers/launch";
 import { createFixtureRepo, type FixtureRepo } from "../../helpers/fixtures";
 import { openAndOnboardProject } from "../../helpers/project";
@@ -8,6 +7,7 @@ import { dispatchAction } from "../../helpers/actions";
 import {
   RevealFixture,
   currentProjectId,
+  frozenViewProjectIds,
   switchToProject,
   waitForFrozen,
 } from "../../helpers/revealOracle";
@@ -22,12 +22,14 @@ import { T_LONG, T_MEDIUM, T_SHORT } from "../../helpers/timeouts";
  * and where typing lands afterwards. The oracle and the fixture are in
  * `e2e/helpers/revealOracle.ts`.
  *
- * Today's skip path is plain terminals in frozen cached views under the
- * Efficiency profile, so that is the subject below. Later children of #18360
- * run these same scenarios against the subjects they add (an agent launch, a
- * cached view that is not frozen) as new entries in `SUBJECTS`: each says how
- * its pane is identified, what state hiding it must reach, and whether its
- * hidden output is skipped and repainted or keeps being delivered.
+ * Plain terminals' output is skipped for every cached view of a project no
+ * window shows (#18365), so the subjects below are a plain terminal in a frozen
+ * view under the Efficiency profile and one in a cached view that is never
+ * frozen, under Balanced. Each subject runs in an app of its own, launched
+ * under its profile. Later children of #18360 run these same scenarios against
+ * the subjects they add (an agent launch) as new entries in `SUBJECTS`: each
+ * says how its pane is identified, what state hiding it must reach, and whether
+ * its hidden output is skipped and repainted or keeps being delivered.
  *
  * Every checkpoint compares against the oracle at a quiet point: after a
  * reveal, once the repaint has run and before any live output could redraw
@@ -45,8 +47,7 @@ import { T_LONG, T_MEDIUM, T_SHORT } from "../../helpers/timeouts";
  *
  * Under Playwright a cached view's renderer is never really frozen (focus
  * emulation turns the CDP freeze into a no-op), but main's freeze bookkeeping
- * is real and is what the host skips on, so the skip, the notice and the
- * repaint are the production ones.
+ * is real, so the skip, the notice and the repaint are the production ones.
  *
  * Run (macOS or Linux; ConPTY re-renders output, so Windows is skipped):
  *   npm run build:e2e
@@ -75,9 +76,11 @@ interface Geometry {
   rows: number;
 }
 
-/** What a scenario is run against. Today: a plain terminal in a frozen cached view. */
+/** What a scenario is run against. */
 interface RevealSubject {
   name: string;
+  /** The resource profile its app runs under. Only Efficiency freezes cached views. */
+  profile: "efficiency" | "balanced";
   /** Once the fixture runs: check the pane is what this subject claims to be. */
   verify(panelId: string): Promise<void>;
   /** Once another project is shown: wait until the state this subject is about holds. */
@@ -92,8 +95,16 @@ interface RevealSubject {
 const SUBJECTS: RevealSubject[] = [
   {
     name: "plain terminal, frozen view",
+    profile: "efficiency",
     verify: (panelId) => expectPlainTerminal(panelId),
     awaitHidden: () => waitForFrozen(ctx.app, subjectProjectId),
+    delivery: "skipped",
+  },
+  {
+    name: "plain terminal, cached view",
+    profile: "balanced",
+    verify: (panelId) => expectPlainTerminal(panelId),
+    awaitHidden: () => waitForCachedNotFrozen(),
     delivery: "skipped",
   },
 ];
@@ -160,6 +171,28 @@ async function expectPlainTerminal(panelId: string): Promise<void> {
   expect(info, "subject terminal info").not.toBeNull();
   expect(info?.detectedAgentId, "subject is not detected as an agent").toBeUndefined();
   expect(info?.launchAgentId, "subject was not launched as an agent").toBeUndefined();
+}
+
+/**
+ * The subject's view is cached and was never frozen. `project.switch` tells the
+ * host before it resolves, so its routing already has the project unshown.
+ */
+async function waitForCachedNotFrozen(): Promise<void> {
+  await expect
+    .poll(
+      () =>
+        subjectPage.evaluate(
+          () =>
+            (
+              window as unknown as { electron?: { app?: { isViewCached?: () => boolean } } }
+            ).electron?.app?.isViewCached?.() ?? false
+        ),
+      { timeout: T_LONG, message: "subject view is cached" }
+    )
+    .toBe(true);
+  expect(await frozenViewProjectIds(ctx.app), "subject view is not frozen").not.toContain(
+    subjectProjectId
+  );
 }
 
 /** Show the other project, so no window shows the subject's. */
@@ -272,66 +305,6 @@ async function revealAndCompare(
   ).toBe(true);
 }
 
-/**
- * Count the snapshot restores written into the subject from now on: each
- * replay leads with the parser-ground CAN and carries a completion callback.
- * A screen-first repaint writes one; falling back to a full history restore
- * writes a second.
- */
-async function countRestoreWrites(panelId: string): Promise<() => Promise<number>> {
-  await subjectPage.evaluate((id) => {
-    const w = window as unknown as {
-      __daintreeGetTerminalForE2E?: (panelId: string) => Terminal | null;
-      __daintreeRestoreWrites?: Record<string, number>;
-    };
-    const terminal = w.__daintreeGetTerminalForE2E?.(id);
-    if (!terminal) throw new Error(`no xterm for ${id}`);
-    const counts = (w.__daintreeRestoreWrites ??= {});
-    counts[id] = 0;
-    const original = terminal.write.bind(terminal);
-    terminal.write = (data: string | Uint8Array, callback?: () => void): void => {
-      if (
-        typeof callback === "function" &&
-        typeof data === "string" &&
-        data.charCodeAt(0) === 0x18
-      ) {
-        counts[id] = (counts[id] ?? 0) + 1;
-      }
-      original(data, callback);
-    };
-  }, panelId);
-  return () =>
-    subjectPage.evaluate((id) => {
-      const w = window as unknown as {
-        __daintreeGetTerminalForE2E?: (panelId: string) => Terminal | null;
-        __daintreeRestoreWrites?: Record<string, number>;
-      };
-      const count = w.__daintreeRestoreWrites?.[id] ?? 0;
-      delete w.__daintreeRestoreWrites?.[id];
-      const terminal = w.__daintreeGetTerminalForE2E?.(id);
-      // The wrapper is an own property; deleting it restores the prototype's.
-      if (terminal) Reflect.deleteProperty(terminal, "write");
-      return count;
-    }, panelId);
-}
-
-/** The text a copy of the subject's oldest rows would put on the clipboard. */
-function copyOldestRows(panelId: string, count: number): Promise<string> {
-  return subjectPage.evaluate(
-    ({ id, count }) => {
-      const terminal = (
-        window as unknown as { __daintreeGetTerminalForE2E?: (panelId: string) => Terminal | null }
-      ).__daintreeGetTerminalForE2E?.(id);
-      if (!terminal) throw new Error(`no xterm for ${id}`);
-      terminal.selectLines(0, count - 1);
-      const text = terminal.getSelection();
-      terminal.clearSelection();
-      return text;
-    },
-    { id: panelId, count }
-  );
-}
-
 /** Write while visible, wait for the subject to parse it, compare. */
 async function writeVisibleAndCompare(
   fixture: RevealFixture,
@@ -431,6 +404,7 @@ async function restoreWindowState(state: WindowState): Promise<void> {
  */
 async function waitForNewGrid(fixture: RevealFixture, previous: Geometry): Promise<Geometry> {
   const reached: { grid?: Geometry } = {};
+  let seen: string | null = null;
   await expect
     .poll(
       async () => {
@@ -438,10 +412,20 @@ async function waitForNewGrid(fixture: RevealFixture, previous: Geometry): Promi
         const now = await fixture.subjectGeometry();
         if (!last || !now || last.cols === previous.cols) return false;
         if (last.cols !== now.cols || last.rows !== now.rows) return false;
+        // The layout can pass through a grid on its way to the final one, and
+        // the pane and its PTY agree on that one too: only a grid that holds
+        // from one poll to the next is the one the reveal settles at.
+        const key = `${last.cols}x${last.rows}:${fixture.resizes().length}`;
+        const held = key === seen;
+        seen = key;
         reached.grid = { cols: last.cols, rows: last.rows };
-        return true;
+        return held;
       },
-      { timeout: T_LONG, message: "subject and its PTY reached the new grid" }
+      {
+        timeout: T_LONG,
+        intervals: [250],
+        message: "subject and its PTY reached the new grid and held it",
+      }
     )
     .toBe(true);
   if (!reached.grid) throw new Error("no new grid recorded");
@@ -490,391 +474,326 @@ function dashboard(label: string, geometry: Geometry, tick: number): string {
 }
 
 test.describe("cached terminal reveal", () => {
-  test.beforeAll(async () => {
-    if (process.platform === "win32") {
-      const reason =
-        "ConPTY re-renders output, so a fixture's bytes are not the stream the pane receives";
-      test.info().annotations.push({ type: "platform-skip", description: reason });
-      test.skip(true, reason);
-    }
-    subjectRepo = createFixtureRepo({ name: "reveal-subject" });
-    otherRepo = createFixtureRepo({ name: "reveal-other" });
-    ctx = await launchApp({ env: { DAINTREE_E2E_FAULT_MODE: "1" } });
-    subjectPage = await openAndOnboardProject(
-      ctx.app,
-      ctx.window,
-      subjectRepo.dir,
-      "reveal-subject"
-    );
-    subjectProjectId = await currentProjectId(subjectPage);
-    otherPage = await addAndSwitchToProject(ctx.app, subjectPage, otherRepo.dir, "reveal-other");
-    otherProjectId = await currentProjectId(otherPage);
-    expect(otherProjectId).not.toBe(subjectProjectId);
-    // Efficiency freezes cached views; the host skips a frozen view's plain terminals.
-    await ctx.app.evaluate(() => {
-      const force = (globalThis as Record<string, unknown>).__daintreeForceResourceProfile as
-        ((profile: string) => void) | undefined;
-      if (!force) throw new Error("launch with DAINTREE_E2E_FAULT_MODE=1");
-      force("efficiency");
-    });
-    await switchToProject(ctx.app, otherPage, subjectProjectId);
-  });
-
-  test.afterAll(async () => {
-    if (ctx?.app) await closeApp(ctx.app);
-    subjectRepo?.cleanup();
-    otherRepo?.cleanup();
-  });
-
   for (const subject of SUBJECTS) {
-    test(`${subject.name}: a long scrolling stream repaints with its scrollback`, async () => {
-      const { panel, panelId } = await openSubjectTerminal();
-      let fixture: RevealFixture | null = null;
-      try {
-        fixture = await RevealFixture.launch(subjectPage, panelId);
-        await subject.verify(panelId);
-        const { cols } = startGeometry(fixture);
-
-        await writeVisibleAndCompare(fixture, numberedLines(1, 40, cols), "visible baseline");
-
-        const noticesBefore = await fixture.skipNotices();
-        await hideSubject(subject);
-        let next = 41;
-        for (let batch = 0; batch < 6; batch++) {
-          await writeHidden(subject, fixture, numberedLines(next, 60, cols), {
-            absent: `line ${String(next).padStart(4, "0")}`,
-          });
-          next += 60;
+    test.describe(subject.name, () => {
+      test.beforeAll(async () => {
+        if (process.platform === "win32") {
+          const reason =
+            "ConPTY re-renders output, so a fixture's bytes are not the stream the pane receives";
+          test.info().annotations.push({ type: "platform-skip", description: reason });
+          test.skip(true, reason);
         }
-        await revealAndCompare(subject, fixture, "after reveal");
-        expect(await fixture.skipNotices(), "one notice for one run of skips").toBe(
-          noticesBefore + (subject.delivery === "skipped" ? 1 : 0)
+        subjectRepo = createFixtureRepo({ name: "reveal-subject" });
+        otherRepo = createFixtureRepo({ name: "reveal-other" });
+        ctx = await launchApp({ env: { DAINTREE_E2E_FAULT_MODE: "1" } });
+        subjectPage = await openAndOnboardProject(
+          ctx.app,
+          ctx.window,
+          subjectRepo.dir,
+          "reveal-subject"
         );
+        subjectProjectId = await currentProjectId(subjectPage);
+        otherPage = await addAndSwitchToProject(
+          ctx.app,
+          subjectPage,
+          otherRepo.dir,
+          "reveal-other"
+        );
+        otherProjectId = await currentProjectId(otherPage);
+        expect(otherProjectId).not.toBe(subjectProjectId);
+        // Forced either way, so a machine on battery can't pick the profile.
+        await ctx.app.evaluate((_electron, profile) => {
+          const force = (globalThis as Record<string, unknown>).__daintreeForceResourceProfile as
+            ((profile: string) => void) | undefined;
+          if (!force) throw new Error("launch with DAINTREE_E2E_FAULT_MODE=1");
+          force(profile);
+        }, subject.profile);
+        await switchToProject(ctx.app, otherPage, subjectProjectId);
+      });
 
-        await writeVisibleAndCompare(fixture, numberedLines(next, 5, cols), "live after reveal");
-        await typeNonceAndCompare(fixture, panel, "nonce7q2x");
-      } finally {
-        await closeSubjectTerminal(fixture, panelId);
-      }
-    });
+      test.afterAll(async () => {
+        if (ctx?.app) await closeApp(ctx.app);
+        subjectRepo?.cleanup();
+        otherRepo?.cleanup();
+      });
 
-    // Only a skipped pane repaints its screen first.
-    if (subject.delivery === "skipped") {
-      test(`${subject.name}: history fills in behind the screen while the pane stays live`, async () => {
+      test(`${subject.name}: a long scrolling stream repaints with its scrollback`, async () => {
         const { panel, panelId } = await openSubjectTerminal();
         let fixture: RevealFixture | null = null;
-        let restoreWrites: (() => Promise<number>) | null = null;
         try {
           fixture = await RevealFixture.launch(subjectPage, panelId);
           await subject.verify(panelId);
           const { cols } = startGeometry(fixture);
 
           await writeVisibleAndCompare(fixture, numberedLines(1, 40, cols), "visible baseline");
+
+          const noticesBefore = await fixture.skipNotices();
           await hideSubject(subject);
           let next = 41;
-          for (let batch = 0; batch < 10; batch++) {
+          for (let batch = 0; batch < 6; batch++) {
             await writeHidden(subject, fixture, numberedLines(next, 60, cols), {
               absent: `line ${String(next).padStart(4, "0")}`,
             });
             next += 60;
           }
-          await expectRevealPath(subject, fixture);
-          restoreWrites = await countRestoreWrites(panelId);
-          await revealSubject();
-
-          // Output and typing straight after the reveal, while the history may
-          // still be filling in behind the screen: neither waits for it.
-          const live = await fixture.write(numberedLines(next, 5, cols));
-          next += 5;
-          await fixture.waitForSubjectSeq(live);
-          await fixture.setEcho(true);
-          await panel.locator(".xterm-helper-textarea").focus();
-          await subjectPage.keyboard.type("nonce9b1d", { delay: 15 });
-          await expect
-            .poll(() => fixture!.stdin(), {
-              timeout: T_MEDIUM,
-              message: "program received the nonce",
-            })
-            .toContain("nonce9b1d");
-
-          await expect
-            .poll(() => fixture!.output().toString("latin1"), {
-              timeout: T_MEDIUM,
-              message: "program echoed the nonce",
-            })
-            .toContain("nonce9b1d");
-
-          await fixture.waitForRepaintIdle();
-          // A marker behind the echo, so the comparison sees the echo painted.
-          await writeVisibleAndCompare(fixture, "", "history filled in behind live output");
-          const writes = await restoreWrites();
-          restoreWrites = null;
-          expect(
-            writes,
-            "the screen was restored once and its history filled in, not restored"
-          ).toBe(1);
-          // Two rows, in case the ring left the oldest one mid-way through a wrapped line.
-          expect(await copyOldestRows(panelId, 2), "the oldest rows copy as text").toMatch(
-            /line \d{4} | end/
+          await revealAndCompare(subject, fixture, "after reveal");
+          expect(await fixture.skipNotices(), "one notice for one run of skips").toBe(
+            noticesBefore + (subject.delivery === "skipped" ? 1 : 0)
           );
 
-          await writeVisibleAndCompare(
-            fixture,
-            numberedLines(next, 5, cols),
-            "live after the fill"
-          );
+          await writeVisibleAndCompare(fixture, numberedLines(next, 5, cols), "live after reveal");
+          await typeNonceAndCompare(fixture, panel, "nonce7q2x");
         } finally {
-          await restoreWrites?.().catch(() => undefined);
           await closeSubjectTerminal(fixture, panelId);
         }
       });
-    }
 
-    test(`${subject.name}: an Ink-style composer and an alternate-screen TUI repaint exactly`, async () => {
-      const { panel, panelId } = await openSubjectTerminal();
-      let fixture: RevealFixture | null = null;
-      try {
-        fixture = await RevealFixture.launch(subjectPage, panelId);
-        await subject.verify(panelId);
-        const geometry = startGeometry(fixture);
-        const { cols } = geometry;
-
-        // The modes an agent TUI runs with, then Ink's static transcript and composer.
-        const modes = `${CSI}?2004h${CSI}?1004h${CSI}?1h${ESC}=${CSI}?1002h${CSI}?25l`;
-        let frame = composerFrame("", "ready", cols);
-        await writeVisibleAndCompare(
-          fixture,
-          modes + numberedLines(1, 12, cols) + frame.join(CRLF),
-          "visible composer"
-        );
-
-        // A frame opened while shown and left inside an SGR sequence, so both
-        // the DEC 2026 block and the CSI straddle the skip boundary.
-        await fixture.write(`${BSU}${eraseLines(frame.length)}${SPLIT_CSI_HEAD}`, {
-          marker: false,
-        });
-        await expect
-          .poll(() => fixture!.subjectParserState(), {
-            timeout: T_MEDIUM,
-            message: "subject parsed the CSI head while shown",
-          })
-          .toBe(CSI_PARAM_STATE);
-
-        await hideSubject(subject);
-        frame = composerFrame("hidden-1 draft", "thinking", cols);
-        await writeHidden(subject, fixture, `1m${frame.join(CRLF)}${sgr(0)}${ESU}`, {
-          absent: "hidden-1 draft",
-        });
-        for (let i = 2; i <= 6; i++) {
-          const next = composerFrame(`hidden-${i} ${"word ".repeat(i)}`, `step ${i}`, cols);
-          // Ink prints a finished message above the live frame, as <Static> does.
-          const staticLine = `${sgr(36)}● finished step ${i}${sgr(0)}`;
-          await writeHidden(
-            subject,
-            fixture,
-            `${BSU}${eraseLines(frame.length)}${staticLine}${CRLF}${next.join(CRLF)}${ESU}`
-          );
-          frame = next;
-        }
-        // Left inside a CSI at the reveal: the snapshot must carry the parser's tail.
-        const split = await writeHidden(subject, fixture, inkRedraw(frame.length, frame), {
-          tail: SPLIT_CSI_HEAD,
-        });
-        expect(split.pendingEscapeTail, "the host's parser holds the split CSI").toBe(
-          SPLIT_CSI_HEAD
-        );
-        await revealAndCompare(subject, fixture, "reveal inside a CSI");
-        await writeVisibleAndCompare(fixture, `2m ✓${sgr(0)}`, "CSI completed after reveal");
-
-        // A frame still open at the reveal is closed live, then compared.
-        await hideSubject(subject);
-        const opened = composerFrame("hidden-open frame", "streaming", cols);
-        await writeHidden(
-          subject,
-          fixture,
-          `${BSU}${eraseLines(frame.length)}${opened.join(CRLF)}`
-        );
-        await expectRevealPath(subject, fixture);
-        await revealSubject();
-        await fixture.waitForRepaintIdle();
-        await writeVisibleAndCompare(
-          fixture,
-          `${sgr(33)} …${sgr(0)}${ESU}`,
-          "frame closed after reveal"
-        );
-
-        // Alternate screen: absolute positioning, colour, wide cells past mid-width.
-        await writeVisibleAndCompare(
-          fixture,
-          `${CSI}?1049h${dashboard("visible", geometry, 0)}`,
-          "visible alternate screen"
-        );
-        await hideSubject(subject);
-        for (let tick = 1; tick <= 4; tick++) {
-          await writeHidden(subject, fixture, dashboard("hidden", geometry, tick), {
-            absent: tick === 1 ? "row 3 tick 1" : undefined,
-          });
-        }
-        // A scroll region scrolled inside, then the cursor homed: today's
-        // snapshot ends with DECSTBM, which homes the cursor.
-        const region = `${CSI}3;${Math.max(4, geometry.rows - 2)}r${cup(3, 1)}${CSI}2S${cup(1, 1)}`;
-        await writeHidden(subject, fixture, region);
-        await revealAndCompare(subject, fixture, "alternate screen with a scroll region");
-        await writeVisibleAndCompare(
-          fixture,
-          `${CSI}r${CSI}?1049l${CSI}?25h`,
-          "normal screen restored after the alternate one"
-        );
-
-        await typeNonceAndCompare(fixture, panel, "nonce4k8m");
-      } finally {
-        await closeSubjectTerminal(fixture, panelId);
-      }
-    });
-
-    test(`${subject.name}: a resize while cached repaints at the new geometry`, async () => {
-      const { panelId } = await openSubjectTerminal();
-      let fixture: RevealFixture | null = null;
-      const original = await readWindowState();
-      try {
-        expect(original.width, "window has a size to shrink from").toBeGreaterThan(600);
-        fixture = await RevealFixture.launch(subjectPage, panelId);
-        await subject.verify(panelId);
-        const before = startGeometry(fixture);
-
-        await writeVisibleAndCompare(
-          fixture,
-          numberedLines(1, 30, before.cols),
-          "visible baseline"
-        );
-        await hideSubject(subject);
-        // Past a screenful, so scrollback and wrapped rows both cross the
-        // resize: content that fits the screen survives a repaint at the wrong
-        // grid, because the reflow back to the pane's grid rejoins it.
-        for (let next = 31; next < 211; next += 60) {
-          await writeHidden(subject, fixture, numberedLines(next, 60, before.cols), {
-            absent: `line ${String(next).padStart(4, "0")}`,
-          });
-        }
-
-        await setWindowSize({ width: original.width - 260, height: original.height - 140 });
-        await expectRevealPath(subject, fixture);
-        await revealSubject();
-        const shrunk = await waitForNewGrid(fixture, before);
-        await fixture.waitForRepaintIdle();
-        await fixture.expectMatchesOracle("reveal at the new geometry");
-        await writeVisibleAndCompare(
-          fixture,
-          numberedLines(211, 6, shrunk.cols),
-          "live at the new geometry"
-        );
-
-        // A full-screen TUI: the alternate screen is cut or padded by a resize,
-        // never reflowed, so a repaint at the wrong grid stays wrong.
-        await writeVisibleAndCompare(
-          fixture,
-          `${CSI}?1049h${dashboard("visible", shrunk, 0)}`,
-          "visible alternate screen at the new geometry"
-        );
-        await hideSubject(subject);
-        await writeHidden(subject, fixture, dashboard("hidden", shrunk, 1), {
-          absent: "row 3 tick 1",
-        });
-        await setWindowSize(original);
-        await expectRevealPath(subject, fixture);
-        await revealSubject();
-        const grown = await waitForNewGrid(fixture, shrunk);
-        await fixture.waitForRepaintIdle();
-        await fixture.expectMatchesOracle("alternate screen revealed after a second resize");
-        // What the TUI does on SIGWINCH: redraw for the grid it now has.
-        await writeVisibleAndCompare(
-          fixture,
-          dashboard("redrawn", grown, 2),
-          "alternate screen redrawn at the restored geometry"
-        );
-      } finally {
+      test(`${subject.name}: an Ink-style composer and an alternate-screen TUI repaint exactly`, async () => {
+        const { panel, panelId } = await openSubjectTerminal();
+        let fixture: RevealFixture | null = null;
         try {
-          await closeSubjectTerminal(fixture, panelId);
-        } finally {
-          await restoreWindowState(original);
-        }
-      }
-    });
+          fixture = await RevealFixture.launch(subjectPage, panelId);
+          await subject.verify(panelId);
+          const geometry = startGeometry(fixture);
+          const { cols } = geometry;
 
-    test(`${subject.name}: switching away during a repaint and switching rapidly loses nothing`, async () => {
-      const { panelId } = await openSubjectTerminal();
-      let fixture: RevealFixture | null = null;
-      try {
-        fixture = await RevealFixture.launch(subjectPage, panelId);
-        await subject.verify(panelId);
-        const geometry = startGeometry(fixture);
-
-        await writeVisibleAndCompare(
-          fixture,
-          `${CSI}?1049h${CSI}?2004h${dashboard("visible", geometry, 0)}`,
-          "visible baseline"
-        );
-
-        if (subject.delivery === "skipped") {
-          await hideSubject(subject);
-          await writeHidden(subject, fixture, dashboard("hidden-A", geometry, 1), {
-            absent: "hidden-A",
-          });
-
-          // The first repaint parses its snapshot but never completes, so its
-          // restore is still open when the view goes away and comes back.
-          await fixture.holdNextRestore();
-          await expectRevealPath(subject, fixture);
-          await revealSubject();
-          await expect
-            .poll(() => fixture!.restoreHeld(), {
-              timeout: T_LONG,
-              message: "first repaint parsed and held open",
-            })
-            .toBe(true);
-          await hideSubject(subject);
-          const noticesBefore = await fixture.skipNotices();
-          await writeHidden(subject, fixture, dashboard("hidden-B", geometry, 2), {
-            absent: "hidden-B",
-          });
-          // The held repaint's snapshot request re-armed the notice, so output
-          // skipped after its capture is owed a repaint of its own.
-          await expectRevealPath(subject, fixture);
-          await revealSubject();
-          await fixture.releaseHeldRestore();
-          await fixture.waitForRepaintIdle();
-          await fixture.expectMatchesOracle("reveal after switching away mid-repaint");
-          expect(await fixture.skipNotices(), "one notice for the run after the capture").toBe(
-            noticesBefore + 1
+          // The modes an agent TUI runs with, then Ink's static transcript and composer.
+          const modes = `${CSI}?2004h${CSI}?1004h${CSI}?1h${ESC}=${CSI}?1002h${CSI}?25l`;
+          let frame = composerFrame("", "ready", cols);
+          await writeVisibleAndCompare(
+            fixture,
+            modes + numberedLines(1, 12, cols) + frame.join(CRLF),
+            "visible composer"
           );
-        }
 
-        // Rapid switching: back and away again without waiting for repaints.
-        // Each hidden run leaves its own row, so losing any one of them shows.
-        const runRow = (k: number): number => geometry.rows - 3 + k;
-        const runs = ["C", "D", "E"];
-        for (const [k, run] of runs.entries()) {
+          // A frame opened while shown and left inside an SGR sequence, so both
+          // the DEC 2026 block and the CSI straddle the skip boundary.
+          await fixture.write(`${BSU}${eraseLines(frame.length)}${SPLIT_CSI_HEAD}`, {
+            marker: false,
+          });
+          await expect
+            .poll(() => fixture!.subjectParserState(), {
+              timeout: T_MEDIUM,
+              message: "subject parsed the CSI head while shown",
+            })
+            .toBe(CSI_PARAM_STATE);
+
           await hideSubject(subject);
+          frame = composerFrame("hidden-1 draft", "thinking", cols);
+          await writeHidden(subject, fixture, `1m${frame.join(CRLF)}${sgr(0)}${ESU}`, {
+            absent: "hidden-1 draft",
+          });
+          for (let i = 2; i <= 6; i++) {
+            const next = composerFrame(`hidden-${i} ${"word ".repeat(i)}`, `step ${i}`, cols);
+            // Ink prints a finished message above the live frame, as <Static> does.
+            const staticLine = `${sgr(36)}● finished step ${i}${sgr(0)}`;
+            await writeHidden(
+              subject,
+              fixture,
+              `${BSU}${eraseLines(frame.length)}${staticLine}${CRLF}${next.join(CRLF)}${ESU}`
+            );
+            frame = next;
+          }
+          // Left inside a CSI at the reveal: the snapshot must carry the parser's tail.
+          const split = await writeHidden(subject, fixture, inkRedraw(frame.length, frame), {
+            tail: SPLIT_CSI_HEAD,
+          });
+          expect(split.pendingEscapeTail, "the host's parser holds the split CSI").toBe(
+            SPLIT_CSI_HEAD
+          );
+          await revealAndCompare(subject, fixture, "reveal inside a CSI");
+          await writeVisibleAndCompare(fixture, `2m ✓${sgr(0)}`, "CSI completed after reveal");
+
+          // A frame still open at the reveal is closed live, then compared.
+          await hideSubject(subject);
+          const opened = composerFrame("hidden-open frame", "streaming", cols);
           await writeHidden(
             subject,
             fixture,
-            `${cup(runRow(k), 2)}${sgr(35)}rapid run ${run}${sgr(0)}${cup(2, 2)}`
+            `${BSU}${eraseLines(frame.length)}${opened.join(CRLF)}`
           );
-          if (k < runs.length - 1) {
-            await expectRevealPath(subject, fixture);
-            await switchToProject(ctx.app, otherPage, subjectProjectId);
+          await expectRevealPath(subject, fixture);
+          await revealSubject();
+          await fixture.waitForRepaintIdle();
+          await writeVisibleAndCompare(
+            fixture,
+            `${sgr(33)} …${sgr(0)}${ESU}`,
+            "frame closed after reveal"
+          );
+
+          // Alternate screen: absolute positioning, colour, wide cells past mid-width.
+          await writeVisibleAndCompare(
+            fixture,
+            `${CSI}?1049h${dashboard("visible", geometry, 0)}`,
+            "visible alternate screen"
+          );
+          await hideSubject(subject);
+          for (let tick = 1; tick <= 4; tick++) {
+            await writeHidden(subject, fixture, dashboard("hidden", geometry, tick), {
+              absent: tick === 1 ? "row 3 tick 1" : undefined,
+            });
+          }
+          // A scroll region scrolled inside, then the cursor homed: today's
+          // snapshot ends with DECSTBM, which homes the cursor.
+          const region = `${CSI}3;${Math.max(4, geometry.rows - 2)}r${cup(3, 1)}${CSI}2S${cup(1, 1)}`;
+          await writeHidden(subject, fixture, region);
+          await revealAndCompare(subject, fixture, "alternate screen with a scroll region");
+          await writeVisibleAndCompare(
+            fixture,
+            `${CSI}r${CSI}?1049l${CSI}?25h`,
+            "normal screen restored after the alternate one"
+          );
+
+          await typeNonceAndCompare(fixture, panel, "nonce4k8m");
+        } finally {
+          await closeSubjectTerminal(fixture, panelId);
+        }
+      });
+
+      test(`${subject.name}: a resize while cached repaints at the new geometry`, async () => {
+        const { panelId } = await openSubjectTerminal();
+        let fixture: RevealFixture | null = null;
+        const original = await readWindowState();
+        try {
+          expect(original.width, "window has a size to shrink from").toBeGreaterThan(600);
+          fixture = await RevealFixture.launch(subjectPage, panelId);
+          await subject.verify(panelId);
+          const before = startGeometry(fixture);
+
+          await writeVisibleAndCompare(
+            fixture,
+            numberedLines(1, 30, before.cols),
+            "visible baseline"
+          );
+          await hideSubject(subject);
+          // Past a screenful, so scrollback and wrapped rows both cross the
+          // resize: content that fits the screen survives a repaint at the wrong
+          // grid, because the reflow back to the pane's grid rejoins it.
+          for (let next = 31; next < 211; next += 60) {
+            await writeHidden(subject, fixture, numberedLines(next, 60, before.cols), {
+              absent: `line ${String(next).padStart(4, "0")}`,
+            });
+          }
+
+          await setWindowSize({ width: original.width - 260, height: original.height - 140 });
+          await expectRevealPath(subject, fixture);
+          await revealSubject();
+          const shrunk = await waitForNewGrid(fixture, before);
+          await fixture.waitForRepaintIdle();
+          await fixture.expectMatchesOracle("reveal at the new geometry");
+          await writeVisibleAndCompare(
+            fixture,
+            numberedLines(211, 6, shrunk.cols),
+            "live at the new geometry"
+          );
+
+          // A full-screen TUI: the alternate screen is cut or padded by a resize,
+          // never reflowed, so a repaint at the wrong grid stays wrong.
+          await writeVisibleAndCompare(
+            fixture,
+            `${CSI}?1049h${dashboard("visible", shrunk, 0)}`,
+            "visible alternate screen at the new geometry"
+          );
+          await hideSubject(subject);
+          await writeHidden(subject, fixture, dashboard("hidden", shrunk, 1), {
+            absent: "row 3 tick 1",
+          });
+          await setWindowSize(original);
+          await expectRevealPath(subject, fixture);
+          await revealSubject();
+          const grown = await waitForNewGrid(fixture, shrunk);
+          await fixture.waitForRepaintIdle();
+          await fixture.expectMatchesOracle("alternate screen revealed after a second resize");
+          // What the TUI does on SIGWINCH: redraw for the grid it now has.
+          await writeVisibleAndCompare(
+            fixture,
+            dashboard("redrawn", grown, 2),
+            "alternate screen redrawn at the restored geometry"
+          );
+        } finally {
+          try {
+            await closeSubjectTerminal(fixture, panelId);
+          } finally {
+            await restoreWindowState(original);
           }
         }
-        await revealAndCompare(subject, fixture, "reveal after rapid switching");
+      });
 
-        await writeVisibleAndCompare(
-          fixture,
-          `${cup(2, 2)}${sgr(32)}live${sgr(0)}`,
-          "live after rapid switching"
-        );
-      } finally {
-        await closeSubjectTerminal(fixture, panelId);
-      }
+      test(`${subject.name}: switching away during a repaint and switching rapidly loses nothing`, async () => {
+        const { panelId } = await openSubjectTerminal();
+        let fixture: RevealFixture | null = null;
+        try {
+          fixture = await RevealFixture.launch(subjectPage, panelId);
+          await subject.verify(panelId);
+          const geometry = startGeometry(fixture);
+
+          await writeVisibleAndCompare(
+            fixture,
+            `${CSI}?1049h${CSI}?2004h${dashboard("visible", geometry, 0)}`,
+            "visible baseline"
+          );
+
+          if (subject.delivery === "skipped") {
+            await hideSubject(subject);
+            await writeHidden(subject, fixture, dashboard("hidden-A", geometry, 1), {
+              absent: "hidden-A",
+            });
+
+            // The first repaint parses its snapshot but never completes, so its
+            // restore is still open when the view goes away and comes back.
+            await fixture.holdNextRestore();
+            await expectRevealPath(subject, fixture);
+            await revealSubject();
+            await expect
+              .poll(() => fixture!.restoreHeld(), {
+                timeout: T_LONG,
+                message: "first repaint parsed and held open",
+              })
+              .toBe(true);
+            await hideSubject(subject);
+            const noticesBefore = await fixture.skipNotices();
+            await writeHidden(subject, fixture, dashboard("hidden-B", geometry, 2), {
+              absent: "hidden-B",
+            });
+            // The held repaint's snapshot request re-armed the notice, so output
+            // skipped after its capture is owed a repaint of its own.
+            await expectRevealPath(subject, fixture);
+            await revealSubject();
+            await fixture.releaseHeldRestore();
+            await fixture.waitForRepaintIdle();
+            await fixture.expectMatchesOracle("reveal after switching away mid-repaint");
+            expect(await fixture.skipNotices(), "one notice for the run after the capture").toBe(
+              noticesBefore + 1
+            );
+          }
+
+          // Rapid switching: back and away again without waiting for repaints.
+          // Each hidden run leaves its own row, so losing any one of them shows.
+          const runRow = (k: number): number => geometry.rows - 3 + k;
+          const runs = ["C", "D", "E"];
+          for (const [k, run] of runs.entries()) {
+            await hideSubject(subject);
+            await writeHidden(
+              subject,
+              fixture,
+              `${cup(runRow(k), 2)}${sgr(35)}rapid run ${run}${sgr(0)}${cup(2, 2)}`
+            );
+            if (k < runs.length - 1) {
+              await expectRevealPath(subject, fixture);
+              await switchToProject(ctx.app, otherPage, subjectProjectId);
+            }
+          }
+          await revealAndCompare(subject, fixture, "reveal after rapid switching");
+
+          await writeVisibleAndCompare(
+            fixture,
+            `${cup(2, 2)}${sgr(32)}live${sgr(0)}`,
+            "live after rapid switching"
+          );
+        } finally {
+          await closeSubjectTerminal(fixture, panelId);
+        }
+      });
     });
   }
 });

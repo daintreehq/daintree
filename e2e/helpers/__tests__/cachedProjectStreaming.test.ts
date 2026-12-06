@@ -11,6 +11,7 @@ import {
   latencySummary,
   olsSlope,
   parseRateTiers,
+  parseWorkload,
   processWindow,
   RESULT_SCHEMA,
   spread,
@@ -37,6 +38,15 @@ function sample(pid: number, overrides: Partial<ProcessSample> = {}): ProcessSam
 function snapshot(atUs: number, rows: ProcessSample[]): SamplerSnapshot {
   return { atUs, processes: new Map(rows.map((row) => [row.pid, row])) };
 }
+
+describe("parseWorkload", () => {
+  it("defaults to agents, takes plain, and refuses anything else", () => {
+    expect(parseWorkload(undefined)).toBe("agent");
+    expect(parseWorkload(" ")).toBe("agent");
+    expect(parseWorkload("plain")).toBe("plain");
+    expect(() => parseWorkload("shell")).toThrow(/agent or plain/);
+  });
+});
 
 describe("parseRateTiers", () => {
   it("resolves named and custom tiers in order", () => {

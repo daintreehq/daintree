@@ -19,8 +19,8 @@ import {
 //     Medians side by side, the ratio, and whether the two ranges overlap.
 //
 // A run is a result .json or a directory of them. Results are grouped by
-// workload (tier, project and agent counts, window length, machine) and never
-// pooled across one. A run whose apparatus checks failed is refused, not
+// workload (tier, agent or plain streams and their counts, window length,
+// machine) and never pooled across one. A run whose apparatus checks failed is refused, not
 // counted: a view that stopped receiving output reads as a cheap one.
 
 type Loaded = Omit<CachedStreamingResult, "schema"> & {
@@ -43,7 +43,8 @@ export function workloadKey(result: Loaded): string {
   const m = result.machine;
   const parts = [
     `${c.rate.name} (${c.rate.framesPerSec} fps x ${c.rate.linesPerFrame})`,
-    `${c.cachedProjects} cached x ${c.agentsPerProject} agents`,
+    // Results from before the plain workload existed are agent runs.
+    `${c.cachedProjects} cached x ${c.agentsPerProject} ${c.workload === "plain" ? "plain terminals" : "agents"}`,
     `${String(c.windows ?? "?")} x ${c.windowMs} ms windows`,
     `soak ${String(c.soakMinutes ?? 0)} min`,
     `${String(c.switchReps ?? "?")} warm reps / ${String(c.coldSwitches ?? "?")} cold`,

@@ -58,6 +58,7 @@ export function createConnectionHandlers(ctx: HostContext): HandlerMap {
     windowProjectMap,
     fallbackEligibleProjects,
     frozenViewProjects,
+    cachedViewProjects,
     windowFocusedTerminalMap,
     disconnectWindow,
     disconnectTerminalWorkerPort,
@@ -457,6 +458,13 @@ export function createConnectionHandlers(ctx: HostContext): HandlerMap {
     // have read, and the pane repaints from the host mirror when it returns.
     "set-frozen-view-projects": (msg) => {
       replaceProjectSet(frozenViewProjects, msg.projectIds, msg.type);
+    },
+
+    // Authoritative replace, like the frozen set. A malformed payload keeps the
+    // current set: a stale entry only skips copies for a project no window
+    // shows, and its panes repaint from the host mirror when they return.
+    "set-cached-view-projects": (msg) => {
+      replaceProjectSet(cachedViewProjects, msg.projectIds, msg.type);
     },
 
     // Authoritative replace from Main's drive lease; validated before it is applied.

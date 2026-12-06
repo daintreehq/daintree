@@ -31,6 +31,7 @@ function run(
     valid?: boolean;
     schema?: number;
     windows?: number;
+    workload?: "agent" | "plain";
   } = {}
 ): string {
   const file = path.join(dir, `${name}.json`);
@@ -48,6 +49,7 @@ function run(
         agentsPerProject: overrides.agents ?? 2,
         windows: overrides.windows ?? 1,
         windowMs: 1000,
+        ...(overrides.workload && { workload: overrides.workload }),
       },
       windows: [
         {
@@ -162,6 +164,16 @@ describe("main", () => {
     const after = run("b", 2048, { agents: 4 });
     expect(main(["--before", before, "--after", after])).toBe(1);
     expect(err.join("\n")).toMatch(/share no workload/);
+  });
+
+  it("never compares plain terminals with agents, and reads an unmarked run as agents", () => {
+    expect(
+      main(["--before", run("a", 1024), "--after", run("b", 2048, { workload: "plain" })])
+    ).toBe(1);
+    expect(err.join("\n")).toMatch(/share no workload/);
+    expect(
+      main(["--before", run("c", 1024), "--after", run("d", 2048, { workload: "agent" })])
+    ).toBe(0);
   });
 
   it("compares medians of matching workloads, pooling every run on a side", () => {

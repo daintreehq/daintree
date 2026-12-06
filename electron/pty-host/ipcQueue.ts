@@ -59,22 +59,28 @@ export class IpcQueueManager {
   }
 
   addHiddenBytes(id: string, bytes: number): void {
-    // A terminal whose project was just hidden can still owe acks for primary
-    // copies its view took while shown. They come back from that same view,
-    // ahead of the hidden ones, so they move to the hidden balance: every ack
-    // then settles the balance it belongs to, and none of them keeps holding
-    // the aggregate gate. A held pause keeps its own debt; its safety timer
-    // clears it.
+    this.hiddenQueuedBytes.set(
+      id,
+      (this.hiddenQueuedBytes.get(id) ?? 0) + this.carryPrimaryDebt(id) + bytes
+    );
+  }
+
+  /**
+   * A terminal whose project was just hidden can still owe acks for primary
+   * copies its view took while shown. They come back from that same view,
+   * ahead of the hidden ones, so they move to the hidden balance: every ack
+   * then settles the balance it belongs to, and none of them keeps holding
+   * the aggregate gate. A held pause keeps its own debt; its safety timer
+   * clears it. Returns the bytes moved.
+   */
+  private carryPrimaryDebt(id: string): number {
     const primary = this.queuedBytes.get(id) ?? 0;
-    let carried = 0;
-    if (primary > 0 && !this.pausedTerminals.has(id)) {
-      this.queuedBytes.delete(id);
-      const previousTotal = this.totalQueuedBytes;
-      this.totalQueuedBytes = Math.max(0, this.totalQueuedBytes - primary);
-      this.sweepAggregateResume(previousTotal);
-      carried = primary;
-    }
-    this.hiddenQueuedBytes.set(id, (this.hiddenQueuedBytes.get(id) ?? 0) + carried + bytes);
+    if (primary === 0 || this.pausedTerminals.has(id)) return 0;
+    this.queuedBytes.delete(id);
+    const previousTotal = this.totalQueuedBytes;
+    this.totalQueuedBytes = Math.max(0, this.totalQueuedBytes - primary);
+    this.sweepAggregateResume(previousTotal);
+    return primary;
   }
 
   getHiddenQueuedBytes(id: string): number {
@@ -173,6 +179,12 @@ export class IpcQueueManager {
    * those views need telling.
    */
   noteHiddenSkip(id: string): boolean {
+    // Skipped from the first hidden chunk, the terminal never reaches
+    // addHiddenBytes, so its primary debt moves here instead.
+    const carried = this.carryPrimaryDebt(id);
+    if (carried > 0) {
+      this.hiddenQueuedBytes.set(id, (this.hiddenQueuedBytes.get(id) ?? 0) + carried);
+    }
     if (this.hiddenSkipNotified.has(id)) return false;
     this.hiddenSkipNotified.add(id);
     return true;

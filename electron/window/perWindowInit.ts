@@ -12,6 +12,7 @@ import {
 import { getFocusedPanelTracker } from "../services/FocusedPanelTracker.js";
 import { distributePortsToView, releaseAllTerminalWorkerPorts } from "./portDistribution.js";
 import { startFrozenViewProjectsPublisher } from "./frozenViewProjects.js";
+import { startCachedViewProjectsPublisher } from "./cachedViewProjects.js";
 import { PtyClient } from "../services/PtyClient.js";
 import { startTerminalLifecycleObserver } from "../services/pty/TerminalLifecycleObserver.js";
 import { startScheduledRunFacts } from "../services/scheduledRuns/index.js";
@@ -433,6 +434,11 @@ export function ensureCriticalServices(windowRegistry: WindowRegistry | undefine
     if (isE2EMode) {
       (globalThis as Record<string, unknown>).__daintreeFrozenViewProjectIds = projectIds;
     }
+  });
+  // And the projects whose views are all cached (#18365), which the host
+  // stops copying plain terminals' output to while no window shows them.
+  startCachedViewProjectsPublisher((projectIds) => {
+    ptyClient?.setCachedViewProjects(projectIds);
   });
 
   // A window whose port the host tore down has no reachable view any more,
