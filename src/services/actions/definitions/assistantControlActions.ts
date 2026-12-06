@@ -2,6 +2,8 @@ import type { ActionRegistry } from "../actionTypes";
 import {
   AgentReadQuotaArgsSchema,
   AgentReadQuotaResultSchema,
+  AssistantForgetArgsSchema,
+  AssistantForgetResultSchema,
   AssistantListArgsSchema,
   AssistantListResultSchema,
   AssistantResumeArgsSchema,
@@ -97,6 +99,32 @@ export function registerAssistantControlActions(actions: ActionRegistry): void {
       openWorldHint: false,
     },
     run: mainProcessOnly("assistant.resume"),
+  }));
+
+  actions.set("assistant.forget", () => ({
+    id: "assistant.forget",
+    title: "Forget a kept assistant conversation",
+    description:
+      "Forget a stopped Assistant slot's kept conversation once the person confirms, freeing the slot. The agent keeps its transcript.",
+    category: "help",
+    kind: "command",
+    danger: "confirm",
+    dangerRationale:
+      "Daintree stops keeping the slot's conversation, so the slot can no longer resume it; the agent's own transcript is untouched.",
+    denyPluginDispatch: true,
+    scope: "renderer",
+    keywords: ["assistant", "forget", "discard", "kept", "lane", "slot"],
+    palette: { mode: "hidden" },
+    argsSchema: AssistantForgetArgsSchema,
+    resultSchema: AssistantForgetResultSchema,
+    mcpOutputSchema: true,
+    mcpAnnotations: {
+      readOnlyHint: false,
+      idempotentHint: false,
+      destructiveHint: true,
+      openWorldHint: false,
+    },
+    run: mainProcessOnly("assistant.forget"),
   }));
 
   actions.set("agent.readQuota", () => ({

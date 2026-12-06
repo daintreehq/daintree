@@ -168,9 +168,11 @@ import {
   AGENT_READ_QUOTA_TOOL,
   ASSISTANT_CONTROL_TOOL_IDS,
   ASSISTANT_LIST_TOOL,
+  ASSISTANT_FORGET_TOOL,
   ASSISTANT_RESUME_TOOL,
   ASSISTANT_START_TOOL,
   ASSISTANT_TARGET_REFUSALS,
+  AssistantForgetArgsSchema,
   AssistantResumeArgsSchema,
   AssistantStartArgsSchema,
   RunGenerationArgSchema,
@@ -220,7 +222,7 @@ import {
 } from "./sessionToolDiscovery.js";
 import { registerResourceHandlers } from "./sessionResources.js";
 import { registerPromptHandlers } from "./sessionPrompts.js";
-import { SESSION_GONE_MESSAGE, bindingGoneCode } from "./sessionRouteErrors.js";
+import { SESSION_GONE_MESSAGE, bindingGoneCode, sessionGoneError } from "./sessionRouteErrors.js";
 
 export type {
   OwnedMainExecutors,
@@ -872,6 +874,10 @@ function auditCodeForAssistantRefusal(
     case ASSISTANT_TARGET_REFUSALS.notFound:
     case WORKER_STEER_REFUSALS.notFound:
       return "NOT_FOUND";
+    case CONFIRMATION_REQUIRED_CODE:
+      return "CONFIRMATION_REQUIRED";
+    case USER_REJECTED_CODE:
+      return "USER_REJECTED";
     default:
       return "RESTRICTED";
   }
@@ -928,6 +934,7 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
     resolveOwnPane,
     requestApproval,
     requestCloseApproval,
+    requestAssistantApproval,
     readTerminalCloseContext,
     readClosedPanelProcess,
     waitForClosedPanelExits,
@@ -3545,7 +3552,9 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
         // change this process makes itself, so a relayed one answers to the
         // drive rule as a check does.
         if (ASSISTANT_CONTROL_TOOL_IDS.has(actionId)) {
-          emitToolCallStarted(false, false);
+          // A forget waits on the person's confirm (#18358) unless they skip them.
+          const asksPerson = actionId === ASSISTANT_FORGET_TOOL && !confirmationsSkipped;
+          emitToolCallStarted(asksPerson, asksPerson);
           const refuseAssistant = (code: string, message: string) => {
             outcome = {
               kind: "result",
@@ -3582,6 +3591,48 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
               const resumeRefusal = assistantWriteRefusal(assistantCaller.projectId);
               if (resumeRefusal) return refuseAssistant(resumeRefusal.code, resumeRefusal.message);
               result = await assistantControl.resume(assistantCaller, parsed.data);
+            } else if (actionId === ASSISTANT_FORGET_TOOL) {
+              const parsed = AssistantForgetArgsSchema.safeParse(args ?? {});
+              if (!parsed.success) {
+                return refuseAssistant(
+                  "VALIDATION_ERROR",
+                  "The arguments don't match this tool's schema."
+                );
+              }
+              const forgetRefusal = assistantWriteRefusal(assistantCaller.projectId);
+              if (forgetRefusal) return refuseAssistant(forgetRefusal.code, forgetRefusal.message);
+              // Read before asking, so the person agrees to letting go of this
+              // conversation, and only this one is forgotten (#18358).
+              const { kept, preview } = assistantControl.keptSlotToForget(
+                assistantCaller,
+                parsed.data
+              );
+              if (!confirmationsSkipped) {
+                if (requestAssistantApproval === undefined) {
+                  return refuseAssistant(
+                    CONFIRMATION_REQUIRED_CODE,
+                    "Forgetting a kept conversation needs the person's approval, and this session has no way to ask. Nothing was forgotten."
+                  );
+                }
+                let approval: DispatchEnvelope;
+                try {
+                  approval = await requestAssistantApproval(actionId, parsed.data, preview);
+                } catch (err) {
+                  return refuseAssistant(
+                    CONFIRMATION_REQUIRED_CODE,
+                    `${formatErrorMessage(err, "No Daintree window could ask the person")} Nothing was forgotten.`
+                  );
+                }
+                confirmationDecision = approval.confirmationDecision;
+                if (approval.confirmationDecision !== "approved") {
+                  return refuseAssistant(
+                    USER_REJECTED_CODE,
+                    `The person did not approve forgetting slot ${parsed.data.slot}'s conversation. Nothing was forgotten.`
+                  );
+                }
+                if (sessionStore.getTier(sessionId) === null) throw sessionGoneError();
+              }
+              result = await assistantControl.forget(assistantCaller, parsed.data, kept);
             } else {
               const readQuota = deps.readCodexQuota;
               if (readQuota === undefined) {

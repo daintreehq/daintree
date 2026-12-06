@@ -749,6 +749,8 @@ describe("one assistant addressing another (#13496)", () => {
     ready: true,
     notReadyReason: null,
   };
+  const KEPT = { slot: 4, agentId: "codex", agentSessionId: "", capturedAt: 40, revision: 1 };
+  const FORGET_PREVIEW = { subject: "Assistant slot 4", lines: ["Codex conversation."] };
   const RECEIPT = {
     terminalId: ASSISTANT_TERMINAL,
     submissionToken: "tok-1",
@@ -762,6 +764,7 @@ describe("one assistant addressing another (#13496)", () => {
     relay?: boolean;
     refuseWrite?: { code: string; message: string } | null;
     requestCloseApproval?: SessionServerDeps["requestCloseApproval"];
+    requestAssistantApproval?: SessionServerDeps["requestAssistantApproval"];
   }) {
     const store = fakeSessionStore(options.tier ?? "core");
     const mutable = store as unknown as {
@@ -784,6 +787,8 @@ describe("one assistant addressing another (#13496)", () => {
       list: vi.fn(async () => LISTED),
       start: vi.fn(async () => ({ assistant: {}, ready: true, notReadyReason: null })),
       resume: vi.fn(async () => RESUMED),
+      keptSlotToForget: vi.fn(() => ({ kept: KEPT, preview: FORGET_PREVIEW })),
+      forget: vi.fn(async () => ({ slot: 4, agentId: "codex", capturedAt: 40 })),
       submit: vi.fn(async () => RECEIPT),
       sendKeys: vi.fn(async () => ({ terminalId: ASSISTANT_TERMINAL, keys: ["Enter"] })),
       interrupt: vi.fn(async () => ({
@@ -809,6 +814,7 @@ describe("one assistant addressing another (#13496)", () => {
             "assistant.list",
             "assistant.start",
             "assistant.resume",
+            "assistant.forget",
             "agent.readQuota",
             "terminal.sendCommand",
             "terminal.sendCommandOwned",
@@ -829,6 +835,9 @@ describe("one assistant addressing another (#13496)", () => {
         ),
       ...(options.requestCloseApproval !== undefined
         ? { requestCloseApproval: options.requestCloseApproval }
+        : {}),
+      ...(options.requestAssistantApproval !== undefined
+        ? { requestAssistantApproval: options.requestAssistantApproval }
         : {}),
       assistantControl: control as never,
       assistantCaller: () => options.caller,
@@ -915,6 +924,93 @@ describe("one assistant addressing another (#13496)", () => {
     const none = await callTool(server, { name: "assistant.resume", arguments: { slot: 3 } });
     expect(toolErrorPayload(none).code).toBe("ASSISTANT_RESUME_REFUSED");
     expect(deps.dispatchAction).not.toHaveBeenCalled();
+  });
+
+  describe("assistant.forget (#18358)", () => {
+    const approvalOf = (decision: "approved" | "rejected") =>
+      vi.fn(async () => ({
+        result: { ok: true as const, result: null },
+        confirmationDecision: decision,
+      })) as unknown as NonNullable<SessionServerDeps["requestAssistantApproval"]>;
+
+    it("asks the person with main's own account of the slot, then forgets what was read", async () => {
+      const requestAssistantApproval = approvalOf("approved");
+      const { deps, control } = assistantDeps({ caller: CALLER, requestAssistantApproval });
+      const server = await serve(deps);
+
+      const forgotten = await callTool(server, {
+        name: "assistant.forget",
+        arguments: { slot: 4 },
+      });
+
+      expect(forgotten.isError).toBeFalsy();
+      expect(forgotten.structuredContent).toEqual({ slot: 4, agentId: "codex", capturedAt: 40 });
+      expect(requestAssistantApproval).toHaveBeenCalledExactlyOnceWith(
+        "assistant.forget",
+        { slot: 4 },
+        FORGET_PREVIEW
+      );
+      expect(control.forget).toHaveBeenCalledExactlyOnceWith(CALLER, { slot: 4 }, KEPT);
+      expect(deps.dispatchAction).not.toHaveBeenCalled();
+    });
+
+    it("forgets nothing the person declined", async () => {
+      const { deps, control } = assistantDeps({
+        caller: CALLER,
+        requestAssistantApproval: approvalOf("rejected"),
+      });
+      const server = await serve(deps);
+
+      const declined = await callTool(server, {
+        name: "assistant.forget",
+        arguments: { slot: 4 },
+      });
+
+      expect(toolErrorPayload(declined).code).toBe("USER_REJECTED");
+      expect(control.forget).not.toHaveBeenCalled();
+    });
+
+    it("forgets nothing when no window can ask, or there is no way to ask at all", async () => {
+      const unreachable = vi.fn(async () => {
+        throw new Error("No Daintree window shows this assistant, so nobody can be asked.");
+      }) as unknown as NonNullable<SessionServerDeps["requestAssistantApproval"]>;
+      for (const requestAssistantApproval of [unreachable, undefined]) {
+        const { deps, control } = assistantDeps({
+          caller: CALLER,
+          ...(requestAssistantApproval ? { requestAssistantApproval } : {}),
+        });
+        const server = await serve(deps);
+
+        const refused = await callTool(server, {
+          name: "assistant.forget",
+          arguments: { slot: 4 },
+        });
+
+        expect(toolErrorPayload(refused).code).toBe("CONFIRMATION_REQUIRED");
+        expect(control.forget).not.toHaveBeenCalled();
+      }
+    });
+
+    it("asks nobody about a slot it can't forget, and refuses bad arguments", async () => {
+      const requestAssistantApproval = approvalOf("approved");
+      const { deps, control } = assistantDeps({ caller: CALLER, requestAssistantApproval });
+      control.keptSlotToForget.mockImplementationOnce(() => {
+        throw new AssistantTargetError("ASSISTANT_FORGET_REFUSED", "Slot 4 runs an assistant now.");
+      });
+      const server = await serve(deps);
+
+      const running = await callTool(server, {
+        name: "assistant.forget",
+        arguments: { slot: 4 },
+      });
+      expect(toolErrorPayload(running).code).toBe("ASSISTANT_FORGET_REFUSED");
+      for (const args of [{}, { slot: 99 }]) {
+        const bad = await callTool(server, { name: "assistant.forget", arguments: args });
+        expect(toolErrorPayload(bad).code).toBe("VALIDATION_ERROR");
+      }
+      expect(requestAssistantApproval).not.toHaveBeenCalled();
+      expect(control.forget).not.toHaveBeenCalled();
+    });
   });
 
   it("answers agent.readQuota with the Claude usage messages this machine's panes showed (#15727)", async () => {

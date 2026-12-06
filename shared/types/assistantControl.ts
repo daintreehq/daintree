@@ -25,6 +25,11 @@ export const ASSISTANT_START_TOOL = "assistant.start";
  */
 export const ASSISTANT_RESUME_TOOL = "assistant.resume";
 /**
+ * Forgets the conversation a stopped assistant lane keeps (#18358), once the
+ * person confirms it, freeing the slot. The agent's own transcript stays.
+ */
+export const ASSISTANT_FORGET_TOOL = "assistant.forget";
+/**
  * This machine's agent quota as an ordinary tool, so `host.call` reads a
  * host's: the Codex account's own reading and the Claude Code usage messages
  * its panes showed (#15727).
@@ -36,6 +41,7 @@ export const ASSISTANT_CONTROL_TOOL_IDS: ReadonlySet<string> = new Set([
   ASSISTANT_LIST_TOOL,
   ASSISTANT_START_TOOL,
   ASSISTANT_RESUME_TOOL,
+  ASSISTANT_FORGET_TOOL,
   AGENT_READ_QUOTA_TOOL,
 ]);
 
@@ -87,6 +93,7 @@ export const KeptAssistantSlotSchema = z.object({
   slot: z.number(),
   agentId: z.string(),
   capturedAt: z.number().describe("When its conversation was last recorded, epoch ms."),
+  hasConversationId: z.boolean().describe("False: no id recorded, so resume is refused."),
 });
 export type KeptAssistantSlot = z.infer<typeof KeptAssistantSlotSchema>;
 
@@ -153,6 +160,19 @@ export const AssistantResumeArgsSchema = z.object({
   slot: slotSchema.describe("A slot the assistant listing names as kept."),
 });
 export type AssistantResumeArgs = z.infer<typeof AssistantResumeArgsSchema>;
+
+export const AssistantForgetArgsSchema = z.object({
+  slot: slotSchema.describe("A slot the assistant listing names as kept."),
+});
+export type AssistantForgetArgs = z.infer<typeof AssistantForgetArgsSchema>;
+
+/** The kept conversation a confirmed forget let go (#18358); its slot is vacant now. */
+export const AssistantForgetResultSchema = z.object({
+  slot: z.number(),
+  agentId: z.string(),
+  capturedAt: z.number(),
+});
+export type AssistantForgetResult = z.infer<typeof AssistantForgetResultSchema>;
 
 export const ASSISTANT_NOT_READY_REASONS = ["timed-out", "agent-error"] as const;
 
@@ -225,6 +245,8 @@ export const ASSISTANT_TARGET_REFUSALS = {
   startRefused: "ASSISTANT_START_REFUSED",
   /** Reopening a kept conversation was refused (#16763): nothing started, fresh or otherwise. */
   resumeRefused: "ASSISTANT_RESUME_REFUSED",
+  /** Forgetting a kept conversation was refused or declined (#18358): the slot still keeps it. */
+  forgetRefused: "ASSISTANT_FORGET_REFUSED",
   /** The global Assistant takes a project assistant's send or status read, nothing else (#16410). */
   globalSendOnly: "ASSISTANT_GLOBAL_SEND_ONLY",
 } as const;

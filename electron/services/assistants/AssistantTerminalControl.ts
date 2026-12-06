@@ -5,6 +5,8 @@ import type { AgentLastMessageObserved } from "../../../shared/types/agentLastMe
 import {
   ASSISTANT_TARGET_REFUSALS,
   type AssistantEntry,
+  type AssistantForgetArgs,
+  type AssistantForgetResult,
   type AssistantListResult,
   type AssistantSelf,
   type AssistantResumeArgs,
@@ -60,9 +62,12 @@ import {
   principalOwnerKey,
   relayOwnershipPrincipal,
 } from "../mcp-server/resourceOwnership.js";
+import type { McpHostPreview } from "../../../shared/types/ipc/mcpServer.js";
 import type {
+  ForgetKeptLaneOutcome,
   HelpSessionStartedBy,
   KeptLane,
+  KeptLaneIdentity,
   LaneResumeClaim,
   RunningLane,
   RunningLaneSession,
@@ -183,6 +188,12 @@ export interface AssistantTerminalControlDeps {
   keptLanes(projectId: string): KeptLane[];
   /** `HelpSessionService.claimLaneResume`: one resume of a kept lane at a time. */
   claimLaneResume(projectId: string, slot: number): Promise<LaneResumeClaim>;
+  /** `HelpSessionService.forgetKeptLane`: clears a stopped lane's pointer while it still names `expected`. */
+  forgetKeptLane(
+    projectId: string,
+    slot: number,
+    expected: KeptLaneIdentity
+  ): Promise<ForgetKeptLaneOutcome>;
   /** A project's name as its person set it, for the stamp on a message to the global (#16410). */
   projectName(projectId: string): string | null;
   /** Ends the session, which kills its PTY. */
@@ -366,6 +377,28 @@ function resumeRefusalMessage(
     default:
       return `Slot ${slot}'s conversation couldn't be reopened. Nothing is running for it.`;
   }
+}
+
+const FORGET_REFUSALS: Record<
+  Extract<ForgetKeptLaneOutcome, { status: "refused" }>["reason"],
+  (slot: number) => string
+> = {
+  none: (slot) =>
+    `Slot ${slot} keeps no conversation. Nothing was forgotten; 'assistant.list' names the kept slots.`,
+  running: (slot) =>
+    `Slot ${slot} runs an assistant now. Nothing was forgotten; only a stopped slot's conversation can be.`,
+  busy: (slot) =>
+    `Slot ${slot}'s conversation is being resumed or saved. Nothing was forgotten; list the assistants again shortly.`,
+  changed: (slot) =>
+    `Slot ${slot} keeps another conversation than the one put to the person. Nothing was forgotten; list the assistants again.`,
+};
+
+/** When a kept conversation was last recorded, as the person reads it in the confirm. */
+function capturedAtLabel(capturedAt: number): string {
+  return new Date(capturedAt).toLocaleString(undefined, {
+    dateStyle: "medium",
+    timeStyle: "short",
+  });
 }
 
 const GLOBAL_SEND_ONLY_MESSAGE =
@@ -641,7 +674,12 @@ export class AssistantTerminalControl {
     const keptSlots: KeptAssistantSlot[] = this.deps
       .keptLanes(caller.projectId)
       .filter((lane) => !occupied.has(lane.slot))
-      .map(({ slot, agentId, capturedAt }) => ({ slot, agentId, capturedAt }));
+      .map(({ slot, agentId, agentSessionId, capturedAt }) => ({
+        slot,
+        agentId,
+        capturedAt,
+        hasConversationId: agentSessionId !== "",
+      }));
     const kept = new Set(keptSlots.map((lane) => lane.slot));
     const vacantSlots = Array.from({ length: MAX_ASSISTANT_SLOTS }, (_, slot) => slot).filter(
       (slot) => !occupied.has(slot) && !kept.has(slot)
@@ -726,6 +764,65 @@ export class AssistantTerminalControl {
       );
     }
     return this.started(caller, result);
+  }
+
+  /**
+   * The conversation `assistant.forget` would let go (#18358), read before the
+   * person is asked, with what they are shown. Refused when the caller has no
+   * project slots, or the slot keeps nothing or runs an assistant.
+   */
+  keptSlotToForget(
+    caller: AssistantCaller,
+    args: AssistantForgetArgs
+  ): { kept: KeptLane; preview: McpHostPreview } {
+    const { slot } = args;
+    const refuse = (message: string): never => {
+      throw new AssistantTargetError(ASSISTANT_TARGET_REFUSALS.forgetRefused, message);
+    };
+    if (isGlobalAssistantId(caller.projectId)) {
+      refuse("The global Assistant keeps no project slots. Nothing was forgotten.");
+    }
+    const runs = this.deps
+      .listRunningLanes()
+      .some((lane) => lane.projectId === caller.projectId && lane.slot === slot);
+    if (runs) refuse(FORGET_REFUSALS.running(slot));
+    const kept = this.deps.keptLanes(caller.projectId).find((lane) => lane.slot === slot);
+    if (!kept) return refuse(FORGET_REFUSALS.none(slot));
+    const agent = getAgentDisplayTitle(kept.agentId);
+    const lines = [
+      `${agent} conversation, last recorded ${capturedAtLabel(kept.capturedAt)}.`,
+      kept.agentSessionId === ""
+        ? "No conversation id was recorded for it, so it can't be resumed from this slot."
+        : `Daintree stops keeping it in slot ${slot}; ${agent} keeps its own transcript.`,
+      "The slot is then free for a new session.",
+    ];
+    return { kept, preview: { subject: `Assistant slot ${slot}`, lines } };
+  }
+
+  /**
+   * Forget the conversation a stopped slot keeps (#18358), once the person has
+   * agreed to letting `kept` go: refused, with nothing changed, when the slot
+   * has run, been resumed, or come to keep anything else since.
+   */
+  async forget(
+    caller: AssistantCaller,
+    args: AssistantForgetArgs,
+    kept: KeptLane
+  ): Promise<AssistantForgetResult> {
+    const { slot } = args;
+    const outcome = await this.deps.forgetKeptLane(caller.projectId, slot, {
+      agentId: kept.agentId,
+      agentSessionId: kept.agentSessionId,
+      capturedAt: kept.capturedAt,
+      revision: kept.revision,
+    });
+    if (outcome.status === "refused") {
+      throw new AssistantTargetError(
+        ASSISTANT_TARGET_REFUSALS.forgetRefused,
+        FORGET_REFUSALS[outcome.reason](slot)
+      );
+    }
+    return { slot, agentId: kept.agentId, capturedAt: kept.capturedAt };
   }
 
   /** A run `launch` started, as the assistant listing shows it, once a send would go in. */
@@ -1365,6 +1462,11 @@ export function liveAssistantTerminalControl(deps: {
     revokeSession(sessionId: string): Promise<void>;
     listKeptLanes(projectId: string): KeptLane[];
     claimLaneResume(projectId: string, slot: number): Promise<LaneResumeClaim>;
+    forgetKeptLane(
+      projectId: string,
+      slot: number,
+      expected: KeptLaneIdentity
+    ): Promise<ForgetKeptLaneOutcome>;
   };
   pty: () => PtyClient | null;
   extractReply: AssistantTerminalControlDeps["extractReply"];
@@ -1404,6 +1506,8 @@ export function liveAssistantTerminalControl(deps: {
     },
     keptLanes: (projectId) => deps.help.listKeptLanes(projectId),
     claimLaneResume: (projectId, slot) => deps.help.claimLaneResume(projectId, slot),
+    forgetKeptLane: (projectId, slot, expected) =>
+      deps.help.forgetKeptLane(projectId, slot, expected),
     revoke: (sessionId) => deps.help.revokeSession(sessionId),
     ...(deps.globalCoordinatorSlot !== undefined
       ? { globalCoordinatorSlot: deps.globalCoordinatorSlot }

@@ -8,6 +8,7 @@ import {
   liveAssistantTerminalControl,
 } from "../AssistantTerminalControl.js";
 import { MAX_ASSISTANT_SLOTS } from "../../../../shared/config/assistantSlots.js";
+import { ASSISTANT_TARGET_REFUSALS } from "../../../../shared/types/assistantControl.js";
 import {
   GLOBAL_ASSISTANT_ID,
   GLOBAL_ASSISTANT_SLOT,
@@ -129,6 +130,7 @@ describe("AssistantTerminalControl (#13496)", () => {
       sleep: async () => {},
       projectName: (projectId) => (projectId === PROJECT ? "Web App" : null),
       keptLanes: (projectId) => (projectId === PROJECT ? kept : []),
+      forgetKeptLane: async () => ({ status: "refused", reason: "none" }),
       ...mocks,
     };
     control = new AssistantTerminalControl(deps);
@@ -238,21 +240,92 @@ describe("AssistantTerminalControl (#13496)", () => {
       addLane(1, "t-one");
       kept = [
         // A running lane keeps its pointer too: it is listed as running, not kept.
-        { slot: 1, agentId: "codex", agentSessionId: "thread-1", capturedAt: 10 },
-        { slot: 3, agentId: "claude", agentSessionId: "conv-3", capturedAt: 30 },
-        { slot: 4, agentId: "codex", agentSessionId: "", capturedAt: 40 },
+        { slot: 1, agentId: "codex", agentSessionId: "thread-1", capturedAt: 10, revision: 1 },
+        { slot: 3, agentId: "claude", agentSessionId: "conv-3", capturedAt: 30, revision: 1 },
+        { slot: 4, agentId: "codex", agentSessionId: "", capturedAt: 40, revision: 1 },
       ];
 
       const listed = await control.list(LOCAL);
+      // Whether an id was recorded says which kept slot a resume would refuse (#18358).
       expect(listed.keptSlots).toEqual([
-        { slot: 3, agentId: "claude", capturedAt: 30 },
-        { slot: 4, agentId: "codex", capturedAt: 40 },
+        { slot: 3, agentId: "claude", capturedAt: 30, hasConversationId: true },
+        { slot: 4, agentId: "codex", capturedAt: 40, hasConversationId: false },
       ]);
       expect(listed.vacantSlots).toEqual(
         Array.from({ length: MAX_ASSISTANT_SLOTS }, (_, slot) => slot).filter(
           (slot) => ![1, 3, 4].includes(slot)
         )
       );
+    });
+  });
+
+  describe("forgetting a kept conversation (#18358)", () => {
+    const keptCodex: KeptLane = {
+      slot: 4,
+      agentId: "codex",
+      agentSessionId: "",
+      capturedAt: Date.UTC(2026, 10, 25, 9, 30),
+      revision: 2,
+    };
+
+    it("reads the slot to put to the person, naming the agent, the date and what stays", () => {
+      kept = [keptCodex];
+
+      const { kept: read, preview } = control.keptSlotToForget(LOCAL, { slot: 4 });
+
+      expect(read).toBe(keptCodex);
+      expect(preview.subject).toBe("Assistant slot 4");
+      expect(preview.lines.join("\n")).toContain("Codex");
+      expect(preview.lines.join("\n")).toContain("2026");
+      expect(preview.lines.join("\n")).toContain("No conversation id was recorded");
+    });
+
+    it("refuses a slot that keeps nothing or runs an assistant, before anyone is asked", () => {
+      addLane(2, "t-two");
+      kept = [{ ...keptCodex, slot: 2 }];
+      const refusal = (slot: number) => {
+        try {
+          control.keptSlotToForget(LOCAL, { slot });
+        } catch (err) {
+          return (err as { code?: string }).code;
+        }
+        return null;
+      };
+
+      expect(refusal(2)).toBe(ASSISTANT_TARGET_REFUSALS.forgetRefused);
+      expect(refusal(5)).toBe(ASSISTANT_TARGET_REFUSALS.forgetRefused);
+    });
+
+    it("forgets exactly the conversation read, and reports what went", async () => {
+      const forgetKeptLane = vi.fn<Deps["forgetKeptLane"]>(async () => ({
+        status: "forgotten" as const,
+      }));
+      control = new AssistantTerminalControl({ ...deps, forgetKeptLane });
+
+      await expect(control.forget(LOCAL, { slot: 4 }, keptCodex)).resolves.toEqual({
+        slot: 4,
+        agentId: "codex",
+        capturedAt: keptCodex.capturedAt,
+      });
+      expect(forgetKeptLane).toHaveBeenCalledExactlyOnceWith(PROJECT, 4, {
+        agentId: "codex",
+        agentSessionId: "",
+        capturedAt: keptCodex.capturedAt,
+        revision: 2,
+      });
+    });
+
+    it("refuses, saying why, when the slot changed while the person was asked", async () => {
+      const forgetKeptLane = vi.fn<Deps["forgetKeptLane"]>(async () => ({
+        status: "refused" as const,
+        reason: "changed" as const,
+      }));
+      control = new AssistantTerminalControl({ ...deps, forgetKeptLane });
+
+      await expect(control.forget(LOCAL, { slot: 4 }, keptCodex)).rejects.toMatchObject({
+        code: ASSISTANT_TARGET_REFUSALS.forgetRefused,
+        message: expect.stringContaining("another conversation"),
+      });
     });
   });
 

@@ -938,8 +938,12 @@ export const MCP_VIEWLESS_BASE_MANIFEST: readonly ActionManifestEntry[] = [
                 type: "number",
                 description: "When its conversation was last recorded, epoch ms.",
               },
+              hasConversationId: {
+                type: "boolean",
+                description: "False: no id recorded, so resume is refused.",
+              },
             },
-            required: ["slot", "agentId", "capturedAt"],
+            required: ["slot", "agentId", "capturedAt", "hasConversationId"],
             additionalProperties: false,
           },
           description: "Stopped slots keeping a conversation: resume one, never start there.",

@@ -4129,6 +4129,16 @@ describe("HelpSessionService", () => {
           expect(backing.get(lane)?.capturedAt).toBeGreaterThan(OLD);
         });
 
+        it("keeps the date when the capture hands back the id the resume launched with", async () => {
+          await keptFromLongAgo();
+          const resumed = await launchLane("term-resume", "conv-1");
+          mockPtyGracefulKill.mockResolvedValueOnce("conv-1");
+
+          await service.revokeSession(resumed.sessionId, { captureHibernation: true });
+
+          expect(backing.get(lane)?.capturedAt).toBe(OLD);
+        });
+
         it("dates a launch of any other conversation at once, as before", async () => {
           await keptFromLongAgo();
 
@@ -4148,6 +4158,92 @@ describe("HelpSessionService", () => {
           });
 
           expect(backing.get(lane)?.capturedAt).toBeGreaterThan(OLD);
+        });
+      });
+
+      describe("forgetting a stopped lane's kept conversation (#18358)", () => {
+        const lane = slotKey("proj-1", 0);
+        const identity = () => {
+          const kept = service.listKeptLanes("proj-1").find((entry) => entry.slot === 0);
+          if (!kept) throw new Error("expected a kept lane");
+          const { agentId, agentSessionId, capturedAt, revision } = kept;
+          return { agentId, agentSessionId, capturedAt, revision };
+        };
+        async function keptLane() {
+          const first = await launchLane("term-old", "conv-1");
+          await service.revokeSession(first.sessionId);
+        }
+
+        it("clears the pointer as closing its tab does, and tells the views", async () => {
+          await keptLane();
+          const forgotten = vi.fn();
+          service.addKeptLaneForgottenListener(forgotten);
+
+          await expect(service.forgetKeptLane("proj-1", 0, identity())).resolves.toEqual({
+            status: "forgotten",
+          });
+
+          expect(backing.has(lane)).toBe(false);
+          expect(service.listPendingHibernationSlots("proj-1")).toEqual([]);
+          expect(forgotten).toHaveBeenCalledExactlyOnceWith("proj-1", 0);
+        });
+
+        it("refuses a lane an assistant runs in, leaving its pointer", async () => {
+          await launchLane("term-live", "conv-1");
+          const forgotten = vi.fn();
+          service.addKeptLaneForgottenListener(forgotten);
+
+          await expect(service.forgetKeptLane("proj-1", 0)).resolves.toEqual({
+            status: "refused",
+            reason: "running",
+          });
+          expect(backing.get(lane)?.agentSessionId).toBe("conv-1");
+          expect(forgotten).not.toHaveBeenCalled();
+        });
+
+        it("refuses a lane being resumed", async () => {
+          await keptLane();
+          const claim = await service.claimLaneResume("proj-1", 0);
+          expect(claim.status).toBe("claimed");
+
+          await expect(service.forgetKeptLane("proj-1", 0, identity())).resolves.toEqual({
+            status: "refused",
+            reason: "busy",
+          });
+          expect(backing.has(lane)).toBe(true);
+        });
+
+        it("refuses once the lane keeps another conversation than the one named", async () => {
+          await keptLane();
+          const seen = identity();
+          const other = await launchLane("term-other", "conv-2");
+          await service.revokeSession(other.sessionId);
+
+          await expect(service.forgetKeptLane("proj-1", 0, seen)).resolves.toEqual({
+            status: "refused",
+            reason: "changed",
+          });
+          expect(backing.get(lane)?.agentSessionId).toBe("conv-2");
+        });
+
+        it("refuses a relaunch of the same conversation since it was read", async () => {
+          await keptLane();
+          const seen = identity();
+          const again = await launchLane("term-again", "conv-1");
+          await service.revokeSession(again.sessionId);
+          backing.set(lane, { ...backing.get(lane)!, capturedAt: seen.capturedAt });
+
+          await expect(service.forgetKeptLane("proj-1", 0, seen)).resolves.toEqual({
+            status: "refused",
+            reason: "changed",
+          });
+        });
+
+        it("has nothing to forget in a lane that keeps nothing", async () => {
+          await expect(service.forgetKeptLane("proj-1", 2)).resolves.toEqual({
+            status: "refused",
+            reason: "none",
+          });
         });
       });
 

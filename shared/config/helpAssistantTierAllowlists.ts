@@ -206,6 +206,7 @@ export const CORE_TIER_TOOLS = [
   // another machine's through its Shell's `host.call`.
   "assistant.list",
   "assistant.resume",
+  "assistant.forget",
   "assistant.start",
   "agent.readQuota",
   // This Shell's hosts, and their own tools run there for this machine's
@@ -386,6 +387,7 @@ export const RENDERER_OWNED_ORIGIN_ONLY_TOOLS = [
   // a relayed assistant is admitted to them by its own rule.
   "assistant.list",
   "assistant.resume",
+  "assistant.forget",
   "assistant.start",
   "agent.readQuota",
   // So is the Shell's reach into its hosts (#13493).
