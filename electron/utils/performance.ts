@@ -149,6 +149,13 @@ export function sampleIpcTiming(channel: string, durationMs: number, meta?: IpcS
 }
 
 const STARTUP_SUPPRESSION_MS = 5_000;
+
+interface LagSample {
+  lagMs: number;
+  observedAt: number;
+  /** When the late tick was due: the stall filled the time from here to `observedAt`. */
+  deadline: number;
+}
 const WARN_RATE_LIMIT_MS = 10_000;
 
 /**
@@ -158,6 +165,14 @@ const WARN_RATE_LIMIT_MS = 10_000;
 export interface EventLoopLagPowerEvents {
   onSuspend(callback: () => void): () => void;
   onResume(callback: () => void): () => void;
+}
+
+/**
+ * Names what ran between the missed deadline and the late tick (#18371).
+ * Injected for the same reason as the power events: only main records spans.
+ */
+export interface EventLoopLagAttribution {
+  describe(windowStart: number, windowEnd: number): object;
 }
 
 /**
@@ -173,26 +188,32 @@ export interface EventLoopLagPowerEvents {
 export function startEventLoopLagMonitor(
   intervalMs = 1000,
   thresholdMs = 100,
-  powerEvents?: EventLoopLagPowerEvents
+  powerEvents?: EventLoopLagPowerEvents,
+  attribution?: EventLoopLagAttribution
 ): () => void {
   let expected = performance.now() + intervalMs;
   let lastWarnTime = -Infinity;
   let suspended = false;
   let stopped = false;
-  let pending: { lagMs: number; observedAt: number } | null = null;
+  let pending: LagSample | null = null;
 
-  const emit = (sample: { lagMs: number; observedAt: number }): void => {
-    const { lagMs, observedAt } = sample;
-    if (
+  // Asked on the confirming tick rather than the late one, so GC entries the
+  // observer delivers after the stall are in by then.
+  const emit = (sample: LagSample): void => {
+    const { lagMs, observedAt, deadline } = sample;
+    const shouldWarn =
       observedAt - APP_BOOT_T0 > STARTUP_SUPPRESSION_MS &&
-      observedAt - lastWarnTime >= WARN_RATE_LIMIT_MS
-    ) {
+      observedAt - lastWarnTime >= WARN_RATE_LIMIT_MS;
+    if (!shouldWarn && !CAPTURE_ENABLED) return;
+    const details = attribution?.describe(deadline, observedAt);
+
+    if (shouldWarn) {
       lastWarnTime = observedAt;
-      logWarn("Event loop lag detected", { lagMs: Math.round(lagMs), intervalMs });
+      logWarn("Event loop lag detected", { lagMs: Math.round(lagMs), intervalMs, ...details });
     }
 
     if (CAPTURE_ENABLED) {
-      markPerformance("event_loop_lag", { lagMs, intervalMs });
+      markPerformance("event_loop_lag", { lagMs, intervalMs, ...details });
     }
   };
 
@@ -200,7 +221,8 @@ export function startEventLoopLagMonitor(
     if (suspended) return;
 
     const now = performance.now();
-    const lagMs = Math.max(0, now - expected);
+    const deadline = expected;
+    const lagMs = Math.max(0, now - deadline);
     expected = now + intervalMs;
 
     if (pending) {
@@ -209,7 +231,7 @@ export function startEventLoopLagMonitor(
     }
 
     if (lagMs >= thresholdMs) {
-      pending = { lagMs, observedAt: now };
+      pending = { lagMs, observedAt: now, deadline };
     }
   }, intervalMs);
 

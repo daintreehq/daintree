@@ -1,4 +1,5 @@
 import Database from "better-sqlite3";
+import { spanEnd, spanStart } from "../../utils/stallAttribution.js";
 
 const INSTALL_MARK = Symbol.for("daintree.sqliteRunStatementCache.installed");
 const MAX_CACHED_RUN_STATEMENTS = 128;
@@ -85,15 +86,31 @@ export function installSqliteRunStatementCache(
             const statement = runStatement.busy
               ? (originalPrepare.call(this, source) as AnyStatement)
               : runStatement;
-            const result = statement.run(...params);
-            touchCachedStatement(this, source, runStatement);
-            return result;
+            const startedAt = spanStart();
+            try {
+              const result = statement.run(...params);
+              touchCachedStatement(this, source, runStatement);
+              return result;
+            } finally {
+              spanEnd(startedAt, "sqlite", "run");
+            }
           };
         }
 
         const statement = isolate();
         const value = Reflect.get(statement, property, statement);
-        return typeof value === "function" ? value.bind(statement) : value;
+        if (typeof value !== "function") return value;
+        if (property === "run" || property === "get" || property === "all") {
+          return (...params: unknown[]) => {
+            const startedAt = spanStart();
+            try {
+              return (value as (...args: unknown[]) => unknown).apply(statement, params);
+            } finally {
+              spanEnd(startedAt, "sqlite", property);
+            }
+          };
+        }
+        return value.bind(statement);
       },
     }) as Database.Statement<BindParameters, Result>;
   } as Database.Database["prepare"];
