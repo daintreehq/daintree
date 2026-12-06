@@ -1042,42 +1042,33 @@ export class TerminalLineageLedger {
    * still attached, which nothing else re-probes: it is what tells a process
    * stuck in its exit apart from one the close left running (#18383). Its own
    * probe, so it never delays or authorizes the identification pass's
-   * adoptions. A start time that no longer matches drops the entry, exactly as
-   * the orphan re-check does. Windows' probe carries no exit state, and its
-   * census already checks creation times, so it is skipped there.
+   * adoptions, and it only records state: identity stays the job of pruning
+   * and the pre-signal checks. A result lands only on an entry unchanged since
+   * the probe went out (same start time, still attached), so it never
+   * overrides what a newer probe saw. Windows' probe carries no exit state.
    */
   private scheduleExitStateRecheck(): void {
     if (this.exitRecheckInFlight || process.platform === "win32") return;
-    const pids: number[] = [];
+    const launched: Array<{ tracked: TrackedPid; pid: number; startTime: string }> = [];
     for (const entry of this.roots.values()) {
       if (entry.state !== "closing") continue;
       for (const [pid, tracked] of entry.pids) {
-        if (tracked.startTime && !tracked.orphaned) pids.push(pid);
+        if (tracked.startTime && !tracked.orphaned) {
+          launched.push({ tracked, pid, startTime: tracked.startTime });
+        }
       }
     }
-    if (pids.length === 0) return;
+    if (launched.length === 0) return;
     this.exitRecheckInFlight = true;
-    void probeStartTimesDetailed(pids)
-      .then(({ startTimes, unresolved, states }) => {
+    void probeStartTimesDetailed(launched.map(({ pid }) => pid))
+      .then(({ startTimes, states }) => {
         if (this.disposed) return;
-        let dropped = false;
-        for (const entry of this.roots.values()) {
-          for (const pid of pids) {
-            const tracked = entry.pids.get(pid);
-            if (!tracked?.startTime || unresolved.has(pid)) continue;
-            const startTime = startTimes.get(pid);
-            if (startTime === undefined) continue;
-            if (startTime === tracked.startTime) {
-              const state = states.get(pid);
-              if (state) tracked.exitState = state;
-              continue;
-            }
-            entry.pids.delete(pid);
-            this.trackedCount--;
-            dropped = true;
-          }
+        for (const { tracked, pid, startTime } of launched) {
+          if (tracked.orphaned || tracked.startTime !== startTime) continue;
+          if (startTimes.get(pid) !== startTime) continue;
+          const state = states.get(pid);
+          if (state && tracked.exitState !== "zombie") tracked.exitState = state;
         }
-        if (dropped) this.persist();
       })
       .catch(() => {})
       .finally(() => {
