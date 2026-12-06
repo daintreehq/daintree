@@ -39,6 +39,8 @@ export const FAKE_AGENT_STREAM_OFF = "__DAINTREE_FAKE_CLAUDE_STREAM_OFF__";
 
 export const FAKE_AGENT_MARK_OUTPUT = "FAKE_CLAUDE_MARK_";
 export const FAKE_AGENT_DEFAULT_VERSION = "9.9.9";
+/** What the `query` command and a focus-in (`queryOnFocus`) print: CPR, DA1 and OSC 11. */
+export const FAKE_AGENT_QUERY = "\u001b[6n\u001b[c\u001b]11;?\u0007";
 
 export type FakeAgentCommand =
   "work" | "idle" | "stream-on" | "stream-off" | "mark" | "query" | "handback";
@@ -167,6 +169,7 @@ interface FakeAgentProgramConfig {
     streamOff: string;
     ready: string;
     mark: string;
+    query: string;
   };
 }
 
@@ -405,7 +408,7 @@ function fakeAgentProgram(
     else if (cmd === "mark") {
       markSeq += 1;
       write(config.tokens.mark + markSeq + "\r\n");
-    } else if (cmd === "query") write("\u001b[6n\u001b[c\u001b]11;?\u0007");
+    } else if (cmd === "query") write(config.tokens.query);
     else if (cmd === "handback") {
       let summary = "";
       try {
@@ -476,7 +479,7 @@ function fakeAgentProgram(
     if (config.perPane) fs.appendFileSync(stdinFile, input);
     if (config.queryOnFocus) {
       if (!config.perPane) fs.appendFileSync(stdinFile, input);
-      if (input.includes("\u001b[I")) write("\u001b[6n\u001b[c\u001b]11;?\u0007");
+      if (input.includes("\u001b[I")) write(config.tokens.query);
     }
     if (isCodex) {
       // A PTY can coalesce keys into one chunk ("\u0003\u0003", or an Escape
@@ -578,6 +581,7 @@ export function installFakeAgent(repoDir: string, options: FakeAgentOptions = {}
       streamOff: FAKE_AGENT_STREAM_OFF,
       ready: FAKE_AGENT_READY,
       mark: FAKE_AGENT_MARK_OUTPUT,
+      query: FAKE_AGENT_QUERY,
     },
   };
 

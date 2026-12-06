@@ -36,10 +36,14 @@ function createMockPty(): IPty {
 }
 
 function createPlainTerminal(withProbe = true): TerminalProcess {
+  return createTerminal(withProbe);
+}
+
+function createTerminal(withProbe: boolean, launchAgentId?: string): TerminalProcess {
   const ctx: SpawnContext = { shell: "/bin/zsh", args: ["-l"], env: {} };
   const proc = new TerminalProcess(
     `t${++nextId}`,
-    { cwd: process.cwd(), cols: 80, rows: 24, kind: "terminal", projectId: "p1" },
+    { cwd: process.cwd(), cols: 80, rows: 24, kind: "terminal", projectId: "p1", launchAgentId },
     { emitData: () => {}, onExit: () => {} },
     {
       agentStateService: { handleActivityState: () => {} } as never,
@@ -113,6 +117,17 @@ describe("TerminalProcess headless replies (#18185)", () => {
     viewAnswers = false;
     await feedAndParse(proc, DSR_QUERY, "c");
     expect(ptyWrites()).toEqual([CPR_REPLY, DSR_REPLY]);
+  });
+
+  it("never answers an agent terminal from the host, whether or not a view parses it (#18364)", async () => {
+    const proc = createTerminal(true, "claude");
+    const queries = CPR_QUERY + DSR_QUERY + "\x1b[c\x1b[>q\x1b[18t\x1b[?1004h";
+
+    await feedAndParse(proc, queries, "a");
+    viewAnswers = true;
+    await feedAndParse(proc, queries, "b");
+
+    expect(ptyWrites()).toEqual([]);
   });
 
   it("keeps answering when nothing reports on views", async () => {

@@ -1,0 +1,75 @@
+{
+  "description": "Startup output of real agent CLIs, one entry per chunk as the PTY delivered it. Recorded offline (IP networking denied by sandbox-exec), with a fresh, empty config home and TERM=xterm-256color COLORTERM=truecolor FORCE_COLOR=3, while a renderer-configured @xterm/xterm 6.1.0-beta.336 with @xterm/addon-image answered the queries and OSC 10/11 got OscResponder replies.",
+  "agents": [
+    {
+      "agent": "claude",
+      "name": "Claude Code",
+      "version": "2.1.337",
+      "cols": 100,
+      "rows": 30,
+      "chunks": [
+        "\u001b7\u001b[r\u001b8\u001b[?25h",
+        "\u001b[?25l",
+        "\u001b[?2004h\u001b[?2031h\u001b[?1004h",
+        "\u001b[38;2;215;119;87mWelcome\u001b[9Gto\u001b[12GClaude\u001b[19GCode\u001b[24G\u001b[38;2;153;153;153mv2.1.337\u001b[39m\r\r\n..........................................................\r\r\n\r\r\n\u001b[6G*\u001b[46G█████▓▓░\r\r\n\u001b[34G*\u001b[44G███▓░\u001b[54G░░\r\r\n\u001b[13G░░░░░░\u001b[43G███▓░\r\r\n\u001b[5G░░░\u001b[11G░░░░░░░░░░\u001b[43G███▓░\r\r\n\u001b[4G░░░░░░░░░░░░░░░░░░░\u001b[27G\u001b[1m*\u001b[44G\u001b[22m██▓░░\u001b[55G▓\r\r\n\u001b[46G░▓▓███▓▓░\r\r\n\u001b[38;2;153;153;153m *\u001b[36G░░░░\u001b[39m\r\r\n\u001b[38;2;153;153;153m \u001b[34G░░░░░░░░\u001b[39m\r\r\n\u001b[38;2;153;153;153m \u001b[32G░░░░░░░░░░░░░░░░\u001b[39m\r\r\n\u001b[7G\u001b[38;2;215;119;87m █████████\u001b[57G\u001b[38;2;153;153;153m*\u001b[39m\r\r\n\u001b[7G\u001b[38;2;215;119;87m██▄█████▄██\u001b[42G\u001b[39m\u001b[1m*\u001b[22m\r\r\n\u001b[7G\u001b[38;2;215;119;87m █████████\u001b[23G\u001b[39m*\r\r\n.......\u001b[38;2;215;119;87m█\u001b[10G█\u001b[14G█\u001b[16G█\u001b[39m..........................................\r\r\n\r\r\n",
+        "\u001b]11;?\u0007",
+        "\u001b[c\u001b[>0q\u001b[?u\u001b]7501;?\u0007\u001b[c",
+        "\u001b[?2026$p",
+        "\u001b_Gi=31,s=1,v=1,a=q,t=d,f=24;AAAA\u001b\\\u001b[16t\u001b[?1016$p\u001b[c",
+        "\u001b[?2026h\u001b[2G\u001b[38;2;255;107;128mUnable\u001b[9Gto\u001b[12Gconnect\u001b[20Gto\u001b[23GAnthropic\u001b[33Gservices\u001b[39m\r\r\n\r\r\n\u001b[2G\u001b[38;2;255;107;128mFailed\u001b[9Gto\u001b[12Gconnect\u001b[20Gto\u001b[23Gapi.anthropic.com:\u001b[42GECONNREFUSED\u001b[39m\r\r\n\r\r\n\u001b[2GCheck\u001b[8Gyour\u001b[13Ginternet\u001b[22Gconnection\u001b[33Gand\u001b[37Gnetwork\u001b[45Gsettings.\r\r\n\r\r\n\u001b[2GClaude\u001b[9GCode\u001b[14Gmight\u001b[20Gnot\u001b[24Gbe\u001b[27Gavailable\u001b[37Gin\u001b[40Gyour\u001b[45Gcountry.\u001b[54GCheck\u001b[60Gsupported\u001b[70Gcountries\u001b[80Gat\r\r\n\u001b[2G\u001b[38;2;177;185;249mhttps://anthropic.com/supported-countries\u001b[39m\r\r\n\u001b[?2026l",
+        "\u001b[?2026h\u001b[?25h\u001b[?2026l",
+        "\u001b[?1004l\u001b[>4m\u001b[?2031l\u001b[?2004l\u001b(B\u000f\u001b[?1016l\u001b[?1006l\u001b[?1003l\u001b[?1002l\u001b[?1000l\u001b[?7h\u001b[?25h\u001b7\u001b[r\u001b8",
+        "\u001b[?25h"
+      ]
+    },
+    {
+      "agent": "codex",
+      "name": "Codex CLI",
+      "version": "0.172.0",
+      "cols": 100,
+      "rows": 30,
+      "chunks": [
+        "\u001b[?2004h",
+        "\u001b[>4;0m\u001b[>7u\u001b[?1004h",
+        "\u001b[?u\u001b[?1007$p\u001b[c\u001b[6n\u001b]10;?\u001b\\\u001b]11;?\u001b\\",
+        "\u001b[?2026h\u001b[?25l",
+        "\u001b[?1049h\u001b[>4;0m\u001b[>7u",
+        "\u001b[?1007l\u001b[?1000h\u001b[?1002h\u001b[?1003h",
+        "\u001b[?1006h\u001b[?25l",
+        "\u001b[1;1H\u001b[J\u001b[?2026l",
+        "\u001b[0 q\u001b[?1006l\u001b[?1015l\u001b[?1003l\u001b[?1002l\u001b[?1000l\u001b[<1u\u001b[?1007l\u001b[?1049l\u001b[<1u\u001b[<u\u001b[>4;0m\u001b[?2004l\u001b[?1004l",
+        "\u001b[c",
+        "\u001b[0 q\u001b[?25h",
+        "Error: failed to record pid-managed app-server process 1000 startup: failed to invoke ps for pid-managed app server: Operation not permitted (os error 1)\r\nTo work without the background server, rerun the same command with --no-daemon (including resume or fork and its arguments).\r\n"
+      ]
+    },
+    {
+      "agent": "gemini",
+      "name": "Gemini CLI",
+      "version": "0.41.2",
+      "cols": 100,
+      "rows": 30,
+      "chunks": [
+        "\u001b[8m\u001b[?u\u001b]11;?\u001b\\\u001b[>q\u001b[>4;?m\u001b[c\u001b[2K\r\u001b[0m",
+        "\u001b]0;◇  Ready (project)                                                    \u0007",
+        "\u001b[?25l",
+        "\r\n\u001b[38;2;70;70;70m╭──────────────────────────────────────────────────────────────────────────────────────────────────╮\u001b[39m\r\n\u001b[38;2;70;70;70m│\u001b[39m                                                                                                  \u001b[38;2;70;70;70m│\u001b[39m\r\n\u001b[38;2;70;70;70m│\u001b[39m ⠋ Waiting for authentication... (Press Esc or Ctrl+C to cancel)                                  \u001b[38;2;70;70;70m│\u001b[39m\r\n\u001b[38;2;70;70;70m│\u001b[39m                                                                                                  \u001b[38;2;70;70;70m│\u001b[39m\r\n\u001b[38;2;70;70;70m╰──────────────────────────────────────────────────────────────────────────────",
+        "────────────────────╯\u001b[39m\r\n",
+        "\u001b[?25l",
+        "\u001b[?1006l\u001b[?1002l",
+        "\u001b[?1004h",
+        "\u001b]0;◇  Ready (project)                                                    \u0007",
+        "\u001b[?2004h",
+        "\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[G\r\n \u001b[38;2;255;255;175m╭────────────────────────────────────────────────────────────────────────────────────────────────╮\u001b[39m\r\n \u001b[38;2;255;255;175m│\u001b[39m                                                                                                \u001b[38;2;255;255;175m│\u001b[39m\r\n \u001b[38;2;255;255;175m│\u001b[39m \u001b[1m\u001b[38;2;255;255;255mDo you trust the files in this folder?\u001b[22m\u001b[39m                                                         \u001b[38;2;255;255;175m│\u001b[39m\r\n \u001b[38;2;255;255;175m│\u001b[39m                                                                                                \u001b[38;2;255;255;175m│\u001b[39m\r\n \u001b[38;2;255;255;175m│\u001b[39m \u001b[38;2;255;255;255mTrusting a folder allows Gemini CLI to load its local configurations, including custom\u001b[39m         \u001b[38;2",
+        ";255;255;175m│\u001b[39m\r\n \u001b[38;2;255;255;175m│\u001b[39m \u001b[38;2;255;255;255mcommands, hooks, MCP servers, agent skills, and settings. These configurations could execute\u001b[39m   \u001b[38;2;255;255;175m│\u001b[39m\r\n \u001b[38;2;255;255;175m│\u001b[39m \u001b[38;2;255;255;255mcode on your behalf or change the behavior of the CLI.\u001b[39m                                         \u001b[38;2;255;255;175m│\u001b[39m\r\n \u001b[38;2;255;255;175m│\u001b[39m                                                                                                \u001b[38;2;255;255;175m│\u001b[39m\r\n \u001b[38;2;255;255;175m│\u001b[39m                                                                                                \u001b[38;2;255;255;175m│\u001b[39m\r\n \u001b[38;2;255;255;175m│\u001b[39m \u001b[38;2;215;255;215m\u001b[48;2;43;51;43m●\u001b[39m \u001b[38;2;215;255;215m1.\u001b[39m \u001b[38;2;215;255;215mTrust folder (project)\u001b[39m\u001b[49m                                                          \u001b[38;2;255;255;175m│\u001b[39m\r\n \u001b[38;2;255;255;175m│\u001b[39m \u001b[38;2;255;255;255m \u001b[39m \u001b[38;2;255;255;255m2.\u001b[39m \u001b[38;2;255;",
+        "255;255mTrust parent folder (cap)\u001b[39m                                                                 \u001b[38;2;255;255;175m│\u001b[39m\r\n \u001b[38;2;255;255;175m│\u001b[39m \u001b[38;2;255;255;255m \u001b[39m \u001b[38;2;255;255;255m3.\u001b[39m \u001b[38;2;255;255;255mDon't trust\u001b[39m                                                                               \u001b[38;2;255;255;175m│\u001b[39m\r\n \u001b[38;2;255;255;175m│\u001b[39m                                                                                                \u001b[38;2;255;255;175m│\u001b[39m\r\n \u001b[38;2;255;255;175m╰────────────────────────────────────────────────────────────────────────────────────────────────╯\u001b[39m\r\n\r\n",
+        "\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[G",
+        "\r\n \u001b[38;2;71;150;228m▝\u001b[38;2;102;136;217m▜\u001b[38;2;132;122;206m▄\u001b[38;2;164;113;167m \u001b[38;2;195;103;127m \u001b[39m    \u001b[38;2;255;255;255m▗█▀▀▜▙▝█▛▀▀▌▜██▖▟██▘▜█▘▜██▖▝█▛▝█▛\u001b[39m\r\n \u001b[38;2;71;150;228m \u001b[38;2;102;136;217m \u001b[38;2;132;122;206m▝\u001b[38;2;164;113;167m▜\u001b[38;2;195;103;127m▄\u001b[39m    \u001b[38;2;255;255;255m█▌     █▙▟  ▐█▝█▛▐█ ▐█ ▐█▝█▖█▌ █▌\u001b[39m\r\n \u001b[38;2;71;150;228m \u001b[38;2;102;136;217m▗\u001b[38;2;132;122;206m▟\u001b[38;2;164;113;167m▀\u001b[38;2;195;103;127m \u001b[39m    \u001b[38;2;255;255;255m▜▙ ▝█▛ █▌▝ ▖▐█   ▐█ ▐█ ▐█ ▝██▌ █▌\u001b[39m\r\n \u001b[38;2;71;150;228m▝\u001b[38;2;102;136;217m▀\u001b[38;2;132;122;206m \u001b[38;2;153;116;180m \u001b[38;2;174;109;153m \u001b[38;2;195;103;127m \u001b[39m   \u001b[38;2;255;255;255m ▀▀▀▀▘▝▀▀▀▀▘▀▀▘  ▀▀▘▀▀▘▀▀▘ ▝▀▀▝▀▀\u001b[39m\r\n\r\n \u001b[1m\u001b[38;2;255;255;255mGemini CLI\u001b[22m\u001b[38;2;175;175;175m v0.41.2\u001b[39m\r\n\r\n\r\n\r\n\u001b[38;2;255;2",
+        "55;255mTips for getting started:\u001b[39m\r\n\u001b[38;2;255;255;255m1. Create \u001b[1mGEMINI.md\u001b[22m files to customize your interactions\u001b[39m\r\n\u001b[38;2;255;255;255m2. \u001b[38;2;175;175;175m/help\u001b[38;2;255;255;255m for more information\u001b[39m\r\n\u001b[38;2;255;255;255m3. Ask coding questions, edit code or run commands\u001b[39m\r\n\u001b[38;2;255;255;255m4. Be specific for the best results\u001b[39m\r\n\r\n\u001b[38;2;255;255;175mℹ Skipping project agents due to untrusted folder. To enable, ensure that the project root is\u001b[39m\r\n  \u001b[38;2;255;255;175mtrusted.\u001b[39m\r\n\u001b[?25l",
+        "\r\n \u001b[38;2;255;255;175m╭────────────────────────────────────────────────────────────────────────────────────────────────╮\u001b[39m\r\n \u001b[38;2;255;255;175m│\u001b[39m                                                                                                \u001b[38;2;255;255;175m│\u001b[39m\r\n \u001b[38;2;255;255;175m│\u001b[39m \u001b[1m\u001b[38;2;255;255;255mDo you trust the files in this folder?\u001b[22m\u001b[39m                                                         \u001b[38;2;255;255;175m│\u001b[39m\r\n \u001b[38;2;255;255;175m│\u001b[39m                                                                                                \u001b[38;2;255;255;175m│\u001b[39m\r\n \u001b[38;2;255;255;175m│\u001b[39m \u001b[38;2;255;255;255mTrusting a folder allows Gemini CLI to load its local configurations, including custom\u001b[39m         \u001b[38;2;255;255;175m│\u001b[39m\r\n \u001b[38;2;255;255;175m│\u001b[39m \u001b[3",
+        "8;2;255;255;255mcommands, hooks, MCP servers, agent skills, and settings. These configurations could execute\u001b[39m   \u001b[38;2;255;255;175m│\u001b[39m\r\n \u001b[38;2;255;255;175m│\u001b[39m \u001b[38;2;255;255;255mcode on your behalf or change the behavior of the CLI.\u001b[39m                                         \u001b[38;2;255;255;175m│\u001b[39m\r\n \u001b[38;2;255;255;175m│\u001b[39m                                                                                                \u001b[38;2;255;255;175m│\u001b[39m\r\n \u001b[38;2;255;255;175m│\u001b[39m                                                                                                \u001b[38;2;255;255;175m│\u001b[39m\r\n \u001b[38;2;255;255;175m│\u001b[39m \u001b[38;2;215;255;215m\u001b[48;2;43;51;43m●\u001b[39m \u001b[38;2;215;255;215m1.\u001b[39m \u001b[38;2;215;255;215mTrust folder (project)\u001b[39m\u001b[49m                                                          \u001b[38;2;255;255;175m│\u001b[39m\r\n \u001b[38;2;255;255;175m│\u001b[39m \u001b[38;2;255;255;255m \u001b[39m \u001b[38;2;255;255;255m2.\u001b[39m \u001b[38;2;255;255;255mTrust parent folder (cap)\u001b[39m                 ",
+        "                                                \u001b[38;2;255;255;175m│\u001b[39m\r\n \u001b[38;2;255;255;175m│\u001b[39m \u001b[38;2;255;255;255m \u001b[39m \u001b[38;2;255;255;255m3.\u001b[39m \u001b[38;2;255;255;255mDon't trust\u001b[39m                                                                               \u001b[38;2;255;255;175m│\u001b[39m\r\n \u001b[38;2;255;255;175m│\u001b[39m                                                                                                \u001b[38;2;255;255;175m│\u001b[39m\r\n \u001b[38;2;255;255;175m╰────────────────────────────────────────────────────────────────────────────────────────────────╯\u001b[39m\r\n\r\n"
+      ]
+    }
+  ]
+}

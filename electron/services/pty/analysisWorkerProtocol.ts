@@ -204,6 +204,17 @@ export type WorkerToHostMessage =
   | { type: "boot-complete"; terminalId: string; spawnedAt: number; timestamp: number }
   | { type: "pty-response"; terminalId: string; data: string }
   | {
+      /**
+       * The reply the renderer's xterm would give a query in this terminal's
+       * output (#18364), sent for every query whoever answers it. `epoch` is
+       * the slot generation whose output the mirror was parsing.
+       */
+      type: "reply-candidate";
+      terminalId: string;
+      data: string;
+      epoch: number;
+    }
+  | {
       /** A submission capture's output, as it grows and when it ends (#16210). */
       type: "submission-capture";
       terminalId: string;
