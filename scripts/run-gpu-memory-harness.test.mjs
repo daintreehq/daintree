@@ -107,6 +107,12 @@ describe("parseArgs", () => {
   it("refuses eviction with nothing cached", () => {
     expect(parseArgs(["--cached=0", "--evict"]).errors).toBeDefined();
   });
+
+  it("refuses dwell times too close for one sample to finish before the next", () => {
+    expect(parseArgs(["--dwell=5,15"]).errors).toBeUndefined();
+    expect(parseArgs(["--dwell=5,15", "--memory-infra"]).errors).toBeDefined();
+    expect(parseArgs(["--dwell=5,6", "--readings=15"]).errors).toBeDefined();
+  });
 });
 
 describe("judgeRun", () => {

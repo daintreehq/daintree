@@ -2904,6 +2904,56 @@
           "cached@35s": 529.4,
           "evicted": 525.3
         },
+        "views": {
+          "cached@5s": [
+            {
+              "project": 1,
+              "state": "active",
+              "visibilityState": "visible",
+              "webglCanvases": 4
+            },
+            {
+              "project": 2,
+              "state": "cached",
+              "visibilityState": "hidden",
+              "webglCanvases": 4
+            }
+          ],
+          "cached@35s": [
+            {
+              "project": 1,
+              "state": "active",
+              "visibilityState": "visible",
+              "webglCanvases": 4
+            },
+            {
+              "project": 2,
+              "state": "cached",
+              "visibilityState": "hidden",
+              "webglCanvases": 0
+            }
+          ],
+          "evicted": [
+            {
+              "project": 1,
+              "state": "active",
+              "visibilityState": "visible",
+              "webglCanvases": 4
+            },
+            {
+              "project": 2,
+              "state": "none",
+              "visibilityState": null,
+              "webglCanvases": null
+            }
+          ]
+        },
+        "efficiencyFreeze": {
+          "boot": false,
+          "cached@5s": false,
+          "cached@35s": false,
+          "evicted": false
+        },
         "cachedViewSharedImagesMb": {
           "cached@5s": {
             "cached:GpuRasterTile": {
@@ -2959,6 +3009,56 @@
           "cached@5s": 529.3,
           "cached@35s": 528.4,
           "evicted": 524.3
+        },
+        "views": {
+          "cached@5s": [
+            {
+              "project": 1,
+              "state": "active",
+              "visibilityState": "visible",
+              "webglCanvases": 4
+            },
+            {
+              "project": 2,
+              "state": "cached",
+              "visibilityState": "hidden",
+              "webglCanvases": 4
+            }
+          ],
+          "cached@35s": [
+            {
+              "project": 1,
+              "state": "active",
+              "visibilityState": "visible",
+              "webglCanvases": 4
+            },
+            {
+              "project": 2,
+              "state": "cached",
+              "visibilityState": "hidden",
+              "webglCanvases": 0
+            }
+          ],
+          "evicted": [
+            {
+              "project": 1,
+              "state": "active",
+              "visibilityState": "visible",
+              "webglCanvases": 4
+            },
+            {
+              "project": 2,
+              "state": "none",
+              "visibilityState": null,
+              "webglCanvases": null
+            }
+          ]
+        },
+        "efficiencyFreeze": {
+          "boot": false,
+          "cached@5s": false,
+          "cached@35s": false,
+          "evicted": false
         },
         "cachedViewSharedImagesMb": {
           "cached@5s": {
@@ -3016,6 +3116,56 @@
           "cached@35s": 528.4,
           "evicted": 508.3
         },
+        "views": {
+          "cached@5s": [
+            {
+              "project": 1,
+              "state": "active",
+              "visibilityState": "visible",
+              "webglCanvases": 4
+            },
+            {
+              "project": 2,
+              "state": "cached",
+              "visibilityState": "hidden",
+              "webglCanvases": 4
+            }
+          ],
+          "cached@35s": [
+            {
+              "project": 1,
+              "state": "active",
+              "visibilityState": "visible",
+              "webglCanvases": 4
+            },
+            {
+              "project": 2,
+              "state": "cached",
+              "visibilityState": "hidden",
+              "webglCanvases": 0
+            }
+          ],
+          "evicted": [
+            {
+              "project": 1,
+              "state": "active",
+              "visibilityState": "visible",
+              "webglCanvases": 4
+            },
+            {
+              "project": 2,
+              "state": "none",
+              "visibilityState": null,
+              "webglCanvases": null
+            }
+          ]
+        },
+        "efficiencyFreeze": {
+          "boot": false,
+          "cached@5s": false,
+          "cached@35s": false,
+          "evicted": false
+        },
         "cachedViewSharedImagesMb": {
           "cached@5s": {
             "cached:GpuRasterTile": {
@@ -3071,6 +3221,56 @@
           "cached@5s": 528.4,
           "cached@35s": 528.4,
           "evicted": 503.2
+        },
+        "views": {
+          "cached@5s": [
+            {
+              "project": 1,
+              "state": "active",
+              "visibilityState": "visible",
+              "webglCanvases": 4
+            },
+            {
+              "project": 2,
+              "state": "cached",
+              "visibilityState": null,
+              "webglCanvases": null
+            }
+          ],
+          "cached@35s": [
+            {
+              "project": 1,
+              "state": "active",
+              "visibilityState": "visible",
+              "webglCanvases": 4
+            },
+            {
+              "project": 2,
+              "state": "cached",
+              "visibilityState": "hidden",
+              "webglCanvases": 0
+            }
+          ],
+          "evicted": [
+            {
+              "project": 1,
+              "state": "active",
+              "visibilityState": "visible",
+              "webglCanvases": 4
+            },
+            {
+              "project": 2,
+              "state": "none",
+              "visibilityState": null,
+              "webglCanvases": null
+            }
+          ]
+        },
+        "efficiencyFreeze": {
+          "boot": false,
+          "cached@5s": false,
+          "cached@35s": false,
+          "evicted": false
         },
         "cachedViewSharedImagesMb": {
           "cached@5s": {
@@ -3140,6 +3340,116 @@
           "cached@420s": 101.3,
           "evicted": 80.1
         },
+        "views": {
+          "cached@5s": [
+            {
+              "project": 1,
+              "state": "active",
+              "visibilityState": "visible",
+              "webglCanvases": 4
+            },
+            {
+              "project": 2,
+              "state": "cached",
+              "visibilityState": "hidden",
+              "webglCanvases": 4
+            }
+          ],
+          "cached@35s": [
+            {
+              "project": 1,
+              "state": "active",
+              "visibilityState": "visible",
+              "webglCanvases": 4
+            },
+            {
+              "project": 2,
+              "state": "cached",
+              "visibilityState": "hidden",
+              "webglCanvases": 0
+            }
+          ],
+          "cached@95s": [
+            {
+              "project": 1,
+              "state": "active",
+              "visibilityState": "visible",
+              "webglCanvases": 4
+            },
+            {
+              "project": 2,
+              "state": "cached",
+              "visibilityState": null,
+              "webglCanvases": null
+            }
+          ],
+          "cached@200s": [
+            {
+              "project": 1,
+              "state": "active",
+              "visibilityState": "visible",
+              "webglCanvases": 4
+            },
+            {
+              "project": 2,
+              "state": "cached",
+              "visibilityState": "hidden",
+              "webglCanvases": 0
+            }
+          ],
+          "cached@330s": [
+            {
+              "project": 1,
+              "state": "active",
+              "visibilityState": "visible",
+              "webglCanvases": 4
+            },
+            {
+              "project": 2,
+              "state": "cached",
+              "visibilityState": "hidden",
+              "webglCanvases": 0
+            }
+          ],
+          "cached@420s": [
+            {
+              "project": 1,
+              "state": "active",
+              "visibilityState": "visible",
+              "webglCanvases": 4
+            },
+            {
+              "project": 2,
+              "state": "cached",
+              "visibilityState": "hidden",
+              "webglCanvases": 0
+            }
+          ],
+          "evicted": [
+            {
+              "project": 1,
+              "state": "active",
+              "visibilityState": "visible",
+              "webglCanvases": 4
+            },
+            {
+              "project": 2,
+              "state": "none",
+              "visibilityState": null,
+              "webglCanvases": null
+            }
+          ]
+        },
+        "efficiencyFreeze": {
+          "boot": false,
+          "cached@5s": false,
+          "cached@35s": false,
+          "cached@95s": false,
+          "cached@200s": false,
+          "cached@330s": false,
+          "cached@420s": false,
+          "evicted": false
+        },
         "cachedViewSharedImagesMb": {
           "cached@5s": {},
           "cached@35s": {},
@@ -3175,6 +3485,86 @@
           "cached@200s": 504.1,
           "cached@330s": 80.1,
           "cached@420s": 101.3
+        },
+        "views": {
+          "cached@5s": [
+            {
+              "project": 1,
+              "state": "active",
+              "visibilityState": "visible",
+              "webglCanvases": 4
+            },
+            {
+              "project": 2,
+              "state": "cached",
+              "visibilityState": "hidden",
+              "webglCanvases": 4
+            }
+          ],
+          "cached@35s": [
+            {
+              "project": 1,
+              "state": "active",
+              "visibilityState": "visible",
+              "webglCanvases": 4
+            },
+            {
+              "project": 2,
+              "state": "cached",
+              "visibilityState": "hidden",
+              "webglCanvases": 0
+            }
+          ],
+          "cached@200s": [
+            {
+              "project": 1,
+              "state": "active",
+              "visibilityState": "visible",
+              "webglCanvases": 4
+            },
+            {
+              "project": 2,
+              "state": "cached",
+              "visibilityState": "hidden",
+              "webglCanvases": 0
+            }
+          ],
+          "cached@330s": [
+            {
+              "project": 1,
+              "state": "active",
+              "visibilityState": "visible",
+              "webglCanvases": 4
+            },
+            {
+              "project": 2,
+              "state": "cached",
+              "visibilityState": "hidden",
+              "webglCanvases": 0
+            }
+          ],
+          "cached@420s": [
+            {
+              "project": 1,
+              "state": "active",
+              "visibilityState": "visible",
+              "webglCanvases": 4
+            },
+            {
+              "project": 2,
+              "state": "cached",
+              "visibilityState": "hidden",
+              "webglCanvases": 0
+            }
+          ]
+        },
+        "efficiencyFreeze": {
+          "boot": false,
+          "cached@5s": false,
+          "cached@35s": false,
+          "cached@200s": false,
+          "cached@330s": false,
+          "cached@420s": false
         },
         "cachedViewSharedImagesMb": {
           "cached@5s": {
@@ -3276,6 +3666,71 @@
           "cached@50s": 529.4,
           "cached@80s": 504.1
         },
+        "views": {
+          "cached@5s": [
+            {
+              "project": 1,
+              "state": "active",
+              "visibilityState": "visible",
+              "webglCanvases": 4
+            },
+            {
+              "project": 2,
+              "state": "cached",
+              "visibilityState": "hidden",
+              "webglCanvases": 4
+            }
+          ],
+          "cached@35s": [
+            {
+              "project": 1,
+              "state": "active",
+              "visibilityState": "visible",
+              "webglCanvases": 4
+            },
+            {
+              "project": 2,
+              "state": "cached",
+              "visibilityState": "hidden",
+              "webglCanvases": 0
+            }
+          ],
+          "cached@50s": [
+            {
+              "project": 1,
+              "state": "active",
+              "visibilityState": "visible",
+              "webglCanvases": 4
+            },
+            {
+              "project": 2,
+              "state": "cached",
+              "visibilityState": "hidden",
+              "webglCanvases": 0
+            }
+          ],
+          "cached@80s": [
+            {
+              "project": 1,
+              "state": "active",
+              "visibilityState": "visible",
+              "webglCanvases": 4
+            },
+            {
+              "project": 2,
+              "state": "cached",
+              "visibilityState": "hidden",
+              "webglCanvases": 0
+            }
+          ]
+        },
+        "efficiencyFreeze": {
+          "boot": false,
+          "cached@5s": false,
+          "cached@35s": false,
+          "cached@50s": false,
+          "cached@80s": false
+        },
         "cachedViewSharedImagesMb": {
           "cached@5s": {
             "cached:GpuRasterTile": {
@@ -3349,6 +3804,71 @@
           "cached@50s": 525.3,
           "cached@80s": 504.1
         },
+        "views": {
+          "cached@5s": [
+            {
+              "project": 1,
+              "state": "active",
+              "visibilityState": "visible",
+              "webglCanvases": 4
+            },
+            {
+              "project": 2,
+              "state": "cached",
+              "visibilityState": "hidden",
+              "webglCanvases": 4
+            }
+          ],
+          "cached@35s": [
+            {
+              "project": 1,
+              "state": "active",
+              "visibilityState": "visible",
+              "webglCanvases": 4
+            },
+            {
+              "project": 2,
+              "state": "cached",
+              "visibilityState": "hidden",
+              "webglCanvases": 0
+            }
+          ],
+          "cached@50s": [
+            {
+              "project": 1,
+              "state": "active",
+              "visibilityState": "visible",
+              "webglCanvases": 4
+            },
+            {
+              "project": 2,
+              "state": "cached",
+              "visibilityState": "hidden",
+              "webglCanvases": 0
+            }
+          ],
+          "cached@80s": [
+            {
+              "project": 1,
+              "state": "active",
+              "visibilityState": "visible",
+              "webglCanvases": 4
+            },
+            {
+              "project": 2,
+              "state": "cached",
+              "visibilityState": "hidden",
+              "webglCanvases": 0
+            }
+          ]
+        },
+        "efficiencyFreeze": {
+          "boot": false,
+          "cached@5s": false,
+          "cached@35s": false,
+          "cached@50s": false,
+          "cached@80s": false
+        },
         "cachedViewSharedImagesMb": {
           "cached@5s": {
             "cached:GpuRasterTile": {
@@ -3421,6 +3941,71 @@
           "cached@35s": 528.4,
           "cached@80s": 503.2,
           "evicted": 503.2
+        },
+        "views": {
+          "cached@5s": [
+            {
+              "project": 1,
+              "state": "active",
+              "visibilityState": "visible",
+              "webglCanvases": 4
+            },
+            {
+              "project": 2,
+              "state": "cached",
+              "visibilityState": null,
+              "webglCanvases": null
+            }
+          ],
+          "cached@35s": [
+            {
+              "project": 1,
+              "state": "active",
+              "visibilityState": "visible",
+              "webglCanvases": 4
+            },
+            {
+              "project": 2,
+              "state": "cached",
+              "visibilityState": null,
+              "webglCanvases": null
+            }
+          ],
+          "cached@80s": [
+            {
+              "project": 1,
+              "state": "active",
+              "visibilityState": "visible",
+              "webglCanvases": 4
+            },
+            {
+              "project": 2,
+              "state": "cached",
+              "visibilityState": null,
+              "webglCanvases": null
+            }
+          ],
+          "evicted": [
+            {
+              "project": 1,
+              "state": "active",
+              "visibilityState": "visible",
+              "webglCanvases": 4
+            },
+            {
+              "project": 2,
+              "state": "none",
+              "visibilityState": null,
+              "webglCanvases": null
+            }
+          ]
+        },
+        "efficiencyFreeze": {
+          "boot": false,
+          "cached@5s": true,
+          "cached@35s": true,
+          "cached@80s": true,
+          "evicted": true
         },
         "cachedViewSharedImagesMb": {
           "cached@5s": {
@@ -3503,6 +4088,71 @@
           "cached@95s": 504.1,
           "evicted": 509.3
         },
+        "views": {
+          "cached@5s": [
+            {
+              "project": 1,
+              "state": "active",
+              "visibilityState": "visible",
+              "webglCanvases": 4
+            },
+            {
+              "project": 2,
+              "state": "cached",
+              "visibilityState": "hidden",
+              "webglCanvases": 4
+            }
+          ],
+          "cached@35s": [
+            {
+              "project": 1,
+              "state": "active",
+              "visibilityState": "visible",
+              "webglCanvases": 4
+            },
+            {
+              "project": 2,
+              "state": "cached",
+              "visibilityState": "hidden",
+              "webglCanvases": 0
+            }
+          ],
+          "cached@95s": [
+            {
+              "project": 1,
+              "state": "active",
+              "visibilityState": "visible",
+              "webglCanvases": 4
+            },
+            {
+              "project": 2,
+              "state": "cached",
+              "visibilityState": "hidden",
+              "webglCanvases": 0
+            }
+          ],
+          "evicted": [
+            {
+              "project": 1,
+              "state": "active",
+              "visibilityState": "visible",
+              "webglCanvases": 4
+            },
+            {
+              "project": 2,
+              "state": "none",
+              "visibilityState": null,
+              "webglCanvases": null
+            }
+          ]
+        },
+        "efficiencyFreeze": {
+          "boot": false,
+          "cached@5s": false,
+          "cached@35s": false,
+          "cached@95s": false,
+          "evicted": false
+        },
         "cachedViewSharedImagesMb": {
           "cached@5s": {
             "cached:GpuRasterTile": {
@@ -3575,6 +4225,71 @@
           "cached@35s": 529.7,
           "cached@95s": 332.3,
           "evicted": 332.3
+        },
+        "views": {
+          "cached@5s": [
+            {
+              "project": 1,
+              "state": "active",
+              "visibilityState": "visible",
+              "webglCanvases": 4
+            },
+            {
+              "project": 2,
+              "state": "cached",
+              "visibilityState": "hidden",
+              "webglCanvases": 4
+            }
+          ],
+          "cached@35s": [
+            {
+              "project": 1,
+              "state": "active",
+              "visibilityState": "visible",
+              "webglCanvases": 4
+            },
+            {
+              "project": 2,
+              "state": "cached",
+              "visibilityState": "hidden",
+              "webglCanvases": 0
+            }
+          ],
+          "cached@95s": [
+            {
+              "project": 1,
+              "state": "active",
+              "visibilityState": "visible",
+              "webglCanvases": 4
+            },
+            {
+              "project": 2,
+              "state": "cached",
+              "visibilityState": "hidden",
+              "webglCanvases": 0
+            }
+          ],
+          "evicted": [
+            {
+              "project": 1,
+              "state": "active",
+              "visibilityState": "visible",
+              "webglCanvases": 4
+            },
+            {
+              "project": 2,
+              "state": "none",
+              "visibilityState": null,
+              "webglCanvases": null
+            }
+          ]
+        },
+        "efficiencyFreeze": {
+          "boot": false,
+          "cached@5s": false,
+          "cached@35s": false,
+          "cached@95s": false,
+          "evicted": false
         },
         "cachedViewSharedImagesMb": {
           "cached@5s": {

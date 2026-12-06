@@ -173,6 +173,12 @@ export function parseArgs(argv) {
     }
   }
   if (options.evict && options.cached === 0) errors.push("--evict needs at least one cached view");
+  // A sample takes about a second per reading plus probes, vmmap and a trace;
+  // the next one has to fit after it or the app fails it as late.
+  const minGap = options.readings + (options.memoryInfra ? 15 : 5);
+  if (options.dwell.some((s, i) => i > 0 && s - options.dwell[i - 1] < minGap)) {
+    errors.push(`--dwell samples need at least ${minGap}s between them at these settings`);
+  }
   return errors.length > 0 ? { errors } : { options };
 }
 

@@ -2,11 +2,11 @@
 
 #18370 reported the shared GPU process at 2.6 GB physical footprint, 1.7 GB of it resident `IOSurface`, with one project on screen and five other project renderers. This write-up attributes that memory to the views and surfaces that hold it. Raw numbers are in [`2026-12-06-gpu-process-iosurface-attribution.json`](./2026-12-06-gpu-process-iosurface-attribution.json). All memory figures are MiB (bytes ÷ 1024²).
 
-**Result.** The IOSurface memory that grows with project count belongs to cached (off-screen) project views: about 110 MiB per cached view at 1600×1000 DIP and DPR 2 with four terminals, growing with terminals and with the window's physical pixel count. MemoryInfra labels the surfaces with the cached renderer's pid: its last raster tiles, and the WebGL drawing buffers left after the renderer's own release. Their allocation sizes add up to the measured per-view cost. Every lever tried left the tiles in place while the view stayed alive: either ordering of hide and detach, `HideDelegatedFrameHostMac`, `EvictionUnlocksResources`, a critical memory-pressure notification, and dwells up to seven minutes. Only destroying the view (eviction) returned them. No reduction lands, so by the issue's close rule this closes with the numbers. The cached-view limit (`maxCachedViews`) remains the lever: in this fixture each cached view it allows costs roughly `110 MiB × (physical window pixels ÷ 6.4 Mpx)` of IOSurface.
+**Result.** The IOSurface memory that grows with project count belongs to cached (off-screen) project views: about 110 MiB per cached view at 1600×1000 DIP and DPR 2 with four terminals, growing with terminals and with the window's physical pixel count. MemoryInfra labels the surfaces with the cached renderer's pid: its last raster tiles, and the WebGL drawing buffers left after the renderer's own release. Their allocation sizes add up to the measured per-view cost. Every lever tried left the tiles in place while the view stayed alive: either ordering of hide and detach, `HideDelegatedFrameHostMac`, `EvictionUnlocksResources`, a critical memory-pressure notification, and dwells up to seven minutes. Only destroying the view (eviction) returned them. No reduction lands, so by the issue's close rule this closes with the numbers. The cached-view limit (`maxCachedViews`) remains the lever: in this fixture each cached view it allows costs roughly `110 MiB × (physical window pixels ÷ 6.4 Mpx)` of IOSurface at four terminals (the 2800×1600 cell measured a little above that, at 334.5 MiB against 308).
 
 ## Harness
 
-`npm run test:gpu-memory-harness -- {flags}` (`scripts/run-gpu-memory-harness.mjs`, in-app half `electron/services/gpuMemoryHarness.ts`) runs the production build without Playwright. Playwright's focus emulation keeps every attached page visible, which is exactly what this measurement can't have. The app runs in its background-window mode: the window is mapped at opacity 0 and never activated or focused. Every cached view in the JSON reported `document.visibilityState` `hidden`. The harness fails a sample in which one reports `visible`.
+`npm run test:gpu-memory-harness -- {flags}` (`scripts/run-gpu-memory-harness.mjs`, in-app half `electron/services/gpuMemoryHarness.ts`) runs the production build without Playwright. Playwright's focus emulation keeps every attached page visible, which is exactly what this measurement can't have. The app runs in its background-window mode: the window is mapped at opacity 0 and never activated or focused. Every cached-view probe that answered reported `document.visibilityState` `hidden`; two probes in one A/A run went unanswered at 5 s. The harness fails a sample in which one reports `visible`.
 
 Fixture: K+1 fresh git repos opened as projects, each with N grid terminals running `/bin/sh` and filled with 400 lines of output, so every terminal has painted before its view is cached. Projects open last-first, so project 1 ends on screen and projects 2..K+1 are cached. Samples are taken at fixed times after the last switch (`--dwell`), and with `--evict` once more 15 s after the cached views are destroyed. Each sample records:
 
@@ -14,7 +14,7 @@ Fixture: K+1 fresh git repos opened as projects, each with N grid terminals runn
 - each view's renderer pid, visibility, xterm count and WebGL canvas count;
 - with `--memory-infra`, a Chromium MemoryInfra dump. The Perfetto protobuf is parsed in `gpuMemoryHarnessMeasurement.ts`, and the GPU process's `gpu/shared_images` are grouped by debug label (`GpuRasterTile_Pid:N`, `WebGLDrawingBuffer_Pid:N`, `VizBufferQueue`, ...). The pid in each label ties a surface to the renderer that owns it. These are allocation sizes, not resident sizes.
 
-The harness fails a run when a sample's first reading starts more than 5 s after its dwell label, or when a requested MemoryInfra capture misses the GPU process twice.
+The harness fails a run when a sample starts more than 5 s after its dwell label, or when a requested MemoryInfra capture misses the GPU process twice. The runner refuses dwell times too close together for one sample to finish before the next.
 
 Reproduce a cell (after `npm run build`):
 
@@ -47,7 +47,7 @@ All values are MiB. All cells are 1600×1000 DIP at DPR 2 unless named. At that 
 - **Grows with cached views.** The per-view cost is flat from K=1 to K=4 (108–112 MiB), so over the tested range the cost is linear in K.
 - **Grows with terminals.** About 66 MiB per cached view with no terminals (the project shell's own tiles), 110 MiB with 4, and 135 MiB with 8.
 - **Grows with physical pixels.** 2800×1600 has 2.8× the area of 1600×1000 and costs 3.05× per view. DPR 1 has a quarter of the pixels and costs 0.26×.
-- **On screen.** With the visible project and 4 terminals, IOSurface is 223 MiB, 92 MiB over boot. Eviction brings IOSurface back to 207–213 MiB in all but one run (250 MiB in A/A run 2).
+- **On screen.** With the visible project and 4 terminals, IOSurface is 223 MiB, 92 MiB over boot. In the 1600×1000, four-terminal runs, eviction brings IOSurface back to 207–214 MiB in all but one (250 MiB in A/A run 2).
 - **In GPU footprint.** Per cached view, the footprint falls by 116–143 MiB at eviction in the four-terminal cells at this size, a little more than the IOSurface delta.
 - **Noise.** In the A/A cell, IOSurface at cached@35s spans 642–684 MiB and GPU footprint 1255–1293 MiB, a band of about 40 MiB, while the per-view IOSurface cost spans only 1.4 MiB. A comparison of totals between runs needs that band; the per-view delta within a run is far tighter.
 
@@ -71,7 +71,7 @@ The GPU footprint also carries an `Owned physical footprint (unmapped) (graphics
 
 ### Against the report
 
-The report's window size, terminal layout and profile weren't recorded, so this is an extrapolation, not a reproduction. A near-full-screen window on the same 6K display is about 6016×3384 physical pixels, 3.2× the fixture's 6.4 Mpx. At the measured 110 MiB per 6.4 Mpx with four terminals, each cached view would hold about 350 MiB, so 4–5 cached views come to roughly 1.4–1.75 GiB of IOSurface. That is consistent with the 1.7 GB resident in the report.
+The report's window size, terminal layout and profile weren't recorded, so this is an extrapolation, not a reproduction. A near-full-screen window on the same 6K display is about 6016×3384 physical pixels, 3.2× the fixture's 6.4 Mpx. At the measured 110 MiB per 6.4 Mpx with four terminals, each cached view would hold about 350 MiB, so 4–5 cached views come to roughly 1.4–1.7 GiB of IOSurface. That is consistent with the 1.7 GB resident in the report.
 
 ## Levers tried
 
@@ -85,7 +85,7 @@ Each lever was a temporary, env-gated patch on the investigation branch, measure
 | Both of the above | 327.6 at 35 s | tiles unchanged, WebGL 2 / 14.6 |
 | `EvictionUnlocksResources` with `HideDelegatedFrameHostMac` | 329.5 at 95 s | tiles unchanged, WebGL 3 / 21.9 |
 | `EvictionUnlocksResources` | 330.8 at 95 s | tiles unchanged, WebGL 2 / 14.6 |
-| Critical memory-pressure notification at 40 s, without and with `HideDelegatedFrameHostMac` | 329.3, 329.5 at 80 s | tiles unchanged at 50 s and 80 s |
+| Critical memory-pressure notification at 40 s, without and with `HideDelegatedFrameHostMac` | 329.3, 329.5 at 80 s | tiles unchanged at 80 s (and at 50 s without the feature) |
 | Seven-minute dwell, without and with `HideDelegatedFrameHostMac` | 329.3, 356.8 at 420 s | tiles unchanged at 420 s (breakdown from the second) |
 | Efficiency freeze on the cached view | 366.6 at 35 s | tiles 24 / 112.4, WebGL 4 / 28.4 |
 | Destroy the view (eviction) | 216.6 | none |
@@ -96,7 +96,7 @@ Untried: lowering `force-gpu-mem-available-mb` (2048 on this machine), which als
 
 ### Follow-up candidate: WebGL under the efficiency freeze
 
-The efficiency freeze makes a cached view hold _more_: 366.6 against 334.9 MiB of IOSurface at 35 s, or 147.8 against 118.3 MiB once each arm's eviction reading is subtracted. The freeze lands before the renderer's 20 s WebGL release timer, and a frozen renderer never runs it. The frozen view kept 4 WebGL buffers and 24 tiles through 80 s. The freeze applies only under the Efficiency profile, which the app enters on battery, thermal or memory signals. The report's profile wasn't recorded. A fix would release WebGL before the freeze lands. Cached-edge flush work (`electron/services/cachedViewFlush.ts`) already holds a freeze until the renderer answers, but the Efficiency-entry and refreeze sweeps also freeze already-cached views, and a fix needs to cover them too. It also needs the issue's guarded metrics under a verified freeze: reveal latency, typed-nonce latency and a reveal frame capture. The measured difference here is about 30 MiB per frozen cached view, of which 6.5 MiB is WebGL allocations and 19.3 MiB is tiles.
+The efficiency freeze makes a cached view hold _more_: 366.6 against 334.9 MiB of IOSurface at 35 s, or 147.8 against 118.3 MiB once each arm's eviction reading is subtracted. The freeze lands before the renderer's 20 s WebGL release timer, and a frozen renderer never runs it. With the freeze enabled, the cached view kept 4 WebGL buffers and 24 tiles through 80 s. The freeze applies only under the Efficiency profile, which the app enters on battery, thermal or memory signals. The report's profile wasn't recorded. A fix would release WebGL before the freeze lands. Cached-edge flush work (`electron/services/cachedViewFlush.ts`) already holds a freeze until the renderer answers, but the Efficiency-entry and refreeze sweeps also freeze already-cached views, and a fix needs to cover them too. It also needs the issue's guarded metrics under a verified freeze: reveal latency, typed-nonce latency and a reveal frame capture. The measured difference here is about 30 MiB of IOSurface per frozen cached view. MemoryInfra's allocations for the view differ by 19.3 MiB of tiles and 6.5 MiB of WebGL.
 
 ## Not measured
 
