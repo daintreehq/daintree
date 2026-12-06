@@ -195,3 +195,15 @@ export interface GlobalAssistantAttachment {
   attachmentId: string;
   state: GlobalAssistantView;
 }
+
+/** A stopped lane that keeps a conversation, as the kept-conversations dialog lists it (#18358). */
+export interface KeptConversationRow {
+  slot: number;
+  agentId: string;
+  /** Empty when the lane never learned its conversation's id. */
+  agentSessionId: string;
+  capturedAt: number;
+  revision: number;
+  /** Being resumed or captured right now; a forget waits for it to settle. */
+  busy: boolean;
+}

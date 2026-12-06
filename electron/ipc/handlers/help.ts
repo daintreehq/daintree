@@ -741,16 +741,6 @@ export async function handleDiscardConversation(
 }
 
 /** What the kept-conversations dialog shows of one stopped lane (#18358). */
-export interface KeptConversationRow {
-  slot: number;
-  agentId: string;
-  agentSessionId: string;
-  capturedAt: number;
-  revision: number;
-  /** Being resumed or captured right now; a forget waits for it to settle. */
-  busy: boolean;
-}
-
 /**
  * The sender's project's stopped lanes that keep a conversation (#18358), for
  * the person to look over and let go of. Another project's are never read.
@@ -758,7 +748,7 @@ export interface KeptConversationRow {
 export async function handleListKeptConversations(
   ctx: import("../types.js").IpcContext,
   projectId: string
-): Promise<KeptConversationRow[]> {
+): Promise<import("../../../shared/types/ipc/help.js").KeptConversationRow[]> {
   if (typeof projectId !== "string" || !projectId || isGlobalAssistantId(projectId)) return [];
   if (!ctx.projectId || ctx.projectId !== projectId) return [];
   const { helpSessionService } = await getHelpSessionService();
@@ -783,7 +773,8 @@ export async function handleForgetKeptConversation(
     return refusedNone;
   }
   if (!ctx.projectId || ctx.projectId !== projectId) return refusedNone;
-  const slot = resolveSlot(rawSlot);
+  // A discard names its lane: an omitted one is never read as lane 0.
+  const slot = rawSlot === undefined ? null : resolveSlot(rawSlot);
   if (
     slot === null ||
     typeof expected !== "object" ||

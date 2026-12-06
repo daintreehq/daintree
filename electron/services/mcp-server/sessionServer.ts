@@ -47,6 +47,7 @@ import {
   MCP_SERVER_INSTRUCTIONS,
   TIER_NOT_PERMITTED_CODE,
   CONFIRMATION_REQUIRED_CODE,
+  CONFIRMATION_TIMEOUT_CODE,
   USER_REJECTED_CODE,
   EXECUTION_ERROR_CODE,
   SESSION_GONE,
@@ -878,6 +879,8 @@ function auditCodeForAssistantRefusal(
       return "CONFIRMATION_REQUIRED";
     case USER_REJECTED_CODE:
       return "USER_REJECTED";
+    case CONFIRMATION_TIMEOUT_CODE:
+      return "CONFIRMATION_TIMEOUT";
     default:
       return "RESTRICTED";
   }
@@ -3624,6 +3627,16 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
                   );
                 }
                 confirmationDecision = approval.confirmationDecision;
+                if (
+                  approval.confirmationDecision === "timeout" ||
+                  (approval.result.ok === false &&
+                    approval.result.error.code === CONFIRMATION_TIMEOUT_CODE)
+                ) {
+                  return refuseAssistant(
+                    CONFIRMATION_TIMEOUT_CODE,
+                    `Nobody answered the question about forgetting slot ${parsed.data.slot}'s conversation in time. Nothing was forgotten.`
+                  );
+                }
                 if (approval.confirmationDecision !== "approved") {
                   return refuseAssistant(
                     USER_REJECTED_CODE,
@@ -3631,6 +3644,9 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
                   );
                 }
                 if (sessionStore.getTier(sessionId) === null) throw sessionGoneError();
+              } else {
+                // Recorded as the generic path records it: ran unasked by the person's choice.
+                dispatchAuthorization = "skip-preference";
               }
               result = await assistantControl.forget(assistantCaller, parsed.data, kept);
             } else {

@@ -94,7 +94,6 @@ export function KeptConversationsDialog() {
           revision: row.revision,
         });
         if (outcome.status === "refused") {
-          // eslint-disable-next-line no-restricted-syntax -- notify-no-action: ok
           notify({
             type: "warning",
             title: "Conversation kept",
@@ -168,7 +167,6 @@ export function KeptConversationsDialog() {
                   <Button
                     variant="ghost-danger"
                     size="sm"
-                    disabled={row.source === "main" && row.busy}
                     onClick={() => setPending(row)}
                     data-testid="kept-conversation-discard"
                   >

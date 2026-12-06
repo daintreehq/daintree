@@ -350,6 +350,10 @@ describe("startAssistantWithoutView (#13511, #13496)", () => {
 
       await start(request);
       expect(confirmResume).toHaveBeenCalledExactlyOnceWith("session-1");
+      // Any resume, not only the one an update's restart asks for.
+      confirmResume.mockClear();
+      await start({ slot: 2, agentId: "claude", resume });
+      expect(confirmResume).toHaveBeenCalledOnce();
 
       confirmResume.mockClear();
       deps.spawn.mockResolvedValueOnce(false);

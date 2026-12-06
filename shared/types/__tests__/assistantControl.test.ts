@@ -53,6 +53,13 @@ describe("AssistantListResultSchema keptSlots (#16763)", () => {
     expect(AssistantListResultSchema.safeParse({ ...listing, keptSlots: [kept] }).success).toBe(
       true
     );
+    // A slot that never recorded an id is listed too, and said to have none.
+    expect(
+      AssistantListResultSchema.safeParse({
+        ...listing,
+        keptSlots: [{ ...kept, hasConversationId: false }],
+      }).success
+    ).toBe(true);
     for (const field of ["slot", "agentId", "capturedAt", "hasConversationId"] as const) {
       const { [field]: _dropped, ...rest } = kept;
       expect(

@@ -51,6 +51,7 @@ import {
 } from "@/lib/animationUtils";
 import { useCcrPresetsSubscription } from "@/hooks/useCcrPresetsSubscription";
 import { useProjectPresetsSubscription } from "@/hooks/useProjectPresetsSubscription";
+import { useKeptConversationForgottenSync } from "@/hooks/useKeptConversationForgottenSync";
 import { useDiagnosticsAutoOpen } from "@/hooks/useDiagnosticsAutoOpen";
 import { useDockPopoverLayerSync } from "@/components/Layout/useOpenDockPopoverId";
 import type { RetryAction } from "@/store";
@@ -209,6 +210,7 @@ export function AppLayout({
 }: AppLayoutProps) {
   useCcrPresetsSubscription();
   useProjectPresetsSubscription();
+  useKeptConversationForgottenSync();
   useDiagnosticsAutoOpen();
   // The docked panel's share of the signal every AppDialog layers itself
   // against (#11505); status-pill popovers publish their own from their list.

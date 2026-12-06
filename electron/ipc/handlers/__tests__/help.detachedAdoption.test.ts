@@ -45,6 +45,7 @@ vi.mock("../../../services/HelpSessionService.js", () => ({
       return () => lanes.detachedListeners.delete(listener);
     },
     adoptDetachedSession: lanes.adopt,
+    addKeptLaneForgottenListener: () => () => {},
     revokeByWebContentsId: vi.fn(async () => {}),
     revokeSession: vi.fn(async () => {}),
   },

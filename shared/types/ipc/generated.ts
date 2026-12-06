@@ -2704,7 +2704,7 @@ export interface GeneratedIpcInvokeMap {
   };
   "help:list-kept-conversations": {
     args: [projectId: string];
-    result: import("../../../electron/ipc/handlers/help.js").KeptConversationRow[];
+    result: import("./help.js").KeptConversationRow[];
   };
   "help:list-past-sessions": {
     args: [projectId: string, options?: { listing?: boolean | undefined } | undefined];

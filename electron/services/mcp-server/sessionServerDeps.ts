@@ -180,6 +180,7 @@ export interface SessionServerDepsSource {
       | "approvalOnly"
       | "approvalReason"
       | "authorization"
+      | "hostPreview"
       | "requester"
       | "delegationOffer"
       | "onDelegationApproved"

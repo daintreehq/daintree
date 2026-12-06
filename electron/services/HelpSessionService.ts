@@ -2212,13 +2212,13 @@ export class HelpSessionService {
     // A spawn that ran something other than the switch asked for is an
     // ordinary launch from here on.
     delete record.switchingTo;
-    // Read before the launch touches the lane: a reopen of exactly what the
-    // pointer names keeps its date until the run is seen working (#18358).
+    // Read before the launch touches the lane: a reopen, or a fork, of exactly
+    // what the pointer names keeps its date until the run is seen working
+    // (#18358), so a spawn that never ran refreshes nothing.
     const kept = this.pendingHibernationStore.get(slotKey);
     const heldCapturedAt =
       kept !== null &&
       options?.freshConversation === undefined &&
-      options?.forkedConversation === undefined &&
       agentSessionId !== undefined &&
       agentSessionId !== "" &&
       kept.agentId === record.agentId &&
@@ -2242,7 +2242,13 @@ export class HelpSessionService {
       slotKey,
       agentSessionId ?? "",
       conversationOwnershipId,
-      heldCapturedAt !== undefined ? { ...options, heldCapturedAt } : options
+      heldCapturedAt !== undefined
+        ? {
+            ...options,
+            heldCapturedAt,
+            ...(kept?.panelWasOpen !== undefined ? { heldPanelWasOpen: kept.panelWasOpen } : {}),
+          }
+        : options
     );
   }
 
@@ -2255,7 +2261,12 @@ export class HelpSessionService {
     slotKey: string,
     agentSessionId: string,
     conversationOwnershipId: string | undefined,
-    options?: { forkedConversation?: true; spawnRefused?: true; heldCapturedAt?: number }
+    options?: {
+      forkedConversation?: true;
+      spawnRefused?: true;
+      heldCapturedAt?: number;
+      heldPanelWasOpen?: boolean;
+    }
   ): Promise<void> {
     const store = this.pendingHibernationStore;
     if (!store) return Promise.resolve();
@@ -2272,6 +2283,10 @@ export class HelpSessionService {
       cwd: record.sessionPath,
       capturedAt: options?.heldCapturedAt ?? Date.now(),
       ...(conversationOwnershipId !== undefined ? { conversationOwnershipId } : {}),
+      // An unconfirmed reopen leaves the entry as it was, the cold-return flag included.
+      ...(options?.heldPanelWasOpen !== undefined
+        ? { panelWasOpen: options.heldPanelWasOpen }
+        : {}),
     };
     // The lane's run (#18177): none for a spawn the PTY client refused, which
     // never ran, and a fork's is never confirmed. A kept lane's is marked in

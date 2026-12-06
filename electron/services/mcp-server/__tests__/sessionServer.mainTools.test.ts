@@ -970,6 +970,50 @@ describe("one assistant addressing another (#13496)", () => {
       expect(control.forget).not.toHaveBeenCalled();
     });
 
+    it("says nobody answered when the question ran out, and forgets nothing", async () => {
+      const requestAssistantApproval = vi.fn(async () => ({
+        result: {
+          ok: false as const,
+          error: { code: "CONFIRMATION_TIMEOUT", message: "Confirmation timed out." },
+        },
+        confirmationDecision: "timeout" as const,
+      })) as unknown as NonNullable<SessionServerDeps["requestAssistantApproval"]>;
+      const { deps, control } = assistantDeps({ caller: CALLER, requestAssistantApproval });
+      const server = await serve(deps);
+
+      const missed = await callTool(server, {
+        name: "assistant.forget",
+        arguments: { slot: 4 },
+      });
+
+      expect(toolErrorPayload(missed).code).toBe("CONFIRMATION_TIMEOUT");
+      expect(control.forget).not.toHaveBeenCalled();
+      expect(vi.mocked(deps.appendAuditRecord).mock.calls.at(-1)?.[0]).toMatchObject({
+        toolId: "assistant.forget",
+        outcome: { value: { ok: false, error: { code: "CONFIRMATION_TIMEOUT" } } },
+      });
+    });
+
+    it("forgets unasked when the person skips confirmations, and records why", async () => {
+      const requestAssistantApproval = approvalOf("approved");
+      const { deps, control } = assistantDeps({ caller: CALLER, requestAssistantApproval });
+      deps.readAssistantConfirmationPolicy = () => ({ skipsAll: true, delegated: new Set() });
+      const server = await serve(deps);
+
+      const forgotten = await callTool(server, {
+        name: "assistant.forget",
+        arguments: { slot: 4 },
+      });
+
+      expect(forgotten.isError).toBeFalsy();
+      expect(requestAssistantApproval).not.toHaveBeenCalled();
+      expect(control.forget).toHaveBeenCalledExactlyOnceWith(CALLER, { slot: 4 }, KEPT);
+      expect(vi.mocked(deps.appendAuditRecord).mock.calls.at(-1)?.[0]).toMatchObject({
+        toolId: "assistant.forget",
+        authorization: "skip-preference",
+      });
+    });
+
     it("forgets nothing when no window can ask, or there is no way to ask at all", async () => {
       const unreachable = vi.fn(async () => {
         throw new Error("No Daintree window shows this assistant, so nobody can be asked.");

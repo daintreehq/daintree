@@ -77,19 +77,30 @@ describe("KeptConversationsDialog (#18358)", () => {
     render(<KeptConversationsDialog />);
 
     const [kept, mirrored] = await rows();
-    expect(kept.textContent).toContain("Session 4");
-    expect(kept.textContent).toContain("Claude Code · last saved");
-    expect(kept.textContent).toContain("2026");
-    expect(mirrored.textContent).toContain("Session 5");
-    expect(mirrored.textContent).toContain("kept in this window only");
-    expect(mirrored.textContent).toContain("no conversation id recorded");
+    expect(kept!.textContent).toContain("Session 4");
+    expect(kept!.textContent).toContain("Claude Code · last saved");
+    expect(kept!.textContent).toContain("2026");
+    expect(kept!.textContent).not.toContain("no conversation id recorded");
+    expect(mirrored!.textContent).toContain("Session 5");
+    expect(mirrored!.textContent).toContain("kept in this window only");
+    expect(mirrored!.textContent).toContain("no conversation id recorded");
   });
 
-  it("leaves out a session with a tab here, and a mirror main still holds", async () => {
-    mirror(3);
+  it("leaves out a session with a tab here", async () => {
     useHelpPanelStore.setState((state) => ({
       sessions: { ...state.sessions, 3: state.sessions[0]! },
     }));
+    openKeptConversations("p1");
+    render(<KeptConversationsDialog />);
+
+    expect(await screen.findByTestId("kept-conversations-empty")).toBeTruthy();
+  });
+
+  it("leaves out a mirror of a session main still runs", async () => {
+    listKeptConversations.mockResolvedValue([]);
+    // A running assistant main lists but doesn't count as stopped.
+    listPendingHibernationSlots.mockResolvedValue([5]);
+    mirror(5);
     openKeptConversations("p1");
     render(<KeptConversationsDialog />);
 
@@ -137,9 +148,14 @@ describe("KeptConversationsDialog (#18358)", () => {
     expect(forgetKeptConversation).not.toHaveBeenCalled();
   });
 
-  it("says why main refused, and keeps the mirror", async () => {
+  it("says why main refused, keeps the mirror, and shows what the session keeps now", async () => {
     mirror(3);
-    forgetKeptConversation.mockResolvedValue({ status: "refused", reason: "changed" });
+    forgetKeptConversation.mockImplementation(async () => {
+      listKeptConversations.mockResolvedValue([
+        { ...KEPT, capturedAt: Date.UTC(2027, 0, 5, 9, 30), revision: 6 },
+      ]);
+      return { status: "refused", reason: "changed" };
+    });
     openKeptConversations("p1");
     render(<KeptConversationsDialog />);
 
@@ -156,6 +172,9 @@ describe("KeptConversationsDialog (#18358)", () => {
       )
     );
     expect(useHelpPanelStore.getState().hibernateSessions[assistantSlotKey("p1", 3)]).toBeDefined();
+    await waitFor(() =>
+      expect(screen.getAllByTestId("kept-conversation-row")[0]!.textContent).toContain("2027")
+    );
   });
 
   it("drops a mirror-only conversation from this window without asking main", async () => {
@@ -177,16 +196,47 @@ describe("KeptConversationsDialog (#18358)", () => {
     expect(forgetKeptConversation).not.toHaveBeenCalled();
   });
 
-  it("holds a conversation being resumed or saved", async () => {
+  it("keeps a mirror-only conversation main took up while the confirm was open", async () => {
+    listKeptConversations.mockResolvedValue([]);
+    listPendingHibernationSlots.mockResolvedValue([]);
+    mirror(1);
+    openKeptConversations("p1");
+    render(<KeptConversationsDialog />);
+
+    const [row] = await rows();
+    fireEvent.click(within(row!).getByRole("button", { name: "Discard conversation" }));
+    const confirm = await screen.findByRole("button", { name: "Discard kept conversation" });
+    listPendingHibernationSlots.mockResolvedValue([1]);
+    fireEvent.click(confirm);
+
+    await waitFor(() => expect(listPendingHibernationSlots).toHaveBeenCalledTimes(3));
+    expect(useHelpPanelStore.getState().hibernateSessions[assistantSlotKey("p1", 1)]).toBeDefined();
+  });
+
+  it("says a conversation is being resumed or saved, and leaves main to hold it", async () => {
     listKeptConversations.mockResolvedValue([{ ...KEPT, busy: true }]);
+    forgetKeptConversation.mockImplementation(async () => {
+      listKeptConversations.mockResolvedValue([KEPT]);
+      return { status: "refused", reason: "busy" };
+    });
     openKeptConversations("p1");
     render(<KeptConversationsDialog />);
 
     const [row] = await rows();
     expect(row!.textContent).toContain("being resumed or saved");
-    const discard = within(row!).getByRole("button", { name: "Discard conversation" });
-    expect(
-      discard.getAttribute("aria-disabled") ?? (discard as HTMLButtonElement).disabled.toString()
-    ).toMatch(/true/);
+    fireEvent.click(within(row!).getByRole("button", { name: "Discard conversation" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Discard kept conversation" }));
+
+    await waitFor(() =>
+      expect(notify).toHaveBeenCalledWith(
+        expect.objectContaining({ message: expect.stringContaining("being resumed or saved") })
+      )
+    );
+    // Settled since: the refreshed row no longer says so.
+    await waitFor(() =>
+      expect(screen.getAllByTestId("kept-conversation-row")[0]!.textContent).not.toContain(
+        "being resumed or saved"
+      )
+    );
   });
 });

@@ -4133,10 +4133,39 @@ describe("HelpSessionService", () => {
           await keptFromLongAgo();
           const resumed = await launchLane("term-resume", "conv-1");
           mockPtyGracefulKill.mockResolvedValueOnce("conv-1");
+          hibernationStore.set.mockClear();
 
           await service.revokeSession(resumed.sessionId, { captureHibernation: true });
 
+          // Captured and written, with the date held.
+          expect(hibernationStore.set).toHaveBeenCalledWith(
+            lane,
+            expect.objectContaining({ agentSessionId: "conv-1", capturedAt: OLD })
+          );
           expect(backing.get(lane)?.capturedAt).toBe(OLD);
+        });
+
+        it("keeps the date of the conversation a fork launches from until it is seen working", async () => {
+          await keptFromLongAgo();
+          const forked = await service.provisionSession(provisionInput());
+          if (!forked) throw new Error("expected provision");
+          expect(service.markTerminalForToken(forked.token, "term-fork")).toBe(true);
+
+          await service.recordLaneLaunchForToken(forked.token, "conv-1", {
+            forkedConversation: true,
+          });
+
+          expect(backing.get(lane)?.capturedAt).toBe(OLD);
+        });
+
+        it("keeps the cold-return flag a capture left on the entry", async () => {
+          await keptFromLongAgo();
+          backing.set(lane, { ...backing.get(lane)!, panelWasOpen: true } as Entry);
+          const before = structuredClone(backing.get(lane));
+
+          await launchLane("term-resume", "conv-1");
+
+          expect(backing.get(lane)).toEqual(before);
         });
 
         it("dates a launch of any other conversation at once, as before", async () => {

@@ -139,6 +139,7 @@ vi.mock("../../services/HelpSessionService.js", () => ({
     detachedSlots: () => [],
     addLaneDetachedListener: () => () => {},
     addSessionEndedListener: () => () => {},
+    addKeptLaneForgottenListener: () => () => {},
 
     addSessionReattachedListener: () => () => {},
     getRunningLaneSession: () => null,

@@ -81,4 +81,14 @@ describe("kept conversations over IPC (#18358)", () => {
     ).resolves.toEqual(refused);
     expect(service.forgetKeptLane).not.toHaveBeenCalled();
   });
+
+  it("never reads an omitted lane as lane 0", async () => {
+    await expect(
+      handleForgetKeptConversation(viewOf("p1"), "p1", undefined as never, {
+        ...expected,
+        revision: 0,
+      })
+    ).resolves.toEqual({ status: "refused", reason: "none" });
+    expect(service.forgetKeptLane).not.toHaveBeenCalled();
+  });
 });
