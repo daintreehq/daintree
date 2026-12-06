@@ -154,7 +154,7 @@ function tuiStreamSource(tui: TuiStream): string[] {
     "const stopWork = () => {",
     "  const wasWorking = !!oscTimer;",
     "  if (oscTimer) { clearInterval(oscTimer); oscTimer = null; }",
-    "  if (streamTimer) { clearInterval(streamTimer); streamTimer = null; countLate(1); }",
+    "  if (streamTimer) { clearInterval(streamTimer); streamTimer = null; countLate(0); }",
     "  if (!wasWorking) { process.stdout.write(OSC_IDLE); return; }",
     "  const lastLine = 'done ' + PANE.slice(-8) + ' after step ' + tick;",
     "  const text = clearStatus() + lastLine + '\\r\\n' + OSC_IDLE;",

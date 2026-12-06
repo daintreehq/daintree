@@ -25,7 +25,13 @@ afterEach(() => {
 function run(
   name: string,
   relayBytes: number,
-  overrides: { gitHead?: string; agents?: number; valid?: boolean; schema?: number } = {}
+  overrides: {
+    gitHead?: string | null;
+    agents?: number;
+    valid?: boolean;
+    schema?: number;
+    windows?: number;
+  } = {}
 ): string {
   const file = path.join(dir, `${name}.json`);
   writeFileSync(
@@ -33,13 +39,14 @@ function run(
     JSON.stringify({
       schema: overrides.schema ?? 2,
       label: name,
-      gitHead: overrides.gitHead ?? "abc",
+      gitHead: overrides.gitHead === undefined ? "abc" : overrides.gitHead,
       ...(overrides.valid === undefined ? { valid: true } : { valid: overrides.valid }),
       machine: { cpu: "Test CPU", cores: 8 },
       config: {
         rate: { name: "fleet", framesPerSec: 20, linesPerFrame: 1 },
         cachedProjects: 2,
         agentsPerProject: overrides.agents ?? 2,
+        windows: overrides.windows ?? 1,
         windowMs: 1000,
       },
       windows: [
@@ -133,6 +140,21 @@ describe("main", () => {
   it("refuses A-vs-A runs from different builds", () => {
     expect(main([run("a", 1024), run("b", 1024, { gitHead: "def" })])).toBe(1);
     expect(err.join("\n")).toMatch(/different builds/);
+  });
+
+  it("refuses a side whose workloads come from different builds", () => {
+    expect(main([run("a", 1024), run("b", 1024, { gitHead: "def", agents: 4 })])).toBe(1);
+    expect(err.join("\n")).toMatch(/different builds/);
+  });
+
+  it("refuses a run that records no build", () => {
+    expect(main([run("a", 1024, { gitHead: null })])).toBe(1);
+    expect(err.join("\n")).toMatch(/records no build/);
+  });
+
+  it("keeps runs with a different window schedule apart", () => {
+    expect(main([run("a", 1024), run("b", 1024, { windows: 3 })])).toBe(0);
+    expect(out.filter((l) => l.startsWith("\n── A-vs-A"))).toHaveLength(2);
   });
 
   it("never pools or compares different workloads", () => {

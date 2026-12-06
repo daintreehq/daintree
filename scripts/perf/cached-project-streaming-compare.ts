@@ -44,7 +44,8 @@ export function workloadKey(result: Loaded): string {
   const parts = [
     `${c.rate.name} (${c.rate.framesPerSec} fps x ${c.rate.linesPerFrame})`,
     `${c.cachedProjects} cached x ${c.agentsPerProject} agents`,
-    `${c.windowMs} ms windows`,
+    `${String(c.windows ?? "?")} x ${c.windowMs} ms windows`,
+    `soak ${String(c.soakMinutes ?? 0)} min`,
     `${String(c.switchReps ?? "?")} warm reps / ${String(c.coldSwitches ?? "?")} cold`,
     `${c.headed ? "headed" : "headless"} ${JSON.stringify(c.windowSize ?? null)}`,
     `webgl ${String(c.webglActiveOnVisibleAgent ?? "?")}`,
@@ -77,7 +78,8 @@ function group(targets: string[]): Map<string, Group> {
     }
     const key = workloadKey(result);
     const g = groups.get(key) ?? { heads: new Set<string>(), metrics: {} };
-    g.heads.add(result.gitHead ?? "unknown");
+    if (!result.gitHead) throw new Error(`${file} records no build (gitHead)`);
+    g.heads.add(result.gitHead);
     for (const [metric, values] of Object.entries(
       headlineMetrics(result as CachedStreamingResult)
     )) {
@@ -90,11 +92,11 @@ function group(targets: string[]): Map<string, Group> {
       `runs whose apparatus checks failed (see their "integrity"):\n  ${refused.join("\n  ")}`
     );
   }
-  // One side of a comparison, or one A-vs-A set, is one build.
-  for (const [key, g] of groups) {
-    if (g.heads.size > 1) {
-      throw new Error(`runs of ${key} come from different builds: ${[...g.heads].join(", ")}`);
-    }
+  // One side of a comparison, or one A-vs-A set, is one build, across every
+  // workload it holds.
+  const heads = new Set([...groups.values()].flatMap((g) => [...g.heads]));
+  if (heads.size > 1) {
+    throw new Error(`these runs come from different builds: ${[...heads].join(", ")}`);
   }
   return groups;
 }

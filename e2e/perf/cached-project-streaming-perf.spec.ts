@@ -228,6 +228,8 @@ async function installRendererCounters(page: Page, ids: string[]): Promise<void>
 }
 
 interface RendererSnapshot {
+  /** The renderer's own clock when the counters were copied, so reply transit is not in a span. */
+  takenAtMs: number;
   sentinel: number | null;
   intact: boolean;
   visibility: string;
@@ -242,17 +244,20 @@ async function readRendererCounters(page: Page): Promise<RendererSnapshot> {
   return page.evaluate(async () => {
     const w = window as any;
     const state = w.__cachedViewBench;
+    const takenAtMs = performance.now();
+    const counters = JSON.parse(JSON.stringify(state?.counters ?? {}));
     const intact =
       !!state &&
       Object.entries(state.instances).every(
         ([id, term]) => term !== null && w.__daintreeGetTerminalForE2E(id) === term
       );
     return {
+      takenAtMs,
       sentinel: state?.sentinel ?? null,
       intact,
       visibility: document.visibilityState,
       isViewCached: (await w.electron?.app?.isViewCached?.()) ?? null,
-      counters: JSON.parse(JSON.stringify(state?.counters ?? {})),
+      counters,
     };
   });
 }
@@ -267,10 +272,13 @@ function sumCounters(snapshot: RendererSnapshot) {
   return total;
 }
 
-async function taskDurationMs(cdp: CDPSession): Promise<number | null> {
+/** CDP task time with the renderer's own sample timestamp, both in ms. */
+async function taskDuration(cdp: CDPSession): Promise<{ taskMs: number; atMs: number } | null> {
   const { metrics } = await cdp.send("Performance.getMetrics");
-  const task = metrics.find((m: { name: string }) => m.name === "TaskDuration");
-  return task ? task.value * 1000 : null;
+  const value = (name: string) => metrics.find((m: { name: string }) => m.name === name)?.value;
+  const task = value("TaskDuration");
+  const at = value("Timestamp");
+  return task === undefined || at === undefined ? null : { taskMs: task * 1000, atMs: at * 1000 };
 }
 
 // ── Main-process probe ───────────────────────────────────
@@ -334,6 +342,8 @@ async function startMainLag(app: ElectronApplication): Promise<void> {
 }
 
 interface MainSnapshot {
+  /** Main's own clock when the counters were copied. */
+  atMs: number;
   relay: Record<string, { bytes: number; chunks: number; byTerminal: Record<string, number> }>;
   skips: Record<string, number>;
   lag: { count: number; p50Ns: number; p99Ns: number; maxNs: number } | null;
@@ -349,7 +359,12 @@ async function readMainProbe(app: ElectronApplication, stopLag: boolean): Promis
       lag = { count: h.count, p50Ns: h.percentile(50), p99Ns: h.percentile(99), maxNs: h.max };
       state.histogram = null;
     }
-    return { relay: JSON.parse(JSON.stringify(state.relay)), skips: { ...state.skips }, lag };
+    return {
+      atMs: performance.now(),
+      relay: JSON.parse(JSON.stringify(state.relay)),
+      skips: { ...state.skips },
+      lag,
+    };
   }, stopLag);
 }
 
@@ -562,34 +577,26 @@ async function measureWindow(
   const processCensus = await census(ctx.app);
   const roles = rolesFor(mainPid, slots, processCensus);
 
-  // Every reading is stamped when its own reply lands, and each view's rates
-  // are divided by the span between its own two reads, so a slow CDP or IPC
-  // reply at an edge never stretches another counter's numerator.
-  const stamp = <T>(read: Promise<T>): Promise<[T, number]> =>
-    read.then((value) => [value, performance.now()]);
-  const unzip = <T>(rows: Array<[T, number]>): [T[], number[]] => [
-    rows.map((r) => r[0]),
-    rows.map((r) => r[1]),
-  ];
-  const readAll = async () =>
-    unzip(await Promise.all(slots.map((s) => stamp(readRendererCounters(s.page)))));
-  const taskAll = async () =>
-    unzip(await Promise.all(slots.map((s) => stamp(taskDurationMs(cdps.get(s.slot)!)))));
+  // Each counter carries the timestamp its own process took it at, and each
+  // rate is divided by the span between that process's two readings, so
+  // neither a slow reply nor another view's delay enters a denominator.
+  const readAll = () => Promise.all(slots.map((s) => readRendererCounters(s.page)));
+  const taskAll = () => Promise.all(slots.map((s) => taskDuration(cdps.get(s.slot)!)));
 
   await startMainLag(ctx.app);
-  const [mainA, tMainA] = await stamp(readMainProbe(ctx.app, false));
-  const [tasksA, tTasksA] = await taskAll();
-  const [countersA, tCountersA] = await readAll();
+  const mainA = await readMainProbe(ctx.app, false);
+  const tasksA = await taskAll();
+  const countersA = await readAll();
   const samplerA = sampleProcesses(sampler);
   const startedAt = performance.now();
   await sleep(WINDOW_MS / 2);
-  const [countersMid] = await readAll();
+  const countersMid = await readAll();
   await sleep(Math.max(0, WINDOW_MS - (performance.now() - startedAt)));
   const samplerB = sampleProcesses(sampler);
   const elapsedMs = (samplerB.atUs - samplerA.atUs) / 1000;
-  const [countersB, tCountersB] = await readAll();
-  const [tasksB, tTasksB] = await taskAll();
-  const [mainB, tMainB] = await stamp(readMainProbe(ctx.app, true));
+  const countersB = await readAll();
+  const tasksB = await taskAll();
+  const mainB = await readMainProbe(ctx.app, true);
 
   for (const [i, s] of slots.entries()) {
     for (const snap of [countersA[i]!, countersMid[i]!, countersB[i]!]) {
@@ -627,9 +634,9 @@ async function measureWindow(
       ingressBytes: b.ingressBytes - a.ingressBytes,
       parseCallbacks: b.parsed - a.parsed,
       renders: b.renders - a.renders,
-      counterSpanMs: tCountersB[i]! - tCountersA[i]!,
-      taskDurationMs: ta != null && tb != null && tb >= ta ? tb - ta : null,
-      cdpSpanMs: tTasksB[i]! - tTasksA[i]!,
+      counterSpanMs: countersB[i]!.takenAtMs - countersA[i]!.takenAtMs,
+      taskDurationMs: ta && tb && tb.taskMs >= ta.taskMs ? tb.taskMs - ta.taskMs : null,
+      cdpSpanMs: ta && tb ? tb.atMs - ta.atMs : 0,
     };
   });
   // Per agent, not per view: one streaming agent must not cover for a
@@ -662,7 +669,7 @@ async function measureWindow(
   const result: WindowResult = {
     index,
     elapsedMs,
-    mainSpanMs: tMainB - tMainA,
+    mainSpanMs: mainB.atMs - mainA.atMs,
     processes,
     gpu: { footprintKb: gpuFootprint, ioSurfaceResidentKb: ioSurface },
     renderers,
