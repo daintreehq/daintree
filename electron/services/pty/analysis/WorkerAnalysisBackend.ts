@@ -67,6 +67,8 @@ export interface WorkerAnalysisDelegate {
   onWaitingTimeout(spawnedAt: number): void;
   onBootComplete(timestamp: number): void;
   onPtyResponse(data: string): void;
+  /** A reply the renderer's xterm would give, for every query the mirror parses (#18364). */
+  onReplyCandidate?(data: string): void;
   getProcessState(): { hasActiveChildren: boolean; cpuUsage: number } | null;
   /**
    * Called after each census refresh, the only time process state can change;
@@ -672,6 +674,13 @@ export class WorkerAnalysisBackend implements AnalysisBackend {
         return;
       case "pty-response":
         this.delegate.onPtyResponse(msg.data);
+        return;
+      case "reply-candidate":
+        // A superseded generation's mirror, or an earlier registration's under
+        // the same id, parsed output this slot does not hold.
+        if (msg.epoch === this.feedEpoch && msg.spawnedAt === this.spec.spawnedAt) {
+          this.delegate.onReplyCandidate?.(msg.data);
+        }
         return;
       case "submission-capture":
         this.takeCaptureEvent(msg);

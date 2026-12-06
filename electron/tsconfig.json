@@ -21,6 +21,8 @@
   "include": [
     "./**/*.ts",
     "./services/canopy/canopy-reader-manifest.json",
+    "./services/pty/__tests__/fixtures/agentStartupProbes.json",
+    "../e2e/helpers/fakeAgentQuery.ts",
     "../plugins/blocklist.json",
     "../scripts/ci/check-plugin-catalog.ts",
     "../scripts/ci/check-plugin-catalog.test.ts",

@@ -3,6 +3,7 @@ import type { IPty } from "node-pty";
 import { TerminalProcess } from "../TerminalProcess.js";
 import { ActivityMonitor } from "../../ActivityMonitor.js";
 import type { SpawnContext } from "../terminalSpawn.js";
+import { FAKE_AGENT_QUERY } from "../../../../e2e/helpers/fakeAgentQuery.js";
 
 let ptyWriteMock: ReturnType<typeof vi.fn<(data: string) => void>>;
 let emitDataMock: ReturnType<typeof vi.fn<(id: string, data: string | Uint8Array) => void>>;
@@ -131,6 +132,15 @@ describe("TerminalProcess OSC color query responder", () => {
     expect(ptyWriteMock).toHaveBeenCalledWith("\x1b]11;rgb:0000/0000/0000\x1b\\");
     expect(emitDataMock).toHaveBeenCalledTimes(1);
     expect(emitDataMock).toHaveBeenCalledWith("t1", "beforemiddleafter");
+  });
+
+  it("answers the fake agent's OSC 11 behind its other queries and forwards those (#18364)", () => {
+    createAgentTerminal("claude");
+
+    ptyOnDataCallback!(FAKE_AGENT_QUERY);
+
+    expect(ptyWriteMock.mock.calls).toEqual([["\x1b]11;rgb:0000/0000/0000\x1b\\"]]);
+    expect(emitDataMock.mock.calls).toEqual([["t1", "\x1b[6n\x1b[c"]]);
   });
 
   it("forwards OSC queries unchanged to renderer for plain terminals", () => {

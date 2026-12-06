@@ -13,12 +13,14 @@ import type { AgentState } from "../../../../shared/types/agent.js";
 import { ActivityMonitor, type ProcessStateValidator } from "../../ActivityMonitor.js";
 import { buildActivityMonitorOptions, buildPatternConfig } from "../terminalActivityPatterns.js";
 import { installHeadlessResponder } from "../headlessResponder.js";
+import { installRendererReplyParity, type RendererReplyParity } from "./rendererReplyParity.js";
 import { Osc94Parser } from "../Osc94Parser.js";
 import { ParseBarrier, SubmissionCaptureHost } from "../SubmissionOutputCapture.js";
 import { SynchronizedFrameDetector } from "../SynchronizedFrameDetector.js";
 import {
   applySessionRestore,
   mirrorNeedsResize,
+  mirrorParkedOffGrid,
   mirrorReplayInFlight,
   readSessionRestore,
   resizeMirror,
@@ -83,6 +85,7 @@ export class AnalysisSession {
   private serializeAddon: SerializeAddonType | null;
   private frameDetector: SynchronizedFrameDetector | null = null;
   private responderDisposable: { dispose: () => void } | null = null;
+  private replyParity: RendererReplyParity | null;
   private restoreBannerStart: IMarker | null = null;
   private restoreBannerEnd: IMarker | null = null;
 
@@ -140,6 +143,19 @@ export class AnalysisSession {
     this.headlessTerminal = terminal;
     this.serializeAddon = serializeAddon;
     this.viewportSnapshotCache.attach(terminal);
+    // Before anything is written, so the first query parsed has its reply.
+    this.replyParity = installRendererReplyParity(
+      terminal,
+      (data) =>
+        this.emit({
+          type: "reply-candidate",
+          terminalId: this.terminalId,
+          data,
+          epoch: this.epoch,
+          spawnedAt: this.spawnedAt,
+        }),
+      { isOffGrid: () => mirrorParkedOffGrid(terminal) }
+    );
 
     this.osc94Parser = new Osc94Parser({
       onWorking: (now) => this.monitor?.onOscProgressWorking(now),
@@ -166,7 +182,8 @@ export class AnalysisSession {
       const terminal = this.headlessTerminal;
       if (this.disposed || !terminal) return;
       if (payload) {
-        const result = applySessionRestore(terminal, this.terminalId, payload);
+        const restore = () => applySessionRestore(terminal, this.terminalId, payload);
+        const result = this.replyParity ? this.replyParity.withholdDuring(restore) : restore();
         if (result.restored) {
           this.restoreBannerStart = result.bannerStartMarker;
           this.restoreBannerEnd = result.bannerEndMarker;
@@ -514,6 +531,8 @@ export class AnalysisSession {
       }
       this.responderDisposable = null;
     }
+    this.replyParity?.dispose();
+    this.replyParity = null;
     this.viewportSnapshotCache.detach();
     if (this.headlessTerminal) {
       try {

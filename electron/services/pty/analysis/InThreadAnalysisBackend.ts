@@ -12,6 +12,7 @@ import type { ProcessTreeCache } from "../../ProcessTreeCache.js";
 import type { PatternDetectionConfig } from "../AgentPatternDetector.js";
 import type { TerminalInfo } from "../types.js";
 import { installHeadlessResponder } from "../headlessResponder.js";
+import { installRendererReplyParity, type RendererReplyParity } from "./rendererReplyParity.js";
 import { headlessMirrorScheduler } from "../HeadlessMirrorScheduler.js";
 import {
   ParseBarrier,
@@ -22,6 +23,7 @@ import { Osc94Parser } from "../Osc94Parser.js";
 import { SynchronizedFrameDetector } from "../SynchronizedFrameDetector.js";
 import {
   mirrorNeedsResize,
+  mirrorParkedOffGrid,
   mirrorReplayInFlight,
   resizeMirror,
   restoreSessionFromFile,
@@ -101,6 +103,8 @@ export interface InThreadAnalysisDeps {
   onBootComplete(timestamp: number): void;
   /** Device-attribute reply from the headless responder (plain terminals). */
   onPtyResponse(data: string): void;
+  /** A reply the renderer's xterm would give, for every query the mirror parses (#18364). */
+  onReplyCandidate?(data: string): void;
   /** The mirror's non-empty viewport lines, one trailing read per burst. */
   onViewport(lines: string[]): void;
   /** Agent-output temperature crossed into busy for a settled agent. */
@@ -136,6 +140,7 @@ export class InThreadAnalysisBackend implements AnalysisBackend {
     onIdle: (now) => this.activityMonitor?.onOscProgressIdle(now),
   });
   private headlessResponderDisposable: { dispose: () => void } | null = null;
+  private replyParity: RendererReplyParity | null;
   private synchronizedFrameDetector: SynchronizedFrameDetector | null = null;
   private readonly agentOutputTemperature = new AgentActivityTemperature();
   private agentOutputContentSnapshot: VisibleContentSnapshot | undefined;
@@ -179,6 +184,12 @@ export class InThreadAnalysisBackend implements AnalysisBackend {
     this.terminalInfo.headlessTerminal = headlessTerminal;
     this.terminalInfo.serializeAddon = serializeAddon;
     this.viewportSnapshotCache.attach(headlessTerminal);
+    // Before anything is written, so the first query parsed has its reply.
+    this.replyParity = installRendererReplyParity(
+      headlessTerminal,
+      (data) => this.deps.onReplyCandidate?.(data),
+      { isOffGrid: () => mirrorParkedOffGrid(headlessTerminal) }
+    );
     this.restoreSessionIfPresent(headlessTerminal);
     this.createdAt = Date.now();
   }
@@ -190,7 +201,8 @@ export class InThreadAnalysisBackend implements AnalysisBackend {
     // persistence kill switch and an explicit `restore: false` into `restore`.
     if (!this.deps.restore) return;
 
-    const result = restoreSessionFromFile(headlessTerminal, this.id);
+    const restore = () => restoreSessionFromFile(headlessTerminal, this.id);
+    const result = this.replyParity ? this.replyParity.withholdDuring(restore) : restore();
     if (result.restored) {
       this._restoreBannerStart = result.bannerStartMarker;
       this._restoreBannerEnd = result.bannerEndMarker;
@@ -599,6 +611,9 @@ export class InThreadAnalysisBackend implements AnalysisBackend {
       }
       this.headlessResponderDisposable = null;
     }
+    // A preserved terminal keeps this backend; the mirror must not stay with it.
+    this.replyParity?.dispose();
+    this.replyParity = null;
     try {
       terminal.headlessTerminal.dispose();
     } catch {
