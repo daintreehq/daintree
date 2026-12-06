@@ -259,6 +259,37 @@ async function typeNonceAndCompare(
   await writeVisibleAndCompare(fixture, "", "typed nonce echo");
 }
 
+async function setWindowSize(size: { width: number; height: number }): Promise<void> {
+  await ctx.app.evaluate(({ BrowserWindow }, target) => {
+    const win = BrowserWindow.getAllWindows().find((w) => !w.isDestroyed());
+    win?.setSize(target.width, target.height);
+  }, size);
+}
+
+/**
+ * After a reveal that follows a resize while cached: wait until the PTY has
+ * taken a grid other than `previous` (the fixture records it, quiet) and the
+ * subject shows that same grid.
+ */
+async function waitForNewGrid(fixture: RevealFixture, previous: Geometry): Promise<Geometry> {
+  const reached: { grid?: Geometry } = {};
+  await expect
+    .poll(
+      async () => {
+        const last = fixture.resizes().at(-1);
+        const now = await fixture.subjectGeometry();
+        if (!last || !now || last.cols === previous.cols) return false;
+        if (last.cols !== now.cols || last.rows !== now.rows) return false;
+        reached.grid = { cols: last.cols, rows: last.rows };
+        return true;
+      },
+      { timeout: T_LONG, message: "subject and its PTY reached the new grid" }
+    )
+    .toBe(true);
+  if (!reached.grid) throw new Error("no new grid recorded");
+  return reached.grid;
+}
+
 function numberedLine(n: number, cols: number): string {
   // Every seventh line wraps, so scrollback carries wrapped rows too.
   const fill = n % 7 === 0 ? "=".repeat(cols + (n % 13)) : "·".repeat(n % 41);
@@ -479,6 +510,7 @@ test.describe("cached terminal reveal", () => {
         const [width, height] = win?.getSize() ?? [0, 0];
         return { width, height };
       });
+      expect(original.width, "window has a size to shrink from").toBeGreaterThan(600);
       try {
         fixture = await RevealFixture.launch(subjectPage, panelId);
         await expectPlainTerminal(panelId);
@@ -490,53 +522,53 @@ test.describe("cached terminal reveal", () => {
           "visible baseline"
         );
         await hideSubject();
-        await writeHidden(subject, fixture, numberedLines(31, 40, before.cols), {
-          absent: "line 0031",
-        });
+        // Past a screenful, so scrollback and wrapped rows both cross the
+        // resize: content that fits the screen survives a repaint at the wrong
+        // grid, because the reflow back to the pane's grid rejoins it.
+        for (let next = 31; next < 211; next += 60) {
+          await writeHidden(subject, fixture, numberedLines(next, 60, before.cols), {
+            absent: `line ${String(next).padStart(4, "0")}`,
+          });
+        }
 
-        await ctx.app.evaluate(
-          ({ BrowserWindow }, size) => {
-            const win = BrowserWindow.getAllWindows().find((w) => !w.isDestroyed());
-            win?.setSize(size.width, size.height);
-          },
-          { width: original.width - 260, height: original.height - 140 }
-        );
-
+        await setWindowSize({ width: original.width - 260, height: original.height - 140 });
         await expectRepaintOwed(subject, fixture);
         await revealSubject();
-        // The PTY takes the new grid on reveal; the fixture records it, quiet.
-        await expect
-          .poll(
-            async () => {
-              const resizes = fixture!.resizes();
-              const last = resizes[resizes.length - 1];
-              const now = await fixture!.subjectGeometry();
-              return (
-                last !== undefined &&
-                now !== null &&
-                last.cols === now.cols &&
-                last.rows === now.rows &&
-                last.cols !== before.cols
-              );
-            },
-            { timeout: T_LONG, message: "subject and its PTY reached the new grid" }
-          )
-          .toBe(true);
+        const shrunk = await waitForNewGrid(fixture, before);
         await fixture.waitForRepaintIdle();
         await fixture.expectMatchesOracle("reveal at the new geometry");
-
-        const width = fixture.resizes().at(-1)?.cols ?? before.cols;
         await writeVisibleAndCompare(
           fixture,
-          numberedLines(71, 6, width),
+          numberedLines(211, 6, shrunk.cols),
           "live at the new geometry"
+        );
+
+        // A full-screen TUI: the alternate screen is cut or padded by a resize,
+        // never reflowed, so a repaint at the wrong grid stays wrong.
+        await writeVisibleAndCompare(
+          fixture,
+          `${CSI}?1049h${dashboard("visible", shrunk, 0)}`,
+          "visible alternate screen at the new geometry"
+        );
+        await hideSubject();
+        await writeHidden(subject, fixture, dashboard("hidden", shrunk, 1), {
+          absent: "status hidden 1",
+        });
+        await setWindowSize(original);
+        await expectRepaintOwed(subject, fixture);
+        await revealSubject();
+        const grown = await waitForNewGrid(fixture, shrunk);
+        await fixture.waitForRepaintIdle();
+        await fixture.expectMatchesOracle("alternate screen revealed after a second resize");
+        // What the TUI does on SIGWINCH: redraw for the grid it now has.
+        await writeVisibleAndCompare(
+          fixture,
+          dashboard("redrawn", grown, 2),
+          "alternate screen redrawn at the restored geometry"
         );
       } finally {
         await closeSubjectTerminal(fixture, panelId);
-        await ctx.app.evaluate(({ BrowserWindow }, size) => {
-          const win = BrowserWindow.getAllWindows().find((w) => !w.isDestroyed());
-          win?.setSize(size.width, size.height);
-        }, original);
+        await setWindowSize(original);
       }
     });
 
