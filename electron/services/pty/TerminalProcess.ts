@@ -1960,6 +1960,13 @@ export class TerminalProcess {
     viewParsedThrough?: number
   ): Promise<SerializedTerminalSnapshot | null> {
     const terminal = this.terminalInfo;
+    // History rows are only ever read off a live mirror, never a preserved
+    // snapshot, which would come back as a whole screen.
+    if (options?.historyMark !== undefined) {
+      return terminal.preservedSnapshot !== undefined
+        ? Promise.resolve(null)
+        : this.analysis.serializeHistory(options.historyMark);
+    }
     // Preserved snapshot served — stamp access time so eviction (issue #10839)
     // treats it as currently-viewed. Checked host-side in both modes; the
     // in-thread serialize path repeats the check harmlessly.

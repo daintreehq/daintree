@@ -139,6 +139,7 @@ export class TerminalHistoryReleaseController {
     if (managed.ptyExited) return false;
     if (managed.isAttaching || managed.attachRecoveryInFlight) return false;
     if (managed.isSerializedRestoreInProgress || managed.historyRefill) return false;
+    if (managed.historyBackfill) return false;
     if (managed.isUserScrolledBack || managed.isAltBuffer) return false;
     // Search results and a post-complete hook's marker live in the history a
     // trim would drop.

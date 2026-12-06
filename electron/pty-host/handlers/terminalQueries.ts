@@ -151,21 +151,28 @@ export function createTerminalQueryHandlers(ctx: HostContext): HandlerMap {
       const forView = viewParsedThrough === null || typeof viewParsedThrough === "number";
       // A view restoring from this snapshot has everything skipped for the
       // terminal's cached views so far, so a skip from here on has to be
-      // reported afresh. A read for anything else repaints no view.
-      if (forView) ctx.ipcQueueManager.clearHiddenSkip(msg.id);
+      // reported afresh. A read for anything else repaints no view, history
+      // rows (#18366) included: a skip noted since must still be repainted.
+      if (forView && msg.historyMark === undefined) ctx.ipcQueueManager.clearHiddenSkip(msg.id);
       // Only a local view that may drive the terminal had queries of its own to
       // drop: while a remote client holds it, that client answered them. A view
       // that has parsed nothing can't say where its share began, and a pane it
       // replaced may have answered what came before.
       const claimFrom =
-        typeof viewParsedThrough === "number" && ptyManager.mayDriveLocally(msg.id)
+        typeof viewParsedThrough === "number" &&
+        msg.historyMark === undefined &&
+        ptyManager.mayDriveLocally(msg.id)
           ? viewParsedThrough
           : undefined;
       void (async () => {
         try {
           const serializedState = await ptyManager.getSerializedStateAsync(
             msg.id,
-            msg.tailRows !== undefined ? { tailRows: msg.tailRows } : undefined,
+            msg.historyMark !== undefined
+              ? { historyMark: msg.historyMark }
+              : msg.tailRows !== undefined
+                ? { tailRows: msg.tailRows, ...(msg.markHistory ? { markHistory: true } : {}) }
+                : undefined,
             claimFrom
           );
           sendEvent({

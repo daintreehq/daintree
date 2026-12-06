@@ -301,7 +301,18 @@ export class AnalysisWorkerRuntime {
         }
         const promise =
           msg.op === "serialize"
-            ? session.serialize(msg.tailRows !== undefined ? { tailRows: msg.tailRows } : undefined)
+            ? session.serialize(
+                msg.tailRows !== undefined
+                  ? {
+                      tailRows: msg.tailRows,
+                      ...(msg.markHistory ? { markHistory: true as const } : {}),
+                    }
+                  : undefined
+              )
+            : msg.op === "serialize-history"
+              ? msg.historyMark !== undefined
+                ? session.serializeHistory(msg.historyMark)
+                : Promise.resolve(null)
             : msg.op === "serialize-screen"
               ? session.serializeScreen()
               : msg.op === "serialize-persistence"

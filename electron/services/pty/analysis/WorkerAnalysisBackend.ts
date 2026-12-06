@@ -110,7 +110,7 @@ export interface AnalysisPoolHost {
   request(
     terminalId: string,
     op: AnalysisRequestOp,
-    tailRows?: number
+    read?: SerializeReadOptions
   ): Promise<AnalysisRequestResult>;
   /** With `backend`, only while it is still the one registered under the id. */
   unregister(terminalId: string, backend?: WorkerAnalysisBackend): void;
@@ -145,6 +145,8 @@ export class WorkerAnalysisBackend implements AnalysisBackend {
   // When the mirror last lost output, or was created: what it reports covers
   // only the stream since. Moved on by every loss; see `loseContinuity`.
   private continuousSince = Date.now();
+  // The continuity the latest history mark was taken under (#18366).
+  private historyMarkContinuity: number | undefined;
   private viewportLines: string[] = [];
   private cursorLine: string | null = null;
   private bracketedPasteMode = false;
@@ -566,12 +568,41 @@ export class WorkerAnalysisBackend implements AnalysisBackend {
   async serialize(options?: SerializeReadOptions): Promise<SerializedTerminalSnapshot | null> {
     if (this.inactive()) return null;
     const flushed = this.flushHeldFeed();
-    const result = await this.pool.request(this.spec.terminalId, "serialize", options?.tailRows);
+    const since = this.continuousSince;
+    const result = await this.pool.request(
+      this.spec.terminalId,
+      "serialize",
+      options?.tailRows !== undefined
+        ? {
+            tailRows: options.tailRows,
+            ...(options.markHistory ? { markHistory: true as const } : {}),
+          }
+        : undefined
+    );
     const snapshot = asSnapshot(result);
-    if (!snapshot || (flushed && !this.continuityLost)) return snapshot;
-    // Held output the worker never received is missing from this snapshot.
-    const { continuation: _dropped, ...screenOnly } = snapshot;
+    if (!snapshot || (flushed && !this.continuityLost)) {
+      if (snapshot?.historyMark) this.historyMarkContinuity = since;
+      return snapshot;
+    }
+    // Held output the worker never received is missing from this snapshot,
+    // and from the rows its mark would count.
+    const { continuation: _dropped, historyMark: _unfenced, ...screenOnly } = snapshot;
     return screenOnly;
+  }
+
+  async serializeHistory(token: number): Promise<SerializedTerminalSnapshot | null> {
+    if (this.inactive()) return null;
+    const since = this.historyMarkContinuity;
+    this.historyMarkContinuity = undefined;
+    // A mirror that lost output since the mark could have moved the cut in a
+    // way the view's pane never did.
+    if (since === undefined || since !== this.continuousSince || !this.flushHeldFeed()) {
+      return null;
+    }
+    const history = asSnapshot(
+      await this.pool.request(this.spec.terminalId, "serialize-history", { historyMark: token })
+    );
+    return history !== null && !this.inactive() && this.continuousSince === since ? history : null;
   }
 
   async serializeScreen(): Promise<SerializedTerminalSnapshot | null> {

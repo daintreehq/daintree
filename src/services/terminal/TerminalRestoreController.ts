@@ -3,7 +3,11 @@ import type { ManagedTerminal } from "./types";
 import { INCREMENTAL_RESTORE_CONFIG } from "./types";
 import { logWarn, logError } from "@/utils/logger";
 import type { TerminalScrollbackRestoreError } from "@shared/types/panel";
-import type { SnapshotContinuation, TerminalGeometry } from "@shared/types/terminal";
+import type {
+  SerializedTerminalSnapshot,
+  SnapshotContinuation,
+  TerminalGeometry,
+} from "@shared/types/terminal";
 import { isUsableTerminalGeometry } from "@shared/types/terminal";
 import { PARSER_GROUND } from "@shared/utils/terminalPartialEscapeTail";
 import { clearStreamOffsets, viewParsedThrough, type StreamRange } from "./streamFence";
@@ -74,6 +78,12 @@ export interface FetchAndRestoreOptions {
    * window still holds live output. False gives the restore up.
    */
   beforeReset?: () => Promise<boolean>;
+  /**
+   * Runs once the snapshot has parsed at its capture grid, before the window
+   * closes (and with it any corrective resize) and before the output held
+   * meanwhile is written.
+   */
+  onParsed?: (snapshot: SerializedTerminalSnapshot) => void;
 }
 
 // Bounds the barrier `settlePendingWrites` waits on. A parser that can't get
@@ -383,7 +393,8 @@ export class TerminalRestoreController {
     id: string,
     serializedState: string,
     captureGeometry?: TerminalGeometry,
-    continuation?: SnapshotContinuation
+    continuation?: SnapshotContinuation,
+    onParsed?: () => void
   ): boolean {
     const managed = this.deps.getInstance(id);
     if (!managed) {
@@ -402,7 +413,8 @@ export class TerminalRestoreController {
           id,
           serializedState,
           captureGeometry,
-          continuation
+          continuation,
+          onParsed
         );
         return true;
       }
@@ -442,6 +454,8 @@ export class TerminalRestoreController {
           const current = this.deps.getInstance(id);
           if (current !== managed || managed.restoreGeneration !== restoreGeneration) return;
 
+          this.runParsedHook(id, onParsed);
+
           // A snapshot keeps no record of the widths its rows were laid out at.
           current.commandLinksDisposable?.markRowsStale();
 
@@ -480,7 +494,8 @@ export class TerminalRestoreController {
     id: string,
     serializedState: string,
     captureGeometry?: TerminalGeometry,
-    continuation?: SnapshotContinuation
+    continuation?: SnapshotContinuation,
+    onParsed?: () => void
   ): Promise<boolean> {
     const managed = this.deps.getInstance(id);
     if (!managed) {
@@ -578,6 +593,7 @@ export class TerminalRestoreController {
           // is fully laid out at the capture grid by now and this reflow sees
           // the whole payload. A superseded generation never reaches here — its
           // successor is mid-replay at its own capture width and owns the grid.
+          if (replayed) this.runParsedHook(id, onParsed);
           // Even part of a snapshot keeps no record of the widths its rows were laid out at.
           if (wrote) managed.commandLinksDisposable?.markRowsStale();
           this.endRestoreWindow(managed, restoreWindow);
@@ -625,7 +641,8 @@ export class TerminalRestoreController {
     id: string,
     serializedState: string | null,
     captureGeometry?: TerminalGeometry,
-    continuation?: SnapshotContinuation
+    continuation?: SnapshotContinuation,
+    onParsed?: () => void
   ): Promise<boolean> {
     // An empty screen still has to land when the source is mid-sequence: the
     // tail is the only record of bytes the pane never saw.
@@ -639,11 +656,21 @@ export class TerminalRestoreController {
         id,
         serializedState,
         captureGeometry,
-        continuation
+        continuation,
+        onParsed
       );
     }
 
-    return this.restoreFromSerialized(id, serializedState, captureGeometry, continuation);
+    return this.restoreFromSerialized(id, serializedState, captureGeometry, continuation, onParsed);
+  }
+
+  private runParsedHook(id: string, onParsed: (() => void) | undefined): void {
+    if (!onParsed) return;
+    try {
+      onParsed();
+    } catch (error) {
+      logWarn(`Parsed-snapshot hook failed for ${id}`, { error });
+    }
   }
 
   /**
@@ -710,7 +737,10 @@ export class TerminalRestoreController {
    * Resolves once the snapshot has parsed and the output held meanwhile has
    * been handed back to xterm, so a restore that follows finds the pane free.
    */
-  async repaintScreen(id: string): Promise<ScreenRepaintOutcome> {
+  async repaintScreen(
+    id: string,
+    onParsed?: (snapshot: SerializedTerminalSnapshot) => void
+  ): Promise<ScreenRepaintOutcome> {
     const managed = this.deps.getInstance(id);
     let scrolledBack = false;
     let held = false;
@@ -732,6 +762,7 @@ export class TerminalRestoreController {
             }
             return true;
           },
+          onParsed,
         },
         true
       );
@@ -811,7 +842,7 @@ export class TerminalRestoreController {
       const fetching = terminalClient.getSerializedState(
         id,
         screenOnly
-          ? { tailRows: 0, viewParsedThrough: parsedThrough }
+          ? { tailRows: 0, markHistory: true, viewParsedThrough: parsedThrough }
           : { viewParsedThrough: parsedThrough }
       );
       // Awaited below; this only keeps a rejection that lands while the barrier
@@ -862,12 +893,14 @@ export class TerminalRestoreController {
 
       // restoreFetchedState will take over the isSerializedRestoreInProgress flag
       const data = snapshot?.data ?? null;
+      const onParsed = options.onParsed;
       const result = await this.restoreFetchedState(
         id,
         // A blank screen as RIS through the ordinary restore, as applyReset does.
         options.authoritative && data === "" ? "\x1bc" : data,
         snapshot ?? undefined,
-        snapshot?.continuation
+        snapshot?.continuation,
+        onParsed && snapshot ? () => onParsed(snapshot) : undefined
       );
       if (!result) {
         // The restore never ran (null state) or failed. When it ran it bumped

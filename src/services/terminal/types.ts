@@ -1,4 +1,5 @@
 import type { TerminalPaddingPaint } from "./terminalPaddingPaint";
+import type { HistoryBackfillJob } from "./TerminalHistoryBackfillController";
 import type { Terminal, IDisposable, IMarker, ILink } from "@xterm/xterm";
 import type { FitAddon } from "@xterm/addon-fit";
 import type { SerializeAddon } from "@xterm/addon-serialize";
@@ -484,6 +485,9 @@ export interface ManagedTerminal {
   // refill lands, so a failed one is retried on the next reveal.
   historyRefillPending?: boolean;
   historyRefill?: Promise<void>;
+  // History rows reserved behind a skip repaint's screen, still to be filled
+  // from the host mirror (#18366).
+  historyBackfill?: HistoryBackfillJob;
   // While the refill replays, typing is held: `isInputLocked` is the
   // effective lock, `inputLockedByUser` the pane's own setting under it.
   historyRefilling?: boolean;

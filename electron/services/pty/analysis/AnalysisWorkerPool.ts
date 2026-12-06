@@ -17,6 +17,7 @@ import type {
   WorkerToHostMessage,
 } from "../analysisWorkerProtocol.js";
 import type { WorkerResourceSnapshot } from "../../../../shared/types/workerGovernance.js";
+import type { SerializeReadOptions } from "../../../../shared/types/terminal.js";
 import type { PowerPolicyLevel } from "../../../../shared/types/powerPolicy.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -174,7 +175,7 @@ export class AnalysisWorkerPool implements AnalysisPoolHost {
   request(
     terminalId: string,
     op: AnalysisRequestOp,
-    tailRows?: number
+    read?: SerializeReadOptions
   ): Promise<AnalysisRequestResult> {
     const slot = this.assignments.get(terminalId);
     if (this.disposed || !slot?.alive || !slot.worker) {
@@ -197,7 +198,9 @@ export class AnalysisWorkerPool implements AnalysisPoolHost {
           terminalId,
           op,
           generation,
-          ...(tailRows !== undefined ? { tailRows } : {}),
+          ...(read?.tailRows !== undefined ? { tailRows: read.tailRows } : {}),
+          ...(read?.markHistory ? { markHistory: true as const } : {}),
+          ...(read?.historyMark !== undefined ? { historyMark: read.historyMark } : {}),
         });
         slot.lastActivityAt = Date.now();
       } catch (error) {

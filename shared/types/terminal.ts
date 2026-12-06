@@ -107,6 +107,30 @@ export interface SerializedTerminalSnapshot extends TerminalGeometry {
    * a caller that needs more than the tail knows to read again in full.
    */
   partial?: true;
+  /**
+   * On a screen read that asked for `markHistory`: the host keeps the rows the
+   * screen left out findable until the view reads them with `historyMark`.
+   */
+  historyMark?: HistoryMark;
+  /**
+   * On a `historyMark` read: how many normal-buffer rows `data` holds. Those
+   * rows are history alone, never a screen, so the payload is not a restore.
+   */
+  historyLines?: number;
+  /** On a `historyMark` read: the oldest row continues a row the host no longer holds. */
+  historyWrapped?: true;
+}
+
+/**
+ * The normal-buffer rows above a screen-only snapshot's first row, held by the
+ * host after the read (#18366).
+ */
+export interface HistoryMark {
+  token: number;
+  /** Rows above the screen when it was read. */
+  lines: number;
+  /** The screen's first row continues the history row above it. */
+  seamWrapped?: true;
 }
 
 /** Options for a live snapshot read that only needs the newest rows. */
@@ -120,6 +144,14 @@ export interface SerializeReadOptions {
    * unparsed, so the host answers the queries there.
    */
   viewParsedThrough?: number | null;
+  /** With `tailRows: 0`: keep the rows above the screen for a `historyMark` read. */
+  markHistory?: true;
+  /**
+   * Read the rows above a marked screen instead of a snapshot. Resolves null
+   * when the host could no longer say exactly which rows those are. Repaints
+   * no view, so it never carries `viewParsedThrough`.
+   */
+  historyMark?: number;
 }
 
 /**

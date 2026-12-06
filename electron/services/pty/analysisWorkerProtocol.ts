@@ -50,7 +50,11 @@ export interface AnalysisChunkFlags {
  * for it.
  */
 export type AnalysisRequestOp =
-  "serialize" | "serialize-screen" | "serialize-persistence" | "final-snapshot";
+  | "serialize"
+  | "serialize-screen"
+  | "serialize-history"
+  | "serialize-persistence"
+  | "final-snapshot";
 
 export type HostToWorkerMessage =
   | ({ type: "create" } & AnalysisCreateSpec)
@@ -114,6 +118,10 @@ export type HostToWorkerMessage =
       generation: number;
       /** `serialize` only: cap the read to this many scrollback rows. */
       tailRows?: number;
+      /** `serialize` with `tailRows: 0` only: mark the rows above the screen. */
+      markHistory?: true;
+      /** `serialize-history` only: the mark whose rows to read. */
+      historyMark?: number;
     };
 
 export interface AnalysisFinalSnapshot {
