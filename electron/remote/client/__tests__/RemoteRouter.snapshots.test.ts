@@ -37,6 +37,24 @@ describe("forwarded snapshot reads", () => {
     ).resolves.toEqual({ ...snapshot, continuation });
   });
 
+  it("keeps a vouched-for continuation cut inside a synchronized-output block (#18363)", async () => {
+    const insideBlock = { ...continuation, synchronizedOutput: true };
+    await expect(
+      forward(CHANNELS.TERMINAL_GET_SERIALIZED_STATE, {
+        ...snapshot,
+        continuation: insideBlock,
+        remoteStreamOffsets: true,
+      })
+    ).resolves.toEqual({ ...snapshot, continuation: insideBlock });
+    await expect(
+      forward(CHANNELS.TERMINAL_GET_SERIALIZED_STATE, {
+        ...snapshot,
+        continuation: { ...continuation, synchronizedOutput: "yes" },
+        remoteStreamOffsets: true,
+      })
+    ).resolves.toEqual(snapshot);
+  });
+
   it("drops the continuation of a snapshot from a host that does not forward stream offsets", async () => {
     // What every host since #12791 answers, whether or not its stream carries offsets.
     await expect(

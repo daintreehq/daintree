@@ -132,6 +132,12 @@ export interface SnapshotContinuation {
    * covers up to. Chunks ending at or before it are already in the snapshot.
    */
   streamOffset?: number;
+  /**
+   * The source was inside a DEC 2026 synchronized-output block, which `data`
+   * cannot represent: the frame it shows is still being drawn, and the block's
+   * end arrives after `streamOffset`.
+   */
+  synchronizedOutput?: true;
 }
 
 /** Upper bound for a plausible terminal grid; guards replay against a corrupt or hostile geometry. */
@@ -177,11 +183,15 @@ export function isValidTerminalGeometry(value: unknown): value is TerminalGeomet
  */
 export function toSnapshotContinuation(value: unknown): SnapshotContinuation | undefined {
   if (typeof value !== "object" || value === null) return undefined;
-  const { pendingEscapeTail, streamOffset } = value as Partial<Record<string, unknown>>;
+  const { pendingEscapeTail, streamOffset, synchronizedOutput } = value as Partial<
+    Record<string, unknown>
+  >;
   if (pendingEscapeTail !== null && typeof pendingEscapeTail !== "string") return undefined;
-  if (streamOffset === undefined) return { pendingEscapeTail };
+  if (synchronizedOutput !== undefined && synchronizedOutput !== true) return undefined;
+  const sync = synchronizedOutput === true ? { synchronizedOutput: true as const } : {};
+  if (streamOffset === undefined) return { pendingEscapeTail, ...sync };
   if (!Number.isSafeInteger(streamOffset) || (streamOffset as number) < 0) return undefined;
-  return { pendingEscapeTail, streamOffset: streamOffset as number };
+  return { pendingEscapeTail, streamOffset: streamOffset as number, ...sync };
 }
 
 /**

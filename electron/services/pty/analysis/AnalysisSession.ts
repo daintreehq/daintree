@@ -49,6 +49,7 @@ import type {
 import type {
   SerializeReadOptions,
   SerializedTerminalSnapshot,
+  SnapshotContinuation,
 } from "../../../../shared/types/terminal.js";
 
 // Mirrors AGENT_OUTPUT_NOTE_MIN_INTERVAL_MS in TerminalProcess: floor between
@@ -456,8 +457,15 @@ export class AnalysisSession {
       // Read in the same drain callback as the serialize, so the tail and the
       // screen describe the same parsed prefix of the stream. A capped read is
       // fenced too: a repaint can start from the screen alone (#18363).
-      return snapshot && { ...snapshot, continuation: { pendingEscapeTail: this.parserTail.tail } };
+      return snapshot && { ...snapshot, continuation: this.readContinuation() };
     });
+  }
+
+  private readContinuation(): SnapshotContinuation {
+    const pendingEscapeTail = this.parserTail.tail;
+    return this.headlessTerminal?.modes.synchronizedOutputMode
+      ? { pendingEscapeTail, synchronizedOutput: true }
+      : { pendingEscapeTail };
   }
 
   /** The visible screen once everything fed has parsed; see `AnalysisBackend.serializeScreen`. */

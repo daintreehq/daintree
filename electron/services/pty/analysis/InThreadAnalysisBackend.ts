@@ -63,6 +63,7 @@ import type { AnalysisChunkFlags } from "../analysisWorkerProtocol.js";
 import type {
   SerializeReadOptions,
   SerializedTerminalSnapshot,
+  SnapshotContinuation,
 } from "../../../../shared/types/terminal.js";
 
 // Floor between agent-output content comparisons (noteAgentOutputActivity).
@@ -486,9 +487,12 @@ export class InThreadAnalysisBackend implements AnalysisBackend {
           tailRows !== undefined
             ? serializeTerminalTail(this.id, terminal, tailRows)
             : serializeTerminal(this.id, terminal);
-        resolve(
-          snapshot && { ...snapshot, continuation: { pendingEscapeTail: this.parserTail.tail } }
-        );
+        const pendingEscapeTail = this.parserTail.tail;
+        // Not in the snapshot: the frame is mid-draw until the block ends.
+        const continuation: SnapshotContinuation = headless.modes.synchronizedOutputMode
+          ? { pendingEscapeTail, synchronizedOutput: true }
+          : { pendingEscapeTail };
+        resolve(snapshot && { ...snapshot, continuation });
       });
     });
   }

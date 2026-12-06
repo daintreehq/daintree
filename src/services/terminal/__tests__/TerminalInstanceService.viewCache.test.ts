@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ManagedTerminal } from "../types";
+import type { ScreenRepaintOutcome } from "../TerminalRestoreController";
 import type { ProjectViewLifecyclePhase } from "@/lib/viewCacheState";
 import { TerminalRefreshTier } from "@/types";
 
@@ -108,6 +109,13 @@ type ViewCacheTestService = {
   noteHiddenOutputSkipped: (id: string) => void;
   restoreController: {
     fetchAndRestore: (id: string, options?: { authoritative?: boolean }) => Promise<boolean>;
+    repaintScreen: (id: string) => Promise<ScreenRepaintOutcome>;
+  };
+  historyRelease: {
+    refillBehindScreen: (
+      id: string,
+      restore: (ready: () => Promise<boolean>) => Promise<boolean>
+    ) => Promise<boolean>;
   };
   dispose: () => void;
 };
@@ -588,8 +596,17 @@ describe("TerminalInstanceService built inside a cached or hidden view (#14267)"
 });
 
 describe("TerminalInstanceService repaint after a hidden-view skip (#16497)", () => {
+  type Pass = "screen" | "history";
   let service: ViewCacheTestService;
-  let restores: Array<{ id: string; settle: (ok: boolean) => void }>;
+  // A screen pass settles true for a screen that held the whole buffer,
+  // "history-owed" for one with history behind it, false for a failure.
+  let restores: Array<{
+    id: string;
+    pass: Pass;
+    settle: (ok: boolean | "history-owed") => void;
+    restore?: (ready: () => Promise<boolean>) => Promise<boolean>;
+  }>;
+  const passes = () => restores.map((r) => `${r.pass}:${r.id}`);
 
   async function settleMicrotasks(): Promise<void> {
     for (let i = 0; i < 10; i++) await Promise.resolve();
@@ -608,12 +625,23 @@ describe("TerminalInstanceService repaint after a hidden-view skip (#16497)", ()
     restores = [];
     // Each restore stays open until the test settles it, so the order and
     // overlap of restores is observable.
-    vi.spyOn(service.restoreController, "fetchAndRestore").mockImplementation(
+    vi.spyOn(service.restoreController, "repaintScreen").mockImplementation(
       (id: string) =>
-        new Promise<boolean>((resolve) => {
-          restores.push({ id, settle: resolve });
+        new Promise<ScreenRepaintOutcome>((resolve) => {
+          restores.push({
+            id,
+            pass: "screen",
+            settle: (ok) => resolve(ok === true ? "complete" : ok === false ? "failed" : ok),
+          });
         })
     );
+    vi.spyOn(service.historyRelease, "refillBehindScreen").mockImplementation(
+      (id: string, restore: (ready: () => Promise<boolean>) => Promise<boolean>) =>
+        new Promise<boolean>((resolve) => {
+          restores.push({ id, pass: "history", settle: (ok) => resolve(ok === true), restore });
+        })
+    );
+    vi.spyOn(service.restoreController, "fetchAndRestore").mockResolvedValue(true);
   });
 
   afterEach(() => {
@@ -623,14 +651,130 @@ describe("TerminalInstanceService repaint after a hidden-view skip (#16497)", ()
     service.dispose();
   });
 
-  it("asks for an authoritative restore", async () => {
+  it("repaints the screen, then restores the history behind it authoritatively (#18363)", async () => {
     service.instances.set("a", makeManaged());
     service.noteHiddenOutputSkipped("a");
     await settleMicrotasks();
+    expect(passes()).toEqual(["screen:a"]);
+    expect(service.restoreController.fetchAndRestore).not.toHaveBeenCalled();
 
+    restores[0]!.settle("history-owed");
+    await settleMicrotasks();
+    expect(passes()).toEqual(["screen:a", "history:a"]);
+    const ready = vi.fn(async () => true);
+    await restores[1]!.restore!(ready);
     expect(service.restoreController.fetchAndRestore).toHaveBeenCalledWith("a", {
       authoritative: true,
+      beforeReset: ready,
     });
+
+    restores[1]!.settle(true);
+    await settleMicrotasks();
+    emit("revealed");
+    await settleMicrotasks();
+    expect(passes()).toEqual(["screen:a", "history:a"]);
+  });
+
+  it("owes no history when the screen held the whole buffer", async () => {
+    service.instances.set("a", makeManaged());
+    service.noteHiddenOutputSkipped("a");
+    await settleMicrotasks();
+    restores[0]!.settle(true);
+    await settleMicrotasks();
+
+    expect(passes()).toEqual(["screen:a"]);
+  });
+
+  it("paints every marked pane's screen, visible ones first, before any history", async () => {
+    service.instances.set("a", makeManaged({ isVisible: false }));
+    service.instances.set("b", makeManaged({ isVisible: true }));
+    service.instances.set("c", makeManaged({ isVisible: true }));
+    emit("cached");
+    for (const id of ["a", "b", "c"]) service.noteHiddenOutputSkipped(id);
+
+    emit("active");
+    await settleMicrotasks();
+    for (let i = 0; i < 3; i++) {
+      restores.at(-1)!.settle("history-owed");
+      await settleMicrotasks();
+    }
+    expect(passes()).toEqual(["screen:b", "screen:c", "screen:a", "history:b"]);
+
+    restores.at(-1)!.settle(true);
+    await settleMicrotasks();
+    restores.at(-1)!.settle(true);
+    await settleMicrotasks();
+    expect(passes()).toEqual([
+      "screen:b",
+      "screen:c",
+      "screen:a",
+      "history:b",
+      "history:c",
+      "history:a",
+    ]);
+  });
+
+  it("restores a scrolled-back reader's history directly, keeping their place", async () => {
+    service.instances.set("a", makeManaged({ isUserScrolledBack: true }));
+    service.noteHiddenOutputSkipped("a");
+    await settleMicrotasks();
+
+    expect(passes()).toEqual(["history:a"]);
+    expect(service.restoreController.repaintScreen).not.toHaveBeenCalled();
+  });
+
+  it("retries a failed history together with its screen", async () => {
+    vi.useFakeTimers();
+    service.instances.set("a", makeManaged());
+    service.noteHiddenOutputSkipped("a");
+    await settleMicrotasks();
+    restores[0]!.settle("history-owed");
+    await settleMicrotasks();
+    restores[1]!.settle(false);
+    await settleMicrotasks();
+    expect(passes()).toEqual(["screen:a", "history:a"]);
+
+    vi.advanceTimersByTime(1000);
+    await settleMicrotasks();
+    expect(passes()).toEqual(["screen:a", "history:a", "screen:a"]);
+  });
+
+  it("leaves a history the view was cached before for its next activation", async () => {
+    service.instances.set("a", makeManaged());
+    service.instances.set("b", makeManaged());
+    emit("cached");
+    service.noteHiddenOutputSkipped("a");
+    service.noteHiddenOutputSkipped("b");
+    emit("active");
+    await settleMicrotasks();
+    restores.at(-1)!.settle("history-owed");
+    await settleMicrotasks();
+    restores.at(-1)!.settle("history-owed");
+    await settleMicrotasks();
+    expect(passes()).toEqual(["screen:a", "screen:b", "history:a"]);
+
+    emit("cached");
+    restores.at(-1)!.settle(true);
+    await settleMicrotasks();
+    expect(passes()).toEqual(["screen:a", "screen:b", "history:a"]);
+
+    emit("active");
+    await settleMicrotasks();
+    expect(passes()).toEqual(["screen:a", "screen:b", "history:a", "screen:b"]);
+  });
+
+  it("repaints a pane whole again when it skips more output during its history", async () => {
+    service.instances.set("a", makeManaged());
+    service.noteHiddenOutputSkipped("a");
+    await settleMicrotasks();
+    restores[0]!.settle("history-owed");
+    await settleMicrotasks();
+
+    service.noteHiddenOutputSkipped("a");
+    restores[1]!.settle(true);
+    await settleMicrotasks();
+
+    expect(passes()).toEqual(["screen:a", "history:a", "screen:a"]);
   });
 
   it("keeps a failed repaint's obligation and retries it a bounded number of times", async () => {

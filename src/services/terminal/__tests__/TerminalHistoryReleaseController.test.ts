@@ -342,6 +342,78 @@ describe("TerminalHistoryReleaseController (#14220)", () => {
     expect(managed.isInputLocked).toBe(false);
   });
 
+  describe("history behind a skip repaint's screen (#18363)", () => {
+    it("reads first, then holds painting on the screen while typing stays live", async () => {
+      const managed = makeManaged({ isOpened: true, isVisible: true });
+      instances.set("t1", managed);
+      const events: string[] = [];
+      const restore = vi.fn(async (ready: () => Promise<boolean>) => {
+        events.push("read");
+        expect(await ready()).toBe(true);
+        events.push(`reset locked=${managed.isInputLocked === true}`);
+        return true;
+      });
+
+      const pending = controller.refillBehindScreen("t1", restore);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(events).toEqual(["read"]);
+      expect(renderSuspension.suspendXtermRender).not.toHaveBeenCalled();
+
+      await vi.advanceTimersByTimeAsync(32);
+      await expect(pending).resolves.toBe(true);
+      expect(events).toEqual(["read", "reset locked=false"]);
+      const [, owner] = renderSuspension.suspendXtermRender.mock.calls[0] as unknown[];
+      expect(owner).not.toBe("history-refill");
+      expect(renderSuspension.resumeXtermRender).toHaveBeenCalledExactlyOnceWith(
+        managed.terminal,
+        owner
+      );
+      expect(managed.historyRefilling).toBeFalsy();
+    });
+
+    it("stops waiting for frames a window no longer draws", async () => {
+      vi.stubGlobal("requestAnimationFrame", () => 0);
+      const managed = makeManaged({ isOpened: true, isVisible: true });
+      instances.set("t1", managed);
+      let readyAt: number | undefined;
+      const start = Date.now();
+      const pending = controller.refillBehindScreen("t1", async (ready) => {
+        await ready();
+        readyAt = Date.now() - start;
+        return true;
+      });
+
+      await vi.advanceTimersByTimeAsync(250);
+      await expect(pending).resolves.toBe(true);
+      expect(readyAt).toBeGreaterThanOrEqual(200);
+      expect(readyAt).toBeLessThan(250);
+    });
+
+    it("holds nothing when the read fails before the reset", async () => {
+      instances.set("t1", makeManaged({ isOpened: true }));
+
+      await expect(controller.refillBehindScreen("t1", async () => false)).resolves.toBe(false);
+      expect(renderSuspension.suspendXtermRender).not.toHaveBeenCalled();
+      expect(renderSuspension.resumeXtermRender).not.toHaveBeenCalled();
+    });
+
+    it("declines the reset for a pane replaced while its frames were drawn", async () => {
+      instances.set("t1", makeManaged({ isOpened: true, isVisible: true }));
+      let wasReady: boolean | undefined;
+      const pending = controller.refillBehindScreen("t1", async (ready) => {
+        const replacement = makeManaged({ isOpened: true });
+        instances.set("t1", replacement);
+        wasReady = await ready();
+        return wasReady;
+      });
+
+      await vi.advanceTimersByTimeAsync(32);
+      await expect(pending).resolves.toBe(false);
+      expect(wasReady).toBe(false);
+      expect(renderSuspension.suspendXtermRender).not.toHaveBeenCalled();
+    });
+  });
+
   it("retries a failed refill on the next reveal", async () => {
     const managed = releaseHidden("t1");
     fetchAndRestore.mockResolvedValueOnce(false);

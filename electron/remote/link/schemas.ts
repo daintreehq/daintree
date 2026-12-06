@@ -334,6 +334,7 @@ const TerminalResetSchema = z.object({
         .object({
           pendingEscapeTail: z.string().nullable(),
           streamOffset: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER).optional(),
+          synchronizedOutput: z.literal(true).optional(),
         })
         .optional()
         .catch(undefined),
