@@ -74,6 +74,8 @@ const E2E_TERMINAL_GLOBALS = [
   "__daintreeGetTerminalWebGLState",
   "__daintreePromoteTerminalToAgentForE2E",
   "__daintreeGetTerminalForE2E",
+  "__daintreeCreateOracleTerminalForE2E",
+  "__daintreeGetTerminalRepaintStateForE2E",
 ] as const;
 
 function windowProp(name: string): unknown {

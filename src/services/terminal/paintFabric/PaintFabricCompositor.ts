@@ -788,6 +788,10 @@ export class PaintFabricCompositor implements TerminalPaintPlane {
     return this.plane(id).getWebGLStateForE2E(id);
   }
 
+  getHiddenRepaintStateForE2E(id: string): { pending: boolean; running: boolean } {
+    return this.plane(id).getHiddenRepaintStateForE2E(id);
+  }
+
   triggerTerminalLinkForE2E(id: string, url: string, event?: MouseEvent): void {
     this.plane(id).triggerTerminalLinkForE2E(id, url, event);
   }
