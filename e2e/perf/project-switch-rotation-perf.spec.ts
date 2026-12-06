@@ -1182,7 +1182,11 @@ skipRevealDescribe("Resilience: skipped-terminal reveal (screen first vs full hi
   let metricsPath: string;
 
   test.beforeAll(async () => {
-    if (process.platform === "win32") test.skip(true, "ConPTY re-renders the fixture's output");
+    if (process.platform === "win32") {
+      const reason = "ConPTY re-renders the fixture's output";
+      test.info().annotations.push({ type: "platform-skip", description: reason });
+      test.skip(true, reason);
+    }
     subjectRepo = createFixtureRepo({ name: "skip-subject" });
     otherRepo = createFixtureRepo({ name: "skip-other" });
     metricsDir = mkdtempSync(path.join(tmpdir(), "daintree-e2e-skip-reveal-"));
