@@ -99,14 +99,18 @@ function group(targets: string[]): Map<string, Group> {
   if (heads.size > 1) {
     throw new Error(`these runs come from different builds: ${[...heads].join(", ")}`);
   }
-  // ...and one delivery: the #18365 rollback on the same build is a treatment,
-  // never noise. Results from before the switch existed ran today's delivery.
+  // ...and one delivery: the #18365 and #18369 rollbacks on the same build are
+  // treatments, never noise. Results from before a switch existed ran the
+  // delivery it rolls back to.
   const rollbacks = new Set(
-    loaded.map(({ result }) => result.config.plainDeliveryRollback !== false)
+    loaded.map(
+      ({ result }) =>
+        `plain:${result.config.plainDeliveryRollback !== false} agent:${result.config.agentDeliveryRollback !== false}`
+    )
   );
   if (rollbacks.size > 1) {
     throw new Error(
-      "these runs mix the plain-delivery rollback with the default; compare them as --before and --after"
+      "these runs mix a delivery rollback with the default; compare them as --before and --after"
     );
   }
   return groups;

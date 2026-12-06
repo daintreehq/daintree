@@ -256,8 +256,14 @@ export class RevealFixture {
   /**
    * Start the fixture in the subject pane, which must be showing its shell.
    * Resolves once the subject has parsed the fixture's first output.
+   * `programName` names the script node runs, so a name the process detector
+   * knows (`claude`) makes the pane a detected agent.
    */
-  static async launch(page: Page, panelId: string): Promise<RevealFixture> {
+  static async launch(
+    page: Page,
+    panelId: string,
+    options: { programName?: string } = {}
+  ): Promise<RevealFixture> {
     const dir = mkdtempSync(path.join(tmpdir(), `${E2E_TEMP_PREFIX}reveal-`));
     recordTempDir(dir);
     const config: RevealFixtureConfig = {
@@ -265,7 +271,7 @@ export class RevealFixture {
       markerOsc: REVEAL_MARKER_OSC,
       files: { control: CONTROL_FILE, events: EVENTS_FILE, output: OUTPUT_FILE, stdin: STDIN_FILE },
     };
-    const program = path.join(dir, "reveal-fixture.cjs");
+    const program = path.join(dir, `${options.programName ?? "reveal-fixture"}.cjs`);
     writeFileSync(
       program,
       `(${revealFixtureProgram.toString()})(${JSON.stringify(config)}, require("fs"), require("path"), require("child_process"));\n`

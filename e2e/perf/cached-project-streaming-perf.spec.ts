@@ -106,7 +106,9 @@ import {
 //   CACHED_VIEW_WORKLOAD         agent (default) or plain: the same TUI stream from
 //                                a program run in a shell, never detected as an agent
 //   DAINTREE_CACHED_VIEW_PLAIN_DELIVERY=1  forwarded to the app: the rollback that
-//                                feeds plain terminals' cached views again (#18365)
+//                                feeds plain terminals' and agents' cached views again (#18365)
+//   DAINTREE_CACHED_VIEW_AGENT_DELIVERY=1  forwarded to the app: the rollback that
+//                                feeds only agents' cached views again (#18369)
 //   CACHED_VIEW_HEADED=1         show the window (default: background window)
 //   CACHED_VIEW_LABEL / CACHED_VIEW_OUTPUT_DIR
 //
@@ -128,6 +130,7 @@ if (SOAK_MINUTES > 0 && SOAK_MINUTES < 30) {
 const EXPECT_INGRESS = process.env.CACHED_VIEW_EXPECT_INGRESS !== "0";
 const WORKLOAD = parseWorkload(process.env.CACHED_VIEW_WORKLOAD);
 const PLAIN_DELIVERY_ROLLBACK = process.env.DAINTREE_CACHED_VIEW_PLAIN_DELIVERY === "1";
+const AGENT_DELIVERY_ROLLBACK = process.env.DAINTREE_CACHED_VIEW_AGENT_DELIVERY === "1";
 const HEADED = process.env.CACHED_VIEW_HEADED === "1";
 const LABEL = process.env.CACHED_VIEW_LABEL ?? "run";
 const OUTPUT_DIR =
@@ -382,6 +385,113 @@ async function disposeMainProbe(app: ElectronApplication): Promise<void> {
   await app.evaluate(() => (globalThis as any).__cachedViewBench?.dispose()).catch(() => {});
 }
 
+// ── Agent-state parity ───────────────────────────────────
+
+/** A WORK or IDLE token the harness wrote to an agent, on the wall clock. */
+interface StateToken {
+  terminalId: string;
+  token: "work" | "idle";
+  at: number;
+}
+
+/** An `agent:state-changed` the host emitted, as Main pushed it, on the wall clock. */
+interface StateTransition {
+  terminalId: string;
+  state: string;
+  previousState: string | null;
+  trigger: string | null;
+  at: number;
+}
+
+let stateTokens: StateToken[] = [];
+
+async function writeStateToken(page: Page, id: string, token: StateToken["token"]): Promise<void> {
+  stateTokens.push({ terminalId: id, token, at: Date.now() });
+  await page.evaluate(([id, data]) => (window as any).electron.terminal.write(id, data), [
+    id,
+    token === "work" ? WORK_TOKEN : IDLE_TOKEN,
+  ] as const);
+}
+
+/**
+ * Records every agent-state change Main pushes, for the whole run. It wraps
+ * the WebContents prototype's `send` before any per-view patch takes its
+ * original, so it sees the push to every view, and keeps one entry per event.
+ */
+async function installStateRecorder(app: ElectronApplication): Promise<void> {
+  await app.evaluate(({ webContents }, channel) => {
+    const g = globalThis as any;
+    if (g.__cachedViewStates) return;
+    const sample = webContents.getAllWebContents()[0];
+    if (!sample) throw new Error("no webContents to record agent states through");
+    const proto = Object.getPrototypeOf(sample);
+    const original = proto.send;
+    const seen = new Set<string>();
+    const transitions: unknown[] = [];
+    proto.send = function (sent: string, ...args: any[]) {
+      const envelope = args[0];
+      if (sent === channel && envelope?.name === "agent:state-changed") {
+        const p = envelope.payload ?? {};
+        const key = `${p.terminalId}|${p.previousState}|${p.state}|${p.timestamp}`;
+        if (!seen.has(key)) {
+          seen.add(key);
+          transitions.push({
+            terminalId: p.terminalId,
+            state: p.state,
+            previousState: p.previousState ?? null,
+            trigger: p.trigger ?? null,
+            at: Date.now(),
+          });
+        }
+      }
+      return original.apply(this, [sent, ...args]);
+    };
+    g.__cachedViewStates = { transitions };
+  }, "events:push");
+}
+
+async function readStateRecorder(app: ElectronApplication): Promise<StateTransition[]> {
+  return app.evaluate(() => (globalThis as any).__cachedViewStates?.transitions ?? []);
+}
+
+/**
+ * What the host made of the agents' state, to hold against the other arm: the
+ * order of states each agent went through, how many changes fell inside the
+ * measurement windows, and how long after each WORK and IDLE token the agent's
+ * next change came.
+ */
+function stateParity(
+  transitions: readonly StateTransition[],
+  tokens: readonly StateToken[],
+  agentIds: ReadonlySet<string>,
+  windows: { from: number; to: number }
+) {
+  const ours = transitions.filter((t) => agentIds.has(t.terminalId));
+  const byTerminal = new Map<string, StateTransition[]>();
+  for (const t of ours) byTerminal.set(t.terminalId, [...(byTerminal.get(t.terminalId) ?? []), t]);
+  const sequences: Record<string, number> = {};
+  for (const id of agentIds) {
+    const key = (byTerminal.get(id) ?? []).map((t) => t.state).join(">") || "(none)";
+    sequences[key] = (sequences[key] ?? 0) + 1;
+  }
+  const after = (token: StateToken["token"]) =>
+    latencySummary(
+      tokens
+        .filter((t) => t.token === token && agentIds.has(t.terminalId))
+        .map((t) => {
+          const next = (byTerminal.get(t.terminalId) ?? []).find((s) => s.at >= t.at);
+          return next ? next.at - t.at : Number.NaN;
+        })
+    );
+  return {
+    agents: agentIds.size,
+    sequences,
+    transitionsInWindows: ours.filter((t) => t.at >= windows.from && t.at <= windows.to).length,
+    afterWorkMs: after("work"),
+    afterIdleMs: after("idle"),
+  };
+}
+
 // ── Processes ────────────────────────────────────────────
 
 interface Census {
@@ -526,12 +636,7 @@ async function setupSlots(ctx: AppContext, fixtures: Fixture[], stopDir: string)
     const probePanelId = (await getGridPanelIds(page)).filter((id) => !before.has(id)).at(-1)!;
     await waitForTerminalReady(page, page.locator(`[data-panel-id="${probePanelId}"]`), T_LONG);
     const agentIds = session.launched.slice(0, AGENTS);
-    for (const id of agentIds) {
-      await page.evaluate(([id, data]) => (window as any).electron.terminal.write(id, data), [
-        id,
-        WORK_TOKEN,
-      ] as const);
-    }
+    for (const id of agentIds) await writeStateToken(page, id, "work");
     if (WORKLOAD === "plain") {
       await expect
         .poll(() => agentIds.every((id) => (readProgress(stopDir, id) ?? 0) > 0), {
@@ -575,8 +680,8 @@ async function setupSlots(ctx: AppContext, fixtures: Fixture[], stopDir: string)
 }
 
 /**
- * Frames a plain program has printed, from its own progress file: evidence
- * it kept streaming that does not depend on what any view received.
+ * Frames a program or fake agent has printed, from its own progress file:
+ * evidence it kept streaming that does not depend on what any view received.
  */
 function readProgress(stopDir: string, id: string): number | null {
   try {
@@ -1016,12 +1121,7 @@ async function runSoak(ctx: AppContext, slots: Slot[]) {
 /** Stops every agent, then reveals each one and compares its last visible line. */
 async function runSmoke(ctx: AppContext, slots: Slot[], stopDir: string) {
   for (const s of slots) {
-    for (const id of s.agentIds) {
-      await s.page.evaluate(([id, data]) => (window as any).electron.terminal.write(id, data), [
-        id,
-        IDLE_TOKEN,
-      ] as const);
-    }
+    for (const id of s.agentIds) await writeStateToken(s.page, id, "idle");
   }
   const records = new Map<string, TuiStopRecord>();
   await expect
@@ -1169,8 +1269,11 @@ async function runTier(tier: RateTier): Promise<void> {
         DAINTREE_PERF_METRICS_FILE: metricsPath,
         DAINTREE_E2E_SYSTEM_AVAILABLE_MEMORY_MB: "40000",
         DAINTREE_CACHED_VIEW_PLAIN_DELIVERY: PLAIN_DELIVERY_ROLLBACK ? "1" : "0",
+        DAINTREE_CACHED_VIEW_AGENT_DELIVERY: AGENT_DELIVERY_ROLLBACK ? "1" : "0",
       },
     });
+    stateTokens = [];
+    await installStateRecorder(ctx.app);
     const slots = await setupSlots(ctx, fixtures, stopDir);
     await sleep(SETTLE_MS);
     await assertTopology(ctx.app, slots, "settled");
@@ -1191,9 +1294,11 @@ async function runTier(tier: RateTier): Promise<void> {
     );
 
     const evidence = [];
+    const windowSpan = { from: Date.now(), to: 0 };
     for (let i = 0; i < WINDOWS; i++) {
       evidence.push(await measureWindow(ctx, slots, cdps, sampler, i, stopDir));
     }
+    windowSpan.to = Date.now();
     const soak = SOAK_MINUTES > 0 ? await runSoak(ctx, slots) : null;
 
     for (const cdp of cdps.values()) await cdp.detach().catch(() => {});
@@ -1206,6 +1311,12 @@ async function runTier(tier: RateTier): Promise<void> {
     const switches =
       SWITCH_REPS > 0 || COLD_SWITCHES > 0 ? await runSwitches(ctx, slots, metricsPath) : null;
     const { records, smoke } = await runSmoke(ctx, slots, stopDir);
+    const agentStates = stateParity(
+      await readStateRecorder(ctx.app),
+      stateTokens,
+      new Set(slots.flatMap((s) => s.agentIds)),
+      windowSpan
+    );
 
     const versions = await ctx.app.evaluate(() => ({
       electron: process.versions.electron,
@@ -1232,7 +1343,7 @@ async function runTier(tier: RateTier): Promise<void> {
       cachedRelayNone: evidence.every((e) =>
         slots.slice(1).every((s) => (e.relayBySlot[s.slot] ?? 0) === 0)
       ),
-      cachedProducersStreamed: WORKLOAD === "plain" ? cachedHalves.every(produced) : null,
+      cachedProducersStreamed: cachedHalves.every(produced),
       smokeOk: smoke.every((r) => r.ok),
       warmSwitchesWarm: (switches?.samples ?? [])
         .filter((s) => s.kind === "warm")
@@ -1293,6 +1404,7 @@ async function runTier(tier: RateTier): Promise<void> {
         expectIngress: EXPECT_INGRESS,
         workload: WORKLOAD,
         plainDeliveryRollback: PLAIN_DELIVERY_ROLLBACK,
+        agentDeliveryRollback: AGENT_DELIVERY_ROLLBACK,
       },
       topology: {
         mainPid: ctx.app.process().pid,
@@ -1318,6 +1430,7 @@ async function runTier(tier: RateTier): Promise<void> {
       soak,
       stopRecords: records,
       smoke,
+      agentStates,
       integrity,
       valid,
     };
