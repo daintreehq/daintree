@@ -441,7 +441,8 @@ export function ProcessesDialog({
   const [focusInTable, setFocusInTable] = useState(false);
   const [heldOrder, setHeldOrder] = useState<HeldOrder | null>(null);
   const [killError, setKillError] = useState<string | null>(null);
-  const [killNote, setKillNote] = useState<string | null>(null);
+  // What a kill saw, kept while any process it named is still listed.
+  const [killNote, setKillNote] = useState<{ text: string; keys: string[] } | null>(null);
   // Killed rows stay hidden until the next read stops listing them: the kill
   // lands before the census notices. Keyed by PTY generation, so a pane that
   // restarts on exit reappears as the new process it is.
@@ -460,7 +461,10 @@ export function ProcessesDialog({
   const bodyRef = useRef<HTMLDivElement>(null);
   // Where the confirm hands focus back: the row's own Kill, or after a kill
   // the neighbouring rows' Kill buttons, in preference order.
-  const focusPlanRef = useRef<{ ids: string[] } | null>(null);
+  const focusPlanRef = useRef<{ ids: string[]; avoid?: string } | null>(null);
+  // A kill that found processes exiting leaves its row, and its Kill, until the
+  // refresh redraws it without one: focus goes to the plan, not back to it.
+  const [closedFocusToPlan, setClosedFocusToPlan] = useState(false);
 
   useEffect(() => {
     openGenerationRef.current += 1;
@@ -537,6 +541,9 @@ export function ProcessesDialog({
               const kept = [...prev].filter((key) => listedClosed.has(key));
               return kept.length === prev.size ? prev : new Set(kept);
             });
+            setKillNote((note) =>
+              note && !note.keys.some((key) => listedClosed.has(key)) ? null : note
+            );
           }
         } else {
           setReadFailed(true);
@@ -640,6 +647,7 @@ export function ProcessesDialog({
     killRequestRef.current += 1;
     setKillTarget(null);
     focusPlanRef.current = { ids: [`${CLOSED_KILL_PREFIX}${group.key}`] };
+    setClosedFocusToPlan(false);
     setClosedKillTarget(group);
   };
 
@@ -661,8 +669,12 @@ export function ProcessesDialog({
           // The counts don't say which rows are exiting; the refresh below
           // shows them as such, without this row's Kill, and drops the ones
           // that ended. Focus goes where it would after a full kill.
-          focusPlanRef.current = { ids: neighbours };
-          setKillNote(`From '${group.title}': ${exiting}`);
+          focusPlanRef.current = { ids: neighbours, avoid: `${CLOSED_KILL_PREFIX}${group.key}` };
+          setClosedFocusToPlan(true);
+          setKillNote({
+            text: `From '${group.title}': ${exiting}`,
+            keys: targets.map(closedProcessKey),
+          });
         } else if (shortfall === null) {
           focusPlanRef.current = { ids: neighbours };
           setEndedClosedKeys((prev) => {
@@ -701,10 +713,10 @@ export function ProcessesDialog({
       const button = dialog.querySelector<HTMLElement>(`[data-process-kill="${CSS.escape(id)}"]`);
       if (button) return button;
     }
-    return (
-      dialog.querySelector<HTMLElement>("[data-process-kill]") ??
-      dialog.querySelector<HTMLElement>('button[aria-label="Close dialog"]')
+    const anyKill = [...dialog.querySelectorAll<HTMLElement>("[data-process-kill]")].find(
+      (button) => button.dataset.processKill !== plan?.avoid
     );
+    return anyKill ?? dialog.querySelector<HTMLElement>('button[aria-label="Close dialog"]');
   };
 
   const unaccounted =
@@ -1087,7 +1099,7 @@ export function ProcessesDialog({
             )}
             {killNote && (
               <Callout severity="info" size="compact" role="status">
-                {killNote}
+                {killNote.text}
               </Callout>
             )}
             {readFailed && (
@@ -1302,6 +1314,7 @@ export function ProcessesDialog({
       <ConfirmDialog
         isOpen={isOpen && canKill && closedTarget !== null}
         restoreFocusTo={resolveConfirmFocus}
+        preferRestoreFocusTo={closedFocusToPlan}
         onClose={() => setClosedKillTarget(null)}
         variant="destructive"
         title={`Kill ${pluralize(closedTargetCount, "process", "processes")} from '${

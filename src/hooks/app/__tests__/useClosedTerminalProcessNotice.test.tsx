@@ -78,7 +78,10 @@ function snapshotWith(processes: ProcessInventoryClosedProcess[]): ProcessInvent
     plugins: [],
     complete: true,
     samplesAvailable: true,
-    sampledAt: 1,
+    // Each poll reads a newer host census, as a live host's would be.
+    get sampledAt() {
+      return Date.now();
+    },
   };
 }
 
@@ -255,6 +258,24 @@ describe("useClosedTerminalProcessNotice (#13174)", () => {
       await poll();
 
       expect(notifyMock).not.toHaveBeenCalled();
+    });
+
+    it("never counts a re-read of the same host reading as a second sighting", async () => {
+      getSnapshotMock.mockResolvedValue(snapshotWith([]));
+      renderHook(() => useClosedTerminalProcessNotice(() => {}));
+      await settle();
+
+      const frozen = { ...snapshotWith([exiting(14246, STUCK_EXITING_NOTICE_KB * 2)]) };
+      getSnapshotMock.mockResolvedValue(frozen);
+      await poll();
+      await poll();
+      expect(notifyMock).not.toHaveBeenCalled();
+
+      getSnapshotMock.mockResolvedValue(
+        snapshotWith([exiting(14246, STUCK_EXITING_NOTICE_KB * 2)])
+      );
+      await poll();
+      expect(notifyMock).toHaveBeenCalledTimes(1);
     });
 
     it("announces a heavy process that stops running and stays stuck exiting", async () => {

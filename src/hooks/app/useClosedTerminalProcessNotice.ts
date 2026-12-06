@@ -28,21 +28,19 @@ function stateKey(process: ProcessInventoryClosedProcess): string {
 /**
  * The processes the notice speaks for: everything still running, and the ones
  * stuck exiting while they hold enough memory to matter. A process counts as
- * stuck only once the previous reading also saw it exiting, so one caught for
- * an instant on its way out never raises a notice.
+ * stuck only once two host readings apart have seen it exiting, so one caught
+ * for an instant on its way out never raises a notice.
  */
 function noticeable(
   processes: readonly ProcessInventoryClosedProcess[],
-  previous: ReadonlySet<string>
+  isStuck: (process: ProcessInventoryClosedProcess) => boolean
 ): {
   running: ProcessInventoryClosedProcess[];
   exiting: ProcessInventoryClosedProcess[];
   keys: string[];
 } {
   const running = processes.filter((process) => process.exiting !== true);
-  const stuck = processes.filter(
-    (process) => process.exiting === true && previous.has(stateKey(process))
-  );
+  const stuck = processes.filter((process) => process.exiting === true && isStuck(process));
   const exiting = (sumMemory(stuck) ?? 0) >= STUCK_EXITING_NOTICE_KB ? stuck : [];
   return { running, exiting, keys: [...running, ...exiting].map(stateKey) };
 }
@@ -97,8 +95,10 @@ export function useClosedTerminalProcessNotice(onView: () => void): void {
   useEffect(() => {
     let cancelled = false;
     let inFlight = false;
-    // Every process in the last complete reading, by identity and state.
-    let listed: Set<string> | null = null;
+    // Whether a complete reading has set the baseline yet.
+    let baselined = false;
+    // When (by the host's census time) each listed process was first seen exiting.
+    let exitingSince = new Map<string, number>();
     // What the notice already spoke for (or what the baseline held), so a
     // group that dips under the memory threshold and back isn't news again,
     // and a dismissed notice stays dismissed.
@@ -170,26 +170,39 @@ export function useClosedTerminalProcessNotice(onView: () => void): void {
             if (!snapshot.complete || !snapshot.samplesAvailable) return;
             const processes = snapshot.closedTerminalProcesses;
             const all = new Set(processes.map(stateKey));
-            const previous = listed;
-            listed = all;
-            if (previous === null) {
+            const since = new Map<string, number>();
+            for (const process of processes) {
+              if (process.exiting !== true) continue;
+              const key = stateKey(process);
+              since.set(key, exitingSince.get(key) ?? snapshot.sampledAt);
+            }
+            exitingSince = since;
+            if (!baselined) {
+              baselined = true;
               noticed = all;
               return;
             }
-            const { running, exiting, keys } = noticeable(processes, previous);
+            // A re-read of the same host reading isn't a second observation.
+            const { running, exiting, keys } = noticeable(
+              processes,
+              (process) => (since.get(stateKey(process)) ?? Infinity) < snapshot.sampledAt
+            );
             // Identities are pid + start time, so one that left never returns,
             // and a process only ever moves from running to exiting: what is
             // listed now bounds what the dedup needs to remember.
             const fresh = keys.some((key) => !noticed.has(key));
             noticed = new Set([...noticed].filter((key) => all.has(key)).concat(keys));
             const current = new Set(keys);
-            const shrank = [...shown].some((key) => !current.has(key)) && noticeStanding();
+            const changed =
+              ([...shown].some((key) => !current.has(key)) ||
+                keys.some((key) => !shown.has(key))) &&
+              noticeStanding();
             if (keys.length === 0) {
               clearNotice();
               shown = current;
               return;
             }
-            if (fresh || shrank) {
+            if (fresh || changed) {
               announce(running, exiting);
               shown = current;
             }

@@ -974,11 +974,17 @@ export class TerminalLineageLedger {
   private scheduleIdentification(): void {
     const orphanChecks: number[] = [];
     const recheck: number[] = [];
+    // Only PIDs already detached when the probe went out may adopt from its
+    // answer: one that detaches while the probe is in flight could have been
+    // recycled after the probe read it. A detached PID still awaiting its first
+    // identity counts, as it always has.
+    const adoptable = new Set<number>();
     // Windows' probe carries no exit state, and its census already checks
     // creation times, so re-asking about attached descendants buys nothing.
     const readsExitState = process.platform !== "win32";
     for (const entry of this.roots.values()) {
       for (const [pid, tracked] of entry.pids) {
+        if (tracked.orphaned) adoptable.add(pid);
         if (!tracked.startTime) continue;
         if (tracked.orphaned) orphanChecks.push(pid);
         else if (readsExitState && entry.state === "closing") recheck.push(pid);
@@ -989,10 +995,6 @@ export class TerminalLineageLedger {
     if (newPids.length === 0 && orphanChecks.length === 0 && recheck.length === 0) return;
     this.pendingIdentification.clear();
 
-    // Only PIDs already detached when the probe went out may adopt from its
-    // answer: one that detaches while the probe is in flight could have been
-    // recycled after the probe read it (#18383 review).
-    const adoptable = new Set(orphanChecks);
     const pids = [...new Set([...newPids, ...orphanChecks, ...recheck])];
     this.identifyInFlight = true;
     void probeStartTimesDetailed(pids)
