@@ -2131,6 +2131,19 @@ describe("everDetectedAgent propagation", () => {
     );
     expect(result.everDetectedAgent).toBe(true);
   });
+
+  it("buildArgsForOrphanedTerminal labels the adopted pane with the host's observed title (#18369)", () => {
+    const labelled = buildArgsForOrphanedTerminal(
+      { id: "t1", cwd: "/p", kind: "terminal", lastObservedTitle: "Fix the login flow" },
+      "/p"
+    );
+    expect(labelled.lastObservedTitle).toBe("Fix the login flow");
+    const unlabelled = buildArgsForOrphanedTerminal(
+      { id: "t2", cwd: "/p", kind: "terminal" },
+      "/p"
+    );
+    expect("lastObservedTitle" in unlabelled).toBe(false);
+  });
 });
 
 // #5768: the live-detected agent identity must survive every reconnect

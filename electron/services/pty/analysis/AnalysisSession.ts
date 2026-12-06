@@ -14,6 +14,7 @@ import { ActivityMonitor, type ProcessStateValidator } from "../../ActivityMonit
 import { buildActivityMonitorOptions, buildPatternConfig } from "../terminalActivityPatterns.js";
 import { installRendererReplyParity, type RendererReplyParity } from "./rendererReplyParity.js";
 import { installTitleTap, type TitleTap } from "./titleTap.js";
+import { mouseEncodingSuffix, trackMouseEncoding } from "./mouseEncoding.js";
 import { forEachReplySegment, ReplyTagQueue, type ReplyTagSegments } from "./replyTags.js";
 import { Osc94Parser } from "../Osc94Parser.js";
 import { ParseBarrier, SubmissionCaptureHost } from "../SubmissionOutputCapture.js";
@@ -173,6 +174,7 @@ export class AnalysisSession {
         spawnedAt: this.spawnedAt,
       })
     );
+    trackMouseEncoding(terminal);
 
     this.osc94Parser = new Osc94Parser({
       onWorking: (now) => this.monitor?.onOscProgressWorking(now),
@@ -552,7 +554,7 @@ export class AnalysisSession {
   private withGeometry(data: string | null): SerializedTerminalSnapshot | null {
     const terminal = this.headlessTerminal;
     if (data === null || !terminal) return null;
-    return { data, cols: terminal.cols, rows: terminal.rows };
+    return { data: data + mouseEncodingSuffix(terminal), cols: terminal.cols, rows: terminal.rows };
   }
 
   free(): void {

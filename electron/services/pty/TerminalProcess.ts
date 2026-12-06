@@ -325,7 +325,12 @@ export class TerminalProcess {
   private lastDetectedProcessIconId: string | undefined;
   // Every title the mirror parses, whether or not a view parses it too.
   private readonly titleObserver = new AgentTitleObserver({
-    liveAgentId: () => (this.isAgentLive ? getLiveAgentId(this.terminalInfo) : undefined),
+    liveRun: () => {
+      const agentId = this.isAgentLive ? getLiveAgentId(this.terminalInfo) : undefined;
+      return agentId === undefined
+        ? undefined
+        : { agentId, incarnation: this.terminalInfo.agentIncarnation ?? 0 };
+    },
     publishTitle: (title) => {
       this.setObservedTitle(title);
       this.callbacks.onObservedTitle?.(this.id, title);
@@ -3395,6 +3400,8 @@ export class TerminalProcess {
       startActivityMonitor: () => this.startActivityMonitor(),
       stopActivityMonitor: () => this.stopActivityMonitor(),
       growScrollback: (lines) => this.growScrollback(lines),
+      observedTitleRunChanged: () => this.titleObserver.identityChanged(),
+      observedTitleRunEnded: () => this.titleObserver.runEnded(),
     };
   }
 }

@@ -36,7 +36,7 @@ function terminalInfo(): TerminalInfo {
   } as unknown as TerminalInfo;
 }
 
-function host(terminal: TerminalInfo): TerminalAgentDetectionHost {
+function host(terminal: TerminalInfo, titleRuns: string[] = []): TerminalAgentDetectionHost {
   return {
     id: terminal.id,
     terminalInfo: terminal,
@@ -56,6 +56,8 @@ function host(terminal: TerminalInfo): TerminalAgentDetectionHost {
     startActivityMonitor: () => {},
     stopActivityMonitor: () => {},
     growScrollback: () => {},
+    observedTitleRunChanged: () => titleRuns.push(`changed:${terminal.detectedAgentId}`),
+    observedTitleRunEnded: () => titleRuns.push(`ended:${terminal.detectedAgentId}`),
   };
 }
 
@@ -242,4 +244,39 @@ describe("agent incarnation across a same-pty relaunch", () => {
       expect(terminal.promptUnseen).toBe(true);
     }
   );
+
+  it("tells the title observer each time a run starts or ends, and not on a repeat (#18369)", () => {
+    const terminal = terminalInfo();
+    const titleRuns: string[] = [];
+    const h = host(terminal, titleRuns);
+
+    handleAgentDetection(h, claudeRunning, SPAWNED_AT);
+    handleAgentDetection(h, claudeRunning, SPAWNED_AT);
+    handleAgentDetection(h, backAtShell, SPAWNED_AT);
+    handleAgentDetection(h, claudeRunning, SPAWNED_AT);
+
+    expect(titleRuns).toEqual(["changed:claude", "ended:undefined", "changed:claude"]);
+  });
+
+  it("remembers that a pane ran an agent whose views drop display modes, after it quits (#18369)", () => {
+    const terminal = terminalInfo();
+    const h = host(terminal);
+    const codexRunning: DetectionResult = {
+      ...claudeRunning,
+      agentType: "codex",
+      processIconId: "codex",
+      processName: "codex",
+    };
+
+    handleAgentDetection(h, claudeRunning, SPAWNED_AT);
+    expect(terminal.everBlockedDisplayModes).toBeUndefined();
+
+    handleAgentDetection(h, backAtShell, SPAWNED_AT);
+    handleAgentDetection(h, codexRunning, SPAWNED_AT);
+    handleAgentDetection(h, backAtShell, SPAWNED_AT);
+    handleAgentDetection(h, claudeRunning, SPAWNED_AT);
+
+    expect(terminal.detectedAgentId).toBe("claude");
+    expect(terminal.everBlockedDisplayModes).toBe(true);
+  });
 });

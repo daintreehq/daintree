@@ -226,10 +226,15 @@ export function registerTerminalEventHandlers(deps: HandlerDependencies): () => 
     const title = normalizeObservedTitle(rawTitle);
     if (typeof id !== "string" || !id || !title) return;
     events.emit("terminal:observed-title-changed", { id, timestamp: Date.now() });
-    broadcastToProjectRenderers(ptyClient.getTerminalProjectId(id), CHANNELS.EVENTS_PUSH, {
-      name: "terminal:observed-title",
-      payload: { id, title },
-    });
+    const push = { name: "terminal:observed-title", payload: { id, title } };
+    const projectId = ptyClient.getTerminalProjectId(id);
+    // Unplaced, or already gone from Main: no remote view is bound to it, and
+    // the unscoped fallback would show its task to every Shell.
+    if (projectId === null) {
+      broadcastToLocalRenderersExcept(null, CHANNELS.EVENTS_PUSH, push);
+      return;
+    }
+    broadcastToProjectRenderers(projectId, CHANNELS.EVENTS_PUSH, push);
   };
   ptyClient.on("observed-title", handleObservedTitle);
   handlers.push(() => ptyClient.off("observed-title", handleObservedTitle));

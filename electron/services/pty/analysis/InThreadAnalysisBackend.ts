@@ -13,6 +13,7 @@ import type { PatternDetectionConfig } from "../AgentPatternDetector.js";
 import type { TerminalInfo } from "../types.js";
 import { installRendererReplyParity, type RendererReplyParity } from "./rendererReplyParity.js";
 import { installTitleTap, type TitleTap } from "./titleTap.js";
+import { trackMouseEncoding } from "./mouseEncoding.js";
 import { ReplyTagQueue } from "./replyTags.js";
 import { headlessMirrorScheduler } from "../HeadlessMirrorScheduler.js";
 import {
@@ -201,6 +202,7 @@ export class InThreadAnalysisBackend implements AnalysisBackend {
       { isOffGrid: () => mirrorParkedOffGrid(headlessTerminal) }
     );
     this.titleTap = installTitleTap(headlessTerminal, (title) => this.deps.onTitleChange?.(title));
+    trackMouseEncoding(headlessTerminal);
     this.restoreSessionIfPresent(headlessTerminal);
     this.createdAt = Date.now();
   }

@@ -1,5 +1,5 @@
 import { getAgentConfig } from "../../../shared/config/agentRegistry.js";
-import type { TerminalPublicState } from "./types.js";
+import type { TerminalInfo, TerminalPublicState } from "./types.js";
 
 /**
  * True when an agent is observed in this PTY. Detection wins, and durable
@@ -29,4 +29,15 @@ export function rendererBlocksDisplayModes(
   if (agentId === undefined) return false;
   const capabilities = getAgentConfig(agentId)?.capabilities;
   return capabilities?.blockAltScreen === true || capabilities?.blockMouseReporting === true;
+}
+
+/**
+ * True when a repaint from the host mirror may not be the screen this
+ * terminal's views show: its agent's views drop display modes now, or did for
+ * an agent detected earlier in this PTY, whose screen and modes outlive it.
+ */
+export function mirrorMayDifferFromViews(
+  t: Pick<TerminalInfo, "detectedAgentId" | "launchAgentId" | "everBlockedDisplayModes">
+): boolean {
+  return t.everBlockedDisplayModes === true || rendererBlocksDisplayModes(t);
 }

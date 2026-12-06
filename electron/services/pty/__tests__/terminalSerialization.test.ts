@@ -93,6 +93,7 @@ describe("terminalSerialization guards", () => {
         cols: 120,
         rows: 40,
         buffer: { active: { length: 10 } },
+        modes: { mouseTrackingMode: "none" },
       } as unknown as TerminalInfo["headlessTerminal"],
       serializeAddon: makeAddon() as unknown as TerminalInfo["serializeAddon"],
       preservedSnapshot: undefined,

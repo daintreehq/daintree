@@ -9,9 +9,16 @@ import type {
 const { liveWebContents } = vi.hoisted(() => ({
   liveWebContents: new Map<number, unknown>(),
 }));
-const { broadcastToRenderer, broadcastToProjectRenderers, logWarn, logInfo } = vi.hoisted(() => ({
+const {
+  broadcastToRenderer,
+  broadcastToProjectRenderers,
+  broadcastToLocalRenderersExcept,
+  logWarn,
+  logInfo,
+} = vi.hoisted(() => ({
   broadcastToRenderer: vi.fn(),
   broadcastToProjectRenderers: vi.fn(),
+  broadcastToLocalRenderersExcept: vi.fn(),
   logWarn: vi.fn(),
   logInfo: vi.fn(),
 }));
@@ -42,12 +49,18 @@ vi.mock("electron", () => ({
   webContents: { fromId: (id: number) => liveWebContents.get(id) ?? null },
 }));
 // Only the two plain fan-outs are doubled; terminal:data keeps the real
-// project-scoped routing over the real view registry.
-vi.mock("../../../utils.js", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("../../../utils.js")>()),
-  broadcastToRenderer,
-  broadcastToProjectRenderers,
-}));
+// project-scoped routing over the real view registry, and the local fan-out is
+// watched but still runs.
+vi.mock("../../../utils.js", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../../../utils.js")>();
+  broadcastToLocalRenderersExcept.mockImplementation(actual.broadcastToLocalRenderersExcept);
+  return {
+    ...actual,
+    broadcastToRenderer,
+    broadcastToProjectRenderers,
+    broadcastToLocalRenderersExcept,
+  };
+});
 vi.mock("../../../../utils/logger.js", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../../../utils/logger.js")>()),
   logWarn,
@@ -1201,6 +1214,18 @@ describe("terminal event handlers — host-observed titles (#18369)", () => {
     expect(titleEnvelopes()).toHaveLength(0);
     expect(busEmit).not.toHaveBeenCalledWith("terminal:observed-title-changed", expect.anything());
     busEmit.mockRestore();
+  });
+
+  it("keeps a title whose terminal has no project on this machine's views", () => {
+    ptyClient.getTerminalProjectId.mockReturnValue(null);
+
+    ptyClient.emit("observed-title", "gone", "Fix the login flow");
+
+    expect(titleEnvelopes()).toHaveLength(0);
+    expect(broadcastToLocalRenderersExcept).toHaveBeenCalledWith(null, CHANNELS.EVENTS_PUSH, {
+      name: "terminal:observed-title",
+      payload: { id: "gone", title: "Fix the login flow" },
+    });
   });
 
   it("stops forwarding once the handlers are disposed", () => {

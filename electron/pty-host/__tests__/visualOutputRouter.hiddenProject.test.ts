@@ -948,6 +948,34 @@ describe("visual routing for an agent terminal in a cached view (#18369)", () =>
     }
   });
 
+  it("keeps feeding a pane that ran such an agent, for whatever runs there after it", () => {
+    for (const after of [{ detectedAgentId: "claude" }, { detectedAgentId: undefined }] as const) {
+      const h = createHarness(["t1"], "proj-a");
+      Object.assign(h.terminals.get("t1")!, { ...after, everBlockedDisplayModes: true });
+      show(h, "proj-b");
+
+      h.router.routeOutput("t1", REDRAW, undefined);
+
+      expect(ipcDataFor(h, "t1")).toHaveLength(1);
+      expect(notices(h)).toHaveLength(0);
+    }
+  });
+
+  it("treats an agent detected in a shell as an agent, with no launch behind it", () => {
+    for (const [settings, delivered] of [
+      [undefined, 0],
+      [AGENT_DELIVERY, 1],
+    ] as const) {
+      const h = createHarness(["t1"], "proj-a", [], settings);
+      Object.assign(h.terminals.get("t1")!, { detectedAgentId: "claude", agentState: "working" });
+      show(h, "proj-b");
+
+      h.router.routeOutput("t1", REDRAW, undefined);
+
+      expect(ipcDataFor(h, "t1")).toHaveLength(delivered);
+    }
+  });
+
   it("leaves a plain terminal skipped under the agents' rollback", () => {
     const h = createHarness(["t1"], "proj-a", [], AGENT_DELIVERY);
     show(h, "proj-b");

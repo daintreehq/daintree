@@ -1356,6 +1356,7 @@ export function buildArgsForOrphanedTerminal(
     kind: normalizePtyKind(terminal.kind),
     launchAgentId,
     title: terminal.title,
+    ...(terminal.lastObservedTitle && { lastObservedTitle: terminal.lastObservedTitle }),
     cwd,
     location: "grid",
     existingId: terminal.id,

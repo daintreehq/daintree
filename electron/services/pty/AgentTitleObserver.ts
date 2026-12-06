@@ -12,13 +12,23 @@ export const WAITING_TITLE_HYSTERESIS_MS = 250;
 
 export type TitleState = "working" | "waiting";
 
+/** One agent run in a terminal: a relaunch of the same agent is another. */
+export interface ObservedRun {
+  agentId: string;
+  incarnation: number;
+}
+
 export interface AgentTitleObserverHost {
-  /** The agent running in the terminal now, or undefined for none. */
-  liveAgentId(): string | undefined;
+  /** The agent run live in the terminal now, or undefined for none. */
+  liveRun(): ObservedRun | undefined;
   /** The run's label changed to `title`, already normalized. */
   publishTitle(title: string): void;
   /** The agent's title says it is working or waiting (`titleStatePatterns`). */
   reportState(state: TitleState): void;
+}
+
+function sameRun(a: ObservedRun | undefined, b: ObservedRun | undefined): boolean {
+  return a === b || (!!a && !!b && a.agentId === b.agentId && a.incarnation === b.incarnation);
 }
 
 /**
@@ -28,7 +38,7 @@ export interface AgentTitleObserverHost {
  * cached view of an unshown project gets none of it.
  */
 export class AgentTitleObserver {
-  private agentId: string | undefined;
+  private run: ObservedRun | undefined;
   private lastPublished: string | undefined;
   private pendingTitle: string | undefined;
   private titleTimer: ReturnType<typeof setTimeout> | undefined;
@@ -40,18 +50,34 @@ export class AgentTitleObserver {
 
   observe(title: string): void {
     if (this.disposed) return;
-    const agentId = this.host.liveAgentId();
-    // A different agent, or none, starts from nothing: its first title is
-    // news even when it matches the last one's.
-    if (agentId !== this.agentId) {
-      this.cancelTimers();
-      this.lastPublished = undefined;
-      this.lastState = undefined;
-      this.agentId = agentId;
-    }
-    if (agentId === undefined) return;
+    const run = this.host.liveRun();
+    if (!sameRun(run, this.run)) this.startRun(run);
+    if (run === undefined) return;
     this.observeLabel(title);
-    this.observeState(agentId, title);
+    this.observeState(run.agentId, title);
+  }
+
+  /**
+   * Detection changed the terminal's identity and dropped its label. Detection
+   * confirming the run already observed, such as a launched agent's, gives it
+   * its label back, since the agent may never repeat its title; any other run
+   * starts from nothing.
+   */
+  identityChanged(): void {
+    if (this.disposed) return;
+    const run = this.host.liveRun();
+    if (!sameRun(run, this.run)) {
+      this.startRun(run);
+      return;
+    }
+    const label = this.pendingTitle ?? this.lastPublished;
+    this.lastPublished = undefined;
+    if (label !== undefined) this.schedulePublish(label);
+  }
+
+  /** The agent left the terminal: whatever runs next starts from nothing. */
+  runEnded(): void {
+    if (!this.disposed) this.startRun(undefined);
   }
 
   /** The terminal is gone: nothing pending is published. */
@@ -60,11 +86,27 @@ export class AgentTitleObserver {
     this.cancelTimers();
   }
 
+  /** A new run's first title is news even when it matches the last run's. */
+  private startRun(run: ObservedRun | undefined): void {
+    this.cancelTimers();
+    this.lastPublished = undefined;
+    this.lastState = undefined;
+    this.run = run;
+  }
+
   private observeLabel(title: string): void {
     const normalized = normalizeObservedTitle(title);
     if (!normalized || isUselessTitle(normalized)) return;
-    if (normalized === this.lastPublished) return;
-    this.pendingTitle = normalized;
+    if (normalized === this.lastPublished) {
+      // Back to the label in force before a newer one stood: that one is stale.
+      this.cancelPublish();
+      return;
+    }
+    this.schedulePublish(normalized);
+  }
+
+  private schedulePublish(title: string): void {
+    this.pendingTitle = title;
     if (this.titleTimer !== undefined) clearTimeout(this.titleTimer);
     this.titleTimer = setTimeout(() => {
       this.titleTimer = undefined;
@@ -102,9 +144,15 @@ export class AgentTitleObserver {
     this.host.reportState(state);
   }
 
-  /** A timer set for one agent never speaks for the next. */
+  /** A timer set for one run never speaks for the next. */
   private stillObserving(): boolean {
-    return !this.disposed && this.agentId !== undefined && this.host.liveAgentId() === this.agentId;
+    return !this.disposed && this.run !== undefined && sameRun(this.host.liveRun(), this.run);
+  }
+
+  private cancelPublish(): void {
+    if (this.titleTimer !== undefined) clearTimeout(this.titleTimer);
+    this.titleTimer = undefined;
+    this.pendingTitle = undefined;
   }
 
   private cancelWaiting(): void {
@@ -113,9 +161,7 @@ export class AgentTitleObserver {
   }
 
   private cancelTimers(): void {
-    if (this.titleTimer !== undefined) clearTimeout(this.titleTimer);
-    this.titleTimer = undefined;
-    this.pendingTitle = undefined;
+    this.cancelPublish();
     this.cancelWaiting();
   }
 }

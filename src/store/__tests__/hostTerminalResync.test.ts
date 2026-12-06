@@ -12,6 +12,7 @@ const { store, setAgentState, reportLost, fetchAndRestore } = vi.hoisted(() => {
       store.panelsById[id] = { ...store.panelsById[id], agentIncarnation };
     }),
     setUpdateInstalled: vi.fn(),
+    updateLastObservedTitle: vi.fn(),
     addPanel: vi.fn(async (args: { existingId?: string }) => args.existingId ?? null),
     setRuntimeStatus: vi.fn(),
     removePanel: vi.fn(),
@@ -58,6 +59,7 @@ vi.mock("@/utils/stateHydration/statePatcher", () => ({
 import { resyncHostTerminals } from "../hostTerminalResync";
 import { arePanelsRestored, beginPanelRestore } from "@/utils/stateHydration/panelRestoreGate";
 import { noteUpdateInstalledEvent } from "../updateInstalledEvents";
+import { noteObservedTitleEvent } from "../observedTitleEvents";
 import { markSpawnUnconfirmed } from "../slices/panelRegistry/unconfirmedSpawn";
 import {
   holdForDriveLease,
@@ -424,6 +426,30 @@ describe("resyncHostTerminals", () => {
 
     expect(store.setUpdateInstalled).toHaveBeenCalledWith("t-1", observed);
     expect(store.setUpdateInstalled).toHaveBeenCalledWith("t-2", undefined);
+  });
+
+  it("labels a pane with the title the host observed while this view was away (#18369)", async () => {
+    panel("t-1", { lastStateChange: 50, agentIncarnation: 1 });
+    panel("t-2", { lastStateChange: 50, agentIncarnation: 1 });
+    const record = {
+      cwd: "/",
+      spawnedAt: 1,
+      agentState: "working" as const,
+      lastStateChange: 40,
+      agentIncarnation: 1,
+    };
+    getForProject.mockImplementation(async () => {
+      // A newer title for t-2 lands while the list is out.
+      noteObservedTitleEvent("t-2");
+      return [
+        { ...record, id: "t-1", lastObservedTitle: "Fix the login flow" },
+        { ...record, id: "t-2", lastObservedTitle: "Older task" },
+      ];
+    });
+
+    await resyncHostTerminals("proj-1", current);
+
+    expect(store.updateLastObservedTitle.mock.calls).toEqual([["t-1", "Fix the login flow"]]);
   });
 
   it("records the session it takes a state from on the pane, before the state (#16153)", async () => {
