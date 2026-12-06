@@ -112,7 +112,7 @@ describe("useClosedTerminalProcessNotice (#13174)", () => {
 
   it("takes the first read as a baseline and announces only what appears after it", async () => {
     getSnapshotMock.mockResolvedValue(snapshotWith([closed(201)]));
-    renderHook(() => useClosedTerminalProcessNotice(() => {}));
+    renderHook(() => useClosedTerminalProcessNotice(() => true));
     await settle();
     expect(notifyMock).not.toHaveBeenCalled();
 
@@ -131,7 +131,7 @@ describe("useClosedTerminalProcessNotice (#13174)", () => {
   });
 
   it("opens the processes view from the notice and clears it", async () => {
-    const onView = vi.fn();
+    const onView = vi.fn(() => true);
     getSnapshotMock.mockResolvedValue(snapshotWith([]));
     renderHook(() => useClosedTerminalProcessNotice(onView));
     await settle();
@@ -145,9 +145,24 @@ describe("useClosedTerminalProcessNotice (#13174)", () => {
     expect(removeNotificationMock).toHaveBeenCalledWith("notice-1");
   });
 
+  it("keeps the notice when the processes view can't open", async () => {
+    const onView = vi.fn(() => false);
+    getSnapshotMock.mockResolvedValue(snapshotWith([]));
+    renderHook(() => useClosedTerminalProcessNotice(onView));
+    await settle();
+
+    getSnapshotMock.mockResolvedValue(snapshotWith([closed(201)]));
+    await poll();
+
+    const payload = notifyMock.mock.calls[0]?.[0] as NoticePayload;
+    act(() => payload.actions[0]?.onClick());
+    expect(onView).toHaveBeenCalledTimes(1);
+    expect(removeNotificationMock).not.toHaveBeenCalled();
+  });
+
   it("withdraws the notice once nothing from a closed terminal is running", async () => {
     getSnapshotMock.mockResolvedValue(snapshotWith([]));
-    renderHook(() => useClosedTerminalProcessNotice(() => {}));
+    renderHook(() => useClosedTerminalProcessNotice(() => true));
     await settle();
 
     getSnapshotMock.mockResolvedValue(snapshotWith([closed(201)]));
@@ -160,7 +175,7 @@ describe("useClosedTerminalProcessNotice (#13174)", () => {
 
   it("treats a failed read as no information rather than an empty list", async () => {
     getSnapshotMock.mockResolvedValue(snapshotWith([]));
-    renderHook(() => useClosedTerminalProcessNotice(() => {}));
+    renderHook(() => useClosedTerminalProcessNotice(() => true));
     await settle();
 
     getSnapshotMock.mockResolvedValue(snapshotWith([closed(201)]));
@@ -174,7 +189,7 @@ describe("useClosedTerminalProcessNotice (#13174)", () => {
   it("never baselines, announces or withdraws on an incomplete or stale reading", async () => {
     // A partial first reading must not become the baseline...
     getSnapshotMock.mockResolvedValue({ ...snapshotWith([]), complete: false });
-    renderHook(() => useClosedTerminalProcessNotice(() => {}));
+    renderHook(() => useClosedTerminalProcessNotice(() => true));
     await settle();
     getSnapshotMock.mockResolvedValue(snapshotWith([closed(201)]));
     await poll();
@@ -192,7 +207,7 @@ describe("useClosedTerminalProcessNotice (#13174)", () => {
 
   it("refreshes a standing notice when some of its processes end", async () => {
     getSnapshotMock.mockResolvedValue(snapshotWith([]));
-    renderHook(() => useClosedTerminalProcessNotice(() => {}));
+    renderHook(() => useClosedTerminalProcessNotice(() => true));
     await settle();
 
     getSnapshotMock.mockResolvedValue(snapshotWith([closed(201), closed(202)]));
@@ -354,7 +369,7 @@ describe("useClosedTerminalProcessNotice (#13174)", () => {
 
   it("doesn't bring back a notice the user dismissed when some of its processes end", async () => {
     getSnapshotMock.mockResolvedValue(snapshotWith([]));
-    renderHook(() => useClosedTerminalProcessNotice(() => {}));
+    renderHook(() => useClosedTerminalProcessNotice(() => true));
     await settle();
     getSnapshotMock.mockResolvedValue(snapshotWith([closed(201), closed(202)]));
     await poll();
@@ -369,7 +384,7 @@ describe("useClosedTerminalProcessNotice (#13174)", () => {
 
   it("withdraws its notice on unmount, since the action targets this badge", async () => {
     getSnapshotMock.mockResolvedValue(snapshotWith([]));
-    const { unmount } = renderHook(() => useClosedTerminalProcessNotice(() => {}));
+    const { unmount } = renderHook(() => useClosedTerminalProcessNotice(() => true));
     await settle();
     getSnapshotMock.mockResolvedValue(snapshotWith([closed(201)]));
     await poll();
@@ -381,7 +396,7 @@ describe("useClosedTerminalProcessNotice (#13174)", () => {
   it("reads nothing while the view can't be seen, and resumes when it can", async () => {
     view.observable = false;
     getSnapshotMock.mockResolvedValue(snapshotWith([]));
-    renderHook(() => useClosedTerminalProcessNotice(() => {}));
+    renderHook(() => useClosedTerminalProcessNotice(() => true));
     await poll();
     expect(getSnapshotMock).not.toHaveBeenCalled();
 
@@ -395,7 +410,7 @@ describe("useClosedTerminalProcessNotice (#13174)", () => {
 
   it("stops polling on unmount", async () => {
     getSnapshotMock.mockResolvedValue(snapshotWith([]));
-    const { unmount } = renderHook(() => useClosedTerminalProcessNotice(() => {}));
+    const { unmount } = renderHook(() => useClosedTerminalProcessNotice(() => true));
     await settle();
     unmount();
     getSnapshotMock.mockClear();

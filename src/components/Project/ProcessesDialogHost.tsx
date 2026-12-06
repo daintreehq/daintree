@@ -16,7 +16,7 @@ const LazyProcessesDialog = lazy(() =>
  */
 export function ProcessesDialogHost() {
   const isOpen = useProcessesDialogStore((state) => state.isOpen);
-  const restoreFocusTo = useProcessesDialogStore((state) => state.restoreFocusTo);
+  const fallbackFocus = useProcessesDialogStore((state) => state.fallbackFocus);
   const close = useProcessesDialogStore((state) => state.close);
   const shouldMount = useKeepMounted(isOpen);
 
@@ -40,7 +40,7 @@ export function ProcessesDialogHost() {
           <LazyProcessesDialog
             isOpen={isOpen}
             onClose={close}
-            restoreFocusTo={restoreFocusTo ?? undefined}
+            restoreFocusTo={fallbackFocus ?? undefined}
           />
         </Suspense>
       )}

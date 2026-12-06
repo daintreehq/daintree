@@ -590,14 +590,21 @@ export function ProjectResourceBadge({
   const popoverContentRef = useRef<HTMLDivElement>(null);
   const readoutRef = useRef<HTMLButtonElement>(null);
   // The dialog is the view's (`ProcessesDialogHost`), so the palette can open
-  // it too; opened from here, its close comes back to the readout.
-  const openProcesses = () =>
-    useProcessesDialogStore.getState().open({
-      restoreFocusTo: () => (readoutRef.current?.isConnected ? readoutRef.current : null),
-    });
+  // it too. However it opened, a close whose opener has gone comes back here.
+  useEffect(() => {
+    const fallback = () => (readoutRef.current?.isConnected ? readoutRef.current : null);
+    const store = useProcessesDialogStore.getState();
+    store.setFallbackFocus(fallback);
+    return () => {
+      if (useProcessesDialogStore.getState().fallbackFocus === fallback) {
+        useProcessesDialogStore.getState().setFallbackFocus(null);
+      }
+    };
+  }, []);
   useClosedTerminalProcessNotice(() => {
+    if (!useProcessesDialogStore.getState().open()) return false;
     setOpen(false);
-    openProcesses();
+    return true;
   });
   // Set while the popover closes into the processes dialog: the popover's own
   // close-time restore would otherwise pull focus back to the readout from
@@ -1207,9 +1214,11 @@ export function ProjectResourceBadge({
               <button
                 type="button"
                 onClick={() => {
+                  // A refused open leaves the popover up rather than closing it
+                  // into a dialog that never takes focus.
+                  if (!useProcessesDialogStore.getState().open()) return;
                   handingOffRef.current = true;
                   setOpen(false);
-                  openProcesses();
                 }}
                 data-testid="open-processes-dialog"
                 className="-mx-1 flex min-h-6 w-[calc(100%+0.5rem)] cursor-pointer items-center gap-2 rounded-[var(--radius-sm)] px-1 text-left text-2xs text-text-secondary hover:bg-overlay-subtle hover:text-text-primary transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent-primary"

@@ -86,7 +86,7 @@ function describeNotice(
  * memory, so a survivor announced in one project is announced again by a
  * cached view whose last reading predates it. Reads only while the view is observable.
  */
-export function useClosedTerminalProcessNotice(onView: () => void): void {
+export function useClosedTerminalProcessNotice(onView: () => boolean): void {
   const onViewRef = useRef(onView);
   useEffect(() => {
     onViewRef.current = onView;
@@ -148,8 +148,8 @@ export function useClosedTerminalProcessNotice(onView: () => void): void {
             label: "View processes",
             variant: "primary",
             onClick: () => {
-              clearNotice();
-              onViewRef.current();
+              // A view that can't show the processes keeps its way to them.
+              if (onViewRef.current()) clearNotice();
             },
           },
         ],

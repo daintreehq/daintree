@@ -82,12 +82,13 @@ beforeEach(() => {
   view.cached = false;
   view.listeners.clear();
   vi.mocked(processesClient.getSnapshot).mockResolvedValue(snapshot());
-  vi.mocked(systemClient.getMemorySnapshot).mockResolvedValue(null as never);
+  // Never settles: the dialog's memory line isn't what these tests read.
+  vi.mocked(systemClient.getMemorySnapshot).mockReturnValue(new Promise(() => {}));
 });
 
 afterEach(() => {
   cleanup();
-  useProcessesDialogStore.setState({ isOpen: false, restoreFocusTo: null, hostMounted: false });
+  useProcessesDialogStore.setState({ isOpen: false, fallbackFocus: null, hostMounted: false });
 });
 
 describe("diagnostics.openProcesses (#18382)", () => {
@@ -105,11 +106,10 @@ describe("diagnostics.openProcesses (#18382)", () => {
     await waitFor(() => expect(processesClient.getSnapshot).toHaveBeenCalled());
   });
 
-  it("keeps the opening that's up when opened again", async () => {
+  it("keeps the one dialog when opened again", async () => {
     renderHost();
-    const restoreFocusTo = () => null;
     act(() => {
-      useProcessesDialogStore.getState().open({ restoreFocusTo });
+      useProcessesDialogStore.getState().open();
     });
 
     const result = await act(() =>
@@ -117,7 +117,6 @@ describe("diagnostics.openProcesses (#18382)", () => {
     );
 
     expect(result.ok).toBe(true);
-    expect(useProcessesDialogStore.getState().restoreFocusTo).toBe(restoreFocusTo);
     expect(await screen.findAllByRole("dialog", { name: "Running processes" })).toHaveLength(1);
   });
 
@@ -155,15 +154,21 @@ describe("diagnostics.openProcesses (#18382)", () => {
     });
     expect(useProcessesDialogStore.getState().isOpen).toBe(false);
 
+    // Back in front, it opens again.
     view.cached = false;
+    let reopened = false;
     act(() => {
-      useProcessesDialogStore.getState().open();
+      reopened = useProcessesDialogStore.getState().open();
     });
+    expect(reopened).toBe(true);
+    expect(useProcessesDialogStore.getState().isOpen).toBe(true);
+
     unmount();
     expect(useProcessesDialogStore.getState()).toMatchObject({
       isOpen: false,
       hostMounted: false,
     });
+    expect(view.listeners.size).toBe(0);
   });
 
   it("is found in the palette by processes, memory and kill", async () => {
