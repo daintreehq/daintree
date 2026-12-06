@@ -53,6 +53,13 @@ describe("forwarded snapshot reads", () => {
         remoteStreamOffsets: true,
       })
     ).resolves.toEqual(snapshot);
+    await expect(
+      forward(CHANNELS.TERMINAL_GET_SERIALIZED_STATE, {
+        ...snapshot,
+        continuation: { ...continuation, synchronizedOutput: false },
+        remoteStreamOffsets: true,
+      })
+    ).resolves.toEqual(snapshot);
   });
 
   it("drops the continuation of a snapshot from a host that does not forward stream offsets", async () => {

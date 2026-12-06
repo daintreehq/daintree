@@ -392,8 +392,8 @@ export async function watchTerminal(
 
   let snapshot: Awaited<ReturnType<PtyClient["getSerializedStateAsync"]>>;
   try {
-    // A full read, not a tail: only a full live read carries the stream offset
-    // the view fences the live chunks against.
+    // A live read carries the stream offset the view fences the live chunks
+    // against.
     snapshot = await ptyClient.getSerializedStateAsync(runId);
   } catch (error) {
     if (watches.get(key) === watch) stopWatch(key);

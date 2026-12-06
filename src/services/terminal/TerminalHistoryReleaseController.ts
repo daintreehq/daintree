@@ -32,6 +32,10 @@ export const HISTORY_LOST_NOTICE =
 // that stops producing frames (hidden, minimized) must not hold it for long.
 const HELD_OUTPUT_FRAME_CAP_MS = 100;
 
+// xterm drops a disposed pane's queued write callbacks, so a barrier behind
+// them would never settle, and with it the skip repaints queued behind it.
+const WRITE_BARRIER_TIMEOUT_MS = 5000;
+
 function nextFrame(capMs?: number): Promise<void> {
   return new Promise((resolve) => {
     const timer = capMs === undefined ? undefined : setTimeout(resolve, capMs);
@@ -220,13 +224,38 @@ export class TerminalHistoryReleaseController {
   ): Promise<boolean> {
     const managed = this.deps.getInstance(id);
     if (!managed) return false;
-    const restored = await this.replayUnderHold(id, managed, {
+    // One refill per pane at a time, so a release refill never takes the
+    // restore window over mid-replay, and its exit line is written after this
+    // reset rather than under it.
+    while (managed.historyRefill) await managed.historyRefill;
+    if (this.deps.getInstance(id) !== managed) return false;
+    let restored = false;
+    const run = this.replayUnderHold(id, managed, {
       paintHold: SKIP_HISTORY_PAINT_HOLD,
       holdInput: false,
       frameCapMs: HELD_OUTPUT_FRAME_CAP_MS,
       restore,
+    }).then((result) => {
+      restored = result === true;
     });
-    return restored === true;
+    managed.historyRefill = run.catch(() => undefined);
+    try {
+      await run;
+    } finally {
+      managed.historyRefill = undefined;
+      if (this.deps.getInstance(id) === managed) this.settleBehindScreen(id, managed, restored);
+    }
+    return restored;
+  }
+
+  // What a release refill or an exit held off meanwhile would have done.
+  private settleBehindScreen(id: string, managed: ManagedTerminal, restored: boolean): void {
+    if (!managed.ptyExited) {
+      this.sync(id);
+      return;
+    }
+    if (managed.historyReleased) this.refill(id, managed);
+    else if (restored || !managed.exitLineShown) this.writeExitLine(managed);
   }
 
   private async runRefill(id: string, managed: ManagedTerminal, capped: boolean): Promise<boolean> {
@@ -288,6 +317,7 @@ export class TerminalHistoryReleaseController {
     try {
       const restored = await options.restore(ready);
       if (!held) return null;
+      if (this.deps.getInstance(id) !== managed) return restored;
       // A small snapshot's restore resolves once queued. Its write callback
       // closes the window in a microtask and hands the held output to xterm;
       // the second barrier lands behind that output, so the modes it sets are
@@ -306,12 +336,17 @@ export class TerminalHistoryReleaseController {
 
   private writeBarrier(managed: ManagedTerminal, afterMicrotasks: boolean): Promise<void> {
     return new Promise((resolve) => {
+      const timer = setTimeout(resolve, WRITE_BARRIER_TIMEOUT_MS);
+      const done = () => {
+        clearTimeout(timer);
+        resolve();
+      };
       try {
         managed.terminal.write(WRITE_BARRIER, () =>
-          afterMicrotasks ? queueMicrotask(resolve) : resolve()
+          afterMicrotasks ? queueMicrotask(done) : done()
         );
       } catch {
-        resolve();
+        done();
       }
     });
   }

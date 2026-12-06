@@ -2442,7 +2442,11 @@ describe("TerminalRestoreController replay fidelity (real xterm)", () => {
       const before = visible(terminal);
       getSerializedState.mockImplementationOnce(async () => {
         pane.deliver(" live");
-        return hostScreen([HISTORY, "fresh"], 2, false);
+        // A tail without the offset that places it in the stream.
+        return {
+          ...(await hostScreen([HISTORY, "fresh"], 2, false)),
+          continuation: { pendingEscapeTail: "" },
+        };
       });
 
       await expect(pane.restorer.repaintScreen("t1")).resolves.toBe("history-owed");
@@ -2465,7 +2469,41 @@ describe("TerminalRestoreController replay fidelity (real xterm)", () => {
       );
       await settle(run.terminal);
 
+      expect(getSerializedState.mock.calls.at(-1)).toEqual(["t1"]);
       expect(screen(run.terminal)).toEqual(await uninterrupted(chunks));
+    });
+
+    it("leaves the screen to the full restore for a reader who scrolled back during the read", async () => {
+      const terminal = makeGrid();
+      const pane = makePane(terminal);
+      pane.deliver("stale screen");
+      await flush(terminal);
+      const before = visible(terminal);
+      getSerializedState.mockImplementationOnce(async () => {
+        pane.managed.isUserScrolledBack = true;
+        pane.deliver(" live");
+        return hostScreen([HISTORY, "fresh"], 2);
+      });
+
+      await expect(pane.restorer.repaintScreen("t1")).resolves.toBe("history-owed");
+      await settle(terminal);
+
+      expect(visible(terminal).lines[0]).toBe(`${before.lines[0]} live`);
+      expect(pane.managed.isSerializedRestoreInProgress).toBe(false);
+    });
+
+    it("never asks its caller about a read that came back empty", async () => {
+      const terminal = makeGrid();
+      const pane = makePane(terminal);
+      getSerializedState.mockResolvedValueOnce(null);
+      const beforeReset = vi.fn(async () => true);
+
+      await expect(
+        pane.restorer.fetchAndRestore("t1", { authoritative: true, beforeReset })
+      ).resolves.toBe(false);
+
+      expect(beforeReset).not.toHaveBeenCalled();
+      expect(pane.managed.isSerializedRestoreInProgress).toBe(false);
     });
 
     it("waits for its caller before resetting, with live output held meanwhile", async () => {
@@ -2516,13 +2554,24 @@ describe("TerminalRestoreController replay fidelity (real xterm)", () => {
       source.loadAddon(addon);
       await writeAndFlush(
         source,
-        "text\x1b[?1h\x1b[?2004h\x1b[?6h\x1b[4h\x1b[?1002h\x1b[?1004h\x1b[?25l\x1b[?7l"
+        "text\x1b[?1h\x1b[?66h\x1b[?2004h\x1b[?6h\x1b[4h\x1b[?1002h\x1b[?1004h\x1b[?25l\x1b[?7l"
       );
 
-      expect(leadingInputModes(addon.serialize())).toBe(
-        "\x1b[?1h\x1b[?2004h\x1b[?1004h\x1b[?1002h"
-      );
+      // Focus reporting would answer its own set with a report, and clicks
+      // would be reported without the SGR encoding the snapshot leaves out.
+      expect(leadingInputModes(addon.serialize())).toBe("\x1b[?1h\x1b[?66h\x1b[?2004h");
       expect(leadingInputModes("plain text\x1b[2;3H")).toBe("");
+    });
+
+    it("reads the modes from behind the scroll region the snapshot ends on", async () => {
+      const source = makeTerminal(40, 5);
+      const addon = new SerializeAddon();
+      source.loadAddon(addon);
+      await writeAndFlush(source, "text\x1b[?1h\x1b[?2004h\x1b[2;4r");
+
+      const serialized = addon.serialize();
+      expect(serialized.endsWith("\x1b[2;4r")).toBe(true);
+      expect(leadingInputModes(serialized)).toBe("\x1b[?1h\x1b[?2004h");
     });
 
     it("has the input modes in force from the replay's first chunk", async () => {

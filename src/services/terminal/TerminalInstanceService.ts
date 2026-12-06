@@ -1576,7 +1576,8 @@ class TerminalInstanceService {
             restored = await this.historyRelease.refillBehindScreen(id, (ready) =>
               this.restoreController.fetchAndRestore(id, {
                 authoritative: true,
-                beforeReset: ready,
+                // Cached again during its frames: the next activation owes it.
+                beforeReset: async () => (await ready()) && !isProjectViewCached(),
               })
             );
           } catch (error) {
@@ -1584,7 +1585,12 @@ class TerminalInstanceService {
               error,
             });
           }
-          if (!restored) failed.set(id, { managed, failures: failures + 1 });
+          if (restored) continue;
+          if (isProjectViewCached()) {
+            historyOwed.set(id, { managed, failures });
+            break;
+          }
+          failed.set(id, { managed, failures: failures + 1 });
         }
       } finally {
         this.hiddenSkipRepaintRunning = false;

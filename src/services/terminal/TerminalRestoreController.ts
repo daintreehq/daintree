@@ -82,19 +82,15 @@ const ABORTED = Symbol("aborted");
 const SYNCHRONIZED_OUTPUT_BEGIN = "\x1b[?2026h";
 
 // The modes SerializeAddon appends after the content, one at a time from the
-// end. Only those that change what a key, paste, click or focus sends are
-// lifted ahead of the replay: the rest change how the content lays out.
+// end, behind the scroll region it writes last. Only those that change what a
+// key or a paste sends are lifted ahead of the replay. Focus reporting answers
+// its own set with a report, and mouse tracking would report clicks without
+// the SGR encoding the snapshot leaves out.
+// eslint-disable-next-line no-control-regex -- the escapes SerializeAddon writes
 const TRAILING_SERIALIZED_MODE = /\x1b\[(\?\d+[hl]|4h)$/;
-const INPUT_MODES = new Set([
-  "?1h",
-  "?66h",
-  "?2004h",
-  "?1004h",
-  "?9h",
-  "?1000h",
-  "?1002h",
-  "?1003h",
-]);
+// eslint-disable-next-line no-control-regex -- the escapes SerializeAddon writes
+const TRAILING_SCROLL_REGION = /\x1b\[\d+;\d+r$/;
+const INPUT_MODES = new Set(["?1h", "?66h", "?2004h"]);
 const SERIALIZED_MODES_MAX_LENGTH = 160;
 
 /**
@@ -105,7 +101,9 @@ const SERIALIZED_MODES_MAX_LENGTH = 160;
  * without its brackets.
  */
 export function leadingInputModes(serializedState: string): string {
-  let rest = serializedState.slice(-SERIALIZED_MODES_MAX_LENGTH);
+  let rest = serializedState
+    .slice(-SERIALIZED_MODES_MAX_LENGTH)
+    .replace(TRAILING_SCROLL_REGION, "");
   let modes = "";
   for (let match = TRAILING_SERIALIZED_MODE.exec(rest); match;) {
     if (INPUT_MODES.has(match[1]!)) modes = match[0] + modes;
@@ -710,8 +708,21 @@ export class TerminalRestoreController {
    */
   async repaintScreen(id: string): Promise<ScreenRepaintOutcome> {
     const managed = this.deps.getInstance(id);
-    const result = await this.fetchAndRestoreRead(id, { authoritative: true }, true);
-    if (result.kind === "unfenced") return "history-owed";
+    let scrolledBack = false;
+    const result = await this.fetchAndRestoreRead(
+      id,
+      {
+        authoritative: true,
+        // A reader who scrolled back while the screen was read needs the
+        // history under them, which only the full restore keeps.
+        beforeReset: async () => {
+          scrolledBack = managed?.isUserScrolledBack === true;
+          return !scrolledBack;
+        },
+      },
+      true
+    );
+    if (result.kind === "unfenced" || scrolledBack) return "history-owed";
     if (result.kind === "failed") return "failed";
     if (managed && this.deps.getInstance(id) === managed) await this.parsed(managed);
     return result.partial ? "history-owed" : "complete";
@@ -818,7 +829,7 @@ export class TerminalRestoreController {
         return { kind: "unfenced" };
       }
       if (options.beforeReset) {
-        if (!(await options.beforeReset())) return abandon();
+        if (!snapshot || !(await options.beforeReset())) return abandon();
         if (
           this.deps.getInstance(id) !== managed ||
           managed.restoreGeneration !== restoreGeneration

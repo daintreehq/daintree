@@ -3050,8 +3050,8 @@ export class TerminalProcess {
     const before = this.codexContinueBlocker(stop, false, hostBlocker);
     if (before !== null) return skipped(before);
     const streamOffset = this.emittedBytes;
-    // The whole buffer, so the read carries its continuation: proof the
-    // mirror parsed every byte emitted before it, which a capped read lacks.
+    // The read's continuation is proof the mirror parsed every byte emitted
+    // before it.
     const snapshot = await this.getSerializedStateAsync().catch(() => null);
     const after = this.codexContinueBlocker(stop, false, hostBlocker);
     if (after !== null) return skipped(after);

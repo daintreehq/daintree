@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ManagedTerminal } from "../types";
-import type { ScreenRepaintOutcome } from "../TerminalRestoreController";
+import type { FetchAndRestoreOptions, ScreenRepaintOutcome } from "../TerminalRestoreController";
 import type { ProjectViewLifecyclePhase } from "@/lib/viewCacheState";
 import { TerminalRefreshTier } from "@/types";
 
@@ -108,7 +108,7 @@ type ViewCacheTestService = {
   };
   noteHiddenOutputSkipped: (id: string) => void;
   restoreController: {
-    fetchAndRestore: (id: string, options?: { authoritative?: boolean }) => Promise<boolean>;
+    fetchAndRestore: (id: string, options?: FetchAndRestoreOptions) => Promise<boolean>;
     repaintScreen: (id: string) => Promise<ScreenRepaintOutcome>;
   };
   historyRelease: {
@@ -662,11 +662,20 @@ describe("TerminalInstanceService repaint after a hidden-view skip (#16497)", ()
     await settleMicrotasks();
     expect(passes()).toEqual(["screen:a", "history:a"]);
     const ready = vi.fn(async () => true);
-    await restores[1]!.restore!(ready);
+    await expect(restores[1]!.restore!(ready)).resolves.toBe(true);
     expect(service.restoreController.fetchAndRestore).toHaveBeenCalledWith("a", {
       authoritative: true,
-      beforeReset: ready,
+      beforeReset: expect.any(Function),
     });
+    const beforeReset = vi.mocked(service.restoreController.fetchAndRestore).mock.calls[0]?.[1]
+      ?.beforeReset;
+    await expect(beforeReset?.()).resolves.toBe(true);
+    expect(ready).toHaveBeenCalledOnce();
+    emit("cached");
+    await expect(beforeReset?.()).resolves.toBe(false);
+    emit("active");
+    vi.mocked(service.restoreController.fetchAndRestore).mockResolvedValueOnce(false);
+    await expect(restores[1]!.restore!(ready)).resolves.toBe(false);
 
     restores[1]!.settle(true);
     await settleMicrotasks();
@@ -761,6 +770,31 @@ describe("TerminalInstanceService repaint after a hidden-view skip (#16497)", ()
     emit("active");
     await settleMicrotasks();
     expect(passes()).toEqual(["screen:a", "screen:b", "history:a", "screen:b"]);
+  });
+
+  it("keeps the retry count of a history the view was cached again during", async () => {
+    vi.useFakeTimers();
+    service.instances.set("a", makeManaged());
+    service.noteHiddenOutputSkipped("a");
+    await settleMicrotasks();
+    restores.at(-1)!.settle(false);
+    await settleMicrotasks();
+    vi.advanceTimersByTime(1000);
+    await settleMicrotasks();
+    restores.at(-1)!.settle("history-owed");
+    await settleMicrotasks();
+    emit("cached");
+    restores.at(-1)!.settle(false);
+    await settleMicrotasks();
+
+    emit("active");
+    await settleMicrotasks();
+    restores.at(-1)!.settle(false);
+    await settleMicrotasks();
+    vi.advanceTimersByTime(1000);
+    await settleMicrotasks();
+    // One failure before the recache and one after: a timed retry is left.
+    expect(passes()).toEqual(["screen:a", "screen:a", "history:a", "screen:a", "screen:a"]);
   });
 
   it("repaints a pane whole again when it skips more output during its history", async () => {

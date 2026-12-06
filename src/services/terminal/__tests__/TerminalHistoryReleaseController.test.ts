@@ -35,7 +35,7 @@ vi.mock("@/utils/logger", () => ({
 }));
 
 const renderSuspension = vi.hoisted(() => ({
-  suspendXtermRender: vi.fn(() => true),
+  suspendXtermRender: vi.fn((_terminal: unknown, _owner: string) => true),
   resumeXtermRender: vi.fn(),
 }));
 vi.mock("../xtermRenderSuspension", () => renderSuspension);
@@ -287,7 +287,7 @@ describe("TerminalHistoryReleaseController (#14220)", () => {
     expect(inputHeldDuringFetch).toEqual([true]);
     expect(managed.isInputLocked).toBe(false);
     expect(renderSuspension.suspendXtermRender).toHaveBeenCalledTimes(1);
-    const [, owner] = renderSuspension.suspendXtermRender.mock.calls[0] as unknown[];
+    const owner = renderSuspension.suspendXtermRender.mock.calls[0]?.[1];
     expect(owner).not.toBe("view");
     expect(renderSuspension.resumeXtermRender).toHaveBeenCalledWith(managed.terminal, owner);
   });
@@ -362,7 +362,7 @@ describe("TerminalHistoryReleaseController (#14220)", () => {
       await vi.advanceTimersByTimeAsync(32);
       await expect(pending).resolves.toBe(true);
       expect(events).toEqual(["read", "reset locked=false"]);
-      const [, owner] = renderSuspension.suspendXtermRender.mock.calls[0] as unknown[];
+      const owner = renderSuspension.suspendXtermRender.mock.calls[0]?.[1];
       expect(owner).not.toBe("history-refill");
       expect(renderSuspension.resumeXtermRender).toHaveBeenCalledExactlyOnceWith(
         managed.terminal,
@@ -411,6 +411,73 @@ describe("TerminalHistoryReleaseController (#14220)", () => {
       await expect(pending).resolves.toBe(false);
       expect(wasReady).toBe(false);
       expect(renderSuspension.suspendXtermRender).not.toHaveBeenCalled();
+    });
+
+    it("holds a release refill off until it is done, then runs it", async () => {
+      const managed = releaseHidden("t1");
+      let finish!: (restored: boolean) => void;
+      const pending = controller.refillBehindScreen("t1", async (ready) => {
+        await ready();
+        return new Promise<boolean>((resolve) => (finish = resolve));
+      });
+      await vi.advanceTimersByTimeAsync(0);
+
+      controller.noteExit("t1", EXIT_LINE);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(fetchAndRestore).not.toHaveBeenCalled();
+      expect(localWrites).toEqual([]);
+
+      finish(true);
+      await expect(pending).resolves.toBe(true);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(fetchAndRestore).toHaveBeenCalledOnce();
+      expect(managed.historyReleased).toBe(false);
+      expect(localWrites).toEqual([EXIT_LINE]);
+    });
+
+    it("writes an exit line its reset replayed over once the replay is done", async () => {
+      instances.set("t1", makeManaged());
+      let finish!: (restored: boolean) => void;
+      const pending = controller.refillBehindScreen("t1", async (ready) => {
+        await ready();
+        return new Promise<boolean>((resolve) => (finish = resolve));
+      });
+      await vi.advanceTimersByTimeAsync(0);
+
+      controller.noteExit("t1", EXIT_LINE);
+      expect(localWrites).toEqual([]);
+      finish(true);
+      await expect(pending).resolves.toBe(true);
+      expect(localWrites).toEqual([EXIT_LINE]);
+    });
+
+    it("waits for a release refill already running on the pane", async () => {
+      releaseHidden("t1");
+      let finishRelease!: (restored: boolean) => void;
+      fetchAndRestore.mockImplementationOnce(
+        () => new Promise<boolean>((resolve) => (finishRelease = resolve))
+      );
+      await reveal("t1");
+      const restore = vi.fn(async (ready: () => Promise<boolean>) => ready());
+      const pending = controller.refillBehindScreen("t1", restore);
+      await vi.advanceTimersByTimeAsync(100);
+      expect(restore).not.toHaveBeenCalled();
+
+      finishRelease(true);
+      await vi.advanceTimersByTimeAsync(100);
+      await expect(pending).resolves.toBe(true);
+      expect(restore).toHaveBeenCalledOnce();
+    });
+
+    it("lets go of a pane whose write callbacks never run", async () => {
+      const managed = makeManaged({ isOpened: true });
+      vi.mocked(managed.terminal.write).mockImplementation(() => undefined);
+      instances.set("t1", managed);
+      const pending = controller.refillBehindScreen("t1", async (ready) => ready());
+
+      await vi.advanceTimersByTimeAsync(10_000);
+      await expect(pending).resolves.toBe(true);
+      expect(renderSuspension.resumeXtermRender).toHaveBeenCalledOnce();
     });
   });
 
