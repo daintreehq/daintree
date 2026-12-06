@@ -247,7 +247,9 @@ describe("useClosedTerminalProcessNotice (#13174)", () => {
       renderHook(() => useClosedTerminalProcessNotice(() => {}));
       await settle();
 
-      getSnapshotMock.mockResolvedValue(snapshotWith([exiting(14246, STUCK_EXITING_NOTICE_KB * 2)]));
+      getSnapshotMock.mockResolvedValue(
+        snapshotWith([exiting(14246, STUCK_EXITING_NOTICE_KB * 2)])
+      );
       await poll();
       getSnapshotMock.mockResolvedValue(snapshotWith([]));
       await poll();
@@ -281,7 +283,9 @@ describe("useClosedTerminalProcessNotice (#13174)", () => {
       expect(notifyMock).toHaveBeenCalledTimes(1);
       notifications.list = [{ id: "notice-1", dismissed: true }];
 
-      getSnapshotMock.mockResolvedValue(snapshotWith([exiting(14246, STUCK_EXITING_NOTICE_KB - 1)]));
+      getSnapshotMock.mockResolvedValue(
+        snapshotWith([exiting(14246, STUCK_EXITING_NOTICE_KB - 1)])
+      );
       await poll();
       getSnapshotMock.mockResolvedValue(snapshotWith([exiting(14246, STUCK_EXITING_NOTICE_KB)]));
       await poll();
