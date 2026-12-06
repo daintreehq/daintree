@@ -124,31 +124,12 @@ const helpSessions = {
     loadedHelpSessionService()?.isHelpTerminal(terminalId) ?? false,
 };
 
-/** Who started a lane no view shows, when that was this machine: never a remote Shell's. */
-const LOCAL_VIEWLESS_STARTS: ReadonlySet<string> = new Set([
-  "local",
-  "schedule",
-  "update-restart",
-  "standing-restart",
-]);
-
-/**
- * A lane's assistant running here as this machine's own (#18279): live on its
- * PTY, in one of this machine's views or started by this machine with none.
- * Receive-only: it decides who hears workers' waits, never who may call hosts.
- */
-function runningLocalLane(projectId: string, slot: number): OpenRun | null {
-  const running = helpSessions.getRunningLaneSession(projectId, slot);
-  if (running === null) return null;
-  const handle = running.projectViewWebContentsId;
-  if (isRemoteEndpointHandle(handle)) return null;
-  if (
-    handle === NO_VIEW_HANDLE &&
-    !isGlobalAssistantId(projectId) &&
-    !LOCAL_VIEWLESS_STARTS.has(running.startedBy?.kind ?? "")
-  ) {
-    return null;
-  }
+/** A lane running here as a run, while its PTY lives. */
+function liveLaneRun(
+  projectId: string,
+  slot: number,
+  running: { sessionId: string; terminalId: string }
+): OpenRun | null {
   const launchGeneration = getPtyClient()?.getLiveGeneration(running.terminalId) ?? null;
   if (launchGeneration === null) return null;
   return {
@@ -160,25 +141,36 @@ function runningLocalLane(projectId: string, slot: number): OpenRun | null {
   };
 }
 
+/**
+ * A project lane running on this machine (#18279), live on its PTY, whichever
+ * machine's view shows it, if any (#18343): a lane a Shell runs on its host is
+ * that host project's Assistant, and its notice line is the host's. Receive-only:
+ * it decides who hears workers' signals, never who may call hosts.
+ */
+function runningProjectLane(projectId: string, slot: number): OpenRun | null {
+  const running = helpSessions.getRunningLaneSession(projectId, slot);
+  return running === null ? null : liveLaneRun(projectId, slot, running);
+}
+
 /** A project's lowest-numbered lane running here, which hears its workers' waits (#18279). */
 function projectReceiver(projectId: string): OpenRun | null {
   if (isGlobalAssistantId(projectId)) return null;
   for (const slot of ASSISTANT_SLOTS) {
-    const run = runningLocalLane(projectId, slot);
+    const run = runningProjectLane(projectId, slot);
     if (run !== null) return run;
   }
   return null;
 }
 
 /**
- * The project whose lane, running here as this machine's own, `terminalId`
- * is (#18343): any slot, not just the lowest. Null for the global Assistant's
- * panes, a pane no lane binds now, and one a remote Shell's view holds.
+ * The project whose lane, running here, `terminalId` is (#18343): any slot,
+ * not just the lowest. Null for the global Assistant's panes and a pane no
+ * lane binds now.
  */
 function laneProjectOf(terminalId: string): string | null {
   for (const lane of helpSessions.listRunningLanes()) {
     if (isGlobalAssistantId(lane.projectId)) continue;
-    if (runningLocalLane(lane.projectId, lane.slot)?.terminalId === terminalId) {
+    if (runningProjectLane(lane.projectId, lane.slot)?.terminalId === terminalId) {
       return lane.projectId;
     }
   }
@@ -188,7 +180,10 @@ function laneProjectOf(terminalId: string): string | null {
 /** The global Assistant coordinating now, running: who hears a project with none of its own. */
 function globalReceiver(): OpenRun | null {
   const slot = globalAssistantCoordinatorSlot();
-  const run = runningLocalLane(GLOBAL_ASSISTANT_ID, slot);
+  const running = helpSessions.getRunningLaneSession(GLOBAL_ASSISTANT_ID, slot);
+  // Main's own, which no Shell's view runs.
+  if (running === null || isRemoteEndpointHandle(running.projectViewWebContentsId)) return null;
+  const run = liveLaneRun(GLOBAL_ASSISTANT_ID, slot, running);
   if (run === null) return null;
   const confirmed = peekGlobalAssistantService(slot)?.getRunningSession() ?? null;
   return confirmed?.sessionId === run.sessionId && confirmed.terminalId === run.terminalId
