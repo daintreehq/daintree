@@ -1,0 +1,1220 @@
+{
+  "issue": 18369,
+  "harness": "e2e/perf/cached-project-streaming-perf.spec.ts (npm run perf cached-project-streaming), CACHED_VIEW_WORKLOAD=agent",
+  "measuredBuild": {
+    "gitHead": "131d7ba3ba53887e6b96f5822ecf215866b94d9b",
+    "note": "one build for every launch, stamped in dist-electron/build-info.json before the first; A sets DAINTREE_CACHED_VIEW_AGENT_DELIVERY=1 (the agents' rollback, develop's delivery) and CACHED_VIEW_EXPECT_INGRESS=1, B is the default skip with CACHED_VIEW_EXPECT_INGRESS=0. skip-2 and rollback-2 recorded the checkout's HEAD, which moved during the run; recordedGitHead keeps it and gitHead names the build"
+  },
+  "order": "A B B A: rollback-1, skip-1, skip-2, rollback-2, each launch running fleet then saturation; rollback-2 ran twice, see failedRuns",
+  "versions": {
+    "electron": "45.2.3",
+    "chrome": "156.0.8078.80",
+    "node": "24.22.2",
+    "v8": "15.6.75.27-electron.0"
+  },
+  "machine": {
+    "platform": "darwin",
+    "release": "25.3.0",
+    "cpu": "Apple M4 Max",
+    "cores": 16,
+    "memoryGb": 64
+  },
+  "config": {
+    "cachedProjects": 3,
+    "agentsPerProject": 4,
+    "windows": 3,
+    "windowMs": 30000,
+    "switchReps": 10,
+    "coldSwitches": 3,
+    "soakMinutes": 0,
+    "headed": false,
+    "windowSize": {
+      "width": 1600,
+      "height": 1000
+    },
+    "webglRequested": true,
+    "webglActiveOnVisibleAgent": true,
+    "lagResolutionMs": 50,
+    "mainLagTimerHz": 20,
+    "perfCapture": true,
+    "workload": "agent",
+    "plainDeliveryRollback": false
+  },
+  "runs": [
+    {
+      "label": "rollback-1",
+      "tier": "fleet",
+      "agentDeliveryRollback": true,
+      "expectIngress": true,
+      "createdAt": "2026-12-06T21:32:43.575Z",
+      "valid": true,
+      "integrity": {
+        "cachedIngressBothHalves": true,
+        "cachedRelayEveryWindow": true,
+        "cachedSilentBothHalves": false,
+        "cachedRelayNone": false,
+        "cachedProducersStreamed": true,
+        "smokeOk": true,
+        "warmSwitchesWarm": true,
+        "coldSwitchesCold": true,
+        "noncesPainted": true,
+        "switchTimingsComplete": true
+      },
+      "switches": {
+        "warm": {
+          "reveal": {
+            "n": 30,
+            "p50": 53.32,
+            "p95": 139.92
+          },
+          "nonce": {
+            "n": 30,
+            "p50": 143.96,
+            "p95": 270.89
+          },
+          "focusRescued": 0
+        },
+        "cold": {
+          "reveal": {
+            "n": 3,
+            "p50": 242.82,
+            "p95": 274.97
+          },
+          "nonce": {
+            "n": 2,
+            "p50": 603.97,
+            "p95": 689.1
+          },
+          "focusRescued": 1
+        }
+      },
+      "smoke": {
+        "ok": true
+      },
+      "agentStates": {
+        "agents": 16,
+        "sequences": {
+          "working>waiting": 16
+        },
+        "transitionsInWindows": 0,
+        "afterIdleMs": {
+          "n": 16,
+          "p50": 8036,
+          "p95": 8362
+        },
+        "afterIdleMissing": 0
+      },
+      "headline": {
+        "footprintMb.main": [153, 157, 154],
+        "cpuPercent.main": [3.91, 3.57, 3.89],
+        "interruptWakeupsPerSec.main": [54.12, 59.12, 66.48],
+        "footprintMb.renderer:visible": [180, 184, 187],
+        "cpuPercent.renderer:visible": [8.31, 5.99, 7.94],
+        "interruptWakeupsPerSec.renderer:visible": [62.35, 56.95, 60.75],
+        "footprintMb.renderer:cached": [494, 497, 506],
+        "cpuPercent.renderer:cached": [8.38, 4.94, 5.62],
+        "interruptWakeupsPerSec.renderer:cached": [140.77, 128.77, 122.2],
+        "footprintMb.renderer:cached-1": [166, 169, 171],
+        "cpuPercent.renderer:cached-1": [1.83, 1.39, 1.83],
+        "interruptWakeupsPerSec.renderer:cached-1": [43.89, 41.86, 39.49],
+        "footprintMb.renderer:cached-2": [163, 166, 170],
+        "cpuPercent.renderer:cached-2": [2.53, 1.71, 1.84],
+        "interruptWakeupsPerSec.renderer:cached-2": [46.19, 42.29, 41.12],
+        "footprintMb.renderer:cached-3": [165, 162, 165],
+        "cpuPercent.renderer:cached-3": [4.02, 1.84, 1.96],
+        "interruptWakeupsPerSec.renderer:cached-3": [50.69, 44.62, 41.59],
+        "footprintMb.gpu": [1480, 1447, 1470],
+        "cpuPercent.gpu": [8.38, 6.63, 8.32],
+        "interruptWakeupsPerSec.gpu": [174.2, 166.8, 163.03],
+        "footprintMb.pty-host": [171, 213, 233],
+        "cpuPercent.pty-host": [9.86, 8.33, 10.07],
+        "interruptWakeupsPerSec.pty-host": [1516.64, 1484.95, 1523.13],
+        "footprintMb.workspace-host": [113, 111, 111],
+        "cpuPercent.workspace-host": [0.13, 0.02, 0.03],
+        "interruptWakeupsPerSec.workspace-host": [3.43, 3.1, 2.93],
+        "gpu.ioSurfaceResidentMb": [692.9, 717.8, 690.9],
+        "cached.ingressKBps": [28.45, 28.83, 28.88],
+        "view.ingressKBps.visible-0": [0, 0, 0],
+        "view.ingressKBps.cached-1": [9.51, 9.62, 9.63],
+        "view.ingressKBps.cached-2": [9.47, 9.62, 9.63],
+        "view.ingressKBps.cached-3": [9.47, 9.59, 9.63],
+        "cached.parsePerSec": [109.64, 109.98, 110.24],
+        "view.parsePerSec.visible-0": [48.24, 48.11, 48.54],
+        "view.parsePerSec.cached-1": [36.9, 36.48, 36.58],
+        "view.parsePerSec.cached-2": [36.5, 36.78, 36.68],
+        "view.parsePerSec.cached-3": [36.24, 36.72, 36.98],
+        "cached.rendersPerSec": [0, 0, 0],
+        "view.rendersPerSec.visible-0": [20.06, 20.06, 20.12],
+        "view.rendersPerSec.cached-1": [0, 0, 0],
+        "view.rendersPerSec.cached-2": [0, 0, 0],
+        "view.rendersPerSec.cached-3": [0, 0, 0],
+        "cached.taskMsPerSec": [45.9, 29.35, 30.72],
+        "view.taskMsPerSec.visible-0": [45.68, 33.79, 45.87],
+        "view.taskMsPerSec.cached-1": [12.22, 9.08, 10.03],
+        "view.taskMsPerSec.cached-2": [14.74, 9.68, 10.08],
+        "view.taskMsPerSec.cached-3": [18.94, 10.6, 10.61],
+        "main.relayKBps": [28.45, 28.83, 28.88],
+        "main.relayKBps.slot-0": [0, 0, 0],
+        "main.relayKBps.slot-1": [9.51, 9.63, 9.62],
+        "main.relayKBps.slot-2": [9.47, 9.62, 9.62],
+        "main.relayKBps.slot-3": [9.47, 9.58, 9.63],
+        "main.lagP50Ms": [1.45, 1.45, 1.35],
+        "main.lagP99Ms": [2.79, 2.92, 2.82],
+        "main.lagMaxMs": [3.81, 4.72, 4.13],
+        "switch.warmRevealP50Ms": [53.32],
+        "switch.warmRevealP95Ms": [139.92],
+        "switch.warmNonceP50Ms": [143.96],
+        "switch.warmNonceP95Ms": [270.89],
+        "switch.warmRevealP50Ms.slot-1": [61.14],
+        "switch.warmRevealP50Ms.slot-2": [45.49],
+        "switch.warmRevealP50Ms.slot-3": [44.91],
+        "switch.coldRevealMs": [242.82],
+        "switch.coldNonceMs": [603.97]
+      }
+    },
+    {
+      "label": "rollback-1",
+      "tier": "saturation",
+      "agentDeliveryRollback": true,
+      "expectIngress": true,
+      "createdAt": "2026-12-06T21:38:23.688Z",
+      "valid": true,
+      "integrity": {
+        "cachedIngressBothHalves": true,
+        "cachedRelayEveryWindow": true,
+        "cachedSilentBothHalves": false,
+        "cachedRelayNone": false,
+        "cachedProducersStreamed": true,
+        "smokeOk": true,
+        "warmSwitchesWarm": true,
+        "coldSwitchesCold": true,
+        "noncesPainted": true,
+        "switchTimingsComplete": true
+      },
+      "switches": {
+        "warm": {
+          "reveal": {
+            "n": 30,
+            "p50": 50.31,
+            "p95": 119.81
+          },
+          "nonce": {
+            "n": 30,
+            "p50": 148.77,
+            "p95": 271.3
+          },
+          "focusRescued": 0
+        },
+        "cold": {
+          "reveal": {
+            "n": 3,
+            "p50": 251.13,
+            "p95": 269.49
+          },
+          "nonce": {
+            "n": 2,
+            "p50": 619,
+            "p95": 647.02
+          },
+          "focusRescued": 1
+        }
+      },
+      "smoke": {
+        "ok": true
+      },
+      "agentStates": {
+        "agents": 16,
+        "sequences": {
+          "working>waiting": 16
+        },
+        "transitionsInWindows": 0,
+        "afterIdleMs": {
+          "n": 16,
+          "p50": 8197,
+          "p95": 8473
+        },
+        "afterIdleMissing": 0
+      },
+      "headline": {
+        "footprintMb.main": [156, 164, 163],
+        "cpuPercent.main": [8.39, 9, 9.28],
+        "interruptWakeupsPerSec.main": [55.02, 52.69, 57.89],
+        "footprintMb.renderer:visible": [223, 229, 227],
+        "cpuPercent.renderer:visible": [11.84, 11.45, 11.65],
+        "interruptWakeupsPerSec.renderer:visible": [78.05, 79.55, 76.06],
+        "footprintMb.renderer:cached": [592, 628, 628],
+        "cpuPercent.renderer:cached": [12.3, 9.84, 9.48],
+        "interruptWakeupsPerSec.renderer:cached": [128.71, 127.61, 124.81],
+        "footprintMb.renderer:cached-1": [198, 211, 211],
+        "cpuPercent.renderer:cached-1": [3.5, 3.03, 3.17],
+        "interruptWakeupsPerSec.renderer:cached-1": [43.39, 41.79, 41.56],
+        "footprintMb.renderer:cached-2": [199, 210, 210],
+        "cpuPercent.renderer:cached-2": [4.08, 3.34, 3.11],
+        "interruptWakeupsPerSec.renderer:cached-2": [41.19, 42.96, 40.86],
+        "footprintMb.renderer:cached-3": [195, 207, 207],
+        "cpuPercent.renderer:cached-3": [4.72, 3.47, 3.2],
+        "interruptWakeupsPerSec.renderer:cached-3": [44.13, 42.86, 42.39],
+        "footprintMb.gpu": [1506, 1506, 1472],
+        "cpuPercent.gpu": [9.81, 9.67, 9.72],
+        "interruptWakeupsPerSec.gpu": [164.57, 163.97, 162.94],
+        "footprintMb.pty-host": [301, 319, 318],
+        "cpuPercent.pty-host": [24.85, 24.84, 24.97],
+        "interruptWakeupsPerSec.pty-host": [3787.18, 3903.47, 3786.59],
+        "footprintMb.workspace-host": [112, 110, 110],
+        "cpuPercent.workspace-host": [0.17, 0.02, 0.03],
+        "interruptWakeupsPerSec.workspace-host": [3.37, 3.2, 2.93],
+        "gpu.ioSurfaceResidentMb": [732.5, 707.6, 716.8],
+        "cached.ingressKBps": [767, 775.56, 773.22],
+        "view.ingressKBps.visible-0": [0, 0, 0],
+        "view.ingressKBps.cached-1": [255.51, 258.42, 259.1],
+        "view.ingressKBps.cached-2": [255.79, 258.16, 257.72],
+        "view.ingressKBps.cached-3": [255.7, 258.98, 256.4],
+        "cached.parsePerSec": [111.92, 112.45, 111.84],
+        "view.parsePerSec.visible-0": [120.01, 121.04, 120.34],
+        "view.parsePerSec.cached-1": [37.34, 37.48, 37.28],
+        "view.parsePerSec.cached-2": [37.24, 37.52, 37.21],
+        "view.parsePerSec.cached-3": [37.34, 37.45, 37.35],
+        "cached.rendersPerSec": [0, 0, 0],
+        "view.rendersPerSec.visible-0": [59.97, 59.87, 60],
+        "view.rendersPerSec.cached-1": [0, 0, 0],
+        "view.rendersPerSec.cached-2": [0, 0, 0],
+        "view.rendersPerSec.cached-3": [0, 0, 0],
+        "cached.taskMsPerSec": [64.73, 57.27, 58.42],
+        "view.taskMsPerSec.visible-0": [68.76, 67.05, 68.62],
+        "view.taskMsPerSec.cached-1": [20.08, 18.58, 19.55],
+        "view.taskMsPerSec.cached-2": [22.27, 19.17, 19.36],
+        "view.taskMsPerSec.cached-3": [22.38, 19.52, 19.51],
+        "main.relayKBps": [767, 775.56, 773.2],
+        "main.relayKBps.slot-0": [0, 0, 0],
+        "main.relayKBps.slot-1": [255.54, 258.46, 259.11],
+        "main.relayKBps.slot-2": [255.79, 258.13, 257.68],
+        "main.relayKBps.slot-3": [255.66, 258.97, 256.41],
+        "main.lagP50Ms": [1.02, 0.82, 0.92],
+        "main.lagP99Ms": [2.85, 4.43, 2.66],
+        "main.lagMaxMs": [11.15, 93.92, 6.62],
+        "switch.warmRevealP50Ms": [50.31],
+        "switch.warmRevealP95Ms": [119.81],
+        "switch.warmNonceP50Ms": [148.77],
+        "switch.warmNonceP95Ms": [271.3],
+        "switch.warmRevealP50Ms.slot-1": [50.31],
+        "switch.warmRevealP50Ms.slot-2": [47.69],
+        "switch.warmRevealP50Ms.slot-3": [50.31],
+        "switch.coldRevealMs": [251.13],
+        "switch.coldNonceMs": [619]
+      }
+    },
+    {
+      "label": "skip-1",
+      "tier": "fleet",
+      "agentDeliveryRollback": false,
+      "expectIngress": false,
+      "createdAt": "2026-12-06T21:44:04.339Z",
+      "valid": true,
+      "integrity": {
+        "cachedIngressBothHalves": false,
+        "cachedRelayEveryWindow": false,
+        "cachedSilentBothHalves": true,
+        "cachedRelayNone": true,
+        "cachedProducersStreamed": true,
+        "smokeOk": true,
+        "warmSwitchesWarm": true,
+        "coldSwitchesCold": true,
+        "noncesPainted": true,
+        "switchTimingsComplete": true
+      },
+      "switches": {
+        "warm": {
+          "reveal": {
+            "n": 30,
+            "p50": 50.31,
+            "p95": 78.08
+          },
+          "nonce": {
+            "n": 30,
+            "p50": 147.41,
+            "p95": 196.37
+          },
+          "focusRescued": 0
+        },
+        "cold": {
+          "reveal": {
+            "n": 3,
+            "p50": 257.13,
+            "p95": 314.41
+          },
+          "nonce": {
+            "n": 2,
+            "p50": 663.04,
+            "p95": 727.47
+          },
+          "focusRescued": 1
+        }
+      },
+      "smoke": {
+        "ok": true
+      },
+      "agentStates": {
+        "agents": 16,
+        "sequences": {
+          "working>waiting": 16
+        },
+        "transitionsInWindows": 0,
+        "afterIdleMs": {
+          "n": 16,
+          "p50": 8090,
+          "p95": 8349
+        },
+        "afterIdleMissing": 0
+      },
+      "headline": {
+        "footprintMb.main": [151, 153, 154],
+        "cpuPercent.main": [0.58, 0.53, 0.57],
+        "interruptWakeupsPerSec.main": [49.69, 48.62, 65.39],
+        "footprintMb.renderer:visible": [180, 185, 188],
+        "cpuPercent.renderer:visible": [7.3, 6.61, 6.75],
+        "interruptWakeupsPerSec.renderer:visible": [61.59, 57.96, 55.89],
+        "footprintMb.renderer:cached": [475, 458, 457],
+        "cpuPercent.renderer:cached": [1.75, 0.18, 0.16],
+        "interruptWakeupsPerSec.renderer:cached": [14.16, 8.1, 7.03],
+        "footprintMb.renderer:cached-1": [160, 154, 154],
+        "cpuPercent.renderer:cached-1": [0.08, 0.02, 0.01],
+        "interruptWakeupsPerSec.renderer:cached-1": [3.6, 1.83, 0.8],
+        "footprintMb.renderer:cached-2": [160, 155, 155],
+        "cpuPercent.renderer:cached-2": [0.35, 0.02, 0.02],
+        "interruptWakeupsPerSec.renderer:cached-2": [3.43, 1.4, 1.37],
+        "footprintMb.renderer:cached-3": [155, 149, 148],
+        "cpuPercent.renderer:cached-3": [1.32, 0.14, 0.13],
+        "interruptWakeupsPerSec.renderer:cached-3": [7.13, 4.87, 4.87],
+        "footprintMb.gpu": [1499, 1506, 1446],
+        "cpuPercent.gpu": [6.33, 6.17, 6.1],
+        "interruptWakeupsPerSec.gpu": [168.6, 165.57, 165.87],
+        "footprintMb.pty-host": [174, 215, 227],
+        "cpuPercent.pty-host": [10.09, 10.26, 9.91],
+        "interruptWakeupsPerSec.pty-host": [1537.15, 1550.39, 1552.38],
+        "footprintMb.workspace-host": [112, 109, 109],
+        "cpuPercent.workspace-host": [0.17, 0.02, 0.03],
+        "interruptWakeupsPerSec.workspace-host": [3.7, 3.2, 2.93],
+        "gpu.ioSurfaceResidentMb": [718.2, 705.6, 665.2],
+        "cached.ingressKBps": [0, 0, 0],
+        "view.ingressKBps.visible-0": [0, 0, 0],
+        "view.ingressKBps.cached-1": [0, 0, 0],
+        "view.ingressKBps.cached-2": [0, 0, 0],
+        "view.ingressKBps.cached-3": [0, 0, 0],
+        "cached.parsePerSec": [0, 0, 0],
+        "view.parsePerSec.visible-0": [47.71, 47.71, 47.31],
+        "view.parsePerSec.cached-1": [0, 0, 0],
+        "view.parsePerSec.cached-2": [0, 0, 0],
+        "view.parsePerSec.cached-3": [0, 0, 0],
+        "cached.rendersPerSec": [0, 0, 0],
+        "view.rendersPerSec.visible-0": [20.16, 20.26, 20.19],
+        "view.rendersPerSec.cached-1": [0, 0, 0],
+        "view.rendersPerSec.cached-2": [0, 0, 0],
+        "view.rendersPerSec.cached-3": [0, 0, 0],
+        "cached.taskMsPerSec": [4.75, 0.92, 0.79],
+        "view.taskMsPerSec.visible-0": [40.9, 37.17, 38.66],
+        "view.taskMsPerSec.cached-1": [0.4, 0.15, 0.12],
+        "view.taskMsPerSec.cached-2": [1.78, 0.15, 0.12],
+        "view.taskMsPerSec.cached-3": [2.57, 0.63, 0.56],
+        "main.relayKBps": [0, 0, 0],
+        "main.relayKBps.slot-0": [0, 0, 0],
+        "main.relayKBps.slot-1": [0, 0, 0],
+        "main.relayKBps.slot-2": [0, 0, 0],
+        "main.relayKBps.slot-3": [0, 0, 0],
+        "main.lagP50Ms": [1.25, 1.31, 1.22],
+        "main.lagP99Ms": [3.77, 4.46, 5.57],
+        "main.lagMaxMs": [13.34, 9.31, 8.56],
+        "switch.warmRevealP50Ms": [50.31],
+        "switch.warmRevealP95Ms": [78.08],
+        "switch.warmNonceP50Ms": [147.41],
+        "switch.warmNonceP95Ms": [196.37],
+        "switch.warmRevealP50Ms.slot-1": [54.36],
+        "switch.warmRevealP50Ms.slot-2": [41.61],
+        "switch.warmRevealP50Ms.slot-3": [50.31],
+        "switch.coldRevealMs": [257.13],
+        "switch.coldNonceMs": [663.04]
+      }
+    },
+    {
+      "label": "skip-1",
+      "tier": "saturation",
+      "agentDeliveryRollback": false,
+      "expectIngress": false,
+      "createdAt": "2026-12-06T21:49:43.201Z",
+      "valid": true,
+      "integrity": {
+        "cachedIngressBothHalves": false,
+        "cachedRelayEveryWindow": false,
+        "cachedSilentBothHalves": true,
+        "cachedRelayNone": true,
+        "cachedProducersStreamed": true,
+        "smokeOk": true,
+        "warmSwitchesWarm": true,
+        "coldSwitchesCold": true,
+        "noncesPainted": true,
+        "switchTimingsComplete": true
+      },
+      "switches": {
+        "warm": {
+          "reveal": {
+            "n": 30,
+            "p50": 36.89,
+            "p95": 57.78
+          },
+          "nonce": {
+            "n": 30,
+            "p50": 122.18,
+            "p95": 170.16
+          },
+          "focusRescued": 0
+        },
+        "cold": {
+          "reveal": {
+            "n": 3,
+            "p50": 238.15,
+            "p95": 264.42
+          },
+          "nonce": {
+            "n": 2,
+            "p50": 579.49,
+            "p95": 591.65
+          },
+          "focusRescued": 1
+        }
+      },
+      "smoke": {
+        "ok": true
+      },
+      "agentStates": {
+        "agents": 16,
+        "sequences": {
+          "working>waiting": 16
+        },
+        "transitionsInWindows": 0,
+        "afterIdleMs": {
+          "n": 16,
+          "p50": 8177,
+          "p95": 8486
+        },
+        "afterIdleMissing": 0
+      },
+      "headline": {
+        "footprintMb.main": [150, 152, 153],
+        "cpuPercent.main": [0.76, 0.57, 0.6],
+        "interruptWakeupsPerSec.main": [85.35, 48.39, 54.19],
+        "footprintMb.renderer:visible": [223, 231, 229],
+        "cpuPercent.renderer:visible": [12.59, 12.15, 12.08],
+        "interruptWakeupsPerSec.renderer:visible": [71.42, 65.65, 68.65],
+        "footprintMb.renderer:cached": [488, 471, 465],
+        "cpuPercent.renderer:cached": [1.7, 0.19, 0.18],
+        "interruptWakeupsPerSec.renderer:cached": [14.56, 7.9, 6.97],
+        "footprintMb.renderer:cached-1": [164, 156, 156],
+        "cpuPercent.renderer:cached-1": [0.08, 0.02, 0.03],
+        "interruptWakeupsPerSec.renderer:cached-1": [3.37, 1.83, 0.97],
+        "footprintMb.renderer:cached-2": [163, 163, 157],
+        "cpuPercent.renderer:cached-2": [0.35, 0.02, 0.02],
+        "interruptWakeupsPerSec.renderer:cached-2": [3.9, 1.43, 1.4],
+        "footprintMb.renderer:cached-3": [161, 152, 152],
+        "cpuPercent.renderer:cached-3": [1.26, 0.15, 0.13],
+        "interruptWakeupsPerSec.renderer:cached-3": [7.3, 4.63, 4.6],
+        "footprintMb.gpu": [1509, 1509, 1457],
+        "cpuPercent.gpu": [10.83, 11.43, 11.36],
+        "interruptWakeupsPerSec.gpu": [214.12, 196.09, 197.37],
+        "footprintMb.pty-host": [311, 312, 318],
+        "cpuPercent.pty-host": [25.46, 19.37, 19.03],
+        "interruptWakeupsPerSec.pty-host": [3804.59, 3365.55, 3418.24],
+        "footprintMb.workspace-host": [112, 110, 110],
+        "cpuPercent.workspace-host": [0.23, 0.05, 0.03],
+        "interruptWakeupsPerSec.workspace-host": [3.93, 3.23, 2.93],
+        "gpu.ioSurfaceResidentMb": [734, 721.4, 681.7],
+        "cached.ingressKBps": [0, 0, 0],
+        "view.ingressKBps.visible-0": [0, 0, 0],
+        "view.ingressKBps.cached-1": [0, 0, 0],
+        "view.ingressKBps.cached-2": [0, 0, 0],
+        "view.ingressKBps.cached-3": [0, 0, 0],
+        "cached.parsePerSec": [0, 0, 0],
+        "view.parsePerSec.visible-0": [120.68, 119.14, 119.61],
+        "view.parsePerSec.cached-1": [0, 0, 0],
+        "view.parsePerSec.cached-2": [0, 0, 0],
+        "view.parsePerSec.cached-3": [0, 0, 0],
+        "cached.rendersPerSec": [0, 0, 0],
+        "view.rendersPerSec.visible-0": [59.99, 59.97, 59.97],
+        "view.rendersPerSec.cached-1": [0, 0, 0],
+        "view.rendersPerSec.cached-2": [0, 0, 0],
+        "view.rendersPerSec.cached-3": [0, 0, 0],
+        "cached.taskMsPerSec": [4.68, 1.02, 0.92],
+        "view.taskMsPerSec.visible-0": [71.97, 72.69, 72.08],
+        "view.taskMsPerSec.cached-1": [0.38, 0.16, 0.21],
+        "view.taskMsPerSec.cached-2": [1.83, 0.16, 0.13],
+        "view.taskMsPerSec.cached-3": [2.47, 0.71, 0.58],
+        "main.relayKBps": [0, 0, 0],
+        "main.relayKBps.slot-0": [0, 0, 0],
+        "main.relayKBps.slot-1": [0, 0, 0],
+        "main.relayKBps.slot-2": [0, 0, 0],
+        "main.relayKBps.slot-3": [0, 0, 0],
+        "main.lagP50Ms": [0.82, 1.38, 1.31],
+        "main.lagP99Ms": [2.89, 2.53, 2.82],
+        "main.lagMaxMs": [3.77, 3.64, 4.23],
+        "switch.warmRevealP50Ms": [36.89],
+        "switch.warmRevealP95Ms": [57.78],
+        "switch.warmNonceP50Ms": [122.18],
+        "switch.warmNonceP95Ms": [170.16],
+        "switch.warmRevealP50Ms.slot-1": [34.8],
+        "switch.warmRevealP50Ms.slot-2": [35.66],
+        "switch.warmRevealP50Ms.slot-3": [39.83],
+        "switch.coldRevealMs": [238.15],
+        "switch.coldNonceMs": [579.49]
+      }
+    },
+    {
+      "label": "skip-2",
+      "tier": "fleet",
+      "agentDeliveryRollback": false,
+      "expectIngress": false,
+      "createdAt": "2026-12-06T21:55:21.715Z",
+      "recordedGitHead": "57c61cb0f0438c4e7eeb508a1048d5ad038881e0",
+      "valid": true,
+      "integrity": {
+        "cachedIngressBothHalves": false,
+        "cachedRelayEveryWindow": false,
+        "cachedSilentBothHalves": true,
+        "cachedRelayNone": true,
+        "cachedProducersStreamed": true,
+        "smokeOk": true,
+        "warmSwitchesWarm": true,
+        "coldSwitchesCold": true,
+        "noncesPainted": true,
+        "switchTimingsComplete": true
+      },
+      "switches": {
+        "warm": {
+          "reveal": {
+            "n": 30,
+            "p50": 45.1,
+            "p95": 57.52
+          },
+          "nonce": {
+            "n": 30,
+            "p50": 126.96,
+            "p95": 166.53
+          },
+          "focusRescued": 0
+        },
+        "cold": {
+          "reveal": {
+            "n": 3,
+            "p50": 240.6,
+            "p95": 243.6
+          },
+          "nonce": {
+            "n": 2,
+            "p50": 571.18,
+            "p95": 589.98
+          },
+          "focusRescued": 1
+        }
+      },
+      "smoke": {
+        "ok": true
+      },
+      "agentStates": {
+        "agents": 16,
+        "sequences": {
+          "working>waiting": 16
+        },
+        "transitionsInWindows": 0,
+        "afterIdleMs": {
+          "n": 16,
+          "p50": 8049,
+          "p95": 8473
+        },
+        "afterIdleMissing": 0
+      },
+      "headline": {
+        "footprintMb.main": [150, 151, 153],
+        "cpuPercent.main": [0.66, 0.59, 0.66],
+        "interruptWakeupsPerSec.main": [68.69, 50.92, 59.32],
+        "footprintMb.renderer:visible": [177, 180, 184],
+        "cpuPercent.renderer:visible": [8.47, 7.79, 8.71],
+        "interruptWakeupsPerSec.renderer:visible": [61.76, 57.86, 60.32],
+        "footprintMb.renderer:cached": [480, 468, 458],
+        "cpuPercent.renderer:cached": [1.84, 0.21, 0.22],
+        "interruptWakeupsPerSec.renderer:cached": [15, 7.87, 7.23],
+        "footprintMb.renderer:cached-1": [163, 160, 155],
+        "cpuPercent.renderer:cached-1": [0.12, 0.03, 0.02],
+        "interruptWakeupsPerSec.renderer:cached-1": [4.03, 1.9, 0.87],
+        "footprintMb.renderer:cached-2": [161, 161, 156],
+        "cpuPercent.renderer:cached-2": [0.42, 0.03, 0.02],
+        "interruptWakeupsPerSec.renderer:cached-2": [3.87, 1.43, 1.43],
+        "footprintMb.renderer:cached-3": [156, 147, 147],
+        "cpuPercent.renderer:cached-3": [1.3, 0.15, 0.17],
+        "interruptWakeupsPerSec.renderer:cached-3": [7.1, 4.53, 4.93],
+        "footprintMb.gpu": [1494, 1492, 1443],
+        "cpuPercent.gpu": [7.14, 7.23, 8.08],
+        "interruptWakeupsPerSec.gpu": [166.67, 165.01, 162.78],
+        "footprintMb.pty-host": [171, 215, 229],
+        "cpuPercent.pty-host": [8.87, 9.04, 10.04],
+        "interruptWakeupsPerSec.pty-host": [1507.29, 1507.51, 1559.78],
+        "footprintMb.workspace-host": [113, 111, 111],
+        "cpuPercent.workspace-host": [0.2, 0.03, 0.03],
+        "interruptWakeupsPerSec.workspace-host": [3.63, 3.2, 2.93],
+        "gpu.ioSurfaceResidentMb": [714.8, 702.1, 663.4],
+        "cached.ingressKBps": [0, 0, 0],
+        "view.ingressKBps.visible-0": [0, 0, 0],
+        "view.ingressKBps.cached-1": [0, 0, 0],
+        "view.ingressKBps.cached-2": [0, 0, 0],
+        "view.ingressKBps.cached-3": [0, 0, 0],
+        "cached.parsePerSec": [0, 0, 0],
+        "view.parsePerSec.visible-0": [48.33, 48.25, 48.58],
+        "view.parsePerSec.cached-1": [0, 0, 0],
+        "view.parsePerSec.cached-2": [0, 0, 0],
+        "view.parsePerSec.cached-3": [0, 0, 0],
+        "cached.rendersPerSec": [0, 0, 0],
+        "view.rendersPerSec.visible-0": [20.15, 20.03, 20.09],
+        "view.rendersPerSec.cached-1": [0, 0, 0],
+        "view.rendersPerSec.cached-2": [0, 0, 0],
+        "view.rendersPerSec.cached-3": [0, 0, 0],
+        "cached.taskMsPerSec": [5.92, 1.11, 1.08],
+        "view.taskMsPerSec.visible-0": [46.89, 45.15, 51.01],
+        "view.taskMsPerSec.cached-1": [0.64, 0.19, 0.16],
+        "view.taskMsPerSec.cached-2": [2.57, 0.21, 0.17],
+        "view.taskMsPerSec.cached-3": [2.71, 0.71, 0.75],
+        "main.relayKBps": [0, 0, 0],
+        "main.relayKBps.slot-0": [0, 0, 0],
+        "main.relayKBps.slot-1": [0, 0, 0],
+        "main.relayKBps.slot-2": [0, 0, 0],
+        "main.relayKBps.slot-3": [0, 0, 0],
+        "main.lagP50Ms": [1.51, 1.54, 1.54],
+        "main.lagP99Ms": [3.87, 5.18, 2.85],
+        "main.lagMaxMs": [10.39, 22.94, 9.67],
+        "switch.warmRevealP50Ms": [45.1],
+        "switch.warmRevealP95Ms": [57.52],
+        "switch.warmNonceP50Ms": [126.96],
+        "switch.warmNonceP95Ms": [166.53],
+        "switch.warmRevealP50Ms.slot-1": [45.1],
+        "switch.warmRevealP50Ms.slot-2": [43.71],
+        "switch.warmRevealP50Ms.slot-3": [44.09],
+        "switch.coldRevealMs": [240.6],
+        "switch.coldNonceMs": [571.18]
+      }
+    },
+    {
+      "label": "skip-2",
+      "tier": "saturation",
+      "agentDeliveryRollback": false,
+      "expectIngress": false,
+      "createdAt": "2026-12-06T22:00:58.631Z",
+      "recordedGitHead": "57c61cb0f0438c4e7eeb508a1048d5ad038881e0",
+      "valid": true,
+      "integrity": {
+        "cachedIngressBothHalves": false,
+        "cachedRelayEveryWindow": false,
+        "cachedSilentBothHalves": true,
+        "cachedRelayNone": true,
+        "cachedProducersStreamed": true,
+        "smokeOk": true,
+        "warmSwitchesWarm": true,
+        "coldSwitchesCold": true,
+        "noncesPainted": true,
+        "switchTimingsComplete": true
+      },
+      "switches": {
+        "warm": {
+          "reveal": {
+            "n": 30,
+            "p50": 40.57,
+            "p95": 59.57
+          },
+          "nonce": {
+            "n": 30,
+            "p50": 122.37,
+            "p95": 159.89
+          },
+          "focusRescued": 0
+        },
+        "cold": {
+          "reveal": {
+            "n": 3,
+            "p50": 240.69,
+            "p95": 267.94
+          },
+          "nonce": {
+            "n": 2,
+            "p50": 582.59,
+            "p95": 592.81
+          },
+          "focusRescued": 1
+        }
+      },
+      "smoke": {
+        "ok": true
+      },
+      "agentStates": {
+        "agents": 16,
+        "sequences": {
+          "working>waiting": 16
+        },
+        "transitionsInWindows": 0,
+        "afterIdleMs": {
+          "n": 16,
+          "p50": 8059,
+          "p95": 8456
+        },
+        "afterIdleMissing": 0
+      },
+      "headline": {
+        "footprintMb.main": [150, 152, 154],
+        "cpuPercent.main": [0.63, 0.73, 0.62],
+        "interruptWakeupsPerSec.main": [48.66, 86.25, 48.56],
+        "footprintMb.renderer:visible": [217, 231, 230],
+        "cpuPercent.renderer:visible": [14.69, 14.1, 14.43],
+        "interruptWakeupsPerSec.renderer:visible": [70.02, 69.55, 69.92],
+        "footprintMb.renderer:cached": [487, 480, 466],
+        "cpuPercent.renderer:cached": [1.88, 0.21, 0.23],
+        "interruptWakeupsPerSec.renderer:cached": [15.76, 8.16, 8.2],
+        "footprintMb.renderer:cached-1": [165, 165, 155],
+        "cpuPercent.renderer:cached-1": [0.11, 0.02, 0.04],
+        "interruptWakeupsPerSec.renderer:cached-1": [4.2, 1.87, 1.47],
+        "footprintMb.renderer:cached-2": [163, 163, 159],
+        "cpuPercent.renderer:cached-2": [0.39, 0.02, 0.02],
+        "interruptWakeupsPerSec.renderer:cached-2": [4.1, 1.4, 1.77],
+        "footprintMb.renderer:cached-3": [159, 152, 152],
+        "cpuPercent.renderer:cached-3": [1.38, 0.16, 0.16],
+        "interruptWakeupsPerSec.renderer:cached-3": [7.46, 4.9, 4.97],
+        "footprintMb.gpu": [1497, 1496, 1445],
+        "cpuPercent.gpu": [13.02, 13.32, 13.59],
+        "interruptWakeupsPerSec.gpu": [195.65, 191.16, 191.09],
+        "footprintMb.pty-host": [314, 310, 316],
+        "cpuPercent.pty-host": [22.2, 22.43, 22.55],
+        "interruptWakeupsPerSec.pty-host": [3237.8, 3364.01, 3394.59],
+        "footprintMb.workspace-host": [111, 110, 110],
+        "cpuPercent.workspace-host": [0.24, 0.02, 0.03],
+        "interruptWakeupsPerSec.workspace-host": [3.8, 3.2, 2.93],
+        "gpu.ioSurfaceResidentMb": [717.7, 718, 666.1],
+        "cached.ingressKBps": [0, 0, 0],
+        "view.ingressKBps.visible-0": [0, 0, 0],
+        "view.ingressKBps.cached-1": [0, 0, 0],
+        "view.ingressKBps.cached-2": [0, 0, 0],
+        "view.ingressKBps.cached-3": [0, 0, 0],
+        "cached.parsePerSec": [0, 0, 0],
+        "view.parsePerSec.visible-0": [119.11, 119.47, 119.3],
+        "view.parsePerSec.cached-1": [0, 0, 0],
+        "view.parsePerSec.cached-2": [0, 0, 0],
+        "view.parsePerSec.cached-3": [0, 0, 0],
+        "cached.rendersPerSec": [0, 0, 0],
+        "view.rendersPerSec.visible-0": [60.02, 60, 60.03],
+        "view.rendersPerSec.cached-1": [0, 0, 0],
+        "view.rendersPerSec.cached-2": [0, 0, 0],
+        "view.rendersPerSec.cached-3": [0, 0, 0],
+        "cached.taskMsPerSec": [5.58, 1.06, 1.18],
+        "view.taskMsPerSec.visible-0": [86.02, 87.55, 89.52],
+        "view.taskMsPerSec.cached-1": [0.54, 0.17, 0.28],
+        "view.taskMsPerSec.cached-2": [2.27, 0.15, 0.17],
+        "view.taskMsPerSec.cached-3": [2.78, 0.74, 0.73],
+        "main.relayKBps": [0, 0, 0],
+        "main.relayKBps.slot-0": [0, 0, 0],
+        "main.relayKBps.slot-1": [0, 0, 0],
+        "main.relayKBps.slot-2": [0, 0, 0],
+        "main.relayKBps.slot-3": [0, 0, 0],
+        "main.lagP50Ms": [1.51, 1.22, 1.45],
+        "main.lagP99Ms": [2.99, 2.92, 2.66],
+        "main.lagMaxMs": [10.52, 6.03, 3.08],
+        "switch.warmRevealP50Ms": [40.57],
+        "switch.warmRevealP95Ms": [59.57],
+        "switch.warmNonceP50Ms": [122.37],
+        "switch.warmNonceP95Ms": [159.89],
+        "switch.warmRevealP50Ms.slot-1": [41.04],
+        "switch.warmRevealP50Ms.slot-2": [37.08],
+        "switch.warmRevealP50Ms.slot-3": [41.92],
+        "switch.coldRevealMs": [240.69],
+        "switch.coldNonceMs": [582.59]
+      }
+    },
+    {
+      "label": "rollback-2",
+      "tier": "fleet",
+      "agentDeliveryRollback": true,
+      "expectIngress": true,
+      "createdAt": "2026-12-06T22:13:21.853Z",
+      "valid": true,
+      "integrity": {
+        "cachedIngressBothHalves": true,
+        "cachedRelayEveryWindow": true,
+        "cachedSilentBothHalves": false,
+        "cachedRelayNone": false,
+        "cachedProducersStreamed": true,
+        "agentStatesRecorded": true,
+        "smokeOk": true,
+        "warmSwitchesWarm": true,
+        "coldSwitchesCold": true,
+        "noncesPainted": true,
+        "switchTimingsComplete": true
+      },
+      "switches": {
+        "warm": {
+          "reveal": {
+            "n": 30,
+            "p50": 45.69,
+            "p95": 62.66
+          },
+          "nonce": {
+            "n": 30,
+            "p50": 121.99,
+            "p95": 159.49
+          },
+          "focusRescued": 0
+        },
+        "cold": {
+          "reveal": {
+            "n": 3,
+            "p50": 236.99,
+            "p95": 237.8
+          },
+          "nonce": {
+            "n": 2,
+            "p50": 561.7,
+            "p95": 562.01
+          },
+          "focusRescued": 1
+        }
+      },
+      "smoke": {
+        "ok": true
+      },
+      "agentStates": {
+        "agents": 16,
+        "sequences": {
+          "working>waiting": 16
+        },
+        "transitionsInWindows": 0,
+        "afterIdleMs": {
+          "n": 16,
+          "p50": 8092,
+          "p95": 8449
+        },
+        "afterIdleMissing": 0
+      },
+      "headline": {
+        "footprintMb.main": [152, 155, 159],
+        "cpuPercent.main": [3.93, 4.05, 4.42],
+        "interruptWakeupsPerSec.main": [53.29, 48.48, 50.62],
+        "footprintMb.renderer:visible": [180, 184, 187],
+        "cpuPercent.renderer:visible": [8.21, 8.27, 8.15],
+        "interruptWakeupsPerSec.renderer:visible": [64.18, 60.55, 58.86],
+        "footprintMb.renderer:cached": [494, 493, 504],
+        "cpuPercent.renderer:cached": [8.84, 6.21, 6.09],
+        "interruptWakeupsPerSec.renderer:cached": [143.5, 133.56, 129.37],
+        "footprintMb.renderer:cached-1": [163, 166, 169],
+        "cpuPercent.renderer:cached-1": [2.21, 1.73, 1.97],
+        "interruptWakeupsPerSec.renderer:cached-1": [46.79, 41.15, 42.52],
+        "footprintMb.renderer:cached-2": [165, 164, 169],
+        "cpuPercent.renderer:cached-2": [2.6, 2.15, 1.97],
+        "interruptWakeupsPerSec.renderer:cached-2": [47.56, 44.52, 41.53],
+        "footprintMb.renderer:cached-3": [166, 163, 166],
+        "cpuPercent.renderer:cached-3": [4.02, 2.32, 2.15],
+        "interruptWakeupsPerSec.renderer:cached-3": [49.15, 47.88, 45.32],
+        "footprintMb.gpu": [1483, 1452, 1478],
+        "cpuPercent.gpu": [8.75, 8.94, 8.81],
+        "interruptWakeupsPerSec.gpu": [175.99, 169.65, 163.67],
+        "footprintMb.pty-host": [171, 213, 231],
+        "cpuPercent.pty-host": [10.02, 10.7, 10.71],
+        "interruptWakeupsPerSec.pty-host": [1526.87, 1517.56, 1523.93],
+        "footprintMb.workspace-host": [113, 111, 111],
+        "cpuPercent.workspace-host": [0.19, 0.02, 0.04],
+        "interruptWakeupsPerSec.workspace-host": [3.63, 3.17, 2.87],
+        "gpu.ioSurfaceResidentMb": [697.2, 734.5, 695.8],
+        "cached.ingressKBps": [28.44, 28.84, 28.86],
+        "view.ingressKBps.visible-0": [0, 0, 0],
+        "view.ingressKBps.cached-1": [9.51, 9.63, 9.62],
+        "view.ingressKBps.cached-2": [9.47, 9.63, 9.62],
+        "view.ingressKBps.cached-3": [9.46, 9.58, 9.62],
+        "cached.parsePerSec": [109.66, 110.63, 109.99],
+        "view.parsePerSec.visible-0": [48.42, 48.43, 48.11],
+        "view.parsePerSec.cached-1": [36.46, 36.84, 36.68],
+        "view.parsePerSec.cached-2": [36.65, 36.78, 36.68],
+        "view.parsePerSec.cached-3": [36.55, 37.01, 36.62],
+        "cached.rendersPerSec": [0, 0, 0],
+        "view.rendersPerSec.visible-0": [20.15, 20.22, 20.16],
+        "view.rendersPerSec.cached-1": [0, 0, 0],
+        "view.rendersPerSec.cached-2": [0, 0, 0],
+        "view.rendersPerSec.cached-3": [0, 0, 0],
+        "cached.taskMsPerSec": [47.52, 37.13, 33.68],
+        "view.taskMsPerSec.visible-0": [47.28, 48.42, 49.02],
+        "view.taskMsPerSec.cached-1": [13.05, 11.2, 10.94],
+        "view.taskMsPerSec.cached-2": [15.54, 12.26, 10.84],
+        "view.taskMsPerSec.cached-3": [18.93, 13.67, 11.9],
+        "main.relayKBps": [28.44, 28.84, 28.86],
+        "main.relayKBps.slot-0": [0, 0, 0],
+        "main.relayKBps.slot-1": [9.51, 9.63, 9.62],
+        "main.relayKBps.slot-2": [9.47, 9.63, 9.62],
+        "main.relayKBps.slot-3": [9.47, 9.58, 9.62],
+        "main.lagP50Ms": [1.38, 1.45, 1.38],
+        "main.lagP99Ms": [2.82, 2.79, 2.66],
+        "main.lagMaxMs": [3.05, 6, 2.92],
+        "switch.warmRevealP50Ms": [45.69],
+        "switch.warmRevealP95Ms": [62.66],
+        "switch.warmNonceP50Ms": [121.99],
+        "switch.warmNonceP95Ms": [159.49],
+        "switch.warmRevealP50Ms.slot-1": [46.46],
+        "switch.warmRevealP50Ms.slot-2": [38.39],
+        "switch.warmRevealP50Ms.slot-3": [45.18],
+        "switch.coldRevealMs": [236.99],
+        "switch.coldNonceMs": [561.7]
+      }
+    },
+    {
+      "label": "rollback-2",
+      "tier": "saturation",
+      "agentDeliveryRollback": true,
+      "expectIngress": true,
+      "createdAt": "2026-12-06T22:18:58.521Z",
+      "valid": true,
+      "integrity": {
+        "cachedIngressBothHalves": true,
+        "cachedRelayEveryWindow": true,
+        "cachedSilentBothHalves": false,
+        "cachedRelayNone": false,
+        "cachedProducersStreamed": true,
+        "agentStatesRecorded": true,
+        "smokeOk": true,
+        "warmSwitchesWarm": true,
+        "coldSwitchesCold": true,
+        "noncesPainted": true,
+        "switchTimingsComplete": true
+      },
+      "switches": {
+        "warm": {
+          "reveal": {
+            "n": 30,
+            "p50": 46.41,
+            "p95": 61.91
+          },
+          "nonce": {
+            "n": 30,
+            "p50": 127.93,
+            "p95": 165.23
+          },
+          "focusRescued": 0
+        },
+        "cold": {
+          "reveal": {
+            "n": 3,
+            "p50": 238.79,
+            "p95": 260.74
+          },
+          "nonce": {
+            "n": 2,
+            "p50": 581.12,
+            "p95": 595.08
+          },
+          "focusRescued": 1
+        }
+      },
+      "smoke": {
+        "ok": true
+      },
+      "agentStates": {
+        "agents": 16,
+        "sequences": {
+          "working>waiting": 16
+        },
+        "transitionsInWindows": 0,
+        "afterIdleMs": {
+          "n": 16,
+          "p50": 8194,
+          "p95": 8427
+        },
+        "afterIdleMissing": 0
+      },
+      "headline": {
+        "footprintMb.main": [153, 163, 161],
+        "cpuPercent.main": [7.78, 7.49, 7.16],
+        "interruptWakeupsPerSec.main": [55.12, 53.72, 71.22],
+        "footprintMb.renderer:visible": [220, 230, 230],
+        "cpuPercent.renderer:visible": [12.37, 11.9, 11.36],
+        "interruptWakeupsPerSec.renderer:visible": [71.59, 68.45, 70.45],
+        "footprintMb.renderer:cached": [595, 630, 631],
+        "cpuPercent.renderer:cached": [12.22, 9.74, 8.28],
+        "interruptWakeupsPerSec.renderer:cached": [122.44, 118.74, 122.24],
+        "footprintMb.renderer:cached-1": [198, 212, 211],
+        "cpuPercent.renderer:cached-1": [3.51, 2.87, 2.77],
+        "interruptWakeupsPerSec.renderer:cached-1": [40.76, 38.23, 40.56],
+        "footprintMb.renderer:cached-2": [199, 211, 211],
+        "cpuPercent.renderer:cached-2": [4.01, 3.22, 2.73],
+        "interruptWakeupsPerSec.renderer:cached-2": [39.06, 39.39, 40.29],
+        "footprintMb.renderer:cached-3": [198, 207, 209],
+        "cpuPercent.renderer:cached-3": [4.7, 3.66, 2.78],
+        "interruptWakeupsPerSec.renderer:cached-3": [42.63, 41.13, 41.39],
+        "footprintMb.gpu": [1503, 1505, 1462],
+        "cpuPercent.gpu": [11.86, 10.99, 9.92],
+        "interruptWakeupsPerSec.gpu": [205.63, 181.87, 164.06],
+        "footprintMb.pty-host": [300, 315, 319],
+        "cpuPercent.pty-host": [22.4, 20.49, 19.25],
+        "interruptWakeupsPerSec.pty-host": [3405.04, 3338.3, 3272.23],
+        "footprintMb.workspace-host": [113, 110, 110],
+        "cpuPercent.workspace-host": [0.13, 0.02, 0.05],
+        "interruptWakeupsPerSec.workspace-host": [3.4, 3.17, 2.97],
+        "gpu.ioSurfaceResidentMb": [726.8, 726.8, 688.6],
+        "cached.ingressKBps": [757.35, 756.29, 761.94],
+        "view.ingressKBps.visible-0": [0, 0, 0],
+        "view.ingressKBps.cached-1": [252.82, 252.19, 255.12],
+        "view.ingressKBps.cached-2": [252.13, 252, 253.62],
+        "view.ingressKBps.cached-3": [252.4, 252.09, 253.2],
+        "cached.parsePerSec": [112.49, 112.45, 112.24],
+        "view.parsePerSec.visible-0": [118.9, 119.02, 119.17],
+        "view.parsePerSec.cached-1": [37.5, 37.48, 37.45],
+        "view.parsePerSec.cached-2": [37.5, 37.52, 37.41],
+        "view.parsePerSec.cached-3": [37.5, 37.45, 37.38],
+        "cached.rendersPerSec": [0, 0, 0],
+        "view.rendersPerSec.visible-0": [59.99, 59.94, 60],
+        "view.rendersPerSec.cached-1": [0, 0, 0],
+        "view.rendersPerSec.cached-2": [0, 0, 0],
+        "view.rendersPerSec.cached-3": [0, 0, 0],
+        "cached.taskMsPerSec": [64.61, 56.65, 52.32],
+        "view.taskMsPerSec.visible-0": [72.7, 70.75, 67.34],
+        "view.taskMsPerSec.cached-1": [20.19, 18.3, 17.56],
+        "view.taskMsPerSec.cached-2": [21.95, 18.76, 17.43],
+        "view.taskMsPerSec.cached-3": [22.47, 19.58, 17.33],
+        "main.relayKBps": [757.37, 756.2, 761.97],
+        "main.relayKBps.slot-0": [0, 0, 0],
+        "main.relayKBps.slot-1": [252.82, 252.17, 255.14],
+        "main.relayKBps.slot-2": [252.13, 251.96, 253.61],
+        "main.relayKBps.slot-3": [252.42, 252.07, 253.22],
+        "main.lagP50Ms": [1.35, 1.15, 1.22],
+        "main.lagP99Ms": [2.95, 2.72, 2.82],
+        "main.lagMaxMs": [10.1, 44.37, 3.12],
+        "switch.warmRevealP50Ms": [46.41],
+        "switch.warmRevealP95Ms": [61.91],
+        "switch.warmNonceP50Ms": [127.93],
+        "switch.warmNonceP95Ms": [165.23],
+        "switch.warmRevealP50Ms.slot-1": [46.86],
+        "switch.warmRevealP50Ms.slot-2": [45.74],
+        "switch.warmRevealP50Ms.slot-3": [45.02],
+        "switch.coldRevealMs": [238.79],
+        "switch.coldNonceMs": [581.12]
+      }
+    }
+  ],
+  "failedRuns": [
+    {
+      "label": "rollback-2 (first attempt)",
+      "tier": "fleet",
+      "valid": false,
+      "reason": "smoke: a revealed pane's buffer ended on its program's last line, but its viewport sat above the bottom",
+      "smoke": [
+        {
+          "slot": 3,
+          "expected": "done d39c6592 after step 5515",
+          "actual": "⏺ Edit src/module-1.ts step 5485.0 (+80 -14)",
+          "viewportY": 4968,
+          "baseY": 5000
+        }
+      ]
+    }
+  ],
+  "soak": [
+    {
+      "label": "soak-rollback",
+      "agentDeliveryRollback": true,
+      "gitHead": "131d7ba3ba53887e6b96f5822ecf215866b94d9b",
+      "valid": true,
+      "minutes": 30,
+      "slopeMbPerHourBySlot": {
+        "0": 37.36,
+        "1": -0.46,
+        "2": -3.36,
+        "3": -1.94
+      },
+      "footprintMbFirstLast": {
+        "0": [183, 211],
+        "1": [165, 162],
+        "2": [163, 156],
+        "3": [168, 159]
+      }
+    },
+    {
+      "label": "soak-skip",
+      "agentDeliveryRollback": false,
+      "gitHead": "131d7ba3ba53887e6b96f5822ecf215866b94d9b",
+      "valid": true,
+      "minutes": 30,
+      "slopeMbPerHourBySlot": {
+        "0": 30.74,
+        "1": 2.93,
+        "2": 1.51,
+        "3": 3.64
+      },
+      "footprintMbFirstLast": {
+        "0": [177, 200],
+        "1": [161, 155],
+        "2": [160, 155],
+        "3": [156, 152]
+      }
+    }
+  ],
+  "lagRerun": {
+    "note": "a second A B B A at fleet only, 3 windows a launch and no switches, run after the soak on the same build, for Main's event-loop delay",
+    "runs": [
+      {
+        "label": "lag-rollback-1",
+        "agentDeliveryRollback": true,
+        "createdAt": "2026-12-06T23:25:18.044Z",
+        "gitHead": "131d7ba3ba53887e6b96f5822ecf215866b94d9b",
+        "valid": true,
+        "main": {
+          "main.lagP50Ms": [1.54, 1.58, 1.45],
+          "main.lagP99Ms": [2.63, 2.82, 2.89],
+          "main.lagMaxMs": [7.54, 4.1, 19.8],
+          "cpuPercent.main": [4.19, 4.46, 4.43],
+          "main.relayKBps": [28.42, 28.81, 28.86]
+        }
+      },
+      {
+        "label": "lag-rollback-2",
+        "agentDeliveryRollback": true,
+        "createdAt": "2026-12-06T23:33:33.592Z",
+        "gitHead": "131d7ba3ba53887e6b96f5822ecf215866b94d9b",
+        "valid": true,
+        "main": {
+          "main.lagP50Ms": [1.71, 1.61, 1.51],
+          "main.lagP99Ms": [2.79, 2.92, 2.76],
+          "main.lagMaxMs": [9.7, 4.98, 5.48],
+          "cpuPercent.main": [3.95, 3.98, 4.33],
+          "main.relayKBps": [28.42, 28.82, 28.86]
+        }
+      },
+      {
+        "label": "lag-skip-1",
+        "agentDeliveryRollback": false,
+        "createdAt": "2026-12-06T23:28:03.173Z",
+        "gitHead": "131d7ba3ba53887e6b96f5822ecf215866b94d9b",
+        "valid": true,
+        "main": {
+          "main.lagP50Ms": [1.48, 1.45, 1.58],
+          "main.lagP99Ms": [2.89, 2.49, 2.69],
+          "main.lagMaxMs": [3.44, 3.22, 5.15],
+          "cpuPercent.main": [0.71, 0.6, 0.66],
+          "main.relayKBps": [0, 0, 0]
+        }
+      },
+      {
+        "label": "lag-skip-2",
+        "agentDeliveryRollback": false,
+        "createdAt": "2026-12-06T23:30:48.452Z",
+        "gitHead": "131d7ba3ba53887e6b96f5822ecf215866b94d9b",
+        "valid": true,
+        "main": {
+          "main.lagP50Ms": [1.51, 1.68, 1.51],
+          "main.lagP99Ms": [2.69, 2.66, 2.79],
+          "main.lagMaxMs": [3.05, 6.1, 11.15],
+          "cpuPercent.main": [0.63, 0.63, 0.68],
+          "main.relayKBps": [0, 0, 0]
+        }
+      }
+    ]
+  },
+  "omitted": "idleWakeupsPerSec.* and utility:* processes, per-window evidence and raw state records; all are in the full results",
+  "compareCommands": [
+    "npm run perf cached-project-streaming-compare -- <the four results of one arm> (A-vs-A)",
+    "npm run perf cached-project-streaming-compare -- --before <rollback results> --after <skip results>"
+  ]
+}
