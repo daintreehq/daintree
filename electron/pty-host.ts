@@ -560,7 +560,9 @@ const ipcQueueManager = new IpcQueueManager({
 });
 // A terminal whose cached views were skipped and not yet repainted keeps its
 // final screen on exit, or a pane kept for its failure would never show it.
-ptyManager.setFinalScreenKeeper((id) => ipcQueueManager.isSkippingHidden(id));
+ptyManager.setFinalScreenKeeper(
+  (id) => skipPlainCachedViewCopies && ipcQueueManager.owesRepaint(id)
+);
 
 // PortQueueManager deps factory — creates per-window instances with unique pause tokens
 function createPortQueueManager(windowId: number): PortQueueManager {
@@ -1026,6 +1028,8 @@ ptyManager.on(
 
     // Clean up IPC data mirror state
     ipcDataMirrorTerminals.delete(id);
+    // Read for this exit already: a kept final screen is served from here on.
+    ipcQueueManager.forgetRepaint(id);
 
     // Drop-tally entry dies with the terminal — the flow-control snapshot only
     // reports live terminals, and the map stays bounded across long sessions.
@@ -1045,6 +1049,7 @@ ptyManager.on(
 );
 
 ptyManager.on("terminal-removed", (id: string) => {
+  ipcQueueManager.forgetRepaint(id);
   sendEvent({ type: "terminal-removed", id });
 });
 

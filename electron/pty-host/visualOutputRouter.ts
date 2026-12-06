@@ -417,7 +417,9 @@ export function createVisualOutputRouter(deps: VisualOutputRouterDeps): VisualOu
       termProjectId !== null &&
       !isSmokeTestTerminalId(id) &&
       (isProjectShownNowhere(termProjectId, windowProjectMap) ||
-        (windowProjectMap.size === 0 && cachedViewProjects.has(termProjectId)));
+        (skipPlainCachedViewCopies &&
+          windowProjectMap.size === 0 &&
+          cachedViewProjects.has(termProjectId)));
     // ...and no port can take its output either. A project picker's window
     // takes every project's bytes on its port, which leaves the fallback to
     // the cached views as a supplementary copy.
@@ -631,10 +633,14 @@ export function createVisualOutputRouter(deps: VisualOutputRouterDeps): VisualOu
     let ipcDataEmitted = false;
     // Beside a project picker's port the copy is supplementary, and the views
     // that missed a skipped copy still get nothing mid-stream until one
-    // restores (#18367).
+    // restores (#18367). So does a shard with no window left, where Main has
+    // withdrawn the project from its cached set before the returning window
+    // is mapped here.
     if (
       skipCachedCopy ||
-      (sendIpcFallback && onlyCachedViews && ipcQueueManager.isSkippingHidden(id))
+      (sendIpcFallback &&
+        (onlyCachedViews || (skipPlainCachedViewCopies && windowProjectMap.size === 0)) &&
+        ipcQueueManager.isSkippingHidden(id))
     ) {
       skipHiddenCopy(id);
     } else if (isHiddenFallback) {

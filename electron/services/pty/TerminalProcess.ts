@@ -2036,16 +2036,17 @@ export class TerminalProcess {
   }
 
   /**
-   * Keep this terminal's final screen when it exits, whatever ran in it: its
-   * views skipped output and can only repaint it from the host (#18365).
-   * Sticky, so every reader of the exit agrees.
+   * Keep this terminal's final screen if it fails, whatever ran in it: its
+   * views skipped output and can only repaint it from the host, and a failed
+   * terminal's pane is kept to show why (#18365). Sticky, so every reader of
+   * the exit agrees.
    */
   keepFinalScreenOnExit(): void {
     this.finalScreenOwed = true;
   }
 
   shouldPreserveOnExit(exitCode: number): boolean {
-    if (this.finalScreenOwed && !this.terminalInfo.wasKilled) return true;
+    if (this.finalScreenOwed && exitCode !== 0 && !this.terminalInfo.wasKilled) return true;
     // Preserve the panel if it ever hosted an agent (either launched with a
     // hint or runtime-promoted). Plain terminals exit-and-trash; terminals
     // that had an agent at some point stay around so the user can inspect

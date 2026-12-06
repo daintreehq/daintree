@@ -744,6 +744,42 @@ describe("visual routing for a plain terminal in a cached view that isn't frozen
     h.router.routeOutput("t1", REDRAW, undefined);
     expect(ipcDataFor(h, "t1")).toHaveLength(1);
     expect(notices(h)).toHaveLength(1);
+
+    // Main withdrew the project before the returning window is mapped here:
+    // the view missed a copy, so it gets nothing until it repaints.
+    setCached(h, []);
+    h.router.routeOutput("t1", REDRAW, undefined);
+    expect(ipcDataFor(h, "t1")).toHaveLength(1);
+    restore(h, "t1");
+    h.router.routeOutput("t1", REDRAW, undefined);
+    expect(ipcDataFor(h, "t1")).toHaveLength(2);
+  });
+
+  it("keeps a windowless shard on today's delivery under the rollback", () => {
+    const h = createHarness(["t1"], "proj-a", [], { skipPlainCachedViewCopies: false });
+    h.rendererConnections.clear();
+    h.windowProjectMap.clear();
+    setCached(h, ["proj-a"]);
+    h.router.routeOutput("t1", REDRAW, undefined);
+    h.router.routeOutput("t1", REDRAW, undefined);
+    expect(ipcDataFor(h, "t1")).toHaveLength(2);
+    expect(notices(h)).toHaveLength(0);
+    expect(h.ipcQueue.getQueuedBytes("t1")).toBe(2 * REDRAW_BYTES);
+  });
+
+  it("owes a repaint until a view restores, through the project being shown", () => {
+    const h = createHarness(["t1"], "proj-a");
+    show(h, "proj-b");
+    h.router.routeOutput("t1", REDRAW, undefined);
+    expect(h.ipcQueue.owesRepaint("t1")).toBe(true);
+
+    // Showing clears the notice latch, but the pane has not repainted yet.
+    show(h, "proj-a");
+    expect(h.ipcQueue.isSkippingHidden("t1")).toBe(false);
+    expect(h.ipcQueue.owesRepaint("t1")).toBe(true);
+
+    restore(h, "t1");
+    expect(h.ipcQueue.owesRepaint("t1")).toBe(false);
   });
 
   it("feeds nothing beside a picker's port until a view restores, once a copy was skipped", () => {

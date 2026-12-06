@@ -187,7 +187,8 @@ describe("main", () => {
     expect(err.join("\n")).toMatch(/mix the plain-delivery rollback/);
     expect(main(["--before", rollback, "--after", skip])).toBe(0);
     // A result from before the switch existed ran today's delivery.
-    expect(main([skip, run("c", 0, { workload: "plain" })])).toBe(0);
+    expect(main([rollback, run("c", 1024, { workload: "plain" })])).toBe(0);
+    expect(main([skip, run("d", 0, { workload: "plain" })])).toBe(1);
   });
 
   it("compares medians of matching workloads, pooling every run on a side", () => {

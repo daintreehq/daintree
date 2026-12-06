@@ -41,6 +41,10 @@ export class IpcQueueManager {
   // Terminals whose cached views missed output since a view last restored
   // from a snapshot: they were told once, and get no copies until then.
   private readonly hiddenSkipNotified = new Set<string>();
+  // Terminals whose skipped output no view has repainted from a snapshot yet.
+  // Unlike the notice latch, showing the project doesn't clear it: the panes
+  // repaint one at a time after that (#18365).
+  private readonly repaintOwed = new Set<string>();
   private totalQueuedBytes = 0;
 
   constructor(private readonly deps: IpcQueueDeps) {}
@@ -185,9 +189,20 @@ export class IpcQueueManager {
     if (carried > 0) {
       this.hiddenQueuedBytes.set(id, (this.hiddenQueuedBytes.get(id) ?? 0) + carried);
     }
+    this.repaintOwed.add(id);
     if (this.hiddenSkipNotified.has(id)) return false;
     this.hiddenSkipNotified.add(id);
     return true;
+  }
+
+  /** Whether a view still owes a repaint of output skipped for it. */
+  owesRepaint(id: string): boolean {
+    return this.repaintOwed.has(id);
+  }
+
+  /** The terminal is gone, and with it any repaint its views owed. */
+  forgetRepaint(id: string): void {
+    this.repaintOwed.delete(id);
   }
 
   /**
@@ -205,6 +220,7 @@ export class IpcQueueManager {
    */
   clearHiddenSkip(id: string): void {
     this.hiddenSkipNotified.delete(id);
+    this.repaintOwed.delete(id);
   }
 
   applyBackpressure(id: string, utilization: number): boolean {
@@ -385,6 +401,7 @@ export class IpcQueueManager {
     this.queuedBytes.clear();
     this.hiddenQueuedBytes.clear();
     this.hiddenSkipNotified.clear();
+    this.repaintOwed.clear();
     this.totalQueuedBytes = 0;
   }
 }
