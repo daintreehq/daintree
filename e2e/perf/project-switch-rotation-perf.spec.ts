@@ -1129,6 +1129,10 @@ interface SkipRevealSample {
   correctAtArm: boolean[];
   wrongAfterCorrect: number;
   flashes: Array<{ pane: number; atMs: number } & Record<string, unknown>>;
+  /** Renders before a pane's first correct one that showed neither its stale screen nor the expected one. */
+  intermediateFrames: number;
+  intermediates: Array<{ pane: number; atMs: number } & Record<string, unknown>>;
+  rendersBeforeCorrect: number[];
   oracleDiffs: number[];
   oracleContext: string | null;
   endScreenCorrect: boolean;
@@ -1514,6 +1518,15 @@ skipRevealDescribe("Resilience: skipped-terminal reveal (screen first vs full hi
         flashes: panelIds.flatMap((id, pane) =>
           (probe!.panes[id]?.flashes ?? []).map((f) => ({ pane, atMs: f.at - pressedAt, ...f }))
         ),
+        intermediateFrames: Object.values(probe!.panes).reduce((n, p) => n + p.intermediate, 0),
+        intermediates: panelIds.flatMap((id, pane) =>
+          (probe!.panes[id]?.intermediates ?? []).map((f) => ({
+            pane,
+            atMs: f.at - pressedAt,
+            ...f,
+          }))
+        ),
+        rendersBeforeCorrect: panelIds.map((id) => probe!.panes[id]?.rendersBeforeCorrect ?? NaN),
         oracleDiffs,
         oracleContext,
         endScreenCorrect,
@@ -1528,7 +1541,7 @@ skipRevealDescribe("Resilience: skipped-terminal reveal (screen first vs full hi
       };
       samples.push(sample);
       console.log(
-        `[skip-reveal] #${index} ${kind} ${sample.cacheState ?? "?"} revealed=${fmt(sample.intentToRevealedMs)}ms focusedCorrect=+${fmt(sample.revealedToFocusedCorrectMs)} allCorrect=+${fmt(sample.revealedToAllCorrectMs)} nonce=+${fmt(sample.revealedToNonceMs)} (intent→all ${fmt(sample.intentToAllCorrectMs)}, intent→nonce ${fmt(sample.intentToNonceMs)}) skipped=${skipConfirmed.filter(Boolean).length}/${panelIds.length} flash=${sample.wrongAfterCorrect} oracle=${oracleDiffs.join(",") || "-"} panes=${sample.paneCorrectMs.map(fmt).join("/")}${fallback ? " fallback" : ""}${focusRescued ? " focusRescued" : ""}`
+        `[skip-reveal] #${index} ${kind} ${sample.cacheState ?? "?"} revealed=${fmt(sample.intentToRevealedMs)}ms focusedCorrect=+${fmt(sample.revealedToFocusedCorrectMs)} allCorrect=+${fmt(sample.revealedToAllCorrectMs)} nonce=+${fmt(sample.revealedToNonceMs)} (intent→all ${fmt(sample.intentToAllCorrectMs)}, intent→nonce ${fmt(sample.intentToNonceMs)}) skipped=${skipConfirmed.filter(Boolean).length}/${panelIds.length} flash=${sample.wrongAfterCorrect} between=${sample.intermediateFrames} oracle=${oracleDiffs.join(",") || "-"} panes=${sample.paneCorrectMs.map(fmt).join("/")}${fallback ? " fallback" : ""}${focusRescued ? " focusRescued" : ""}`
       );
     };
 
@@ -1589,6 +1602,8 @@ skipRevealDescribe("Resilience: skipped-terminal reveal (screen first vs full hi
         (s) => s.cacheState !== (s.kind === "cold" ? "cold" : "warm")
       ).length,
       flashes: measured.reduce((n, s) => n + s.wrongAfterCorrect, 0),
+      intermediateFrames: measured.reduce((n, s) => n + s.intermediateFrames, 0),
+      revealMarkMissing: measured.filter((s) => !Number.isFinite(s.intentToRevealedMs)).length,
       endScreenWrong: measured.filter((s) => !s.endScreenCorrect).length,
       oracleMismatches: samples.filter((s) => s.oracleDiffs.some((d) => d > 0)).length,
     };
@@ -1640,6 +1655,7 @@ skipRevealDescribe("Resilience: skipped-terminal reveal (screen first vs full hi
     console.log(`written: ${SKIP_OUTPUT_PATH}`);
 
     // Apparatus and end-state correctness only; latency is never asserted.
+    expect(apparatus.revealMarkMissing, "every sample's reveal was marked").toBe(0);
     expect(apparatus.skipNotConfirmed, "every skipped sample's output was skipped").toBe(0);
     expect(apparatus.unskippedButOwed, "a sample that missed nothing owed nothing").toBe(0);
     expect(apparatus.nonceInputsWrong, "every nonce reached its fixture exactly once").toBe(0);
