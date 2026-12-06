@@ -1,0 +1,2186 @@
+{
+  "schema": 1,
+  "issue": 18370,
+  "date": "2026-12-06",
+  "harness": "scripts/run-gpu-memory-harness.mjs + electron/services/gpuMemoryHarness.ts (npm run test:gpu-memory-harness)",
+  "versions": {
+    "electron": "45.2.3",
+    "chrome": "156.0.8078.80"
+  },
+  "machine": {
+    "cpu": "Apple M4 Max",
+    "memoryGb": 64,
+    "os": "macOS 26.3.1 (Darwin 25.3.0)",
+    "display": "6016x3384 Retina 6K, scale factor 2",
+    "gpuFeatureStatus": {
+      "gpu_compositing": "enabled",
+      "skia_graphite": "enabled_on",
+      "webgl": "enabled",
+      "rasterization": "enabled"
+    }
+  },
+  "note": "Playwright-free: the app runs in its background-window mode (mapped, opacity 0, never activated or focused), so cached views are genuinely hidden (every cached view reported document.visibilityState \"hidden\"). iosurfaceMb is the dirty size of the IOSurface category in `footprint` (equal to vmmap resident). sharedImagesMb is Chromium MemoryInfra: the GPU process's shared images grouped by debug label, attributed to the client renderer named in the label; these are virtual sizes and include VizBufferQueue buffers that are mostly not resident. Per-view cost = (iosurface at cached@35s - iosurface after eviction) / K.",
+  "config": {
+    "contentWidth": 1600,
+    "contentHeight": 1000,
+    "dwellMs": [5000, 35000],
+    "evictSettleMs": 15000,
+    "readings": 3,
+    "memoryInfra": true,
+    "fixture": "K+1 fresh git repos, each a project with N grid terminals running /bin/sh, each terminal filled with 400 lines of text; projects opened through window.electron.project.switch, last first, so project 1 ends on screen and the rest are cached"
+  },
+  "cells": {
+    "k0": {
+      "description": "K=0 (no cached view), 4 terminals",
+      "cachedViews": 0,
+      "terminalsPerProject": 4,
+      "window": "1600x1000",
+      "args": ["--daintree-gpu-memory-harness", "--daintree-e2e-skip-first-run-dialogs"],
+      "perCachedViewIOSurfaceMb": [null],
+      "runs": [
+        {
+          "boot": {
+            "gpuFootprintMb": 230.5,
+            "iosurfaceMb": 130.5,
+            "iosurfaceRegions": 42,
+            "vmmapIOSurfaceResidentMb": 130.5,
+            "unmappedGraphicsMb": 58.3,
+            "sharedImagesMb": null
+          },
+          "cached@5s": {
+            "gpuFootprintMb": 829,
+            "iosurfaceMb": 222.7,
+            "iosurfaceRegions": 55,
+            "vmmapIOSurfaceResidentMb": 222.7,
+            "unmappedGraphicsMb": 528.5,
+            "sharedImagesMb": {
+              "active:GpuRasterTile": {
+                "count": 20,
+                "mb": 95.4
+              },
+              "browser:RenderPassOverlay": {
+                "count": 3,
+                "mb": 75.0
+              },
+              "browser:VizBufferQueue": {
+                "count": 3,
+                "mb": 73.2
+              },
+              "browser:RenderPassBacking": {
+                "count": 7,
+                "mb": 65.0
+              },
+              "active:WebGLDrawingBuffer": {
+                "count": 15,
+                "mb": 50.6
+              },
+              "active:CanvasResourceRaster": {
+                "count": 8,
+                "mb": 1.7
+              },
+              "active:CanvasResourceRasterGmbMappable": {
+                "count": 1,
+                "mb": 0.0
+              }
+            }
+          },
+          "cached@35s": {
+            "gpuFootprintMb": 827.5,
+            "iosurfaceMb": 222.7,
+            "iosurfaceRegions": 55,
+            "vmmapIOSurfaceResidentMb": 222.7,
+            "unmappedGraphicsMb": 528.5,
+            "sharedImagesMb": {
+              "active:GpuRasterTile": {
+                "count": 20,
+                "mb": 95.4
+              },
+              "browser:RenderPassOverlay": {
+                "count": 3,
+                "mb": 75.0
+              },
+              "browser:VizBufferQueue": {
+                "count": 3,
+                "mb": 73.2
+              },
+              "browser:RenderPassBacking": {
+                "count": 7,
+                "mb": 65.0
+              },
+              "active:WebGLDrawingBuffer": {
+                "count": 15,
+                "mb": 50.6
+              },
+              "active:CanvasResourceRaster": {
+                "count": 8,
+                "mb": 1.7
+              },
+              "active:CanvasResourceRasterGmbMappable": {
+                "count": 1,
+                "mb": 0.0
+              }
+            }
+          }
+        }
+      ]
+    },
+    "k1": {
+      "description": "K=1, 4 terminals",
+      "cachedViews": 1,
+      "terminalsPerProject": 4,
+      "window": "1600x1000",
+      "args": ["--daintree-gpu-memory-harness", "--daintree-e2e-skip-first-run-dialogs"],
+      "perCachedViewIOSurfaceMb": [112.0],
+      "runs": [
+        {
+          "boot": {
+            "gpuFootprintMb": 227,
+            "iosurfaceMb": 130.3,
+            "iosurfaceRegions": 41,
+            "vmmapIOSurfaceResidentMb": 130.3,
+            "unmappedGraphicsMb": 57.1,
+            "sharedImagesMb": null
+          },
+          "cached@5s": {
+            "gpuFootprintMb": 952.1,
+            "iosurfaceMb": 336.3,
+            "iosurfaceRegions": 86,
+            "vmmapIOSurfaceResidentMb": 336.3,
+            "unmappedGraphicsMb": 528.4,
+            "sharedImagesMb": {
+              "browser:VizBufferQueue": {
+                "count": 6,
+                "mb": 146.5
+              },
+              "active:GpuRasterTile": {
+                "count": 20,
+                "mb": 95.1
+              },
+              "cached:GpuRasterTile": {
+                "count": 19,
+                "mb": 89.3
+              },
+              "browser:RenderPassOverlay": {
+                "count": 3,
+                "mb": 75.0
+              },
+              "browser:RenderPassBacking": {
+                "count": 7,
+                "mb": 65.0
+              },
+              "active:WebGLDrawingBuffer": {
+                "count": 13,
+                "mb": 43.9
+              },
+              "cached:WebGLDrawingBuffer": {
+                "count": 9,
+                "mb": 30.0
+              },
+              "active:CanvasResourceRaster": {
+                "count": 8,
+                "mb": 1.7
+              },
+              "cached:CanvasResourceRaster": {
+                "count": 5,
+                "mb": 1.4
+              },
+              "cached:CanvasResourceRasterGmbMappable": {
+                "count": 1,
+                "mb": 0.0
+              },
+              "active:CanvasResourceRasterGmbMappable": {
+                "count": 1,
+                "mb": 0.0
+              }
+            }
+          },
+          "cached@35s": {
+            "gpuFootprintMb": 914.2,
+            "iosurfaceMb": 322,
+            "iosurfaceRegions": 81,
+            "vmmapIOSurfaceResidentMb": 322,
+            "unmappedGraphicsMb": 511,
+            "sharedImagesMb": {
+              "browser:VizBufferQueue": {
+                "count": 6,
+                "mb": 146.5
+              },
+              "active:GpuRasterTile": {
+                "count": 20,
+                "mb": 95.1
+              },
+              "cached:GpuRasterTile": {
+                "count": 19,
+                "mb": 89.3
+              },
+              "browser:RenderPassOverlay": {
+                "count": 3,
+                "mb": 75.0
+              },
+              "browser:RenderPassBacking": {
+                "count": 7,
+                "mb": 65.0
+              },
+              "active:WebGLDrawingBuffer": {
+                "count": 13,
+                "mb": 43.9
+              },
+              "cached:WebGLDrawingBuffer": {
+                "count": 5,
+                "mb": 16.7
+              },
+              "active:CanvasResourceRaster": {
+                "count": 8,
+                "mb": 1.7
+              },
+              "cached:CanvasResourceRaster": {
+                "count": 4,
+                "mb": 0.4
+              },
+              "active:CanvasResourceRasterGmbMappable": {
+                "count": 1,
+                "mb": 0.0
+              }
+            }
+          },
+          "evicted": {
+            "gpuFootprintMb": 771.5,
+            "iosurfaceMb": 210,
+            "iosurfaceRegions": 52,
+            "vmmapIOSurfaceResidentMb": 210,
+            "unmappedGraphicsMb": 506.9,
+            "sharedImagesMb": {
+              "active:GpuRasterTile": {
+                "count": 19,
+                "mb": 89.5
+              },
+              "browser:RenderPassOverlay": {
+                "count": 3,
+                "mb": 75.0
+              },
+              "browser:VizBufferQueue": {
+                "count": 3,
+                "mb": 73.2
+              },
+              "browser:RenderPassBacking": {
+                "count": 7,
+                "mb": 65.0
+              },
+              "active:WebGLDrawingBuffer": {
+                "count": 13,
+                "mb": 43.9
+              },
+              "active:CanvasResourceRaster": {
+                "count": 8,
+                "mb": 1.7
+              },
+              "active:CanvasResourceRasterGmbMappable": {
+                "count": 1,
+                "mb": 0.0
+              }
+            }
+          }
+        }
+      ]
+    },
+    "k2": {
+      "description": "K=2, 4 terminals",
+      "cachedViews": 2,
+      "terminalsPerProject": 4,
+      "window": "1600x1000",
+      "args": ["--daintree-gpu-memory-harness", "--daintree-e2e-skip-first-run-dialogs"],
+      "perCachedViewIOSurfaceMb": [109.7],
+      "runs": [
+        {
+          "boot": {
+            "gpuFootprintMb": 229.9,
+            "iosurfaceMb": 130.2,
+            "iosurfaceRegions": 39,
+            "vmmapIOSurfaceResidentMb": 130.2,
+            "unmappedGraphicsMb": 58.3,
+            "sharedImagesMb": null
+          },
+          "cached@5s": {
+            "gpuFootprintMb": 1080.4,
+            "iosurfaceMb": 456.6,
+            "iosurfaceRegions": 120,
+            "vmmapIOSurfaceResidentMb": 456.6,
+            "unmappedGraphicsMb": 528.4,
+            "sharedImagesMb": {
+              "browser:VizBufferQueue": {
+                "count": 9,
+                "mb": 219.7
+              },
+              "cached:GpuRasterTile": {
+                "count": 38,
+                "mb": 179.3
+              },
+              "active:GpuRasterTile": {
+                "count": 20,
+                "mb": 96.6
+              },
+              "browser:RenderPassOverlay": {
+                "count": 3,
+                "mb": 75.0
+              },
+              "browser:RenderPassBacking": {
+                "count": 7,
+                "mb": 65.0
+              },
+              "cached:WebGLDrawingBuffer": {
+                "count": 18,
+                "mb": 60.8
+              },
+              "active:WebGLDrawingBuffer": {
+                "count": 12,
+                "mb": 40.5
+              },
+              "cached:CanvasResourceRaster": {
+                "count": 10,
+                "mb": 2.8
+              },
+              "active:CanvasResourceRaster": {
+                "count": 8,
+                "mb": 1.7
+              },
+              "active:CanvasResourceRasterGmbMappable": {
+                "count": 1,
+                "mb": 0.0
+              },
+              "cached:CanvasResourceRasterGmbMappable": {
+                "count": 2,
+                "mb": 0.0
+              }
+            }
+          },
+          "cached@35s": {
+            "gpuFootprintMb": 1039.5,
+            "iosurfaceMb": 427.6,
+            "iosurfaceRegions": 110,
+            "vmmapIOSurfaceResidentMb": 427.6,
+            "unmappedGraphicsMb": 527,
+            "sharedImagesMb": null
+          },
+          "evicted": {
+            "gpuFootprintMb": 781.4,
+            "iosurfaceMb": 208.2,
+            "iosurfaceRegions": 47,
+            "vmmapIOSurfaceResidentMb": 208.2,
+            "unmappedGraphicsMb": 501.8,
+            "sharedImagesMb": {
+              "active:GpuRasterTile": {
+                "count": 19,
+                "mb": 91.0
+              },
+              "browser:RenderPassOverlay": {
+                "count": 3,
+                "mb": 75.0
+              },
+              "browser:VizBufferQueue": {
+                "count": 3,
+                "mb": 73.2
+              },
+              "browser:RenderPassBacking": {
+                "count": 7,
+                "mb": 65.0
+              },
+              "active:WebGLDrawingBuffer": {
+                "count": 12,
+                "mb": 40.5
+              },
+              "active:CanvasResourceRaster": {
+                "count": 8,
+                "mb": 1.7
+              },
+              "active:CanvasResourceRasterGmbMappable": {
+                "count": 1,
+                "mb": 0.0
+              }
+            }
+          }
+        }
+      ]
+    },
+    "k2b": {
+      "description": "K=2, 4 terminals, repeat",
+      "cachedViews": 2,
+      "terminalsPerProject": 4,
+      "window": "1600x1000",
+      "args": ["--daintree-gpu-memory-harness", "--daintree-e2e-skip-first-run-dialogs"],
+      "perCachedViewIOSurfaceMb": [109.7],
+      "runs": [
+        {
+          "boot": {
+            "gpuFootprintMb": 230.5,
+            "iosurfaceMb": 130.5,
+            "iosurfaceRegions": 46,
+            "vmmapIOSurfaceResidentMb": 130.5,
+            "unmappedGraphicsMb": 57.6,
+            "sharedImagesMb": null
+          },
+          "cached@5s": {
+            "gpuFootprintMb": 1083.3,
+            "iosurfaceMb": 456.4,
+            "iosurfaceRegions": 129,
+            "vmmapIOSurfaceResidentMb": 456.4,
+            "unmappedGraphicsMb": 528.8,
+            "sharedImagesMb": {
+              "browser:VizBufferQueue": {
+                "count": 9,
+                "mb": 219.7
+              },
+              "cached:GpuRasterTile": {
+                "count": 38,
+                "mb": 179.3
+              },
+              "active:GpuRasterTile": {
+                "count": 20,
+                "mb": 95.4
+              },
+              "browser:RenderPassOverlay": {
+                "count": 3,
+                "mb": 75.0
+              },
+              "browser:RenderPassBacking": {
+                "count": 7,
+                "mb": 65.0
+              },
+              "cached:WebGLDrawingBuffer": {
+                "count": 18,
+                "mb": 60.8
+              },
+              "active:WebGLDrawingBuffer": {
+                "count": 12,
+                "mb": 40.5
+              },
+              "cached:CanvasResourceRaster": {
+                "count": 10,
+                "mb": 2.8
+              },
+              "active:CanvasResourceRaster": {
+                "count": 9,
+                "mb": 2.7
+              },
+              "active:CanvasResourceRasterGmbMappable": {
+                "count": 2,
+                "mb": 0.0
+              },
+              "cached:CanvasResourceRasterGmbMappable": {
+                "count": 2,
+                "mb": 0.0
+              }
+            }
+          },
+          "cached@35s": {
+            "gpuFootprintMb": 1043.8,
+            "iosurfaceMb": 426.4,
+            "iosurfaceRegions": 118,
+            "vmmapIOSurfaceResidentMb": 426.4,
+            "unmappedGraphicsMb": 535.5,
+            "sharedImagesMb": {
+              "browser:VizBufferQueue": {
+                "count": 9,
+                "mb": 219.7
+              },
+              "cached:GpuRasterTile": {
+                "count": 38,
+                "mb": 179.3
+              },
+              "active:GpuRasterTile": {
+                "count": 20,
+                "mb": 95.4
+              },
+              "browser:RenderPassOverlay": {
+                "count": 3,
+                "mb": 75.0
+              },
+              "browser:RenderPassBacking": {
+                "count": 7,
+                "mb": 65.0
+              },
+              "active:WebGLDrawingBuffer": {
+                "count": 12,
+                "mb": 40.5
+              },
+              "cached:WebGLDrawingBuffer": {
+                "count": 10,
+                "mb": 33.8
+              },
+              "active:CanvasResourceRaster": {
+                "count": 8,
+                "mb": 1.7
+              },
+              "cached:CanvasResourceRaster": {
+                "count": 8,
+                "mb": 0.8
+              },
+              "active:CanvasResourceRasterGmbMappable": {
+                "count": 1,
+                "mb": 0.0
+              }
+            }
+          },
+          "evicted": {
+            "gpuFootprintMb": 781.3,
+            "iosurfaceMb": 207,
+            "iosurfaceRegions": 57,
+            "vmmapIOSurfaceResidentMb": 207,
+            "unmappedGraphicsMb": 501.9,
+            "sharedImagesMb": {
+              "active:GpuRasterTile": {
+                "count": 19,
+                "mb": 89.8
+              },
+              "browser:RenderPassOverlay": {
+                "count": 3,
+                "mb": 75.0
+              },
+              "browser:VizBufferQueue": {
+                "count": 3,
+                "mb": 73.2
+              },
+              "browser:RenderPassBacking": {
+                "count": 7,
+                "mb": 65.0
+              },
+              "active:WebGLDrawingBuffer": {
+                "count": 12,
+                "mb": 40.5
+              },
+              "active:CanvasResourceRaster": {
+                "count": 8,
+                "mb": 1.7
+              },
+              "active:CanvasResourceRasterGmbMappable": {
+                "count": 1,
+                "mb": 0.0
+              }
+            }
+          }
+        }
+      ]
+    },
+    "k2dom": {
+      "description": "K=2, 4 terminals, repeat (built with DAINTREE_DISABLE_WEBGL=1, which hydration overrides; WebGL stayed on)",
+      "cachedViews": 2,
+      "terminalsPerProject": 4,
+      "window": "1600x1000",
+      "args": ["--daintree-gpu-memory-harness", "--daintree-e2e-skip-first-run-dialogs"],
+      "perCachedViewIOSurfaceMb": [109.7],
+      "runs": [
+        {
+          "boot": {
+            "gpuFootprintMb": 231.8,
+            "iosurfaceMb": 130.5,
+            "iosurfaceRegions": 45,
+            "vmmapIOSurfaceResidentMb": 130.5,
+            "unmappedGraphicsMb": 58.3,
+            "sharedImagesMb": null
+          },
+          "cached@5s": {
+            "gpuFootprintMb": 1088.8,
+            "iosurfaceMb": 463.8,
+            "iosurfaceRegions": 125,
+            "vmmapIOSurfaceResidentMb": 463.8,
+            "unmappedGraphicsMb": 529.2,
+            "sharedImagesMb": {
+              "browser:VizBufferQueue": {
+                "count": 9,
+                "mb": 219.7
+              },
+              "cached:GpuRasterTile": {
+                "count": 38,
+                "mb": 179.4
+              },
+              "active:GpuRasterTile": {
+                "count": 20,
+                "mb": 95.1
+              },
+              "browser:RenderPassOverlay": {
+                "count": 3,
+                "mb": 75.0
+              },
+              "browser:RenderPassBacking": {
+                "count": 7,
+                "mb": 65.0
+              },
+              "active:WebGLDrawingBuffer": {
+                "count": 14,
+                "mb": 47.3
+              },
+              "cached:WebGLDrawingBuffer": {
+                "count": 14,
+                "mb": 47.1
+              },
+              "active:CanvasResourceRaster": {
+                "count": 11,
+                "mb": 3.8
+              },
+              "cached:CanvasResourceRaster": {
+                "count": 10,
+                "mb": 2.8
+              },
+              "active:CanvasResourceRasterGmbMappable": {
+                "count": 3,
+                "mb": 0.0
+              },
+              "cached:CanvasResourceRasterGmbMappable": {
+                "count": 2,
+                "mb": 0.0
+              }
+            }
+          },
+          "cached@35s": {
+            "gpuFootprintMb": 1042.7,
+            "iosurfaceMb": 432.9,
+            "iosurfaceRegions": 113,
+            "vmmapIOSurfaceResidentMb": 432.9,
+            "unmappedGraphicsMb": 527.3,
+            "sharedImagesMb": {
+              "browser:VizBufferQueue": {
+                "count": 9,
+                "mb": 219.7
+              },
+              "cached:GpuRasterTile": {
+                "count": 38,
+                "mb": 179.4
+              },
+              "active:GpuRasterTile": {
+                "count": 20,
+                "mb": 95.1
+              },
+              "browser:RenderPassOverlay": {
+                "count": 3,
+                "mb": 75.0
+              },
+              "browser:RenderPassBacking": {
+                "count": 7,
+                "mb": 65.0
+              },
+              "active:WebGLDrawingBuffer": {
+                "count": 14,
+                "mb": 47.3
+              },
+              "cached:WebGLDrawingBuffer": {
+                "count": 10,
+                "mb": 33.7
+              },
+              "active:CanvasResourceRaster": {
+                "count": 9,
+                "mb": 1.8
+              },
+              "cached:CanvasResourceRaster": {
+                "count": 8,
+                "mb": 0.8
+              },
+              "active:CanvasResourceRasterGmbMappable": {
+                "count": 1,
+                "mb": 0.0
+              }
+            }
+          },
+          "evicted": {
+            "gpuFootprintMb": 787.9,
+            "iosurfaceMb": 213.5,
+            "iosurfaceRegions": 50,
+            "vmmapIOSurfaceResidentMb": 213.5,
+            "unmappedGraphicsMb": 502,
+            "sharedImagesMb": {
+              "active:GpuRasterTile": {
+                "count": 19,
+                "mb": 89.5
+              },
+              "browser:RenderPassOverlay": {
+                "count": 3,
+                "mb": 75.0
+              },
+              "browser:VizBufferQueue": {
+                "count": 3,
+                "mb": 73.2
+              },
+              "browser:RenderPassBacking": {
+                "count": 7,
+                "mb": 65.0
+              },
+              "active:WebGLDrawingBuffer": {
+                "count": 14,
+                "mb": 47.3
+              },
+              "active:CanvasResourceRaster": {
+                "count": 9,
+                "mb": 1.8
+              },
+              "active:CanvasResourceRasterGmbMappable": {
+                "count": 1,
+                "mb": 0.0
+              }
+            }
+          }
+        }
+      ]
+    },
+    "k4aa": {
+      "description": "K=4, 4 terminals, three fresh-process runs (A/A)",
+      "cachedViews": 4,
+      "terminalsPerProject": 4,
+      "window": "1600x1000",
+      "args": ["--daintree-gpu-memory-harness", "--daintree-e2e-skip-first-run-dialogs"],
+      "perCachedViewIOSurfaceMb": [109.5, 108.6, 108.1],
+      "runs": [
+        {
+          "boot": {
+            "gpuFootprintMb": 229,
+            "iosurfaceMb": 130.3,
+            "iosurfaceRegions": 39,
+            "vmmapIOSurfaceResidentMb": 130.3,
+            "unmappedGraphicsMb": 57.6,
+            "sharedImagesMb": null
+          },
+          "cached@5s": {
+            "gpuFootprintMb": 1312.8,
+            "iosurfaceMb": 676.1,
+            "iosurfaceRegions": 187,
+            "vmmapIOSurfaceResidentMb": 676.1,
+            "unmappedGraphicsMb": 528.4,
+            "sharedImagesMb": {
+              "browser:VizBufferQueue": {
+                "count": 15,
+                "mb": 366.2
+              },
+              "cached:GpuRasterTile": {
+                "count": 76,
+                "mb": 363.6
+              },
+              "active:GpuRasterTile": {
+                "count": 20,
+                "mb": 95.4
+              },
+              "cached:WebGLDrawingBuffer": {
+                "count": 24,
+                "mb": 81.1
+              },
+              "browser:RenderPassOverlay": {
+                "count": 3,
+                "mb": 75.0
+              },
+              "browser:RenderPassBacking": {
+                "count": 7,
+                "mb": 65.0
+              },
+              "active:WebGLDrawingBuffer": {
+                "count": 12,
+                "mb": 40.5
+              },
+              "cached:CanvasResourceRaster": {
+                "count": 19,
+                "mb": 4.6
+              },
+              "active:CanvasResourceRaster": {
+                "count": 8,
+                "mb": 1.7
+              },
+              "cached:CanvasResourceRasterGmbMappable": {
+                "count": 3,
+                "mb": 0.0
+              },
+              "active:CanvasResourceRasterGmbMappable": {
+                "count": 1,
+                "mb": 0.0
+              }
+            }
+          },
+          "cached@35s": {
+            "gpuFootprintMb": 1255,
+            "iosurfaceMb": 645.1,
+            "iosurfaceRegions": 175,
+            "vmmapIOSurfaceResidentMb": 645.1,
+            "unmappedGraphicsMb": 535.3,
+            "sharedImagesMb": {
+              "browser:VizBufferQueue": {
+                "count": 15,
+                "mb": 366.2
+              },
+              "cached:GpuRasterTile": {
+                "count": 76,
+                "mb": 363.6
+              },
+              "active:GpuRasterTile": {
+                "count": 19,
+                "mb": 89.8
+              },
+              "browser:RenderPassOverlay": {
+                "count": 3,
+                "mb": 75.0
+              },
+              "cached:WebGLDrawingBuffer": {
+                "count": 20,
+                "mb": 67.6
+              },
+              "browser:RenderPassBacking": {
+                "count": 7,
+                "mb": 65.0
+              },
+              "active:WebGLDrawingBuffer": {
+                "count": 12,
+                "mb": 40.5
+              },
+              "active:CanvasResourceRaster": {
+                "count": 8,
+                "mb": 1.7
+              },
+              "cached:CanvasResourceRaster": {
+                "count": 16,
+                "mb": 1.6
+              },
+              "active:CanvasResourceRasterGmbMappable": {
+                "count": 1,
+                "mb": 0.0
+              }
+            }
+          },
+          "evicted": {
+            "gpuFootprintMb": 789.6,
+            "iosurfaceMb": 207,
+            "iosurfaceRegions": 50,
+            "vmmapIOSurfaceResidentMb": 207,
+            "unmappedGraphicsMb": 501.8,
+            "sharedImagesMb": {
+              "active:GpuRasterTile": {
+                "count": 19,
+                "mb": 89.8
+              },
+              "browser:RenderPassOverlay": {
+                "count": 3,
+                "mb": 75.0
+              },
+              "browser:VizBufferQueue": {
+                "count": 3,
+                "mb": 73.2
+              },
+              "browser:RenderPassBacking": {
+                "count": 7,
+                "mb": 65.0
+              },
+              "active:WebGLDrawingBuffer": {
+                "count": 12,
+                "mb": 40.5
+              },
+              "active:CanvasResourceRaster": {
+                "count": 8,
+                "mb": 1.7
+              },
+              "active:CanvasResourceRasterGmbMappable": {
+                "count": 1,
+                "mb": 0.0
+              }
+            }
+          }
+        },
+        {
+          "boot": {
+            "gpuFootprintMb": 225.9,
+            "iosurfaceMb": 130.3,
+            "iosurfaceRegions": 39,
+            "vmmapIOSurfaceResidentMb": 130.3,
+            "unmappedGraphicsMb": 57.1,
+            "sharedImagesMb": null
+          },
+          "cached@5s": {
+            "gpuFootprintMb": 1329.3,
+            "iosurfaceMb": 700.9,
+            "iosurfaceRegions": 185,
+            "vmmapIOSurfaceResidentMb": 700.9,
+            "unmappedGraphicsMb": 527.2,
+            "sharedImagesMb": null
+          },
+          "cached@35s": {
+            "gpuFootprintMb": 1292.8,
+            "iosurfaceMb": 684.4,
+            "iosurfaceRegions": 178,
+            "vmmapIOSurfaceResidentMb": 678.8,
+            "unmappedGraphicsMb": 527.2,
+            "sharedImagesMb": {
+              "browser:VizBufferQueue": {
+                "count": 15,
+                "mb": 366.2
+              },
+              "cached:GpuRasterTile": {
+                "count": 76,
+                "mb": 363.2
+              },
+              "browser:RenderPassOverlay": {
+                "count": 4,
+                "mb": 100.0
+              },
+              "active:GpuRasterTile": {
+                "count": 19,
+                "mb": 94.3
+              },
+              "browser:RenderPassBacking": {
+                "count": 7,
+                "mb": 65.0
+              },
+              "cached:WebGLDrawingBuffer": {
+                "count": 19,
+                "mb": 64.2
+              },
+              "active:WebGLDrawingBuffer": {
+                "count": 16,
+                "mb": 54.0
+              },
+              "active:CanvasResourceRaster": {
+                "count": 9,
+                "mb": 1.8
+              },
+              "cached:CanvasResourceRaster": {
+                "count": 16,
+                "mb": 1.6
+              },
+              "active:CanvasResourceRasterGmbMappable": {
+                "count": 1,
+                "mb": 0.0
+              }
+            }
+          },
+          "evicted": {
+            "gpuFootprintMb": 814.4,
+            "iosurfaceMb": 250,
+            "iosurfaceRegions": 54,
+            "vmmapIOSurfaceResidentMb": 250,
+            "unmappedGraphicsMb": 485.9,
+            "sharedImagesMb": {
+              "browser:RenderPassOverlay": {
+                "count": 4,
+                "mb": 100.0
+              },
+              "active:GpuRasterTile": {
+                "count": 19,
+                "mb": 94.3
+              },
+              "browser:VizBufferQueue": {
+                "count": 3,
+                "mb": 73.2
+              },
+              "browser:RenderPassBacking": {
+                "count": 7,
+                "mb": 65.0
+              },
+              "active:WebGLDrawingBuffer": {
+                "count": 16,
+                "mb": 54.0
+              },
+              "active:CanvasResourceRaster": {
+                "count": 9,
+                "mb": 1.8
+              },
+              "active:CanvasResourceRasterGmbMappable": {
+                "count": 1,
+                "mb": 0.0
+              }
+            }
+          }
+        },
+        {
+          "boot": {
+            "gpuFootprintMb": 229.8,
+            "iosurfaceMb": 130.2,
+            "iosurfaceRegions": 36,
+            "vmmapIOSurfaceResidentMb": 130.2,
+            "unmappedGraphicsMb": 58.3,
+            "sharedImagesMb": null
+          },
+          "cached@5s": {
+            "gpuFootprintMb": 1325.5,
+            "iosurfaceMb": 686.8,
+            "iosurfaceRegions": 192,
+            "vmmapIOSurfaceResidentMb": 673.4,
+            "unmappedGraphicsMb": 529.9,
+            "sharedImagesMb": {
+              "cached:GpuRasterTile": {
+                "count": 76,
+                "mb": 357.8
+              },
+              "browser:VizBufferQueue": {
+                "count": 12,
+                "mb": 293.0
+              },
+              "active:GpuRasterTile": {
+                "count": 20,
+                "mb": 95.1
+              },
+              "cached:WebGLDrawingBuffer": {
+                "count": 28,
+                "mb": 94.5
+              },
+              "browser:RenderPassOverlay": {
+                "count": 3,
+                "mb": 75.0
+              },
+              "browser:RenderPassBacking": {
+                "count": 7,
+                "mb": 65.0
+              },
+              "active:WebGLDrawingBuffer": {
+                "count": 13,
+                "mb": 43.9
+              },
+              "cached:CanvasResourceRaster": {
+                "count": 20,
+                "mb": 5.6
+              },
+              "active:CanvasResourceRaster": {
+                "count": 9,
+                "mb": 1.8
+              },
+              "cached:CanvasResourceRasterGmbMappable": {
+                "count": 4,
+                "mb": 0.0
+              },
+              "active:CanvasResourceRasterGmbMappable": {
+                "count": 1,
+                "mb": 0.0
+              }
+            }
+          },
+          "cached@35s": {
+            "gpuFootprintMb": 1256.4,
+            "iosurfaceMb": 642.4,
+            "iosurfaceRegions": 176,
+            "vmmapIOSurfaceResidentMb": 642.4,
+            "unmappedGraphicsMb": 527,
+            "sharedImagesMb": {
+              "cached:GpuRasterTile": {
+                "count": 76,
+                "mb": 357.8
+              },
+              "browser:VizBufferQueue": {
+                "count": 12,
+                "mb": 293.0
+              },
+              "active:GpuRasterTile": {
+                "count": 19,
+                "mb": 89.5
+              },
+              "browser:RenderPassOverlay": {
+                "count": 3,
+                "mb": 75.0
+              },
+              "cached:WebGLDrawingBuffer": {
+                "count": 20,
+                "mb": 67.5
+              },
+              "browser:RenderPassBacking": {
+                "count": 7,
+                "mb": 65.0
+              },
+              "active:WebGLDrawingBuffer": {
+                "count": 13,
+                "mb": 43.9
+              },
+              "active:CanvasResourceRaster": {
+                "count": 9,
+                "mb": 1.8
+              },
+              "cached:CanvasResourceRaster": {
+                "count": 16,
+                "mb": 1.6
+              },
+              "active:CanvasResourceRasterGmbMappable": {
+                "count": 1,
+                "mb": 0.0
+              }
+            }
+          },
+          "evicted": {
+            "gpuFootprintMb": 789.3,
+            "iosurfaceMb": 210.1,
+            "iosurfaceRegions": 54,
+            "vmmapIOSurfaceResidentMb": 210.1,
+            "unmappedGraphicsMb": 501.8,
+            "sharedImagesMb": {
+              "active:GpuRasterTile": {
+                "count": 19,
+                "mb": 89.5
+              },
+              "browser:RenderPassOverlay": {
+                "count": 3,
+                "mb": 75.0
+              },
+              "browser:RenderPassBacking": {
+                "count": 7,
+                "mb": 65.0
+              },
+              "active:WebGLDrawingBuffer": {
+                "count": 13,
+                "mb": 43.9
+              },
+              "active:CanvasResourceRaster": {
+                "count": 9,
+                "mb": 1.8
+              },
+              "active:CanvasResourceRasterGmbMappable": {
+                "count": 1,
+                "mb": 0.0
+              }
+            }
+          }
+        }
+      ]
+    },
+    "k2t0": {
+      "description": "K=2, no terminals",
+      "cachedViews": 2,
+      "terminalsPerProject": 0,
+      "window": "1600x1000",
+      "args": ["--daintree-gpu-memory-harness", "--daintree-e2e-skip-first-run-dialogs"],
+      "perCachedViewIOSurfaceMb": [65.9],
+      "runs": [
+        {
+          "boot": {
+            "gpuFootprintMb": 229.2,
+            "iosurfaceMb": 130.3,
+            "iosurfaceRegions": 39,
+            "vmmapIOSurfaceResidentMb": 130.3,
+            "unmappedGraphicsMb": 57.6,
+            "sharedImagesMb": null
+          },
+          "cached@5s": {
+            "gpuFootprintMb": 841,
+            "iosurfaceMb": 269.8,
+            "iosurfaceRegions": 73,
+            "vmmapIOSurfaceResidentMb": 269.8,
+            "unmappedGraphicsMb": 508.4,
+            "sharedImagesMb": {
+              "browser:VizBufferQueue": {
+                "count": 9,
+                "mb": 219.7
+              },
+              "cached:GpuRasterTile": {
+                "count": 26,
+                "mb": 126.2
+              },
+              "browser:RenderPassOverlay": {
+                "count": 3,
+                "mb": 75.0
+              },
+              "active:GpuRasterTile": {
+                "count": 14,
+                "mb": 68.7
+              },
+              "browser:RenderPassBacking": {
+                "count": 3,
+                "mb": 48.8
+              }
+            }
+          },
+          "cached@35s": {
+            "gpuFootprintMb": 841.2,
+            "iosurfaceMb": 269.8,
+            "iosurfaceRegions": 73,
+            "vmmapIOSurfaceResidentMb": 269.8,
+            "unmappedGraphicsMb": 507.3,
+            "sharedImagesMb": {
+              "browser:VizBufferQueue": {
+                "count": 9,
+                "mb": 219.7
+              },
+              "cached:GpuRasterTile": {
+                "count": 26,
+                "mb": 126.2
+              },
+              "browser:RenderPassOverlay": {
+                "count": 3,
+                "mb": 75.0
+              },
+              "active:GpuRasterTile": {
+                "count": 14,
+                "mb": 68.7
+              },
+              "browser:RenderPassBacking": {
+                "count": 3,
+                "mb": 48.8
+              }
+            }
+          },
+          "evicted": {
+            "gpuFootprintMb": 232.2,
+            "iosurfaceMb": 138.1,
+            "iosurfaceRegions": 40,
+            "vmmapIOSurfaceResidentMb": 138.1,
+            "unmappedGraphicsMb": 57.8,
+            "sharedImagesMb": {
+              "browser:RenderPassOverlay": {
+                "count": 3,
+                "mb": 75.0
+              },
+              "browser:VizBufferQueue": {
+                "count": 3,
+                "mb": 73.2
+              },
+              "active:GpuRasterTile": {
+                "count": 13,
+                "mb": 63.1
+              },
+              "browser:RenderPassBacking": {
+                "count": 3,
+                "mb": 48.8
+              }
+            }
+          }
+        }
+      ]
+    },
+    "k2t8": {
+      "description": "K=2, 8 terminals",
+      "cachedViews": 2,
+      "terminalsPerProject": 8,
+      "window": "1600x1000",
+      "args": ["--daintree-gpu-memory-harness", "--daintree-e2e-skip-first-run-dialogs"],
+      "perCachedViewIOSurfaceMb": [135.0],
+      "runs": [
+        {
+          "boot": {
+            "gpuFootprintMb": 230.8,
+            "iosurfaceMb": 130.5,
+            "iosurfaceRegions": 44,
+            "vmmapIOSurfaceResidentMb": 130.5,
+            "unmappedGraphicsMb": 57.6,
+            "sharedImagesMb": null
+          },
+          "cached@5s": {
+            "gpuFootprintMb": 1236.2,
+            "iosurfaceMb": 585.2,
+            "iosurfaceRegions": 172,
+            "vmmapIOSurfaceResidentMb": 585.2,
+            "unmappedGraphicsMb": 527.7,
+            "sharedImagesMb": {
+              "cached:GpuRasterTile": {
+                "count": 44,
+                "mb": 202.2
+              },
+              "browser:VizBufferQueue": {
+                "count": 6,
+                "mb": 146.5
+              },
+              "cached:WebGLDrawingBuffer": {
+                "count": 34,
+                "mb": 114.8
+              },
+              "active:GpuRasterTile": {
+                "count": 23,
+                "mb": 106.4
+              },
+              "active:WebGLDrawingBuffer": {
+                "count": 24,
+                "mb": 81.0
+              },
+              "browser:RenderPassOverlay": {
+                "count": 3,
+                "mb": 75.0
+              },
+              "browser:RenderPassBacking": {
+                "count": 7,
+                "mb": 64.2
+              },
+              "cached:CanvasResourceRaster": {
+                "count": 18,
+                "mb": 3.6
+              },
+              "active:CanvasResourceRaster": {
+                "count": 16,
+                "mb": 2.4
+              },
+              "active:CanvasResourceRasterGmbMappable": {
+                "count": 1,
+                "mb": 0.0
+              },
+              "cached:CanvasResourceRasterGmbMappable": {
+                "count": 2,
+                "mb": 0.0
+              }
+            }
+          },
+          "cached@35s": {
+            "gpuFootprintMb": 1148.6,
+            "iosurfaceMb": 529.2,
+            "iosurfaceRegions": 154,
+            "vmmapIOSurfaceResidentMb": 529.2,
+            "unmappedGraphicsMb": 525.8,
+            "sharedImagesMb": {
+              "cached:GpuRasterTile": {
+                "count": 44,
+                "mb": 202.2
+              },
+              "browser:VizBufferQueue": {
+                "count": 6,
+                "mb": 146.5
+              },
+              "active:GpuRasterTile": {
+                "count": 23,
+                "mb": 106.4
+              },
+              "active:WebGLDrawingBuffer": {
+                "count": 24,
+                "mb": 81.0
+              },
+              "browser:RenderPassOverlay": {
+                "count": 3,
+                "mb": 75.0
+              },
+              "browser:RenderPassBacking": {
+                "count": 7,
+                "mb": 64.2
+              },
+              "cached:WebGLDrawingBuffer": {
+                "count": 18,
+                "mb": 60.8
+              },
+              "active:CanvasResourceRaster": {
+                "count": 16,
+                "mb": 2.4
+              },
+              "cached:CanvasResourceRaster": {
+                "count": 16,
+                "mb": 1.6
+              },
+              "active:CanvasResourceRasterGmbMappable": {
+                "count": 1,
+                "mb": 0.0
+              }
+            }
+          },
+          "evicted": {
+            "gpuFootprintMb": 843.1,
+            "iosurfaceMb": 259.2,
+            "iosurfaceRegions": 69,
+            "vmmapIOSurfaceResidentMb": 259.2,
+            "unmappedGraphicsMb": 500.5,
+            "sharedImagesMb": {
+              "active:GpuRasterTile": {
+                "count": 22,
+                "mb": 100.8
+              },
+              "active:WebGLDrawingBuffer": {
+                "count": 24,
+                "mb": 81.0
+              },
+              "browser:RenderPassOverlay": {
+                "count": 3,
+                "mb": 75.0
+              },
+              "browser:RenderPassBacking": {
+                "count": 7,
+                "mb": 64.2
+              },
+              "active:CanvasResourceRaster": {
+                "count": 16,
+                "mb": 2.4
+              },
+              "active:CanvasResourceRasterGmbMappable": {
+                "count": 1,
+                "mb": 0.0
+              }
+            }
+          }
+        }
+      ]
+    },
+    "k2big": {
+      "description": "K=2, 4 terminals, 2800x1600 window",
+      "cachedViews": 2,
+      "terminalsPerProject": 4,
+      "window": "2800x1600",
+      "args": ["--daintree-gpu-memory-harness", "--daintree-e2e-skip-first-run-dialogs"],
+      "perCachedViewIOSurfaceMb": [334.5],
+      "runs": [
+        {
+          "boot": {
+            "gpuFootprintMb": 581.3,
+            "iosurfaceMb": 357.5,
+            "iosurfaceRegions": 46,
+            "vmmapIOSurfaceResidentMb": 357.5,
+            "unmappedGraphicsMb": 159.9,
+            "sharedImagesMb": null
+          },
+          "cached@5s": {
+            "gpuFootprintMb": 2220.3,
+            "iosurfaceMb": 1394.3,
+            "iosurfaceRegions": 127,
+            "vmmapIOSurfaceResidentMb": 1433.6,
+            "unmappedGraphicsMb": 696.2,
+            "sharedImagesMb": {
+              "browser:VizBufferQueue": {
+                "count": 9,
+                "mb": 615.2
+              },
+              "cached:GpuRasterTile": {
+                "count": 38,
+                "mb": 546.2
+              },
+              "active:GpuRasterTile": {
+                "count": 20,
+                "mb": 276.1
+              },
+              "browser:RenderPassOverlay": {
+                "count": 3,
+                "mb": 206.3
+              },
+              "browser:RenderPassBacking": {
+                "count": 7,
+                "mb": 190.3
+              },
+              "cached:WebGLDrawingBuffer": {
+                "count": 13,
+                "mb": 159.9
+              },
+              "active:WebGLDrawingBuffer": {
+                "count": 12,
+                "mb": 147.7
+              },
+              "cached:CanvasResourceRaster": {
+                "count": 10,
+                "mb": 4.8
+              },
+              "active:CanvasResourceRaster": {
+                "count": 9,
+                "mb": 3.8
+              },
+              "active:CanvasResourceRasterGmbMappable": {
+                "count": 1,
+                "mb": 0.0
+              },
+              "cached:CanvasResourceRasterGmbMappable": {
+                "count": 2,
+                "mb": 0.0
+              }
+            }
+          },
+          "cached@35s": {
+            "gpuFootprintMb": 2100.6,
+            "iosurfaceMb": 1293.8,
+            "iosurfaceRegions": 117,
+            "vmmapIOSurfaceResidentMb": 1331.2,
+            "unmappedGraphicsMb": 694.4,
+            "sharedImagesMb": {
+              "browser:VizBufferQueue": {
+                "count": 9,
+                "mb": 615.2
+              },
+              "cached:GpuRasterTile": {
+                "count": 38,
+                "mb": 546.2
+              },
+              "active:GpuRasterTile": {
+                "count": 20,
+                "mb": 276.1
+              },
+              "browser:RenderPassOverlay": {
+                "count": 3,
+                "mb": 206.3
+              },
+              "browser:RenderPassBacking": {
+                "count": 7,
+                "mb": 190.3
+              },
+              "active:WebGLDrawingBuffer": {
+                "count": 12,
+                "mb": 147.7
+              },
+              "cached:WebGLDrawingBuffer": {
+                "count": 9,
+                "mb": 110.7
+              },
+              "active:CanvasResourceRaster": {
+                "count": 9,
+                "mb": 3.8
+              },
+              "cached:CanvasResourceRaster": {
+                "count": 8,
+                "mb": 2.8
+              },
+              "active:CanvasResourceRasterGmbMappable": {
+                "count": 1,
+                "mb": 0.0
+              }
+            }
+          },
+          "evicted": {
+            "gpuFootprintMb": 1404.3,
+            "iosurfaceMb": 624.8,
+            "iosurfaceRegions": 54,
+            "vmmapIOSurfaceResidentMb": 624.8,
+            "unmappedGraphicsMb": 690.3,
+            "sharedImagesMb": {
+              "active:GpuRasterTile": {
+                "count": 19,
+                "mb": 266.9
+              },
+              "browser:RenderPassOverlay": {
+                "count": 3,
+                "mb": 206.3
+              },
+              "browser:VizBufferQueue": {
+                "count": 3,
+                "mb": 205.1
+              },
+              "browser:RenderPassBacking": {
+                "count": 7,
+                "mb": 190.3
+              },
+              "active:WebGLDrawingBuffer": {
+                "count": 12,
+                "mb": 147.7
+              },
+              "active:CanvasResourceRaster": {
+                "count": 9,
+                "mb": 3.8
+              },
+              "active:CanvasResourceRasterGmbMappable": {
+                "count": 1,
+                "mb": 0.0
+              }
+            }
+          }
+        }
+      ]
+    },
+    "k2dpr1": {
+      "description": "K=2, 4 terminals, --force-device-scale-factor=1",
+      "cachedViews": 2,
+      "terminalsPerProject": 4,
+      "window": "1600x1000",
+      "args": [
+        "--daintree-gpu-memory-harness",
+        "--daintree-e2e-skip-first-run-dialogs",
+        "--force-device-scale-factor=1"
+      ],
+      "perCachedViewIOSurfaceMb": [28.4],
+      "runs": [
+        {
+          "boot": {
+            "gpuFootprintMb": 82.4,
+            "iosurfaceMb": 32.8,
+            "iosurfaceRegions": 38,
+            "vmmapIOSurfaceResidentMb": 32.8,
+            "unmappedGraphicsMb": 16.3,
+            "sharedImagesMb": null
+          },
+          "cached@5s": {
+            "gpuFootprintMb": 663.7,
+            "iosurfaceMb": 118.8,
+            "iosurfaceRegions": 122,
+            "vmmapIOSurfaceResidentMb": 118.8,
+            "unmappedGraphicsMb": 456.7,
+            "sharedImagesMb": {
+              "browser:VizBufferQueue": {
+                "count": 9,
+                "mb": 54.9
+              },
+              "cached:GpuRasterTile": {
+                "count": 38,
+                "mb": 46.4
+              },
+              "active:GpuRasterTile": {
+                "count": 20,
+                "mb": 24.5
+              },
+              "browser:RenderPassOverlay": {
+                "count": 3,
+                "mb": 18.8
+              },
+              "browser:RenderPassBacking": {
+                "count": 7,
+                "mb": 16.7
+              },
+              "cached:WebGLDrawingBuffer": {
+                "count": 18,
+                "mb": 15.2
+              },
+              "active:WebGLDrawingBuffer": {
+                "count": 12,
+                "mb": 10.1
+              },
+              "cached:CanvasResourceRaster": {
+                "count": 10,
+                "mb": 2.4
+              },
+              "active:CanvasResourceRaster": {
+                "count": 9,
+                "mb": 1.4
+              },
+              "active:CanvasResourceRasterGmbMappable": {
+                "count": 1,
+                "mb": 0.0
+              },
+              "cached:CanvasResourceRasterGmbMappable": {
+                "count": 2,
+                "mb": 0.0
+              }
+            }
+          },
+          "cached@35s": {
+            "gpuFootprintMb": 638.6,
+            "iosurfaceMb": 110,
+            "iosurfaceRegions": 112,
+            "vmmapIOSurfaceResidentMb": 110,
+            "unmappedGraphicsMb": 456.2,
+            "sharedImagesMb": {
+              "browser:VizBufferQueue": {
+                "count": 9,
+                "mb": 54.9
+              },
+              "cached:GpuRasterTile": {
+                "count": 38,
+                "mb": 46.4
+              },
+              "active:GpuRasterTile": {
+                "count": 20,
+                "mb": 24.5
+              },
+              "browser:RenderPassOverlay": {
+                "count": 3,
+                "mb": 18.8
+              },
+              "browser:RenderPassBacking": {
+                "count": 7,
+                "mb": 16.7
+              },
+              "active:WebGLDrawingBuffer": {
+                "count": 12,
+                "mb": 10.1
+              },
+              "cached:WebGLDrawingBuffer": {
+                "count": 10,
+                "mb": 8.4
+              },
+              "active:CanvasResourceRaster": {
+                "count": 9,
+                "mb": 1.4
+              },
+              "cached:CanvasResourceRaster": {
+                "count": 8,
+                "mb": 0.4
+              },
+              "active:CanvasResourceRasterGmbMappable": {
+                "count": 1,
+                "mb": 0.0
+              }
+            }
+          },
+          "evicted": {
+            "gpuFootprintMb": 566.8,
+            "iosurfaceMb": 53.3,
+            "iosurfaceRegions": 60,
+            "vmmapIOSurfaceResidentMb": 53.3,
+            "unmappedGraphicsMb": 446.6,
+            "sharedImagesMb": {
+              "active:GpuRasterTile": {
+                "count": 19,
+                "mb": 23.1
+              },
+              "browser:RenderPassOverlay": {
+                "count": 3,
+                "mb": 18.8
+              },
+              "browser:VizBufferQueue": {
+                "count": 3,
+                "mb": 18.3
+              },
+              "browser:RenderPassBacking": {
+                "count": 7,
+                "mb": 16.7
+              },
+              "active:WebGLDrawingBuffer": {
+                "count": 12,
+                "mb": 10.1
+              },
+              "active:CanvasResourceRaster": {
+                "count": 9,
+                "mb": 1.4
+              },
+              "active:CanvasResourceRasterGmbMappable": {
+                "count": 1,
+                "mb": 0.0
+              }
+            }
+          }
+        }
+      ]
+    }
+  },
+  "experiments": {
+    "description": "Levers tried for releasing a cached view's surfaces while keeping it warm. Each was a temporary patch on this branch (env-gated, not shipped); fixture K=1, 2 terminals, 1600x1000.",
+    "arms": {
+      "baseline": {
+        "description": "K=1, 2 terminals, production order (detach, then hide)",
+        "iosurfaceMb": {
+          "boot": 179.3,
+          "cached@5s": 350.5,
+          "cached@35s": 334.9,
+          "evicted": 216.6
+        },
+        "cachedViewSharedImagesMb": {
+          "cached@5s": {
+            "cached:GpuRasterTile": {
+              "count": 20,
+              "mb": 93.1
+            },
+            "cached:WebGLDrawingBuffer": {
+              "count": 5,
+              "mb": 36.6
+            },
+            "cached:CanvasResourceRaster": {
+              "count": 3,
+              "mb": 1.4
+            },
+            "cached:CanvasResourceRasterGmbMappable": {
+              "count": 1,
+              "mb": 0.0
+            }
+          },
+          "cached@35s": {
+            "cached:GpuRasterTile": {
+              "count": 20,
+              "mb": 93.1
+            },
+            "cached:WebGLDrawingBuffer": {
+              "count": 3,
+              "mb": 21.9
+            },
+            "cached:CanvasResourceRaster": {
+              "count": 2,
+              "mb": 0.4
+            }
+          },
+          "evicted": {}
+        }
+      },
+      "hide-before-detach": {
+        "description": "setVisible(false) before removeChildView in deactivateEntry",
+        "iosurfaceMb": {
+          "boot": 178,
+          "cached@5s": 350.5,
+          "cached@35s": 334.9,
+          "evicted": 216.6
+        },
+        "cachedViewSharedImagesMb": {
+          "cached@5s": {
+            "cached:GpuRasterTile": {
+              "count": 20,
+              "mb": 93.1
+            },
+            "cached:WebGLDrawingBuffer": {
+              "count": 5,
+              "mb": 36.6
+            },
+            "cached:CanvasResourceRaster": {
+              "count": 3,
+              "mb": 1.4
+            },
+            "cached:CanvasResourceRasterGmbMappable": {
+              "count": 1,
+              "mb": 0.0
+            }
+          },
+          "cached@35s": {
+            "cached:GpuRasterTile": {
+              "count": 20,
+              "mb": 93.1
+            },
+            "cached:WebGLDrawingBuffer": {
+              "count": 3,
+              "mb": 21.9
+            },
+            "cached:CanvasResourceRaster": {
+              "count": 2,
+              "mb": 0.4
+            }
+          },
+          "evicted": {}
+        }
+      },
+      "HideDelegatedFrameHostMac": {
+        "description": "--enable-features=HideDelegatedFrameHostMac (appended to the app's enable-features)",
+        "iosurfaceMb": {
+          "boot": 179.7,
+          "cached@5s": 350.5,
+          "cached@35s": 334.9,
+          "evicted": 213.8
+        },
+        "cachedViewSharedImagesMb": {
+          "cached@5s": {
+            "cached:GpuRasterTile": {
+              "count": 20,
+              "mb": 93.1
+            },
+            "cached:WebGLDrawingBuffer": {
+              "count": 5,
+              "mb": 36.6
+            },
+            "cached:CanvasResourceRaster": {
+              "count": 3,
+              "mb": 1.4
+            },
+            "cached:CanvasResourceRasterGmbMappable": {
+              "count": 1,
+              "mb": 0.0
+            }
+          },
+          "cached@35s": {
+            "cached:GpuRasterTile": {
+              "count": 20,
+              "mb": 93.1
+            },
+            "cached:WebGLDrawingBuffer": {
+              "count": 3,
+              "mb": 21.9
+            },
+            "cached:CanvasResourceRaster": {
+              "count": 2,
+              "mb": 0.4
+            }
+          },
+          "evicted": {}
+        }
+      },
+      "both": {
+        "description": "hide-before-detach and HideDelegatedFrameHostMac",
+        "iosurfaceMb": {
+          "boot": 133.6,
+          "cached@5s": 343.2,
+          "cached@35s": 327.6,
+          "evicted": 213.8
+        },
+        "cachedViewSharedImagesMb": {
+          "cached@5s": {
+            "cached:GpuRasterTile": {
+              "count": 20,
+              "mb": 93.1
+            },
+            "cached:WebGLDrawingBuffer": {
+              "count": 4,
+              "mb": 29.3
+            },
+            "cached:CanvasResourceRaster": {
+              "count": 3,
+              "mb": 1.4
+            },
+            "cached:CanvasResourceRasterGmbMappable": {
+              "count": 1,
+              "mb": 0.0
+            }
+          },
+          "cached@35s": {
+            "cached:GpuRasterTile": {
+              "count": 20,
+              "mb": 93.1
+            },
+            "cached:WebGLDrawingBuffer": {
+              "count": 2,
+              "mb": 14.6
+            },
+            "cached:CanvasResourceRaster": {
+              "count": 2,
+              "mb": 0.4
+            }
+          },
+          "evicted": {}
+        }
+      },
+      "long-dwell": {
+        "description": "baseline sampled to 7 minutes",
+        "iosurfaceMb": {
+          "boot": 175.5,
+          "cached@5s": 350.5,
+          "cached@35s": 334.9,
+          "cached@95s": 329.3,
+          "cached@200s": 329.3,
+          "cached@330s": 329.3,
+          "cached@420s": 329.3,
+          "evicted": 216.6
+        },
+        "cachedViewSharedImagesMb": {
+          "cached@5s": {},
+          "cached@35s": {},
+          "cached@95s": {},
+          "cached@200s": {},
+          "cached@330s": {},
+          "cached@420s": {},
+          "evicted": {}
+        }
+      },
+      "long-dwell+HideDelegatedFrameHostMac": {
+        "description": "HideDelegatedFrameHostMac sampled to 7 minutes",
+        "iosurfaceMb": {
+          "boot": 180.9,
+          "cached@5s": 353,
+          "cached@35s": 362.4,
+          "cached@200s": 356.8,
+          "cached@330s": 356.8,
+          "cached@420s": 356.8
+        },
+        "cachedViewSharedImagesMb": {
+          "cached@5s": {
+            "cached:GpuRasterTile": {
+              "count": 20,
+              "mb": 94.4
+            },
+            "cached:WebGLDrawingBuffer": {
+              "count": 5,
+              "mb": 36.6
+            },
+            "cached:CanvasResourceRaster": {
+              "count": 3,
+              "mb": 1.4
+            },
+            "cached:CanvasResourceRasterGmbMappable": {
+              "count": 1,
+              "mb": 0.0
+            }
+          },
+          "cached@35s": {
+            "cached:GpuRasterTile": {
+              "count": 20,
+              "mb": 94.4
+            },
+            "cached:WebGLDrawingBuffer": {
+              "count": 3,
+              "mb": 21.9
+            },
+            "cached:CanvasResourceRaster": {
+              "count": 2,
+              "mb": 0.4
+            }
+          },
+          "cached@200s": {
+            "cached:GpuRasterTile": {
+              "count": 20,
+              "mb": 94.4
+            },
+            "cached:WebGLDrawingBuffer": {
+              "count": 3,
+              "mb": 21.9
+            },
+            "cached:CanvasResourceRaster": {
+              "count": 2,
+              "mb": 0.4
+            }
+          },
+          "cached@330s": {
+            "cached:GpuRasterTile": {
+              "count": 20,
+              "mb": 94.4
+            },
+            "cached:WebGLDrawingBuffer": {
+              "count": 3,
+              "mb": 21.9
+            },
+            "cached:CanvasResourceRaster": {
+              "count": 2,
+              "mb": 0.4
+            }
+          },
+          "cached@420s": {
+            "cached:GpuRasterTile": {
+              "count": 20,
+              "mb": 94.4
+            },
+            "cached:WebGLDrawingBuffer": {
+              "count": 3,
+              "mb": 21.9
+            },
+            "cached:CanvasResourceRaster": {
+              "count": 2,
+              "mb": 0.4
+            }
+          }
+        }
+      },
+      "critical-pressure": {
+        "description": "CDP Memory.simulatePressureNotification critical (browser process) at 40 s",
+        "iosurfaceMb": {
+          "boot": 179.7,
+          "cached@5s": 350.5,
+          "cached@35s": 335.9,
+          "cached@50s": 334.9,
+          "cached@80s": 329.3
+        },
+        "cachedViewSharedImagesMb": {
+          "cached@5s": {
+            "cached:GpuRasterTile": {
+              "count": 20,
+              "mb": 93.1
+            },
+            "cached:WebGLDrawingBuffer": {
+              "count": 5,
+              "mb": 36.6
+            },
+            "cached:CanvasResourceRaster": {
+              "count": 3,
+              "mb": 1.4
+            },
+            "cached:CanvasResourceRasterGmbMappable": {
+              "count": 1,
+              "mb": 0.0
+            }
+          },
+          "cached@35s": {},
+          "cached@50s": {
+            "cached:GpuRasterTile": {
+              "count": 20,
+              "mb": 93.1
+            },
+            "cached:WebGLDrawingBuffer": {
+              "count": 3,
+              "mb": 21.9
+            },
+            "cached:CanvasResourceRaster": {
+              "count": 2,
+              "mb": 0.4
+            }
+          },
+          "cached@80s": {
+            "cached:GpuRasterTile": {
+              "count": 20,
+              "mb": 93.1
+            },
+            "cached:WebGLDrawingBuffer": {
+              "count": 3,
+              "mb": 21.9
+            },
+            "cached:CanvasResourceRaster": {
+              "count": 2,
+              "mb": 0.4
+            }
+          }
+        }
+      },
+      "critical-pressure+HideDelegatedFrameHostMac": {
+        "description": "both",
+        "iosurfaceMb": {
+          "boot": 180,
+          "cached@5s": 350.8,
+          "cached@35s": 335.2,
+          "cached@50s": 335.2,
+          "cached@80s": 329.5
+        },
+        "cachedViewSharedImagesMb": {
+          "cached@5s": {
+            "cached:GpuRasterTile": {
+              "count": 20,
+              "mb": 93.1
+            },
+            "cached:WebGLDrawingBuffer": {
+              "count": 5,
+              "mb": 36.6
+            },
+            "cached:CanvasResourceRaster": {
+              "count": 3,
+              "mb": 1.4
+            },
+            "cached:CanvasResourceRasterGmbMappable": {
+              "count": 1,
+              "mb": 0.0
+            }
+          },
+          "cached@35s": {
+            "cached:GpuRasterTile": {
+              "count": 20,
+              "mb": 93.1
+            },
+            "cached:WebGLDrawingBuffer": {
+              "count": 3,
+              "mb": 21.9
+            },
+            "cached:CanvasResourceRaster": {
+              "count": 2,
+              "mb": 0.4
+            }
+          },
+          "cached@50s": {},
+          "cached@80s": {
+            "cached:GpuRasterTile": {
+              "count": 20,
+              "mb": 93.1
+            },
+            "cached:WebGLDrawingBuffer": {
+              "count": 3,
+              "mb": 21.9
+            },
+            "cached:CanvasResourceRaster": {
+              "count": 2,
+              "mb": 0.4
+            }
+          }
+        }
+      },
+      "efficiency-freeze": {
+        "description": "pvm.setEfficiencyFreeze(true) before the dwell, so the cached view is frozen",
+        "iosurfaceMb": {
+          "boot": 173.5,
+          "cached@5s": 366.6,
+          "cached@35s": 366.6,
+          "cached@80s": 361,
+          "evicted": 218.8
+        },
+        "cachedViewSharedImagesMb": {
+          "cached@5s": {
+            "cached:GpuRasterTile": {
+              "count": 24,
+              "mb": 112.4
+            },
+            "cached:WebGLDrawingBuffer": {
+              "count": 4,
+              "mb": 28.4
+            },
+            "cached:CanvasResourceRaster": {
+              "count": 3,
+              "mb": 1.4
+            },
+            "cached:CanvasResourceRasterGmbMappable": {
+              "count": 1,
+              "mb": 0.0
+            }
+          },
+          "cached@35s": {
+            "cached:GpuRasterTile": {
+              "count": 24,
+              "mb": 112.4
+            },
+            "cached:WebGLDrawingBuffer": {
+              "count": 4,
+              "mb": 28.4
+            },
+            "cached:CanvasResourceRaster": {
+              "count": 3,
+              "mb": 1.4
+            },
+            "cached:CanvasResourceRasterGmbMappable": {
+              "count": 1,
+              "mb": 0.0
+            }
+          },
+          "cached@80s": {
+            "cached:GpuRasterTile": {
+              "count": 24,
+              "mb": 112.4
+            },
+            "cached:WebGLDrawingBuffer": {
+              "count": 4,
+              "mb": 28.4
+            },
+            "cached:CanvasResourceRaster": {
+              "count": 3,
+              "mb": 1.4
+            },
+            "cached:CanvasResourceRasterGmbMappable": {
+              "count": 1,
+              "mb": 0.0
+            }
+          },
+          "evicted": {}
+        }
+      }
+    }
+  }
+}
