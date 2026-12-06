@@ -1624,3 +1624,105 @@ describe("serialized-state reads vouch for stream offsets to a remote view (#139
     ).toEqual({ live });
   });
 });
+
+describe("terminal:get-serialized-state — a view restoring from the snapshot (#18367)", () => {
+  const client: ClientRef = {
+    clientId: "shell",
+    clientName: "s",
+    platform: "darwin",
+    kind: "remote",
+  };
+  const ptyClient = {
+    getSerializedStateAsync: vi.fn(async (): Promise<SerializedTerminalSnapshot> => ({
+      data: "",
+      cols: 80,
+      rows: 24,
+    })),
+  };
+  let dispose: (() => void) | undefined;
+
+  beforeEach(() => {
+    ptyClient.getSerializedStateAsync.mockClear();
+    dispose = registerTerminalSnapshotHandlers({ ptyClient } as unknown as HandlerDependencies);
+    getIpcDispatcher().setInvokeEnveloper(async (_channel, _args, run) => {
+      try {
+        return { ok: true, data: await run() } as never;
+      } catch (error) {
+        return { ok: false, error } as never;
+      }
+    });
+  });
+
+  afterEach(() => {
+    dispose?.();
+    getIpcDispatcher().setInvokeEnveloper(null);
+  });
+
+  function read(options: unknown) {
+    return getHandler(CHANNELS.TERMINAL_GET_SERIALIZED_STATE)(senderEvent(SENDER_A), "t1", options);
+  }
+
+  function readRemote(options: unknown, endpoint: ClientEndpoint) {
+    return getIpcDispatcher().invokeForEndpoint(
+      { endpoint, client },
+      CHANNELS.TERMINAL_GET_SERIALIZED_STATE,
+      ["t1", options]
+    );
+  }
+
+  it("hands the host how far a local view parsed, nothing parsed included", async () => {
+    await read({ viewParsedThrough: 120 });
+    await read({ viewParsedThrough: null, tailRows: 4.5 });
+    await read({ tailRows: 10 });
+    await read(undefined);
+
+    expect(ptyClient.getSerializedStateAsync.mock.calls).toEqual([
+      ["t1", { viewParsedThrough: 120 }],
+      ["t1", { tailRows: 4, viewParsedThrough: null }],
+      ["t1", { tailRows: 10 }],
+      ["t1", undefined],
+    ]);
+  });
+
+  it("drops an offset that is no stream position", async () => {
+    await read({ viewParsedThrough: Number.NaN });
+    await read({ viewParsedThrough: "12" });
+    await read({ viewParsedThrough: -1 });
+    await read({ viewParsedThrough: 12.5 });
+    await read({ viewParsedThrough: 2 ** 53 });
+    await read({ viewParsedThrough: 0 });
+
+    expect(ptyClient.getSerializedStateAsync.mock.calls).toEqual([
+      ["t1", undefined],
+      ["t1", undefined],
+      ["t1", undefined],
+      ["t1", undefined],
+      ["t1", undefined],
+      ["t1", { viewParsedThrough: 0 }],
+    ]);
+  });
+
+  it("drops a remote view's offset, which counts a stream this host's ledger doesn't", async () => {
+    const endpoint = {
+      endpointId: "remote:s:v",
+      clientId: "shell",
+      projectId: null,
+      kind: "remote-view",
+      handle: -3,
+      send: vi.fn(),
+      request: vi.fn(),
+      onClose: () => ({ dispose: () => undefined }),
+      isClosed: () => false,
+    } as unknown as ClientEndpoint;
+
+    for (const viewParsedThrough of [120, null]) {
+      const envelope = await readRemote({ viewParsedThrough }, endpoint);
+      if (!envelope.ok) throw new Error(JSON.stringify(envelope.error));
+    }
+
+    expect(ptyClient.getSerializedStateAsync.mock.calls).toEqual([
+      ["t1", undefined],
+      ["t1", undefined],
+    ]);
+  });
+});

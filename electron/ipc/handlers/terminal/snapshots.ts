@@ -99,11 +99,25 @@ export function registerTerminalSnapshotHandlers(deps: HandlerDependencies): () 
       if (isHostSignInTerminalId(terminalId)) return null;
 
       const tailRows = options?.tailRows;
+      const viewParsedThrough = options?.viewParsedThrough;
+      const readOptions: SerializeReadOptions = {};
+      if (typeof tailRows === "number" && Number.isFinite(tailRows) && tailRows >= 0) {
+        readOptions.tailRows = Math.floor(tailRows);
+      }
+      // A view on another machine reads this host's stream over its own link,
+      // which the host's cached-view and answering bookkeeping doesn't cover.
+      if (
+        ctx.endpoint?.kind !== "remote-view" &&
+        (viewParsedThrough === null ||
+          (typeof viewParsedThrough === "number" &&
+            Number.isSafeInteger(viewParsedThrough) &&
+            viewParsedThrough >= 0))
+      ) {
+        readOptions.viewParsedThrough = viewParsedThrough;
+      }
       const serializedState = await ptyClient.getSerializedStateAsync(
         terminalId,
-        typeof tailRows === "number" && Number.isFinite(tailRows) && tailRows >= 0
-          ? { tailRows: Math.floor(tailRows) }
-          : undefined
+        Object.keys(readOptions).length > 0 ? readOptions : undefined
       );
 
       if (process.env.DAINTREE_VERBOSE) {

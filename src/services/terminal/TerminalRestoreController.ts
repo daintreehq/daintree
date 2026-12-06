@@ -6,7 +6,7 @@ import type { TerminalScrollbackRestoreError } from "@shared/types/panel";
 import type { SnapshotContinuation, TerminalGeometry } from "@shared/types/terminal";
 import { isUsableTerminalGeometry } from "@shared/types/terminal";
 import { PARSER_GROUND } from "@shared/utils/terminalPartialEscapeTail";
-import type { StreamRange } from "./streamFence";
+import { clearStreamOffsets, viewParsedThrough, type StreamRange } from "./streamFence";
 import { resumeXtermRender, suspendXtermRender } from "./xtermRenderSuspension";
 
 const SKIP_SCREEN_PAINT_HOLD = "skip-screen";
@@ -376,6 +376,7 @@ export class TerminalRestoreController {
   ): void {
     if (continuation?.streamOffset === undefined) return;
     managed.streamFence = Math.max(managed.streamFence ?? 0, continuation.streamOffset);
+    managed.streamParsedThrough = Math.max(managed.streamParsedThrough ?? 0, managed.streamFence);
   }
 
   restoreFromSerialized(
@@ -668,7 +669,7 @@ export class TerminalRestoreController {
     // swallow the output that follows. A snapshot carrying its own offset sets
     // a fresh one.
     const managed = this.deps.getInstance(id);
-    if (managed) managed.streamFence = undefined;
+    if (managed) clearStreamOffsets(managed);
     if (serializedState) {
       return this.restoreFetchedState(id, serializedState, captureGeometry, continuation);
     }
@@ -806,9 +807,13 @@ export class TerminalRestoreController {
     };
 
     try {
-      const fetching = screenOnly
-        ? terminalClient.getSerializedState(id, { tailRows: 0 })
-        : terminalClient.getSerializedState(id);
+      const parsedThrough = viewParsedThrough(managed);
+      const fetching = terminalClient.getSerializedState(
+        id,
+        screenOnly
+          ? { tailRows: 0, viewParsedThrough: parsedThrough }
+          : { viewParsedThrough: parsedThrough }
+      );
       // Awaited below; this only keeps a rejection that lands while the barrier
       // is pending from being reported as unhandled.
       fetching.catch(() => undefined);
@@ -924,7 +929,9 @@ export class TerminalRestoreController {
     };
 
     try {
-      const snapshot = await terminalClient.getSerializedState(id);
+      const snapshot = await terminalClient.getSerializedState(id, {
+        viewParsedThrough: viewParsedThrough(managed),
+      });
 
       if (
         this.deps.getInstance(id) !== managed ||

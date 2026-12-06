@@ -116,7 +116,6 @@ export class PtyManager extends EventEmitter {
   private lineageLedger: LineageKillSource | null = null;
   private imagePathProbe: ImagePathProbe | null = null;
   private gracefulCaptureHost: GracefulCaptureHost | null = null;
-  private answeringViewProbe: ((terminalId: string) => boolean) | null = null;
   private analysisWorkerPool: AnalysisWorkerPool | null = null;
   private activeProjectId: string | null = null;
   private sabModeEnabled = false;
@@ -213,11 +212,17 @@ export class PtyManager extends EventEmitter {
   }
 
   /**
-   * The pty-host's view of which terminals a view answers queries for
-   * (#18185). Without one, every terminal's headless mirror answers.
+   * The output router handed the chunk covering (start, end] of `id`'s
+   * renderer stream to a view that answers its queries (#18367). Any chunk
+   * never reported here is answered by the host's mirror.
    */
-  setAnsweringViewProbe(probe: ((terminalId: string) => boolean) | null): void {
-    this.answeringViewProbe = probe;
+  noteViewAnswers(id: string, start: number, end: number): void {
+    this.registry.get(id)?.noteViewAnswers(start, end);
+  }
+
+  /** The chunks covering (from, to] of terminal `id` died unsent with a view's port. */
+  revokeViewAnswers(id: string, from: number, to: number): void {
+    this.registry.get(id)?.revokeViewAnswers(from, to);
   }
 
   /**
@@ -695,7 +700,6 @@ export class PtyManager extends EventEmitter {
           lineageLedger: this.lineageLedger,
           imagePathProbe: this.imagePathProbe,
           analysisWorkerPool: this.analysisWorkerPool,
-          hasAnsweringView: (termId) => this.answeringViewProbe?.(termId) ?? false,
         },
         spawnContext,
         ptyProcess,
@@ -1294,13 +1298,14 @@ export class PtyManager extends EventEmitter {
    */
   async getSerializedStateAsync(
     id: string,
-    options?: SerializeReadOptions
+    options?: SerializeReadOptions,
+    viewParsedThrough?: number
   ): Promise<SerializedTerminalSnapshot | null> {
     const terminal = this.registry.get(id);
     if (!terminal) {
       return null;
     }
-    return terminal.getSerializedStateAsync(options);
+    return terminal.getSerializedStateAsync(options, viewParsedThrough);
   }
 
   // node-pty records the slave device path at spawn, so this is a property read; probing

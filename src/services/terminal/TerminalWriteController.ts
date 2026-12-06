@@ -313,6 +313,9 @@ export class TerminalWriteController {
     // when a restore fence says the snapshot already holds these bytes. A
     // fully covered batch still writes "" so its bookkeeping settles in order.
     const paint = stripCoveredOutput(managed.streamFence, data, range);
+    if (range && (typeof paint === "string" ? paint.length : paint.byteLength) > 0) {
+      managed.streamParsedThrough = Math.max(managed.streamParsedThrough ?? 0, range.end);
+    }
     managed.parserTail?.feedAny(paint);
     const slices = sliceChunk(paint);
     for (let i = 0; i < slices.length - 1; i++) {

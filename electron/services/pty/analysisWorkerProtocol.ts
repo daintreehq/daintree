@@ -54,8 +54,19 @@ export type AnalysisRequestOp =
 
 export type HostToWorkerMessage =
   | ({ type: "create" } & AnalysisCreateSpec)
-  | { type: "data"; terminalId: string; data: string; flags: AnalysisChunkFlags; epoch: number }
-  | { type: "prelude"; terminalId: string; data: string }
+  | {
+      type: "data";
+      terminalId: string;
+      data: string;
+      flags: AnalysisChunkFlags;
+      epoch: number;
+      /**
+       * Where each chunk in `data` ends and the tag of the renderer-stream chunk
+       * it is, as `ReplyTagSegments` (#18367). Absent for untagged output.
+       */
+      replyTags?: number[];
+    }
+  | { type: "prelude"; terminalId: string; data: string; replyTag?: number }
   | { type: "resize"; terminalId: string; cols: number; rows: number }
   | {
       /**
@@ -202,18 +213,19 @@ export type WorkerToHostMessage =
     }
   | { type: "waiting-timeout"; terminalId: string; spawnedAt: number }
   | { type: "boot-complete"; terminalId: string; spawnedAt: number; timestamp: number }
-  | { type: "pty-response"; terminalId: string; data: string }
   | {
       /**
        * The reply the renderer's xterm would give a query in this terminal's
        * output (#18364), sent for every query whoever answers it. `epoch` is
-       * the slot generation whose output the mirror was parsing.
+       * the slot generation whose output the mirror was parsing, `replyTag`
+       * the tag of the chunk the query ended in (#18367).
        */
       type: "reply-candidate";
       terminalId: string;
       data: string;
       epoch: number;
       spawnedAt: number;
+      replyTag?: number;
     }
   | {
       /** A submission capture's output, as it grows and when it ends (#16210). */

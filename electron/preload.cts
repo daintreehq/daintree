@@ -1092,7 +1092,10 @@ function buildElectronApi(): ElectronAPI {
       replayHistory: (terminalId: string, maxLines?: number) =>
         _unwrappingInvoke(CHANNELS.TERMINAL_REPLAY_HISTORY, { terminalId, maxLines }),
 
-      getSerializedState: (terminalId: string, options?: { tailRows?: number }) =>
+      getSerializedState: (
+        terminalId: string,
+        options?: { tailRows?: number; viewParsedThrough?: number | null }
+      ) =>
         options === undefined
           ? _unwrappingInvoke(CHANNELS.TERMINAL_GET_SERIALIZED_STATE, terminalId)
           : _unwrappingInvoke(CHANNELS.TERMINAL_GET_SERIALIZED_STATE, terminalId, options),

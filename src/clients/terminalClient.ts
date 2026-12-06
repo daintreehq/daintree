@@ -1104,9 +1104,9 @@ export const terminalClient = {
     terminalId: string,
     options?: SerializeReadOptions
   ): Promise<SerializedTerminalSnapshot | null> => {
-    return options
-      ? window.electron.terminal.getSerializedState(terminalId, options)
-      : window.electron.terminal.getSerializedState(terminalId);
+    return options === undefined
+      ? window.electron.terminal.getSerializedState(terminalId)
+      : window.electron.terminal.getSerializedState(terminalId, options);
   },
 
   /**

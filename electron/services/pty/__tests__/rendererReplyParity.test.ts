@@ -3,7 +3,6 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import fsp from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import headless from "@xterm/headless";
 import { Terminal } from "@xterm/xterm";
 import { ImageAddon } from "@xterm/addon-image";
 import { Unicode11Addon } from "@xterm/addon-unicode11";
@@ -14,6 +13,7 @@ import { FAKE_AGENT_QUERY } from "../../../../e2e/helpers/fakeAgentQuery.js";
 import { AnalysisWorkerRuntime } from "../analysis/AnalysisWorkerRuntime.js";
 import { InThreadAnalysisBackend } from "../analysis/InThreadAnalysisBackend.js";
 import { handleOscColorQueries } from "../OscResponder.js";
+import { singleReplySegment } from "../analysis/replyTags.js";
 import type { TerminalInfo } from "../types.js";
 import agentStartupProbes from "./fixtures/agentStartupProbes.json" with { type: "json" };
 
@@ -24,9 +24,9 @@ type Step = string | { resize: [cols: number, rows: number] };
 interface Side {
   /** The renderer's replies, or the host's reply candidates. */
   readonly replies: string[];
-  /** What the host's plain-terminal responder sent to the PTY (#18185). */
-  readonly forwarded: string[];
-  feed(data: string): void;
+  /** The tag each host candidate carried: the chunk its query ended in (#18367). */
+  readonly tags: Array<number | undefined>;
+  feed(data: string, tag?: number): void;
   resize(cols: number, rows: number): void;
   /** Settles once everything fed so far is parsed. */
   drain(): Promise<void>;
@@ -58,7 +58,7 @@ function createRenderer(cols: number, rows: number): Side {
   terminal.onData((data) => replies.push(data));
   return {
     replies,
-    forwarded: [],
+    tags: [],
     // An agent's view gets its output with OSC 10/11 queries already answered
     // and stripped by the pty-host (PtyDataPipeline).
     feed: (data) => terminal.write(handleOscColorQueries(data, () => {})),
@@ -77,15 +77,15 @@ function createWorkerHost(cols: number, rows: number, options: HostOptions = {})
   const { agent = true, restoreId } = options;
   const terminalId = restoreId ?? "t";
   const replies: string[] = [];
-  const forwarded: string[] = [];
+  const tags: Array<number | undefined> = [];
   const answered = new Map<number, () => void>();
   let nextRequest = 0;
   const runtime = new AnalysisWorkerRuntime((msg) => {
     if (msg.type === "reply-candidate") {
       const stamped = msg.epoch === WORKER_EPOCH && msg.spawnedAt === WORKER_SPAWNED_AT;
       replies.push(stamped ? msg.data : `epoch ${msg.epoch} at ${msg.spawnedAt}: ${msg.data}`);
+      tags.push(msg.replyTag);
     }
-    if (msg.type === "pty-response") forwarded.push(msg.data);
     if (msg.type === "response") answered.get(msg.requestId)?.();
   });
   runtime.handleMessage({
@@ -100,14 +100,15 @@ function createWorkerHost(cols: number, rows: number, options: HostOptions = {})
   });
   return {
     replies,
-    forwarded,
-    feed: (data) =>
+    tags,
+    feed: (data, tag) =>
       runtime.handleMessage({
         type: "data",
         terminalId,
         data,
         flags: agent ? { agentLive: true, agentState: "working" } : { agentLive: false },
         epoch: WORKER_EPOCH,
+        ...(tag === undefined ? {} : { replyTags: singleReplySegment(data.length, tag) }),
       }),
     resize: (c, r) => runtime.handleMessage({ type: "resize", terminalId, cols: c, rows: r }),
     drain: () =>
@@ -131,7 +132,7 @@ let inThreadIds = 0;
 function createInThreadHost(cols: number, rows: number, options: HostOptions = {}): Side {
   const { agent = true, restoreId } = options;
   const replies: string[] = [];
-  const forwarded: string[] = [];
+  const tags: Array<number | undefined> = [];
   const terminalInfo = { contentEpoch: 0, wasKilled: false } as unknown as TerminalInfo;
   const backend = new InThreadAnalysisBackend({
     terminalId: restoreId ?? `in-thread-${++inThreadIds}`,
@@ -145,18 +146,21 @@ function createInThreadHost(cols: number, rows: number, options: HostOptions = {
     onActivityState: () => {},
     onWaitingTimeout: () => {},
     onBootComplete: () => {},
-    onPtyResponse: (data) => forwarded.push(data),
-    onReplyCandidate: (data) => replies.push(data),
+    onReplyCandidate: (data, tag) => {
+      replies.push(data);
+      tags.push(tag);
+    },
     onViewport: () => {},
     onOutputPromotion: () => {},
   });
   return {
     replies,
-    forwarded,
-    feed: (data) =>
+    tags,
+    feed: (data, tag) =>
       backend.feedChunk(
         data,
-        agent ? { agentLive: true, agentState: "working" } : { agentLive: false }
+        agent ? { agentLive: true, agentState: "working" } : { agentLive: false },
+        tag
       ),
     resize: (c, r) => backend.resize(c, r),
     drain: async () => {
@@ -172,9 +176,12 @@ const HOSTS: ReadonlyArray<readonly [name: string, create: CreateSide]> = [
 ];
 
 async function run(side: Side, steps: readonly Step[]): Promise<string[]> {
+  // Each chunk is tagged with where it ends in the stream, as the pty-host does.
+  let streamEnd = 0;
   for (const step of steps) {
     if (typeof step === "string") {
-      side.feed(step);
+      streamEnd += Buffer.byteLength(step);
+      side.feed(step, streamEnd);
     } else {
       // Both sides resize between parses, as a PTY resize lands between chunks.
       await side.drain();
@@ -202,10 +209,7 @@ async function repliesOf(
   return run(openSide(create, cols, rows), steps);
 }
 
-/**
- * Both hosts give the renderer's replies, less any it leaves to the renderer,
- * and an agent's mirror sends nothing to the PTY itself.
- */
+/** Both hosts give the renderer's replies, less any it leaves to the renderer. */
 async function expectParity(
   steps: readonly Step[],
   { cols = 80, rows = 24, rendererOnly = [] as readonly string[] } = {}
@@ -219,11 +223,7 @@ async function expectParity(
   for (const [name, create] of HOSTS) {
     const host = openSide(create, cols, rows);
     await run(host, steps);
-    expect({ host: name, replies: host.replies, forwarded: host.forwarded }).toEqual({
-      host: name,
-      replies: expected,
-      forwarded: [],
-    });
+    expect({ host: name, replies: host.replies }).toEqual({ host: name, replies: expected });
   }
   return { renderer };
 }
@@ -590,28 +590,67 @@ describe("host mirror reply parity with the renderer (#18364)", () => {
   }, 60_000);
 });
 
-describe("the plain-terminal responder alongside the candidates (#18185)", () => {
-  it("sends the PTY what a bare headless mirror says, nothing the candidates add", async () => {
-    const steps = [
-      `${DSR}${ESC}[18t${ESC}[c${ESC}[>q${ESC}[?1004h`,
-      `${ESC}_Gi=5,a=q${ST}${ESC}[?1;1;0S${ESC}[6n`,
-    ];
-    const bare = new headless.Terminal({ cols: 80, rows: 24, allowProposedApi: true });
-    const expected: string[] = [];
-    bare.onData((data) => expected.push(data));
-    for (const step of steps) bare.write(step);
-    await new Promise<void>((resolve) => bare.write("", resolve));
-    bare.dispose();
-    expect(expected.length).toBeGreaterThan(0);
+describe("reply tags (#18367)", () => {
+  it("tags each reply with the chunk its query ended in, a split query with its last", async () => {
+    for (const [name, create] of HOSTS) {
+      const host = openSide(create, 80, 24, { agent: false });
+      await run(host, [`${DSR}ab`, `${ESC}[`, `6n${ESC}[c`, "plain text"]);
+      expect({ host: name, tags: host.tags }).toEqual({
+        host: name,
+        tags: [6, 13, 13],
+      });
+    }
+  });
 
+  it("parses a held payload's chunks as separate writes, each with its own tag", async () => {
+    const tags: Array<number | undefined> = [];
+    let drained: (() => void) | undefined;
+    const runtime = new AnalysisWorkerRuntime((msg) => {
+      if (msg.type === "reply-candidate") tags.push(msg.replyTag);
+      if (msg.type === "response") drained?.();
+    });
+    runtime.handleMessage({
+      type: "create",
+      terminalId: "held",
+      cols: 80,
+      rows: 24,
+      scrollback: 1000,
+      restore: false,
+      spawnedAt: WORKER_SPAWNED_AT,
+      epoch: WORKER_EPOCH,
+    });
+    const first = `x${DSR}${ESC}[`;
+    const second = `6ny${ESC}[c`;
+    runtime.handleMessage({
+      type: "data",
+      terminalId: "held",
+      data: first + second,
+      flags: { agentLive: false },
+      epoch: WORKER_EPOCH,
+      replyTags: [first.length, 100, first.length + second.length, 200],
+    });
+    await new Promise<void>((resolve) => {
+      drained = resolve;
+      runtime.handleMessage({
+        type: "request",
+        requestId: 1,
+        terminalId: "held",
+        op: "serialize-screen",
+        generation: 0,
+      });
+    });
+    runtime.handleMessage({ type: "free", terminalId: "held" });
+
+    expect(tags).toEqual([100, 200, 200]);
+  });
+
+  it("gives a plain terminal's mirror the same replies an agent's has", async () => {
+    const steps = [`${DSR}${ESC}[6n${ESC}[18t`, `${ESC}[?1;1;0S`];
+    const agent = await repliesOf(createWorkerHost, steps);
     for (const [name, create] of HOSTS) {
       const host = openSide(create, 80, 24, { agent: false });
       await run(host, steps);
-      expect({ host: name, forwarded: host.forwarded }).toEqual({
-        host: name,
-        forwarded: expected,
-      });
-      expect(host.replies.length).toBeGreaterThan(expected.length);
+      expect({ host: name, replies: host.replies }).toEqual({ host: name, replies: agent });
     }
   });
 });

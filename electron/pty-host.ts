@@ -73,7 +73,6 @@ import {
 } from "./pty-host/handlers/index.js";
 import { PluginPtyProcessManager } from "./pty-host/services/PluginPtyProcessManager.js";
 import { createVisualOutputRouter } from "./pty-host/visualOutputRouter.js";
-import { createAnsweringViewProbe } from "./pty-host/answeringView.js";
 import {
   beginWindowsExitBatch,
   flushWindowsExitBatch,
@@ -712,11 +711,15 @@ function disconnectWindow(windowId: number, reason: string): void {
   // Batched-but-unflushed bytes die with the port — account them as data loss
   // (they were headed to a renderer that will never receive them; the wake/
   // restore snapshot is the recovery path). dispose() below discards the
-  // chunks without any bookkeeping of its own.
-  for (const { id, bytes } of conn.batcher.getPendingByteSnapshot()) {
+  // chunks without any bookkeeping of its own. Where this window's view was
+  // the one answering them, it never will, so the host does (#18367).
+  for (const { id, bytes, answered = [] } of conn.batcher.getPendingByteSnapshot()) {
     dropAccumulator.droppedBytes += bytes;
     dropAccumulator.dataLossCount += 1;
     recordTerminalDrop(id, bytes);
+    for (let i = 0; i + 1 < answered.length; i += 2) {
+      ptyManager.revokeViewAnswers(id, answered[i]!, answered[i + 1]!);
+    }
   }
   // Dispose batcher (drops buffered data — port is closing)
   conn.batcher.dispose();
@@ -794,21 +797,9 @@ const visualOutputRouter = createVisualOutputRouter({
   emitReliabilityMetric: emitReliabilityMetricWithTracking,
   sendEvent,
   metricsEnabled,
+  mayDriveFrom: (id, connectionId) => ptyManager.mayDriveFrom(id, connectionId),
+  mayDriveLocally: (id) => ptyManager.mayDriveLocally(id),
 });
-
-ptyManager.setAnsweringViewProbe(
-  createAnsweringViewProbe({
-    getTerminal: (id) => ptyManager.getTerminal(id),
-    rendererConnections,
-    terminalWorkerConnections,
-    windowProjectMap,
-    fallbackEligibleProjects,
-    frozenViewProjects,
-    mayDriveFrom: (id, connectionId) => ptyManager.mayDriveFrom(id, connectionId),
-    mayDriveLocally: (id) => ptyManager.mayDriveLocally(id),
-    isHiddenCopySkipped: (id) => ipcQueueManager.isLastHiddenCopySkipped(id),
-  })
-);
 
 const resourceGovernor = new ResourceGovernor({
   getTerminalIds: () => ptyManager.getAll().map((t) => t.id),
@@ -955,7 +946,14 @@ const resourceGovernor = new ResourceGovernor({
 ptyManager.on(
   "data",
   (id: string, data: string | Uint8Array, _routing, streamEnd, encoded?: Uint8Array) => {
-    visualOutputRouter.routeOutput(id, data, streamEnd, encoded);
+    // Read before routing, which can hand the buffer off.
+    const bytes =
+      encoded?.byteLength ?? (typeof data === "string" ? Buffer.byteLength(data) : data.byteLength);
+    // Who answers the queries in this chunk is settled here, by who was handed
+    // it, and the mirror's replies look it up later (#18367).
+    if (visualOutputRouter.routeOutput(id, data, streamEnd, encoded) && streamEnd !== undefined) {
+      ptyManager.noteViewAnswers(id, streamEnd - bytes, streamEnd);
+    }
   }
 );
 

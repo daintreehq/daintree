@@ -55,9 +55,7 @@ function createMockPty(write: (data: string) => void = () => {}): IPty {
   return pty as IPty;
 }
 
-function createWorkerModeTerminal(
-  options: { write?: (data: string) => void; hasAnsweringView?: (id: string) => boolean } = {}
-) {
+function createWorkerModeTerminal(options: { write?: (data: string) => void } = {}) {
   const workers: FakeWorker[] = [];
   const pool = new AnalysisWorkerPool(1, () => {
     const worker = new FakeWorker();
@@ -79,7 +77,6 @@ function createWorkerModeTerminal(
       ptyPool: null,
       processTreeCache: null,
       analysisWorkerPool: pool,
-      hasAnsweringView: options.hasAnsweringView,
     },
     ctx,
     createMockPty(options.write)
@@ -105,19 +102,25 @@ describe("TerminalProcess worker-mode analysis events", () => {
     terminal.dispose();
   });
 
-  it("writes the worker mirror's reply only while no view answers the terminal (#18185)", () => {
-    let viewAnswers = true;
+  it("writes the worker mirror's reply only for a chunk no answering view was handed (#18367)", () => {
     const write = vi.fn<(data: string) => void>();
-    const { terminal, worker } = createWorkerModeTerminal({
-      write,
-      hasAnsweringView: () => viewAnswers,
+    const { terminal, worker } = createWorkerModeTerminal({ write });
+    const spawnedAt = terminal.getInfo().spawnedAt;
+    const candidate = (data: string, replyTag?: number, epoch = 0): WorkerToHostMessage => ({
+      type: "reply-candidate",
+      terminalId: "t1",
+      data,
+      epoch,
+      spawnedAt,
+      replyTag,
     });
+    terminal.noteViewAnswers(0, 10);
 
-    worker.emit("message", { type: "pty-response", terminalId: "t1", data: "\x1b[1;1R" });
-    expect(write).not.toHaveBeenCalled();
+    worker.emit("message", candidate("\x1b[1;1R", 10));
+    worker.emit("message", candidate("\x1b[2;1R", 20));
+    worker.emit("message", candidate("\x1b[3;1R"));
+    worker.emit("message", candidate("\x1b[4;1R", 30, 1));
 
-    viewAnswers = false;
-    worker.emit("message", { type: "pty-response", terminalId: "t1", data: "\x1b[2;1R" });
     expect(write.mock.calls).toEqual([["\x1b[2;1R"]]);
     terminal.dispose();
   });

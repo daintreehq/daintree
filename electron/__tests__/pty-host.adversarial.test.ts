@@ -144,6 +144,7 @@ interface InspectableIpcQueueManager {
   getHiddenQueuedBytes: TestMock;
   isPaused: TestMock;
   noteHiddenSkip: TestMock;
+  isSkippingHidden: TestMock;
   clearHiddenSkip: TestMock;
   dispose: TestMock;
 }
@@ -164,7 +165,7 @@ interface InspectablePortBatcher {
   dispose: TestMock;
   flushTerminal: TestMock;
   write: TestMock;
-  pendingSnapshot: Array<{ id: string; bytes: number }>;
+  pendingSnapshot: Array<{ id: string; bytes: number; answered?: number[] }>;
   getPendingByteSnapshot: TestMock;
 }
 
@@ -239,7 +240,10 @@ vi.mock("../services/PtyManager.js", () => {
     setPtyPool = vi.fn();
     setAnalysisWorkerPool = vi.fn();
     setGracefulCaptureHost = vi.fn();
-    setAnsweringViewProbe = vi.fn();
+    noteViewAnswers = vi.fn();
+    revokeViewAnswers = vi.fn();
+    mayDriveFrom = vi.fn(() => true);
+    mayDriveLocally = vi.fn(() => true);
     setActivityMonitorTier = vi.fn();
     spawn = vi.fn((id: string, options: { projectId?: string }) => {
       if (!hostState.terminals.has(id)) {
@@ -627,6 +631,7 @@ vi.mock("../pty-host/index.js", async () => {
       this.hiddenSkipNotified.add(id);
       return true;
     });
+    isSkippingHidden = vi.fn((id: string) => this.hiddenSkipNotified.has(id));
     clearHiddenSkip = vi.fn((id: string) => {
       this.hiddenSkipNotified.delete(id);
     });
@@ -693,9 +698,10 @@ vi.mock("../pty-host/index.js", async () => {
     dispose = vi.fn();
     flushTerminal = vi.fn();
     write = vi.fn(() => false);
+    noteAnswering = vi.fn();
     // Buffered-but-unflushed bytes, seeded by tests to simulate data batched
     // for a port that is about to close.
-    pendingSnapshot: Array<{ id: string; bytes: number }> = [];
+    pendingSnapshot: Array<{ id: string; bytes: number; answered?: number[] }> = [];
     getPendingByteSnapshot = vi.fn(() => this.pendingSnapshot);
 
     constructor() {
@@ -2771,6 +2777,32 @@ describe("pty-host adversarial", () => {
       droppedBytesDelta: 160,
       dataLossCountDelta: 2,
     });
+  });
+
+  it("DISCONNECT_HANDS_THE_HOST_THE_QUERIES_IN_UNSENT_BYTES", async () => {
+    // The view a batched chunk was handed to never parses it once the port
+    // closes, so the host answers the queries it was answering (#18367).
+    const parentPort = await loadHost();
+    hostState.terminals.set("t1", createTerminal("t1", "project-1"));
+    const port = createRendererPort();
+    parentPort.emit("message", {
+      data: { type: "connect-port", windowId: 1, holderWebContentsId: 101 },
+      ports: [port],
+    });
+    await flushMicrotasks();
+
+    hostState.batchers[0].pendingSnapshot = [
+      { id: "t1", bytes: 120, answered: [380, 420, 450, 500] },
+      { id: "t2", bytes: 40 },
+    ];
+    parentPort.emit("message", { type: "disconnect-port", windowId: 1 });
+    await flushMicrotasks();
+
+    const manager = hostState.currentPtyManager as unknown as { revokeViewAnswers: TestMock };
+    expect(manager.revokeViewAnswers.mock.calls).toEqual([
+      ["t1", 380, 420],
+      ["t1", 450, 500],
+    ]);
   });
 
   it("DISCONNECT_CLEARS_WINDOW_PAUSE_SOURCE_TRACKING", async () => {

@@ -144,6 +144,25 @@ describe("TerminalWriteController.write", () => {
     expect(deps.acknowledgeData).toHaveBeenCalledWith("t1", 6);
   });
 
+  it("records how far it parsed: the end of each chunk it painted, never a covered one (#18367)", () => {
+    managed.streamFence = 100;
+    controller.write("t1", "covered", 1, { start: 90, end: 97 });
+    expect(managed.streamParsedThrough).toBeUndefined();
+
+    controller.write("t1", "oldnew", 1, { start: 97, end: 103 });
+    expect(managed.streamParsedThrough).toBe(103);
+
+    // Unfenced output carries no offset to record.
+    controller.write("t1", "more");
+    expect(managed.streamParsedThrough).toBe(103);
+  });
+
+  it("records nothing for a chunk deferred behind a restore window (#18367)", () => {
+    managed.isSerializedRestoreInProgress = true;
+    controller.write("t1", "held", 1, { start: 0, end: 4 });
+    expect(managed.streamParsedThrough).toBeUndefined();
+  });
+
   it("marks receipt even for a chunk deferred behind a restore window (#12754)", () => {
     managed.isSerializedRestoreInProgress = true;
     controller.write("t1", new Uint8Array([0x24]));

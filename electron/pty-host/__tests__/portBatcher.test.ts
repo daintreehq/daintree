@@ -623,6 +623,36 @@ describe("PortBatcher", () => {
       expect(batcher.getPendingByteSnapshot()).toEqual([]);
     });
 
+    it("getPendingByteSnapshot carries the pending ranges a view answers (#18367)", () => {
+      const batcher = new PortBatcher(createDeps());
+
+      batcher.write("t1", bytes("aaaa"), 4, false, false, false, 104);
+      batcher.noteAnswering("t1", 100, 104);
+      batcher.write("t1", bytes("bb"), 2, false, false, false, 106);
+      batcher.noteAnswering("t1", 104, 106);
+      batcher.write("t1", bytes("c"), 1, false, false, false, 107);
+      batcher.write("t1", bytes("dd"), 2, false, false, false, 109);
+      batcher.noteAnswering("t1", 107, 109);
+      batcher.write("t2", bytes("ccc"), 3, false, false, false, 3);
+      // Not the chunk just written: nothing to note.
+      batcher.noteAnswering("t2", 0, 2);
+
+      expect(batcher.getPendingByteSnapshot()).toEqual([
+        { id: "t1", bytes: 9, answered: [100, 106, 107, 109] },
+        { id: "t2", bytes: 3 },
+      ]);
+    });
+
+    it("forgets a chunk a view answers once it is posted (#18367)", () => {
+      const batcher = new PortBatcher(createDeps());
+
+      batcher.write("t1", bytes("echo"), 4, false, true, false, 4);
+      batcher.noteAnswering("t1", 0, 4);
+      batcher.write("t1", bytes("more"), 4, false, false, false, 8);
+
+      expect(batcher.getPendingByteSnapshot()).toEqual([{ id: "t1", bytes: 4 }]);
+    });
+
     it("flushTerminal cancels only the target's timer, leaving siblings pending", () => {
       const deps = createDeps();
       const batcher = new PortBatcher(deps);

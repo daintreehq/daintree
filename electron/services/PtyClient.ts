@@ -3255,6 +3255,9 @@ export class PtyClient extends EventEmitter {
         id,
         requestId,
         ...(options?.tailRows !== undefined ? { tailRows: options.tailRows } : {}),
+        ...(options?.viewParsedThrough !== undefined
+          ? { viewParsedThrough: options.viewParsedThrough }
+          : {}),
       }),
       { method: "get-serialized-state", timeoutMs: PTY_TIMEOUTS["get-serialized-state"] }
     );
