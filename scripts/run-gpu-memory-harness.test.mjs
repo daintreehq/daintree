@@ -109,7 +109,7 @@ describe("parseArgs", () => {
   });
 
   it("refuses dwell times too close for one sample to finish before the next", () => {
-    expect(parseArgs(["--dwell=5,15"]).errors).toBeUndefined();
+    expect(parseArgs(["--dwell=5,35,50,80", "--memory-infra"]).errors).toBeUndefined();
     expect(parseArgs(["--dwell=5,15", "--memory-infra"]).errors).toBeDefined();
     expect(parseArgs(["--dwell=5,6", "--readings=15"]).errors).toBeDefined();
   });

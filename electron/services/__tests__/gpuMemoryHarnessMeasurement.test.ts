@@ -223,6 +223,11 @@ describe("parseMemoryInfraTrace and groupSharedImages", () => {
     expect(parseMemoryInfraTrace(damaged).size).toBe(0);
   });
 
+  it("keeps a process's full dump over a later empty one", () => {
+    const twice = new Uint8Array([...buf, ...field(1, field(73, field(3, field(1, 100))))]);
+    expect(parseMemoryInfraTrace(twice).get(100)!.length).toBeGreaterThan(0);
+  });
+
   it("keeps what it read before a truncated tail", () => {
     const truncated = new Uint8Array([...buf, ...field(1, [0x9a, 0x05])].slice(0, buf.length + 3));
     expect(parseMemoryInfraTrace(truncated).size).toBe(2);

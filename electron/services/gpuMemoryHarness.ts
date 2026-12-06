@@ -195,14 +195,16 @@ async function captureMemoryInfra(
   if (tracingStalled) return { error: "an earlier trace never finished, so tracing is off" };
   const file = path.join(dir, `memory-infra-${Date.now()}.pftrace`);
   try {
-    await tracingStep(
-      contentTracing.startRecording({
-        included_categories: ["disabled-by-default-memory-infra"],
-        excluded_categories: ["*"],
-        memory_dump_config: { triggers: [{ mode: "detailed", periodic_interval_ms: 1_000 }] },
-      } as Electron.TraceConfig),
-      "tracing did not start"
-    );
+    const start = contentTracing.startRecording({
+      included_categories: ["disabled-by-default-memory-infra"],
+      excluded_categories: ["*"],
+      memory_dump_config: { triggers: [{ mode: "detailed", periodic_interval_ms: 1_000 }] },
+    } as Electron.TraceConfig);
+    await tracingStep(start, "tracing did not start").catch((error: unknown) => {
+      // A start that lands after its timeout would trace for the rest of the run.
+      void start.then(() => contentTracing.stopRecording(file)).catch(() => {});
+      throw error;
+    });
     try {
       await delay(MEMORY_INFRA_DUMP_MS);
     } finally {

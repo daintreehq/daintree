@@ -6,9 +6,9 @@
 
 ## Harness
 
-`npm run test:gpu-memory-harness -- {flags}` (`scripts/run-gpu-memory-harness.mjs`, in-app half `electron/services/gpuMemoryHarness.ts`) runs the production build without Playwright. Playwright's focus emulation keeps every attached page visible, which is exactly what this measurement can't have. The app runs in its background-window mode: the window is mapped at opacity 0 and never activated or focused. Every cached-view probe that answered reported `document.visibilityState` `hidden`; two probes in one A/A run went unanswered at 5 s. The harness fails a sample in which one reports `visible`.
+`npm run test:gpu-memory-harness -- {flags}` (`scripts/run-gpu-memory-harness.mjs`, in-app half `electron/services/gpuMemoryHarness.ts`) runs the production build without Playwright. Playwright's focus emulation keeps every attached page visible, which is exactly what this measurement can't have. The app runs in its background-window mode: the window is mapped at opacity 0 and never activated or focused. Every cached-view probe that answered reported `document.visibilityState` `hidden`; seven went unanswered (two in the A/A cell, five in the lever arms, three of them frozen). The harness fails a sample in which one reports `visible`.
 
-Fixture: K+1 fresh git repos opened as projects, each with N grid terminals running `/bin/sh` and filled with 400 lines of output, so every terminal has painted before its view is cached. Projects open last-first, so project 1 ends on screen and projects 2..K+1 are cached. Samples are taken at fixed times after the last switch (`--dwell`), and with `--evict` once more 15 s after the cached views are destroyed. Each sample records:
+Fixture: K+1 fresh git repos opened as projects, each with N grid terminals running `/bin/sh` and filled with 400 lines of output, so every terminal has painted before its view is cached. Projects open last-first, so project 1 ends on screen and projects 2..K+1 are cached. Samples are taken at fixed times (`--dwell`) after the fixture completes: the last switch, its terminals, a 4 s paint settle and a probe, and with `--evict` once more 15 s after the cached views are destroyed. Each sample records:
 
 - the GPU process's physical footprint and the dirty size of its `IOSurface` category from `footprint -j` (median of 3 readings), plus a separate `vmmap -summary` reading, which agreed with it within 3%;
 - each view's renderer pid, visibility, xterm count and WebGL canvas count;
@@ -47,8 +47,8 @@ All values are MiB. All cells are 1600×1000 DIP at DPR 2 unless named. At that 
 - **Grows with cached views.** The per-view cost is flat from K=1 to K=4 (108–112 MiB), so over the tested range the cost is linear in K.
 - **Grows with terminals.** About 66 MiB per cached view with no terminals (the project shell's own tiles), 110 MiB with 4, and 135 MiB with 8.
 - **Grows with physical pixels.** 2800×1600 has 2.8× the area of 1600×1000 and costs 3.05× per view. DPR 1 has a quarter of the pixels and costs 0.26×.
-- **On screen.** With the visible project and 4 terminals, IOSurface is 223 MiB, 92 MiB over boot. In the 1600×1000, four-terminal runs, eviction brings IOSurface back to 207–214 MiB in all but one (250 MiB in A/A run 2).
-- **In GPU footprint.** Per cached view, the footprint falls by 116–143 MiB at eviction in the four-terminal cells at this size, a little more than the IOSurface delta.
+- **On screen.** With the visible project and 4 terminals, IOSurface is 223 MiB, 92 MiB over boot. In the 1600×1000, DPR 2, four-terminal runs, eviction brings IOSurface back to 207–214 MiB in all but one (250 MiB in A/A run 2).
+- **In GPU footprint.** Per cached view, the footprint falls by 116–143 MiB at eviction in the four-terminal cells at this size and DPR 2, a little more than the IOSurface delta.
 - **Noise.** In the A/A cell, IOSurface at cached@35s spans 642–684 MiB and GPU footprint 1255–1293 MiB, a band of about 40 MiB, while the per-view IOSurface cost spans only 1.4 MiB. A comparison of totals between runs needs that band; the per-view delta within a run is far tighter.
 
 ### What a cached view holds

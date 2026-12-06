@@ -19,7 +19,7 @@
       "rasterization": "enabled"
     }
   },
-  "note": "Playwright-free: the app runs in its background-window mode (mapped, opacity 0, never activated or focused), so cached views are genuinely hidden (every cached view reported document.visibilityState \"hidden\"). iosurfaceMb is the dirty size of the IOSurface category in `footprint`; vmmapIOSurfaceResidentMb is a separate vmmap reading taken after it, within 3% of it. sharedImagesMb is Chromium MemoryInfra: the GPU process's shared images grouped by debug label, attributed to the client renderer named in the label; these are allocation sizes, not resident sizes. Memory values are MiB (bytes / 1024^2). Per-view cost = (iosurface at cached@35s - iosurface after eviction) / K.",
+  "note": "Playwright-free: the app runs in its background-window mode (mapped, opacity 0, never activated or focused), so cached views are genuinely hidden (every cached-view probe that answered reported document.visibilityState \"hidden\"). iosurfaceMb is the dirty size of the IOSurface category in `footprint`; vmmapIOSurfaceResidentMb is a separate vmmap reading taken after it, within 3% of it. sharedImagesMb is Chromium MemoryInfra: the GPU process's shared images grouped by debug label, attributed to the client renderer named in the label; these are allocation sizes, not resident sizes. Memory values are MiB (bytes / 1024^2). Per-view cost = (iosurface at cached@35s - iosurface after eviction) / K.",
   "config": {
     "contentWidth": 1600,
     "contentHeight": 1000,

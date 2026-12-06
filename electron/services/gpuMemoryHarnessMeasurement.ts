@@ -356,7 +356,8 @@ export function parseMemoryInfraTrace(buf: Uint8Array): Map<number, MemoryNode[]
             if (df.field === PROCESS_PID && df.varint !== null) pid = df.varint;
             else if (df.field === ALLOCATOR_DUMPS && df.bytes) nodes.push(readNode(df.bytes));
           }
-          if (pid !== null) out.set(pid, nodes);
+          // A later dump with no nodes must not hide an earlier full one.
+          if (pid !== null && (nodes.length > 0 || !out.has(pid))) out.set(pid, nodes);
         }
       }
     }
