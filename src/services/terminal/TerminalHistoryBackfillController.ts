@@ -232,6 +232,7 @@ export class TerminalHistoryBackfillController {
       return;
     }
     managed.historyBackfill = job;
+    this.forgetSearchLines(managed);
     if (terminal.buffer.active.type === "normal") invalidateXtermViewportScrollCache(terminal);
   }
 
@@ -392,16 +393,19 @@ export class TerminalHistoryBackfillController {
       logWarn("Could not drop reserved terminal history rows", { error });
       return;
     }
+    this.forgetSearchLines(managed);
     if (job.terminal.buffer.active.type === "normal") {
       invalidateXtermViewportScrollCache(job.terminal);
       this.repaint(managed);
     }
   }
 
-  private afterFill(managed: ManagedTerminal, owed: number): void {
-    const terminal = managed.terminal;
-    // The search addon caches row text, and a fill fires none of the events
-    // that clear that cache.
+  /**
+   * The search addon caches row text by row index, and inserting, trimming or
+   * filling rows here fires none of the events (line feed, cursor move,
+   * resize) that clear that cache.
+   */
+  private forgetSearchLines(managed: ManagedTerminal): void {
     try {
       (
         managed.searchAddon as unknown as {
@@ -411,6 +415,11 @@ export class TerminalHistoryBackfillController {
     } catch {
       // Private shape absent; the cache expires on its own.
     }
+  }
+
+  private afterFill(managed: ManagedTerminal, owed: number): void {
+    const terminal = managed.terminal;
+    this.forgetSearchLines(managed);
     if (terminal.buffer.active.type !== "normal") return;
     // Only a reader scrolled back into the reserved rows sees them change.
     if (terminal.buffer.active.viewportY < owed) this.repaint(managed);

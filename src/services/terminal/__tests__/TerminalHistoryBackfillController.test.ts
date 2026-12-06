@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { Terminal } from "@xterm/headless";
 import { SerializeAddon } from "@xterm/addon-serialize";
+import { SearchAddon } from "@xterm/addon-search";
 import type { Terminal as XtermTerminal } from "@xterm/xterm";
 import { HistoryMarks } from "../../../../electron/services/pty/analysis/historyMarks";
 import {
@@ -95,6 +96,8 @@ interface Scenario {
   /** Runs against the pane after the history read, before its rows are filled. */
   meddle?: (pane: Terminal) => void | Promise<void>;
   viewCached?: () => boolean;
+  /** Runs against the pane once its rows are reserved, before the backfill starts. */
+  reserved?: (managed: ManagedTerminal) => void;
 }
 
 async function runScenario(scenario: Scenario): Promise<{
@@ -145,6 +148,7 @@ async function runScenario(scenario: Scenario): Promise<{
   });
   controller.reserve(managed, snapshot);
   expect(managed.historyBackfill, "the pane reserved rows for its history").toBeDefined();
+  scenario.reserved?.(managed);
   await write(pane.terminal, beforeRead);
   const outcome = await controller.run("t", managed);
   if (!filled) {
@@ -367,6 +371,52 @@ describe("TerminalHistoryBackfillController", () => {
     expect(outcome).toBe("cancelled");
     expect(managed.historyBackfill).toBeUndefined();
     expect(normalOf(pane).ybase).toBe(0);
+  });
+
+  describe("the search addon's row cache", () => {
+    interface LineCache {
+      initLinesCache(): void;
+      setLineInCache(row: number, entry: unknown): void;
+      getLineFromCache(row: number): unknown;
+    }
+    const cacheOf = (managed: ManagedTerminal): LineCache =>
+      (managed.searchAddon as unknown as { _lineCache: { value: LineCache } })._lineCache.value;
+
+    /** A search ran over the blank reserved rows and cached what it read. */
+    function searched(managed: ManagedTerminal): void {
+      const search = new SearchAddon();
+      managed.terminal.loadAddon(search);
+      managed.searchAddon = search as unknown as ManagedTerminal["searchAddon"];
+      cacheOf(managed).initLinesCache();
+      cacheOf(managed).setLineInCache(0, ["", [0]]);
+    }
+
+    it("is cleared once the reserved rows are filled", async () => {
+      const { outcome, managed } = await runScenario({
+        cols: 10,
+        rows: 3,
+        before: lines(12, "s"),
+        reserved: searched,
+      });
+      expect(outcome).toBe("filled");
+      expect(cacheOf(managed).getLineFromCache(0)).toBeUndefined();
+    });
+
+    it("is cleared when unfilled reserved rows are dropped", async () => {
+      let cached = false;
+      const { outcome, managed } = await runScenario({
+        cols: 10,
+        rows: 3,
+        before: lines(12, "s"),
+        viewCached: () => cached,
+        reserved: searched,
+        meddle: () => {
+          cached = true;
+        },
+      });
+      expect(outcome).toBe("cancelled");
+      expect(cacheOf(managed).getLineFromCache(0)).toBeUndefined();
+    });
   });
 
   it("reserves nothing when a corrective resize is still to come", () => {
