@@ -229,11 +229,7 @@ const origin = {
   spawnedAt: 10,
 };
 
-function survivor(
-  pid: number,
-  startTime = `start-${pid}`,
-  exiting = false
-): ClosedLineageSurvivor {
+function survivor(pid: number, startTime = `start-${pid}`, exiting = false): ClosedLineageSurvivor {
   return { pid, startTime, rootPid: 100, origin, closedAtMs: 5_000, exiting };
 }
 

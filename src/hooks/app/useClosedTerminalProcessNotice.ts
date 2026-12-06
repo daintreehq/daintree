@@ -52,7 +52,8 @@ function describeNotice(
         "Started in terminals that have since closed, and still running. See them in Running processes.",
     };
   }
-  const released = "The system frees their memory when it finishes the exit, or at the next restart.";
+  const released =
+    "The system frees their memory when it finishes the exit, or at the next restart.";
   if (running.length === 0) {
     return {
       title: describeExitingSummary(exiting),

@@ -463,7 +463,9 @@ export function describeClosedSummary(processes: readonly ProcessInventoryClosed
 }
 
 /** "2 processes stuck exiting · ~9.0 GB" */
-export function describeExitingSummary(processes: readonly ProcessInventoryClosedProcess[]): string {
+export function describeExitingSummary(
+  processes: readonly ProcessInventoryClosedProcess[]
+): string {
   const memoryKb = sumMemory(processes);
   const count = `${pluralize(processes.length, "process", "processes")} stuck exiting`;
   return memoryKb === null ? count : `${count} · ${formatApproxMemory(memoryKb)}`;
