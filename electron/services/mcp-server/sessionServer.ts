@@ -3602,7 +3602,13 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
                   "The arguments don't match this tool's schema."
                 );
               }
-              const forgetRefusal = assistantWriteRefusal(assistantCaller.projectId);
+              // Answers to the drive rule as the dialog's own discard does: a
+              // window that no longer drives its project lets go of nothing there.
+              const forgetRefusal =
+                assistantWriteRefusal(assistantCaller.projectId) ??
+                (deps.relay === undefined
+                  ? (deps.refuseViewWrite?.(assistantCaller.projectId) ?? null)
+                  : null);
               if (forgetRefusal) return refuseAssistant(forgetRefusal.code, forgetRefusal.message);
               // Read before asking, so the person agrees to letting go of this
               // conversation, and only this one is forgotten (#18358).

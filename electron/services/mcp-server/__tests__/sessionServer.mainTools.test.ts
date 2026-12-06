@@ -1039,6 +1039,25 @@ describe("one assistant addressing another (#13496)", () => {
       }
     });
 
+    it("asks nobody when its window no longer drives the project", async () => {
+      const requestAssistantApproval = approvalOf("approved");
+      const { deps, control } = assistantDeps({ caller: CALLER, requestAssistantApproval });
+      deps.refuseViewWrite = vi.fn(() => ({
+        code: "NOT_DRIVER",
+        message: "Another machine drives this project.",
+      }));
+      const server = await serve(deps);
+
+      const refused = await callTool(server, {
+        name: "assistant.forget",
+        arguments: { slot: 4 },
+      });
+
+      expect(toolErrorPayload(refused).code).toBe("NOT_DRIVER");
+      expect(requestAssistantApproval).not.toHaveBeenCalled();
+      expect(control.forget).not.toHaveBeenCalled();
+    });
+
     it("asks nobody about a slot it can't forget, and refuses bad arguments", async () => {
       const requestAssistantApproval = approvalOf("approved");
       const { deps, control } = assistantDeps({ caller: CALLER, requestAssistantApproval });

@@ -14,10 +14,15 @@ export function useKeptConversationForgottenSync(): void {
       window.electron?.help?.onKeptConversationForgotten?.(
         ({ projectId, slot, agentId, agentSessionId }) => {
           // Only the conversation let go of: a view thawing late may by then
-          // mirror a newer one in the same session, which stays.
+          // mirror a newer one in the same session, which stays. An id only one
+          // side ever learned still names the same conversation.
           const store = useHelpPanelStore.getState();
           const mirror = store.hibernateSessions[assistantSlotKey(projectId, slot)];
-          if (mirror?.agentId === agentId && mirror.sessionId === agentSessionId) {
+          const sameConversation =
+            mirror?.sessionId === agentSessionId ||
+            mirror?.sessionId === "" ||
+            agentSessionId === "";
+          if (mirror?.agentId === agentId && sameConversation) {
             store.clearHibernateSession(projectId, slot);
           }
         }
