@@ -2776,6 +2776,20 @@ describe("TerminalRestoreController replay fidelity (real xterm)", () => {
       expect(leadingInputModes(fromHost)).toBe("\x1b[?1h\x1b[?2004h");
     });
 
+    it("reads them past the cursor the host puts back after the scroll region (#18369)", async () => {
+      const source = makeTerminal(40, 5);
+      const addon = new SerializeAddon();
+      source.loadAddon(addon);
+      await writeAndFlush(source, "text\x1b[?66h\x1b[?2004h\x1b[?1003h\x1b[2;4r");
+      const region = "\x1b[2;4r";
+      const serialized = addon.serialize();
+      expect(serialized.endsWith(region)).toBe(true);
+
+      const fromHost = serialized.slice(0, -region.length) + "\x1b[?1016h" + region + "\x1b[3;12H";
+      expect(leadingInputModes(fromHost)).toBe("\x1b[?66h\x1b[?2004h");
+      expect(leadingInputModes("text\x1b[?2004h\x1b[3;12H")).toBe("");
+    });
+
     it("has the input modes in force from the replay's first chunk", async () => {
       const { snapshot } = await capture(40, "prompt> \x1b[?1h\x1b[?2004h");
       const live = makeTerminal(40);

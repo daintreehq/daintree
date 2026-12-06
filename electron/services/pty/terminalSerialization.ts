@@ -3,6 +3,7 @@ import type { TerminalInfo } from "./types.js";
 import type { SerializedTerminalSnapshot } from "../../../shared/types/terminal.js";
 import { getTerminalSerializerService } from "./TerminalSerializerService.js";
 import { withMouseEncoding } from "./analysis/mouseEncoding.js";
+import { withCursorAfterScrollRegion } from "./analysis/snapshotCursor.js";
 
 /**
  * Bundle a serialized payload with the grid that produced it (#11552).
@@ -17,7 +18,8 @@ function withGeometry(
   grid: HeadlessTerminalType
 ): SerializedTerminalSnapshot | null {
   if (data === null) return null;
-  return { data: withMouseEncoding(data, grid), cols: grid.cols, rows: grid.rows };
+  const restored = withCursorAfterScrollRegion(withMouseEncoding(data, grid), grid);
+  return { data: restored, cols: grid.cols, rows: grid.rows };
 }
 
 export function serializeTerminal(

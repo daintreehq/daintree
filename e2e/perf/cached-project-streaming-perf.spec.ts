@@ -159,6 +159,9 @@ function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
+// The checkout the launcher starts the app from, wherever the run was started.
+const APP_ROOT = path.resolve(import.meta.dirname, "../..");
+
 /**
  * The commit the app under test was built from, which its stamp records: the
  * checkout can move on while a run is going, so its HEAD is only a fallback.
@@ -166,14 +169,14 @@ function sleep(ms: number): Promise<void> {
 function gitHead(): string | null {
   try {
     const stamp = JSON.parse(
-      readFileSync(path.join(process.cwd(), "dist-electron", "build-info.json"), "utf8")
+      readFileSync(path.join(APP_ROOT, "dist-electron", "build-info.json"), "utf8")
     ) as { commit?: unknown };
     if (typeof stamp.commit === "string" && stamp.commit !== "unknown") return stamp.commit;
   } catch {
     // No stamp: an older build.
   }
   try {
-    return execFileSync("git", ["rev-parse", "HEAD"], { encoding: "utf8" }).trim();
+    return execFileSync("git", ["-C", APP_ROOT, "rev-parse", "HEAD"], { encoding: "utf8" }).trim();
   } catch {
     return null;
   }
@@ -1377,11 +1380,14 @@ async function runTier(tier: RateTier): Promise<void> {
         slots.slice(1).every((s) => (e.relayBySlot[s.slot] ?? 0) === 0)
       ),
       cachedProducersStreamed: cachedHalves.every(produced),
-      // Every agent's state changed, and changed again after its IDLE token:
-      // without that, the parity record says nothing about either arm.
+      // Every agent was recorded working, and its state changed again after its
+      // IDLE token: without that, the parity record says nothing about either arm.
       agentStatesRecorded:
         WORKLOAD === "plain" ||
-        (agentStates.afterIdleMissing === 0 && !("(none)" in agentStates.sequences)),
+        (agentStates.afterIdleMissing === 0 &&
+          Object.keys(agentStates.sequences).every((sequence) =>
+            sequence.split(">").includes("working")
+          )),
       smokeOk: smoke.every((r) => r.ok),
       warmSwitchesWarm: (switches?.samples ?? [])
         .filter((s) => s.kind === "warm")

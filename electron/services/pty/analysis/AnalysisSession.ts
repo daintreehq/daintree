@@ -15,6 +15,7 @@ import { buildActivityMonitorOptions, buildPatternConfig } from "../terminalActi
 import { installRendererReplyParity, type RendererReplyParity } from "./rendererReplyParity.js";
 import { installTitleTap, type TitleTap } from "./titleTap.js";
 import { trackMouseEncoding, withMouseEncoding } from "./mouseEncoding.js";
+import { withCursorAfterScrollRegion } from "./snapshotCursor.js";
 import { forEachReplySegment, ReplyTagQueue, type ReplyTagSegments } from "./replyTags.js";
 import { Osc94Parser } from "../Osc94Parser.js";
 import { ParseBarrier, SubmissionCaptureHost } from "../SubmissionOutputCapture.js";
@@ -554,7 +555,8 @@ export class AnalysisSession {
   private withGeometry(data: string | null): SerializedTerminalSnapshot | null {
     const terminal = this.headlessTerminal;
     if (data === null || !terminal) return null;
-    return { data: withMouseEncoding(data, terminal), cols: terminal.cols, rows: terminal.rows };
+    const restored = withCursorAfterScrollRegion(withMouseEncoding(data, terminal), terminal);
+    return { data: restored, cols: terminal.cols, rows: terminal.rows };
   }
 
   free(): void {
