@@ -1097,6 +1097,16 @@ const SKIP_OUTPUT_PATH =
   );
 // Past the 3 s reveal-repaint backstop, so no sample's tail runs into the next.
 const SKIP_SETTLE_MS = 4_000;
+// The window sets the panes' width, so the history payload's size: the
+// renderer replays a payload over 262,144 characters in frame-budgeted chunks
+// (`INCREMENTAL_RESTORE_CONFIG`) and a smaller one in a single write.
+const [SKIP_WINDOW_WIDTH, SKIP_WINDOW_HEIGHT] = (process.env.PERF_SKIP_REVEAL_WINDOW ?? "1600x1000")
+  .split("x")
+  .map(Number) as [number, number];
+// A smaller font widens the panes the same way where the display caps the window.
+const SKIP_FONT_SIZE = process.env.PERF_SKIP_REVEAL_FONT_SIZE
+  ? Number(process.env.PERF_SKIP_REVEAL_FONT_SIZE)
+  : null;
 
 type SkipRevealKind = "warmup" | "skipped" | "unskipped" | "cold";
 
@@ -1118,6 +1128,7 @@ interface SkipRevealSample {
   nonceInputs: number;
   correctAtArm: boolean[];
   wrongAfterCorrect: number;
+  flashes: Array<{ pane: number; atMs: number } & Record<string, unknown>>;
   oracleDiffs: number[];
   oracleContext: string | null;
   endScreenCorrect: boolean;
@@ -1185,7 +1196,7 @@ skipRevealDescribe("Resilience: skipped-terminal reveal (screen first vs full hi
       },
       enableWebgl: true,
       appRoot: APP_ROOT,
-      windowSize: { width: 1600, height: 1000 },
+      windowSize: { width: SKIP_WINDOW_WIDTH, height: SKIP_WINDOW_HEIGHT },
     });
   });
 
@@ -1226,6 +1237,12 @@ skipRevealDescribe("Resilience: skipped-terminal reveal (screen first vs full hi
     // The largest setting gives a plain shell the most history its host mirror
     // keeps: plain panes keep 0.3x the setting, capped at 2,000 lines.
     await subjectPage.evaluate(() => (window as any).electron.terminalConfig.setScrollback(10_000));
+    if (SKIP_FONT_SIZE !== null) {
+      await subjectPage.evaluate(
+        (size) => (window as any).electron.terminalConfig.setFontSize(size),
+        SKIP_FONT_SIZE
+      );
+    }
 
     const panelIds: string[] = [];
     for (let i = 0; i < SKIP_PANES; i++) {
@@ -1490,6 +1507,9 @@ skipRevealDescribe("Resilience: skipped-terminal reveal (screen first vs full hi
         nonceInputs: fixtures[0]!.stdin().split(nonce).length - 1,
         correctAtArm,
         wrongAfterCorrect: Object.values(probe!.panes).reduce((n, p) => n + p.wrongAfterCorrect, 0),
+        flashes: panelIds.flatMap((id, pane) =>
+          (probe!.panes[id]?.flashes ?? []).map((f) => ({ pane, atMs: f.at - pressedAt, ...f }))
+        ),
         oracleDiffs,
         oracleContext,
         endScreenCorrect,
@@ -1577,6 +1597,8 @@ skipRevealDescribe("Resilience: skipped-terminal reveal (screen first vs full hi
       startedAt: new Date(startedAt).toISOString(),
       config: {
         panes: SKIP_PANES,
+        window: { width: SKIP_WINDOW_WIDTH, height: SKIP_WINDOW_HEIGHT },
+        fontSize: SKIP_FONT_SIZE,
         historyRows: SKIP_HISTORY_ROWS,
         missedRows: SKIP_MISSED_ROWS,
         geometry,

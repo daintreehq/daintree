@@ -21,6 +21,18 @@ export interface SkipRevealPaneProbe {
   rendersBeforeCorrect: number;
   /** Renders after the first correct one whose rows were wrong: a visible flash. */
   wrongAfterCorrect: number;
+  /** The first few flashes: when, what range painted, and the first wrong row. */
+  flashes: Array<{
+    at: number;
+    start: number;
+    end: number;
+    viewportY: number;
+    baseY: number;
+    bufferLength: number;
+    row: number;
+    painted: string;
+    expected: string;
+  }>;
 }
 
 export interface SkipRevealProbeState {
@@ -118,6 +130,7 @@ export function skipRevealProbeInstallScript(
         renders: 0,
         rendersBeforeCorrect: 0,
         wrongAfterCorrect: 0,
+        flashes: [],
       };
       state.panes[pane.panelId] = probe;
       subs.push(
@@ -134,6 +147,22 @@ export function skipRevealProbeInstallScript(
             else probe.rendersBeforeCorrect += 1;
           } else if (!ok) {
             probe.wrongAfterCorrect += 1;
+            if (probe.flashes.length < 3) {
+              const buf = term.buffer.active;
+              let row = 0;
+              while (row < pane.rows.length && painted[row] === pane.rows[row]) row++;
+              probe.flashes.push({
+                at,
+                start,
+                end,
+                viewportY: buf.viewportY,
+                baseY: buf.baseY,
+                bufferLength: buf.length,
+                row,
+                painted: String(painted[row] ?? "").slice(0, 40),
+                expected: String(pane.rows[row] ?? "").slice(0, 40),
+              });
+            }
           }
         })
       );
