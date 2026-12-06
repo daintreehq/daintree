@@ -251,6 +251,20 @@ describe("TerminalHistoryBackfillController", () => {
     expect(state(pane)).toEqual(state(continuous));
   });
 
+  for (const when of ["beforeRead", "beforeFill"] as const) {
+    it(`leaves nothing to fill once a reset replaced the reserved rows' buffer (${when})`, async () => {
+      const { outcome, pane, continuous } = await runScenario({
+        cols: 8,
+        rows: 3,
+        before: lines(10, "z"),
+        [when]: "\x1bcfresh\r\n",
+        after: "next",
+      });
+      expect(outcome).toBe("filled");
+      expect(state(pane)).toEqual(state(continuous));
+    });
+  }
+
   it("repairs a wrapped row the serializer rebuilds by moving back up", async () => {
     // SerializeAddon pads a wrapped row and erases the padding from the row
     // below, which only works when the parser has the rows to move into.

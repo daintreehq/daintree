@@ -289,8 +289,10 @@ export class TerminalHistoryBackfillController {
     const stopped = this.stopped(id, managed, job);
     if (stopped) return stopped;
     if (!history || history.historyLines === undefined) return "restore";
-    if (!this.placeable(managed, job)) return "restore";
+    if (managed.terminal !== job.terminal) return "restore";
+    // Trimmed, cleared or reset away, as in a continuously fed pane.
     if (this.owed(job) === 0) return "filled";
+    if (!this.placeable(managed, job)) return "restore";
     const count = history.historyLines;
     if (count === 0) {
       // A scrollback clear the pane hasn't parsed yet removes these rows too.
@@ -324,9 +326,10 @@ export class TerminalHistoryBackfillController {
 
     const stopped2 = this.stopped(id, managed, job);
     if (stopped2) return stopped2;
-    if (!this.placeable(managed, job)) return "restore";
+    if (managed.terminal !== job.terminal) return "restore";
     const owed = this.owed(job);
     if (owed === 0) return "filled";
+    if (!this.placeable(managed, job)) return "restore";
     // The reserved rows still standing are the newest of those reserved, and
     // the newest `count` history rows are what the host still holds.
     const lines = job.normal.lines;
@@ -341,8 +344,8 @@ export class TerminalHistoryBackfillController {
 
   /** Reserved rows still in the buffer. */
   private owed(job: HistoryBackfillJob): number {
-    // A trim past the newest reserved row, a scrollback clear or a local clear
-    // disposed it: nothing reserved is left to fill.
+    // A trim past the newest reserved row, a scrollback clear, a local clear or
+    // a reset disposed it: nothing reserved is left to fill.
     if (!job.marker || job.marker.isDisposed) return 0;
     return job.marker.line + 1;
   }

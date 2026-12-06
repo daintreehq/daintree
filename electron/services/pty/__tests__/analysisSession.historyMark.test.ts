@@ -137,6 +137,15 @@ describe("AnalysisSession history marks (#18366)", () => {
     expect(history).toMatchObject({ data: "", historyLines: 0 });
   });
 
+  it("reads no rows once a reset replaced the buffer they were in", async () => {
+    const session = makeSession();
+    feed(session, numbered(0, 10));
+    const screen = await session.serialize({ tailRows: 0, markHistory: true });
+    feed(session, "\x1bcfresh\r\n");
+    const history = await session.serializeHistory(screen!.historyMark!.token);
+    expect(history).toMatchObject({ data: "", historyLines: 0 });
+  });
+
   it("reads only the rows a full ring kept", async () => {
     const session = makeSession(20, 4, 20);
     feed(session, numbered(0, 30));
