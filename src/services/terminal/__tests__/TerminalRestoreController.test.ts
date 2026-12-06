@@ -2567,6 +2567,32 @@ describe("TerminalRestoreController replay fidelity (real xterm)", () => {
       expect(suspendXtermRender).not.toHaveBeenCalled();
     });
 
+    it("tells the caller just before the snapshot resets the pane, and not when nothing resets", async () => {
+      const terminal = makeGrid();
+      const pane = makePane(terminal);
+      pane.deliver(HISTORY);
+      await flush(terminal);
+      const reset = vi.spyOn(terminal, "reset");
+      const resetsAtNotice: number[] = [];
+      const onReset = vi.fn(() => {
+        resetsAtNotice.push(reset.mock.calls.length);
+      });
+      getSerializedState.mockResolvedValueOnce(await hostScreen([HISTORY, "more"], 2));
+
+      await expect(pane.restorer.repaintScreen("t1", undefined, onReset)).resolves.not.toBe(
+        "failed"
+      );
+      expect(resetsAtNotice).toEqual([0]);
+      expect(reset).toHaveBeenCalled();
+
+      pane.managed.isUserScrolledBack = true;
+      getSerializedState.mockResolvedValueOnce(await hostScreen([HISTORY, "more"], 2));
+      await expect(pane.restorer.repaintScreen("t1", undefined, onReset)).resolves.toBe(
+        "history-owed"
+      );
+      expect(onReset).toHaveBeenCalledOnce();
+    });
+
     it("lands a synchronized-output block cut at the read as one frame", async () => {
       const chunks = [HISTORY, "\x1b[?2026h\x1b[Hframe top", "\r\nframe mid", "\x1b[?2026l"];
       const terminal = makeGrid();

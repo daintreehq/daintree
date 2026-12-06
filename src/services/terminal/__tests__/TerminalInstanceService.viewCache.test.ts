@@ -1522,11 +1522,12 @@ describe("TerminalInstanceService history released while its view is cached (#18
   });
 
   it.each([
-    ["before", true],
-    ["after", false],
-  ])(
-    "holds the marker of an exit during a screen read, reset or not %s it, until the screen lands",
-    async (_label, resetFirst) => {
+    ["reset before the exit", true, "complete"],
+    ["reset after the exit", false, "complete"],
+    ["a read that fails", false, "failed"],
+  ] as const)(
+    "holds the marker of an exit during a screen read until the screen lands: %s",
+    async (_label, resetFirst, outcome) => {
       const managed = makeReleasable();
       managed.terminal.write = vi.fn() as unknown as ManagedTerminal["terminal"]["write"];
       const exitLine = "\r\n[Process exited with code 0]\r\n";
@@ -1540,7 +1541,7 @@ describe("TerminalInstanceService history released while its view is cached (#18
       // Queued now, it could parse after the reset and land twice.
       expect(markers()).toBe(0);
 
-      screens[0]!.settle("complete");
+      screens[0]!.settle(outcome);
       await settleMicrotasks();
       expect(markers()).toBe(1);
       expect(managed.screenRepaintPending).toBeUndefined();
@@ -1559,12 +1560,39 @@ describe("TerminalInstanceService history released while its view is cached (#18
       .mockImplementation(() => {});
 
     noteExit("\r\n[Process exited with code 0]\r\n");
+    // Shown before the read returns: its reveal leaves the refill to the exit.
+    managed.isVisible = true;
+    service.historyRelease.sync("a");
     // The screen's reset would land on the refill's replay and fail it.
     expect(refill).not.toHaveBeenCalled();
 
     screens[0]!.settle("complete");
     await settleMicrotasks();
     expect(refill).toHaveBeenCalledExactlyOnceWith("a", managed);
+    expect(managed.cachedHistoryOwed).toBeUndefined();
+  });
+
+  it("repaints a capped pane at full capacity once it is shown during its floor repaint", async () => {
+    const managed = makeReleasable({ isVisible: false, scrollbackPressureCapped: true });
+    releaseWhileCached(managed);
+    // DOM focus queued it before layout reported it visible.
+    managed.cachedHistoryOwed = "queued";
+    service.noteHiddenOutputSkipped("a");
+    emit("active");
+    await settleMicrotasks();
+    expect(screens).toHaveLength(1);
+    expect(screens[0]!.capacity).toBe(RELEASED_SCROLLBACK_LINES);
+
+    // Its reveal lifts the cap, and finds it already queued.
+    managed.isVisible = true;
+    managed.scrollbackPressureCapped = undefined;
+    service.historyRelease.sync("a");
+    screens[0]!.settle("history-owed");
+    await settleMicrotasks();
+    expect(screens).toHaveLength(2);
+    expect(screens[1]!.capacity).toBe(agentCeiling);
+    screens[1]!.settle("history-owed");
+    await settleMicrotasks();
     expect(managed.cachedHistoryOwed).toBeUndefined();
   });
 

@@ -711,6 +711,8 @@ class TerminalInstanceService {
     if (!managed.cachedHistoryOwed) return;
     if (managed.historyReleased) {
       managed.cachedHistoryOwed = "pending";
+      // Shown while it was repainted at the floor, its reveal found it queued.
+      this.historyRelease.sync(id);
       return;
     }
     managed.cachedHistoryOwed = undefined;

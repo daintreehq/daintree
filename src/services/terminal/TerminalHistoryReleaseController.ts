@@ -103,6 +103,8 @@ export class TerminalHistoryReleaseController {
         }
         return;
       }
+      // An exit held for a screen read refills once that screen has landed.
+      if (managed.ptyExited && managed.screenRepaintPending) return;
       if (managed.historyReleased || managed.historyRefillPending) this.refill(id, managed);
       return;
     }
