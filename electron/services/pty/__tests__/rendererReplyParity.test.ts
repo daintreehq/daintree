@@ -373,16 +373,64 @@ describe("host mirror reply parity with the renderer (#18364)", () => {
     ]);
   });
 
-  it("answers nothing for a chunked kitty graphics query", async () => {
-    for (const [, create] of HOSTS) {
-      const replies = await repliesOf(create, [
-        `${ESC}_Gi=5,a=q,m=1,f=24,s=1,v=1;AA${ST}`,
+  // The renderer answers a chunked kitty upload at its last chunk; the host
+  // leaves that one reply to it and answers everything around it alike.
+  const CHUNKED_UPLOADS: Array<[name: string, steps: string[], rendererOnly: string[]]> = [
+    [
+      "a chunked query, then a whole one",
+      [`${ESC}_Gi=5,a=q,m=1,f=24,s=1,v=1;AA${ST}`, `${ESC}_Gm=0;AA${ST}`, `${ESC}_Gi=6,a=q${ST}`],
+      [`${ESC}_Gi=5;OK${ST}`],
+    ],
+    [
+      "a whole query inside a chunked upload",
+      [
+        `${ESC}_Gi=5,a=t,m=1,f=24,s=1,v=1;AA${ST}`,
+        `${ESC}_Gi=6,a=q,f=24,s=1,v=1;AAAA${ST}`,
+        `${ESC}_Gi=6,a=t;AAAA${ST}`,
         `${ESC}_Gm=0;AA${ST}`,
-        `${ESC}_Gi=6,a=q${ST}`,
-      ]);
-      expect(replies).toEqual([`${ESC}_Gi=6;OK${ST}`]);
+        `${ESC}_Gi=7,a=q${ST}`,
+      ],
+      [`${ESC}_Gi=5;OK${ST}`],
+    ],
+    [
+      "an empty first chunk",
+      [`${ESC}_Gi=5,a=q,m=1;${ST}`, `${ESC}_Gi=5,a=q,f=24,s=1,v=1;AAAA${ST}`],
+      [],
+    ],
+    [
+      "an upload cut short by a reset",
+      [
+        `${ESC}_Gi=5,a=q,m=1,f=24,s=1,v=1;AA${ST}`,
+        `${ESC}c`,
+        `${ESC}_Gi=5,a=q,f=24,s=1,v=1;AAAA${ST}`,
+      ],
+      [],
+    ],
+    [
+      "an upload without an id",
+      [`${ESC}_Ga=t,m=1;AAAA${ST}`, `${ESC}_Gm=0;AAAA${ST}`, `${ESC}_Gi=7,a=t;AAAA${ST}`],
+      [],
+    ],
+  ];
+
+  it.each(CHUNKED_UPLOADS)(
+    "leaves only the reply to a chunked kitty upload to the renderer: %s",
+    async (_name, steps, rendererOnly) => {
+      const renderer = await repliesOf(createRenderer, steps);
+      expect(renderer.length).toBeGreaterThan(0);
+      const expected = [...renderer];
+      for (const reply of rendererOnly) {
+        expect(expected).toContain(reply);
+        expected.splice(expected.indexOf(reply), 1);
+      }
+      for (const [name, create] of HOSTS) {
+        expect({ host: name, replies: await repliesOf(create, steps) }).toEqual({
+          host: name,
+          replies: expected,
+        });
+      }
     }
-  });
+  );
 });
 
 describe("host mirror replies across a restore (#18364)", () => {

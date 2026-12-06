@@ -11,14 +11,17 @@ import { TERMINAL_IMAGE_ADDON_OPTIONS } from "../../../../shared/config/terminal
  *
  * Most replies already come out of the headless parser byte for byte; this
  * rewrites the two it words differently (DA1, XTVERSION) and adds the ones the
- * image addon contributes: CSI 18t, XTSMGRAPHICS, the kitty graphics query, and
- * the focus report an unfocused pane sends when focus reporting is turned on.
+ * image addon contributes: CSI 18t, XTSMGRAPHICS, the kitty graphics query and
+ * transmit acknowledgement, and the focus report an unfocused pane sends when
+ * focus reporting is turned on.
  *
- * It answers nothing that needs the renderer's display: pixel sizes (CSI
- * 14t/16t, the SIXEL canvas geometry, OSC 1337 ReportCellSize), theme colours
- * (OSC 4/12, CSI ?996n; OSC 10/11 belong to OscResponder), focus-in, and image
- * storage or rendering acknowledgements. Images also move the renderer's cursor
- * where the mirror's stays put, so a CPR after one can differ.
+ * It answers nothing that needs the renderer's display or image store: pixel
+ * sizes (CSI 14t/16t, the SIXEL canvas geometry, OSC 1337 ReportCellSize),
+ * theme colours (OSC 4/12, CSI ?996n; OSC 10/11 belong to OscResponder),
+ * focus-in, kitty placement and transmit-and-display, a kitty upload sent in
+ * chunks, and a kitty command over xterm's 10 MB string limit. Images also
+ * move the renderer's cursor where the mirror's stays put, so a CPR after one
+ * can differ.
  *
  * Who writes these replies to the PTY is not decided here; the caller gets
  * every one through `onReply`.
@@ -224,7 +227,12 @@ interface KittyCommand {
 }
 
 class KittyGraphicsQuery {
-  private chunking = false;
+  // The uploads the renderer may be holding chunks of, by the key it files them
+  // under. It drops one whose later chunk fails to decode, which this keeps, so
+  // the set holds every upload the renderer does and the host never answers a
+  // chunk the renderer counts as part of one.
+  private readonly uploads = new Set<number>();
+  private lastUploadKey: number | undefined;
 
   constructor(private readonly emit: (data: string) => void) {}
 
@@ -248,27 +256,34 @@ class KittyGraphicsQuery {
       return;
     }
     if (action === "d") return;
-    // A chunked transmission is answered, at its last chunk, against chunks the
-    // renderer keeps across APCs, so none of its chunks is answered here.
-    if (this.chunking) {
-      if (cmd.more !== 1) this.chunking = false;
+    const payload = data.slice(semicolon + 1);
+    // A chunked upload is answered at its last chunk, against the chunks the
+    // renderer has kept, so the host leaves every chunk of one unanswered.
+    // Later chunks may leave out the id; they belong to the last upload begun.
+    const key = cmd.id ?? this.lastUploadKey ?? 0;
+    if (cmd.more === 1) {
+      if (payload.length > 0) {
+        this.uploads.add(key);
+        this.lastUploadKey = key;
+      }
       return;
     }
-    if (cmd.more === 1) {
-      this.chunking = true;
+    if (this.uploads.delete(key)) {
+      this.lastUploadKey = undefined;
       return;
     }
     if (action === "q") {
-      this.query(cmd, data.slice(semicolon + 1));
+      this.query(cmd, payload);
     } else if (action === "t") {
-      this.transmit(cmd, data.slice(semicolon + 1));
+      this.transmit(cmd, payload);
     } else if (!KITTY_UNANSWERED_ACTIONS.has(action) && cmd.id !== undefined) {
       this.respond(cmd.id, "EINVAL:unsupported action", cmd.quiet ?? 0);
     }
   }
 
   reset(): void {
-    this.chunking = false;
+    this.uploads.clear();
+    this.lastUploadKey = undefined;
   }
 
   private transmit(cmd: KittyCommand, payload: string): void {
