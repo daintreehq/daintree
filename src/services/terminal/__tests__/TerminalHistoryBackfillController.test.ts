@@ -197,8 +197,9 @@ describe("TerminalHistoryBackfillController", () => {
       beforeFill: lines(4, "echo"),
       meddle: (terminal) => {
         // Output written mid-backfill is already on the pane's screen.
-        paneWritesDuringRead = state(terminal).screen.filter((row) => row?.startsWith("echo"))
-          .length;
+        paneWritesDuringRead = state(terminal).screen.filter((row) =>
+          row?.startsWith("echo")
+        ).length;
       },
     });
     expect(outcome).toBe("filled");
