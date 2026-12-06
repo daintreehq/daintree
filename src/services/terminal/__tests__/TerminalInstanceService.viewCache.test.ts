@@ -2,6 +2,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ManagedTerminal } from "../types";
 import type { FetchAndRestoreOptions, ScreenRepaintOutcome } from "../TerminalRestoreController";
+import type {
+  HistoryBackfillJob,
+  HistoryBackfillOutcome,
+} from "../TerminalHistoryBackfillController";
+import type { SerializedTerminalSnapshot } from "@shared/types/terminal";
 import type { ProjectViewLifecyclePhase } from "@/lib/viewCacheState";
 import { TerminalRefreshTier } from "@/types";
 
@@ -109,7 +114,14 @@ type ViewCacheTestService = {
   noteHiddenOutputSkipped: (id: string) => void;
   restoreController: {
     fetchAndRestore: (id: string, options?: FetchAndRestoreOptions) => Promise<boolean>;
-    repaintScreen: (id: string) => Promise<ScreenRepaintOutcome>;
+    repaintScreen: (
+      id: string,
+      onParsed?: (snapshot: SerializedTerminalSnapshot) => void
+    ) => Promise<ScreenRepaintOutcome>;
+  };
+  historyBackfill: {
+    reserve: (managed: ManagedTerminal, snapshot: SerializedTerminalSnapshot) => void;
+    run: (id: string, managed: ManagedTerminal) => Promise<HistoryBackfillOutcome>;
   };
   historyRelease: {
     refillBehindScreen: (
@@ -596,14 +608,14 @@ describe("TerminalInstanceService built inside a cached or hidden view (#14267)"
 });
 
 describe("TerminalInstanceService repaint after a hidden-view skip (#16497)", () => {
-  type Pass = "screen" | "history";
+  type Pass = "screen" | "history" | "backfill";
   let service: ViewCacheTestService;
   // A screen pass settles true for a screen that held the whole buffer,
   // "history-owed" for one with history behind it, false for a failure.
   let restores: Array<{
     id: string;
     pass: Pass;
-    settle: (ok: boolean | "history-owed") => void;
+    settle: (ok: boolean | "history-owed" | HistoryBackfillOutcome) => void;
     restore?: (ready: () => Promise<boolean>) => Promise<boolean>;
   }>;
   const passes = () => restores.map((r) => `${r.pass}:${r.id}`);
@@ -631,7 +643,10 @@ describe("TerminalInstanceService repaint after a hidden-view skip (#16497)", ()
           restores.push({
             id,
             pass: "screen",
-            settle: (ok) => resolve(ok === true ? "complete" : ok === false ? "failed" : ok),
+            settle: (ok) =>
+              resolve(
+                ok === true ? "complete" : ok === false ? "failed" : (ok as ScreenRepaintOutcome)
+              ),
           });
         })
     );
@@ -809,6 +824,118 @@ describe("TerminalInstanceService repaint after a hidden-view skip (#16497)", ()
     await settleMicrotasks();
 
     expect(passes()).toEqual(["screen:a", "history:a", "screen:a"]);
+  });
+
+  describe("with history rows reserved behind the screen (#18366)", () => {
+    const SCREEN: SerializedTerminalSnapshot = {
+      data: "",
+      cols: 80,
+      rows: 24,
+      historyMark: { token: 1, lines: 50 },
+    };
+
+    beforeEach(() => {
+      // The screen pass reserves rows the moment its snapshot parses.
+      vi.mocked(service.restoreController.repaintScreen).mockImplementation(
+        (id, onParsed) =>
+          new Promise<ScreenRepaintOutcome>((resolve) => {
+            restores.push({
+              id,
+              pass: "screen",
+              settle: (ok) => {
+                if (ok === "history-owed") onParsed?.(SCREEN);
+                resolve(
+                  ok === true ? "complete" : ok === false ? "failed" : (ok as ScreenRepaintOutcome)
+                );
+              },
+            });
+          })
+      );
+      vi.spyOn(service.historyBackfill, "reserve").mockImplementation((managed) => {
+        managed.historyBackfill = {
+          terminal: managed.terminal,
+          marker: null,
+          subscriptions: [],
+          cancelled: false,
+        } as unknown as HistoryBackfillJob;
+      });
+      vi.spyOn(service.historyBackfill, "run").mockImplementation(
+        (id, managed) =>
+          new Promise<HistoryBackfillOutcome>((resolve) => {
+            restores.push({
+              id,
+              pass: "backfill",
+              settle: (outcome) => {
+                managed.historyBackfill = undefined;
+                resolve(outcome as HistoryBackfillOutcome);
+              },
+            });
+          })
+      );
+    });
+
+    it("fills them instead of restoring the pane in full", async () => {
+      const managed = makeManaged();
+      service.instances.set("a", managed);
+      service.noteHiddenOutputSkipped("a");
+      await settleMicrotasks();
+      restores[0]!.settle("history-owed");
+      await settleMicrotasks();
+      expect(service.historyBackfill.reserve).toHaveBeenCalledWith(managed, SCREEN);
+      expect(passes()).toEqual(["screen:a", "backfill:a"]);
+
+      restores[1]!.settle("filled");
+      await settleMicrotasks();
+      emit("revealed");
+      await settleMicrotasks();
+      expect(passes()).toEqual(["screen:a", "backfill:a"]);
+      expect(service.historyRelease.refillBehindScreen).not.toHaveBeenCalled();
+    });
+
+    it("restores the history in full when the rows can't be filled exactly", async () => {
+      service.instances.set("a", makeManaged());
+      service.noteHiddenOutputSkipped("a");
+      await settleMicrotasks();
+      restores[0]!.settle("history-owed");
+      await settleMicrotasks();
+      restores[1]!.settle("restore");
+      await settleMicrotasks();
+      expect(passes()).toEqual(["screen:a", "backfill:a", "history:a"]);
+    });
+
+    it("owes the pane a repaint on its next activation when the view is cached during the fill", async () => {
+      service.instances.set("a", makeManaged());
+      service.noteHiddenOutputSkipped("a");
+      await settleMicrotasks();
+      restores[0]!.settle("history-owed");
+      await settleMicrotasks();
+      emit("cached");
+      restores[1]!.settle("cancelled");
+      await settleMicrotasks();
+      expect(passes()).toEqual(["screen:a", "backfill:a"]);
+
+      emit("active");
+      await settleMicrotasks();
+      expect(passes()).toEqual(["screen:a", "backfill:a", "screen:a"]);
+    });
+
+    it("gives the fill up for a whole repaint when the pane skips more output", async () => {
+      const managed = makeManaged();
+      service.instances.set("a", managed);
+      service.noteHiddenOutputSkipped("a");
+      await settleMicrotasks();
+      restores[0]!.settle("history-owed");
+      await settleMicrotasks();
+      const job = managed.historyBackfill;
+
+      service.noteHiddenOutputSkipped("a");
+      expect(job?.cancelled).toBe(true);
+      expect(managed.historyBackfill).toBeUndefined();
+      restores[1]!.settle("cancelled");
+      await settleMicrotasks();
+      expect(passes()).toEqual(["screen:a", "backfill:a", "screen:a"]);
+      expect(service.historyRelease.refillBehindScreen).not.toHaveBeenCalled();
+    });
   });
 
   it("keeps a failed repaint's obligation and retries it a bounded number of times", async () => {
