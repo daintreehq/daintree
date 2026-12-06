@@ -196,9 +196,16 @@ export interface WindowResult {
   };
 }
 
+export interface SwitchKindSummary {
+  reveal: LatencySummary;
+  /** Excludes samples whose pane needed a focus rescue; those are counted instead. */
+  nonce: LatencySummary;
+  focusRescued?: number;
+}
+
 export interface SwitchSummary {
-  warm: { reveal: LatencySummary; nonce: LatencySummary };
-  cold: { reveal: LatencySummary; nonce: LatencySummary };
+  warm: SwitchKindSummary;
+  cold: SwitchKindSummary;
 }
 
 export interface CachedStreamingResult {

@@ -515,7 +515,7 @@ async function setupSlots(ctx: AppContext, fixtures: Fixture[]): Promise<Slot[]>
     console.log(`[cached-view] slot ${i} ready: ${projectId} agents=${agentIds.join(",")}`);
   }
 
-  await dispatch(ctx.window, "project.switch", { projectId: slots[0]!.projectId });
+  await dispatchSwitch(ctx.window, slots[0]!.projectId);
   expect(await waitForAttached(ctx.app, slots[0]!.projectId, 60_000), "slot 0 in front").toBe(true);
   const { views } = await viewInventory(ctx.app);
   for (const s of slots) {
@@ -665,6 +665,21 @@ async function measureWindow(
 
 // ── Switch latency ───────────────────────────────────────
 
+// An API-driven switch mints its trace with beginSwitchTrace, which also parks
+// it as the renderer's pending trace for PENDING_TRACE_TTL_MS (5 s) in
+// src/utils/switchTrace.ts. A second switch from the same view inside that
+// window adopts the first one's switchId, and the two switches' marks merge.
+// Each view therefore dispatches at most one switch per 5 s.
+const SWITCH_TRACE_TTL_MS = 5_000;
+const lastSwitchFrom = new WeakMap<Page, number>();
+
+async function dispatchSwitch(page: Page, projectId: string): Promise<void> {
+  const last = lastSwitchFrom.get(page);
+  if (last !== undefined) await sleep(Math.max(0, last + SWITCH_TRACE_TTL_MS + 250 - Date.now()));
+  lastSwitchFrom.set(page, Date.now());
+  await dispatch(page, "project.switch", { projectId });
+}
+
 interface SwitchSample {
   kind: "warm" | "cold";
   targetSlot: number;
@@ -727,7 +742,7 @@ async function timedSwitch(
     if (r.mark === SWITCH_MARK.MAIN_RECEIVED && r.meta?.switchId)
       consumed.add(String(r.meta.switchId));
   }
-  await dispatch(from.page, "project.switch", { projectId: target.projectId });
+  await dispatchSwitch(from.page, target.projectId);
   expect(await waitForAttached(ctx.app, target.projectId, 30_000), `attached ${target.name}`).toBe(
     true
   );
@@ -785,7 +800,7 @@ async function timedSwitch(
 }
 
 async function switchBack(ctx: AppContext, from: Slot, to: Slot): Promise<void> {
-  await dispatch(from.page, "project.switch", { projectId: to.projectId });
+  await dispatchSwitch(from.page, to.projectId);
   expect(await waitForAttached(ctx.app, to.projectId, 30_000), `back to ${to.name}`).toBe(true);
   await sleep(1_500);
 }
@@ -835,17 +850,26 @@ async function runSwitches(ctx: AppContext, slots: Slot[], metricsPath: string) 
     await switchBack(ctx, coldTarget, source);
   }
   const of = (kind: "warm" | "cold", key: "revealMs" | "noncePaintedMs") =>
-    samples.filter((s) => s.kind === kind).map((s) => s[key]);
+    samples
+      .filter((s) => s.kind === kind)
+      // A rescued sample waited out the focus deadline before the harness
+      // clicked the pane, so its nonce time is the harness's, not the app's.
+      .filter((s) => key === "revealMs" || !s.focusRescued)
+      .map((s) => s[key]);
+  const rescued = (kind: "warm" | "cold") =>
+    samples.filter((s) => s.kind === kind && s.focusRescued).length;
   return {
     samples,
     summary: {
       warm: {
         reveal: latencySummary(of("warm", "revealMs")),
         nonce: latencySummary(of("warm", "noncePaintedMs")),
+        focusRescued: rescued("warm"),
       },
       cold: {
         reveal: latencySummary(of("cold", "revealMs")),
         nonce: latencySummary(of("cold", "noncePaintedMs")),
+        focusRescued: rescued("cold"),
       },
     },
   };
