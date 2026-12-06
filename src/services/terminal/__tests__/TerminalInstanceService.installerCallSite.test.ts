@@ -176,8 +176,7 @@ describe("TerminalInstanceService — installTerminalBoundListeners call-site pa
     vi.clearAllMocks();
 
     (window as unknown as Record<string, unknown>).electron = {
-      terminal: {
-      },
+      terminal: {},
       clipboard: {
         writeSelection: vi.fn().mockResolvedValue(undefined),
         readSelection: vi.fn().mockResolvedValue({ text: "" }),

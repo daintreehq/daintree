@@ -213,8 +213,7 @@ export class InThreadAnalysisBackend implements AnalysisBackend {
     if (!this.deps.restore) return;
 
     const restore = () => restoreSessionFromFile(headlessTerminal, this.id);
-    const replay = () =>
-      this.replyParity ? this.replyParity.withholdDuring(restore) : restore();
+    const replay = () => (this.replyParity ? this.replyParity.withholdDuring(restore) : restore());
     const result = this.titleTap ? this.titleTap.withholdDuring(replay) : replay();
     if (result.restored) {
       this._restoreBannerStart = result.bannerStartMarker;
