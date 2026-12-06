@@ -205,10 +205,9 @@ export class PtyManager extends EventEmitter {
   }
 
   /**
-   * Whether an exiting terminal's views still owe a repaint of output the
-   * pty-host skipped for them (#18365). Such a terminal keeps its final screen
-   * as a preserved one does, since that repaint reads the host and the views
-   * never saw what it printed last.
+   * Whether the pty-host skipped any copy of an exiting terminal's output for
+   * its views (#18365). Such a terminal keeps its final screen as a preserved
+   * one does: a view that missed output can only repaint it from the host.
    */
   setFinalScreenKeeper(keeper: ((id: string) => boolean) | null): void {
     this.finalScreenKeeper = keeper;

@@ -558,8 +558,8 @@ const ipcQueueManager = new IpcQueueManager({
   emitTerminalStatus: (...args) => backpressureManager.emitTerminalStatus(...args),
   emitReliabilityMetric: (payload) => emitReliabilityMetricWithTracking(payload, "ipc"),
 });
-// A terminal whose cached views were skipped and not yet repainted keeps its
-// final screen on exit, or a pane kept for its failure would never show it.
+// A terminal that had any copy skipped keeps its final screen on exit: a pane
+// still repainting, or another view not yet repainted, can only read it here.
 ptyManager.setFinalScreenKeeper(
   (id) => skipPlainCachedViewCopies && ipcQueueManager.hasSkippedHidden(id)
 );
