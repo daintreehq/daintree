@@ -839,7 +839,7 @@ npm run perf cached-project-streaming-compare -- .tmp/perf-results/cached-projec
 npm run perf cached-project-streaming-compare -- --before <runs...> --after <runs...>
 ```
 
-With runs only, the compare prints each headline metric's same-build spread and whether it can resolve a 2x change (`max < 2 × min`). Baseline and noise: `docs/performance/2026-12-06-cached-project-streaming.md`.
+With runs only, the compare prints each headline metric's same-build spread and whether it can resolve a 2x change (`max < 2 × min`). Headline metrics carry totals (all cached renderers, all workspace hosts) beside a series per cached view and per slot, each rate divided by the span its own reads covered. The compare groups results by workload, harness settings and machine, and refuses a run its own integrity checks failed (`valid: false`), a result from another schema, and a side that mixes builds: a view that stopped receiving output would otherwise read as a cheap one. Baseline and noise: `docs/performance/2026-12-06-cached-project-streaming.md`.
 
 ## GPU/compositor traces (`--trace`)
 
