@@ -1182,7 +1182,7 @@ describe("TerminalLineageLedger", () => {
     );
 
     it.skipIf(isWindows)(
-      "reads exit state in a probe of its own that never adopts children",
+      "reads exit state in a probe of its own that never adopts, and drops an answer for an entry that changed",
       async () => {
         const CHILD_PID = ORPHAN_PID + 7;
         let release: () => void = () => {};
@@ -1225,7 +1225,9 @@ describe("TerminalLineageLedger", () => {
         await flush();
 
         expect(ledger.getTrackedCount()).toBe(before);
-        expect(ledger.getClosedSurvivors(0)[0]?.exiting).toBe(true);
+        // It detached while the recheck was out: the identification pass owns
+        // it now, and the older answer isn't applied over that.
+        expect(ledger.getClosedSurvivors(0)[0]?.exiting).toBe(false);
       }
     );
 
