@@ -596,8 +596,16 @@ test.describe("cached terminal reveal", () => {
           })
           .toContain("nonce9b1d");
 
+        await expect
+          .poll(() => fixture!.output().toString("latin1"), {
+            timeout: T_MEDIUM,
+            message: "program echoed the nonce",
+          })
+          .toContain("nonce9b1d");
+
         await fixture.waitForRepaintIdle();
-        await fixture.expectMatchesOracle("history filled in behind live output");
+        // A marker behind the echo, so the comparison sees the echo painted.
+        await writeVisibleAndCompare(fixture, "", "history filled in behind live output");
         const writes = await restoreWrites();
         restoreWrites = null;
         expect(writes, "the screen was restored once and its history filled in, not restored").toBe(
