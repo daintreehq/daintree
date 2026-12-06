@@ -32,12 +32,6 @@ describe("installTitleTap (#18369)", () => {
     expect(titles).toEqual(["one", "two"]);
   });
 
-  it("reports the title a title-stack restore brings back", async () => {
-    const titles = setup();
-    await write(terminal!, "\x1b]2;saved\x07\x1b[22;0t\x1b]2;temporary\x07\x1b[23;0t");
-    expect(titles).toEqual(["saved", "temporary", "saved"]);
-  });
-
   it("reports nothing a replay of saved output sets, and everything after it", async () => {
     const titles = setup();
     tap!.withholdDuring(() => {

@@ -1151,6 +1151,66 @@ describe("terminal event handlers — submit-status forwarding (#11875)", () => 
   });
 });
 
+describe("terminal event handlers — host-observed titles (#18369)", () => {
+  let ptyClient: EventEmitter & { getTerminalProjectId: ReturnType<typeof vi.fn> };
+  let dispose: () => void;
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    ptyClient = Object.assign(new EventEmitter(), {
+      getTerminalProjectId: vi.fn((id: string) => `project-for-${id}`),
+      isUnplacedTerminal: vi.fn(() => false),
+    });
+    dispose = registerTerminalEventHandlers({
+      ptyClient,
+    } as unknown as HandlerDependencies);
+  });
+
+  afterEach(() => {
+    dispose();
+  });
+
+  function titleEnvelopes() {
+    return broadcastToProjectRenderers.mock.calls.filter(
+      (call) => call[1] === CHANNELS.EVENTS_PUSH && call[2]?.name === "terminal:observed-title"
+    );
+  }
+
+  it("labels the owning project's panes and tells Decisions the record changed", () => {
+    const busEmit = vi.spyOn(events, "emit");
+
+    ptyClient.emit("observed-title", "t1", "  Fix the login flow  ");
+
+    expect(titleEnvelopes()).toEqual([
+      [
+        "project-for-t1",
+        CHANNELS.EVENTS_PUSH,
+        { name: "terminal:observed-title", payload: { id: "t1", title: "Fix the login flow" } },
+      ],
+    ]);
+    expect(busEmit).toHaveBeenCalledWith("terminal:observed-title-changed", {
+      id: "t1",
+      timestamp: expect.any(Number),
+    });
+    busEmit.mockRestore();
+  });
+
+  it("drops a title with nothing in it", () => {
+    const busEmit = vi.spyOn(events, "emit");
+    ptyClient.emit("observed-title", "t1", "   ");
+    expect(titleEnvelopes()).toHaveLength(0);
+    expect(busEmit).not.toHaveBeenCalledWith("terminal:observed-title-changed", expect.anything());
+    busEmit.mockRestore();
+  });
+
+  it("stops forwarding once the handlers are disposed", () => {
+    dispose();
+    ptyClient.emit("observed-title", "t1", "late");
+    expect(titleEnvelopes()).toHaveLength(0);
+    expect(ptyClient.listenerCount("observed-title")).toBe(0);
+  });
+});
+
 // A hand-over is of one running process (#12490): every exit and spawn result
 // is handed to the MCP server, which alone knows which launch was handed over.
 // The orchestrator's side ends with its bearer, which the pane-config

@@ -8,8 +8,8 @@ import {
 import { MAX_OBSERVED_TITLE_LENGTH } from "../../../../shared/utils/isUselessTitle.js";
 import { getEffectiveAgentConfig } from "../../../../shared/config/agentRegistry.js";
 
-function setup(initialAgent: string | undefined = "gemini") {
-  let agent = initialAgent;
+function setup(initialAgent: string | null = "gemini") {
+  let agent: string | undefined = initialAgent ?? undefined;
   const titles: string[] = [];
   const states: TitleState[] = [];
   const observer = new AgentTitleObserver({
@@ -73,7 +73,7 @@ describe("AgentTitleObserver (#18369)", () => {
   });
 
   it("observes nothing while no agent runs", () => {
-    const { observer, titles, states } = setup(undefined);
+    const { observer, titles, states } = setup(null);
     observer.observe(WORKING);
     vi.advanceTimersByTime(OBSERVED_TITLE_DEBOUNCE_MS + WAITING_TITLE_HYSTERESIS_MS);
     expect(titles).toEqual([]);
