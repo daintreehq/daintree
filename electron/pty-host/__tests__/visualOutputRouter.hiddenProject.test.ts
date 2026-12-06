@@ -930,6 +930,24 @@ describe("visual routing for an agent terminal in a cached view (#18369)", () =>
     }
   });
 
+  it("feeds an agent whose views drop display modes the mirror keeps, by launch or detection", () => {
+    for (const agent of [
+      { launchAgentId: "codex" },
+      { launchAgentId: "claude", detectedAgentId: "qwen" },
+    ] as const) {
+      const h = createHarness(["a1"], "proj-a");
+      Object.assign(h.terminals.get("a1")!, agent);
+      show(h, "proj-b");
+
+      runAgents(h, ["a1"], IPC_MAX_PAUSE_MS * 2);
+
+      expect(ipcDataFor(h, "a1")).toHaveLength(
+        Math.floor(IPC_HIDDEN_VIEW_MAX_QUEUE_BYTES / REDRAW_BYTES)
+      );
+      expect(h.rawPauses.get("a1")).toBe(0);
+    }
+  });
+
   it("leaves a plain terminal skipped under the agents' rollback", () => {
     const h = createHarness(["t1"], "proj-a", [], AGENT_DELIVERY);
     show(h, "proj-b");

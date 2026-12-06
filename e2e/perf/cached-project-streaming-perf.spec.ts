@@ -455,10 +455,29 @@ async function readStateRecorder(app: ElectronApplication): Promise<StateTransit
 }
 
 /**
+ * After the smoke's IDLE tokens: wait until every agent's state has changed
+ * since its token, so the record holds each one's settled state. A miss is
+ * left for the result to show rather than failing the run.
+ */
+async function waitForIdleTransitions(app: ElectronApplication): Promise<StateTransition[]> {
+  const idle = stateTokens.filter((t) => t.token === "idle");
+  const pending = (transitions: readonly StateTransition[]) =>
+    idle.filter((t) => !transitions.some((s) => s.terminalId === t.terminalId && s.at >= t.at));
+  let transitions = await readStateRecorder(app);
+  const deadline = Date.now() + 60_000;
+  while (pending(transitions).length > 0 && Date.now() < deadline) {
+    await sleep(500);
+    transitions = await readStateRecorder(app);
+  }
+  return transitions;
+}
+
+/**
  * What the host made of the agents' state, to hold against the other arm: the
  * order of states each agent went through, how many changes fell inside the
- * measurement windows, and how long after each WORK and IDLE token the agent's
- * next change came.
+ * measurement windows, and how long after its IDLE token each agent's next
+ * change came. Each fake agent is working from its banner on, before its WORK
+ * token, so that token has no change to time. The raw record is kept too.
  */
 function stateParity(
   transitions: readonly StateTransition[],
@@ -474,21 +493,21 @@ function stateParity(
     const key = (byTerminal.get(id) ?? []).map((t) => t.state).join(">") || "(none)";
     sequences[key] = (sequences[key] ?? 0) + 1;
   }
-  const after = (token: StateToken["token"]) =>
-    latencySummary(
-      tokens
-        .filter((t) => t.token === token && agentIds.has(t.terminalId))
-        .map((t) => {
-          const next = (byTerminal.get(t.terminalId) ?? []).find((s) => s.at >= t.at);
-          return next ? next.at - t.at : Number.NaN;
-        })
-    );
+  const idle = tokens.filter((t) => t.token === "idle" && agentIds.has(t.terminalId));
+  const afterIdle = idle.map((t) => {
+    const next = (byTerminal.get(t.terminalId) ?? []).find((s) => s.at >= t.at);
+    return next ? next.at - t.at : Number.NaN;
+  });
+  const origin = tokens[0]?.at ?? 0;
   return {
     agents: agentIds.size,
     sequences,
     transitionsInWindows: ours.filter((t) => t.at >= windows.from && t.at <= windows.to).length,
-    afterWorkMs: after("work"),
-    afterIdleMs: after("idle"),
+    afterIdleMs: latencySummary(afterIdle),
+    afterIdleMissing: afterIdle.filter((v) => !Number.isFinite(v)).length,
+    // Wall-clock offsets from the first token, so runs line up.
+    tokens: tokens.map((t) => ({ ...t, at: t.at - origin })),
+    transitions: ours.map((t) => ({ ...t, at: t.at - origin })),
   };
 }
 
@@ -1312,7 +1331,7 @@ async function runTier(tier: RateTier): Promise<void> {
       SWITCH_REPS > 0 || COLD_SWITCHES > 0 ? await runSwitches(ctx, slots, metricsPath) : null;
     const { records, smoke } = await runSmoke(ctx, slots, stopDir);
     const agentStates = stateParity(
-      await readStateRecorder(ctx.app),
+      await waitForIdleTransitions(ctx.app),
       stateTokens,
       new Set(slots.flatMap((s) => s.agentIds)),
       windowSpan

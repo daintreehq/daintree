@@ -155,6 +155,21 @@ describe("addPanel — a restored exit (#15941)", () => {
     expect(agentLifecycleLedger.getEntry("dev")?.restoredAt).toBeDefined();
   });
 
+  it("starts a rebuilt pane with the label the host observed (#18369)", async () => {
+    await usePanelStore.getState().addPanel({
+      kind: "terminal",
+      requestedId: "agent",
+      cwd: "/repo",
+      restore: true,
+      existingId: "agent",
+      lastObservedTitle: "Fix the login flow",
+      bypassLimits: true,
+    });
+    await drainMicrotasks();
+
+    expect(ptyPanel("agent")?.lastObservedTitle).toBe("Fix the login flow");
+  });
+
   it("keeps a clean exit's code, since zero is a code", async () => {
     await restoreExited("done", 0);
     await drainMicrotasks();

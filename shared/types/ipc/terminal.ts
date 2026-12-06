@@ -288,6 +288,8 @@ export interface BackendTerminalInfo {
   launchAgentId?: AgentId;
   title?: string;
   titleMode?: PanelTitleMode;
+  /** The agent's last observed title, which the host holds (#18369). */
+  lastObservedTitle?: string;
   cwd: string;
   /**
    * The grid the surviving PTY is actually on, as of this response (#11718).
@@ -370,6 +372,8 @@ export interface TerminalReconnectResult {
   launchAgentId?: AgentId;
   title?: string;
   titleMode?: PanelTitleMode;
+  /** See {@link BackendTerminalInfo.lastObservedTitle}. */
+  lastObservedTitle?: string;
   cwd?: string;
   /** Live PTY grid — see {@link BackendTerminalInfo.ptyCols}. */
   ptyCols?: number;

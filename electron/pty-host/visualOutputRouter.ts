@@ -19,7 +19,7 @@ import {
   MAX_PACKET_PAYLOAD,
   type BackpressureManager,
 } from "./backpressure.js";
-import { isTerminalAgentLive } from "../services/pty/agentLiveness.js";
+import { isTerminalAgentLive, rendererBlocksDisplayModes } from "../services/pty/agentLiveness.js";
 import { isProjectShownNowhere } from "./cachedViewDelivery.js";
 import type { IpcQueueManager } from "./ipcQueue.js";
 import type { PtyPauseCoordinator } from "./PtyPauseCoordinator.js";
@@ -622,13 +622,16 @@ export function createVisualOutputRouter(deps: VisualOutputRouterDeps): VisualOu
     // view is live again. The plain rollback keeps the skip to a frozen
     // audience, which drains none of it until it thaws and then parses all of
     // it inside the warm paint gate (#17038); the agents' rollback keeps their
-    // copies on the hidden budget either way.
+    // copies on the hidden budget either way. So does an agent whose views drop
+    // display modes the mirror keeps, since a repaint would not match them.
     const skipCachedCopy =
       sendIpcFallback &&
       onlyCachedViews &&
       terminalInfo !== undefined &&
       (isTerminalAgentLive(terminalInfo)
-        ? skipAgentCachedViewCopies && cachedViewProjects.has(termProjectId as string)
+        ? skipAgentCachedViewCopies &&
+          !rendererBlocksDisplayModes(terminalInfo) &&
+          cachedViewProjects.has(termProjectId as string)
         : (skipPlainCachedViewCopies && cachedViewProjects.has(termProjectId as string)) ||
           (isHiddenFallback && frozenViewProjects.has(termProjectId as string)));
 

@@ -563,6 +563,7 @@ export function registerTerminalSnapshotHandlers(deps: HandlerDependencies): () 
         launchAgentId: terminal.launchAgentId,
         title: terminal.title,
         titleMode: terminal.titleMode,
+        lastObservedTitle: terminal.lastObservedTitle,
         cwd: terminal.cwd,
         // Same contract as getForProject: the fallback restore path rebuilds
         // its xterm on the live PTY grid rather than the 80×24 default.

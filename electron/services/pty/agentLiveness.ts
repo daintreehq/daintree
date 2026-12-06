@@ -1,3 +1,4 @@
+import { getAgentConfig } from "../../../shared/config/agentRegistry.js";
 import type { TerminalPublicState } from "./types.js";
 
 /**
@@ -11,4 +12,21 @@ export function isTerminalAgentLive(
   if (t.detectedAgentId !== undefined) return true;
   if (t.agentState === "exited" || t.isExited) return false;
   return t.launchAgentId !== undefined;
+}
+
+/**
+ * True when a view's xterm drops display modes this agent sets that the host
+ * mirror keeps: the alternate screen or mouse reporting
+ * (`TerminalParserHandler`). A repaint from the mirror would then not be the
+ * screen the view shows, so such an agent's cached views keep receiving its
+ * output. Built-in config only, as the renderer reads it; launch affinity counts
+ * as well as detection, so the renderer's later promotion is covered too.
+ */
+export function rendererBlocksDisplayModes(
+  t: Pick<TerminalPublicState, "detectedAgentId" | "launchAgentId">
+): boolean {
+  const agentId = t.detectedAgentId ?? t.launchAgentId;
+  if (agentId === undefined) return false;
+  const capabilities = getAgentConfig(agentId)?.capabilities;
+  return capabilities?.blockAltScreen === true || capabilities?.blockMouseReporting === true;
 }

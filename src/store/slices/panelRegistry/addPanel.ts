@@ -380,6 +380,7 @@ export const createAddPanelActions = (set: Set, get: Get): Pick<PanelRegistrySli
       // stamping `undefined`, which would read as an explicit "default".
       ...(options.titleMode && { titleMode: options.titleMode }),
       ...(options.displayEmoji && { displayEmoji: options.displayEmoji }),
+      ...(options.lastObservedTitle && { lastObservedTitle: options.lastObservedTitle }),
       worktreeId: options.worktreeId,
       cwd: options.cwd ?? "",
       cols: constructionDims?.cols ?? 80,

@@ -325,6 +325,8 @@ interface BackendTerminalData {
   launchAgentId?: string;
   title?: string;
   titleMode?: PanelTitleMode;
+  /** The host observes an agent's titles (#18369); a pane rebuilt here starts with its label. */
+  lastObservedTitle?: string;
   cwd: string;
   agentState?: AgentState;
   waitingReason?: WaitingReason;
@@ -356,6 +358,7 @@ interface ReconnectedTerminalData {
   launchAgentId?: string;
   title?: string;
   titleMode?: PanelTitleMode;
+  lastObservedTitle?: string;
   cwd?: string;
   agentState?: AgentState;
   waitingReason?: WaitingReason;
@@ -492,6 +495,9 @@ export function buildArgsForBackendTerminal(
     title: saved.title ?? backendTerminal.title,
     titleMode: saved.titleMode ?? backendTerminal.titleMode,
     ...(saved.displayEmoji && { displayEmoji: saved.displayEmoji }),
+    ...(backendTerminal.lastObservedTitle && {
+      lastObservedTitle: backendTerminal.lastObservedTitle,
+    }),
     cwd,
     worktreeId: saved.worktreeId,
     location,
@@ -597,6 +603,9 @@ export function buildArgsForReconnectedFallback(
     title: saved.title ?? reconnectedTerminal.title,
     titleMode: saved.titleMode ?? reconnectedTerminal.titleMode,
     ...(saved.displayEmoji && { displayEmoji: saved.displayEmoji }),
+    ...(reconnectedTerminal.lastObservedTitle && {
+      lastObservedTitle: reconnectedTerminal.lastObservedTitle,
+    }),
     cwd,
     worktreeId: saved.worktreeId,
     location,

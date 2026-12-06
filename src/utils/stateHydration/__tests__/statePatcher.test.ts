@@ -185,6 +185,27 @@ describe("buildArgsForBackendTerminal", () => {
     expect(result.location).toBe("grid");
   });
 
+  it("hands a rebuilt pane the label the host observed, and nothing when it has none (#18369)", () => {
+    const saved = { id: "t1", location: "grid" };
+    expect(
+      buildArgsForBackendTerminal(
+        { id: "t1", cwd: "/p", lastObservedTitle: "Fix the login flow" },
+        saved,
+        "/p"
+      ).lastObservedTitle
+    ).toBe("Fix the login flow");
+    expect(
+      "lastObservedTitle" in buildArgsForBackendTerminal({ id: "t1", cwd: "/p" }, saved, "/p")
+    ).toBe(false);
+    expect(
+      buildArgsForReconnectedFallback(
+        { id: "t1", cwd: "/p", lastObservedTitle: "Fix the login flow" },
+        saved,
+        "/p"
+      ).lastObservedTitle
+    ).toBe("Fix the login flow");
+  });
+
   it("falls back to projectRoot when backend cwd is empty", () => {
     const result = buildArgsForBackendTerminal(
       { id: "t1", cwd: "", title: "Test" },
