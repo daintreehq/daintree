@@ -4059,6 +4059,98 @@ describe("HelpSessionService", () => {
         expect(backing.get(slotKey("proj-1", 0))?.agentSessionId).toBe("claude-conv-2");
       });
 
+      describe("a resume keeps its pointer's date until its run is seen working (#18358)", () => {
+        const lane = slotKey("proj-1", 0);
+        const OLD = 1_000;
+
+        /** A lane keeping conv-1 from long ago, nothing running in it. */
+        async function keptFromLongAgo() {
+          const first = await launchLane("term-old", "conv-1");
+          await service.revokeSession(first.sessionId);
+          backing.set(lane, { ...backing.get(lane)!, capturedAt: OLD });
+          return structuredClone(backing.get(lane));
+        }
+
+        it("leaves the entry exactly as it was when the resumed run never shows working", async () => {
+          const before = await keptFromLongAgo();
+
+          const resumed = await launchLane("term-resume", "conv-1");
+          expect(backing.get(lane)).toEqual(before);
+          // Its CLI refused the conversation and the launcher gave up.
+          await service.revokeSession(resumed.sessionId);
+
+          expect(backing.get(lane)).toEqual(before);
+        });
+
+        it("keeps the date through a capture of a run nothing has seen working", async () => {
+          const before = await keptFromLongAgo();
+          const resumed = await launchLane("term-resume", "conv-1");
+
+          await service.revokeSession(resumed.sessionId, { captureHibernation: true });
+
+          expect(backing.get(lane)?.capturedAt).toBe(OLD);
+          expect(backing.get(lane)?.agentSessionId).toBe(before?.agentSessionId);
+        });
+
+        it("dates the pointer once the launcher confirms the run, and only once", async () => {
+          await keptFromLongAgo();
+          const resumed = await launchLane("term-resume", "conv-1");
+
+          await service.confirmLaneResume(resumed.sessionId);
+          const dated = backing.get(lane)?.capturedAt ?? 0;
+          expect(dated).toBeGreaterThan(OLD);
+          backing.set(lane, { ...backing.get(lane)!, capturedAt: OLD });
+          await service.confirmLaneResume(resumed.sessionId);
+
+          expect(backing.get(lane)?.capturedAt).toBe(OLD);
+        });
+
+        it("dates the pointer when input reaches the resumed agent, and not on its own output", async () => {
+          const pty = new EventEmitter();
+          service.watchStandingRuns(pty as never);
+          await keptFromLongAgo();
+          await launchLane("term-resume", "conv-1");
+          const change = (trigger: "output" | "input") =>
+            events.emit("agent:state-changed", {
+              terminalId: "term-resume",
+              timestamp: Date.now(),
+              state: "working",
+              previousState: "idle",
+              trigger,
+              confidence: 1,
+            });
+
+          change("output");
+          await Promise.resolve();
+          expect(backing.get(lane)?.capturedAt).toBe(OLD);
+          change("input");
+          await Promise.resolve();
+
+          expect(backing.get(lane)?.capturedAt).toBeGreaterThan(OLD);
+        });
+
+        it("dates a launch of any other conversation at once, as before", async () => {
+          await keptFromLongAgo();
+
+          await launchLane("term-other", "conv-2");
+
+          expect(backing.get(lane)?.capturedAt).toBeGreaterThan(OLD);
+        });
+
+        it("dates a fresh start in the same conversation's place at once", async () => {
+          await keptFromLongAgo();
+          const restarted = await service.provisionSession(provisionInput());
+          if (!restarted) throw new Error("expected provision");
+          expect(service.markTerminalForToken(restarted.token, "term-fresh")).toBe(true);
+
+          await service.recordLaneLaunchForToken(restarted.token, "conv-1", {
+            freshConversation: true,
+          });
+
+          expect(backing.get(lane)?.capturedAt).toBeGreaterThan(OLD);
+        });
+      });
+
       describe("conversation ownership (#17919)", () => {
         // Provisioning wires conversation ownership to the MCP server's ledger.
         const listener = {

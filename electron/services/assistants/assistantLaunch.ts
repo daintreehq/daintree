@@ -213,6 +213,8 @@ export interface AssistantLaunchDeps {
   ): Promise<boolean>;
   /** Whether the session is still the one running in its lane. */
   isRunning(projectId: string, slot: number, sessionId: string): boolean;
+  /** A resumed run reached its prompt: its lane's pointer may take today's date (#18358). */
+  confirmResume?(sessionId: string): Promise<void>;
   /** The PTY's screen, as its pty-host serializes it. */
   serializedState(
     terminalId: string,
@@ -389,6 +391,7 @@ export async function startAssistantWithoutView(
     sleep,
   });
   if (ready === "consent-withdrawn" || !stillOurs()) return refused("launch-failed");
+  if (resume && ready === "ready") await deps.confirmResume?.(sessionId).catch(() => {});
   return {
     status: "started",
     sessionId,
@@ -498,6 +501,7 @@ export async function liveAssistantLaunchDeps(): Promise<AssistantLaunchDeps> {
       spawnAndConfirm(getPtyClient(), () => spawnHostAssistantLive(project, spec), spec.terminalId),
     isRunning: (projectId, slot, sessionId) =>
       helpSessionService.getRunningLaneSession(projectId, slot)?.sessionId === sessionId,
+    confirmResume: (sessionId) => helpSessionService.confirmLaneResume(sessionId),
     serializedState: (terminalId, options) =>
       getPtyClient()?.getSerializedStateAsync(terminalId, options) ?? Promise.resolve(null),
     write: (terminalId, data) => getPtyClient()?.write(terminalId, data),

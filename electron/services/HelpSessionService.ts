@@ -454,6 +454,13 @@ interface HelpSessionRecord {
    */
   switchStaged?: true;
   /**
+   * Its spawn reopened the conversation the lane's pointer already names, and
+   * nothing has shown that run working yet (#18358). Until something does, the
+   * pointer keeps the date it had, so a resume that fails never buys the
+   * conversation another stretch before it expires.
+   */
+  resumeUnconfirmed?: true;
+  /**
    * Renderer `ActionContext` snapshot bound at provision time. Returned by
    * `getActionContextForToken` so the MCP handshake can pin every tool call
    * to the worktree/terminal the user had focused when they launched the
@@ -1840,7 +1847,7 @@ export class HelpSessionService {
             agentId: record.agentId,
             agentSessionId: record.agentSessionId ?? "",
             cwd: record.sessionPath,
-            capturedAt: Date.now(),
+            capturedAt: this.captureDateFor(record, slotKey),
             panelWasOpen: panelOpenAtCapture,
             ...ownershipOf(record),
           })
@@ -2163,6 +2170,20 @@ export class HelpSessionService {
     // A spawn that ran something other than the switch asked for is an
     // ordinary launch from here on.
     delete record.switchingTo;
+    // Read before the launch touches the lane: a reopen of exactly what the
+    // pointer names keeps its date until the run is seen working (#18358).
+    const kept = this.pendingHibernationStore.get(slotKey);
+    const heldCapturedAt =
+      kept !== null &&
+      options?.freshConversation === undefined &&
+      options?.forkedConversation === undefined &&
+      agentSessionId !== undefined &&
+      agentSessionId !== "" &&
+      kept.agentId === record.agentId &&
+      kept.agentSessionId === agentSessionId &&
+      kept.cwd === record.sessionPath
+        ? kept.capturedAt
+        : undefined;
     // A fork runs a conversation its id names nothing of: what it launches is
     // its bearer's alone, and the one it forked from stays the lane's previous.
     const conversationOwnershipId =
@@ -2179,7 +2200,7 @@ export class HelpSessionService {
       slotKey,
       agentSessionId ?? "",
       conversationOwnershipId,
-      options
+      heldCapturedAt !== undefined ? { ...options, heldCapturedAt } : options
     );
   }
 
@@ -2192,12 +2213,14 @@ export class HelpSessionService {
     slotKey: string,
     agentSessionId: string,
     conversationOwnershipId: string | undefined,
-    options?: { forkedConversation?: true; spawnRefused?: true }
+    options?: { forkedConversation?: true; spawnRefused?: true; heldCapturedAt?: number }
   ): Promise<void> {
     const store = this.pendingHibernationStore;
     if (!store) return Promise.resolve();
     record.agentSessionId = agentSessionId || undefined;
     record.conversationOwnershipId = conversationOwnershipId;
+    if (options?.heldCapturedAt !== undefined) record.resumeUnconfirmed = true;
+    else delete record.resumeUnconfirmed;
     this.bumpLaneRevision(slotKey);
     // The launch that held the claim has spent it.
     this.claimsBySlotKey.delete(slotKey);
@@ -2205,7 +2228,7 @@ export class HelpSessionService {
       agentId: record.agentId,
       agentSessionId,
       cwd: record.sessionPath,
-      capturedAt: Date.now(),
+      capturedAt: options?.heldCapturedAt ?? Date.now(),
       ...(conversationOwnershipId !== undefined ? { conversationOwnershipId } : {}),
     };
     // The lane's run (#18177): none for a spawn the PTY client refused, which
@@ -2250,6 +2273,43 @@ export class HelpSessionService {
       switchingTo.agentSessionId,
       this.laneConversationTakingWork(slotKey, record.agentId, switchingTo)
     );
+  }
+
+  /**
+   * A resumed run was seen working (#18358): the viewless launcher found it at
+   * its prompt, or input reached its agent. Its pointer takes today's date,
+   * while it still names the conversation the run reopened. Once per run.
+   */
+  confirmLaneResume(sessionId: string): Promise<void> {
+    const record = this.sessionsById.get(sessionId);
+    const store = this.pendingHibernationStore;
+    if (!record || record.revoked || record.resumeUnconfirmed !== true) return Promise.resolve();
+    delete record.resumeUnconfirmed;
+    const slotKey = assistantSlotKey(record.projectId, record.slot);
+    const entry = store?.get(slotKey);
+    if (
+      !store ||
+      !entry ||
+      entry.agentId !== record.agentId ||
+      entry.agentSessionId !== record.agentSessionId ||
+      entry.cwd !== record.sessionPath
+    ) {
+      return Promise.resolve();
+    }
+    return store.set(slotKey, { ...entry, capturedAt: Date.now() });
+  }
+
+  /**
+   * The date a capture placeholder carries: the pointer's own while the run is
+   * a resume nothing has seen working (#18358), else now.
+   */
+  private captureDateFor(record: HelpSessionRecord, slotKey: string): number {
+    const entry = this.pendingHibernationStore?.get(slotKey);
+    return record.resumeUnconfirmed === true &&
+      entry?.agentId === record.agentId &&
+      entry.agentSessionId === (record.agentSessionId ?? "")
+      ? entry.capturedAt
+      : Date.now();
   }
 
   /** Whether a capture of the lane's run is still on its way to its pointer (#18169). */
@@ -2572,15 +2632,33 @@ export class HelpSessionService {
     const offAgentExit = events.on("agent:exited", ({ terminalId, exitKind }) => {
       if (exitKind === "subcommand") this.noteStandingRunEnded(terminalId);
     });
+    // Input reaching a resumed agent shows its conversation in use (#18358).
+    const offAgentInput = events.on("agent:state-changed", (change) => {
+      if (change.state !== "working" || change.trigger !== "input") return;
+      if (change.terminalClosing === true || !change.terminalId) return;
+      this.noteLaneInput(change.terminalId);
+    });
     this.standingRunsPty = pty;
     this.unwatchStandingRuns = () => {
       pty.off("exit", onExit);
       pty.off("spawn-result", onSpawnResult);
       pty.off("incarnation-lost", onIncarnationLost);
       offAgentExit();
+      offAgentInput();
       this.standingRunsPty = null;
       this.unwatchStandingRuns = null;
     };
+  }
+
+  /** Input reached the agent in `terminalId`: a resumed run bound to it is confirmed (#18358). */
+  noteLaneInput(terminalId: string): void {
+    for (const [sessionId, bound] of this.terminalBySessionId) {
+      if (bound !== terminalId) continue;
+      if (this.sessionsById.get(sessionId)?.resumeUnconfirmed !== true) continue;
+      void this.confirmLaneResume(sessionId).catch((err) => {
+        console.warn("[HelpSessionService] Dating a resumed lane's pointer failed:", err);
+      });
+    }
   }
 
   /**
