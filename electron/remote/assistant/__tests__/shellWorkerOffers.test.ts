@@ -10,6 +10,7 @@ import type {
   WorkerResultPayload,
 } from "../linkMethods.js";
 import {
+  MAX_HOST_OFFERS_QUEUED,
   ShellWorkerOffers,
   WORKER_ENROLL_RECHECK_MS,
   WORKER_GRANT_MS,
@@ -196,6 +197,7 @@ describe("ShellWorkerOffers (#18343)", () => {
   it("refuses a line for a coordinator that isn't the one running here, or with control off", () => {
     for (const other of [
       { ...COORDINATOR, launchGeneration: 3 },
+      { ...COORDINATOR, launchGeneration: 5 },
       { ...COORDINATOR, helpSessionId: "g-2" },
       { ...COORDINATOR, terminalId: "pane-h" },
     ]) {
@@ -312,6 +314,17 @@ describe("ShellWorkerOffers (#18343)", () => {
     // The process stood still past the grant: its timer hasn't run.
     vi.setSystemTime(Date.now() + WORKER_GRANT_MS);
     expect(wake!.beforeType()).toBe(false);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(results).toEqual([{ offerId: "ww-1", outcome: "unavailable" }]);
+  });
+
+  it("leaves room on the coordinator's line whatever one host offers", () => {
+    for (let n = 0; n <= MAX_HOST_OFFERS_QUEUED; n++) {
+      const answer = offers.receiveOffer(HOST, offer({ offerId: `ww-${n}` }));
+      expect(answer).toEqual({ queued: n < MAX_HOST_OFFERS_QUEUED });
+    }
+    // Another host's line still goes on.
+    expect(offers.receiveOffer("lab", offer())).toEqual({ queued: true });
   });
 
   it("lets no line it queued be typed once it is gone", async () => {
@@ -319,9 +332,12 @@ describe("ShellWorkerOffers (#18343)", () => {
     const [wake] = queued;
     attempt(wake!);
     await vi.advanceTimersByTimeAsync(0);
+    offers.receiveOffer(HOST, offer({ offerId: "ww-2" }));
     offers.dispose();
-    expect(attempt(wake!).kind).toBe("unavailable");
-    expect(wake!.beforeType()).toBe(false);
+    for (const queuedWake of queued) {
+      expect(attempt(queuedWake).kind).toBe("unavailable");
+      expect(queuedWake.beforeType()).toBe(false);
+    }
   });
 
   it("revokes only the host's own offer of that id", () => {

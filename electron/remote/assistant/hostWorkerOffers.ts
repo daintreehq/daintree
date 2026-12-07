@@ -197,8 +197,9 @@ export class HostWorkerOffers {
     }
     this.offs.push(
       deps.server.onSessionExpired(({ sessionId }) => {
-        for (const [senderId, enrollment] of this.enrollments) {
-          if (enrollment.linkSessionId === sessionId) this.enrollments.delete(senderId);
+        // Withdrawn, its revision kept against one arriving late on another link.
+        for (const enrollment of this.enrollments.values()) {
+          if (enrollment.linkSessionId === sessionId) enrollment.coordinator = null;
         }
         this.changed();
       })
@@ -400,9 +401,11 @@ export class HostWorkerOffers {
       reserved = offer.wake.beforeType();
     } catch (error) {
       logger.warn("Reserving an offered line failed", { error });
-      this.offers.delete(offer.id);
-      reportTo(offer.wake, { kind: "unavailable", reason: "reserve-failed" });
-      this.schedule();
+      if (this.offers.get(offer.id) === offer) {
+        this.offers.delete(offer.id);
+        reportTo(offer.wake, { kind: "unavailable", reason: "reserve-failed" });
+        this.schedule();
+      }
       return { status: "withdrawn" };
     }
     if (this.offers.get(offer.id) !== offer) return { status: "withdrawn" };
@@ -467,9 +470,11 @@ export class HostWorkerOffers {
         reserved = offer.wake.beforeType();
       } catch (error) {
         logger.warn("Reserving a told line failed", { error });
-        this.offers.delete(offer.id);
-        reportTo(offer.wake, { kind: "unavailable", reason: "reserve-failed" });
-        this.schedule();
+        if (this.offers.get(offer.id) === offer) {
+          this.offers.delete(offer.id);
+          reportTo(offer.wake, { kind: "unavailable", reason: "reserve-failed" });
+          this.schedule();
+        }
         return;
       }
     }

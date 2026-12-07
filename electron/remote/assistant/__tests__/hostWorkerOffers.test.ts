@@ -117,6 +117,7 @@ describe("HostWorkerOffers (#18343)", () => {
     return link;
   };
   let sessionListener: ((ctx: MetricsSessionContext) => void) | null;
+  let expiredListener: ((info: { sessionId: string }) => void) | null;
 
   const enroll = (
     link: FakeLink,
@@ -162,6 +163,7 @@ describe("HostWorkerOffers (#18343)", () => {
     localLines = [];
     listener = null;
     sessionListener = null;
+    expiredListener = null;
     ids = 0;
     offers = new HostWorkerOffers({
       server: {
@@ -172,7 +174,10 @@ describe("HostWorkerOffers (#18343)", () => {
           sessionListener = next;
           return () => {};
         },
-        onSessionExpired: () => () => {},
+        onSessionExpired: (next) => {
+          expiredListener = next;
+          return () => {};
+        },
       },
       senders: () => ({
         senderOf: (session) => senders.get(session),
@@ -271,6 +276,9 @@ describe("HostWorkerOffers (#18343)", () => {
     expect(claim(b, offer!.offerId, 2)).toEqual({ status: "withdrawn" });
     // Nor does its word on the line count.
     result(b, offer!.offerId, "unused", 1);
+    result(b, offer!.offerId, "stopped");
+    result(b, offer!.offerId, "delivered");
+    expect(claim(a, offer!.offerId, 1).status).toBe("granted");
     startLane();
     await vi.advanceTimersByTimeAsync(WORKER_OFFER_RECHECK_MS + 1);
     expect(localLines).toEqual([]);
@@ -536,6 +544,18 @@ describe("HostWorkerOffers (#18343)", () => {
       // A new run of that Shell counts from its own first enrollment.
       enroll(again, 1, { ...COORDINATOR, launchGeneration: 9 }, "run-2");
       expect(offers.receiverFor("proj-1")!.launchGeneration).toBe(9);
+    });
+
+    it("forgets a Shell whose link expired, but not how far its enrollments got", () => {
+      const a = connect("link-a", "shell-a");
+      enroll(a, 3);
+      expiredListener?.({ sessionId: "link-a" });
+      expect(offers.receiverFor("proj-1")).toBeNull();
+      const b = connect("link-b", "shell-a");
+      enroll(b, 2);
+      expect(offers.receiverFor("proj-1")).toBeNull();
+      enroll(b, 4);
+      expect(offers.receiverFor("proj-1")?.shell?.senderId).toBe("shell-a");
     });
 
     it("hears nothing from a session that proved no sender", async () => {

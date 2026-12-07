@@ -35,6 +35,12 @@ export const WORKER_GRANT_MS = 15_000;
 /** Tries at telling a host what became of its line, a few seconds apart. */
 const RESULT_TRIES = 3;
 const RESULT_RETRY_MS = 5_000;
+/**
+ * Lines one host may have waiting on the coordinator's notice line: a
+ * quarter of it, so its own lines and the person's answers always find room.
+ * Past it an offer is refused, and its waits are retried as a full line's are.
+ */
+export const MAX_HOST_OFFERS_QUEUED = 8;
 /** How often each host is told again which run coordinates here, if that changed unseen. */
 export const WORKER_ENROLL_RECHECK_MS = 30_000;
 
@@ -187,6 +193,9 @@ export class ShellWorkerOffers implements WorkerOfferReceiver {
     }
     const key = `${hostId}\u0000${payload.offerId}`;
     if (this.offers.has(key)) return { queued: true };
+    let queuedFromHost = 0;
+    for (const queued of this.offers.values()) if (queued.hostId === hostId) queuedFromHost++;
+    if (queuedFromHost >= MAX_HOST_OFFERS_QUEUED) return { queued: false };
     const wake: LaneWake = {
       id: `ho-${payload.offerId}`,
       kind: "worker-wait",
