@@ -1,0 +1,260 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { LaneWake, NotifyTerminalInfo } from "../../../services/mcp-server/terminalNotify.js";
+import { formatWorkerWaitLine } from "../../../services/mcp-server/noticeFormat.js";
+import type { OpenRun } from "../HostCallRuntime.js";
+import type {
+  WorkerClaimAnswer,
+  WorkerClaimPayload,
+  WorkerCoordinator,
+  WorkerOfferPayload,
+  WorkerResultPayload,
+} from "../linkMethods.js";
+import { ShellWorkerOffers, WORKER_GRANT_MS } from "../shellWorkerOffers.js";
+
+const HOST = "studio";
+const RUN: OpenRun = {
+  projectId: "__global__",
+  slot: 0,
+  sessionId: "g-1",
+  terminalId: "pane-g",
+  launchGeneration: 4,
+};
+const COORDINATOR: WorkerCoordinator = {
+  helpSessionId: "g-1",
+  terminalId: "pane-g",
+  launchGeneration: 4,
+};
+/** The coordinator's pane at its prompt, as a delivery attempt reads it. */
+const AT_PROMPT: NotifyTerminalInfo = {
+  detectedAgentId: "claude",
+  agentState: "waiting",
+  waitingReason: "prompt",
+  lastStateChange: 1_000,
+  hasPty: true,
+};
+
+function offer(overrides: Partial<WorkerOfferPayload> = {}): WorkerOfferPayload {
+  return {
+    offerId: "ww-1",
+    coordinator: COORDINATOR,
+    signal: "wait",
+    agents: [
+      {
+        projectId: "proj-1",
+        worktreeId: null,
+        terminalId: "w1",
+        incarnation: 3,
+        agentIncarnation: 0,
+        waitingReason: "approval",
+        seenAt: 9_000,
+        since: 9_000,
+      },
+    ],
+    ...overrides,
+  };
+}
+
+describe("ShellWorkerOffers (#18343)", () => {
+  let coordinator: OpenRun | null;
+  let control: boolean;
+  let watches: Map<string, "told" | "pending">;
+  let stopped: boolean;
+  let queued: LaneWake[];
+  let claims: WorkerClaimPayload[];
+  let claimAnswer: (payload: WorkerClaimPayload) => Promise<WorkerClaimAnswer>;
+  let results: WorkerResultPayload[];
+  let enrolled: Array<{ hostId: string; coordinator: WorkerCoordinator | null }>;
+  let offers: ShellWorkerOffers;
+
+  const granted = (payload: WorkerClaimPayload): Promise<WorkerClaimAnswer> =>
+    Promise.resolve({ status: "granted", claim: payload.claim, agents: offer().agents });
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.setSystemTime(50_000);
+    coordinator = RUN;
+    control = true;
+    watches = new Map();
+    stopped = false;
+    queued = [];
+    claims = [];
+    claimAnswer = granted;
+    results = [];
+    enrolled = [];
+    offers = new ShellWorkerOffers({
+      coordinator: () => coordinator,
+      hosts: () => [HOST],
+      controlEnabled: () => control,
+      hostName: () => "studio-01",
+      watchCovers: (_run, _hostId, terminalId) => watches.get(terminalId) ?? null,
+      stoppedSince: () => stopped,
+      queueNotice: (_lane, wake) => queued.push(wake),
+      link: () => ({
+        enrollWorkers: async (hostId, next) => {
+          enrolled.push({ hostId, coordinator: next });
+        },
+        claimWorkerOffer: async (_hostId, payload) => {
+          claims.push(payload);
+          return claimAnswer(payload);
+        },
+        reportWorkerOffer: async (_hostId, payload) => {
+          results.push(payload);
+        },
+      }),
+    });
+  });
+
+  afterEach(() => {
+    offers.dispose();
+    vi.useRealTimers();
+  });
+
+  /** The coordinator's notice line finding its prompt free, as its writer does. */
+  const attempt = (wake: LaneWake) => wake.recheck(AT_PROMPT);
+
+  it("never types an offered line without the host's grant", async () => {
+    expect(offers.receiveOffer(HOST, offer())).toEqual({ queued: true });
+    const [wake] = queued;
+    expect(wake!.recheck()).toEqual({ kind: "held", reason: "host-grant" });
+    expect(wake!.beforeType()).toBe(false);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(results).toEqual([{ offerId: "ww-1", outcome: "unavailable" }]);
+  });
+
+  it("claims when the prompt is free, then types the granted rows and says so", async () => {
+    offers.receiveOffer(HOST, offer());
+    const [wake] = queued;
+    // Between attempts it only waits.
+    expect(wake!.recheck()).toEqual({ kind: "held", reason: "host-grant" });
+    expect(claims).toEqual([]);
+    expect(attempt(wake!).kind).toBe("held");
+    expect(claims).toEqual([{ offerId: "ww-1", claim: 1 }]);
+    // One claim at a time.
+    attempt(wake!);
+    expect(claims).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(0);
+
+    expect(attempt(wake!)).toEqual({ kind: "ready" });
+    expect(wake!.workerWaits).toMatchObject({
+      global: true,
+      hostName: "studio-01",
+      agents: [{ hostId: HOST, terminalId: "w1", waitingReason: "approval" }],
+    });
+    const line = formatWorkerWaitLine(
+      wake!.workerWaits!.agents,
+      wake!.workerWaits!.global,
+      wake!.workerWaits!.signal,
+      wake!.workerWaits!.hostName
+    );
+    expect(line).toContain('on host "studio-01"');
+    expect(line).toContain("host.status on that host");
+    expect(wake!.beforeType()).toBe(true);
+    wake!.report({ kind: "delivered" });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(results).toEqual([{ offerId: "ww-1", outcome: "delivered" }]);
+  });
+
+  it("gives a lapsed grant back, and claims again under the next number", async () => {
+    offers.receiveOffer(HOST, offer());
+    const [wake] = queued;
+    attempt(wake!);
+    await vi.advanceTimersByTimeAsync(0);
+    await vi.advanceTimersByTimeAsync(WORKER_GRANT_MS);
+    expect(results).toEqual([{ offerId: "ww-1", outcome: "unused", claim: 1 }]);
+    expect(attempt(wake!).kind).toBe("held");
+    expect(claims.map((claim) => claim.claim)).toEqual([1, 2]);
+  });
+
+  it("lets a line the host withdrew go untyped and unreported", async () => {
+    claimAnswer = async () => ({ status: "withdrawn" });
+    offers.receiveOffer(HOST, offer());
+    const [wake] = queued;
+    attempt(wake!);
+    await vi.advanceTimersByTimeAsync(0);
+    const check = attempt(wake!);
+    expect(check.kind).toBe("unavailable");
+    wake!.report(check as Extract<typeof check, { kind: "unavailable" }>);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(results).toEqual([]);
+  });
+
+  it("drops a revoked line without a word back", async () => {
+    offers.receiveOffer(HOST, offer());
+    const [wake] = queued;
+    offers.receiveRevoke(HOST, { offerIds: ["ww-1"] });
+    expect(attempt(wake!)).toEqual({ kind: "unavailable", reason: "withdrawn" });
+    wake!.report({ kind: "unavailable", reason: "withdrawn" });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(results).toEqual([]);
+    expect(claims).toEqual([]);
+  });
+
+  it("refuses a line for a coordinator that isn't the one running here, or with control off", () => {
+    expect(
+      offers.receiveOffer(HOST, offer({ coordinator: { ...COORDINATOR, launchGeneration: 3 } }))
+    ).toEqual({ queued: false });
+    control = false;
+    expect(offers.receiveOffer(HOST, offer())).toEqual({ queued: false });
+    coordinator = null;
+    control = true;
+    expect(offers.receiveOffer(HOST, offer())).toEqual({ queued: false });
+    expect(queued).toEqual([]);
+  });
+
+  it("ends a line whose coordinator relaunched, telling the host it went untyped", async () => {
+    offers.receiveOffer(HOST, offer());
+    const [wake] = queued;
+    coordinator = { ...RUN, launchGeneration: 5 };
+    expect(attempt(wake!)).toEqual({ kind: "unavailable", reason: "relaunched" });
+    wake!.report({ kind: "unavailable", reason: "relaunched" });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(results).toEqual([{ offerId: "ww-1", outcome: "unavailable" }]);
+  });
+
+  it("tells the host when the coordinator's own watch already told every row", async () => {
+    offers.receiveOffer(HOST, offer());
+    const [wake] = queued;
+    watches.set("w1", "pending");
+    expect(attempt(wake!)).toEqual({ kind: "held", reason: "watch" });
+    watches.set("w1", "told");
+    expect(attempt(wake!)).toEqual({ kind: "unavailable", reason: "covered" });
+    wake!.report({ kind: "unavailable", reason: "covered" });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(results).toEqual([{ offerId: "ww-1", outcome: "covered" }]);
+  });
+
+  it("leaves rows its watch told off a line that still names others", async () => {
+    const two = offer({
+      agents: [offer().agents[0]!, { ...offer().agents[0]!, terminalId: "w2" }],
+    });
+    claimAnswer = async (payload) => ({
+      status: "granted",
+      claim: payload.claim,
+      agents: two.agents,
+    });
+    offers.receiveOffer(HOST, two);
+    const [wake] = queued;
+    watches.set("w1", "told");
+    attempt(wake!);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(attempt(wake!)).toEqual({ kind: "ready" });
+    expect(wake!.workerWaits?.agents.map((agent) => agent.terminalId)).toEqual(["w2"]);
+  });
+
+  it("says the person stopped the coordinator's notices when that ended the line", async () => {
+    offers.receiveOffer(HOST, offer());
+    const [wake] = queued;
+    stopped = true;
+    wake!.report({ kind: "unavailable", reason: "stopped" });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(results).toEqual([{ offerId: "ww-1", outcome: "stopped" }]);
+  });
+
+  it("tells each host which run coordinates, and none with control off", () => {
+    offers.reconcile();
+    expect(enrolled).toEqual([{ hostId: HOST, coordinator: COORDINATOR }]);
+    control = false;
+    offers.reconcile();
+    expect(enrolled.at(-1)).toEqual({ hostId: HOST, coordinator: null });
+  });
+});
