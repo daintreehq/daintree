@@ -53,6 +53,17 @@ vi.mock("@/store/projectStore", () => ({
     selector({ currentProject: projectState.current }),
 }));
 
+const { reportErrorMock, portReadyMock } = vi.hoisted(() => ({
+  reportErrorMock: vi.fn(),
+  portReadyMock: vi.fn(),
+}));
+vi.mock("@/utils/safeFireAndForget", () => ({
+  safeFireAndForget: (p: Promise<unknown>) => {
+    p.catch((e) => reportErrorMock(e));
+  },
+}));
+vi.mock("@/utils/refreshWhenPortReady", () => ({ refreshWhenPortReady: portReadyMock }));
+
 vi.mock("@/components/Plugin/ProjectSurfaceView", () => ({
   useProjectSurface: () => surfaceState.current,
   useSurfaceSwitchedToStock: () => switchedState.current,
@@ -295,6 +306,36 @@ describe("ProjectDialogHost", () => {
 
       expect(refreshMock).toHaveBeenCalledTimes(1);
       expect(onCreated).toHaveBeenCalledWith("wt-new");
+    });
+
+    it.each(["HOST_EXITED", "APP_SHUTDOWN"])(
+      "does not report a refresh rejected with %s, and still hands off the id",
+      async (code) => {
+        reportErrorMock.mockClear();
+        portReadyMock.mockClear();
+        refreshMock.mockImplementationOnce(() =>
+          Promise.reject(new Error(`[BrokerError|${code}] Worktree port not ready`))
+        );
+        const onCreated = vi.fn();
+        render(<ProjectDialogHost />);
+        act(() => useWorktreeSelectionStore.getState().openCreateDialog(null, { onCreated }));
+        fireEvent.click(await screen.findByText("create"));
+
+        await waitFor(() => expect(refreshMock).toHaveBeenCalledTimes(1));
+        await act(async () => {});
+        expect(reportErrorMock).not.toHaveBeenCalled();
+        expect(portReadyMock).toHaveBeenCalledTimes(code === "HOST_EXITED" ? 1 : 0);
+        expect(onCreated).toHaveBeenCalledWith("wt-new");
+      }
+    );
+
+    it("still reports other refresh failures", async () => {
+      reportErrorMock.mockClear();
+      refreshMock.mockImplementationOnce(() => Promise.reject(new Error("boom")));
+      render(<ProjectDialogHost />);
+      act(() => useWorktreeSelectionStore.getState().openCreateDialog());
+      fireEvent.click(await screen.findByText("create"));
+      await waitFor(() => expect(reportErrorMock).toHaveBeenCalledTimes(1));
     });
 
     it("does not mount without a project path, while the other dialogs still open", async () => {
