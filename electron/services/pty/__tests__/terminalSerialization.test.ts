@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
+  serializeForPersistence,
   serializeTerminal,
   serializeTerminalAsync,
   serializeTerminalTail,
@@ -193,6 +194,11 @@ describe("terminalSerialization mouse encoding (#18369)", () => {
       serializeAddon: addon as unknown as TerminalInfo["serializeAddon"],
     });
     expect(serializeTerminal("t1", info)?.data.endsWith("\x1b[?1016h\x1b[2;5r\x1b[4;7H")).toBe(
+      true
+    );
+    expect(serializeTerminalTail("t1", info, 0)?.data.endsWith("\x1b[2;5r\x1b[4;7H")).toBe(true);
+    // A persisted snapshot replays into a new session ahead of the restore banner.
+    expect(serializeForPersistence(info, null, null)?.data.endsWith("\x1b[?1016h\x1b[2;5r")).toBe(
       true
     );
     headless.dispose();

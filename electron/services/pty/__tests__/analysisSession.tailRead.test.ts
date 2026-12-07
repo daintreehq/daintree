@@ -121,6 +121,19 @@ describe("AnalysisSession tail reads", () => {
     expect(tail!.data).toContain("ALT-SCREEN-NEXT");
   });
 
+  it("puts the cursor back after a scroll region for a view, not in what it persists (#18369)", async () => {
+    const session = makeSession();
+    feed(session, "top\r\n\x1b[2;8r\x1b[5;4Hx");
+    const region = "\x1b[2;8r";
+    const cursor = "\x1b[5;5H";
+
+    expect((await session.serialize())?.data.endsWith(region + cursor)).toBe(true);
+    expect((await session.serialize({ tailRows: 0 }))?.data.endsWith(region + cursor)).toBe(true);
+    expect((await session.serializeScreen())?.data.endsWith(region + cursor)).toBe(true);
+    expect((await session.serializeForPersistence())?.data.endsWith(region)).toBe(true);
+    expect((await session.captureFinalSnapshot()).snapshot?.data.endsWith(region)).toBe(true);
+  });
+
   it("returns null when there is nothing to read", async () => {
     const read = async () => null;
     expect(await readTailSnapshot(read, 10)).toBeNull();

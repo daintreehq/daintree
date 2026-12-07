@@ -513,6 +513,17 @@ function stateParity(
     const next = (byTerminal.get(t.terminalId) ?? []).find((s) => s.at >= t.at);
     return next ? next.at - t.at : Number.NaN;
   });
+  // An IDLE token is settled when the agent was recorded working before it and
+  // its next change leaves working.
+  const settled = idle.filter((t) => {
+    const seen = byTerminal.get(t.terminalId) ?? [];
+    const next = seen.find((s) => s.at >= t.at);
+    return (
+      next !== undefined &&
+      next.state !== "working" &&
+      seen.some((s) => s.at < t.at && s.state === "working")
+    );
+  });
   const origin = tokens[0]?.at ?? 0;
   return {
     agents: agentIds.size,
@@ -520,6 +531,8 @@ function stateParity(
     transitionsInWindows: ours.filter((t) => t.at >= windows.from && t.at <= windows.to).length,
     afterIdleMs: latencySummary(afterIdle),
     afterIdleMissing: afterIdle.filter((v) => !Number.isFinite(v)).length,
+    // Agents with at least one settled IDLE token.
+    agentsSettled: new Set(settled.map((t) => t.terminalId)).size,
     // Wall-clock offsets from the first token, so runs line up.
     tokens: tokens.map((t) => ({ ...t, at: t.at - origin })),
     transitions: ours.map((t) => ({ ...t, at: t.at - origin })),
@@ -1380,14 +1393,11 @@ async function runTier(tier: RateTier): Promise<void> {
         slots.slice(1).every((s) => (e.relayBySlot[s.slot] ?? 0) === 0)
       ),
       cachedProducersStreamed: cachedHalves.every(produced),
-      // Every agent was recorded working, and its state changed again after its
-      // IDLE token: without that, the parity record says nothing about either arm.
+      // Every agent was recorded working, then leaving working after its IDLE
+      // token: without that, the parity record says nothing about either arm.
       agentStatesRecorded:
         WORKLOAD === "plain" ||
-        (agentStates.afterIdleMissing === 0 &&
-          Object.keys(agentStates.sequences).every((sequence) =>
-            sequence.split(">").includes("working")
-          )),
+        (agentStates.afterIdleMissing === 0 && agentStates.agentsSettled === agentStates.agents),
       smokeOk: smoke.every((r) => r.ok),
       warmSwitchesWarm: (switches?.samples ?? [])
         .filter((s) => s.kind === "warm")

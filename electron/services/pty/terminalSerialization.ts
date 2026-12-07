@@ -13,12 +13,16 @@ import { withCursorAfterScrollRegion } from "./analysis/snapshotCursor.js";
  * already left, and replaying a snapshot at the wrong width commits real
  * newlines into cell data that no later reflow can undo.
  */
+// A persisted snapshot replays into a new session ahead of the restore banner,
+// so the cursor goes back only in a snapshot a live program carries on from.
 function withGeometry(
   data: string | null,
-  grid: HeadlessTerminalType
+  grid: HeadlessTerminalType,
+  restoreCursor = true
 ): SerializedTerminalSnapshot | null {
   if (data === null) return null;
-  const restored = withCursorAfterScrollRegion(withMouseEncoding(data, grid), grid);
+  const encoded = withMouseEncoding(data, grid);
+  const restored = restoreCursor ? withCursorAfterScrollRegion(encoded, grid) : encoded;
   return { data: restored, cols: grid.cols, rows: grid.rows };
 }
 
@@ -123,7 +127,7 @@ export function serializeForPersistence(
   const endMarker = restoreBannerEnd;
 
   if (!startMarker || !endMarker || startMarker.line < 0 || endMarker.line < 0) {
-    return withGeometry(addon.serialize(), terminal);
+    return withGeometry(addon.serialize(), terminal, false);
   }
 
   try {
@@ -138,9 +142,10 @@ export function serializeForPersistence(
         ? addon.serialize({ range: { start: bannerEnd, end: bufLen - 1 } })
         : "";
 
-    if (beforePart && afterPart) return withGeometry(beforePart + "\r\n" + afterPart, terminal);
-    return withGeometry(beforePart || afterPart || null, terminal);
+    if (beforePart && afterPart)
+      return withGeometry(beforePart + "\r\n" + afterPart, terminal, false);
+    return withGeometry(beforePart || afterPart || null, terminal, false);
   } catch {
-    return withGeometry(addon.serialize(), terminal);
+    return withGeometry(addon.serialize(), terminal, false);
   }
 }

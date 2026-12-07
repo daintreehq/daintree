@@ -520,19 +520,20 @@ export class AnalysisSession {
   }
 
   serializeForPersistence(): Promise<SerializedTerminalSnapshot | null> {
-    return this.drainThen(() => this.withGeometry(this.serializeBannerAware()));
+    return this.drainThen(() => this.withGeometry(this.serializeBannerAware(), false));
   }
 
   captureFinalSnapshot(): Promise<AnalysisFinalSnapshot> {
     return this.drainThen(() => {
       const full = this.serializeFull();
-      const snapshot = this.withGeometry(full);
+      // The program has exited and the snapshot may be persisted as it is.
+      const snapshot = this.withGeometry(full, false);
       if (!this.hasRestoreBanner()) {
         // Without a banner the persistence form is byte-identical to the full
         // serialize; flag it instead of serializing and cloning it twice.
         return { snapshot, persistence: null, persistenceMatchesSnapshot: true };
       }
-      return { snapshot, persistence: this.withGeometry(this.serializeBannerAware()) };
+      return { snapshot, persistence: this.withGeometry(this.serializeBannerAware(), false) };
     });
   }
 
@@ -552,10 +553,16 @@ export class AnalysisSession {
    * home on a later turn without any host-posted resize, so the host's view of
    * the grid can describe a layout this payload was never produced at.
    */
-  private withGeometry(data: string | null): SerializedTerminalSnapshot | null {
+  // A persisted snapshot replays into a new session ahead of the restore
+  // banner, so the cursor goes back only in one a live program carries on from.
+  private withGeometry(
+    data: string | null,
+    restoreCursor = true
+  ): SerializedTerminalSnapshot | null {
     const terminal = this.headlessTerminal;
     if (data === null || !terminal) return null;
-    const restored = withCursorAfterScrollRegion(withMouseEncoding(data, terminal), terminal);
+    const encoded = withMouseEncoding(data, terminal);
+    const restored = restoreCursor ? withCursorAfterScrollRegion(encoded, terminal) : encoded;
     return { data: restored, cols: terminal.cols, rows: terminal.rows };
   }
 
