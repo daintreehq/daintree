@@ -9,7 +9,11 @@ import type {
   WorkerOfferPayload,
   WorkerResultPayload,
 } from "../linkMethods.js";
-import { ShellWorkerOffers, WORKER_GRANT_MS } from "../shellWorkerOffers.js";
+import {
+  ShellWorkerOffers,
+  WORKER_ENROLL_RECHECK_MS,
+  WORKER_GRANT_MS,
+} from "../shellWorkerOffers.js";
 
 const HOST = "studio";
 const RUN: OpenRun = {
@@ -190,9 +194,13 @@ describe("ShellWorkerOffers (#18343)", () => {
   });
 
   it("refuses a line for a coordinator that isn't the one running here, or with control off", () => {
-    expect(
-      offers.receiveOffer(HOST, offer({ coordinator: { ...COORDINATOR, launchGeneration: 3 } }))
-    ).toEqual({ queued: false });
+    for (const other of [
+      { ...COORDINATOR, launchGeneration: 3 },
+      { ...COORDINATOR, helpSessionId: "g-2" },
+      { ...COORDINATOR, terminalId: "pane-h" },
+    ]) {
+      expect(offers.receiveOffer(HOST, offer({ coordinator: other }))).toEqual({ queued: false });
+    }
     control = false;
     expect(offers.receiveOffer(HOST, offer())).toEqual({ queued: false });
     coordinator = null;
@@ -248,6 +256,91 @@ describe("ShellWorkerOffers (#18343)", () => {
     wake!.report({ kind: "unavailable", reason: "stopped" });
     await vi.advanceTimersByTimeAsync(0);
     expect(results).toEqual([{ offerId: "ww-1", outcome: "stopped" }]);
+  });
+
+  it("types only the rows the host granted, not those it offered", async () => {
+    const second = { ...offer().agents[0]!, terminalId: "w2" };
+    claimAnswer = async (payload) => ({
+      status: "granted",
+      claim: payload.claim,
+      agents: [second],
+    });
+    offers.receiveOffer(HOST, offer({ agents: [offer().agents[0]!, second] }));
+    const [wake] = queued;
+    attempt(wake!);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(attempt(wake!)).toEqual({ kind: "ready" });
+    expect(wake!.workerWaits?.agents.map((agent) => agent.terminalId)).toEqual(["w2"]);
+  });
+
+  it("still types under a grant that was slow to arrive", async () => {
+    claimAnswer = (payload) =>
+      new Promise((resolve) =>
+        setTimeout(
+          () => resolve({ status: "granted", claim: payload.claim, agents: offer().agents }),
+          WORKER_GRANT_MS - 1_000
+        )
+      );
+    offers.receiveOffer(HOST, offer());
+    const [wake] = queued;
+    attempt(wake!);
+    await vi.advanceTimersByTimeAsync(WORKER_GRANT_MS - 1_000);
+    // The notice line's next look at a held line, a sweep and a settle later.
+    await vi.advanceTimersByTimeAsync(7_000);
+    expect(attempt(wake!)).toEqual({ kind: "ready" });
+    expect(wake!.beforeType()).toBe(true);
+    expect(results).toEqual([]);
+  });
+
+  it("gives back a claim whose answer was lost, in case the host granted it", async () => {
+    claimAnswer = async () => {
+      throw new Error("link down");
+    };
+    offers.receiveOffer(HOST, offer());
+    const [wake] = queued;
+    attempt(wake!);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(results).toEqual([{ offerId: "ww-1", outcome: "unused", claim: 1 }]);
+  });
+
+  it("never types under a grant that ran out while the line was being readied", async () => {
+    offers.receiveOffer(HOST, offer());
+    const [wake] = queued;
+    attempt(wake!);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(attempt(wake!)).toEqual({ kind: "ready" });
+    // The process stood still past the grant: its timer hasn't run.
+    vi.setSystemTime(Date.now() + WORKER_GRANT_MS);
+    expect(wake!.beforeType()).toBe(false);
+  });
+
+  it("lets no line it queued be typed once it is gone", async () => {
+    offers.receiveOffer(HOST, offer());
+    const [wake] = queued;
+    attempt(wake!);
+    await vi.advanceTimersByTimeAsync(0);
+    offers.dispose();
+    expect(attempt(wake!).kind).toBe("unavailable");
+    expect(wake!.beforeType()).toBe(false);
+  });
+
+  it("revokes only the host's own offer of that id", () => {
+    offers.receiveOffer(HOST, offer());
+    offers.receiveOffer("lab", offer());
+    const [mine, theirs] = queued;
+    offers.receiveRevoke("lab", { offerIds: ["ww-1"] });
+    expect(attempt(mine!).kind).toBe("held");
+    expect(attempt(theirs!).kind).toBe("unavailable");
+  });
+
+  it("tells each host again in a while, for a coordinator that changed unseen", async () => {
+    offers.reconcile();
+    coordinator = { ...RUN, launchGeneration: 5 };
+    await vi.advanceTimersByTimeAsync(WORKER_ENROLL_RECHECK_MS);
+    expect(enrolled.at(-1)).toEqual({
+      hostId: HOST,
+      coordinator: { ...COORDINATOR, launchGeneration: 5 },
+    });
   });
 
   it("tells each host which run coordinates, and none with control off", () => {

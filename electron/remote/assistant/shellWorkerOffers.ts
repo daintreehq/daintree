@@ -11,28 +11,32 @@ import type { WorkerSignalAgent } from "../../services/mcp-server/noticeFormat.j
 import { createLogger } from "../../utils/logger.js";
 import type { OpenRun } from "./HostCallRuntime.js";
 import type { WorkerOfferReceiver } from "./HostControlLinkClient.js";
-import type {
-  WorkerClaimAnswer,
-  WorkerClaimPayload,
-  WorkerCoordinator,
-  WorkerOfferAgent,
-  WorkerOfferAnswer,
-  WorkerOfferPayload,
-  WorkerResultOutcome,
-  WorkerResultPayload,
-  WorkerRevokePayload,
+import {
+  WORKER_GRANT_HOLD_MS,
+  type WorkerClaimAnswer,
+  type WorkerClaimPayload,
+  type WorkerCoordinator,
+  type WorkerOfferAgent,
+  type WorkerOfferAnswer,
+  type WorkerOfferPayload,
+  type WorkerResultOutcome,
+  type WorkerResultPayload,
+  type WorkerRevokePayload,
 } from "./linkMethods.js";
 
 const logger = createLogger("main:ShellWorkerOffers");
 
 /**
- * How long a grant may be typed under, from when its claim was sent: well
- * inside the host's hold on it, and past the notice line's next sweep.
+ * How long a grant may be typed under once it arrives: past the notice
+ * line's next look at a held line, and never past half the host's hold on
+ * it, counted from when the claim was sent.
  */
 export const WORKER_GRANT_MS = 15_000;
 /** Tries at telling a host what became of its line, a few seconds apart. */
 const RESULT_TRIES = 3;
 const RESULT_RETRY_MS = 5_000;
+/** How often each host is told again which run coordinates here, if that changed unseen. */
+export const WORKER_ENROLL_RECHECK_MS = 30_000;
 
 export interface ShellWorkerOffersDeps {
   /** The global Assistant coordinating here now, running; null when none does. */
@@ -63,6 +67,7 @@ export interface ShellWorkerOffersDeps {
   now?: () => number;
   grantMs?: number;
   resultRetryMs?: number;
+  enrollRecheckMs?: number;
 }
 
 interface ShellOffer {
@@ -126,18 +131,29 @@ export class ShellWorkerOffers implements WorkerOfferReceiver {
   private readonly now: () => number;
   private readonly grantMs: number;
   private readonly resultRetryMs: number;
+  /** A run confirmed with no event of its own, or a send that failed, is told on the next pass. */
+  private readonly enrollTimer: ReturnType<typeof setInterval>;
   private disposed = false;
 
   constructor(private readonly deps: ShellWorkerOffersDeps) {
     this.now = deps.now ?? Date.now;
     this.grantMs = deps.grantMs ?? WORKER_GRANT_MS;
     this.resultRetryMs = deps.resultRetryMs ?? RESULT_RETRY_MS;
+    this.enrollTimer = setInterval(
+      () => this.reconcile(),
+      deps.enrollRecheckMs ?? WORKER_ENROLL_RECHECK_MS
+    );
+    this.enrollTimer.unref?.();
   }
 
   dispose(): void {
     this.disposed = true;
+    clearInterval(this.enrollTimer);
+    // Queued lines stay on the notice line until it looks again: none may be typed now.
     for (const offer of this.offers.values()) {
       if (offer.grant !== null) clearTimeout(offer.grant.timer);
+      offer.grant = null;
+      offer.done = true;
     }
     this.offers.clear();
   }
@@ -314,18 +330,22 @@ export class ShellWorkerOffers implements WorkerOfferReceiver {
     try {
       answer = await link.claimWorkerOffer(offer.hostId, { offerId: offer.offerId, claim });
     } catch (error) {
-      // Claimed again on the next free prompt; the host re-grants a claim it never heard answered.
       logger.debug("Couldn't claim a host's worker line", { hostId: offer.hostId, error });
     } finally {
       offer.claiming = false;
     }
-    if (answer === null || this.offers.get(offer.key) !== offer || offer.done) return;
+    if (this.offers.get(offer.key) !== offer || offer.done) return;
+    if (answer === null) {
+      // The host may have granted it with the answer lost: it goes untyped under that claim.
+      this.tell(offer, "unused", claim);
+      return;
+    }
     if (answer.status === "withdrawn") {
       offer.revoked = true;
       return;
     }
     if (answer.claim !== claim) return;
-    const until = sentAt + this.grantMs;
+    const until = Math.min(this.now() + this.grantMs, sentAt + WORKER_GRANT_HOLD_MS / 2);
     if (offer.grant !== null) clearTimeout(offer.grant.timer);
     const timer = setTimeout(
       () => {
@@ -342,7 +362,13 @@ export class ShellWorkerOffers implements WorkerOfferReceiver {
   }
 
   private beforeType(offer: ShellOffer): boolean {
-    if (!offer.armed || offer.grant === null || offer.done || offer.revoked) {
+    if (
+      !offer.armed ||
+      offer.grant === null ||
+      this.now() >= offer.grant.until ||
+      offer.done ||
+      offer.revoked
+    ) {
       // Off the line for good with no report: the host hears it ended untyped.
       this.finish(offer, offer.revoked ? null : "unavailable");
       return false;

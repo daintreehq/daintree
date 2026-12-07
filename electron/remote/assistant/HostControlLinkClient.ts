@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import type { HostId } from "../../../shared/types/remoteHosts.js";
 import { AppError } from "../../utils/errorTypes.js";
 import { senderIdForCredential } from "./hostSenders.js";
@@ -178,6 +179,8 @@ export class HostControlLinkClient {
   private readonly follows = new Map<LinkSession, NoticeFollow>();
   /** The coordinator each session last told its host of (#18343), or that the host can't take it. */
   private readonly enrolled = new WeakMap<LinkSession, string | null | "unsupported">();
+  /** This run of the app, so a host takes its enrollments over any an earlier run left. */
+  private readonly enrollInstance = randomUUID();
   private enrollRevision = 0;
   private readonly disposers: Array<() => void> = [];
   private disposed = false;
@@ -584,22 +587,24 @@ export class HostControlLinkClient {
   /**
    * Tells the host which run coordinates here now, or that none does
    * (#18343), over its link only if one is open now: never connecting the
-   * host. Sent once per session for each change; a host from before this is
-   * asked no more on that session.
+   * host. Sent first on each session, a withdrawal included, since the host
+   * keeps what a session it resumed last heard, then once for each change;
+   * a host from before this is asked no more on that session.
    */
   async enrollWorkers(hostId: HostId, coordinator: WorkerCoordinator | null): Promise<void> {
     const session = this.deps.openSession?.(hostId) ?? null;
     if (this.disposed || !session || !session.isOpen) return;
     const want = coordinator === null ? null : JSON.stringify(coordinator);
     const known = this.enrolled.get(session);
-    if (known === "unsupported" || known === want || (known === undefined && want === null)) {
-      return;
-    }
+    if (known === "unsupported" || known === want) return;
     this.enrolled.set(session, want);
+    // Numbered now, so of two sends racing through authentication the later change wins.
+    const revision = ++this.enrollRevision;
     try {
       await this.authenticate(hostId, session);
       await this.call(hostId, session, AssistantLinkMethod.WORKER_ENROLL, {
-        revision: ++this.enrollRevision,
+        instance: this.enrollInstance,
+        revision,
         coordinator,
       });
     } catch (error) {

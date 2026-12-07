@@ -6,13 +6,13 @@ import type { MetricsSessionContext } from "../../metrics/hostMetricsHost.js";
 import type { OpenRun } from "../HostCallRuntime.js";
 import {
   HostWorkerOffers,
-  WORKER_GRANT_HOLD_MS,
   WORKER_OFFER_RECHECK_MS,
   onHostWorkerReceiversChanged,
   type WorkerOfferDriver,
 } from "../hostWorkerOffers.js";
 import {
   AssistantLinkMethod,
+  WORKER_GRANT_HOLD_MS,
   type WorkerClaimAnswer,
   type WorkerOfferPayload,
 } from "../linkMethods.js";
@@ -35,11 +35,7 @@ class FakeLink {
   readonly session: LinkSession;
 
   constructor() {
-    const link = this;
     this.session = {
-      get isOpen() {
-        return link.isOpen;
-      },
       registerCallHandler: (
         method: string,
         schema: z.ZodType,
@@ -54,6 +50,7 @@ class FakeLink {
         return null;
       },
     } as unknown as LinkSession;
+    Object.defineProperty(this.session, "isOpen", { get: () => this.isOpen });
   }
 
   handle(method: string, payload: unknown): unknown {
@@ -124,8 +121,17 @@ describe("HostWorkerOffers (#18343)", () => {
   const enroll = (
     link: FakeLink,
     revision = 1,
-    coordinator: typeof COORDINATOR | null = COORDINATOR
-  ) => link.handle(AssistantLinkMethod.WORKER_ENROLL, { revision, coordinator });
+    coordinator: typeof COORDINATOR | null = COORDINATOR,
+    instance = "run-1"
+  ) => link.handle(AssistantLinkMethod.WORKER_ENROLL, { instance, revision, coordinator });
+  const startLane = (projectId = "proj-1") =>
+    hostLanes.set(projectId, {
+      projectId,
+      slot: 0,
+      sessionId: `lane-${projectId}`,
+      terminalId: "lane-pane",
+      launchGeneration: 7,
+    });
   const claim = (link: FakeLink, offerId: string, number = 1) =>
     link.handle(AssistantLinkMethod.WORKER_CLAIM, { offerId, claim: number }) as WorkerClaimAnswer;
   const result = (link: FakeLink, offerId: string, outcome: string, number?: number) =>
@@ -239,15 +245,97 @@ describe("HostWorkerOffers (#18343)", () => {
     expect(shell.offers().map((offer) => offer.agents[0]!.terminalId)).toEqual(["w1"]);
   });
 
-  it("offers a project lane's own approval to the coordinator above it", async () => {
+  it.each(["approval", "question"] as const)(
+    "offers a project lane's own %s to the coordinator above it",
+    async (waitingReason) => {
+      const shell = connect("link-a", "shell-a");
+      enroll(shell);
+      lanePanes.set("lane-pane", "proj-1");
+      hear("lane-pane", { waitingReason, incarnation: 7 });
+      await settle();
+      expect(shell.offers()).toMatchObject([
+        { signal: "lane", agents: [{ terminalId: "lane-pane", waitingReason }] },
+      ]);
+    }
+  );
+
+  it("never grants one Shell's offer to another, even on its live claim number", async () => {
+    const a = connect("link-a", "shell-a");
+    const b = connect("link-b", "shell-b");
+    enroll(a);
+    hear("w1");
+    await settle();
+    const [offer] = a.offers();
+    expect(claim(a, offer!.offerId, 1).status).toBe("granted");
+    expect(claim(b, offer!.offerId, 1)).toEqual({ status: "withdrawn" });
+    expect(claim(b, offer!.offerId, 2)).toEqual({ status: "withdrawn" });
+    // Nor does its word on the line count.
+    result(b, offer!.offerId, "unused", 1);
+    startLane();
+    await vi.advanceTimersByTimeAsync(WORKER_OFFER_RECHECK_MS + 1);
+    expect(localLines).toEqual([]);
+  });
+
+  it("keeps a grant even when the Shell's answer to the offer itself comes back a refusal", async () => {
+    const shell = connect("link-a", "shell-a");
+    let answer: (value: unknown) => void = () => {};
+    shell.offerAnswer = () => new Promise((resolve) => (answer = resolve));
+    enroll(shell);
+    hear("w1");
+    await settle();
+    const [offer] = shell.offers();
+    expect(claim(shell, offer!.offerId).status).toBe("granted");
+    answer({ queued: false });
+    startLane();
+    await vi.advanceTimersByTimeAsync(WORKER_OFFER_RECHECK_MS + 1);
+    expect(localLines).toEqual([]);
+    expect(shell.revoked()).toEqual([]);
+  });
+
+  it("answers a repeated claim with the rows it granted, whatever the wait read since", async () => {
     const shell = connect("link-a", "shell-a");
     enroll(shell);
-    lanePanes.set("lane-pane", "proj-1");
-    hear("lane-pane", { waitingReason: "question", incarnation: 7 });
+    hear("w1");
     await settle();
-    expect(shell.offers()).toMatchObject([
-      { signal: "lane", agents: [{ terminalId: "lane-pane", waitingReason: "question" }] },
-    ]);
+    const [offer] = shell.offers();
+    const first = claim(shell, offer!.offerId, 1);
+    hear("w1", { waitingReason: "question", refined: true, seenAt: 9_500 });
+    expect(claim(shell, offer!.offerId, 1)).toEqual(first);
+  });
+
+  it("looks again at an unclaimed offer on time, however busy another offer keeps it", async () => {
+    const shell = connect("link-a", "shell-a");
+    enroll(shell);
+    hear("w1");
+    await settle();
+    vi.setSystemTime(Date.now() + 1_000);
+    hear("w2", { projectId: "proj-2", seenAt: Date.now() });
+    await settle();
+    const [first, second] = shell.offers();
+    expect(second!.agents[0]!.terminalId).toBe("w2");
+    startLane("proj-1");
+    // A claim and its lapse every two seconds on the other offer.
+    for (let n = 1; n <= 4; n++) {
+      expect(claim(shell, second!.offerId, n).status).toBe("granted");
+      result(shell, second!.offerId, "unused", n);
+      await vi.advanceTimersByTimeAsync(2_000);
+    }
+    expect(shell.revoked()).toEqual([first!.offerId]);
+  });
+
+  it("takes the person's Stop for waits offered before it, never for one seen after the offer went out", async () => {
+    const shell = connect("link-a", "shell-a");
+    enroll(shell);
+    hear("w1");
+    await settle();
+    const [offer] = shell.offers();
+    vi.setSystemTime(Date.now() + 3_000);
+    hear("w2", { seenAt: Date.now() });
+    await vi.advanceTimersByTimeAsync(1_000);
+    result(shell, offer!.offerId, "stopped");
+    await vi.advanceTimersByTimeAsync(WORKER_WAIT_RETRY_MS * 4);
+    const told = shell.offers().flatMap((entry) => entry.agents.map((agent) => agent.terminalId));
+    expect(told).toEqual(["w1", "w2"]);
   });
 
   it("takes an unclaimed offer back when a lane starts here, and refuses the late claim", async () => {
@@ -434,17 +522,32 @@ describe("HostWorkerOffers (#18343)", () => {
       const after = offers.receiverFor("proj-1")!;
       expect(after.launchGeneration).toBe(5);
       expect(after).not.toEqual(before);
-      // An older enrollment arriving late changes nothing.
+      // An older enrollment arriving late changes nothing, nor one as old.
       enroll(a, 1, COORDINATOR);
+      enroll(a, 2, COORDINATOR);
       expect(offers.receiverFor("proj-1")!.launchGeneration).toBe(5);
       enroll(a, 3, null);
       expect(offers.receiverFor("proj-1")).toBeNull();
+      // Withdrawn stays withdrawn against a late one, on this link or another.
+      enroll(a, 2, COORDINATOR);
+      const again = connect("link-a2", "shell-a");
+      enroll(again, 2, COORDINATOR);
+      expect(offers.receiverFor("proj-1")).toBeNull();
+      // A new run of that Shell counts from its own first enrollment.
+      enroll(again, 1, { ...COORDINATOR, launchGeneration: 9 }, "run-2");
+      expect(offers.receiverFor("proj-1")!.launchGeneration).toBe(9);
     });
 
-    it("refuses an enrollment from a session that proved no sender", () => {
-      const link = connect("link-a", "shell-a");
-      senders.delete(link.session);
-      expect(() => enroll(link)).toThrow(/authenticated/);
+    it("hears nothing from a session that proved no sender", async () => {
+      const shell = connect("link-a", "shell-a");
+      enroll(shell);
+      hear("w1");
+      await settle();
+      const [offer] = shell.offers();
+      senders.delete(shell.session);
+      expect(() => enroll(shell, 2, null)).toThrow(/authenticated/);
+      expect(() => claim(shell, offer!.offerId)).toThrow(/authenticated/);
+      expect(() => result(shell, offer!.offerId, "delivered")).toThrow(/authenticated/);
     });
   });
 });

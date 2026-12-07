@@ -17,6 +17,7 @@ import type { MetricsSessionContext, MetricsSessionSource } from "../metrics/hos
 import {
   AssistantLinkMethod,
   MAX_WORKER_REVOKE_OFFERS,
+  WORKER_GRANT_HOLD_MS,
   WorkerClaimPayloadSchema,
   WorkerEnrollPayloadSchema,
   WorkerOfferAnswerSchema,
@@ -40,11 +41,6 @@ declare module "../runtime.js" {
 
 /** How often offers not yet claimed are looked at again: a lane starting or a lease moving raises no event here. */
 export const WORKER_OFFER_RECHECK_MS = 5_000;
-/**
- * How long a grant stays reserved for its Shell with no result and no fresh
- * claim. Past it the line may have been typed, so it counts as told.
- */
-export const WORKER_GRANT_HOLD_MS = 2 * 60_000;
 /** How long an offer may wait for its Shell, past which it is taken back: its line's own limit, and a margin. */
 const OFFER_MAX_PENDING_MS = LANE_WAKE_LONGEST_PENDING_MS + 60_000;
 const CALL_TIMEOUT_MS = 15_000;
@@ -84,7 +80,9 @@ export interface HostWorkerOffersDeps {
 
 interface Enrollment {
   senderId: string;
-  coordinator: WorkerCoordinator;
+  /** Null once withdrawn, kept so an older enrollment arriving late can't revive it. */
+  coordinator: WorkerCoordinator | null;
+  instance: string;
   revision: number;
   linkSessionId: string;
 }
@@ -96,8 +94,8 @@ interface Offer {
   receiverKey: string;
   wake: RouteWake;
   offeredAt: number;
-  /** The live grant's claim number, and when it lapses here; absent while only offered. */
-  grant?: { claim: number; timer: ReturnType<typeof setTimeout> };
+  /** The live grant: its claim number, the rows it reserved, and its hold; absent while only offered. */
+  grant?: { claim: number; agents: WorkerOfferAgent[]; timer: ReturnType<typeof setTimeout> };
   /** Claim numbers below this were already answered: one arriving late changes nothing. */
   nextClaim: number;
 }
@@ -244,21 +242,26 @@ export class HostWorkerOffers {
       return null;
     }
     const driver = this.deps.driver(projectId);
-    let chosen: Enrollment | undefined;
+    const hears = (
+      enrollment: Enrollment | undefined
+    ): enrollment is Enrollment & {
+      coordinator: WorkerCoordinator;
+    } =>
+      enrollment !== undefined &&
+      enrollment.coordinator !== null &&
+      this.linked(enrollment.senderId);
     if (driver.kind === "link") {
       const senderId = this.senderOfLink(driver.linkSessionId);
       const enrollment = senderId === undefined ? undefined : this.enrollments.get(senderId);
-      if (enrollment !== undefined && this.linked(enrollment.senderId)) chosen = enrollment;
-    } else if (driver.kind === "vacant") {
-      for (const enrollment of [...this.enrollments.values()].sort((a, b) =>
-        a.senderId < b.senderId ? -1 : a.senderId > b.senderId ? 1 : 0
-      )) {
-        if (!this.linked(enrollment.senderId)) continue;
-        chosen = enrollment;
-        break;
-      }
+      return hears(enrollment) ? this.runOf(enrollment.senderId, enrollment.coordinator) : null;
     }
-    return chosen === undefined ? null : this.runOf(chosen);
+    if (driver.kind !== "vacant") return null;
+    for (const enrollment of [...this.enrollments.values()].sort((a, b) =>
+      a.senderId < b.senderId ? -1 : a.senderId > b.senderId ? 1 : 0
+    )) {
+      if (hears(enrollment)) return this.runOf(enrollment.senderId, enrollment.coordinator);
+    }
+    return null;
   }
 
   /** Whether the person stopped that Shell coordinator's notices at or after `since`. */
@@ -274,10 +277,18 @@ export class HostWorkerOffers {
       reportTo(wake, { kind: "unavailable", reason: "relaunched" });
       return;
     }
-    const enrollment = this.enrollments.get(shell.senderId);
+    const coordinator = this.enrollments.get(shell.senderId)?.coordinator ?? null;
+    // Enrolled anew since the route chose it: another receiver, whose line this isn't.
+    if (
+      coordinator === null ||
+      runKeyOf(this.runOf(shell.senderId, coordinator)) !== runKeyOf(run)
+    ) {
+      reportTo(wake, { kind: "unavailable", reason: "relaunched" });
+      return;
+    }
     const signal = wake.workerWaits?.signal ?? "wait";
     const agents = wireAgents(wake);
-    if (enrollment === undefined || agents.length === 0 || this.offers.has(wake.id)) {
+    if (agents.length === 0 || this.offers.has(wake.id)) {
       reportTo(wake, { kind: "unavailable", reason: "moved-on" });
       return;
     }
@@ -298,7 +309,7 @@ export class HostWorkerOffers {
     }
     const payload: WorkerOfferPayload = {
       offerId: offer.id,
-      coordinator: enrollment.coordinator,
+      coordinator,
       signal,
       agents,
     };
@@ -318,25 +329,20 @@ export class HostWorkerOffers {
     session.registerCallHandler(
       AssistantLinkMethod.WORKER_ENROLL,
       WorkerEnrollPayloadSchema,
-      ({ revision, coordinator }) => {
+      ({ instance, revision, coordinator }) => {
         const senderId = this.requireSender(session);
         const known = this.enrollments.get(senderId);
-        // Later on the same link wins; another link is the Shell's newer one.
-        if (
-          known !== undefined &&
-          known.linkSessionId === sessionId &&
-          revision <= known.revision
-        ) {
+        // Later from the same run of the Shell wins, on whichever link; another run is newer.
+        if (known !== undefined && known.instance === instance && revision <= known.revision) {
           return null;
         }
-        if (coordinator === null) this.enrollments.delete(senderId);
-        else
-          this.enrollments.set(senderId, {
-            senderId,
-            coordinator,
-            revision,
-            linkSessionId: sessionId,
-          });
+        this.enrollments.set(senderId, {
+          senderId,
+          coordinator,
+          instance,
+          revision,
+          linkSessionId: sessionId,
+        });
         this.changed();
         return null;
       }
@@ -370,26 +376,38 @@ export class HostWorkerOffers {
    */
   private claim(senderId: string, offerId: string, claim: number): WorkerClaimAnswer {
     const offer = this.offers.get(offerId);
-    if (offer === undefined || offer.senderId !== senderId || claim < offer.nextClaim) {
-      if (offer !== undefined && offer.grant?.claim === claim) return this.granted(offer, claim);
-      return { status: "withdrawn" };
+    if (offer === undefined || offer.senderId !== senderId) return { status: "withdrawn" };
+    if (claim < offer.nextClaim) {
+      // The same claim again, its answer lost on the way: the same grant, reserved once.
+      const grant = offer.grant;
+      return grant?.claim === claim
+        ? { status: "granted", claim, agents: grant.agents }
+        : { status: "withdrawn" };
     }
     offer.nextClaim = claim + 1;
     if (offer.grant !== undefined) this.ungrant(offer);
     const check = recheckOf(offer.wake);
+    // Reported meanwhile by a change the recheck itself set off.
+    if (this.offers.get(offer.id) !== offer) return { status: "withdrawn" };
     if (check.kind !== "ready") {
       this.offers.delete(offer.id);
       reportTo(offer.wake, check);
       this.schedule();
       return { status: "withdrawn" };
     }
-    let reserved = false;
+    let reserved: boolean;
     try {
       reserved = offer.wake.beforeType();
     } catch (error) {
       logger.warn("Reserving an offered line failed", { error });
+      this.offers.delete(offer.id);
+      reportTo(offer.wake, { kind: "unavailable", reason: "reserve-failed" });
+      this.schedule();
+      return { status: "withdrawn" };
     }
-    if (!reserved || offer.wake.rows().length === 0) {
+    if (this.offers.get(offer.id) !== offer) return { status: "withdrawn" };
+    const agents = reserved ? wireAgents(offer.wake) : [];
+    if (agents.length === 0) {
       this.offers.delete(offer.id);
       if (reserved) reportTo(offer.wake, { kind: "unavailable", reason: "moved-on" });
       this.schedule();
@@ -403,14 +421,9 @@ export class HostWorkerOffers {
       this.schedule();
     }, this.grantHoldMs);
     timer.unref?.();
-    offer.grant = { claim, timer };
+    offer.grant = { claim, agents, timer };
     this.schedule();
-    return this.granted(offer, claim);
-  }
-
-  private granted(offer: Offer, claim: number): WorkerClaimAnswer {
-    const agents = wireAgents(offer.wake);
-    return agents.length === 0 ? { status: "withdrawn" } : { status: "granted", claim, agents };
+    return { status: "granted", claim, agents };
   }
 
   private result(senderId: string, { offerId, outcome, claim }: WorkerResultPayload): void {
@@ -429,10 +442,16 @@ export class HostWorkerOffers {
       case "covered":
         this.told(offer, outcome === "ambiguous" ? "ambiguous" : "delivered");
         return;
-      case "stopped":
-        this.stoppedAt.set(offer.receiverKey, this.now());
+      case "stopped": {
+        // The Stop came after the Shell took this offer, so after it was sent: a
+        // wait seen later than that is never taken for one the person stopped.
+        const at = this.stoppedAt.get(offer.receiverKey);
+        if (at === undefined || offer.offeredAt > at) {
+          this.stoppedAt.set(offer.receiverKey, offer.offeredAt);
+        }
         this.takeBack(offer, "stopped");
         return;
+      }
       case "unavailable":
         this.takeBack(offer, "shell-dropped");
         return;
@@ -448,8 +467,13 @@ export class HostWorkerOffers {
         reserved = offer.wake.beforeType();
       } catch (error) {
         logger.warn("Reserving a told line failed", { error });
+        this.offers.delete(offer.id);
+        reportTo(offer.wake, { kind: "unavailable", reason: "reserve-failed" });
+        this.schedule();
+        return;
       }
     }
+    if (this.offers.get(offer.id) !== offer) return;
     this.offers.delete(offer.id);
     // Unreserved, all of it went elsewhere meanwhile, and the route already let go of it.
     if (reserved) {
@@ -472,8 +496,9 @@ export class HostWorkerOffers {
    */
   private takeBack(offer: Offer, reason: string): void {
     if (this.offers.get(offer.id) !== offer) return;
-    // A grant from a claim answered meanwhile is the Shell's to report on.
-    if (reason === "link-down" && offer.grant !== undefined) return;
+    // A grant from a claim answered meanwhile is the Shell's to report on,
+    // whatever the offer call itself came back with.
+    if ((reason === "link-down" || reason === "refused") && offer.grant !== undefined) return;
     this.offers.delete(offer.id);
     this.ungrant(offer);
     const check = recheckOf(offer.wake);
@@ -522,14 +547,16 @@ export class HostWorkerOffers {
     receiversChanged();
   }
 
-  /** One timer, while any offer waits unclaimed. */
+  /** One timer, while any offer waits unclaimed; one already armed keeps its time. */
   private schedule(): void {
-    if (this.timer !== null) clearTimeout(this.timer);
-    this.timer = null;
-    if (this.disposed) return;
     let waiting = false;
     for (const offer of this.offers.values()) if (offer.grant === undefined) waiting = true;
-    if (!waiting) return;
+    if (this.disposed || !waiting) {
+      if (this.timer !== null) clearTimeout(this.timer);
+      this.timer = null;
+      return;
+    }
+    if (this.timer !== null) return;
     this.timer = setTimeout(() => {
       this.timer = null;
       this.sweep();
@@ -537,8 +564,7 @@ export class HostWorkerOffers {
     this.timer.unref?.();
   }
 
-  private runOf(enrollment: Enrollment): RouteReceiver {
-    const { senderId, coordinator } = enrollment;
+  private runOf(senderId: string, coordinator: WorkerCoordinator): RouteReceiver {
     return {
       projectId: GLOBAL_ASSISTANT_ID,
       slot: GLOBAL_ASSISTANT_SLOT,

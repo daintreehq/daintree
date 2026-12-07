@@ -747,9 +747,18 @@ const workerCoordinatorSchema = z
   .strip();
 export type WorkerCoordinator = z.infer<typeof workerCoordinatorSchema>;
 
+/**
+ * How long a host keeps a grant reserved for its Shell with no result and
+ * no fresh claim (#18343). Past it the line may have been typed, so it counts
+ * as told; a Shell types well inside it.
+ */
+export const WORKER_GRANT_HOLD_MS = 2 * 60_000;
+
 export const WorkerEnrollPayloadSchema = z
   .object({
-    /** Rises with each enrollment the Shell sends; an older one arriving late is ignored. */
+    /** The Shell's run of this app: a new one supersedes whatever an earlier one enrolled. */
+    instance: z.string().regex(/^[A-Za-z0-9-]{1,64}$/),
+    /** Rises with each enrollment one instance sends, on any link; an older one arriving late is ignored. */
     revision: z.number().int().min(0),
     /** Null withdraws. */
     coordinator: workerCoordinatorSchema.nullable(),

@@ -51,7 +51,10 @@ function hostSource(session: LinkSession) {
 }
 
 /** The Shell's side as `install` builds it, its coordinator's notice line a list. */
-function startShell(): { client: HostControlLinkClient; wakes: LaneWake[] } {
+function startShell(coordinator: OpenRun | null = COORDINATOR_RUN): {
+  client: HostControlLinkClient;
+  wakes: LaneWake[];
+} {
   const wakes: LaneWake[] = [];
   // eslint-disable-next-line prefer-const -- the client reads the receiver built after it
   let receiver: ShellWorkerOffers;
@@ -66,7 +69,7 @@ function startShell(): { client: HostControlLinkClient; wakes: LaneWake[] } {
     workerOfferReceiver: () => receiver,
   });
   receiver = new ShellWorkerOffers({
-    coordinator: () => COORDINATOR_RUN,
+    coordinator: () => coordinator,
     hosts: () => [HOST_ID],
     controlEnabled: () => true,
     hostName: () => "studio-01",
@@ -169,6 +172,25 @@ describe("a host's worker signals over a real link (#18343)", () => {
       ).toEqual({ status: "withdrawn" })
     );
   }, 15_000);
+
+  it("tells a host on each new session that nothing coordinates here, withdrawing what it kept", async () => {
+    const senders = new SenderSessions();
+    const source = hostSource(links.host);
+    teardowns.push(installAssistantSenderHostWith(source, { senders }));
+    const offers = new HostWorkerOffers({
+      server: source,
+      senders: () => senders,
+      acceptsRemoteControl: () => true,
+      driver: () => ({ kind: "vacant" }),
+    });
+    teardowns.push(() => offers.dispose());
+    const first = startShell();
+    await vi.waitFor(() => expect(offers.receiverFor("proj-1")).not.toBeNull());
+    first.client.dispose();
+    // The same Shell back on a session the host resumed, its coordinator gone meanwhile.
+    startShell(null);
+    await vi.waitFor(() => expect(offers.receiverFor("proj-1")).toBeNull());
+  });
 
   it("asks a host from before this once per session, and nothing after", async () => {
     const senders = new SenderSessions();
