@@ -204,6 +204,7 @@ describe("a host's worker signals over a real link (#18343)", () => {
     await (calls.mock.results[enrollAt()]!.value as Promise<unknown>).catch(() => {});
     await Promise.resolve();
     await client.enrollWorkers(HOST_ID, null);
+    await client.enrollWorkers(HOST_ID, null, true);
     await client.enrollWorkers(HOST_ID, {
       helpSessionId: "g-2",
       terminalId: "pane-g",

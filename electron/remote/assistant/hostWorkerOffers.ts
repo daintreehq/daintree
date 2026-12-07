@@ -334,8 +334,16 @@ export class HostWorkerOffers {
         const senderId = this.requireSender(session);
         const known = this.enrollments.get(senderId);
         // Later from the same run of the Shell wins, on whichever link; another run is newer.
-        if (known !== undefined && known.instance === instance && revision <= known.revision) {
-          return null;
+        if (known !== undefined && known.instance === instance) {
+          if (revision <= known.revision) return null;
+          // Told again as it stood, on the same link: nothing moved.
+          if (
+            known.linkSessionId === sessionId &&
+            JSON.stringify(known.coordinator) === JSON.stringify(coordinator)
+          ) {
+            known.revision = revision;
+            return null;
+          }
         }
         this.enrollments.set(senderId, {
           senderId,

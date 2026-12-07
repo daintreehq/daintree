@@ -591,12 +591,16 @@ export class HostControlLinkClient {
    * keeps what a session it resumed last heard, then once for each change;
    * a host from before this is asked no more on that session.
    */
-  async enrollWorkers(hostId: HostId, coordinator: WorkerCoordinator | null): Promise<void> {
+  async enrollWorkers(
+    hostId: HostId,
+    coordinator: WorkerCoordinator | null,
+    refresh = false
+  ): Promise<void> {
     const session = this.deps.openSession?.(hostId) ?? null;
     if (this.disposed || !session || !session.isOpen) return;
     const want = coordinator === null ? null : JSON.stringify(coordinator);
     const known = this.enrolled.get(session);
-    if (known === "unsupported" || known === want) return;
+    if (known === "unsupported" || (known === want && !refresh)) return;
     this.enrolled.set(session, want);
     // Numbered now, so of two sends racing through authentication the later change wins.
     const revision = ++this.enrollRevision;

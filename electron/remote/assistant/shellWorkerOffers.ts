@@ -36,13 +36,17 @@ export const WORKER_GRANT_MS = 15_000;
 const RESULT_TRIES = 3;
 const RESULT_RETRY_MS = 5_000;
 /**
- * Lines one host may have waiting on the coordinator's notice line: a
+ * Lines one host may have on the coordinator's notice line at once: a
  * quarter of it, so its own lines and the person's answers always find room.
- * Past it an offer is refused, and its waits are retried as a full line's are.
+ * More are held here, off the line, until one of that host's leaves it.
  */
 export const MAX_HOST_OFFERS_QUEUED = 8;
+/** Offers one host may have here in all; past it one is refused, and retried as a full line's is. */
+export const MAX_HOST_OFFERS_HELD = 64;
 /** How often each host is told again which run coordinates here, if that changed unseen. */
 export const WORKER_ENROLL_RECHECK_MS = 30_000;
+/** How often each host is told it again regardless, mending whatever it may have heard out of order. */
+export const WORKER_ENROLL_REFRESH_MS = 5 * 60_000;
 
 export interface ShellWorkerOffersDeps {
   /** The global Assistant coordinating here now, running; null when none does. */
@@ -66,7 +70,11 @@ export interface ShellWorkerOffersDeps {
     wake: LaneWake
   ): void;
   link(): {
-    enrollWorkers(hostId: HostId, coordinator: WorkerCoordinator | null): Promise<void>;
+    enrollWorkers(
+      hostId: HostId,
+      coordinator: WorkerCoordinator | null,
+      refresh?: boolean
+    ): Promise<void>;
     claimWorkerOffer(hostId: HostId, payload: WorkerClaimPayload): Promise<WorkerClaimAnswer>;
     reportWorkerOffer(hostId: HostId, payload: WorkerResultPayload): Promise<void>;
   } | null;
@@ -84,6 +92,8 @@ interface ShellOffer {
   agents: readonly WorkerOfferAgent[];
   /** The coordinator it was queued for. */
   run: OpenRun;
+  /** On the coordinator's notice line; false while held here for room on it. */
+  onLine: boolean;
   receivedAt: number;
   wake: LaneWake;
   /** Claims sent so far; the next is numbered one past it. */
@@ -107,6 +117,10 @@ interface ShellOffer {
 
 function runKey(run: OpenRun): string {
   return `${run.sessionId}\u0000${run.terminalId}\u0000${run.launchGeneration}`;
+}
+
+function laneOf(run: OpenRun): { helpSessionId: string; terminalId: string; projectId: string } {
+  return { helpSessionId: run.sessionId, terminalId: run.terminalId, projectId: run.projectId };
 }
 
 function sameCoordinator(run: OpenRun, coordinator: WorkerCoordinator): boolean {
@@ -139,16 +153,19 @@ export class ShellWorkerOffers implements WorkerOfferReceiver {
   private readonly resultRetryMs: number;
   /** A run confirmed with no event of its own, or a send that failed, is told on the next pass. */
   private readonly enrollTimer: ReturnType<typeof setInterval>;
+  private refreshedAt: number;
   private disposed = false;
 
   constructor(private readonly deps: ShellWorkerOffersDeps) {
     this.now = deps.now ?? Date.now;
     this.grantMs = deps.grantMs ?? WORKER_GRANT_MS;
     this.resultRetryMs = deps.resultRetryMs ?? RESULT_RETRY_MS;
-    this.enrollTimer = setInterval(
-      () => this.reconcile(),
-      deps.enrollRecheckMs ?? WORKER_ENROLL_RECHECK_MS
-    );
+    this.refreshedAt = this.now();
+    this.enrollTimer = setInterval(() => {
+      const refresh = this.now() - this.refreshedAt >= WORKER_ENROLL_REFRESH_MS;
+      if (refresh) this.refreshedAt = this.now();
+      this.reconcile(refresh);
+    }, deps.enrollRecheckMs ?? WORKER_ENROLL_RECHECK_MS);
     this.enrollTimer.unref?.();
   }
 
@@ -164,8 +181,8 @@ export class ShellWorkerOffers implements WorkerOfferReceiver {
     this.offers.clear();
   }
 
-  /** Tells each host linked now which run coordinates here, if that changed. */
-  reconcile(): void {
+  /** Tells each host linked now which run coordinates here, if that changed or `refresh` asks. */
+  reconcile(refresh = false): void {
     if (this.disposed) return;
     let hosts: readonly HostId[];
     try {
@@ -174,7 +191,7 @@ export class ShellWorkerOffers implements WorkerOfferReceiver {
       logger.warn("Couldn't read the hosts to enroll with", { error });
       return;
     }
-    for (const hostId of hosts) this.enroll(hostId);
+    for (const hostId of hosts) this.enroll(hostId, refresh);
   }
 
   sessionOpened(hostId: HostId): void {
@@ -193,9 +210,14 @@ export class ShellWorkerOffers implements WorkerOfferReceiver {
     }
     const key = `${hostId}\u0000${payload.offerId}`;
     if (this.offers.has(key)) return { queued: true };
-    let queuedFromHost = 0;
-    for (const queued of this.offers.values()) if (queued.hostId === hostId) queuedFromHost++;
-    if (queuedFromHost >= MAX_HOST_OFFERS_QUEUED) return { queued: false };
+    let onLine = 0;
+    let held = 0;
+    for (const queued of this.offers.values()) {
+      if (queued.hostId !== hostId) continue;
+      if (queued.onLine) onLine++;
+      else held++;
+    }
+    if (onLine + held >= MAX_HOST_OFFERS_HELD) return { queued: false };
     const wake: LaneWake = {
       id: `ho-${payload.offerId}`,
       kind: "worker-wait",
@@ -211,6 +233,7 @@ export class ShellWorkerOffers implements WorkerOfferReceiver {
       signal: payload.signal,
       agents: payload.agents,
       run,
+      onLine: false,
       receivedAt: this.now(),
       wake,
       claims: 0,
@@ -225,11 +248,10 @@ export class ShellWorkerOffers implements WorkerOfferReceiver {
     };
     wake.workerWaits = this.waitsOf(offer, payload.agents);
     this.offers.set(key, offer);
+    if (onLine >= MAX_HOST_OFFERS_QUEUED) return { queued: true };
+    offer.onLine = true;
     try {
-      this.deps.queueNotice(
-        { helpSessionId: run.sessionId, terminalId: run.terminalId, projectId: run.projectId },
-        offer.wake
-      );
+      this.deps.queueNotice(laneOf(run), offer.wake);
     } catch (error) {
       logger.warn("Couldn't queue a host's worker line", { error });
       this.offers.delete(key);
@@ -242,13 +264,15 @@ export class ShellWorkerOffers implements WorkerOfferReceiver {
     for (const offerId of offerIds) {
       const offer = this.offers.get(`${hostId}\u0000${offerId}`);
       // A line already being typed went out under its grant.
-      if (offer !== undefined && !offer.typing) offer.revoked = true;
+      if (offer === undefined || offer.typing) continue;
+      offer.revoked = true;
+      if (!offer.onLine) this.finish(offer, null);
     }
     return null;
   }
 
   /** Never throws: it runs inside other listeners, whose own work must go on. */
-  private enroll(hostId: HostId): void {
+  private enroll(hostId: HostId, refresh = false): void {
     try {
       const link = this.deps.link();
       if (link === null) return;
@@ -261,7 +285,7 @@ export class ShellWorkerOffers implements WorkerOfferReceiver {
               terminalId: run.terminalId,
               launchGeneration: run.launchGeneration,
             };
-      link.enrollWorkers(hostId, coordinator).catch(() => {});
+      link.enrollWorkers(hostId, coordinator, refresh).catch(() => {});
     } catch (error) {
       logger.warn("Couldn't tell a host which run coordinates here", { hostId, error });
     }
@@ -416,6 +440,24 @@ export class ShellWorkerOffers implements WorkerOfferReceiver {
     offer.grant = null;
     if (this.offers.get(offer.key) === offer) this.offers.delete(offer.key);
     if (outcome !== null) this.tell(offer, outcome);
+    if (offer.onLine) this.promote(offer.hostId);
+  }
+
+  /** One of a host's lines left the notice line: the first it has held here takes its place. */
+  private promote(hostId: HostId): void {
+    if (this.disposed) return;
+    for (const next of this.offers.values()) {
+      if (next.hostId !== hostId || next.onLine) continue;
+      next.onLine = true;
+      try {
+        this.deps.queueNotice(laneOf(next.run), next.wake);
+      } catch (error) {
+        logger.warn("Couldn't queue a host's worker line", { error });
+        // Its own end puts the next one on.
+        this.finish(next, "unavailable");
+      }
+      return;
+    }
   }
 
   /** Best effort: a host that never hears takes an unclaimed line back, and counts a granted one as told. */

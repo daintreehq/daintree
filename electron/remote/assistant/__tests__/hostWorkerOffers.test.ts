@@ -546,6 +546,22 @@ describe("HostWorkerOffers (#18343)", () => {
       expect(offers.receiverFor("proj-1")!.launchGeneration).toBe(9);
     });
 
+    it("moves nothing when a Shell tells it again what it already knew", () => {
+      let changes = 0;
+      const off = onHostWorkerReceiversChanged(() => changes++);
+      const a = connect("link-a", "shell-a");
+      enroll(a, 1);
+      const settled = changes;
+      enroll(a, 2);
+      expect(changes).toBe(settled);
+      enroll(a, 3, { ...COORDINATOR, launchGeneration: 5 });
+      expect(changes).toBe(settled + 1);
+      // The repeat still counted: an older change arriving late is ignored.
+      enroll(a, 2, COORDINATOR);
+      expect(offers.receiverFor("proj-1")!.launchGeneration).toBe(5);
+      off();
+    });
+
     it("forgets a Shell whose link expired, but not how far its enrollments got", () => {
       const a = connect("link-a", "shell-a");
       enroll(a, 3);

@@ -10,9 +10,11 @@ import type {
   WorkerResultPayload,
 } from "../linkMethods.js";
 import {
+  MAX_HOST_OFFERS_HELD,
   MAX_HOST_OFFERS_QUEUED,
   ShellWorkerOffers,
   WORKER_ENROLL_RECHECK_MS,
+  WORKER_ENROLL_REFRESH_MS,
   WORKER_GRANT_MS,
 } from "../shellWorkerOffers.js";
 
@@ -68,7 +70,11 @@ describe("ShellWorkerOffers (#18343)", () => {
   let claims: WorkerClaimPayload[];
   let claimAnswer: (payload: WorkerClaimPayload) => Promise<WorkerClaimAnswer>;
   let results: WorkerResultPayload[];
-  let enrolled: Array<{ hostId: string; coordinator: WorkerCoordinator | null }>;
+  let enrolled: Array<{
+    hostId: string;
+    coordinator: WorkerCoordinator | null;
+    refresh?: boolean;
+  }>;
   let offers: ShellWorkerOffers;
 
   const granted = (payload: WorkerClaimPayload): Promise<WorkerClaimAnswer> =>
@@ -95,8 +101,8 @@ describe("ShellWorkerOffers (#18343)", () => {
       stoppedSince: () => stopped,
       queueNotice: (_lane, wake) => queued.push(wake),
       link: () => ({
-        enrollWorkers: async (hostId, next) => {
-          enrolled.push({ hostId, coordinator: next });
+        enrollWorkers: async (hostId, next, refresh) => {
+          enrolled.push({ hostId, coordinator: next, ...(refresh ? { refresh } : {}) });
         },
         claimWorkerOffer: async (_hostId, payload) => {
           claims.push(payload);
@@ -318,13 +324,37 @@ describe("ShellWorkerOffers (#18343)", () => {
     expect(results).toEqual([{ offerId: "ww-1", outcome: "unavailable" }]);
   });
 
-  it("leaves room on the coordinator's line whatever one host offers", () => {
+  it("leaves room on the coordinator's line whatever one host offers, holding the rest", async () => {
     for (let n = 0; n <= MAX_HOST_OFFERS_QUEUED; n++) {
-      const answer = offers.receiveOffer(HOST, offer({ offerId: `ww-${n}` }));
-      expect(answer).toEqual({ queued: n < MAX_HOST_OFFERS_QUEUED });
+      expect(offers.receiveOffer(HOST, offer({ offerId: `ww-${n}` }))).toEqual({ queued: true });
     }
+    expect(queued).toHaveLength(MAX_HOST_OFFERS_QUEUED);
     // Another host's line still goes on.
-    expect(offers.receiveOffer("lab", offer())).toEqual({ queued: true });
+    offers.receiveOffer("lab", offer());
+    expect(queued).toHaveLength(MAX_HOST_OFFERS_QUEUED + 1);
+    // One of the first host's leaves the line: the one it held takes its place.
+    offers.receiveRevoke(HOST, { offerIds: ["ww-0"] });
+    const check = attempt(queued[0]!);
+    queued[0]!.report(check as Extract<typeof check, { kind: "unavailable" }>);
+    expect(queued.at(-1)!.id).toBe(`ho-ww-${MAX_HOST_OFFERS_QUEUED}`);
+    expect(queued).toHaveLength(MAX_HOST_OFFERS_QUEUED + 2);
+  });
+
+  it("refuses a host's offers past what it may have held here, and drops a held one it takes back", () => {
+    for (let n = 0; n < MAX_HOST_OFFERS_HELD; n++) {
+      expect(offers.receiveOffer(HOST, offer({ offerId: `ww-${n}` }))).toEqual({ queued: true });
+    }
+    expect(offers.receiveOffer(HOST, offer({ offerId: "ww-x" }))).toEqual({ queued: false });
+    offers.receiveRevoke(HOST, { offerIds: [`ww-${MAX_HOST_OFFERS_HELD - 1}`] });
+    expect(offers.receiveOffer(HOST, offer({ offerId: "ww-x" }))).toEqual({ queued: true });
+    expect(queued).toHaveLength(MAX_HOST_OFFERS_QUEUED);
+  });
+
+  it("tells each host again now and then even when nothing changed", async () => {
+    offers.reconcile();
+    await vi.advanceTimersByTimeAsync(WORKER_ENROLL_REFRESH_MS);
+    expect(enrolled.at(-1)).toEqual({ hostId: HOST, coordinator: COORDINATOR, refresh: true });
+    expect(enrolled.filter((entry) => entry.refresh)).toHaveLength(1);
   });
 
   it("lets no line it queued be typed once it is gone", async () => {
