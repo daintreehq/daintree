@@ -2011,8 +2011,13 @@ export class HostCallRuntime implements HostControlRuntimeHandle {
   }
 
   /** What the agent watches `run` armed say of this machine's terminal's wait (#18279). */
-  watchCoversWait(run: OpenRun, terminalId: string, since: number): "told" | "pending" | null {
-    return this.hostWatches.coversWait(run, LOCAL_HOST_ID, terminalId, since);
+  watchCoversWait(
+    run: OpenRun,
+    terminalId: string,
+    since: number,
+    hostId: HostId = LOCAL_HOST_ID
+  ): "told" | "pending" | null {
+    return this.hostWatches.coversWait(run, hostId, terminalId, since);
   }
 
   /** Forgets every call and notice; calls on hosts are left as they are. */

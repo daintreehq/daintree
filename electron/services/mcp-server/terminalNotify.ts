@@ -409,6 +409,8 @@ export interface LaneWake {
     agents: readonly WorkerSignalAgent[];
     global: boolean;
     signal?: WorkerSignal;
+    /** For a line a Remote Host offered (#18343): that host's name as this Shell knows it. */
+    hostName?: string;
   };
   /** An `approval` line's tool or tier. */
   approval?: AssistantApproval;
@@ -2722,7 +2724,8 @@ export class TerminalNotifyService {
               formatWorkerWaitLine(
                 wake.workerWaits.agents,
                 wake.workerWaits.global,
-                wake.workerWaits.signal
+                wake.workerWaits.signal,
+                wake.workerWaits.hostName
               ),
             ]
           : []

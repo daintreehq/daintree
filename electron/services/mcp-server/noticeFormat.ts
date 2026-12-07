@@ -571,19 +571,25 @@ function describeTurnEnd(agent: WorkerSignalAgent): string {
 export function formatWorkerWaitLine(
   seen: readonly WorkerSignalAgent[],
   global = false,
-  signal: WorkerSignal = "wait"
+  signal: WorkerSignal = "wait",
+  hostName = ""
 ): string {
   const shown = seen.slice(0, HOST_WATCH_AGENTS_MAX);
   const rest = seen.length - shown.length;
   const describe = (agent: WorkerSignalAgent): string => {
-    const named = { ...agent, hostName: "" };
+    const named = { ...agent, hostName };
     if (signal === "finish") return describeSeenAgent(named, describeTurnEnd(agent));
     if (signal === "ask") return describeSeenAgent(named, "asked the person through Decisions");
     return describeWatchedAgent(named);
   };
   const named = `${shown.map(describe).join("; ")}${rest > 0 ? `; and ${rest} more` : ""}`;
   const one = seen.length === 1;
-  const read = global ? "host.status on local" : "terminal.getStatus";
+  // A Remote Host's agents are read on that host (#18343), never as this machine's.
+  const read = !global
+    ? "terminal.getStatus"
+    : seen.some((agent) => agent.hostId !== LOCAL_HOST_ID)
+      ? "host.status on that host"
+      : "host.status on local";
   switch (signal) {
     case "lane":
       return `Daintree: saw ${one ? "a project Assistant" : `${seen.length} project Assistants`} start waiting: ${named}. Sent unasked: as the coordinator you hear the waits of project Assistants' own panes. Observations only; it may have moved on, and the reason is a reading of its screen. Read each one's status and screen with ${read} before acting.`;
