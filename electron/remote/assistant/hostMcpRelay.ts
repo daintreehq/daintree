@@ -105,8 +105,9 @@ function heldForLaneIn(
   if (heldForLane === undefined) return [];
   const held: Array<{ terminalId: string; incarnation: number }> = [];
   for (const entry of directory.entries) {
-    if (entry.state !== "live" || entry.role !== "worker" || entry.agentState !== "waiting")
+    if (entry.state !== "live" || entry.role !== "worker" || entry.agentState !== "waiting") {
       continue;
+    }
     const { terminalId, incarnation } = entry.subject;
     try {
       if (heldForLane(terminalId, incarnation)) held.push({ terminalId, incarnation });

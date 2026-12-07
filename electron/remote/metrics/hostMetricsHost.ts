@@ -443,11 +443,7 @@ export function installHostMetricsHostWith(
     }
   });
 
-  // Only to a Shell that said it reads them, and once: a Shell whose link is
-  // down when an agent stops never hears of it, rather than hearing late, nor
-  // on the link that comes up after: a stop older than the link was seen while
-  // there was none. Ages, not times, are compared, so a clock stepped back
-  // can't make a fresh stop look older than its link.
+  // What the route promised a lane here and no one took goes to every Shell's watches (#18343).
   const offHandedBack =
     deps.onWaitHandedBack?.((seen) => {
       if (!deps.acceptsRemoteControl()) return;
@@ -458,6 +454,12 @@ export function installHostMetricsHostWith(
         });
       }
     }) ?? (() => {});
+
+  // Only to a Shell that said it reads them, and once: a Shell whose link is
+  // down when an agent stops never hears of it, rather than hearing late, nor
+  // on the link that comes up after: a stop older than the link was seen while
+  // there was none. Ages, not times, are compared, so a clock stepped back
+  // can't make a fresh stop look older than its link.
   const offStops = deps.onAgentStopChanges((change) => {
     const at = (deps.clock ?? stampNow)();
     const ageMs = Math.max(0, at.wall - change.seenAt);
