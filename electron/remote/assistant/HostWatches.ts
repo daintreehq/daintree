@@ -62,7 +62,13 @@ export interface HostWatchListener {
  * when it didn't answer. `waitingEvents`: it sends its agents' waits.
  */
 export type AgentWatchRead =
-  | { status: "read"; directory: AgentDirectory; waitingEvents: boolean }
+  | {
+      status: "read";
+      directory: AgentDirectory;
+      waitingEvents: boolean;
+      /** Waiting workers the host's own route takes to one of its project lanes (#18343). */
+      heldForLane?: ReadonlyArray<{ terminalId: string; incarnation: number }>;
+    }
   | { status: "link-down" | "refused" | "unsupported" | "unread" };
 
 export interface HostWatchesDeps {
@@ -331,6 +337,16 @@ function isCallerTerminal(run: OpenRun, hostId: HostId, terminalId: string): boo
 
 function agentKey(hostId: HostId, terminalId: string): string {
   return `${hostId}\u0000${terminalId}`;
+}
+
+/**
+ * A global watch naming no project leaves a project's waits to the project's
+ * own Assistant, as a project's plugin watch outranks a global one (#18279):
+ * this machine's projects that run one, and on a host each wait its own route
+ * takes to a lane there (#18343).
+ */
+function leavesToLanes(record: AgentsRecord): boolean {
+  return record.projectId === null && isGlobalAssistantId(record.run.projectId);
 }
 
 /** The link in the watched state: connected, or neither connected nor still connecting. */
@@ -798,6 +814,12 @@ export class HostWatches {
       const answer = reads[index] ?? { status: "unread" };
       hosts.push(this.coverage(record, target, answer));
       if (answer.status !== "read" || answer.directory.coverage !== "ok") return;
+      // Those the host's own route takes to a lane there, which it hands back should none take them.
+      const laneHeld = new Set(
+        target.hostId === LOCAL_HOST_ID || !leavesToLanes(record)
+          ? []
+          : (answer.heldForLane ?? []).map((held) => `${held.terminalId}\u0000${held.incarnation}`)
+      );
       for (const entry of answer.directory.entries) {
         if (entry.state !== "live" || entry.agentState !== "waiting") continue;
         if (!reasonMatches(record.reasons, entry.waitingReason)) continue;
@@ -805,6 +827,7 @@ export class HostWatches {
         const projectId = scope.kind === "project" ? scope.projectId : null;
         if (record.projectId !== null && projectId !== record.projectId) continue;
         if (this.ownAssistantHears(record, target.hostId, projectId)) continue;
+        if (laneHeld.has(`${entry.subject.terminalId}\u0000${entry.subject.incarnation}`)) continue;
         if (isCallerTerminal(caller, target.hostId, entry.subject.terminalId)) continue;
         if (matches.length >= HOST_WATCH_MATCHES_MAX) {
           omitted += 1;
@@ -1040,6 +1063,7 @@ export class HostWatches {
     const now = this.deps.now();
     for (const record of this.watches.values()) {
       if (record.kind !== "agents" || record.status !== "armed") continue;
+      if (this.leftToHostLane(record, hostId, heard)) continue;
       if (!this.hears(record, hostId, heard)) continue;
       if (heard.source === "attention" && !record.olderHosts.has(hostId)) {
         // Its read hasn't said yet whether this host sends its own waits.
@@ -1123,10 +1147,7 @@ export class HostWatches {
     return true;
   }
 
-  /**
-   * A global watch naming no project leaves this machine's projects that run
-   * their own Assistant to it, as a project's plugin watch outranks a global one.
-   */
+  /** This machine's projects that run their own Assistant, for a watch that leaves them to it. */
   private ownAssistantHears(
     record: AgentsRecord,
     hostId: HostId,
@@ -1134,11 +1155,29 @@ export class HostWatches {
   ): boolean {
     return (
       hostId === LOCAL_HOST_ID &&
-      record.projectId === null &&
       projectId !== null &&
-      isGlobalAssistantId(record.run.projectId) &&
+      leavesToLanes(record) &&
       this.deps.localProjectHasAssistant?.(projectId) === true
     );
+  }
+
+  /**
+   * A host's word that its own route takes this wait to one of its project
+   * lanes (#18343), for a watch that leaves those to them: what it gathered of
+   * the agent drops out. The host hands it back, as a wait of its own, should
+   * no lane there take it: heard only by the watches that left it to one.
+   */
+  private leftToHostLane(record: AgentsRecord, hostId: HostId, heard: AgentWaitingHeard): boolean {
+    // A watch that heard the wait itself, or named it, gets nothing new from its hand-back.
+    if (heard.handedBack === true) return !leavesToLanes(record);
+    if (heard.heldFor !== "lane" || heard.source !== "event" || hostId === LOCAL_HOST_ID) {
+      return false;
+    }
+    if (!leavesToLanes(record)) return false;
+    const key = agentKey(hostId, heard.terminalId);
+    record.pending.delete(key);
+    record.overflow.delete(key);
+    return true;
   }
 
   /** An agent a watch saw that it may still name: its host reachable, its project not another assistant's. */

@@ -2725,6 +2725,9 @@ export class HostCallRuntime implements HostControlRuntimeHandle {
       status: "read",
       directory: agentDirectoryAs(hostId, fitAgentDirectory(capEntries(answer.directory))),
       waitingEvents: answer.waitingEvents === true,
+      ...(answer.heldForLane !== undefined && answer.heldForLane.length > 0
+        ? { heldForLane: answer.heldForLane }
+        : {}),
     };
   }
 

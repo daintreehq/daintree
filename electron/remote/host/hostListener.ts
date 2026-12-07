@@ -282,6 +282,9 @@ async function buildHostListener(
         await import("../../services/assistants/localAgentDirectory.js");
       return getLocalAgentDirectory().read(options);
     },
+    // A Shell's watch leaves a wait to the lane here that its route takes it to (#18343).
+    heldForLane: (terminalId, incarnation) =>
+      getRemoteService("workerWaitRoute")?.holdForLane(terminalId, incarnation) === true,
     openSession: async (spec) => {
       const [{ mcpServerService }, { helpSessionService }] = await Promise.all([
         import("../../services/McpServerService.js"),

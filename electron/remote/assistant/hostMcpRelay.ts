@@ -64,6 +64,12 @@ export interface HostMcpRelayDeps extends Omit<McpRelayExecutorDeps, "waitingNot
    * reads; absent, a Shell asking for it is told this host can't say.
    */
   readAgents?(options: { projectId?: string }): Promise<AgentDirectory>;
+  /**
+   * Whether this host's own route takes a waiting worker to one of its project
+   * lanes (#18343), promising it back to Shells' watches should none take it.
+   * Absent, none is.
+   */
+  heldForLane?(terminalId: string, incarnation: number): boolean;
 }
 
 export interface HostMcpRelaySource extends MetricsSessionSource {
@@ -89,6 +95,27 @@ function noSender(): AppError {
     code: "PERMISSION",
     message: "This session hasn't authenticated an assistant sender",
   });
+}
+
+/** The waiting workers a directory about to be sent names that the route takes to a lane here (#18343). */
+function heldForLaneIn(
+  directory: AgentDirectory,
+  heldForLane: HostMcpRelayDeps["heldForLane"]
+): NonNullable<Extract<AgentsAnswer, { status: "done" }>["heldForLane"]> {
+  if (heldForLane === undefined) return [];
+  const held: Array<{ terminalId: string; incarnation: number }> = [];
+  for (const entry of directory.entries) {
+    if (entry.state !== "live" || entry.role !== "worker" || entry.agentState !== "waiting") {
+      continue;
+    }
+    const { terminalId, incarnation } = entry.subject;
+    try {
+      if (heldForLane(terminalId, incarnation)) held.push({ terminalId, incarnation });
+    } catch (error) {
+      logger.warn("Couldn't read whether a lane holds a wait", { error });
+    }
+  }
+  return held;
 }
 
 /**
@@ -311,14 +338,17 @@ export function installHostMcpRelay(
         if (disposed || !deps.acceptsRemoteControl()) {
           return { status: "refused", reason: "control-off" };
         }
+        const sent = fitAgentDirectory(
+          agentDirectoryForLanes(directory, remoteReadableAssistantSlots(client.assistantSlots)),
+          AGENT_DIRECTORY_BYTES_MAX
+        );
+        const heldForLane = heldForLaneIn(sent, deps.heldForLane);
         return {
           status: "done",
-          directory: fitAgentDirectory(
-            agentDirectoryForLanes(directory, remoteReadableAssistantSlots(client.assistantSlots)),
-            AGENT_DIRECTORY_BYTES_MAX
-          ),
+          directory: sent,
           // Its metrics host sends every attached Shell its agents' waits (#16188).
           waitingEvents: true,
+          ...(heldForLane.length > 0 ? { heldForLane } : {}),
         };
       }
     );
