@@ -58,6 +58,7 @@ import { installDecisionsHost } from "../decisions/hostInstall.js";
 import { installVoicePaneHost } from "../voice/hostInstall.js";
 import { installAssistantSenderHost } from "../assistant/hostSenders.js";
 import { installHostMcpRelay, relayCallerOf } from "../assistant/hostMcpRelay.js";
+import { HostWorkerOffers, workerOfferDriverOf } from "../assistant/hostWorkerOffers.js";
 import { createHostPluginTools } from "../assistant/hostPluginTools.js";
 import { installHostPluginControlHost } from "../pluginControl/hostInstall.js";
 import {
@@ -325,6 +326,19 @@ async function buildHostListener(
       noteRemoteRelayCall(senderId, conversationId, at),
   });
   teardowns.push(() => relay.dispose());
+  // A linked Shell's coordinator hearing this host's workers that no Assistant here hears (#18343).
+  const workerOffers = new HostWorkerOffers({
+    server,
+    senders: () => getRemoteService("assistantSenderSessions"),
+    acceptsRemoteControl: () => getHelpAssistantSettings().acceptRemoteControl,
+    driver: workerOfferDriverOf,
+  });
+  teardowns.push(() => workerOffers.dispose());
+  teardowns.push(registerRemoteService("hostWorkerOffers", workerOffers));
+  // A driver taking or leaving a project moves which Shell hears it, with no session changing.
+  teardowns.push(onMcpDriveTargetChange(() => workerOffers.refresh()));
+  teardowns.push(getEndpointRegistry().onChange(() => workerOffers.refresh()));
+  teardowns.push(onHelpAssistantSettingsChanged(() => workerOffers.refresh()));
   // A Shell's installed plugins reaching this host, as themselves (#16767).
   teardowns.push(installHostPluginControlHost(server));
 

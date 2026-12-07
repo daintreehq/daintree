@@ -18,6 +18,9 @@ import {
   RelayNoticesPayloadSchema,
   StatusAnswerSchema,
   ThrowawayCallAnswerSchema,
+  WorkerClaimAnswerSchema,
+  WorkerOfferPayloadSchema,
+  WorkerRevokePayloadSchema,
   type AgentsAnswer,
   type AgentsPayload,
   type McpCallAnswer,
@@ -33,6 +36,13 @@ import {
   type ThrowawayCallAnswer,
   type ThrowawayCallPayload,
   type ThrowawayReleasePayload,
+  type WorkerClaimAnswer,
+  type WorkerClaimPayload,
+  type WorkerCoordinator,
+  type WorkerOfferAnswer,
+  type WorkerOfferPayload,
+  type WorkerResultPayload,
+  type WorkerRevokePayload,
 } from "./linkMethods.js";
 import { createLogger } from "../../utils/logger.js";
 import { pluginCredentialFor } from "../pluginControl/linkMethods.js";
@@ -45,6 +55,16 @@ export interface RelayNoticeReceiver {
   /** The calls to a host whose notices are still awaited. */
   noticeCalls(hostId: HostId): RelayNoticeStatusPayload["calls"];
   receiveNoticeStatus(hostId: HostId, answer: RelayNoticeStatusAnswer): void;
+}
+
+/** Takes the lines a host offers this Shell's coordinator about its workers (#18343). */
+export interface WorkerOfferReceiver {
+  receiveOffer(hostId: HostId, payload: WorkerOfferPayload): WorkerOfferAnswer;
+  receiveRevoke(hostId: HostId, payload: WorkerRevokePayload): null;
+  /** A session to the host opened: it learns this Shell's coordinator afresh. */
+  sessionOpened(hostId: HostId): void;
+  /** Hosts or their switches changed: each linked one learns the coordinator if that changed. */
+  reconcile(): void;
 }
 
 export interface HostControlLinkClientDeps {
@@ -76,6 +96,8 @@ export interface HostControlLinkClientDeps {
         ): Promise<RelayApproveAnswer>;
       }
     | undefined;
+  /** Takes the lines hosts offer this Shell's coordinator (#18343); absent, each is refused. */
+  workerOfferReceiver?: () => WorkerOfferReceiver | undefined;
   callTimeoutMs?: number;
   /** How long after a host's notices it is asked what it still holds. */
   noticeStatusDelayMs?: number;
@@ -154,6 +176,9 @@ export class HostControlLinkClient {
   /** Sessions to a host from before CONVERSATION_MCP_CALL. */
   private readonly noConversationCalls = new WeakSet<LinkSession>();
   private readonly follows = new Map<LinkSession, NoticeFollow>();
+  /** The coordinator each session last told its host of (#18343), or that the host can't take it. */
+  private readonly enrolled = new WeakMap<LinkSession, string | null | "unsupported">();
+  private enrollRevision = 0;
   private readonly disposers: Array<() => void> = [];
   private disposed = false;
   private readonly timeoutMs: number;
@@ -232,10 +257,28 @@ export class HostControlLinkClient {
           RelayApproveTimedPayloadSchema,
           answerApproval
         );
+        // A host offering a line about one of its workers to this Shell's coordinator (#18343).
+        session.registerCallHandler(
+          AssistantLinkMethod.WORKER_OFFER,
+          WorkerOfferPayloadSchema,
+          (payload) => {
+            const receiver = this.disposed ? undefined : this.deps.workerOfferReceiver?.();
+            return receiver?.receiveOffer(hostId, payload) ?? { queued: false };
+          }
+        );
+        session.registerCallHandler(
+          AssistantLinkMethod.WORKER_REVOKE,
+          WorkerRevokePayloadSchema,
+          (payload) => {
+            if (!this.disposed) this.deps.workerOfferReceiver?.()?.receiveRevoke(hostId, payload);
+            return null;
+          }
+        );
         // A new session after one the host couldn't resume: proving the sender
         // again lets the host send what it kept for this Shell, and asking
         // after the calls still awaited finds any it no longer holds (#13930).
         void this.followNotices(hostId, session);
+        if (!this.disposed) this.deps.workerOfferReceiver?.()?.sessionOpened(hostId);
       })
     );
   }
@@ -536,6 +579,58 @@ export class HostControlLinkClient {
     );
     if (!parsed.success) throw invalidAnswer(hostId, AssistantLinkMethod.STATUS);
     return parsed.data;
+  }
+
+  /**
+   * Tells the host which run coordinates here now, or that none does
+   * (#18343), over its link only if one is open now: never connecting the
+   * host. Sent once per session for each change; a host from before this is
+   * asked no more on that session.
+   */
+  async enrollWorkers(hostId: HostId, coordinator: WorkerCoordinator | null): Promise<void> {
+    const session = this.deps.openSession?.(hostId) ?? null;
+    if (this.disposed || !session || !session.isOpen) return;
+    const want = coordinator === null ? null : JSON.stringify(coordinator);
+    const known = this.enrolled.get(session);
+    if (known === "unsupported" || known === want || (known === undefined && want === null)) {
+      return;
+    }
+    this.enrolled.set(session, want);
+    try {
+      await this.authenticate(hostId, session);
+      await this.call(hostId, session, AssistantLinkMethod.WORKER_ENROLL, {
+        revision: ++this.enrollRevision,
+        coordinator,
+      });
+    } catch (error) {
+      if (codeOf(error) === "UNSUPPORTED") {
+        this.enrolled.set(session, "unsupported");
+        return;
+      }
+      // Told again on the next change, or the next session.
+      if (this.enrolled.get(session) === want) this.enrolled.delete(session);
+      logger.debug("Couldn't tell a host which run coordinates here", { hostId, error });
+    }
+  }
+
+  /** Claims a line a host offered (#18343), over its link only if one is open now. */
+  async claimWorkerOffer(hostId: HostId, payload: WorkerClaimPayload): Promise<WorkerClaimAnswer> {
+    const session = this.deps.openSession?.(hostId) ?? null;
+    if (!session || !session.isOpen) throw unreachable(hostId);
+    await this.authenticate(hostId, session);
+    const parsed = WorkerClaimAnswerSchema.safeParse(
+      await this.call(hostId, session, AssistantLinkMethod.WORKER_CLAIM, payload)
+    );
+    if (!parsed.success) throw invalidAnswer(hostId, AssistantLinkMethod.WORKER_CLAIM);
+    return parsed.data;
+  }
+
+  /** Tells a host what became of a line it offered (#18343), over its link only if one is open now. */
+  async reportWorkerOffer(hostId: HostId, payload: WorkerResultPayload): Promise<void> {
+    const session = this.deps.openSession?.(hostId) ?? null;
+    if (!session || !session.isOpen) throw unreachable(hostId);
+    await this.authenticate(hostId, session);
+    await this.call(hostId, session, AssistantLinkMethod.WORKER_RESULT, payload);
   }
 
   private async open(hostId: HostId): Promise<LinkSession> {

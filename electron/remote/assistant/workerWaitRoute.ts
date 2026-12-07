@@ -87,6 +87,30 @@ export interface WorkerAsk {
   stillOpen?: () => boolean | undefined;
 }
 
+/**
+ * Who hears a signal: an Assistant run on this machine, or a controlling
+ * Shell's coordinator (#18343), reached over that Shell's link. A Shell's
+ * terminal id is the relay notice pane of the coordinator's relayed calls, so
+ * a notice one of them asked for here counts as the receiver's own.
+ */
+export type RouteReceiver = OpenRun & {
+  shell?: { senderId: string; helpSessionId: string };
+};
+
+/** A route line as its writer takes it. */
+export interface RouteWake extends LaneWake {
+  /**
+   * What the line names now, each with what it counts from on this machine's
+   * clock: when its wait turned actionable, its turn ended, or it was asked.
+   */
+  rows(): ReadonlyArray<{ agent: WorkerSignalAgent; since: number }>;
+  /**
+   * Puts back on the line, still queued, what `beforeType` reserved but its
+   * writer then didn't type (#18343): a Shell's grant that lapsed unused.
+   */
+  unreserve(): void;
+}
+
 export interface WorkerWaitRouteDeps {
   /**
    * This machine's agents' state changes: `heard` when one waits or ends a
@@ -117,9 +141,9 @@ export interface WorkerWaitRouteDeps {
   /** The terminal's live PTY generation; null once it has none. */
   liveGeneration(terminalId: string): number | null;
   /** Who hears a project's workers now: its lowest running lane, else the global coordinator. */
-  receiverFor(projectId: string): OpenRun | null;
-  /** The global Assistant coordinating now, running here: who hears a project lane's own waits. */
-  coordinator(): OpenRun | null;
+  receiverFor(projectId: string): RouteReceiver | null;
+  /** The global coordinator that hears a project lane's own waits (#18343). */
+  coordinator(projectId: string): RouteReceiver | null;
   /**
    * Whether an Assistant launched this exact run, rather than the person or
    * another agent (#18343): the PTY launch, and the agent run inside it where known.
@@ -146,7 +170,8 @@ export interface WorkerWaitRouteDeps {
   receiverStopped(run: OpenRun, since: number): boolean;
   queueNotice(
     lane: { helpSessionId: string; terminalId: string; projectId: string },
-    wake: LaneWake
+    wake: RouteWake,
+    receiver: RouteReceiver
   ): void;
   now(): number;
   newId(): string;
@@ -559,9 +584,9 @@ export class WorkerWaitRoute {
   }
 
   /** Who hears it now: the coordinator for a project lane's own wait, else its project's receiver. */
-  private receiverOf(episode: Episode): OpenRun | null {
+  private receiverOf(episode: Episode): RouteReceiver | null {
     return episode.source === "lane"
-      ? this.deps.coordinator()
+      ? this.deps.coordinator(episode.projectId)
       : this.deps.receiverFor(episode.projectId);
   }
 
@@ -599,7 +624,10 @@ export class WorkerWaitRoute {
   private flush(): void {
     if (this.disposed) return;
     const now = this.deps.now();
-    const batches = new Map<string, { run: OpenRun; signal: WorkerSignal; episodes: Episode[] }>();
+    const batches = new Map<
+      string,
+      { run: RouteReceiver; signal: WorkerSignal; episodes: Episode[] }
+    >();
     for (const episode of this.episodes.values()) {
       if (episode.dueAt === null || episode.dueAt > now) continue;
       episode.dueAt = null;
@@ -677,7 +705,7 @@ export class WorkerWaitRoute {
   }
 
   /** One line for one receiver, pinned to it: a wait that moves to another goes to that one. */
-  private tell(run: OpenRun, signal: WorkerSignal, episodes: Episode[]): void {
+  private tell(run: RouteReceiver, signal: WorkerSignal, episodes: Episode[]): void {
     const key = runKey(run);
     let pending = [...episodes];
     for (const episode of pending) episode.told = "queued";
@@ -687,10 +715,17 @@ export class WorkerWaitRoute {
       global,
       ...(signal !== "wait" ? { signal } : {}),
     });
-    const wake: LaneWake = {
+    const wake: RouteWake = {
       id: `ww-${this.deps.newId()}`,
       kind: "worker-wait",
       workerWaits: waits(),
+      rows: () => {
+        const now = this.deps.now();
+        return pending.map((episode) => ({
+          agent: agentOf(episode),
+          since: this.sinceOf(episode, now),
+        }));
+      },
       maxPendingMs: LANE_WAKE_LONGEST_PENDING_MS,
       recheck: (): LaneWakeCheck => {
         if (this.disposed) return { kind: "unavailable", reason: "relaunched" };
@@ -706,6 +741,10 @@ export class WorkerWaitRoute {
         if (pending.length === 0) return false;
         for (const episode of pending) episode.told = "typing";
         return true;
+      },
+      unreserve: () => {
+        if (this.disposed) return;
+        for (const episode of pending) if (episode.told === "typing") episode.told = "queued";
       },
       report: (outcome: LaneWakeOutcome) => {
         if (outcome.kind === "held") return;
@@ -723,7 +762,8 @@ export class WorkerWaitRoute {
     try {
       this.deps.queueNotice(
         { helpSessionId: run.sessionId, terminalId: run.terminalId, projectId: run.projectId },
-        wake
+        wake,
+        run
       );
     } catch (error) {
       logger.warn("Couldn't queue a worker wait's notice", { error });
