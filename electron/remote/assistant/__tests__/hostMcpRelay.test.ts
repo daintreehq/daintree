@@ -1519,6 +1519,55 @@ describe("a Shell listing this host's agents (#14455)", () => {
     relay.dispose();
   });
 
+  it("names the waiting workers its route takes to a lane here, of those it sends (#18343)", async () => {
+    const worker = (terminalId: string, agentState: "waiting" | "idle", incarnation = 3) => ({
+      ...DIRECTORY.entries[0]!,
+      subject: { ...DIRECTORY.entries[0]!.subject, terminalId, incarnation },
+      agentState,
+      waitingReason: agentState === "waiting" ? ("approval" as const) : null,
+    });
+    const lead = {
+      ...worker("lane-0", "waiting"),
+      role: "assistant" as const,
+      subject: { ...worker("lane-0", "waiting").subject, lane: 0 },
+    };
+    const read = {
+      ...DIRECTORY,
+      entries: [
+        worker("t-held", "waiting", 4),
+        worker("t-free", "waiting"),
+        worker("t-idle", "idle"),
+        lead,
+      ],
+    };
+    const asked: string[] = [];
+    const heldForLane = vi.fn((terminalId: string, incarnation: number) => {
+      asked.push(`${terminalId}@${incarnation}`);
+      return terminalId !== "t-free";
+    });
+    const { links, relay } = harness([["link-1", "sender-a"]], {
+      readAgents: async () => read,
+      heldForLane,
+    });
+    await expect(links[0]!.ask(AssistantLinkMethod.AGENTS, {})).resolves.toEqual({
+      status: "done",
+      directory: read,
+      waitingEvents: true,
+      heldForLane: [{ terminalId: "t-held", incarnation: 4 }],
+    });
+    // Only waiting workers are asked of: a lane's own wait never goes to a lane.
+    expect(asked).toEqual(["t-held@4", "t-free@3"]);
+
+    // Nothing held, nothing named.
+    heldForLane.mockReturnValue(false);
+    await expect(links[0]!.ask(AssistantLinkMethod.AGENTS, {})).resolves.toEqual({
+      status: "done",
+      directory: read,
+      waitingEvents: true,
+    });
+    relay.dispose();
+  });
+
   it("reads nothing for a session that proved no sender", async () => {
     const readAgents = vi.fn(async () => DIRECTORY);
     const { links, relay } = harness([["link-1", null]], { readAgents });

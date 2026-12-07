@@ -828,9 +828,7 @@ export class HostWatches {
       const laneHeld = new Set(
         target.hostId === LOCAL_HOST_ID || !leavesToLanes(record)
           ? []
-          : (answer.heldForLane ?? []).map(
-              (held) => `${held.terminalId}\u0000${held.incarnation}`
-            )
+          : (answer.heldForLane ?? []).map((held) => `${held.terminalId}\u0000${held.incarnation}`)
       );
       for (const entry of answer.directory.entries) {
         if (entry.state !== "live" || entry.agentState !== "waiting") continue;

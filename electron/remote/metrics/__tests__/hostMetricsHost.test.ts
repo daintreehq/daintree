@@ -973,6 +973,86 @@ describe("installHostMetricsHostWith", () => {
     dispose();
   });
 
+  it("marks a wait the route here takes to a lane, and sends every Shell what it hands back (#18343)", async () => {
+    const server = new FakeServer();
+    let accepts = true;
+    const asked: string[] = [];
+    let handBack: ((seen: AgentWaitingPayload) => void) | null = null;
+    const d = deps({
+      acceptsRemoteControl: () => accepts,
+      now: () => 0,
+      heldForLane: (seen) => {
+        asked.push(seen.terminalId);
+        return seen.terminalId === "t-held";
+      },
+      onWaitHandedBack: (listener) => {
+        handBack = listener;
+        return () => {
+          handBack = null;
+        };
+      },
+    });
+    const dispose = installHostMetricsHostWith(server, d);
+    const base = { kind: "waiting", projectId: "p1", projectName: null, agentName: null } as const;
+    // No Shell hears it, so the route is asked nothing and promises nothing.
+    d.fireWaiting(waitingEvent({ ...base, terminalId: "t-held" }));
+    expect(asked).toEqual([]);
+
+    const a = await pair();
+    const b = await pair();
+    const older = await pair();
+    server.attach(a.host, "a");
+    server.attach(b.host, "b");
+    // A Shell from before refuses both calls, which this host ignores.
+    server.attach(older.host, "older");
+    const waits: Record<string, AgentWaitingPayload[]> = { a: [], b: [] };
+    const back: Record<string, AgentWaitingPayload[]> = { a: [], b: [] };
+    for (const [name, p] of [
+      ["a", a],
+      ["b", b],
+    ] as const) {
+      p.client.registerCallHandler(
+        MetricsLinkMethod.AGENT_WAITING,
+        AgentWaitingPayloadSchema,
+        (body) => {
+          waits[name]!.push(body);
+          return null;
+        }
+      );
+      p.client.registerCallHandler(
+        MetricsLinkMethod.AGENT_WAIT_HANDED_BACK,
+        AgentWaitingPayloadSchema,
+        (body) => {
+          back[name]!.push(body);
+          return null;
+        }
+      );
+    }
+    d.fireWaiting(waitingEvent({ ...base, terminalId: "t-held" }));
+    d.fireWaiting(waitingEvent({ ...base, terminalId: "t-free" }));
+    await waitFor(() => waits.a!.length === 2 && waits.b!.length === 2);
+    // Asked once a wait, whatever the number of Shells it goes to.
+    expect(asked).toEqual(["t-held", "t-free"]);
+    for (const name of ["a", "b"]) {
+      expect(waits[name]!.map((body) => [body.terminalId, body.heldFor])).toEqual([
+        ["t-held", "lane"],
+        ["t-free", undefined],
+      ]);
+    }
+
+    const handed = waitingEvent({ ...base, terminalId: "t-held" }).seen;
+    handBack!(handed);
+    accepts = false;
+    handBack!({ ...handed, terminalId: "t-off" });
+    accepts = true;
+    handBack!({ ...handed, terminalId: "t-3" });
+    await waitFor(() => back.a!.length === 2 && back.b!.length === 2);
+    expect(back.a).toEqual([handed, { ...handed, terminalId: "t-3" }]);
+    expect(back.b!.map((body) => body.terminalId)).toEqual(["t-held", "t-3"]);
+    dispose();
+    expect(handBack).toBeNull();
+  });
+
   it("pages a person only for an agent that stopped working, never for a refined reason", async () => {
     const server = new FakeServer();
     const d = deps({ shellDecides: () => true, now: () => 0 });

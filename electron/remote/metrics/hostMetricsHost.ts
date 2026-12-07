@@ -399,7 +399,8 @@ export function installHostMetricsHostWith(
       let seen: AgentWaitingPayload | null = null;
       for (const ctx of server.sessions) {
         if (!ctx.session.isOpen) continue;
-        seen ??= deps.heldForLane?.(event.seen) === true ? { ...event.seen, heldFor: "lane" } : event.seen;
+        seen ??=
+          deps.heldForLane?.(event.seen) === true ? { ...event.seen, heldFor: "lane" } : event.seen;
         ctx.session.call(MetricsLinkMethod.AGENT_WAITING, seen).catch(() => {
           // A Shell from before it, or one that can't take it now: no watch there was told.
         });

@@ -430,11 +430,7 @@ export const AgentsAnswerSchema = z.discriminatedUnion("status", [
        * older host, and a list it can't read is read as absent.
        */
       heldForLane: z
-        .array(
-          z
-            .object({ terminalId: id, incarnation: z.number().int().nonnegative() })
-            .strip()
-        )
+        .array(z.object({ terminalId: id, incarnation: z.number().int().nonnegative() }).strip())
         .max(AGENT_DIRECTORY_ENTRIES_MAX)
         .optional()
         .catch(undefined),

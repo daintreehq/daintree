@@ -28,6 +28,7 @@ import {
 import { MetricsLinkMethod, type AgentStopChangePayload } from "../linkMethods.js";
 import type { ElapsedStamp } from "../../link/elapsed.js";
 import type { HeardAgentStop } from "../agentStops.js";
+import type { AgentWaitingHeard } from "../agentWaiting.js";
 import { resetHostNoticeBudget } from "../../hybrid/hostNoticeBudget.js";
 
 let dir: string;
@@ -821,6 +822,48 @@ describe("HostMetricsClient", () => {
     off();
     await studio.host.call(MetricsLinkMethod.AGENT_WAITING, wait);
     expect(heard).toHaveLength(2);
+    h.client.dispose();
+  });
+
+  it("passes a host's lane mark to the watches, and hears a wait it hands back as unmarked (#18343)", async () => {
+    const watched = { ...descriptor("studio"), assistantControlEnabled: true };
+    const h = harness([watched, descriptor("plain")]);
+    h.client.start();
+    const studio = await openSessionPair(dir);
+    const plain = await openSessionPair(dir);
+    open.push(studio.host, studio.client, plain.host, plain.client);
+    h.openSession("studio", studio.client);
+    h.openSession("plain", plain.client);
+    const wait = {
+      terminalId: "t1",
+      projectId: "p1",
+      worktreeId: null,
+      incarnation: 2,
+      agentIncarnation: 0,
+      waitingReason: "question",
+      refined: false,
+      seenAt: 5,
+    };
+    const heard: Array<[string, AgentWaitingHeard]> = [];
+    h.client.onAgentWaiting((hostId, event) => heard.push([hostId, event]));
+    await studio.host.call(MetricsLinkMethod.AGENT_WAITING, { ...wait, heldFor: "lane" });
+    await studio.host.call(MetricsLinkMethod.AGENT_WAITING, {
+      ...wait,
+      terminalId: "t2",
+      heldFor: "a mark from a later build",
+    });
+    await studio.host.call(MetricsLinkMethod.AGENT_WAIT_HANDED_BACK, { ...wait, heldFor: "lane" });
+    // A host the person hasn't given assistant control is never heard.
+    await plain.host.call(MetricsLinkMethod.AGENT_WAIT_HANDED_BACK, wait);
+    expect(heard.map(([hostId, event]) => [hostId, event.terminalId, event.heldFor])).toEqual([
+      ["studio", "t1", "lane"],
+      ["studio", "t2", undefined],
+      ["studio", "t1", undefined],
+    ]);
+    // Handed back, it carries no mark at all: a wait of the watches' own.
+    expect("heldFor" in heard[2]![1]).toBe(false);
+    expect(heard[2]![1]).toEqual({ ...wait, source: "event" });
+    expect(h.attention).toEqual([]);
     h.client.dispose();
   });
 
