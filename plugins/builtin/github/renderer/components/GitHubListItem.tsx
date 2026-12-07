@@ -17,7 +17,7 @@ import {
 } from "@/components/ui/avatarStack";
 import { cn } from "@/lib/utils";
 import { getPrStateColor, getPrStateGlyph } from "@/lib/prStateGlyph";
-import { formatTimeAgo } from "@/utils/timeAgo";
+import { LiveAgeText } from "@/components/ui/LiveAgeText";
 import { actionService } from "@/services/ActionService";
 import type { ForgeLabel, Issue, PR } from "@shared/types/forge";
 import type { Worktree } from "@shared/types/worktree";
@@ -746,7 +746,7 @@ export function GitHubListItem({
                   aria-label={timeLabel}
                 >
                   <span aria-hidden="true">&middot;</span>
-                  {formatTimeAgo(timestamp)}
+                  <LiveAgeText timestamp={timestamp} />
                 </span>
               </Tooltip>
 
