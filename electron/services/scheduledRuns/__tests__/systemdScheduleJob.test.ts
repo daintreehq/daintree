@@ -839,16 +839,25 @@ describe("DISPLAY_WAIT_SCRIPT", () => {
   function wait(environments: string[]) {
     dir = nodeFs.mkdtempSync(nodePath.join(os.tmpdir(), "display-wait-"));
     environments.forEach((env, i) => nodeFs.writeFileSync(nodePath.join(dir!, `env${i}`), env));
-    nodeFs.writeFileSync(
-      nodePath.join(dir, "systemctl"),
-      `#!/bin/sh\nn=$(cat "${dir}/count" 2>/dev/null || echo 0)\necho $((n + 1)) > "${dir}/count"\nlast=${environments.length - 1}\n[ "$n" -gt "$last" ] && n=$last\ncat "${dir}/env$n"\n`,
-      { mode: 0o755 }
-    );
-    nodeFs.writeFileSync(nodePath.join(dir, "sleep"), `#!/bin/sh\necho "$1" >> "${dir}/sleeps"\n`, {
-      mode: 0o755,
-    });
-    const result = spawnSync("/bin/sh", ["-c", DISPLAY_WAIT_SCRIPT], {
-      env: { PATH: `${dir}:/usr/bin:/bin` },
+    nodeFs.writeFileSync(nodePath.join(dir, "count"), "0\n");
+    // Use shell builtins so the long polling test does not launch a stub process on each poll.
+    const script = String.raw`
+systemctl() {
+  IFS= read -r n < "$DISPLAY_WAIT_FIXTURE/count"
+  printf '%s\n' "$((n + 1))" > "$DISPLAY_WAIT_FIXTURE/count"
+  last=${environments.length - 1}
+  [ "$n" -gt "$last" ] && n=$last
+  while IFS= read -r line || [ -n "$line" ]; do
+    printf '%s\n' "$line"
+  done < "$DISPLAY_WAIT_FIXTURE/env$n"
+}
+sleep() {
+  printf '%s\n' "$1" >> "$DISPLAY_WAIT_FIXTURE/sleeps"
+}
+${DISPLAY_WAIT_SCRIPT}
+`;
+    const result = spawnSync("/bin/sh", ["-c", script], {
+      env: { PATH: "/usr/bin:/bin", DISPLAY_WAIT_FIXTURE: dir },
       encoding: "utf8",
       timeout: 20_000,
     });

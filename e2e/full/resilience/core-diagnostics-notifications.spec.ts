@@ -7,7 +7,8 @@ let ctx: AppContext;
 
 test.describe.serial("Core: Diagnostics & Notifications", () => {
   test.beforeAll(async () => {
-    ctx = await launchApp();
+    // Keep workstation-specific agent discovery notices out of the empty inbox fixture.
+    ctx = await launchApp(process.platform === "win32" ? {} : { env: { PATH: "/bin:/usr/bin" } });
   });
 
   test.afterAll(async () => {
