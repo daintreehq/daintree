@@ -1,6 +1,9 @@
 import { z } from "zod";
 import { EXCHANGE_STATES } from "../exchange/types.js";
-import { AgentDirectorySchema } from "../../../shared/types/agentDirectory.js";
+import {
+  AGENT_DIRECTORY_ENTRIES_MAX,
+  AgentDirectorySchema,
+} from "../../../shared/types/agentDirectory.js";
 import { GLOBAL_CLOSE_CLASSES } from "../../../shared/types/assistantControl.js";
 import {
   HOST_STATUS_MAX_LINES,
@@ -420,6 +423,21 @@ export const AgentsAnswerSchema = z.discriminatedUnion("status", [
        * the person's attention notices.
        */
       waitingEvents: z.boolean().optional(),
+      /**
+       * The waiting workers in `directory` this host's own route takes to one
+       * of its project lanes (#18343), as `host.agent-waiting`'s `heldFor`
+       * says of a wait, and hands back should none take them. Absent from an
+       * older host, and a list it can't read is read as absent.
+       */
+      heldForLane: z
+        .array(
+          z
+            .object({ terminalId: id, incarnation: z.number().int().nonnegative() })
+            .strip()
+        )
+        .max(AGENT_DIRECTORY_ENTRIES_MAX)
+        .optional()
+        .catch(undefined),
     })
     .strip(),
   /** This host doesn't take work from other machines' assistants; nothing was read. */

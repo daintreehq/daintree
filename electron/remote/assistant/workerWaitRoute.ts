@@ -14,9 +14,39 @@ import {
 import type { WorkerSignal, WorkerSignalAgent } from "../../services/mcp-server/noticeFormat.js";
 import { createLogger } from "../../utils/logger.js";
 import type { AgentWaitingHeard } from "../metrics/agentWaiting.js";
+import type { AgentWaitingPayload } from "../metrics/linkMethods.js";
 import type { OpenRun } from "./HostCallRuntime.js";
 
 const logger = createLogger("main:WorkerWaitRoute");
+
+declare module "../runtime.js" {
+  interface RemoteServices {
+    workerWaitRoute: Pick<WorkerWaitRoute, "holdForLane">;
+  }
+}
+
+const handedBackListeners = new Set<(wait: AgentWaitingPayload) => void>();
+
+/**
+ * Hear the waits this machine's route said one of its project lanes would
+ * hear and then couldn't tell anyone (#18343), for linked Shells' watches.
+ */
+export function onWorkerWaitHandedBack(listener: (wait: AgentWaitingPayload) => void): () => void {
+  handedBackListeners.add(listener);
+  return () => {
+    handedBackListeners.delete(listener);
+  };
+}
+
+export function handWorkerWaitBack(wait: AgentWaitingPayload): void {
+  for (const listener of [...handedBackListeners]) {
+    try {
+      listener(wait);
+    } catch (error) {
+      logger.warn("A handed-back wait's listener threw", { error });
+    }
+  }
+}
 
 /**
  * How long a wait holds before it is told: past a requested notice's own
@@ -173,6 +203,12 @@ export interface WorkerWaitRouteDeps {
     wake: RouteWake,
     receiver: RouteReceiver
   ): void;
+  /**
+   * A wait linked Shells' watches were told a project lane here holds, which
+   * no lane or coordinator here could then take (#18343): it goes to those
+   * watches as a wait of their own. Absent, nothing is handed back.
+   */
+  handBack?(wait: AgentWaitingPayload): void;
   now(): number;
   newId(): string;
 }
@@ -215,6 +251,11 @@ interface Episode {
   stoppedBy: Set<string>;
   /** The receiver the last of those was for, and when it may be offered to it again. */
   failedTo?: { key: string; retryAt: number };
+  /**
+   * Linked Shells were told a project lane here holds it, so their watches
+   * leave it be (#18343): handed back to them if nobody here can take it.
+   */
+  heldForLane?: true;
 }
 
 function runKey(run: OpenRun): string {
@@ -404,6 +445,28 @@ export class WorkerWaitRoute {
     if (!this.disposed) this.lookAgainUnreceived();
   }
 
+  /**
+   * Whether this worker's wait on an approval, a question or an error, in
+   * the run `incarnation` names, goes to one of its project's lanes here
+   * (#18343): a linked Shell's watch naming no project is told so and leaves
+   * it be. Saying yes is a promise: should no lane or coordinator here take
+   * it after all, it is handed back to those watches.
+   */
+  holdForLane(terminalId: string, incarnation: number | null): boolean {
+    if (this.disposed) return false;
+    const episode = this.episodes.get(terminalId);
+    if (episode === undefined || episode.source !== "worker" || signalOf(episode) !== "wait") {
+      return false;
+    }
+    const was = episode.latest.incarnation;
+    if (incarnation !== null && was !== null && incarnation !== was) return false;
+    if (!this.open(episode)) return false;
+    const run = this.deps.receiverFor(episode.projectId);
+    if (run === null || run.shell !== undefined || isGlobalAssistantId(run.projectId)) return false;
+    episode.heldForLane = true;
+    return true;
+  }
+
   private onChange(
     terminalId: string,
     heard: RouteHeard | null,
@@ -559,6 +622,8 @@ export class WorkerWaitRoute {
     for (const [key, old] of this.episodes) {
       if (this.episodes.size <= EPISODES_MAX) break;
       if (old.told === "queued" || old.told === "typing" || old === episode) continue;
+      // Forgotten here before anyone heard it: Shells' watches told a lane would get it.
+      if (old.told === "none") this.handBack(old);
       this.episodes.delete(key);
     }
   }
@@ -669,6 +734,7 @@ export class WorkerWaitRoute {
       const run = this.receiverOf(episode);
       if (run === null || run.terminalId === episode.terminalId) {
         episode.unreceived = true;
+        this.handBack(episode);
         continue;
       }
       const key = runKey(run);
@@ -835,6 +901,7 @@ export class WorkerWaitRoute {
     if (episode.told !== "queued" && episode.told !== "typing") return;
     episode.attempts += 1;
     if (episode.attempts >= WORKER_WAIT_ATTEMPTS_MAX) {
+      this.handBack(episode);
       this.close(episode, signal);
       return;
     }
@@ -842,6 +909,35 @@ export class WorkerWaitRoute {
     episode.told = "none";
     episode.failedTo = { key: failedTo, retryAt: now + WORKER_WAIT_RETRY_MS };
     if (this.open(episode)) episode.dueAt = now;
+  }
+
+  /**
+   * A wait linked Shells were told a lane here holds, which nobody here can
+   * take now: their watches hear it as their own, once (#18343).
+   */
+  private handBack(episode: Episode): void {
+    if (episode.heldForLane !== true || signalOf(episode) !== "wait") return;
+    delete episode.heldForLane;
+    const handBack = this.deps.handBack;
+    if (handBack === undefined || !this.open(episode)) return;
+    const heard = episode.latest;
+    try {
+      handBack({
+        terminalId: episode.terminalId,
+        projectId: episode.projectId,
+        worktreeId: heard.worktreeId,
+        incarnation: heard.incarnation,
+        agentIncarnation: heard.agentIncarnation,
+        waitingReason: heard.waitingReason,
+        ...(heard.waitingReason === "approval" && heard.approvalKind !== undefined
+          ? { approvalKind: heard.approvalKind }
+          : {}),
+        refined: false,
+        seenAt: heard.seenAt ?? episode.actionableAt ?? this.deps.now(),
+      });
+    } catch (error) {
+      logger.warn("Couldn't hand a held wait back", { error });
+    }
   }
 
   /**

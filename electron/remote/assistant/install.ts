@@ -70,7 +70,12 @@ import {
   LOCAL_RELAY_SENDER_ID,
 } from "./localMcpRelay.js";
 import { withLocalPluginTools } from "./localPluginTools.js";
-import { WorkerWaitRoute, type OpenWait, type RouteReceiver } from "./workerWaitRoute.js";
+import {
+  WorkerWaitRoute,
+  handWorkerWaitBack,
+  type OpenWait,
+  type RouteReceiver,
+} from "./workerWaitRoute.js";
 import { onHostWorkerReceiversChanged } from "./hostWorkerOffers.js";
 import { ShellWorkerOffers } from "./shellWorkerOffers.js";
 import { relayCallerOf } from "./mcpRelayExecutor.js";
@@ -997,9 +1002,13 @@ function installWorkerWaitRoute(
       if (offers === undefined) wake.report({ kind: "unavailable", reason: "notices-off" });
       else offers.offer(receiver, wake);
     },
+    // Linked Shells' watches, told a lane here would hear it, hear it after all (#18343).
+    handBack: handWorkerWaitBack,
     now: () => Date.now(),
     newId: () => randomUUID(),
   });
+  // What this Host's metrics and agent reads tell Shells' watches a lane here holds.
+  const unregisterRoute = registerRemoteService("workerWaitRoute", route);
   // Lines this machine's hosts offer its coordinator about their workers (#18343).
   const hostOffers = new ShellWorkerOffers({
     coordinator: globalReceiver,
@@ -1029,6 +1038,7 @@ function installWorkerWaitRoute(
   return {
     dispose: () => {
       disposed = true;
+      unregisterRoute();
       offHandOver();
       offAssistantState();
       offShellReceivers();
