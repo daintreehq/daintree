@@ -329,13 +329,18 @@ describe("ProjectDialogHost", () => {
       }
     );
 
-    it("still reports other refresh failures", async () => {
+    it.each([
+      ["a plain error", new Error("boom")],
+      ["a broker TIMEOUT", new Error("[BrokerError|TIMEOUT] Worktree request timed out")],
+    ])("still reports a refresh that fails with %s", async (_label, failure) => {
       reportErrorMock.mockClear();
-      refreshMock.mockImplementationOnce(() => Promise.reject(new Error("boom")));
+      portReadyMock.mockClear();
+      refreshMock.mockImplementationOnce(() => Promise.reject(failure));
       render(<ProjectDialogHost />);
       act(() => useWorktreeSelectionStore.getState().openCreateDialog());
       fireEvent.click(await screen.findByText("create"));
       await waitFor(() => expect(reportErrorMock).toHaveBeenCalledTimes(1));
+      expect(portReadyMock).not.toHaveBeenCalled();
     });
 
     it("does not mount without a project path, while the other dialogs still open", async () => {
