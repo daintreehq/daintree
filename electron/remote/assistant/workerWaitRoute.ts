@@ -745,6 +745,8 @@ export class WorkerWaitRoute {
       if (episode.stoppedBy.has(key) || this.deps.receiverStopped(run, since)) {
         episode.stoppedBy.add(key);
         episode.unreceived = true;
+        // The person's Stop is for that lane: Shells' watches that left it to the lane hear it.
+        this.handBack(episode);
         continue;
       }
       if (episode.failedTo?.key === key && now < episode.failedTo.retryAt) {
@@ -824,7 +826,12 @@ export class WorkerWaitRoute {
           this.schedule();
         } else {
           // Delivered, or perhaps written: never told twice.
-          for (const episode of pending) if (episode.told === "typing") this.close(episode, signal);
+          for (const episode of pending) {
+            if (episode.told !== "typing") continue;
+            // A Shell that may never have had it, its link gone: the others' watches skipped it.
+            if (outcome.kind === "ambiguous" && run.shell !== undefined) this.handBack(episode);
+            this.close(episode, signal);
+          }
         }
         pending = [];
       },
@@ -918,12 +925,12 @@ export class WorkerWaitRoute {
    * take now: their watches hear it as their own, once (#18343).
    */
   private handBack(episode: Episode): void {
-    if (signalOf(episode) !== "wait") return;
+    // Whatever it is now, a prompt or a turn's end: what it turns into again is no lane's.
     episode.handedBack = true;
     if (episode.heldForLane !== true) return;
     delete episode.heldForLane;
     const handBack = this.deps.handBack;
-    if (handBack === undefined || !this.open(episode)) return;
+    if (handBack === undefined || signalOf(episode) !== "wait" || !this.open(episode)) return;
     const heard = episode.latest;
     try {
       handBack({

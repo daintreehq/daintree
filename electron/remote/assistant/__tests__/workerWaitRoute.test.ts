@@ -15,6 +15,7 @@ import {
   WorkerWaitRoute,
   type OpenWait,
   type RouteHeard,
+  type RouteReceiver,
   type WaitCoverage,
   type WorkerAsk,
 } from "../workerWaitRoute.js";
@@ -24,6 +25,8 @@ function lane(projectId: string, slot: number, sessionId = `${projectId}-${slot}
 }
 
 const GLOBAL = lane(GLOBAL_ASSISTANT_ID, 0, "global");
+/** A linked Shell's coordinator, as the route offers it a project (#18343). */
+const shellRun = lane(GLOBAL_ASSISTANT_ID, 0, "shell-g");
 
 function heard(terminalId: string, overrides: Partial<RouteHeard> = {}): RouteHeard {
   return {
@@ -45,7 +48,7 @@ describe("WorkerWaitRoute (#18279)", () => {
     | ((terminalId: string, heard: RouteHeard | null, workingAt?: number, ended?: boolean) => void)
     | null;
   let askListener: ((ask: WorkerAsk) => void) | null;
-  let receivers: Map<string, OpenRun>;
+  let receivers: Map<string, RouteReceiver>;
   let globalRun: OpenRun | null;
   let generations: Map<string, number>;
   let assistants: Set<string>;
@@ -912,12 +915,14 @@ describe("WorkerWaitRoute (#18279)", () => {
       hear("w3", { projectId: "proj-2" });
       hear("w4", { projectId: "proj-3", waitingReason: "error" });
       hear("w5", { waitingReason: "error" });
+      hear("w6");
       generations.set("lead-pane", 3);
       lanes.set("lead-pane", "proj-1");
       hear("lead-pane", { waitingReason: "approval" });
 
       expect(route.holdForLane("w1", 3)).toBe(true);
       expect(route.holdForLane("w5", null)).toBe(true);
+      expect(route.holdForLane("w6", 3)).toBe(true);
       // Another run in the same pane, a plain prompt, a coordinator's, a Shell's, a lane's own.
       expect(route.holdForLane("w1", 4)).toBe(false);
       expect(route.holdForLane("w2", 3)).toBe(false);
@@ -957,6 +962,8 @@ describe("WorkerWaitRoute (#18279)", () => {
       ]);
       // A lane starting later is told it; the watches already were, and aren't again.
       receivers.set("proj-1", lane("proj-1", 1));
+      // Nor is one nobody took though nobody promised it: the watches heard it themselves.
+      expect(route.holdForLane("w2", 3)).toBe(false);
       listener?.("lead-pane", null);
       vi.advanceTimersByTime(0);
       expect(queued.map(names)).toEqual([["w1", "w2"]]);
@@ -970,14 +977,75 @@ describe("WorkerWaitRoute (#18279)", () => {
 
     it("leaves a promised wait to the coordinator or Shell that hears the project once its lane ends", () => {
       receivers.set("proj-1", lane("proj-1", 0));
+      receivers.set("proj-2", lane("proj-2", 0));
       hear("w1");
+      hear("w2", { projectId: "proj-2" });
       expect(route.holdForLane("w1", 3)).toBe(true);
+      expect(route.holdForLane("w2", 3)).toBe(true);
       receivers.delete("proj-1");
       globalRun = GLOBAL;
+      receivers.set("proj-2", { ...shellRun, shell: { senderId: "shell-1", helpSessionId: "g" } });
       settle();
-      expect(queued.map((entry) => entry.lane.helpSessionId)).toEqual(["global"]);
-      typed(queued[0]);
+      expect(queued.map((entry) => entry.lane.helpSessionId)).toEqual(["global", "shell-g"]);
+      for (const entry of queued) typed(entry);
       expect(handedBack).toEqual([]);
+    });
+
+    it("hands back a promised wait a Shell's offer may never have reached, never one a lane's may have", () => {
+      receivers.set("proj-1", lane("proj-1", 0));
+      receivers.set("proj-2", lane("proj-2", 0));
+      hear("w1");
+      hear("w2", { projectId: "proj-2" });
+      expect(route.holdForLane("w1", 3)).toBe(true);
+      expect(route.holdForLane("w2", 3)).toBe(true);
+      // w1's lane ended, and a linked Shell's coordinator drives its project.
+      receivers.set("proj-1", { ...shellRun, shell: { senderId: "shell-1", helpSessionId: "g" } });
+      settle();
+      expect(queued).toHaveLength(2);
+      for (const entry of queued) {
+        expect(entry.wake.recheck()).toEqual({ kind: "ready" });
+        expect(entry.wake.beforeType()).toBe(true);
+        entry.wake.report({ kind: "ambiguous", reason: "no-ack" });
+      }
+      expect(handedBack.map((wait) => wait.terminalId)).toEqual(["w1"]);
+      expect(route.holdForLane("w1", 3)).toBe(false);
+      expect(route.holdForLane("w2", 3)).toBe(true);
+    });
+
+    it("hands back a promised wait once the person stops its lane, and promises it no more", () => {
+      const lead = lane("proj-1", 0);
+      receivers.set("proj-1", lead);
+      hear("w1");
+      expect(route.holdForLane("w1", 3)).toBe(true);
+      stopped.add(lead.sessionId);
+      settle();
+      expect(queued).toHaveLength(0);
+      expect(handedBack.map((wait) => wait.terminalId)).toEqual(["w1"]);
+      expect(route.holdForLane("w1", 3)).toBe(false);
+      // Looked at again while the Stop holds: once is all.
+      listener?.("lead-pane", null);
+      vi.advanceTimersByTime(0);
+      expect(handedBack).toHaveLength(1);
+    });
+
+    it("promises no more a wait whose last line was refused while it sat at a plain prompt", () => {
+      receivers.set("proj-1", lane("proj-1", 0));
+      hear("w1", { waitingReason: "approval" });
+      expect(route.holdForLane("w1", 3)).toBe(true);
+      settle();
+      for (let attempt = 1; attempt < WORKER_WAIT_ATTEMPTS_MAX; attempt += 1) {
+        queued.at(-1)!.wake.report({ kind: "unavailable", reason: "capacity" });
+        vi.advanceTimersByTime(WORKER_WAIT_RETRY_MS);
+      }
+      const last = queued.at(-1)!;
+      expect(last.wake.recheck()).toEqual({ kind: "ready" });
+      expect(last.wake.beforeType()).toBe(true);
+      hear("w1", { waitingReason: "prompt", refined: true });
+      last.wake.report({ kind: "unavailable", reason: "capacity" });
+      // A plain prompt has nothing to hand back; asking again, it is no lane's.
+      expect(handedBack).toEqual([]);
+      hear("w1", { refined: true });
+      expect(route.holdForLane("w1", 3)).toBe(false);
     });
 
     it("hands back a promised wait whose lines ran out of attempts, and none its lane was told", () => {

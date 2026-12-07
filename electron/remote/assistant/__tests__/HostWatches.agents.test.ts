@@ -5,6 +5,7 @@ import type {
   AgentDirectoryLiveEntry,
 } from "../../../../shared/types/agentDirectory.js";
 import { GLOBAL_ASSISTANT_ID } from "../../../../shared/config/globalAssistant.js";
+import { AGENT_DIRECTORY_ENTRIES_MAX } from "../../../../shared/types/agentDirectory.js";
 import { NOTIFY_TARGET_SETTLE_MS } from "../../../../shared/types/terminalNotify.js";
 import type { LaneWake } from "../../../services/mcp-server/terminalNotify.js";
 import { formatHostWatchLine } from "../../../services/mcp-server/noticeFormat.js";
@@ -1002,14 +1003,38 @@ describe("HostWatches leaving a host's waits its own lanes take to them (#18343)
     expect(queued).toHaveLength(0);
   });
 
+  it("drops an agent it only counted, past those it gathered in full, once a lane takes its wait", async () => {
+    await watches.armAgents(GLOBAL_RUN, { operation: "arm", agentsWaiting: true });
+    for (let n = 0; n <= AGENT_DIRECTORY_ENTRIES_MAX; n += 1) listener?.("studio", heard(`t-${n}`));
+    const counted = `t-${AGENT_DIRECTORY_ENTRIES_MAX}`;
+    expect(watches.coversWait(GLOBAL_RUN, "studio", counted, 5_000)).toBe("pending");
+    listener?.("studio", held(counted, { refined: true }));
+    expect(watches.coversWait(GLOBAL_RUN, "studio", counted, 5_000)).toBeNull();
+  });
+
   it("hears a wait its host hands back after its lane couldn't take it, and covers it from then", async () => {
     await watches.armAgents(GLOBAL_RUN, { operation: "arm", agentsWaiting: true });
     listener?.("studio", held("t-1"));
     advance(NOTIFY_TARGET_SETTLE_MS);
     expect(queued).toHaveLength(0);
     expect(watches.coversWait(GLOBAL_RUN, "studio", "t-1", 5_000)).toBeNull();
-    // As the Shell hears `host.agent-wait-handed-back`: the same wait, unmarked.
-    listener?.("studio", heard("t-1"));
+    // A watch naming its project was handed it in its matches: its hand-back is nothing new there.
+    reads.set("studio", {
+      status: "read",
+      waitingEvents: true,
+      directory: directory([waiting("t-1")]),
+      heldForLane: [{ terminalId: "t-1", incarnation: 3 }],
+    });
+    const namedRun: OpenRun = { ...GLOBAL_RUN, sessionId: "named" };
+    const named = await watches.armAgents(namedRun, {
+      operation: "arm",
+      agentsWaiting: true,
+      projectId: "proj-1",
+    });
+    expect(named.agents?.matches.map((agent) => agent.terminalId)).toEqual(["t-1"]);
+    // As the Shell hears `host.agent-wait-handed-back`.
+    listener?.("studio", heard("t-1", { handedBack: true }));
+    expect(watches.coversWait(namedRun, "studio", "t-1", 5_000)).toBeNull();
     expect(watches.coversWait(GLOBAL_RUN, "studio", "t-1", 5_000)).toBe("pending");
     advance(NOTIFY_TARGET_SETTLE_MS);
     expect(seen(queued[0])).toEqual(["studio:t-1"]);

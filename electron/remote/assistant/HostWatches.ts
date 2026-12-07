@@ -1165,9 +1165,11 @@ export class HostWatches {
    * A host's word that its own route takes this wait to one of its project
    * lanes (#18343), for a watch that leaves those to them: what it gathered of
    * the agent drops out. The host hands it back, as a wait of its own, should
-   * no lane there take it.
+   * no lane there take it: heard only by the watches that left it to one.
    */
   private leftToHostLane(record: AgentsRecord, hostId: HostId, heard: AgentWaitingHeard): boolean {
+    // A watch that heard the wait itself, or named it, gets nothing new from its hand-back.
+    if (heard.handedBack === true) return !leavesToLanes(record);
     if (heard.heldFor !== "lane" || heard.source !== "event" || hostId === LOCAL_HOST_ID) {
       return false;
     }

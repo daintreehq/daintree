@@ -85,6 +85,8 @@ function seenOf(
 export interface AgentWaitingHeard extends Omit<AgentWaitingPayload, "seenAt"> {
   source: "event" | "attention";
   seenAt: number | null;
+  /** A wait its host said a lane there held, and handed back when none took it (#18343). */
+  handedBack?: true;
 }
 
 export type AgentWaitingListener = (hostId: string, heard: AgentWaitingHeard) => void;

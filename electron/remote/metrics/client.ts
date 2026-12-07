@@ -748,7 +748,7 @@ export class HostMetricsClient {
       AgentWaitingPayloadSchema,
       // No lane on the host took it after all: a wait of the watches' own (#18343).
       ({ heldFor: _held, ...payload }) => {
-        this.hearAgentWaiting(hostId, { ...payload, source: "event" });
+        this.hearAgentWaiting(hostId, { ...payload, source: "event", handedBack: true });
         return null;
       }
     );

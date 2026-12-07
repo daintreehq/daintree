@@ -825,7 +825,7 @@ describe("HostMetricsClient", () => {
     h.client.dispose();
   });
 
-  it("passes a host's lane mark to the watches, and hears a wait it hands back as unmarked (#18343)", async () => {
+  it("passes a host's lane mark to the watches, and hears a wait it hands back as handed back (#18343)", async () => {
     const watched = { ...descriptor("studio"), assistantControlEnabled: true };
     const h = harness([watched, descriptor("plain")]);
     h.client.start();
@@ -852,17 +852,23 @@ describe("HostMetricsClient", () => {
       terminalId: "t2",
       heldFor: "a mark from a later build",
     });
+    // As a host sends it, and as one that marked it anyway.
+    await studio.host.call(MetricsLinkMethod.AGENT_WAIT_HANDED_BACK, wait);
     await studio.host.call(MetricsLinkMethod.AGENT_WAIT_HANDED_BACK, { ...wait, heldFor: "lane" });
     // A host the person hasn't given assistant control is never heard.
     await plain.host.call(MetricsLinkMethod.AGENT_WAIT_HANDED_BACK, wait);
-    expect(heard.map(([hostId, event]) => [hostId, event.terminalId, event.heldFor])).toEqual([
-      ["studio", "t1", "lane"],
-      ["studio", "t2", undefined],
-      ["studio", "t1", undefined],
+    expect(
+      heard.map(([hostId, event]) => [hostId, event.terminalId, event.heldFor, event.handedBack])
+    ).toEqual([
+      ["studio", "t1", "lane", undefined],
+      ["studio", "t2", undefined, undefined],
+      ["studio", "t1", undefined, true],
+      ["studio", "t1", undefined, true],
     ]);
     // Handed back, it carries no mark at all: a wait of the watches' own.
-    expect("heldFor" in heard[2]![1]).toBe(false);
-    expect(heard[2]![1]).toEqual({ ...wait, source: "event" });
+    expect("heldFor" in heard[3]![1]).toBe(false);
+    expect(heard[2]![1]).toEqual({ ...wait, source: "event", handedBack: true });
+    expect(heard[3]![1]).toEqual({ ...wait, source: "event", handedBack: true });
     expect(h.attention).toEqual([]);
     h.client.dispose();
   });
