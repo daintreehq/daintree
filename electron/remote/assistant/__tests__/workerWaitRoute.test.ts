@@ -964,6 +964,8 @@ describe("WorkerWaitRoute (#18279)", () => {
       receivers.delete("proj-1");
       vi.advanceTimersByTime(WORKER_WAIT_RETRY_MS);
       expect(handedBack.map((wait) => wait.terminalId)).toEqual(["w1"]);
+      receivers.set("proj-1", lane("proj-1", 2));
+      expect(route.holdForLane("w1", 3)).toBe(false);
     });
 
     it("leaves a promised wait to the coordinator or Shell that hears the project once its lane ends", () => {
@@ -995,6 +997,9 @@ describe("WorkerWaitRoute (#18279)", () => {
         vi.advanceTimersByTime(WORKER_WAIT_RETRY_MS);
       }
       expect(handedBack.map((wait) => wait.terminalId)).toEqual(["w1"]);
+      // Its lane still runs, but never took it: a later read must name it, not promise it again.
+      expect(route.holdForLane("w1", 3)).toBe(false);
+      expect(route.holdForLane("w2", 3)).toBe(true);
     });
 
     it("hands back a promised wait it forgets to make room, and never one it never promised", () => {

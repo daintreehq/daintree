@@ -256,6 +256,8 @@ interface Episode {
    * leave it be (#18343): handed back to them if nobody here can take it.
    */
   heldForLane?: true;
+  /** Nobody here took it once: never said to be a lane's again, so a later arm names it. */
+  handedBack?: true;
 }
 
 function runKey(run: OpenRun): string {
@@ -460,7 +462,7 @@ export class WorkerWaitRoute {
     }
     const was = episode.latest.incarnation;
     if (incarnation !== null && was !== null && incarnation !== was) return false;
-    if (!this.open(episode)) return false;
+    if (episode.handedBack === true || !this.open(episode)) return false;
     const run = this.deps.receiverFor(episode.projectId);
     if (run === null || run.shell !== undefined || isGlobalAssistantId(run.projectId)) return false;
     episode.heldForLane = true;
@@ -916,7 +918,9 @@ export class WorkerWaitRoute {
    * take now: their watches hear it as their own, once (#18343).
    */
   private handBack(episode: Episode): void {
-    if (episode.heldForLane !== true || signalOf(episode) !== "wait") return;
+    if (signalOf(episode) !== "wait") return;
+    episode.handedBack = true;
+    if (episode.heldForLane !== true) return;
     delete episode.heldForLane;
     const handBack = this.deps.handBack;
     if (handBack === undefined || !this.open(episode)) return;
