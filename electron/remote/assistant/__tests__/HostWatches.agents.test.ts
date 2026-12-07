@@ -1002,25 +1002,6 @@ describe("HostWatches leaving a host's waits its own lanes take to them (#18343)
     expect(queued).toHaveLength(0);
   });
 
-  it("leaves a lane-held agent off a notice not yet typed, and shows it again when handed back", async () => {
-    await watches.armAgents(GLOBAL_RUN, { operation: "arm", agentsWaiting: true });
-    listener?.("studio", heard("t-1"));
-    listener?.("studio", heard("t-2"));
-    advance(NOTIFY_TARGET_SETTLE_MS);
-    expect(seen(queued[0])).toEqual(["studio:t-1", "studio:t-2"]);
-    listener?.("studio", held("t-1", { refined: true }));
-    expect(queued[0]!.recheck()).toEqual({ kind: "ready" });
-    expect(seen(queued[0])).toEqual(["studio:t-2"]);
-    listener?.("studio", heard("t-1"));
-    expect(queued[0]!.recheck()).toEqual({ kind: "ready" });
-    expect(seen(queued[0])).toEqual(["studio:t-1", "studio:t-2"]);
-    // Once typing began, nothing more comes off it.
-    expect(queued[0]!.beforeType()).toBe(true);
-    listener?.("studio", held("t-2", { refined: true }));
-    expect(queued[0]!.recheck()).toEqual({ kind: "ready" });
-    expect(seen(queued[0])).toEqual(["studio:t-1", "studio:t-2"]);
-  });
-
   it("hears a wait its host hands back after its lane couldn't take it, and covers it from then", async () => {
     await watches.armAgents(GLOBAL_RUN, { operation: "arm", agentsWaiting: true });
     listener?.("studio", held("t-1"));

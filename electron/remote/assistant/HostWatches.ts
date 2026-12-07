@@ -179,13 +179,6 @@ interface AgentsRecord extends BaseRecord {
   flushAt: number | null;
   /** What it fired on, every one kept until its notice is typed. */
   fired: { seen: HostWatchAgent[]; overflow: OverflowAgent[] } | null;
-  /**
-   * Hosts' agents whose wait the host's own route last said it takes to one
-   * of its project lanes (#18343), by host and terminal: left out of what it
-   * gathers and of a notice not yet typed. Only for a watch that leaves them
-   * to those lanes.
-   */
-  laneHeld: Set<string>;
 }
 
 /**
@@ -250,8 +243,6 @@ const PENDING_AGENTS_MAX = AGENT_DIRECTORY_ENTRIES_MAX;
 const OVERFLOW_AGENTS_MAX = 4 * AGENT_DIRECTORY_ENTRIES_MAX;
 /** Attention one host may send while its arm read runs. */
 const UNCLASSIFIED_HELD_MAX = 32;
-/** Agents one watch remembers a host's lane takes, oldest forgotten first. */
-const LANE_HELD_MAX = PENDING_AGENTS_MAX + OVERFLOW_AGENTS_MAX;
 
 function runKey(run: OpenRun): string {
   return `${run.sessionId}\u0000${run.terminalId}\u0000${run.launchGeneration}`;
@@ -606,7 +597,6 @@ export class HostWatches {
         overflow: new Map(),
         flushAt: null,
         fired: null,
-        laneHeld: new Set(),
         ...(note !== undefined ? { note } : {}),
         armedAt: now,
         expiresAt: now + (args.expiresInSeconds ?? HOST_WATCH_EXPIRES_DEFAULT_S) * 1000,
@@ -1072,9 +1062,8 @@ export class HostWatches {
     if (this.disposed) return;
     const now = this.deps.now();
     for (const record of this.watches.values()) {
-      if (record.kind !== "agents") continue;
+      if (record.kind !== "agents" || record.status !== "armed") continue;
       if (this.leftToHostLane(record, hostId, heard)) continue;
-      if (record.status !== "armed") continue;
       if (!this.hears(record, hostId, heard)) continue;
       if (heard.source === "attention" && !record.olderHosts.has(hostId)) {
         // Its read hasn't said yet whether this host sends its own waits.
@@ -1174,51 +1163,28 @@ export class HostWatches {
 
   /**
    * A host's word that its own route takes this wait to one of its project
-   * lanes (#18343), for a watch that leaves those to them: it drops what it
-   * gathered of the agent, or holds on a notice not typed yet. Any other word
-   * of the agent from that host shows it again, as the wait the host hands
-   * back when no lane there took it does.
+   * lanes (#18343), for a watch that leaves those to them: what it gathered of
+   * the agent drops out. The host hands it back, as a wait of its own, should
+   * no lane there take it.
    */
   private leftToHostLane(record: AgentsRecord, hostId: HostId, heard: AgentWaitingHeard): boolean {
-    if (heard.source !== "event" || hostId === LOCAL_HOST_ID || !leavesToLanes(record)) {
+    if (heard.heldFor !== "lane" || heard.source !== "event" || hostId === LOCAL_HOST_ID) {
       return false;
     }
-    if (record.hostId !== null && record.hostId !== hostId) return false;
+    if (!leavesToLanes(record)) return false;
     const key = agentKey(hostId, heard.terminalId);
-    if (heard.heldFor !== "lane") {
-      record.laneHeld.delete(key);
-      return false;
-    }
-    if (record.status === "armed") {
-      record.pending.delete(key);
-      record.overflow.delete(key);
-    } else if (
-      record.typing === true ||
-      (record.delivery !== "queued" && record.delivery !== "held")
-    ) {
-      return true;
-    }
-    record.laneHeld.delete(key);
-    record.laneHeld.add(key);
-    if (record.laneHeld.size > LANE_HELD_MAX) {
-      const oldest = record.laneHeld.values().next().value;
-      if (oldest !== undefined) record.laneHeld.delete(oldest);
-    }
+    record.pending.delete(key);
+    record.overflow.delete(key);
     return true;
   }
 
-  /**
-   * An agent a watch saw that it may still name: its host reachable, its
-   * project not another assistant's, its wait not one a host's lane takes.
-   */
+  /** An agent a watch saw that it may still name: its host reachable, its project not another assistant's. */
   private stillShows(
     record: AgentsRecord,
-    agent: Pick<OverflowAgent, "hostId" | "projectId" | "terminalId">
+    agent: Pick<OverflowAgent, "hostId" | "projectId">
   ): boolean {
     return (
-      this.reachable(agent.hostId) &&
-      !this.ownAssistantHears(record, agent.hostId, agent.projectId) &&
-      !record.laneHeld.has(agentKey(agent.hostId, agent.terminalId))
+      this.reachable(agent.hostId) && !this.ownAssistantHears(record, agent.hostId, agent.projectId)
     );
   }
 
