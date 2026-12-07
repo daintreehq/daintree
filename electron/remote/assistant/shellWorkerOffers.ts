@@ -195,7 +195,14 @@ export class ShellWorkerOffers implements WorkerOfferReceiver {
   }
 
   sessionOpened(hostId: HostId): void {
-    if (!this.disposed) this.enroll(hostId);
+    if (this.disposed) return;
+    // The host let go of every unclaimed offer when the link before this one dropped.
+    for (const offer of [...this.offers.values()]) {
+      if (offer.hostId !== hostId || offer.grant !== null || offer.typing) continue;
+      offer.revoked = true;
+      if (!offer.onLine) this.finish(offer, null);
+    }
+    this.enroll(hostId);
   }
 
   receiveOffer(hostId: HostId, payload: WorkerOfferPayload): WorkerOfferAnswer {
@@ -448,6 +455,11 @@ export class ShellWorkerOffers implements WorkerOfferReceiver {
     if (this.disposed) return;
     for (const next of this.offers.values()) {
       if (next.hostId !== hostId || next.onLine) continue;
+      // The person's Stop that ended the line it waited behind ends it too.
+      if (this.deps.stoppedSince(next.run.terminalId, next.receivedAt)) {
+        this.finish(next, "stopped");
+        continue;
+      }
       next.onLine = true;
       try {
         this.deps.queueNotice(laneOf(next.run), next.wake);

@@ -340,6 +340,34 @@ describe("ShellWorkerOffers (#18343)", () => {
     expect(queued).toHaveLength(MAX_HOST_OFFERS_QUEUED + 2);
   });
 
+  it("never puts a held line on after the person's Stop ended the ones before it", async () => {
+    for (let n = 0; n <= MAX_HOST_OFFERS_QUEUED; n++) {
+      offers.receiveOffer(HOST, offer({ offerId: `ww-${n}` }));
+    }
+    stopped = true;
+    queued[0]!.report({ kind: "unavailable", reason: "stopped" });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(queued).toHaveLength(MAX_HOST_OFFERS_QUEUED);
+    expect(results).toEqual([
+      { offerId: "ww-0", outcome: "stopped" },
+      { offerId: `ww-${MAX_HOST_OFFERS_QUEUED}`, outcome: "stopped" },
+    ]);
+  });
+
+  it("drops the offers a host let go of when its link dropped, keeping one under its grant", async () => {
+    offers.receiveOffer(HOST, offer({ offerId: "ww-a" }));
+    offers.receiveOffer(HOST, offer({ offerId: "ww-b" }));
+    const [granted, unclaimed] = queued;
+    attempt(granted!);
+    await vi.advanceTimersByTimeAsync(0);
+    offers.sessionOpened(HOST);
+    expect(attempt(granted!)).toEqual({ kind: "ready" });
+    expect(attempt(unclaimed!)).toEqual({ kind: "unavailable", reason: "withdrawn" });
+    unclaimed!.report({ kind: "unavailable", reason: "withdrawn" });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(results).toEqual([]);
+  });
+
   it("refuses a host's offers past what it may have held here, and drops a held one it takes back", () => {
     for (let n = 0; n < MAX_HOST_OFFERS_HELD; n++) {
       expect(offers.receiveOffer(HOST, offer({ offerId: `ww-${n}` }))).toEqual({ queued: true });
