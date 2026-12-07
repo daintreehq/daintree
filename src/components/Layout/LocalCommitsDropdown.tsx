@@ -33,7 +33,7 @@ import {
 } from "@/lib/animationUtils";
 import { useDebounce } from "@/hooks/useDebounce";
 import { useDeferredLoading } from "@/hooks/useDeferredLoading";
-import { formatTimeAgo } from "@/utils/timeAgo";
+import { LiveAgeText } from "@/components/ui/LiveAgeText";
 import { formatErrorMessage } from "@shared/utils/errorMessage";
 import { classifyGitError, getGitRecoveryHint } from "@shared/utils/gitOperationErrors";
 import { logError } from "@/utils/logger";
@@ -411,7 +411,7 @@ function LocalCommitRow({
                 <FactSeparator />
                 <Tooltip>
                   <TooltipTrigger asChild>
-                    <span className="shrink-0">{formatTimeAgo(commit.date)}</span>
+                    <span className="shrink-0"><LiveAgeText timestamp={commit.date} /></span>
                   </TooltipTrigger>
                   <TooltipContent side="bottom">
                     {(() => {
