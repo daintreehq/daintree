@@ -411,7 +411,9 @@ function LocalCommitRow({
                 <FactSeparator />
                 <Tooltip>
                   <TooltipTrigger asChild>
-                    <span className="shrink-0"><LiveAgeText timestamp={commit.date} /></span>
+                    <span className="shrink-0">
+                      <LiveAgeText timestamp={commit.date} />
+                    </span>
                   </TooltipTrigger>
                   <TooltipContent side="bottom">
                     {(() => {
