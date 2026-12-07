@@ -732,7 +732,8 @@ export const RelayApproveAnswerSchema = z
   .strip();
 export type RelayApproveAnswer = z.infer<typeof RelayApproveAnswerSchema>;
 
-const workerOfferId = z.string().regex(/^[A-Za-z0-9-]{1,64}$/);
+/** Short enough that the Shell's `ho-` prefix keeps it a valid lane wake id. */
+const workerOfferId = z.string().regex(/^[A-Za-z0-9-]{1,61}$/);
 /** Offers one revoke names; the host sends the rest in the next. */
 export const MAX_WORKER_REVOKE_OFFERS = 64;
 

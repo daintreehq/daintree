@@ -165,9 +165,9 @@ export interface WorkerWaitRouteDeps {
     turn?: boolean
   ): WaitCoverage;
   /** What an agent watch the receiver armed itself says of that wait: always its own pane's. */
-  coveredByWatch(run: OpenRun, terminalId: string, since: number): WaitCoverage;
+  coveredByWatch(run: RouteReceiver, terminalId: string, since: number): WaitCoverage;
   /** Whether the person stopped the receiver pane's notices at or after `since`. */
-  receiverStopped(run: OpenRun, since: number): boolean;
+  receiverStopped(run: RouteReceiver, since: number): boolean;
   queueNotice(
     lane: { helpSessionId: string; terminalId: string; projectId: string },
     wake: RouteWake,
@@ -303,7 +303,9 @@ function agentOf(episode: Episode): WorkerSignalAgent {
  * project's receiver when no notice reported it; and a question a worker put
  * to the person goes there too, alongside the person and never in their
  * place. Any of them nobody hears yet waits for the next Assistant, while the
- * worker is still where it was seen. This machine's agents only.
+ * worker is still where it was seen. This machine's agents only, though on
+ * a host the coordinator may be a linked Shell's, offered the line through
+ * `HostWorkerOffers`.
  */
 export class WorkerWaitRoute {
   /** Each run's current wait or stop by terminal, and each question asked by its own key. */

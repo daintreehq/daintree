@@ -145,7 +145,14 @@ export class ShellWorkerOffers implements WorkerOfferReceiver {
   /** Tells each host linked now which run coordinates here, if that changed. */
   reconcile(): void {
     if (this.disposed) return;
-    for (const hostId of this.deps.hosts()) this.enroll(hostId);
+    let hosts: readonly HostId[];
+    try {
+      hosts = this.deps.hosts();
+    } catch (error) {
+      logger.warn("Couldn't read the hosts to enroll with", { error });
+      return;
+    }
+    for (const hostId of hosts) this.enroll(hostId);
   }
 
   sessionOpened(hostId: HostId): void {
@@ -215,19 +222,24 @@ export class ShellWorkerOffers implements WorkerOfferReceiver {
     return null;
   }
 
+  /** Never throws: it runs inside other listeners, whose own work must go on. */
   private enroll(hostId: HostId): void {
-    const link = this.deps.link();
-    if (link === null) return;
-    const run = this.deps.controlEnabled(hostId) ? this.deps.coordinator() : null;
-    const coordinator =
-      run === null
-        ? null
-        : {
-            helpSessionId: run.sessionId,
-            terminalId: run.terminalId,
-            launchGeneration: run.launchGeneration,
-          };
-    void link.enrollWorkers(hostId, coordinator).catch(() => {});
+    try {
+      const link = this.deps.link();
+      if (link === null) return;
+      const run = this.deps.controlEnabled(hostId) ? this.deps.coordinator() : null;
+      const coordinator =
+        run === null
+          ? null
+          : {
+              helpSessionId: run.sessionId,
+              terminalId: run.terminalId,
+              launchGeneration: run.launchGeneration,
+            };
+      link.enrollWorkers(hostId, coordinator).catch(() => {});
+    } catch (error) {
+      logger.warn("Couldn't tell a host which run coordinates here", { hostId, error });
+    }
   }
 
   private waitsOf(

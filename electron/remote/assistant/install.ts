@@ -665,11 +665,13 @@ export function installHostControl(deps: HostControlInstallDeps): () => void {
     offSessionEnded = helpSessionService.addSessionEndedListener(({ sessionId, reason }) => {
       // Its watches were the earlier run's, whichever way it ended (#14463).
       runtime.retireWatches(sessionId);
+      if (reason !== "relaunched") {
+        local.endHelpSession(sessionId);
+        runtime.endHelpSession(sessionId);
+        void pluginTools?.then((tools) => tools.endSession(sessionId)).catch(() => {});
+      }
+      // Who coordinates here may have ended with it (#18343).
       workerWaits.coordinatorMayHaveChanged();
-      if (reason === "relaunched") return;
-      local.endHelpSession(sessionId);
-      runtime.endHelpSession(sessionId);
-      void pluginTools?.then((tools) => tools.endSession(sessionId)).catch(() => {});
     });
   });
   // Coordination left a global session (#18143): what it still had in flight stops.
