@@ -2747,7 +2747,7 @@ describe("TerminalRestoreController replay fidelity (real xterm)", () => {
       );
 
       // Focus reporting would answer its own set with a report, and clicks
-      // would be reported without the SGR encoding the snapshot leaves out.
+      // would be reported before the SGR encoding the host appends is set.
       expect(leadingInputModes(addon.serialize())).toBe("\x1b[?1h\x1b[?66h\x1b[?2004h");
       expect(leadingInputModes("plain text\x1b[2;3H")).toBe("");
     });
@@ -2761,6 +2761,33 @@ describe("TerminalRestoreController replay fidelity (real xterm)", () => {
       const serialized = addon.serialize();
       expect(serialized.endsWith("\x1b[2;4r")).toBe(true);
       expect(leadingInputModes(serialized)).toBe("\x1b[?1h\x1b[?2004h");
+    });
+
+    it("reads them past the mouse encoding the host puts ahead of the scroll region (#18369)", async () => {
+      const source = makeTerminal(40, 5);
+      const addon = new SerializeAddon();
+      source.loadAddon(addon);
+      await writeAndFlush(source, "text\x1b[?1h\x1b[?2004h\x1b[?1000h\x1b[2;4r");
+      const region = "\x1b[2;4r";
+      const serialized = addon.serialize();
+      expect(serialized.endsWith(region)).toBe(true);
+
+      const fromHost = serialized.slice(0, -region.length) + "\x1b[?1006h" + region;
+      expect(leadingInputModes(fromHost)).toBe("\x1b[?1h\x1b[?2004h");
+    });
+
+    it("reads them past the cursor the host puts back after the scroll region (#18369)", async () => {
+      const source = makeTerminal(40, 5);
+      const addon = new SerializeAddon();
+      source.loadAddon(addon);
+      await writeAndFlush(source, "text\x1b[?66h\x1b[?2004h\x1b[?1003h\x1b[2;4r");
+      const region = "\x1b[2;4r";
+      const serialized = addon.serialize();
+      expect(serialized.endsWith(region)).toBe(true);
+
+      const fromHost = serialized.slice(0, -region.length) + "\x1b[?1016h" + region + "\x1b[3;12H";
+      expect(leadingInputModes(fromHost)).toBe("\x1b[?66h\x1b[?2004h");
+      expect(leadingInputModes("text\x1b[?2004h\x1b[3;12H")).toBe("");
     });
 
     it("has the input modes in force from the replay's first chunk", async () => {

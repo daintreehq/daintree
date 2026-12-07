@@ -708,6 +708,10 @@ export class PtyManager extends EventEmitter {
             }
             this.emit("first-prompt-written", termId, options.launchGeneration, firstPrompt);
           },
+          onObservedTitle: (termId, title) => {
+            if (this.registry.get(termId) !== terminalProcess) return;
+            this.emit("observed-title", termId, title);
+          },
           openGracefulCapture: (termId) => {
             // Same staleness guard: a replaced incarnation must not open a
             // window on the id its successor now owns.
@@ -1410,17 +1414,6 @@ export class PtyManager extends EventEmitter {
    */
   markChecked(id: string): void {
     this.registry.markChecked(id);
-  }
-
-  /**
-   * Store the last observed (non-useless) OSC title for a terminal so that
-   * persistAgentSession can capture a meaningful label even if the agent
-   * clears its title right before shutdown.
-   */
-  updateObservedTitle(id: string, title: string): void {
-    const terminal = this.registry.get(id);
-    if (!terminal) return;
-    terminal.setObservedTitle(title);
   }
 
   /**

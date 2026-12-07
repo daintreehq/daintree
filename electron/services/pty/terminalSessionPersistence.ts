@@ -21,6 +21,7 @@ import type {
 } from "../../../shared/types/terminal.js";
 import { isUsableTerminalGeometry } from "../../../shared/types/terminal.js";
 import { isScreenNeverSaved } from "../../../shared/config/terminalScreenPersistence.js";
+import { withoutCursorAfterScrollRegion } from "./analysis/snapshotCursor.js";
 
 export interface RestoreResult {
   restored: boolean;
@@ -504,7 +505,7 @@ export function applySessionRestore(
     openReplayWindow(headlessTerminal, captureGeometry);
 
     headlessTerminal.write(RESTORE_PARSER_RESET_PREAMBLE);
-    headlessTerminal.write(content);
+    headlessTerminal.write(withoutCursorAfterScrollRegion(content));
 
     const wasInAlternateScreen = headlessTerminal.buffer.active.type === "alternate";
     if (wasInAlternateScreen) {

@@ -64,6 +64,18 @@ describe("buildTerminalInventory", () => {
     expect(exited?.ptyCols).toBeUndefined();
     expect(exited?.ptyRows).toBeUndefined();
   });
+
+  it("carries each terminal's observed title for a rebuilt pane's label (#18369)", async () => {
+    const ptyClient = {
+      getProjectTerminalsAsync: vi.fn(async () => [
+        terminal("labelled", "terminal", { lastObservedTitle: "Fix the login flow" }),
+        terminal("unlabelled"),
+      ]),
+    };
+    const [labelled, unlabelled] = await buildTerminalInventory(ptyClient, "p1");
+    expect(labelled?.lastObservedTitle).toBe("Fix the login flow");
+    expect(unlabelled?.lastObservedTitle).toBeUndefined();
+  });
 });
 
 describe("prefetchTerminalInventory", () => {

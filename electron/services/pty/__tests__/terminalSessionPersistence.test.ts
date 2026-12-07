@@ -1344,6 +1344,21 @@ describe("terminalSessionPersistence", () => {
       expect(asyncHeadless.resize.mock.calls).toEqual(syncHeadless.resize.mock.calls);
     });
 
+    it("replays a saved screen without the cursor a live read puts back after its scroll region (#18369)", async () => {
+      await seedSession(
+        "term-region",
+        "DAINTREE_SESSION_v2\n40x12\nscreen\x1b[2;5r\x1b[4;7H",
+        false
+      );
+      const payload = await readSessionRestore("term-region");
+      const mirror = createMockHeadless();
+
+      expect(applySessionRestore(mirror as never, "term-region", payload!).restored).toBe(true);
+      const written = mirror.write.mock.calls.map(([data]) => data);
+      expect(written).toContain("screen\x1b[2;5r");
+      expect(written.some((data) => String(data).includes("\x1b[4;7H"))).toBe(false);
+    });
+
     it("reads nothing for a missing or unsupported session, leaving its marker", async () => {
       expect(await readSessionRestore("term-missing")).toBeNull();
 

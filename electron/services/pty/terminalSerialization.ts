@@ -1,7 +1,9 @@
-import type { IMarker } from "@xterm/headless";
+import type { IMarker, Terminal as HeadlessTerminalType } from "@xterm/headless";
 import type { TerminalInfo } from "./types.js";
 import type { SerializedTerminalSnapshot } from "../../../shared/types/terminal.js";
 import { getTerminalSerializerService } from "./TerminalSerializerService.js";
+import { withMouseEncoding } from "./analysis/mouseEncoding.js";
+import { withCursorAfterScrollRegion } from "./analysis/snapshotCursor.js";
 
 /**
  * Bundle a serialized payload with the grid that produced it (#11552).
@@ -13,10 +15,11 @@ import { getTerminalSerializerService } from "./TerminalSerializerService.js";
  */
 function withGeometry(
   data: string | null,
-  grid: { cols: number; rows: number }
+  grid: HeadlessTerminalType
 ): SerializedTerminalSnapshot | null {
   if (data === null) return null;
-  return { data, cols: grid.cols, rows: grid.rows };
+  const restored = withCursorAfterScrollRegion(withMouseEncoding(data, grid), grid);
+  return { data: restored, cols: grid.cols, rows: grid.rows };
 }
 
 export function serializeTerminal(

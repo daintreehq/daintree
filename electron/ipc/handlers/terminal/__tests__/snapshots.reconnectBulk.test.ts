@@ -552,6 +552,22 @@ describe("terminal:get-for-project handler", () => {
     expect(ptyClient.getProjectTerminalsAsync).toHaveBeenCalledTimes(1);
   });
 
+  it("lists the label the host observed for each terminal (#18369)", async () => {
+    const ptyClient = {
+      getProjectTerminalsAsync: vi.fn(async () => [
+        { id: "t1", kind: "terminal", cwd: "/tmp", spawnedAt: 1, lastObservedTitle: "Fix auth" },
+      ]),
+    };
+    registerTerminalSnapshotHandlers({ ptyClient } as unknown as HandlerDependencies);
+
+    const result = (await getForProjectHandler()(
+      { senderFrame: { url: "http://localhost:5173" } },
+      "project-1"
+    )) as Array<{ id: string; lastObservedTitle?: string }>;
+
+    expect(result).toEqual([expect.objectContaining({ id: "t1", lastObservedTitle: "Fix auth" })]);
+  });
+
   it("excludes dev-preview PTYs from getForProject results", async () => {
     const ptyClient = {
       getProjectTerminalsAsync: vi.fn(async () => [

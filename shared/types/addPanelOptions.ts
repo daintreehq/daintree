@@ -37,6 +37,8 @@ export interface AddPanelOptionsBase {
   titleMode?: PanelTitleMode;
   /** The emoji the person gave this panel as a persona (#16213); absent when none. Display only. */
   displayEmoji?: string;
+  /** The agent's last observed title, as the host holds it, for a pane rebuilt while its agent runs. */
+  lastObservedTitle?: string;
   worktreeId?: string;
   /**
    * How `worktreeId` was determined: `"explicit"` (caller/user chose it, the

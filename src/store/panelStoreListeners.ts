@@ -8,6 +8,7 @@ import { setupBackendHealthListeners } from "./listeners/panel/backendHealth";
 import { setupResourceListeners } from "./listeners/panel/resource";
 import { setupWatchdogHealthListeners } from "./listeners/panel/watchdogHealth";
 import { setupFirstPromptListeners } from "./listeners/panel/firstPrompt";
+import { setupObservedTitleListeners } from "./listeners/panel/observedTitle";
 import { setupComposerDraftListeners } from "./listeners/panel/composerDrafts";
 import { setupUpdateInstalledListeners } from "./listeners/panel/updateInstalled";
 
@@ -42,6 +43,7 @@ export function setupTerminalStoreListeners() {
   disposables.add(setupResourceListeners());
   disposables.add(setupWatchdogHealthListeners());
   disposables.add(setupFirstPromptListeners());
+  disposables.add(setupObservedTitleListeners());
   disposables.add(setupComposerDraftListeners());
   disposables.add(setupUpdateInstalledListeners());
 

@@ -11,6 +11,8 @@ function createRouter(
     shownProject?: string;
     metrics?: boolean;
     agent?: boolean;
+    /** The agents' rollback: their cached views are fed on the hidden budget. */
+    agentDelivery?: boolean;
   } = {}
 ) {
   const terminal = {
@@ -57,6 +59,7 @@ function createRouter(
     frozenViewProjects: new Set(),
     cachedViewProjects: new Set(["proj-a"]),
     skipPlainCachedViewCopies: true,
+    skipAgentCachedViewCopies: options.agentDelivery !== true,
     ipcDataMirrorTerminals: new Set(),
     packetFramer: { frame } as never,
     getVisualBuffers: () => [],
@@ -133,8 +136,13 @@ describe("VisualOutputRouter with pre-encoded output", () => {
     expect(primary.router.takeThroughputAccumulator().get("t1")?.totalBytes).toBe(bytes);
 
     // A window shows another project: only a cached view's budgeted copy of
-    // an agent's output goes out.
-    const hidden = createRouter({ windows: 0, shownProject: "proj-b", agent: true });
+    // an agent's output goes out, under the agents' rollback (#18369).
+    const hidden = createRouter({
+      windows: 0,
+      shownProject: "proj-b",
+      agent: true,
+      agentDelivery: true,
+    });
     hidden.router.routeOutput("t1", text, bytes, encoded);
     expect(hidden.ipcQueue.getHiddenQueuedBytes("t1")).toBe(bytes);
     expect(hidden.events.filter((event) => event.type === "data")).toHaveLength(1);

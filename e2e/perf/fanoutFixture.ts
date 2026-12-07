@@ -150,9 +150,10 @@ function tuiStreamSource(tui: TuiStream, plain = false): string[] {
     "  if (oscTimer) return;",
     "  emit(OSC_WORKING);",
     "  workStartedAt = performance.now() - tick * FRAME_MS - skippedFrames * FRAME_MS;",
+    "  const progress = () => { const file = nodePath.join(STOP_DIR, PANE + '.progress'); fs.writeFileSync(file + '.tmp', String(tick)); fs.renameSync(file + '.tmp', file); };",
     plain
-      ? "  oscTimer = setInterval(() => { const file = nodePath.join(STOP_DIR, PANE + '.progress'); fs.writeFileSync(file + '.tmp', String(tick)); fs.renameSync(file + '.tmp', file); }, 1000);"
-      : "  oscTimer = setInterval(() => emit(OSC_WORKING), 1000);",
+      ? "  oscTimer = setInterval(progress, 1000);"
+      : "  oscTimer = setInterval(() => { emit(OSC_WORKING); progress(); }, 1000);",
     `  streamTimer = setInterval(frame, ${frameMs});`,
     "};",
     "const stopWork = () => {",
@@ -235,9 +236,12 @@ export interface Fixture {
  * control tokens are never echoed onto the screen. A frame the PTY cannot take
  * is skipped, not queued: a write that reports backpressure skips the frames
  * until `drain`, and since TTY writes on macOS and Linux block instead, every
- * frame deadline that passed while the agent was stuck counts as skipped too. On
- * IDLE_TOKEN the agent prints one final line and records it, with its frame
- * count and bytes, in `<stopDir>/<DAINTREE_PANE_ID>.json`.
+ * frame deadline that passed while the agent was stuck counts as skipped too.
+ * While working it writes `<stopDir>/<DAINTREE_PANE_ID>.progress` once a second
+ * with the frames it has printed, so a reader can tell it kept streaming
+ * whatever its views received. On IDLE_TOKEN the agent prints one final line
+ * and records it, with its frame count and bytes, in
+ * `<stopDir>/<DAINTREE_PANE_ID>.json`.
  */
 export interface TuiStream {
   framesPerSec: number;
@@ -249,9 +253,7 @@ export interface TuiStream {
  * The same TUI stream as a plain program: run from a shell, it is never
  * detected as an agent, so its output takes a plain terminal's routing. It
  * prints no banner and no OSC 9;4 heartbeat, takes its pane id as its first
- * argument, and also writes `<stopDir>/<pane>.progress` once a second with the
- * frames it has printed, so a reader can tell it kept streaming whatever its
- * views received.
+ * argument, and writes the same progress file.
  */
 export const PLAIN_TUI_COMMAND = "daintree-tui-fixture";
 

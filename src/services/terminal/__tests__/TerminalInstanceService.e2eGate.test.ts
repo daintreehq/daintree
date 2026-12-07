@@ -102,10 +102,7 @@ async function importServiceWithMode(mode: unknown, construct = true): Promise<v
 describe("TerminalInstanceService E2E terminal-bridge gate", () => {
   beforeEach(() => {
     (window as unknown as Record<string, unknown>).electron = {
-      terminal: {
-        reportTitleState: vi.fn(),
-        updateObservedTitle: vi.fn(),
-      },
+      terminal: {},
       clipboard: {
         writeSelection: vi.fn().mockResolvedValue(undefined),
         readSelection: vi.fn().mockResolvedValue({ text: "" }),

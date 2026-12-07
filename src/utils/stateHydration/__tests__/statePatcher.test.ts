@@ -185,6 +185,27 @@ describe("buildArgsForBackendTerminal", () => {
     expect(result.location).toBe("grid");
   });
 
+  it("hands a rebuilt pane the label the host observed, and nothing when it has none (#18369)", () => {
+    const saved = { id: "t1", location: "grid" };
+    expect(
+      buildArgsForBackendTerminal(
+        { id: "t1", cwd: "/p", lastObservedTitle: "Fix the login flow" },
+        saved,
+        "/p"
+      ).lastObservedTitle
+    ).toBe("Fix the login flow");
+    expect(
+      "lastObservedTitle" in buildArgsForBackendTerminal({ id: "t1", cwd: "/p" }, saved, "/p")
+    ).toBe(false);
+    expect(
+      buildArgsForReconnectedFallback(
+        { id: "t1", cwd: "/p", lastObservedTitle: "Fix the login flow" },
+        saved,
+        "/p"
+      ).lastObservedTitle
+    ).toBe("Fix the login flow");
+  });
+
   it("falls back to projectRoot when backend cwd is empty", () => {
     const result = buildArgsForBackendTerminal(
       { id: "t1", cwd: "", title: "Test" },
@@ -2109,6 +2130,19 @@ describe("everDetectedAgent propagation", () => {
       "/p"
     );
     expect(result.everDetectedAgent).toBe(true);
+  });
+
+  it("buildArgsForOrphanedTerminal labels the adopted pane with the host's observed title (#18369)", () => {
+    const labelled = buildArgsForOrphanedTerminal(
+      { id: "t1", cwd: "/p", kind: "terminal", lastObservedTitle: "Fix the login flow" },
+      "/p"
+    );
+    expect(labelled.lastObservedTitle).toBe("Fix the login flow");
+    const unlabelled = buildArgsForOrphanedTerminal(
+      { id: "t2", cwd: "/p", kind: "terminal" },
+      "/p"
+    );
+    expect("lastObservedTitle" in unlabelled).toBe(false);
   });
 });
 

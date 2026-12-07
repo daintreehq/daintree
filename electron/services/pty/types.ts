@@ -278,6 +278,11 @@ export interface TerminalRuntime {
 export interface TerminalInfo extends TerminalPublicState {
   /** Placed in no project on purpose (#17926): its cwd never makes it a project's. */
   unplaced?: true;
+  /**
+   * An agent detected here had its views drop display modes the host mirror
+   * keeps (#18369), so the mirror may not match them for the rest of the PTY.
+   */
+  everBlockedDisplayModes?: true;
   // Runtime resources - access via TerminalProcess methods instead
   /** @deprecated Use TerminalProcess.getPtyProcess() internally */
   ptyProcess: pty.IPty;

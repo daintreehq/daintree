@@ -72,6 +72,8 @@ export interface WorkerAnalysisDelegate {
    * (#18364), with the tag of the chunk the query ended in (#18367).
    */
   onReplyCandidate?(data: string, replyTag: number | undefined): void;
+  /** Every title the program set, as the mirror parsed it (#18369). */
+  onTitleChange?(title: string): void;
   getProcessState(): { hasActiveChildren: boolean; cpuUsage: number } | null;
   /**
    * Called after each census refresh, the only time process state can change;
@@ -717,6 +719,11 @@ export class WorkerAnalysisBackend implements AnalysisBackend {
         // the same id, parsed output this slot does not hold.
         if (msg.epoch === this.feedEpoch && msg.spawnedAt === this.spec.spawnedAt) {
           this.delegate.onReplyCandidate?.(msg.data, msg.replyTag);
+        }
+        return;
+      case "title":
+        if (msg.epoch === this.feedEpoch && msg.spawnedAt === this.spec.spawnedAt) {
+          this.delegate.onTitleChange?.(msg.title);
         }
         return;
       case "submission-capture":

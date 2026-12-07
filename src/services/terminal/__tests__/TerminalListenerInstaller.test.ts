@@ -36,16 +36,6 @@ vi.mock("../primarySelection", () => ({
   installLinuxPrimarySelectionListeners: installLinuxPrimarySelectionListenersMock,
 }));
 
-const getEffectiveAgentConfigMock = vi.hoisted(() => vi.fn());
-
-vi.mock("@shared/config/agentRegistry", async (importOriginal) => {
-  const actual = await importOriginal<Record<string, unknown>>();
-  return {
-    ...actual,
-    getEffectiveAgentConfig: (...args: unknown[]) => getEffectiveAgentConfigMock(...args),
-  };
-});
-
 const takeCanopySizeMock = vi.hoisted(() => vi.fn<(id: string) => void>());
 
 vi.mock("../canopySizeHolds", () => ({ takeCanopySize: takeCanopySizeMock }));
@@ -234,7 +224,6 @@ function makeDeps(
     onActiveWheel: vi.fn(),
     onUserScrollIntent: vi.fn(),
     onEnterPressed: vi.fn(),
-    updateLastObservedTitle: vi.fn(),
     ...overrides,
   };
 }
@@ -245,13 +234,9 @@ describe("installTerminalBoundListeners", () => {
     vi.clearAllMocks();
     isLinuxMock.mockReturnValue(false);
     isRendererPerfCaptureActiveMock.mockReturnValue(false);
-    getEffectiveAgentConfigMock.mockReset();
 
     (window as unknown as Record<string, unknown>).electron = {
-      terminal: {
-        reportTitleState: vi.fn(),
-        updateObservedTitle: vi.fn(),
-      },
+      terminal: {},
       clipboard: {
         writeSelection: vi.fn().mockResolvedValue(undefined),
         readSelection: vi.fn().mockResolvedValue({ text: "" }),
@@ -346,37 +331,19 @@ describe("installTerminalBoundListeners", () => {
     });
   });
 
-  it("forwards observed agent titles via window.electron.terminal.updateObservedTitle and panel store (drift #2 fix)", () => {
+  it("leaves an agent's titles to the host, which observes them for every view (#18369)", () => {
     const captured: CapturedCallbacks = { onTitleChangeHandlers: [] };
     const terminal = makeMockTerminal(captured);
     const managed = makeMockManaged({ runtimeAgentId: "claude" });
-    const deps = makeDeps();
-
     managed.terminal = terminal as unknown as ManagedTerminal["terminal"];
     installTerminalBoundListeners(
       terminal as unknown as Parameters<typeof installTerminalBoundListeners>[0],
       managed,
       "t1",
-      deps
+      makeDeps()
     );
 
-    // Two onTitleChange listeners are installed: the observed-title forwarder
-    // and the title-state hysteresis reporter. Both should fire.
-    expect(captured.onTitleChangeHandlers.length).toBe(2);
-
-    for (const handler of captured.onTitleChangeHandlers) {
-      handler("claude — building feature");
-    }
-    vi.advanceTimersByTime(150);
-
-    const electron = (
-      window as unknown as { electron: { terminal: Record<string, ReturnType<typeof vi.fn>> } }
-    ).electron;
-    expect(electron.terminal.updateObservedTitle).toHaveBeenCalledWith(
-      "t1",
-      "claude — building feature"
-    );
-    expect(deps.updateLastObservedTitle).toHaveBeenCalledWith("t1", "claude — building feature");
+    expect(captured.onTitleChangeHandlers).toHaveLength(0);
   });
 
   it("installs Linux primary selection listeners when isLinux() returns true (drift #1 fix)", () => {
@@ -415,70 +382,6 @@ describe("installTerminalBoundListeners", () => {
     );
 
     expect(installLinuxPrimarySelectionListenersMock).not.toHaveBeenCalled();
-  });
-
-  it("reports working title state immediately when matched", () => {
-    getEffectiveAgentConfigMock.mockReturnValue({
-      detection: {
-        titleStatePatterns: { working: ["⏳"], waiting: ["✅"] },
-      },
-    });
-
-    const captured: CapturedCallbacks = { onTitleChangeHandlers: [] };
-    const terminal = makeMockTerminal(captured);
-    const managed = makeMockManaged({ runtimeAgentId: "claude" });
-    const deps = makeDeps();
-
-    managed.terminal = terminal as unknown as ManagedTerminal["terminal"];
-    installTerminalBoundListeners(
-      terminal as unknown as Parameters<typeof installTerminalBoundListeners>[0],
-      managed,
-      "t1",
-      deps
-    );
-
-    for (const handler of captured.onTitleChangeHandlers) {
-      handler("⏳ working on it");
-    }
-
-    const electron = (
-      window as unknown as { electron: { terminal: Record<string, ReturnType<typeof vi.fn>> } }
-    ).electron;
-    expect(electron.terminal.reportTitleState).toHaveBeenCalledWith("t1", "working");
-  });
-
-  it("debounces waiting title state (250ms hysteresis)", () => {
-    getEffectiveAgentConfigMock.mockReturnValue({
-      detection: {
-        titleStatePatterns: { working: ["⏳"], waiting: ["✅"] },
-      },
-    });
-
-    const captured: CapturedCallbacks = { onTitleChangeHandlers: [] };
-    const terminal = makeMockTerminal(captured);
-    const managed = makeMockManaged({ runtimeAgentId: "claude" });
-    const deps = makeDeps();
-
-    managed.terminal = terminal as unknown as ManagedTerminal["terminal"];
-    installTerminalBoundListeners(
-      terminal as unknown as Parameters<typeof installTerminalBoundListeners>[0],
-      managed,
-      "t1",
-      deps
-    );
-
-    for (const handler of captured.onTitleChangeHandlers) {
-      handler("✅ done");
-    }
-
-    const electron = (
-      window as unknown as { electron: { terminal: Record<string, ReturnType<typeof vi.fn>> } }
-    ).electron;
-    expect(electron.terminal.reportTitleState).not.toHaveBeenCalled();
-
-    vi.advanceTimersByTime(250);
-
-    expect(electron.terminal.reportTitleState).toHaveBeenCalledWith("t1", "waiting");
   });
 
   it("invokes onEnterPressed when Enter is pressed without modifiers", () => {

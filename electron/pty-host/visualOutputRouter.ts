@@ -19,7 +19,7 @@ import {
   MAX_PACKET_PAYLOAD,
   type BackpressureManager,
 } from "./backpressure.js";
-import { isTerminalAgentLive } from "../services/pty/agentLiveness.js";
+import { isTerminalAgentLive, mirrorMayDifferFromViews } from "../services/pty/agentLiveness.js";
 import { isProjectShownNowhere } from "./cachedViewDelivery.js";
 import type { IpcQueueManager } from "./ipcQueue.js";
 import type { PtyPauseCoordinator } from "./PtyPauseCoordinator.js";
@@ -49,6 +49,11 @@ export interface VisualOutputRouterDeps {
    * frozen audience skips, and other cached views are fed up to a budget.
    */
   skipPlainCachedViewCopies: boolean;
+  /**
+   * The same skip for agent terminals (#18369). False is the agents' rollback:
+   * their copies stay on the hidden budget, frozen audience or not.
+   */
+  skipAgentCachedViewCopies: boolean;
   ipcDataMirrorTerminals: ReadonlySet<string>;
   packetFramer: PacketFramer;
   getVisualBuffers: () => SharedRingBuffer[];
@@ -110,6 +115,7 @@ export function createVisualOutputRouter(deps: VisualOutputRouterDeps): VisualOu
     frozenViewProjects,
     cachedViewProjects,
     skipPlainCachedViewCopies,
+    skipAgentCachedViewCopies,
     ipcDataMirrorTerminals,
     packetFramer,
     getVisualBuffers,
@@ -608,21 +614,31 @@ export function createVisualOutputRouter(deps: VisualOutputRouterDeps): VisualOu
     // snapshot when its view returns.
     const isHiddenFallback = sendIpcFallback && !visualWritten && projectShownNowhere;
 
-    // A plain terminal's cached views parse nothing of its output while its
-    // project is unshown (#18365): the host mirror answers its queries and
-    // holds every byte, and the views repaint from it on reveal. Main's cached
-    // set has to agree, since this host's window map hears of a switch only
-    // after the returning view is live again. The rollback keeps the skip to a
-    // frozen audience, which drains none of it until it thaws and then parses
-    // all of it inside the warm paint gate (#17038). An agent's copies keep
-    // their budget: its xterm is the only one answering its terminal queries.
+    // A terminal's cached views parse nothing of its output while its project
+    // is unshown (#18365, #18369): the host mirror answers its queries and
+    // holds every byte, the host observes an agent's state and titles, and the
+    // views repaint from the mirror on reveal. Main's cached set has to agree,
+    // since this host's window map hears of a switch only after the returning
+    // view is live again. The plain rollback keeps the skip to a frozen
+    // audience, which drains none of it until it thaws and then parses all of
+    // it inside the warm paint gate (#17038); the agents' rollback keeps their
+    // copies on the hidden budget either way. So does a terminal whose views
+    // dropped display modes the mirror kept, now or for an agent earlier in the
+    // PTY, since a repaint would not match them.
+    const repaintMatchesViews =
+      terminalInfo !== undefined && !mirrorMayDifferFromViews(terminalInfo);
     const skipCachedCopy =
       sendIpcFallback &&
       onlyCachedViews &&
       terminalInfo !== undefined &&
-      !isTerminalAgentLive(terminalInfo) &&
-      ((skipPlainCachedViewCopies && cachedViewProjects.has(termProjectId as string)) ||
-        (isHiddenFallback && frozenViewProjects.has(termProjectId as string)));
+      (isTerminalAgentLive(terminalInfo)
+        ? skipAgentCachedViewCopies &&
+          repaintMatchesViews &&
+          cachedViewProjects.has(termProjectId as string)
+        : (skipPlainCachedViewCopies &&
+            repaintMatchesViews &&
+            cachedViewProjects.has(termProjectId as string)) ||
+          (isHiddenFallback && frozenViewProjects.has(termProjectId as string)));
 
     let ipcDataEmitted = false;
     // Beside a project picker's port the copy is supplementary, and the views

@@ -22,6 +22,7 @@ import type {
   HostMemoryPauseSnapshot,
   PtyHostToRendererMessage,
   TerminalFirstPromptPayload,
+  TerminalObservedTitlePayload,
   TerminalReliabilityMetricPayload,
   TerminalResizeResult,
 } from "@shared/types/pty-host";
@@ -1276,6 +1277,13 @@ export const terminalClient = {
    */
   onFirstPrompt: (callback: (data: TerminalFirstPromptPayload) => void): (() => void) =>
     window.electron.terminal.onFirstPrompt(callback),
+
+  /**
+   * Listen for an agent run of this project taking a new title, as the host
+   * observed it (#18369). Callers filter by `payload.id` themselves.
+   */
+  onObservedTitle: (callback: (data: TerminalObservedTitlePayload) => void): (() => void) =>
+    window.electron.terminal.onObservedTitle(callback),
 
   /**
    * Listen for a pane's pending terminal notices: whether an agent in it is

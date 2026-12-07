@@ -105,6 +105,7 @@ import { IdentityWatcher, type IdentityWatcherDelegate } from "./IdentityWatcher
 import { hasAgentProcess } from "./agentProcessTree.js";
 import type { SpawnContext } from "./terminalSpawn.js";
 import { getLiveAgentId } from "./terminalTitle.js";
+import { AgentTitleObserver } from "./AgentTitleObserver.js";
 import { serializeTerminal, serializeForPersistence } from "./terminalSerialization.js";
 import {
   ForegroundProcessGroupProbe,
@@ -261,6 +262,11 @@ export interface TerminalProcessCallbacks {
    */
   onFirstPromptWritten?: (id: string, firstPrompt: TerminalFirstPrompt) => void;
   /**
+   * The agent's run took a new title, observed here from its output (#18369),
+   * normalized and already on the record.
+   */
+  onObservedTitle?: (id: string, title: string) => void;
+  /**
    * Opens this terminal's graceful-shutdown capture window (#12432), at most
    * once per teardown. The owner keeps the PTY's reads flowing past its memory
    * and backpressure holds until the lease is closed.
@@ -317,6 +323,27 @@ export class TerminalProcess {
   private agentProcessSeen: { pid: number; run: string } | undefined;
   private headlineGenerator = new ActivityHeadlineGenerator();
   private lastDetectedProcessIconId: string | undefined;
+  // Every title the mirror parses, whether or not a view parses it too.
+  private readonly titleObserver = new AgentTitleObserver({
+    liveRun: () => {
+      const agentId = this.isAgentLive ? getLiveAgentId(this.terminalInfo) : undefined;
+      return agentId === undefined
+        ? undefined
+        : { agentId, incarnation: this.terminalInfo.agentIncarnation ?? 0 };
+    },
+    publishTitle: (title) => {
+      this.setObservedTitle(title);
+      this.callbacks.onObservedTitle?.(this.id, title);
+    },
+    reportState: (state) => {
+      this.deps.agentStateService.transitionState(
+        this.terminalInfo,
+        state === "working" ? { type: "busy" } : { type: "prompt" },
+        "title",
+        0.98
+      );
+    },
+  });
 
   private lastWriteErrorLogTime = 0;
   private suppressedWriteErrorCount = 0;
@@ -937,6 +964,7 @@ export class TerminalProcess {
       onWaitingTimeout: (spawnedAt) => this.handleAnalysisWaitingTimeout(spawnedAt),
       onBootComplete: (timestamp) => this.recordBootComplete(timestamp),
       onReplyCandidate: (data, replyTag) => this.answerQuery(data, replyTag),
+      onTitleChange: (title) => this.titleObserver.observe(title),
       onViewport: (lines) => this.noteOutputProgress(lines),
       onOutputPromotion: () => {
         this.flushAgentOutput();
@@ -1062,6 +1090,7 @@ export class TerminalProcess {
       onWaitingTimeout: (spawnedAt) => this.handleAnalysisWaitingTimeout(spawnedAt),
       onBootComplete: (timestamp) => this.recordBootComplete(timestamp),
       onReplyCandidate: (data, replyTag) => this.answerQuery(data, replyTag),
+      onTitleChange: (title) => this.titleObserver.observe(title),
       getProcessState: () => {
         const validator = createProcessStateValidator(
           this.terminalInfo.ptyProcess.pid,
@@ -1196,6 +1225,7 @@ export class TerminalProcess {
     this.inThreadAnalysis?.cancelAgentOutputNote();
     this.cancelRateLimitSettle();
     this.cancelCodexStopSettle();
+    this.titleObserver.dispose();
     // The run is over however it ended, an idle kill the state machine
     // ignores included (#17905).
     clearUpdateInstalled(this.terminalInfo, Date.now());
@@ -3370,6 +3400,8 @@ export class TerminalProcess {
       startActivityMonitor: () => this.startActivityMonitor(),
       stopActivityMonitor: () => this.stopActivityMonitor(),
       growScrollback: (lines) => this.growScrollback(lines),
+      observedTitleRunChanged: () => this.titleObserver.identityChanged(),
+      observedTitleRunEnded: () => this.titleObserver.runEnded(),
     };
   }
 }

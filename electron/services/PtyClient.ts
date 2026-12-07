@@ -3352,10 +3352,6 @@ export class PtyClient extends EventEmitter {
     this.shardForTerminal(id).send({ type: "mark-checked", id });
   }
 
-  updateObservedTitle(id: string, title: string): void {
-    this.shardForTerminal(id).send({ type: "update-observed-title", id, title });
-  }
-
   /**
    * Hand the host the conversation a live run was attributed to (#15268). The
    * cached spawn options are deliberately left alone, unlike `updateTitle`:

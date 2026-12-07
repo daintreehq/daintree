@@ -55,7 +55,13 @@ function createMockPty(write: (data: string) => void = () => {}): IPty {
   return pty as IPty;
 }
 
-function createWorkerModeTerminal(options: { write?: (data: string) => void } = {}) {
+function createWorkerModeTerminal(
+  options: {
+    write?: (data: string) => void;
+    launchAgentId?: string;
+    onObservedTitle?: (id: string, title: string) => void;
+  } = {}
+) {
   const workers: FakeWorker[] = [];
   const pool = new AnalysisWorkerPool(1, () => {
     const worker = new FakeWorker();
@@ -65,12 +71,19 @@ function createWorkerModeTerminal(options: { write?: (data: string) => void } = 
   const agentStateService = {
     handleActivityState: vi.fn(),
     updateAgentState: vi.fn(),
+    transitionState: vi.fn(),
   };
   const ctx: SpawnContext = { shell: "/bin/zsh", args: ["-l"], env: {} };
   const terminal = new TerminalProcess(
     "t1",
-    { cwd: process.cwd(), cols: 80, rows: 24, kind: "terminal" as const },
-    { emitData: () => {}, onExit: () => {} },
+    {
+      cwd: process.cwd(),
+      cols: 80,
+      rows: 24,
+      kind: "terminal" as const,
+      launchAgentId: options.launchAgentId,
+    },
+    { emitData: () => {}, onExit: () => {}, onObservedTitle: options.onObservedTitle },
     {
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       agentStateService: agentStateService as any,
@@ -124,6 +137,38 @@ describe("TerminalProcess worker-mode analysis events", () => {
 
     expect(write.mock.calls).toEqual([["\x1b[2;1R"]]);
     terminal.dispose();
+  });
+
+  it("labels the run from the worker mirror's titles, and none from an earlier feed or pty (#18369)", () => {
+    vi.useFakeTimers();
+    try {
+      const onObservedTitle = vi.fn<(id: string, title: string) => void>();
+      const { terminal, worker } = createWorkerModeTerminal({
+        launchAgentId: "claude",
+        onObservedTitle,
+      });
+      const spawnedAt = terminal.getInfo().spawnedAt;
+      const title = (text: string, epoch = 0, at = spawnedAt): WorkerToHostMessage => ({
+        type: "title",
+        terminalId: "t1",
+        title: text,
+        epoch,
+        spawnedAt: at,
+      });
+
+      worker.emit("message", title("From the replaced feed", 1));
+      worker.emit("message", title("From the last pty", 0, spawnedAt - 1));
+      vi.advanceTimersByTime(1_000);
+      expect(onObservedTitle).not.toHaveBeenCalled();
+
+      worker.emit("message", title("Fix the login flow"));
+      vi.advanceTimersByTime(1_000);
+      expect(onObservedTitle.mock.calls).toEqual([["t1", "Fix the login flow"]]);
+      expect(terminal.getInfo().lastObservedTitle).toBe("Fix the login flow");
+      terminal.dispose();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("rejects a stale waiting-timeout from an old monitor generation", () => {

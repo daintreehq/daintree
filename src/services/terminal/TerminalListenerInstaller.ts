@@ -1,10 +1,7 @@
 import type { Terminal } from "@xterm/xterm";
 import { isLinux } from "@/lib/platform";
 import { terminalClient } from "@/clients";
-import { logError, logWarn } from "@/utils/logger";
-import { getEffectiveAgentConfig } from "@shared/config/agentRegistry";
-import { isUselessTitle, normalizeObservedTitle } from "@shared/utils/isUselessTitle";
-import { formatErrorMessage } from "@shared/utils/errorMessage";
+import { logError } from "@/utils/logger";
 import type { ManagedTerminal } from "./types";
 import {
   createSurrogatePairJoiner,
@@ -31,16 +28,6 @@ import {
   paddingPaintEquals,
   type TerminalPaddingPaint,
 } from "./terminalPaddingPaint";
-
-// Debounce: coalesce a burst of OSC 0/2 title changes from agent shells
-// (which can emit many per second) into a single panel-store / main-process
-// update.
-const OBSERVED_TITLE_DEBOUNCE_MS = 150;
-
-// Hysteresis: a "waiting" title must persist this long before we report it.
-// Working titles fire immediately; the asymmetric debounce prevents flicker
-// when an agent briefly idles mid-task.
-const WAITING_TITLE_HYSTERESIS_MS = 250;
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Wheel forwarding for full-screen mouse-reporting TUIs (grok, lazygit, btop).
@@ -320,10 +307,6 @@ export interface TerminalListenerInstallDeps {
    */
   onUserScrollIntent: (id: string) => void;
   onEnterPressed: (id: string) => void;
-
-  // Panel store side effects (routed through deps to keep this module
-  // import-cycle-free relative to the renderer store).
-  updateLastObservedTitle: (id: string, title: string) => void;
 }
 
 /**
@@ -902,125 +885,6 @@ export function installTerminalBoundListeners(
       readSelection: () => window.electron.clipboard.readSelection(),
     });
     managed.listeners.push(removePrimaryListeners);
-  }
-
-  if (typeof terminal.onTitleChange === "function") {
-    const observedTitleDisposable = terminal.onTitleChange((title: string) => {
-      if (!managed.runtimeAgentId) return;
-      const normalized = normalizeObservedTitle(title);
-      if (!normalized || isUselessTitle(normalized)) return;
-      if (normalized === managed.lastObservedTitleSent) return;
-      managed.pendingObservedTitle = normalized;
-      if (managed.observedTitleTimer !== undefined) {
-        clearTimeout(managed.observedTitleTimer);
-      }
-      managed.observedTitleTimer = window.setTimeout(() => {
-        managed.observedTitleTimer = undefined;
-        const pending = managed.pendingObservedTitle;
-        managed.pendingObservedTitle = undefined;
-        if (!managed.runtimeAgentId) return;
-        if (!pending || pending === managed.lastObservedTitleSent) return;
-        managed.lastObservedTitleSent = pending;
-        try {
-          window.electron.terminal.updateObservedTitle(id, pending);
-        } catch (err) {
-          logWarn("[TerminalInstanceService] updateObservedTitle failed", {
-            error: formatErrorMessage(err, "Failed to update observed title"),
-          });
-        }
-        try {
-          deps.updateLastObservedTitle(id, pending);
-        } catch (err) {
-          logWarn("[TerminalInstanceService] panel store title update failed", {
-            error: formatErrorMessage(err, "Failed to update panel store observed title"),
-          });
-        }
-      }, OBSERVED_TITLE_DEBOUNCE_MS);
-    });
-    managed.listeners.push(() => {
-      observedTitleDisposable.dispose();
-      if (managed.observedTitleTimer !== undefined) {
-        clearTimeout(managed.observedTitleTimer);
-        managed.observedTitleTimer = undefined;
-        managed.pendingObservedTitle = undefined;
-      }
-    });
-
-    let lastReportedTitleState: "working" | "waiting" | undefined;
-    const titleDisposable = terminal.onTitleChange((title: string) => {
-      const agentId = managed.runtimeAgentId;
-      const titlePatterns = agentId
-        ? getEffectiveAgentConfig(agentId)?.detection?.titleStatePatterns
-        : undefined;
-      if (!titlePatterns) return;
-
-      let matched: "working" | "waiting" | undefined;
-      for (const pattern of titlePatterns.working) {
-        if (title.includes(pattern)) {
-          matched = "working";
-          break;
-        }
-      }
-      if (!matched) {
-        for (const pattern of titlePatterns.waiting) {
-          if (title.includes(pattern)) {
-            matched = "waiting";
-            break;
-          }
-        }
-      }
-      if (!matched) {
-        if (managed.titleReportTimer !== undefined) {
-          clearTimeout(managed.titleReportTimer);
-          managed.titleReportTimer = undefined;
-          managed.pendingTitleState = undefined;
-        }
-        return;
-      }
-
-      if (matched === "working") {
-        if (managed.titleReportTimer !== undefined) {
-          clearTimeout(managed.titleReportTimer);
-          managed.titleReportTimer = undefined;
-          managed.pendingTitleState = undefined;
-        }
-        if (lastReportedTitleState !== "working") {
-          lastReportedTitleState = "working";
-          window.electron.terminal.reportTitleState(id, "working");
-        }
-      } else {
-        managed.pendingTitleState = "waiting";
-        if (managed.titleReportTimer !== undefined) {
-          clearTimeout(managed.titleReportTimer);
-        }
-        managed.titleReportTimer = window.setTimeout(() => {
-          managed.titleReportTimer = undefined;
-          if (managed.pendingTitleState === "waiting") {
-            managed.pendingTitleState = undefined;
-            if (lastReportedTitleState !== "waiting") {
-              lastReportedTitleState = "waiting";
-              window.electron.terminal.reportTitleState(id, "waiting");
-            }
-          }
-        }, WAITING_TITLE_HYSTERESIS_MS);
-      }
-    });
-    managed.listeners.push(() => {
-      titleDisposable.dispose();
-      if (managed.titleReportTimer !== undefined) {
-        clearTimeout(managed.titleReportTimer);
-        managed.titleReportTimer = undefined;
-        managed.pendingTitleState = undefined;
-      }
-    });
-  } else {
-    managed.listeners.push(() => {
-      if (managed.titleReportTimer !== undefined) {
-        clearTimeout(managed.titleReportTimer);
-        managed.titleReportTimer = undefined;
-        managed.pendingTitleState = undefined;
-      }
-    });
   }
 
   const joinSurrogatePairs = createSurrogatePairJoiner();

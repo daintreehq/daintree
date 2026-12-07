@@ -35,6 +35,7 @@ import type {
 import type { PtyDataRouting } from "../../../services/pty/types.js";
 import { CodexLiveSessionAttribution } from "../../../services/codex/CodexLiveSessionAttribution.js";
 import { deliverFirstPrompt } from "../../../services/pty/firstPromptDelivery.js";
+import { normalizeObservedTitle } from "../../../../shared/utils/isUselessTitle.js";
 import type { TerminalFirstPrompt } from "../../../../shared/types/panel.js";
 import { isCleaningUp } from "../../../lifecycle/shutdownCoordinator.js";
 import {
@@ -217,6 +218,26 @@ export function registerTerminalEventHandlers(deps: HandlerDependencies): () => 
   };
   ptyClient.on("submit-status", handleSubmitStatus);
   handlers.push(() => ptyClient.off("submit-status", handleSubmitStatus));
+
+  // An agent's run retitled, as the host read it from the output (#18369).
+  // The record already has it; the owning project's views, cached ones
+  // included, label the pane from it, since none of them parses titles.
+  const handleObservedTitle = (id: string, rawTitle: string) => {
+    const title = normalizeObservedTitle(rawTitle);
+    if (typeof id !== "string" || !id || !title) return;
+    events.emit("terminal:observed-title-changed", { id, timestamp: Date.now() });
+    const push = { name: "terminal:observed-title", payload: { id, title } };
+    const projectId = ptyClient.getTerminalProjectId(id);
+    // Unplaced, or already gone from Main: no remote view is bound to it, and
+    // the unscoped fallback would show its task to every Shell.
+    if (projectId === null) {
+      broadcastToLocalRenderersExcept(null, CHANNELS.EVENTS_PUSH, push);
+      return;
+    }
+    broadcastToProjectRenderers(projectId, CHANNELS.EVENTS_PUSH, push);
+  };
+  ptyClient.on("observed-title", handleObservedTitle);
+  handlers.push(() => ptyClient.off("observed-title", handleObservedTitle));
 
   // The first send written to a run with no first prompt (#15521), with the
   // project of the run that took it.

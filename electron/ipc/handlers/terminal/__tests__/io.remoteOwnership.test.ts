@@ -105,7 +105,6 @@ const ptyClient = {
   setActivityTier: vi.fn(),
   acknowledgeData: vi.fn(),
   transitionState: vi.fn(),
-  updateObservedTitle: vi.fn(),
   updateTitle: vi.fn(),
   updateWorktreeId: vi.fn(),
   forceResume: vi.fn(),
@@ -184,8 +183,6 @@ describe("terminal input from a remote view", () => {
     remoteSend(CHANNELS.TERMINAL_RESIZE, { id, cols: 80, rows: 24 });
     remoteSend(CHANNELS.TERMINAL_SET_ACTIVITY_TIER, { id, tier: "active" });
     remoteSend(CHANNELS.TERMINAL_ACKNOWLEDGE_DATA, { id, length: 10 });
-    remoteSend(CHANNELS.TERMINAL_AGENT_TITLE_STATE, { id, state: "working" });
-    remoteSend(CHANNELS.TERMINAL_UPDATE_OBSERVED_TITLE, { id, title: "claude" });
     remoteSend(CHANNELS.TERMINAL_UPDATE_TITLE, { id, title: "x", titleMode: "user" });
     remoteSend(CHANNELS.TERMINAL_UPDATE_WORKTREE_ID, { id, worktreeId: "/repo" });
     // A marker send on an owned id proves the sends above were delivered.
@@ -198,44 +195,11 @@ describe("terminal input from a remote view", () => {
       ptyClient.resize,
       ptyClient.setActivityTier,
       ptyClient.acknowledgeData,
-      ptyClient.transitionState,
-      ptyClient.updateObservedTitle,
       ptyClient.updateTitle,
       ptyClient.updateWorktreeId,
     ]) {
       expect(fn).not.toHaveBeenCalled();
     }
-  });
-
-  it("announces an observed title once it reaches the record, and never one it refused (#16230)", async () => {
-    const announced = () =>
-      emitMock.mock.calls.filter(([name]) => name === "terminal:observed-title-changed");
-    remoteSend(CHANNELS.TERMINAL_UPDATE_OBSERVED_TITLE, { id: "term-b", title: "Fix auth" });
-    remoteSend(CHANNELS.TERMINAL_INPUT, "term-a", "marker");
-    await vi.waitFor(() => expect(ptyClient.write).toHaveBeenCalledWith("term-a", "marker"));
-    expect(announced()).toEqual([]);
-
-    localSend(CHANNELS.TERMINAL_UPDATE_OBSERVED_TITLE, { id: "term-a", title: "Fix auth" });
-
-    expect(ptyClient.updateObservedTitle).toHaveBeenCalledWith("term-a", "Fix auth");
-    expect(announced()).toEqual([
-      ["terminal:observed-title-changed", { id: "term-a", timestamp: expect.any(Number) }],
-    ]);
-    // Announced only after the record has it, so a reader that hears it reads the new title.
-    const emitted =
-      emitMock.mock.invocationCallOrder[
-        emitMock.mock.calls.findIndex(([name]) => name === "terminal:observed-title-changed")
-      ]!;
-    expect(ptyClient.updateObservedTitle.mock.invocationCallOrder[0]).toBeLessThan(emitted);
-
-    // A title that didn't reach the record is never announced.
-    ptyClient.updateObservedTitle.mockImplementationOnce(() => {
-      throw new Error("no host");
-    });
-    const quiet = vi.spyOn(console, "error").mockImplementation(() => {});
-    localSend(CHANNELS.TERMINAL_UPDATE_OBSERVED_TITLE, { id: "term-a", title: "Another task" });
-    quiet.mockRestore();
-    expect(announced()).toHaveLength(1);
   });
 
   it("drops foreign ids from a fan-out and keeps the owned ones", async () => {

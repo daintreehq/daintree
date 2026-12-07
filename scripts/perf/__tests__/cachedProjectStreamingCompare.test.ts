@@ -33,6 +33,7 @@ function run(
     windows?: number;
     workload?: "agent" | "plain";
     plainDeliveryRollback?: boolean;
+    agentDeliveryRollback?: boolean;
   } = {}
 ): string {
   const file = path.join(dir, `${name}.json`);
@@ -53,6 +54,9 @@ function run(
         ...(overrides.workload && { workload: overrides.workload }),
         ...(overrides.plainDeliveryRollback !== undefined && {
           plainDeliveryRollback: overrides.plainDeliveryRollback,
+        }),
+        ...(overrides.agentDeliveryRollback !== undefined && {
+          agentDeliveryRollback: overrides.agentDeliveryRollback,
         }),
       },
       windows: [
@@ -184,11 +188,23 @@ describe("main", () => {
     const rollback = run("a", 1024, { workload: "plain", plainDeliveryRollback: true });
     const skip = run("b", 0, { workload: "plain", plainDeliveryRollback: false });
     expect(main([rollback, skip])).toBe(1);
-    expect(err.join("\n")).toMatch(/mix the plain-delivery rollback/);
+    expect(err.join("\n")).toMatch(/mix a delivery rollback/);
     expect(main(["--before", rollback, "--after", skip])).toBe(0);
     // A result from before the switch existed ran today's delivery.
     expect(main([rollback, run("c", 1024, { workload: "plain" })])).toBe(0);
     expect(main([skip, run("d", 0, { workload: "plain" })])).toBe(1);
+  });
+
+  it("keeps the agent-delivery rollback out of the default's pool, but compares the two (#18369)", () => {
+    const flags = { plainDeliveryRollback: false };
+    const rollback = run("a", 1024, { ...flags, agentDeliveryRollback: true });
+    const skip = run("b", 0, { ...flags, agentDeliveryRollback: false });
+    expect(main([rollback, skip])).toBe(1);
+    expect(err.join("\n")).toMatch(/mix a delivery rollback/);
+    expect(main(["--before", rollback, "--after", skip])).toBe(0);
+    // A result from before the switch existed fed agents' cached views.
+    expect(main([rollback, run("c", 1024, flags)])).toBe(0);
+    expect(main([skip, run("d", 0, flags)])).toBe(1);
   });
 
   it("compares medians of matching workloads, pooling every run on a side", () => {

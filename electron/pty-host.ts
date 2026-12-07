@@ -73,7 +73,10 @@ import {
 } from "./pty-host/handlers/index.js";
 import { PluginPtyProcessManager } from "./pty-host/services/PluginPtyProcessManager.js";
 import { createVisualOutputRouter } from "./pty-host/visualOutputRouter.js";
-import { readSkipPlainCachedViewCopies } from "./pty-host/cachedViewDelivery.js";
+import {
+  readSkipAgentCachedViewCopies,
+  readSkipPlainCachedViewCopies,
+} from "./pty-host/cachedViewDelivery.js";
 import {
   beginWindowsExitBatch,
   flushWindowsExitBatch,
@@ -521,8 +524,9 @@ const fallbackEligibleProjects = new Set<string>();
 const frozenViewProjects = new Set<string>();
 // Projects whose every local view is cached, pushed by Main (#18365).
 const cachedViewProjects = new Set<string>();
-// Read once: a rollback takes an app relaunch, never a rebuild (#18365).
+// Read once: a rollback takes an app relaunch, never a rebuild (#18365, #18369).
 const skipPlainCachedViewCopies = readSkipPlainCachedViewCopies();
+const skipAgentCachedViewCopies = readSkipAgentCachedViewCopies();
 // Per-window UI-focused terminal id (from the renderer's focusedId). Read by
 // each window's PortQueueManager/PortBatcher to prioritize the focused pane.
 const windowFocusedTerminalMap = new Map<number, string | null>();
@@ -857,6 +861,7 @@ const visualOutputRouter = createVisualOutputRouter({
   frozenViewProjects,
   cachedViewProjects,
   skipPlainCachedViewCopies,
+  skipAgentCachedViewCopies,
   ipcDataMirrorTerminals,
   packetFramer,
   getVisualBuffers: () => visualBuffers,
@@ -1128,6 +1133,10 @@ ptyManager.on(
 
 ptyManager.on("error", (id: string, error: string) => {
   sendEvent({ type: "error", id, error });
+});
+
+ptyManager.on("observed-title", (id: string, title: string) => {
+  sendEvent({ type: "observed-title", id, title });
 });
 
 // Submit-lane status (#11875). Only fires for submits that cross a threshold

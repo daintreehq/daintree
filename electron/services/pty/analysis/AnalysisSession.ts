@@ -13,6 +13,9 @@ import type { AgentState } from "../../../../shared/types/agent.js";
 import { ActivityMonitor, type ProcessStateValidator } from "../../ActivityMonitor.js";
 import { buildActivityMonitorOptions, buildPatternConfig } from "../terminalActivityPatterns.js";
 import { installRendererReplyParity, type RendererReplyParity } from "./rendererReplyParity.js";
+import { installTitleTap, type TitleTap } from "./titleTap.js";
+import { trackMouseEncoding, withMouseEncoding } from "./mouseEncoding.js";
+import { withCursorAfterScrollRegion } from "./snapshotCursor.js";
 import { forEachReplySegment, ReplyTagQueue, type ReplyTagSegments } from "./replyTags.js";
 import { Osc94Parser } from "../Osc94Parser.js";
 import { ParseBarrier, SubmissionCaptureHost } from "../SubmissionOutputCapture.js";
@@ -87,6 +90,7 @@ export class AnalysisSession {
   private serializeAddon: SerializeAddonType | null;
   private frameDetector: SynchronizedFrameDetector | null = null;
   private replyParity: RendererReplyParity | null;
+  private titleTap: TitleTap | null;
   private readonly replyTags = new ReplyTagQueue();
   private restoreBannerStart: IMarker | null = null;
   private restoreBannerEnd: IMarker | null = null;
@@ -162,6 +166,16 @@ export class AnalysisSession {
         }),
       { isOffGrid: () => mirrorParkedOffGrid(terminal) }
     );
+    this.titleTap = installTitleTap(terminal, (title) =>
+      this.emit({
+        type: "title",
+        terminalId: this.terminalId,
+        title,
+        epoch: this.epoch,
+        spawnedAt: this.spawnedAt,
+      })
+    );
+    trackMouseEncoding(terminal);
 
     this.osc94Parser = new Osc94Parser({
       onWorking: (now) => this.monitor?.onOscProgressWorking(now),
@@ -189,7 +203,9 @@ export class AnalysisSession {
       if (this.disposed || !terminal) return;
       if (payload) {
         const restore = () => applySessionRestore(terminal, this.terminalId, payload);
-        const result = this.replyParity ? this.replyParity.withholdDuring(restore) : restore();
+        const replay = () =>
+          this.replyParity ? this.replyParity.withholdDuring(restore) : restore();
+        const result = this.titleTap ? this.titleTap.withholdDuring(replay) : replay();
         if (result.restored) {
           this.restoreBannerStart = result.bannerStartMarker;
           this.restoreBannerEnd = result.bannerEndMarker;
@@ -539,7 +555,8 @@ export class AnalysisSession {
   private withGeometry(data: string | null): SerializedTerminalSnapshot | null {
     const terminal = this.headlessTerminal;
     if (data === null || !terminal) return null;
-    return { data, cols: terminal.cols, rows: terminal.rows };
+    const restored = withCursorAfterScrollRegion(withMouseEncoding(data, terminal), terminal);
+    return { data: restored, cols: terminal.cols, rows: terminal.rows };
   }
 
   free(): void {
@@ -562,6 +579,8 @@ export class AnalysisSession {
     }
     this.replyParity?.dispose();
     this.replyParity = null;
+    this.titleTap?.dispose();
+    this.titleTap = null;
     this.historyMarks.release();
     for (const settle of [...this.pendingHistoryReads]) settle(null);
     this.viewportSnapshotCache.detach();

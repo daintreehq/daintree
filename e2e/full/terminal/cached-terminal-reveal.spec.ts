@@ -24,13 +24,15 @@ import { T_LONG, T_MEDIUM, T_SHORT } from "../../helpers/timeouts";
  * `e2e/helpers/revealOracle.ts`.
  *
  * Plain terminals' output is skipped for every cached view of a project no
- * window shows (#18365), so the subjects below are a plain terminal in a frozen
- * view under the Efficiency profile and one in a cached view that is never
- * frozen, under Balanced. Each subject runs in an app of its own, launched
- * under its profile. Later children of #18360 run these same scenarios against
- * the subjects they add (an agent launch) as new entries in `SUBJECTS`: each
- * says how its pane is identified, what state hiding it must reach, and whether
- * its hidden output is skipped and repainted or keeps being delivered.
+ * window shows (#18365), and so is a live agent's (#18369), so the subjects
+ * below are a plain terminal in a frozen view under the Efficiency profile, one
+ * in a cached view that is never frozen, under Balanced, and an agent in a
+ * cached view under Balanced (a view with a working agent is never frozen).
+ * The agent is the same fixture run as `node claude.cjs`, which the process
+ * detector promotes to Claude. Each subject runs in an app of its own, launched
+ * under its profile. Each entry in `SUBJECTS` says how its pane is identified,
+ * what state hiding it must reach, and whether its hidden output is skipped and
+ * repainted or keeps being delivered.
  *
  * Every checkpoint compares against the oracle at a quiet point: after a
  * reveal, once the repaint has run and before any live output could redraw
@@ -91,6 +93,8 @@ interface RevealSubject {
    * `delivered`: hidden output keeps reaching the pane, and no repaint is owed.
    */
   delivery: "skipped" | "delivered";
+  /** The script name node runs the fixture as, when it isn't the default. */
+  programName?: string;
 }
 
 const SUBJECTS: RevealSubject[] = [
@@ -107,6 +111,14 @@ const SUBJECTS: RevealSubject[] = [
     verify: (panelId) => expectPlainTerminal(panelId),
     awaitHidden: () => waitForCachedNotFrozen(),
     delivery: "skipped",
+  },
+  {
+    name: "agent terminal, cached view",
+    profile: "balanced",
+    verify: (panelId) => expectDetectedAgent(panelId, "claude"),
+    awaitHidden: () => waitForCachedNotFrozen(),
+    delivery: "skipped",
+    programName: "claude",
   },
 ];
 
@@ -153,9 +165,10 @@ async function closeSubjectTerminal(fixture: RevealFixture | null, panelId: stri
   await dispatchAction(subjectPage, "terminal.kill", { terminalId: panelId }, { confirmed: true });
 }
 
-/** The subject must be a plain terminal: an agent's output is never skipped today. */
-async function expectPlainTerminal(panelId: string): Promise<void> {
-  const info = await subjectPage.evaluate(async (id) => {
+function readTerminalInfo(
+  panelId: string
+): Promise<{ detectedAgentId?: string; launchAgentId?: string } | null> {
+  return subjectPage.evaluate(async (id) => {
     const api = (
       window as unknown as {
         electron?: {
@@ -169,9 +182,28 @@ async function expectPlainTerminal(panelId: string): Promise<void> {
     ).electron?.terminal;
     return (await api?.getInfo?.(id)) ?? null;
   }, panelId);
+}
+
+/** The subject must be a plain terminal, which no detection has promoted. */
+async function expectPlainTerminal(panelId: string): Promise<void> {
+  const info = await readTerminalInfo(panelId);
   expect(info, "subject terminal info").not.toBeNull();
   expect(info?.detectedAgentId, "subject is not detected as an agent").toBeUndefined();
   expect(info?.launchAgentId, "subject was not launched as an agent").toBeUndefined();
+}
+
+/**
+ * The host must hold the subject as a live agent before it is hidden, or its
+ * output would be skipped as a plain terminal's and the agent path go untested.
+ */
+async function expectDetectedAgent(panelId: string, agentId: string): Promise<void> {
+  await expect
+    .poll(async () => (await readTerminalInfo(panelId))?.detectedAgentId, {
+      timeout: T_LONG,
+      intervals: [250, 500],
+      message: `subject is detected as ${agentId}`,
+    })
+    .toBe(agentId);
 }
 
 /**
@@ -593,7 +625,9 @@ test.describe("cached terminal reveal", () => {
         const { panel, panelId } = await openSubjectTerminal();
         let fixture: RevealFixture | null = null;
         try {
-          fixture = await RevealFixture.launch(subjectPage, panelId);
+          fixture = await RevealFixture.launch(subjectPage, panelId, {
+            programName: subject.programName,
+          });
           await subject.verify(panelId);
           const { cols } = startGeometry(fixture);
 
@@ -627,7 +661,9 @@ test.describe("cached terminal reveal", () => {
           let fixture: RevealFixture | null = null;
           let restoreWrites: (() => Promise<number>) | null = null;
           try {
-            fixture = await RevealFixture.launch(subjectPage, panelId);
+            fixture = await RevealFixture.launch(subjectPage, panelId, {
+              programName: subject.programName,
+            });
             await subject.verify(panelId);
             const { cols } = startGeometry(fixture);
 
@@ -696,7 +732,9 @@ test.describe("cached terminal reveal", () => {
         const { panel, panelId } = await openSubjectTerminal();
         let fixture: RevealFixture | null = null;
         try {
-          fixture = await RevealFixture.launch(subjectPage, panelId);
+          fixture = await RevealFixture.launch(subjectPage, panelId, {
+            programName: subject.programName,
+          });
           await subject.verify(panelId);
           const geometry = startGeometry(fixture);
           const { cols } = geometry;
@@ -800,7 +838,9 @@ test.describe("cached terminal reveal", () => {
         const original = await readWindowState();
         try {
           expect(original.width, "window has a size to shrink from").toBeGreaterThan(600);
-          fixture = await RevealFixture.launch(subjectPage, panelId);
+          fixture = await RevealFixture.launch(subjectPage, panelId, {
+            programName: subject.programName,
+          });
           await subject.verify(panelId);
           const before = startGeometry(fixture);
 
@@ -867,7 +907,9 @@ test.describe("cached terminal reveal", () => {
         const { panelId } = await openSubjectTerminal();
         let fixture: RevealFixture | null = null;
         try {
-          fixture = await RevealFixture.launch(subjectPage, panelId);
+          fixture = await RevealFixture.launch(subjectPage, panelId, {
+            programName: subject.programName,
+          });
           await subject.verify(panelId);
           const geometry = startGeometry(fixture);
 
