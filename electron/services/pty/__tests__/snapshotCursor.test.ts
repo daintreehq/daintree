@@ -1,7 +1,10 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { Terminal } from "@xterm/headless";
 import { SerializeAddon } from "@xterm/addon-serialize";
-import { withCursorAfterScrollRegion } from "../analysis/snapshotCursor.js";
+import {
+  withCursorAfterScrollRegion,
+  withoutCursorAfterScrollRegion,
+} from "../analysis/snapshotCursor.js";
 
 function write(terminal: Terminal, data: string): Promise<void> {
   return new Promise((resolve) => terminal.write(data, resolve));
@@ -86,5 +89,14 @@ describe("the cursor in mirror snapshots (#18369)", () => {
   it("leaves a snapshot with the default region as it was", async () => {
     const [mirror, serialized] = await mirrorAfter(`${lines}\x1b[5;9H`);
     expect(withCursorAfterScrollRegion(serialized, mirror)).toBe(serialized);
+  });
+
+  it("takes the cursor back off for a replay into a new session", async () => {
+    const [mirror, serialized] = await mirrorAfter(`${lines}\x1b[3;10r\x1b[6;8Hmid`);
+    const live = withCursorAfterScrollRegion(serialized, mirror);
+    expect(live).not.toBe(serialized);
+    expect(withoutCursorAfterScrollRegion(live)).toBe(serialized);
+    // Only a cursor right after a scroll region is the one put back.
+    expect(withoutCursorAfterScrollRegion("screen\x1b[6;8H")).toBe("screen\x1b[6;8H");
   });
 });
