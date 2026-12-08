@@ -5951,12 +5951,15 @@ describe("VoiceRecordingService — the global assistant's composer (#18401)", (
   }
 
   afterEach(async () => {
-    const help = (await import("@/store/helpPanelStore")) as unknown as {
-      __state: { isOpen: boolean; terminalId: string | null; globalSelected: boolean };
-    };
-    help.__state.isOpen = false;
-    help.__state.terminalId = null;
-    help.__state.globalSelected = false;
+    const help = await import("@/store/helpPanelStore");
+    if (
+      hasMockExport<
+        "__state",
+        { isOpen: boolean; terminalId: string | null; globalSelected: boolean }
+      >(help, "__state")
+    ) {
+      Object.assign(help.__state, { isOpen: false, terminalId: null, globalSelected: false });
+    }
     (await import("@/store/canopyStore")).useCanopyStore.getState().isOpen = false;
   });
 

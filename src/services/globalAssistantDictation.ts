@@ -58,9 +58,13 @@ export function resolveGlobalAssistantDictation(voiceId?: string): GlobalAssista
   return null;
 }
 
+interface FocusedElement {
+  closest(selector: string): { getAttribute(name: string): string | null } | null;
+}
+
 /** The global composer holding the keyboard, as the dictation key finds it; null when none does. */
 export function resolveFocusedGlobalAssistantDictation(
-  active: Element | null = typeof document === "undefined" ? null : document.activeElement
+  active: FocusedElement | null = typeof document === "undefined" ? null : document.activeElement
 ): GlobalAssistantDictation | null {
   const voiceId = active
     ?.closest(`[${DICTATION_VOICE_ID_ATTR}]`)

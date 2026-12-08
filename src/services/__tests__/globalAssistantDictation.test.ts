@@ -8,13 +8,13 @@ import {
 
 const target = (panelId: string) => ({ panelId, surface: "global-assistant" as const });
 
-function inComposer(voiceId: string | null): Element {
+function inComposer(voiceId: string | null) {
   return {
     closest: (selector: string) =>
       voiceId !== null && selector === `[${DICTATION_VOICE_ID_ATTR}]`
         ? { getAttribute: () => voiceId }
         : null,
-  } as unknown as Element;
+  };
 }
 
 describe("globalAssistantDictation", () => {
