@@ -242,7 +242,11 @@ describe("a remote view's assistant making a change main runs (#18395)", () => {
     const { sessionDeps } = inRemoteView();
     const asked = drivenBy({
       [WS_A]: { state: "live", endpoint: endpoint!, holderName: "Greg's Mac Studio" },
-      [WS_B]: { state: "live", endpoint: remoteView("link-c", -9), holderName: "studio-02" },
+      [WS_B]: {
+        state: "live",
+        endpoint: { ...remoteView("link-c", -9), projectId: WS_B },
+        holderName: "studio-02",
+      },
     });
 
     expect(sessionDeps.refuseViewWrite?.(undefined)).toBeNull();
@@ -312,7 +316,7 @@ describe("a remote view's assistant making a change main runs (#18395)", () => {
     expect(sessionDeps.refuseViewWrite?.(undefined)?.code).toBe("DRIVEN_ELSEWHERE");
   });
 
-  it("refuses as retriable while the holder can't be reached", () => {
+  it("refuses, asking for a retry, while the holder can't be reached", () => {
     const { sessionDeps } = inRemoteView();
     drivenBy({ [WS_A]: { state: "unavailable", reason: "reserved" } });
 
