@@ -748,7 +748,10 @@ async function refreshLease(): Promise<void> {
     if (leaseAnswerOwed()) scheduleLeaseRecheck();
     return;
   }
-  if (generation === leaseGeneration) applyLease(state);
+  if (generation !== leaseGeneration) return;
+  applyLease(state);
+  // Answered: a later gap backs off from the start again.
+  if (!leaseAnswerOwed()) cancelLeaseRecheck();
 }
 
 /**

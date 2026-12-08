@@ -4,8 +4,6 @@
 
 import { logError } from "@/utils/logger";
 import { extractHelpSessionErrorCode } from "@/utils/clientHelpSessionError";
-import { clientErrorText } from "@/utils/clientAppError";
-import { isDrivenElsewhereRefusal } from "./helpDriveLease";
 import { formatErrorMessage } from "@shared/utils/errorMessage";
 import type { ActionContext } from "@shared/types/actions";
 import type { HelpProjectRef, LaunchErrorKind } from "./HelpSessionController";
@@ -36,8 +34,6 @@ export type ProvisionFailureCode =
   | "MCP_PROBE_FAILED"
   | "USER_CONTENT_SYNC_FAILED"
   | "MIXED_AGENT_LANES"
-  /** Another device took control of the project before the host provisioned. */
-  | "DRIVEN_ELSEWHERE"
   | "UNKNOWN";
 
 export type ProvisionOutcome =
@@ -75,9 +71,6 @@ export async function provisionHelpSession(
     }
     return { ok: true, session: result };
   } catch (err) {
-    if (isDrivenElsewhereRefusal(err)) {
-      return { ok: false, code: "DRIVEN_ELSEWHERE", message: clientErrorText(err, "") };
-    }
     logError("Failed to provision help session", err);
     // Decode BEFORE formatting: the contextBridge strips the custom `code`
     // property, so it rides an encoded message prefix the decoder strips.

@@ -766,6 +766,7 @@ describe("lease and reconnect races", () => {
     first();
     electron.driveLease.get
       .mockRejectedValueOnce(new Error("[AppError|TIMEOUT] no answer"))
+      .mockRejectedValueOnce(new Error("[AppError|TIMEOUT] no answer"))
       .mockResolvedValue(leaseView(holder({ isHostLocal: true }), false));
     _reloadHostConnectionSyncForTesting();
     const second = startHostConnectionSync();
@@ -773,9 +774,11 @@ describe("lease and reconnect races", () => {
     // The link stayed up, so nothing else would prompt another lookup.
     expect(getTerminalInputBlock()?.kind).toBe("lease-unknown");
 
+    // A retry that goes unanswered too keeps asking, backing off.
     await vi.waitFor(() => expect(getTerminalInputBlock()?.kind).toBe("driven-elsewhere"), {
-      timeout: 4_000,
+      timeout: 8_000,
     });
+    expect(electron.driveLease.get).toHaveBeenCalledTimes(3);
     expect(electron.driveLease.takeOver).toHaveBeenCalledTimes(1);
     second();
   });

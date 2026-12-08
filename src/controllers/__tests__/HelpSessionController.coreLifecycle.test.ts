@@ -1335,7 +1335,7 @@ describe("HelpSessionController — another device has control of the project (#
     ctrl.stop();
   });
 
-  it("a provision refused mid-flight raises no launch error", async () => {
+  it("a provision refused mid-flight keeps its Retry for once control is back", async () => {
     vi.mocked(window.electron.help.provisionSession).mockRejectedValue(
       new Error("[AppError|DRIVEN_ELSEWHERE] help:provision-session changes proj-1")
     );
@@ -1349,8 +1349,10 @@ describe("HelpSessionController — another device has control of the project (#
     await flushLaunch();
 
     expect(window.electron.help.provisionSession).toHaveBeenCalled();
-    expect(ctrl.getSnapshot().launchError).toBeNull();
-    expect(ctrl.getSnapshot().phase).toBe("idle");
+    expect(ctrl.getSnapshot()).toMatchObject({
+      phase: "idle",
+      launchError: { agentId: "claude", kind: "spawn-failed" },
+    });
     ctrl.stop();
   });
 

@@ -1801,10 +1801,6 @@ export class HelpSessionController {
         } else {
           this._hasAutoLaunched = false;
         }
-        // Control moved while the request travelled: the panel says so and
-        // offers it back, so a Retry banner would only repeat the refusal. A
-        // refusal the lease here doesn't explain keeps its banner.
-        if (outcome.code === "DRIVEN_ELSEWHERE" && isHelpControlHeld(launchProject.id)) return;
         this._surfaceLaunchError(launchAgentId, provisionFailureKind(outcome.code));
         return;
       }
