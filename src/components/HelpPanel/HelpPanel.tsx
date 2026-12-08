@@ -54,7 +54,6 @@ import {
 import { ASSISTANT_SLOTS, assistantSlotKey } from "@shared/config/assistantSlots";
 import { GLOBAL_ASSISTANT_SESSION_AGENT_IDS } from "@shared/config/globalAssistantSessions";
 import { HelpPanelBanners } from "./HelpPanelBanners";
-import { HelpPanelControlBanner } from "./HelpPanelControlBanner";
 import { useHelpControlHeldElsewhere } from "./useHelpControlHeldElsewhere";
 import {
   closeSessionDescription,
@@ -115,6 +114,10 @@ import {
 } from "@/store/assistantIdentityStore";
 import { displayIdentityName } from "@shared/utils/displayIdentity";
 
+// Only a window another device has taken control from shows it.
+const LazyHelpPanelControlBanner = lazy(() =>
+  import("./HelpPanelControlBanner").then((m) => ({ default: m.HelpPanelControlBanner }))
+);
 // Loaded on first open: the picker reads the panel store and the agents'
 // history, none of which the panel needs until someone asks for it.
 // Loaded on first selecting the global tab: a view that never shows it pays nothing.
@@ -1443,7 +1446,9 @@ export function HelpPanel({
             The other banners are null unless a session is live, so this mount
             position is behaviorally identical for them. */}
         {!globalSelected && controlHeldElsewhere && activeWorkspaceId && (
-          <HelpPanelControlBanner workspaceId={activeWorkspaceId} terminalId={terminalId} />
+          <Suspense fallback={null}>
+            <LazyHelpPanelControlBanner workspaceId={activeWorkspaceId} terminalId={terminalId} />
+          </Suspense>
         )}
         {!globalSelected && (
           <HelpPanelBanners
