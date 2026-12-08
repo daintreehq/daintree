@@ -60,8 +60,9 @@ describe("voiceContext", () => {
       surface: "global-assistant" as const,
     };
     expect(voiceContext(composer)).toEqual({ outsideView: true });
-    // Not even from a terminal named on it.
+    // Not even from a terminal or project named on it.
     expect(voiceContext({ ...composer, terminalId: "global-1" })).toEqual({ outsideView: true });
+    expect(voiceContext({ ...composer, projectId: "proj-1" })).toEqual({ outsideView: true });
   });
 });
 

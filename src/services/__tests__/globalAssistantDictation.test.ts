@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   DICTATION_VOICE_ID_ATTR,
   registerGlobalAssistantDictation,
@@ -55,4 +55,21 @@ describe("globalAssistantDictation", () => {
     offA();
     offB();
   });
+
+  it("reads the keyboard's place from the document when asked with nothing", () => {
+    const off = registerGlobalAssistantDictation("a", () => ({
+      ok: true,
+      target: target("a"),
+      focus: () => {},
+    }));
+    vi.stubGlobal("document", { activeElement: inComposer("a") });
+    expect(resolveFocusedGlobalAssistantDictation()).toMatchObject({ target: { panelId: "a" } });
+    vi.stubGlobal("document", { activeElement: inComposer(null) });
+    expect(resolveFocusedGlobalAssistantDictation()).toBeNull();
+    off();
+  });
+});
+
+afterEach(() => {
+  vi.unstubAllGlobals();
 });

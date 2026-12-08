@@ -10,6 +10,7 @@ import {
   DICTATION_VOICE_ID_ATTR,
   globalAssistantVoiceId,
   registerGlobalAssistantDictation,
+  resolveGlobalAssistantDictation,
   type GlobalAssistantDictation,
 } from "@/services/globalAssistantDictation";
 import type { VoiceRecordingTarget } from "@/store/voiceRecordingStore";
@@ -67,9 +68,10 @@ export function GlobalAssistantTerminal({
   // Read at the send, not when it was queued: a secret prompt can come up while
   // a dictated send waits on its cleanup.
   const streamRef = useRef(stream);
-  useEffect(() => {
-    streamRef.current = stream;
-  }, [stream]);
+  const onStreamChange = (next: CanopyStreamState) => {
+    streamRef.current = next;
+    setStream(next);
+  };
 
   const runKey = `${subject.terminalId}:${subject.incarnation}`;
   // What the composer needs to take Enter, so a banner never points at a key it won't take.
@@ -134,10 +136,20 @@ export function GlobalAssistantTerminal({
   useEffect(() => {
     dictationRef.current = dictation;
   });
-  useEffect(
-    () => registerGlobalAssistantDictation(voiceId, () => dictationRef.current()),
-    [voiceId]
-  );
+  useEffect(() => {
+    const unregister = registerGlobalAssistantDictation(voiceId, () => dictationRef.current());
+    return () => {
+      unregister();
+      // Gone from this window, with nothing left here to see the input move or
+      // the run end: a dictation into it stops, unless a mount that takes over
+      // can still take the words.
+      if (resolveGlobalAssistantDictation(voiceId)?.ok) return;
+      getLoadedVoiceRecordingService()?.stopUnavailableComposer(
+        voiceId,
+        "Dictation stopped because the global assistant was closed."
+      );
+    };
+  }, [voiceId]);
   // Unavailable as typing is: a dictation already going here stops, rather
   // than recording on into a composer that can't send. A stream still opening
   // keeps it, as one does when the panel comes back mid-dictation.
@@ -181,7 +193,7 @@ export function GlobalAssistantTerminal({
         runId={subject.terminalId}
         spawnedAt={subject.incarnation}
         api={api}
-        onStreamChange={setStream}
+        onStreamChange={onStreamChange}
       />
       {sendFailure && (
         <div className="shrink-0 px-3 pb-2">

@@ -2604,6 +2604,17 @@ class VoiceRecordingService {
       this.reportDrivenStart(driven);
       return;
     }
+    // The global assistant's composer takes words only while it can send them:
+    // a retry or a click from before input moved away starts nothing.
+    if (isGlobalAssistantTarget(target)) {
+      const composer = resolveGlobalAssistantDictation(target.panelId) ?? NO_GLOBAL_ASSISTANT;
+      if (!composer.ok) {
+        this.cancelArming("panel_closed");
+        useVoiceRecordingStore.getState().announce(composer.message);
+        this.reportStartFailure("Dictation unavailable", composer.message);
+        return;
+      }
+    }
     this.releasePendingCapture();
     // A newer start in this view replaces one still under way, and a send the
     // dictation still finishing lands isn't the user's last word any more.
@@ -5385,7 +5396,9 @@ class VoiceRecordingService {
   stopUnavailableComposer(panelId: string, message: string): void {
     const { status, activeTarget, pendingTarget } = useVoiceRecordingStore.getState();
     if (activeTarget?.panelId !== panelId) {
-      if (pendingTarget?.panelId === panelId) this.cancelArming("panel_closed");
+      // Only the start queued here: the session it waits on, and any key held
+      // for that session, are left as they are.
+      if (pendingTarget?.panelId === panelId) this.invalidatePendingStart("panel_closed");
       return;
     }
     if (status === "arming") {

@@ -477,9 +477,19 @@ describe("GlobalAssistantPane (#14454)", () => {
       ok: false,
       message: "No window has this assistant's input.",
     });
+    expect(voiceService.stopUnavailableComposer).toHaveBeenLastCalledWith(
+      voiceTarget?.panelId,
+      expect.stringContaining("No window has this assistant's input.")
+    );
 
+    // Gone from the window: nothing is left here to take the words.
+    voiceService.stopUnavailableComposer.mockClear();
     unmount();
     expect(resolveGlobalAssistantDictation()).toBeNull();
+    expect(voiceService.stopUnavailableComposer).toHaveBeenCalledWith(
+      voiceTarget?.panelId,
+      expect.stringContaining("closed")
+    );
   });
 
   it("types under input main hands it when the holder goes, without asking (#16098)", async () => {
