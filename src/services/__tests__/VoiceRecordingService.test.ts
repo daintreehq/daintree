@@ -6215,14 +6215,33 @@ describe("VoiceRecordingService — the global assistant's composer (#18401)", (
     expect(window.electron.voiceInput.checkMicPermission).not.toHaveBeenCalled();
     expect(voice.useVoiceRecordingStore.getState().beginSession).not.toHaveBeenCalled();
     expect(stopSpy).not.toHaveBeenCalled();
-    // Its own queued start goes; the session it waited on is left as it was.
-    expect(clearPendingTarget).toHaveBeenCalled();
+    // Neither the session going nor what is queued behind it is touched: a
+    // queued start of this composer's refuses itself as it begins.
+    expect(clearPendingTarget).not.toHaveBeenCalled();
     expect(finishSession).not.toHaveBeenCalled();
     expect(voice.__state.activeTarget).toEqual({ panelId: "grid-1" });
     expect(voice.useVoiceRecordingStore.getState().announce).toHaveBeenCalledWith(
       `Dictation didn't start. ${message}`
     );
     expect(vi.mocked(notify).mock.calls.at(-1)![0]).toMatchObject({ message });
+  });
+
+  it("lets go of arming for the composer it refuses, the one start there is", async () => {
+    const { voiceRecordingService, registry, voice } = await arrange();
+    const { finishSession } = voice.useVoiceRecordingStore.getState();
+    vi.mocked(finishSession).mockClear();
+    voice.__state.status = "arming";
+    voice.__state.pendingTarget = GLOBAL;
+    registry.registerGlobalAssistantDictation(
+      GLOBAL.panelId,
+      () => ({ ok: false, message: "No window has this assistant's input." }),
+      () => false
+    );
+
+    await voiceRecordingService.start(GLOBAL);
+
+    expect(finishSession).toHaveBeenCalledWith({ nextStatus: "idle" });
+    expect(window.electron.voiceInput.checkMicPermission).not.toHaveBeenCalled();
   });
 
   it("refuses a start as it begins when the composer loses its input on the way", async () => {

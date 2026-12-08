@@ -2613,14 +2613,14 @@ class VoiceRecordingService {
       this.reportDrivenStart(driven);
       return;
     }
-    // A retry or click from before a global composer lost its input starts
-    // nothing, and disturbs no other dictation on its way to saying so: only a
-    // start armed for this composer is let go.
+    // A retry from before a global composer lost its input starts nothing,
+    // and disturbs no other dictation on its way to saying so: only arming
+    // for this composer, the one start there is, is let go. A start queued
+    // behind another session refuses itself as it begins.
     if (isGlobalAssistantTarget(target) && !globalAssistantHoldsInput(target.panelId)) {
       const { status, pendingTarget } = useVoiceRecordingStore.getState();
-      if (pendingTarget?.panelId === target.panelId) {
-        if (status === "arming") this.cancelArming("panel_closed");
-        else this.invalidatePendingStart("panel_closed");
+      if (status === "arming" && pendingTarget?.panelId === target.panelId) {
+        this.cancelArming("panel_closed");
       }
       this.reportGlobalStartRefused(target.panelId);
       return;
