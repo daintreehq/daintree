@@ -77,7 +77,9 @@ afterEach(() => {
 describe("HelpPanelControlBanner (#18396)", () => {
   it("names who has control and what taking it does to them", () => {
     act(() => seedDriveLeaseView(heldBy("greg-studio")));
-    render(<HelpPanelControlBanner workspaceId="proj-1" terminalId="term-1" />);
+    render(
+      <HelpPanelControlBanner workspaceId="proj-1" hold="driven-elsewhere" terminalId="term-1" />
+    );
 
     const status = screen.getByRole("status");
     expect(status.textContent).toContain("greg-studio has control of");
@@ -88,7 +90,9 @@ describe("HelpPanelControlBanner (#18396)", () => {
   it("asks the host for control of the assistant's project", async () => {
     act(() => seedDriveLeaseView(heldBy("greg-studio")));
     takeOver.mockResolvedValue({ ...heldBy("greg-studio"), drivingHere: true });
-    render(<HelpPanelControlBanner workspaceId="proj-1" terminalId={null} />);
+    render(
+      <HelpPanelControlBanner workspaceId="proj-1" hold="driven-elsewhere" terminalId={null} />
+    );
 
     await act(async () => {
       fireEvent.click(screen.getByRole("button", { name: /^Take control/ }));
@@ -97,9 +101,19 @@ describe("HelpPanelControlBanner (#18396)", () => {
     expect(takeOver).toHaveBeenCalledWith({ projectId: "proj-1" });
   });
 
+  it("offers nothing to take while the host hasn't said who has control", () => {
+    render(<HelpPanelControlBanner workspaceId="proj-1" hold="unknown" terminalId={null} />);
+
+    const status = screen.getByRole("status");
+    expect(status.textContent).toContain("confirm who has control");
+    expect(status.querySelectorAll("button")).toHaveLength(0);
+  });
+
   it("never names the holder of another project's lease", () => {
     act(() => seedDriveLeaseView(heldBy("someone-else", "proj-other")));
-    render(<HelpPanelControlBanner workspaceId="proj-1" terminalId={null} />);
+    render(
+      <HelpPanelControlBanner workspaceId="proj-1" hold="driven-elsewhere" terminalId={null} />
+    );
 
     const status = screen.getByRole("status");
     expect(status.textContent).not.toContain("someone-else");

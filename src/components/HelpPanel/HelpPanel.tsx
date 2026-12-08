@@ -54,7 +54,8 @@ import {
 import { ASSISTANT_SLOTS, assistantSlotKey } from "@shared/config/assistantSlots";
 import { GLOBAL_ASSISTANT_SESSION_AGENT_IDS } from "@shared/config/globalAssistantSessions";
 import { HelpPanelBanners } from "./HelpPanelBanners";
-import { useHelpControlHeldElsewhere } from "./useHelpControlHeldElsewhere";
+import { useHelpControlHold } from "./useHelpControlHold";
+import { isHelpControlHeld } from "@/controllers/helpDriveLease";
 import {
   closeSessionDescription,
   useLatchedWhileOpen,
@@ -359,7 +360,7 @@ export function HelpPanel({
   // re-render this component, and an inline object would churn the effect.
   const activeWorkspaceId = currentProject?.id ?? currentScratch?.id ?? null;
   const activeWorkspacePath = currentProject?.path ?? currentScratch?.path ?? null;
-  const controlHeldElsewhere = useHelpControlHeldElsewhere(activeWorkspaceId);
+  const controlHold = useHelpControlHold(activeWorkspaceId);
   const activeWorkspace = useMemo(
     () =>
       activeWorkspaceId && activeWorkspacePath
@@ -630,14 +631,16 @@ export function HelpPanel({
   // Gated on `isReadyToLaunch` so we don't arm — or even peek — until the
   // controller can actually accept the launch (#10815). A true cold restore
   // renders with workspace state still hydrating (`isReadyToLaunch === false`);
-  // arming then would set `autoResumeAgentId`, and the fire-effect would call
+  // arming then would set `autoResume`, and the fire-effect would call
   // `launch()` against a not-ready controller, which rejects and burns the
   // one-shot intent — silently losing the resume in exactly the target scenario.
   // Deferring the whole effect until ready preserves the intent (the peek is
   // non-consuming, so main keeps the entry until the atomic take): the effect
   // re-runs when `isReadyToLaunch` flips true, by which point `syncInputs` has
   // already pushed the ready state into the controller, so no fire-vs-sync race.
-  const [autoResumeAgentId, setAutoResumeAgentId] = useState<string | null>(null);
+  // The lane it was captured for, so a resume held for control (#18396) never
+  // lands in whichever tab is on screen by the time control arrives.
+  const [autoResume, setAutoResume] = useState<{ agentId: string; slot: number } | null>(null);
   const coldResumeArmedRef = useRef<string | null>(null);
   useEffect(() => {
     // A lane resumes when it's the one on screen. Global can be on screen as
@@ -653,7 +656,7 @@ export function HelpPanel({
         if (!pending?.panelWasOpen || !pending.agentId) return;
         coldResumeArmedRef.current = activeWorkspaceId;
         setOpen(true);
-        setAutoResumeAgentId(pending.agentId);
+        setAutoResume({ agentId: pending.agentId, slot: activeSlot });
       })
       .catch((err) => {
         logWarn("HelpPanel: failed to peek cold-resume hibernation", err);
@@ -675,17 +678,18 @@ export function HelpPanel({
   // or a stale peek), the controller aborts instead of fresh-launching a blank
   // session that would displace the resumed backend (#10815).
   useEffect(() => {
-    if (!autoResumeAgentId || !isOpen || globalSelected) return;
+    if (!autoResume || !isOpen || globalSelected) return;
     // Kept until this window has control: the host refuses the resume's claim
     // from a window without it (#18396).
-    if (controlHeldElsewhere) return;
-    if (terminalId) {
-      setAutoResumeAgentId(null);
+    if (controlHold !== null) return;
+    // Another tab came on screen meanwhile; the captured one offers its own Resume.
+    if (terminalId || autoResume.slot !== activeSlot) {
+      setAutoResume(null);
       return;
     }
-    controller.launch({ agentId: autoResumeAgentId, replaceExisting: true, resumeOnly: true });
-    setAutoResumeAgentId(null);
-  }, [autoResumeAgentId, isOpen, globalSelected, controlHeldElsewhere, terminalId, controller]);
+    controller.launch({ agentId: autoResume.agentId, replaceExisting: true, resumeOnly: true });
+    setAutoResume(null);
+  }, [autoResume, isOpen, globalSelected, controlHold, terminalId, activeSlot, controller]);
 
   // Lifecycle is NOT driven from here (#12108). Every open lane — the active
   // one included — is armed by its own `HelpSessionLaneRuntime` below.
@@ -992,12 +996,14 @@ export function HelpPanel({
   // only when a working agent or an engaged conversation would be ended.
   const handleEndSession = useCallback(() => {
     if (!terminalId || !agentId) return;
+    // No confirm for a stop the host would refuse (#18396); the banner says why.
+    if (isHelpControlHeld(activeWorkspaceId)) return;
     if (shouldConfirmNewSession) {
       setShowEndSessionConfirm(true);
       return;
     }
     controller.endSession();
-  }, [controller, terminalId, agentId, shouldConfirmNewSession]);
+  }, [controller, terminalId, agentId, shouldConfirmNewSession, activeWorkspaceId]);
 
   const handleConfirmEndSession = useCallback(() => {
     setShowEndSessionConfirm(false);
@@ -1133,6 +1139,9 @@ export function HelpPanel({
   // resume that conversation, or take its place.
   const handleNewSession = useCallback(() => {
     const workspaceId = activeWorkspaceId;
+    // No tab for a session the host would refuse to start (#18396), checked
+    // again once the lanes are read, in case control moved meanwhile.
+    if (isHelpControlHeld(workspaceId)) return;
     const reading = workspaceId
       ? readKeptLanes(workspaceId).catch((err) => {
           logWarn("HelpPanel: failed to read kept lanes for a new session", err);
@@ -1140,6 +1149,7 @@ export function HelpPanel({
         })
       : Promise.resolve(null);
     void reading.then((read) => {
+      if (isHelpControlHeld(workspaceId)) return;
       const mainKept = read === "unread" ? null : read;
       const { sessions, hibernateSessions } = useHelpPanelStore.getState();
       const kept =
@@ -1445,9 +1455,13 @@ export function HelpPanel({
             must stay visible in the empty state a failed launch falls back to.
             The other banners are null unless a session is live, so this mount
             position is behaviorally identical for them. */}
-        {!globalSelected && controlHeldElsewhere && activeWorkspaceId && (
+        {!globalSelected && controlHold !== null && activeWorkspaceId && (
           <Suspense fallback={null}>
-            <LazyHelpPanelControlBanner workspaceId={activeWorkspaceId} terminalId={terminalId} />
+            <LazyHelpPanelControlBanner
+              workspaceId={activeWorkspaceId}
+              hold={controlHold}
+              terminalId={terminalId}
+            />
           </Suspense>
         )}
         {!globalSelected && (

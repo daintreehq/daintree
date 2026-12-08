@@ -42,7 +42,7 @@ import {
 } from "./LaunchNotifications";
 import { McpActivityTracker } from "./McpActivityTracker";
 import { HibernationManager } from "./HibernationManager";
-import { isHelpWorkspaceDrivenElsewhere, quietDrivenElsewhere } from "./helpDriveLease";
+import { isHelpControlHeld, quietDrivenElsewhere } from "./helpDriveLease";
 import { load as loadTerminalService } from "@/services/terminal/terminalInstanceServiceAccessor";
 
 export type HelpSessionPhase =
@@ -249,11 +249,12 @@ export interface HelpSessionInputs {
   /** Bumped each time the panel becomes visible — re-evaluates auto-launch. */
   visibilityEpoch: number;
   /**
-   * Another device has control of the workspace (#18396). The controller reads
-   * the lease itself when it acts; this re-evaluates auto-launch once control
-   * arrives here.
+   * This window can't change the workspace's sessions: another device has
+   * control, or a remote view doesn't know yet who has (#18396). The controller
+   * reads the lease itself when it acts; this re-evaluates auto-launch, left
+   * unspent while held, once control arrives here.
    */
-  controlHeldElsewhere?: boolean;
+  controlHeld?: boolean;
 }
 
 export interface HelpLaunchOptions {
@@ -859,7 +860,7 @@ export class HelpSessionController {
     // The host refuses the revoke, kill and discard from a window without
     // control (#18396): the session and its conversation stay as they are, and
     // the panel offers Take control.
-    if (isHelpWorkspaceDrivenElsewhere(this._lastInputs?.currentProject?.id)) return;
+    if (isHelpControlHeld(this._lastInputs?.currentProject?.id)) return;
     this._stopBoundSession(options.closePanel ?? true, { discard: true });
   }
 
@@ -1051,7 +1052,7 @@ export class HelpSessionController {
     // control (#18396). Turned away here, before a replacing launch tears the
     // bound session down or discards its conversation; the panel says who has
     // control and offers to take it, after which the same click works.
-    if (isHelpWorkspaceDrivenElsewhere(inputs.currentProject.id)) {
+    if (isHelpControlHeld(inputs.currentProject.id)) {
       if (options.isAutoLaunch) this._hasAutoLaunched = false;
       return;
     }
@@ -1375,9 +1376,6 @@ export class HelpSessionController {
     if (!inputs.currentProject) return;
     if (inputs.terminalId) return;
     if (this._hasAutoLaunched) return;
-    // Left unspent while another device has control: the lane re-syncs when
-    // control arrives here (`controlHeldElsewhere`), and launches then.
-    if (isHelpWorkspaceDrivenElsewhere(inputs.currentProject.id)) return;
 
     // A lane holding a captured conversation wakes on the agent that had it
     // (#13442): a tab started on another agent and then hibernated is still
@@ -1804,8 +1802,9 @@ export class HelpSessionController {
           this._hasAutoLaunched = false;
         }
         // Control moved while the request travelled: the panel says so and
-        // offers it back, so a Retry banner would only repeat the refusal.
-        if (outcome.code === "DRIVEN_ELSEWHERE") return;
+        // offers it back, so a Retry banner would only repeat the refusal. A
+        // refusal the lease here doesn't explain keeps its banner.
+        if (outcome.code === "DRIVEN_ELSEWHERE" && isHelpControlHeld(launchProject.id)) return;
         this._surfaceLaunchError(launchAgentId, provisionFailureKind(outcome.code));
         return;
       }

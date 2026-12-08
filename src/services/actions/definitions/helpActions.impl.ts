@@ -35,6 +35,7 @@ import { loadCustomLaunchFlags } from "@/lib/assistantLaunchFlags";
 import { ensureHelpPanelRuntime } from "@/lib/helpPanelRuntimeGate";
 import { openKeptConversations } from "@/store/keptConversationsDialogStore";
 import { claimedHelpLaneKeys } from "@/lib/helpLaneClaims";
+import { isHelpControlHeld, notifyHelpControlHeld } from "@/controllers/helpDriveLease";
 import { requestTour } from "@/components/Tour/tourRequests";
 import { readTourStatus, tourCandidates } from "@/components/Tour/tourStatus";
 import { isBuiltInAgentId } from "@shared/config/agentIds";
@@ -397,6 +398,12 @@ async function resumeHelpPastSession(args: {
     revealHelpLane(holding.slot);
     return { outcome: "focused" };
   }
+  // Resuming claims and provisions on the host, which refuses both from a
+  // window without control (#18396): the picker hears so instead of "resumed".
+  if (isHelpControlHeld(workspace.id)) {
+    notifyHelpControlHeld(workspace.id, "Session not resumed");
+    return { outcome: "unavailable" };
+  }
 
   let target: { slot: number; isNew: boolean } | null;
   if (args.slot !== undefined) {
@@ -506,6 +513,11 @@ async function startHelpSessionWithAgent(
       priority: "high",
       context: { eventKind: "uiFeedback" },
     });
+    return { outcome: "unavailable" };
+  }
+  // No tab for a session the host would refuse to start (#18396).
+  if (isHelpControlHeld(workspace.id)) {
+    notifyHelpControlHeld(workspace.id, "Session not started");
     return { outcome: "unavailable" };
   }
 

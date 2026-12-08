@@ -1237,6 +1237,8 @@ describe("HelpSessionController — another device has control of the project (#
     expect(panelStoreState.removePanel).not.toHaveBeenCalled();
     expect(window.electron.help.revokeSession).not.toHaveBeenCalled();
     expect(window.electron.help.discardConversation).not.toHaveBeenCalled();
+    expect(helpPanelState.clearTerminal).not.toHaveBeenCalled();
+    expect(helpPanelState.clearHibernateSession).not.toHaveBeenCalled();
     expect(helpPanelState.setOpen).not.toHaveBeenCalled();
     expect(ctrl.getSnapshot().phase).toBe("live");
     ctrl.stop();
@@ -1261,18 +1263,14 @@ describe("HelpSessionController — another device has control of the project (#
       terminalId: null,
       preferredAgentId: "claude",
       autoLaunchEnabled: true,
-      controlHeldElsewhere: true,
+      controlHeld: true,
     };
     syncWorkspaceInputs(ctrl, { id: "proj-1", path: "/repo" }, inputs);
     await flushLaunch();
     expect(window.electron.help.getFolderPath).not.toHaveBeenCalled();
 
     setLeaseInputBlock(null);
-    syncWorkspaceInputs(
-      ctrl,
-      { id: "proj-1", path: "/repo" },
-      { ...inputs, controlHeldElsewhere: false }
-    );
+    syncWorkspaceInputs(ctrl, { id: "proj-1", path: "/repo" }, { ...inputs, controlHeld: false });
     await flushLaunch();
 
     expect(window.electron.help.getFolderPath).toHaveBeenCalled();
@@ -1296,7 +1294,55 @@ describe("HelpSessionController — another device has control of the project (#
     ctrl.stop();
   });
 
+  it("any other discard failure still reaches the error report", async () => {
+    vi.mocked(window.electron.help.discardConversation).mockRejectedValue(new Error("disk full"));
+    const ctrl = new HelpSessionController();
+    bindLiveSession(ctrl);
+
+    ctrl.endSession();
+
+    const reported = vi
+      .mocked(safeFireAndForget)
+      .mock.calls.find(([, options]) => options?.context === "Help: discard conversation");
+    await expect(reported?.[0]).rejects.toThrow("disk full");
+    ctrl.stop();
+  });
+
+  it("holds while a remote view waits to hear who has control of its own project", () => {
+    Object.assign(window, { __DAINTREE_INITIAL_PROJECT__: { id: "proj-1" } });
+    const ctrl = new HelpSessionController();
+    bindLiveSession(ctrl);
+    setLeaseInputBlock({ kind: "lease-unknown", hostName: "studio-01" });
+
+    ctrl.newSession();
+    ctrl.endSession();
+
+    expect(panelStoreState.removePanel).not.toHaveBeenCalled();
+    expect(window.electron.help.discardConversation).not.toHaveBeenCalled();
+    expect(helpPanelState.setTerminal).not.toHaveBeenCalled();
+    ctrl.stop();
+  });
+
   it("a provision refused mid-flight raises no launch error", async () => {
+    vi.mocked(window.electron.help.provisionSession).mockRejectedValue(
+      new Error("[AppError|DRIVEN_ELSEWHERE] help:provision-session changes proj-1")
+    );
+    const ctrl = new HelpSessionController();
+    syncWorkspaceInputs(ctrl, { id: "proj-1", path: "/repo" }, { terminalId: null });
+
+    ctrl.selectAgent("claude");
+    // Control moves after the launch was let through, before the host answers.
+    drivenElsewhere("proj-1");
+    await flushLaunch();
+    await flushLaunch();
+
+    expect(window.electron.help.provisionSession).toHaveBeenCalled();
+    expect(ctrl.getSnapshot().launchError).toBeNull();
+    expect(ctrl.getSnapshot().phase).toBe("idle");
+    ctrl.stop();
+  });
+
+  it("keeps the Retry banner for a refusal this window's lease doesn't explain", async () => {
     vi.mocked(window.electron.help.provisionSession).mockRejectedValue(
       new Error("[AppError|DRIVEN_ELSEWHERE] help:provision-session changes proj-1")
     );
@@ -1307,9 +1353,10 @@ describe("HelpSessionController — another device has control of the project (#
     await flushLaunch();
     await flushLaunch();
 
-    expect(window.electron.help.provisionSession).toHaveBeenCalled();
-    expect(ctrl.getSnapshot().launchError).toBeNull();
-    expect(ctrl.getSnapshot().phase).toBe("idle");
+    expect(ctrl.getSnapshot().launchError).toMatchObject({
+      agentId: "claude",
+      kind: "spawn-failed",
+    });
     ctrl.stop();
   });
 });
