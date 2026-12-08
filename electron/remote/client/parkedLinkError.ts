@@ -2,14 +2,32 @@ import type { HostConnectionBlocker } from "../../../shared/types/remoteHosts.js
 import { AppError } from "../../utils/errorTypes.js";
 import { sshAccessDenied } from "./sshAccessError.js";
 
-const disconnectedByHost = new WeakSet<Error>();
+const reconnectIsTheWayBack = new WeakSet<Error>();
 
 /**
- * Whether the error says a person on the host disconnected this machine: a
- * person's reconnect is the way back, where retrying or Settings can't help.
+ * Whether a person's reconnect is the way back from the error: the host
+ * disconnected this machine, or a reconnect asked for didn't get through.
+ * Retrying without asking, or Settings, can't help.
  */
-export function isDisconnectedByHostError(error: unknown): boolean {
-  return error instanceof Error && disconnectedByHost.has(error);
+export function needsReconnect(error: unknown): boolean {
+  return error instanceof Error && reconnectIsTheWayBack.has(error);
+}
+
+/**
+ * A person's reconnect that didn't get through: what the host answered when
+ * it refused, or that it didn't answer in time.
+ */
+export function reconnectFailedError(hostName: string, refusal: string | null): AppError {
+  const said = refusal === null ? "" : sentence(refusal);
+  const error = new AppError({
+    code: "HOST_DISCONNECTED",
+    message: `${hostName} didn't take the reconnect${said ? `: ${said}` : ""}`,
+    userMessage: said
+      ? `Couldn't reconnect to ${hostName}. ${said}`
+      : `${hostName} didn't answer the reconnect in time. Check that it is on, then reconnect again.`,
+  });
+  reconnectIsTheWayBack.add(error);
+  return error;
 }
 
 /**
@@ -40,7 +58,7 @@ export function parkedLinkError(
         message: `${hostName} disconnected this machine`,
         userMessage: `${hostName} disconnected this machine. Reconnect to it to use it again.`,
       });
-      disconnectedByHost.add(error);
+      reconnectIsTheWayBack.add(error);
       return error;
     }
     case "unusable": {

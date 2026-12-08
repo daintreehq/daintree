@@ -439,6 +439,15 @@ describe("isIpcEnvelope", () => {
 });
 
 describe("AppError details allowlist", () => {
+  it("carries a switch's word that a reconnect is the way back, and nothing else (#18397)", () => {
+    const serialized = serializeError(
+      Object.assign(new Error("x"), {
+        details: { code: "HOST_RECONNECT_NEEDED", hostName: "studio-03" },
+      })
+    );
+    expect(serialized.details).toEqual({ code: "HOST_RECONNECT_NEEDED" });
+  });
+
   it("carries a too-large refusal's size and nothing else (#17336)", () => {
     const serialized = serializeError(
       Object.assign(new Error("x"), {

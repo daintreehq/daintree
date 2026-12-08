@@ -137,10 +137,10 @@ export interface PendingHostSwitch {
     message: string;
     phase?: Exclude<PendingHostSwitch["phase"], "failed">;
     /**
-     * A person on the host disconnected this machine: only a person's
-     * reconnect asks it to let this machine back in.
+     * A person's reconnect is the way back: the host disconnected this
+     * machine, or a reconnect asked for didn't get through.
      */
-    hostDisconnected?: true;
+    reconnect?: true;
   };
   /**
    * Past the point of no return: the window is moving and can no longer be

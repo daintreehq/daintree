@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { isDisconnectedByHostError, parkedLinkError } from "../parkedLinkError.js";
+import { needsReconnect, parkedLinkError, reconnectFailedError } from "../parkedLinkError.js";
 
 describe("parkedLinkError", () => {
   it("says an ssh refusal in ssh's words", () => {
@@ -49,17 +49,34 @@ describe("parkedLinkError", () => {
       code: "HOST_CONNECTION_UNUSABLE",
       userMessage: "studio-03 disconnected this machine. Reconnect to it to use it again.",
     });
-    expect(isDisconnectedByHostError(disconnected)).toBe(true);
+    expect(needsReconnect(disconnected)).toBe(true);
     expect(
-      isDisconnectedByHostError(
+      needsReconnect(
         parkedLinkError("Build", { kind: "wsl-distro-missing", distro: "Ubuntu" }, null)
       )
     ).toBe(false);
-    expect(
-      isDisconnectedByHostError(parkedLinkError("Dev", { kind: "unusable", message: "x" }, null))
-    ).toBe(false);
-    expect(isDisconnectedByHostError(parkedLinkError("Dev", undefined, null))).toBe(false);
-    expect(isDisconnectedByHostError(new Error("studio-03 disconnected this machine"))).toBe(false);
+    expect(needsReconnect(parkedLinkError("Dev", { kind: "unusable", message: "x" }, null))).toBe(
+      false
+    );
+    expect(needsReconnect(parkedLinkError("Dev", undefined, null))).toBe(false);
+    expect(needsReconnect(new Error("studio-03 disconnected this machine"))).toBe(false);
+  });
+
+  it("says a reconnect that didn't get through in the host's words, or that it didn't answer", () => {
+    const refused = reconnectFailedError("studio-03", "Host refused the connection: busy");
+    expect(refused).toMatchObject({
+      code: "HOST_DISCONNECTED",
+      userMessage: "Couldn't reconnect to studio-03. Host refused the connection: busy.",
+    });
+    expect(reconnectFailedError("studio-03", null).userMessage).toBe(
+      "studio-03 didn't answer the reconnect in time. Check that it is on, then reconnect again."
+    );
+    expect(reconnectFailedError("studio-03", "   ").userMessage).toBe(
+      "studio-03 didn't answer the reconnect in time. Check that it is on, then reconnect again."
+    );
+    // Asking again is still the way back.
+    expect(needsReconnect(refused)).toBe(true);
+    expect(needsReconnect(reconnectFailedError("studio-03", null))).toBe(true);
   });
 
   it("says only that retries stopped when nothing said why", () => {

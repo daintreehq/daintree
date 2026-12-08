@@ -10,6 +10,7 @@ export type AppErrorDetails =
   | PluginHostError
   | RequiredPluginToolsError
   | HostSwitchOnScreenError
+  | HostReconnectNeededError
   | ProjectHeldElsewhereError
   | FileTooLargeError;
 
@@ -35,6 +36,14 @@ export interface FileTooLargeError {
 export interface HostSwitchOnScreenError {
   code: "HOST_SWITCH_ON_SCREEN";
   switchId: string;
+}
+
+/**
+ * A host switch that failed where a person's reconnect is the way back: the
+ * host disconnected this machine, or a reconnect asked for didn't get through.
+ */
+export interface HostReconnectNeededError {
+  code: "HOST_RECONNECT_NEEDED";
 }
 
 /**

@@ -38,19 +38,6 @@ function neverReached(hostId: HostId): boolean {
 }
 
 /**
- * The switch stopped because a person on the host disconnected this machine:
- * main said so, or the host list shows the link parked for that.
- */
-function disconnectedByHost(hostId: HostId, error: unknown, hostDisconnected: boolean): boolean {
-  if (!isClientAppError(error) || error.code !== "HOST_CONNECTION_UNUSABLE") return false;
-  if (hostDisconnected) return true;
-  const connection = getHostListSnapshot().hosts.find(
-    (candidate) => candidate.descriptor.id === hostId
-  )?.connection;
-  return connection?.status === "unreachable" && connection.blocker?.kind === "host-disconnected";
-}
-
-/**
  * Where a switch that named no project lands when the host had nothing to
  * return to: that host's project list, shown in this window to pick from.
  */
@@ -76,11 +63,14 @@ export interface HostSwitchFailureContext {
   standalone?: boolean;
   /**
    * The same switch, asking the host to let this machine back in: offered
-   * when the failure says a person there disconnected this machine.
+   * when main says a reconnect is the way back.
    */
   reconnect?: () => void;
-  /** Main saw the switch stop because the host disconnected this machine. */
-  hostDisconnected?: boolean;
+  /**
+   * Main said a reconnect is the way back, on the switch screen: the host
+   * disconnected this machine, or a reconnect didn't get through.
+   */
+  needsReconnect?: boolean;
 }
 
 /** The one recovery a failed switch to a host offers. */
@@ -134,11 +124,15 @@ export function hostSwitchRecovery(
   hostId: HostId,
   error: unknown,
   retry: () => void,
-  { standalone = false, reconnect, hostDisconnected = false }: HostSwitchFailureContext = {}
+  { standalone = false, reconnect, needsReconnect = false }: HostSwitchFailureContext = {}
 ): HostSwitchRecovery {
   // Only a person's reconnect lets this machine back in: retrying is refused
-  // the same way, and Settings would only send them to its Connect.
-  if (reconnect && disconnectedByHost(hostId, error, hostDisconnected)) {
+  // the same way, and Settings would only send them to its Connect. Main's
+  // word for it, never the host list's, which can be older than the failure.
+  if (
+    reconnect &&
+    (needsReconnect || (isClientAppError(error) && error.details?.code === "HOST_RECONNECT_NEEDED"))
+  ) {
     return { kind: "reconnect", label: "Reconnect", run: reconnect };
   }
   // Refused for its build: the update is what gets this host back, so it is

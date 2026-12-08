@@ -125,7 +125,7 @@ export function HostSwitchScreen({ pending }: { pending: PendingHostSwitch }) {
         () => again(false),
         {
           reconnect: () => again(true),
-          hostDisconnected: pending.failure?.hostDisconnected === true,
+          needsReconnect: pending.failure?.reconnect === true,
         }
       )
     : null;

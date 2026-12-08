@@ -246,7 +246,7 @@ describe("HostSwitchScreen", () => {
             code: "HOST_CONNECTION_UNUSABLE",
             message: "studio-02 disconnected this machine. Reconnect to it to use it again.",
             phase: "connecting",
-            hostDisconnected: true,
+            reconnect: true,
           },
         })}
       />
@@ -273,7 +273,8 @@ describe("HostSwitchScreen", () => {
           phase: "failed",
           failure: {
             code: "HOST_CONNECTION_UNUSABLE",
-            message: "WSL couldn't find Ubuntu-24.04 for studio-02. Restore it under that name, then try again.",
+            message:
+              "WSL couldn't find Ubuntu-24.04 for studio-02. Restore it under that name, then try again.",
             phase: "connecting",
           },
         })}
