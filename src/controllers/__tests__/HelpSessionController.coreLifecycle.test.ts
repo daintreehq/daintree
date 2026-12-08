@@ -1323,6 +1323,18 @@ describe("HelpSessionController — another device has control of the project (#
     ctrl.stop();
   });
 
+  it("an unknown lease holds nothing but the project this view was opened for", () => {
+    Object.assign(window, { __DAINTREE_INITIAL_PROJECT__: { id: "proj-other" } });
+    const ctrl = new HelpSessionController();
+    bindLiveSession(ctrl);
+    setLeaseInputBlock({ kind: "lease-unknown", hostName: "studio-01" });
+
+    ctrl.endSession();
+
+    expect(window.electron.help.revokeSession).toHaveBeenCalledWith("sess-bound");
+    ctrl.stop();
+  });
+
   it("a provision refused mid-flight raises no launch error", async () => {
     vi.mocked(window.electron.help.provisionSession).mockRejectedValue(
       new Error("[AppError|DRIVEN_ELSEWHERE] help:provision-session changes proj-1")

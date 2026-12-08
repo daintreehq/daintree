@@ -439,6 +439,12 @@ async function resumeHelpPastSession(args: {
     logError("Failed to load the assistant to resume a past session", err);
     return { outcome: "unavailable" };
   }
+  // Control can move while the import resolves: checked again before any tab changes.
+  if (isHelpControlHeld(workspace.id)) {
+    claimedHelpLaneKeys.delete(claimKey);
+    notifyHelpControlHeld(workspace.id, "Session not resumed");
+    return { outcome: "unavailable" };
+  }
   // A tab still starting its own session would drop this launch on its
   // re-entrancy guard; say so rather than report a resume that never happens.
   const phase = controller.getSnapshot().phase;
@@ -495,6 +501,12 @@ async function startHelpSessionWithAgent(
     );
     return { outcome: "unavailable" };
   }
+  // No tab for a session the host would refuse to start (#18396), checked
+  // before the lanes are read and again once they are.
+  if (isHelpControlHeld(workspace.id)) {
+    notifyHelpControlHeld(workspace.id, "Session not started");
+    return { outcome: "unavailable" };
+  }
   await ensureHelpPanelRuntime();
   // A read that fails can't prove a lane vacant, and a fresh session in a lane
   // main still keeps would take that conversation's place, so it stops here.
@@ -515,7 +527,6 @@ async function startHelpSessionWithAgent(
     });
     return { outcome: "unavailable" };
   }
-  // No tab for a session the host would refuse to start (#18396).
   if (isHelpControlHeld(workspace.id)) {
     notifyHelpControlHeld(workspace.id, "Session not started");
     return { outcome: "unavailable" };
