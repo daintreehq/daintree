@@ -572,16 +572,6 @@ export class LinkClient {
         return;
       }
 
-      // Let in, or refused past the host's disconnect gate: whatever block there
-      // was is lifted, so an ask made while a HELLO without one was out is
-      // answered too, and none is left to undo a later Disconnect.
-      if (
-        outcome.kind === "welcome" ||
-        (outcome.kind === "reject" && !refusedBeforeGate && !refresh)
-      ) {
-        this.reconnectAsk = 0;
-      }
-
       if (outcome.kind === "welcome") {
         const mismatch = compareHandshake(this.options.handshake, outcome.welcome.handshake);
         if (mismatch && isBlockingMismatch(mismatch)) {
