@@ -104,7 +104,7 @@ export function resolveFocusedGlobalAssistantDictation(
   return voiceId ? resolveGlobalAssistantDictation(voiceId) : null;
 }
 
-export const NO_GLOBAL_ASSISTANT: GlobalAssistantDictation = {
+export const NO_GLOBAL_ASSISTANT: Extract<GlobalAssistantDictation, { ok: false }> = {
   ok: false,
   message: "Start the global assistant before dictating into it.",
 };

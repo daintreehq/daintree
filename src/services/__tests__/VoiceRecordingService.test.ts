@@ -6193,9 +6193,16 @@ describe("VoiceRecordingService — the global assistant's composer (#18401)", (
     });
   });
 
-  it("refuses a start, a retry among them, as it begins once the composer lost its input", async () => {
-    const { voiceRecordingService, registry, voice, notify } = await arrange();
+  it("refuses a stale retry before it opens anything or disturbs another dictation", async () => {
+    const { voiceRecordingService, stopSpy, registry, voice, notify } = await arrange();
     vi.mocked(voice.useVoiceRecordingStore.getState().beginSession).mockClear();
+    const { clearPendingTarget, finishSession } = voice.useVoiceRecordingStore.getState();
+    vi.mocked(clearPendingTarget).mockClear();
+    vi.mocked(finishSession).mockClear();
+    // A project dictation going, with a click on the global mic queued behind it.
+    voice.__state.status = "recording";
+    voice.__state.activeTarget = { panelId: "grid-1" };
+    voice.__state.pendingTarget = GLOBAL;
     const message = "Another window has this assistant's input.";
     registry.registerGlobalAssistantDictation(
       GLOBAL.panelId,
@@ -6205,12 +6212,42 @@ describe("VoiceRecordingService — the global assistant's composer (#18401)", (
 
     await voiceRecordingService.start(GLOBAL);
 
+    expect(window.electron.voiceInput.checkMicPermission).not.toHaveBeenCalled();
+    expect(voice.useVoiceRecordingStore.getState().beginSession).not.toHaveBeenCalled();
+    expect(stopSpy).not.toHaveBeenCalled();
+    // Its own queued start goes; the session it waited on is left as it was.
+    expect(clearPendingTarget).toHaveBeenCalled();
+    expect(finishSession).not.toHaveBeenCalled();
+    expect(voice.__state.activeTarget).toEqual({ panelId: "grid-1" });
+    expect(voice.useVoiceRecordingStore.getState().announce).toHaveBeenCalledWith(
+      `Dictation didn't start. ${message}`
+    );
+    expect(vi.mocked(notify).mock.calls.at(-1)![0]).toMatchObject({ message });
+  });
+
+  it("refuses a start as it begins when the composer loses its input on the way", async () => {
+    const { voiceRecordingService, registry, voice } = await arrange();
+    vi.mocked(voice.useVoiceRecordingStore.getState().beginSession).mockClear();
+    let holds = true;
+    const message = "It's asking for a secret. Type it straight into the terminal above.";
+    registry.registerGlobalAssistantDictation(
+      GLOBAL.panelId,
+      () => (holds ? { ok: true, target: GLOBAL, focus: () => {} } : { ok: false, message }),
+      () => holds
+    );
+    vi.mocked(window.electron.voiceInput.checkMicPermission).mockImplementationOnce(async () => {
+      holds = false;
+      return "granted";
+    });
+
+    await voiceRecordingService.start(GLOBAL);
+
+    expect(window.electron.voiceInput.checkMicPermission).toHaveBeenCalled();
     expect(voice.useVoiceRecordingStore.getState().beginSession).not.toHaveBeenCalled();
     expect(window.electron.voiceInput.start).not.toHaveBeenCalled();
     expect(voice.useVoiceRecordingStore.getState().announce).toHaveBeenCalledWith(
       `Dictation didn't start. ${message}`
     );
-    expect(vi.mocked(notify).mock.calls.at(-1)![0]).toMatchObject({ message });
   });
 
   it("goes back to the global composer while it can take the words, and nowhere once it can't", async () => {
