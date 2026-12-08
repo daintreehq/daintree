@@ -1191,7 +1191,6 @@ describe("RemoteHostsClient", () => {
             reconnect: true,
           })
           .catch(() => {});
-        expect(client.isDisconnectedByPerson("studio-01")).toBe(false);
         expect(client.getPendingSwitch(ctxFor(5, 1))?.failure).toEqual({
           code: "HOST_DISCONNECTED",
           message: "Couldn't reconnect to studio-01. Host refused the connection: busy.",
@@ -1214,12 +1213,29 @@ describe("RemoteHostsClient", () => {
           reconnect: true,
         });
 
+        // A reconnect whose link was stopped here heard no answer from the host.
+        link.whenReady.mockResolvedValueOnce("stopped");
+        await client
+          .switchWindowHost(ctxFor(5, 1), {
+            hostId: "studio-01",
+            newWindow: false,
+            projectId: "proj-1",
+            reconnect: true,
+          })
+          .catch(() => {});
+        expect(client.getPendingSwitch(ctxFor(5, 1))?.failure).not.toHaveProperty("reconnect");
+
         // An ordinary switch that times out still reads as it did, with a Retry.
         link.whenReady.mockResolvedValueOnce("timeout");
         await client
           .switchWindowHost(ctxFor(5, 1), { hostId: "studio-01", newWindow: false })
           .catch(() => {});
         expect(client.getPendingSwitch(ctxFor(5, 1))?.failure).not.toHaveProperty("reconnect");
+
+        // The reconnect took back this machine's own Disconnect. The fake reads any
+        // live connection as connected, so drop it to read the mark alone.
+        await manager.disconnect("studio-01");
+        expect(client.isDisconnectedByPerson("studio-01")).toBe(false);
       });
 
       it("tells a caller whose failure isn't on the screen that a reconnect is the way back", async () => {

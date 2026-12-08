@@ -267,6 +267,37 @@ describe("host.switch", () => {
   });
 });
 
+describe("host.switch to a host that disconnected this machine (#18397)", () => {
+  it("offers Reconnect on its toast, asking again for the same project and terminal", async () => {
+    remoteHosts.value = [host("studio-01")];
+    switchWindowHost.mockRejectedValueOnce(
+      new ClientAppError(
+        "HOST_CONNECTION_UNUSABLE",
+        "studio-01 disconnected this machine",
+        "studio-01 disconnected this machine. Reconnect to it to use it again.",
+        { code: "HOST_RECONNECT_NEEDED" }
+      )
+    );
+    notify.mockClear();
+    const registry: ActionRegistry = new Map();
+    registerHostActions(registry, callbacks());
+    const args = { hostId: "studio-01", projectId: "p1", terminalId: "t1", newWindow: true };
+    await expect(run(registry, "host.switch", args)).rejects.toThrow();
+
+    const reconnect = notify.mock.calls[0]?.[0].actions?.[0];
+    expect(reconnect?.label).toBe("Reconnect");
+    void reconnect?.onClick();
+    await vi.waitFor(() => expect(switchWindowHost).toHaveBeenCalledTimes(2));
+    expect(switchWindowHost).toHaveBeenLastCalledWith({
+      hostId: "studio-01",
+      newWindow: true,
+      projectId: "p1",
+      focusIntent: { intent: "focus-panel", panelId: "t1" },
+      reconnect: true,
+    });
+  });
+});
+
 describe("host.switch through the action service", () => {
   function service(): ActionService {
     const registry: ActionRegistry = new Map();

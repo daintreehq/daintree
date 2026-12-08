@@ -2303,7 +2303,10 @@ export class RemoteHostsClient {
         : parkedLinkError(name, undefined, null);
     }
     if (connection.restarting) return hostRestarting(hostId, name);
-    if (reconnect) return reconnectFailedError(name, reconnect.refusal);
+    // Only a wait that ran out: a link stopped here (a local Disconnect) is no answer from the host.
+    if (reconnect && readiness === "timeout") {
+      return reconnectFailedError(name, reconnect.refusal);
+    }
     return new AppError({
       code: "HOST_DISCONNECTED",
       message: `Host ${hostId} did not connect (${readiness})`,

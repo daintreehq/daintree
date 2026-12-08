@@ -446,6 +446,9 @@ describe("AppError details allowlist", () => {
       })
     );
     expect(serialized.details).toEqual({ code: "HOST_RECONNECT_NEEDED" });
+    expect(pickAppErrorDetails({ code: "HOST_RECONNECT_NEEDED", extra: 1 })).toEqual({
+      code: "HOST_RECONNECT_NEEDED",
+    });
   });
 
   it("carries a too-large refusal's size and nothing else (#17336)", () => {

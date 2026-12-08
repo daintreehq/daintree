@@ -289,15 +289,18 @@ export async function switchToHost(
       return;
     }
     options?.onStayed?.();
-    // The retry is the same switch, heard by the same caller.
+    // The retry is the same switch, heard by the same caller. Only the
+    // Reconnect pressed for it asks the host to let this machine back in: a
+    // later Retry never repeats that ask over a host's newer Disconnect.
+    const { reconnect: _asked, ...again } = options ?? {};
     notifyHostSwitchFailure(
       hostId,
       error,
-      () => void switchToHost(hostId, newWindow, projectId, options),
+      () => void switchToHost(hostId, newWindow, projectId, again),
       {
         standalone: options?.standalone === true,
         reconnect: () =>
-          void switchToHost(hostId, newWindow, projectId, { ...options, reconnect: true }),
+          void switchToHost(hostId, newWindow, projectId, { ...again, reconnect: true }),
       }
     );
   }

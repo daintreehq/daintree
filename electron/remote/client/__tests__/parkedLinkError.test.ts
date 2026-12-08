@@ -59,6 +59,7 @@ describe("parkedLinkError", () => {
       false
     );
     expect(needsReconnect(parkedLinkError("Dev", undefined, null))).toBe(false);
+    expect(needsReconnect(parkedLinkError("Dev", { kind: "ssh-access" }, "denied"))).toBe(false);
     expect(needsReconnect(new Error("studio-03 disconnected this machine"))).toBe(false);
   });
 
@@ -68,6 +69,7 @@ describe("parkedLinkError", () => {
       code: "HOST_DISCONNECTED",
       userMessage: "Couldn't reconnect to studio-03. Host refused the connection: busy.",
     });
+    expect(reconnectFailedError("studio-03", null).code).toBe("HOST_DISCONNECTED");
     expect(reconnectFailedError("studio-03", null).userMessage).toBe(
       "studio-03 didn't answer the reconnect in time. Check that it is on, then reconnect again."
     );

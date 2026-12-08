@@ -168,7 +168,11 @@ export function registerHostActions(actions: ActionRegistry, callbacks: ActionCa
         notifyHostSwitchFailure(
           hostId,
           error,
-          () => void switchToHost(hostId, newWindow, projectId, { focusIntent })
+          () => void switchToHost(hostId, newWindow, projectId, { focusIntent }),
+          {
+            reconnect: () =>
+              void switchToHost(hostId, newWindow, projectId, { focusIntent, reconnect: true }),
+          }
         );
         throw error;
       }

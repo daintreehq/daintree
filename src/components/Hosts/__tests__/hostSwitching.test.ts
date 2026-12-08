@@ -399,12 +399,16 @@ describe("a switch to a host that disconnected this machine (#18397)", () => {
     expect(reconnect).toHaveBeenCalledTimes(1);
     expect(retry).not.toHaveBeenCalled();
     // In a window with no project shell too: reconnecting runs anywhere.
-    expect(
-      hostSwitchRecovery("h1", disconnected({ code: "HOST_RECONNECT_NEEDED" }), retry, {
-        reconnect,
-        standalone: true,
-      }).kind
-    ).toBe("reconnect");
+    const standalone = hostSwitchRecovery(
+      "h1",
+      disconnected({ code: "HOST_RECONNECT_NEEDED" }),
+      retry,
+      { reconnect, standalone: true }
+    );
+    expect(standalone.kind).toBe("reconnect");
+    standalone.run();
+    expect(reconnect).toHaveBeenCalledTimes(2);
+    expect(retry).not.toHaveBeenCalled();
   });
 
   it("keeps Settings… for the other unusable connections, whatever an older host list says", () => {
@@ -429,8 +433,9 @@ describe("a switch to a host that disconnected this machine (#18397)", () => {
   });
 
   it("offers Reconnect on a failure's toast, which asks again for the same switch", async () => {
+    const focusIntent = { intent: "focus-panel" as const, panelId: "agent-1" };
     m.switchWindowHost.mockRejectedValueOnce(disconnected({ code: "HOST_RECONNECT_NEEDED" }));
-    await switchToHost("h1", true, "p");
+    await switchToHost("h1", true, "p", { focusIntent });
 
     const toast = m.notify.mock.calls[0]![0] as {
       message: string;
@@ -453,8 +458,28 @@ describe("a switch to a host that disconnected this machine (#18397)", () => {
       hostId: "h1",
       newWindow: true,
       projectId: "p",
+      focusIntent,
       reconnect: true,
     });
+  });
+
+  it("never repeats the ask from a later Retry, which a host's newer Disconnect must still stop", async () => {
+    m.switchWindowHost.mockRejectedValueOnce(disconnected({ code: "HOST_RECONNECT_NEEDED" }));
+    await switchToHost("h1", true, "p");
+    const first = m.notify.mock.calls[0]![0] as { actions: Array<{ onClick: () => void }> };
+    // Let back in, then the project lookup fails: an ordinary failure with a Retry.
+    m.switchWindowHost.mockRejectedValueOnce(new ClientAppError("HOST_DISCONNECTED", "gone"));
+    first.actions[0]!.onClick();
+    await vi.waitFor(() => expect(m.notify).toHaveBeenCalledTimes(2));
+    const second = m.notify.mock.calls[1]![0] as {
+      actions: Array<{ label: string; onClick: () => void }>;
+    };
+    expect(second.actions.map((action) => action.label)).toEqual(["Retry"]);
+    m.switchWindowHost.mockResolvedValueOnce({ outcome: "switched", hostId: "h1", projectId: "p" });
+    second.actions[0]!.onClick();
+    await vi.waitFor(() => expect(m.switchWindowHost).toHaveBeenCalledTimes(3));
+    expect(m.switchWindowHost.mock.calls[1]![0]).toMatchObject({ reconnect: true });
+    expect(m.switchWindowHost.mock.calls[2]![0]).not.toHaveProperty("reconnect");
   });
 });
 

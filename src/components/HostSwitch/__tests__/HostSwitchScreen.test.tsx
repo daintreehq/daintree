@@ -266,6 +266,32 @@ describe("HostSwitchScreen", () => {
     expect(m.cancelPendingSwitch).not.toHaveBeenCalled();
   });
 
+  it("says when a reconnect didn't get through, and offers it again", () => {
+    render(
+      <HostSwitchScreen
+        pending={pending({
+          switchId: "sw-2",
+          phase: "failed",
+          request: { projectId: "proj-1" },
+          failure: {
+            code: "HOST_DISCONNECTED",
+            message: "Couldn't reconnect to studio-02. Host refused the connection: busy.",
+            phase: "connecting",
+            reconnect: true,
+          },
+        })}
+      />
+    );
+    expect(screen().textContent).toContain("Host refused the connection: busy.");
+    expect(document.activeElement).toBe(button("Reconnect"));
+    expect(button("Retry")).toBeNull();
+    fireEvent.click(button("Reconnect")!);
+    expect(m.switchToHost).toHaveBeenCalledWith("studio-02", false, "proj-1", {
+      focusIntent: undefined,
+      reconnect: true,
+    });
+  });
+
   it("keeps Settings… for an unusable connection the host didn't cause", () => {
     render(
       <HostSwitchScreen
