@@ -13,7 +13,7 @@ import {
 
 function view(linkSessionId: string, closed = false, handle = -3): ClientEndpoint {
   return {
-    endpointId: `remote:${linkSessionId}:view-1`,
+    endpointId: `remote:${linkSessionId}:view${handle}`,
     clientId: `client-${linkSessionId}`,
     projectId: "project-1",
     kind: "remote-view",
@@ -188,26 +188,31 @@ describe("remoteViewWriteStanding (#18395)", () => {
     setMcpDriveTargetResolver(() => ({ state: "live", endpoint: view("link-a") }));
     expect(remoteViewWriteStanding("project-1", own)).toEqual({ kind: "own-view" });
 
-    setMcpDriveTargetResolver(() => ({
-      state: "live",
-      endpoint: view("link-a", false, -4),
-      holderName: "studio-01",
-    }));
-    expect(remoteViewWriteStanding("project-1", own)).toEqual({
-      kind: "elsewhere",
-      holderName: "studio-01",
-      hostWindow: false,
-    });
+    for (const handle of [-4, -2]) {
+      const sibling = view("link-a", false, handle);
+      expect(sibling.endpointId).not.toBe(view("link-a").endpointId);
+      setMcpDriveTargetResolver(() => ({
+        state: "live",
+        endpoint: sibling,
+        holderName: "studio-01",
+      }));
+      expect(remoteViewWriteStanding("project-1", own)).toEqual({
+        kind: "elsewhere",
+        holderName: "studio-01",
+        hostWindow: false,
+      });
+    }
   });
 
-  it("names a window on the host as one", () => {
+  it("names a window on the host as one, whatever the holder is called", () => {
     setMcpDriveTargetResolver(() => ({
       state: "live",
       endpoint: { ...view("unused"), kind: "local-view", handle: 3, linkSessionId: undefined },
+      holderName: "host-mac",
     }));
     expect(remoteViewWriteStanding("project-1", own)).toEqual({
       kind: "elsewhere",
-      holderName: null,
+      holderName: "host-mac",
       hostWindow: true,
     });
   });
@@ -219,6 +224,10 @@ describe("remoteViewWriteStanding (#18395)", () => {
       hostWindow: false,
     });
     setMcpDriveTargetResolver(() => ({ state: "live", endpoint: view("link-a", true) }));
+    expect(remoteViewWriteStanding("project-1", own)).toEqual({ kind: "unavailable" });
+    setMcpDriveTargetResolver(() => {
+      throw new Error("lease unreadable");
+    });
     expect(remoteViewWriteStanding("project-1", own)).toEqual({ kind: "unavailable" });
   });
 });
