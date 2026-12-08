@@ -1,5 +1,6 @@
 import { isolatedComposerScope, makeDraftKey } from "@/lib/draftKey";
 import type { VoiceRecordingTarget } from "@/store/voiceRecordingStore";
+import { isGlobalAssistantTarget } from "@/services/globalAssistantDictation";
 
 /**
  * Marks a surface inside an isolated pane that takes the dictation key itself:
@@ -28,6 +29,8 @@ export interface VoiceContext {
 }
 
 export function voiceContext(target: VoiceRecordingTarget): VoiceContext {
+  // The global assistant belongs to no project: none of a project's words or files fit it.
+  if (isGlobalAssistantTarget(target)) return { outsideView: true };
   if (!isCanopyReplyTarget(target)) return { terminalId: target.panelId };
   return target.terminalId !== undefined
     ? { terminalId: target.terminalId }

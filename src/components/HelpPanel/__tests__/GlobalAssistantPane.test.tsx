@@ -12,6 +12,7 @@ const composer = vi.hoisted(() => ({
   props: null as {
     isolated?: boolean;
     historyProjectId?: string;
+    voiceTarget?: { panelId: string; projectId?: string; surface?: string };
     submitText: (text: string, imagePaths: readonly string[]) => Promise<boolean>;
     onSendKey: (key: string) => void;
   } | null,
@@ -428,6 +429,42 @@ describe("GlobalAssistantPane (#14454)", () => {
 
     expect(composer.props?.isolated).toBe(true);
     expect(composer.props?.historyProjectId).toBe(GLOBAL_ASSISTANT_HISTORY_ID);
+  });
+
+  it("takes dictation under its own draft only while this window holds its input (#18401)", async () => {
+    const { resolveFocusedGlobalAssistantDictation, resolveGlobalAssistantDictation } =
+      await import("@/services/globalAssistantDictation");
+    const { makeDraftKey } = await import("@/lib/draftKey");
+    installHelp(running({ inputOwner: "a1", inputEpoch: 3 }));
+    const { unmount } = renderPane();
+    await flush();
+
+    // Its own dictation id, the same key its isolated draft is kept under, of no project.
+    const voiceTarget = composer.props?.voiceTarget;
+    expect(voiceTarget?.surface).toBe("global-assistant");
+    expect(voiceTarget?.projectId).toBeUndefined();
+    expect(voiceTarget?.panelId).toBe(makeDraftKey("g1", "isolated-composer"));
+    // The key finds it from inside the composer.
+    expect(resolveFocusedGlobalAssistantDictation(screen.getByTestId("global-composer"))).toEqual(
+      expect.objectContaining({ ok: true, target: voiceTarget })
+    );
+
+    // Another window takes input: no dictation here, for the reason typing gives.
+    push(running({ inputOwner: "b1", inputEpoch: 4 }));
+    await flush();
+    expect(resolveGlobalAssistantDictation()).toEqual({
+      ok: false,
+      message: "Another window has this assistant's input.",
+    });
+    push(running({ inputOwner: null, inputEpoch: 5 }));
+    await flush();
+    expect(resolveGlobalAssistantDictation()).toEqual({
+      ok: false,
+      message: "No window has this assistant's input.",
+    });
+
+    unmount();
+    expect(resolveGlobalAssistantDictation()).toBeNull();
   });
 
   it("types under input main hands it when the holder goes, without asking (#16098)", async () => {

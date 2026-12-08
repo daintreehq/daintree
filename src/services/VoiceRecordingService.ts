@@ -117,6 +117,13 @@ import {
   voiceContext,
   type VoiceContext,
 } from "@/services/canopyReplyDictation";
+import {
+  NO_GLOBAL_ASSISTANT,
+  isGlobalAssistantTarget,
+  resolveFocusedGlobalAssistantDictation,
+  resolveGlobalAssistantDictation,
+  type GlobalAssistantDictation,
+} from "@/services/globalAssistantDictation";
 import { logDebug, logInfo, logWarn, logError } from "@/utils/logger";
 import { voiceErrorLogFields } from "@shared/utils/voiceLogFields";
 import { safeFireAndForget } from "@/utils/safeFireAndForget";
@@ -294,6 +301,18 @@ function formatTargetLabel(target: VoiceRecordingTarget): string {
   if (project) return project;
   if (worktree) return worktree;
   return "current panel";
+}
+
+/** A composer outside the grid: Canopy's reply, or the global assistant's. */
+function isIsolatedComposerTarget(target: VoiceRecordingTarget): boolean {
+  return isCanopyReplyTarget(target) || isGlobalAssistantTarget(target);
+}
+
+// While Canopy is open, its isolated composers speak their own notes: the app's
+// announcer goes unheard inside its dialog. The global assistant's composer
+// shows only in Canopy then, its Assistant panel being behind it.
+function speaksInCanopyComposer(target: VoiceRecordingTarget): boolean {
+  return isIsolatedComposerTarget(target) && useCanopyStore.getState().isOpen;
 }
 
 function cleanupFailureMessage({ reason, provider }: VoiceCleanupFailure): string {
@@ -1662,8 +1681,9 @@ class VoiceRecordingService {
         // loaded, the panel's absence is expected.
         const currentProjectId = useProjectStore.getState().currentProject?.id;
         const isClosed = (target: VoiceRecordingTarget) => {
-          // A Canopy reply names no panel; its row going away is Canopy's to handle.
-          if (isCanopyReplyTarget(target)) return false;
+          // A Canopy reply or the global assistant's composer names no panel;
+          // its row or composer going away is its own to handle.
+          if (isCanopyReplyTarget(target) || isGlobalAssistantTarget(target)) return false;
           if (target.projectId && currentProjectId !== target.projectId) return false;
           const found = state.panelsById[target.panelId];
           return !found || found.location === "trash";
@@ -1997,7 +2017,7 @@ class VoiceRecordingService {
         this.armCancelConfirm(target.panelId, sessionId);
         // A reply box's own composer says it while Canopy is open: the app's
         // announcer goes unheard inside its dialog.
-        if (!isCanopyReplyTarget(target) || !useCanopyStore.getState().isOpen) {
+        if (!speaksInCanopyComposer(target)) {
           useVoiceRecordingStore.getState().announce(DICTATION_CANCEL_CONFIRM_PROMPT);
         }
         return true;
@@ -2031,7 +2051,7 @@ class VoiceRecordingService {
     store.setScratchRefusal(refusal);
     // A reply box's own composer says it while Canopy is open: the app's
     // announcer goes unheard inside its dialog.
-    if (!isCanopyReplyTarget(target) || !useCanopyStore.getState().isOpen) {
+    if (!speaksInCanopyComposer(target)) {
       store.announce(SCRATCH_REFUSAL_STATUS[reason]);
     }
     this.scratchRefusalTimeoutId = setTimeout(() => {
@@ -2062,8 +2082,7 @@ class VoiceRecordingService {
     // is open. The session may have finished already, so its target is read
     // only while it still names this composer.
     const target = store.activeTarget;
-    const canopyReply = target?.panelId === panelId && isCanopyReplyTarget(target);
-    if (!canopyReply || !useCanopyStore.getState().isOpen) {
+    if (target?.panelId !== panelId || !speaksInCanopyComposer(target)) {
       store.announce(unresolvedFileReferencesStatus(note.references));
     }
   }
@@ -5193,6 +5212,15 @@ class VoiceRecordingService {
       return;
     }
 
+    // Typing to the global assistant, whether in Canopy or the Assistant
+    // panel: the key is its composer's, ahead of a reply beside it, a lock,
+    // or the project's assistant hidden behind it.
+    const globalAssistant = resolveFocusedGlobalAssistantDictation();
+    if (globalAssistant) {
+      await this.toggleGlobalAssistant(globalAssistant);
+      return;
+    }
+
     // Canopy covers the grid while it's open, so the key goes to the selected
     // row's reply, ahead of a lock or the assistant behind it, or nowhere.
     if (useCanopyStore.getState().isOpen) {
@@ -5228,6 +5256,11 @@ class VoiceRecordingService {
     // to the assistant when its input owns focus. Otherwise the last-active grid
     // terminal would steal the dictation (#8887).
     if (isAssistantFocused()) {
+      // The panel shows the global assistant: its lane is out of sight.
+      if (useHelpPanelStore.getState().globalSelected) {
+        await this.toggleGlobalAssistant(resolveGlobalAssistantDictation() ?? NO_GLOBAL_ASSISTANT);
+        return;
+      }
       const assistantTarget = this.getAssistantTarget();
       if (!assistantTarget) {
         useVoiceRecordingStore.getState().setLastError({
@@ -5327,6 +5360,16 @@ class VoiceRecordingService {
         onClick: () => useVoiceRecordingStore.getState().clearLockedTarget(locked.panelId),
       }
     );
+  }
+
+  private async toggleGlobalAssistant(dictation: GlobalAssistantDictation): Promise<void> {
+    if (!dictation.ok) {
+      useVoiceRecordingStore.getState().announce(dictation.message);
+      this.reportStartFailure("Dictation unavailable", dictation.message);
+      return;
+    }
+    dictation.focus();
+    await this.startOrToggle(dictation.target);
   }
 
   private async toggleCanopyReply(): Promise<void> {
@@ -5473,6 +5516,11 @@ class VoiceRecordingService {
     if (!helpState.isOpen) {
       helpState.setOpen(true);
       helpState.requestFocus();
+    }
+
+    if (helpState.globalSelected) {
+      await this.toggleGlobalAssistant(resolveGlobalAssistantDictation() ?? NO_GLOBAL_ASSISTANT);
+      return;
     }
 
     // setOpen only flips the visibility flag — the assistant terminal is spawned
@@ -5675,8 +5723,8 @@ class VoiceRecordingService {
       const target = resolve();
       if (!target || !isCurrent()) return;
       void this.focusActiveTarget(target, isCurrent).then((found) => {
-        // A Canopy reply put the keyboard in itself.
-        if (found && !isCanopyReplyTarget(target)) focusComposer(target);
+        // A Canopy reply or the global assistant's composer put the keyboard in itself.
+        if (found && !isIsolatedComposerTarget(target)) focusComposer(target);
       });
     };
     if (!isProjectViewCached()) {
@@ -5718,6 +5766,15 @@ class VoiceRecordingService {
     const { pendingTarget, activeTarget } = useVoiceRecordingStore.getState();
     target ??= pendingTarget ?? activeTarget ?? undefined;
     if (!target) return false;
+
+    // The global assistant's composer, where it is mounted and can still take
+    // the words; nowhere else shows them.
+    if (isGlobalAssistantTarget(target)) {
+      const composer = resolveGlobalAssistantDictation(target.panelId);
+      if (!composer?.ok) return false;
+      composer.focus();
+      return true;
+    }
 
     // Its row, wherever Canopy is now: already in front, the keyboard goes
     // into its reply; otherwise Canopy opens on it (#14778).
@@ -6561,7 +6618,7 @@ class VoiceRecordingService {
     const epoch = captureFocusEpoch();
     const isCurrent = () => isFocusEpochCurrent(epoch);
     const found = await this.focusActiveTarget(target, isCurrent);
-    if (found && isCurrent() && !isCanopyReplyTarget(target)) {
+    if (found && isCurrent() && !isIsolatedComposerTarget(target)) {
       revealDictationComposer(target.panelId);
     }
   }

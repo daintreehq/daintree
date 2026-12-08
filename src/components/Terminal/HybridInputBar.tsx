@@ -235,6 +235,7 @@ import {
 import { isolatedComposerScope, makeDraftKey } from "@/lib/draftKey";
 import { restoreChange, takePendingComposerImages } from "@/lib/composerPendingImages";
 import { DICTATION_OWNER_ATTR } from "@/services/canopyReplyDictation";
+import { DICTATION_VOICE_ID_ATTR } from "@/services/globalAssistantDictation";
 import { useHostReparent } from "./hooks/useHostReparent";
 import { ContextMenu, ContextMenuContent, ContextMenuTrigger } from "@/components/ui/context-menu";
 import { SelectedFileMenuItems } from "./SelectedFileMenuItems";
@@ -3385,7 +3386,12 @@ export const HybridInputBar = forwardRef<HybridInputBarHandle, HybridInputBarPro
                   // would act on the pane behind Canopy, and the dictation key
                   // its own dictation takes.
                   {...(isolated ? { "data-keybindings-isolated": "" } : {})}
-                  {...(isolated && voiceTarget ? { [DICTATION_OWNER_ATTR]: "" } : {})}
+                  {...(isolated && voiceTarget
+                    ? {
+                        [DICTATION_OWNER_ATTR]: "",
+                        [DICTATION_VOICE_ID_ATTR]: voiceTarget.panelId,
+                      }
+                    : {})}
                   // Portalled out of the pane, so it names the pane it writes
                   // to: a When done choice leaves a pane being typed for (#16171).
                   data-composer-terminal-id={terminalId}

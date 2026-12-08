@@ -23,6 +23,7 @@ import { focusRecoveredComposer } from "@/services/recentDictationRecovery";
 import { useVoiceRecordingStore } from "@/store/voiceRecordingStore";
 import { withVoiceRecordingService } from "@/services/voiceRecordingRuntime";
 import { isCanopyReplyTarget } from "@/services/canopyReplyDictation";
+import { isGlobalAssistantTarget } from "@/services/globalAssistantDictation";
 import { useScratchStore } from "@/store/scratchStore";
 import { actionService } from "@/services/ActionService";
 import { useHostList } from "@/components/Hosts/hostList";
@@ -595,7 +596,9 @@ export function VoiceRecordingToolbarButton({
               <span className="text-text-secondary">
                 {isCanopyReplyTarget(labelTarget)
                   ? "Click to go to reply"
-                  : "Click to jump to panel"}
+                  : isGlobalAssistantTarget(labelTarget)
+                    ? "Click to go to the global assistant"
+                    : "Click to jump to panel"}
               </span>
               {shortcut && (
                 <span className="text-text-secondary">

@@ -5838,3 +5838,251 @@ describe("VoiceRecordingService — on-device configuration (#17338)", () => {
     expect(await older).toBe(true);
   });
 });
+
+describe("VoiceRecordingService — the global assistant's composer (#18401)", () => {
+  beforeEach(() => {
+    vi.resetModules();
+    suspendCallbacks.length = 0;
+  });
+
+  afterEach(async () => {
+    const { voiceRecordingService } = await import("../VoiceRecordingService");
+    voiceRecordingService.destroy();
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  const GLOBAL = {
+    panelId: "isolated-composer:global-term",
+    panelTitle: "Global assistant",
+    surface: "global-assistant" as const,
+  };
+
+  function hasMockExport<K extends string, T>(mod: object, key: K): mod is Record<K, T> {
+    return key in mod;
+  }
+
+  // The keyboard in an element under a composer marked with this dictation id.
+  function focusInComposer(voiceId: string | null): void {
+    Object.assign(document, {
+      activeElement: {
+        closest: (selector: string) =>
+          voiceId !== null && selector === "[data-dictation-voice-id]"
+            ? { getAttribute: () => voiceId }
+            : null,
+      },
+    });
+  }
+
+  async function arrange() {
+    setupGlobals();
+    focusInComposer(null);
+    const panel = await import("@/store/panelStore");
+    if (
+      !hasMockExport<"__state", { focusedId: string | null; panelsById: Record<string, unknown> }>(
+        panel,
+        "__state"
+      )
+    ) {
+      throw new Error("panelStore mock lacks __state");
+    }
+    panel.__state.focusedId = "grid-1";
+    panel.__state.panelsById = {
+      "grid-1": { id: "grid-1", title: "Grid", location: "grid", launchAgentId: "claude" },
+      "lane-1": { id: "lane-1", location: "background" },
+    };
+    const help = await import("@/store/helpPanelStore");
+    if (
+      !hasMockExport<
+        "__state",
+        { isOpen: boolean; terminalId: string | null; globalSelected: boolean }
+      >(help, "__state")
+    ) {
+      throw new Error("helpPanelStore mock lacks __state");
+    }
+    // A live lane behind the global assistant, which must never take the words.
+    help.__state.isOpen = true;
+    help.__state.terminalId = "lane-1";
+    help.__state.globalSelected = true;
+    const macro = await import("@/store/macroFocusStore");
+    vi.mocked(macro.isAssistantFocused).mockReset();
+    vi.mocked(macro.isAssistantFocused).mockReturnValue(false);
+    const canopy = await import("@/store/canopyStore");
+    canopy.useCanopyStore.getState().isOpen = false;
+    const voice = await import("@/store/voiceRecordingStore");
+    if (
+      !hasMockExport<
+        "__state",
+        {
+          status: string;
+          activeTarget: object | null;
+          pendingTarget: object | null;
+          lockedTarget: object | null;
+        }
+      >(voice, "__state")
+    ) {
+      throw new Error("voiceRecordingStore mock lacks __state");
+    }
+    voice.__state.status = "idle";
+    voice.__state.activeTarget = null;
+    voice.__state.pendingTarget = null;
+    voice.__state.lockedTarget = null;
+    vi.mocked(voice.useVoiceRecordingStore.getState().announce).mockClear();
+    const { notify } = await import("@/lib/notify");
+    vi.mocked(notify).mockClear();
+    const registry = await import("@/services/globalAssistantDictation");
+    const replies = await import("@/services/canopyReplyDictation");
+    const { voiceRecordingService } = await import("../VoiceRecordingService");
+    const toggleSpy = vi.spyOn(voiceRecordingService, "toggle").mockResolvedValue();
+    const stopSpy = vi.spyOn(voiceRecordingService, "stop").mockResolvedValue();
+    return {
+      voiceRecordingService,
+      toggleSpy,
+      stopSpy,
+      registry,
+      replies,
+      panel,
+      help,
+      macro,
+      canopy,
+      voice,
+      notify,
+    };
+  }
+
+  afterEach(async () => {
+    const help = (await import("@/store/helpPanelStore")) as unknown as {
+      __state: { isOpen: boolean; terminalId: string | null; globalSelected: boolean };
+    };
+    help.__state.isOpen = false;
+    help.__state.terminalId = null;
+    help.__state.globalSelected = false;
+    (await import("@/store/canopyStore")).useCanopyStore.getState().isOpen = false;
+  });
+
+  it("starts in the global composer holding the keyboard, ahead of a lock and the hidden lane", async () => {
+    const { voiceRecordingService, toggleSpy, registry, macro, voice } = await arrange();
+    vi.mocked(macro.isAssistantFocused).mockReturnValue(true);
+    voice.__state.lockedTarget = { panelId: "grid-1" };
+    const focus = vi.fn();
+    registry.registerGlobalAssistantDictation(GLOBAL.panelId, () => ({
+      ok: true,
+      target: GLOBAL,
+      focus,
+    }));
+    focusInComposer(GLOBAL.panelId);
+
+    await voiceRecordingService.toggleFocusedPanel();
+
+    expect(toggleSpy).toHaveBeenCalledTimes(1);
+    expect(toggleSpy).toHaveBeenCalledWith(GLOBAL);
+    expect(focus).toHaveBeenCalledTimes(1);
+    expect(voice.__state.lockedTarget).toEqual({ panelId: "grid-1" });
+  });
+
+  it("takes the key in Canopy's global composer, not the selected row's reply beside it", async () => {
+    const { voiceRecordingService, toggleSpy, registry, replies, canopy } = await arrange();
+    canopy.useCanopyStore.getState().isOpen = true;
+    const replyFocus = vi.fn();
+    replies.registerCanopyReplyDictation(() => ({
+      ok: true,
+      target: { panelId: "isolated-composer:run-1", surface: "canopy-reply" },
+      focus: replyFocus,
+    }));
+    registry.registerGlobalAssistantDictation(GLOBAL.panelId, () => ({
+      ok: true,
+      target: GLOBAL,
+      focus: () => {},
+    }));
+
+    focusInComposer(GLOBAL.panelId);
+    await voiceRecordingService.toggleFocusedPanel();
+    expect(toggleSpy).toHaveBeenLastCalledWith(GLOBAL);
+    expect(replyFocus).not.toHaveBeenCalled();
+
+    // Anywhere else in Canopy, the reply still takes it.
+    focusInComposer(null);
+    await voiceRecordingService.toggleFocusedPanel();
+    expect(toggleSpy).toHaveBeenLastCalledWith(
+      expect.objectContaining({ surface: "canopy-reply" })
+    );
+  });
+
+  it("says why when this window doesn't hold the input, and starts nothing anywhere", async () => {
+    const { voiceRecordingService, toggleSpy, registry, voice, notify } = await arrange();
+    const message = "Another window has this assistant's input.";
+    registry.registerGlobalAssistantDictation(GLOBAL.panelId, () => ({ ok: false, message }));
+    focusInComposer(GLOBAL.panelId);
+
+    await voiceRecordingService.toggleFocusedPanel();
+
+    expect(toggleSpy).not.toHaveBeenCalled();
+    expect(voice.useVoiceRecordingStore.getState().announce).toHaveBeenCalledWith(message);
+    expect(vi.mocked(notify).mock.calls[0]![0]).toMatchObject({ message });
+  });
+
+  it("sends the Assistant panel's key to the global composer it shows, never the lane", async () => {
+    const { voiceRecordingService, toggleSpy, registry, macro } = await arrange();
+    vi.mocked(macro.isAssistantFocused).mockReturnValue(true);
+    registry.registerGlobalAssistantDictation(GLOBAL.panelId, () => ({
+      ok: true,
+      target: GLOBAL,
+      focus: () => {},
+    }));
+
+    await voiceRecordingService.toggleFocusedPanel();
+    expect(toggleSpy).toHaveBeenLastCalledWith(GLOBAL);
+
+    await voiceRecordingService.toggleAssistant();
+    expect(toggleSpy).toHaveBeenLastCalledWith(GLOBAL);
+    expect(toggleSpy).not.toHaveBeenCalledWith(expect.objectContaining({ panelId: "lane-1" }));
+  });
+
+  it("starts nothing in the hidden lane while no global composer is mounted", async () => {
+    const { voiceRecordingService, toggleSpy, macro, notify } = await arrange();
+    vi.mocked(macro.isAssistantFocused).mockReturnValue(true);
+
+    await voiceRecordingService.toggleFocusedPanel();
+    await voiceRecordingService.toggleAssistant();
+
+    expect(toggleSpy).not.toHaveBeenCalled();
+    expect(vi.mocked(notify)).toHaveBeenCalledTimes(2);
+    expect(vi.mocked(notify).mock.calls[0]![0]).toMatchObject({
+      message: expect.stringContaining("global assistant"),
+    });
+  });
+
+  it("goes back to the global composer while it can take the words, and nowhere once it can't", async () => {
+    const { voiceRecordingService, registry, voice } = await arrange();
+    voice.__state.status = "recording";
+    voice.__state.activeTarget = GLOBAL;
+    const focus = vi.fn();
+    let ok = true;
+    const unregister = registry.registerGlobalAssistantDictation(GLOBAL.panelId, () =>
+      ok ? { ok: true, target: GLOBAL, focus } : { ok: false, message: "No input." }
+    );
+
+    await expect(voiceRecordingService.focusActiveTarget()).resolves.toBe(true);
+    expect(focus).toHaveBeenCalledTimes(1);
+
+    ok = false;
+    await expect(voiceRecordingService.focusActiveTarget()).resolves.toBe(false);
+    unregister();
+    await expect(voiceRecordingService.focusActiveTarget()).resolves.toBe(false);
+    expect(focus).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps a global session going when the grid's panels change", async () => {
+    const { voiceRecordingService, stopSpy, panel, voice } = await arrange();
+    voiceRecordingService.initialize();
+    voice.__state.status = "recording";
+    voice.__state.activeTarget = GLOBAL;
+    const listeners = vi.mocked(panel.usePanelStore.subscribe).mock.calls.map((call) => call[0]);
+    expect(listeners.length).toBeGreaterThan(0);
+
+    const emptied = { ...panel.usePanelStore.getState(), panelsById: {}, panelIds: [] };
+    for (const listener of listeners) listener(emptied);
+
+    expect(stopSpy).not.toHaveBeenCalled();
+  });
+});

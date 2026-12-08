@@ -1,8 +1,17 @@
-import { Suspense, lazy, useEffect, useState } from "react";
+import { Suspense, lazy, useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Callout } from "@/components/ui/Callout";
 import { CanopyTerminal, type CanopyStreamState } from "@/components/Canopy/CanopyTerminal";
+import type { HybridInputBarHandle } from "@/components/Terminal/HybridInputBar";
 import { assistantTerminalApi } from "@/services/assistantSubject";
+import { DICTATION_OWNER_ATTR } from "@/services/canopyReplyDictation";
+import {
+  DICTATION_VOICE_ID_ATTR,
+  globalAssistantVoiceId,
+  registerGlobalAssistantDictation,
+  type GlobalAssistantDictation,
+} from "@/services/globalAssistantDictation";
+import type { VoiceRecordingTarget } from "@/store/voiceRecordingStore";
 import { GLOBAL_ASSISTANT_HISTORY_ID } from "@/store/commandHistoryStore";
 import type { BuiltInAgentId } from "@shared/config/agentIds";
 import type { AgentDirectorySubject } from "@shared/types/agentDirectory";
@@ -25,6 +34,7 @@ const INPUT_ELSEWHERE_REASON = "Another window has this assistant's input.";
 const NO_INPUT_REASON = "No window has this assistant's input.";
 const ENDED_REASON = "That assistant isn't running any more.";
 const NOT_READY_REASON = "The assistant's terminal isn't ready yet.";
+const SECRET_REASON = "It's asking for a secret. Type it straight into the terminal above.";
 
 /**
  * The live terminal and this window's composer for one run under one input
@@ -90,6 +100,34 @@ export function GlobalAssistantTerminal({
     return true;
   };
 
+  // Its own dictation, under its own draft key: no project's drafts or words reach it.
+  const voiceId = globalAssistantVoiceId(subject.terminalId);
+  const voiceTarget: VoiceRecordingTarget = {
+    panelId: voiceId,
+    panelTitle: "Global assistant",
+    surface: "global-assistant",
+  };
+  const composerRef = useRef<HybridInputBarHandle>(null);
+  // The dictation key takes it only as typing does, and says why not as a send would.
+  const dictation = (): GlobalAssistantDictation => {
+    const target = typingTarget();
+    if ("reason" in target) return { ok: false, message: target.reason };
+    if (stream.secretPrompt) return { ok: false, message: SECRET_REASON };
+    return {
+      ok: true,
+      target: voiceTarget,
+      focus: () => composerRef.current?.focusForDictation(),
+    };
+  };
+  const dictationRef = useRef(dictation);
+  useEffect(() => {
+    dictationRef.current = dictation;
+  });
+  useEffect(
+    () => registerGlobalAssistantDictation(voiceId, () => dictationRef.current()),
+    [voiceId]
+  );
+
   const sendKey = (key: string) => {
     const attempt = startSend("key", runKey);
     const target = typingTarget();
@@ -136,9 +174,14 @@ export function GlobalAssistantTerminal({
           </Callout>
         </div>
       )}
-      <div data-keybindings-isolated="" className="contents">
+      <div
+        data-keybindings-isolated=""
+        {...{ [DICTATION_OWNER_ATTR]: "", [DICTATION_VOICE_ID_ATTR]: voiceId }}
+        className="contents"
+      >
         <Suspense fallback={null}>
           <LazyHybridInputBar
+            ref={composerRef}
             isolated
             terminalId={subject.terminalId}
             cwd=""
@@ -149,6 +192,7 @@ export function GlobalAssistantTerminal({
             onSend={({ text, imagePaths }) => void submit(text, imagePaths)}
             submitText={submit}
             onSendKey={sendKey}
+            voiceTarget={voiceTarget}
           />
         </Suspense>
       </div>
