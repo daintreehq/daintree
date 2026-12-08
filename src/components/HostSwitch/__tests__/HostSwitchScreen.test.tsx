@@ -234,4 +234,52 @@ describe("HostSwitchScreen", () => {
     fireEvent.click(button("Cancel")!);
     expect(m.cancelPendingSwitch).toHaveBeenCalledWith({ switchId: "sw-1" });
   });
+
+  it("offers Reconnect when the host disconnected this machine, carrying on to the same project", () => {
+    const focusIntent = { intent: "focus-panel" as const, panelId: "t-1" };
+    render(
+      <HostSwitchScreen
+        pending={pending({
+          phase: "failed",
+          request: { projectId: "proj-1", focusIntent },
+          failure: {
+            code: "HOST_CONNECTION_UNUSABLE",
+            message: "studio-02 disconnected this machine. Reconnect to it to use it again.",
+            phase: "connecting",
+            hostDisconnected: true,
+          },
+        })}
+      />
+    );
+    expect(screen().textContent).toContain("studio-02 disconnected this machine.");
+    expect(document.activeElement).toBe(button("Reconnect"));
+    expect(button("Settings…")).toBeNull();
+    expect(button("Retry")).toBeNull();
+    expect(screen().textContent).not.toContain("connection details");
+
+    fireEvent.click(button("Reconnect")!);
+    expect(m.switchToHost).toHaveBeenCalledWith("studio-02", false, "proj-1", {
+      focusIntent,
+      reconnect: true,
+    });
+    // Like a retry, the reconnecting switch replaces this screen with its own.
+    expect(m.cancelPendingSwitch).not.toHaveBeenCalled();
+  });
+
+  it("keeps Settings… for an unusable connection the host didn't cause", () => {
+    render(
+      <HostSwitchScreen
+        pending={pending({
+          phase: "failed",
+          failure: {
+            code: "HOST_CONNECTION_UNUSABLE",
+            message: "WSL couldn't find Ubuntu-24.04 for studio-02. Restore it under that name, then try again.",
+            phase: "connecting",
+          },
+        })}
+      />
+    );
+    expect(button("Settings…")).not.toBeNull();
+    expect(button("Reconnect")).toBeNull();
+  });
 });

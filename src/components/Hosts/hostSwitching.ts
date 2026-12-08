@@ -38,6 +38,19 @@ function neverReached(hostId: HostId): boolean {
 }
 
 /**
+ * The switch stopped because a person on the host disconnected this machine:
+ * main said so, or the host list shows the link parked for that.
+ */
+function disconnectedByHost(hostId: HostId, error: unknown, hostDisconnected: boolean): boolean {
+  if (!isClientAppError(error) || error.code !== "HOST_CONNECTION_UNUSABLE") return false;
+  if (hostDisconnected) return true;
+  const connection = getHostListSnapshot().hosts.find(
+    (candidate) => candidate.descriptor.id === hostId
+  )?.connection;
+  return connection?.status === "unreachable" && connection.blocker?.kind === "host-disconnected";
+}
+
+/**
  * Where a switch that named no project lands when the host had nothing to
  * return to: that host's project list, shown in this window to pick from.
  */
@@ -61,11 +74,18 @@ export interface HostSwitchFailureContext {
    * anywhere is offered.
    */
   standalone?: boolean;
+  /**
+   * The same switch, asking the host to let this machine back in: offered
+   * when the failure says a person there disconnected this machine.
+   */
+  reconnect?: () => void;
+  /** Main saw the switch stop because the host disconnected this machine. */
+  hostDisconnected?: boolean;
 }
 
 /** The one recovery a failed switch to a host offers. */
 export interface HostSwitchRecovery {
-  kind: "retry" | "settings" | "setup" | "update" | "choose-project";
+  kind: "retry" | "reconnect" | "settings" | "setup" | "update" | "choose-project";
   label: string;
   run: () => void;
   /**
@@ -104,7 +124,8 @@ function whenSwitchScreenCancelled(error: unknown, callback: () => void): void {
 
 /**
  * The one recovery that gets that host back, whichever control started the
- * switch and wherever its failure shows: an update for a host on another
+ * switch and wherever its failure shows: a reconnect for a host that
+ * disconnected this machine, an update for a host on another
  * build, setting up Host mode on a host never reached, the host's details
  * where ssh couldn't log in, another project where the host says this one is
  * gone, otherwise trying the same switch again.
@@ -113,8 +134,13 @@ export function hostSwitchRecovery(
   hostId: HostId,
   error: unknown,
   retry: () => void,
-  { standalone = false }: HostSwitchFailureContext = {}
+  { standalone = false, reconnect, hostDisconnected = false }: HostSwitchFailureContext = {}
 ): HostSwitchRecovery {
+  // Only a person's reconnect lets this machine back in: retrying is refused
+  // the same way, and Settings would only send them to its Connect.
+  if (reconnect && disconnectedByHost(hostId, error, hostDisconnected)) {
+    return { kind: "reconnect", label: "Reconnect", run: reconnect };
+  }
   // Refused for its build: the update is what gets this host back, so it is
   // offered right here as well as in the host menu.
   const entry =
@@ -232,6 +258,8 @@ export interface SwitchToHostOptions {
   onLanded?: () => void;
   /** Asked from a window with no project shell; see {@link HostSwitchFailureContext}. */
   standalone?: boolean;
+  /** A person's Reconnect: the switch also asks a host that disconnected this machine to let it back in. */
+  reconnect?: boolean;
 }
 
 /**
@@ -251,6 +279,7 @@ export async function switchToHost(
       newWindow,
       ...(projectId === undefined ? {} : { projectId }),
       ...(focusIntent === undefined ? {} : { focusIntent }),
+      ...(options?.reconnect === true ? { reconnect: true } : {}),
     });
     if (result?.outcome === "superseded") options?.onStayed?.();
     if (result?.outcome === "switched" || result?.outcome === "focused-elsewhere") {
@@ -271,7 +300,11 @@ export async function switchToHost(
       hostId,
       error,
       () => void switchToHost(hostId, newWindow, projectId, options),
-      { standalone: options?.standalone === true }
+      {
+        standalone: options?.standalone === true,
+        reconnect: () =>
+          void switchToHost(hostId, newWindow, projectId, { ...options, reconnect: true }),
+      }
     );
   }
 }

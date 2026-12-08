@@ -34,7 +34,7 @@ import type { IpcContext } from "../../ipc/types.js";
 import type { RemoteRouter } from "../../ipc/endpoint.js";
 import { AppError } from "../../utils/errorTypes.js";
 import { withTimeout } from "../../utils/withTimeout.js";
-import { parkedLinkError } from "./parkedLinkError.js";
+import { isDisconnectedByHostError, parkedLinkError } from "./parkedLinkError.js";
 import { hostModeOff, hostRestarting } from "./hostModeOffError.js";
 import { HostModeOffRedial } from "./hostModeOffRedial.js";
 import {
@@ -1352,6 +1352,7 @@ export class RemoteHostsClient {
           message:
             error.userMessage ?? "Couldn't reach this host. Check that it is on and try again.",
           phase: stoppedIn,
+          ...(isDisconnectedByHostError(error) ? { hostDisconnected: true as const } : {}),
         },
       });
       return new AppError({
@@ -1389,7 +1390,8 @@ export class RemoteHostsClient {
         (name) => void (pendingProjectName = name),
         exempt,
         focusIntent,
-        requesterWebContentsId
+        requesterWebContentsId,
+        payload.reconnect === true
       );
       // A window is showing that host now: it's the one the switcher offers first.
       // Not `window-opened`: that window stays on this machine offering the
@@ -1425,7 +1427,9 @@ export class RemoteHostsClient {
     nameProject: (name: string | null) => void,
     exempt: boolean,
     focusIntent?: ProjectFocusOnActivateIntent,
-    requesterWebContentsId?: number
+    requesterWebContentsId?: number,
+    /** A person's Reconnect: the dial asks a host that disconnected this machine to let it back in. */
+    reconnect = false
   ): Promise<SwitchWindowHostResult> {
     let projectId = requestedProjectId;
     const remote = !isLocalHostId(hostId);
@@ -1443,7 +1447,9 @@ export class RemoteHostsClient {
     let connection: ReturnType<RemoteHostManager["connect"]> | null = null;
     if (remote) {
       this.ensureRouter();
-      connection = this.options.manager.connect(hostId);
+      connection = reconnect
+        ? this.options.manager.connect(hostId, { reconnect: true })
+        : this.options.manager.connect(hostId);
       if (connection.linkState.status === "version-mismatch") throw versionMismatch(hostId);
       // A cold switch dials the host now. The view is created only once the
       // link is up and the host has named the project's path: a view made

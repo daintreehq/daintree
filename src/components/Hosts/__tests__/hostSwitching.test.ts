@@ -377,6 +377,95 @@ describe("switchToHost", () => {
   });
 });
 
+describe("a switch to a host that disconnected this machine (#18397)", () => {
+  const parked = () =>
+    studio({
+      status: "unreachable",
+      lastSeenAt: 1,
+      detail: null,
+      stoppedRetrying: true,
+      blocker: { kind: "host-disconnected" },
+    });
+  const disconnected = () =>
+    new ClientAppError(
+      "HOST_CONNECTION_UNUSABLE",
+      "studio-01 disconnected this machine",
+      "studio-01 disconnected this machine. Reconnect to it to use it again."
+    );
+
+  it("offers Reconnect where main said the host disconnected this machine", () => {
+    const reconnect = vi.fn();
+    const retry = vi.fn();
+    const recovery = hostSwitchRecovery("h1", disconnected(), retry, {
+      reconnect,
+      hostDisconnected: true,
+    });
+    expect(recovery).toMatchObject({ kind: "reconnect", label: "Reconnect" });
+    expect(recovery.hint).toBeUndefined();
+    recovery.run();
+    expect(reconnect).toHaveBeenCalledTimes(1);
+    expect(retry).not.toHaveBeenCalled();
+    // In a window with no project shell too: reconnecting runs anywhere.
+    expect(
+      hostSwitchRecovery("h1", disconnected(), retry, {
+        reconnect,
+        hostDisconnected: true,
+        standalone: true,
+      }).kind
+    ).toBe("reconnect");
+  });
+
+  it("keeps Settings… for the other unusable connections, and where no reconnect is on offer", () => {
+    m.hosts = [parked()];
+    const wsl = new ClientAppError(
+      "HOST_CONNECTION_UNUSABLE",
+      "WSL has no distribution named Ubuntu-24.04"
+    );
+    expect(hostSwitchRecovery("h1", wsl, vi.fn(), { reconnect: vi.fn() }).kind).toBe("settings");
+    expect(hostSwitchRecovery("h1", disconnected(), vi.fn()).kind).toBe("settings");
+    m.hosts = [
+      studio({
+        status: "unreachable",
+        lastSeenAt: 1,
+        detail: null,
+        stoppedRetrying: true,
+        blocker: { kind: "wsl-distro-missing", distro: "Ubuntu-24.04" },
+      }),
+    ];
+    expect(hostSwitchRecovery("h1", wsl, vi.fn(), { reconnect: vi.fn() }).kind).toBe("settings");
+  });
+
+  it("offers Reconnect on a failure's toast when the host list shows the link parked for it", async () => {
+    m.hosts = [parked()];
+    m.switchWindowHost.mockRejectedValueOnce(disconnected());
+    await switchToHost("h1", true, "p");
+
+    const toast = m.notify.mock.calls[0]![0] as {
+      message: string;
+      actions: Array<{ label: string; onClick: () => void }>;
+    };
+    expect(toast.message).toBe(
+      "studio-01 disconnected this machine. Reconnect to it to use it again."
+    );
+    expect(toast.actions.map((action) => action.label)).toEqual(["Reconnect"]);
+
+    m.switchWindowHost.mockResolvedValueOnce({
+      outcome: "switched",
+      hostId: "h1",
+      projectId: "p",
+    });
+    toast.actions[0]!.onClick();
+    await vi.waitFor(() => expect(m.switchWindowHost).toHaveBeenCalledTimes(2));
+    expect(m.switchWindowHost.mock.calls[0]![0]).not.toHaveProperty("reconnect");
+    expect(m.switchWindowHost.mock.calls[1]![0]).toEqual({
+      hostId: "h1",
+      newWindow: true,
+      projectId: "p",
+      reconnect: true,
+    });
+  });
+});
+
 describe("a switch asked from a window with no project shell (#16337)", () => {
   const goTo = () =>
     switchToHost("h1", true, "p", {

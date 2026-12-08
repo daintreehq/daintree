@@ -2,6 +2,16 @@ import type { HostConnectionBlocker } from "../../../shared/types/remoteHosts.js
 import { AppError } from "../../utils/errorTypes.js";
 import { sshAccessDenied } from "./sshAccessError.js";
 
+const disconnectedByHost = new WeakSet<Error>();
+
+/**
+ * Whether the error says a person on the host disconnected this machine: a
+ * person's reconnect is the way back, where retrying or Settings can't help.
+ */
+export function isDisconnectedByHostError(error: unknown): boolean {
+  return error instanceof Error && disconnectedByHost.has(error);
+}
+
 /**
  * Why a host whose link stopped retrying can't be used, in the words of what
  * stopped it (Host mode off is answered before this). Only an ssh refusal is
@@ -24,12 +34,15 @@ export function parkedLinkError(
         userMessage: `WSL couldn't find ${subject}. Restore it under that name, then try again.`,
       });
     }
-    case "host-disconnected":
-      return new AppError({
+    case "host-disconnected": {
+      const error = new AppError({
         code: "HOST_CONNECTION_UNUSABLE",
         message: `${hostName} disconnected this machine`,
         userMessage: `${hostName} disconnected this machine. Reconnect to it to use it again.`,
       });
+      disconnectedByHost.add(error);
+      return error;
+    }
     case "unusable": {
       const said = sentence(blocker.message);
       if (said) {

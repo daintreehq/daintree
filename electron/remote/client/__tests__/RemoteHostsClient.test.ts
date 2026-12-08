@@ -1109,6 +1109,64 @@ describe("RemoteHostsClient", () => {
         expect(client.getPendingSwitch(ctxFor(5, 1))).toBeNull();
         expect((error as AppError).details).toBeUndefined();
       });
+
+      it("says when the host disconnected this machine, and a Reconnect asks to be let back in", async () => {
+        manager.readiness = "stopped-retrying";
+        const link = manager.connect("studio-01");
+        link.linkState = {
+          status: "unreachable",
+          detail: null,
+          stoppedRetrying: true,
+          blocker: { kind: "host-disconnected" },
+        } as typeof link.linkState;
+        manager.connect.mockClear();
+        await client
+          .switchWindowHost(ctxFor(5, 1), {
+            hostId: "studio-01",
+            newWindow: false,
+            projectId: "proj-1",
+          })
+          .catch(() => {});
+        expect(client.getPendingSwitch(ctxFor(5, 1))?.failure).toEqual({
+          code: "HOST_CONNECTION_UNUSABLE",
+          message: "studio-01 disconnected this machine. Reconnect to it to use it again.",
+          phase: "connecting",
+          hostDisconnected: true,
+        });
+        // An ordinary switch never asks the host to let this machine back in.
+        expect(manager.connect).toHaveBeenCalledWith("studio-01");
+        expect(manager.connect.mock.calls.every((call) => call.length === 1)).toBe(true);
+
+        manager.readiness = "ready";
+        link.linkState = { status: "connected" } as typeof link.linkState;
+        await expect(
+          client.switchWindowHost(ctxFor(5, 1), {
+            hostId: "studio-01",
+            newWindow: false,
+            projectId: "proj-1",
+            reconnect: true,
+          })
+        ).resolves.toMatchObject({ outcome: "switched", projectId: "proj-1" });
+        expect(manager.connect).toHaveBeenLastCalledWith("studio-01", { reconnect: true });
+        expect(client.getPendingSwitch(ctxFor(5, 1))).toBeNull();
+      });
+
+      it("keeps other unusable connections' failures as they were", async () => {
+        manager.readiness = "stopped-retrying";
+        const link = manager.connect("studio-01");
+        link.linkState = {
+          status: "unreachable",
+          detail: null,
+          stoppedRetrying: true,
+          blocker: { kind: "wsl-distro-missing", distro: "Ubuntu-24.04" },
+        } as typeof link.linkState;
+        await client
+          .switchWindowHost(ctxFor(5, 1), { hostId: "studio-01", newWindow: false })
+          .catch(() => {});
+        const failure = client.getPendingSwitch(ctxFor(5, 1))?.failure;
+        expect(failure?.code).toBe("HOST_CONNECTION_UNUSABLE");
+        expect(failure).not.toHaveProperty("hostDisconnected");
+      });
     });
 
     it("says Daintree is being started on the host while it is", async () => {

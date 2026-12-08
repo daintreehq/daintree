@@ -109,6 +109,11 @@ export function HostSwitchScreen({ pending }: { pending: PendingHostSwitch }) {
     return unregister;
   }, []);
 
+  const again = (reconnect: boolean) =>
+    void switchToHost(pending.hostId, false, pending.request?.projectId, {
+      focusIntent: pending.request?.focusIntent,
+      ...(reconnect ? { reconnect } : {}),
+    });
   const recovery = failed
     ? hostSwitchRecovery(
         pending.hostId,
@@ -117,17 +122,18 @@ export function HostSwitchScreen({ pending }: { pending: PendingHostSwitch }) {
           pending.failure?.message ?? "",
           pending.failure?.message
         ),
-        () =>
-          void switchToHost(pending.hostId, false, pending.request?.projectId, {
-            focusIntent: pending.request?.focusIntent,
-          })
+        () => again(false),
+        {
+          reconnect: () => again(true),
+          hostDisconnected: pending.failure?.hostDisconnected === true,
+        }
       )
     : null;
   const runRecovery = () => {
     if (!recovery) return;
-    // Retry replaces this screen with the new attempt's; anything else takes
-    // the window somewhere else, so it leaves this switch behind first.
-    if (recovery.kind !== "retry") cancel(pending);
+    // Retry and Reconnect replace this screen with the new attempt's; anything
+    // else takes the window somewhere else, so it leaves this switch behind first.
+    if (recovery.kind !== "retry" && recovery.kind !== "reconnect") cancel(pending);
     recovery.run();
   };
   const failureMessage =
