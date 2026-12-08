@@ -539,7 +539,14 @@ async function restoreOne(
       },
       // Read by the host-switch failure presenter, which offers what gets this
       // host back (Set up…, Settings…) where Retry alone would fail the same way.
-      hostSwitchFailure: { hostId, projectId, code },
+      hostSwitchFailure: {
+        hostId,
+        projectId,
+        code,
+        ...(isAppError(error) && error.details?.code === "HOST_RECONNECT_NEEDED"
+          ? { reconnect: true as const }
+          : {}),
+      },
     };
     view.send(CHANNELS.NOTIFICATION_SHOW_TOAST, toast);
   }

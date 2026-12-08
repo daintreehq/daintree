@@ -34,7 +34,7 @@ import type { IpcContext } from "../../ipc/types.js";
 import type { RemoteRouter } from "../../ipc/endpoint.js";
 import { AppError } from "../../utils/errorTypes.js";
 import { withTimeout } from "../../utils/withTimeout.js";
-import { parkedLinkError } from "./parkedLinkError.js";
+import { needsReconnect, parkedLinkError, reconnectFailedError } from "./parkedLinkError.js";
 import { hostModeOff, hostRestarting } from "./hostModeOffError.js";
 import { HostModeOffRedial } from "./hostModeOffRedial.js";
 import {
@@ -1329,7 +1329,16 @@ export class RemoteHostsClient {
         !(error instanceof AppError) ||
         error.details !== undefined
       ) {
-        return error;
+        // Said where it shows instead, so its toast can offer the reconnect too.
+        return error instanceof AppError && error.details === undefined && needsReconnect(error)
+          ? new AppError({
+              code: error.code,
+              message: error.message,
+              userMessage: error.userMessage,
+              details: { code: "HOST_RECONNECT_NEEDED" },
+              cause: error,
+            })
+          : error;
       }
       keptFailure = true;
       if (this.committedSwitches.get(pendingWindowId)?.switchId === ticket.id) {
@@ -1352,6 +1361,7 @@ export class RemoteHostsClient {
           message:
             error.userMessage ?? "Couldn't reach this host. Check that it is on and try again.",
           phase: stoppedIn,
+          ...(needsReconnect(error) ? { reconnect: true as const } : {}),
         },
       });
       return new AppError({
@@ -1389,7 +1399,8 @@ export class RemoteHostsClient {
         (name) => void (pendingProjectName = name),
         exempt,
         focusIntent,
-        requesterWebContentsId
+        requesterWebContentsId,
+        payload.reconnect === true
       );
       // A window is showing that host now: it's the one the switcher offers first.
       // Not `window-opened`: that window stays on this machine offering the
@@ -1425,7 +1436,9 @@ export class RemoteHostsClient {
     nameProject: (name: string | null) => void,
     exempt: boolean,
     focusIntent?: ProjectFocusOnActivateIntent,
-    requesterWebContentsId?: number
+    requesterWebContentsId?: number,
+    /** A person's Reconnect: the dial asks a host that disconnected this machine to let it back in. */
+    reconnect = false
   ): Promise<SwitchWindowHostResult> {
     let projectId = requestedProjectId;
     const remote = !isLocalHostId(hostId);
@@ -1443,24 +1456,47 @@ export class RemoteHostsClient {
     let connection: ReturnType<RemoteHostManager["connect"]> | null = null;
     if (remote) {
       this.ensureRouter();
-      connection = this.options.manager.connect(hostId);
+      // A person asking to be let back in, as Connect does.
+      if (reconnect) this.disconnectedByPerson.delete(hostId);
+      connection = reconnect
+        ? this.options.manager.connect(hostId, { reconnect: true })
+        : this.options.manager.connect(hostId);
       if (connection.linkState.status === "version-mismatch") throw versionMismatch(hostId);
       // A cold switch dials the host now. The view is created only once the
       // link is up and the host has named the project's path: a view made
       // before that would open with no path and its first calls would fail.
       const hostConnection = connection;
-      const readiness = await untilAbandoned(
-        this.whenReady(hostConnection, hostId, () =>
-          announce(this.options.isStarting?.(hostId) ? "starting" : "connecting")
-        )
-      );
+      // What the host answered while a reconnect waited, kept past the retry
+      // that may be dialling again when the wait runs out.
+      let refusal: string | null = null;
+      const stopHearing = reconnect
+        ? this.options.manager.onStateChange((changed, state) => {
+            if (changed !== hostId || state.status !== "unreachable") return;
+            if (state.answered === true && state.detail) refusal = state.detail;
+          })
+        : null;
+      let readiness: HostReadiness | typeof ABANDONED;
+      try {
+        readiness = await untilAbandoned(
+          this.whenReady(hostConnection, hostId, () =>
+            announce(this.options.isStarting?.(hostId) ? "starting" : "connecting")
+          )
+        );
+      } finally {
+        stopHearing?.();
+      }
       const stale = superseded();
       if (stale || readiness === ABANDONED) return stale ?? { outcome: "superseded", hostId };
       if (readiness !== "ready") {
         // A new window can show the host's project list while it connects;
         // anything that has to find a project there needs the host's answer.
         // What waiting won't change fails either way.
-        const error = this.notReady(hostId, hostConnection, readiness);
+        const error = this.notReady(
+          hostId,
+          hostConnection,
+          readiness,
+          reconnect ? { refusal } : undefined
+        );
         if (projectId !== undefined || !newWindow || !isWaitable(readiness)) throw error;
       } else if (projectId === undefined) {
         // The project this window is showing, where the host has a copy of it;
@@ -2248,7 +2284,9 @@ export class RemoteHostsClient {
   private notReady(
     hostId: HostId,
     connection: Pick<ReturnType<RemoteHostManager["connect"]>, "linkState" | "restarting">,
-    readiness: Exclude<HostReadiness, "ready">
+    readiness: Exclude<HostReadiness, "ready">,
+    /** A person's reconnect was asked for, and what the host answered while it waited. */
+    reconnect?: { refusal: string | null }
   ): AppError {
     const descriptor = this.options.registry.get(hostId);
     const name = descriptor?.name ?? hostId;
@@ -2265,6 +2303,10 @@ export class RemoteHostsClient {
         : parkedLinkError(name, undefined, null);
     }
     if (connection.restarting) return hostRestarting(hostId, name);
+    // Only a wait that ran out: a link stopped here (a local Disconnect) is no answer from the host.
+    if (reconnect && readiness === "timeout") {
+      return reconnectFailedError(name, reconnect.refusal);
+    }
     return new AppError({
       code: "HOST_DISCONNECTED",
       message: `Host ${hostId} did not connect (${readiness})`,

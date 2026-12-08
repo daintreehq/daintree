@@ -82,6 +82,11 @@ export interface SwitchWindowHostPayload {
    * without a `projectId`.
    */
   focusIntent?: ProjectFocusOnActivateIntent;
+  /**
+   * A person's Reconnect from the switch screen: the switch's dial also asks
+   * a host that disconnected this machine to let it back in.
+   */
+  reconnect?: boolean;
 }
 
 /**
@@ -131,6 +136,11 @@ export interface PendingHostSwitch {
     code: AppErrorCode;
     message: string;
     phase?: Exclude<PendingHostSwitch["phase"], "failed">;
+    /**
+     * A person's reconnect is the way back: the host disconnected this
+     * machine, or a reconnect asked for didn't get through.
+     */
+    reconnect?: true;
   };
   /**
    * Past the point of no return: the window is moving and can no longer be

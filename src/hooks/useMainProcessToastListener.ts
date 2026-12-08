@@ -66,12 +66,11 @@ function presentHostSwitchFailure(
   const error = new ClientAppError(code ?? "HOST_DISCONNECTED", payload.message, payload.message);
   safeFireAndForget(
     import("@/components/Hosts/hostSwitching").then(({ notifyHostSwitchFailure, switchToHost }) =>
-      notifyHostSwitchFailure(
-        hostId,
-        error,
-        () => void switchToHost(hostId, false, projectId),
-        payload.title ? { title: payload.title } : undefined
-      )
+      notifyHostSwitchFailure(hostId, error, () => void switchToHost(hostId, false, projectId), {
+        ...(payload.title ? { title: payload.title } : {}),
+        reconnect: () => void switchToHost(hostId, false, projectId, { reconnect: true }),
+        needsReconnect: failure.reconnect === true,
+      })
     ),
     { context: "Showing a failed host switch from main" }
   );

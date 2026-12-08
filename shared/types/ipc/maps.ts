@@ -339,6 +339,11 @@ export interface MainProcessToastPayload {
     hostId: string;
     projectId: string;
     code: import("../appError.js").AppErrorCode | null;
+    /**
+     * A person's reconnect is the way back: the host disconnected this
+     * machine. The presenter offers Reconnect for the same project.
+     */
+    reconnect?: true;
   };
   /**
    * Several copies of this agent's CLI were found, on the machine that raised

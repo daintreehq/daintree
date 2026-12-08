@@ -238,6 +238,7 @@ export function pickAppErrorDetails(value: unknown): AppErrorDetails | undefined
       ...(pathIsCanonical === true && { pathIsCanonical: true }),
     };
   }
+  if (raw.code === "HOST_RECONNECT_NEEDED") return { code: "HOST_RECONNECT_NEEDED" };
   if (raw.code === "HOST_SWITCH_ON_SCREEN") {
     const switchId = pickDetailString(raw.switchId);
     return switchId === undefined ? undefined : { code: "HOST_SWITCH_ON_SCREEN", switchId };
