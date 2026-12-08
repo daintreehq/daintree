@@ -54,6 +54,8 @@ import {
 import { ASSISTANT_SLOTS, assistantSlotKey } from "@shared/config/assistantSlots";
 import { GLOBAL_ASSISTANT_SESSION_AGENT_IDS } from "@shared/config/globalAssistantSessions";
 import { HelpPanelBanners } from "./HelpPanelBanners";
+import { HelpPanelControlBanner } from "./HelpPanelControlBanner";
+import { useHelpControlHeldElsewhere } from "./useHelpControlHeldElsewhere";
 import {
   closeSessionDescription,
   useLatchedWhileOpen,
@@ -354,6 +356,7 @@ export function HelpPanel({
   // re-render this component, and an inline object would churn the effect.
   const activeWorkspaceId = currentProject?.id ?? currentScratch?.id ?? null;
   const activeWorkspacePath = currentProject?.path ?? currentScratch?.path ?? null;
+  const controlHeldElsewhere = useHelpControlHeldElsewhere(activeWorkspaceId);
   const activeWorkspace = useMemo(
     () =>
       activeWorkspaceId && activeWorkspacePath
@@ -670,13 +673,16 @@ export function HelpPanel({
   // session that would displace the resumed backend (#10815).
   useEffect(() => {
     if (!autoResumeAgentId || !isOpen || globalSelected) return;
+    // Kept until this window has control: the host refuses the resume's claim
+    // from a window without it (#18396).
+    if (controlHeldElsewhere) return;
     if (terminalId) {
       setAutoResumeAgentId(null);
       return;
     }
     controller.launch({ agentId: autoResumeAgentId, replaceExisting: true, resumeOnly: true });
     setAutoResumeAgentId(null);
-  }, [autoResumeAgentId, isOpen, globalSelected, terminalId, controller]);
+  }, [autoResumeAgentId, isOpen, globalSelected, controlHeldElsewhere, terminalId, controller]);
 
   // Lifecycle is NOT driven from here (#12108). Every open lane — the active
   // one included — is armed by its own `HelpSessionLaneRuntime` below.
@@ -1436,6 +1442,9 @@ export function HelpPanel({
             must stay visible in the empty state a failed launch falls back to.
             The other banners are null unless a session is live, so this mount
             position is behaviorally identical for them. */}
+        {!globalSelected && controlHeldElsewhere && activeWorkspaceId && (
+          <HelpPanelControlBanner workspaceId={activeWorkspaceId} terminalId={terminalId} />
+        )}
         {!globalSelected && (
           <HelpPanelBanners
             showResumeBanner={session.showResumeBanner}
