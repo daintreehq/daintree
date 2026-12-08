@@ -764,6 +764,7 @@ describe("lease and reconnect races", () => {
     const first = startHostConnectionSync();
     await flush();
     first();
+    const lookupsBefore = electron.driveLease.get.mock.calls.length;
     electron.driveLease.get
       .mockRejectedValueOnce(new Error("[AppError|TIMEOUT] no answer"))
       .mockRejectedValueOnce(new Error("[AppError|TIMEOUT] no answer"))
@@ -778,7 +779,7 @@ describe("lease and reconnect races", () => {
     await vi.waitFor(() => expect(getTerminalInputBlock()?.kind).toBe("driven-elsewhere"), {
       timeout: 8_000,
     });
-    expect(electron.driveLease.get).toHaveBeenCalledTimes(3);
+    expect(electron.driveLease.get).toHaveBeenCalledTimes(lookupsBefore + 3);
     expect(electron.driveLease.takeOver).toHaveBeenCalledTimes(1);
     second();
   });
