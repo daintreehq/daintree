@@ -486,6 +486,34 @@ describe("restoreRemoteWindows", () => {
         code: "HOST_SSH_ACCESS_DENIED",
       },
     });
+    expect(
+      (sent[0]!.payload as { hostSwitchFailure: object }).hostSwitchFailure
+    ).not.toHaveProperty("reconnect");
+    warn.mockRestore();
+  });
+
+  it("says when a reconnect is the way back to a host that disconnected this machine (#18397)", async () => {
+    fakeClient(async () => {
+      throw new AppError({
+        code: "HOST_CONNECTION_UNUSABLE",
+        message: "Studio disconnected this machine",
+        userMessage: "Studio disconnected this machine. Reconnect to it to use it again.",
+        details: { code: "HOST_RECONNECT_NEEDED" },
+      });
+    });
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    noteRemoteWindowRestore(3, KEY);
+    remoteWindowReady(3);
+    const { d, sent } = deps(new Set([3]));
+    await restoreRemoteWindows(d);
+    expect(sent[0]!.payload).toMatchObject({
+      hostSwitchFailure: {
+        hostId: "studio-01",
+        projectId: PROJECT,
+        code: "HOST_CONNECTION_UNUSABLE",
+        reconnect: true,
+      },
+    });
     warn.mockRestore();
   });
 
