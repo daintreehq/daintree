@@ -1468,6 +1468,68 @@ describe("HostServer disconnecting one Shell", () => {
     expect(seen).toHaveLength(3);
   });
 
+  it("spends an ask made while a HELLO without one was out when the host is full", async () => {
+    const server = await startServer({ maxSessions: 1 });
+    const seen: HostSessionContext[] = [];
+    server.onSession((ctx) => seen.push(ctx));
+    const other = await rawHello(server.token, "c2");
+    await waitFor(() => seen.length === 1);
+    const direct = createDirectTransport({ discoveryPath: location.discoveryPath });
+    let opens = 0;
+    let gate: Promise<void> = Promise.resolve();
+    let openGate = () => {};
+    let askOnFirstHello = true;
+    const shell: { client?: LinkClient } = {};
+    const transport: LinkTransport = {
+      ...direct,
+      open: async (...args) => {
+        opens++;
+        await gate;
+        const connection = await direct.open(...args);
+        if (askOnFirstHello) {
+          askOnFirstHello = false;
+          const write = connection.socket.write.bind(connection.socket);
+          let first = true;
+          connection.socket.write = ((...writeArgs: Parameters<typeof write>) => {
+            const written = write(...writeArgs);
+            if (first) {
+              first = false;
+              shell.client?.retryNow({ reconnect: true });
+            }
+            return written;
+          }) as typeof connection.socket.write;
+        }
+        return connection;
+      },
+    };
+    // Nothing blocks this launch; its first HELLO, sent without an ask, finds
+    // the host full, and the person asks to reconnect while it is out.
+    const client = startClient(server, { transport });
+    shell.client = client;
+    await waitFor(() => {
+      const state = client.getState();
+      return opens > 0 && state.status === "unreachable" && state.blocker === undefined;
+    });
+    gate = new Promise((resolve) => (openGate = resolve));
+
+    // The same launch gets in another way, and the host disconnects it.
+    other.socket.destroy();
+    const alias = await rawHello(server.token, "client-a");
+    await waitFor(() => seen.length === 2);
+    expect(server.disconnectClient("client-a")).toBe(true);
+    await closedSocket(alias.socket);
+
+    // The ask made before that Disconnect doesn't undo it.
+    const held = opens;
+    openGate();
+    await waitFor(() => opens > held);
+    await waitFor(() => {
+      const state = client.getState();
+      return state.status === "unreachable" && state.blocker?.kind === "host-disconnected";
+    });
+    expect(seen).toHaveLength(2);
+  });
+
   it("dials again with a person's ask made while a HELLO without it was on its way", async () => {
     const server = await startServer();
     const seen: HostSessionContext[] = [];
