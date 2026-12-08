@@ -2613,17 +2613,6 @@ class VoiceRecordingService {
       this.reportDrivenStart(driven);
       return;
     }
-    // The global assistant's composer takes words only while it can send them:
-    // a retry or a click from before input moved away starts nothing.
-    if (isGlobalAssistantTarget(target)) {
-      const composer = resolveGlobalAssistantDictation(target.panelId) ?? NO_GLOBAL_ASSISTANT;
-      if (!composer.ok) {
-        this.dropStartFor(target.panelId);
-        useVoiceRecordingStore.getState().announce(composer.message);
-        this.reportStartFailure("Dictation unavailable", composer.message);
-        return;
-      }
-    }
     this.releasePendingCapture();
     // A newer start in this view replaces one still under way, and a send the
     // dictation still finishing lands isn't the user's last word any more.
@@ -3217,6 +3206,17 @@ class VoiceRecordingService {
       // A restart's rewrite was kept through the stop above for this start.
       target.rewrite?.selection.release();
       this.reportDrivenStart(drivenNow);
+      return;
+    }
+
+    // Nor may a global assistant's composer that lost its input while it started.
+    if (isGlobalAssistantTarget(target) && !globalAssistantHoldsInput(target.panelId)) {
+      abandonCapture(stream);
+      this.cancelArming("panel_closed");
+      const composer = resolveGlobalAssistantDictation(target.panelId) ?? NO_GLOBAL_ASSISTANT;
+      const message = composer.ok ? NO_GLOBAL_ASSISTANT.message : composer.message;
+      useVoiceRecordingStore.getState().announce(`Dictation didn't start. ${message}`);
+      this.reportStartFailure("Dictation didn't start", message);
       return;
     }
 
@@ -5396,23 +5396,6 @@ class VoiceRecordingService {
     );
   }
 
-  /**
-   * A start aimed at `panelId`, and only that: one arming (with the key held
-   * for it), one queued behind another session, or one still setting up.
-   * Another session, and the key held for it, are left as they are.
-   */
-  private dropStartFor(panelId: string): void {
-    const { status, activeTarget, pendingTarget } = useVoiceRecordingStore.getState();
-    if (status === "arming" && (activeTarget === null || activeTarget.panelId === panelId)) {
-      this.cancelArming("panel_closed");
-      useVoiceRecordingStore.getState().clearPanelBuffer(panelId);
-      return;
-    }
-    if (pendingTarget?.panelId === panelId || this.startup?.target.panelId === panelId) {
-      this.invalidatePendingStart("panel_closed");
-    }
-  }
-
   private scheduleGlobalComposerCheck(): void {
     if (this.globalComposerCheck !== null) return;
     // A task later: a composer remounting under the same input registers again first.
@@ -5425,31 +5408,27 @@ class VoiceRecordingService {
   /**
    * A global assistant's composer that can no longer take words (input moved
    * to another window, a secret prompt, its run ended, or it is gone from this
-   * window) ends what is aimed at it, keeping what it heard, as a pane's
-   * dictation does when the pane closes.
+   * window) ends the dictation going into it, keeping what it heard, as a
+   * pane's does when the pane closes. A start queued behind it goes ahead; one
+   * aimed at a composer like this is refused as it begins.
    */
   private endDictationIntoGoneGlobalComposer(): void {
-    const gone = (
-      target: VoiceRecordingTarget | null | undefined
-    ): target is VoiceRecordingTarget =>
-      isGlobalAssistantTarget(target) && !globalAssistantHoldsInput(target!.panelId);
-    const { status, activeTarget, pendingTarget } = useVoiceRecordingStore.getState();
-    if (gone(activeTarget) && isActiveVoiceSession(status)) {
-      const composer = resolveGlobalAssistantDictation(activeTarget.panelId);
-      void this.stop(
-        composer && !composer.ok
-          ? `Dictation stopped. ${composer.message}`
-          : "Dictation stopped because the global assistant was closed.",
-        {
-          preserveLiveText: true,
-          reason: "panel_closed",
-          preservePendingStart: pendingTarget !== null && !gone(pendingTarget),
-        }
-      );
+    const { status, activeTarget } = useVoiceRecordingStore.getState();
+    if (
+      !activeTarget ||
+      !isGlobalAssistantTarget(activeTarget) ||
+      !this.isStoppableSession(status) ||
+      globalAssistantHoldsInput(activeTarget.panelId)
+    ) {
+      return;
     }
-    for (const target of [activeTarget, pendingTarget, this.startup?.target]) {
-      if (gone(target)) this.dropStartFor(target.panelId);
-    }
+    const composer = resolveGlobalAssistantDictation(activeTarget.panelId);
+    void this.stop(
+      composer && !composer.ok
+        ? `Dictation stopped. ${composer.message}`
+        : "Dictation stopped because the global assistant was closed.",
+      { preserveLiveText: true, reason: "panel_closed", preservePendingStart: true }
+    );
   }
 
   private async toggleGlobalAssistant(dictation: GlobalAssistantDictation): Promise<void> {
