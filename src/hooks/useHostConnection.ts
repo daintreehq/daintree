@@ -722,6 +722,17 @@ async function runDraftFollowPass(): Promise<void> {
   }
 }
 
+/**
+ * This view still owes the host a question: an answer about a lost link, or,
+ * for a remote view, who has control at all. Until it comes, the view's saves
+ * or its writes (typing, the assistant's sessions) stay held (#18396).
+ */
+function leaseAnswerOwed(): boolean {
+  return (
+    leaseBeforeGap !== undefined || readBackOwed || getLeaseInputBlock()?.kind === "lease-unknown"
+  );
+}
+
 async function refreshLease(): Promise<void> {
   const projectId = getViewWorkspaceId();
   const lease = window.electron?.driveLease;
@@ -733,17 +744,20 @@ async function refreshLease(): Promise<void> {
   } catch {
     // An unanswered lookup says nothing new: whatever block (or unknown
     // ownership) this view already has stays until the host does answer. One
-    // still owed an answer about a lost link asks again.
-    if (leaseBeforeGap !== undefined || readBackOwed) scheduleLeaseRecheck();
+    // still owed an answer asks again.
+    if (leaseAnswerOwed()) scheduleLeaseRecheck();
     return;
   }
-  if (generation === leaseGeneration) applyLease(state);
+  if (generation !== leaseGeneration) return;
+  applyLease(state);
+  // Answered: a later gap backs off from the start again.
+  if (!leaseAnswerOwed()) cancelLeaseRecheck();
 }
 
 /**
- * Ask the host again, backing off, while this view still owes an answer about
- * a lost link and the link is up: its saves stay held until one comes, and a
- * quiet link may never prompt another lookup on its own.
+ * Ask the host again, backing off, while this view still owes an answer and
+ * the link is up: what it holds stays held until one comes, and a quiet link
+ * may never prompt another lookup on its own.
  */
 function scheduleLeaseRecheck(): void {
   if (leaseRecheckTimer !== null || syncRefs === 0) return;
@@ -752,7 +766,7 @@ function scheduleLeaseRecheck(): void {
   leaseRecheckAttempt += 1;
   leaseRecheckTimer = setTimeout(() => {
     leaseRecheckTimer = null;
-    if (syncRefs === 0 || (leaseBeforeGap === undefined && !readBackOwed)) return;
+    if (syncRefs === 0 || !leaseAnswerOwed()) return;
     // A link that is down asks again once it is back.
     if (!isHostLinkUp(useHostConnectionStore.getState())) return;
     void refreshLease();

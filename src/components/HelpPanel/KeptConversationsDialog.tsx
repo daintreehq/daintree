@@ -10,6 +10,7 @@ import {
 } from "@/store/keptConversationsDialogStore";
 import { useHelpPanelStore } from "@/store/helpPanelStore";
 import { logWarn } from "@/utils/logger";
+import { isDrivenElsewhereRefusal, notifyHelpControlHeld } from "@/controllers/helpDriveLease";
 import { readKeptConversations, type KeptConversation } from "./keptLanes";
 import { isListedAssistantAgent } from "./pastSessionsNote";
 import { sessionSlotLabel } from "./sessionTabTitle";
@@ -111,6 +112,11 @@ export function KeptConversationsDialog() {
         }
       }
     } catch (err) {
+      // Another device has control: say who, and offer it, not "try again" (#18396).
+      if (isDrivenElsewhereRefusal(err)) {
+        notifyHelpControlHeld(projectId, "Conversation kept", err);
+        return;
+      }
       logWarn("[HelpPanel] Discarding a kept conversation failed", { error: err });
       // eslint-disable-next-line no-restricted-syntax -- notify-no-action: ok
       notify({

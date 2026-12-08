@@ -758,6 +758,32 @@ describe("lease and reconnect races", () => {
     second();
   });
 
+  it("asks again on its own when a reloaded view's first lease lookup goes unanswered (#18396)", async () => {
+    const { electron } = installElectron();
+    bindView("studio-01");
+    const first = startHostConnectionSync();
+    await flush();
+    first();
+    const lookupsBefore = electron.driveLease.get.mock.calls.length;
+    electron.driveLease.get
+      .mockRejectedValueOnce(new Error("[AppError|TIMEOUT] no answer"))
+      .mockRejectedValueOnce(new Error("[AppError|TIMEOUT] no answer"))
+      .mockResolvedValue(leaseView(holder({ isHostLocal: true }), false));
+    _reloadHostConnectionSyncForTesting();
+    const second = startHostConnectionSync();
+    await flush();
+    // The link stayed up, so nothing else would prompt another lookup.
+    expect(getTerminalInputBlock()?.kind).toBe("lease-unknown");
+
+    // A retry that goes unanswered too keeps asking, backing off.
+    await vi.waitFor(() => expect(getTerminalInputBlock()?.kind).toBe("driven-elsewhere"), {
+      timeout: 8_000,
+    });
+    expect(electron.driveLease.get).toHaveBeenCalledTimes(lookupsBefore + 3);
+    expect(electron.driveLease.takeOver).toHaveBeenCalledTimes(1);
+    second();
+  });
+
   it("claims again once a refused claim settles, when the link came up while it was out", async () => {
     const { electron, emitHost } = installElectron({ status: "connecting", attempt: 1 });
     let refuse: (error: Error) => void = () => {};

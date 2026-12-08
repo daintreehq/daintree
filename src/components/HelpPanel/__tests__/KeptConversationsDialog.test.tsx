@@ -177,6 +177,35 @@ describe("KeptConversationsDialog (#18358)", () => {
     );
   });
 
+  it("names who has control and offers it when the host refuses the discard (#18396)", async () => {
+    mirror(3);
+    forgetKeptConversation.mockRejectedValue(
+      new Error(
+        "[AppError|DRIVEN_ELSEWHERE|greg-studio%20has%20control%20of%20this%20project.%20Take%20control%20first.] help:forget-kept-conversation changes p1"
+      )
+    );
+    openKeptConversations("p1");
+    render(<KeptConversationsDialog />);
+
+    const [row] = await rows();
+    fireEvent.click(within(row!).getByRole("button", { name: "Discard conversation" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Discard kept conversation" }));
+
+    await waitFor(() =>
+      expect(notify).toHaveBeenCalledWith(
+        expect.objectContaining({
+          title: "Conversation kept",
+          message: expect.stringContaining("greg-studio has control"),
+          action: expect.objectContaining({ label: "Take control" }),
+        })
+      )
+    );
+    expect(notify).not.toHaveBeenCalledWith(
+      expect.objectContaining({ title: "Couldn't discard conversation" })
+    );
+    expect(useHelpPanelStore.getState().hibernateSessions[assistantSlotKey("p1", 3)]).toBeDefined();
+  });
+
   it("drops a mirror-only conversation from this window without asking main", async () => {
     listKeptConversations.mockResolvedValue([]);
     listPendingHibernationSlots.mockResolvedValue([]);

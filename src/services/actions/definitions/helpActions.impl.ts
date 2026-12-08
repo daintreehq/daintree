@@ -35,6 +35,7 @@ import { loadCustomLaunchFlags } from "@/lib/assistantLaunchFlags";
 import { ensureHelpPanelRuntime } from "@/lib/helpPanelRuntimeGate";
 import { openKeptConversations } from "@/store/keptConversationsDialogStore";
 import { claimedHelpLaneKeys } from "@/lib/helpLaneClaims";
+import { isHelpControlHeld, notifyHelpControlHeld } from "@/controllers/helpDriveLease";
 import { requestTour } from "@/components/Tour/tourRequests";
 import { readTourStatus, tourCandidates } from "@/components/Tour/tourStatus";
 import { isBuiltInAgentId } from "@shared/config/agentIds";
@@ -397,6 +398,12 @@ async function resumeHelpPastSession(args: {
     revealHelpLane(holding.slot);
     return { outcome: "focused" };
   }
+  // Resuming claims and provisions on the host, which refuses both from a
+  // window without control (#18396): the picker hears so instead of "resumed".
+  if (isHelpControlHeld(workspace.id)) {
+    notifyHelpControlHeld(workspace.id, "Session not resumed");
+    return { outcome: "unavailable" };
+  }
 
   let target: { slot: number; isNew: boolean } | null;
   if (args.slot !== undefined) {
@@ -430,6 +437,12 @@ async function resumeHelpPastSession(args: {
   } catch (err) {
     claimedHelpLaneKeys.delete(claimKey);
     logError("Failed to load the assistant to resume a past session", err);
+    return { outcome: "unavailable" };
+  }
+  // Control can move while the import resolves: checked again before any tab changes.
+  if (isHelpControlHeld(workspace.id)) {
+    claimedHelpLaneKeys.delete(claimKey);
+    notifyHelpControlHeld(workspace.id, "Session not resumed");
     return { outcome: "unavailable" };
   }
   // A tab still starting its own session would drop this launch on its
@@ -488,6 +501,12 @@ async function startHelpSessionWithAgent(
     );
     return { outcome: "unavailable" };
   }
+  // No tab for a session the host would refuse to start (#18396), checked
+  // before the lanes are read and again once they are.
+  if (isHelpControlHeld(workspace.id)) {
+    notifyHelpControlHeld(workspace.id, "Session not started");
+    return { outcome: "unavailable" };
+  }
   await ensureHelpPanelRuntime();
   // A read that fails can't prove a lane vacant, and a fresh session in a lane
   // main still keeps would take that conversation's place, so it stops here.
@@ -506,6 +525,10 @@ async function startHelpSessionWithAgent(
       priority: "high",
       context: { eventKind: "uiFeedback" },
     });
+    return { outcome: "unavailable" };
+  }
+  if (isHelpControlHeld(workspace.id)) {
+    notifyHelpControlHeld(workspace.id, "Session not started");
     return { outcome: "unavailable" };
   }
 

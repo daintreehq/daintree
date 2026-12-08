@@ -156,12 +156,17 @@ vi.mock("@/clients/projectClient", () => ({
 }));
 
 vi.mock("@/lib/notify", () => ({ notify: vi.fn() }));
-vi.mock("@/utils/logger", () => ({ logError: vi.fn() }));
+vi.mock("@/utils/logger", () => ({ logError: vi.fn(), logWarn: vi.fn() }));
 vi.mock("@/utils/safeFireAndForget", () => ({
-  safeFireAndForget: (p: Promise<unknown>) => p,
+  safeFireAndForget: vi.fn((p: Promise<unknown>) => p),
 }));
 
 import { HelpSessionController } from "../HelpSessionController";
+import { safeFireAndForget } from "@/utils/safeFireAndForget";
+import {
+  _resetTerminalInputGateForTesting,
+  setLeaseInputBlock,
+} from "@/services/terminal/inputGate";
 import type { HelpSessionInputs } from "../HelpSessionController";
 
 /**
@@ -1152,5 +1157,220 @@ describe("HelpSessionController — the sidebar stays open while a sibling lane 
 
       expect(helpPanelState.setOpen, trigger).toHaveBeenCalledWith(false);
     }
+  });
+});
+
+describe("HelpSessionController — another device has control of the project (#18396)", () => {
+  const drivenElsewhere = (projectId: string) =>
+    setLeaseInputBlock({
+      kind: "driven-elsewhere",
+      driverName: "Greg's Mac Studio",
+      projectId,
+      hostLocal: true,
+      driverIsHostScreen: false,
+      driverAway: false,
+    });
+
+  function bindLiveSession(ctrl: HelpSessionController) {
+    helpPanelState.terminalId = "term-1";
+    helpPanelState.agentId = "claude";
+    helpPanelState.sessionId = "sess-bound";
+    panelStoreState.panelsById = { "term-1": { id: "term-1", kind: "terminal", cwd: "/help" } };
+    ctrl["_patch"]({ phase: "live" });
+    syncWorkspaceInputs(ctrl, { id: "proj-1", path: "/repo" });
+  }
+
+  async function flushLaunch() {
+    for (let i = 0; i < 10; i++) await Promise.resolve();
+  }
+
+  afterEach(() => {
+    _resetTerminalInputGateForTesting();
+  });
+
+  it("New session leaves the bound session and its conversation in place", () => {
+    const ctrl = new HelpSessionController();
+    bindLiveSession(ctrl);
+    drivenElsewhere("proj-1");
+
+    ctrl.newSession();
+
+    expect(panelStoreState.removePanel).not.toHaveBeenCalled();
+    expect(window.electron.help.revokeSession).not.toHaveBeenCalled();
+    expect(window.electron.help.discardConversation).not.toHaveBeenCalled();
+    expect(helpPanelState.clearHibernateSession).not.toHaveBeenCalled();
+    expect(helpPanelState.setTerminal).not.toHaveBeenCalled();
+    expect(window.electron.help.provisionSession).not.toHaveBeenCalled();
+    expect(ctrl.getSnapshot()).toMatchObject({ phase: "live", launchError: null });
+    ctrl.stop();
+  });
+
+  it("New session works once control arrives, without new inputs", () => {
+    const ctrl = new HelpSessionController();
+    bindLiveSession(ctrl);
+    drivenElsewhere("proj-1");
+    ctrl.newSession();
+
+    setLeaseInputBlock(null);
+    ctrl.newSession();
+
+    expect(window.electron.help.revokeSession).toHaveBeenCalledWith("sess-bound");
+    expect(window.electron.help.discardConversation).toHaveBeenCalledWith("proj-1", 0, {
+      keepRunningChoice: true,
+    });
+    expect(helpPanelState.setTerminal).toHaveBeenCalledWith(
+      0,
+      expect.stringMatching(/^terminal-/),
+      "claude",
+      null
+    );
+    ctrl.stop();
+  });
+
+  it("Stop leaves the session running and the panel open", () => {
+    const ctrl = new HelpSessionController();
+    bindLiveSession(ctrl);
+    drivenElsewhere("proj-1");
+
+    ctrl.endSession();
+
+    expect(panelStoreState.removePanel).not.toHaveBeenCalled();
+    expect(window.electron.help.revokeSession).not.toHaveBeenCalled();
+    expect(window.electron.help.discardConversation).not.toHaveBeenCalled();
+    expect(helpPanelState.clearTerminal).not.toHaveBeenCalled();
+    expect(helpPanelState.clearHibernateSession).not.toHaveBeenCalled();
+    expect(helpPanelState.setOpen).not.toHaveBeenCalled();
+    expect(ctrl.getSnapshot().phase).toBe("live");
+    ctrl.stop();
+  });
+
+  it("acts as before when another project is the one driven elsewhere", () => {
+    const ctrl = new HelpSessionController();
+    bindLiveSession(ctrl);
+    drivenElsewhere("proj-other");
+
+    ctrl.endSession();
+
+    expect(window.electron.help.revokeSession).toHaveBeenCalledWith("sess-bound");
+    expect(window.electron.help.discardConversation).toHaveBeenCalledWith("proj-1", 0);
+    ctrl.stop();
+  });
+
+  it("holds auto-launch unspent, and launches once control arrives", async () => {
+    const ctrl = new HelpSessionController();
+    drivenElsewhere("proj-1");
+    const inputs = {
+      terminalId: null,
+      preferredAgentId: "claude",
+      autoLaunchEnabled: true,
+      controlHeld: true,
+    };
+    syncWorkspaceInputs(ctrl, { id: "proj-1", path: "/repo" }, inputs);
+    await flushLaunch();
+    expect(window.electron.help.getFolderPath).not.toHaveBeenCalled();
+
+    setLeaseInputBlock(null);
+    syncWorkspaceInputs(ctrl, { id: "proj-1", path: "/repo" }, { ...inputs, controlHeld: false });
+    await flushLaunch();
+
+    expect(window.electron.help.getFolderPath).toHaveBeenCalled();
+    ctrl.stop();
+  });
+
+  it("a discard refused mid-flight settles quietly", async () => {
+    vi.mocked(window.electron.help.discardConversation).mockRejectedValue(
+      new Error("[AppError|DRIVEN_ELSEWHERE] help:discard-conversation changes proj-1")
+    );
+    const ctrl = new HelpSessionController();
+    bindLiveSession(ctrl);
+
+    ctrl.endSession();
+
+    const reported = vi
+      .mocked(safeFireAndForget)
+      .mock.calls.find(([, options]) => options?.context === "Help: discard conversation");
+    expect(reported).toBeDefined();
+    await expect(reported?.[0]).resolves.toBeUndefined();
+    ctrl.stop();
+  });
+
+  it("any other discard failure still reaches the error report", async () => {
+    vi.mocked(window.electron.help.discardConversation).mockRejectedValue(new Error("disk full"));
+    const ctrl = new HelpSessionController();
+    bindLiveSession(ctrl);
+
+    ctrl.endSession();
+
+    const reported = vi
+      .mocked(safeFireAndForget)
+      .mock.calls.find(([, options]) => options?.context === "Help: discard conversation");
+    await expect(reported?.[0]).rejects.toThrow("disk full");
+    ctrl.stop();
+  });
+
+  it("holds while a remote view waits to hear who has control of its own project", () => {
+    Object.assign(window, { __DAINTREE_INITIAL_PROJECT__: { id: "proj-1" } });
+    const ctrl = new HelpSessionController();
+    bindLiveSession(ctrl);
+    setLeaseInputBlock({ kind: "lease-unknown", hostName: "studio-01" });
+
+    ctrl.newSession();
+    ctrl.endSession();
+
+    expect(panelStoreState.removePanel).not.toHaveBeenCalled();
+    expect(window.electron.help.discardConversation).not.toHaveBeenCalled();
+    expect(helpPanelState.setTerminal).not.toHaveBeenCalled();
+    ctrl.stop();
+  });
+
+  it("an unknown lease holds nothing but the project this view was opened for", () => {
+    Object.assign(window, { __DAINTREE_INITIAL_PROJECT__: { id: "proj-other" } });
+    const ctrl = new HelpSessionController();
+    bindLiveSession(ctrl);
+    setLeaseInputBlock({ kind: "lease-unknown", hostName: "studio-01" });
+
+    ctrl.endSession();
+
+    expect(window.electron.help.revokeSession).toHaveBeenCalledWith("sess-bound");
+    ctrl.stop();
+  });
+
+  it("a provision refused mid-flight keeps its Retry for once control is back", async () => {
+    vi.mocked(window.electron.help.provisionSession).mockRejectedValue(
+      new Error("[AppError|DRIVEN_ELSEWHERE] help:provision-session changes proj-1")
+    );
+    const ctrl = new HelpSessionController();
+    syncWorkspaceInputs(ctrl, { id: "proj-1", path: "/repo" }, { terminalId: null });
+
+    ctrl.selectAgent("claude");
+    // Control moves after the launch was let through, before the host answers.
+    drivenElsewhere("proj-1");
+    await flushLaunch();
+    await flushLaunch();
+
+    expect(window.electron.help.provisionSession).toHaveBeenCalled();
+    expect(ctrl.getSnapshot()).toMatchObject({
+      phase: "idle",
+      launchError: { agentId: "claude", kind: "spawn-failed" },
+    });
+    ctrl.stop();
+  });
+
+  it("keeps the Retry banner for a refusal this window's lease doesn't explain", async () => {
+    vi.mocked(window.electron.help.provisionSession).mockRejectedValue(
+      new Error("[AppError|DRIVEN_ELSEWHERE] help:provision-session changes proj-1")
+    );
+    const ctrl = new HelpSessionController();
+    syncWorkspaceInputs(ctrl, { id: "proj-1", path: "/repo" }, { terminalId: null });
+
+    ctrl.selectAgent("claude");
+    await flushLaunch();
+    await flushLaunch();
+
+    expect(ctrl.getSnapshot().launchError).toMatchObject({
+      agentId: "claude",
+      kind: "spawn-failed",
+    });
+    ctrl.stop();
   });
 });

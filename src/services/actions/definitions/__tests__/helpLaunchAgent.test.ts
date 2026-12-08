@@ -131,6 +131,10 @@ import { usePluginRuntimeStore } from "@/store/pluginRuntimeStore";
 import { claimedHelpLaneKeys } from "@/lib/helpLaneClaims";
 import { ASSISTANT_SLOTS } from "@shared/config/assistantSlots";
 import { usePaletteStore } from "@/store/paletteStore";
+import {
+  _resetTerminalInputGateForTesting,
+  setLeaseInputBlock,
+} from "@/services/terminal/inputGate";
 import { makePluginTourId } from "@shared/utils/tourIds";
 import type { ActionCallbacks, ActionRegistry } from "../../actionTypes";
 import type { ActionContext } from "@shared/types/actions";
@@ -1577,6 +1581,29 @@ describe("help.resumePastSession", () => {
     expect(controllers.size).toBe(0);
   });
 
+  it("says the pick wasn't resumed while another device has control (#18396)", async () => {
+    setLeaseInputBlock({
+      kind: "driven-elsewhere",
+      driverName: "greg-studio",
+      projectId: "proj-1",
+    });
+    try {
+      const result = await run({ agentId: "claude", sessionId: "abc-1" });
+
+      expect(result).toEqual({ outcome: "unavailable" });
+      expect(controllers.size).toBe(0);
+      expect(useHelpPanelStore.getState().sessions[1]).toBeUndefined();
+      expect(mockNotify).toHaveBeenCalledWith(
+        expect.objectContaining({
+          title: "Session not resumed",
+          action: expect.objectContaining({ label: "Take control" }),
+        })
+      );
+    } finally {
+      _resetTerminalInputGateForTesting();
+    }
+  });
+
   it("resumes into the free active tab by exact id", async () => {
     const result = await run({ agentId: "claude", sessionId: "abc-1" });
 
@@ -1779,6 +1806,26 @@ describe("help.newSessionWithAgent (#13442)", () => {
   it("is picked from the assistant's menus, never by an agent or the palette", () => {
     expect(action.mcpVisibility).toBe("hidden");
     expect(action.palette).toEqual({ mode: "hidden" });
+  });
+
+  it("opens no tab while another device has control (#18396)", async () => {
+    bindLane(0, "term-0", "claude");
+    setLeaseInputBlock({
+      kind: "driven-elsewhere",
+      driverName: "greg-studio",
+      projectId: "proj-1",
+    });
+    try {
+      expect(await run("codex")).toEqual({ outcome: "unavailable" });
+
+      expect(useHelpPanelStore.getState().sessions[1]).toBeUndefined();
+      expect(controllers.size).toBe(0);
+      expect(mockNotify).toHaveBeenCalledWith(
+        expect.objectContaining({ title: "Session not started" })
+      );
+    } finally {
+      _resetTerminalInputGateForTesting();
+    }
   });
 
   it("starts the picked agent in a new tab beside a busy one, and leaves the default alone", async () => {
