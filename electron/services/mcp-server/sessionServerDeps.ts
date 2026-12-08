@@ -36,7 +36,11 @@ import {
   SessionBindingError,
   WorkspaceBindingError,
 } from "./rendererBridge.js";
-import { relayWriteStanding } from "./relayWriteRule.js";
+import {
+  relayWriteStanding,
+  remoteViewWriteStanding,
+  type RelayWriteStanding,
+} from "./relayWriteRule.js";
 import { isMcpHostRoutingEnabled } from "./driveTarget.js";
 import { getGlobalAssistantBaseManifest, getViewlessHelpBaseManifest } from "./baseManifest.js";
 import { isRemoteEndpointHandle, NO_VIEW_HANDLE } from "../../ipc/endpoint.js";
@@ -764,6 +768,22 @@ export function createSessionServerDeps(
   };
 
   /**
+   * The remote view this session is pinned to, while the pin stands and that
+   * view's endpoint is still open; null otherwise, and for a local pin.
+   */
+  const remotePinnedView = (): { handle: number; linkSessionId: string | null } | null => {
+    if (pinnedWebContentsId === null || !isRemoteEndpointHandle(pinnedWebContentsId)) {
+      return null;
+    }
+    if (deps.sessionStore.sessionWebContentsMap.get(sessionId) !== pinnedWebContentsId) {
+      return null;
+    }
+    const endpoint = getEndpointRegistry().getByHandle(pinnedWebContentsId);
+    if (!endpoint || endpoint.kind !== "remote-view" || endpoint.isClosed()) return null;
+    return { handle: endpoint.handle, linkSessionId: endpoint.linkSessionId ?? null };
+  };
+
+  /**
    * The project whose plugins' skills `skills.search` / `skills.load` may
    * return (#13831): the workspace the session is bound to, or for a help
    * session the one its own view, remote view or viewless binding names.
@@ -1398,6 +1418,24 @@ export function createSessionServerDeps(
           refuseViewWrite: (named) => {
             const projectId = named ?? skillsProjectId();
             if (projectId === null) return null;
+            // A remote view's assistant runs here for that view's Shell, so
+            // only that view's control is its own, and a window here is not
+            // (#18395). With its view gone it acts for nobody.
+            if (pinnedWebContentsId !== null && isRemoteEndpointHandle(pinnedWebContentsId)) {
+              const view = remotePinnedView();
+              const standing: RelayWriteStanding =
+                view === null
+                  ? { kind: "elsewhere", holderName: null, hostWindow: false }
+                  : remoteViewWriteStanding(projectId, view);
+              if (standing.kind === "vacant" || standing.kind === "own-view") return null;
+              const refused =
+                standing.kind === "unavailable"
+                  ? new DriveHolderUnavailableError(projectId)
+                  : new RelayDrivenElsewhereError(projectId, standing.holderName, {
+                      hostWindow: standing.hostWindow,
+                    });
+              return { code: "DRIVEN_ELSEWHERE", message: refused.message };
+            }
             const standing = relayWriteStanding(projectId, null, true);
             if (standing.kind === "vacant" || standing.kind === "own-view") return null;
             const refused =
