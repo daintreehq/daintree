@@ -1438,6 +1438,56 @@ describe("HostServer disconnecting one Shell", () => {
     expect(seen).toHaveLength(2);
   });
 
+  it("spends a second ask made while the first one's HELLO was out once the host lets it in", async () => {
+    const server = await startServer();
+    const seen: HostSessionContext[] = [];
+    server.onSession((ctx) => seen.push(ctx));
+    const direct = createDirectTransport({ discoveryPath: location.discoveryPath });
+    let askAgainOnNextHello = false;
+    const shell: { client?: LinkClient } = {};
+    const transport: LinkTransport = {
+      ...direct,
+      open: async (...args) => {
+        const connection = await direct.open(...args);
+        if (askAgainOnNextHello) {
+          askAgainOnNextHello = false;
+          const write = connection.socket.write.bind(connection.socket);
+          let first = true;
+          connection.socket.write = ((...writeArgs: Parameters<typeof write>) => {
+            const written = write(...writeArgs);
+            if (first) {
+              first = false;
+              // The HELLO is out with the first ask; the person asks again (a
+              // switch screen's Reconnect beside the host menu's) before it is answered.
+              shell.client?.retryNow({ reconnect: true });
+            }
+            return written;
+          }) as typeof connection.socket.write;
+        }
+        return connection;
+      },
+    };
+    const client = startClient(server, { transport });
+    shell.client = client;
+    await waitFor(() => client.getState().status === "connected");
+    server.disconnectClient("client-a");
+    await waitFor(() => client.getState().status === "unreachable");
+    askAgainOnNextHello = true;
+    client.retryNow({ restart: true, reconnect: true });
+    await waitFor(() => client.getState().status === "connected");
+    expect(seen).toHaveLength(2);
+
+    // Disconnected again: the next automatic dial carries no ask left over.
+    server.disconnectClient("client-a");
+    await waitFor(() => client.getState().status === "unreachable");
+    client.retryNow();
+    await waitFor(() => {
+      const state = client.getState();
+      return state.status === "unreachable" && state.blocker?.kind === "host-disconnected";
+    });
+    expect(seen).toHaveLength(2);
+  });
+
   it("keeps a person's ask to reconnect through a dial that fails before its HELLO", async () => {
     const server = await startServer();
     const direct = createDirectTransport({ discoveryPath: location.discoveryPath });

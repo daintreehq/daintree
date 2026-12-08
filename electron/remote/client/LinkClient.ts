@@ -562,6 +562,9 @@ export class LinkClient {
       }
 
       if (outcome.kind === "welcome") {
+        // Let in: every ask made so far is answered, including one made while
+        // this HELLO was out, so none is left to undo a later Disconnect.
+        this.reconnectAsk = 0;
         const mismatch = compareHandshake(this.options.handshake, outcome.welcome.handshake);
         if (mismatch && isBlockingMismatch(mismatch)) {
           session.close("version mismatch");
