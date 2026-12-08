@@ -4,6 +4,7 @@ import { Callout } from "@/components/ui/Callout";
 import { CanopyTerminal, type CanopyStreamState } from "@/components/Canopy/CanopyTerminal";
 import type { HybridInputBarHandle } from "@/components/Terminal/HybridInputBar";
 import { assistantTerminalApi } from "@/services/assistantSubject";
+import { getLoadedVoiceRecordingService } from "@/services/voiceRecordingRuntime";
 import { DICTATION_OWNER_ATTR } from "@/services/canopyReplyDictation";
 import {
   DICTATION_VOICE_ID_ATTR,
@@ -63,6 +64,12 @@ export function GlobalAssistantTerminal({
   const [api] = useState(() => assistantTerminalApi(subject, stamp ?? undefined));
   useEffect(() => () => api.dispose(), [api]);
   const [stream, setStream] = useState<CanopyStreamState>(NO_STREAM);
+  // Read at the send, not when it was queued: a secret prompt can come up while
+  // a dictated send waits on its cleanup.
+  const streamRef = useRef(stream);
+  useEffect(() => {
+    streamRef.current = stream;
+  }, [stream]);
 
   const runKey = `${subject.terminalId}:${subject.incarnation}`;
   // What the composer needs to take Enter, so a banner never points at a key it won't take.
@@ -84,6 +91,10 @@ export function GlobalAssistantTerminal({
     const target = typingTarget();
     if ("reason" in target) {
       attempt.failed(target.reason);
+      return false;
+    }
+    if (streamRef.current.secretPrompt) {
+      attempt.failed(SECRET_REASON);
       return false;
     }
     try {
@@ -127,6 +138,25 @@ export function GlobalAssistantTerminal({
     () => registerGlobalAssistantDictation(voiceId, () => dictationRef.current()),
     [voiceId]
   );
+  // Unavailable as typing is: a dictation already going here stops, rather
+  // than recording on into a composer that can't send. A stream still opening
+  // keeps it, as one does when the panel comes back mid-dictation.
+  const unavailableReason = !stamp
+    ? inputOwner === null
+      ? NO_INPUT_REASON
+      : INPUT_ELSEWHERE_REASON
+    : stream.secretPrompt
+      ? SECRET_REASON
+      : stream.watchId === null && stream.ended
+        ? ENDED_REASON
+        : null;
+  useEffect(() => {
+    if (unavailableReason === null) return;
+    getLoadedVoiceRecordingService()?.stopUnavailableComposer(
+      voiceId,
+      `Dictation stopped. ${unavailableReason}`
+    );
+  }, [unavailableReason, voiceId]);
 
   const sendKey = (key: string) => {
     const attempt = startSend("key", runKey);
@@ -141,7 +171,12 @@ export function GlobalAssistantTerminal({
   };
 
   return (
-    <div className="relative flex min-h-0 min-w-0 flex-1 flex-col bg-surface-canvas">
+    // The whole surface is the composer's for dictation: a key pressed on its
+    // terminal or its Take input button means this assistant, and says why not.
+    <div
+      {...{ [DICTATION_OWNER_ATTR]: "", [DICTATION_VOICE_ID_ATTR]: voiceId }}
+      className="relative flex min-h-0 min-w-0 flex-1 flex-col bg-surface-canvas"
+    >
       <CanopyTerminal
         runId={subject.terminalId}
         spawnedAt={subject.incarnation}
@@ -174,11 +209,7 @@ export function GlobalAssistantTerminal({
           </Callout>
         </div>
       )}
-      <div
-        data-keybindings-isolated=""
-        {...{ [DICTATION_OWNER_ATTR]: "", [DICTATION_VOICE_ID_ATTR]: voiceId }}
-        className="contents"
-      >
+      <div data-keybindings-isolated="" className="contents">
         <Suspense fallback={null}>
           <LazyHybridInputBar
             ref={composerRef}

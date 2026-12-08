@@ -34,6 +34,7 @@ const stream = vi.hoisted(() => ({
 }));
 
 const dispatchAction = vi.hoisted(() => vi.fn(() => Promise.resolve({ ok: true })));
+const voiceService = vi.hoisted(() => ({ stopUnavailableComposer: vi.fn() }));
 
 vi.mock("@/services/ActionService", () => ({ actionService: { dispatch: dispatchAction } }));
 const copyTerminalId = vi.hoisted(() => vi.fn());
@@ -42,6 +43,9 @@ vi.mock("@/lib/terminalIdCopy", async (importOriginal) => ({
   copyTerminalId,
 }));
 vi.mock("@/clients/agentDefaultsClient", () => ({ agentDefaultsClient: { set: vi.fn() } }));
+vi.mock("@/services/voiceRecordingRuntime", () => ({
+  getLoadedVoiceRecordingService: () => voiceService,
+}));
 vi.mock("@/hooks/useHostConnection", () => ({ getViewHostId: () => host.id }));
 vi.mock("@/store/canopyStore", () => ({
   useCanopyStore: (select: (state: { isOpen: boolean }) => unknown) => select(canopy),
@@ -435,9 +439,11 @@ describe("GlobalAssistantPane (#14454)", () => {
     const { resolveFocusedGlobalAssistantDictation, resolveGlobalAssistantDictation } =
       await import("@/services/globalAssistantDictation");
     const { makeDraftKey } = await import("@/lib/draftKey");
+    voiceService.stopUnavailableComposer.mockClear();
     installHelp(running({ inputOwner: "a1", inputEpoch: 3 }));
     const { unmount } = renderPane();
     await flush();
+    expect(voiceService.stopUnavailableComposer).not.toHaveBeenCalled();
 
     // Its own dictation id, the same key its isolated draft is kept under, of no project.
     const voiceTarget = composer.props?.voiceTarget;
@@ -449,13 +455,22 @@ describe("GlobalAssistantPane (#14454)", () => {
       expect.objectContaining({ ok: true, target: voiceTarget })
     );
 
-    // Another window takes input: no dictation here, for the reason typing gives.
+    // Another window takes input: no dictation here, for the reason typing gives,
+    // and one already going here stops.
     push(running({ inputOwner: "b1", inputEpoch: 4 }));
     await flush();
     expect(resolveGlobalAssistantDictation()).toEqual({
       ok: false,
       message: "Another window has this assistant's input.",
     });
+    expect(voiceService.stopUnavailableComposer).toHaveBeenCalledWith(
+      voiceTarget?.panelId,
+      expect.stringContaining("Another window has this assistant's input.")
+    );
+    // The key pressed on Take input says the same.
+    expect(
+      resolveFocusedGlobalAssistantDictation(screen.getByTestId("help-global-take-input"))
+    ).toEqual({ ok: false, message: "Another window has this assistant's input." });
     push(running({ inputOwner: null, inputEpoch: 5 }));
     await flush();
     expect(resolveGlobalAssistantDictation()).toEqual({
@@ -1285,6 +1300,19 @@ describe("GlobalAssistantPane (#14454)", () => {
         expect(api.terminalSendKey).not.toHaveBeenCalled();
       }
     );
+
+    it("sends nothing to a terminal asking for a secret, and stops a dictation into it (#18401)", async () => {
+      voiceService.stopUnavailableComposer.mockClear();
+      stream.state = { watchId: 1, ended: false, secretPrompt: true };
+      const api = await renderOwned();
+      expect(await sendFromComposer("hunter2")).toBe(false);
+      expect(api.terminalSubmit).not.toHaveBeenCalled();
+      expect(failureBanner()!.textContent).toContain("asking for a secret");
+      expect(voiceService.stopUnavailableComposer).toHaveBeenCalledWith(
+        composer.props?.voiceTarget?.panelId,
+        expect.stringContaining("asking for a secret")
+      );
+    });
 
     it("forwards the stream the pane is reading", async () => {
       stream.state = { watchId: 7, ended: false, secretPrompt: false };

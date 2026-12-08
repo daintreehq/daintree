@@ -303,6 +303,12 @@ function formatTargetLabel(target: VoiceRecordingTarget): string {
   return "current panel";
 }
 
+/** An Assistant lane out of sight behind the global assistant: its composer isn't shown. */
+function isHiddenAssistantLane(panelId: string): boolean {
+  const help = useHelpPanelStore.getState();
+  return help.globalSelected && selectSlotTerminalIds(help).includes(panelId);
+}
+
 /** A composer outside the grid: Canopy's reply, or the global assistant's. */
 function isIsolatedComposerTarget(target: VoiceRecordingTarget): boolean {
   return isCanopyReplyTarget(target) || isGlobalAssistantTarget(target);
@@ -310,9 +316,14 @@ function isIsolatedComposerTarget(target: VoiceRecordingTarget): boolean {
 
 // While Canopy is open, its isolated composers speak their own notes: the app's
 // announcer goes unheard inside its dialog. The global assistant's composer
-// shows only in Canopy then, its Assistant panel being behind it.
+// shows only in Canopy then, its Assistant panel being behind it, and speaks
+// only while it is mounted there.
 function speaksInCanopyComposer(target: VoiceRecordingTarget): boolean {
-  return isIsolatedComposerTarget(target) && useCanopyStore.getState().isOpen;
+  if (!useCanopyStore.getState().isOpen) return false;
+  if (isGlobalAssistantTarget(target)) {
+    return resolveGlobalAssistantDictation(target.panelId) !== null;
+  }
+  return isCanopyReplyTarget(target);
 }
 
 function cleanupFailureMessage({ reason, provider }: VoiceCleanupFailure): string {
@@ -5241,7 +5252,10 @@ class VoiceRecordingService {
     if (lockedTarget) {
       const lockedPanel = usePanelStore.getState().panelsById[lockedTarget.panelId];
       if (lockedPanel && lockedPanel.location !== "trash") {
-        if (!this.getDictationTarget(lockedTarget.panelId)) {
+        if (
+          !this.getDictationTarget(lockedTarget.panelId) ||
+          isHiddenAssistantLane(lockedTarget.panelId)
+        ) {
           this.reportLockedPanelUnavailable(lockedTarget);
           return;
         }
@@ -5360,6 +5374,31 @@ class VoiceRecordingService {
         onClick: () => useVoiceRecordingStore.getState().clearLockedTarget(locked.panelId),
       }
     );
+  }
+
+  /**
+   * The global assistant's composer can no longer take words: input moved to
+   * another window, it asks for a secret, or its terminal ended. Its dictation
+   * stops, keeping what it heard, as a pane's does when the pane closes, so
+   * nothing goes on recording into a composer that can't send.
+   */
+  stopUnavailableComposer(panelId: string, message: string): void {
+    const { status, activeTarget, pendingTarget } = useVoiceRecordingStore.getState();
+    if (activeTarget?.panelId !== panelId) {
+      if (pendingTarget?.panelId === panelId) this.cancelArming("panel_closed");
+      return;
+    }
+    if (status === "arming") {
+      this.cancelArming("panel_closed");
+      useVoiceRecordingStore.getState().clearPanelBuffer(panelId);
+      return;
+    }
+    if (!isActiveVoiceSession(status)) return;
+    void this.stop(message, {
+      preserveLiveText: true,
+      reason: "panel_closed",
+      preservePendingStart: pendingTarget !== null && pendingTarget.panelId !== panelId,
+    });
   }
 
   private async toggleGlobalAssistant(dictation: GlobalAssistantDictation): Promise<void> {
@@ -6735,11 +6774,11 @@ class VoiceRecordingService {
     const handler = getSpokenSendHandler(panelId, projectId);
     // A Canopy reply off screen, or on its way off as Canopy closes, has
     // nothing to send from: its words stay in its draft and the dictation
-    // goes on (#14778).
-    if (
-      isCanopyReplyTarget(voiceState.activeTarget) &&
-      (!handler || !useCanopyStore.getState().isOpen)
-    ) {
+    // goes on (#14778). So too the global assistant's composer off screen.
+    const offScreen = isCanopyReplyTarget(voiceState.activeTarget)
+      ? !handler || !useCanopyStore.getState().isOpen
+      : isGlobalAssistantTarget(voiceState.activeTarget) && !handler;
+    if (offScreen) {
       refuse("composer_unavailable");
       return;
     }

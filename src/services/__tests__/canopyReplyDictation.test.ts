@@ -54,14 +54,14 @@ describe("voiceContext", () => {
     ).toEqual({ outsideView: true });
   });
 
-  it("reads no project's context for the global assistant's composer, even given a terminal (#18401)", () => {
-    expect(
-      voiceContext({
-        panelId: "isolated-composer:global-1",
-        surface: "global-assistant",
-        terminalId: "global-1",
-      })
-    ).toEqual({ outsideView: true });
+  it("reads no project's context for the global assistant's composer (#18401)", () => {
+    const composer = {
+      panelId: "isolated-composer:global-1",
+      surface: "global-assistant" as const,
+    };
+    expect(voiceContext(composer)).toEqual({ outsideView: true });
+    // Not even from a terminal named on it.
+    expect(voiceContext({ ...composer, terminalId: "global-1" })).toEqual({ outsideView: true });
   });
 });
 

@@ -12,7 +12,7 @@ function inComposer(voiceId: string | null) {
   return {
     closest: (selector: string) =>
       voiceId !== null && selector === `[${DICTATION_VOICE_ID_ATTR}]`
-        ? { getAttribute: () => voiceId }
+        ? { getAttribute: (name: string) => (name === DICTATION_VOICE_ID_ATTR ? voiceId : null) }
         : null,
   };
 }

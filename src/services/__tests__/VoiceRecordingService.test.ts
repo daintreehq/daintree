@@ -6034,11 +6034,13 @@ describe("VoiceRecordingService — the global assistant's composer (#18401)", (
     }));
 
     await voiceRecordingService.toggleFocusedPanel();
+    expect(toggleSpy).toHaveBeenCalledTimes(1);
     expect(toggleSpy).toHaveBeenLastCalledWith(GLOBAL);
 
+    toggleSpy.mockClear();
     await voiceRecordingService.toggleAssistant();
+    expect(toggleSpy).toHaveBeenCalledTimes(1);
     expect(toggleSpy).toHaveBeenLastCalledWith(GLOBAL);
-    expect(toggleSpy).not.toHaveBeenCalledWith(expect.objectContaining({ panelId: "lane-1" }));
   });
 
   it("starts nothing in the hidden lane while no global composer is mounted", async () => {
@@ -6050,9 +6052,39 @@ describe("VoiceRecordingService — the global assistant's composer (#18401)", (
 
     expect(toggleSpy).not.toHaveBeenCalled();
     expect(vi.mocked(notify)).toHaveBeenCalledTimes(2);
+    for (const [payload] of vi.mocked(notify).mock.calls) {
+      expect(payload).toMatchObject({ message: expect.stringContaining("global assistant") });
+    }
+  });
+
+  it("refuses a lock on the lane hidden behind the global assistant, and keeps the lock", async () => {
+    const { voiceRecordingService, toggleSpy, voice, notify } = await arrange();
+    voice.__state.lockedTarget = { panelId: "lane-1", panelTitle: "Assistant" };
+
+    await voiceRecordingService.toggleFocusedPanel();
+
+    expect(toggleSpy).not.toHaveBeenCalled();
+    expect(voice.__state.lockedTarget).toEqual({ panelId: "lane-1", panelTitle: "Assistant" });
     expect(vi.mocked(notify).mock.calls[0]![0]).toMatchObject({
-      message: expect.stringContaining("global assistant"),
+      message: expect.stringContaining("Assistant"),
     });
+  });
+
+  it("stops its dictation when the composer can no longer take words, and no other", async () => {
+    const { voiceRecordingService, stopSpy, voice } = await arrange();
+    voice.__state.status = "recording";
+    voice.__state.activeTarget = GLOBAL;
+
+    voiceRecordingService.stopUnavailableComposer("isolated-composer:other", "Dictation stopped.");
+    expect(stopSpy).not.toHaveBeenCalled();
+
+    const message = "Dictation stopped. Another window has this assistant's input.";
+    voiceRecordingService.stopUnavailableComposer(GLOBAL.panelId, message);
+    expect(stopSpy).toHaveBeenCalledTimes(1);
+    expect(stopSpy).toHaveBeenCalledWith(
+      message,
+      expect.objectContaining({ preserveLiveText: true, reason: "panel_closed" })
+    );
   });
 
   it("goes back to the global composer while it can take the words, and nowhere once it can't", async () => {
