@@ -51,6 +51,31 @@ export function relayWriteStandingNow(
   return standingOf(projectId, linkSessionId, false, false);
 }
 
+/**
+ * Where a remote view's own assistant, which runs on this host for that view
+ * (#18395), stands on a change main makes itself: its own only while that
+ * very view drives the project. Another view of the same Shell may hold it,
+ * but the assistant's calls go to its own view, which then only watches. A
+ * vacant answer tells the lease the change is that Shell's.
+ */
+export function remoteViewWriteStanding(
+  projectId: string,
+  view: { handle: number; linkSessionId: string | null }
+): RelayWriteStanding {
+  const target = resolveMcpDriveTarget(projectId, { linkSessionId: view.linkSessionId });
+  if (target === null) return { kind: "elsewhere", holderName: null, hostWindow: false };
+  if (target.state === "vacant") return { kind: "vacant" };
+  if (target.state === "unavailable") return { kind: "unavailable" };
+  if (target.endpoint.kind === "remote-view" && target.endpoint.handle === view.handle) {
+    return { kind: "own-view" };
+  }
+  return {
+    kind: "elsewhere",
+    holderName: target.holderName ?? null,
+    hostWindow: target.endpoint.kind === "local-view",
+  };
+}
+
 function standingOf(
   projectId: string,
   linkSessionId: string | null,
