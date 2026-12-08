@@ -1399,6 +1399,75 @@ describe("HostServer disconnecting one Shell", () => {
     expect(seen).toHaveLength(3);
   });
 
+  it("spends a second ask made while the first one's HELLO was out when the host is full", async () => {
+    const server = await startServer({ maxSessions: 1 });
+    const seen: HostSessionContext[] = [];
+    server.onSession((ctx) => seen.push(ctx));
+    const direct = createDirectTransport({ discoveryPath: location.discoveryPath });
+    let opens = 0;
+    let gate: Promise<void> = Promise.resolve();
+    let openGate = () => {};
+    let askAgainOnNextHello = false;
+    const shell: { client?: LinkClient } = {};
+    const transport: LinkTransport = {
+      ...direct,
+      open: async (...args) => {
+        opens++;
+        await gate;
+        const connection = await direct.open(...args);
+        if (askAgainOnNextHello) {
+          askAgainOnNextHello = false;
+          const write = connection.socket.write.bind(connection.socket);
+          let first = true;
+          connection.socket.write = ((...writeArgs: Parameters<typeof write>) => {
+            const written = write(...writeArgs);
+            if (first) {
+              first = false;
+              shell.client?.retryNow({ reconnect: true });
+            }
+            return written;
+          }) as typeof connection.socket.write;
+        }
+        return connection;
+      },
+    };
+    const client = startClient(server, { transport });
+    shell.client = client;
+    await waitFor(() => client.getState().status === "connected");
+    server.disconnectClient("client-a");
+    await waitFor(() => client.getState().status === "unreachable");
+
+    // The host is full: the first ask lifts the block but no session comes of
+    // it, and the person asked again while that HELLO was out.
+    const other = await rawHello(server.token, "c2");
+    await waitFor(() => seen.length === 2);
+    const before = opens;
+    askAgainOnNextHello = true;
+    client.retryNow({ restart: true, reconnect: true });
+    await waitFor(() => {
+      const state = client.getState();
+      return opens > before && state.status === "unreachable" && state.blocker === undefined;
+    });
+    gate = new Promise((resolve) => (openGate = resolve));
+
+    // The same launch gets in another way, and the host disconnects it again.
+    other.socket.destroy();
+    const alias = await rawHello(server.token, "client-a");
+    await waitFor(() => seen.length === 3);
+    expect(server.disconnectClient("client-a")).toBe(true);
+    await closedSocket(alias.socket);
+
+    // Neither ask is left for the Shell's next automatic dial.
+    const held = opens;
+    openGate();
+    await waitFor(() => opens > held);
+    await waitFor(() => {
+      const state = client.getState();
+      return state.status === "unreachable" && state.blocker?.kind === "host-disconnected";
+    });
+    expect(seen).toHaveLength(3);
+  });
+
   it("dials again with a person's ask made while a HELLO without it was on its way", async () => {
     const server = await startServer();
     const seen: HostSessionContext[] = [];

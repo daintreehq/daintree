@@ -561,10 +561,17 @@ export class LinkClient {
         return;
       }
 
-      if (outcome.kind === "welcome") {
-        // Let in: every ask made so far is answered, including one made while
-        // this HELLO was out, so none is left to undo a later Disconnect.
+      // Let in, or turned away past the host's disconnect gate on a person's
+      // ask: the block is lifted either way, so an ask made while this HELLO
+      // was out is answered too, and none is left to undo a later Disconnect.
+      if (
+        outcome.kind === "welcome" ||
+        (outcome.kind === "reject" && ask !== 0 && !refusedBeforeGate && !refresh)
+      ) {
         this.reconnectAsk = 0;
+      }
+
+      if (outcome.kind === "welcome") {
         const mismatch = compareHandshake(this.options.handshake, outcome.welcome.handshake);
         if (mismatch && isBlockingMismatch(mismatch)) {
           session.close("version mismatch");
