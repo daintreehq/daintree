@@ -567,6 +567,45 @@ describe("switching hosts (integration harness)", () => {
     },
     TEST_TIMEOUT_MS
   );
+
+  it(
+    "stops a switch to a host that disconnected this machine, and its Reconnect lands on the project (#18397)",
+    async () => {
+      const { harness, local } = await startWindowOnLocalProject();
+      const client = harnessState.client!.client;
+      expect(harness.server().disconnectClient(harness.shellIdentity().client.clientId)).toBe(true);
+      await waitUntil(() => {
+        const state = harness.manager.connectionState(HOST_ID);
+        return state.status === "unreachable" && state.blocker?.kind === "host-disconnected";
+      }, "the link to park for the host's disconnect");
+
+      // An ordinary switch dials again and is turned away the same way.
+      await expect(
+        client.switchWindowHost(from(local), {
+          hostId: HOST_ID,
+          newWindow: false,
+          projectId: "proj-1",
+        })
+      ).rejects.toMatchObject({
+        code: "HOST_CONNECTION_UNUSABLE",
+        userMessage: expect.stringContaining("disconnected this machine"),
+        details: { code: "HOST_SWITCH_ON_SCREEN" },
+      });
+      expect(pvmState.active).toBe("proj-2");
+
+      await expect(
+        client.switchWindowHost(from(local), {
+          hostId: HOST_ID,
+          newWindow: false,
+          projectId: "proj-1",
+          reconnect: true,
+        })
+      ).resolves.toMatchObject({ outcome: "switched", projectId: "proj-1" });
+      expect(pvmState.active).toBe(REMOTE_KEY);
+      expect(harness.isConnected()).toBe(true);
+    },
+    TEST_TIMEOUT_MS
+  );
 });
 
 /** The host-side endpoint of the one remote view, once the Shell opened it. */
