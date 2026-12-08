@@ -270,6 +270,8 @@ export class LinkClient {
    */
   private reconnectAsk = 0;
   private reconnectAsks = 0;
+  /** The ask the HELLO now out carries (0 for none, or no HELLO out). */
+  private helloAsk = 0;
   private connection: LinkTransportConnection | null = null;
   private current: LinkSession | null = null;
   private sessionId: string | null = null;
@@ -379,7 +381,12 @@ export class LinkClient {
     if (!this.running || this.state.status === "connected") return;
     // Kept until a HELLO carrying it is answered, so a dial this one replaces,
     // or one that fails before its HELLO, doesn't take the person's ask with it.
-    if (options.reconnect === true) this.reconnectAsk = ++this.reconnectAsks;
+    // One ask per HELLO: asked again while a HELLO carrying an ask is out, the
+    // answer to that one answers this too, and a second left queued could
+    // outlive it and undo a later Disconnect. A restart abandons that HELLO.
+    if (options.reconnect === true && (options.restart === true || this.helloAsk === 0)) {
+      this.reconnectAsk = ++this.reconnectAsks;
+    }
     if (this.attemptAbort) {
       if (options.restart !== true) return;
       // The next generation below makes it stale: it lets go of what it opened.
@@ -436,6 +443,7 @@ export class LinkClient {
   async stop(): Promise<void> {
     this.running = false;
     this.reconnectAsk = 0;
+    this.helloAsk = 0;
     this.generation++;
     this.clearRetry();
     this.attemptAbort?.abort();
@@ -530,7 +538,10 @@ export class LinkClient {
       abort.signal.addEventListener("abort", abandon, { once: true });
       // Read as the HELLO goes, so an ask made while the transport opened rides on it.
       const ask = this.reconnectAsk;
+      this.helloAsk = ask;
       const outcome = await this.handshake(session, connection.token, ask !== 0);
+      // A newer attempt's HELLO may be out by now: only this one's is cleared.
+      if (this.helloAsk === ask) this.helloAsk = 0;
       abort.signal.removeEventListener("abort", abandon);
       // Turned away for a Disconnect by a HELLO sent before the person asked
       // to come back: their ask goes in another at once, rather than parking.
@@ -561,15 +572,9 @@ export class LinkClient {
         return;
       }
 
-      // Let in, or turned away past the host's disconnect gate on a person's
-      // ask: the block is lifted either way, so an ask made while this HELLO
-      // was out is answered too, and none is left to undo a later Disconnect.
-      if (
-        outcome.kind === "welcome" ||
-        (outcome.kind === "reject" && ask !== 0 && !refusedBeforeGate && !refresh)
-      ) {
-        this.reconnectAsk = 0;
-      }
+      // Let in: an ask made while a HELLO without one was out is answered
+      // too, so none is left to undo a later Disconnect.
+      if (outcome.kind === "welcome") this.reconnectAsk = 0;
 
       if (outcome.kind === "welcome") {
         const mismatch = compareHandshake(this.options.handshake, outcome.welcome.handshake);
