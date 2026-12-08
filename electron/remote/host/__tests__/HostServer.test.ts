@@ -1405,6 +1405,8 @@ describe("HostServer disconnecting one Shell", () => {
     server.onSession((ctx) => seen.push(ctx));
     const direct = createDirectTransport({ discoveryPath: location.discoveryPath });
     let opens = 0;
+    // Dials past the gate: one held there has counted in `opens` already.
+    let through = 0;
     let gate: Promise<void> = Promise.resolve();
     let openGate = () => {};
     let askAgainOnNextHello = false;
@@ -1414,6 +1416,7 @@ describe("HostServer disconnecting one Shell", () => {
       open: async (...args) => {
         opens++;
         await gate;
+        through++;
         const connection = await direct.open(...args);
         if (askAgainOnNextHello) {
           askAgainOnNextHello = false;
@@ -1458,9 +1461,9 @@ describe("HostServer disconnecting one Shell", () => {
     await closedSocket(alias.socket);
 
     // Neither ask is left for the Shell's next automatic dial.
-    const held = opens;
+    const held = through;
     openGate();
-    await waitFor(() => opens > held);
+    await waitFor(() => through > held);
     await waitFor(() => {
       const state = client.getState();
       return state.status === "unreachable" && state.blocker?.kind === "host-disconnected";
@@ -1476,6 +1479,8 @@ describe("HostServer disconnecting one Shell", () => {
     await waitFor(() => seen.length === 1);
     const direct = createDirectTransport({ discoveryPath: location.discoveryPath });
     let opens = 0;
+    // Dials past the gate: one held there has counted in `opens` already.
+    let through = 0;
     let gate: Promise<void> = Promise.resolve();
     let openGate = () => {};
     let askOnFirstHello = true;
@@ -1485,6 +1490,7 @@ describe("HostServer disconnecting one Shell", () => {
       open: async (...args) => {
         opens++;
         await gate;
+        through++;
         const connection = await direct.open(...args);
         if (askOnFirstHello) {
           askOnFirstHello = false;
@@ -1520,9 +1526,9 @@ describe("HostServer disconnecting one Shell", () => {
     await closedSocket(alias.socket);
 
     // The ask made before that Disconnect doesn't undo it.
-    const held = opens;
+    const held = through;
     openGate();
-    await waitFor(() => opens > held);
+    await waitFor(() => through > held);
     await waitFor(() => {
       const state = client.getState();
       return state.status === "unreachable" && state.blocker?.kind === "host-disconnected";
