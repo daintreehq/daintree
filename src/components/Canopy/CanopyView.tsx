@@ -527,7 +527,7 @@ function CanopyShortcuts() {
 /** Dictation while the keyboard is in the docked global assistant: said, and sent nowhere. */
 const DOCKED_GLOBAL_DICTATION: CanopyReplyDictation = {
   ok: false,
-  message: "Dictation goes to an agent's reply. Click the reply to dictate into it.",
+  message: "Click the assistant's input or an agent's reply to dictate into it.",
 };
 
 const DIALOG_DICTATION: CanopyReplyDictation = {

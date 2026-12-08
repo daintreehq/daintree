@@ -5838,3 +5838,470 @@ describe("VoiceRecordingService — on-device configuration (#17338)", () => {
     expect(await older).toBe(true);
   });
 });
+
+describe("VoiceRecordingService — the global assistant's composer (#18401)", () => {
+  beforeEach(() => {
+    vi.resetModules();
+    suspendCallbacks.length = 0;
+  });
+
+  afterEach(async () => {
+    const { voiceRecordingService } = await import("../VoiceRecordingService");
+    voiceRecordingService.destroy();
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  const GLOBAL = {
+    panelId: "isolated-composer:global-term",
+    panelTitle: "Global assistant",
+    surface: "global-assistant" as const,
+  };
+
+  function hasMockExport<K extends string, T>(mod: object, key: K): mod is Record<K, T> {
+    return key in mod;
+  }
+
+  // The keyboard in an element under a composer marked with this dictation id.
+  function focusInComposer(voiceId: string | null): void {
+    Object.assign(document, {
+      activeElement: {
+        closest: (selector: string) =>
+          voiceId !== null && selector === "[data-dictation-voice-id]"
+            ? { getAttribute: () => voiceId }
+            : null,
+      },
+    });
+  }
+
+  async function arrange() {
+    setupGlobals();
+    focusInComposer(null);
+    const panel = await import("@/store/panelStore");
+    if (
+      !hasMockExport<"__state", { focusedId: string | null; panelsById: Record<string, unknown> }>(
+        panel,
+        "__state"
+      )
+    ) {
+      throw new Error("panelStore mock lacks __state");
+    }
+    panel.__state.focusedId = "grid-1";
+    panel.__state.panelsById = {
+      "grid-1": { id: "grid-1", title: "Grid", location: "grid", launchAgentId: "claude" },
+      // Its composer would take the words if the lane were on screen.
+      "lane-1": { id: "lane-1", title: "Assistant", location: "grid", launchAgentId: "claude" },
+    };
+    const help = await import("@/store/helpPanelStore");
+    if (
+      !hasMockExport<
+        "__state",
+        { isOpen: boolean; terminalId: string | null; globalSelected: boolean }
+      >(help, "__state")
+    ) {
+      throw new Error("helpPanelStore mock lacks __state");
+    }
+    // A live lane behind the global assistant, which must never take the words.
+    help.__state.isOpen = true;
+    help.__state.terminalId = "lane-1";
+    help.__state.globalSelected = true;
+    const macro = await import("@/store/macroFocusStore");
+    vi.mocked(macro.isAssistantFocused).mockReset();
+    vi.mocked(macro.isAssistantFocused).mockReturnValue(false);
+    const canopy = await import("@/store/canopyStore");
+    canopy.useCanopyStore.getState().isOpen = false;
+    const voice = await import("@/store/voiceRecordingStore");
+    if (
+      !hasMockExport<
+        "__state",
+        {
+          status: string;
+          activeTarget: object | null;
+          pendingTarget: object | null;
+          lockedTarget: object | null;
+        }
+      >(voice, "__state")
+    ) {
+      throw new Error("voiceRecordingStore mock lacks __state");
+    }
+    voice.__state.status = "idle";
+    voice.__state.activeTarget = null;
+    voice.__state.pendingTarget = null;
+    voice.__state.lockedTarget = null;
+    vi.mocked(voice.useVoiceRecordingStore.getState().announce).mockClear();
+    const { notify } = await import("@/lib/notify");
+    vi.mocked(notify).mockClear();
+    const registry = await import("@/services/globalAssistantDictation");
+    const replies = await import("@/services/canopyReplyDictation");
+    const { voiceRecordingService } = await import("../VoiceRecordingService");
+    const toggleSpy = vi.spyOn(voiceRecordingService, "toggle").mockResolvedValue();
+    const stopSpy = vi.spyOn(voiceRecordingService, "stop").mockResolvedValue();
+    return {
+      voiceRecordingService,
+      toggleSpy,
+      stopSpy,
+      registry,
+      replies,
+      panel,
+      help,
+      macro,
+      canopy,
+      voice,
+      notify,
+    };
+  }
+
+  afterEach(async () => {
+    const help = await import("@/store/helpPanelStore");
+    if (
+      hasMockExport<
+        "__state",
+        { isOpen: boolean; terminalId: string | null; globalSelected: boolean }
+      >(help, "__state")
+    ) {
+      Object.assign(help.__state, { isOpen: false, terminalId: null, globalSelected: false });
+    }
+    (await import("@/store/canopyStore")).useCanopyStore.getState().isOpen = false;
+  });
+
+  it("starts in the global composer holding the keyboard, ahead of a lock and the hidden lane", async () => {
+    const { voiceRecordingService, toggleSpy, registry, macro, voice } = await arrange();
+    vi.mocked(macro.isAssistantFocused).mockReturnValue(true);
+    voice.__state.lockedTarget = { panelId: "grid-1" };
+    const focus = vi.fn();
+    registry.registerGlobalAssistantDictation(
+      GLOBAL.panelId,
+      () => ({ ok: true, target: GLOBAL, focus }),
+      () => true
+    );
+    focusInComposer(GLOBAL.panelId);
+
+    await voiceRecordingService.toggleFocusedPanel();
+
+    expect(toggleSpy).toHaveBeenCalledTimes(1);
+    expect(toggleSpy).toHaveBeenCalledWith(GLOBAL);
+    expect(focus).toHaveBeenCalledTimes(1);
+    expect(voice.__state.lockedTarget).toEqual({ panelId: "grid-1" });
+  });
+
+  it("takes the key in Canopy's global composer, not the selected row's reply beside it", async () => {
+    const { voiceRecordingService, toggleSpy, registry, replies, canopy } = await arrange();
+    canopy.useCanopyStore.getState().isOpen = true;
+    const replyFocus = vi.fn();
+    replies.registerCanopyReplyDictation(() => ({
+      ok: true,
+      target: { panelId: "isolated-composer:run-1", surface: "canopy-reply" },
+      focus: replyFocus,
+    }));
+    registry.registerGlobalAssistantDictation(
+      GLOBAL.panelId,
+      () => ({ ok: true, target: GLOBAL, focus: () => {} }),
+      () => true
+    );
+
+    focusInComposer(GLOBAL.panelId);
+    await voiceRecordingService.toggleFocusedPanel();
+    expect(toggleSpy).toHaveBeenLastCalledWith(GLOBAL);
+    expect(replyFocus).not.toHaveBeenCalled();
+
+    // Anywhere else in Canopy, the reply still takes it.
+    focusInComposer(null);
+    await voiceRecordingService.toggleFocusedPanel();
+    expect(toggleSpy).toHaveBeenLastCalledWith(
+      expect.objectContaining({ surface: "canopy-reply" })
+    );
+  });
+
+  it("says why when this window doesn't hold the input, and starts nothing anywhere", async () => {
+    const { voiceRecordingService, toggleSpy, registry, voice, notify } = await arrange();
+    const message = "Another window has this assistant's input.";
+    registry.registerGlobalAssistantDictation(
+      GLOBAL.panelId,
+      () => ({ ok: false, message }),
+      () => false
+    );
+    focusInComposer(GLOBAL.panelId);
+
+    await voiceRecordingService.toggleFocusedPanel();
+
+    expect(toggleSpy).not.toHaveBeenCalled();
+    expect(voice.useVoiceRecordingStore.getState().announce).toHaveBeenCalledWith(message);
+    expect(vi.mocked(notify).mock.calls[0]![0]).toMatchObject({ message });
+  });
+
+  it("sends the Assistant panel's key to the global composer it shows, never the lane", async () => {
+    const { voiceRecordingService, toggleSpy, registry, macro } = await arrange();
+    vi.mocked(macro.isAssistantFocused).mockReturnValue(true);
+    const focus = vi.fn();
+    registry.registerGlobalAssistantDictation(
+      GLOBAL.panelId,
+      () => ({ ok: true, target: GLOBAL, focus }),
+      () => true
+    );
+
+    await voiceRecordingService.toggleFocusedPanel();
+    expect(toggleSpy).toHaveBeenCalledTimes(1);
+    expect(toggleSpy).toHaveBeenLastCalledWith(GLOBAL);
+
+    toggleSpy.mockClear();
+    await voiceRecordingService.toggleAssistant();
+    expect(toggleSpy).toHaveBeenCalledTimes(1);
+    expect(toggleSpy).toHaveBeenLastCalledWith(GLOBAL);
+    // Each puts the keyboard in the composer the words go to.
+    expect(focus).toHaveBeenCalledTimes(2);
+  });
+
+  it("starts nothing in the hidden lane while no global composer is mounted", async () => {
+    const { voiceRecordingService, toggleSpy, macro, voice, notify } = await arrange();
+    vi.mocked(macro.isAssistantFocused).mockReturnValue(true);
+
+    await voiceRecordingService.toggleFocusedPanel();
+    await voiceRecordingService.toggleAssistant();
+
+    expect(toggleSpy).not.toHaveBeenCalled();
+    expect(vi.mocked(notify)).toHaveBeenCalledTimes(2);
+    for (const [payload] of vi.mocked(notify).mock.calls) {
+      expect(payload).toMatchObject({ message: expect.stringContaining("global assistant") });
+    }
+    expect(voice.useVoiceRecordingStore.getState().announce).toHaveBeenCalledWith(
+      expect.stringContaining("global assistant")
+    );
+  });
+
+  it("refuses a lock on the lane hidden behind the global assistant, and keeps the lock", async () => {
+    const { voiceRecordingService, toggleSpy, voice, help, notify } = await arrange();
+    voice.__state.lockedTarget = { panelId: "lane-1", panelTitle: "Assistant" };
+
+    await voiceRecordingService.toggleFocusedPanel();
+
+    expect(toggleSpy).not.toHaveBeenCalled();
+    expect(voice.__state.lockedTarget).toEqual({ panelId: "lane-1", panelTitle: "Assistant" });
+    expect(vi.mocked(notify).mock.calls[0]![0]).toMatchObject({
+      message: expect.stringContaining("Assistant"),
+    });
+
+    // The same lock with the lane on screen takes the words.
+    help.__state.globalSelected = false;
+    await voiceRecordingService.toggleFocusedPanel();
+    expect(toggleSpy).toHaveBeenCalledWith({ panelId: "lane-1", panelTitle: "Assistant" });
+  });
+
+  // The check runs a task after the composer's change.
+  const nextTask = () => new Promise<void>((resolve) => setTimeout(resolve));
+
+  it.each(["recording", "paused"])(
+    "ends its %s dictation once the composer can't take words, saying why",
+    async (status) => {
+      const { voiceRecordingService, stopSpy, registry, voice } = await arrange();
+      voiceRecordingService.initialize();
+      voice.__state.status = status;
+      voice.__state.activeTarget = GLOBAL;
+      voice.__state.pendingTarget = { panelId: "grid-1" };
+      let holds = true;
+      const message = "Another window has this assistant's input.";
+      registry.registerGlobalAssistantDictation(
+        GLOBAL.panelId,
+        () => (holds ? { ok: true, target: GLOBAL, focus: () => {} } : { ok: false, message }),
+        () => holds
+      );
+      await nextTask();
+      expect(stopSpy).not.toHaveBeenCalled();
+
+      holds = false;
+      registry.noteGlobalAssistantDictationChanged();
+      await nextTask();
+      expect(stopSpy).toHaveBeenCalledTimes(1);
+      // A start the person queued behind it still goes ahead.
+      expect(stopSpy).toHaveBeenCalledWith(`Dictation stopped. ${message}`, {
+        preserveLiveText: true,
+        reason: "panel_closed",
+        preservePendingStart: true,
+      });
+    }
+  );
+
+  it("keeps the dictation through a remount that takes the input back at once", async () => {
+    const { voiceRecordingService, stopSpy, registry, voice } = await arrange();
+    voiceRecordingService.initialize();
+    voice.__state.status = "recording";
+    voice.__state.activeTarget = GLOBAL;
+    const mount = () =>
+      registry.registerGlobalAssistantDictation(
+        GLOBAL.panelId,
+        () => ({ ok: false, message: "The assistant's terminal isn't ready yet." }),
+        () => true
+      );
+    const unmount = mount();
+    await nextTask();
+
+    // The replacement's stream is still opening: it holds the input all the same.
+    unmount();
+    const remounted = mount();
+    await nextTask();
+    expect(stopSpy).not.toHaveBeenCalled();
+
+    // Gone for good: nothing left here can take the words.
+    remounted();
+    await nextTask();
+    expect(stopSpy).toHaveBeenCalledWith(
+      expect.stringContaining("closed"),
+      expect.objectContaining({ preserveLiveText: true })
+    );
+  });
+
+  it("leaves alone another composer's dictation, a start queued for it, and one already finishing", async () => {
+    const { voiceRecordingService, stopSpy, registry, voice } = await arrange();
+    voiceRecordingService.initialize();
+    const { clearPendingTarget } = voice.useVoiceRecordingStore.getState();
+    vi.mocked(clearPendingTarget).mockClear();
+    voice.__state.status = "recording";
+    voice.__state.activeTarget = { panelId: "grid-1" };
+    voice.__state.pendingTarget = GLOBAL;
+    const unmount = registry.registerGlobalAssistantDictation(
+      GLOBAL.panelId,
+      () => ({ ok: false, message: "No input." }),
+      () => false
+    );
+    await nextTask();
+    expect(stopSpy).not.toHaveBeenCalled();
+    expect(clearPendingTarget).not.toHaveBeenCalled();
+
+    voice.__state.status = "finishing";
+    voice.__state.activeTarget = GLOBAL;
+    voice.__state.pendingTarget = null;
+    unmount();
+    await nextTask();
+    expect(stopSpy).not.toHaveBeenCalled();
+  });
+
+  it("begins a session into a composer holding input, with no project's context", async () => {
+    const { voiceRecordingService, registry, voice } = await arrange();
+    registry.registerGlobalAssistantDictation(
+      GLOBAL.panelId,
+      () => ({ ok: true, target: GLOBAL, focus: () => {} }),
+      () => true
+    );
+
+    await voiceRecordingService.start(GLOBAL);
+
+    expect(voice.useVoiceRecordingStore.getState().beginSession).toHaveBeenCalledWith(
+      GLOBAL,
+      expect.any(String)
+    );
+    expect(window.electron.voiceInput.start).toHaveBeenCalledWith(expect.any(String), {
+      outsideView: true,
+    });
+  });
+
+  it("refuses a stale retry before it opens anything or disturbs another dictation", async () => {
+    const { voiceRecordingService, stopSpy, registry, voice, notify } = await arrange();
+    vi.mocked(voice.useVoiceRecordingStore.getState().beginSession).mockClear();
+    const { clearPendingTarget, finishSession } = voice.useVoiceRecordingStore.getState();
+    vi.mocked(clearPendingTarget).mockClear();
+    vi.mocked(finishSession).mockClear();
+    // A project dictation going, with a click on the global mic queued behind it.
+    voice.__state.status = "recording";
+    voice.__state.activeTarget = { panelId: "grid-1" };
+    voice.__state.pendingTarget = GLOBAL;
+    const message = "Another window has this assistant's input.";
+    registry.registerGlobalAssistantDictation(
+      GLOBAL.panelId,
+      () => ({ ok: false, message }),
+      () => false
+    );
+
+    await voiceRecordingService.start(GLOBAL);
+
+    expect(window.electron.voiceInput.checkMicPermission).not.toHaveBeenCalled();
+    expect(voice.useVoiceRecordingStore.getState().beginSession).not.toHaveBeenCalled();
+    expect(stopSpy).not.toHaveBeenCalled();
+    // Neither the session going nor what is queued behind it is touched: a
+    // queued start of this composer's refuses itself as it begins.
+    expect(clearPendingTarget).not.toHaveBeenCalled();
+    expect(finishSession).not.toHaveBeenCalled();
+    expect(voice.__state.activeTarget).toEqual({ panelId: "grid-1" });
+    expect(voice.useVoiceRecordingStore.getState().announce).toHaveBeenCalledWith(
+      `Dictation didn't start. ${message}`
+    );
+    expect(vi.mocked(notify).mock.calls.at(-1)![0]).toMatchObject({ message });
+  });
+
+  it("lets go of arming for the composer it refuses, the one start there is", async () => {
+    const { voiceRecordingService, registry, voice } = await arrange();
+    const { finishSession } = voice.useVoiceRecordingStore.getState();
+    vi.mocked(finishSession).mockClear();
+    voice.__state.status = "arming";
+    voice.__state.pendingTarget = GLOBAL;
+    registry.registerGlobalAssistantDictation(
+      GLOBAL.panelId,
+      () => ({ ok: false, message: "No window has this assistant's input." }),
+      () => false
+    );
+
+    await voiceRecordingService.start(GLOBAL);
+
+    expect(finishSession).toHaveBeenCalledWith({ nextStatus: "idle" });
+    expect(window.electron.voiceInput.checkMicPermission).not.toHaveBeenCalled();
+  });
+
+  it("refuses a start as it begins when the composer loses its input on the way", async () => {
+    const { voiceRecordingService, registry, voice } = await arrange();
+    vi.mocked(voice.useVoiceRecordingStore.getState().beginSession).mockClear();
+    let holds = true;
+    const message = "It's asking for a secret. Type it straight into the terminal above.";
+    registry.registerGlobalAssistantDictation(
+      GLOBAL.panelId,
+      () => (holds ? { ok: true, target: GLOBAL, focus: () => {} } : { ok: false, message }),
+      () => holds
+    );
+    vi.mocked(window.electron.voiceInput.checkMicPermission).mockImplementationOnce(async () => {
+      holds = false;
+      return "granted";
+    });
+
+    await voiceRecordingService.start(GLOBAL);
+
+    expect(window.electron.voiceInput.checkMicPermission).toHaveBeenCalled();
+    expect(voice.useVoiceRecordingStore.getState().beginSession).not.toHaveBeenCalled();
+    expect(window.electron.voiceInput.start).not.toHaveBeenCalled();
+    expect(voice.useVoiceRecordingStore.getState().announce).toHaveBeenCalledWith(
+      `Dictation didn't start. ${message}`
+    );
+  });
+
+  it("goes back to the global composer while it can take the words, and nowhere once it can't", async () => {
+    const { voiceRecordingService, registry, voice } = await arrange();
+    voice.__state.status = "recording";
+    voice.__state.activeTarget = GLOBAL;
+    const focus = vi.fn();
+    let ok = true;
+    const unregister = registry.registerGlobalAssistantDictation(
+      GLOBAL.panelId,
+      () => (ok ? { ok: true, target: GLOBAL, focus } : { ok: false, message: "No input." }),
+      () => ok
+    );
+
+    await expect(voiceRecordingService.focusActiveTarget()).resolves.toBe(true);
+    expect(focus).toHaveBeenCalledTimes(1);
+
+    ok = false;
+    await expect(voiceRecordingService.focusActiveTarget()).resolves.toBe(false);
+    unregister();
+    await expect(voiceRecordingService.focusActiveTarget()).resolves.toBe(false);
+    expect(focus).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps a global session going when the grid's panels change", async () => {
+    const { voiceRecordingService, stopSpy, panel, voice } = await arrange();
+    voiceRecordingService.initialize();
+    voice.__state.status = "recording";
+    voice.__state.activeTarget = GLOBAL;
+    const listeners = vi.mocked(panel.usePanelStore.subscribe).mock.calls.map((call) => call[0]);
+    expect(listeners.length).toBeGreaterThan(0);
+
+    const emptied = { ...panel.usePanelStore.getState(), panelsById: {}, panelIds: [] };
+    for (const listener of listeners) listener(emptied);
+
+    expect(stopSpy).not.toHaveBeenCalled();
+  });
+});
