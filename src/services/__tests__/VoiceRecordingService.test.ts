@@ -5969,11 +5969,11 @@ describe("VoiceRecordingService — the global assistant's composer (#18401)", (
     vi.mocked(macro.isAssistantFocused).mockReturnValue(true);
     voice.__state.lockedTarget = { panelId: "grid-1" };
     const focus = vi.fn();
-    registry.registerGlobalAssistantDictation(GLOBAL.panelId, () => ({
-      ok: true,
-      target: GLOBAL,
-      focus,
-    }));
+    registry.registerGlobalAssistantDictation(
+      GLOBAL.panelId,
+      () => ({ ok: true, target: GLOBAL, focus }),
+      () => true
+    );
     focusInComposer(GLOBAL.panelId);
 
     await voiceRecordingService.toggleFocusedPanel();
@@ -5993,11 +5993,11 @@ describe("VoiceRecordingService — the global assistant's composer (#18401)", (
       target: { panelId: "isolated-composer:run-1", surface: "canopy-reply" },
       focus: replyFocus,
     }));
-    registry.registerGlobalAssistantDictation(GLOBAL.panelId, () => ({
-      ok: true,
-      target: GLOBAL,
-      focus: () => {},
-    }));
+    registry.registerGlobalAssistantDictation(
+      GLOBAL.panelId,
+      () => ({ ok: true, target: GLOBAL, focus: () => {} }),
+      () => true
+    );
 
     focusInComposer(GLOBAL.panelId);
     await voiceRecordingService.toggleFocusedPanel();
@@ -6015,7 +6015,11 @@ describe("VoiceRecordingService — the global assistant's composer (#18401)", (
   it("says why when this window doesn't hold the input, and starts nothing anywhere", async () => {
     const { voiceRecordingService, toggleSpy, registry, voice, notify } = await arrange();
     const message = "Another window has this assistant's input.";
-    registry.registerGlobalAssistantDictation(GLOBAL.panelId, () => ({ ok: false, message }));
+    registry.registerGlobalAssistantDictation(
+      GLOBAL.panelId,
+      () => ({ ok: false, message }),
+      () => false
+    );
     focusInComposer(GLOBAL.panelId);
 
     await voiceRecordingService.toggleFocusedPanel();
@@ -6029,11 +6033,11 @@ describe("VoiceRecordingService — the global assistant's composer (#18401)", (
     const { voiceRecordingService, toggleSpy, registry, macro } = await arrange();
     vi.mocked(macro.isAssistantFocused).mockReturnValue(true);
     const focus = vi.fn();
-    registry.registerGlobalAssistantDictation(GLOBAL.panelId, () => ({
-      ok: true,
-      target: GLOBAL,
-      focus,
-    }));
+    registry.registerGlobalAssistantDictation(
+      GLOBAL.panelId,
+      () => ({ ok: true, target: GLOBAL, focus }),
+      () => true
+    );
 
     await voiceRecordingService.toggleFocusedPanel();
     expect(toggleSpy).toHaveBeenCalledTimes(1);
@@ -6085,7 +6089,11 @@ describe("VoiceRecordingService — the global assistant's composer (#18401)", (
   it("starts nothing from a stale click or retry once the composer can't take words", async () => {
     const { voiceRecordingService, registry, voice, notify } = await arrange();
     const message = "Another window has this assistant's input.";
-    registry.registerGlobalAssistantDictation(GLOBAL.panelId, () => ({ ok: false, message }));
+    registry.registerGlobalAssistantDictation(
+      GLOBAL.panelId,
+      () => ({ ok: false, message }),
+      () => false
+    );
 
     await voiceRecordingService.start(GLOBAL);
 
@@ -6094,28 +6102,84 @@ describe("VoiceRecordingService — the global assistant's composer (#18401)", (
     expect(vi.mocked(window.electron.voiceInput.checkMicPermission)).not.toHaveBeenCalled();
   });
 
+  // The check runs a task after the composer's change.
+  const nextTask = () => new Promise<void>((resolve) => setTimeout(resolve));
+
   it.each(["recording", "paused", "finishing"])(
-    "stops its %s dictation when the composer can no longer take words, and no other",
+    "ends its %s dictation once the composer can't take words, saying why",
     async (status) => {
-      const { voiceRecordingService, stopSpy, voice } = await arrange();
+      const { voiceRecordingService, stopSpy, registry, voice } = await arrange();
+      voiceRecordingService.initialize();
       voice.__state.status = status;
       voice.__state.activeTarget = GLOBAL;
-
-      voiceRecordingService.stopUnavailableComposer("isolated-composer:other", "Stopped.");
+      let holds = true;
+      const message = "Another window has this assistant's input.";
+      registry.registerGlobalAssistantDictation(
+        GLOBAL.panelId,
+        () => (holds ? { ok: true, target: GLOBAL, focus: () => {} } : { ok: false, message }),
+        () => holds
+      );
+      await nextTask();
       expect(stopSpy).not.toHaveBeenCalled();
 
-      const message = "Dictation stopped. Another window has this assistant's input.";
-      voiceRecordingService.stopUnavailableComposer(GLOBAL.panelId, message);
+      holds = false;
+      registry.noteGlobalAssistantDictationChanged();
+      await nextTask();
       expect(stopSpy).toHaveBeenCalledTimes(1);
       expect(stopSpy).toHaveBeenCalledWith(
-        message,
+        `Dictation stopped. ${message}`,
         expect.objectContaining({ preserveLiveText: true, reason: "panel_closed" })
       );
     }
   );
 
+  it("keeps the dictation through a remount that takes the input back at once", async () => {
+    const { voiceRecordingService, stopSpy, registry, voice } = await arrange();
+    voiceRecordingService.initialize();
+    voice.__state.status = "recording";
+    voice.__state.activeTarget = GLOBAL;
+    const mount = () =>
+      registry.registerGlobalAssistantDictation(
+        GLOBAL.panelId,
+        () => ({ ok: true, target: GLOBAL, focus: () => {} }),
+        () => true
+      );
+    const unmount = mount();
+    await nextTask();
+
+    unmount();
+    const remounted = mount();
+    await nextTask();
+    expect(stopSpy).not.toHaveBeenCalled();
+
+    // Gone for good: nothing left here can take the words.
+    remounted();
+    await nextTask();
+    expect(stopSpy).toHaveBeenCalledWith(
+      expect.stringContaining("closed"),
+      expect.objectContaining({ preserveLiveText: true })
+    );
+  });
+
+  it("leaves another composer's dictation alone", async () => {
+    const { voiceRecordingService, stopSpy, registry, voice } = await arrange();
+    voiceRecordingService.initialize();
+    voice.__state.status = "recording";
+    voice.__state.activeTarget = { panelId: "grid-1" };
+    const unmount = registry.registerGlobalAssistantDictation(
+      GLOBAL.panelId,
+      () => ({ ok: false, message: "No input." }),
+      () => false
+    );
+    unmount();
+    await nextTask();
+
+    expect(stopSpy).not.toHaveBeenCalled();
+  });
+
   it("drops only a start queued for it, leaving the session it waits on recording", async () => {
-    const { voiceRecordingService, stopSpy, voice } = await arrange();
+    const { voiceRecordingService, stopSpy, registry, voice } = await arrange();
+    voiceRecordingService.initialize();
     voice.__state.status = "recording";
     voice.__state.activeTarget = { panelId: "grid-1" };
     voice.__state.pendingTarget = GLOBAL;
@@ -6123,32 +6187,18 @@ describe("VoiceRecordingService — the global assistant's composer (#18401)", (
     vi.mocked(clearPendingTarget).mockClear();
     vi.mocked(finishSession).mockClear();
 
-    voiceRecordingService.stopUnavailableComposer(GLOBAL.panelId, "Stopped.");
+    const unmount = registry.registerGlobalAssistantDictation(
+      GLOBAL.panelId,
+      () => ({ ok: false, message: "No input." }),
+      () => false
+    );
+    await nextTask();
+    unmount();
 
     expect(clearPendingTarget).toHaveBeenCalled();
     expect(stopSpy).not.toHaveBeenCalled();
     expect(finishSession).not.toHaveBeenCalled();
     expect(voice.__state.activeTarget).toEqual({ panelId: "grid-1" });
-  });
-
-  it("goes back to the global composer while it can take the words, and nowhere once it can't", async () => {
-    const { voiceRecordingService, registry, voice } = await arrange();
-    voice.__state.status = "recording";
-    voice.__state.activeTarget = GLOBAL;
-    const focus = vi.fn();
-    let ok = true;
-    const unregister = registry.registerGlobalAssistantDictation(GLOBAL.panelId, () =>
-      ok ? { ok: true, target: GLOBAL, focus } : { ok: false, message: "No input." }
-    );
-
-    await expect(voiceRecordingService.focusActiveTarget()).resolves.toBe(true);
-    expect(focus).toHaveBeenCalledTimes(1);
-
-    ok = false;
-    await expect(voiceRecordingService.focusActiveTarget()).resolves.toBe(false);
-    unregister();
-    await expect(voiceRecordingService.focusActiveTarget()).resolves.toBe(false);
-    expect(focus).toHaveBeenCalledTimes(1);
   });
 
   it("keeps a global session going when the grid's panels change", async () => {

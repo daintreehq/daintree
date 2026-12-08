@@ -1,16 +1,15 @@
-import { Suspense, lazy, useEffect, useRef, useState } from "react";
+import { Suspense, lazy, useCallback, useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Callout } from "@/components/ui/Callout";
 import { CanopyTerminal, type CanopyStreamState } from "@/components/Canopy/CanopyTerminal";
 import type { HybridInputBarHandle } from "@/components/Terminal/HybridInputBar";
 import { assistantTerminalApi } from "@/services/assistantSubject";
-import { getLoadedVoiceRecordingService } from "@/services/voiceRecordingRuntime";
 import { DICTATION_OWNER_ATTR } from "@/services/canopyReplyDictation";
 import {
   DICTATION_VOICE_ID_ATTR,
   globalAssistantVoiceId,
+  noteGlobalAssistantDictationChanged,
   registerGlobalAssistantDictation,
-  resolveGlobalAssistantDictation,
   type GlobalAssistantDictation,
 } from "@/services/globalAssistantDictation";
 import type { VoiceRecordingTarget } from "@/store/voiceRecordingStore";
@@ -68,10 +67,10 @@ export function GlobalAssistantTerminal({
   // Read at the send, not when it was queued: a secret prompt can come up while
   // a dictated send waits on its cleanup.
   const streamRef = useRef(stream);
-  const onStreamChange = (next: CanopyStreamState) => {
+  const onStreamChange = useCallback((next: CanopyStreamState) => {
     streamRef.current = next;
     setStream(next);
-  };
+  }, []);
 
   const runKey = `${subject.terminalId}:${subject.incarnation}`;
   // What the composer needs to take Enter, so a banner never points at a key it won't take.
@@ -132,43 +131,26 @@ export function GlobalAssistantTerminal({
       focus: () => composerRef.current?.focusForDictation(),
     };
   };
-  const dictationRef = useRef(dictation);
+  // Whether it can still take words at all: a dictation going here ends once
+  // it can't, rather than recording on into a composer that can't send. A
+  // stream still opening keeps it, as one does when the panel remounts.
+  const holdsInput = stamp !== null && !stream.secretPrompt && !(stream.ended && !stream.watchId);
+  const dictationRef = useRef({ dictation, holdsInput });
   useEffect(() => {
-    dictationRef.current = dictation;
+    dictationRef.current = { dictation, holdsInput };
   });
-  useEffect(() => {
-    const unregister = registerGlobalAssistantDictation(voiceId, () => dictationRef.current());
-    return () => {
-      unregister();
-      // Gone from this window, with nothing left here to see the input move or
-      // the run end: a dictation into it stops, unless a mount that takes over
-      // can still take the words.
-      if (resolveGlobalAssistantDictation(voiceId)?.ok) return;
-      getLoadedVoiceRecordingService()?.stopUnavailableComposer(
+  useEffect(
+    () =>
+      registerGlobalAssistantDictation(
         voiceId,
-        "Dictation stopped because the global assistant was closed."
-      );
-    };
-  }, [voiceId]);
-  // Unavailable as typing is: a dictation already going here stops, rather
-  // than recording on into a composer that can't send. A stream still opening
-  // keeps it, as one does when the panel comes back mid-dictation.
-  const unavailableReason = !stamp
-    ? inputOwner === null
-      ? NO_INPUT_REASON
-      : INPUT_ELSEWHERE_REASON
-    : stream.secretPrompt
-      ? SECRET_REASON
-      : stream.watchId === null && stream.ended
-        ? ENDED_REASON
-        : null;
+        () => dictationRef.current.dictation(),
+        () => dictationRef.current.holdsInput
+      ),
+    [voiceId]
+  );
   useEffect(() => {
-    if (unavailableReason === null) return;
-    getLoadedVoiceRecordingService()?.stopUnavailableComposer(
-      voiceId,
-      `Dictation stopped. ${unavailableReason}`
-    );
-  }, [unavailableReason, voiceId]);
+    noteGlobalAssistantDictationChanged();
+  }, [holdsInput]);
 
   const sendKey = (key: string) => {
     const attempt = startSend("key", runKey);

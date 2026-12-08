@@ -31,22 +31,54 @@ export type GlobalAssistantDictation =
 interface Registration {
   voiceId: string;
   resolve: () => GlobalAssistantDictation;
+  /**
+   * Whether it can still take words: it holds the input, isn't asking for a
+   * secret, and its run hasn't ended. A stream still opening counts, so a
+   * dictation goes on through a remount.
+   */
+  holdsInput: () => boolean;
 }
 
 // Several can be mounted while one hands over to the next; the latest is the one on screen.
 const registrations: Registration[] = [];
+const listeners = new Set<() => void>();
+
+function changed(): void {
+  for (const listener of listeners) listener();
+}
 
 /** A mounted global composer says whether it can take dictation now, and why not. */
 export function registerGlobalAssistantDictation(
   voiceId: string,
-  resolve: () => GlobalAssistantDictation
+  resolve: () => GlobalAssistantDictation,
+  holdsInput: () => boolean
 ): () => void {
-  const registration = { voiceId, resolve };
+  const registration = { voiceId, resolve, holdsInput };
   registrations.push(registration);
+  changed();
   return () => {
     const index = registrations.indexOf(registration);
     if (index >= 0) registrations.splice(index, 1);
+    changed();
   };
+}
+
+/** A mounted composer's `holdsInput` answer may have changed. */
+export function noteGlobalAssistantDictationChanged(): void {
+  changed();
+}
+
+/** Told of every mount, unmount and change of a global composer. */
+export function subscribeGlobalAssistantDictation(listener: () => void): () => void {
+  listeners.add(listener);
+  return () => {
+    listeners.delete(listener);
+  };
+}
+
+/** Whether a mounted global composer under `voiceId` can still take words. */
+export function globalAssistantHoldsInput(voiceId: string): boolean {
+  return registrations.some((r) => r.voiceId === voiceId && r.holdsInput());
 }
 
 /** The mounted global composer: the one `voiceId` names, or the latest. Null with none mounted. */
