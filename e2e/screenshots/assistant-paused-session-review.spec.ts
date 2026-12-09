@@ -597,6 +597,11 @@ async function capture(failures: string[]): Promise<void> {
       );
       if (!ringed)
         throw new Error("the fresh-start choice lost its keyboard focus before the capture");
+      const outline = await panel
+        .locator(RESTART_PAUSED)
+        .first()
+        .evaluate((el) => getComputedStyle(el).outlineStyle);
+      if (outline === "none") throw new Error("the focused fresh-start choice draws no ring");
       await panel.screenshot({
         path: outFile("paused-focus", theme),
         type: "png",
@@ -611,17 +616,17 @@ async function capture(failures: string[]): Promise<void> {
       const handle = page.locator(ASSISTANT_PANEL).locator(RESIZE).first();
       if ((await handle.count()) === 0) throw new Error("the panel has no resize handle");
       const before = (await page.locator(ASSISTANT_PANEL).boundingBox())?.width ?? 0;
-      await handle.focus();
-      await page.keyboard.press("Home");
-      const min = Number(await handle.getAttribute("aria-valuemin"));
-      await expect
-        .poll(async () => Number(await handle.getAttribute("aria-valuenow")), {
-          timeout: 5000,
-          message: "the panel never reached its minimum width",
-        })
-        .toBe(min);
-      await settle(page, 400);
       try {
+        await handle.focus();
+        await page.keyboard.press("Home");
+        const min = Number(await handle.getAttribute("aria-valuemin"));
+        await expect
+          .poll(async () => Number(await handle.getAttribute("aria-valuenow")), {
+            timeout: 5000,
+            message: "the panel never reached its minimum width",
+          })
+          .toBe(min);
+        await settle(page, 400);
         const after = (await page.locator(ASSISTANT_PANEL).boundingBox())?.width ?? 0;
         console.log(`[assistant-paused] panel ${Math.round(before)}px -> ${Math.round(after)}px`);
         if (!(after < before)) throw new Error(`the panel never narrowed (${before} -> ${after})`);

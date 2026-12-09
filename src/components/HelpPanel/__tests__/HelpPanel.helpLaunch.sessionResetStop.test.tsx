@@ -1244,6 +1244,18 @@ describe("HelpPanel — restarting a paused lane (#14981)", () => {
     expect(getByTestId("dialog-description").textContent).toContain(expected);
   });
 
+  it("reads a bare-row answer from an older host as unchecked, not as missing", async () => {
+    setupPausedLane();
+    mockListPastSessions.mockResolvedValue([]);
+
+    const { getByTestId, getByText } = await renderPaused();
+    await flushLaunch();
+    expect(getByText("Paused conversation")).toBeTruthy();
+    fireEvent.click(getByTestId("help-restart-paused-conversation"));
+
+    expect(getByTestId("dialog-description").textContent).toContain("couldn't check");
+  });
+
   function listClaudeSession(sessionId = "abc-123", updatedAt = Date.now() - 2 * 60 * 60 * 1000) {
     mockListPastSessions.mockResolvedValue({
       sessions: [
@@ -1254,27 +1266,6 @@ describe("HelpPanel — restarting a paused lane (#14981)", () => {
     });
     return updatedAt;
   }
-
-  it("asks instead when main no longer holds the pause this screen showed", async () => {
-    setupPausedLane();
-    listClaudeSession();
-    const newSession = vi.spyOn(acquireHelpSessionController(0), "newSession");
-
-    const { getByTestId } = await renderPaused();
-    await flushLaunch();
-    // Another view resumed the lane and a different conversation is paused there now.
-    mockPeekPendingHibernation.mockResolvedValue({
-      agentId: "claude",
-      agentSessionId: "other-456",
-      cwd: "/help",
-      panelWasOpen: false,
-    });
-    fireEvent.click(getByTestId("help-restart-paused-conversation"));
-    await flushLaunch();
-
-    expect(getByTestId("dialog-title").textContent).toBe("Start a new conversation?");
-    expect(newSession).not.toHaveBeenCalled();
-  });
 
   it("never skips the confirm for a lane still running, even with its conversation listed", async () => {
     mockPeekPendingHibernation.mockResolvedValue({

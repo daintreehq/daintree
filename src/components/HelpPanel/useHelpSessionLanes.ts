@@ -651,31 +651,7 @@ export function useHelpSessionLanes({
         // pick away there, so starting over loses nothing and doesn't ask. One still
         // running stops, and one nobody saw listed may have nowhere to come back from.
         if (startNew?.pastSessions === "kept" && !pausedLane.live) {
-          // Main may have moved on since this view's peek (another view resumed the
-          // lane): act unasked only on the same stopped conversation, else ask.
-          const expected = pausedLane;
-          const askInstead = () =>
-            setPendingRestart({ slot, paused: expected, startsNew: true, pastSessions: null });
-          const peek = window.electron.help.peekPendingHibernation?.(expected.workspaceId, slot);
-          if (!peek) {
-            askInstead();
-            return;
-          }
-          peek.then(
-            (current) => {
-              if (
-                current &&
-                current.live !== true &&
-                current.agentId === expected.agentId &&
-                current.agentSessionId === expected.agentSessionId
-              ) {
-                restartSlotNow(slot, expected);
-              } else {
-                askInstead();
-              }
-            },
-            () => askInstead()
-          );
+          restartSlotNow(slot, pausedLane);
           return;
         }
         setPendingRestart({
