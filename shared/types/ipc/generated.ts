@@ -2775,7 +2775,7 @@ export interface GeneratedIpcInvokeMap {
     result: boolean;
   };
   "help:take-pending-hibernation": {
-    args: [projectId: string, rawSlot?: number | undefined];
+    args: [projectId: string, rawSlot?: number | undefined, rawForToken?: string | undefined];
     result: { agentId: string; agentSessionId: string; cwd: string; claimId: string } | null;
   };
   "help:unmark-terminal": {

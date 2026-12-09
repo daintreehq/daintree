@@ -677,7 +677,8 @@ async function handleGetStarterPrompts(
 async function handleTakePendingHibernation(
   ctx: import("../types.js").IpcContext,
   projectId: string,
-  rawSlot?: number
+  rawSlot?: number,
+  rawForToken?: string
 ): Promise<{
   agentId: string;
   agentSessionId: string;
@@ -706,7 +707,10 @@ async function handleTakePendingHibernation(
   // binds the resulting claim to this view so no other can release it (#11477).
   // With lanes the claim is keyed by (slot, claimId, owner), so one view
   // holding claims on several lanes keeps them independent.
-  return helpSessionService.takePendingHibernation(projectId, slot, ctx.webContentsId);
+  // A take for a launch the view already provisioned names its token, tying
+  // the claim to that launch (#14981); main checks the launch is this view's.
+  const forToken = typeof rawForToken === "string" && rawForToken ? rawForToken : undefined;
+  return helpSessionService.takePendingHibernation(projectId, slot, ctx.webContentsId, forToken);
 }
 
 async function handleRestorePendingHibernation(

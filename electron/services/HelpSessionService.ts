@@ -147,9 +147,6 @@ function runCheckpointKeyFor(projectId: string): string {
 // renderer-crash backstop, so the coarse timing is intentional.
 const ORPHAN_SESSION_MAX_AGE_MS = 30 * 60 * 1000;
 const ORPHAN_SESSION_SWEEP_INTERVAL_MS = 5 * 60 * 1000;
-// How recently a view's unspawned launch was provisioned for a claim the view
-// takes to count as that launch's: the renderer's 90s launch watchdog (#14981).
-const CLAIM_LINK_WINDOW_MS = 90_000;
 // Project metadata is informational, so a git call that hangs must not hold
 // the assistant launch hostage — past this bound the block is written without
 // the facts the reader would have supplied.
@@ -1864,6 +1861,9 @@ export class HelpSessionService {
   ): Promise<void> {
     const record = this.sessionsById.get(sessionId);
     if (!record || record.revoked) return;
+    // An ended launch spends no claim, and its view's own release may never
+    // come (it lost the drive lease, #14981).
+    this.releaseLaunchClaim(record);
     // Before the capture await: the lane stops being reachable now, while the
     // bearer stays valid for the agent flushing its transcript.
     if (!record.ending) {
@@ -2149,7 +2149,8 @@ export class HelpSessionService {
   async takePendingHibernation(
     projectId: string,
     slot: number,
-    ownerWebContentsId?: number
+    ownerWebContentsId?: number,
+    forToken?: string
   ): Promise<{
     agentId: string;
     agentSessionId: string;
@@ -2171,29 +2172,31 @@ export class HelpSessionService {
     const owner = ownerWebContentsId ?? null;
     const held = this.claimsBySlotKey.get(slotKey);
     if (held && held.ownerWebContentsId !== owner) return null;
+    // Taken for a launch the view already provisioned (#14981): tied to that
+    // launch, so main lets the claim go with it, and refused when that launch
+    // has ended, since no one would then spend or release it.
+    let forLaunch: HelpSessionRecord | undefined;
+    if (forToken !== undefined) {
+      forLaunch = this.sessionsByToken.get(forToken);
+      if (
+        !forLaunch ||
+        forLaunch.revoked ||
+        forLaunch.ending ||
+        forLaunch.projectId !== projectId ||
+        forLaunch.slot !== slot ||
+        forLaunch.projectViewWebContentsId !== owner ||
+        this.terminalBySessionId.has(forLaunch.sessionId)
+      ) {
+        return null;
+      }
+    }
     // #10048: invalidate the in-flight capture owner so the post-gracefulKill
     // finalize block can't overwrite the entry the renderer just claimed with
     // the already-killed agent's resume ID. Mirrors displacePriorSessions.
     this.pendingCapturesBySlotKey.delete(slotKey);
     const claimId = randomUUID();
     this.claimsBySlotKey.set(slotKey, { claimId, ownerWebContentsId: owner });
-    // Taken for the view's launch already provisioned in the lane, which
-    // spawns on it: tied to that launch, so main can let it go with it. Only a
-    // launch still inside the renderer's own watchdog: an older one is an
-    // orphan, and a cold restore takes before it provisions, so this claim
-    // isn't the orphan's to lose (the provision ties it to its own launch).
-    for (const record of this.sessionsById.values()) {
-      if (
-        !record.revoked &&
-        record.projectId === projectId &&
-        record.slot === slot &&
-        record.projectViewWebContentsId === owner &&
-        !this.terminalBySessionId.has(record.sessionId) &&
-        Date.now() - record.createdAt <= CLAIM_LINK_WINDOW_MS
-      ) {
-        record.heldClaimId = claimId;
-      }
-    }
+    if (forLaunch) forLaunch.heldClaimId = claimId;
     return {
       agentId: entry.agentId,
       agentSessionId: entry.agentSessionId,
@@ -2985,8 +2988,8 @@ export class HelpSessionService {
    * Lets go of the lane claim a never-spawned launch held, when main ends that
    * launch itself: the view's own release needs the drive lease it may have
    * lost (#14981), and a claim left behind would refuse every later resume of
-   * the lane until that view closed. Only that launch's own claim: a later one
-   * the same view took for another attempt stays.
+   * the lane until that view closed. Only that launch's own claim, matched by
+   * id: a later one the same view took for another attempt stays.
    */
   private releaseLaunchClaim(record: HelpSessionRecord): void {
     if (record.heldClaimId === undefined) return;
@@ -3374,12 +3377,9 @@ export class HelpSessionService {
     );
     for (const prior of priors) {
       prior.revoked = true;
-      // A launch displaced before it spawned leaves no claim behind (#14981).
-      // The claim a resuming provision brought is the new launch's, never the
-      // displaced one's.
-      if (!this.terminalBySessionId.has(prior.sessionId) && prior.heldClaimId !== keepClaimId) {
-        this.releaseLaunchClaim(prior);
-      }
+      // A displaced launch leaves no claim behind (#14981), except the one a
+      // resuming provision brought, which is the new launch's.
+      if (prior.heldClaimId !== keepClaimId) this.releaseLaunchClaim(prior);
       this.sessionsByToken.delete(prior.token);
       this.dropSessionRecord(prior);
       // #9639: if this displaced session owns an in-flight capture, release

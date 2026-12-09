@@ -1956,7 +1956,11 @@ export class HelpSessionController {
         // only re-claim what this launch already holds. A picked conversation
         // (`resumeTarget`) replaces the lane's pointer instead of resuming it.
         if (!options.resumeOnly && !options.resumeTarget) {
-          const seeded = await this._hibernationManager.seedFromMain(launchProject.id, gen);
+          const seeded = await this._hibernationManager.seedFromMain(
+            launchProject.id,
+            gen,
+            session.token
+          );
           claimedFromMain = seeded.status === "seeded";
           // "released" already handed it back inside seedFromMain (it saw the
           // stale gen first); only a live seed leaves this launch owning it.
