@@ -572,9 +572,6 @@ const DIGEST_AGENT_DIR_KEY = new RegExp(`^[0-9a-f]{${PROJECT_HASH_LEN}}$`);
  */
 const PER_LANE_DIR_AGENT_IDS: ReadonlySet<string> = new Set(["antigravity"]);
 
-/** How long past provisioning a never-spawned launch counts as stranded. */
-const STRANDED_LAUNCH_MS = 120_000;
-
 /**
  * What qualifies an agent's session directory: null for Claude, which keeps
  * the bare project hash (see `shared/config/assistantSlots.ts`); the id itself
@@ -1425,9 +1422,7 @@ export class HelpSessionService {
     // and the provision below.
     if (input.vacantOnly) {
       const occupant = this.laneOccupant(input.projectId, slot);
-      if (occupant && this.isStrandedLaunch(occupant)) {
-        this.endLaunchFromMain(occupant);
-      } else if (occupant) {
+      if (occupant) {
         throw new HelpSessionError(
           "LANE_OCCUPIED",
           `Assistant ${slot + 1} of this project is already in use; it was left running.`
@@ -2960,26 +2955,22 @@ export class HelpSessionService {
 
   /** The unrevoked session in the lane, running or still provisioned. */
   /**
-   * A view's launch that provisioned and never spawned, long past the
-   * renderer's own launch watchdog (90s), which revokes its session when it
-   * can. Still here, its view couldn't: it lost control of the project to
-   * another client, whose lease its revoke and claim release now need (#14981),
-   * or it is frozen. Its spawn would be refused on either count, so it holds
-   * the lane for nobody.
+   * Lets go of the lane claim a never-spawned launch's view took for it, when
+   * main ends that launch itself: the view's own release needs the drive lease
+   * it may have lost (#14981), and a claim left behind would refuse every
+   * later resume of the lane until that view closed.
    */
-  private isStrandedLaunch(record: HelpSessionRecord): boolean {
-    if (record.startedBy || record.outlivesView) return false;
-    if (this.terminalBySessionId.has(record.sessionId)) return false;
-    return Date.now() - record.createdAt > STRANDED_LAUNCH_MS;
-  }
-
-  /** Ends a view's launch from main: its session, and the claim its view took. */
-  private endLaunchFromMain(record: HelpSessionRecord): void {
+  private releaseViewClaim(record: HelpSessionRecord): void {
     const slotKey = assistantSlotKey(record.projectId, record.slot);
     const claim = this.claimsBySlotKey.get(slotKey);
     if (claim && claim.ownerWebContentsId === record.projectViewWebContentsId) {
       this.claimsBySlotKey.delete(slotKey);
     }
+  }
+
+  /** Ends a view's launch from main: its session, and the claim its view took. */
+  private endLaunchFromMain(record: HelpSessionRecord): void {
+    this.releaseViewClaim(record);
     void this.revokeSession(record.sessionId).catch((err: unknown) => {
       console.warn("[HelpSessionService] Ending a launch from main failed:", err);
     });
@@ -3774,7 +3765,12 @@ export class HelpSessionService {
         !this.terminalBySessionId.has(record.sessionId) &&
         record.createdAt <= cutoff
     );
-    await Promise.all(orphans.map((record) => this.revokeSession(record.sessionId)));
+    await Promise.all(
+      orphans.map((record) => {
+        this.releaseViewClaim(record);
+        return this.revokeSession(record.sessionId);
+      })
+    );
   }
 
   dispose(): void {

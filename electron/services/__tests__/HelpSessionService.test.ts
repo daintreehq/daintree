@@ -4187,7 +4187,7 @@ describe("HelpSessionService", () => {
           expect(service.validateToken(inFlight.token)).toBeTruthy();
         });
 
-        it("ends a launch stranded past the renderer's watchdog, and its view's claim, instead of refusing", async () => {
+        it("lets the sweep that reaps a launch stranded unspawned free the claim its view took", async () => {
           const x = await launchLane("term-x", "claude-conv-x");
           await service.revokeSession(x.sessionId);
           // Another window provisioned and took the lane's claim, then lost
@@ -4195,17 +4195,12 @@ describe("HelpSessionService", () => {
           const stranded = await service.provisionSession(provisionInput());
           if (!stranded) throw new Error("expected provision");
           await expect(service.takePendingHibernation("proj-1", 0, 42)).resolves.toBeTruthy();
-          const now = Date.now();
-          vi.spyOn(Date, "now").mockReturnValue(now + 121_000);
-          try {
-            await expect(startOver()).resolves.toBeTruthy();
-          } finally {
-            vi.mocked(Date.now).mockRestore();
-          }
+          // Until it is reaped it still holds the lane.
+          await expect(startOver()).rejects.toMatchObject({ code: "LANE_OCCUPIED" });
 
-          await vi.waitFor(() => {
-            expect(service.validateToken(stranded.token)).toBe(false);
-          });
+          await service.sweepOrphanSessions(0);
+
+          expect(service.validateToken(stranded.token)).toBe(false);
           await expect(service.takePendingHibernation("proj-1", 0, 99)).resolves.toMatchObject({
             agentSessionId: "claude-conv-x",
           });
