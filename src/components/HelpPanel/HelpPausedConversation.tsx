@@ -53,8 +53,9 @@ function usePausedConversationSummary(conversation: PausedConversation): Lookup 
           setLookup({ key, status: "unknown" });
           return;
         }
+        // A host on an older build sends bare rows, which can't say whether they're all of them.
         const listing: HelpPastSessionsListing = Array.isArray(answer)
-          ? { sessions: answer, unreadable: [], truncated: false }
+          ? { sessions: answer, unreadable: [], truncated: true }
           : answer;
         const session = listing.sessions.find(
           (s) => s.sessionId === agentSessionId && s.agentId === agentId

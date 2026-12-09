@@ -1213,8 +1213,10 @@ describe("HelpPanel — restarting a paused lane (#14981)", () => {
     setupPausedLane();
     mockListPastSessions.mockRejectedValue(new Error("store unreadable"));
 
-    const { getByTestId } = await renderPaused();
+    const { getByTestId, getByText } = await renderPaused();
     await flushLaunch();
+    // Settled, not still looking: the fallback title only renders once the lookup answers.
+    expect(getByText("Paused conversation")).toBeTruthy();
     fireEvent.click(getByTestId("help-restart-paused-conversation"));
 
     expect(getByTestId("dialog-description").textContent).toBe(
@@ -1222,29 +1224,97 @@ describe("HelpPanel — restarting a paused lane (#14981)", () => {
     );
   });
 
-  it("names the conversation and starts over at once when past sessions hold it", async () => {
+  it.each([
+    ["truncated", { truncated: true, unreadable: [] }, "couldn't check"],
+    ["unreadable for this agent", { truncated: false, unreadable: ["claude"] }, "couldn't check"],
+    [
+      "unreadable only for another agent",
+      { truncated: false, unreadable: ["codex"] },
+      "wasn't found",
+    ],
+  ])("reads a listing that is %s as the dialog says", async (_label, listing, expected) => {
     setupPausedLane();
+    mockListPastSessions.mockResolvedValue({ sessions: [], ...listing });
+
+    const { getByTestId, getByText } = await renderPaused();
+    await flushLaunch();
+    expect(getByText("Paused conversation")).toBeTruthy();
+    fireEvent.click(getByTestId("help-restart-paused-conversation"));
+
+    expect(getByTestId("dialog-description").textContent).toContain(expected);
+  });
+
+  function listClaudeSession(sessionId = "abc-123", updatedAt = Date.now() - 2 * 60 * 60 * 1000) {
     mockListPastSessions.mockResolvedValue({
       sessions: [
-        {
-          agentId: "claude",
-          sessionId: "abc-123",
-          title: "Set up a recipe for new worktrees",
-          updatedAt: Date.now() - 2 * 60 * 60 * 1000,
-        },
+        { agentId: "claude", sessionId, title: "Set up a recipe for new worktrees", updatedAt },
       ],
       unreadable: [],
       truncated: false,
     });
+    return updatedAt;
+  }
+
+  it("asks instead when main no longer holds the pause this screen showed", async () => {
+    setupPausedLane();
+    listClaudeSession();
     const newSession = vi.spyOn(acquireHelpSessionController(0), "newSession");
 
-    const { getByTestId, getByText, queryByTestId } = await renderPaused();
+    const { getByTestId } = await renderPaused();
+    await flushLaunch();
+    // Another view resumed the lane and a different conversation is paused there now.
+    mockPeekPendingHibernation.mockResolvedValue({
+      agentId: "claude",
+      agentSessionId: "other-456",
+      cwd: "/help",
+      panelWasOpen: false,
+    });
+    fireEvent.click(getByTestId("help-restart-paused-conversation"));
+    await flushLaunch();
+
+    expect(getByTestId("dialog-title").textContent).toBe("Start a new conversation?");
+    expect(newSession).not.toHaveBeenCalled();
+  });
+
+  it("never skips the confirm for a lane still running, even with its conversation listed", async () => {
+    mockPeekPendingHibernation.mockResolvedValue({
+      agentId: "claude",
+      agentSessionId: "abc-123",
+      cwd: "/help",
+      panelWasOpen: false,
+      live: true,
+    });
+    helpPanelState.autoLaunchEnabled = false;
+    projectStoreState.currentProject = { id: "proj-1", path: "/repo" };
+    listClaudeSession();
+    const newSession = vi.spyOn(acquireHelpSessionController(0), "newSession");
+
+    const { getByTestId, queryByText } = await renderPaused();
+    await flushLaunch();
+    expect(queryByText("This conversation stays in past sessions")).toBeNull();
+    fireEvent.click(getByTestId("help-restart-paused-conversation"));
+    await flushLaunch();
+
+    expectStaysInPastSessions(getByTestId("dialog-description").textContent);
+    expect(newSession).not.toHaveBeenCalled();
+  });
+
+  it("names the conversation and starts over at once when past sessions hold it", async () => {
+    setupPausedLane();
+    const updatedAt = listClaudeSession();
+    const newSession = vi.spyOn(acquireHelpSessionController(0), "newSession");
+
+    const { container, getByTestId, getByText, queryByTestId } = await renderPaused();
     await flushLaunch();
 
     expect(getByText("Set up a recipe for new worktrees")).toBeTruthy();
+    expect(container.querySelector("time")?.getAttribute("datetime")).toBe(
+      new Date(updatedAt).toISOString()
+    );
     expect(getByText("This conversation stays in past sessions")).toBeTruthy();
     expect(getByTestId("help-resume-assistant").textContent).toContain("Resume conversation");
     fireEvent.click(getByTestId("help-restart-paused-conversation"));
+    await flushLaunch();
 
     expect(queryByTestId("confirm-dialog")).toBeNull();
     expect(newSession).toHaveBeenCalledExactlyOnceWith("claude");

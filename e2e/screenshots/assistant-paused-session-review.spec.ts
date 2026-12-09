@@ -186,6 +186,16 @@ async function applyTheme(page: Page, theme: string): Promise<void> {
 }
 
 /** The control a state is defined by, visible inside the panel. */
+const KEPT_NOTE = "This conversation stays in past sessions";
+
+/** The frame shows the seeded conversation by name, not the loading or fallback state. */
+async function expectNamedPause(page: Page): Promise<void> {
+  const panel = page.locator(ASSISTANT_PANEL);
+  await panel.getByText(TITLE, { exact: true }).waitFor({ timeout: T_LONG });
+  await panel.getByText(KEPT_NOTE, { exact: true }).waitFor({ timeout: T_LONG });
+  await panel.locator("time").first().waitFor({ timeout: T_LONG });
+}
+
 async function expectInPanel(page: Page, selector: string): Promise<Locator> {
   const target = page.locator(ASSISTANT_PANEL).locator(selector);
   await target.first().waitFor({ state: "visible", timeout: T_LONG });
@@ -516,6 +526,10 @@ async function capture(failures: string[]): Promise<void> {
       await openPaused(page);
       const row = await pastSessionFor(page, project.id, sessionId);
       if (row) throw new Error(`the paused conversation has a past-session row: ${row.title}`);
+      const panel = page.locator(ASSISTANT_PANEL);
+      await panel.getByText("Paused conversation", { exact: true }).waitFor({ timeout: T_LONG });
+      if ((await panel.getByText(KEPT_NOTE).count()) > 0)
+        throw new Error("the untitled pause promises it stays in past sessions");
       await snapPanel(page, "paused-untitled", theme, RESUME);
     });
 
@@ -524,8 +538,9 @@ async function capture(failures: string[]): Promise<void> {
     await shoot(failures, "paused-untitled-confirm", theme, async () => {
       await openPaused(page);
       await page.locator(ASSISTANT_PANEL).locator(RESTART_PAUSED).first().click();
-      const dialog = page.locator(DIALOG).last();
+      const dialog = page.locator(DIALOG).filter({ hasText: "Start a new conversation?" }).last();
       await dialog.waitFor({ state: "visible", timeout: 5000 });
+      await dialog.getByText("wasn't found in past sessions").waitFor({ timeout: 5000 });
       await parkPointer(page);
       await settle(page, 500);
       if (!(await dialog.isVisible())) throw new Error("dialog closed before the capture");
@@ -555,6 +570,7 @@ async function capture(failures: string[]): Promise<void> {
 
     await shoot(failures, "paused", theme, async () => {
       await openPaused(page);
+      await expectNamedPause(page);
       await snapPanel(page, "paused", theme, RESUME);
     });
 
@@ -575,6 +591,12 @@ async function capture(failures: string[]): Promise<void> {
       await parkPointer(page);
       await settle(page, 500);
       await expectInPanel(page, RESUME);
+      const ringed = await page.evaluate(
+        (sel) => document.activeElement?.matches(`${sel}:focus-visible`) ?? false,
+        RESTART_PAUSED
+      );
+      if (!ringed)
+        throw new Error("the fresh-start choice lost its keyboard focus before the capture");
       await panel.screenshot({
         path: outFile("paused-focus", theme),
         type: "png",
@@ -587,11 +609,7 @@ async function capture(failures: string[]): Promise<void> {
     await shoot(failures, "paused-narrow", theme, async () => {
       await openPaused(page);
       const handle = page.locator(ASSISTANT_PANEL).locator(RESIZE).first();
-      if ((await handle.count()) === 0) {
-        console.log("[assistant-paused] no resize handle; paused-narrow skipped");
-        skipped.add(`paused-narrow--${theme}.png`);
-        return;
-      }
+      if ((await handle.count()) === 0) throw new Error("the panel has no resize handle");
       const before = (await page.locator(ASSISTANT_PANEL).boundingBox())?.width ?? 0;
       await handle.focus();
       await page.keyboard.press("Home");
@@ -603,20 +621,25 @@ async function capture(failures: string[]): Promise<void> {
         })
         .toBe(min);
       await settle(page, 400);
-      const after = (await page.locator(ASSISTANT_PANEL).boundingBox())?.width ?? 0;
-      console.log(`[assistant-paused] panel ${Math.round(before)}px -> ${Math.round(after)}px`);
-      await snapPanel(page, "paused-narrow", theme, RESUME);
-      // Back to the default width (Enter resets) for anything captured after.
-      await handle.focus();
-      await page.keyboard.press("Enter");
-      await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
-      await settle(page, 300);
+      try {
+        const after = (await page.locator(ASSISTANT_PANEL).boundingBox())?.width ?? 0;
+        console.log(`[assistant-paused] panel ${Math.round(before)}px -> ${Math.round(after)}px`);
+        if (!(after < before)) throw new Error(`the panel never narrowed (${before} -> ${after})`);
+        await snapPanel(page, "paused-narrow", theme, RESUME);
+      } finally {
+        // Back to the default width (Enter resets) for anything captured after.
+        await handle.focus();
+        await page.keyboard.press("Enter");
+        await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+        await settle(page, 300);
+      }
     });
 
     for (const other of THEMES.filter((t) => t !== DEFAULT_THEME)) {
       await shoot(failures, "paused", other, async () => {
         await applyTheme(page, other);
         await openPaused(page);
+        await expectNamedPause(page);
         await snapPanel(page, "paused", other, RESUME);
       });
     }
