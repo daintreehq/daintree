@@ -1935,12 +1935,6 @@ export class HelpSessionController {
       if (!reservedId) {
         this._pendingSessionId = session.sessionId;
       }
-      // Main has checked a fresh start against the pause it replaces, and its
-      // dispatch moves the lane's pointer on to the new conversation: a Retry
-      // after a refused spawn must not ask for the old one again (#14981).
-      if (this._lastVacantFresh !== null && options.vacantOnly && options.expectKept) {
-        this._lastExpectKept = undefined;
-      }
       this._patch({ phase: "launching" });
       // The session dir owns the agent's .mcp.json / settings.
       const cwd = session.sessionPath;

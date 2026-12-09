@@ -890,44 +890,6 @@ describe("HelpSessionController — a fresh start over a kept conversation (#164
     ctrl.stop();
   });
 
-  it("retries a fresh start whose spawn failed without the pause it already replaced", async () => {
-    vi.mocked(window.electron.help.provisionSession).mockResolvedValue({
-      sessionId: "sess-fresh",
-      sessionPath: "/sessions/fresh",
-      token: "tok-fresh",
-      tier: "core",
-      mcpUrl: null,
-      windowId: 1,
-    } as never);
-    const { actionService } = await import("@/services/ActionService");
-    vi.mocked(actionService.dispatch).mockResolvedValueOnce({
-      ok: false,
-      error: { code: "EXECUTION_ERROR", message: "spawn refused" },
-    } as never);
-    const ctrl = new HelpSessionController();
-    syncWorkspaceInputs(ctrl, { id: "proj-1", path: "/repo" }, { terminalId: null });
-
-    ctrl.launch(freshLaunch());
-    await vi.waitFor(() => {
-      expect(ctrl.getSnapshot().launchError).toMatchObject({ kind: "spawn-failed" });
-    });
-    expect(window.electron.help.provisionSession).toHaveBeenCalledWith(
-      expect.objectContaining({ vacantOnly: true, expectKept })
-    );
-
-    // Main checked it, and its dispatch moved the lane on: naming the old
-    // conversation again would only be refused.
-    helpPanelState.terminalId = null;
-    ctrl.retryLaunch("claude");
-    await vi.waitFor(() => {
-      expect(window.electron.help.provisionSession).toHaveBeenCalledTimes(2);
-    });
-    const retried = vi.mocked(window.electron.help.provisionSession).mock.calls[1]?.[0];
-    expect(retried).toMatchObject({ vacantOnly: true });
-    expect(retried).not.toHaveProperty("expectKept");
-    ctrl.stop();
-  });
-
   it("retries a vacant-only resume as vacant-only, so Retry can't displace another window's run", async () => {
     const ctrl = new HelpSessionController();
     syncWorkspaceInputs(ctrl, { id: "proj-1", path: "/repo" }, { terminalId: null });

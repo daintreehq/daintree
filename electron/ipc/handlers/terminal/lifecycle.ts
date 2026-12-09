@@ -1483,9 +1483,10 @@ export function registerTerminalLifecycleHandlers(deps: HandlerDependencies): ()
     })();
 
     try {
-      // A view's assistant launch is judged again here, with no await before
-      // the dispatch below: the view may have lost control of the project, or
-      // an exact resume's lane moved on, while the lookups above ran (#14981).
+      // An assistant launch is judged again here, with no await before the
+      // dispatch below: its session may have ended, its view lost control of
+      // the project, or an exact resume's lane moved on, while the lookups
+      // above ran (#14981).
       // Thrown inside the try so the catch releases the help binding.
       if (isHelpLaunch && helpSessions !== null) {
         const refused = helpSessions.refuseStaleLaunch(

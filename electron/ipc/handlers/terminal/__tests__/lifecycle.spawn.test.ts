@@ -1445,7 +1445,7 @@ describe("terminal spawn handler - cwd fallback (#5139: worktree is now renderer
       expect(spawnArgs.command).not.toContain("--session-id");
     });
 
-    describe("an assistant's exact resume of a paused lane (#14981)", () => {
+    describe("an assistant launch, judged again at dispatch (#14981)", () => {
       const asAssistant = {
         shell: "/usr/bin/nu",
         agentSessionId: SESSION,
@@ -1479,7 +1479,7 @@ describe("terminal spawn handler - cwd fallback (#5139: worktree is now renderer
         expect(mockUnbindTerminal).toHaveBeenCalled();
       });
 
-      it("asks of any other assistant launch only whether its view still drives", async () => {
+      it("asks of any other assistant launch without a conversation to check", async () => {
         await spawnClaude({ ...asAssistant, exactResume: undefined });
 
         expect(mockRefuseStaleLaunch).toHaveBeenCalledWith(

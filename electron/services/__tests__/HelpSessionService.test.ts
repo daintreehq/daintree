@@ -4194,12 +4194,14 @@ describe("HelpSessionService", () => {
             });
           });
 
-          it("lets a launch that names no conversation go on when its session already ended", async () => {
+          it("refuses a launch that names no conversation once its session ended", async () => {
             const fresh = await startOver();
             if (!fresh) throw new Error("expected provision");
             await service.revokeSession(fresh.sessionId);
 
-            expect(service.refuseStaleLaunch(fresh.token, undefined, () => false)).toBeNull();
+            expect(service.refuseStaleLaunch(fresh.token, undefined, driving)).toBe(
+              "session-ended"
+            );
           });
         });
 
@@ -4328,27 +4330,6 @@ describe("HelpSessionService", () => {
             expect(service.validateToken(launch.token)).toBeTruthy();
           });
 
-          it("counts as unspawned once the PTY host refused its spawn, and not while it runs", async () => {
-            const tracked = new Set<string>();
-            service.setPtyClient({
-              kill: mockPtyKill,
-              gracefulKill: mockPtyGracefulKill,
-              hasTerminal: (id: string) => tracked.has(id),
-            });
-            const { launch, drive } = await strandable();
-            service.markTerminalForToken(launch.token, "term-bound");
-            tracked.add("term-bound");
-            drive.drives = false;
-
-            await expect(startOver()).rejects.toMatchObject({ code: "LANE_OCCUPIED" });
-            expect(service.validateToken(launch.token)).toBeTruthy();
-
-            // Refused by the host: the PTY client no longer tracks it.
-            tracked.delete("term-bound");
-            await expect(startOver()).resolves.toBeTruthy();
-            expect(service.validateToken(launch.token)).toBe(false);
-          });
-
           it("keeps the claim it holds from a take that is itself refused", async () => {
             const { launch, drive } = await strandable();
             await service.takePendingHibernation("proj-1", 0, 42, launch.token);
@@ -4363,22 +4344,6 @@ describe("HelpSessionService", () => {
             // can take the lane.
             drive.drives = true;
             await expect(service.takePendingHibernation("proj-1", 0, 77)).resolves.toBeNull();
-          });
-        });
-
-        it("gives up a claim taken ahead of any launch once the view that took it lost control", async () => {
-          const x = await launchLane("term-x", "claude-conv-x");
-          await service.revokeSession(x.sessionId);
-          // A cold restore's take, before it provisions anything.
-          const drive = { drives: true };
-          await expect(
-            service.takePendingHibernation("proj-1", 0, 42, undefined, () => drive.drives)
-          ).resolves.toBeTruthy();
-          await expect(service.takePendingHibernation("proj-1", 0, 99)).resolves.toBeNull();
-
-          drive.drives = false;
-          await expect(service.takePendingHibernation("proj-1", 0, 99)).resolves.toMatchObject({
-            agentSessionId: "claude-conv-x",
           });
         });
 

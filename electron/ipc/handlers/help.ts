@@ -729,13 +729,10 @@ export async function handleTakePendingHibernation(
   // the claim to that launch (#14981); main checks the launch is this view's.
   if (rawForToken !== undefined && (typeof rawForToken !== "string" || !rawForToken)) return null;
   const forToken = rawForToken;
-  return helpSessionService.takePendingHibernation(
-    projectId,
-    slot,
-    ctx.webContentsId,
-    forToken,
-    viewDrivesCheck(projectId, ctx.endpoint)
-  );
+  if (forToken === undefined) {
+    return helpSessionService.takePendingHibernation(projectId, slot, ctx.webContentsId);
+  }
+  return helpSessionService.takePendingHibernation(projectId, slot, ctx.webContentsId, forToken);
 }
 
 async function handleRestorePendingHibernation(

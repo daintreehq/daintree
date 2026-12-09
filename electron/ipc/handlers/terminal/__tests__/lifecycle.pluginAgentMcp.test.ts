@@ -169,6 +169,7 @@ vi.mock("../../../../services/HelpSessionService.js", () => ({
     getPluginLaunchContext: (token: string) => mockPluginLaunchContext(token),
     getAssistantPluginLane: () => null,
     markTerminalForToken: mockMarkTerminalForToken,
+    refuseStaleLaunch: () => null,
     unbindTerminal: vi.fn(),
     isHelpTerminal: (terminalId: string) => mockIsHelpTerminal(terminalId),
   },
