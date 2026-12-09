@@ -4302,17 +4302,20 @@ describe("HelpSessionService", () => {
             expect(service.validateToken(launch.token)).toBeTruthy();
           });
 
-          it("counts as unspawned again once the PTY host refuses its spawn", async () => {
-            const pty = new EventEmitter();
-            service.watchStandingRuns(pty as never);
+          it("keeps the claim it holds from a take that is itself refused", async () => {
             const { launch, drive } = await strandable();
-            service.markTerminalForToken(launch.token, "term-refused");
+            await service.takePendingHibernation("proj-1", 0, 42, launch.token);
             drive.drives = false;
 
-            pty.emit("spawn-result", "term-refused", { success: false, id: "term-refused" });
+            await expect(
+              service.takePendingHibernation("proj-1", 0, 99, "not-a-launch")
+            ).resolves.toBeNull();
 
-            await expect(startOver()).resolves.toBeTruthy();
-            expect(service.validateToken(launch.token)).toBe(false);
+            expect(service.validateToken(launch.token)).toBeTruthy();
+            // Its claim still stands: with its view driving again, no one else
+            // can take the lane.
+            drive.drives = true;
+            await expect(service.takePendingHibernation("proj-1", 0, 77)).resolves.toBeNull();
           });
         });
 

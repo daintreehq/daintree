@@ -2181,16 +2181,6 @@ export class HelpSessionService {
     const entry = this.pendingHibernationStore.get(slotKey);
     if (!entry) return null;
     const owner = ownerWebContentsId ?? null;
-    const held = this.claimsBySlotKey.get(slotKey);
-    if (held && held.ownerWebContentsId !== owner) {
-      // Held for another view's launch that lost control of the project
-      // before it spawned: that view can't spend or release it any more.
-      const holder = [...this.sessionsById.values()].find(
-        (record) => record.heldClaimId === held.claimId && this.lostControlUnspawned(record)
-      );
-      if (!holder) return null;
-      this.endLaunchFromMain(holder);
-    }
     // Taken for a launch the view already provisioned (#14981): tied to that
     // launch, so main lets the claim go with it, and refused when that launch
     // has ended, since no one would then spend or release it.
@@ -2208,6 +2198,16 @@ export class HelpSessionService {
       ) {
         return null;
       }
+    }
+    const held = this.claimsBySlotKey.get(slotKey);
+    if (held && held.ownerWebContentsId !== owner) {
+      // Held for another view's launch that lost control of the project
+      // before it spawned: that view can't spend or release it any more.
+      const holder = [...this.sessionsById.values()].find(
+        (record) => record.heldClaimId === held.claimId && this.lostControlUnspawned(record)
+      );
+      if (!holder) return null;
+      this.endLaunchFromMain(holder);
     }
     // #10048: invalidate the in-flight capture owner so the post-gracefulKill
     // finalize block can't overwrite the entry the renderer just claimed with
@@ -2763,7 +2763,6 @@ export class HelpSessionService {
     ) => {
       if (result.success || result.error?.code === "TERMINAL_ALREADY_LIVE") return;
       this.noteStandingRunEnded(terminalId, { neverRan: true });
-      this.unbindRefusedSpawn(terminalId);
     };
     const onIncarnationLost = (fact: { terminalId: string }) =>
       this.noteStandingRunUnsettled(fact.terminalId);
@@ -3029,20 +3028,6 @@ export class HelpSessionService {
     if (record.revoked || record.ending || record.startedBy || record.outlivesView) return false;
     if (this.terminalBySessionId.has(record.sessionId)) return false;
     return record.viewDrives !== undefined && !record.viewDrives();
-  }
-
-  /**
-   * Lets go of the binding a refused spawn left: its session never ran, so it
-   * counts as unspawned again, for its view to end or, if that view lost
-   * control of the project meanwhile, for main (#14981).
-   */
-  private unbindRefusedSpawn(terminalId: string): void {
-    for (const [sessionId, boundId] of this.terminalBySessionId) {
-      if (boundId !== terminalId) continue;
-      this.terminalBySessionId.delete(sessionId);
-      this.revokeLanePluginGrants(terminalId);
-      return;
-    }
   }
 
   /** Ends a view's launch from main: its session, and the claim its view took. */
