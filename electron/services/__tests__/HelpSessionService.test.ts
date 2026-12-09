@@ -4194,6 +4194,16 @@ describe("HelpSessionService", () => {
             });
           });
 
+          it("still asks whether the view drives before the pointer store is up", async () => {
+            const fresh = await startOver();
+            if (!fresh) throw new Error("expected provision");
+            service.setPendingHibernationStore(null);
+
+            expect(service.refuseStaleLaunch(fresh.token, "claude-conv-x", () => false)).toBe(
+              "driven-elsewhere"
+            );
+          });
+
           it("refuses a launch that names no conversation once its session ended", async () => {
             const fresh = await startOver();
             if (!fresh) throw new Error("expected provision");
@@ -4295,6 +4305,50 @@ describe("HelpSessionService", () => {
             if (!launch) throw new Error("expected provision");
             return { launch, drive };
           }
+
+          it("counts as unspawned again once the PTY host refuses exactly the spawn it sent", async () => {
+            const pty = new EventEmitter();
+            service.watchStandingRuns(pty as never);
+            const { launch, drive } = await strandable();
+            service.markTerminalForToken(launch.token, "term-sent");
+            service.noteLaunchDispatched(launch.token, "term-sent", 5);
+            drive.drives = false;
+
+            // A refusal of some other run under the same id changes nothing.
+            pty.emit("spawn-result", "term-sent", {
+              success: false,
+              id: "term-sent",
+              launchGeneration: 4,
+            });
+            await expect(startOver()).rejects.toMatchObject({ code: "LANE_OCCUPIED" });
+            expect(service.validateToken(launch.token)).toBeTruthy();
+
+            pty.emit("spawn-result", "term-sent", {
+              success: false,
+              id: "term-sent",
+              launchGeneration: 5,
+            });
+            await expect(startOver()).resolves.toBeTruthy();
+            expect(service.validateToken(launch.token)).toBe(false);
+          });
+
+          it("keeps its binding when the host says that terminal already runs", async () => {
+            const pty = new EventEmitter();
+            service.watchStandingRuns(pty as never);
+            const { launch, drive } = await strandable();
+            service.markTerminalForToken(launch.token, "term-live");
+            service.noteLaunchDispatched(launch.token, "term-live", 5);
+            drive.drives = false;
+
+            pty.emit("spawn-result", "term-live", {
+              success: false,
+              id: "term-live",
+              launchGeneration: 5,
+              error: { code: "TERMINAL_ALREADY_LIVE" },
+            });
+
+            await expect(startOver()).rejects.toMatchObject({ code: "LANE_OCCUPIED" });
+          });
 
           it("is ended by a vacant-only start, which then goes ahead", async () => {
             const { launch, drive } = await strandable();

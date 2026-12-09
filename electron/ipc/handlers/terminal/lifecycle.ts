@@ -1134,8 +1134,8 @@ export function registerTerminalLifecycleHandlers(deps: HandlerDependencies): ()
         );
       }
       // A session whose teardown began while its plugin servers were prepared
-      // still binds — its capture needs the PTY — but must not hand them over:
-      // that teardown already revoked whatever its old PTY held.
+      // must not hand them over: that teardown already revoked whatever its old
+      // PTY held. It still binds here, and the check before dispatch refuses it.
       if (pluginsPrepared && helpSessions.getPluginLaunchContext(helpToken) === null) {
         pluginMcpGrantRegistry.revokeTerminal(id);
       }
@@ -1760,6 +1760,9 @@ export function registerTerminalLifecycleHandlers(deps: HandlerDependencies): ()
           ? ({ ...laneLaunch, spawnRefused: true } as const)
           : laneLaunch;
         try {
+          // Sent to the host as this generation: a refusal the host reports
+          // for exactly it ends the binding, not a later run's (#14981).
+          if (!spawnRefused) helpSessions.noteLaunchDispatched(helpToken, id, launchGeneration);
           (options
             ? helpSessions.recordLaneLaunchForToken(helpToken, spawnAgentSessionId, options)
             : helpSessions.recordLaneLaunchForToken(helpToken, spawnAgentSessionId)

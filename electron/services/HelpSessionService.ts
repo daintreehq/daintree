@@ -470,6 +470,12 @@ interface HelpSessionRecord {
   heldClaimId?: string;
   /** Whether its view still drives the project (`ProvisionInput.viewDrives`). */
   viewDrives?: () => boolean;
+  /**
+   * The terminal and launch generation its spawn was sent to the PTY host as,
+   * until that spawn's result: a refusal of exactly that generation retires
+   * the binding (#14981).
+   */
+  dispatchedSpawn?: { terminalId: string; launchGeneration: number };
   /** Who asked for it, when the host started it with no view (#13511). */
   startedBy?: HelpSessionStartedBy;
   /**
@@ -2759,10 +2765,11 @@ export class HelpSessionService {
     // the terminal already runs leaves that run be.
     const onSpawnResult = (
       terminalId: string,
-      result: { success: boolean; error?: { code?: string } }
+      result: { success: boolean; error?: { code?: string }; launchGeneration?: number }
     ) => {
       if (result.success || result.error?.code === "TERMINAL_ALREADY_LIVE") return;
       this.noteStandingRunEnded(terminalId, { neverRan: true });
+      this.retireRefusedSpawn(terminalId, result.launchGeneration);
     };
     const onIncarnationLost = (fact: { terminalId: string }) =>
       this.noteStandingRunUnsettled(fact.terminalId);
@@ -3030,6 +3037,37 @@ export class HelpSessionService {
     return record.viewDrives !== undefined && !record.viewDrives();
   }
 
+  /**
+   * Notes the terminal and launch generation a session's spawn was sent to the
+   * PTY host as (#14981), for `retireRefusedSpawn`.
+   */
+  noteLaunchDispatched(token: string, terminalId: string, launchGeneration: number): void {
+    const record = this.sessionsByToken.get(token);
+    if (!record || this.terminalBySessionId.get(record.sessionId) !== terminalId) return;
+    record.dispatchedSpawn = { terminalId, launchGeneration };
+  }
+
+  /**
+   * Lets go of the binding a spawn the PTY host refused left behind, when the
+   * refusal is for exactly the generation that session's launch was sent as:
+   * it never ran, so it counts as unspawned again, for its view to end or, if
+   * that view lost control of the project meanwhile, for main (#14981). A
+   * refusal of any other run under the same id (an older one, or a restart's)
+   * leaves the binding be.
+   */
+  private retireRefusedSpawn(terminalId: string, launchGeneration: number | undefined): void {
+    if (launchGeneration === undefined) return;
+    for (const record of this.sessionsById.values()) {
+      const sent = record.dispatchedSpawn;
+      if (sent?.terminalId !== terminalId || sent.launchGeneration !== launchGeneration) continue;
+      delete record.dispatchedSpawn;
+      if (this.terminalBySessionId.get(record.sessionId) !== terminalId) return;
+      this.terminalBySessionId.delete(record.sessionId);
+      this.revokeLanePluginGrants(terminalId);
+      return;
+    }
+  }
+
   /** Ends a view's launch from main: its session, and the claim its view took. */
   private endLaunchFromMain(record: HelpSessionRecord): void {
     this.releaseLaunchClaim(record);
@@ -3066,16 +3104,15 @@ export class HelpSessionService {
   ): "session-ended" | "conversation-gone" | "driven-elsewhere" | null {
     const record = this.sessionsByToken.get(token);
     if (!record || record.revoked || record.ending) return "session-ended";
-    const store = this.pendingHibernationStore;
-    if (!store) return null;
     // Main's own launches (the global assistant, its switches, a host start)
     // settle their spawns themselves.
     if (isGlobalAssistantId(record.projectId) || record.switchingTo || record.startedBy) {
       return null;
     }
-    const slotKey = assistantSlotKey(record.projectId, record.slot);
-    const kept = store.get(slotKey);
+    const store = this.pendingHibernationStore;
+    const kept = store ? store.get(assistantSlotKey(record.projectId, record.slot)) : undefined;
     const refusal =
+      store &&
       exactAgentSessionId !== undefined &&
       (kept?.agentId !== record.agentId || kept.agentSessionId !== exactAgentSessionId)
         ? ("conversation-gone" as const)
