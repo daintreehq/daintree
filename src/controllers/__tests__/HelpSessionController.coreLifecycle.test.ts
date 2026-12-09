@@ -992,6 +992,35 @@ describe("HelpSessionController — a fresh start over a kept conversation (#164
     ctrl.stop();
   });
 
+  it("treats a named pause main refused to spawn as not resumed, and gives its claim back", async () => {
+    namedPauseHarness({ agentSessionId: "kept-conv" });
+    // Main found no transcript for it and refused, rather than start a blank one.
+    panelStoreState.panelsById = { "term-resumed": { id: "term-resumed", spawnStatus: "failed" } };
+    const ctrl = new HelpSessionController();
+    syncWorkspaceInputs(ctrl, { id: "proj-1", path: "/repo" }, { terminalId: null });
+
+    ctrl.launch({ agentId: "claude", replaceExisting: true, vacantOnly: true, expectKept });
+    await vi.waitFor(() => {
+      expect(ctrl.getSnapshot().launchError).toMatchObject({ kind: "spawn-failed" });
+    });
+
+    expect(panelStoreState.removePanel).toHaveBeenCalledWith("term-resumed");
+    expect(helpPanelState.setTerminal).not.toHaveBeenCalledWith(
+      0,
+      "term-resumed",
+      expect.anything(),
+      expect.anything()
+    );
+    await vi.waitFor(() => {
+      expect(window.electron.help.restorePendingHibernation).toHaveBeenCalledWith(
+        "proj-1",
+        "claim-1",
+        0
+      );
+    });
+    ctrl.stop();
+  });
+
   it("won't resume a conversation other than the named one, nor a local copy main no longer holds", async () => {
     for (const take of [{ agentSessionId: "newer-conv" }, null]) {
       vi.clearAllMocks();
@@ -1016,23 +1045,40 @@ describe("HelpSessionController — a fresh start over a kept conversation (#164
     }
   });
 
-  it("doesn't auto-start over a named Resume waiting on its Retry", async () => {
+  it("doesn't auto-start over a named Resume while its Retry is on screen", async () => {
     namedPauseHarness(null);
     const ctrl = new HelpSessionController();
-    syncWorkspaceInputs(ctrl, { id: "proj-1", path: "/repo" }, { terminalId: null });
+    // "Start when the panel opens" is on; with two agents and none preferred,
+    // opening the panel started nothing.
+    const autoStart = { terminalId: null, autoLaunchEnabled: true };
+    syncWorkspaceInputs(
+      ctrl,
+      { id: "proj-1", path: "/repo" },
+      { ...autoStart, supportedInstalledAgentIds: ["claude", "codex"] }
+    );
     ctrl.launch({ agentId: "claude", replaceExisting: true, vacantOnly: true, expectKept });
     await vi.waitFor(() => {
       expect(ctrl.getSnapshot().launchError).toMatchObject({ kind: "spawn-failed" });
     });
     expect(window.electron.help.provisionSession).toHaveBeenCalledTimes(1);
 
-    // "Start when the panel opens" on, and the panel closed and opened again.
-    const reopened = { terminalId: null, autoLaunchEnabled: true, preferredAgentId: "claude" };
-    syncWorkspaceInputs(ctrl, { id: "proj-1", path: "/repo" }, { ...reopened, isOpen: false });
-    syncWorkspaceInputs(ctrl, { id: "proj-1", path: "/repo" }, reopened);
+    // With its Retry still on screen, one agent is left installed: auto-start
+    // would now launch it.
+    syncWorkspaceInputs(ctrl, { id: "proj-1", path: "/repo" }, autoStart);
     for (let i = 0; i < 20; i++) await Promise.resolve();
 
     expect(window.electron.help.provisionSession).toHaveBeenCalledTimes(1);
+
+    // Once the Retry is dismissed nothing is held, and the lane auto-starts as usual.
+    ctrl.dismissLaunchError();
+    syncWorkspaceInputs(
+      ctrl,
+      { id: "proj-1", path: "/repo" },
+      { ...autoStart, visibilityEpoch: 1 }
+    );
+    await vi.waitFor(() => {
+      expect(window.electron.help.provisionSession).toHaveBeenCalledTimes(2);
+    });
     ctrl.stop();
   });
 

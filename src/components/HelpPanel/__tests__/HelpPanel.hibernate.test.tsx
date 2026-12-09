@@ -942,6 +942,13 @@ describe("HelpPanel — Resume affordance for eviction-captured sessions", () =>
       agentSessionId: "abc-123",
       cwd: "/tmp/help/proj-1",
     });
+    // A stopped pause resumes only from main's claim on the conversation shown.
+    mockTakePendingHibernation.mockResolvedValue({
+      agentId: "claude",
+      agentSessionId: "abc-123",
+      cwd: "/tmp/help/proj-1",
+      claimId: "claim-1",
+    });
 
     const { findByTestId } = await act(async () => render(<HelpPanel width={380} />));
     const resumeButton = await findByTestId("help-resume-assistant");

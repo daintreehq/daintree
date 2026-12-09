@@ -55,6 +55,33 @@ export interface VersionTooOld {
   requiredVersion: string;
 }
 
+/** Bounds the wait on a resumed spawn; past it the launch goes on as before. */
+const RESUME_SPAWN_WATCH_MS = 30_000;
+
+/** Whether main refused the spawn queued for `panelId`, once it has answered. */
+function spawnRefused(panelId: string): Promise<boolean> {
+  return new Promise((resolve) => {
+    let settled = false;
+    const watch: { unsubscribe?: () => void; timer?: ReturnType<typeof setTimeout> } = {};
+    const settle = (refused: boolean): void => {
+      if (settled) return;
+      settled = true;
+      watch.unsubscribe?.();
+      if (watch.timer !== undefined) clearTimeout(watch.timer);
+      resolve(refused);
+    };
+    const check = (state: ReturnType<typeof usePanelStore.getState>): void => {
+      const panel = state.panelsById[panelId];
+      const status = panel && "spawnStatus" in panel ? panel.spawnStatus : undefined;
+      if (status !== "spawning") settle(status === "failed");
+    };
+    check(usePanelStore.getState());
+    if (settled) return;
+    watch.unsubscribe = usePanelStore.subscribe(check);
+    watch.timer = setTimeout(() => settle(false), RESUME_SPAWN_WATCH_MS);
+  });
+}
+
 /** Outcome of `_spawnResumed`: the panel the exact-id resume spawned into. */
 export interface ResumeSpawnResult {
   panelId: string;
@@ -1407,7 +1434,16 @@ export class HelpSessionController {
     // A picked conversation or agent owns this lane — queued, in flight, or
     // failed and waiting on Retry. A blank session must not take its place.
     if (this._queuedLaunch || this._lastResumeTarget || this._lastPinnedAgentId) return;
-    if (this._lastVacantOnly && !this._lastVacantFresh && this._lastExpectKept) return;
+    // Nor a named Resume whose Retry or version gate is still on screen; once
+    // that's dismissed, answered or gone, the lane auto-starts as usual.
+    if (
+      this._lastVacantOnly &&
+      !this._lastVacantFresh &&
+      this._lastExpectKept &&
+      (this._snapshot.launchError || this._snapshot.assistantVersionTooOld)
+    ) {
+      return;
+    }
     if (typeof document !== "undefined" && document.hidden) return;
     if (!inputs.isOpen) return;
     if (!inputs.isReadyToLaunch) return;
@@ -1520,6 +1556,14 @@ export class HelpSessionController {
       ...(customLaunchFlags.length > 0 && { agentLaunchFlags: customLaunchFlags }),
     });
     if (!newId) return null;
+    // `addPanel` answers once the spawn is queued. A named pause isn't resumed
+    // until main has taken it: a refusal (its transcript is gone) would
+    // otherwise read as the agent exiting, closing the panel without a word and
+    // leaving this window holding the lane's claim.
+    if (exact && (await spawnRefused(newId))) {
+      usePanelStore.getState().removePanel(newId);
+      return null;
+    }
     return { panelId: newId };
   }
 
