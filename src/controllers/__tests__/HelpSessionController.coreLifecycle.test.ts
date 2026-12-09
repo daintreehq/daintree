@@ -143,7 +143,7 @@ vi.mock("@/store", () => {
   const panelStore = (selector?: (s: typeof panelStoreState) => unknown) =>
     selector ? selector(panelStoreState) : panelStoreState;
   panelStore.getState = () => panelStoreState;
-  panelStore.subscribe = (listener: (s: typeof panelStoreState) => void) => {
+  panelStore.subscribe = (listener: (s: unknown) => void) => {
     panelStoreListeners.add(listener);
     return () => panelStoreListeners.delete(listener);
   };
@@ -1073,6 +1073,32 @@ describe("HelpSessionController — a fresh start over a kept conversation (#164
       expect.anything(),
       expect.anything()
     );
+    expect(panelStoreListeners.size).toBe(0);
+    ctrl.stop();
+  });
+
+  it("doesn't wait on the spawn of a named pause superseded before it got there", async () => {
+    namedPauseHarness({ agentSessionId: "kept-conv" }, "spawning");
+    const ctrl = new HelpSessionController();
+    syncWorkspaceInputs(ctrl, { id: "proj-1", path: "/repo" }, { terminalId: null });
+    const queue = panelStoreState.addPanel;
+    // Cancelled while its pane was being queued, before any wait could register.
+    panelStoreState.addPanel = vi.fn(async (...args: unknown[]) => {
+      const id = await queue(...args);
+      ctrl.cancelLaunch();
+      return id;
+    });
+
+    ctrl.launch({ agentId: "claude", replaceExisting: true, vacantOnly: true, expectKept });
+
+    await vi.waitFor(() => {
+      expect(window.electron.help.restorePendingHibernation).toHaveBeenCalledWith(
+        "proj-1",
+        "claim-1",
+        0
+      );
+    });
+    expect(panelStoreState.removePanel).toHaveBeenCalledWith("term-resumed");
     expect(panelStoreListeners.size).toBe(0);
     ctrl.stop();
   });

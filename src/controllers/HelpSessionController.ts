@@ -1519,6 +1519,7 @@ export class HelpSessionController {
     session: HelpSessionRef | null,
     folderPath: string,
     launchProject: HelpProjectRef,
+    gen: number,
     exact = false
   ): Promise<ResumeSpawnResult | null> {
     const customLaunchFlags = withResumeDisplayChoices(
@@ -1575,7 +1576,10 @@ export class HelpSessionController {
       let cancel: (() => void) | null = null;
       const refused = await spawnRefused(newId, (fn) => {
         cancel = fn;
-        this._cancelResumeSpawnWait = fn;
+        // A launch superseded while it got here ends at once, and never takes
+        // the cancel from the launch that replaced it.
+        if (gen === this._launchGen) this._cancelResumeSpawnWait = fn;
+        else fn();
       });
       if (this._cancelResumeSpawnWait === cancel) this._cancelResumeSpawnWait = null;
       if (refused) {
@@ -1993,6 +1997,7 @@ export class HelpSessionController {
             session,
             folderPath,
             launchProject,
+            gen,
             namedPause !== undefined
           );
           if (gen !== this._launchGen) {
