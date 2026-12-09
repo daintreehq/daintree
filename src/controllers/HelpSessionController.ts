@@ -55,13 +55,17 @@ export interface VersionTooOld {
   requiredVersion: string;
 }
 
-/** Bounds the wait on a resumed spawn; past it the launch goes on as before. */
-const RESUME_SPAWN_WATCH_MS = 30_000;
+/**
+ * Bounds the wait on a resumed spawn. Main unanswered past it counts as not
+ * taken, so the launch fails with Retry and gives its claim back rather than
+ * going live on a spawn main may still refuse.
+ */
+const RESUME_SPAWN_WATCH_MS = 60_000;
 
 /**
  * Whether the spawn queued for `panelId` didn't take, once main has answered:
- * refused, or the pane gone before it did. `onCancel` hands the caller a way to
- * end the wait early, which also counts as not taken.
+ * refused, the pane gone before it did, or no answer in time. `onCancel` hands
+ * the caller a way to end the wait early, which also counts as not taken.
  */
 function spawnRefused(panelId: string, onCancel: (cancel: () => void) => void): Promise<boolean> {
   return new Promise((resolve) => {
@@ -83,7 +87,7 @@ function spawnRefused(panelId: string, onCancel: (cancel: () => void) => void): 
     check(usePanelStore.getState());
     if (settled) return;
     watch.unsubscribe = usePanelStore.subscribe(check);
-    watch.timer = setTimeout(() => settle(false), RESUME_SPAWN_WATCH_MS);
+    watch.timer = setTimeout(() => settle(true), RESUME_SPAWN_WATCH_MS);
   });
 }
 

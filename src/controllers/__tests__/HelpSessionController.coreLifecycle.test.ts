@@ -1131,6 +1131,39 @@ describe("HelpSessionController — a fresh start over a kept conversation (#164
     ctrl.stop();
   });
 
+  it("fails a named pause main never answers, with Retry, rather than go live on it", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      namedPauseHarness({ agentSessionId: "kept-conv" }, "spawning");
+      const ctrl = new HelpSessionController();
+      syncWorkspaceInputs(ctrl, { id: "proj-1", path: "/repo" }, { terminalId: null });
+
+      ctrl.launch({ agentId: "claude", replaceExisting: true, vacantOnly: true, expectKept });
+      await vi.waitFor(() => {
+        expect(panelStoreListeners.size).toBe(1);
+      });
+      await vi.advanceTimersByTimeAsync(60_000);
+
+      await vi.waitFor(() => {
+        expect(ctrl.getSnapshot().launchError).toMatchObject({ kind: "spawn-failed" });
+      });
+      expect(window.electron.help.restorePendingHibernation).toHaveBeenCalledWith(
+        "proj-1",
+        "claim-1",
+        0
+      );
+      expect(helpPanelState.setTerminal).not.toHaveBeenCalledWith(
+        0,
+        "term-resumed",
+        expect.anything(),
+        expect.anything()
+      );
+      ctrl.stop();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("won't resume a conversation other than the named one, nor a local copy main no longer holds", async () => {
     for (const take of [{ agentSessionId: "newer-conv" }, null]) {
       vi.clearAllMocks();
