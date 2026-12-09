@@ -936,7 +936,13 @@ describe("HelpPanel — Resume affordance for eviction-captured sessions", () =>
       windowId: 1,
     });
     mockBuildResumeLatestCommand.mockReturnValue("claude resume --last");
-    panelStoreState.addPanel = vi.fn().mockResolvedValue("resumed-term-1");
+    // The resumed pane is in the store with its spawn already taken by main.
+    panelStoreState.addPanel = vi.fn(async () => {
+      panelStoreState.panelsById = {
+        "resumed-term-1": { id: "resumed-term-1", spawnStatus: "ready" },
+      };
+      return "resumed-term-1";
+    });
     mockPeekPendingHibernation.mockResolvedValue({
       agentId: "claude",
       agentSessionId: "abc-123",

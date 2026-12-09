@@ -58,8 +58,12 @@ export interface VersionTooOld {
 /** Bounds the wait on a resumed spawn; past it the launch goes on as before. */
 const RESUME_SPAWN_WATCH_MS = 30_000;
 
-/** Whether main refused the spawn queued for `panelId`, once it has answered. */
-function spawnRefused(panelId: string): Promise<boolean> {
+/**
+ * Whether the spawn queued for `panelId` didn't take, once main has answered:
+ * refused, or the pane gone before it did. `onCancel` hands the caller a way to
+ * end the wait early, which also counts as not taken.
+ */
+function spawnRefused(panelId: string, onCancel: (cancel: () => void) => void): Promise<boolean> {
   return new Promise((resolve) => {
     let settled = false;
     const watch: { unsubscribe?: () => void; timer?: ReturnType<typeof setTimeout> } = {};
@@ -73,8 +77,9 @@ function spawnRefused(panelId: string): Promise<boolean> {
     const check = (state: ReturnType<typeof usePanelStore.getState>): void => {
       const panel = state.panelsById[panelId];
       const status = panel && "spawnStatus" in panel ? panel.spawnStatus : undefined;
-      if (status !== "spawning") settle(status === "failed");
+      if (status !== "spawning") settle(!panel || status === "failed");
     };
+    onCancel(() => settle(true));
     check(usePanelStore.getState());
     if (settled) return;
     watch.unsubscribe = usePanelStore.subscribe(check);
@@ -495,6 +500,9 @@ export class HelpSessionController {
   private _lastVacantOnly = false;
   private _lastVacantAgentId: string | null = null;
   private _lastExpectKept: HelpLaunchOptions["expectKept"] = undefined;
+  // Ends a named Resume's wait on its spawn, so a cancel, stop or stalled
+  // launch hands back its session and claim now rather than once main answers.
+  private _cancelResumeSpawnWait: (() => void) | null = null;
 
   private readonly _versionGate = new HelpVersionGate({
     getSnapshot: () => this._snapshot,
@@ -593,6 +601,7 @@ export class HelpSessionController {
     // teardown happens through user-driven paths (`newSession`,
     // `replaceExisting`) or main-side eviction.
     this._launchGen++;
+    this._cancelResumeSpawnWait?.();
     this._lastInputs = null;
   }
 
@@ -1242,6 +1251,7 @@ export class HelpSessionController {
    */
   cancelLaunch(): void {
     this._launchGen++;
+    this._cancelResumeSpawnWait?.();
     this._isLaunching = false;
     this._clearLaunchWatchdog();
     this._resetPhase();
@@ -1311,6 +1321,7 @@ export class HelpSessionController {
       // Supersede the stranded flow so its in-flight await resolves into a
       // gen-mismatch bail instead of patching stale state back in.
       this._launchGen++;
+      this._cancelResumeSpawnWait?.();
       this._hasAutoLaunched = false;
       this._isLaunching = false;
       // The gen-check above proves we still own `_pendingSessionId`, so a
@@ -1560,9 +1571,17 @@ export class HelpSessionController {
     // until main has taken it: a refusal (its transcript is gone) would
     // otherwise read as the agent exiting, closing the panel without a word and
     // leaving this window holding the lane's claim.
-    if (exact && (await spawnRefused(newId))) {
-      usePanelStore.getState().removePanel(newId);
-      return null;
+    if (exact) {
+      let cancel: (() => void) | null = null;
+      const refused = await spawnRefused(newId, (fn) => {
+        cancel = fn;
+        this._cancelResumeSpawnWait = fn;
+      });
+      if (this._cancelResumeSpawnWait === cancel) this._cancelResumeSpawnWait = null;
+      if (refused) {
+        usePanelStore.getState().removePanel(newId);
+        return null;
+      }
     }
     return { panelId: newId };
   }
