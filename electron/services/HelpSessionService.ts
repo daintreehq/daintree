@@ -1437,12 +1437,7 @@ export class HelpSessionService {
     // and the provision below.
     if (input.vacantOnly) {
       const occupant = this.laneOccupant(input.projectId, slot);
-      if (
-        occupant &&
-        (this.lostControlUnspawned(occupant) ||
-          (input.startedBy === undefined &&
-            this.abandonedUnspawned(occupant, input.projectViewWebContentsId)))
-      ) {
+      if (occupant && this.lostControlUnspawned(occupant)) {
         this.endLaunchFromMain(occupant);
       } else if (occupant) {
         throw new HelpSessionError(
@@ -3031,19 +3026,6 @@ export class HelpSessionService {
     if (record.revoked || record.ending || record.startedBy || record.outlivesView) return false;
     if (this.terminalBySessionId.has(record.sessionId)) return false;
     return record.viewDrives !== undefined && !record.viewDrives();
-  }
-
-  /**
-   * A launch of `viewId`'s own that hasn't spawned, found in the lane that view
-   * is starting again (#14981). A view runs one launch per lane at a time, so
-   * it was abandoned: one whose answer the host link lost, so the view never
-   * learned its session to revoke it, would otherwise hold the lane against the
-   * view's own Retry until the orphan sweep.
-   */
-  private abandonedUnspawned(record: HelpSessionRecord, viewId: number): boolean {
-    if (record.revoked || record.ending || record.startedBy || record.outlivesView) return false;
-    if (this.terminalBySessionId.has(record.sessionId)) return false;
-    return record.projectViewWebContentsId === viewId;
   }
 
   /** Ends a view's launch from main: its session, and the claim its view took. */
