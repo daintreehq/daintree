@@ -1269,13 +1269,18 @@ export function HelpPanel({
   // spawns a `--resume` process (HelpSessionController._executeLaunch). Launched
   // with the captured agent id (not the CTA agent) so the resume branch — gated
   // on `hibernated.agentId === launchAgentId` — actually fires.
+  const resumesStoppedPause = pendingInView !== null && !pendingInView.live;
   const handleResumeAssistant = useCallback(() => {
     if (!resumableAgentId) return;
     controller.launch({
       agentId: resumableAgentId,
       replaceExisting: true,
+      // A stopped pause has nothing in its lane: if another window resumed it
+      // since, main refuses rather than displace that run. A running one is
+      // taken over, which needs the lane as it is.
+      ...(resumesStoppedPause ? { vacantOnly: true } : {}),
     });
-  }, [controller, resumableAgentId]);
+  }, [controller, resumableAgentId, resumesStoppedPause]);
 
   const dismissResume = useCallback(() => controller.dismissResumeBanner(), [controller]);
   const dismissTierMismatch = useCallback(() => controller.dismissTierMismatch(), [controller]);

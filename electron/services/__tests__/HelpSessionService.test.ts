@@ -4034,6 +4034,59 @@ describe("HelpSessionService", () => {
         return result;
       }
 
+      describe("starting a stopped pause over from a view that may be behind (#14981)", () => {
+        const stopped = { agentId: "claude", agentSessionId: "claude-conv-x" };
+        const startOver = (extra: Record<string, unknown> = {}) =>
+          service.provisionSession({
+            ...provisionInput(),
+            vacantOnly: true,
+            expectKept: stopped,
+            isTerminalLive: () => true,
+            ...extra,
+          });
+
+        it("starts over the pause the view showed", async () => {
+          const x = await launchLane("term-x", "claude-conv-x");
+          await service.revokeSession(x.sessionId);
+
+          await expect(startOver()).resolves.toBeTruthy();
+        });
+
+        it("refuses once the lane has moved on to a newer conversation, and leaves its pointer", async () => {
+          const y = await launchLane("term-y", "claude-conv-y");
+          await service.revokeSession(y.sessionId);
+
+          await expect(startOver()).rejects.toMatchObject({ code: "LANE_KEPT" });
+          expect(backing.get(slotKey("proj-1", 0))?.agentSessionId).toBe("claude-conv-y");
+        });
+
+        it("refuses while another window runs the conversation, and leaves it running", async () => {
+          const resumed = await launchLane("term-other-window", "claude-conv-x");
+
+          await expect(startOver()).rejects.toMatchObject({ code: "LANE_OCCUPIED" });
+          expect(service.validateToken(resumed.token)).toBeTruthy();
+        });
+
+        it("clears an occupant whose terminal already exited, rather than be refused by it", async () => {
+          const exited = await launchLane("term-exited", "claude-conv-x");
+
+          const fresh = await startOver({ isTerminalLive: (id: string) => id !== "term-exited" });
+
+          expect(fresh?.sessionId).toBeTruthy();
+          expect(service.validateToken(exited.token)).toBe(false);
+        });
+
+        it("still counts an occupant with no terminal yet as busy", async () => {
+          const inFlight = await service.provisionSession(provisionInput());
+          if (!inFlight) throw new Error("expected provision");
+
+          await expect(startOver({ isTerminalLive: () => false })).rejects.toMatchObject({
+            code: "LANE_OCCUPIED",
+          });
+          expect(service.validateToken(inFlight.token)).toBeTruthy();
+        });
+      });
+
       it("records the launch's exact id at spawn and keeps it through an app quit", async () => {
         const result = await launchLane("term-live", "claude-conv-1");
 

@@ -2742,6 +2742,7 @@ export interface GeneratedIpcInvokeMap {
         context?: import("../actions.js").ActionContext | undefined;
         slot?: number | undefined;
         vacantOnly?: boolean | undefined;
+        expectKept?: { agentId: string; agentSessionId: string } | undefined;
       },
     ];
     result: {

@@ -179,6 +179,17 @@ interface ProvisionInput {
    */
   refuseKept?: true;
   /**
+   * The stopped conversation the caller is starting over: refuse with
+   * `LANE_KEPT` if the lane's pointer now names another one, so a view that
+   * last saw an older pause can't replace the conversation that followed it.
+   */
+  expectKept?: { agentId: string; agentSessionId: string };
+  /**
+   * Whether a terminal is still running, so a vacant-only start can clear an
+   * occupant whose process already exited rather than be refused by it.
+   */
+  isTerminalLive?: (terminalId: string) => boolean;
+  /**
    * The claim a main-side resume holds on the lane (`claimLaneResume`): the
    * one provision a lane being resumed admits, and only while the claim still
    * holds, so a discard meanwhile refuses it.
@@ -1416,10 +1427,24 @@ export class HelpSessionService {
     // and the provision below.
     if (input.vacantOnly) {
       const occupant = this.laneOccupant(input.projectId, slot);
-      if (occupant) {
+      if (occupant && !(await this.reapExitedOccupant(occupant, input.isTerminalLive))) {
         throw new HelpSessionError(
           "LANE_OCCUPIED",
           `Assistant ${slot + 1} of this project is already in use; it was left running.`
+        );
+      }
+    }
+
+    if (input.expectKept && this.pendingHibernationStore) {
+      const kept = this.pendingHibernationStore.get(slotKey);
+      if (
+        kept &&
+        (kept.agentId !== input.expectKept.agentId ||
+          kept.agentSessionId !== input.expectKept.agentSessionId)
+      ) {
+        throw new HelpSessionError(
+          "LANE_KEPT",
+          `Assistant ${slot + 1} of this project keeps a newer conversation now; it was left for resuming.`
         );
       }
     }
@@ -2926,6 +2951,22 @@ export class HelpSessionService {
   }
 
   /** The unrevoked session in the lane, running or still provisioned. */
+  /**
+   * An occupant bound to a terminal that has already exited, whose view hasn't
+   * yet processed the exit, holds the lane for nobody: revoke it, as an exited
+   * detached assistant is, so a vacant-only start goes ahead. One with no
+   * terminal yet (a provision or capture in flight) still counts as busy.
+   */
+  private async reapExitedOccupant(
+    occupant: HelpSessionRecord,
+    isTerminalLive: ((terminalId: string) => boolean) | undefined
+  ): Promise<boolean> {
+    const terminalId = this.terminalBySessionId.get(occupant.sessionId);
+    if (!terminalId || !isTerminalLive || isTerminalLive(terminalId)) return false;
+    await this.revokeSession(occupant.sessionId);
+    return true;
+  }
+
   private laneOccupant(projectId: string, slot: number): HelpSessionRecord | undefined {
     return [...this.sessionsByToken.values()].find(
       (record) => !record.revoked && record.projectId === projectId && record.slot === slot

@@ -132,6 +132,8 @@ async function handleProvisionSession(
     slot?: number;
     /** Refuse rather than displace a session already in that lane. */
     vacantOnly?: boolean;
+    /** The stopped conversation being started over; refused if the lane moved on. */
+    expectKept?: { agentId: string; agentSessionId: string };
   }
 ): Promise<{
   sessionId: string;
@@ -162,7 +164,23 @@ async function handleProvisionSession(
     actionContext: input.context,
     slot,
     vacantOnly: input.vacantOnly === true,
+    isTerminalLive: isAssistantTerminalLive,
+    ...expectKeptFrom(input.expectKept),
   });
+}
+
+/** A well-formed expected conversation, or nothing: a malformed one isn't a guard. */
+function expectKeptFrom(
+  value: unknown
+): { expectKept: { agentId: string; agentSessionId: string } } | Record<string, never> {
+  if (!value || typeof value !== "object") return {};
+  const { agentId, agentSessionId } = value as Record<string, unknown>;
+  return typeof agentId === "string" &&
+    agentId !== "" &&
+    typeof agentSessionId === "string" &&
+    agentSessionId !== ""
+    ? { expectKept: { agentId, agentSessionId } }
+    : {};
 }
 
 /**
@@ -397,7 +415,13 @@ async function adoptForLocalView(
 async function provisionForRemoteView(
   helpSessionService: HelpSessionServiceModule.HelpSessionService,
   endpoint: ClientEndpoint,
-  input: { projectId: string; agentId: string; context?: ActionContext; vacantOnly?: boolean },
+  input: {
+    projectId: string;
+    agentId: string;
+    context?: ActionContext;
+    vacantOnly?: boolean;
+    expectKept?: { agentId: string; agentSessionId: string };
+  },
   slot: number
 ): Promise<HelpSessionServiceModule.ProvisionResult | null> {
   // Loaded on use: the project store reads Electron's paths as it loads.
@@ -423,6 +447,8 @@ async function provisionForRemoteView(
     actionContext: input.context,
     slot,
     vacantOnly: input.vacantOnly === true,
+    isTerminalLive: isAssistantTerminalLive,
+    ...expectKeptFrom(input.expectKept),
   });
   // The view closed or moved while this ran: the revoke for that found no
   // session yet, so this one would be left live with nobody to end it.

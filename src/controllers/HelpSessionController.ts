@@ -285,6 +285,11 @@ export interface HelpLaunchOptions {
    * spawns, so a refusal or a failed launch leaves that conversation in place.
    */
   vacantOnly?: boolean;
+  /**
+   * With `vacantOnly`: the stopped conversation this start replaces. Main refuses
+   * if the lane's pointer has moved to another since the caller looked.
+   */
+  expectKept?: { agentId: string; agentSessionId: string };
   /** For new-session / run-anyway: ask the dispatcher to activate the dock. */
   activateDock?: boolean;
   /** Remove the existing terminal+session before launching the new one. */
@@ -1780,7 +1785,8 @@ export class HelpSessionController {
         launchAgentId,
         launchContext,
         this.slot,
-        options.vacantOnly === true
+        options.vacantOnly === true,
+        options.vacantOnly === true ? options.expectKept : undefined
       );
       if (gen !== this._launchGen) {
         if (outcome.ok) session = outcome.session;

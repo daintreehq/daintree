@@ -655,11 +655,18 @@ export function useHelpSessionLanes({
           // Still running on its host: the confirm said the agent stops.
           controller.newSession(paused.agentId);
         } else {
-          // Vacant-only, so main refuses the start under the lane lock if another
-          // window resumed this conversation since this one last looked, rather
-          // than discarding it from under that window. The pointer goes when the
-          // new session spawns.
-          controller.launch(freshSessionLaunch(paused.agentId));
+          // Vacant-only and naming the pause it replaces, so main refuses under the
+          // lane lock if another window resumed this conversation, or moved the
+          // lane on to a newer one, since this view last looked. The pointer goes
+          // when the new session spawns.
+          controller.launch({
+            ...freshSessionLaunch(paused.agentId),
+            ...(paused.agentSessionId
+              ? {
+                  expectKept: { agentId: paused.agentId, agentSessionId: paused.agentSessionId },
+                }
+              : {}),
+          });
         }
         return;
       }

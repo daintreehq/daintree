@@ -1466,8 +1466,15 @@ describe("HelpPanel — restarting a paused lane (#14981)", () => {
     // Vacant-only: main refuses the start if another window resumed the lane, so
     // nothing discards it up front; the new session replaces the pointer as it spawns.
     expect(mockDiscardConversation).not.toHaveBeenCalled();
+    // Naming the pause it replaces, so main refuses if the lane moved on since.
     expect(mockProvisionSession).toHaveBeenCalledWith(
-      expect.objectContaining({ projectId: "proj-1", agentId: "codex", slot: 0, vacantOnly: true })
+      expect.objectContaining({
+        projectId: "proj-1",
+        agentId: "codex",
+        slot: 0,
+        vacantOnly: true,
+        expectKept: { agentId: "codex", agentSessionId: "abc-123" },
+      })
     );
     expect(mockDispatch).toHaveBeenCalledWith(
       "agent.launch",
@@ -1488,6 +1495,30 @@ describe("HelpPanel — restarting a paused lane (#14981)", () => {
     expect(panelStoreState.addPanel).not.toHaveBeenCalled();
     // Restarting is not consent to start on every open (#10699).
     expect(helpPanelState.setAutoLaunchEnabled).not.toHaveBeenCalled();
+  });
+
+  it("resumes a stopped pause only into an empty lane, so it can't displace another window's run", async () => {
+    setupPausedLane();
+    const launch = vi.spyOn(acquireHelpSessionController(0), "launch");
+
+    const { getByTestId } = await renderPaused();
+    fireEvent.click(getByTestId("help-resume-assistant"));
+
+    expect(launch).toHaveBeenCalledExactlyOnceWith({
+      agentId: "claude",
+      replaceExisting: true,
+      vacantOnly: true,
+    });
+  });
+
+  it("takes a running pause over as it is, which needs the lane as it stands", async () => {
+    setupPausedLane({ live: true });
+    const launch = vi.spyOn(acquireHelpSessionController(0), "launch");
+
+    const { getByTestId } = await renderPaused();
+    fireEvent.click(getByTestId("help-resume-assistant"));
+
+    expect(launch).toHaveBeenCalledExactlyOnceWith({ agentId: "claude", replaceExisting: true });
   });
 
   it("restarts nothing when the lane picked up a terminal while the confirm was open", async () => {

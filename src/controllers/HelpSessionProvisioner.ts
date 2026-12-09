@@ -51,7 +51,9 @@ export async function provisionHelpSession(
    */
   slot: number = DEFAULT_ASSISTANT_SLOT,
   /** Refuse, rather than displace, a session already in that lane. */
-  vacantOnly = false
+  vacantOnly = false,
+  /** The stopped conversation being started over; refused if the lane moved on. */
+  expectKept?: { agentId: string; agentSessionId: string }
 ): Promise<ProvisionOutcome> {
   try {
     const result = await window.electron.help.provisionSession({
@@ -61,6 +63,7 @@ export async function provisionHelpSession(
       slot,
       ...(context && { context }),
       ...(vacantOnly && { vacantOnly: true }),
+      ...(expectKept && { expectKept }),
     });
     if (!result) {
       return {
