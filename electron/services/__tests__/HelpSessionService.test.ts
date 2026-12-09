@@ -4255,45 +4255,65 @@ describe("HelpSessionService", () => {
           });
         });
 
-        it("ends a named resume whose view lost control of the project before it spawned, so the new driver can resume the lane", async () => {
-          const x = await launchLane("term-x", "claude-conv-x");
-          await service.revokeSession(x.sessionId);
-          const launch = await service.provisionSession(provisionInput());
-          if (!launch) throw new Error("expected provision");
-          let driving = true;
-          await expect(
-            service.takePendingHibernation("proj-1", 0, 42, launch.token, () => driving)
-          ).resolves.toBeTruthy();
+        describe("a launch whose view lost control of the project before it spawned", () => {
+          async function strandable() {
+            const x = await launchLane("term-x", "claude-conv-x");
+            await service.revokeSession(x.sessionId);
+            const drive = { drives: true };
+            const launch = await service.provisionSession({
+              ...provisionInput(),
+              viewDrives: () => drive.drives,
+            });
+            if (!launch) throw new Error("expected provision");
+            return { launch, drive };
+          }
 
-          // Control moves elsewhere: the view can still drive, so nothing ends.
-          service.endLaunchesThatLostControl("proj-1");
-          expect(service.validateToken(launch.token)).toBeTruthy();
+          it("is ended by a vacant-only start, which then goes ahead", async () => {
+            const { launch, drive } = await strandable();
+            await expect(startOver()).rejects.toMatchObject({ code: "LANE_OCCUPIED" });
 
-          driving = false;
-          service.endLaunchesThatLostControl("proj-2");
-          expect(service.validateToken(launch.token)).toBeTruthy();
-          service.endLaunchesThatLostControl("proj-1");
+            drive.drives = false;
+            await expect(startOver()).resolves.toBeTruthy();
 
-          await vi.waitFor(() => {
             expect(service.validateToken(launch.token)).toBe(false);
           });
-          await expect(startOver()).resolves.toBeTruthy();
-          await expect(service.takePendingHibernation("proj-1", 0, 99)).resolves.toMatchObject({
-            agentSessionId: "claude-conv-x",
+
+          it("gives up the claim it held to another view's take", async () => {
+            const { launch, drive } = await strandable();
+            await service.takePendingHibernation("proj-1", 0, 42, launch.token);
+            await expect(service.takePendingHibernation("proj-1", 0, 99)).resolves.toBeNull();
+
+            drive.drives = false;
+            await expect(service.takePendingHibernation("proj-1", 0, 99)).resolves.toMatchObject({
+              agentSessionId: "claude-conv-x",
+            });
+
+            await vi.waitFor(() => {
+              expect(service.validateToken(launch.token)).toBe(false);
+            });
           });
-        });
 
-        it("leaves a launch that already spawned to its own view, whoever drives", async () => {
-          const x = await launchLane("term-x", "claude-conv-x");
-          await service.revokeSession(x.sessionId);
-          const launch = await service.provisionSession(provisionInput());
-          if (!launch) throw new Error("expected provision");
-          await service.takePendingHibernation("proj-1", 0, 42, launch.token, () => false);
-          service.markTerminalForToken(launch.token, "term-live");
+          it("is left to its own view once its spawn is under way", async () => {
+            const { launch, drive } = await strandable();
+            service.markTerminalForToken(launch.token, "term-live");
+            drive.drives = false;
 
-          service.endLaunchesThatLostControl("proj-1");
+            await expect(startOver()).rejects.toMatchObject({ code: "LANE_OCCUPIED" });
+            expect(service.validateToken(launch.token)).toBeTruthy();
+          });
 
-          expect(service.validateToken(launch.token)).toBeTruthy();
+          it("counts as unspawned again once the PTY host refuses its spawn", async () => {
+            const pty = new EventEmitter();
+            service.watchStandingRuns(pty as never);
+            const { launch, drive } = await strandable();
+            service.markTerminalForToken(launch.token, "term-refused");
+            drive.drives = false;
+
+            pty.emit("spawn-result", "term-refused", { success: false, id: "term-refused" });
+
+            await expect(startOver()).resolves.toBeTruthy();
+            expect(service.validateToken(launch.token)).toBe(false);
+          });
         });
 
         it("refuses, before claiming anything, a take for a launch that ended or isn't the view's", async () => {
@@ -4302,17 +4322,23 @@ describe("HelpSessionService", () => {
           const launch = await service.provisionSession(provisionInput());
           if (!launch) throw new Error("expected provision");
 
+          // Each refusal is followed by a take from a view that played no part,
+          // which only succeeds if the refused call left no claim behind.
+          const unclaimed = async (probe: number) => {
+            const claim = await service.takePendingHibernation("proj-1", 0, probe);
+            expect(claim).toMatchObject({ agentSessionId: "claude-conv-x" });
+            await service.restorePendingHibernation("proj-1", 0, claim!.claimId, probe);
+          };
+
           await expect(
             service.takePendingHibernation("proj-1", 0, 99, launch.token)
           ).resolves.toBeNull();
+          await unclaimed(77);
           await service.revokeSession(launch.sessionId);
           await expect(
             service.takePendingHibernation("proj-1", 0, 42, launch.token)
           ).resolves.toBeNull();
-
-          await expect(service.takePendingHibernation("proj-1", 0, 99)).resolves.toMatchObject({
-            agentSessionId: "claude-conv-x",
-          });
+          await unclaimed(78);
         });
 
         it("lets the sweep that reaps a launch stranded unspawned free the claim its view took", async () => {

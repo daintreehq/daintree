@@ -117,7 +117,7 @@ function handleUnmarkTerminal(terminalId: string): void {
   getAgentAvailabilityStore().unmarkAsHelp(terminalId);
 }
 
-async function handleProvisionSession(
+export async function handleProvisionSession(
   ctx: import("../types.js").IpcContext,
   input: {
     projectId: string;
@@ -165,8 +165,24 @@ async function handleProvisionSession(
     actionContext: input.context,
     slot,
     vacantOnly: input.vacantOnly === true,
+    viewDrives: viewDrivesCheck(input.projectId, ctx.endpoint),
     ...expectKeptFrom(input.expectKept),
   });
+}
+
+/**
+ * Whether the asking view still drives the project, read later when its
+ * launch stands in another's way (#14981). The lease service is looked up then,
+ * since it can start after the launch was provisioned.
+ */
+export function viewDrivesCheck(
+  projectId: string,
+  endpoint: ClientEndpoint | undefined
+): () => boolean {
+  return () => {
+    const lease = peekDriveLeaseService();
+    return !lease || !endpoint || lease.isDriving(projectId, endpoint);
+  };
 }
 
 /** A well-formed expected conversation, or nothing: a malformed one isn't a guard. */
@@ -447,6 +463,7 @@ async function provisionForRemoteView(
     actionContext: input.context,
     slot,
     vacantOnly: input.vacantOnly === true,
+    viewDrives: viewDrivesCheck(project.id, endpoint),
     ...expectKeptFrom(input.expectKept),
   });
   // The view closed or moved while this ran: the revoke for that found no
@@ -675,8 +692,6 @@ async function handleGetStarterPrompts(
   return loadProjectStarterPrompts(projectPath);
 }
 
-let offLaunchLeaseFollow: (() => void) | null = null;
-
 export async function handleTakePendingHibernation(
   ctx: import("../types.js").IpcContext,
   projectId: string,
@@ -717,26 +732,7 @@ export async function handleTakePendingHibernation(
   if (forToken === undefined) {
     return helpSessionService.takePendingHibernation(projectId, slot, ctx.webContentsId);
   }
-  const lease = peekDriveLeaseService();
-  if (lease) {
-    // Started by the first take for a provisioned launch, so a session that
-    // never resumes one pays nothing for it.
-    offLaunchLeaseFollow ??= lease.onChange((state) => {
-      void getHelpSessionService()
-        .then(({ helpSessionService: service }) => {
-          service.endLaunchesThatLostControl(state.projectId);
-        })
-        .catch(() => {});
-    });
-  }
-  const endpoint = ctx.endpoint;
-  return helpSessionService.takePendingHibernation(
-    projectId,
-    slot,
-    ctx.webContentsId,
-    forToken,
-    lease && endpoint ? () => lease.isDriving(projectId, endpoint) : undefined
-  );
+  return helpSessionService.takePendingHibernation(projectId, slot, ctx.webContentsId, forToken);
 }
 
 async function handleRestorePendingHibernation(

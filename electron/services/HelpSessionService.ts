@@ -173,6 +173,12 @@ interface ProvisionInput {
    */
   vacantOnly?: boolean;
   /**
+   * Whether the view asking still drives the project, read when its launch
+   * stands in another's way (#14981): a launch whose view lost control can no
+   * longer spawn, end itself, or let go of its claim, so main ends it then.
+   */
+  viewDrives?: () => boolean;
+  /**
    * Refuse with `LANE_KEPT` a lane that keeps a stopped conversation, or one
    * claimed for a resume (#16763): a start never takes the person's
    * conversation over, so it can't replace the lane's pointer at its spawn.
@@ -462,12 +468,8 @@ interface HelpSessionRecord {
    * sweep, a displacement, a refused resume), and never a later one.
    */
   heldClaimId?: string;
-  /**
-   * Whether the view that took `heldClaimId` still drives the project, taken
-   * from that take's own call. Read when control of the project moves, to end
-   * a launch its view can no longer start or clean up (#14981).
-   */
-  heldClaimDriverCheck?: () => boolean;
+  /** Whether its view still drives the project (`ProvisionInput.viewDrives`). */
+  viewDrives?: () => boolean;
   /** Who asked for it, when the host started it with no view (#13511). */
   startedBy?: HelpSessionStartedBy;
   /**
@@ -1435,7 +1437,9 @@ export class HelpSessionService {
     // and the provision below.
     if (input.vacantOnly) {
       const occupant = this.laneOccupant(input.projectId, slot);
-      if (occupant) {
+      if (occupant && this.lostControlUnspawned(occupant)) {
+        this.endLaunchFromMain(occupant);
+      } else if (occupant) {
         throw new HelpSessionError(
           "LANE_OCCUPIED",
           `Assistant ${slot + 1} of this project is already in use; it was left running.`
@@ -1584,6 +1588,7 @@ export class HelpSessionService {
       revoked: false,
       actionContext: input.actionContext,
       ...(resuming ? { resumingLane: true as const, heldClaimId: input.resumeClaimId } : {}),
+      ...(input.viewDrives && !input.startedBy ? { viewDrives: input.viewDrives } : {}),
       ...(input.startedBy
         ? {
             startedBy: { ...input.startedBy },
@@ -2156,8 +2161,7 @@ export class HelpSessionService {
     projectId: string,
     slot: number,
     ownerWebContentsId?: number,
-    forToken?: string,
-    stillDriving?: () => boolean
+    forToken?: string
   ): Promise<{
     agentId: string;
     agentSessionId: string;
@@ -2178,7 +2182,15 @@ export class HelpSessionService {
     if (!entry) return null;
     const owner = ownerWebContentsId ?? null;
     const held = this.claimsBySlotKey.get(slotKey);
-    if (held && held.ownerWebContentsId !== owner) return null;
+    if (held && held.ownerWebContentsId !== owner) {
+      // Held for another view's launch that lost control of the project
+      // before it spawned: that view can't spend or release it any more.
+      const holder = [...this.sessionsById.values()].find(
+        (record) => record.heldClaimId === held.claimId && this.lostControlUnspawned(record)
+      );
+      if (!holder) return null;
+      this.endLaunchFromMain(holder);
+    }
     // Taken for a launch the view already provisioned (#14981): tied to that
     // launch, so main lets the claim go with it, and refused when that launch
     // has ended, since no one would then spend or release it.
@@ -2203,10 +2215,7 @@ export class HelpSessionService {
     this.pendingCapturesBySlotKey.delete(slotKey);
     const claimId = randomUUID();
     this.claimsBySlotKey.set(slotKey, { claimId, ownerWebContentsId: owner });
-    if (forLaunch) {
-      forLaunch.heldClaimId = claimId;
-      if (stillDriving) forLaunch.heldClaimDriverCheck = stillDriving;
-    }
+    if (forLaunch) forLaunch.heldClaimId = claimId;
     return {
       agentId: entry.agentId,
       agentSessionId: entry.agentSessionId,
@@ -2754,6 +2763,7 @@ export class HelpSessionService {
     ) => {
       if (result.success || result.error?.code === "TERMINAL_ALREADY_LIVE") return;
       this.noteStandingRunEnded(terminalId, { neverRan: true });
+      this.unbindRefusedSpawn(terminalId);
     };
     const onIncarnationLost = (fact: { terminalId: string }) =>
       this.noteStandingRunUnsettled(fact.terminalId);
@@ -3010,26 +3020,28 @@ export class HelpSessionService {
   }
 
   /**
-   * Ends every launch in `projectId` that holds a lane claim, hasn't spawned,
-   * and whose view no longer drives the project, called as control of the
-   * project moves (#14981). Its view's spawn, revoke and claim release all
-   * need the lease it lost, so without this the launch would hold the lane
-   * against the new driver until the orphan sweep.
+   * A view's launch that hasn't spawned and whose view no longer drives the
+   * project (#14981). Its spawn would be refused, and its view's revoke and
+   * claim release all need the lease it lost, so it holds its lane and claim
+   * for nobody until the orphan sweep.
    */
-  endLaunchesThatLostControl(projectId: string): void {
-    for (const record of [...this.sessionsById.values()]) {
-      if (
-        record.projectId !== projectId ||
-        record.revoked ||
-        record.ending ||
-        record.heldClaimId === undefined ||
-        !record.heldClaimDriverCheck ||
-        this.terminalBySessionId.has(record.sessionId)
-      ) {
-        continue;
-      }
-      if (record.heldClaimDriverCheck()) continue;
-      this.endLaunchFromMain(record);
+  private lostControlUnspawned(record: HelpSessionRecord): boolean {
+    if (record.revoked || record.ending || record.startedBy || record.outlivesView) return false;
+    if (this.terminalBySessionId.has(record.sessionId)) return false;
+    return record.viewDrives !== undefined && !record.viewDrives();
+  }
+
+  /**
+   * Lets go of the binding a refused spawn left: its session never ran, so it
+   * counts as unspawned again, for its view to end or, if that view lost
+   * control of the project meanwhile, for main (#14981).
+   */
+  private unbindRefusedSpawn(terminalId: string): void {
+    for (const [sessionId, boundId] of this.terminalBySessionId) {
+      if (boundId !== terminalId) continue;
+      this.terminalBySessionId.delete(sessionId);
+      this.revokeLanePluginGrants(terminalId);
+      return;
     }
   }
 
