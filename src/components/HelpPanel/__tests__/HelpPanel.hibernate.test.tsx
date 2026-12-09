@@ -219,6 +219,9 @@ vi.mock("@/components/Terminal/HybridInputBar", () => ({
   ),
 }));
 
+type HostSpawnListener = (id: string, result: { success: boolean; id: string }) => void;
+const hostSpawnListeners = new Set<HostSpawnListener>();
+
 vi.mock("@/clients", () => ({
   terminalClient: {
     submit: (...args: unknown[]) => mockTerminalSubmit(...args),
@@ -636,6 +639,10 @@ beforeEach(() => {
         },
         terminal: {
           gracefulKill: mockGracefulKill,
+          onSpawnResult: (listener: HostSpawnListener) => {
+            hostSpawnListeners.add(listener);
+            return () => hostSpawnListeners.delete(listener);
+          },
         },
         mcpServer: {
           onTierNotPermitted: vi.fn(() => () => {}),
@@ -936,11 +943,15 @@ describe("HelpPanel — Resume affordance for eviction-captured sessions", () =>
       windowId: 1,
     });
     mockBuildResumeLatestCommand.mockReturnValue("claude resume --last");
-    // The resumed pane is in the store with its spawn already taken by main.
+    // The resumed pane is in the store with its spawn already taken by main,
+    // and started by the PTY host.
     panelStoreState.addPanel = vi.fn(async () => {
       panelStoreState.panelsById = {
         "resumed-term-1": { id: "resumed-term-1", spawnStatus: "ready" },
       };
+      for (const listener of [...hostSpawnListeners]) {
+        listener("resumed-term-1", { success: true, id: "resumed-term-1" });
+      }
       return "resumed-term-1";
     });
     mockPeekPendingHibernation.mockResolvedValue({

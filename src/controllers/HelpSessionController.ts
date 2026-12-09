@@ -44,6 +44,7 @@ import { McpActivityTracker } from "./McpActivityTracker";
 import { HibernationManager } from "./HibernationManager";
 import { isHelpControlHeld, quietDrivenElsewhere } from "./helpDriveLease";
 import { load as loadTerminalService } from "@/services/terminal/terminalInstanceServiceAccessor";
+import { terminalClient } from "@/clients/terminalClient";
 
 export type HelpSessionPhase =
   "idle" | "version-checking" | "provisioning" | "launching" | "live" | "hibernating";
@@ -63,11 +64,49 @@ export interface VersionTooOld {
 const RESUME_SPAWN_WATCH_MS = 60_000;
 
 /**
- * Whether the spawn queued for `panelId` didn't take, once main has answered:
- * refused, the pane gone before it did, or no answer in time. `onCancel` hands
- * the caller a way to end the wait early, which also counts as not taken.
+ * The PTY host's first answer to each spawn, heard from before the spawn is
+ * queued: the host can answer before `addPanel` returns the pane's id.
+ * Main's own answer (`spawnStatus`) only says the spawn was dispatched.
  */
-function spawnRefused(panelId: string, onCancel: (cancel: () => void) => void): Promise<boolean> {
+interface HostSpawnAnswers {
+  /** Whether the host started `panelId`'s process, once it has said. */
+  answerFor(panelId: string): boolean | undefined;
+  onAnswer(listener: () => void): void;
+  dispose(): void;
+}
+
+function listenForHostSpawnAnswers(): HostSpawnAnswers {
+  const answers = new Map<string, boolean>();
+  let listener: (() => void) | null = null;
+  let unsubscribe: (() => void) | null = terminalClient.onSpawnResult((id, result) => {
+    answers.set(id, result.success);
+    listener?.();
+  });
+  return {
+    answerFor: (panelId) => answers.get(panelId),
+    onAnswer: (next) => {
+      listener = next;
+    },
+    dispose: () => {
+      unsubscribe?.();
+      unsubscribe = null;
+      listener = null;
+    },
+  };
+}
+
+/**
+ * Whether the spawn queued for `panelId` didn't take, once both main and the
+ * PTY host have answered: refused by either, the pane gone before they did,
+ * or no answer in time. Main's "host hasn't confirmed it yet" report counts
+ * as refused: the pane is handed back with Retry rather than shown blank. `onCancel` hands the caller a way to end the wait
+ * early, which also counts as not taken.
+ */
+function spawnRefused(
+  panelId: string,
+  host: HostSpawnAnswers,
+  onCancel: (cancel: () => void) => void
+): Promise<boolean> {
   return new Promise((resolve) => {
     let settled = false;
     const watch: { unsubscribe?: () => void; timer?: ReturnType<typeof setTimeout> } = {};
@@ -75,18 +114,22 @@ function spawnRefused(panelId: string, onCancel: (cancel: () => void) => void): 
       if (settled) return;
       settled = true;
       watch.unsubscribe?.();
+      host.onAnswer(() => {});
       if (watch.timer !== undefined) clearTimeout(watch.timer);
       resolve(refused);
     };
     const check = (state: ReturnType<typeof usePanelStore.getState>): void => {
       const panel = state.panelsById[panelId];
       const status = panel && "spawnStatus" in panel ? panel.spawnStatus : undefined;
-      if (status !== "spawning") settle(!panel || status === "failed");
+      const started = host.answerFor(panelId);
+      if (!panel || status === "failed" || started === false) settle(true);
+      else if (status !== "spawning" && started === true) settle(false);
     };
     onCancel(() => settle(true));
     check(usePanelStore.getState());
     if (settled) return;
     watch.unsubscribe = usePanelStore.subscribe(check);
+    host.onAnswer(() => check(usePanelStore.getState()));
     watch.timer = setTimeout(() => settle(true), RESUME_SPAWN_WATCH_MS);
   });
 }
@@ -1557,44 +1600,50 @@ export class HelpSessionController {
     // Mirrors the fresh-launch path, which passes `launchProject.id`.
     const env = buildHelpEnv(session, launchProject.id, launchAgentId);
 
-    const newId = await usePanelStore.getState().addPanel({
-      kind: "terminal",
-      launchAgentId,
-      command,
-      cwd,
-      location: "overlay",
-      excludeFromPersistence: true,
-      removeOnExit: true,
-      // Carried to the spawn so main re-records it as the lane's pointer, and a
-      // lane resumed once stays recoverable the next time (#13205).
-      agentSessionId: hibernated.sessionId,
-      // The screen promised this conversation: main refuses one it can't find
-      // rather than starting a blank one under its id.
-      ...(exact && { exactResume: true as const }),
-      ...(env && { env }),
-      ...(customLaunchFlags.length > 0 && { agentLaunchFlags: customLaunchFlags }),
-    });
-    if (!newId) return null;
-    // `addPanel` answers once the spawn is queued. A named pause isn't resumed
-    // until main has taken it: a refusal (its transcript is gone) would
-    // otherwise read as the agent exiting, closing the panel without a word and
-    // leaving this window holding the lane's claim.
-    if (exact) {
-      let cancel: (() => void) | null = null;
-      const refused = await spawnRefused(newId, (fn) => {
-        cancel = fn;
-        // A launch superseded while it got here ends at once, and never takes
-        // the cancel from the launch that replaced it.
-        if (gen === this._launchGen) this._cancelResumeSpawnWait = fn;
-        else fn();
+    const host = exact ? listenForHostSpawnAnswers() : null;
+    try {
+      const newId = await usePanelStore.getState().addPanel({
+        kind: "terminal",
+        launchAgentId,
+        command,
+        cwd,
+        location: "overlay",
+        excludeFromPersistence: true,
+        removeOnExit: true,
+        // Carried to the spawn so main re-records it as the lane's pointer, and a
+        // lane resumed once stays recoverable the next time (#13205).
+        agentSessionId: hibernated.sessionId,
+        // The screen promised this conversation: main refuses one it can't find
+        // rather than starting a blank one under its id.
+        ...(exact && { exactResume: true as const }),
+        ...(env && { env }),
+        ...(customLaunchFlags.length > 0 && { agentLaunchFlags: customLaunchFlags }),
       });
-      if (this._cancelResumeSpawnWait === cancel) this._cancelResumeSpawnWait = null;
-      if (refused) {
-        usePanelStore.getState().removePanel(newId);
-        return null;
+      if (!newId) return null;
+      // `addPanel` answers once the spawn is queued. A named pause isn't resumed
+      // until main has taken it and the PTY host has started it: a refusal (its
+      // transcript is gone, or the host couldn't start it) would otherwise read
+      // as the agent exiting, closing the panel without a word, or leave a blank
+      // pane under the resumed banner, with this window holding the lane's claim.
+      if (host) {
+        let cancel: (() => void) | null = null;
+        const refused = await spawnRefused(newId, host, (fn) => {
+          cancel = fn;
+          // A launch superseded while it got here ends at once, and never takes
+          // the cancel from the launch that replaced it.
+          if (gen === this._launchGen) this._cancelResumeSpawnWait = fn;
+          else fn();
+        });
+        if (this._cancelResumeSpawnWait === cancel) this._cancelResumeSpawnWait = null;
+        if (refused) {
+          usePanelStore.getState().removePanel(newId);
+          return null;
+        }
       }
+      return { panelId: newId };
+    } finally {
+      host?.dispose();
     }
-    return { panelId: newId };
   }
 
   /**

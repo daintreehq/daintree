@@ -176,6 +176,12 @@ import {
 } from "@/services/terminal/inputGate";
 import type { HelpSessionInputs } from "../HelpSessionController";
 
+type SpawnResultListener = (id: string, result: { success: boolean; id: string }) => void;
+const spawnResultListeners = new Set<SpawnResultListener>();
+const answerSpawn = (id: string, success: boolean): void => {
+  for (const listener of [...spawnResultListeners]) listener(id, { success, id });
+};
+
 /**
  * Prime the controller's synced inputs with an active workspace. The controller
  * reads the workspace it acts on from these inputs — never the live project
@@ -220,6 +226,7 @@ function resetState() {
   panelStoreState.removePanel = vi.fn();
   panelStoreState.addPanel = vi.fn().mockResolvedValue("");
   panelStoreListeners.clear();
+  spawnResultListeners.clear();
   projectStoreState.currentProject = null;
 }
 
@@ -360,7 +367,13 @@ beforeEach(() => {
           resetDenialCounts: mockMcpResetDenialCounts,
           revokeGrant: mockMcpRevokeGrant,
         },
-        terminal: { gracefulKill: vi.fn().mockResolvedValue(null) },
+        terminal: {
+          gracefulKill: vi.fn().mockResolvedValue(null),
+          onSpawnResult: vi.fn((listener: SpawnResultListener) => {
+            spawnResultListeners.add(listener);
+            return () => spawnResultListeners.delete(listener);
+          }),
+        },
       },
     },
     writable: true,
@@ -949,7 +962,7 @@ describe("HelpSessionController — a fresh start over a kept conversation (#164
 
   function namedPauseHarness(
     take: { agentSessionId: string } | null,
-    spawnAnswer: "ready" | "failed" | "spawning" | "gone" = "ready"
+    spawnAnswer: "ready" | "failed" | "spawning" | "gone" | "host-refused" | "dispatched" = "ready"
   ) {
     vi.mocked(window.electron.help.provisionSession).mockResolvedValue({
       sessionId: "sess-named",
@@ -984,9 +997,18 @@ describe("HelpSessionController — a fresh start over a kept conversation (#164
       if (spawnAnswer !== "gone") {
         panelStoreState.panelsById = {
           ...panelStoreState.panelsById,
-          "term-resumed": { id: "term-resumed", spawnStatus: spawnAnswer },
+          "term-resumed": {
+            id: "term-resumed",
+            spawnStatus:
+              spawnAnswer === "host-refused" || spawnAnswer === "dispatched"
+                ? "ready"
+                : spawnAnswer,
+          },
         };
       }
+      // The PTY host's own answer, which can arrive before the spawn's IPC returns.
+      if (spawnAnswer === "ready") answerSpawn("term-resumed", true);
+      if (spawnAnswer === "host-refused") answerSpawn("term-resumed", false);
       return "term-resumed";
     });
     return { adopt };
@@ -1014,6 +1036,8 @@ describe("HelpSessionController — a fresh start over a kept conversation (#164
     // Main found no transcript for it and refused, rather than start a blank one.
     ["refused", "failed"],
     ["lost its pane before main answered", "gone"],
+    // Main dispatched it, but the PTY host couldn't start it.
+    ["dispatched but refused by the PTY host", "host-refused"],
   ] as const)(
     "treats a named pause whose spawn was %s as not resumed, and gives its claim back",
     async (_case, answer) => {
@@ -1042,6 +1066,42 @@ describe("HelpSessionController — a fresh start over a kept conversation (#164
       ctrl.stop();
     }
   );
+
+  it("shows a named pause only once the PTY host has started it, not when main dispatched it", async () => {
+    namedPauseHarness({ agentSessionId: "kept-conv" }, "dispatched");
+    const ctrl = new HelpSessionController();
+    syncWorkspaceInputs(ctrl, { id: "proj-1", path: "/repo" }, { terminalId: null });
+
+    ctrl.launch({ agentId: "claude", replaceExisting: true, vacantOnly: true, expectKept });
+    await vi.waitFor(() => {
+      expect(panelStoreListeners.size).toBe(1);
+    });
+    for (let i = 0; i < 10; i++) await Promise.resolve();
+    expect(helpPanelState.setTerminal).not.toHaveBeenCalledWith(
+      0,
+      "term-resumed",
+      expect.anything(),
+      expect.anything()
+    );
+
+    // Another pane's answer settles nothing.
+    answerSpawn("term-other", true);
+    for (let i = 0; i < 10; i++) await Promise.resolve();
+    expect(panelStoreListeners.size).toBe(1);
+
+    answerSpawn("term-resumed", true);
+    await vi.waitFor(() => {
+      expect(helpPanelState.setTerminal).toHaveBeenCalledWith(
+        0,
+        "term-resumed",
+        expect.anything(),
+        expect.anything()
+      );
+    });
+    expect(spawnResultListeners.size).toBe(0);
+    expect(window.electron.help.restorePendingHibernation).not.toHaveBeenCalled();
+    ctrl.stop();
+  });
 
   it("hands back a named pause's session and claim as soon as it's cancelled mid-spawn", async () => {
     namedPauseHarness({ agentSessionId: "kept-conv" }, "spawning");
