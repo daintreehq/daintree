@@ -1235,6 +1235,11 @@ describe("HelpSessionController — a fresh start over a kept conversation (#164
       { hasPty: false },
       false,
     ],
+    [
+      "fails it once the host, asked at the deadline, says its agent exited inside the shell",
+      { hasPty: true, agentState: "exited" },
+      false,
+    ],
   ] as const)(
     "with a named pause main took but whose host answer never arrived, %s",
     async (_case, info, live) => {

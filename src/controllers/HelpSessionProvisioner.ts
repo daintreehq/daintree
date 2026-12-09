@@ -10,6 +10,8 @@ import type { HelpProjectRef, LaunchErrorKind } from "./HelpSessionController";
 import { DEFAULT_ASSISTANT_SLOT } from "@shared/config/assistantSlots";
 import { isUnknownOutcomeError } from "@/utils/resolveUnknownOutcome";
 import { waitForHostConnected } from "@/store/hostConnectionStore";
+import { getDriveLeaseSnapshot, subscribeDriveLeaseSnapshot } from "@/services/terminal/inputGate";
+import { isDrivenElsewhereRefusal } from "./helpDriveLease";
 
 export interface HelpSessionRef {
   sessionId: string;
@@ -131,8 +133,26 @@ export function buildHelpEnv(
   return env;
 }
 
-/** How many times a revoke the host link lost is sent again once the link is back. */
+/**
+ * How many times a revoke is sent again: once the host link is back after it
+ * lost one, or once this view drives the project again after a refusal for
+ * not driving it.
+ */
 const REVOKE_RESENDS = 3;
+
+/** Resolves once this view drives its project (each project view has its own lease). */
+function untilThisViewDrives(): Promise<void> {
+  return new Promise((resolve) => {
+    let off: () => void = () => {};
+    const check = () => {
+      if (getDriveLeaseSnapshot()?.drivingHere !== true) return;
+      off();
+      resolve();
+    };
+    off = subscribeDriveLeaseSnapshot(check);
+    check();
+  });
+}
 
 export function revokeHelpSession(sessionId: string | null): void {
   if (!sessionId) return;
@@ -142,14 +162,16 @@ export function revokeHelpSession(sessionId: string | null): void {
         await window.electron.help.revokeSession(sessionId);
         return;
       } catch (err) {
-        // A revoke the link lost goes again once it's back (#14981): a session
-        // left live holds its lane, refusing every Retry, until its view
-        // closes. Main ignores a second revoke of the same session.
-        if (!isUnknownOutcomeError(err) || resent >= REVOKE_RESENDS) {
+        // A revoke the link lost goes again once it's back, and one refused
+        // because another screen took control goes again once this view has it
+        // back (#14981): a session left live holds its lane, refusing every
+        // Retry, until its view closes. Main ignores a second revoke of it.
+        const lost = isUnknownOutcomeError(err);
+        if ((!lost && !isDrivenElsewhereRefusal(err)) || resent >= REVOKE_RESENDS) {
           logError("Failed to revoke help session", err);
           return;
         }
-        await waitForHostConnected();
+        await (lost ? waitForHostConnected() : untilThisViewDrives());
       }
     }
   })();

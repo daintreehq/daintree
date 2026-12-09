@@ -79,7 +79,9 @@ async function hostRunsPane(panelId: string): Promise<boolean> {
         timer = setTimeout(() => resolve(null), RESUME_SPAWN_PROBE_MS);
       }),
     ]);
-    return info?.hasPty === true;
+    // The CLI runs inside a shell that outlives it: a shell whose agent has
+    // exited is not the conversation resumed.
+    return info?.hasPty === true && info.agentState !== "exited";
   } catch {
     return false;
   } finally {

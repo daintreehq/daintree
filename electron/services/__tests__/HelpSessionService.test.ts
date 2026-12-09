@@ -4215,14 +4215,38 @@ describe("HelpSessionService", () => {
           });
         });
 
-        it("still counts an occupant with no terminal yet as busy", async () => {
-          const inFlight = await service.provisionSession(provisionInput());
+        it("still counts another view's occupant with no terminal yet as busy", async () => {
+          const inFlight = await service.provisionSession({
+            ...provisionInput(),
+            projectViewWebContentsId: 43,
+          });
           if (!inFlight) throw new Error("expected provision");
 
           await expect(startOver()).rejects.toMatchObject({
             code: "LANE_OCCUPIED",
           });
           expect(service.validateToken(inFlight.token)).toBeTruthy();
+        });
+
+        it("lets a view's start end its own launch it abandoned before it spawned, never another's or a spawned one", async () => {
+          const x = await launchLane("term-x", "claude-conv-x");
+          await service.revokeSession(x.sessionId);
+          // Provisioned, then the answer was lost: the view never learned the session.
+          const lost = await service.provisionSession(provisionInput());
+          if (!lost) throw new Error("expected provision");
+          await expect(
+            service.takePendingHibernation("proj-1", 0, 42, lost.token)
+          ).resolves.toBeTruthy();
+
+          const retry = await startOver();
+          expect(retry).toBeTruthy();
+          expect(service.validateToken(lost.token)).toBe(false);
+          expect(service.validateToken(retry!.token)).toBeTruthy();
+
+          // Once that start is spawning, the same view starting again is refused.
+          service.markTerminalForToken(retry!.token, "term-retry");
+          await expect(startOver()).rejects.toMatchObject({ code: "LANE_OCCUPIED" });
+          expect(service.validateToken(retry!.token)).toBeTruthy();
         });
 
         it("lets a displacement free the claim a stranded launch held", async () => {
@@ -4298,8 +4322,10 @@ describe("HelpSessionService", () => {
             const x = await launchLane("term-x", "claude-conv-x");
             await service.revokeSession(x.sessionId);
             const drive = { drives: true };
+            // Another window's launch, so the view starting over isn't its own.
             const launch = await service.provisionSession({
               ...provisionInput(),
+              projectViewWebContentsId: 43,
               viewDrives: () => drive.drives,
             });
             if (!launch) throw new Error("expected provision");
@@ -4318,7 +4344,7 @@ describe("HelpSessionService", () => {
 
           it("gives up the claim it held to another view's take", async () => {
             const { launch, drive } = await strandable();
-            await service.takePendingHibernation("proj-1", 0, 42, launch.token);
+            await service.takePendingHibernation("proj-1", 0, 43, launch.token);
             await expect(service.takePendingHibernation("proj-1", 0, 99)).resolves.toBeNull();
 
             drive.drives = false;
@@ -4342,7 +4368,7 @@ describe("HelpSessionService", () => {
 
           it("keeps the claim it holds from a take that is itself refused", async () => {
             const { launch, drive } = await strandable();
-            await service.takePendingHibernation("proj-1", 0, 42, launch.token);
+            await service.takePendingHibernation("proj-1", 0, 43, launch.token);
             drive.drives = false;
 
             await expect(
@@ -4401,7 +4427,7 @@ describe("HelpSessionService", () => {
           await unclaimed(77);
           await service.revokeSession(launch.sessionId);
           await expect(
-            service.takePendingHibernation("proj-1", 0, 42, launch.token)
+            service.takePendingHibernation("proj-1", 0, 43, launch.token)
           ).resolves.toBeNull();
           await unclaimed(78);
         });
@@ -4411,10 +4437,13 @@ describe("HelpSessionService", () => {
           await service.revokeSession(x.sessionId);
           // Another window provisioned and took the lane's claim, then lost
           // control of the project before it could spawn or clean up.
-          const stranded = await service.provisionSession(provisionInput());
+          const stranded = await service.provisionSession({
+            ...provisionInput(),
+            projectViewWebContentsId: 43,
+          });
           if (!stranded) throw new Error("expected provision");
           await expect(
-            service.takePendingHibernation("proj-1", 0, 42, stranded.token)
+            service.takePendingHibernation("proj-1", 0, 43, stranded.token)
           ).resolves.toBeTruthy();
           // Until it is reaped it still holds the lane.
           await expect(startOver()).rejects.toMatchObject({ code: "LANE_OCCUPIED" });
