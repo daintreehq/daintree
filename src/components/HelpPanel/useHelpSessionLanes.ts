@@ -126,8 +126,16 @@ export function useHelpSessionLanes({
     key: string;
     verdict: PausedStartNewOptions["pastSessions"];
   } | null>(null);
-  // The paused lane a no-confirm fresh start is re-reading past sessions for.
-  const startNewCheckRef = useRef<string | null>(null);
+  // The re-read of past sessions a no-confirm fresh start is waiting on. Dropped
+  // when the pause leaves view or the panel goes, so a late answer acts on nothing.
+  const startNewCheckRef = useRef<{ key: string } | null>(null);
+  const pausedKeyInView = pausedLane ? pausedLaneKey(pausedLane) : null;
+  useEffect(
+    () => () => {
+      startNewCheckRef.current = null;
+    },
+    [pausedKeyInView, activeSlot, activeWorkspaceId]
+  );
   const notePausedPastSessions = useCallback(
     (paused: PausedLaneIdentity, verdict: PausedStartNewOptions["pastSessions"] | null) => {
       pausedVerdictRef.current = verdict ? { key: pausedLaneKey(paused), verdict } : null;
@@ -706,12 +714,16 @@ export function useHelpSessionLanes({
           // has already moved the lane's pointer on (#14981).
           const asked = pausedLane;
           const askedKey = pausedLaneKey(asked);
-          if (startNewCheckRef.current === askedKey) return;
-          startNewCheckRef.current = askedKey;
+          if (startNewCheckRef.current?.key === askedKey) return;
+          const check = { key: askedKey };
+          startNewCheckRef.current = check;
           void lookUpPastSession(asked.workspaceId, asked.agentId, asked.agentSessionId)
             .catch((): { status: "unknown" } => ({ status: "unknown" }))
             .then((found) => {
-              if (startNewCheckRef.current === askedKey) startNewCheckRef.current = null;
+              // The pause left view, or the panel went, while the read was out.
+              if (startNewCheckRef.current !== check) return;
+              startNewCheckRef.current = null;
+              if (useHelpPanelStore.getState().globalSelected) return;
               // Acted on as the lane stands now: a pause gone meanwhile restarts nothing.
               if (found.status === "found") {
                 restartSlotNowRef.current(slot, asked);

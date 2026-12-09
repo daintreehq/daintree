@@ -79,7 +79,7 @@ async function hostRunsPane(panelId: string): Promise<boolean> {
         timer = setTimeout(() => resolve(null), RESUME_SPAWN_PROBE_MS);
       }),
     ]);
-    return info !== null && info.hasPty !== false;
+    return info?.hasPty === true;
   } catch {
     return false;
   } finally {

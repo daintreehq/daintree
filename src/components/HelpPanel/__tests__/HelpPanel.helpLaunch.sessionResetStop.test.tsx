@@ -1408,6 +1408,41 @@ describe("HelpPanel — restarting a paused lane (#14981)", () => {
     }
   );
 
+  it.each(["switched to the global assistant", "closed"] as const)(
+    "starts nothing, and asks nothing, when the panel is %s while past sessions are read again",
+    async (how) => {
+      setupPausedLane();
+      listClaudeSession();
+      const launch = vi.spyOn(acquireHelpSessionController(0), "launch");
+
+      const view = await renderPaused();
+      await flushLaunch();
+      const listing: unknown = await mockListPastSessions();
+      let answer: (value: unknown) => void = () => {};
+      mockListPastSessions.mockReturnValue(
+        new Promise((resolve) => {
+          answer = resolve;
+        })
+      );
+      fireEvent.click(view.getByTestId("help-restart-paused-conversation"));
+
+      const state = helpPanelState as { globalSelected?: boolean };
+      try {
+        if (how === "closed") view.unmount();
+        else state.globalSelected = true;
+        await act(async () => {
+          answer(listing);
+          await new Promise((resolve) => setTimeout(resolve, 0));
+        });
+
+        expect(launch).not.toHaveBeenCalled();
+        if (how !== "closed") expect(view.queryByTestId("confirm-dialog")).toBeNull();
+      } finally {
+        delete state.globalSelected;
+      }
+    }
+  );
+
   it("asks instead while a re-read of past sessions is still out", async () => {
     setupPausedLane();
     listClaudeSession();
