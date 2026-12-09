@@ -837,7 +837,10 @@ export class HelpSessionController {
     if (
       isStuckLaunch &&
       this._hasAutoLaunched &&
+      // A picked or named conversation is the user's ask, not a stranded
+      // auto-launch: re-driving it would start one without its guards.
       !this._lastResumeTarget &&
+      !this._lastExpectKept &&
       (this._lastInputs?.terminalId ?? null) === null
     ) {
       // Supersede the stranded flow so its in-flight awaits bail at their next

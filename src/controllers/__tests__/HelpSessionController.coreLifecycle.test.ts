@@ -1049,11 +1049,10 @@ describe("HelpSessionController — a fresh start over a kept conversation (#164
     syncWorkspaceInputs(ctrl, { id: "proj-1", path: "/repo" }, { terminalId: null });
 
     ctrl.launch({ agentId: "claude", replaceExisting: true, vacantOnly: true, expectKept });
+    // Waiting on main's answer to the spawn.
     await vi.waitFor(() => {
-      expect(panelStoreState.addPanel).toHaveBeenCalled();
+      expect(panelStoreListeners.size).toBe(1);
     });
-    for (let i = 0; i < 10; i++) await Promise.resolve();
-    // Main hasn't answered the spawn yet.
     expect(window.electron.help.restorePendingHibernation).not.toHaveBeenCalled();
 
     ctrl.cancelLaunch();
@@ -1100,6 +1099,35 @@ describe("HelpSessionController — a fresh start over a kept conversation (#164
     });
     expect(panelStoreState.removePanel).toHaveBeenCalledWith("term-resumed");
     expect(panelStoreListeners.size).toBe(0);
+    ctrl.stop();
+  });
+
+  it("leaves a named pause mid-spawn alone when its project view is revealed", async () => {
+    namedPauseHarness({ agentSessionId: "kept-conv" }, "spawning");
+    const ctrl = new HelpSessionController();
+    const autoStart = {
+      terminalId: null,
+      autoLaunchEnabled: true,
+      supportedInstalledAgentIds: ["claude", "codex"],
+    };
+    syncWorkspaceInputs(ctrl, { id: "proj-1", path: "/repo" }, autoStart);
+
+    ctrl.launch({ agentId: "claude", replaceExisting: true, vacantOnly: true, expectKept });
+    await vi.waitFor(() => {
+      expect(panelStoreListeners.size).toBe(1);
+    });
+    // The sidebar closed and reopened meanwhile: auto-start found the claimed
+    // conversation and spent its budget, though the launch in flight declined it.
+    syncWorkspaceInputs(ctrl, { id: "proj-1", path: "/repo" }, { ...autoStart, isOpen: false });
+    syncWorkspaceInputs(ctrl, { id: "proj-1", path: "/repo" }, autoStart);
+
+    ctrl.handleViewRevealed();
+    for (let i = 0; i < 20; i++) await Promise.resolve();
+
+    expect(window.electron.help.provisionSession).toHaveBeenCalledTimes(1);
+    expect(window.electron.help.revokeSession).not.toHaveBeenCalled();
+    expect(panelStoreListeners.size).toBe(1);
+    ctrl.cancelLaunch();
     ctrl.stop();
   });
 
