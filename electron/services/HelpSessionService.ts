@@ -462,6 +462,12 @@ interface HelpSessionRecord {
    * sweep, a displacement, a refused resume), and never a later one.
    */
   heldClaimId?: string;
+  /**
+   * Whether the view that took `heldClaimId` still drives the project, taken
+   * from that take's own call. Read when control of the project moves, to end
+   * a launch its view can no longer start or clean up (#14981).
+   */
+  heldClaimDriverCheck?: () => boolean;
   /** Who asked for it, when the host started it with no view (#13511). */
   startedBy?: HelpSessionStartedBy;
   /**
@@ -2150,7 +2156,8 @@ export class HelpSessionService {
     projectId: string,
     slot: number,
     ownerWebContentsId?: number,
-    forToken?: string
+    forToken?: string,
+    stillDriving?: () => boolean
   ): Promise<{
     agentId: string;
     agentSessionId: string;
@@ -2196,7 +2203,10 @@ export class HelpSessionService {
     this.pendingCapturesBySlotKey.delete(slotKey);
     const claimId = randomUUID();
     this.claimsBySlotKey.set(slotKey, { claimId, ownerWebContentsId: owner });
-    if (forLaunch) forLaunch.heldClaimId = claimId;
+    if (forLaunch) {
+      forLaunch.heldClaimId = claimId;
+      if (stillDriving) forLaunch.heldClaimDriverCheck = stillDriving;
+    }
     return {
       agentId: entry.agentId,
       agentSessionId: entry.agentSessionId,
@@ -2996,6 +3006,30 @@ export class HelpSessionService {
     const slotKey = assistantSlotKey(record.projectId, record.slot);
     if (this.claimsBySlotKey.get(slotKey)?.claimId === record.heldClaimId) {
       this.claimsBySlotKey.delete(slotKey);
+    }
+  }
+
+  /**
+   * Ends every launch in `projectId` that holds a lane claim, hasn't spawned,
+   * and whose view no longer drives the project, called as control of the
+   * project moves (#14981). Its view's spawn, revoke and claim release all
+   * need the lease it lost, so without this the launch would hold the lane
+   * against the new driver until the orphan sweep.
+   */
+  endLaunchesThatLostControl(projectId: string): void {
+    for (const record of [...this.sessionsById.values()]) {
+      if (
+        record.projectId !== projectId ||
+        record.revoked ||
+        record.ending ||
+        record.heldClaimId === undefined ||
+        !record.heldClaimDriverCheck ||
+        this.terminalBySessionId.has(record.sessionId)
+      ) {
+        continue;
+      }
+      if (record.heldClaimDriverCheck()) continue;
+      this.endLaunchFromMain(record);
     }
   }
 

@@ -4255,6 +4255,47 @@ describe("HelpSessionService", () => {
           });
         });
 
+        it("ends a named resume whose view lost control of the project before it spawned, so the new driver can resume the lane", async () => {
+          const x = await launchLane("term-x", "claude-conv-x");
+          await service.revokeSession(x.sessionId);
+          const launch = await service.provisionSession(provisionInput());
+          if (!launch) throw new Error("expected provision");
+          let driving = true;
+          await expect(
+            service.takePendingHibernation("proj-1", 0, 42, launch.token, () => driving)
+          ).resolves.toBeTruthy();
+
+          // Control moves elsewhere: the view can still drive, so nothing ends.
+          service.endLaunchesThatLostControl("proj-1");
+          expect(service.validateToken(launch.token)).toBeTruthy();
+
+          driving = false;
+          service.endLaunchesThatLostControl("proj-2");
+          expect(service.validateToken(launch.token)).toBeTruthy();
+          service.endLaunchesThatLostControl("proj-1");
+
+          await vi.waitFor(() => {
+            expect(service.validateToken(launch.token)).toBe(false);
+          });
+          await expect(startOver()).resolves.toBeTruthy();
+          await expect(service.takePendingHibernation("proj-1", 0, 99)).resolves.toMatchObject({
+            agentSessionId: "claude-conv-x",
+          });
+        });
+
+        it("leaves a launch that already spawned to its own view, whoever drives", async () => {
+          const x = await launchLane("term-x", "claude-conv-x");
+          await service.revokeSession(x.sessionId);
+          const launch = await service.provisionSession(provisionInput());
+          if (!launch) throw new Error("expected provision");
+          await service.takePendingHibernation("proj-1", 0, 42, launch.token, () => false);
+          service.markTerminalForToken(launch.token, "term-live");
+
+          service.endLaunchesThatLostControl("proj-1");
+
+          expect(service.validateToken(launch.token)).toBeTruthy();
+        });
+
         it("refuses, before claiming anything, a take for a launch that ended or isn't the view's", async () => {
           const x = await launchLane("term-x", "claude-conv-x");
           await service.revokeSession(x.sessionId);

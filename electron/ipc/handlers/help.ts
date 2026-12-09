@@ -37,6 +37,7 @@ import {
   type PinnedActionContextSnapshot,
 } from "../../../shared/types/ipc/help.js";
 import { getPtyClient } from "../../window/serviceRefs.js";
+import { peekDriveLeaseService } from "../../services/DriveLeaseService.js";
 import {
   ASSISTANT_SLOTS,
   DEFAULT_ASSISTANT_SLOT,
@@ -674,7 +675,9 @@ async function handleGetStarterPrompts(
   return loadProjectStarterPrompts(projectPath);
 }
 
-async function handleTakePendingHibernation(
+let offLaunchLeaseFollow: (() => void) | null = null;
+
+export async function handleTakePendingHibernation(
   ctx: import("../types.js").IpcContext,
   projectId: string,
   rawSlot?: number,
@@ -709,8 +712,31 @@ async function handleTakePendingHibernation(
   // holding claims on several lanes keeps them independent.
   // A take for a launch the view already provisioned names its token, tying
   // the claim to that launch (#14981); main checks the launch is this view's.
-  const forToken = typeof rawForToken === "string" && rawForToken ? rawForToken : undefined;
-  return helpSessionService.takePendingHibernation(projectId, slot, ctx.webContentsId, forToken);
+  if (rawForToken !== undefined && (typeof rawForToken !== "string" || !rawForToken)) return null;
+  const forToken = rawForToken;
+  if (forToken === undefined) {
+    return helpSessionService.takePendingHibernation(projectId, slot, ctx.webContentsId);
+  }
+  const lease = peekDriveLeaseService();
+  if (lease) {
+    // Started by the first take for a provisioned launch, so a session that
+    // never resumes one pays nothing for it.
+    offLaunchLeaseFollow ??= lease.onChange((state) => {
+      void getHelpSessionService()
+        .then(({ helpSessionService: service }) => {
+          service.endLaunchesThatLostControl(state.projectId);
+        })
+        .catch(() => {});
+    });
+  }
+  const endpoint = ctx.endpoint;
+  return helpSessionService.takePendingHibernation(
+    projectId,
+    slot,
+    ctx.webContentsId,
+    forToken,
+    lease && endpoint ? () => lease.isDriving(projectId, endpoint) : undefined
+  );
 }
 
 async function handleRestorePendingHibernation(
