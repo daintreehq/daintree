@@ -627,20 +627,35 @@ export class RevealFixture {
 
   /** Assert the subject matches the oracle, with a legible report when it does not. */
   async expectMatchesOracle(checkpoint: string): Promise<void> {
-    // The pane can refit (a reveal, the alternate screen dropping the
-    // scrollbar) a moment before the PTY's resize reaches the fixture, and the
-    // oracle only follows the PTY: compare once both hold the same grid.
+    // Entering or leaving the alternate screen changes the pane's padding, so
+    // it refits a moment after the bytes are parsed, and the oracle only
+    // follows the PTY. Compare once the pane and its PTY agree on a grid that
+    // holds across consecutive reads with no resize in between.
+    let seen: string | null = null;
+    let holds = 0;
     await expect
       .poll(
         async () => {
+          const resizes = this.resizes().length;
           const subject = await this.subjectGeometry();
           const pty = this.ptyGeometry();
-          if (subject && subject.cols === pty.cols && subject.rows === pty.rows) return "same";
-          return `pane ${subject?.cols}x${subject?.rows}, PTY ${pty.cols}x${pty.rows}`;
+          if (!subject || subject.cols !== pty.cols || subject.rows !== pty.rows) {
+            seen = null;
+            holds = 0;
+            return `pane ${subject?.cols}x${subject?.rows}, PTY ${pty.cols}x${pty.rows}`;
+          }
+          const key = `${pty.cols}x${pty.rows}:${resizes}`;
+          holds = key === seen ? holds + 1 : 0;
+          seen = key;
+          return holds >= 2 ? "held" : `settling at ${key}`;
         },
-        { timeout: T_MEDIUM, message: `${checkpoint}: the PTY took the pane's grid` }
+        {
+          timeout: T_MEDIUM,
+          intervals: [250],
+          message: `${checkpoint}: the pane and its PTY held one grid`,
+        }
       )
-      .toBe("same");
+      .toBe("held");
     const result = await this.compareWithOracle();
     expect(
       result.diffs,
