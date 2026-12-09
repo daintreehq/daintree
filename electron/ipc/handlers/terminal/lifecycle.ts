@@ -1483,6 +1483,31 @@ export function registerTerminalLifecycleHandlers(deps: HandlerDependencies): ()
     })();
 
     try {
+      // A view's exact resume of a paused lane is judged again here, with no
+      // await before the dispatch below: the lane may have moved on, or the
+      // view lost control of the project, while the lookups above ran (#14981).
+      // Thrown inside the try so the catch releases the help binding.
+      if (
+        isHelpLaunch &&
+        helpSessions !== null &&
+        validatedOptions.exactResume === true &&
+        validatedOptions.agentSessionId
+      ) {
+        const refused = helpSessions.refuseStaleExactResume(
+          helpToken,
+          validatedOptions.agentSessionId,
+          (projectId) => isProjectDriver(ctx, projectId)
+        );
+        if (refused === "session-ended") {
+          throw new Error("this assistant session ended before it started");
+        }
+        if (refused === "conversation-gone") {
+          throw new Error("this conversation was discarded or replaced in another window");
+        }
+        if (refused === "driven-elsewhere") {
+          throw new Error("another window took control of this project before it started");
+        }
+      }
       // Inside the try: a failed resolution throws here, and the catch below is
       // what releases the pane config and help binding made above.
       const startupCommand = windowsAgentExecutable

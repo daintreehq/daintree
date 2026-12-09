@@ -260,6 +260,15 @@ const mockMarkTerminalForToken = vi.hoisted(() =>
 );
 
 const mockUnbindTerminal = vi.hoisted(() => vi.fn<(terminalId: string) => void>());
+const mockRefuseStaleExactResume = vi.hoisted(() =>
+  vi.fn<
+    (
+      token: string,
+      agentSessionId: string,
+      stillDriving: (projectId: string) => boolean
+    ) => "session-ended" | "conversation-gone" | "driven-elsewhere" | null
+  >(() => null)
+);
 
 const mockGetBypassPermissions = vi.hoisted(() => vi.fn<(token: string) => boolean>(() => false));
 
@@ -302,6 +311,8 @@ vi.mock("../../../../services/HelpSessionService.js", () => ({
     markTerminalForToken: (token: string, terminalId: string, expectedAgentId?: string) =>
       mockMarkTerminalForToken(token, terminalId, expectedAgentId),
     unbindTerminal: (terminalId: string) => mockUnbindTerminal(terminalId),
+    refuseStaleExactResume: (...args: Parameters<typeof mockRefuseStaleExactResume>) =>
+      mockRefuseStaleExactResume(...args),
     isHelpTerminal: (terminalId: string) => mockIsHelpTerminal(terminalId),
     recordLaneLaunchForToken: (...args: Parameters<typeof mockRecordLaneLaunchForToken>) =>
       mockRecordLaneLaunchForToken(...args),
@@ -1432,6 +1443,48 @@ describe("terminal spawn handler - cwd fallback (#5139: worktree is now renderer
 
       expect(spawnArgs.command).toContain(`--resume ${SESSION}`);
       expect(spawnArgs.command).not.toContain("--session-id");
+    });
+
+    describe("an assistant's exact resume of a paused lane (#14981)", () => {
+      const asAssistant = {
+        shell: "/usr/bin/nu",
+        agentSessionId: SESSION,
+        exactResume: true,
+        env: { DAINTREE_MCP_TOKEN: "help-token" },
+      };
+      beforeEach(() => {
+        mockValidateToken.mockImplementation((token) => (token === "help-token" ? "core" : false));
+      });
+
+      it("asks main for the last word right before dispatch, and starts what it lets through", async () => {
+        await spawnClaude(asAssistant);
+
+        expect(mockRefuseStaleExactResume).toHaveBeenCalledWith(
+          "help-token",
+          SESSION,
+          expect.any(Function)
+        );
+        expect(ptyClient.spawn).toHaveBeenCalledTimes(1);
+      });
+
+      it.each([
+        ["driven-elsewhere", "took control"],
+        ["conversation-gone", "discarded or replaced"],
+        ["session-ended", "ended before it started"],
+      ] as const)("spawns nothing main refuses as %s, and unbinds it", async (refusal, says) => {
+        mockRefuseStaleExactResume.mockReturnValueOnce(refusal);
+
+        await expect(spawnClaude(asAssistant)).rejects.toThrow(says);
+        expect(ptyClient.spawn).not.toHaveBeenCalled();
+        expect(mockUnbindTerminal).toHaveBeenCalled();
+      });
+
+      it("leaves an ordinary resume to start as before", async () => {
+        await spawnClaude({ ...asAssistant, exactResume: undefined });
+
+        expect(mockRefuseStaleExactResume).not.toHaveBeenCalled();
+        expect(ptyClient.spawn).toHaveBeenCalledTimes(1);
+      });
     });
 
     it("still spawns the resume when the lookup throws", async () => {

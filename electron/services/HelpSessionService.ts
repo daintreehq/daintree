@@ -2960,6 +2960,51 @@ export class HelpSessionService {
     );
   }
 
+  /**
+   * The last word on a view's exact resume of a paused lane (#14981), taken as
+   * its spawn is dispatched: the transcript lookups before it await, and the
+   * lane can move on meanwhile. Refused when the lane no longer points at the
+   * conversation (another window discarded or replaced it), or when the view
+   * no longer drives the project (`stillDriving`). Starting it then would write
+   * back a pointer that was cleared, or leave an assistant running that the
+   * view which asked can no longer stop, since its revoke, claim release and
+   * kill all need the lease. So main ends the attempt itself: its session is
+   * revoked and the claim its view took is let go, freeing the lane for
+   * whoever acts on it next. A session ended meanwhile (a discard revokes one
+   * not yet spawned) is refused as it stands. Null for anything else, which
+   * starts as before.
+   */
+  refuseStaleExactResume(
+    token: string,
+    agentSessionId: string,
+    stillDriving: (projectId: string) => boolean
+  ): "session-ended" | "conversation-gone" | "driven-elsewhere" | null {
+    const record = this.sessionsByToken.get(token);
+    if (!record || record.revoked || record.ending) return "session-ended";
+    const store = this.pendingHibernationStore;
+    if (!store) return null;
+    // Main's own launches (the global assistant, its switches, a host start)
+    // settle their spawns themselves.
+    if (record.global || record.switchingTo || record.startedBy) return null;
+    const slotKey = assistantSlotKey(record.projectId, record.slot);
+    const kept = store.get(slotKey);
+    const refusal =
+      kept?.agentId !== record.agentId || kept.agentSessionId !== agentSessionId
+        ? ("conversation-gone" as const)
+        : !stillDriving(record.projectId)
+          ? ("driven-elsewhere" as const)
+          : null;
+    if (refusal === null) return null;
+    const claim = this.claimsBySlotKey.get(slotKey);
+    if (claim && claim.ownerWebContentsId === record.projectViewWebContentsId) {
+      this.claimsBySlotKey.delete(slotKey);
+    }
+    void this.revokeSession(record.sessionId).catch((err: unknown) => {
+      console.warn("[HelpSessionService] Ending a refused resume's session failed:", err);
+    });
+    return refusal;
+  }
+
   /** Whether `claimId` still holds the lane's pointer; a discard drops it. */
   holdsPendingHibernationClaim(projectId: string, slot: number, claimId: string): boolean {
     return this.claimsBySlotKey.get(assistantSlotKey(projectId, slot))?.claimId === claimId;

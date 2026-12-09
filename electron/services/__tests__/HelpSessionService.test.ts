@@ -4097,6 +4097,86 @@ describe("HelpSessionService", () => {
           await expect(startOver()).resolves.toBeTruthy();
         });
 
+        describe("the last word on a named resume, as its spawn is dispatched", () => {
+          // A view resuming the pause it showed: provisioned vacant-only, then
+          // holding the lane's claim while main looks for the transcript.
+          async function resumeInFlight() {
+            const x = await launchLane("term-x", "claude-conv-x");
+            await service.revokeSession(x.sessionId);
+            const resume = await startOver();
+            if (!resume) throw new Error("expected provision");
+            const claim = await service.takePendingHibernation("proj-1", 0, 42);
+            if (!claim) throw new Error("expected claim");
+            return resume;
+          }
+          const driving = () => true;
+
+          it("lets the conversation the lane still points at start", async () => {
+            const resume = await resumeInFlight();
+
+            expect(
+              service.refuseStaleExactResume(resume.token, "claude-conv-x", driving)
+            ).toBeNull();
+            expect(service.validateToken(resume.token)).toBeTruthy();
+            // The claim is still this view's: another can't take the lane.
+            await expect(service.takePendingHibernation("proj-1", 0, 99)).resolves.toBeNull();
+          });
+
+          it("refuses one whose session ended meanwhile, though the lane still points at it", async () => {
+            const resume = await resumeInFlight();
+            await service.revokeSession(resume.sessionId);
+
+            expect(service.refuseStaleExactResume(resume.token, "claude-conv-x", driving)).toBe(
+              "session-ended"
+            );
+          });
+
+          it("refuses one discarded in another window meanwhile", async () => {
+            const resume = await resumeInFlight();
+            await service.discardConversation("proj-1", 0);
+
+            expect(
+              service.refuseStaleExactResume(resume.token, "claude-conv-x", driving)
+            ).not.toBeNull();
+            expect(backing.get(slotKey("proj-1", 0))).toBeFalsy();
+            await vi.waitFor(() => {
+              expect(service.validateToken(resume.token)).toBe(false);
+            });
+          });
+
+          it("refuses one the lane has moved on from, ends its session and leaves the pointer", async () => {
+            const resume = await resumeInFlight();
+            backing.set(slotKey("proj-1", 0), {
+              ...backing.get(slotKey("proj-1", 0))!,
+              agentSessionId: "claude-conv-y",
+            });
+
+            expect(service.refuseStaleExactResume(resume.token, "claude-conv-x", driving)).toBe(
+              "conversation-gone"
+            );
+            await vi.waitFor(() => {
+              expect(service.validateToken(resume.token)).toBe(false);
+            });
+            expect(backing.get(slotKey("proj-1", 0))?.agentSessionId).toBe("claude-conv-y");
+          });
+
+          it("refuses one whose view lost control, ending its session and letting go of its claim", async () => {
+            const resume = await resumeInFlight();
+
+            expect(service.refuseStaleExactResume(resume.token, "claude-conv-x", () => false)).toBe(
+              "driven-elsewhere"
+            );
+            await vi.waitFor(() => {
+              expect(service.validateToken(resume.token)).toBe(false);
+            });
+            // The conversation stays the lane's, and whoever drives now can resume it.
+            expect(backing.get(slotKey("proj-1", 0))?.agentSessionId).toBe("claude-conv-x");
+            await expect(service.takePendingHibernation("proj-1", 0, 99)).resolves.toMatchObject({
+              agentSessionId: "claude-conv-x",
+            });
+          });
+        });
+
         it("still counts an occupant with no terminal yet as busy", async () => {
           const inFlight = await service.provisionSession(provisionInput());
           if (!inFlight) throw new Error("expected provision");
