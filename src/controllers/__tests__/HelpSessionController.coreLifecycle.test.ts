@@ -902,6 +902,43 @@ describe("HelpSessionController — a fresh start over a kept conversation (#164
     ctrl.stop();
   });
 
+  it("starts nothing for a named Resume whose conversation is gone, rather than a blank session", async () => {
+    vi.mocked(window.electron.help.provisionSession).mockResolvedValue({
+      sessionId: "sess-named",
+      sessionPath: "/sessions/named",
+      token: "tok-named",
+      tier: "core",
+      mcpUrl: null,
+      windowId: 1,
+    } as never);
+    // Forgotten in another window: main has nothing left to hand this launch.
+    vi.mocked(window.electron.help.takePendingHibernation).mockResolvedValue(null);
+    const ctrl = new HelpSessionController();
+    syncWorkspaceInputs(ctrl, { id: "proj-1", path: "/repo" }, { terminalId: null });
+
+    ctrl.launch({ agentId: "claude", replaceExisting: true, vacantOnly: true, expectKept });
+    await vi.waitFor(() => {
+      expect(ctrl.getSnapshot().launchError).toMatchObject({
+        agentId: "claude",
+        kind: "spawn-failed",
+      });
+    });
+
+    expect(window.electron.help.provisionSession).toHaveBeenCalledWith(
+      expect.objectContaining({ vacantOnly: true, expectKept })
+    );
+    // Its provisioned session is released, and no agent was launched on it.
+    const { actionService } = await import("@/services/ActionService");
+    expect(actionService.dispatch).not.toHaveBeenCalledWith(
+      "agent.launch",
+      expect.anything(),
+      expect.anything()
+    );
+    expect(window.electron.help.revokeSession).toHaveBeenCalledWith("sess-named");
+    expect(ctrl.getSnapshot().phase).not.toBe("live");
+    ctrl.stop();
+  });
+
   it("replays a held vacant-only Resume with its guards once the version is current", async () => {
     vi.mocked(window.electron.system.getAgentVersion).mockResolvedValue({
       installedVersion: "0.5.0",

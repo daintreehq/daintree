@@ -1957,7 +1957,13 @@ export class HelpSessionController {
 
       // A picked conversation is resumed or nothing: starting a blank session
       // in its place would answer "open this conversation" with a different one.
-      if (options.resumeTarget) {
+      // A Resume of the stopped conversation the screen named (vacant-only, naming
+      // it, and not a reserved fresh start) means that conversation or nothing:
+      // with it gone (forgotten in another window, or claimed there) it never
+      // becomes a blank session, from the click, a Retry or a released gate.
+      const resumesNamedPause =
+        !reservedId && options.vacantOnly === true && options.expectKept !== undefined;
+      if (options.resumeTarget || resumesNamedPause) {
         this._abandonInFlightLaunch(reservedId, session, { resetAutoLaunch });
         this._surfaceLaunchError(launchAgentId, "spawn-failed");
         return;
