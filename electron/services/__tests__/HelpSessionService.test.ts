@@ -4187,6 +4187,61 @@ describe("HelpSessionService", () => {
           expect(service.validateToken(inFlight.token)).toBeTruthy();
         });
 
+        it("lets a displacement free the claim a stranded launch held", async () => {
+          const x = await launchLane("term-x", "claude-conv-x");
+          await service.revokeSession(x.sessionId);
+          const stranded = await service.provisionSession(provisionInput());
+          if (!stranded) throw new Error("expected provision");
+          await expect(service.takePendingHibernation("proj-1", 0, 42)).resolves.toBeTruthy();
+
+          // The driver now, starting in the lane from its own view.
+          await service.provisionSession({ ...provisionInput(), projectViewWebContentsId: 99 });
+
+          expect(service.validateToken(stranded.token)).toBe(false);
+          await expect(service.takePendingHibernation("proj-1", 0, 99)).resolves.toMatchObject({
+            agentSessionId: "claude-conv-x",
+          });
+        });
+
+        it("keeps the claim a resuming provision brought through the displacement it makes", async () => {
+          const x = await launchLane("term-x", "claude-conv-x");
+          await service.revokeSession(x.sessionId);
+          const earlier = await service.provisionSession(provisionInput());
+          if (!earlier) throw new Error("expected provision");
+          const claim = await service.takePendingHibernation("proj-1", 0, 42);
+          if (!claim) throw new Error("expected claim");
+
+          await expect(
+            service.provisionSession({ ...provisionInput(), resumeClaimId: claim.claimId })
+          ).resolves.toBeTruthy();
+
+          expect(service.validateToken(earlier.token)).toBe(false);
+          // Still the resuming launch's: no other view can take the lane.
+          await expect(service.takePendingHibernation("proj-1", 0, 99)).resolves.toBeNull();
+        });
+
+        it("never lets the sweep of an old orphan free a newer claim its view took", async () => {
+          const x = await launchLane("term-x", "claude-conv-x");
+          await service.revokeSession(x.sessionId);
+          const orphan = await service.provisionSession(provisionInput());
+          if (!orphan) throw new Error("expected provision");
+          // The orphan's own claim, from when it was the view's live launch.
+          await expect(service.takePendingHibernation("proj-1", 0, 42)).resolves.toBeTruthy();
+          const now = Date.now();
+          const clock = vi.spyOn(Date, "now").mockReturnValue(now + 100_000);
+          try {
+            // Long after, the same view takes the lane for a cold restore it
+            // hasn't provisioned yet.
+            await expect(service.takePendingHibernation("proj-1", 0, 42)).resolves.toBeTruthy();
+            await service.sweepOrphanSessions(0);
+          } finally {
+            clock.mockRestore();
+          }
+
+          expect(service.validateToken(orphan.token)).toBe(false);
+          await expect(service.takePendingHibernation("proj-1", 0, 99)).resolves.toBeNull();
+        });
+
         it("lets the sweep that reaps a launch stranded unspawned free the claim its view took", async () => {
           const x = await launchLane("term-x", "claude-conv-x");
           await service.revokeSession(x.sessionId);

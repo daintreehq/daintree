@@ -147,6 +147,9 @@ function runCheckpointKeyFor(projectId: string): string {
 // renderer-crash backstop, so the coarse timing is intentional.
 const ORPHAN_SESSION_MAX_AGE_MS = 30 * 60 * 1000;
 const ORPHAN_SESSION_SWEEP_INTERVAL_MS = 5 * 60 * 1000;
+// How recently a view's unspawned launch was provisioned for a claim the view
+// takes to count as that launch's: the renderer's 90s launch watchdog (#14981).
+const CLAIM_LINK_WINDOW_MS = 90_000;
 // Project metadata is informational, so a git call that hangs must not hold
 // the assistant launch hostage — past this bound the block is written without
 // the facts the reader would have supplied.
@@ -455,6 +458,13 @@ interface HelpSessionRecord {
    * closing that view ends it as before.
    */
   outlivesView?: true;
+  /**
+   * The lane claim this launch's view took for it before it spawned (#14981):
+   * by a cold restore before provisioning, or by a named resume after. Main
+   * lets go of exactly this claim when it ends the launch itself (an orphan
+   * sweep, a displacement, a refused resume), and never a later one.
+   */
+  heldClaimId?: string;
   /** Who asked for it, when the host started it with no view (#13511). */
   startedBy?: HelpSessionStartedBy;
   /**
@@ -1468,7 +1478,7 @@ export class HelpSessionService {
     // from its cooperative cleanup paths — this enforcement is defense-in-depth
     // for when those paths drop the kill or never fire (crash, project
     // switch, hibernate race).
-    this.displacePriorSessions(input.projectId, slot);
+    this.displacePriorSessions(input.projectId, slot, resuming ? input.resumeClaimId : undefined);
 
     // Gathered before taking the directory lock so a slow git call, or a wait
     // for plugins to start, doesn't serialize sibling lanes behind it. Neither
@@ -1570,7 +1580,7 @@ export class HelpSessionService {
       createdAt: now,
       revoked: false,
       actionContext: input.actionContext,
-      ...(resuming ? { resumingLane: true as const } : {}),
+      ...(resuming ? { resumingLane: true as const, heldClaimId: input.resumeClaimId } : {}),
       ...(input.startedBy
         ? {
             startedBy: { ...input.startedBy },
@@ -2167,6 +2177,23 @@ export class HelpSessionService {
     this.pendingCapturesBySlotKey.delete(slotKey);
     const claimId = randomUUID();
     this.claimsBySlotKey.set(slotKey, { claimId, ownerWebContentsId: owner });
+    // Taken for the view's launch already provisioned in the lane, which
+    // spawns on it: tied to that launch, so main can let it go with it. Only a
+    // launch still inside the renderer's own watchdog: an older one is an
+    // orphan, and a cold restore takes before it provisions, so this claim
+    // isn't the orphan's to lose (the provision ties it to its own launch).
+    for (const record of this.sessionsById.values()) {
+      if (
+        !record.revoked &&
+        record.projectId === projectId &&
+        record.slot === slot &&
+        record.projectViewWebContentsId === owner &&
+        !this.terminalBySessionId.has(record.sessionId) &&
+        Date.now() - record.createdAt <= CLAIM_LINK_WINDOW_MS
+      ) {
+        record.heldClaimId = claimId;
+      }
+    }
     return {
       agentId: entry.agentId,
       agentSessionId: entry.agentSessionId,
@@ -2955,22 +2982,23 @@ export class HelpSessionService {
 
   /** The unrevoked session in the lane, running or still provisioned. */
   /**
-   * Lets go of the lane claim a never-spawned launch's view took for it, when
-   * main ends that launch itself: the view's own release needs the drive lease
-   * it may have lost (#14981), and a claim left behind would refuse every
-   * later resume of the lane until that view closed.
+   * Lets go of the lane claim a never-spawned launch held, when main ends that
+   * launch itself: the view's own release needs the drive lease it may have
+   * lost (#14981), and a claim left behind would refuse every later resume of
+   * the lane until that view closed. Only that launch's own claim: a later one
+   * the same view took for another attempt stays.
    */
-  private releaseViewClaim(record: HelpSessionRecord): void {
+  private releaseLaunchClaim(record: HelpSessionRecord): void {
+    if (record.heldClaimId === undefined) return;
     const slotKey = assistantSlotKey(record.projectId, record.slot);
-    const claim = this.claimsBySlotKey.get(slotKey);
-    if (claim && claim.ownerWebContentsId === record.projectViewWebContentsId) {
+    if (this.claimsBySlotKey.get(slotKey)?.claimId === record.heldClaimId) {
       this.claimsBySlotKey.delete(slotKey);
     }
   }
 
   /** Ends a view's launch from main: its session, and the claim its view took. */
   private endLaunchFromMain(record: HelpSessionRecord): void {
-    this.releaseViewClaim(record);
+    this.releaseLaunchClaim(record);
     void this.revokeSession(record.sessionId).catch((err: unknown) => {
       console.warn("[HelpSessionService] Ending a launch from main failed:", err);
     });
@@ -3339,13 +3367,19 @@ export class HelpSessionService {
    * This is why `record.slot` is required rather than optional: a record whose
    * lane were unknown would be displaced by nobody and would protect nobody.
    */
-  private displacePriorSessions(projectId: string, slot: number): void {
+  private displacePriorSessions(projectId: string, slot: number, keepClaimId?: string): void {
     const slotKey = assistantSlotKey(projectId, slot);
     const priors = [...this.sessionsById.values()].filter(
       (record) => record.projectId === projectId && record.slot === slot && !record.revoked
     );
     for (const prior of priors) {
       prior.revoked = true;
+      // A launch displaced before it spawned leaves no claim behind (#14981).
+      // The claim a resuming provision brought is the new launch's, never the
+      // displaced one's.
+      if (!this.terminalBySessionId.has(prior.sessionId) && prior.heldClaimId !== keepClaimId) {
+        this.releaseLaunchClaim(prior);
+      }
       this.sessionsByToken.delete(prior.token);
       this.dropSessionRecord(prior);
       // #9639: if this displaced session owns an in-flight capture, release
@@ -3767,7 +3801,7 @@ export class HelpSessionService {
     );
     await Promise.all(
       orphans.map((record) => {
-        this.releaseViewClaim(record);
+        this.releaseLaunchClaim(record);
         return this.revokeSession(record.sessionId);
       })
     );
