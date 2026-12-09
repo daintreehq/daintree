@@ -903,6 +903,7 @@ export function HelpPanel({
     pendingRestartStartsNew,
     pendingRestartPastSessions,
     handleStartNewFromPause,
+    cancelStartNewCheck,
     notePausedPastSessions,
     handleConfirmRestartSlot,
     handleCancelRestartSlot,
@@ -1275,6 +1276,8 @@ export function HelpPanel({
       : null;
   const handleResumeAssistant = useCallback(() => {
     if (!resumableAgentId) return;
+    // A fresh start still re-reading past sessions gives way to the Resume.
+    cancelStartNewCheck();
     controller.launch({
       agentId: resumableAgentId,
       replaceExisting: true,
@@ -1284,7 +1287,7 @@ export function HelpPanel({
       // name. A running one is taken over, which needs the lane as it is.
       ...(stoppedPause ? { vacantOnly: true, expectKept: stoppedPause } : {}),
     });
-  }, [controller, resumableAgentId, stoppedPause]);
+  }, [controller, resumableAgentId, stoppedPause, cancelStartNewCheck]);
 
   const dismissResume = useCallback(() => controller.dismissResumeBanner(), [controller]);
   const dismissTierMismatch = useCallback(() => controller.dismissTierMismatch(), [controller]);

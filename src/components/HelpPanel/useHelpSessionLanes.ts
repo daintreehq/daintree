@@ -33,6 +33,7 @@ import {
   type PendingCloseCost,
 } from "./pastSessionsNote";
 import { freshSessionLaunch, readKeptLanes } from "./keptLanes";
+import { useFocusStore } from "@/store/focusStore";
 import { isHelpControlHeld, quietDrivenElsewhere } from "@/controllers/helpDriveLease";
 
 /** How a closed lane's conversation comes back (#15385). */
@@ -127,15 +128,23 @@ export function useHelpSessionLanes({
     verdict: PausedStartNewOptions["pastSessions"];
   } | null>(null);
   // The re-read of past sessions a no-confirm fresh start is waiting on. Dropped
-  // when the pause leaves view or the panel goes, so a late answer acts on nothing.
+  // whenever the pause stops being what's on screen (another lane or project,
+  // the panel closed, which clears the pause, or hidden, the global assistant,
+  // or it unmounts) and when
+  // Resume is pressed meanwhile, so a late answer acts on nothing.
   const startNewCheckRef = useRef<{ key: string } | null>(null);
   const pausedKeyInView = pausedLane ? pausedLaneKey(pausedLane) : null;
+  const globalSelected = useHelpPanelStore((s) => s.globalSelected);
+  const assistantHidden = useFocusStore((s) => s.gestureAssistantHidden);
   useEffect(
     () => () => {
       startNewCheckRef.current = null;
     },
-    [pausedKeyInView, activeSlot, activeWorkspaceId]
+    [pausedKeyInView, activeSlot, activeWorkspaceId, globalSelected, assistantHidden]
   );
+  const cancelStartNewCheck = useCallback(() => {
+    startNewCheckRef.current = null;
+  }, []);
   const notePausedPastSessions = useCallback(
     (paused: PausedLaneIdentity, verdict: PausedStartNewOptions["pastSessions"] | null) => {
       pausedVerdictRef.current = verdict ? { key: pausedLaneKey(paused), verdict } : null;
@@ -723,7 +732,6 @@ export function useHelpSessionLanes({
               // The pause left view, or the panel went, while the read was out.
               if (startNewCheckRef.current !== check) return;
               startNewCheckRef.current = null;
-              if (useHelpPanelStore.getState().globalSelected) return;
               // Acted on as the lane stands now: a pause gone meanwhile restarts nothing.
               if (found.status === "found") {
                 restartSlotNowRef.current(slot, asked);
@@ -804,6 +812,7 @@ export function useHelpSessionLanes({
     pendingRestartStartsNew: pendingRestart?.startsNew ?? false,
     pendingRestartPastSessions: pendingRestart?.pastSessions ?? null,
     handleStartNewFromPause,
+    cancelStartNewCheck,
     notePausedPastSessions,
     handleConfirmRestartSlot,
     handleCancelRestartSlot,

@@ -612,6 +612,7 @@ vi.mock("@/types", () => ({
 vi.mock("../FigureRail", () => ({ FigureRail: () => null }));
 
 import { HelpPanel } from "../HelpPanel";
+import { useFocusStore } from "@/store/focusStore";
 import {
   __resetHelpSessionControllersForTests,
   acquireHelpSessionController,
@@ -1408,37 +1409,67 @@ describe("HelpPanel — restarting a paused lane (#14981)", () => {
     }
   );
 
-  it.each(["switched to the global assistant", "closed"] as const)(
-    "starts nothing, and asks nothing, when the panel is %s while past sessions are read again",
-    async (how) => {
+  it.each(
+    (
+      [
+        "a round trip to the global assistant",
+        "the panel closing",
+        "the panel hiding",
+        "Resume",
+        "unmounting",
+      ] as const
+    ).flatMap((how) => (["found", "missing"] as const).map((answerIs) => [how, answerIs] as const))
+  )(
+    "drops a start-over's re-read of past sessions after %s, with the answer %s",
+    async (how, answerIs) => {
       setupPausedLane();
       listClaudeSession();
       const launch = vi.spyOn(acquireHelpSessionController(0), "launch");
 
       const view = await renderPaused();
       await flushLaunch();
-      const listing: unknown = await mockListPastSessions();
+      const found: unknown = await mockListPastSessions();
       let answer: (value: unknown) => void = () => {};
       mockListPastSessions.mockReturnValue(
         new Promise((resolve) => {
           answer = resolve;
         })
       );
+      const reads = mockListPastSessions.mock.calls.length;
       fireEvent.click(view.getByTestId("help-restart-paused-conversation"));
+      expect(mockListPastSessions.mock.calls.length).toBe(reads + 1);
 
-      const state = helpPanelState as { globalSelected?: boolean };
+      const state = helpPanelState as { globalSelected?: boolean; isOpen: boolean };
+      const rerender = () => view.rerender(<HelpPanel width={380} />);
       try {
-        if (how === "closed") view.unmount();
-        else state.globalSelected = true;
+        if (how === "unmounting") view.unmount();
+        else if (how === "Resume") fireEvent.click(view.getByTestId("help-resume-assistant"));
+        else if (how === "the panel closing") {
+          state.isOpen = false;
+          rerender();
+        } else if (how === "the panel hiding") {
+          act(() => {
+            useFocusStore.setState({ gestureAssistantHidden: true });
+          });
+          rerender();
+        } else {
+          state.globalSelected = true;
+          rerender();
+          state.globalSelected = false;
+          rerender();
+        }
+        const launches = launch.mock.calls.length;
         await act(async () => {
-          answer(listing);
+          answer(answerIs === "found" ? found : { sessions: [], truncated: false, unreadable: [] });
           await new Promise((resolve) => setTimeout(resolve, 0));
         });
 
-        expect(launch).not.toHaveBeenCalled();
-        if (how !== "closed") expect(view.queryByTestId("confirm-dialog")).toBeNull();
+        expect(launch.mock.calls.length).toBe(launches);
+        if (how !== "unmounting") expect(view.queryByTestId("confirm-dialog")).toBeNull();
       } finally {
         delete state.globalSelected;
+        state.isOpen = true;
+        useFocusStore.setState({ gestureAssistantHidden: false });
       }
     }
   );

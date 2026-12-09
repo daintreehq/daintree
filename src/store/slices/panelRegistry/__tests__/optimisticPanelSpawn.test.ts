@@ -904,6 +904,7 @@ describe("a spawn whose answer was lost with the link (#13915)", () => {
     );
   const hostReconnect = vi.fn();
   const reconnect = () => hostReconnect;
+  const hostGetInfo = vi.fn();
 
   beforeEach(async () => {
     await usePanelStore.getState().reset();
@@ -912,7 +913,10 @@ describe("a spawn whose answer was lost with the link (#13915)", () => {
     terminalClient.spawn.mockReset().mockResolvedValue(undefined);
     terminalClient.kill.mockReset().mockResolvedValue(undefined);
     hostReconnect.mockReset().mockResolvedValue({ exists: false });
-    Object.assign(window.electron, { terminal: { reconnect: hostReconnect } });
+    hostGetInfo.mockReset().mockRejectedValue(new Error("Terminal not found"));
+    Object.assign(window.electron, {
+      terminal: { reconnect: hostReconnect, getInfo: hostGetInfo },
+    });
     const terminalInstanceService = (
       await import("@/services/TerminalInstanceService")
     ).createTerminalPaintPlane();
@@ -1121,8 +1125,9 @@ describe("a spawn whose answer was lost with the link (#13915)", () => {
     expect(isSpawnUnconfirmed("lost-closed-2")).toBe(false);
   });
 
-  it("leaves the assistant's own pane to fail at once: the host's probe never lists it", async () => {
+  it("asks after the assistant's own pane by its live record, which the reconnect probe leaves out", async () => {
     terminalClient.spawn.mockRejectedValueOnce(lostReply());
+    hostGetInfo.mockResolvedValue({ id: "lost-assistant", hasPty: true });
 
     await usePanelStore.getState().addPanel({
       kind: "terminal",
@@ -1136,7 +1141,37 @@ describe("a spawn whose answer was lost with the link (#13915)", () => {
     await drainMicrotasks(300);
 
     expect(reconnect()).not.toHaveBeenCalled();
-    expect(getPtyPanel("lost-assistant")?.spawnStatus).toBe("failed");
+    expect(hostGetInfo).toHaveBeenCalledWith("lost-assistant");
+    const panel = getPtyPanel("lost-assistant");
+    expect(panel?.spawnStatus).toBe("ready");
+    expect(panel?.spawnError).toBeUndefined();
+  });
+
+  it("fails the assistant's own pane once its live record says the host never started it", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      terminalClient.spawn.mockRejectedValueOnce(lostReply());
+      await usePanelStore.getState().addPanel({
+        kind: "terminal",
+        launchAgentId: "claude",
+        command: "claude",
+        requestedId: "lost-assistant-absent",
+        cwd: "/",
+        location: "overlay",
+        bypassLimits: true,
+      });
+      await drainMicrotasks(300);
+      expect(getPtyPanel("lost-assistant-absent")?.spawnStatus).toBe("spawning");
+
+      await vi.advanceTimersByTimeAsync(70_000);
+      await drainMicrotasks(300);
+    } finally {
+      vi.useRealTimers();
+    }
+
+    expect(getPtyPanel("lost-assistant-absent")?.spawnStatus).toBe("failed");
+    expect(hostGetInfo.mock.calls.length).toBeGreaterThan(1);
+    expect(reconnect()).not.toHaveBeenCalled();
   });
 
   it("shows an agent that started and already quit as exited, not failed to start", async () => {
