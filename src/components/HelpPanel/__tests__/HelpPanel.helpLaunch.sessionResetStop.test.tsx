@@ -1492,7 +1492,9 @@ describe("HelpPanel — restarting a paused lane (#14981)", () => {
 
   it("restarts nothing when the lane picked up a terminal while the confirm was open", async () => {
     setupPausedLane();
-    const newSession = vi.spyOn(acquireHelpSessionController(0), "newSession");
+    const controller = acquireHelpSessionController(0);
+    const newSession = vi.spyOn(controller, "newSession");
+    const launch = vi.spyOn(controller, "launch");
 
     const { getByTestId } = await renderPaused();
     fireEvent.click(getByTestId("help-restart-paused-conversation"));
@@ -1503,7 +1505,34 @@ describe("HelpPanel — restarting a paused lane (#14981)", () => {
     });
 
     expect(newSession).not.toHaveBeenCalled();
+    expect(launch).not.toHaveBeenCalled();
     expect(mockDiscardConversation).not.toHaveBeenCalled();
+  });
+
+  it("leaves the conversation alone when main refuses the start because another window took the lane", async () => {
+    setupPausedLane();
+    listClaudeSession();
+    mockProvisionSession.mockRejectedValue(
+      new Error("Assistant 1 of this project is already in use; it was left running.")
+    );
+
+    const { getByTestId } = await renderPaused();
+    await flushLaunch();
+    await act(async () => {
+      fireEvent.click(getByTestId("help-restart-paused-conversation"));
+    });
+    await flushLaunch();
+
+    expect(mockProvisionSession).toHaveBeenCalledWith(
+      expect.objectContaining({ slot: 0, vacantOnly: true })
+    );
+    // Nothing was discarded and no agent was spawned over the other window's run.
+    expect(mockDiscardConversation).not.toHaveBeenCalled();
+    expect(mockDispatch).not.toHaveBeenCalledWith(
+      "agent.launch",
+      expect.anything(),
+      expect.anything()
+    );
   });
 
   it("drops the previous lane's pause the moment another lane is selected", async () => {
