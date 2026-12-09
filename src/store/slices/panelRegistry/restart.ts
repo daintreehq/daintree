@@ -2230,6 +2230,7 @@ async function respawnAgentOnPreset(
           systemPromptArgs,
           presetArgs: nextPreset?.args,
           globalSkipPermissions,
+          callerArgs: keptCallerFlags,
         }),
         keptCallerFlags
       ),
@@ -2239,6 +2240,7 @@ async function respawnAgentOnPreset(
           systemPromptArgs,
           presetArgs: nextPreset?.args,
           globalSkipPermissions,
+          callerArgs: keptCallerFlags,
         }),
         ...keptCallerFlags,
       ],

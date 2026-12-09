@@ -33,6 +33,7 @@ import {
   loadAssistantUserConfig,
   readCodexNativeServerNames,
   toCodexMcpServerArgs,
+  toAntigravityMcpServers,
   toJsonMcpServerEntry,
   tomlInlineTable,
   type AssistantUserConfig,
@@ -57,6 +58,7 @@ import {
   HOST_INVENTORY_RESUME_HOOK,
   HOST_INVENTORY_START,
   buildHostInventoryBlock,
+  buildHostInventoryPointer,
   buildHostInventorySidecar,
   type HostInventorySnapshot,
 } from "./globalAssistantInventory.js";
@@ -102,6 +104,16 @@ function isGlobalTemplatePath(root: string, candidate: string): boolean {
 // only while the whole file stays under this, less headroom for Codex's own
 // framing. Past it they go to a sibling file the block points at instead.
 const AGENTS_MD_INLINE_BUDGET_BYTES = 31 * 1024;
+// agy truncates any one rule file past 24,000 bytes, also silently (#18323).
+// Its lanes never share a directory with another agent's, so the lower number
+// costs Codex and Copilot nothing.
+const ANTIGRAVITY_AGENTS_MD_BUDGET_BYTES = 23_000;
+
+function agentsMdBudgetBytes(agentId: string): number {
+  return agentId === "antigravity"
+    ? ANTIGRAVITY_AGENTS_MD_BUDGET_BYTES
+    : AGENTS_MD_INLINE_BUDGET_BYTES;
+}
 // Sidecars are named by content hash so a live lane's AGENTS.md pointer keeps
 // resolving to the text it was launched with while a sibling lane
 // re-provisions the shared directory with different instructions.
@@ -220,10 +232,48 @@ export async function projectRuleRoots(
   projectPath: string,
   platform: NodeJS.Platform = process.platform
 ): Promise<string[]> {
+  return (await projectPathAndRealpath(projectPath)).map((p) => toRuleRoot(p, platform));
+}
+
+async function projectPathAndRealpath(projectPath: string): Promise<string[]> {
   const paths = new Set([projectPath]);
   const real = await fs.realpath(projectPath).catch(() => null);
   if (real) paths.add(real);
-  return [...paths].map((p) => toRuleRoot(p, platform));
+  return [...paths];
+}
+
+/**
+ * agy's `read_file` rules for a project folder and its realpath. A rule on a
+ * directory covers everything beneath it and takes a plain path: no glob
+ * escaping, and on Windows agy matches a path with its drive letter dropped and
+ * its backslashes flipped, so the rule is written in that form.
+ */
+export async function antigravityProjectReadRules(
+  projectPath: string,
+  platform: NodeJS.Platform = process.platform
+): Promise<string[]> {
+  return antigravityReadRules(await projectPathAndRealpath(projectPath), platform);
+}
+
+export function antigravityReadRules(paths: string[], platform: NodeJS.Platform): string[] {
+  const roots: string[] = [];
+  for (const p of paths) {
+    if (platform !== "win32") {
+      roots.push(p.replace(/\/+$/, ""));
+      continue;
+    }
+    const posix = p
+      .replace(/\\/g, "/")
+      .replace(/^\/\/[?.]\/UNC\//i, "//")
+      .replace(/^\/\/[?.]\//, "")
+      .replace(/^[A-Za-z]:(?=\/|$)/, "")
+      .replace(/\/+$/, "");
+    // A share root (`//host/share`) is the UNC form of a drive root.
+    roots.push(/^\/\/[^/]+(\/[^/]+)?$/.test(posix) ? "" : posix);
+  }
+  // A drive, share or filesystem root, under either spelling, would grant every file on it.
+  if (roots.some((root) => !root)) return [];
+  return [...new Set(roots)].map((root) => `read_file(${root})`);
 }
 
 function deepClonePlainJson<T>(value: T): T {
@@ -884,14 +934,19 @@ export class AssistantSessionFiles {
           input.global === true ? (input.hostInventory ?? { takenAt: Date.now(), hosts: [] }) : null
         );
         const siblingLaneLive = input.siblingLaneLive();
+        const agentsMdBudget = agentsMdBudgetBytes(input.agentId);
         await this.runContentStep(sessionPath, "write the assistant's instructions", async () => {
           const sidecarName = await this.writeUserInstructions(
             sessionPath,
             prompts,
             userConfig.instructions,
             (syncResult?.referenceFiles ?? 0) > 0,
-            launchKnowledge.filter((knowledge) => syncResult?.pluginContent.includes(knowledge.key))
+            launchKnowledge.filter((knowledge) =>
+              syncResult?.pluginContent.includes(knowledge.key)
+            ),
+            agentsMdBudget
           );
+          await this.fitAgentsMdInventory(sessionPath, prompts, agentsMdBudget);
           await prompts.flush();
           // Only once AGENTS.md on disk points at the current sidecar.
           if (!siblingLaneLive) await retireUserInstructionSidecars(sessionPath, sidecarName);
@@ -920,8 +975,21 @@ export class AssistantSessionFiles {
         } else if (input.agentId === "copilot") {
           await this.writeCopilotMcpConfig(sessionPath, settings, port, userConfig.mcpServers);
         } else if (input.agentId === "antigravity") {
-          await this.writeAntigravityMcpConfig(sessionPath, settings, port, token);
-          await this.writeAntigravitySessionSettings(sessionPath, settings, port);
+          await this.writeAntigravityMcpConfig(
+            sessionPath,
+            settings,
+            port,
+            token,
+            userConfig.mcpServers,
+            userConfig.warnings
+          );
+          await this.writeAntigravitySessionSettings(
+            sessionPath,
+            settings,
+            port,
+            // The global assistant's folder is Daintree's own, not a project.
+            input.global === true ? undefined : input.projectPath
+          );
           // agy never reads `.mcp.json`; the template's copy is only kept
           // free of a stale literal bearer, as for every other agent.
           await this.stripStaleDaintreeMcpEntry(sessionPath);
@@ -1263,21 +1331,34 @@ export class AssistantSessionFiles {
    * values through as is, with no env-var expansion, so the bearer is literal,
    * like Claude's lane file; the directory is this lane's alone (see
    * `PER_LANE_DIR_AGENT_IDS`), so no sibling can read or overwrite it. The
-   * whole file is Daintree's: the template ships no `.agents/`.
+   * file is Daintree's: the template ships no `.agents/`. The user's `mcp.json`
+   * servers go in beside Daintree's own; only Daintree's are pre-approved (see
+   * `writeAntigravitySessionSettings`).
    */
   private async writeAntigravityMcpConfig(
     sessionPath: string,
     settings: { daintreeControl: boolean; docSearch: boolean; runbookSearch: boolean },
     port: number | null,
-    token: string
+    token: string,
+    userServers: Record<string, AssistantUserMcpServer> = {},
+    warnings: string[] = []
   ): Promise<void> {
     const target = path.join(sessionPath, ...ANTIGRAVITY_MCP_CONFIG_SEGMENTS);
     await fs.mkdir(path.dirname(target), { recursive: true, mode: 0o700 });
     await fs.chmod(path.dirname(target), 0o700).catch(() => {});
     await resilientAtomicWriteFile(
       target,
-      JSON.stringify({ mcpServers: this.antigravityMcpServers(settings, port, token) }, null, 2) +
-        "\n",
+      JSON.stringify(
+        {
+          // Daintree's own entries last: a reserved name can't be shadowed.
+          mcpServers: {
+            ...toAntigravityMcpServers(userServers, warnings),
+            ...this.antigravityMcpServers(settings, port, token),
+          },
+        },
+        null,
+        2
+      ) + "\n",
       "utf-8",
       { mode: 0o600 }
     );
@@ -1296,6 +1377,10 @@ export class AssistantSessionFiles {
    *   lets a session's `allow` list stand in for the user's own one, while
    *   the user's `ask` and `deny` rules still apply, so it is left out
    *   entirely when there is nothing to allow.
+   * - It also lets the lane read the project it serves, which sits outside its
+   *   folder. A `read_file` rule rather than `--add-dir`: agy treats an added
+   *   folder as a workspace, loading the repo's own `AGENTS.md` and `.agents/`
+   *   and allowing writes there without a prompt.
    *
    * Holds no credential, and every provision of the lane writes the same path,
    * so nothing has to remove it.
@@ -1303,11 +1388,13 @@ export class AssistantSessionFiles {
   private async writeAntigravitySessionSettings(
     sessionPath: string,
     settings: { daintreeControl: boolean; docSearch: boolean; runbookSearch: boolean },
-    port: number | null
+    port: number | null,
+    projectPath: string | undefined
   ): Promise<void> {
     const allow = Object.keys(this.antigravityMcpServers(settings, port, null)).map(
       (name) => `mcp(${name}/*)`
     );
+    if (projectPath) allow.push(...(await antigravityProjectReadRules(projectPath)));
     const sessionSettings = {
       trustedWorkspaces: await sessionPathTrustKeys(sessionPath),
       ...(allow.length > 0 ? { permissions: { allow } } : {}),
@@ -1557,6 +1644,33 @@ export class AssistantSessionFiles {
     await Promise.all(PROMPT_FILES.map((name) => prompts.splice(name, markers, body)));
   }
 
+  /**
+   * Run after the user instructions have had their chance to spill: when
+   * AGENTS.md is still over budget, its inline inventory gives way to a
+   * pointer at the sidecar `writeHostInventory` already wrote. CLAUDE.md has
+   * no budget and keeps the table.
+   */
+  private async fitAgentsMdInventory(
+    sessionPath: string,
+    prompts: PromptFiles,
+    budgetBytes: number
+  ): Promise<void> {
+    const current = await prompts.read("AGENTS.md");
+    if (current === null || Buffer.byteLength(current, "utf8") <= budgetBytes) return;
+    if (current.includes(HOST_INVENTORY_START)) {
+      const markers = { start: HOST_INVENTORY_START, end: HOST_INVENTORY_END };
+      await prompts.splice("AGENTS.md", markers, buildHostInventoryPointer());
+    }
+    // Only Daintree's own prompt is left inline by now; the template ratchet
+    // keeps it in bounds, so this is a signal rather than a refusal.
+    const size = Buffer.byteLength((await prompts.read("AGENTS.md")) ?? "", "utf8");
+    if (size > budgetBytes) {
+      console.warn(
+        `[HelpSessionService] ${path.join(sessionPath, "AGENTS.md")} is ${size} bytes, over its ${budgetBytes}-byte budget`
+      );
+    }
+  }
+
   private async writeProjectMetadataAddendum(
     prompts: PromptFiles,
     addendum: string | null
@@ -1607,9 +1721,9 @@ export class AssistantSessionFiles {
    * in a managed block rewritten on every provision — so editing or deleting
    * the source is reflected on the next launch and nothing accumulates.
    *
-   * AGENTS.md is budgeted: Codex truncates project instructions past 32 KiB
-   * without telling the model, which would cut the end of the user's text or
-   * the tail of Daintree's prompt. When the inline block would not fit, the
+   * AGENTS.md is budgeted: Codex truncates project instructions past 32 KiB,
+   * and agy any rule file past 24,000 bytes, without telling the model, which
+   * would cut the end of the user's text or the tail of Daintree's prompt. When the inline block would not fit, the
    * instructions go to a content-named sidecar beside it — written before the
    * pointer to it — and the block tells the agent to read that file first.
    * Both prompt files are required while there is anything to deliver: a
@@ -1624,7 +1738,8 @@ export class AssistantSessionFiles {
     prompts: PromptFiles,
     instructions: AssistantUserInstructions[],
     hasReferenceFiles: boolean,
-    plugins: readonly AssistantPluginKnowledge[] = []
+    plugins: readonly AssistantPluginKnowledge[],
+    budgetBytes: number
   ): Promise<string | null> {
     const inline = buildUserInstructionsBlock(instructions, hasReferenceFiles, plugins);
 
@@ -1632,13 +1747,15 @@ export class AssistantSessionFiles {
 
     let agentsBody = inline;
     let sidecarName: string | null = null;
-    if (inline !== null) {
+    // A block holding only the reference note is smaller than any pointer, and
+    // a pointer would claim instructions the user never wrote.
+    if (inline !== null && (instructions.length > 0 || plugins.length > 0)) {
       const current = await prompts.read("AGENTS.md");
       if (current === null) {
         throw new Error(`${path.join(sessionPath, "AGENTS.md")} is missing or unreadable`);
       }
       const projected = spliceManagedBlock(current, USER_INSTRUCTIONS_BLOCK_MARKERS, inline);
-      if (Buffer.byteLength(projected, "utf8") > AGENTS_MD_INLINE_BUDGET_BYTES) {
+      if (Buffer.byteLength(projected, "utf8") > budgetBytes) {
         sidecarName = userInstructionsSidecarName(inline);
         // Content-named, so one already there holds this text unless tampered with.
         await writeFileIfChanged(path.join(sessionPath, sidecarName), inline);

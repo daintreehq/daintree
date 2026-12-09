@@ -19,7 +19,17 @@ export function setPortBatchThroughputDelayMs(ms: number): void {
 
 export interface PortBatcherDeps {
   portQueueManager: PortQueueManager;
-  postMessage: (id: string, data: Uint8Array, bytes: number, streamEnd?: number) => void;
+  /**
+   * `answered` is given with every batch that carries stream offsets: the
+   * (start, end] pairs of it granted to this port's view (#18367), possibly none.
+   */
+  postMessage: (
+    id: string,
+    data: Uint8Array,
+    bytes: number,
+    streamEnd?: number,
+    answered?: readonly number[]
+  ) => void;
   onError: (error: unknown, failedBatches: PortBatcherFailedBatch[]) => void;
   /**
    * The UI-focused terminal id for this window, or null when none is focused.
@@ -44,6 +54,9 @@ interface PendingTerminal {
   // Stream offset just past the last chunk. A merged batch carries only this,
   // so the entry must hold a contiguous run of the stream.
   streamEnd: number | undefined;
+  // Stream ranges, as flat (start, end] pairs, of the chunks this window's
+  // view was granted the queries in (#18367).
+  answered?: number[];
 }
 
 export interface PortBatcherFailedBatch {
@@ -51,6 +64,7 @@ export interface PortBatcherFailedBatch {
   data: Uint8Array;
   bytes: number;
   streamEnd?: number;
+  answered?: number[];
 }
 
 type FlushMode = "idle" | "latency" | "throughput";
@@ -81,7 +95,8 @@ export class PortBatcher {
     owned = false,
     interactive = false,
     recentInput = false,
-    streamEnd?: number
+    streamEnd?: number,
+    granted = false
   ): boolean {
     if (this.disposed) return false;
 
@@ -127,6 +142,8 @@ export class PortBatcher {
     entry.bytes += byteCount;
     entry.streamEnd = streamEnd;
     this.totalPendingBytes += byteCount;
+    // Before any flush below can post the batch: the grant travels with it.
+    if (granted && streamEnd !== undefined) noteGranted(entry, streamEnd - byteCount, streamEnd);
 
     if (this.totalPendingBytes >= PORT_BATCH_THRESHOLD_BYTES) {
       this.flush();
@@ -215,16 +232,11 @@ export class PortBatcher {
         this.deps.portQueueManager.getUtilization(id)
       );
     } catch (error) {
-      const failedBatches: PortBatcherFailedBatch[] = [
-        { id, data, bytes: entry.bytes, streamEnd: entry.streamEnd },
-      ];
+      const failedBatches: PortBatcherFailedBatch[] = [failedBatch(id, data, entry)];
       for (const [failedId, pending] of snapshot) {
-        failedBatches.push({
-          id: failedId,
-          data: mergeChunks(pending.chunks, pending.bytes, pending.owned),
-          bytes: pending.bytes,
-          streamEnd: pending.streamEnd,
-        });
+        failedBatches.push(
+          failedBatch(failedId, mergeChunks(pending.chunks, pending.bytes, pending.owned), pending)
+        );
       }
       this.deps.onError(error, failedBatches);
       return false;
@@ -237,12 +249,18 @@ export class PortBatcher {
    * `disconnectWindow` before `dispose()` so bytes about to be dropped with
    * the closing port are accounted as data loss instead of vanishing
    * silently — dispose() discards `pendingChunks` without any drop
-   * bookkeeping of its own.
+   * bookkeeping of its own. `answered` carries the pending ranges granted to
+   * the view, whose queries it will now never answer (#18367).
    */
-  getPendingByteSnapshot(): Array<{ id: string; bytes: number }> {
-    const out: Array<{ id: string; bytes: number }> = [];
+  getPendingByteSnapshot(): Array<{ id: string; bytes: number; answered?: number[] }> {
+    const out: Array<{ id: string; bytes: number; answered?: number[] }> = [];
     for (const [id, entry] of this.pendingChunks) {
-      if (entry.bytes > 0) out.push({ id, bytes: entry.bytes });
+      if (entry.bytes === 0) continue;
+      out.push(
+        entry.answered
+          ? { id, bytes: entry.bytes, answered: [...entry.answered] }
+          : { id, bytes: entry.bytes }
+      );
     }
     return out;
   }
@@ -265,7 +283,7 @@ export class PortBatcher {
         this.deps.portQueueManager.getUtilization(id)
       );
     } catch (error) {
-      this.deps.onError(error, [{ id, data, bytes: entry.bytes, streamEnd: entry.streamEnd }]);
+      this.deps.onError(error, [failedBatch(id, data, entry)]);
     }
   }
 
@@ -280,7 +298,7 @@ export class PortBatcher {
 
   private post(id: string, data: Uint8Array, entry: PendingTerminal): void {
     if (entry.streamEnd === undefined) this.deps.postMessage(id, data, entry.bytes);
-    else this.deps.postMessage(id, data, entry.bytes, entry.streamEnd);
+    else this.deps.postMessage(id, data, entry.bytes, entry.streamEnd, entry.answered ?? []);
   }
 
   private cancelEntryTimers(entry: PendingTerminal): void {
@@ -293,6 +311,25 @@ export class PortBatcher {
       entry.timeoutHandle = null;
     }
   }
+}
+
+function noteGranted(entry: PendingTerminal, start: number, end: number): void {
+  const answered = (entry.answered ??= []);
+  if (answered.length > 0 && answered[answered.length - 1] === start) {
+    answered[answered.length - 1] = end;
+  } else {
+    answered.push(start, end);
+  }
+}
+
+function failedBatch(id: string, data: Uint8Array, entry: PendingTerminal): PortBatcherFailedBatch {
+  return {
+    id,
+    data,
+    bytes: entry.bytes,
+    streamEnd: entry.streamEnd,
+    ...(entry.answered ? { answered: entry.answered } : {}),
+  };
 }
 
 // Concatenate chunks into a freshly-allocated Uint8Array whose ArrayBuffer is

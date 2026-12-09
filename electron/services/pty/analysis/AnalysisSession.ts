@@ -12,13 +12,19 @@ import { PartialEscapeTracker } from "../../../../shared/utils/terminalPartialEs
 import type { AgentState } from "../../../../shared/types/agent.js";
 import { ActivityMonitor, type ProcessStateValidator } from "../../ActivityMonitor.js";
 import { buildActivityMonitorOptions, buildPatternConfig } from "../terminalActivityPatterns.js";
-import { installHeadlessResponder } from "../headlessResponder.js";
+import { installRendererReplyParity, type RendererReplyParity } from "./rendererReplyParity.js";
+import { installTitleTap, type TitleTap } from "./titleTap.js";
+import { trackMouseEncoding, withMouseEncoding } from "./mouseEncoding.js";
+import { withCursorAfterScrollRegion } from "./snapshotCursor.js";
+import { forEachReplySegment, ReplyTagQueue, type ReplyTagSegments } from "./replyTags.js";
 import { Osc94Parser } from "../Osc94Parser.js";
 import { ParseBarrier, SubmissionCaptureHost } from "../SubmissionOutputCapture.js";
 import { SynchronizedFrameDetector } from "../SynchronizedFrameDetector.js";
+import { HistoryMarks } from "./historyMarks.js";
 import {
   applySessionRestore,
   mirrorNeedsResize,
+  mirrorParkedOffGrid,
   mirrorReplayInFlight,
   readSessionRestore,
   resizeMirror,
@@ -47,6 +53,7 @@ import type {
 import type {
   SerializeReadOptions,
   SerializedTerminalSnapshot,
+  SnapshotContinuation,
 } from "../../../../shared/types/terminal.js";
 
 // Mirrors AGENT_OUTPUT_NOTE_MIN_INTERVAL_MS in TerminalProcess: floor between
@@ -82,7 +89,9 @@ export class AnalysisSession {
   private headlessTerminal: HeadlessTerminalType | null;
   private serializeAddon: SerializeAddonType | null;
   private frameDetector: SynchronizedFrameDetector | null = null;
-  private responderDisposable: { dispose: () => void } | null = null;
+  private replyParity: RendererReplyParity | null;
+  private titleTap: TitleTap | null;
+  private readonly replyTags = new ReplyTagQueue();
   private restoreBannerStart: IMarker | null = null;
   private restoreBannerEnd: IMarker | null = null;
 
@@ -95,6 +104,9 @@ export class AnalysisSession {
   // Fed from parse callbacks, so it tracks what the mirror has parsed rather
   // than what has merely been queued to it.
   private readonly parserTail = new PartialEscapeTracker();
+  private readonly historyMarks = new HistoryMarks();
+  // A freed mirror never calls a queued drain back.
+  private readonly pendingHistoryReads = new Set<(value: null) => void>();
 
   // Host-pushed mirrors (refreshed per data chunk + on out-of-band pushes).
   private agentLive = false;
@@ -140,6 +152,30 @@ export class AnalysisSession {
     this.headlessTerminal = terminal;
     this.serializeAddon = serializeAddon;
     this.viewportSnapshotCache.attach(terminal);
+    // Before anything is written, so the first query parsed has its reply.
+    this.replyParity = installRendererReplyParity(
+      terminal,
+      (data) =>
+        this.emit({
+          type: "reply-candidate",
+          terminalId: this.terminalId,
+          data,
+          epoch: this.epoch,
+          spawnedAt: this.spawnedAt,
+          replyTag: this.replyTags.current,
+        }),
+      { isOffGrid: () => mirrorParkedOffGrid(terminal) }
+    );
+    this.titleTap = installTitleTap(terminal, (title) =>
+      this.emit({
+        type: "title",
+        terminalId: this.terminalId,
+        title,
+        epoch: this.epoch,
+        spawnedAt: this.spawnedAt,
+      })
+    );
+    trackMouseEncoding(terminal);
 
     this.osc94Parser = new Osc94Parser({
       onWorking: (now) => this.monitor?.onOscProgressWorking(now),
@@ -166,7 +202,10 @@ export class AnalysisSession {
       const terminal = this.headlessTerminal;
       if (this.disposed || !terminal) return;
       if (payload) {
-        const result = applySessionRestore(terminal, this.terminalId, payload);
+        const restore = () => applySessionRestore(terminal, this.terminalId, payload);
+        const replay = () =>
+          this.replyParity ? this.replyParity.withholdDuring(restore) : restore();
+        const result = this.titleTap ? this.titleTap.withholdDuring(replay) : replay();
         if (result.restored) {
           this.restoreBannerStart = result.bannerStartMarker;
           this.restoreBannerEnd = result.bannerEndMarker;
@@ -180,7 +219,8 @@ export class AnalysisSession {
   feedChunk(
     data: string,
     flags: { agentLive: boolean; agentState?: AgentState },
-    epoch?: number
+    epoch?: number,
+    replyTags?: ReplyTagSegments
   ): void {
     if (this.disposed || !this.headlessTerminal) return;
     // Data always belongs to this session's create-generation, but track the
@@ -194,12 +234,8 @@ export class AnalysisSession {
 
     this.monitor?.onData(data);
 
-    if (!this.agentLive && (data.includes("\x1b[6n") || data.includes("\x1b[5n"))) {
-      this.ensureResponder();
-    }
-
     const parsed = this.parseBarrier.noteFed();
-    this.headlessTerminal.write(data, () => {
+    this.writeTagged(this.headlessTerminal, data, replyTags, () => {
       this.parserTail.feed(data);
       this.monitor?.noteParsed();
       // xterm's onRender event fires before this callback and invalidates only
@@ -213,15 +249,20 @@ export class AnalysisSession {
     });
   }
 
-  feedPrelude(data: string): void {
+  feedPrelude(data: string, replyTag?: number): void {
     if (this.disposed || !this.headlessTerminal) return;
     const parsed = this.parseBarrier.noteFed();
-    this.headlessTerminal.write(data, () => {
-      this.parserTail.feed(data);
-      this.submissionCaptures.sync();
-      parsed();
-      this.scheduleDigest();
-    });
+    this.writeTagged(
+      this.headlessTerminal,
+      data,
+      replyTag === undefined ? undefined : [data.length, replyTag],
+      () => {
+        this.parserTail.feed(data);
+        this.submissionCaptures.sync();
+        parsed();
+        this.scheduleDigest();
+      }
+    );
   }
 
   /**
@@ -428,16 +469,45 @@ export class AnalysisSession {
   serialize(options?: SerializeReadOptions): Promise<SerializedTerminalSnapshot | null> {
     const tailRows = options?.tailRows;
     return this.drainThen(() => {
+      let snapshot: SerializedTerminalSnapshot | null;
       if (tailRows !== undefined) {
         const [data, partial] = this.serializeTail(tailRows);
         const tail = this.withGeometry(data);
-        return tail && partial ? { ...tail, partial: true } : tail;
+        snapshot = tail && partial ? { ...tail, partial: true } : tail;
+      } else {
+        snapshot = this.withGeometry(this.serializeFull());
       }
-      const snapshot = this.withGeometry(this.serializeFull());
+      if (!snapshot) return null;
       // Read in the same drain callback as the serialize, so the tail and the
-      // screen describe the same parsed prefix of the stream.
-      return snapshot && { ...snapshot, continuation: { pendingEscapeTail: this.parserTail.tail } };
+      // screen describe the same parsed prefix of the stream. A capped read is
+      // fenced too: a repaint can start from the screen alone (#18363).
+      const fenced = { ...snapshot, continuation: this.readContinuation() };
+      const historyMark =
+        options?.markHistory && tailRows === 0 && fenced.partial && this.headlessTerminal
+          ? this.historyMarks.mark(this.headlessTerminal)
+          : null;
+      return historyMark ? { ...fenced, historyMark } : fenced;
     });
+  }
+
+  /** The rows above a screen read's mark, once everything fed has parsed (#18366). */
+  serializeHistory(token: number): Promise<SerializedTerminalSnapshot | null> {
+    return new Promise((resolve) => {
+      const settle = (value: SerializedTerminalSnapshot | null): void => {
+        if (this.pendingHistoryReads.delete(settle)) resolve(value);
+      };
+      this.pendingHistoryReads.add(settle);
+      void this.drainThen(() =>
+        this.historyMarks.read(this.headlessTerminal, this.serializeAddon, token)
+      ).then(settle, () => settle(null));
+    });
+  }
+
+  private readContinuation(): SnapshotContinuation {
+    const pendingEscapeTail = this.parserTail.tail;
+    return this.headlessTerminal?.modes.synchronizedOutputMode
+      ? { pendingEscapeTail, synchronizedOutput: true }
+      : { pendingEscapeTail };
   }
 
   /** The visible screen once everything fed has parsed; see `AnalysisBackend.serializeScreen`. */
@@ -485,7 +555,8 @@ export class AnalysisSession {
   private withGeometry(data: string | null): SerializedTerminalSnapshot | null {
     const terminal = this.headlessTerminal;
     if (data === null || !terminal) return null;
-    return { data, cols: terminal.cols, rows: terminal.rows };
+    const restored = withCursorAfterScrollRegion(withMouseEncoding(data, terminal), terminal);
+    return { data: restored, cols: terminal.cols, rows: terminal.rows };
   }
 
   free(): void {
@@ -506,14 +577,12 @@ export class AnalysisSession {
       clearTimeout(this.digestTimer);
       this.digestTimer = null;
     }
-    if (this.responderDisposable) {
-      try {
-        this.responderDisposable.dispose();
-      } catch {
-        // Ignore disposal errors
-      }
-      this.responderDisposable = null;
-    }
+    this.replyParity?.dispose();
+    this.replyParity = null;
+    this.titleTap?.dispose();
+    this.titleTap = null;
+    this.historyMarks.release();
+    for (const settle of [...this.pendingHistoryReads]) settle(null);
     this.viewportSnapshotCache.detach();
     if (this.headlessTerminal) {
       try {
@@ -626,10 +695,23 @@ export class AnalysisSession {
     }
   }
 
-  private ensureResponder(): void {
-    if (this.disposed || this.responderDisposable || !this.headlessTerminal) return;
-    this.responderDisposable = installHeadlessResponder(this.headlessTerminal, (data) => {
-      this.emit({ type: "pty-response", terminalId: this.terminalId, data });
+  /**
+   * Writes `data` to the mirror one tagged segment at a time, so a reply carries
+   * the tag of the chunk it answers; `onParsed` runs once the whole payload has
+   * parsed.
+   */
+  private writeTagged(
+    terminal: HeadlessTerminalType,
+    data: string,
+    replyTags: ReplyTagSegments | undefined,
+    onParsed: () => void
+  ): void {
+    forEachReplySegment(data, replyTags, (slice, tag, last) => {
+      this.replyTags.push(tag);
+      terminal.write(slice, () => {
+        this.replyTags.shift();
+        if (last) onParsed();
+      });
     });
   }
 

@@ -45,6 +45,7 @@ import type {
   PtyHostRequest,
 } from "../../../shared/types/pty-host.js";
 import { mainBootAbsMs, markPerformance } from "../../utils/performance.js";
+import { hostMessageLabel, spanEnd, spanStart } from "../../utils/stallAttribution.js";
 import { describeProcessDeath } from "../processDeathDescription.js";
 import { ptyHostHeapMb } from "./fabricConfig.js";
 import { getTerminationIntent, noteTerminationIntent } from "../processTerminationIntent.js";
@@ -440,7 +441,12 @@ export class PtyHostLifecycle {
         this.callbacks.onHostLog(msg);
         return;
       }
-      this.callbacks.onMessage(msg);
+      const startedAt = spanStart();
+      try {
+        this.callbacks.onMessage(msg);
+      } finally {
+        spanEnd(startedAt, "pty-host", hostMessageLabel(msg));
+      }
     });
 
     // A fatal V8 error in the host, such as its heap cap. UtilityProcess is an

@@ -36,6 +36,8 @@ export interface RendererConnection {
    * connections start away until their bridge says the client is there.
    */
   clientAway?: boolean;
+  /** This connection's name in the terminals' reply ledgers (#18367). */
+  replyOwner: number;
 }
 
 /**
@@ -90,6 +92,8 @@ export interface HostContext {
    * Read only while no window shows the project.
    */
   frozenViewProjects: Set<string>;
+  /** Projects whose every local view is cached, pushed by Main (#18365). */
+  cachedViewProjects: Set<string>;
   /**
    * Per-window UI-focused terminal id, pushed from the renderer's
    * `focusedId` (terminalFocusSlice). Read by each window's PortQueueManager
@@ -118,7 +122,15 @@ export interface HostContext {
   sendEvent: (event: PtyHostEvent) => void;
   getPauseCoordinator: (id: string) => PtyPauseCoordinator | undefined;
   getOrCreatePauseCoordinator: (id: string) => PtyPauseCoordinator | undefined;
-  disconnectWindow: (windowId: number, reason: string) => void;
+  disconnectWindow: (
+    windowId: number,
+    reason: string,
+    options?: { rendererGone?: boolean; unposted?: Array<{ id: string; answered: number[] }> }
+  ) => void;
+  /** The view `webContentsId` of `windowId` died (#18367). */
+  rendererGone: (windowId: number, webContentsId: number) => void;
+  /** Settle as its view's the reply owner of a port that closed under `windowId`. */
+  settleClosedReplyOwner: (windowId: number) => void;
   disconnectTerminalWorkerPort: (windowId: number, terminalId: string, reason: string) => void;
   recomputeActivityTiers: (nextProjectId: string | null) => void;
   tryReplayAndResume: (id: string) => void;

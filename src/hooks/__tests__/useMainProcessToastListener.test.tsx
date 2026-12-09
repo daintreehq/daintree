@@ -13,7 +13,14 @@ const switchToHostMock = vi.hoisted(() =>
   )
 );
 const notifyHostSwitchFailureMock = vi.hoisted(() =>
-  vi.fn<(hostId: string, error: unknown, retry: () => void, options?: { title?: string }) => void>()
+  vi.fn<
+    (
+      hostId: string,
+      error: unknown,
+      retry: () => void,
+      options?: { title?: string; reconnect?: () => void; needsReconnect?: boolean }
+    ) => void
+  >()
 );
 vi.mock("@/components/Hosts/hostSwitching", () => ({
   switchToHost: switchToHostMock,
@@ -42,7 +49,12 @@ type ToastCallback = (payload: {
   urgent?: boolean;
   action?: { label: string; ipcChannel: string; data?: string };
   agentCliCopies?: { agentId: string };
-  hostSwitchFailure?: { hostId: string; projectId: string; code: string | null };
+  hostSwitchFailure?: {
+    hostId: string;
+    projectId: string;
+    code: string | null;
+    reconnect?: true;
+  };
   pluginActions?: Array<{ label: string; actionId: string; args?: Record<string, unknown> }>;
   replaceKey?: string;
   context?: {
@@ -217,9 +229,43 @@ describe("useMainProcessToastListener", () => {
       code: "HOST_MODE_OFF",
       userMessage: "Daintree isn't running in Host mode on Studio.",
     });
-    expect(options).toEqual({ title: "Couldn't reopen this window on Studio" });
+    expect(options).toMatchObject({
+      title: "Couldn't reopen this window on Studio",
+      needsReconnect: false,
+    });
     retry();
     expect(switchToHostMock).toHaveBeenCalledWith("studio-01", false, "p1");
+  });
+
+  it("lets a restore to a host that disconnected this machine reconnect to the same project (#18397)", async () => {
+    renderHook(() => useMainProcessToastListener());
+    notifyHostSwitchFailureMock.mockClear();
+    switchToHostMock.mockClear();
+    act(() => {
+      capturedCallback!({
+        type: "error",
+        title: "Couldn't reopen this window on Studio",
+        message: "Studio disconnected this machine. Reconnect to it to use it again.",
+        action: {
+          label: "Retry",
+          ipcChannel: "remote-hosts:switch-window-host",
+          data: JSON.stringify({ hostId: "studio-01", projectId: "p1" }),
+        },
+        hostSwitchFailure: {
+          hostId: "studio-01",
+          projectId: "p1",
+          code: "HOST_CONNECTION_UNUSABLE",
+          reconnect: true,
+        },
+      });
+    });
+    await vi.waitFor(() => expect(notifyHostSwitchFailureMock).toHaveBeenCalledTimes(1));
+    const [, , retry, options] = notifyHostSwitchFailureMock.mock.calls[0]!;
+    expect(options).toMatchObject({ needsReconnect: true });
+    options?.reconnect?.();
+    expect(switchToHostMock).toHaveBeenCalledWith("studio-01", false, "p1", { reconnect: true });
+    retry();
+    expect(switchToHostMock).toHaveBeenLastCalledWith("studio-01", false, "p1");
   });
 
   it("subscribes to onShowToast on mount and cleans up on unmount", () => {

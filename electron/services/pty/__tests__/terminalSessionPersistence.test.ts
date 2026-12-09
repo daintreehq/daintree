@@ -12,6 +12,7 @@ import {
   persistSessionSnapshotAsync,
   persistSessionSnapshotSync,
   mirrorNeedsResize,
+  mirrorParkedOffGrid,
   resizeMirror,
   restoreSessionFromFile,
   readSessionRestore,
@@ -650,6 +651,32 @@ describe("terminalSessionPersistence", () => {
       expect(mirrorNeedsResize(mirror, 132, 20)).toBe(false);
       expect(mirrorNeedsResize(mirror, 132, 21)).toBe(true);
       expect(mirrorNeedsResize(mirror, 133, 20)).toBe(true);
+    });
+
+    it("reports the parked grid until the closing resize applies (#18364)", async () => {
+      const { snapshot } = await captureAt(40, 10, WRAPPED_LINE);
+      persistSessionSnapshotSync("term-parked-closing", snapshot);
+      const mirror = new Terminal({ cols: 100, rows: 10, scrollback: 200, allowProposedApi: true });
+      try {
+        expect(restoreSessionFromFile(mirror, "term-parked-closing").restored).toBe(true);
+        expect(mirrorParkedOffGrid(mirror)).toBe(true);
+
+        // xterm parses the writes still queued before a resize applies, so live
+        // output can reach the parser inside the closing resize.
+        const parkedDuringResize: boolean[] = [];
+        const resize = mirror.resize.bind(mirror);
+        mirror.resize = (cols: number, rows: number) => {
+          parkedDuringResize.push(mirrorParkedOffGrid(mirror));
+          resize(cols, rows);
+        };
+        await drain(mirror);
+
+        expect(parkedDuringResize).toEqual([true]);
+        expect([mirror.cols, mirror.rows]).toEqual([100, 10]);
+        expect(mirrorParkedOffGrid(mirror)).toBe(false);
+      } finally {
+        mirror.dispose();
+      }
     });
 
     it("applies a resize immediately once no replay is in flight", async () => {
@@ -1315,6 +1342,21 @@ describe("terminalSessionPersistence", () => {
         syncHeadless.write.mock.calls.map(([data]) => data)
       );
       expect(asyncHeadless.resize.mock.calls).toEqual(syncHeadless.resize.mock.calls);
+    });
+
+    it("replays a saved screen without the cursor a live read puts back after its scroll region (#18369)", async () => {
+      await seedSession(
+        "term-region",
+        "DAINTREE_SESSION_v2\n40x12\nscreen\x1b[2;5r\x1b[4;7H",
+        false
+      );
+      const payload = await readSessionRestore("term-region");
+      const mirror = createMockHeadless();
+
+      expect(applySessionRestore(mirror as never, "term-region", payload!).restored).toBe(true);
+      const written = mirror.write.mock.calls.map(([data]) => data);
+      expect(written).toContain("screen\x1b[2;5r");
+      expect(written.some((data) => String(data).includes("\x1b[4;7H"))).toBe(false);
     });
 
     it("reads nothing for a missing or unsupported session, leaving its marker", async () => {

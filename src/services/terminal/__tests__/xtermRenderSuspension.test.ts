@@ -12,18 +12,26 @@ type Entry = Pick<IntersectionObserverEntry, "isIntersecting" | "intersectionRat
  * Stand-in for xterm 6.1's RenderService: `_handleIntersectionChange` is the
  * only writer of `_isPaused`, and its IntersectionObserver calls it through
  * `this` — `deliver` models exactly that call so a wrapper installed on the
- * instance intercepts it the way the real observer's does.
+ * instance intercepts it the way the real observer's does. `frame` is the
+ * render debouncer's animation frame, which xterm builds as
+ * `(start, end) => this._renderRows(start, end)` and which never checks the
+ * pause itself.
  */
 function makeTerminal(initiallyPaused = false) {
   const renderService = {
     _isPaused: initiallyPaused,
+    _needsFullRefresh: false,
     handled: [] as Entry[],
+    rendered: [] as Array<[number, number]>,
     _handleIntersectionChange(entry: Entry) {
       this.handled.push({
         isIntersecting: entry.isIntersecting,
         intersectionRatio: entry.intersectionRatio,
       });
       this._isPaused = !entry.isIntersecting;
+    },
+    _renderRows(start: number, end: number) {
+      this.rendered.push([start, end]);
     },
   };
   const refresh = vi.fn();
@@ -33,7 +41,8 @@ function makeTerminal(initiallyPaused = false) {
       isIntersecting,
       intersectionRatio: isIntersecting ? 1 : 0,
     });
-  return { terminal: terminal as unknown as Terminal, renderService, refresh, deliver };
+  const frame = (start: number, end: number) => renderService._renderRows(start, end);
+  return { terminal: terminal as unknown as Terminal, renderService, refresh, deliver, frame };
 }
 
 describe("xtermRenderSuspension", () => {
@@ -136,6 +145,49 @@ describe("xtermRenderSuspension", () => {
     expect(renderService._isPaused).toBe(true);
     deliver(true);
     expect(renderService._isPaused).toBe(false);
+  });
+
+  it("holds a frame xterm queued before the pause, and owes the full repaint (#18363)", () => {
+    // A refresh requested just before a history replay suspends painting
+    // fires on the next frame, after the reset, and would show the pane
+    // blank or half replayed.
+    const { terminal, renderService, frame } = makeTerminal();
+    suspendXtermRender(terminal, "skip-history");
+
+    frame(0, 23);
+
+    expect(renderService.rendered).toEqual([]);
+    expect(renderService._needsFullRefresh).toBe(true);
+  });
+
+  it("holds frames while an owner holds even after the pause flag was forced off", () => {
+    // The reflow controller clears `_isPaused` around a reflow; the hold is
+    // the owners', not the flag's.
+    const { terminal, renderService, frame } = makeTerminal();
+    suspendXtermRender(terminal, "skip-history");
+    renderService._isPaused = false;
+
+    frame(0, 23);
+
+    expect(renderService.rendered).toEqual([]);
+    expect(renderService._needsFullRefresh).toBe(true);
+  });
+
+  it("renders queued frames again once every owner has let go", () => {
+    const { terminal, renderService, frame } = makeTerminal();
+    frame(0, 1);
+    suspendXtermRender(terminal, "skip-history");
+    suspendXtermRender(terminal);
+    resumeXtermRender(terminal);
+
+    frame(2, 3);
+    resumeXtermRender(terminal, "skip-history");
+    frame(4, 5);
+
+    expect(renderService.rendered).toEqual([
+      [0, 1],
+      [4, 5],
+    ]);
   });
 
   it("is idempotent across repeated suspends", () => {

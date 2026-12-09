@@ -59,6 +59,7 @@ import {
   worktreeIdFor,
   ensureWindowSize,
   parkPointer,
+  SIGN_IN_ENV,
 } from "./atlasLedgerShowcase";
 
 const ENABLED = process.env.DAINTREE_SHOT_COHERENCE === "1";
@@ -198,6 +199,7 @@ test("app coherence — whole window, floating surfaces, theme sweep", async () 
         PATH: `${fixture.bin}${path.delimiter}${process.env.PATH ?? ""}`,
         DAINTREE_CLI_PATH_PREPEND: fixture.bin,
         DAINTREE_IDENTITY_DEBUG_PASS: "1",
+        ...SIGN_IN_ENV,
       },
       extraArgs: ["--disable-gpu", "--in-process-gpu", "--disable-breakpad", "--noerrdialogs"],
     });

@@ -88,6 +88,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import type Database from "better-sqlite3";
 import { openDb } from "../../services/persistence/db.js";
+import { HostControlLinkClient } from "../assistant/HostControlLinkClient.js";
 import { senderIdForCredential } from "../assistant/hostSenders.js";
 import {
   AssistantLinkMethod,
@@ -126,11 +127,14 @@ let dir: string;
 
 beforeEach(() => {
   dir = fs.mkdtempSync(path.join(os.tmpdir(), "daintree-retired-"));
+  // A v0.44 Shell never enrolled a coordinator (#18343), so it proved no sender of its own on connecting.
+  vi.spyOn(HostControlLinkClient.prototype, "enrollWorkers").mockResolvedValue(undefined);
 });
 
 afterEach(async () => {
   await h?.dispose();
   h = null;
+  vi.restoreAllMocks();
   if (db.sqlite?.open) db.sqlite.close();
   db.sqlite = null;
   fs.rmSync(dir, { recursive: true, force: true });

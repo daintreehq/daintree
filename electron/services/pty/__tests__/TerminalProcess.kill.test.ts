@@ -988,5 +988,42 @@ describe("TerminalProcess snapshots", () => {
       ]);
       expect(snapshot?.data).toContain("héllo");
     });
+
+    it("fences a screen-only read the same way (#18363)", async () => {
+      const pty = createControllablePty();
+      const streamEnds: number[] = [];
+      const terminal = new TerminalProcess(
+        "t1",
+        { cwd: process.cwd(), cols: 80, rows: 5, kind: "terminal" },
+        {
+          emitData: (_id, _data, streamEnd) => streamEnds.push(streamEnd),
+          onExit: () => {},
+        },
+        {
+          agentStateService: {
+            handleActivityState: () => {},
+            updateAgentState: () => {},
+            emitAgentKilled: () => {},
+            emitAgentCompleted: () => {},
+          } as unknown as ConstructorParameters<typeof TerminalProcess>[3]["agentStateService"],
+          ptyPool: null,
+          processTreeCache: null,
+        },
+        defaultSpawnContext(),
+        pty
+      );
+
+      pty.emitData(Array.from({ length: 20 }, (_, i) => `row ${i}`).join("\r\n"));
+      pty.emitData("\x1b]0;ti");
+      const screen = await terminal.getSerializedStateAsync({ tailRows: 0 });
+
+      expect(screen?.partial).toBe(true);
+      expect(screen?.data).toContain("row 19");
+      expect(screen?.data).not.toContain("row 14");
+      expect(screen?.continuation).toEqual({
+        pendingEscapeTail: "\x1b]0;ti",
+        streamOffset: streamEnds.at(-1),
+      });
+    });
   });
 });

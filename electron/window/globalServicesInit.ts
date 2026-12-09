@@ -28,6 +28,7 @@ import {
   startEventLoopLagMonitor,
   startProcessMemoryMonitor,
 } from "../utils/performance.js";
+import { startStallAttribution, stallAttributionSource } from "../utils/stallAttribution.js";
 import { startMainIdleHeapCompaction } from "../services/mainHeapCompaction.js";
 import {
   startAppMetricsMonitor,
@@ -792,8 +793,11 @@ export async function initGlobalServices(
     name: "event-loop-lag-monitor",
     run: () => {
       if (!getStopEventLoopLagMonitor()) {
-        setStopEventLoopLagMonitor(
-          startEventLoopLagMonitor(undefined, undefined, {
+        const stopAttribution = startStallAttribution();
+        const stopMonitor = startEventLoopLagMonitor(
+          undefined,
+          undefined,
+          {
             onSuspend: (callback) => {
               powerMonitor.on("suspend", callback);
               return () => powerMonitor.off("suspend", callback);
@@ -802,8 +806,13 @@ export async function initGlobalServices(
               powerMonitor.on("resume", callback);
               return () => powerMonitor.off("resume", callback);
             },
-          })
+          },
+          stallAttributionSource
         );
+        setStopEventLoopLagMonitor(() => {
+          stopMonitor();
+          stopAttribution();
+        });
       }
       if (process.env.DAINTREE_PERF_CAPTURE === "1" && !getStopProcessMemoryMonitor()) {
         setStopProcessMemoryMonitor(startProcessMemoryMonitor());

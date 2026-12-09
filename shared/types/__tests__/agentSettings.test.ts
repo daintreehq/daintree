@@ -31,6 +31,7 @@ import {
   getDefaultDangerousArgs,
   getPluginBypassArgHistory,
   agentClipboardDirectory,
+  argsChooseOtherPermissionMode,
   getPermissionAutoArgs,
   permissionArgsForLevel,
   reconcilePermissionFlags,
@@ -2691,7 +2692,7 @@ describe("Auto permission mode (#17435)", () => {
 
   describe("resolveEffectivePermissionLevel", () => {
     it("resolves an explicit Auto to Auto for the agents that declare it, whatever the global switch", () => {
-      for (const agentId of ["claude", "codex"]) {
+      for (const agentId of ["claude", "codex", "antigravity"]) {
         for (const global of [false, true]) {
           expect(
             resolveEffectivePermissionLevel({ dangerousMode: "auto" }, agentId, global),
@@ -2703,7 +2704,7 @@ describe("Auto permission mode (#17435)", () => {
     });
 
     it("never lets a saved Auto the agent can't honour fall through to the global Skip all", () => {
-      for (const agentId of ["gemini", "antigravity", "opencode", "toString"]) {
+      for (const agentId of ["gemini", "opencode", "toString"]) {
         expect(
           resolveEffectivePermissionLevel({ dangerousMode: "auto" }, agentId, true),
           agentId
@@ -2755,7 +2756,7 @@ describe("Auto permission mode (#17435)", () => {
 
   describe("launch flags", () => {
     it("adds the declared Auto args instead of the bypass flag, even with the global switch on", () => {
-      for (const agentId of ["claude", "codex"]) {
+      for (const agentId of ["claude", "codex", "antigravity"]) {
         const flags = generateAgentFlags({ dangerousMode: "auto" }, agentId, {
           globalSkipPermissions: true,
         });
@@ -2805,6 +2806,43 @@ describe("Auto permission mode (#17435)", () => {
       expect(command).toMatch(/--permission-mode '?auto'?(\s|$)/);
     });
 
+    it("leaves a mode the launch's own args chose as its only mode (#18330)", () => {
+      const modes = (flags: readonly string[], option: string) =>
+        flags.filter((flag) => flag === option || flag.startsWith(`${option}=`));
+      const cases: [string, string, string][] = [
+        ["antigravity", "--mode", "plan"],
+        ["antigravity", "--mode", "accept-edits"],
+        ["claude", "--permission-mode", "plan"],
+      ];
+      for (const [agentId, option, value] of cases) {
+        for (const spelling of [`${option} ${value}`, `${option}=${value}`]) {
+          const label = `${agentId} ${spelling}`;
+          const custom = generateAgentFlags(
+            { dangerousMode: "auto", customFlags: spelling },
+            agentId,
+            { globalSkipPermissions: true }
+          );
+          expect(modes(custom, option), label).toHaveLength(1);
+          expect(custom, label).not.toContain("auto");
+          const words = spelling.split(" ");
+          for (const from of [
+            { presetArgs: words },
+            { recipeArgs: spelling },
+            { callerArgs: words },
+          ]) {
+            const command = generateAgentCommand("agy", { dangerousMode: "auto" }, agentId, from);
+            expect(command, `${label} ${Object.keys(from)[0]}`).not.toMatch(/'?auto'?(\s|$)/);
+          }
+        }
+      }
+      // A mode-shaped positional after `--` chooses nothing.
+      expect(
+        generateAgentFlags({ dangerousMode: "auto" }, "antigravity", {
+          followingArgs: ["--", "--mode", "plan"],
+        }).slice(0, 2)
+      ).toEqual(["--mode", "auto"]);
+    });
+
     it("names the args each level adds, honouring a custom bypass for Skip all", () => {
       expect(permissionArgsForLevel("auto", {}, "codex")).toEqual(["--approve-for-me"]);
       expect(permissionArgsForLevel("cli-default", {}, "codex")).toEqual([]);
@@ -2820,7 +2858,7 @@ describe("Auto permission mode (#17435)", () => {
       buildAgentLaunchFlags({ dangerousMode: MODE_FOR[level], customFlags }, agentId);
 
     it("moves a restored launch to every level and back, carrying what a fresh launch carries", () => {
-      for (const agentId of ["claude", "codex"]) {
+      for (const agentId of ["claude", "codex", "antigravity"]) {
         for (const from of LEVELS) {
           for (const to of LEVELS) {
             const label = `${agentId} ${from} → ${to}`;
@@ -2880,18 +2918,53 @@ describe("Auto permission mode (#17435)", () => {
       expect(reconcilePermissionFlags(flags, "codex", "auto")).toEqual(flags);
     });
 
-    it("leaves another permission mode the user chose alone at every level", () => {
+    it("leaves another permission mode the user chose alone at every level, never adding a second (#18330)", () => {
       const flags = ["--permission-mode", "plan"];
       expect(reconcilePermissionFlags(flags, "claude", "cli-default")).toEqual(flags);
-      expect(reconcilePermissionFlags(flags, "claude", "auto")).toEqual([
-        ...flags,
-        "--permission-mode",
-        "auto",
-      ]);
+      expect(reconcilePermissionFlags(flags, "claude", "auto")).toEqual(flags);
       expect(reconcilePermissionFlags(flags, "claude", "skip")).toEqual([
         ...flags,
         "--dangerously-skip-permissions",
       ]);
+      for (const mode of [["--mode", "plan"], ["--mode=accept-edits"]]) {
+        const saved = ["--model", "x", ...mode];
+        for (const level of LEVELS) {
+          const once = reconcilePermissionFlags(saved, "antigravity", level);
+          expect(once.slice(0, saved.length), `${mode} ${level}`).toEqual(saved);
+          expect(reconcilePermissionFlags(once, "antigravity", level)).toEqual(once);
+        }
+        expect(reconcilePermissionFlags(saved, "antigravity", "auto")).toEqual(saved);
+      }
+    });
+
+    it("drops Daintree's Auto copy when the snapshot or the caller's tail chose another mode", () => {
+      const saved = ["--mode", "auto", "--model", "x", "--mode", "plan"];
+      expect(reconcilePermissionFlags(saved, "antigravity", "auto")).toEqual([
+        "--model",
+        "x",
+        "--mode",
+        "plan",
+      ]);
+      expect(
+        reconcilePermissionFlags(["--mode", "auto", "--model", "x"], "antigravity", "auto", {
+          carriedArgs: ["--mode=plan"],
+        })
+      ).toEqual(["--model", "x"]);
+      // A user who typed the Auto pair keeps it beside their own other mode.
+      expect(
+        reconcilePermissionFlags(saved, "antigravity", "auto", {
+          userArgs: ["--mode", "auto"],
+        })
+      ).toEqual(saved);
+      // A positional after `--` is no mode, and a custom bypass spelled as the
+      // mode option is still a bypass the level replaces.
+      const positional = reconcilePermissionFlags(["--", "--mode", "plan"], "antigravity", "auto");
+      expect(positional.filter((flag) => flag === "auto")).toHaveLength(1);
+      expect(
+        reconcilePermissionFlags(["--permission-mode", "bypassPermissions"], "claude", "auto", {
+          bypassArgs: "--permission-mode bypassPermissions",
+        })
+      ).toEqual(["--permission-mode", "auto"]);
     });
 
     it("reads a custom bypass that spells the Auto flag the same way on every pass", () => {
@@ -3000,6 +3073,27 @@ describe("stripPermissionAutoArgs (#17435)", () => {
     expect(stripPermissionAutoArgs(`${path} --approve-for-me --search`, "codex")).toBe(
       `${path} --search`
     );
+  });
+
+  it("tells a launch that chooses another mode from one that chooses Auto (#18330)", () => {
+    const choose = (args: string[], agentId = "antigravity") =>
+      argsChooseOtherPermissionMode(args, agentId);
+    expect(choose(["--mode", "plan"])).toBe(true);
+    expect(choose(["--mode=accept-edits"])).toBe(true);
+    expect(choose(["--permission-mode", "plan"], "claude")).toBe(true);
+    expect(choose(["--mode", "auto"])).toBe(false);
+    expect(choose(["--mode=auto"])).toBe(false);
+    expect(choose(["--", "--mode", "plan"])).toBe(false);
+    expect(choose(["--model", "plan"])).toBe(false);
+    expect(choose(["--mode", "plan"], "codex")).toBe(false);
+  });
+
+  it("removes Antigravity's Auto mode and leaves its other modes", () => {
+    expect(stripPermissionAutoArgs("agy --mode auto --model x", "antigravity")).toBe(
+      "agy --model x"
+    );
+    expect(stripPermissionAutoArgs("agy --mode=auto", "antigravity")).toBe("agy");
+    expect(stripPermissionAutoArgs("agy --mode plan", "antigravity")).toBe("agy --mode plan");
   });
 
   it("leaves another permission mode alone, spaced or fused", () => {

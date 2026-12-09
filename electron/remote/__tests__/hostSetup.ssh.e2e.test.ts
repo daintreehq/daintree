@@ -441,6 +441,7 @@ describe.skipIf(!ENABLED)(
               isListening: () => server.isListening,
               attachedClients: () => [],
               onChange: () => () => {},
+              disconnectClient: (clientId) => server.disconnectClient(clientId),
               stop: () => server.close(),
             };
           },

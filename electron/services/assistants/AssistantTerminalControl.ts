@@ -5,12 +5,15 @@ import type { AgentLastMessageObserved } from "../../../shared/types/agentLastMe
 import {
   ASSISTANT_TARGET_REFUSALS,
   type AssistantEntry,
+  type AssistantForgetArgs,
+  type AssistantForgetResult,
   type AssistantListResult,
   type AssistantSelf,
   type AssistantResumeArgs,
   type AssistantStartArgs,
   type AssistantStartResult,
   type GlobalAssistantEntry,
+  type AssistantListEntry,
   type GlobalAssistantRole,
   type KeptAssistantSlot,
 } from "../../../shared/types/assistantControl.js";
@@ -59,9 +62,12 @@ import {
   principalOwnerKey,
   relayOwnershipPrincipal,
 } from "../mcp-server/resourceOwnership.js";
+import type { McpHostPreview } from "../../../shared/types/ipc/mcpServer.js";
 import type {
+  ForgetKeptLaneOutcome,
   HelpSessionStartedBy,
   KeptLane,
+  KeptLaneIdentity,
   LaneResumeClaim,
   RunningLane,
   RunningLaneSession,
@@ -100,7 +106,7 @@ export type AssistantCaller =
  * this machine may send to and read the status of, and nothing else.
  */
 export interface AssistantTarget {
-  /** `global-peer`: the other global session, as one global session reaches it (#18280). */
+  /** `global-peer`: another global session, as one global session reaches it (#18280). */
   scope: "project" | "global" | "global-peer";
   projectId: string;
   slot: number;
@@ -131,6 +137,8 @@ export interface AssistantTerminalRecord {
   worktreeId?: string;
   lastOwnedPromptInput?: { owner: string; at: number };
   lastForeignPromptInputAt?: number;
+  /** Its run hasn't yet been seen at its own input row (#18014). */
+  promptUnseen?: boolean;
 }
 
 /**
@@ -180,6 +188,12 @@ export interface AssistantTerminalControlDeps {
   keptLanes(projectId: string): KeptLane[];
   /** `HelpSessionService.claimLaneResume`: one resume of a kept lane at a time. */
   claimLaneResume(projectId: string, slot: number): Promise<LaneResumeClaim>;
+  /** `HelpSessionService.forgetKeptLane`: clears a stopped lane's pointer while it still names `expected`. */
+  forgetKeptLane(
+    projectId: string,
+    slot: number,
+    expected: KeptLaneIdentity
+  ): Promise<ForgetKeptLaneOutcome>;
   /** A project's name as its person set it, for the stamp on a message to the global (#16410). */
   projectName(projectId: string): string | null;
   /** Ends the session, which kills its PTY. */
@@ -365,11 +379,33 @@ function resumeRefusalMessage(
   }
 }
 
+const FORGET_REFUSALS: Record<
+  Extract<ForgetKeptLaneOutcome, { status: "refused" }>["reason"],
+  (slot: number) => string
+> = {
+  none: (slot) =>
+    `Slot ${slot} keeps no conversation. Nothing was forgotten; 'assistant.list' names the kept slots.`,
+  running: (slot) =>
+    `Slot ${slot} runs an assistant now. Nothing was forgotten; only a stopped slot's conversation can be.`,
+  busy: (slot) =>
+    `Slot ${slot}'s conversation is being resumed or saved. Nothing was forgotten; list the assistants again shortly.`,
+  changed: (slot) =>
+    `Slot ${slot} keeps another conversation than the one put to the person. Nothing was forgotten; list the assistants again.`,
+};
+
+/** When a kept conversation was last recorded, as the person reads it in the confirm. */
+function capturedAtLabel(capturedAt: number): string {
+  return new Date(capturedAt).toLocaleString(undefined, {
+    dateStyle: "medium",
+    timeStyle: "short",
+  });
+}
+
 const GLOBAL_SEND_ONLY_MESSAGE =
   "The global Assistant is the person's own conversation, so a project's assistant may only send to it and read its status. Nothing was done.";
 
 const GLOBAL_PEER_SEND_ONLY_MESSAGE =
-  "The other global session takes a plain send from this one, nothing else: no keys, interrupt, close, read, handback or held send. Nothing was done.";
+  "Another global session takes a plain send from this one, nothing else: no keys, interrupt, close, read, handback or held send. Nothing was done.";
 
 const OWN_KEYS_HELD_MESSAGE =
   "The only input at the assistant's prompt since it settled is keys you sent, which can leave text there. Nothing was sent; send once it has settled again.";
@@ -384,7 +420,10 @@ function requireProjectScope(target: AssistantTarget): void {
   }
 }
 
-function busyMessage(verdict: Exclude<WakeGateVerdict, { kind: "ready" }>): string {
+function busyMessage(
+  verdict: Exclude<WakeGateVerdict, { kind: "ready" }>,
+  record?: AssistantTerminalRecord
+): string {
   switch (verdict.reason) {
     case "working":
       return "The assistant is mid-turn. Nothing was sent; send once it is waiting at its prompt.";
@@ -398,6 +437,10 @@ function busyMessage(verdict: Exclude<WakeGateVerdict, { kind: "ready" }>): stri
     case "no-agent":
       return "The assistant's agent isn't running. Nothing was sent.";
     case "not-at-prompt":
+      // Its state reads as a prompt, printed beside this, so say what is missing (#18315).
+      if (record?.promptUnseen === true && record.agentState === "waiting") {
+        return "The assistant hasn't been seen at its own input row since its run began. Nothing was sent; send once it has.";
+      }
       return "The assistant isn't waiting at its prompt. Nothing was sent; send once it is.";
   }
 }
@@ -516,9 +559,12 @@ export class AssistantTerminalControl {
   }
 
   /**
-   * A global session's listing (#18280): its own slot and side, and the other
-   * session as its `global`, the one it sends to. It has no project, so no
-   * project lanes or slots. One reading of coordination covers it all.
+   * A global session's listing (#18280, #18322): its own slot and side, and
+   * every other running global session in `assistants` with its side, each of
+   * which its send reaches. `global` is the coordinator while another session
+   * runs it, and for the coordinator its lowest-numbered peer. It has no
+   * project, so no project lanes or slots. One reading of coordination covers
+   * it all.
    */
   private async listForGlobal(
     caller: AssistantCaller & { kind: "local" }
@@ -526,29 +572,57 @@ export class AssistantTerminalControl {
     const coordinator = this.coordinatorSlot();
     const ownSlot = this.callerGlobalSlot(caller);
     let self: AssistantSelf | undefined;
-    let peer: RunningLane | null = null;
+    const peers: AssistantListEntry[] = [];
     for (const lane of this.deps.listRunningLanes()) {
       if (!isGlobalAssistantId(lane.projectId)) continue;
       const running = this.deps.getRunningLaneSession(lane.projectId, lane.slot);
       if (!running) continue;
+      const role = lane.slot === coordinator ? "coordinator" : "conversation";
       if (lane.slot !== ownSlot) {
-        if (ownSlot !== null && peer === null) peer = lane;
+        if (ownSlot === null) continue;
+        const entry = await this.entryFor(
+          {
+            scope: "global-peer",
+            projectId: lane.projectId,
+            slot: lane.slot,
+            sessionId: running.sessionId,
+            terminalId: running.terminalId,
+            attached: lane.attached !== false,
+            ...(running.startedBy ? { startedBy: running.startedBy } : {}),
+          },
+          caller,
+          lane.agentId
+        );
+        if (entry) peers.push({ ...entry, role });
         continue;
       }
       const record = await this.deps.getTerminal(running.terminalId).catch(() => null);
       self = {
         slot: lane.slot,
         agentId: record?.detectedAgentId ?? record?.launchAgentId ?? lane.agentId,
-        role: lane.slot === coordinator ? "coordinator" : "conversation",
+        role,
       };
     }
+    peers.sort((a, b) => a.slot - b.slot);
+    // A conversation's `global` is only ever the coordinator, as before (#18280).
+    const global =
+      peers.find((peer) => peer.role === "coordinator") ??
+      (ownSlot !== null && ownSlot === coordinator ? peers[0] : undefined) ??
+      null;
     return {
       projectId: caller.projectId,
       ...(self ? { self } : {}),
-      assistants: [],
+      assistants: peers,
       vacantSlots: [],
       keptSlots: [],
-      global: peer === null ? null : await this.globalEntryFor(peer),
+      global:
+        global === null
+          ? null
+          : {
+              terminalId: global.terminalId,
+              generation: global.generation,
+              agentState: global.agentState,
+            },
     };
   }
 
@@ -600,7 +674,12 @@ export class AssistantTerminalControl {
     const keptSlots: KeptAssistantSlot[] = this.deps
       .keptLanes(caller.projectId)
       .filter((lane) => !occupied.has(lane.slot))
-      .map(({ slot, agentId, capturedAt }) => ({ slot, agentId, capturedAt }));
+      .map(({ slot, agentId, agentSessionId, capturedAt }) => ({
+        slot,
+        agentId,
+        capturedAt,
+        hasConversationId: agentSessionId !== "",
+      }));
     const kept = new Set(keptSlots.map((lane) => lane.slot));
     const vacantSlots = Array.from({ length: MAX_ASSISTANT_SLOTS }, (_, slot) => slot).filter(
       (slot) => !occupied.has(slot) && !kept.has(slot)
@@ -685,6 +764,66 @@ export class AssistantTerminalControl {
       );
     }
     return this.started(caller, result);
+  }
+
+  /**
+   * The conversation `assistant.forget` would let go (#18358), read before the
+   * person is asked, with what they are shown. Refused when the caller has no
+   * project slots, or the slot keeps nothing or runs an assistant.
+   */
+  keptSlotToForget(
+    caller: AssistantCaller,
+    args: AssistantForgetArgs
+  ): { kept: KeptLane; preview: McpHostPreview } {
+    const { slot } = args;
+    const refuse = (message: string): never => {
+      throw new AssistantTargetError(ASSISTANT_TARGET_REFUSALS.forgetRefused, message);
+    };
+    if (isGlobalAssistantId(caller.projectId)) {
+      refuse("The global Assistant keeps no project slots. Nothing was forgotten.");
+    }
+    const runs = this.deps
+      .listRunningLanes()
+      .some((lane) => lane.projectId === caller.projectId && lane.slot === slot);
+    if (runs) refuse(FORGET_REFUSALS.running(slot));
+    const kept = this.deps.keptLanes(caller.projectId).find((lane) => lane.slot === slot);
+    if (!kept) return refuse(FORGET_REFUSALS.none(slot));
+    const agent = getAgentDisplayTitle(kept.agentId);
+    const lines = [
+      `${agent} conversation, last recorded ${capturedAtLabel(kept.capturedAt)}.`,
+      kept.agentSessionId === ""
+        ? "No conversation id was recorded for it, so it can't be resumed from this slot."
+        : `Daintree stops keeping it for this session; ${agent} keeps its own transcript.`,
+      "The slot is then free for a new session.",
+    ];
+    // Named as the person's panel numbers its sessions, from 1.
+    return { kept, preview: { subject: `Assistant session ${slot + 1}`, lines } };
+  }
+
+  /**
+   * Forget the conversation a stopped slot keeps (#18358), once the person has
+   * agreed to letting `kept` go: refused, with nothing changed, when the slot
+   * has run, been resumed, or come to keep anything else since.
+   */
+  async forget(
+    caller: AssistantCaller,
+    args: AssistantForgetArgs,
+    kept: KeptLane
+  ): Promise<AssistantForgetResult> {
+    const { slot } = args;
+    const outcome = await this.deps.forgetKeptLane(caller.projectId, slot, {
+      agentId: kept.agentId,
+      agentSessionId: kept.agentSessionId,
+      capturedAt: kept.capturedAt,
+      revision: kept.revision,
+    });
+    if (outcome.status === "refused") {
+      throw new AssistantTargetError(
+        ASSISTANT_TARGET_REFUSALS.forgetRefused,
+        FORGET_REFUSALS[outcome.reason](slot)
+      );
+    }
+    return { slot, agentId: kept.agentId, capturedAt: kept.capturedAt };
   }
 
   /** A run `launch` started, as the assistant listing shows it, once a send would go in. */
@@ -799,7 +938,7 @@ export class AssistantTerminalControl {
         typedSinceSettle(record, inputOwnerOf(caller)) === "own-keys";
       throw new AssistantTargetError(
         ASSISTANT_TARGET_REFUSALS.busy,
-        `${ownKeys ? OWN_KEYS_HELD_MESSAGE : busyMessage(verdict)} (state: ${record.agentState ?? "unknown"}${
+        `${ownKeys ? OWN_KEYS_HELD_MESSAGE : busyMessage(verdict, record)} (state: ${record.agentState ?? "unknown"}${
           record.waitingReason ? `, ${record.waitingReason}` : ""
         })`
       );
@@ -1324,6 +1463,11 @@ export function liveAssistantTerminalControl(deps: {
     revokeSession(sessionId: string): Promise<void>;
     listKeptLanes(projectId: string): KeptLane[];
     claimLaneResume(projectId: string, slot: number): Promise<LaneResumeClaim>;
+    forgetKeptLane(
+      projectId: string,
+      slot: number,
+      expected: KeptLaneIdentity
+    ): Promise<ForgetKeptLaneOutcome>;
   };
   pty: () => PtyClient | null;
   extractReply: AssistantTerminalControlDeps["extractReply"];
@@ -1363,6 +1507,8 @@ export function liveAssistantTerminalControl(deps: {
     },
     keptLanes: (projectId) => deps.help.listKeptLanes(projectId),
     claimLaneResume: (projectId, slot) => deps.help.claimLaneResume(projectId, slot),
+    forgetKeptLane: (projectId, slot, expected) =>
+      deps.help.forgetKeptLane(projectId, slot, expected),
     revoke: (sessionId) => deps.help.revokeSession(sessionId),
     ...(deps.globalCoordinatorSlot !== undefined
       ? { globalCoordinatorSlot: deps.globalCoordinatorSlot }

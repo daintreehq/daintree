@@ -105,6 +105,7 @@ import { IdentityWatcher, type IdentityWatcherDelegate } from "./IdentityWatcher
 import { hasAgentProcess } from "./agentProcessTree.js";
 import type { SpawnContext } from "./terminalSpawn.js";
 import { getLiveAgentId } from "./terminalTitle.js";
+import { AgentTitleObserver } from "./AgentTitleObserver.js";
 import { serializeTerminal, serializeForPersistence } from "./terminalSerialization.js";
 import {
   ForegroundProcessGroupProbe,
@@ -130,6 +131,7 @@ import {
 import { offerAgentRunArgvSession } from "./agentRunArgv.js";
 import { TERMINAL_MODE_RESET } from "./terminalModeReset.js";
 import { TerminalProcessLifecycle } from "./TerminalProcessLifecycle.js";
+import { ReplyOwnership } from "./ReplyOwnership.js";
 import { isTerminalAgentLive } from "./agentLiveness.js";
 import { readScheduledRunRef } from "../../../shared/utils/scheduledRunProvenance.js";
 import { stampPromptInput } from "../../../shared/utils/terminalInputProvenance.js";
@@ -260,6 +262,11 @@ export interface TerminalProcessCallbacks {
    */
   onFirstPromptWritten?: (id: string, firstPrompt: TerminalFirstPrompt) => void;
   /**
+   * The agent's run took a new title, observed here from its output (#18369),
+   * normalized and already on the record.
+   */
+  onObservedTitle?: (id: string, title: string) => void;
+  /**
    * Opens this terminal's graceful-shutdown capture window (#12432), at most
    * once per teardown. The owner keeps the PTY's reads flowing past its memory
    * and backpressure holds until the lease is closed.
@@ -285,14 +292,6 @@ export interface TerminalProcessDependencies {
    * legacy in-thread path (the DAINTREE_DISABLE_ANALYSIS_WORKERS fallback).
    */
   analysisWorkerPool?: AnalysisWorkerPool | null;
-  /**
-   * Whether a view is parsing this terminal's live output, so its xterm.js
-   * answers the program's queries itself. The headless mirror's replies then
-   * stay off the PTY (#18185): with two responders every query is answered
-   * twice, and the host's faster reply breaks the order a program fences its
-   * queries in. Absent, no view ever answers and the mirror always does.
-   */
-  hasAnsweringView?: (terminalId: string) => boolean;
 }
 
 /**
@@ -324,6 +323,27 @@ export class TerminalProcess {
   private agentProcessSeen: { pid: number; run: string } | undefined;
   private headlineGenerator = new ActivityHeadlineGenerator();
   private lastDetectedProcessIconId: string | undefined;
+  // Every title the mirror parses, whether or not a view parses it too.
+  private readonly titleObserver = new AgentTitleObserver({
+    liveRun: () => {
+      const agentId = this.isAgentLive ? getLiveAgentId(this.terminalInfo) : undefined;
+      return agentId === undefined
+        ? undefined
+        : { agentId, incarnation: this.terminalInfo.agentIncarnation ?? 0 };
+    },
+    publishTitle: (title) => {
+      this.setObservedTitle(title);
+      this.callbacks.onObservedTitle?.(this.id, title);
+    },
+    reportState: (state) => {
+      this.deps.agentStateService.transitionState(
+        this.terminalInfo,
+        state === "working" ? { type: "busy" } : { type: "prompt" },
+        "title",
+        0.98
+      );
+    },
+  });
 
   private lastWriteErrorLogTime = 0;
   private suppressedWriteErrorCount = 0;
@@ -339,8 +359,10 @@ export class TerminalProcess {
   private inputController!: TerminalInputController;
   private ptyDataPipeline!: PtyDataPipeline;
   private preservedSnapshotCapture!: PreservedSnapshotCapture;
+  private finalScreenOwed = false;
   private readonly processTreeKiller: ProcessTreeKiller;
   private readonly lifecycle = new TerminalProcessLifecycle();
+  private replyOwnership!: ReplyOwnership;
 
   private readonly foregroundProbe: ForegroundProcessGroupProbe;
   private exitObservers!: TerminalExitObservers;
@@ -586,6 +608,7 @@ export class TerminalProcess {
     dataHandoff?: PooledPtyDataHandoff
   ) {
     this.emittedBytes = callbacks.streamOffsetBase ?? 0;
+    this.replyOwnership = new ReplyOwnership(this.emittedBytes);
     const { shell, args: spawnArgs } = spawnContext;
     const spawnedAt = Date.now();
     this.launchTz = spawnContext.env.TZ;
@@ -940,7 +963,8 @@ export class TerminalProcess {
         this.handleAnalysisActivityState(spawnedAt, state, metadata),
       onWaitingTimeout: (spawnedAt) => this.handleAnalysisWaitingTimeout(spawnedAt),
       onBootComplete: (timestamp) => this.recordBootComplete(timestamp),
-      onPtyResponse: (data) => this.writeHeadlessReply(data, "write(headless-responder)"),
+      onReplyCandidate: (data, replyTag) => this.answerQuery(data, replyTag),
+      onTitleChange: (title) => this.titleObserver.observe(title),
       onViewport: (lines) => this.noteOutputProgress(lines),
       onOutputPromotion: () => {
         this.flushAgentOutput();
@@ -1003,18 +1027,60 @@ export class TerminalProcess {
   }
 
   /**
-   * A reply the headless mirror made to a query in this terminal's output.
-   * Decided when the reply is ready rather than when the responder was
-   * installed, since views come and go for the terminal's whole life.
+   * The mirror's reply to a query that ended in the chunk tagged `replyTag`
+   * (#18367). The host answers it exactly when no view that answers queries
+   * was granted that chunk, or the view it was granted to gave it back, so a
+   * view starting or stopping between the query and the reply moves no query
+   * to a second owner. Untagged output is Daintree's own and asks the program
+   * nothing. Written straight to the PTY, never as input the activity
+   * detector reads.
    */
-  private writeHeadlessReply(data: string, operation: string): void {
-    if (this.terminalInfo.wasKilled) return;
-    if (this.deps.hasAnsweringView?.(this.id)) return;
+  private answerQuery(data: string, replyTag: number | undefined): void {
+    if (replyTag === undefined) return;
+    if (!this.replyOwnership.hostAnswers(replyTag, data)) return;
+    this.writeReplies([data]);
+  }
+
+  private writeReplies(replies: readonly string[]): void {
+    const terminal = this.terminalInfo;
+    if (replies.length === 0 || terminal.wasKilled || terminal.isExited) return;
+    if (!this.lifecycle.isAlive) return;
     try {
-      this.terminalInfo.ptyProcess.write(data);
+      for (const reply of replies) terminal.ptyProcess.write(reply);
     } catch (error) {
-      this.logWriteError(error, { operation });
+      this.logWriteError(error, { operation: "write(query-reply)" });
     }
+  }
+
+  /**
+   * The router granted the chunk covering (start, end] of this terminal's
+   * renderer stream to `owner`, a view that answers its queries (#18367).
+   */
+  grantReplies(start: number, end: number, owner: number): void {
+    this.replyOwnership.grant(start, end, owner);
+  }
+
+  /** The port the grant of (start, end] went to refused the chunk. */
+  withdrawReplies(start: number, end: number, owner: number): void {
+    this.replyOwnership.withdraw(start, end, owner);
+  }
+
+  /**
+   * `owner` answers the queries in the granted ranges `confirmed`, except
+   * those in `returned`, which the host answers (flat `[start, end, ...]`).
+   */
+  settleReplies(owner: number, confirmed: readonly number[], returned?: readonly number[]): void {
+    this.writeReplies(this.replyOwnership.settle(owner, confirmed, returned));
+  }
+
+  /** `owner`'s connection is gone: what it was posted stays its own to answer. */
+  settleReplyOwner(owner: number): void {
+    this.replyOwnership.settleOwner(owner);
+  }
+
+  /** `owner`'s renderer died: the host answers everything it held. */
+  returnReplyOwner(owner: number): void {
+    this.writeReplies(this.replyOwnership.returnOwner(owner));
   }
 
   private createWorkerAnalysisDelegate(): WorkerAnalysisDelegate {
@@ -1023,10 +1089,8 @@ export class TerminalProcess {
         this.handleAnalysisActivityState(spawnedAt, state, metadata),
       onWaitingTimeout: (spawnedAt) => this.handleAnalysisWaitingTimeout(spawnedAt),
       onBootComplete: (timestamp) => this.recordBootComplete(timestamp),
-      onPtyResponse: (data) => {
-        if (!this.lifecycle.isAlive) return;
-        this.writeHeadlessReply(data, "write(analysis-responder)");
-      },
+      onReplyCandidate: (data, replyTag) => this.answerQuery(data, replyTag),
+      onTitleChange: (title) => this.titleObserver.observe(title),
       getProcessState: () => {
         const validator = createProcessStateValidator(
           this.terminalInfo.ptyProcess.pid,
@@ -1161,6 +1225,7 @@ export class TerminalProcess {
     this.inThreadAnalysis?.cancelAgentOutputNote();
     this.cancelRateLimitSettle();
     this.cancelCodexStopSettle();
+    this.titleObserver.dispose();
     // The run is over however it ended, an idle kill the state machine
     // ignores included (#17905).
     clearUpdateInstalled(this.terminalInfo, Date.now());
@@ -1935,6 +2000,13 @@ export class TerminalProcess {
     options?: SerializeReadOptions
   ): Promise<SerializedTerminalSnapshot | null> {
     const terminal = this.terminalInfo;
+    // History rows are only ever read off a live mirror, never a preserved
+    // snapshot, which would come back as a whole screen.
+    if (options?.historyMark !== undefined) {
+      return terminal.preservedSnapshot !== undefined
+        ? Promise.resolve(null)
+        : this.analysis.serializeHistory(options.historyMark);
+    }
     // Preserved snapshot served — stamp access time so eviction (issue #10839)
     // treats it as currently-viewed. Checked host-side in both modes; the
     // in-thread serialize path repeats the check harmlessly.
@@ -1997,7 +2069,18 @@ export class TerminalProcess {
     return true;
   }
 
+  /**
+   * Keep this terminal's final screen when it exits, whatever ran in it: its
+   * views skipped output and can only repaint it from the host (#18365). A
+   * pane trashed on a clean exit kills the kept entry with it. Sticky, so
+   * every reader of the exit agrees.
+   */
+  keepFinalScreenOnExit(): void {
+    this.finalScreenOwed = true;
+  }
+
   shouldPreserveOnExit(exitCode: number): boolean {
+    if (this.finalScreenOwed && !this.terminalInfo.wasKilled) return true;
     // Preserve the panel if it ever hosted an agent (either launched with a
     // hint or runtime-promoted). Plain terminals exit-and-trash; terminals
     // that had an agent at some point stay around so the user can inspect
@@ -2226,9 +2309,10 @@ export class TerminalProcess {
     }
     terminal.lastOutputTime = now;
 
-    this.analysis.feedPrelude(prelude);
+    // Emitted first, so the mirror's replies to it carry its stream tag.
+    const replyTag = this.emitData(prelude);
+    this.analysis.feedPrelude(prelude, replyTag);
     this.sessionSnapshotter.schedule();
-    this.emitData(prelude);
     this.forensicsBuffer.capture(prelude);
     this.semanticBufferManager.onData(prelude);
   }
@@ -3050,8 +3134,8 @@ export class TerminalProcess {
     const before = this.codexContinueBlocker(stop, false, hostBlocker);
     if (before !== null) return skipped(before);
     const streamOffset = this.emittedBytes;
-    // The whole buffer, so the read carries its continuation: proof the
-    // mirror parsed every byte emitted before it, which a capped read lacks.
+    // The read's continuation is proof the mirror parsed every byte emitted
+    // before it.
     const snapshot = await this.getSerializedStateAsync().catch(() => null);
     const after = this.codexContinueBlocker(stop, false, hostBlocker);
     if (after !== null) return skipped(after);
@@ -3212,15 +3296,18 @@ export class TerminalProcess {
     });
   }
 
-  private emitData(data: string | Uint8Array): void {
+  /** Returns the stream offset just past `data`, the chunk's reply tag. */
+  private emitData(data: string | Uint8Array): number {
     const text = typeof data === "string" ? data : this.textDecoder.decode(data);
-    this.emitDataDirect(text);
+    return this.emitDataDirect(text);
   }
 
-  private emitDataDirect(data: string): void {
+  private emitDataDirect(data: string): number {
     const encoded = encodeUtf8(data);
     this.emittedBytes += encoded.byteLength;
-    this.callbacks.emitData(this.id, data, this.emittedBytes, encoded);
+    const streamEnd = this.emittedBytes;
+    this.callbacks.emitData(this.id, data, streamEnd, encoded);
+    return streamEnd;
   }
 
   /**
@@ -3313,6 +3400,8 @@ export class TerminalProcess {
       startActivityMonitor: () => this.startActivityMonitor(),
       stopActivityMonitor: () => this.stopActivityMonitor(),
       growScrollback: (lines) => this.growScrollback(lines),
+      observedTitleRunChanged: () => this.titleObserver.identityChanged(),
+      observedTitleRunEnded: () => this.titleObserver.runEnded(),
     };
   }
 }

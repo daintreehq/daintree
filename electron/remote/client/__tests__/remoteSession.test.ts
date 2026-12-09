@@ -176,6 +176,7 @@ interface Harness {
   server: HostServer;
   sessionHost: SessionHost;
   frontendCounts: number[];
+  listAskers: string[];
   manager: RemoteHostManager;
   sink: ReturnType<typeof recordingSink>;
   registry: HostRegistry;
@@ -218,17 +219,31 @@ async function startHarness(
   });
   await server.listen();
   const frontendCounts: number[] = [];
+  /** The link session each listing was read for. */
+  const listAskers: string[] = [];
   const sessionHost = new SessionHost(server, {
     dispatcher: getIpcDispatcher(),
     registry: getEndpointRegistry(),
     setAttachedFrontendCount: (n) => frontendCounts.push(n),
     describeProject: (projectId) =>
       projectId === "proj-1" ? { projectId, path: "/srv/proj-1", name: "one" } : null,
-    listProjects: () => [
-      { id: "proj-1", name: "one", path: "/srv/proj-1", emoji: "🌲", frontendAttached: false },
-      // Only the listed fields cross the link, whatever else the store holds.
-      { id: "proj-2", name: "two", path: "/srv/proj-2", status: "active" } as never,
-    ],
+    listProjects: ({ linkSessionId }) => {
+      listAskers.push(linkSessionId);
+      return [
+        { id: "proj-1", name: "one", path: "/srv/proj-1", emoji: "🌲", frontendAttached: false },
+        // Only the listed fields cross the link, whatever else the store holds.
+        { id: "proj-2", name: "two", path: "/srv/proj-2", status: "active" } as never,
+        // Read for the Shell asking (#18355); a value a newer host adds reads as unknown.
+        {
+          id: "proj-3",
+          name: "three",
+          path: "/srv/proj-3",
+          frontendAttached: true,
+          driver: "this-shell",
+        },
+        { id: "proj-4", name: "four", path: "/srv/proj-4", driver: "a-later-kind" } as never,
+      ];
+    },
     eventsHighWaterBytes: options.eventsLimits?.high,
     maxEndpointsPerSession: options.maxEndpoints,
     assistantLive: options.assistantLive,
@@ -269,7 +284,18 @@ async function startHarness(
   });
   getIpcDispatcher().setRemoteRouter(router);
 
-  h = { dir, server, sessionHost, frontendCounts, manager, sink, registry, sockets, allowConnect };
+  h = {
+    dir,
+    server,
+    sessionHost,
+    frontendCounts,
+    listAskers,
+    manager,
+    sink,
+    registry,
+    sockets,
+    allowConnect,
+  };
   cleanups.push(async () => {
     getIpcDispatcher().setRemoteRouter(null);
     await manager.disposeAll();
@@ -943,7 +969,18 @@ describe("remote session wiring", () => {
     await expect(connection.listProjects()).resolves.toEqual([
       { id: "proj-1", name: "one", path: "/srv/proj-1", emoji: "🌲", frontendAttached: false },
       { id: "proj-2", name: "two", path: "/srv/proj-2" },
+      {
+        id: "proj-3",
+        name: "three",
+        path: "/srv/proj-3",
+        frontendAttached: true,
+        driver: "this-shell",
+      },
+      { id: "proj-4", name: "four", path: "/srv/proj-4" },
     ]);
+    // Read for the link session this Shell's views and relayed calls carry.
+    expect(h.listAskers).toEqual([connection.lastSessionId]);
+    expect(connection.lastSessionId).toEqual(expect.any(String));
     expect(getEndpointRegistry().getRemote()).toHaveLength(0);
   });
 

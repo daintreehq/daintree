@@ -463,7 +463,9 @@ export interface HostDescriptor {
 export type HostConnectionBlocker =
   | { kind: "ssh-access" }
   | { kind: "wsl-distro-missing"; distro: string }
-  | { kind: "unusable"; message: string };
+  | { kind: "unusable"; message: string }
+  /** A person on the host disconnected this machine; it waits for a person here to reconnect. */
+  | { kind: "host-disconnected" };
 
 export type HostConnectionState =
   | { status: "local" }

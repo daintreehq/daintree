@@ -15,6 +15,7 @@ import { hostObservedAt } from "@shared/utils/restoreProvenance";
 import { isBuiltInAgentId } from "@shared/config/agentIds";
 import { subscribeToPluginAgentRegistry } from "@shared/config/pluginAgentRegistry";
 import { getDefaultTitle } from "@/store/slices/panelRegistry/helpers";
+import { noteObservedTitleEvent } from "@/store/observedTitleEvents";
 
 // Per-terminal baseline of `changedFileCount` captured the first time an
 // agent enters "working" in a session. Compared against the count at
@@ -336,6 +337,7 @@ export function setupIdentityListeners(): DisposableStore {
           }
         }
 
+        let newProcess = false;
         usePanelStore.setState((state) => {
           const terminal = state.panelsById[terminalId];
           if (!terminal || !isPtyPanel(terminal)) {
@@ -386,6 +388,7 @@ export function setupIdentityListeners(): DisposableStore {
             );
           }
 
+          newProcess = result.patch.detectedProcessId !== undefined;
           return {
             panelsById: {
               ...state.panelsById,
@@ -393,6 +396,9 @@ export function setupIdentityListeners(): DisposableStore {
             },
           };
         });
+        // A new process drops the last run's label, so a host record read
+        // before this event must not put it back (#18369).
+        if (newProcess) noteObservedTitleEvent(terminalId);
       })
     )
   );

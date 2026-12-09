@@ -36,7 +36,11 @@ import {
   SessionBindingError,
   WorkspaceBindingError,
 } from "./rendererBridge.js";
-import { relayWriteStanding } from "./relayWriteRule.js";
+import {
+  relayWriteStanding,
+  remoteViewWriteStanding,
+  type RelayWriteStanding,
+} from "./relayWriteRule.js";
 import { isMcpHostRoutingEnabled } from "./driveTarget.js";
 import { getGlobalAssistantBaseManifest, getViewlessHelpBaseManifest } from "./baseManifest.js";
 import { isRemoteEndpointHandle, NO_VIEW_HANDLE } from "../../ipc/endpoint.js";
@@ -180,6 +184,7 @@ export interface SessionServerDepsSource {
       | "approvalOnly"
       | "approvalReason"
       | "authorization"
+      | "hostPreview"
       | "requester"
       | "delegationOffer"
       | "onDelegationApproved"
@@ -308,6 +313,8 @@ export interface SessionServerDepsSource {
   isAgentPaneInWorkspace?: (terminalId: string, workspaceId: string) => Promise<boolean>;
   /** Terminal notices. Absent, `terminal.notifyWhenIdle` and `notify: true` answer not-eligible. */
   terminalNotify?: import("./terminalNotify.js").TerminalNotifyHandlers;
+  /** Who hears a worker unasked, for a status read (#18343). */
+  signalReceiverOf?: import("./sessionServer.js").SessionServerDeps["signalReceiverOf"];
   /** Prompts held for busy workers (#16187). */
   workerSteerQueue?: import("./sessionServer.js").SessionServerDeps["workerSteerQueue"];
   replyWaiter?: Pick<import("./replyWaiter.js").ReplyWaiterService, "wait">;
@@ -761,6 +768,22 @@ export function createSessionServerDeps(
   };
 
   /**
+   * The remote view this session is pinned to, while the pin stands and that
+   * view's endpoint is still open; null otherwise, and for a local pin.
+   */
+  const remotePinnedView = (): { handle: number; linkSessionId: string | null } | null => {
+    if (pinnedWebContentsId === null || !isRemoteEndpointHandle(pinnedWebContentsId)) {
+      return null;
+    }
+    if (deps.sessionStore.sessionWebContentsMap.get(sessionId) !== pinnedWebContentsId) {
+      return null;
+    }
+    const endpoint = getEndpointRegistry().getByHandle(pinnedWebContentsId);
+    if (!endpoint || endpoint.kind !== "remote-view" || endpoint.isClosed()) return null;
+    return { handle: endpoint.handle, linkSessionId: endpoint.linkSessionId ?? null };
+  };
+
+  /**
    * The project whose plugins' skills `skills.search` / `skills.load` may
    * return (#13831): the workspace the session is bound to, or for a help
    * session the one its own view, remote view or viewless binding names.
@@ -1175,6 +1198,35 @@ export function createSessionServerDeps(
       );
     };
 
+  /**
+   * Ask the user about a change main makes for Daintree's own assistant
+   * (#18358), showing main's account of it, in the window the session is
+   * pinned to. With no pin there is nobody to ask, so this rejects and the
+   * change is refused rather than made unasked.
+   */
+  const requestAssistantApproval: import("./sessionServer.js").SessionServerDeps["requestAssistantApproval"] =
+    (actionId, args, preview) => {
+      const id = deps.sessionStore.sessionWebContentsMap.get(sessionId);
+      if (id === undefined || !pinnedDispatch) {
+        return Promise.reject(
+          new Error("No Daintree window shows this assistant, so nobody can be asked.")
+        );
+      }
+      return pinnedDispatch(
+        id,
+        actionId,
+        args,
+        false,
+        deps.sessionStore.sessionContextMap.get(sessionId),
+        sessionOrigin,
+        {
+          approvalOnly: true,
+          hostPreview: preview,
+          ...(assistantRequester !== undefined ? { requester: assistantRequester } : {}),
+        }
+      );
+    };
+
   const getCachedManifest: import("./sessionServer.js").SessionServerDeps["getCachedManifest"] =
     () => {
       // Pinned sessions never read the shared manifest cache (it could serve
@@ -1224,6 +1276,7 @@ export function createSessionServerDeps(
       ? { paneSkipConfirmations: true }
       : {}),
     requestCloseApproval,
+    requestAssistantApproval,
     handleWaitUntilIdle: deps.handleWaitUntilIdle,
     handleWaitUntilIdleBatch: deps.handleWaitUntilIdleBatch,
     handleSkillsSearch: (rawArgs) =>
@@ -1267,6 +1320,7 @@ export function createSessionServerDeps(
     isTerminalInPinnedWorkspace,
     ...(deps.replyWaiter !== undefined ? { replyWaiter: deps.replyWaiter } : {}),
     ...(deps.terminalNotify !== undefined ? { terminalNotify: deps.terminalNotify } : {}),
+    ...(deps.signalReceiverOf !== undefined ? { signalReceiverOf: deps.signalReceiverOf } : {}),
     // Only a relayed session or an agent pane holds any: a global Assistant's
     // for a worker (#16187), any assistant's for another assistant (#16620),
     // or either's for its own worker (#18172). Each answers to a principal
@@ -1326,6 +1380,7 @@ export function createSessionServerDeps(
                   ? new DriveHolderUnavailableError(boundWorkspaceId)
                   : new RelayDrivenElsewhereError(boundWorkspaceId, standing.holderName, {
                       local: relay.local === true,
+                      hostWindow: standing.hostWindow,
                     });
               return { code: "DRIVEN_ELSEWHERE", message: refused.message };
             },
@@ -1351,7 +1406,10 @@ export function createSessionServerDeps(
                       : new RelayDrivenElsewhereError(
                           viewlessProjectId,
                           standing.kind === "elsewhere" ? standing.holderName : null,
-                          { withoutView: true }
+                          {
+                            withoutView: true,
+                            hostWindow: standing.kind === "elsewhere" && standing.hostWindow,
+                          }
                         );
                   return { code: "DRIVEN_ELSEWHERE", message: refused.message };
                 },
@@ -1360,6 +1418,24 @@ export function createSessionServerDeps(
           refuseViewWrite: (named) => {
             const projectId = named ?? skillsProjectId();
             if (projectId === null) return null;
+            // A remote view's assistant runs here for that view's Shell, so
+            // only that view's control is its own, and a window here is not
+            // (#18395). With its view gone it acts for nobody.
+            if (pinnedWebContentsId !== null && isRemoteEndpointHandle(pinnedWebContentsId)) {
+              const view = remotePinnedView();
+              const standing: RelayWriteStanding =
+                view === null
+                  ? { kind: "elsewhere", holderName: null, hostWindow: false }
+                  : remoteViewWriteStanding(projectId, view);
+              if (standing.kind === "vacant" || standing.kind === "own-view") return null;
+              const refused =
+                standing.kind === "unavailable"
+                  ? new DriveHolderUnavailableError(projectId)
+                  : new RelayDrivenElsewhereError(projectId, standing.holderName, {
+                      hostWindow: standing.hostWindow,
+                    });
+              return { code: "DRIVEN_ELSEWHERE", message: refused.message };
+            }
             const standing = relayWriteStanding(projectId, null, true);
             if (standing.kind === "vacant" || standing.kind === "own-view") return null;
             const refused =

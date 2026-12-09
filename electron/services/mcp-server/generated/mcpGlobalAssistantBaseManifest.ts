@@ -70,8 +70,7 @@ export const MCP_GLOBAL_ASSISTANT_BASE_MANIFEST: readonly ActionManifestEntry[] 
               },
               generation: {
                 type: "number",
-                description:
-                  "Its run's generation. A send passes it back; a restarted run has a new one.",
+                description: "Its run's generation. A send passes it back; a restart changes it.",
               },
               slot: {
                 type: "number",
@@ -107,6 +106,10 @@ export const MCP_GLOBAL_ASSISTANT_BASE_MANIFEST: readonly ActionManifestEntry[] 
               },
               startedByYou: {
                 type: "boolean",
+              },
+              role: {
+                type: "string",
+                enum: ["coordinator", "conversation"],
               },
             },
             required: [
@@ -144,8 +147,12 @@ export const MCP_GLOBAL_ASSISTANT_BASE_MANIFEST: readonly ActionManifestEntry[] 
                 type: "number",
                 description: "When its conversation was last recorded, epoch ms.",
               },
+              hasConversationId: {
+                type: "boolean",
+                description: "False: no id recorded, so resume is refused.",
+              },
             },
-            required: ["slot", "agentId", "capturedAt"],
+            required: ["slot", "agentId", "capturedAt", "hasConversationId"],
             additionalProperties: false,
           },
           description: "Stopped slots keeping a conversation: resume one, never start there.",
@@ -844,6 +851,12 @@ export const MCP_GLOBAL_ASSISTANT_BASE_MANIFEST: readonly ActionManifestEntry[] 
                           description:
                             "A frontend is attached: a view there or a driving Shell. If false, only tools the host runs itself run. Null: unknown.",
                           type: ["boolean", "null"],
+                        },
+                        driver: {
+                          description:
+                            "Who has control: this-shell, host (its own window), other-shell, vacant (host runs supported changes as you), away (retry soon).",
+                          type: "string",
+                          enum: ["this-shell", "host", "other-shell", "vacant", "away"],
                         },
                       },
                       required: ["projectId", "name", "frontendAttached"],
@@ -2155,6 +2168,10 @@ export const MCP_GLOBAL_ASSISTANT_BASE_MANIFEST: readonly ActionManifestEntry[] 
                 additionalProperties: false,
                 description:
                   "Set when restore rebuilt the panel (`at`, epoch ms). lastSeen: agent state saved before then, not proof a run ended.",
+              },
+              heardBy: {
+                description: "Who hears it unasked: lane terminalId, `global` or null.",
+                type: ["string", "null"],
               },
               error: {
                 description:

@@ -13,6 +13,7 @@ import {
   applyWorktreeTick,
   worktreeTickMatches,
 } from "../../../shared/utils/worktreeSnapshotTick.js";
+import { spanEnd, spanStart } from "../../utils/stallAttribution.js";
 
 export type EmitFn = (event: string | symbol, ...args: unknown[]) => boolean;
 
@@ -564,10 +565,15 @@ export class WorkspaceHostEventRouter {
     if (this.pendingSysWorktreeUpdates.size === 0) return;
     const updates = Array.from(this.pendingSysWorktreeUpdates.values());
     this.pendingSysWorktreeUpdates.clear();
-    // Emit synchronously per worktree so listener ordering (PullRequestService
-    // relies on synchronous reentrancy handling) is preserved.
-    for (const worktree of updates) {
-      events.emit("sys:worktree:update", worktree);
+    const startedAt = spanStart();
+    try {
+      // Emit synchronously per worktree so listener ordering (PullRequestService
+      // relies on synchronous reentrancy handling) is preserved.
+      for (const worktree of updates) {
+        events.emit("sys:worktree:update", worktree);
+      }
+    } finally {
+      spanEnd(startedAt, "timer", "worktree-update-flush");
     }
   }
 

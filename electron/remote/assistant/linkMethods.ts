@@ -1,11 +1,16 @@
 import { z } from "zod";
 import { EXCHANGE_STATES } from "../exchange/types.js";
-import { AgentDirectorySchema } from "../../../shared/types/agentDirectory.js";
+import {
+  AGENT_DIRECTORY_ENTRIES_MAX,
+  AgentDirectorySchema,
+} from "../../../shared/types/agentDirectory.js";
 import { GLOBAL_CLOSE_CLASSES } from "../../../shared/types/assistantControl.js";
 import {
   HOST_STATUS_MAX_LINES,
   HOST_STATUS_PROJECT_TERMINALS_MAX,
   HOST_STATUS_TARGETS_MAX,
+  HOST_WATCH_AGENTS_MAX,
+  HostWatchAgentSchema,
 } from "../../../shared/types/hostControl.js";
 import { TerminalStatusResultSchema } from "../../../shared/types/terminalStatusSchemas.js";
 import {
@@ -123,6 +128,29 @@ export const AssistantLinkMethod = {
    * answers UNSUPPORTED, and the Shell reads each project with MCP_CALL.
    */
   STATUS: "assistant.status",
+  /**
+   * Shell → Host: which of the Shell's global Assistant sessions coordinates
+   * now, or null once none does (#18343), so the host's workers no Assistant
+   * of its own hears are offered to it. The latest revision on a link wins. A
+   * host from before this answers UNSUPPORTED and keeps its workers' signals.
+   */
+  WORKER_ENROLL: "assistant.worker-enroll",
+  /**
+   * Host → Shell: one standing-route line for that coordinator (#18343), held
+   * on the host until the Shell claims it just before typing. Observations
+   * only. A Shell from before this never enrolls, so is never offered one.
+   */
+  WORKER_OFFER: "assistant.worker-offer",
+  /** Host → Shell: offers the host took back unclaimed, since their waits went elsewhere. */
+  WORKER_REVOKE: "assistant.worker-revoke",
+  /**
+   * Shell → Host: the coordinator's prompt is free for an offer's line. The
+   * host grants what it still holds for this Shell, reserved until the
+   * Shell's result, or answers that the offer is gone.
+   */
+  WORKER_CLAIM: "assistant.worker-claim",
+  /** Shell → Host: what became of an offer it queued or a grant it claimed. */
+  WORKER_RESULT: "assistant.worker-result",
 } as const;
 
 /** What a v0.44 Shell calls for the exchanges it sent, answered from retired records (#13496). */
@@ -395,6 +423,17 @@ export const AgentsAnswerSchema = z.discriminatedUnion("status", [
        * the person's attention notices.
        */
       waitingEvents: z.boolean().optional(),
+      /**
+       * The waiting workers in `directory` this host's own route takes to one
+       * of its project lanes (#18343), as `host.agent-waiting`'s `heldFor`
+       * says of a wait, and hands back should none take them. Absent from an
+       * older host, and a list it can't read is read as absent.
+       */
+      heldForLane: z
+        .array(z.object({ terminalId: id, incarnation: z.number().int().nonnegative() }).strip())
+        .max(AGENT_DIRECTORY_ENTRIES_MAX)
+        .optional()
+        .catch(undefined),
     })
     .strip(),
   /** This host doesn't take work from other machines' assistants; nothing was read. */
@@ -706,3 +745,122 @@ export const RelayApproveAnswerSchema = z
   })
   .strip();
 export type RelayApproveAnswer = z.infer<typeof RelayApproveAnswerSchema>;
+
+/** Short enough that the Shell's `ho-` prefix keeps it a valid lane wake id. */
+const workerOfferId = z.string().regex(/^[A-Za-z0-9-]{1,61}$/);
+/** Offers one revoke names; the host sends the rest in the next. */
+export const MAX_WORKER_REVOKE_OFFERS = 64;
+
+/** The Shell's coordinating run: its help session, and the PTY launch it runs on there. */
+const workerCoordinatorSchema = z
+  .object({
+    helpSessionId: id,
+    terminalId: id,
+    launchGeneration: z.number().int().min(0),
+  })
+  .strip();
+export type WorkerCoordinator = z.infer<typeof workerCoordinatorSchema>;
+
+/**
+ * How long a host keeps a grant reserved for its Shell with no result and
+ * no fresh claim (#18343). Past it the line may have been typed, so it counts
+ * as told; a Shell types well inside it.
+ */
+export const WORKER_GRANT_HOLD_MS = 2 * 60_000;
+
+export const WorkerEnrollPayloadSchema = z
+  .object({
+    /** The Shell's run of this app: a new one supersedes whatever an earlier one enrolled. */
+    instance: z.string().regex(/^[A-Za-z0-9-]{1,64}$/),
+    /** Rises with each enrollment one instance sends, on any link; an older one arriving late is ignored. */
+    revision: z.number().int().min(0),
+    /** Null withdraws. */
+    coordinator: workerCoordinatorSchema.nullable(),
+  })
+  .strip();
+export type WorkerEnrollPayload = z.infer<typeof WorkerEnrollPayloadSchema>;
+
+/**
+ * One agent an offer names, as the host's standing route saw it, with what
+ * it counts from on the host's clock: a watch of the coordinator's that saw
+ * it since has already told it. The Shell knows which host it is on.
+ */
+const workerOfferAgentSchema = HostWatchAgentSchema.omit({ hostId: true })
+  .extend({
+    // Read as absent rather than refusing the offer, which the host would take as final.
+    approvalKind: z.literal("trust").optional().catch(undefined),
+    stoppedAs: z.enum(["idle", "completed"]).optional().catch(undefined),
+    since: z.number(),
+  })
+  .strip();
+export type WorkerOfferAgent = z.infer<typeof workerOfferAgentSchema>;
+const workerOfferAgentsSchema = z.array(workerOfferAgentSchema).min(1).max(HOST_WATCH_AGENTS_MAX);
+
+export const WorkerOfferPayloadSchema = z
+  .object({
+    /** The host's id for the line, the same on every claim and result. */
+    offerId: workerOfferId,
+    /** The run it is offered to, as the Shell enrolled it. */
+    coordinator: workerCoordinatorSchema,
+    signal: z.enum(["wait", "lane", "finish", "ask"]),
+    agents: workerOfferAgentsSchema,
+  })
+  .strip();
+export type WorkerOfferPayload = z.infer<typeof WorkerOfferPayloadSchema>;
+
+/** `queued`: on the coordinator's notice line; false when the Shell can't take it. */
+export const WorkerOfferAnswerSchema = z.object({ queued: z.boolean() }).strip();
+export type WorkerOfferAnswer = z.infer<typeof WorkerOfferAnswerSchema>;
+
+export const WorkerRevokePayloadSchema = z
+  .object({ offerIds: z.array(workerOfferId).min(1).max(MAX_WORKER_REVOKE_OFFERS) })
+  .strip();
+export type WorkerRevokePayload = z.infer<typeof WorkerRevokePayloadSchema>;
+
+/** A Shell's claims of one offer, numbered from 1: a later one says no earlier grant was typed under. */
+const workerClaimNumber = z.number().int().min(1);
+
+export const WorkerClaimPayloadSchema = z
+  .object({ offerId: workerOfferId, claim: workerClaimNumber })
+  .strip();
+export type WorkerClaimPayload = z.infer<typeof WorkerClaimPayloadSchema>;
+
+/** `granted`: type exactly these, now; `withdrawn`: nothing of the offer is to be typed. */
+export const WorkerClaimAnswerSchema = z.discriminatedUnion("status", [
+  z
+    .object({
+      status: z.literal("granted"),
+      claim: workerClaimNumber,
+      agents: workerOfferAgentsSchema,
+    })
+    .strip(),
+  z.object({ status: z.literal("withdrawn") }).strip(),
+]);
+export type WorkerClaimAnswer = z.infer<typeof WorkerClaimAnswerSchema>;
+
+/**
+ * `delivered` / `ambiguous`: its line was written, or may have been.
+ * `covered`: the coordinator's own watches told all of it. `unused`: the
+ * grant `claim` names lapsed untyped, so the host may take the offer back.
+ * `stopped`: the person stopped the coordinator's notices. `unavailable`: it
+ * ended untyped and the Shell holds it no longer.
+ */
+export const WORKER_RESULT_OUTCOMES = [
+  "delivered",
+  "ambiguous",
+  "covered",
+  "unused",
+  "stopped",
+  "unavailable",
+] as const;
+export type WorkerResultOutcome = (typeof WORKER_RESULT_OUTCOMES)[number];
+
+export const WorkerResultPayloadSchema = z
+  .object({
+    offerId: workerOfferId,
+    outcome: z.enum(WORKER_RESULT_OUTCOMES),
+    /** The grant an `unused` gives back. */
+    claim: workerClaimNumber.optional(),
+  })
+  .strip();
+export type WorkerResultPayload = z.infer<typeof WorkerResultPayloadSchema>;

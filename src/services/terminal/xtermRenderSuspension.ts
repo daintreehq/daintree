@@ -19,11 +19,17 @@ import type { Terminal } from "@xterm/xterm";
  * but answered with "not intersecting", and resume replays the last real one
  * — a pane that genuinely scrolled out of view while cached stays paused.
  *
- * Pinned to @xterm/xterm 6.1.0-beta.315, where `_handleIntersectionChange` is
- * the only writer of `_isPaused` and the observer invokes it through `this` at
- * call time (RenderService `_registerIntersectionObserver`), so an instance
- * property shadows it. Every access fails closed: on API drift the terminal
- * simply keeps rendering, which is today's behaviour.
+ * xterm checks the pause when a refresh is requested, not when its debouncer
+ * renders, so a frame queued just before the pause would still paint whatever
+ * the buffer holds by then: a pane reset for a replay, or one half replayed.
+ * That render is held too, and owes the full repaint the resume gives.
+ *
+ * Pinned to @xterm/xterm 6.1.0-beta.336, where `_handleIntersectionChange` is
+ * the only writer of `_isPaused`, the observer invokes it through `this` at
+ * call time (RenderService `_registerIntersectionObserver`), and the render
+ * debouncer reaches `_renderRows` the same way, so instance properties shadow
+ * both. Every access fails closed: on API drift the terminal simply keeps
+ * rendering, which is today's behaviour.
  */
 
 // The two fields xterm's handler reads — all a synthetic observation needs.
@@ -31,7 +37,9 @@ type ObservedIntersection = Pick<IntersectionObserverEntry, "isIntersecting" | "
 
 type RenderServiceLike = {
   _isPaused?: boolean;
+  _needsFullRefresh?: boolean;
   _handleIntersectionChange?: (entry: ObservedIntersection) => void;
+  _renderRows?: (start: number, end: number) => void;
 };
 
 interface SuspensionGuard {
@@ -74,6 +82,17 @@ function installGuard(renderService: RenderServiceLike): SuspensionGuard | undef
     };
     original.call(renderService, guard.owners.size > 0 ? NOT_INTERSECTING : entry);
   };
+  const renderRows = renderService._renderRows;
+  if (typeof renderRows === "function") {
+    renderService._renderRows = (start: number, end: number) => {
+      if (guard.owners.size > 0) {
+        // What xterm's own pause does for a refresh it declines.
+        renderService._needsFullRefresh = true;
+        return;
+      }
+      renderRows.call(renderService, start, end);
+    };
+  }
   guards.set(renderService, guard);
   return guard;
 }

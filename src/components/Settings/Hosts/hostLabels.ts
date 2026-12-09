@@ -82,6 +82,7 @@ export function stagedUpdateLabel(staged: StagedHostUpdate): string {
 function parkedLead(blocker: HostConnectionBlocker | undefined): string | null {
   if (blocker?.kind === "wsl-distro-missing") return `WSL couldn't find ${blocker.distro}`;
   if (blocker?.kind === "unusable") return withoutStop(blocker.message) || null;
+  if (blocker?.kind === "host-disconnected") return "Disconnected by the host";
   return null;
 }
 
@@ -121,8 +122,13 @@ export function connectionLabel(state: HostConnectionState, now: number = Date.n
         lead ?? "Unreachable",
         formatSeen(state.lastSeenAt, now),
         ...(state.stoppedRetrying ? ["not retrying until you connect"] : []),
-        // A transport that said the same thing twice (cloud hosts do) is said once.
-        ...(state.detail && withoutStop(state.detail) !== lead ? [state.detail] : []),
+        // A transport that said the same thing twice (cloud hosts do) is said
+        // once, and the host's own disconnect word is the lead already.
+        ...(state.detail &&
+        withoutStop(state.detail) !== lead &&
+        state.blocker?.kind !== "host-disconnected"
+          ? [state.detail]
+          : []),
       ].join(" · ");
     }
     case "version-mismatch":

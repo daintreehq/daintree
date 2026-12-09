@@ -912,6 +912,26 @@ describe("rendererBridge — relayed calls (#13493)", () => {
     expect(other.request).not.toHaveBeenCalled();
   });
 
+  it("refuses a change one of the host's own windows holds without naming the host as a person (#18355)", async () => {
+    const hostWindow = { ...makeRemoteEndpoint(async () => null), kind: "local-view", handle: 2 };
+    setMcpDriveTargetResolver(() => ({
+      state: "live",
+      endpoint: hostWindow as ClientEndpoint,
+      holderName: "studio-03",
+    }));
+
+    const err = await bridge
+      .dispatchActionForWorkspace(WORKSPACE, "terminal.sendCommand", {}, false, "external", write)
+      .catch((e: unknown) => e);
+
+    expect(err).toBeInstanceOf(RelayDrivenElsewhereError);
+    expect((err as RelayDrivenElsewhereError).code).toBe("DRIVEN_ELSEWHERE");
+    expect((err as Error).message).not.toContain("studio-03");
+    expect((err as Error).message).toContain("A window on the host itself has control");
+    expect((err as Error).message).toContain("Nothing was run");
+    expect(viewless.runViewlessAction).not.toHaveBeenCalled();
+  });
+
   it("runs a change on the host as the Shell while nobody drives the project (#13501)", async () => {
     setMcpDriveTargetResolver(() => ({ state: "vacant" }));
     viewless.runViewlessAction.mockResolvedValue({ ok: true, result: { terminalId: "t-1" } });
@@ -1049,6 +1069,18 @@ describe("rendererBridge — relayed calls (#13493)", () => {
     expect(after).toBeInstanceOf(RelayDrivenElsewhereError);
     expect((after as Error).message).toContain("studio-02 took control");
     expect((after as Error).message).toContain("Part of it may already have run");
+
+    // One of the host's own windows, named for what it is rather than the host's name (#18355).
+    target = () => ({
+      state: "live",
+      endpoint: { ...makeRemoteEndpoint(async () => null), kind: "local-view", handle: 2 },
+      holderName: "studio-03",
+    });
+    const hostWindow = request.checkWrite(true);
+    expect(hostWindow).toBeInstanceOf(RelayDrivenElsewhereError);
+    expect((hostWindow as Error).message).not.toContain("studio-03");
+    expect((hostWindow as Error).message).toContain("A window on the host itself took control");
+    expect((hostWindow as Error).message).toContain("Part of it may already have run");
 
     target = () => ({ state: "unavailable", reason: "reserved" });
     expect(request.checkWrite(false)).toBeInstanceOf(DriveHolderUnavailableError);

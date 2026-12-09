@@ -60,6 +60,7 @@ import type {
 } from "@shared/types/memoryAccounting";
 import type { ProcessMetricEntry } from "@shared/types/ipc/system";
 import { ProjectResourceBadge } from "../ProjectResourceBadge";
+import { useProcessesDialogStore } from "@/store/processesDialogStore";
 import { _resetPluginTaskStoreForTest, usePluginTaskStore } from "@/store/pluginTaskStore";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { primeRadix } from "@/components/ui/radix-loader";
@@ -280,6 +281,34 @@ describe("ProjectResourceBadge — popover memory honesty", () => {
   beforeEach(setupDefaultMocks);
 
   afterEach(restoreTimersAndMocks);
+
+  it("opens Running processes from its row, with the readout as the close's fallback (#18382)", async () => {
+    useProcessesDialogStore.setState({ isOpen: false, hostMounted: true });
+    try {
+      const container = await renderOpenBadge();
+      await act(async () => {
+        fireEvent.click(screen.getByTestId("open-processes-dialog"));
+      });
+      expect(useProcessesDialogStore.getState().isOpen).toBe(true);
+      const fallback = useProcessesDialogStore.getState().fallbackFocus;
+      expect(typeof fallback === "function" ? fallback() : null).toBe(
+        container.querySelector("button")
+      );
+
+      // A modal still open underneath keeps focus inside it instead.
+      const underneath = document.createElement("div");
+      underneath.setAttribute("role", "dialog");
+      underneath.setAttribute("aria-modal", "true");
+      document.body.appendChild(underneath);
+      try {
+        expect(typeof fallback === "function" ? fallback() : undefined).toBeNull();
+      } finally {
+        underneath.remove();
+      }
+    } finally {
+      useProcessesDialogStore.setState({ isOpen: false, hostMounted: false });
+    }
+  });
 
   it("labels measured app and workload memory from the composite snapshot", async () => {
     const container = await renderOpenBadge();

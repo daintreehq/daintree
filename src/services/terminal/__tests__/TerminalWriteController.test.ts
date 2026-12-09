@@ -144,6 +144,89 @@ describe("TerminalWriteController.write", () => {
     expect(deps.acknowledgeData).toHaveBeenCalledWith("t1", 6);
   });
 
+  describe("who answers the queries it writes (#18367)", () => {
+    const tags = () => vi.mocked(managed.parserReplies!.write).mock.calls.map((call) => call[2]);
+    const settlements = () =>
+      vi
+        .mocked(deps.acknowledgePortData)
+        .mock.calls.flatMap((call) => (call[4] ? [{ ...call[4] }] : []));
+
+    beforeEach(() => {
+      managed.parserReplies = {
+        write: vi.fn((_terminal, data, _tag, callback) => managed.terminal.write(data, callback)),
+      } as unknown as ManagedTerminal["parserReplies"];
+    });
+
+    it("answers granted output parsed in order, and nothing it is withheld", () => {
+      controller.write("t1", "a", 1, { start: 0, end: 1, grant: "granted" });
+      controller.write("t1", "b", 1, { start: 1, end: 2, grant: "withheld" });
+      controller.write("t1", "c", 1, { start: 2, end: 3 });
+
+      expect(tags()).toEqual([
+        { grant: "granted", clean: true },
+        { grant: "withheld", clean: true },
+        { grant: "legacy", clean: true },
+      ]);
+      expect(settlements()).toEqual([{ range: { start: 0, end: 1 }, returned: [] }]);
+    });
+
+    it("hands back granted output once its parser missed bytes, until a restore places it", () => {
+      controller.write("t1", "a", 1, { start: 0, end: 1, grant: "granted" });
+      controller.write("t1", "c", 1, { start: 2, end: 3, grant: "granted" });
+      controller.write("t1", "d", 1, { start: 3, end: 4, grant: "granted" });
+
+      expect(tags().map((tag) => tag!.clean)).toEqual([true, false, false]);
+      expect(settlements()).toEqual([
+        { range: { start: 0, end: 1 }, returned: [] },
+        { range: { start: 2, end: 3 }, returned: [2, 3] },
+        { range: { start: 3, end: 4 }, returned: [3, 4] },
+      ]);
+
+      // A fenced restore puts the parser where the stream stands.
+      managed.streamFence = 10;
+      managed.streamParsedThrough = 10;
+      managed.streamDirty = false;
+      controller.write("t1", "k", 1, { start: 10, end: 11, grant: "granted" });
+      expect(tags().at(-1)).toEqual({ grant: "granted", clean: true });
+    });
+
+    it("hands back granted output a fence drops, ahead of answering the rest", () => {
+      managed.streamFence = 100;
+      controller.write("t1", "covered", 1, { start: 90, end: 97, grant: "granted" });
+      controller.write("t1", "oldnew", 1, { start: 97, end: 103, grant: "granted" });
+
+      expect(settlements().filter((settlement) => settlement.returned.length > 0)).toEqual([
+        { range: { start: 90, end: 97 }, returned: [90, 97] },
+        { range: { start: 97, end: 100 }, returned: [97, 100] },
+      ]);
+      // The painted rest is the first range this parser takes.
+      expect(managed.streamParsedThrough).toBe(103);
+      expect(tags().at(-1)).toEqual({ grant: "granted", clean: true });
+    });
+
+    it("settles a large granted batch slice by slice", () => {
+      const big = new Uint8Array(70 * 1024).fill(0x61);
+      controller.write("t1", big, 1, { start: 0, end: big.byteLength, grant: "granted" });
+
+      const ranges = settlements().map((settlement) => settlement.range);
+      expect(ranges.length).toBeGreaterThan(1);
+      expect(ranges[0]!.start).toBe(0);
+      expect(ranges.at(-1)!.end).toBe(big.byteLength);
+      for (let i = 1; i < ranges.length; i++) expect(ranges[i]!.start).toBe(ranges[i - 1]!.end);
+      // The port ack itself still rides the final slice alone.
+      const acks = vi.mocked(deps.acknowledgePortData).mock.calls.map((call) => call[2]);
+      expect(acks.filter((count) => count > 0)).toEqual([1]);
+    });
+
+    it("records nothing for a chunk deferred behind a restore window", () => {
+      managed.isSerializedRestoreInProgress = true;
+      controller.write("t1", "held", 1, { start: 0, end: 4, grant: "granted" });
+      expect(managed.streamParsedThrough).toBeUndefined();
+      expect(managed.deferredOutput[0]!.range).toEqual({ start: 0, end: 4, grant: "granted" });
+      expect(settlements()).toEqual([]);
+    });
+  });
+
   it("marks receipt even for a chunk deferred behind a restore window (#12754)", () => {
     managed.isSerializedRestoreInProgress = true;
     controller.write("t1", new Uint8Array([0x24]));

@@ -665,21 +665,49 @@ describe("GitHubListItem", () => {
     expect(src.searchParams.get("s")).toBe("32");
   });
 
-  it("renders only first assignee avatar when multiple assignees", () => {
+  it("stacks every assignee's face, lead rightmost, with no count up to three", () => {
     const issueWithMultiple: Issue = {
       ...baseIssue,
       assignees: [
         { login: "alice", avatarUrl: "https://example.com/alice.png", rawData: null },
         { login: "bob", avatarUrl: "https://example.com/bob.png", rawData: null },
+        { login: "carol", avatarUrl: "https://example.com/carol.png", rawData: null },
       ],
     };
-    render(<GitHubListItem item={issueWithMultiple} type="issue" />);
-    // One face plus a count, but the accessible name names everyone — the
-    // image used to be labelled with the first assignee alone, so a screen
-    // reader was told a three-way assignment belonged to one person.
-    const slot = screen.getByLabelText("Assigned to alice, bob");
-    expect(slot.querySelectorAll("img")).toHaveLength(1);
-    expect(screen.getByText("+1")).toBeTruthy();
+    const { container } = render(<GitHubListItem item={issueWithMultiple} type="issue" />);
+    const slot = screen.getByLabelText("Assigned to alice, bob, carol");
+    const faces = Array.from(slot.querySelectorAll("img")).map(
+      (img) => new URL(img.getAttribute("src")!).pathname
+    );
+    expect(faces).toEqual(["/carol.png", "/bob.png", "/alice.png"]);
+    expect(container.querySelector('[data-rail-slot="count"]')).toBeNull();
+  });
+
+  it("folds assignees past three faces into a count, naming everyone", () => {
+    const logins = ["alice", "bob", "carol", "dave", "erin"];
+    const issueWithMany: Issue = {
+      ...baseIssue,
+      assignees: logins.map((login) => ({
+        login,
+        avatarUrl: `https://example.com/${login}.png`,
+        rawData: null,
+      })),
+    };
+    const { container } = render(<GitHubListItem item={issueWithMany} type="issue" />);
+    const slot = screen.getByLabelText(`Assigned to ${logins.join(", ")}`);
+    const images = Array.from(slot.querySelectorAll("img"));
+    expect(images.map((img) => new URL(img.getAttribute("src")!).pathname)).toEqual([
+      "/carol.png",
+      "/bob.png",
+      "/alice.png",
+    ]);
+    // Every face but the rightmost is cut where its neighbour overlaps it.
+    expect(Array.from(slot.children).map((face) => face.className.includes("mask-image"))).toEqual([
+      true,
+      true,
+      false,
+    ]);
+    expect(container.querySelector('[data-rail-slot="count"]')!.textContent).toBe("+2");
   });
 
   it("does not render assignee avatar when no assignees", () => {
@@ -1128,10 +1156,12 @@ describe("skeleton/row parity (#12294)", () => {
   const maximal: { issue: Issue; pr: PR } = {
     issue: {
       ...baseIssue,
-      assignees: [
-        { login: "alice", avatarUrl: "a.png", rawData: null },
-        { login: "bob", avatarUrl: "b.png", rawData: null },
-      ],
+      // Four: the count appears only past the three faces the stack draws.
+      assignees: ["alice", "bob", "carol", "dave"].map((login) => ({
+        login,
+        avatarUrl: `${login}.png`,
+        rawData: null,
+      })),
     },
     pr: { ...basePR, ciStatus: "success" },
   };

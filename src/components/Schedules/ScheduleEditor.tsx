@@ -345,10 +345,8 @@ export function ScheduleEditor({
   const loadLatestRef = useRef<HTMLButtonElement>(null);
 
   const agents = useFirstAgentOptions();
-  const { presets, preset, presetStatus, stopsAtPrompts } = useScheduleLaunchOptions(
-    draft.agentId,
-    draft.presetId
-  );
+  const { presets, preset, presetStatus, stopsAtPrompts, ownModeOverridesAuto } =
+    useScheduleLaunchOptions(draft.agentId, draft.presetId);
 
   const isNew = base === null;
   const dirty = !sameDraft(draft, initial);
@@ -685,7 +683,14 @@ export function ScheduleEditor({
                       </Button>
                     }
                   >
-                    {getPermissionAutoArgs(draft.agentId).length > 0 ? (
+                    {ownModeOverridesAuto ? (
+                      <>
+                        The arguments {agentName} launches with choose a permission mode, which
+                        replaces Auto, and nobody will be there to answer a prompt. Remove that mode
+                        from the arguments so Auto applies; otherwise the run waits until you open
+                        it.
+                      </>
+                    ) : getPermissionAutoArgs(draft.agentId).length > 0 ? (
                       <>
                         {agentName} launches on its own permission defaults with{" "}
                         {preset ? `the ${preset.name} preset` : "no preset"}, and nobody will be

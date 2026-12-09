@@ -13,6 +13,8 @@ export const HELP_METHOD_CHANNELS = {
   listPendingHibernationSlots: "help:list-pending-hibernation-slots",
   adoptDetachedSession: "help:adopt-detached-session",
   discardConversation: "help:discard-conversation",
+  listKeptConversations: "help:list-kept-conversations",
+  forgetKeptConversation: "help:forget-kept-conversation",
   getKeepRunning: "help:get-keep-running",
   setKeepRunning: "help:set-keep-running",
   listPastSessions: "help:list-past-sessions",

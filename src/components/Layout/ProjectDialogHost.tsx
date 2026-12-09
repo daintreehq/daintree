@@ -18,6 +18,9 @@ import { useFleetPickerPaletteStore } from "@/store/fleetPickerPaletteStore";
 import { MoveTerminalsDialogHost } from "./MoveTerminalsDialogHost";
 import { useSchedulesViewStore } from "@/store/schedulesViewStore";
 import { safeFireAndForget } from "@/utils/safeFireAndForget";
+import { isClientBrokerError } from "@/utils/clientBrokerError";
+import { logWarn } from "@/utils/logger";
+import { refreshWhenPortReady } from "@/utils/refreshWhenPortReady";
 import { useRecipeDialogState } from "./useRecipeDialogState";
 
 const LazyNewWorktreeDialog = lazyWithPreload(
@@ -212,7 +215,23 @@ function ProjectDialogHost() {
               onClose={closeCreateDialog}
               rootPath={rootPath}
               onWorktreeCreated={(worktreeId) => {
-                safeFireAndForget(refresh(), { context: "Refreshing worktrees after create" });
+                safeFireAndForget(
+                  refresh().catch((error: unknown) => {
+                    // A port that dropped after the create re-syncs when it returns.
+                    if (
+                      isClientBrokerError(error) &&
+                      (error.code === "HOST_EXITED" || error.code === "APP_SHUTDOWN")
+                    ) {
+                      logWarn("Post-create worktree refresh deferred: port unavailable", {
+                        code: error.code,
+                      });
+                      if (error.code === "HOST_EXITED") refreshWhenPortReady();
+                      return;
+                    }
+                    throw error;
+                  }),
+                  { context: "Refreshing worktrees after create" }
+                );
                 createDialog.onCreated?.(worktreeId);
               }}
               initialIssue={createDialog.initialIssue}

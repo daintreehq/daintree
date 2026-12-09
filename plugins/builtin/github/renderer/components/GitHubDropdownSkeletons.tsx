@@ -46,7 +46,9 @@ export const RAIL_SLOT = "shrink-0 flex items-center justify-center";
  */
 export const RESOURCE_RAIL_SLOT = {
   count: { box: "", bone: null },
-  assignee: { box: "w-4", bone: "w-4 h-4 rounded-full" },
+  // At least one face wide, growing to the capped stack (`avatarStack.ts`):
+  // the bone reserves the one face every assigned issue shows.
+  assignee: { box: "min-w-4", bone: "w-4 h-4 rounded-full" },
   ci: { box: "w-4 h-3.5", bone: "w-3.5 h-3.5 rounded-full" },
   // `rounded-lg` is what a bare `rounded` already renders here — the design
   // contract overrides `--radius` — named so the step is legible, and so the
@@ -66,7 +68,7 @@ export type ResourceRailSlotId = keyof typeof RESOURCE_RAIL_SLOT;
  * ever draws the other's slots.
  *
  * `count` is listed but never reserved. It has no fixed width and needs a
- * second assignee to appear at all, so holding a box open for it would cost
+ * fourth assignee to appear at all, so holding a box open for it would cost
  * every title the space of a count most rows never show. It stays in the order
  * because its position is the invariant that keeps avatars in one column —
  * variable width to the LEFT of the fixed identity slot, which is itself

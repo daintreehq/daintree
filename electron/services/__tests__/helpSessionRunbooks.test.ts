@@ -103,9 +103,9 @@ describe("buildRunbooksAddendum", () => {
       expect(global).toContain("With `host.list` missing, call `mcp.surface`");
       expect(global).toContain("tell the person the `role` you got and use none of its tools");
       expect(global).not.toContain("yours is");
-      // #18280 — its own send reaches only the other global session.
+      // #18280, #18322 — its own send reaches only the other global sessions, named in `assistants`.
       expect(global).toContain(
-        "The other global session on this machine is reached with your own `assistant.list` and `terminal.sendCommand`, never through `host.call`"
+        "The other global sessions on this machine are reached with your own `assistant.list`, which names each in `assistants`, and `terminal.sendCommand`, never through `host.call`"
       );
       expect(buildRunbooksAddendum()).not.toContain("through `host.call`,");
     });

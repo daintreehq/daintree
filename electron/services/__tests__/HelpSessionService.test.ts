@@ -185,6 +185,8 @@ vi.mock("../AssistantUserConfig.js", async (importOriginal) => {
 
 import {
   HelpSessionService,
+  antigravityProjectReadRules,
+  antigravityReadRules,
   assistantAgentDirKey,
   codexTrustArgs,
   helpSessionService,
@@ -954,6 +956,152 @@ describe("HelpSessionService", () => {
           "utf-8"
         );
         expect(sidecar).toContain("`id-alpha`");
+      });
+
+      // #18323: agy stops reading a rule file at 24,000 bytes.
+      it("points an Antigravity AGENTS.md at the sidecar when the table won't fit", async () => {
+        snapshot = withProjects([
+          "alpha",
+          ...Array.from({ length: 14 }, (_, i) => `a-project-with-a-long-name-${i}`),
+        ]);
+        install();
+        const input = { ...globalInput(), agentId: "antigravity", slot: 0 };
+        const bare = await service.provisionSession(input);
+        if (!bare) throw new Error("expected result");
+        const bareAgents = await fs.readFile(path.join(bare.sessionPath, "AGENTS.md"), "utf-8");
+        expect(bareAgents).toContain("`id-alpha`");
+        // Just past the budget with the table inline, so only the table has to give way.
+        const padding = 23_000 - Buffer.byteLength(bareAgents, "utf8") + 100;
+        const template = path.join(helpFolder, "global", "AGENTS.md");
+        const original = await fs.readFile(template, "utf-8");
+        await fs.writeFile(
+          template,
+          `${original}\n${"x".repeat(padding - 1)}GLOBAL_TAIL_SENTINEL\n`
+        );
+        const result = await service.provisionSession(input);
+        if (!result) throw new Error("expected result");
+
+        const agentsPath = path.join(result.sessionPath, "AGENTS.md");
+        const agents = await fs.readFile(agentsPath, "utf-8");
+        expect(Buffer.byteLength(agents, "utf8")).toBeLessThanOrEqual(23_000);
+        expect(agents).toContain("GLOBAL_TAIL_SENTINEL");
+        expect(agents).not.toContain("`id-alpha`");
+        expect(agents).toContain("Read that file before your first host call");
+        expect(agents.split(START)).toHaveLength(2);
+        const sidecar = await fs.readFile(
+          path.join(result.sessionPath, "host-inventory.md"),
+          "utf-8"
+        );
+        expect(sidecar).toContain("`id-alpha`");
+        const claude = await fs.readFile(path.join(result.sessionPath, "CLAUDE.md"), "utf-8");
+        expect(claude).toContain("`id-alpha`");
+
+        // The same snapshot fits the same way on a relaunch, so nothing is rewritten.
+        await fs.utimes(agentsPath, 1_000, 1_000);
+        const relaunch = await service.provisionSession(input);
+        expect(relaunch?.sessionPath).toBe(result.sessionPath);
+        expect((await fs.stat(agentsPath)).mtimeMs).toBe(1_000_000);
+        expect(await fs.readFile(agentsPath, "utf-8")).toBe(agents);
+
+        // Codex has room for the table under the same template.
+        const codex = await service.provisionSession({ ...globalInput(), agentId: "codex" });
+        if (!codex) throw new Error("expected result");
+        const codexAgents = await fs.readFile(path.join(codex.sessionPath, "AGENTS.md"), "utf-8");
+        expect(codexAgents).toContain("`id-alpha`");
+      });
+
+      it("keeps the table at exactly the budget and moves it one byte over", async () => {
+        snapshot = withProjects([
+          "alpha",
+          ...Array.from({ length: 14 }, (_, i) => `a-project-with-a-long-name-${i}`),
+        ]);
+        install();
+        const input = { ...globalInput(), agentId: "antigravity", slot: 0 };
+        const template = path.join(helpFolder, "global", "AGENTS.md");
+        const original = await fs.readFile(template, "utf-8");
+        // Multibyte padding, so a check on string length rather than bytes fails.
+        const pad = (bytes: number) => "é".repeat(Math.floor(bytes / 2)) + "x".repeat(bytes % 2);
+        const provisionWith = async (padBytes: number) => {
+          await fs.writeFile(template, `${original}\n${pad(padBytes)}\n`);
+          const result = await service.provisionSession(input);
+          if (!result) throw new Error("expected result");
+          return fs.readFile(path.join(result.sessionPath, "AGENTS.md"), "utf-8");
+        };
+        const unpadded = Buffer.byteLength(await provisionWith(0), "utf8");
+
+        const atBudget = await provisionWith(23_000 - unpadded);
+        expect(Buffer.byteLength(atBudget, "utf8")).toBe(23_000);
+        expect(atBudget).toContain("`id-alpha`");
+
+        const overBudget = await provisionWith(23_001 - unpadded);
+        expect(overBudget).not.toContain("`id-alpha`");
+        expect(overBudget).toContain("Read that file before your first host call");
+      });
+
+      it("keeps a reference-only note inline rather than pointing at a sidecar", async () => {
+        snapshot = withProjects([
+          "alpha",
+          ...Array.from({ length: 14 }, (_, i) => `a-project-with-a-long-name-${i}`),
+        ]);
+        install();
+        mockSyncAssistantContent.mockResolvedValue(cleanSyncResult({ referenceFiles: 2 }));
+        const input = { ...globalInput(), agentId: "antigravity", slot: 0 };
+        const bare = await service.provisionSession(input);
+        if (!bare) throw new Error("expected result");
+        const bareAgents = await fs.readFile(path.join(bare.sessionPath, "AGENTS.md"), "utf-8");
+        const padding = 23_000 - Buffer.byteLength(bareAgents, "utf8") + 100;
+        const template = path.join(helpFolder, "global", "AGENTS.md");
+        const original = await fs.readFile(template, "utf-8");
+        await fs.writeFile(template, `${original}\n${"x".repeat(padding)}\n`);
+
+        const result = await service.provisionSession(input);
+        if (!result) throw new Error("expected result");
+        const agents = await fs.readFile(path.join(result.sessionPath, "AGENTS.md"), "utf-8");
+        expect(agents).toContain("`reference/`");
+        expect(agents).not.toMatch(/assistant-instructions-[0-9a-f]{12}\.md/);
+        expect(agents).not.toContain("Instructions From the User");
+        expect(Buffer.byteLength(agents, "utf8")).toBeLessThanOrEqual(23_000);
+      });
+
+      it("spills the instructions first, then the table, when both are needed", async () => {
+        snapshot = withProjects([
+          "alpha",
+          ...Array.from({ length: 14 }, (_, i) => `a-project-with-a-long-name-${i}`),
+        ]);
+        install();
+        const input = { ...globalInput(), agentId: "antigravity", slot: 0 };
+        const bare = await service.provisionSession(input);
+        if (!bare) throw new Error("expected result");
+        const bareAgents = await fs.readFile(path.join(bare.sessionPath, "AGENTS.md"), "utf-8");
+        const padding = 23_000 - Buffer.byteLength(bareAgents, "utf8") + 100;
+        const template = path.join(helpFolder, "global", "AGENTS.md");
+        const original = await fs.readFile(template, "utf-8");
+        await fs.writeFile(template, `${original}\n${"x".repeat(padding)}\n`);
+        mockLoadAssistantUserConfig.mockResolvedValue(
+          emptyUserConfig({
+            instructions: [
+              {
+                scope: "global",
+                displayPath: "~/.daintree/assistant/instructions.md",
+                // Small enough to fit inline had the table moved out first.
+                content: `${"Keep this rule. ".repeat(30)}FIRST_SPILL_SENTINEL`,
+              },
+            ],
+          })
+        );
+
+        const result = await service.provisionSession(input);
+        if (!result) throw new Error("expected result");
+        const agents = await fs.readFile(path.join(result.sessionPath, "AGENTS.md"), "utf-8");
+        expect(Buffer.byteLength(agents, "utf8")).toBeLessThanOrEqual(23_000);
+        expect(agents).not.toContain("FIRST_SPILL_SENTINEL");
+        expect(agents).not.toContain("`id-alpha`");
+        expect(agents).toContain("Read that file before your first host call");
+        const sidecarName = agents.match(/assistant-instructions-[0-9a-f]{12}\.md/)?.[0];
+        if (!sidecarName) throw new Error("expected a sidecar pointer");
+        await expect(
+          fs.readFile(path.join(result.sessionPath, sidecarName), "utf-8")
+        ).resolves.toContain("FIRST_SPILL_SENTINEL");
       });
 
       it("adds its resume hook beside the user's own hooks, once per provision", async () => {
@@ -3911,6 +4059,248 @@ describe("HelpSessionService", () => {
         expect(backing.get(slotKey("proj-1", 0))?.agentSessionId).toBe("claude-conv-2");
       });
 
+      describe("a resume keeps its pointer's date until its run is seen working (#18358)", () => {
+        const lane = slotKey("proj-1", 0);
+        const OLD = 1_000;
+
+        /** A lane keeping conv-1 from long ago, nothing running in it. */
+        async function keptFromLongAgo() {
+          const first = await launchLane("term-old", "conv-1");
+          await service.revokeSession(first.sessionId);
+          backing.set(lane, { ...backing.get(lane)!, capturedAt: OLD });
+          return structuredClone(backing.get(lane));
+        }
+
+        it("leaves the entry exactly as it was when the resumed run never shows working", async () => {
+          const before = await keptFromLongAgo();
+
+          const resumed = await launchLane("term-resume", "conv-1");
+          expect(backing.get(lane)).toEqual(before);
+          // Its CLI refused the conversation and the launcher gave up.
+          await service.revokeSession(resumed.sessionId);
+
+          expect(backing.get(lane)).toEqual(before);
+        });
+
+        it("keeps the date through a capture of a run nothing has seen working", async () => {
+          const before = await keptFromLongAgo();
+          const resumed = await launchLane("term-resume", "conv-1");
+
+          await service.revokeSession(resumed.sessionId, { captureHibernation: true });
+
+          expect(backing.get(lane)?.capturedAt).toBe(OLD);
+          expect(backing.get(lane)?.agentSessionId).toBe(before?.agentSessionId);
+        });
+
+        it("dates the pointer once the launcher confirms the run, and only once", async () => {
+          await keptFromLongAgo();
+          const resumed = await launchLane("term-resume", "conv-1");
+
+          await service.confirmLaneResume(resumed.sessionId);
+          const dated = backing.get(lane)?.capturedAt ?? 0;
+          expect(dated).toBeGreaterThan(OLD);
+          backing.set(lane, { ...backing.get(lane)!, capturedAt: OLD });
+          await service.confirmLaneResume(resumed.sessionId);
+
+          expect(backing.get(lane)?.capturedAt).toBe(OLD);
+        });
+
+        it("dates the pointer when input reaches the resumed agent, and not on its own output", async () => {
+          const pty = new EventEmitter();
+          service.watchStandingRuns(pty as never);
+          await keptFromLongAgo();
+          await launchLane("term-resume", "conv-1");
+          const change = (trigger: "output" | "input") =>
+            events.emit("agent:state-changed", {
+              terminalId: "term-resume",
+              timestamp: Date.now(),
+              state: "working",
+              previousState: "idle",
+              trigger,
+              confidence: 1,
+            });
+
+          change("output");
+          await Promise.resolve();
+          expect(backing.get(lane)?.capturedAt).toBe(OLD);
+          change("input");
+          await Promise.resolve();
+
+          expect(backing.get(lane)?.capturedAt).toBeGreaterThan(OLD);
+        });
+
+        it("keeps the date when the capture hands back the id the resume launched with", async () => {
+          await keptFromLongAgo();
+          const resumed = await launchLane("term-resume", "conv-1");
+          mockPtyGracefulKill.mockResolvedValueOnce("conv-1");
+          hibernationStore.set.mockClear();
+
+          await service.revokeSession(resumed.sessionId, { captureHibernation: true });
+
+          // Captured and written, with the date held.
+          expect(hibernationStore.set).toHaveBeenCalledWith(
+            lane,
+            expect.objectContaining({ agentSessionId: "conv-1", capturedAt: OLD })
+          );
+          expect(backing.get(lane)?.capturedAt).toBe(OLD);
+        });
+
+        it("keeps the date of the conversation a fork launches from until it is seen working", async () => {
+          await keptFromLongAgo();
+          const forked = await service.provisionSession(provisionInput());
+          if (!forked) throw new Error("expected provision");
+          expect(service.markTerminalForToken(forked.token, "term-fork")).toBe(true);
+
+          await service.recordLaneLaunchForToken(forked.token, "conv-1", {
+            forkedConversation: true,
+          });
+
+          expect(backing.get(lane)?.capturedAt).toBe(OLD);
+        });
+
+        it("keeps the cold-return flag a capture left on the entry", async () => {
+          await keptFromLongAgo();
+          backing.set(lane, { ...backing.get(lane)!, panelWasOpen: true } as Entry);
+          const before = structuredClone(backing.get(lane));
+
+          const resumed = await launchLane("term-resume", "conv-1");
+
+          expect(backing.get(lane)).toEqual(before);
+          // Seen working, the run has spent the cold return the capture offered.
+          await service.confirmLaneResume(resumed.sessionId);
+          expect(backing.get(lane)).not.toHaveProperty("panelWasOpen");
+        });
+
+        it("dates a launch of any other conversation at once, as before", async () => {
+          await keptFromLongAgo();
+
+          await launchLane("term-other", "conv-2");
+
+          expect(backing.get(lane)?.capturedAt).toBeGreaterThan(OLD);
+        });
+
+        it("dates a fresh start in the same conversation's place at once", async () => {
+          await keptFromLongAgo();
+          const restarted = await service.provisionSession(provisionInput());
+          if (!restarted) throw new Error("expected provision");
+          expect(service.markTerminalForToken(restarted.token, "term-fresh")).toBe(true);
+
+          await service.recordLaneLaunchForToken(restarted.token, "conv-1", {
+            freshConversation: true,
+          });
+
+          expect(backing.get(lane)?.capturedAt).toBeGreaterThan(OLD);
+        });
+      });
+
+      describe("forgetting a stopped lane's kept conversation (#18358)", () => {
+        const lane = slotKey("proj-1", 0);
+        const identity = () => {
+          const kept = service.listKeptLanes("proj-1").find((entry) => entry.slot === 0);
+          if (!kept) throw new Error("expected a kept lane");
+          const { agentId, agentSessionId, capturedAt, revision } = kept;
+          return { agentId, agentSessionId, capturedAt, revision };
+        };
+        async function keptLane() {
+          const first = await launchLane("term-old", "conv-1");
+          await service.revokeSession(first.sessionId);
+        }
+
+        it("clears the pointer as closing its tab does, and tells the views", async () => {
+          await keptLane();
+          const forgotten = vi.fn();
+          service.addKeptLaneForgottenListener(forgotten);
+
+          await expect(service.forgetKeptLane("proj-1", 0, identity())).resolves.toEqual({
+            status: "forgotten",
+          });
+
+          expect(backing.has(lane)).toBe(false);
+          expect(service.listPendingHibernationSlots("proj-1")).toEqual([]);
+          expect(forgotten).toHaveBeenCalledExactlyOnceWith("proj-1", 0, {
+            agentId: "claude",
+            agentSessionId: "conv-1",
+          });
+        });
+
+        it("refuses a lane an assistant runs in, leaving its pointer", async () => {
+          await launchLane("term-live", "conv-1");
+          const forgotten = vi.fn();
+          service.addKeptLaneForgottenListener(forgotten);
+
+          await expect(service.forgetKeptLane("proj-1", 0)).resolves.toEqual({
+            status: "refused",
+            reason: "running",
+          });
+          expect(backing.get(lane)?.agentSessionId).toBe("conv-1");
+          expect(forgotten).not.toHaveBeenCalled();
+        });
+
+        it("refuses a lane being resumed", async () => {
+          await keptLane();
+          const claim = await service.claimLaneResume("proj-1", 0);
+          expect(claim.status).toBe("claimed");
+
+          await expect(service.forgetKeptLane("proj-1", 0, identity())).resolves.toEqual({
+            status: "refused",
+            reason: "busy",
+          });
+          expect(backing.has(lane)).toBe(true);
+        });
+
+        it("refuses once the lane keeps another conversation than the one named", async () => {
+          await keptLane();
+          const seen = identity();
+          const other = await launchLane("term-other", "conv-2");
+          await service.revokeSession(other.sessionId);
+
+          await expect(service.forgetKeptLane("proj-1", 0, seen)).resolves.toEqual({
+            status: "refused",
+            reason: "changed",
+          });
+          expect(backing.get(lane)?.agentSessionId).toBe("conv-2");
+        });
+
+        it("refuses a relaunch of the same conversation since it was read", async () => {
+          await keptLane();
+          const seen = identity();
+          const again = await launchLane("term-again", "conv-1");
+          await service.revokeSession(again.sessionId);
+          backing.set(lane, { ...backing.get(lane)!, capturedAt: seen.capturedAt });
+
+          await expect(service.forgetKeptLane("proj-1", 0, seen)).resolves.toEqual({
+            status: "refused",
+            reason: "changed",
+          });
+        });
+
+        it("lists a stopped lane for the person, marked busy while it is being resumed", async () => {
+          await keptLane();
+          expect(service.listStoppedKeptLanes("proj-1")).toEqual([
+            expect.objectContaining({ slot: 0, agentSessionId: "conv-1", busy: false }),
+          ]);
+
+          const claim = await service.claimLaneResume("proj-1", 0);
+          expect(claim.status).toBe("claimed");
+          expect(service.listStoppedKeptLanes("proj-1")).toEqual([
+            expect.objectContaining({ slot: 0, busy: true }),
+          ]);
+        });
+
+        it("never lists a lane an assistant runs in", async () => {
+          await launchLane("term-live", "conv-1");
+          expect(service.listKeptLanes("proj-1")).toHaveLength(1);
+          expect(service.listStoppedKeptLanes("proj-1")).toEqual([]);
+        });
+
+        it("has nothing to forget in a lane that keeps nothing", async () => {
+          await expect(service.forgetKeptLane("proj-1", 2)).resolves.toEqual({
+            status: "refused",
+            reason: "none",
+          });
+        });
+      });
+
       describe("conversation ownership (#17919)", () => {
         // Provisioning wires conversation ownership to the MCP server's ledger.
         const listener = {
@@ -4997,8 +5387,14 @@ describe("HelpSessionService", () => {
           });
 
           expect(service.listKeptLanes("proj-1")).toEqual([
-            { slot: 1, agentId: "claude", agentSessionId: "claude-conv-9", capturedAt: 1_000 },
-            { slot: 3, agentId: "codex", agentSessionId: "", capturedAt: 2_000 },
+            {
+              slot: 1,
+              agentId: "claude",
+              agentSessionId: "claude-conv-9",
+              capturedAt: 1_000,
+              revision: 0,
+            },
+            { slot: 3, agentId: "codex", agentSessionId: "", capturedAt: 2_000, revision: 0 },
           ]);
           expect(service.listKeptLanes("")).toEqual([]);
         });
@@ -5588,15 +5984,6 @@ describe("HelpSessionService", () => {
             resolveGraceful = resolve;
           })
       );
-      // Surface the #9639 empty-sentinel placeholder the eviction path wrote
-      // synchronously before awaiting gracefulKill.
-      hibernationStore.get.mockReturnValueOnce({
-        agentId: "claude",
-        agentSessionId: "",
-        cwd: "/help/peek-race",
-        capturedAt: Date.now(),
-      });
-
       const sess = await service.provisionSession({
         ...provisionInput(),
         projectViewWebContentsId: 60,
@@ -5607,6 +5994,16 @@ describe("HelpSessionService", () => {
 
       // Eviction-revoke kicks off and hangs on gracefulKill.
       const revokePromise = service.revokeByWebContentsId(60);
+
+      // Surface the #9639 empty-sentinel placeholder the eviction path wrote
+      // synchronously before awaiting gracefulKill. Staged here, at the read it
+      // stands for: the launch reads the lane's pointer too (#18358).
+      hibernationStore.get.mockReturnValueOnce({
+        agentId: "claude",
+        agentSessionId: "",
+        cwd: "/help/peek-race",
+        capturedAt: Date.now(),
+      });
 
       // Renderer peeks mid-flight — pure read, no consumption.
       const peeked = service.peekPendingHibernation("proj-peek-race", 0);
@@ -6389,6 +6786,40 @@ describe("HelpSessionService", () => {
       );
     }
 
+    // #18323: agy truncates a rule file past 24,000 bytes, below Codex's 32 KiB.
+    it("moves instructions past agy's rule-file limit into a sidecar that Codex keeps inline", async () => {
+      const long = `${"Keep this rule. ".repeat(1500)}AGY_TAIL_SENTINEL`; // ~24 KB
+      mockLoadAssistantUserConfig.mockResolvedValue(
+        emptyUserConfig({
+          instructions: [
+            {
+              scope: "global",
+              displayPath: "~/.daintree/assistant/instructions.md",
+              content: long,
+            },
+          ],
+        })
+      );
+
+      const result = await service.provisionSession(agyInput());
+      if (!result) throw new Error("expected result");
+      const agents = await fs.readFile(path.join(result.sessionPath, "AGENTS.md"), "utf-8");
+      expect(agents).not.toContain("AGY_TAIL_SENTINEL");
+      expect(Buffer.byteLength(agents, "utf8")).toBeLessThanOrEqual(23_000);
+      const sidecarName = agents.match(/assistant-instructions-[0-9a-f]{12}\.md/)?.[0];
+      if (!sidecarName) throw new Error("expected a sidecar pointer");
+      const sidecar = await fs.readFile(path.join(result.sessionPath, sidecarName), "utf-8");
+      expect(sidecar).toContain(long);
+
+      const claude = await fs.readFile(path.join(result.sessionPath, "CLAUDE.md"), "utf-8");
+      expect(claude).toContain(long);
+
+      const codex = await service.provisionSession({ ...provisionInput(), agentId: "codex" });
+      if (!codex) throw new Error("expected result");
+      const codexAgents = await fs.readFile(path.join(codex.sessionPath, "AGENTS.md"), "utf-8");
+      expect(codexAgents).toContain(long);
+    });
+
     it("is admitted by the provision gate and gets a Streamable HTTP URL", async () => {
       const result = await service.provisionSession(agyInput());
       if (!result) throw new Error("expected result");
@@ -6497,6 +6928,7 @@ describe("HelpSessionService", () => {
         "mcp(daintree-docs/*)",
         "mcp(daintree-runbooks/*)",
         "mcp(daintree/*)",
+        "read_file(/tmp/project)",
       ]);
       // Only keys agy's `--settings` accepts; an unknown one aborts its launch.
       expect(Object.keys(settings).sort()).toEqual(["permissions", "trustedWorkspaces"]);
@@ -6519,15 +6951,95 @@ describe("HelpSessionService", () => {
         headers: { Authorization: `Bearer ${result.token}` },
         timeoutSeconds: HELP_MCP_TOOL_TIMEOUT_MS / 1_000,
       });
-      expect((await readAgySettings(result.token)).permissions?.allow).toEqual(["mcp(daintree/*)"]);
+      expect((await readAgySettings(result.token)).permissions?.allow).toEqual([
+        "mcp(daintree/*)",
+        "read_file(/tmp/project)",
+      ]);
     });
 
-    it("allows only the servers it wired, and no allow list at all when none are on", async () => {
+    it("lets agy read the project it serves, and its realpath, without a prompt (#18325)", async () => {
+      const real = path.join(tmpRoot, "repo[1] (copy)");
+      await fs.mkdir(real);
+      const linked = path.join(tmpRoot, "repo-link");
+      await fs.symlink(real, linked, process.platform === "win32" ? "junction" : "dir");
+      const canonical = await fs.realpath(linked);
+      expect(canonical).not.toBe(linked);
+
+      const result = await service.provisionSession({ ...agyInput(), projectPath: linked });
+      if (!result) throw new Error("expected result");
+      const allow = (await readAgySettings(result.token)).permissions!.allow;
+      // Plain paths: agy's rules are not globs, so nothing is escaped.
+      // agy matches a Windows path with its drive letter dropped and slashes flipped.
+      const agyForm = (p: string) =>
+        process.platform === "win32" ? p.replace(/\\/g, "/").replace(/^[A-Za-z]:/, "") : p;
+      expect(allow.filter((rule) => rule.startsWith("read_file("))).toEqual([
+        `read_file(${agyForm(linked)})`,
+        `read_file(${agyForm(canonical)})`,
+      ]);
+      // Never as a workspace folder, which would load the repo's own AGENTS.md.
+      expect(service.getAntigravityLaunchArgs(result.token)).not.toContain("--add-dir");
+    });
+
+    it("writes agy read rules as plain paths, in agy's drive-less form on Windows", () => {
+      expect(antigravityReadRules(["/work/repo[1] (copy)/*/"], "darwin")).toEqual([
+        "read_file(/work/repo[1] (copy)/*)",
+      ]);
+      expect(
+        antigravityReadRules(["C:\\Users\\me\\proj\\", "C:\\Users\\me\\proj"], "win32")
+      ).toEqual(["read_file(/Users/me/proj)"]);
+      expect(antigravityReadRules(["\\\\?\\C:\\Users\\me\\proj"], "win32")).toEqual([
+        "read_file(/Users/me/proj)",
+      ]);
+      expect(antigravityReadRules(["\\\\server\\share\\proj"], "win32")).toEqual([
+        "read_file(//server/share/proj)",
+      ]);
+      expect(antigravityReadRules(["\\\\?\\UNC\\server\\share\\proj"], "win32")).toEqual([
+        "read_file(//server/share/proj)",
+      ]);
+    });
+
+    it("writes no read rule when either spelling is a filesystem, drive or share root", () => {
+      expect(antigravityReadRules(["/"], "darwin")).toEqual([]);
+      expect(antigravityReadRules(["/Users/me/link", "/"], "darwin")).toEqual([]);
+      expect(antigravityReadRules(["D:\\"], "win32")).toEqual([]);
+      expect(antigravityReadRules(["\\\\?\\C:\\"], "win32")).toEqual([]);
+      expect(antigravityReadRules(["\\\\server\\share\\"], "win32")).toEqual([]);
+      expect(antigravityReadRules(["Z:\\proj", "\\\\server\\C$"], "win32")).toEqual([]);
+    });
+
+    it("grants no read rule for a project that resolves to a filesystem root", async () => {
+      const toRoot = path.join(tmpRoot, "root-link");
+      await fs.symlink(
+        path.parse(tmpRoot).root,
+        toRoot,
+        process.platform === "win32" ? "junction" : "dir"
+      );
+      await expect(antigravityProjectReadRules(toRoot)).resolves.toEqual([]);
+    });
+
+    it("grants the global assistant no read rule: its folder is Daintree's own", async () => {
+      mockStoreGet.mockReturnValue({ daintreeControl: false, docSearch: false });
+      const result = await service.provisionSession({
+        projectId: GLOBAL_ASSISTANT_ID,
+        projectPath: "/tmp/global-assistant",
+        agentId: "antigravity",
+        windowId: NO_VIEW_HANDLE,
+        projectViewWebContentsId: NO_VIEW_HANDLE,
+        global: true as const,
+        slot: 0,
+      });
+      if (!result) throw new Error("expected result");
+      // An allow list replaces the user's own for the session, so none is sent.
+      expect((await readAgySettings(result.token)).permissions).toBeUndefined();
+    });
+
+    it("allows only the servers it wired, plus the project read, when servers are off", async () => {
       mockStoreGet.mockReturnValue({ daintreeControl: false, docSearch: true });
       const docsOnly = await service.provisionSession(agyInput());
       if (!docsOnly) throw new Error("expected result");
       expect((await readAgySettings(docsOnly.token)).permissions?.allow).toEqual([
         "mcp(daintree-docs/*)",
+        "read_file(/tmp/project)",
       ]);
       expect(Object.keys((await readAgyConfig(docsOnly.sessionPath)).mcpServers)).toEqual([
         "daintree-docs",
@@ -6537,8 +7049,7 @@ describe("HelpSessionService", () => {
       const none = await service.provisionSession(agyInput());
       if (!none) throw new Error("expected result");
       const settings = await readAgySettings(none.token);
-      // An allow list replaces the user's own for the session, so none is sent.
-      expect(settings.permissions).toBeUndefined();
+      expect(settings.permissions?.allow).toEqual(["read_file(/tmp/project)"]);
       expect(settings.trustedWorkspaces).toContain(none.sessionPath);
       expect((await readAgyConfig(none.sessionPath)).mcpServers).toEqual({});
     });

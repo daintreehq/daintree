@@ -1154,7 +1154,22 @@ describe("MCP wire budget — aggregate ratchets (§9)", () => {
   // 210_098): `assistant.list`'s `self.role`, the side a global session is on.
   // A global caller's other session reuses the `global` field rather than a
   // schema of its own, and the field carries no description.
-  const MAX_COHORT_PAYLOAD_BYTES = 210_200;
+  // 210_200 → 210_500 for #18343, measured at 210_417 B (+220 over develop's
+  // 210_197): `terminal.getStatus`'s `heardBy`, the Assistant that hears a
+  // worker unasked, counted twice across the cohort. The result
+  // schema is closed, so the field must be advertised; it is one nullable
+  // string, and its description was cut to a clause to keep the third-party
+  // surface inside its own budget.
+  // 210_500 → 210_700 for #18355, measured at 210_648 B (+231 over develop's
+  // 210_417): `host.list`'s `driver`, who has control of each project for the
+  // Shell asking, so an Assistant can tell its own Shell's control from a
+  // window on the host. In-app only. The result schema is closed, so the field
+  // must be advertised; its description was cut to the five values first.
+  // 210_700 → 211_400 for #18358, measured at 211_307 B: `assistant.forget`, a
+  // tool of its own with closed args and result schemas, and `keptSlots`'
+  // `hasConversationId` on `assistant.list`, which says why a kept slot's resume
+  // is refused. In-app only; both descriptions were trimmed first.
+  const MAX_COHORT_PAYLOAD_BYTES = 211_400;
 
   const wireBytes = (t: WireTool) => t.descriptionBytes + t.paramsBytes + t.outputBytes;
 

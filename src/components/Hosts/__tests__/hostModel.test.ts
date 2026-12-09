@@ -16,6 +16,7 @@ import {
   hostMenuNoteAge,
   hostMenuRowHasTrouble,
   isHostMenuRowAway,
+  isHostMenuRowReconnectable,
   isHostNotAnswering,
   updateActionLabel,
   updateTargetFor,
@@ -358,6 +359,13 @@ describe("hostChipStatus", () => {
     });
     const [, other] = rowsFor([entry("h1", "Ubuntu", unusable)]);
     expect(describeHostMenuState(other!)).toEqual({ state: "Unavailable", note: null });
+    const [, disconnected] = rowsFor([
+      entry("h1", "studio-01", { ...parked, blocker: { kind: "host-disconnected" } }),
+    ]);
+    expect(describeHostMenuState(disconnected!)).toEqual({
+      state: "Disconnected by host",
+      note: null,
+    });
     const [, unsaid] = rowsFor([entry("h1", "Ubuntu", parked)]);
     expect(describeHostMenuState(unsaid!)).toEqual({ state: "Unavailable", note: null });
     const [, refused] = rowsFor([
@@ -468,5 +476,52 @@ describe("away hosts", () => {
     });
     expect(line({ ...unreachable, hostModeOff: true })).toEqual({ state: "Not listening", at: 50 });
     expect(line({ ...CONNECTED, quietSince: 40 })).toEqual({ state: "No reply", at: 40 });
+  });
+});
+
+describe("reconnectable hosts", () => {
+  const unreachable: HostConnectionState = { status: "unreachable", lastSeenAt: 50, detail: null };
+  const cases: Array<[string, HostConnectionState, boolean]> = [
+    ["not connected", { status: "disconnected" }, true],
+    ["unreachable and still retrying", unreachable, true],
+    ["unreachable and stopped retrying", { ...unreachable, stoppedRetrying: true }, true],
+    ["not listening", { ...unreachable, hostModeOff: true, stoppedRetrying: true }, true],
+    [
+      "refusing the login",
+      { ...unreachable, stoppedRetrying: true, blocker: { kind: "ssh-access" } },
+      true,
+    ],
+    [
+      "refusing its build",
+      {
+        status: "version-mismatch",
+        remote: HANDSHAKE,
+        mismatch: { kind: "version", local: "1.4.0", remote: "1.0.0" },
+      },
+      true,
+    ],
+    ["restarting after a drop", { ...unreachable, restarting: true }, false],
+    ["dialling for the first time", { status: "connecting", attempt: 1 }, false],
+    ["re-dialling after a failure", { status: "connecting", attempt: 3 }, false],
+    ["connected", CONNECTED, false],
+    ["connected but silent", { ...CONNECTED, quietSince: 40 }, false],
+  ];
+
+  it.each(cases)("decides for a host that is %s", (_what, connection, reconnectable) => {
+    const [, row] = rowsFor([entry("h1", "studio-01", connection)]);
+    expect(isHostMenuRowReconnectable(row!)).toBe(reconnectable);
+  });
+
+  it("counts the window's own host but never this machine", () => {
+    const [local, current] = rowsFor([entry("h1", "studio-01", unreachable)], "h1");
+    expect(isHostMenuRowReconnectable(local!)).toBe(false);
+    expect(isHostMenuRowReconnectable(current!)).toBe(true);
+  });
+
+  it("leaves a cloud machine that isn't running, or has a power action under way", () => {
+    const [, row] = rowsFor([entry("h1", "box", { status: "disconnected" })]);
+    expect(isHostMenuRowReconnectable(row!, { running: true, busy: false })).toBe(true);
+    expect(isHostMenuRowReconnectable(row!, { running: false, busy: false })).toBe(false);
+    expect(isHostMenuRowReconnectable(row!, { running: true, busy: true })).toBe(false);
   });
 });

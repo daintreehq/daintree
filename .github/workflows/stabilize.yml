@@ -197,7 +197,8 @@ jobs:
     if: fromJSON(needs.matrix-setup.outputs.expected).check
     runs-on: ${{ matrix.os }}
     name: Check (${{ matrix.name }})
-    timeout-minutes: 30
+    # Windows needs headroom for the full formatting scan after typecheck and lint.
+    timeout-minutes: ${{ matrix.name == 'Windows' && 45 || 30 }}
     strategy:
       fail-fast: false
       matrix: ${{ fromJSON(needs.matrix-setup.outputs.matrix) }}

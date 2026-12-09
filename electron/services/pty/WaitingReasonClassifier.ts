@@ -4,6 +4,7 @@ import {
   endsOnChoiceDialog,
   endsOnDrawnChoiceDialog,
   endsOnFooteredChoice,
+  endsOnFooteredList,
   endsOnNotedChoice,
 } from "../../../shared/utils/terminalChoice.js";
 import { getEffectiveAgentConfig } from "../../../shared/config/agentRegistry.js";
@@ -233,8 +234,24 @@ function footersFor(
 }
 
 /** The select-dialog footers `agentId`'s own config names (#16209). */
-function choiceDialogFootersFor(agentId: string | undefined): readonly RegExp[] {
+export function choiceDialogFootersFor(agentId: string | undefined): readonly RegExp[] {
   return footersFor(agentId, "choiceDialogFooterPatterns");
+}
+
+/**
+ * Whether the bottom of the screen is a dialog only `agentId`'s own footer
+ * marks: an unnumbered list (#16209) in the `window` a reader keeps, or a
+ * numbered one highlighted with a bare `>` (#18324) in all of `whole`. The
+ * footer anchors that list to the bottom row, so a dialog taller than the
+ * window, whose highlight is out of it, is still read.
+ */
+function endsOnAgentFooteredDialog(
+  window: readonly string[],
+  whole: readonly string[],
+  agentId: string | undefined
+): boolean {
+  const footers = choiceDialogFootersFor(agentId);
+  return endsOnFooteredChoice(window, footers) || endsOnFooteredList(whole, footers);
 }
 
 /** Whether `agentId`'s config names a menu it draws over a running turn (#18167). */
@@ -265,12 +282,11 @@ export function endsOnChoiceSelector(
   rows = WAITING_REASON_SCAN_LINE_COUNT,
   agentId?: string
 ): boolean {
-  const stripped = withoutTrailingChecklist(
-    lines.map((l) => stripAnsi(l)),
-    rows
-  );
+  const plain = lines.map((l) => stripAnsi(l));
+  const stripped = withoutTrailingChecklist(plain, rows);
   return (
-    endsOnChoiceDialog(stripped) || endsOnFooteredChoice(stripped, choiceDialogFootersFor(agentId))
+    endsOnChoiceDialog(stripped) ||
+    endsOnAgentFooteredDialog(stripped, withoutTrailingChecklist(plain, plain.length), agentId)
   );
 }
 
@@ -306,10 +322,8 @@ export function classifyWaitingReason(
   composerRow?: number,
   agentId?: string
 ): WaitingReason {
-  const strippedLines = withoutTrailingChecklist(
-    lines.map((l) => stripAnsi(l)),
-    rows
-  );
+  const plainLines = lines.map((l) => stripAnsi(l));
+  const strippedLines = withoutTrailingChecklist(plainLines, rows);
   const nonEmpty = strippedLines.filter((l) => l.trim().length > 0);
 
   // Priority 1: approval selector visible. Checked before the prompt flag —
@@ -328,7 +342,11 @@ export function classifyWaitingReason(
   // composer by the footer its own CLI draws under it (#16209).
   if (
     endsOnChoiceDialog(strippedLines) ||
-    endsOnFooteredChoice(strippedLines, choiceDialogFootersFor(agentId))
+    endsOnAgentFooteredDialog(
+      strippedLines,
+      withoutTrailingChecklist(plainLines, plainLines.length),
+      agentId
+    )
   ) {
     return "approval";
   }

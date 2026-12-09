@@ -121,6 +121,21 @@ describe("useAgentScope — permission Inherit follows the global switch (#16414
     expect(result.current.inheritLevel).toBe("skip");
   });
 
+  it("names no Auto flags when the scope's own args choose another mode (#18330)", () => {
+    const args = (entry: AgentSettingsEntry) =>
+      renderHook(() => useAgentScope(makeProps("antigravity", entry))).result.current
+        .effectivePermissionArgs;
+    expect(args({ dangerousMode: "auto" })).toBe("--mode auto");
+    expect(args({ dangerousMode: "auto", customFlags: "--mode plan" })).toBe("");
+    expect(
+      args({
+        dangerousMode: "auto",
+        customPresets: [{ id: "user-1", name: "P", args: ["--mode=accept-edits"] }],
+        presetId: "user-1",
+      })
+    ).toBe("");
+  });
+
   it("carries the agent's Auto down to a preset that inherits it, and lets the preset's Skip all win", () => {
     const withPreset = (dangerousMode?: "on"): AgentSettingsEntry => ({
       dangerousMode: "auto",

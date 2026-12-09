@@ -16,6 +16,8 @@ import {
   type RemoteEndpointCloseCause,
 } from "../endpoint.js";
 import { getEndpointRegistry } from "../endpointRegistry.js";
+import { CHANNELS } from "../channels.js";
+import { broadcastToRenderer } from "../utils.js";
 import {
   onMcpDriveTargetChange,
   resolveMcpDriveTarget,
@@ -36,6 +38,7 @@ import {
 } from "../../../shared/types/ipc/help.js";
 import { getPtyClient } from "../../window/serviceRefs.js";
 import {
+  ASSISTANT_SLOTS,
   DEFAULT_ASSISTANT_SLOT,
   isValidAssistantSlot,
 } from "../../../shared/config/assistantSlots.js";
@@ -585,15 +588,23 @@ async function listPastSessionsFor(
     });
     return nothing;
   }
-  const [{ helpSessionService }, lister, claudeStore, codex, { projectStore }, { scratchStore }] =
-    await Promise.all([
-      getHelpSessionService(),
-      import("../../services/helpPastSessions.js"),
-      import("../../services/claude/ClaudeSessionStore.js"),
-      import("../../services/codex/CodexSubagentService.js"),
-      import("../../services/ProjectStore.js"),
-      import("../../services/ScratchStore.js"),
-    ]);
+  const [
+    { helpSessionService },
+    lister,
+    claudeStore,
+    codex,
+    agyStore,
+    { projectStore },
+    { scratchStore },
+  ] = await Promise.all([
+    getHelpSessionService(),
+    import("../../services/helpPastSessions.js"),
+    import("../../services/claude/ClaudeSessionStore.js"),
+    import("../../services/codex/CodexSubagentService.js"),
+    import("../../services/antigravitySummaryStore.js"),
+    import("../../services/ProjectStore.js"),
+    import("../../services/ScratchStore.js"),
+  ]);
   // The path comes from main's own record of the view's workspace, never the
   // renderer: a path it supplied could name another project's history.
   const projectPath =
@@ -604,12 +615,16 @@ async function listPastSessionsFor(
   const paths = {
     claude: helpSessionService.getSessionPathForProject(projectPath, "claude"),
     codex: codexPath === legacyPath ? [codexPath] : [codexPath, legacyPath],
+    antigravity: ASSISTANT_SLOTS.map((slot) =>
+      helpSessionService.getSessionPathForProject(projectPath, "antigravity", slot)
+    ),
   };
   return lister.listHelpPastSessions(paths, {
     claudeProjectsRoot:
       claudeStore.resolvePaneClaudeProjectsRoot() ?? lister.defaultClaudeProjectsRoot(),
     listCodexSessions: (cwd) =>
       codex.listCodexSessionsForCwd(cwd, undefined, HELP_PAST_SESSIONS_LIMIT),
+    readAntigravitySummaries: (terms) => agyStore.readAntigravitySummaries(terms),
   });
 }
 
@@ -723,6 +738,61 @@ export async function handleDiscardConversation(
     slot,
     options?.keepRunningChoice === true ? { keepRunningChoice: true } : undefined
   );
+}
+
+/** What the kept-conversations dialog shows of one stopped lane (#18358). */
+/**
+ * The sender's project's stopped lanes that keep a conversation (#18358), for
+ * the person to look over and let go of. Another project's are never read.
+ */
+export async function handleListKeptConversations(
+  ctx: import("../types.js").IpcContext,
+  projectId: string
+): Promise<import("../../../shared/types/ipc/help.js").KeptConversationRow[]> {
+  if (typeof projectId !== "string" || !projectId || isGlobalAssistantId(projectId)) return [];
+  if (!ctx.projectId || ctx.projectId !== projectId) return [];
+  const { helpSessionService } = await getHelpSessionService();
+  return helpSessionService.listStoppedKeptLanes(projectId);
+}
+
+/**
+ * The person let go of a stopped lane's kept conversation from the panel
+ * (#18358): cleared as closing its tab would, only while the lane still keeps
+ * the conversation the dialog showed them.
+ */
+export async function handleForgetKeptConversation(
+  ctx: import("../types.js").IpcContext,
+  projectId: string,
+  rawSlot: number,
+  expected: { agentId: string; agentSessionId: string; capturedAt: number; revision: number }
+): Promise<
+  { status: "forgotten" } | { status: "refused"; reason: "none" | "running" | "busy" | "changed" }
+> {
+  const refusedNone = { status: "refused", reason: "none" } as const;
+  if (typeof projectId !== "string" || !projectId || isGlobalAssistantId(projectId)) {
+    return refusedNone;
+  }
+  if (!ctx.projectId || ctx.projectId !== projectId) return refusedNone;
+  // A discard names its lane: an omitted one is never read as lane 0.
+  const slot = rawSlot === undefined ? null : resolveSlot(rawSlot);
+  if (
+    slot === null ||
+    typeof expected !== "object" ||
+    expected === null ||
+    typeof expected.agentId !== "string" ||
+    typeof expected.agentSessionId !== "string" ||
+    typeof expected.capturedAt !== "number" ||
+    typeof expected.revision !== "number"
+  ) {
+    return refusedNone;
+  }
+  const { helpSessionService } = await getHelpSessionService();
+  return helpSessionService.forgetKeptLane(projectId, slot, {
+    agentId: expected.agentId,
+    agentSessionId: expected.agentSessionId,
+    capturedAt: expected.capturedAt,
+    revision: expected.revision,
+  });
 }
 
 /** A lane of the sender's own project, or null when it names another or no lane. */
@@ -963,6 +1033,16 @@ export const helpNamespace = defineIpcNamespace({
     discardConversation: op(HELP_METHOD_CHANNELS.discardConversation, handleDiscardConversation, {
       withContext: true,
     }),
+    listKeptConversations: op(
+      HELP_METHOD_CHANNELS.listKeptConversations,
+      handleListKeptConversations,
+      { withContext: true }
+    ),
+    forgetKeptConversation: op(
+      HELP_METHOD_CHANNELS.forgetKeptConversation,
+      handleForgetKeptConversation,
+      { withContext: true }
+    ),
     getKeepRunning: op(HELP_METHOD_CHANNELS.getKeepRunning, handleGetKeepRunning, {
       withContext: true,
     }),
@@ -1088,10 +1168,34 @@ function installDetachedAssistantAdoption(): () => void {
   });
 }
 
+/**
+ * Every view drops its mirror of a kept conversation forgotten on purpose
+ * (#18358), whichever project it shows: the mirror is one store every view
+ * persists into, so any view holding the entry can take it off disk.
+ */
+function installKeptConversationForgottenBroadcast(): () => void {
+  let off: (() => void) | null = null;
+  const cancelWatch = whenHelpSessionServiceLoads((helpSessionService) => {
+    off = helpSessionService.addKeptLaneForgottenListener((projectId, slot, conversation) => {
+      broadcastToRenderer(CHANNELS.HELP_KEPT_CONVERSATION_FORGOTTEN, {
+        projectId,
+        slot,
+        ...conversation,
+      });
+    });
+  });
+  return () => {
+    cancelWatch();
+    off?.();
+  };
+}
+
 export function registerHelpHandlers(): () => void {
   const unregister = helpNamespace.register();
   const offAdoption = installDetachedAssistantAdoption();
+  const offForgotten = installKeptConversationForgottenBroadcast();
   return () => {
+    offForgotten();
     offAdoption();
     unregister();
   };

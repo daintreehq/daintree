@@ -356,9 +356,9 @@ export class HostConnection {
     return () => this.viewerEventListeners.delete(listener);
   }
 
-  start(): void {
+  start(options?: { reconnect?: boolean }): void {
     this.started = true;
-    this.link.start();
+    this.link.start(options);
   }
 
   /**
@@ -400,7 +400,7 @@ export class HostConnection {
     for (const check of [...this.readyWaiters]) check();
   }
 
-  retryNow(options?: { restart?: boolean }): void {
+  retryNow(options?: { restart?: boolean; reconnect?: boolean }): void {
     this.link.retryNow(options);
   }
 
@@ -1437,7 +1437,7 @@ export class RemoteHostManager {
    * not connected. `restart` abandons an attempt already under way: a
    * person's Retry, never a caller that only needs the link.
    */
-  connect(hostId: HostId, options?: { restart?: boolean }): HostConnection {
+  connect(hostId: HostId, options?: { restart?: boolean; reconnect?: boolean }): HostConnection {
     const descriptor = this.options.registry.require(hostId);
     let connection = this.connections.get(hostId);
     if (!connection) {
@@ -1534,7 +1534,7 @@ export class RemoteHostManager {
     this.ensureSweep();
     this.syncNetworkWatch();
     if (connection.isStarted) connection.retryNow(options);
-    else connection.start();
+    else connection.start(options?.reconnect === true ? { reconnect: true } : undefined);
     return connection;
   }
 

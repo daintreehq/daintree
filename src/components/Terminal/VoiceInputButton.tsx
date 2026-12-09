@@ -6,7 +6,11 @@ import { useEffectiveCombo } from "@/hooks";
 import { createTooltipContent } from "@/lib/tooltipShortcut";
 import { prefersReducedMotion } from "@/lib/appThemeViewTransition";
 import { VOICE_ORBIT_MIN_OPACITY } from "@/utils/terminalTheme";
-import { useVoiceRecordingStore, type CanopyReplyRow } from "@/store/voiceRecordingStore";
+import {
+  useVoiceRecordingStore,
+  type CanopyReplyRow,
+  type VoiceRecordingTarget,
+} from "@/store/voiceRecordingStore";
 import { withVoiceRecordingService } from "@/services/voiceRecordingRuntime";
 import type { VoiceInputError } from "@shared/types";
 import {
@@ -72,8 +76,8 @@ interface VoiceInputButtonProps {
   projectName?: string;
   worktreeId?: string;
   worktreeLabel?: string;
-  /** A Canopy reply's: see `VoiceRecordingTarget`. */
-  surface?: "canopy-reply";
+  /** An isolated composer's: see `VoiceRecordingTarget`. */
+  surface?: VoiceRecordingTarget["surface"];
   terminalId?: string;
   otherHostId?: string;
   canopyRow?: CanopyReplyRow;

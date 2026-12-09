@@ -761,6 +761,12 @@ export class DecisionsService {
     return this.state === "off" ? null : this.panes.get(terminalId);
   }
 
+  /** Whether a pane's question is still listed open (#18343); undefined while off or before its rows are read. */
+  questionListedOpen(terminalId: string, questionId: string): boolean | undefined {
+    if (this.disposed || this.state === "off") return undefined;
+    return this.panes.listsOpen(terminalId, questionId);
+  }
+
   /**
    * A person withdrawing one of a pane's questions from the view of the
    * project it belongs to (#17099), on the route agents ask on; not running

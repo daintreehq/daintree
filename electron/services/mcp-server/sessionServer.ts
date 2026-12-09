@@ -47,6 +47,7 @@ import {
   MCP_SERVER_INSTRUCTIONS,
   TIER_NOT_PERMITTED_CODE,
   CONFIRMATION_REQUIRED_CODE,
+  CONFIRMATION_TIMEOUT_CODE,
   USER_REJECTED_CODE,
   EXECUTION_ERROR_CODE,
   SESSION_GONE,
@@ -92,7 +93,11 @@ import { ACTIONS_LIST_WALK_LIMIT } from "../../../shared/config/mcpIntrospection
 import { buildToolCallResult } from "./toolCallResult.js";
 import { buildImageToolCallResult, isImageResultTool } from "./imageToolResult.js";
 import { buildSurfaceManifest, MCP_SURFACE_TOOL_ID } from "./surfaceManifest.js";
-import { viewlessStatusArgsAreAnswerable } from "./terminalStatus.js";
+import {
+  viewlessStatusArgsAreAnswerable,
+  refitStatusAnswer,
+  withSignalReceivers,
+} from "./terminalStatus.js";
 import { viewlessActionDanger } from "../viewless/viewlessActionCatalog.js";
 import {
   AGENT_LAUNCH_IN_NEW_WORKTREE_TOOL,
@@ -134,6 +139,7 @@ import type { WorktreeGitObservation } from "./worktreeRetirementGit.js";
 import { WorktreeRetireOwnedArgsSchema } from "../../../shared/types/worktreeRetirement.js";
 import { LAST_MESSAGE_TEXT_MAX_BYTES } from "../../../shared/types/agentLastMessage.js";
 import type { OwnedResourceRecord } from "./resourceOwnership.js";
+import { admitKeptWorktree } from "./assistantPaneCreations.js";
 import type { TerminalAdoptionRecord } from "./terminalAdoption.js";
 import { isCreationOf } from "./workerCreationHistory.js";
 import {
@@ -163,9 +169,11 @@ import {
   AGENT_READ_QUOTA_TOOL,
   ASSISTANT_CONTROL_TOOL_IDS,
   ASSISTANT_LIST_TOOL,
+  ASSISTANT_FORGET_TOOL,
   ASSISTANT_RESUME_TOOL,
   ASSISTANT_START_TOOL,
   ASSISTANT_TARGET_REFUSALS,
+  AssistantForgetArgsSchema,
   AssistantResumeArgsSchema,
   AssistantStartArgsSchema,
   RunGenerationArgSchema,
@@ -215,7 +223,7 @@ import {
 } from "./sessionToolDiscovery.js";
 import { registerResourceHandlers } from "./sessionResources.js";
 import { registerPromptHandlers } from "./sessionPrompts.js";
-import { SESSION_GONE_MESSAGE, bindingGoneCode } from "./sessionRouteErrors.js";
+import { SESSION_GONE_MESSAGE, bindingGoneCode, sessionGoneError } from "./sessionRouteErrors.js";
 
 export type {
   OwnedMainExecutors,
@@ -468,7 +476,7 @@ function globalPeerSendRefusal(
   return {
     code: ASSISTANT_TARGET_REFUSALS.globalSendOnly,
     message:
-      "A send to the other global session takes no `notify`, `waitForReply`, `handback` or `whenBusy`: it answers with a send of its own. Nothing was sent.",
+      "A send to another global session takes no `notify`, `waitForReply`, `handback` or `whenBusy`: it answers with a send of its own. Nothing was sent.",
   };
 }
 
@@ -497,6 +505,21 @@ const AGENT_NAMING_LAUNCH_TOOLS: ReadonlySet<string> = new Set([
   AGENT_LAUNCH_IN_NEW_WORKTREE_TOOL,
   "workflow.startWorkOnIssue",
 ]);
+
+/**
+ * Caller-named ids an `agent.launch` is dispatching under, across every
+ * session (#18314). Two launches under one id at once would both pass the
+ * in-use check before either pane is tracked, and the one whose spawn is
+ * refused would be recorded as owning the other's pane, past a restart too.
+ */
+const launchingRequestedIds = new Set<string>();
+
+/**
+ * How long a caller-named id stays held after its launch's dispatch failed
+ * without an answer (#18314): a bridge deadline doesn't stop the renderer,
+ * whose launch may still spawn under the id until Main tracks it.
+ */
+const UNANSWERED_LAUNCH_ID_HOLD_MS = 60_000;
 
 function isForceDelete(args: unknown): boolean {
   if (typeof args !== "object" || args === null || Array.isArray(args)) return false;
@@ -852,6 +875,12 @@ function auditCodeForAssistantRefusal(
     case ASSISTANT_TARGET_REFUSALS.notFound:
     case WORKER_STEER_REFUSALS.notFound:
       return "NOT_FOUND";
+    case CONFIRMATION_REQUIRED_CODE:
+      return "CONFIRMATION_REQUIRED";
+    case USER_REJECTED_CODE:
+      return "USER_REJECTED";
+    case CONFIRMATION_TIMEOUT_CODE:
+      return "CONFIRMATION_TIMEOUT";
     default:
       return "RESTRICTED";
   }
@@ -900,6 +929,7 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
     notifyDisplayImage,
     workspaceBinding,
     terminalNotify,
+    signalReceiverOf,
     workerSteerQueue,
     hostControl,
     assistantControl,
@@ -907,6 +937,7 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
     resolveOwnPane,
     requestApproval,
     requestCloseApproval,
+    requestAssistantApproval,
     readTerminalCloseContext,
     readClosedPanelProcess,
     waitForClosedPanelExits,
@@ -984,9 +1015,6 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
   ): Promise<CallToolResult> => {
     const actionId = request.params.name;
     const { args, requestKey } = parseToolArguments(request.params.arguments);
-    // Read before main writes a short id of its own into a launch that named
-    // none: a pane the caller named is never kept past a restart (#16845).
-    const callerNamedId = readStringArg(args, "requestedId") !== undefined;
     // A relayed call's callId from its Shell (#13493), on every record of it and of its items.
     const relayMeta = request.params._meta?.[RELAY_CALL_ID_META_KEY];
     const relayCallId =
@@ -1314,20 +1342,26 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
     // completes after the transport dropped still lands with the principal the
     // call was authorized under, where the pane's next session finds it.
     const ownershipOwner = sessionStore.resourceOwnership.ownerOf(sessionId);
-    // A status read naming a prompt held for a worker (#16187): only main
-    // holds it, so main adds its record to whatever answers the rest.
-    const queuedSendToken =
-      actionId === TERMINAL_GET_STATUS_TOOL ? readStringArg(args, "queuedSendToken") : undefined;
-    const withQueuedSend = (result: unknown): unknown =>
-      queuedSendToken === undefined ||
-      typeof result !== "object" ||
-      result === null ||
-      Array.isArray(result)
-        ? result
-        : {
-            ...result,
-            queuedSend: workerSteerQueue?.status(ownershipOwner, queuedSendToken) ?? null,
-          };
+    // A status read naming a prompt held for a worker (#16187), and who hears
+    // each worker unasked (#18343): only main holds either, so main adds them
+    // to whatever answers the rest.
+    const statusRead = actionId === TERMINAL_GET_STATUS_TOOL;
+    const queuedSendToken = statusRead ? readStringArg(args, "queuedSendToken") : undefined;
+    const withQueuedSend = (result: unknown): unknown => {
+      if (!statusRead || typeof result !== "object" || result === null || Array.isArray(result)) {
+        return result;
+      }
+      const answer = result as Record<string, unknown>;
+      const read = withSignalReceivers(answer, signalReceiverOf);
+      const told =
+        queuedSendToken === undefined
+          ? read
+          : {
+              ...read,
+              queuedSend: workerSteerQueue?.status(ownershipOwner, queuedSendToken) ?? null,
+            };
+      return told === answer ? answer : refitStatusAnswer(told);
+    };
     // An api-key client (#12987): no bearer bound it, so its records are held
     // by the session and die with it. Asked of the owner, not the origin — a
     // pane's session has an `external` origin too.
@@ -1414,6 +1448,8 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
     // A restart's hold on the pane's own notice for its target (#14369), ended
     // by the dispatch's outcome or, on any other way out, released unchanged.
     let settleRestartHold: ((replaced: boolean) => void) | undefined;
+    // A caller-named launch's hold on its id while it dispatches (#18314).
+    let releaseRequestedId: (() => void) | undefined;
 
     // Set once the ownership gate inside the IIFE has cleared, and read by the
     // delegated dispatch and the post-cleanup release. Undefined for every
@@ -1774,7 +1810,7 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
     const askedAt = Date.now();
     const recordDispatchOwnership = (envelope: DispatchEnvelope): void =>
       recordOwnershipFromDispatch(
-        { sessionId, actionId, sessionStore, ownershipOwner, args, askedAt, callerNamedId },
+        { sessionId, actionId, sessionStore, ownershipOwner, args, askedAt },
         { ownedResource, ownedResourceId, ownedResourceRecord },
         envelope
       );
@@ -2210,8 +2246,8 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
             return buildToolError(refusal);
           }
         }
-        // A global session's own send reaches the other global session and
-        // nothing else (#18280): no worker, shell or project, whatever id it
+        // A global session's own send reaches another global session and
+        // nothing else (#18280, #18322): no worker, shell or project, whatever id it
         // names, and with nothing that arms a notice or quotes that screen.
         if (isGlobalSession() && ASSISTANT_SEND_TOOLS.has(actionId)) {
           const named = namedTerminalIds(args);
@@ -2224,7 +2260,7 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
               ? {
                   code: ASSISTANT_TARGET_REFUSALS.notFound,
                   message:
-                    "A global session sends only to the other global session, by the `terminalId` and `generation` in `assistant.list`'s `global`. Nothing was sent.",
+                    "A global session sends only to another global session, by a `terminalId` and `generation` in `assistant.list`'s `assistants`. Nothing was sent.",
                 }
               : globalPeerSendRefusal(callArgs);
           if (refusal !== null) {
@@ -2376,7 +2412,19 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
           // by the tools that declare it enough (#12490). The cleanup tools
           // never reach it, so an adopted terminal cannot be closed through
           // one.
-          const createdRecord = ownedRecordFor(ownedResource.resourceKind, resourceId);
+          // A worktree's record is settled against what is at the path now,
+          // and one a restart kept is given back to the conversation that
+          // created it (#18318). Only worktree calls await here, so every
+          // other call keeps its tick ordering.
+          const worktreeConfirmed =
+            ownedResource.resourceKind !== "worktree" ||
+            (await admitKeptWorktree(
+              sessionStore.resourceOwnership.conversationHeldBy(ownershipOwner),
+              resourceId
+            ));
+          const createdRecord = worktreeConfirmed
+            ? ownedRecordFor(ownedResource.resourceKind, resourceId)
+            : undefined;
           const inPinnedView =
             readsByPinnedView &&
             createdRecord === undefined &&
@@ -2686,7 +2734,10 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
             actionId === AGENT_LAUNCH_TOOL || actionId === AGENT_LAUNCH_IN_NEW_WORKTREE_TOOL
               ? readStringArg(args, "requestedId")
               : undefined;
-          if (requestedId !== undefined && deps.isTerminalIdInUse(requestedId)) {
+          if (
+            requestedId !== undefined &&
+            (deps.isTerminalIdInUse(requestedId) || launchingRequestedIds.has(requestedId))
+          ) {
             const message =
               `A terminal with id '${requestedId}' already exists, so '${actionId}' will not ` +
               `launch under it. Omit the requested id, or choose one no terminal is using.`;
@@ -2695,6 +2746,11 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
               value: { ok: false, error: { code: "VALIDATION_ERROR", message } },
             };
             return buildToolError({ code: "VALIDATION_ERROR", message });
+          }
+          // The composite's own launch runs through here again and holds the id.
+          if (requestedId !== undefined && actionId === AGENT_LAUNCH_TOOL) {
+            launchingRequestedIds.add(requestedId);
+            releaseRequestedId = () => launchingRequestedIds.delete(requestedId);
           }
         }
 
@@ -3499,7 +3555,9 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
         // change this process makes itself, so a relayed one answers to the
         // drive rule as a check does.
         if (ASSISTANT_CONTROL_TOOL_IDS.has(actionId)) {
-          emitToolCallStarted(false, false);
+          // A forget waits on the person's confirm (#18358) unless they skip them.
+          const asksPerson = actionId === ASSISTANT_FORGET_TOOL && !confirmationsSkipped;
+          emitToolCallStarted(asksPerson, asksPerson);
           const refuseAssistant = (code: string, message: string) => {
             outcome = {
               kind: "result",
@@ -3536,6 +3594,74 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
               const resumeRefusal = assistantWriteRefusal(assistantCaller.projectId);
               if (resumeRefusal) return refuseAssistant(resumeRefusal.code, resumeRefusal.message);
               result = await assistantControl.resume(assistantCaller, parsed.data);
+            } else if (actionId === ASSISTANT_FORGET_TOOL) {
+              const parsed = AssistantForgetArgsSchema.safeParse(args ?? {});
+              if (!parsed.success) {
+                return refuseAssistant(
+                  "VALIDATION_ERROR",
+                  "The arguments don't match this tool's schema."
+                );
+              }
+              // Answers to the drive rule as the dialog's own discard does: a
+              // window that no longer drives its project lets go of nothing there.
+              const forgetRefusal =
+                assistantWriteRefusal(assistantCaller.projectId) ??
+                (deps.relay === undefined
+                  ? (deps.refuseViewWrite?.(assistantCaller.projectId) ?? null)
+                  : null);
+              if (forgetRefusal) return refuseAssistant(forgetRefusal.code, forgetRefusal.message);
+              // Read before asking, so the person agrees to letting go of this
+              // conversation, and only this one is forgotten (#18358).
+              const { kept, preview } = assistantControl.keptSlotToForget(
+                assistantCaller,
+                parsed.data
+              );
+              if (!confirmationsSkipped) {
+                if (requestAssistantApproval === undefined) {
+                  return refuseAssistant(
+                    CONFIRMATION_REQUIRED_CODE,
+                    "Forgetting a kept conversation needs the person's approval, and this session has no way to ask. Nothing was forgotten."
+                  );
+                }
+                let approval: DispatchEnvelope;
+                try {
+                  approval = await requestAssistantApproval(actionId, parsed.data, preview);
+                } catch (err) {
+                  return refuseAssistant(
+                    CONFIRMATION_REQUIRED_CODE,
+                    `${formatErrorMessage(err, "No Daintree window could ask the person")} Nothing was forgotten.`
+                  );
+                }
+                confirmationDecision = approval.confirmationDecision;
+                if (
+                  approval.confirmationDecision === "timeout" ||
+                  (approval.result.ok === false &&
+                    approval.result.error.code === CONFIRMATION_TIMEOUT_CODE)
+                ) {
+                  return refuseAssistant(
+                    CONFIRMATION_TIMEOUT_CODE,
+                    `Nobody answered the question about forgetting slot ${parsed.data.slot}'s conversation in time. Nothing was forgotten.`
+                  );
+                }
+                if (approval.confirmationDecision === undefined) {
+                  // The view never put the question to the person.
+                  return refuseAssistant(
+                    CONFIRMATION_REQUIRED_CODE,
+                    "No Daintree window could ask the person. Nothing was forgotten."
+                  );
+                }
+                if (approval.confirmationDecision !== "approved") {
+                  return refuseAssistant(
+                    USER_REJECTED_CODE,
+                    `The person did not approve forgetting slot ${parsed.data.slot}'s conversation. Nothing was forgotten.`
+                  );
+                }
+                if (sessionStore.getTier(sessionId) === null) throw sessionGoneError();
+              } else {
+                // Recorded as the generic path records it: ran unasked by the person's choice.
+                dispatchAuthorization = "skip-preference";
+              }
+              result = await assistantControl.forget(assistantCaller, parsed.data, kept);
             } else {
               const readQuota = deps.readCodexQuota;
               if (readQuota === undefined) {
@@ -4392,8 +4518,16 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
             },
             recheck: async () => {
               // The record the call was admitted on, by identity: a worktree
-              // deleted and recreated at the path since is another worktree.
-              if (ownedRecordFor("worktree", retiring.worktreeId) !== ownedResourceRecord) {
+              // deleted and recreated at the path since is another worktree,
+              // whether this ledger recorded it or the path says so (#18318).
+              const confirmed = await admitKeptWorktree(
+                sessionStore.resourceOwnership.conversationHeldBy(ownershipOwner),
+                retiring.worktreeId
+              );
+              if (
+                !confirmed ||
+                ownedRecordFor("worktree", retiring.worktreeId) !== ownedResourceRecord
+              ) {
                 return {
                   code: RESOURCE_NOT_OWNED_CODE,
                   message: `Worktree '${retiring.worktreeId}' is no longer this session's to delete.`,
@@ -4833,10 +4967,7 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
               dispatchedWorkspace
             );
           }
-          const answered =
-            queuedSendToken !== undefined
-              ? withQueuedSend(outcome.value.result)
-              : outcome.value.result;
+          const answered = withQueuedSend(outcome.value.result);
           if (answered !== outcome.value.result) {
             outcome = { kind: "result", value: { ok: true, result: answered } };
           }
@@ -4866,6 +4997,15 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
         pendingNotify = undefined;
         settleRestartHold?.(false);
         settleRestartHold = undefined;
+        if (releaseRequestedId !== undefined) {
+          const release = releaseRequestedId;
+          releaseRequestedId = undefined;
+          if (outcome?.kind === "throw") {
+            setTimeout(release, UNANSWERED_LAUNCH_ID_HOLD_MS).unref?.();
+          } else {
+            release();
+          }
+        }
         settleCall({ appendAuditRecord, notifyToolCallSettled }, facts, {
           outcome,
           confirmationDecision,

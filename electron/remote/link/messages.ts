@@ -114,6 +114,12 @@ export interface HelloMessage {
    * message into them. Absent from older Shells, which get whole frames.
    */
   messageFragments?: boolean;
+  /**
+   * A person on this Shell asked to reconnect after the host disconnected it.
+   * Only ever sent true: a host that disconnected this launch admits it again
+   * on this word alone, never on an automatic retry.
+   */
+  reconnect?: true;
 }
 
 export interface WelcomeMessage {
@@ -204,6 +210,13 @@ export interface EndpointCloseMessage {
 export interface GoodbyeMessage {
   reason: string;
 }
+
+/**
+ * The GOODBYE reason a host gives a Shell it disconnected on purpose, on the
+ * live link and again on any HELLO that doesn't ask to reconnect. A Shell
+ * that knows it stops retrying; an older one keeps being turned away.
+ */
+export const HOST_DISCONNECTED_REASON = "disconnected by host";
 
 export interface InvokeMessage {
   requestId: number;

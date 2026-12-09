@@ -1109,6 +1109,163 @@ describe("RemoteHostsClient", () => {
         expect(client.getPendingSwitch(ctxFor(5, 1))).toBeNull();
         expect((error as AppError).details).toBeUndefined();
       });
+
+      it("says when the host disconnected this machine, and a Reconnect asks to be let back in", async () => {
+        manager.readiness = "stopped-retrying";
+        const link = manager.connect("studio-01");
+        link.linkState = {
+          status: "unreachable",
+          detail: null,
+          stoppedRetrying: true,
+          blocker: { kind: "host-disconnected" },
+        } as typeof link.linkState;
+        manager.connect.mockClear();
+        await client
+          .switchWindowHost(ctxFor(5, 1), {
+            hostId: "studio-01",
+            newWindow: false,
+            projectId: "proj-1",
+          })
+          .catch(() => {});
+        expect(client.getPendingSwitch(ctxFor(5, 1))?.failure).toEqual({
+          code: "HOST_CONNECTION_UNUSABLE",
+          message: "studio-01 disconnected this machine. Reconnect to it to use it again.",
+          phase: "connecting",
+          reconnect: true,
+        });
+        // An ordinary switch never asks the host to let this machine back in.
+        expect(manager.connect).toHaveBeenCalledWith("studio-01");
+        expect(manager.connect.mock.calls.every((call) => call.length === 1)).toBe(true);
+
+        manager.readiness = "ready";
+        link.linkState = { status: "connected" } as typeof link.linkState;
+        await expect(
+          client.switchWindowHost(ctxFor(5, 1), {
+            hostId: "studio-01",
+            newWindow: false,
+            projectId: "proj-1",
+            reconnect: true,
+          })
+        ).resolves.toMatchObject({ outcome: "switched", projectId: "proj-1" });
+        expect(manager.connect).toHaveBeenLastCalledWith("studio-01", { reconnect: true });
+        expect(client.getPendingSwitch(ctxFor(5, 1))).toBeNull();
+      });
+
+      it("keeps other unusable connections' failures as they were", async () => {
+        manager.readiness = "stopped-retrying";
+        const link = manager.connect("studio-01");
+        link.linkState = {
+          status: "unreachable",
+          detail: null,
+          stoppedRetrying: true,
+          blocker: { kind: "wsl-distro-missing", distro: "Ubuntu-24.04" },
+        } as typeof link.linkState;
+        await client
+          .switchWindowHost(ctxFor(5, 1), { hostId: "studio-01", newWindow: false })
+          .catch(() => {});
+        const failure = client.getPendingSwitch(ctxFor(5, 1))?.failure;
+        expect(failure?.code).toBe("HOST_CONNECTION_UNUSABLE");
+        expect(failure).not.toHaveProperty("reconnect");
+      });
+
+      it("says a reconnect the host refused, heard before the wait ran out, and offers it again", async () => {
+        await client.disconnect({ hostId: "studio-01" });
+        expect(client.isDisconnectedByPerson("studio-01")).toBe(true);
+        const link = manager.connect("studio-01");
+        link.whenReady.mockImplementationOnce(async () => {
+          manager.emit("studio-01", {
+            status: "unreachable",
+            lastSeenAt: 1,
+            detail: "Host refused the connection: busy",
+            answered: true,
+          });
+          // Dialling again by the time the wait runs out.
+          manager.emit("studio-01", { status: "connecting", attempt: 2 });
+          return "timeout";
+        });
+        await client
+          .switchWindowHost(ctxFor(5, 1), {
+            hostId: "studio-01",
+            newWindow: false,
+            projectId: "proj-1",
+            reconnect: true,
+          })
+          .catch(() => {});
+        expect(client.getPendingSwitch(ctxFor(5, 1))?.failure).toEqual({
+          code: "HOST_DISCONNECTED",
+          message: "Couldn't reconnect to studio-01. Host refused the connection: busy.",
+          phase: "connecting",
+          reconnect: true,
+        });
+
+        link.whenReady.mockResolvedValueOnce("timeout");
+        await client
+          .switchWindowHost(ctxFor(5, 1), {
+            hostId: "studio-01",
+            newWindow: false,
+            projectId: "proj-1",
+            reconnect: true,
+          })
+          .catch(() => {});
+        expect(client.getPendingSwitch(ctxFor(5, 1))?.failure).toMatchObject({
+          message:
+            "studio-01 didn't answer the reconnect in time. Check that it is on, then reconnect again.",
+          reconnect: true,
+        });
+
+        // A reconnect whose link was stopped here heard no answer from the host.
+        link.whenReady.mockResolvedValueOnce("stopped");
+        await client
+          .switchWindowHost(ctxFor(5, 1), {
+            hostId: "studio-01",
+            newWindow: false,
+            projectId: "proj-1",
+            reconnect: true,
+          })
+          .catch(() => {});
+        expect(client.getPendingSwitch(ctxFor(5, 1))?.failure).not.toHaveProperty("reconnect");
+
+        // An ordinary switch that times out still reads as it did, with a Retry.
+        link.whenReady.mockResolvedValueOnce("timeout");
+        await client
+          .switchWindowHost(ctxFor(5, 1), { hostId: "studio-01", newWindow: false })
+          .catch(() => {});
+        expect(client.getPendingSwitch(ctxFor(5, 1))?.failure).not.toHaveProperty("reconnect");
+
+        // The reconnect took back this machine's own Disconnect. The fake reads any
+        // live connection as connected, so drop it to read the mark alone.
+        await manager.disconnect("studio-01");
+        expect(client.isDisconnectedByPerson("studio-01")).toBe(false);
+      });
+
+      it("tells a caller whose failure isn't on the screen that a reconnect is the way back", async () => {
+        manager.readiness = "stopped-retrying";
+        const link = manager.connect("studio-01");
+        link.linkState = {
+          status: "unreachable",
+          detail: null,
+          stoppedRetrying: true,
+          blocker: { kind: "host-disconnected" },
+        } as typeof link.linkState;
+        const error = await client
+          .switchWindowHost(ctxFor(5, 1), { hostId: "studio-01", newWindow: true, projectId: "p" })
+          .catch((e: unknown) => e);
+        expect(error).toMatchObject({
+          code: "HOST_CONNECTION_UNUSABLE",
+          userMessage: "studio-01 disconnected this machine. Reconnect to it to use it again.",
+          details: { code: "HOST_RECONNECT_NEEDED" },
+        });
+        link.linkState = {
+          status: "unreachable",
+          detail: null,
+          stoppedRetrying: true,
+          blocker: { kind: "wsl-distro-missing", distro: "Ubuntu" },
+        } as typeof link.linkState;
+        const other = await client
+          .switchWindowHost(ctxFor(5, 1), { hostId: "studio-01", newWindow: true, projectId: "p" })
+          .catch((e: unknown) => e);
+        expect((other as AppError).details).toBeUndefined();
+      });
     });
 
     it("says Daintree is being started on the host while it is", async () => {
@@ -3612,7 +3769,10 @@ describe("RemoteHostsClient", () => {
   // link, it would keep cutting a slow host off before it could answer.
   it("starts a link over only when a person asks to, never for a caller waiting on it", async () => {
     client.connect({ hostId: "studio-01", restart: true });
-    expect(manager.connect).toHaveBeenLastCalledWith("studio-01", { restart: true });
+    expect(manager.connect).toHaveBeenLastCalledWith("studio-01", {
+      restart: true,
+      reconnect: false,
+    });
     // A person's Retry, and only that, has what was last found there looked at again,
     // before the dial that would go by it.
     expect(onRetry).toHaveBeenCalledExactlyOnceWith("studio-01");
@@ -3620,10 +3780,19 @@ describe("RemoteHostsClient", () => {
       manager.connect.mock.invocationCallOrder.at(-1)!
     );
     client.connect({ hostId: "studio-01" });
-    expect(manager.connect).toHaveBeenLastCalledWith("studio-01", { restart: false });
+    expect(manager.connect).toHaveBeenLastCalledWith("studio-01", {
+      restart: false,
+      reconnect: false,
+    });
     await client.connectAndWait("studio-01", 1_000);
     expect(manager.connect).toHaveBeenLastCalledWith("studio-01");
     expect(onRetry).toHaveBeenCalledTimes(1);
+    // Back in after a host's Disconnect only when a person asks for that too.
+    client.connect({ hostId: "studio-01", restart: true, reconnect: true });
+    expect(manager.connect).toHaveBeenLastCalledWith("studio-01", {
+      restart: true,
+      reconnect: true,
+    });
   });
 
   it("fills each host's summary from the last frame host metrics holds", () => {

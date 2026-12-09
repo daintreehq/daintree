@@ -171,7 +171,7 @@ export type HostLinkResumeRefusal = "session-unknown" | "secret-mismatch" | "cli
 
 /** What a host told a Shell it turned away at the handshake. */
 export type HostLinkRefusalReason =
-  "unauthorized" | "version-mismatch" | "protocol" | "busy" | "shutting-down";
+  "unauthorized" | "version-mismatch" | "protocol" | "busy" | "shutting-down" | "disconnected";
 
 /** Why a host ended a session for good: nothing can resume it after this. */
 export type HostLinkEndCause =
@@ -180,7 +180,8 @@ export type HostLinkEndCause =
   | "grace-expired"
   | "session-cap"
   | "session-replaced"
-  | "host-shutdown";
+  | "host-shutdown"
+  | "host-disconnected";
 
 interface HostLinkEventBase {
   /** By the host's clock. */

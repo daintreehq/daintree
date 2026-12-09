@@ -9,9 +9,16 @@ import type {
 const { liveWebContents } = vi.hoisted(() => ({
   liveWebContents: new Map<number, unknown>(),
 }));
-const { broadcastToRenderer, broadcastToProjectRenderers, logWarn, logInfo } = vi.hoisted(() => ({
+const {
+  broadcastToRenderer,
+  broadcastToProjectRenderers,
+  broadcastToLocalRenderersExcept,
+  logWarn,
+  logInfo,
+} = vi.hoisted(() => ({
   broadcastToRenderer: vi.fn(),
   broadcastToProjectRenderers: vi.fn(),
+  broadcastToLocalRenderersExcept: vi.fn(),
   logWarn: vi.fn(),
   logInfo: vi.fn(),
 }));
@@ -42,12 +49,18 @@ vi.mock("electron", () => ({
   webContents: { fromId: (id: number) => liveWebContents.get(id) ?? null },
 }));
 // Only the two plain fan-outs are doubled; terminal:data keeps the real
-// project-scoped routing over the real view registry.
-vi.mock("../../../utils.js", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("../../../utils.js")>()),
-  broadcastToRenderer,
-  broadcastToProjectRenderers,
-}));
+// project-scoped routing over the real view registry, and the local fan-out is
+// watched but still runs.
+vi.mock("../../../utils.js", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../../../utils.js")>();
+  broadcastToLocalRenderersExcept.mockImplementation(actual.broadcastToLocalRenderersExcept);
+  return {
+    ...actual,
+    broadcastToRenderer,
+    broadcastToProjectRenderers,
+    broadcastToLocalRenderersExcept,
+  };
+});
 vi.mock("../../../../utils/logger.js", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../../../utils/logger.js")>()),
   logWarn,
@@ -263,6 +276,23 @@ describe("terminal event handlers — terminal:data routing (#12514)", () => {
       expect(dataSends(cachedA)).toHaveLength(0);
       expect(dataSends(activeB)).toHaveLength(0);
       expect(dataSends(cachedB)).toHaveLength(0);
+    });
+
+    it("tells the recovered view the host answers the batch's queries (#18367)", () => {
+      ptyClient.emit(
+        "data",
+        "term-a",
+        "recovered",
+        { portRecoveryWebContentsId: activeA.id, hostAnswers: true },
+        42
+      );
+      ptyClient.emit("data", "term-a", "copy", { hostAnswers: true }, 50);
+
+      expect(dataSends(activeA)).toEqual([
+        [CHANNELS.TERMINAL_DATA, "term-a", "recovered", 42, "host"],
+        [CHANNELS.TERMINAL_DATA, "term-a", "copy", 50, "host"],
+      ]);
+      expect(dataSends(cachedA)).toEqual([[CHANNELS.TERMINAL_DATA, "term-a", "copy", 50, "host"]]);
     });
 
     it("drops a recovery batch whose view is already gone (#12557)", () => {
@@ -1131,6 +1161,78 @@ describe("terminal event handlers — submit-status forwarding (#11875)", () => 
 
     expect(submitEnvelopes()).toHaveLength(0);
     expect(ptyClient.listenerCount("submit-status")).toBe(0);
+  });
+});
+
+describe("terminal event handlers — host-observed titles (#18369)", () => {
+  let ptyClient: EventEmitter & { getTerminalProjectId: ReturnType<typeof vi.fn> };
+  let dispose: () => void;
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    ptyClient = Object.assign(new EventEmitter(), {
+      getTerminalProjectId: vi.fn((id: string) => `project-for-${id}`),
+      isUnplacedTerminal: vi.fn(() => false),
+    });
+    dispose = registerTerminalEventHandlers({
+      ptyClient,
+    } as unknown as HandlerDependencies);
+  });
+
+  afterEach(() => {
+    dispose();
+  });
+
+  function titleEnvelopes() {
+    return broadcastToProjectRenderers.mock.calls.filter(
+      (call) => call[1] === CHANNELS.EVENTS_PUSH && call[2]?.name === "terminal:observed-title"
+    );
+  }
+
+  it("labels the owning project's panes and tells Decisions the record changed", () => {
+    const busEmit = vi.spyOn(events, "emit");
+
+    ptyClient.emit("observed-title", "t1", "  Fix the login flow  ");
+
+    expect(titleEnvelopes()).toEqual([
+      [
+        "project-for-t1",
+        CHANNELS.EVENTS_PUSH,
+        { name: "terminal:observed-title", payload: { id: "t1", title: "Fix the login flow" } },
+      ],
+    ]);
+    expect(busEmit).toHaveBeenCalledWith("terminal:observed-title-changed", {
+      id: "t1",
+      timestamp: expect.any(Number),
+    });
+    busEmit.mockRestore();
+  });
+
+  it("drops a title with nothing in it", () => {
+    const busEmit = vi.spyOn(events, "emit");
+    ptyClient.emit("observed-title", "t1", "   ");
+    expect(titleEnvelopes()).toHaveLength(0);
+    expect(busEmit).not.toHaveBeenCalledWith("terminal:observed-title-changed", expect.anything());
+    busEmit.mockRestore();
+  });
+
+  it("keeps a title whose terminal has no project on this machine's views", () => {
+    ptyClient.getTerminalProjectId.mockReturnValue(null);
+
+    ptyClient.emit("observed-title", "gone", "Fix the login flow");
+
+    expect(titleEnvelopes()).toHaveLength(0);
+    expect(broadcastToLocalRenderersExcept).toHaveBeenCalledWith(null, CHANNELS.EVENTS_PUSH, {
+      name: "terminal:observed-title",
+      payload: { id: "gone", title: "Fix the login flow" },
+    });
+  });
+
+  it("stops forwarding once the handlers are disposed", () => {
+    dispose();
+    ptyClient.emit("observed-title", "t1", "late");
+    expect(titleEnvelopes()).toHaveLength(0);
+    expect(ptyClient.listenerCount("observed-title")).toBe(0);
   });
 });
 

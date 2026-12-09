@@ -51,8 +51,19 @@ export interface AgentExternalLink {
 export interface AgentInputSuggestionConfig {
   /** The CLI as a plain-text read's mark names it: `[suggested by Claude Code: …]`. */
   label: string;
-  /** `dim`: the suggestion is SGR 2, its first cell inverse when the CLI paints its own cursor. */
-  style: "dim";
+  /**
+   * `dim`: the suggestion is SGR 2, its first cell inverse when the CLI paints
+   * its own cursor. `bright-black`: the CLI draws no suggestion, only fixed
+   * placeholders in SGR 90, so text in that colour is a placeholder (`empty`)
+   * when it is the whole box and matches one, and typed text otherwise.
+   */
+  style: "dim" | "bright-black";
+  /**
+   * The palette colour (0-255) the live box draws its prompt glyph in. A row
+   * whose glyph is drawn in any other colour is never the box: an echo of a
+   * sent message that its CLI draws under a rule of its own, for one.
+   */
+  promptGlyphColor?: number;
   /** The box's first row as plain text: its prompt glyph and the gap after it. */
   promptRowPattern: string;
   /**
@@ -119,7 +130,10 @@ export interface AgentDetectionConfig {
    * The key-hint row a CLI draws under a select dialog whose options carry no
    * numbers (#16209). Matched against the last row of a screen whose bottom
    * block also holds a highlighted option, it reads the wait as a choice
-   * rather than an empty prompt, whatever the dialog asks. Case-insensitive.
+   * rather than an empty prompt, whatever the dialog asks. It also vouches
+   * for a numbered list highlighted with a bare `>` (#18324), with blank rows
+   * allowed above it and, under it, one status row naming a key and what it
+   * does. Case-insensitive.
    */
   choiceDialogFooterPatterns?: string[];
 
@@ -225,6 +239,20 @@ export interface AgentAuthCheck {
   configHomePaths?: string[];
   /** Environment variable(s) that indicate auth when present */
   envVar?: string | string[];
+  /**
+   * Environment variables that indicate auth only under a condition, for a CLI
+   * that ignores the variable otherwise. Each entry is its own signal: the
+   * variable must be non-empty, equal one of `values` when given, and, when
+   * `json` is given, that file (relative to os.homedir(), strict JSON, read
+   * and never written) must hold `key` at its top level with exactly `equals`.
+   */
+  envChecks?: readonly AgentAuthEnvCheck[];
+}
+
+export interface AgentAuthEnvCheck {
+  envVar: string;
+  values?: readonly string[];
+  json?: { path: string; key: string; equals: string };
 }
 
 /**
@@ -428,6 +456,14 @@ export interface AgentGatedKeyEscalation {
    * dismissed a modal without redrawing the footer, still gets its hint read.
    */
   perPressTimeoutMs: number;
+  /**
+   * How long to wait after a gate opens before the next press. For a TUI that
+   * prints its acknowledgement before it is ready for another key: agy draws
+   * its interrupt notice while still cancelling the turn, and a press landing
+   * in that gap is dropped without a word. A quit seen during the wait still
+   * stops the press. Counts against the same teardown budget as the presses.
+   */
+  pressSettleMs?: number;
 }
 
 interface AgentSessionIdResumeBase {

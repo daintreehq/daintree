@@ -7,7 +7,9 @@ const CONSEQUENCES = ["The agent stops", "Its tab closes"];
 
 describe("withPastSessionsNote (#14979)", () => {
   it.each(
-    CONSEQUENCES.flatMap((consequence) => ["claude", "codex"].map((id) => [consequence, id]))
+    CONSEQUENCES.flatMap((consequence) =>
+      ["claude", "codex", "antigravity"].map((id) => [consequence, id])
+    )
   )("keeps %j and adds the note for %s, whose store the picker reads", (consequence, agentId) => {
     const body = withPastSessionsNote(consequence, agentId);
     expect(body.startsWith(`${consequence}. `)).toBe(true);

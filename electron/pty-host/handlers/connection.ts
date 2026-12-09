@@ -50,6 +50,29 @@ function replaceProjectSet(target: Set<string>, projectIds: unknown, type: strin
   for (const projectId of projectIds as string[]) target.add(projectId);
 }
 
+// Reply owners name port connections in a terminal's reply ledger.
+let lastReplyOwner = 0;
+function allocateReplyOwner(): number {
+  lastReplyOwner += 1;
+  return lastReplyOwner;
+}
+
+const MAX_SETTLED_PAIRS = 4096;
+
+/** Flat `[start, end, ...]` stream ranges from a renderer, or undefined if malformed. */
+function readStreamRanges(value: unknown): number[] | undefined {
+  if (!Array.isArray(value) || value.length % 2 !== 0 || value.length > MAX_SETTLED_PAIRS * 2) {
+    return undefined;
+  }
+  for (let i = 0; i < value.length; i += 2) {
+    const start: unknown = value[i];
+    const end: unknown = value[i + 1];
+    if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end)) return undefined;
+    if ((start as number) < 0 || (end as number) < (start as number)) return undefined;
+  }
+  return value as number[];
+}
+
 export function createConnectionHandlers(ctx: HostContext): HandlerMap {
   const {
     ptyManager,
@@ -58,6 +81,7 @@ export function createConnectionHandlers(ctx: HostContext): HandlerMap {
     windowProjectMap,
     fallbackEligibleProjects,
     frozenViewProjects,
+    cachedViewProjects,
     windowFocusedTerminalMap,
     disconnectWindow,
     disconnectTerminalWorkerPort,
@@ -123,12 +147,21 @@ export function createConnectionHandlers(ctx: HostContext): HandlerMap {
       if (existing) {
         disconnectWindow(windowId, "port-replace");
       }
+      // A port that closed under this window's view without word of a crash:
+      // the view is alive and connecting again, so what it was posted is its own.
+      ctx.settleClosedReplyOwner(windowId);
 
       const perWindowQueueManager = createPortQueueManager(windowId);
+      // The ledger's name for this connection's view (#18367). A local view
+      // settles what it was granted in its acks. A remote endpoint's bridge
+      // takes the batch for a client that answers as it always has, so it is
+      // settled as it is posted.
+      const replyOwner = allocateReplyOwner();
+      const settlesInAcks = windowId >= 0;
       const perWindowBatcher = new PortBatcher({
         portQueueManager: perWindowQueueManager,
         getFocusedTerminalId: () => windowFocusedTerminalMap.get(windowId) ?? null,
-        postMessage: (id, data, bytes, streamEnd) => {
+        postMessage: (id, data, bytes, streamEnd, answered) => {
           // Structured-clone the chunk — no transfer list. This port is
           // Electron's utility-process MessagePortMain, whose postMessage
           // transfer array accepts MessagePortMain entries only: passing an
@@ -138,15 +171,29 @@ export function createConnectionHandlers(ctx: HostContext): HandlerMap {
           // never exercised before terminals carried a resolved projectId
           // (the project filter kept this path dormant), so the clone here
           // is the proven behaviour.
-          receivedPort.postMessage({ type: "data", id, data, bytes, streamEnd });
+          if (answered === undefined) {
+            receivedPort.postMessage({ type: "data", id, data, bytes, streamEnd });
+          } else if (settlesInAcks) {
+            receivedPort.postMessage({ type: "data", id, data, bytes, streamEnd, answered });
+          } else {
+            receivedPort.postMessage({ type: "data", id, data, bytes, streamEnd });
+            if (answered.length > 0) ptyManager.settleReplies(id, replyOwner, answered);
+          }
         },
         onError: (error: unknown, failedBatches: PortBatcherFailedBatch[]) => {
           console.warn(
             `[PtyHost] Port postMessage failed for window ${windowId}; falling back to IPC and disconnecting the port:`,
             error
           );
+          // The view gets these off the IPC path, where it can settle no grant,
+          // so what it was granted goes back to the host with the rest of what
+          // never reached it (#18367).
+          const unposted: Array<{ id: string; answered: number[] }> = [];
           for (const batch of failedBatches) {
             if (batch.bytes <= 0) continue;
+            if (batch.answered && batch.answered.length > 0) {
+              unposted.push({ id: batch.id, answered: batch.answered });
+            }
             // Addressed to this view alone (#12557). Everyone else already
             // has these bytes: sibling windows took them on their own ports,
             // and port-less views took them from the supplementary IPC
@@ -159,9 +206,10 @@ export function createConnectionHandlers(ctx: HostContext): HandlerMap {
               data: batchDataToString(batch.data),
               portRecoveryWebContentsId: holderWebContentsId,
               streamEnd: batch.streamEnd,
+              hostAnswers: true,
             });
           }
-          disconnectWindow(windowId, "postMessage-error");
+          disconnectWindow(windowId, "postMessage-error", { unposted });
         },
       });
       receivedPort.start();
@@ -210,6 +258,17 @@ export function createConnectionHandlers(ctx: HostContext): HandlerMap {
           ) {
             perWindowQueueManager.removeBytes(portMsg.id, portMsg.bytes);
             perWindowQueueManager.tryResume(portMsg.id);
+            // What the view did with the grants in the batches it acks: kept
+            // the queries it answered, gave back the rest (#18367).
+            const settled = readStreamRanges(portMsg.settled);
+            if (settlesInAcks && settled) {
+              ptyManager.settleReplies(
+                portMsg.id,
+                replyOwner,
+                settled,
+                readStreamRanges(portMsg.returned) ?? []
+              );
+            }
           } else if (portMsg.type === "worker-ingest-engage" && typeof portMsg.id === "string") {
             const workerConn = terminalWorkerConnections.get(windowId)?.get(portMsg.id);
             if (workerConn) {
@@ -316,6 +375,7 @@ export function createConnectionHandlers(ctx: HostContext): HandlerMap {
         batcher: perWindowBatcher,
         holderWebContentsId,
         clientAway: windowId < 0,
+        replyOwner,
       });
       console.log(`[PtyHost] MessagePort listener installed for window ${windowId}`);
     },
@@ -377,6 +437,8 @@ export function createConnectionHandlers(ctx: HostContext): HandlerMap {
               data: batchDataToString(batch.data),
               portRecoveryWebContentsId: rendererConnections.get(windowId)?.holderWebContentsId,
               streamEnd: batch.streamEnd,
+              // An engaged worker is granted nothing, so the host answers it (#18367).
+              hostAnswers: true,
             });
           }
           disconnectTerminalWorkerPort(windowId, terminalId, "postMessage-error");
@@ -459,6 +521,13 @@ export function createConnectionHandlers(ctx: HostContext): HandlerMap {
       replaceProjectSet(frozenViewProjects, msg.projectIds, msg.type);
     },
 
+    // Authoritative replace, like the frozen set. A malformed payload keeps the
+    // current set: a stale entry only skips copies for a project no window
+    // shows, and its panes repaint from the host mirror when they return.
+    "set-cached-view-projects": (msg) => {
+      replaceProjectSet(cachedViewProjects, msg.projectIds, msg.type);
+    },
+
     // Authoritative replace from Main's drive lease; validated before it is applied.
     "set-drive-leases": (msg) => {
       const leases: unknown = msg.leases;
@@ -475,6 +544,11 @@ export function createConnectionHandlers(ctx: HostContext): HandlerMap {
 
     "disconnect-port": (msg) => {
       disconnectWindow(msg.windowId, "explicit-disconnect");
+    },
+
+    "renderer-gone": (msg) => {
+      if (typeof msg.windowId !== "number" || typeof msg.webContentsId !== "number") return;
+      ctx.rendererGone(msg.windowId, msg.webContentsId);
     },
 
     // FUTURE_SAB: This handler is unreachable in production — the only caller

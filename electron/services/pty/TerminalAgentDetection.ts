@@ -16,6 +16,7 @@ import { captureAgentEndSession } from "./agentEndCapture.js";
 import { isDetectableAgentId } from "../ProcessDetector/registries.js";
 import { clearUpdateInstalled } from "./claudeUpdateObservation.js";
 import { markPromptUnseen } from "./promptUnseen.js";
+import { rendererBlocksDisplayModes } from "./agentLiveness.js";
 
 export interface TerminalAgentDetectionHost {
   readonly id: string;
@@ -30,6 +31,10 @@ export interface TerminalAgentDetectionHost {
   startActivityMonitor(): void;
   stopActivityMonitor(): void;
   growScrollback(targetLines: number): void;
+  /** The terminal's identity changed and its observed label was dropped. */
+  observedTitleRunChanged(): void;
+  /** The agent left the terminal, so its titles describe nothing now. */
+  observedTitleRunEnded(): void;
 }
 
 /**
@@ -97,6 +102,7 @@ export function handleAgentDetection(
       }
 
       terminal.detectedAgentId = detectedAgentId;
+      if (rendererBlocksDisplayModes(terminal)) terminal.everBlockedDisplayModes = true;
       // Another agent took the pane: an update footer was its predecessor's (#17905),
       // and its prompt, once seen, was too (#18014).
       const swappedAt = Date.now();
@@ -110,6 +116,7 @@ export function handleAgentDetection(
       // title (mirrors the renderer's identityReducer clear) — otherwise a
       // relaunched or different agent journals the old session's title.
       terminal.lastObservedTitle = undefined;
+      host.observedTitleRunChanged();
 
       const detection = getEffectiveAgentConfig(detectedAgentId)?.detection;
       const patternConfig = buildPatternConfig(detection, detectedAgentId);
@@ -212,6 +219,7 @@ export function handleAgentDetection(
       });
       host.agentStateService.updateAgentState(terminal, { type: "exit", code: 0 });
       terminal.detectedAgentId = undefined;
+      host.observedTitleRunEnded();
       // Even when the exit transition above was dropped, the run is over.
       clearUpdateInstalled(terminal, Date.now());
       justClearedDetection = true;
@@ -299,6 +307,7 @@ export function revokeDetectedAgent(host: TerminalAgentDetectionHost): void {
     terminal.lastStateChange = Date.now();
   }
   terminal.detectedAgentId = undefined;
+  host.observedTitleRunEnded();
   terminal.detectedProcessIconId = undefined;
   host.lastDetectedProcessIconId = undefined;
   const nextTitle = computeDefaultTitle(terminal);

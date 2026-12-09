@@ -58,9 +58,9 @@ async function recordedPid(dir: string, name: string): Promise<number> {
 
 async function run(dir: string, script: string, options: CommandOptions = {}) {
   const started = performance.now();
-  const result = await defaultCommandRunner("sh", ["-c", script], {
+  const result = await defaultCommandRunner("/bin/sh", ["-c", script], {
     ...options,
-    env: { PIDS: dir },
+    env: { PIDS: dir, PATH: "/bin:/usr/bin" },
   });
   return { result, elapsed: performance.now() - started };
 }

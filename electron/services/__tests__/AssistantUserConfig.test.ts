@@ -8,6 +8,7 @@ import {
   loadAssistantUserConfig,
   loadProjectStarterPrompts,
   readCodexNativeServerNames,
+  toAntigravityMcpServers,
   toCodexMcpServerArgs,
   toJsonMcpServerEntry,
   tomlString,
@@ -246,12 +247,17 @@ describe("MCP servers and hooks", () => {
     await write(globalDir, "mcp.json", mcpJson);
     await write(globalDir, "hooks.json", hooksJson);
 
-    const agy = await load(true, "antigravity");
+    const gemini = await load(true, "gemini");
 
-    expect(agy.mcpServers).toEqual({});
-    expect(agy.claudeHooks).toBeNull();
+    expect(gemini.mcpServers).toEqual({});
+    expect(gemini.claudeHooks).toBeNull();
+    expect(gemini.warnings).toEqual([
+      "mcp.json servers aren't passed to gemini sessions",
+      "hooks.json is for Claude Code; gemini sessions don't load it",
+    ]);
+    const agy = await load(true, "antigravity");
+    expect(Object.keys(agy.mcpServers)).toEqual(["linear", "docs"]);
     expect(agy.warnings).toEqual([
-      "mcp.json servers aren't passed to antigravity sessions",
       "hooks.json is for Claude Code; antigravity sessions don't load it",
     ]);
     // The backends that do carry them still get them from the same folder.
@@ -269,7 +275,7 @@ describe("MCP servers and hooks", () => {
       ])
     );
 
-    await expect(load(true, "antigravity")).resolves.toMatchObject({ mcpServers: {} });
+    await expect(load(true, "gemini")).resolves.toMatchObject({ mcpServers: {} });
     await expect(load(true, "codex")).rejects.toThrow(/valid UTF-8/);
   });
 
@@ -407,6 +413,35 @@ describe("toJsonMcpServerEntry", () => {
       url: "https://x/sse",
       headers: {},
     });
+  });
+});
+
+describe("toAntigravityMcpServers", () => {
+  it("maps stdio and http, skips sse, and warns on ${VAR} references", () => {
+    const warnings: string[] = [];
+    const out = toAntigravityMcpServers(
+      {
+        local: { type: "stdio", command: "npx", args: ["x"], env: { A: "1" }, cwd: "/w" },
+        bare: { type: "stdio", command: "y", args: [], env: {} },
+        remote: { type: "http", url: "https://a.test/mcp", headers: {} },
+        authed: {
+          type: "http",
+          url: "https://b.test/mcp",
+          headers: { Authorization: "Bearer ${TOKEN}" },
+        },
+        legacy: { type: "sse", url: "https://c.test/sse", headers: {} },
+      },
+      warnings
+    );
+    expect(out).toEqual({
+      local: { command: "npx", args: ["x"], env: { A: "1" }, cwd: "/w" },
+      bare: { command: "y", args: [], env: {} },
+      remote: { url: "https://a.test/mcp" },
+      authed: { url: "https://b.test/mcp", headers: { Authorization: "Bearer ${TOKEN}" } },
+    });
+    expect(warnings).toHaveLength(2);
+    expect(warnings[0]).toContain('"authed"');
+    expect(warnings[1]).toContain('"legacy"');
   });
 });
 

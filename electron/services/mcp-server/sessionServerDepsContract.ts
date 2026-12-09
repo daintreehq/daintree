@@ -163,6 +163,17 @@ export interface SessionServerDeps extends OwnedMainExecutors {
    * close is then refused. Consulted only for a renderer-owned origin.
    */
   requestCloseApproval?: (actionId: string, args: unknown) => Promise<DispatchEnvelope>;
+  /**
+   * Put a change Daintree's own assistant asked main to make to the user, with
+   * main's own account of what it changes, without running it (#18358): the
+   * confirm a main-run tool such as `assistant.forget` waits on. Routed to the
+   * window the session is pinned to; rejects when there is none to ask in.
+   */
+  requestAssistantApproval?: (
+    actionId: string,
+    args: unknown,
+    preview: import("../../../shared/types/ipc/mcpServer.js").McpHostPreview
+  ) => Promise<DispatchEnvelope>;
   handleWaitUntilIdle: (
     rawArgs: unknown,
     signal: AbortSignal,
@@ -354,6 +365,12 @@ export interface SessionServerDeps extends OwnedMainExecutors {
    * Absent, neither finds any, and this session holds none: an owned send's
    * `whenBusy: "queue"` is refused (#18172).
    */
+  /**
+   * Who hears a worker on this machine unasked (#18343), for a status read:
+   * undefined for a pane that isn't one, null when no Assistant runs to hear
+   * it. Absent, status reads leave it out.
+   */
+  signalReceiverOf?(terminalId: string): string | null | undefined;
   workerSteerQueue?: Pick<
     import("../assistants/WorkerSteerQueue.js").WorkerSteerQueue,
     "status" | "cancel"
@@ -380,6 +397,8 @@ export interface SessionServerDeps extends OwnedMainExecutors {
     | "list"
     | "start"
     | "resume"
+    | "keptSlotToForget"
+    | "forget"
     | "submit"
     | "sendKeys"
     | "interrupt"

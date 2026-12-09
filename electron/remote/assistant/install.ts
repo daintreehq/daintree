@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type Database from "better-sqlite3";
 import type { HostProjectSummary } from "../../../shared/types/ipc/remoteHosts.js";
+import { HEARD_BY_GLOBAL } from "../../../shared/types/terminalStatus.js";
 import { LOCAL_HOST_ID, type HostId } from "../../../shared/types/remoteHosts.js";
 import { isRemoteEndpointHandle, NO_VIEW_HANDLE } from "../../ipc/endpoint.js";
 import { getLocalAgentDirectory } from "../../services/assistants/localAgentDirectory.js";
@@ -11,6 +12,7 @@ import {
 } from "../../services/helpSessionRuntime.js";
 import {
   globalAssistantCoordinatorSlot,
+  onGlobalAssistantCoordinatorChanged,
   onGlobalAssistantStandDown,
   peekGlobalAssistantService,
 } from "../../services/globalAssistant.js";
@@ -43,7 +45,12 @@ import {
 } from "../../window/webContentsRegistry.js";
 import type { LinkSession } from "../link/session.js";
 import { getLocalSummaryLoop } from "../metrics/localLoop.js";
-import { agentWaitingOf, type AgentWaitingListener } from "../metrics/agentWaiting.js";
+import {
+  agentTurnEndOf,
+  agentWaitingOf,
+  type AgentWaitingListener,
+} from "../metrics/agentWaiting.js";
+import { onQuestionAsked, type QuestionAsked } from "../../services/decisions/questionAsked.js";
 import { getRemoteService, registerRemoteService } from "../runtime.js";
 import {
   HostCallRuntime,
@@ -63,7 +70,14 @@ import {
   LOCAL_RELAY_SENDER_ID,
 } from "./localMcpRelay.js";
 import { withLocalPluginTools } from "./localPluginTools.js";
-import { WorkerWaitRoute } from "./workerWaitRoute.js";
+import {
+  WorkerWaitRoute,
+  handWorkerWaitBack,
+  type OpenWait,
+  type RouteReceiver,
+} from "./workerWaitRoute.js";
+import { onHostWorkerReceiversChanged } from "./hostWorkerOffers.js";
+import { ShellWorkerOffers } from "./shellWorkerOffers.js";
 import { relayCallerOf } from "./mcpRelayExecutor.js";
 import { forgetRetiredSends, readRetiredSends } from "./retiredSends.js";
 import { AssistantSenderCredentials } from "./senderCredentials.js";
@@ -91,6 +105,8 @@ declare module "../runtime.js" {
       | "receiveApproval"
     >;
     hostControlLinkClient: HostControlLinkClient;
+    /** Takes the lines hosts offer this Shell's coordinator about their workers (#18343). */
+    workerOfferReceiver: ShellWorkerOffers;
   }
 }
 
@@ -117,31 +133,12 @@ const helpSessions = {
     loadedHelpSessionService()?.isHelpTerminal(terminalId) ?? false,
 };
 
-/** Who started a lane no view shows, when that was this machine: never a remote Shell's. */
-const LOCAL_VIEWLESS_STARTS: ReadonlySet<string> = new Set([
-  "local",
-  "schedule",
-  "update-restart",
-  "standing-restart",
-]);
-
-/**
- * A lane's assistant running here as this machine's own (#18279): live on its
- * PTY, in one of this machine's views or started by this machine with none.
- * Receive-only: it decides who hears workers' waits, never who may call hosts.
- */
-function runningLocalLane(projectId: string, slot: number): OpenRun | null {
-  const running = helpSessions.getRunningLaneSession(projectId, slot);
-  if (running === null) return null;
-  const handle = running.projectViewWebContentsId;
-  if (isRemoteEndpointHandle(handle)) return null;
-  if (
-    handle === NO_VIEW_HANDLE &&
-    !isGlobalAssistantId(projectId) &&
-    !LOCAL_VIEWLESS_STARTS.has(running.startedBy?.kind ?? "")
-  ) {
-    return null;
-  }
+/** A lane running here as a run, while its PTY lives. */
+function liveLaneRun(
+  projectId: string,
+  slot: number,
+  running: { sessionId: string; terminalId: string }
+): OpenRun | null {
   const launchGeneration = getPtyClient()?.getLiveGeneration(running.terminalId) ?? null;
   if (launchGeneration === null) return null;
   return {
@@ -153,12 +150,46 @@ function runningLocalLane(projectId: string, slot: number): OpenRun | null {
   };
 }
 
+/**
+ * A project lane running on this machine (#18279), live on its PTY, whichever
+ * machine's view shows it, if any (#18343): a lane a Shell runs on its host is
+ * that host project's Assistant, and its notice line is the host's. Receive-only:
+ * it decides who hears workers' signals, never who may call hosts.
+ */
+function runningProjectLane(projectId: string, slot: number): OpenRun | null {
+  const running = helpSessions.getRunningLaneSession(projectId, slot);
+  return running === null ? null : liveLaneRun(projectId, slot, running);
+}
+
+/**
+ * The coordinator of a Shell linked here that hears `projectId` when nothing
+ * on this machine does (#18343): only while this machine is a Host.
+ */
+function shellReceiver(projectId: string): RouteReceiver | null {
+  return getRemoteService("hostWorkerOffers")?.receiverFor(projectId) ?? null;
+}
+
 /** A project's lowest-numbered lane running here, which hears its workers' waits (#18279). */
 function projectReceiver(projectId: string): OpenRun | null {
   if (isGlobalAssistantId(projectId)) return null;
   for (const slot of ASSISTANT_SLOTS) {
-    const run = runningLocalLane(projectId, slot);
+    const run = runningProjectLane(projectId, slot);
     if (run !== null) return run;
+  }
+  return null;
+}
+
+/**
+ * The project whose lane, running here, `terminalId` is (#18343): any slot,
+ * not just the lowest. Null for the global Assistant's panes and a pane no
+ * lane binds now.
+ */
+function laneProjectOf(terminalId: string): string | null {
+  for (const lane of helpSessions.listRunningLanes()) {
+    if (isGlobalAssistantId(lane.projectId)) continue;
+    if (runningProjectLane(lane.projectId, lane.slot)?.terminalId === terminalId) {
+      return lane.projectId;
+    }
   }
   return null;
 }
@@ -166,7 +197,10 @@ function projectReceiver(projectId: string): OpenRun | null {
 /** The global Assistant coordinating now, running: who hears a project with none of its own. */
 function globalReceiver(): OpenRun | null {
   const slot = globalAssistantCoordinatorSlot();
-  const run = runningLocalLane(GLOBAL_ASSISTANT_ID, slot);
+  const running = helpSessions.getRunningLaneSession(GLOBAL_ASSISTANT_ID, slot);
+  // Main's own, which no Shell's view runs.
+  if (running === null || isRemoteEndpointHandle(running.projectViewWebContentsId)) return null;
+  const run = liveLaneRun(GLOBAL_ASSISTANT_ID, slot, running);
   if (run === null) return null;
   const confirmed = peekGlobalAssistantService(slot)?.getRunningSession() ?? null;
   return confirmed?.sessionId === run.sessionId && confirmed.terminalId === run.terminalId
@@ -627,6 +661,7 @@ export function installHostControl(deps: HostControlInstallDeps): () => void {
       status: (payload) => local.status(payload),
     },
   });
+  const workerWaits = installWorkerWaitRoute(runtime, deps);
   // A help session that won't run again holds nothing it made in another
   // project; one relaunched onto a new PTY is the same assistant and keeps it.
   // Watched from the moment the service loads, before it can hold a session.
@@ -635,17 +670,19 @@ export function installHostControl(deps: HostControlInstallDeps): () => void {
     offSessionEnded = helpSessionService.addSessionEndedListener(({ sessionId, reason }) => {
       // Its watches were the earlier run's, whichever way it ended (#14463).
       runtime.retireWatches(sessionId);
-      if (reason === "relaunched") return;
-      local.endHelpSession(sessionId);
-      runtime.endHelpSession(sessionId);
-      void pluginTools?.then((tools) => tools.endSession(sessionId)).catch(() => {});
+      if (reason !== "relaunched") {
+        local.endHelpSession(sessionId);
+        runtime.endHelpSession(sessionId);
+        void pluginTools?.then((tools) => tools.endSession(sessionId)).catch(() => {});
+      }
+      // Who coordinates here may have ended with it (#18343).
+      workerWaits.coordinatorMayHaveChanged();
     });
   });
   // Coordination left a global session (#18143): what it still had in flight stops.
   const offStandDown = onGlobalAssistantStandDown((sessionId) => runtime.standDown(sessionId));
   const unregisterRuntime = setHostControlRuntime(runtime);
   const unregisterCallRelay = registerRemoteService("hostCallRelayClient", runtime);
-  const workerWaits = installWorkerWaitRoute(runtime);
   return () => {
     workerWaits.dispose();
     cancelSessionWatch();
@@ -814,7 +851,11 @@ export function installHostControlLinkClient(deps: HostControlLinkClientInstallD
       if (!known.has(hostId)) credentials.forget(hostId);
     }
   };
-  const offHosts = deps.onHostsChanged(forgetRemovedHosts);
+  const offHosts = deps.onHostsChanged(() => {
+    forgetRemovedHosts();
+    // A host's assistant control switched: it learns whether this Shell's coordinator hears it (#18343).
+    getRemoteService("workerOfferReceiver")?.reconcile();
+  });
   const retiring = (hostId: HostId): boolean => deps.isRetiring?.(hostId) === true;
   const client = new HostControlLinkClient({
     credential: (hostId) => {
@@ -828,6 +869,7 @@ export function installHostControlLinkClient(deps: HostControlLinkClientInstallD
     onSessionOpened: deps.onSessionOpened,
     noticeReceiver: () => getRemoteService("hostCallRelayClient"),
     approvalReceiver: () => getRemoteService("hostCallRelayClient"),
+    workerOfferReceiver: () => getRemoteService("workerOfferReceiver"),
   });
   client.start();
   const offUseCheck = deps.addUseCheck?.(assistantsUseHost) ?? (() => {});
@@ -846,12 +888,17 @@ export function installHostControlLinkClient(deps: HostControlLinkClientInstallD
  * This machine's workers' waits, told to the Assistant that hears each one's
  * project (#18279): its lowest running lane, else the global coordinator.
  */
-function installWorkerWaitRoute(runtime: HostCallRuntime): { dispose(): void } {
+function installWorkerWaitRoute(
+  runtime: HostCallRuntime,
+  deps: Pick<HostControlInstallDeps, "observeHosts" | "isHostControlEnabled">
+): { dispose(): void; coordinatorMayHaveChanged(): void } {
   let notices: import("../../services/McpServerService.js").McpServerService | null = null;
   let disposed = false;
   void mcpServer()
     .then(({ mcpServerService }) => {
-      if (!disposed) notices = mcpServerService;
+      if (disposed) return;
+      notices = mcpServerService;
+      mcpServerService.setSignalReceiverReader(signalReceiverOf);
     })
     .catch(() => {});
   const route = new WorkerWaitRoute({
@@ -859,11 +906,27 @@ function installWorkerWaitRoute(runtime: HostCallRuntime): { dispose(): void } {
       const offState = events.on("agent:state-changed", (payload) => {
         const terminalId = payload.terminalId;
         if (!terminalId) return;
-        const seen = agentWaitingOf(payload, getPtyClient());
-        listener(terminalId, seen === null ? null : { ...seen, source: "event" });
+        const pty = getPtyClient();
+        const waiting = agentWaitingOf(payload, pty);
+        const ended = waiting === null ? agentTurnEndOf(payload, pty) : null;
+        const seen = waiting ?? ended;
+        if (seen === null) {
+          listener(
+            terminalId,
+            null,
+            payload.state === "working" ? payload.timestamp : undefined,
+            payload.state === "exited"
+          );
+          return;
+        }
+        // A turn's end, as opposed to a pane that opened at its prompt (#18343).
+        const fromWorking = payload.previousState === "working" && payload.terminalClosing !== true;
+        listener(terminalId, { ...seen, source: "event", ...(fromWorking ? { fromWorking } : {}) });
       });
       // A pane in the trash keeps its PTY through the undo window, but nobody is asked about it.
-      const offTrashed = events.on("terminal:trashed", ({ id }) => listener(id, null));
+      const offTrashed = events.on("terminal:trashed", ({ id }) =>
+        listener(id, null, undefined, true)
+      );
       return () => {
         offState();
         offTrashed();
@@ -872,45 +935,159 @@ function installWorkerWaitRoute(runtime: HostCallRuntime): { dispose(): void } {
     readOpenWaits: async () => {
       const directory = await getLocalAgentDirectory().read({});
       if (directory.coverage !== "ok") return [];
-      return directory.entries.flatMap((entry) =>
-        entry.state === "live" &&
-        entry.role === "worker" &&
-        entry.agentState === "waiting" &&
-        entry.subject.scope.kind === "project"
-          ? [
-              {
-                terminalId: entry.subject.terminalId,
-                projectId: entry.subject.scope.projectId,
-                incarnation: entry.subject.incarnation,
-                waitingReason: entry.waitingReason,
-                ...(entry.waitingReason === "approval" && entry.approvalKind !== undefined
-                  ? { approvalKind: entry.approvalKind }
-                  : {}),
-                seenAt: entry.since,
-              },
-            ]
-          : []
-      );
+      // A project lane's own wait is classified as one when it is heard (#18343), and an
+      // agent working now is read for when its turn began.
+      return directory.entries.flatMap((entry): OpenWait[] => {
+        if (entry.state !== "live" || entry.subject.scope.kind !== "project") return [];
+        const seen = {
+          terminalId: entry.subject.terminalId,
+          projectId: entry.subject.scope.projectId,
+          incarnation: entry.subject.incarnation,
+          seenAt: entry.since,
+        };
+        if (entry.agentState === "working")
+          return [{ ...seen, waitingReason: null, working: true }];
+        if (entry.agentState !== "waiting") return [];
+        return [
+          {
+            ...seen,
+            waitingReason: entry.waitingReason,
+            ...(entry.waitingReason === "approval" && entry.approvalKind !== undefined
+              ? { approvalKind: entry.approvalKind }
+              : {}),
+          },
+        ];
+      });
     },
     isAssistantTerminal: (terminalId) =>
       helpSessions.isHelpTerminal(terminalId) ||
       getPtyClient()?.isAssistantTerminal(terminalId) === true,
     liveGeneration: (terminalId) => getPtyClient()?.getLiveGeneration(terminalId) ?? null,
-    receiverFor: (projectId) => projectReceiver(projectId) ?? globalReceiver(),
+    laneOf: laneProjectOf,
+    // A Host with no Assistant of its own for it falls back to a linked Shell's coordinator (#18343).
+    receiverFor: (projectId) =>
+      projectReceiver(projectId) ?? globalReceiver() ?? shellReceiver(projectId),
+    coordinator: (projectId) => globalReceiver() ?? shellReceiver(projectId),
+    // Not loaded yet, no Assistant can have launched anything through it. The run the launch
+    // started is the pane's first agent run; a CLI started by hand after it quit is another.
+    launchedByAssistant: (terminalId, generation, agentIncarnation) =>
+      (agentIncarnation === null || agentIncarnation === 0) &&
+      notices?.launchedByAssistant(terminalId, generation) === true &&
+      getPtyClient()?.getTerminalLaunchAttribution(terminalId)?.launchAgentId !== undefined,
+    observeAsks: (listener) =>
+      onQuestionAsked((asked) => {
+        void askerStillThere(asked).then(
+          (there) => {
+            if (there) listener(asked);
+          },
+          () => {}
+        );
+      }),
     // Not loaded yet, no pane can have asked for a notice.
-    coveredByNotice: (terminalId, since, receiverPane) =>
-      notices?.noticeCoversStop(terminalId, since, receiverPane) ?? null,
+    coveredByNotice: (terminalId, since, receiverPane, turn) =>
+      notices?.noticeCoversStop(terminalId, since, receiverPane, turn) ?? null,
+    // A Shell's coordinator's own pane and watches are read on the Shell, which says what it found.
     receiverStopped: (run, since) =>
-      notices?.paneNoticesStoppedSince(run.terminalId, since) ?? false,
-    coveredByWatch: (run, terminalId, since) => runtime.watchCoversWait(run, terminalId, since),
-    queueNotice: queueOnNoticeLine,
+      run.shell !== undefined
+        ? (getRemoteService("hostWorkerOffers")?.stoppedSince(run, since) ?? false)
+        : (notices?.paneNoticesStoppedSince(run.terminalId, since) ?? false),
+    coveredByWatch: (run, terminalId, since) =>
+      run.shell !== undefined ? null : runtime.watchCoversWait(run, terminalId, since),
+    queueNotice: (lane, wake, receiver) => {
+      if (receiver.shell === undefined) {
+        queueOnNoticeLine(lane, wake);
+        return;
+      }
+      const offers = getRemoteService("hostWorkerOffers");
+      if (offers === undefined) wake.report({ kind: "unavailable", reason: "notices-off" });
+      else offers.offer(receiver, wake);
+    },
+    // Linked Shells' watches, told a lane here would hear it, hear it after all (#18343).
+    handBack: handWorkerWaitBack,
     now: () => Date.now(),
     newId: () => randomUUID(),
   });
+  // What this Host's metrics and agent reads tell Shells' watches a lane here holds.
+  const unregisterRoute = registerRemoteService("workerWaitRoute", route);
+  // Lines this machine's hosts offer its coordinator about their workers (#18343).
+  const hostOffers = new ShellWorkerOffers({
+    coordinator: globalReceiver,
+    hosts: () => deps.observeHosts().map((host) => host.hostId),
+    controlEnabled: (hostId) => deps.isHostControlEnabled(hostId),
+    hostName: (hostId) =>
+      deps.observeHosts().find((host) => host.hostId === hostId)?.name ?? hostId,
+    watchCovers: (run, hostId, terminalId, since) =>
+      runtime.watchCoversWait(run, terminalId, since, hostId),
+    stoppedSince: (terminalId, since) =>
+      notices?.paneNoticesStoppedSince(terminalId, since) ?? false,
+    queueNotice: queueOnNoticeLine,
+    link: () => getRemoteService("hostControlLinkClient") ?? null,
+  });
+  const unregisterHostOffers = registerRemoteService("workerOfferReceiver", hostOffers);
+  // A hand-over moves who hears a project with no agent's state changing (#18143).
+  const offHandOver = onGlobalAssistantCoordinatorChanged(() => {
+    route.receiversChanged();
+    hostOffers.reconcile();
+  });
+  // An Assistant starting or ending may be the coordinator: its hosts hear which run it is.
+  const offAssistantState = events.on("agent:state-changed", ({ terminalId }) => {
+    if (terminalId && helpSessions.isHelpTerminal(terminalId)) hostOffers.reconcile();
+  });
+  // Shells linked here enrolling or leaving move who hears this Host's projects.
+  const offShellReceivers = onHostWorkerReceiversChanged(() => route.receiversChanged());
   return {
     dispose: () => {
       disposed = true;
+      unregisterRoute();
+      offHandOver();
+      offAssistantState();
+      offShellReceivers();
+      unregisterHostOffers();
+      hostOffers.dispose();
+      notices?.setSignalReceiverReader(null);
       route.dispose();
     },
+    coordinatorMayHaveChanged: () => hostOffers.reconcile(),
   };
+}
+
+/**
+ * Who hears one of this machine's workers unasked now (#18343), for a status
+ * read: its project's lowest running lane, else the global coordinator, else
+ * null. Undefined for a pane that isn't a live worker here.
+ */
+/**
+ * The run that asked still holds its pane (#18343): a question commits after
+ * the agent asked, and by then it may have exited, gone to the trash, or given
+ * the pane to another run.
+ */
+export async function askerStillThere(asked: QuestionAsked): Promise<boolean> {
+  const info = await getPtyClient()?.getTerminalAsync(asked.terminalId);
+  if (
+    info == null ||
+    info.isExited === true ||
+    info.isTrashed === true ||
+    info.hasPty === false ||
+    info.agentState === "exited"
+  ) {
+    return false;
+  }
+  return (
+    info.agentIncarnation === undefined || String(info.agentIncarnation) === asked.agentIncarnation
+  );
+}
+
+function signalReceiverOf(terminalId: string): string | null | undefined {
+  const pty = getPtyClient();
+  if (pty === null || pty.getLiveGeneration(terminalId) === null) {
+    return undefined;
+  }
+  if (helpSessions.isHelpTerminal(terminalId) || pty.isAssistantTerminal(terminalId)) {
+    return undefined;
+  }
+  const projectId = pty.getTerminalProjectId(terminalId);
+  if (projectId === null) return undefined;
+  const lane = projectReceiver(projectId);
+  if (lane !== null) return lane.terminalId;
+  return globalReceiver() !== null || shellReceiver(projectId) !== null ? HEARD_BY_GLOBAL : null;
 }

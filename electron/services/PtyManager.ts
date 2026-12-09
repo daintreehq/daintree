@@ -116,7 +116,7 @@ export class PtyManager extends EventEmitter {
   private lineageLedger: LineageKillSource | null = null;
   private imagePathProbe: ImagePathProbe | null = null;
   private gracefulCaptureHost: GracefulCaptureHost | null = null;
-  private answeringViewProbe: ((terminalId: string) => boolean) | null = null;
+  private finalScreenKeeper: ((id: string) => boolean) | null = null;
   private analysisWorkerPool: AnalysisWorkerPool | null = null;
   private activeProjectId: string | null = null;
   private sabModeEnabled = false;
@@ -205,6 +205,15 @@ export class PtyManager extends EventEmitter {
   }
 
   /**
+   * Whether the pty-host skipped any copy of an exiting terminal's output for
+   * its views (#18365). Such a terminal keeps its final screen as a preserved
+   * one does: a view that missed output can only repaint it from the host.
+   */
+  setFinalScreenKeeper(keeper: ((id: string) => boolean) | null): void {
+    this.finalScreenKeeper = keeper;
+  }
+
+  /**
    * The pty-host's pause-hold owner, which opens a terminal's graceful-shutdown
    * capture window (#12432). Without one, teardowns run under ordinary holds.
    */
@@ -213,11 +222,39 @@ export class PtyManager extends EventEmitter {
   }
 
   /**
-   * The pty-host's view of which terminals a view answers queries for
-   * (#18185). Without one, every terminal's headless mirror answers.
+   * The output router granted the chunk covering (start, end] of `id`'s
+   * renderer stream to `owner`, a view that answers its queries (#18367). Any
+   * chunk never granted, or given back, is answered by the host's mirror.
    */
-  setAnsweringViewProbe(probe: ((terminalId: string) => boolean) | null): void {
-    this.answeringViewProbe = probe;
+  grantReplies(id: string, start: number, end: number, owner: number): void {
+    this.registry.get(id)?.grantReplies(start, end, owner);
+  }
+
+  /** The port the grant of (start, end] of terminal `id` went to refused the chunk. */
+  withdrawReplies(id: string, start: number, end: number, owner: number): void {
+    this.registry.get(id)?.withdrawReplies(start, end, owner);
+  }
+
+  /**
+   * `owner` answers the queries in the granted ranges `confirmed` of terminal
+   * `id`, except those in `returned`, which the host answers.
+   */
+  settleReplies(
+    id: string,
+    owner: number,
+    confirmed: readonly number[],
+    returned?: readonly number[]
+  ): void {
+    this.registry.get(id)?.settleReplies(owner, confirmed, returned);
+  }
+
+  /** `owner`'s connection is gone: what it was posted stays its own to answer. */
+  returnReplyOwner(owner: number): void {
+    for (const terminal of this.registry.getAll()) terminal.returnReplyOwner(owner);
+  }
+
+  settleReplyOwner(owner: number): void {
+    for (const terminal of this.registry.getAll()) terminal.settleReplyOwner(owner);
   }
 
   /**
@@ -636,6 +673,8 @@ export class PtyManager extends EventEmitter {
               );
               return;
             }
+            // Asked before the exit event: its listeners clear what was skipped.
+            if (this.finalScreenKeeper?.(termId)) terminalProcess.keepFinalScreenOnExit();
             const preserved = terminalProcess.shouldPreserveOnExit(exitCode);
             this.emit(
               "exit",
@@ -669,6 +708,10 @@ export class PtyManager extends EventEmitter {
             }
             this.emit("first-prompt-written", termId, options.launchGeneration, firstPrompt);
           },
+          onObservedTitle: (termId, title) => {
+            if (this.registry.get(termId) !== terminalProcess) return;
+            this.emit("observed-title", termId, title);
+          },
           openGracefulCapture: (termId) => {
             // Same staleness guard: a replaced incarnation must not open a
             // window on the id its successor now owns.
@@ -695,7 +738,6 @@ export class PtyManager extends EventEmitter {
           lineageLedger: this.lineageLedger,
           imagePathProbe: this.imagePathProbe,
           analysisWorkerPool: this.analysisWorkerPool,
-          hasAnsweringView: (termId) => this.answeringViewProbe?.(termId) ?? false,
         },
         spawnContext,
         ptyProcess,
@@ -1372,17 +1414,6 @@ export class PtyManager extends EventEmitter {
    */
   markChecked(id: string): void {
     this.registry.markChecked(id);
-  }
-
-  /**
-   * Store the last observed (non-useless) OSC title for a terminal so that
-   * persistAgentSession can capture a meaningful label even if the agent
-   * clears its title right before shutdown.
-   */
-  updateObservedTitle(id: string, title: string): void {
-    const terminal = this.registry.get(id);
-    if (!terminal) return;
-    terminal.setObservedTitle(title);
   }
 
   /**

@@ -465,21 +465,24 @@ describe("IpcQueueManager hidden-view balance (#16497)", () => {
     expect(mgr.noteHiddenSkip("t1")).toBe(true);
   });
 
-  it("reports whether the latest copy was skipped, past the once-per-run notice (#18185)", () => {
-    expect(mgr.isLastHiddenCopySkipped("t1")).toBe(false);
+  it("keeps skipping cached views' copies until a view restores, past acks (#18367)", () => {
+    expect(mgr.isSkippingHidden("t1")).toBe(false);
 
     mgr.noteHiddenSkip("t1");
-    expect(mgr.isLastHiddenCopySkipped("t1")).toBe(true);
+    expect(mgr.isSkippingHidden("t1")).toBe(true);
 
-    // The cached views take copies again once acks drain the budget.
+    // Acks draining the budget don't resume copies to a parser that missed bytes.
     mgr.addHiddenBytes("t1", 100);
-    expect(mgr.isLastHiddenCopySkipped("t1")).toBe(false);
-
-    // A later skip in the same run sends no notice but still counts.
+    mgr.removeBytes("t1", 100);
+    expect(mgr.isSkippingHidden("t1")).toBe(true);
     expect(mgr.noteHiddenSkip("t1")).toBe(false);
-    expect(mgr.isLastHiddenCopySkipped("t1")).toBe(true);
+
+    // A view repainting from a snapshot has everything skipped so far.
+    mgr.clearHiddenSkip("t1");
+    expect(mgr.isSkippingHidden("t1")).toBe(false);
+    expect(mgr.noteHiddenSkip("t1")).toBe(true);
 
     mgr.clearQueue("t1");
-    expect(mgr.isLastHiddenCopySkipped("t1")).toBe(false);
+    expect(mgr.isSkippingHidden("t1")).toBe(false);
   });
 });

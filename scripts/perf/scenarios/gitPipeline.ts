@@ -2,7 +2,7 @@ import { basename, join } from "node:path";
 import type { PerfScenario, ScenarioSample } from "../types";
 import type PQueueType from "p-queue";
 import type { WorktreeMonitor } from "../../../electron/workspace-host/WorktreeMonitor";
-import { appendFileSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import type { WorktreeChanges } from "../../../shared/types/git";
 import { armBystanderProbe } from "../lib/bystander";
 import {
@@ -896,7 +896,7 @@ export const gitPipelineScenarios: PerfScenario[] = [
     id: "PERF-107",
     name: "Git Ignored-Burst Classification",
     description:
-      "Watcher bursts confined to a repo-gitignored directory: git spawns and status passes per flush, against tracked-write and gitignore-edit controls.",
+      "Watcher bursts of repo-gitignored files: git spawns and status passes per flush, against tracked-write and gitignore-edit controls.",
     tier: "heavy",
     modes: ["smoke", "ci", "nightly"],
     iterations: { smoke: 3, ci: 5, nightly: 8 },
@@ -927,7 +927,11 @@ export const gitPipelineScenarios: PerfScenario[] = [
       const trackedFile = join(fixture.ignoredPath, "module-11", "file-9.txt");
       const gitignoreFile = join(fixture.ignoredPath, ".gitignore");
       const trackedOriginal = readFileSync(trackedFile, "utf8");
+      const gitignoreOriginal = readFileSync(gitignoreFile, "utf8");
       const stamp = uid();
+      const outputFiles = Array.from({ length: IGNORED_BURST_FILES }, (_, i) =>
+        join(outputDir, `chunk-${stamp}-${i}.js`)
+      );
 
       /**
        * Write a burst, wait for the file-browser signal, then wait for git to
@@ -1007,10 +1011,9 @@ export const gitPipelineScenarios: PerfScenario[] = [
         // Arm 1 — the case the whole change exists for. Every path is ignored
         // by the repo's own rules and untracked, so nothing here can move
         // tracked status and the status recompute must not run.
-        mkdirSync(outputDir, { recursive: true });
         const ignoredArm = await runBurst(() => {
-          for (let i = 0; i < IGNORED_BURST_FILES; i++) {
-            writeFileSync(join(outputDir, `chunk-${stamp}-${i}.js`), `build output ${i}\n`);
+          for (const [i, file] of outputFiles.entries()) {
+            writeFileSync(file, `build output ${i}\n`);
           }
         });
         // Fail closed on the duration too: a watcher that never spawned git
@@ -1096,9 +1099,9 @@ export const gitPipelineScenarios: PerfScenario[] = [
         // Without this the ignored directory grows by 40 files per iteration,
         // so later iterations watch a bigger tree than earlier ones and the
         // samples stop being comparable.
-        writeFileSync(gitignoreFile, `${IGNORED_BURST_DIR}/\n`);
+        writeFileSync(gitignoreFile, gitignoreOriginal);
         writeFileSync(trackedFile, trackedOriginal);
-        rmSync(outputDir, { recursive: true, force: true });
+        for (const file of outputFiles) rmSync(file, { force: true });
       }
     },
   },

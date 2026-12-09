@@ -24,8 +24,11 @@ import { act, StrictMode } from "react";
 
 // The closed-terminal notice polls on its own timer and has its own suite;
 // these tests count the badge's timers alone.
+const notice = vi.hoisted(() => ({ onView: null as (() => boolean) | null }));
 vi.mock("@/hooks/app/useClosedTerminalProcessNotice", () => ({
-  useClosedTerminalProcessNotice: () => {},
+  useClosedTerminalProcessNotice: (onView: () => boolean) => {
+    notice.onView = onView;
+  },
 }));
 
 vi.mock("@/clients", () => ({
@@ -81,6 +84,7 @@ import { projectClient, systemClient } from "@/clients";
 import { __resetProjectViewCacheStateForTests } from "@/lib/viewCacheState";
 import type { Project } from "@shared/types";
 import { ProjectResourceBadge } from "../ProjectResourceBadge";
+import { useProcessesDialogStore } from "@/store/processesDialogStore";
 import { _resetPluginTaskStoreForTest, usePluginTaskStore } from "@/store/pluginTaskStore";
 
 const mockGetAll = vi.mocked(projectClient.getAll);
@@ -845,5 +849,38 @@ describe("ProjectResourceBadge — visibility- and cache-aware polling", () => {
 
     expect(mockGetAll).not.toHaveBeenCalled();
     expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("opens Running processes from the closed-terminal notice (#18382)", async () => {
+    useProcessesDialogStore.setState({ isOpen: false, hostMounted: true });
+    try {
+      const { container } = render(<ProjectResourceBadge />);
+      await flush();
+
+      let accepted: boolean | undefined;
+      act(() => {
+        accepted = notice.onView?.();
+      });
+      expect(accepted).toBe(true);
+      expect(useProcessesDialogStore.getState().isOpen).toBe(true);
+      // However it opened, a close with its opener gone lands on the readout.
+      const readout = container.querySelector("button");
+      const fallback = useProcessesDialogStore.getState().fallbackFocus;
+      expect(typeof fallback === "function" ? fallback() : null).toBe(readout);
+    } finally {
+      useProcessesDialogStore.setState({ isOpen: false, hostMounted: false });
+    }
+  });
+
+  it("keeps the notice when the view can't show Running processes", async () => {
+    render(<ProjectResourceBadge />);
+    await flush();
+
+    let accepted: boolean | undefined;
+    act(() => {
+      accepted = notice.onView?.();
+    });
+    expect(accepted).toBe(false);
+    expect(useProcessesDialogStore.getState().isOpen).toBe(false);
   });
 });

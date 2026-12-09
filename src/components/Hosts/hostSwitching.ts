@@ -61,11 +61,21 @@ export interface HostSwitchFailureContext {
    * anywhere is offered.
    */
   standalone?: boolean;
+  /**
+   * The same switch, asking the host to let this machine back in: offered
+   * when main says a reconnect is the way back.
+   */
+  reconnect?: () => void;
+  /**
+   * Main said a reconnect is the way back, on the switch screen: the host
+   * disconnected this machine, or a reconnect didn't get through.
+   */
+  needsReconnect?: boolean;
 }
 
 /** The one recovery a failed switch to a host offers. */
 export interface HostSwitchRecovery {
-  kind: "retry" | "settings" | "setup" | "update" | "choose-project";
+  kind: "retry" | "reconnect" | "settings" | "setup" | "update" | "choose-project";
   label: string;
   run: () => void;
   /**
@@ -104,7 +114,8 @@ function whenSwitchScreenCancelled(error: unknown, callback: () => void): void {
 
 /**
  * The one recovery that gets that host back, whichever control started the
- * switch and wherever its failure shows: an update for a host on another
+ * switch and wherever its failure shows: a reconnect for a host that
+ * disconnected this machine, an update for a host on another
  * build, setting up Host mode on a host never reached, the host's details
  * where ssh couldn't log in, another project where the host says this one is
  * gone, otherwise trying the same switch again.
@@ -113,8 +124,17 @@ export function hostSwitchRecovery(
   hostId: HostId,
   error: unknown,
   retry: () => void,
-  { standalone = false }: HostSwitchFailureContext = {}
+  { standalone = false, reconnect, needsReconnect = false }: HostSwitchFailureContext = {}
 ): HostSwitchRecovery {
+  // Only a person's reconnect lets this machine back in: retrying is refused
+  // the same way, and Settings would only send them to its Connect. Main's
+  // word for it, never the host list's, which can be older than the failure.
+  if (
+    reconnect &&
+    (needsReconnect || (isClientAppError(error) && error.details?.code === "HOST_RECONNECT_NEEDED"))
+  ) {
+    return { kind: "reconnect", label: "Reconnect", run: reconnect };
+  }
   // Refused for its build: the update is what gets this host back, so it is
   // offered right here as well as in the host menu.
   const entry =
@@ -232,6 +252,8 @@ export interface SwitchToHostOptions {
   onLanded?: () => void;
   /** Asked from a window with no project shell; see {@link HostSwitchFailureContext}. */
   standalone?: boolean;
+  /** A person's Reconnect: the switch also asks a host that disconnected this machine to let it back in. */
+  reconnect?: boolean;
 }
 
 /**
@@ -251,6 +273,7 @@ export async function switchToHost(
       newWindow,
       ...(projectId === undefined ? {} : { projectId }),
       ...(focusIntent === undefined ? {} : { focusIntent }),
+      ...(options?.reconnect === true ? { reconnect: true } : {}),
     });
     if (result?.outcome === "superseded") options?.onStayed?.();
     if (result?.outcome === "switched" || result?.outcome === "focused-elsewhere") {
@@ -266,12 +289,19 @@ export async function switchToHost(
       return;
     }
     options?.onStayed?.();
-    // The retry is the same switch, heard by the same caller.
+    // The retry is the same switch, heard by the same caller. Only the
+    // Reconnect pressed for it asks the host to let this machine back in: a
+    // later Retry never repeats that ask over a host's newer Disconnect.
+    const { reconnect: _asked, ...again } = options ?? {};
     notifyHostSwitchFailure(
       hostId,
       error,
-      () => void switchToHost(hostId, newWindow, projectId, options),
-      { standalone: options?.standalone === true }
+      () => void switchToHost(hostId, newWindow, projectId, again),
+      {
+        standalone: options?.standalone === true,
+        reconnect: () =>
+          void switchToHost(hostId, newWindow, projectId, { ...again, reconnect: true }),
+      }
     );
   }
 }

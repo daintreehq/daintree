@@ -45,6 +45,25 @@ describe("AnalysisSession tail reads", () => {
     );
   });
 
+  it("carries the parser continuation read with the screen (#18363)", async () => {
+    const session = makeSession();
+    feed(session, "first\r\nsecond\x1b[3");
+    const screen = await session.serialize({ tailRows: 0 });
+    expect(screen?.data).toContain("second");
+    expect(screen?.continuation).toEqual({ pendingEscapeTail: "\x1b[3" });
+  });
+
+  it("says when the screen was cut inside a synchronized-output block", async () => {
+    const session = makeSession();
+    feed(session, "\x1b[?2026hframe");
+    expect((await session.serialize({ tailRows: 0 }))?.continuation).toEqual({
+      pendingEscapeTail: "",
+      synchronizedOutput: true,
+    });
+    feed(session, "\x1b[?2026l");
+    expect((await session.serialize())?.continuation).toEqual({ pendingEscapeTail: "" });
+  });
+
   it("is not partial when the buffer already fits", async () => {
     const session = makeSession();
     feed(session, "a\r\nb\r\nc\r\n");
@@ -100,6 +119,17 @@ describe("AnalysisSession tail reads", () => {
       tailCapturedOutput(full!.data, 10, true)
     );
     expect(tail!.data).toContain("ALT-SCREEN-NEXT");
+  });
+
+  it("puts the cursor back after a scroll region in every read (#18369)", async () => {
+    const session = makeSession();
+    feed(session, "top\r\n\x1b[2;8r\x1b[5;4Hx");
+    const region = "\x1b[2;8r";
+    const cursor = "\x1b[5;5H";
+
+    expect((await session.serialize())?.data.endsWith(region + cursor)).toBe(true);
+    expect((await session.serialize({ tailRows: 0 }))?.data.endsWith(region + cursor)).toBe(true);
+    expect((await session.serializeScreen())?.data.endsWith(region + cursor)).toBe(true);
   });
 
   it("returns null when there is nothing to read", async () => {

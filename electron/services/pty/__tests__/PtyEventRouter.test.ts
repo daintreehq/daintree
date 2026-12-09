@@ -206,6 +206,25 @@ describe("routeHostEvent", () => {
     });
   });
 
+  it("forwards that the host answers a chunk's queries (#18367)", () => {
+    const { deps, emitter } = makeDeps();
+    const dataListener = vi.fn();
+    emitter.on("data", dataListener);
+
+    routeHostEvent({ type: "data", id: "t1", data: "x", streamEnd: 9, hostAnswers: true }, deps);
+
+    expect(dataListener).toHaveBeenCalledWith(
+      "t1",
+      "x",
+      {
+        portDeliveredWebContentsIds: undefined,
+        portRecoveryWebContentsId: undefined,
+        hostAnswers: true,
+      },
+      9
+    );
+  });
+
   it("forwards a port-disconnected notice so Main can drop its holder (#12557)", () => {
     // Main uses it to stop treating that window's view as reachable by
     // MessagePort; without it a failed port leaves the view ineligible for the

@@ -9,6 +9,7 @@ import {
   updateInstalledChangedSince,
   updateInstalledEventMark,
 } from "@/store/updateInstalledEvents";
+import { observedTitleChangedSince, observedTitleEventMark } from "@/store/observedTitleEvents";
 import {
   load as loadTerminalService,
   with as withTerminalService,
@@ -74,6 +75,7 @@ async function resyncWithHost(
     options.follow ? [...knownBefore].filter((id) => showsExited(before, id)) : []
   );
   const updateMark = updateInstalledEventMark();
+  const titleMark = observedTitleEventMark();
   const infos = await window.electron.terminal.getForProject(projectId);
   if (!options.isCurrent()) return;
 
@@ -85,6 +87,10 @@ async function resyncWithHost(
     // transition. An event since the read is newer than the record.
     if (!updateInstalledChangedSince(info.id, updateMark)) {
       store.setUpdateInstalled(info.id, info.updateInstalled);
+    }
+    // A label the host observed while this view was away; a newer event wins.
+    if (info.lastObservedTitle && !observedTitleChangedSince(info.id, titleMark)) {
+      store.updateLastObservedTitle(info.id, info.lastObservedTitle);
     }
     takeHostAgentState(info.id, info, store, terminalInstanceService);
   }

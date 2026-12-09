@@ -23,9 +23,9 @@ export function globalSessionTabId(idBase: string, slot: GlobalAssistantSlot | s
 /**
  * Which of the machine's global assistant sessions the pane shows (#18142).
  * Each is named by its number, which every window shares, then its agent. The
- * first session is always offered, running or not; the second only while it
- * exists or is the one on screen. With both open, the one that coordinates
- * says so (#18143); choosing a tab only chooses what is shown.
+ * first session is always offered, running or not; each later one only while
+ * it exists or is the one on screen (#18322). With more than one open, the one
+ * that coordinates says so (#18143); choosing a tab only chooses what is shown.
  */
 export function GlobalSessionTabs({
   idBase,
@@ -39,7 +39,7 @@ export function GlobalSessionTabs({
   shownSlot: GlobalAssistantSlot;
   onSelect: (slot: GlobalAssistantSlot) => void;
 }) {
-  const both = sessions.filter((session) => session.occupied).length > 1;
+  const several = sessions.filter((session) => session.occupied).length > 1;
   const tabs: UnderlineTabItem[] = sessions
     .filter(
       (session) =>
@@ -47,7 +47,7 @@ export function GlobalSessionTabs({
     )
     .map((session) => {
       const agentId = session.agentId;
-      const coordinates = both && session.coordinating;
+      const coordinates = several && session.coordinating;
       // Only a running session's terminal is one MCP can address (#18308).
       const terminalId = session.phase === "running" ? (session.subject?.terminalId ?? null) : null;
       return {

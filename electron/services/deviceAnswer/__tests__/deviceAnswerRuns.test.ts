@@ -19,6 +19,7 @@ import {
   listWaitingRuns,
 } from "../deviceAnswerRuns.js";
 import type { AnswerPtyClient } from "../../terminalAnswer.js";
+import { AGY_FILE_ACCESS } from "../../../../shared/utils/__tests__/fixtures/antigravityDialogs.js";
 
 /** A PTY whose terminals were all spawned at `spawnedAt`. */
 function ptyAt(spawnedAt: number): AnswerPtyClient {
@@ -198,6 +199,33 @@ describe("listWaitingRuns", () => {
     expect(await questionIdFor(ask("git push --force", "Yes"))).not.toBe(asked);
     expect(await questionIdFor("Working…")).toBeNull();
     expect(await questionIdFor(null)).toBeNull();
+  });
+
+  it("offers Antigravity's `>` options under its own footer, detected or only launched (#18324)", async () => {
+    screens.set("agy", AGY_FILE_ACCESS.join("\n"));
+    const listFor = async (overrides: Partial<FleetRunRow>) => {
+      const {
+        runs: [run],
+      } = await listWaitingRuns({
+        fleet: () => snapshot([row({ runId: "agy", agentState: "waiting", ...overrides })]),
+        pty: () => ptyAt(100),
+        projectName: () => null,
+      });
+      return run!;
+    };
+    const detected = await listFor({ agentId: "antigravity" });
+    expect(detected.choices).toEqual([
+      "Yes, allow access",
+      "Yes, and always allow non-workspace access",
+      "No, deny access",
+    ]);
+    const launched = await listFor({ launchAgentId: "antigravity" });
+    expect(launched).toMatchObject({ choices: detected.choices, questionId: detected.questionId });
+    expect(await listFor({ agentId: "claude" })).toMatchObject({ choices: [], questionId: null });
+    // The agent detected is the one on screen, whatever was launched.
+    expect(await listFor({ agentId: "claude", launchAgentId: "antigravity" })).toMatchObject({
+      choices: [],
+    });
   });
 
   it("lists nothing when the fleet has no snapshot yet", async () => {

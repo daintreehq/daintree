@@ -416,6 +416,17 @@ function describeWatchObserved(observed: HostWatchObserved): string {
 
 /** Where an agent was seen, and as which run: ids another machine sent, as bounded plain lines. */
 function describeWatchedAgent(agent: HostWatchNoticeAgent): string {
+  const on =
+    agent.waitingReason === "approval" && agent.approvalKind === "trust"
+      ? "waiting on its CLI's folder-trust prompt"
+      : agent.waitingReason !== null
+        ? `waiting on ${WAITING_ON[agent.waitingReason]}`
+        : "waiting";
+  return describeSeenAgent(agent, on);
+}
+
+/** One agent as seen: where it runs, its facts, what it was seen doing, and when. */
+function describeSeenAgent(agent: HostWatchNoticeAgent, seen: string): string {
   const host =
     agent.hostId === LOCAL_HOST_ID
       ? "on this machine"
@@ -426,12 +437,6 @@ function describeWatchedAgent(agent: HostWatchNoticeAgent): string {
     agent.incarnation !== null ? `incarnation ${agent.incarnation}` : null,
     agent.agentIncarnation !== null ? `agentIncarnation ${agent.agentIncarnation}` : null,
   ].filter((fact): fact is string => fact !== null);
-  const on =
-    agent.waitingReason === "approval" && agent.approvalKind === "trust"
-      ? "waiting on its CLI's folder-trust prompt"
-      : agent.waitingReason !== null
-        ? `waiting on ${WAITING_ON[agent.waitingReason]}`
-        : "waiting";
   const clock =
     agent.seenAt === null
       ? ""
@@ -439,7 +444,7 @@ function describeWatchedAgent(agent: HostWatchNoticeAgent): string {
         ? ` at ${iso(agent.seenAt)}`
         : ` at ${iso(agent.seenAt)} by that host's clock`;
   const detail = facts.length > 0 ? ` (${facts.join(", ")})` : "";
-  return `terminal ${displayNoticeTerminalId(agent.terminalId)} ${host}${detail} ${on}${clock}`;
+  return `terminal ${displayNoticeTerminalId(agent.terminalId)} ${host}${detail} ${seen}${clock}`;
 }
 
 /** An agent watch that fired: what each agent was seen doing and when, never that it still does. */
@@ -539,17 +544,62 @@ export function formatHostWatchLine(notice: HostWatchNotice): string {
 }
 
 /**
- * Workers in a project seen waiting, told unasked to the Assistant that
- * receives the project's waits (#18279): the project's lowest running lane,
- * else the global coordinator. What was seen and when, never that it still
- * waits, and nothing of what it asks: the reader checks before acting.
+ * What a standing route tells an Assistant unasked (#18279, #18343): `wait`,
+ * workers seen waiting on an approval, a question or an error; `lane`, a
+ * project Assistant's own pane seen waiting, told to the coordinator;
+ * `finish`, an Assistant-launched worker seen ending a turn no notice
+ * reported; `ask`, a worker that put a question to the person through Decisions.
  */
-export function formatWorkerWaitLine(seen: readonly HostWatchAgent[], global = false): string {
+export type WorkerSignal = "wait" | "lane" | "finish" | "ask";
+
+/** One agent a standing-route line names, with where a turn it ended stopped when not at a wait. */
+export type WorkerSignalAgent = HostWatchAgent & { stoppedAs?: "idle" | "completed" };
+
+function describeTurnEnd(agent: WorkerSignalAgent): string {
+  if (agent.stoppedAs !== undefined) return `stopped working and went ${agent.stoppedAs}`;
+  return agent.waitingReason === null
+    ? "stopped working and was seen waiting"
+    : `stopped working and was seen waiting on ${WAITING_ON[agent.waitingReason]}`;
+}
+
+/**
+ * The line a standing route types (#18279, #18343): the project's lowest
+ * running lane hears its workers, the global coordinator hears a project with
+ * none and every project lane's own waits. What was seen and when, never that
+ * it still stands, and nothing of what an agent asks: the reader checks before acting.
+ */
+export function formatWorkerWaitLine(
+  seen: readonly WorkerSignalAgent[],
+  global = false,
+  signal: WorkerSignal = "wait",
+  hostName = ""
+): string {
   const shown = seen.slice(0, HOST_WATCH_AGENTS_MAX);
   const rest = seen.length - shown.length;
-  const named = `${shown
-    .map((agent) => describeWatchedAgent({ ...agent, hostName: "" }))
-    .join("; ")}${rest > 0 ? `; and ${rest} more` : ""}`;
-  const what = seen.length === 1 ? "an agent start waiting" : `${seen.length} agents start waiting`;
-  return `Daintree: saw ${what}: ${named}. Sent unasked: you hear the waits of these workers that no pane asked to hear. Observations only; it may have moved on, and the reason is a reading of its screen. Read each one's status and screen with ${global ? "host.status on local" : "terminal.getStatus"} before acting.`;
+  const describe = (agent: WorkerSignalAgent): string => {
+    const named = { ...agent, hostName };
+    if (signal === "finish") return describeSeenAgent(named, describeTurnEnd(agent));
+    if (signal === "ask") return describeSeenAgent(named, "asked the person through Decisions");
+    return describeWatchedAgent(named);
+  };
+  const named = `${shown.map(describe).join("; ")}${rest > 0 ? `; and ${rest} more` : ""}`;
+  const one = seen.length === 1;
+  // A Remote Host's agents are read on that host (#18343), never as this machine's.
+  const read = !global
+    ? "terminal.getStatus"
+    : seen.some((agent) => agent.hostId !== LOCAL_HOST_ID)
+      ? "host.status on that host"
+      : "host.status on local";
+  switch (signal) {
+    case "lane":
+      return `Daintree: saw ${one ? "a project Assistant" : `${seen.length} project Assistants`} start waiting: ${named}. Sent unasked: as the coordinator you hear the waits of project Assistants' own panes. Observations only; it may have moved on, and the reason is a reading of its screen. Read each one's status and screen with ${read} before acting.`;
+    case "finish":
+      return `Daintree: saw ${one ? "a worker an Assistant launched" : `${seen.length} workers Assistants launched`} stop: ${named}. Sent unasked: no pane asked to hear when ${one ? "it" : "they"} stopped. Observations only; it may have moved on. Read each one's status and screen with ${read} before acting.`;
+    case "ask":
+      return `Daintree: saw ${one ? "a worker" : `${seen.length} workers`} ask the person a question: ${named}. Sent unasked so you know: the question is the person's to answer, and nothing of it is shown here. Read each one's status with ${read} if you need to.`;
+    case "wait": {
+      const what = one ? "an agent start waiting" : `${seen.length} agents start waiting`;
+      return `Daintree: saw ${what}: ${named}. Sent unasked: you hear the waits of these workers that no pane asked to hear. Observations only; it may have moved on, and the reason is a reading of its screen. Read each one's status and screen with ${read} before acting.`;
+    }
+  }
 }

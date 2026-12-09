@@ -66,6 +66,7 @@ import {
   isTopologyEventPath,
   type TopologyWatcherHost,
 } from "../TopologyWatcher.js";
+import { _resetDirectoryWatchesForTesting } from "../../utils/directoryWatch.js";
 
 type FakeMonitor = Pick<WorktreeMonitor, "isMainWorktree">;
 
@@ -104,6 +105,7 @@ describe("TopologyWatcher", () => {
     vi.clearAllMocks();
     parcelWatcherCallbacks.length = 0;
     fsWatchCallbacks.length = 0;
+    _resetDirectoryWatchesForTesting();
     metadataRootState.exists = true;
     metadataRootState.inode = 1;
     mockGetGitCommonDir.mockReturnValue("/test/root/.git");

@@ -58,11 +58,11 @@ export function isGlobalAssistantId(projectId: string): boolean {
  * session, `role` included, so it can tell when the `daintree` server it
  * reached took it for something other than the global assistant (#16765).
  * `assistant.list` and `terminal.sendCommand` are the one channel between
- * this machine's two global sessions (#18280): the listing names the session
- * itself and the other one, and the send reaches that other session and no
- * terminal else.
+ * this machine's global sessions (#18280, #18322): the listing names the
+ * session itself and every other one, and the send reaches one of those and
+ * no terminal else.
  */
-/** The one send a global session makes itself: to the other global session (#18280). */
+/** The one send a global session makes itself: to another global session (#18280). */
 export const GLOBAL_PEER_SEND_TOOL = "terminal.sendCommand";
 
 export const GLOBAL_ASSISTANT_TOOL_IDS: ReadonlySet<string> = new Set([
@@ -80,8 +80,8 @@ export const GLOBAL_ASSISTANT_TOOL_IDS: ReadonlySet<string> = new Set([
 ]);
 
 /**
- * Whether a global session is shown `id` from its root set. The send to the
- * other session goes with the listing that names it (#18280), so a session
+ * Whether a global session is shown `id` from its root set. The send to
+ * another session goes with the listing that names it (#18280), so a session
  * with no assistant control has neither.
  */
 export function globalAssistantListsTool(id: string, assistantCaller: boolean): boolean {
@@ -238,6 +238,8 @@ export const GLOBAL_WITHHELD_TOOLS: ReadonlySet<string> = new Set([
   "terminal.closeAll",
   "worktree.delete",
   "copyTree.injectToTerminal",
+  // A project's own stopped slots (#18358): a global caller has none, and is refused.
+  "assistant.forget",
   "diagnostics.openReview",
   // Brings the user's backgrounded pane forward or relaunches their conversation,
   // and the pane it opens is never recorded as the assistant's.

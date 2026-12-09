@@ -192,12 +192,8 @@ export function conversationOf(owner: string): OwnershipConversation | null {
 export interface OwnershipRecordObserver {
   /** A creation recorded `id` anew: nothing kept for it from before speaks for it now. */
   created(kind: OwnedResourceKind, id: string): void;
-  /**
-   * `holder` holds `record` now, newly recorded or moved there. Not `durable`
-   * when its creation named its own id, which a restart can't tell apart from
-   * a later pane under the same id.
-   */
-  held(holder: string, record: OwnedResourceRecord, durable: boolean): void;
+  /** `holder` holds `record` now, newly recorded or moved there. */
+  held(holder: string, record: OwnedResourceRecord): void;
   /** `holder` no longer holds `record`: released, evicted or replaced. */
   released(holder: string, record: OwnedResourceRecord): void;
   /** Whatever `holder` held is gone, including anything kept for it that is not loaded. */
@@ -258,8 +254,6 @@ export class ResourceOwnershipLedger {
    * notices and grants stay its own. Dropped when the principal is revoked.
    */
   private readonly conversationByPrincipal = new Map<string, string>();
-  /** Records whose creation named its own id (#16845): never kept past the app. */
-  private readonly callerNamed = new WeakSet<OwnedResourceRecord>();
   /** Records an earlier run kept and this one gave back (#16845). */
   private readonly restored = new WeakSet<OwnedResourceRecord>();
   /** When each record was made or given back, to order a late creation against it (#16845). */
@@ -346,6 +340,12 @@ export class ResourceOwnershipLedger {
     this.dropOwner(conversationKey);
   }
 
+  /** The conversation `owner`'s creations are held under now, or undefined while none is (#18318). */
+  conversationHeldBy(owner: string): string | undefined {
+    const holder = this.holderOf(owner);
+    return isConversationOwner(holder) ? holder : undefined;
+  }
+
   /** Where `owner`'s creation records live: its conversation while bound to one, else itself. */
   private holderOf(owner: string): string {
     return this.conversationByPrincipal.get(owner) ?? owner;
@@ -365,7 +365,7 @@ export class ResourceOwnershipLedger {
     }
     this.byOwner.delete(from);
     for (const record of owned.values()) {
-      this.notify((observer) => observer.held(to, record, !this.callerNamed.has(record)));
+      this.notify((observer) => observer.held(to, record));
     }
   }
 
@@ -384,15 +384,11 @@ export class ResourceOwnershipLedger {
    * revoked principal records nothing: a creation admitted before its bearer was
    * revoked must not resurrect authority the revocation just took away. Returns
    * the records added.
-   *
-   * `callerNamedId` marks a creation whose caller chose the id (#16845): it
-   * holds in this run as any other, but nothing keeps it past a restart.
    */
   record(
     owner: string,
     drafts: readonly OwnedResourceDraft[],
-    workspaceId?: string,
-    options?: { callerNamedId?: boolean }
+    workspaceId?: string
   ): OwnedResourceRecord[] {
     if (drafts.length === 0) return [];
     if (isPrincipalOwner(owner) && !this.livePrincipals.has(owner)) {
@@ -419,12 +415,11 @@ export class ResourceOwnershipLedger {
         id: draft.id,
         ...(workspaceId !== undefined ? { workspaceId } : {}),
       };
-      if (options?.callerNamedId === true) this.callerNamed.add(record);
       this.recordedAt.set(record, Date.now());
       owned.set(key, record);
       this.ownerByResource.set(key, holder);
       added.push(record);
-      this.notify((observer) => observer.held(holder, record, options?.callerNamedId !== true));
+      this.notify((observer) => observer.held(holder, record));
     }
     return added;
   }

@@ -14,7 +14,8 @@ export interface PluginFileEditorHostProps {
   rootPath: string;
   candidate: PluginFileEditorCandidate;
   /** The panel's disk-change signal, composed the same way Source mode's is. */
-  changeTick: number | undefined;
+  /** Compared by identity only: any move means the file may have changed. */
+  changeTick: number | string | undefined;
   /**
    * Moves on a moment that could have missed a write (toolbar Refresh, focus
    * regain, coming back to the project), so the document re-checks the disk.

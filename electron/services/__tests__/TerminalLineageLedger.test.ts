@@ -94,6 +94,11 @@ function psOutput(pids: number[]): string {
   return pids.map((pid) => `  ${pid} ${startTimeFor(pid)}`).join("\n") + "\n";
 }
 
+/** The async identity probe's `ps -o pid=,lstart=,stat=` payload, STAT per PID. */
+function psOutputWithStat(pids: number[], stats: Record<number, string>): string {
+  return pids.map((pid) => `  ${pid} ${startTimeFor(pid)} ${stats[pid] ?? "S"}`).join("\n") + "\n";
+}
+
 interface FakeProc {
   pid: number;
   ppid: number;
@@ -1084,6 +1089,182 @@ describe("TerminalLineageLedger", () => {
       expect(ledger.getClosedSurvivors(0)).toEqual([]);
     });
 
+    it.skipIf(isWindows)(
+      "marks a closed descendant the probe sees exiting, and stops listing a zombie",
+      async () => {
+        const stats: Record<number, string> = {};
+        mockExecFileAsync.mockImplementation(async (_file: string, args: string[]) => ({
+          stdout: psOutputWithStat(readRequestedPids(args), stats),
+          stderr: "",
+        }));
+        const ledger = new TerminalLineageLedger(null);
+        const census = new FakeCensus([
+          { pid: 100, ppid: 10 },
+          { pid: ORPHAN_PID, ppid: 100 },
+        ]);
+        await trackedUnder(ledger, census);
+        expect(ledger.getClosedSurvivors(0)).toEqual([]);
+
+        ledger.markRootClosing(100);
+        census.set([{ pid: ORPHAN_PID, ppid: 1 }]);
+        ledger.reconcile(census);
+        await flush();
+        expect(ledger.getClosedSurvivors(0)[0]?.exiting).toBe(false);
+
+        stats[ORPHAN_PID] = "UE";
+        ledger.reconcile(census);
+        await flush();
+        expect(ledger.getClosedSurvivors(0)).toEqual([
+          expect.objectContaining({ pid: ORPHAN_PID, exiting: true }),
+        ]);
+
+        stats[ORPHAN_PID] = "Z";
+        ledger.reconcile(census);
+        await flush();
+        expect(ledger.getClosedSurvivors(0)).toEqual([]);
+      }
+    );
+
+    it.skipIf(isWindows)(
+      "re-checks a closed root's still-attached descendants for their exit state",
+      async () => {
+        const stats: Record<number, string> = {};
+        mockExecFileAsync.mockImplementation(async (_file: string, args: string[]) => ({
+          stdout: psOutputWithStat(readRequestedPids(args), stats),
+          stderr: "",
+        }));
+        const ledger = new TerminalLineageLedger(null);
+        // The shell is stuck too, so the descendant is never orphaned.
+        const census = new FakeCensus([
+          { pid: 100, ppid: 10 },
+          { pid: ORPHAN_PID, ppid: 100 },
+        ]);
+        ledger.registerRoot(100, origin);
+        ledger.reconcile(census);
+        await flush();
+        stats[ORPHAN_PID] = "UE";
+        // Still active: an attached descendant is not re-asked.
+        ledger.reconcile(census);
+        await flush();
+        ledger.markRootClosing(100);
+        expect(ledger.getClosedSurvivors(0)[0]?.exiting).toBe(false);
+
+        ledger.reconcile(census);
+        await flush();
+
+        expect(ledger.getClosedSurvivors(0)[0]?.exiting).toBe(true);
+      }
+    );
+
+    it.skipIf(isWindows)(
+      "reads Linux's traced-stop and macOS's unknown states without touching the start time",
+      async () => {
+        const stats: Record<number, string> = { [ORPHAN_PID]: "t" };
+        mockExecFileAsync.mockImplementation(async (_file: string, args: string[]) => ({
+          stdout: psOutputWithStat(readRequestedPids(args), stats),
+          stderr: "",
+        }));
+        const ledger = new TerminalLineageLedger(null);
+        const census = new FakeCensus([
+          { pid: 100, ppid: 10 },
+          { pid: ORPHAN_PID, ppid: 100 },
+        ]);
+        await trackedUnder(ledger, census);
+        ledger.markRootClosing(100);
+        stats[ORPHAN_PID] = "?E";
+        ledger.reconcile(census);
+        await flush();
+
+        expect(ledger.getClosedSurvivors(0)).toEqual([
+          expect.objectContaining({ startTime: startTimeFor(ORPHAN_PID), exiting: true }),
+        ]);
+      }
+    );
+
+    it.skipIf(isWindows)(
+      "reads exit state in a probe of its own that never adopts, and drops an answer for an entry that changed",
+      async () => {
+        const CHILD_PID = ORPHAN_PID + 7;
+        let release: () => void = () => {};
+        let call = 0;
+        mockExecFileAsync.mockImplementation(async (_file: string, args: string[]) => {
+          const pids = readRequestedPids(args);
+          call++;
+          if (call === 1) {
+            // The closed root's attached recheck: held while the tree changes.
+            await new Promise<void>((resolve) => (release = resolve));
+            return { stdout: psOutputWithStat(pids, { [ORPHAN_PID]: "UE" }), stderr: "" };
+          }
+          // The identification pass finds the detached PID gone, so it
+          // authorizes nothing.
+          throw Object.assign(new Error("exit 1"), { code: 1, stdout: "" });
+        });
+        const ledger = new TerminalLineageLedger(null);
+        const census = new FakeCensus([
+          { pid: 100, ppid: 10 },
+          { pid: ORPHAN_PID, ppid: 100 },
+        ]);
+        ledger.registerRoot(100, origin);
+        mockExecFileAsync.mockImplementationOnce(async (_file: string, args: string[]) => ({
+          stdout: psOutputWithStat(readRequestedPids(args), {}),
+          stderr: "",
+        }));
+        ledger.reconcile(census);
+        await flush();
+        ledger.markRootClosing(100);
+
+        ledger.reconcile(census);
+        census.set([
+          { pid: ORPHAN_PID, ppid: 1 },
+          { pid: CHILD_PID, ppid: ORPHAN_PID },
+        ]);
+        ledger.reconcile(census);
+        await flush();
+        const before = ledger.getTrackedCount();
+        release();
+        await flush();
+
+        expect(ledger.getTrackedCount()).toBe(before);
+        // It detached while the recheck was out: the identification pass owns
+        // it now, and the older answer isn't applied over that.
+        expect(ledger.getClosedSurvivors(0)[0]?.exiting).toBe(false);
+      }
+    );
+
+    it("never brings a zombie back from an older exiting observation", async () => {
+      const ledger = new TerminalLineageLedger(null);
+      const census = new FakeCensus([
+        { pid: 100, ppid: 10 },
+        { pid: ORPHAN_PID, ppid: 100 },
+      ]);
+      await trackedUnder(ledger, census);
+      ledger.markRootClosing(100);
+      const identity = { pid: ORPHAN_PID, startTime: startTimeFor(ORPHAN_PID) };
+
+      ledger.noteExitStates([{ ...identity, exitState: "zombie" }]);
+      ledger.noteExitStates([{ ...identity, exitState: "exiting" }]);
+
+      expect(ledger.getClosedSurvivors(0)).toEqual([]);
+    });
+
+    it("records an exit state a reap observed only for the identity it verified", async () => {
+      const ledger = new TerminalLineageLedger(null);
+      const census = new FakeCensus([
+        { pid: 100, ppid: 10 },
+        { pid: ORPHAN_PID, ppid: 100 },
+      ]);
+      await trackedUnder(ledger, census);
+      ledger.markRootClosing(100);
+
+      ledger.noteExitStates([{ pid: ORPHAN_PID, startTime: "someone else", exitState: "exiting" }]);
+      expect(ledger.getClosedSurvivors(0)[0]?.exiting).toBe(false);
+
+      ledger.noteExitStates([
+        { pid: ORPHAN_PID, startTime: startTimeFor(ORPHAN_PID), exitState: "exiting" },
+      ]);
+      expect(ledger.getClosedSurvivors(0)[0]?.exiting).toBe(true);
+    });
+
     it("reports a root registered without an origin as having none", async () => {
       const ledger = new TerminalLineageLedger(null);
       const census = new FakeCensus([
@@ -1125,7 +1306,9 @@ describe("TerminalLineageLedger", () => {
           found: 1,
           ended: 1,
           stillRunning: 0,
+          exiting: 0,
           unchecked: 0,
+          exitingEntries: [],
         });
         expect(killSpy).toHaveBeenCalledWith(ORPHAN_PID, "SIGTERM");
         expect(killSpy).not.toHaveBeenCalledWith(ORPHAN_PID, "SIGKILL");
@@ -1159,7 +1342,9 @@ describe("TerminalLineageLedger", () => {
         found: 0,
         ended: 0,
         stillRunning: 0,
+        exiting: 0,
         unchecked: 1,
+        exitingEntries: [],
       });
       expect(killSpy).not.toHaveBeenCalled();
       expect(mockExecFileAsync).not.toHaveBeenCalledWith(
@@ -1175,7 +1360,15 @@ describe("TerminalLineageLedger", () => {
         { pid: ORPHAN_PID, startTime: "some other process", rootPid: 100 },
       ]);
 
-      expect(outcome).toEqual({ survivors: [], found: 0, ended: 0, stillRunning: 0, unchecked: 0 });
+      expect(outcome).toEqual({
+        survivors: [],
+        found: 0,
+        ended: 0,
+        stillRunning: 0,
+        exiting: 0,
+        unchecked: 0,
+        exitingEntries: [],
+      });
       expect(killSpy).not.toHaveBeenCalled();
       expect(mockExecFileAsync).not.toHaveBeenCalledWith(
         "taskkill",
@@ -1183,6 +1376,87 @@ describe("TerminalLineageLedger", () => {
         expect.anything()
       );
       expect(mockTreeKill).not.toHaveBeenCalled();
+    });
+  });
+
+  describe("reapLineageEntries with exit states", () => {
+    let killSpy: ReturnType<typeof vi.spyOn>;
+
+    beforeEach(() => {
+      killSpy = vi.spyOn(process, "kill").mockImplementation(() => true);
+    });
+
+    const entry = () => ({ pid: ORPHAN_PID, startTime: startTimeFor(ORPHAN_PID), rootPid: 100 });
+
+    it.skipIf(isWindows)(
+      "never signals a process already exiting, and counts it as exiting",
+      async () => {
+        mockExecFileAsync.mockImplementation(async (_file: string, args: string[]) => ({
+          stdout: psOutputWithStat(readRequestedPids(args), { [ORPHAN_PID]: "UE" }),
+          stderr: "",
+        }));
+
+        const outcome = await reapLineageEntries([entry()]);
+
+        expect(outcome).toEqual({
+          survivors: [entry()],
+          found: 1,
+          ended: 0,
+          stillRunning: 0,
+          exiting: 1,
+          unchecked: 0,
+          exitingEntries: [entry()],
+        });
+        expect(killSpy).not.toHaveBeenCalled();
+      }
+    );
+
+    it.skipIf(isWindows)(
+      "counts a process stuck exiting after SIGKILL as exiting, not still running",
+      async () => {
+        let probes = 0;
+        mockExecFileAsync.mockImplementation(async (_file: string, args: string[]) => {
+          probes++;
+          return {
+            stdout: psOutputWithStat(readRequestedPids(args), {
+              [ORPHAN_PID]: probes >= 3 ? "UE" : "S",
+            }),
+            stderr: "",
+          };
+        });
+
+        const outcome = await reapLineageEntries([entry()]);
+
+        expect(killSpy).toHaveBeenCalledWith(ORPHAN_PID, "SIGKILL");
+        expect(outcome).toMatchObject({ found: 1, ended: 0, stillRunning: 0, exiting: 1 });
+        expect(outcome.exitingEntries).toEqual([entry()]);
+      }
+    );
+
+    it.skipIf(isWindows)("counts a zombie as ended without signalling it", async () => {
+      mockExecFileAsync.mockImplementation(async (_file: string, args: string[]) => ({
+        stdout: psOutputWithStat(readRequestedPids(args), { [ORPHAN_PID]: "Z" }),
+        stderr: "",
+      }));
+
+      const outcome = await reapLineageEntries([entry()]);
+
+      expect(outcome).toMatchObject({ found: 1, ended: 1, stillRunning: 0, exiting: 0 });
+      expect(outcome.survivors).toEqual([]);
+      expect(killSpy).not.toHaveBeenCalled();
+    });
+
+    it.skipIf(isWindows)("never lends a reused PID's exiting state to the record", async () => {
+      mockExecFileAsync.mockImplementation(async (_file: string, args: string[]) => ({
+        stdout: psOutputWithStat(readRequestedPids(args), { [ORPHAN_PID]: "UE" }),
+        stderr: "",
+      }));
+
+      const outcome = await reapLineageEntries([
+        { pid: ORPHAN_PID, startTime: "some other process", rootPid: 100 },
+      ]);
+
+      expect(outcome).toMatchObject({ found: 0, exiting: 0, exitingEntries: [] });
     });
   });
 

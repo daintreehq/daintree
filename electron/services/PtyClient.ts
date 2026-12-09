@@ -506,6 +506,8 @@ export class PtyClient extends EventEmitter {
   private healthChecksPaused = false;
 
   private pendingSpawns: Map<string, PtyHostSpawnOptions> = new Map();
+  /** Each id's first restore-started generation in this process; see `getRestoreGeneration`. */
+  private readonly restoreGenerations = new Map<string, number>();
   /**
    * The registration a spawn overwrote, held until that spawn's result. A spawn
    * for an id whose PTY is still live is rejected by the host
@@ -566,6 +568,8 @@ export class PtyClient extends EventEmitter {
   private fallbackEligibleProjects: string[] = [];
   /** Last frozen-view project set pushed to the shards (#17038); replayed on shard boot. */
   private frozenViewProjects: string[] = [];
+  /** Last cached-view project set pushed to the shards (#18365); replayed on shard boot. */
+  private cachedViewProjects: string[] = [];
   /** Drive leases a remote client is party to; replayed on shard boot. */
   private driveLeases: PtyHostDriveLease[] = [];
   /** Per-connection holder identity, echoed to the host on every (re)connect (#12557). */
@@ -681,6 +685,7 @@ export class PtyClient extends EventEmitter {
         lastProcessTreePollIntervalMs: this.lastProcessTreePollIntervalMs,
         fallbackEligibleProjects: this.fallbackEligibleProjects,
         frozenViewProjects: this.frozenViewProjects,
+        cachedViewProjects: this.cachedViewProjects,
         driveLeases: this.driveLeases,
       }),
       hasPortRefreshConsumers: () => Boolean(this.onPortRefresh) || this.auxPortRefresh.size > 0,
@@ -1553,6 +1558,19 @@ export class PtyClient extends EventEmitter {
     });
   }
 
+  /**
+   * A view of `windowId` died (#18367). The shard holding the window's port
+   * answers the queries that view held, if the port was its.
+   */
+  noteRendererGone(windowId: number, webContentsId: number): void {
+    const portKey = this.windowPortShard.get(windowId);
+    (this.shards.get(portKey ?? DEFAULT_SHARD_KEY) ?? this.defaultShard).send({
+      type: "renderer-gone",
+      windowId,
+      webContentsId,
+    });
+  }
+
   /** Notify the owning shard that a window's MessagePort should be disconnected */
   disconnectMessagePort(windowId: number): void {
     for (const shard of this.shards.values()) {
@@ -1675,6 +1693,9 @@ export class PtyClient extends EventEmitter {
       id,
       ledgerFactsFromSpawnOptions(projectResolvedOptions)
     );
+    if (projectResolvedOptions.restore === true && !this.restoreGenerations.has(id)) {
+      this.restoreGenerations.set(id, generation);
+    }
     this.restartExitSuppression.delete(id);
     const resolvedOptions: PtyHostSpawnOptions = {
       ...projectResolvedOptions,
@@ -2039,6 +2060,15 @@ export class PtyClient extends EventEmitter {
   }
 
   /**
+   * The generation of the first run a hydrate's restore of a saved pane started
+   * under `id` in this process, or null (#18318). Minted here, so a crash
+   * replay, a duplicate or a respawn under the id never takes its place.
+   */
+  getRestoreGeneration(id: string): number | null {
+    return this.restoreGenerations.get(id) ?? null;
+  }
+
+  /**
    * The launch generation of the incarnation running under `id`, as far as main
    * can tell: while a duplicate spawn awaits the host's answer, the one it
    * displaced, which is still running — the host refuses a spawn over a live
@@ -2221,6 +2251,20 @@ export class PtyClient extends EventEmitter {
     this.frozenViewProjects = [...projectIds];
     for (const shard of this.shards.values()) {
       shard.send({ type: "set-frozen-view-projects", projectIds: this.frozenViewProjects });
+    }
+  }
+
+  /**
+   * Tell every shard which projects have only cached views (#18365). While no
+   * window shows such a project, the host stops copying its plain terminals'
+   * output to them, and their panes repaint from the host mirror when they
+   * return. Sent to every shard for the same reason as
+   * {@link setFallbackEligibleProjects}.
+   */
+  setCachedViewProjects(projectIds: string[]): void {
+    this.cachedViewProjects = [...projectIds];
+    for (const shard of this.shards.values()) {
+      shard.send({ type: "set-cached-view-projects", projectIds: this.cachedViewProjects });
     }
   }
 
@@ -2756,8 +2800,9 @@ export class PtyClient extends EventEmitter {
     const answered = results.filter((r): r is ClosedProcessKillResult => r !== null);
     const ended = answered.reduce((sum, r) => sum + r.ended, 0);
     const stillRunning = answered.reduce((sum, r) => sum + r.stillRunning, 0);
+    const exiting = answered.reduce((sum, r) => sum + r.exiting, 0);
     const unchecked = answered.reduce((sum, r) => sum + r.unchecked, 0);
-    const accounted = ended + stillRunning + unchecked;
+    const accounted = ended + stillRunning + exiting + unchecked;
     // Every answering shard reports each target it doesn't own as untracked, so
     // a target is untracked only when every shard said so. If any shard didn't
     // answer, the targets nobody claimed may be that shard's.
@@ -2765,11 +2810,18 @@ export class PtyClient extends EventEmitter {
       return {
         ended,
         stillRunning,
+        exiting,
         unchecked: unchecked + Math.max(0, list.length - accounted),
         notTracked: 0,
       };
     }
-    return { ended, stillRunning, unchecked, notTracked: Math.max(0, list.length - accounted) };
+    return {
+      ended,
+      stillRunning,
+      exiting,
+      unchecked,
+      notTracked: Math.max(0, list.length - accounted),
+    };
   }
 
   /**
@@ -3241,6 +3293,9 @@ export class PtyClient extends EventEmitter {
         id,
         requestId,
         ...(options?.tailRows !== undefined ? { tailRows: options.tailRows } : {}),
+        ...(options?.forView ? { forView: true as const } : {}),
+        ...(options?.markHistory ? { markHistory: true as const } : {}),
+        ...(options?.historyMark !== undefined ? { historyMark: options.historyMark } : {}),
       }),
       { method: "get-serialized-state", timeoutMs: PTY_TIMEOUTS["get-serialized-state"] }
     );
@@ -3295,10 +3350,6 @@ export class PtyClient extends EventEmitter {
 
   markChecked(id: string): void {
     this.shardForTerminal(id).send({ type: "mark-checked", id });
-  }
-
-  updateObservedTitle(id: string, title: string): void {
-    this.shardForTerminal(id).send({ type: "update-observed-title", id, title });
   }
 
   /**

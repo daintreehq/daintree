@@ -102,7 +102,8 @@ async function rig(options: { attach?: boolean } = {}): Promise<Rig> {
     openSession: async () => pair.client,
     hostOfSender: () => "local",
     isKnownHost: (hostId) => hostId === STUDIO,
-    whenReconnected: async () => true,
+    // This fixture has no replacement session after its link closes.
+    whenReconnected: async () => pair.client.isOpen,
     pollIntervalMs: 5,
   });
   return { local, studio, service, client: pair.client, accepts, views };

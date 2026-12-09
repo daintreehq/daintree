@@ -41,11 +41,14 @@ export function resolveDictationTarget(panelId: string): VoiceRecordingTarget | 
   };
 }
 
-/** The Assistant's active lane as a dictation target, or null while it has no live terminal. */
+/** The Assistant's active lane as a dictation target, or null while it has no live terminal or is hidden. */
 export function resolveAssistantTarget(): VoiceRecordingTarget | null {
   // The ACTIVE lane (#12108): dictation is aimed at the session on screen,
-  // not at whichever one happens to be running in the background.
-  const terminalId = selectActiveSlot(useHelpPanelStore.getState()).terminalId;
+  // not at whichever one happens to be running in the background. None while
+  // the panel shows the global assistant in its place: the lane is hidden.
+  const help = useHelpPanelStore.getState();
+  if (help.globalSelected) return null;
+  const terminalId = selectActiveSlot(help).terminalId;
   if (!terminalId) return null;
 
   // Guard the brief window where the assistant terminal has been trashed (or

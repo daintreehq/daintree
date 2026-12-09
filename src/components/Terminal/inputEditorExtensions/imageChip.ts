@@ -4,7 +4,7 @@ import { StateField, StateEffect } from "@codemirror/state";
 import { createChipRemoveControl, formatChipLabel, removeChipRange } from "./base";
 import { chipAriaLabel, chipPendingDeleteField, isChipSelected } from "./chipBackspace";
 import { mapChipEntry, restoreChipsOnUndo } from "./composerHistory";
-import { chipCardPath, chipHoverTooltip, chipTooltip } from "./chipCard";
+import { chipCardOpenHint, chipCardPath, chipHoverTooltip, chipTooltip } from "./chipCard";
 
 interface ImageChipEntry {
   from: number;
@@ -31,19 +31,28 @@ class ImageChipWidget extends WidgetType {
     );
   }
 
-  toDOM(view: EditorView) {
-    const span = document.createElement("span");
+  /** The parts of the chip a preview or a staged delete changes. */
+  private paint(span: HTMLElement) {
     span.className = this.isSelected ? "cm-image-chip cm-chip-pending-delete" : "cm-image-chip";
-    span.setAttribute("role", "img");
     span.setAttribute("aria-label", chipAriaLabel(`Image: ${this.filePath}`, this.isSelected));
-
-    if (this.thumbnailUrl !== "") {
-      const img = document.createElement("img");
-      img.src = this.thumbnailUrl;
+    let img = span.querySelector<HTMLImageElement>(":scope > img");
+    if (this.thumbnailUrl === "") {
+      img?.remove();
+      return;
+    }
+    if (!img) {
+      img = document.createElement("img");
       img.alt = "";
       img.setAttribute("aria-hidden", "true");
-      span.appendChild(img);
+      span.prepend(img);
     }
+    if (img.getAttribute("src") !== this.thumbnailUrl) img.src = this.thumbnailUrl;
+  }
+
+  toDOM(view: EditorView) {
+    const span = document.createElement("span");
+    span.setAttribute("role", "img");
+    this.paint(span);
 
     const label = document.createElement("span");
     label.className = "cm-chip-label";
@@ -70,6 +79,17 @@ class ImageChipWidget extends WidgetType {
     );
 
     return span;
+  }
+
+  /**
+   * In place, so a preview or a staged delete arriving mid-press keeps the
+   * pressed element: the browser drops the click of a press whose element was
+   * replaced, and a chip click opens its file (#18311).
+   */
+  updateDOM(dom: HTMLElement, _view: EditorView, from: ImageChipWidget) {
+    if (from.filePath !== this.filePath) return false;
+    this.paint(dom);
+    return true;
   }
 
   ignoreEvent(event: Event) {
@@ -184,13 +204,13 @@ export function createImageChipTooltip() {
 
     return chipTooltip(entry, ".cm-image-chip", () => {
       const path = chipCardPath(entry.filePath);
-      if (entry.thumbnailUrl === "") return [path];
+      if (entry.thumbnailUrl === "") return [path, chipCardOpenHint()];
       const img = document.createElement("img");
       img.src = entry.thumbnailUrl;
       img.alt = "Image preview";
       img.className = "block max-h-[180px] max-w-[240px] rounded-[var(--radius-sm)] object-contain";
       path.classList.add("mt-1.5");
-      return [img, path];
+      return [img, path, chipCardOpenHint()];
     });
   });
 }

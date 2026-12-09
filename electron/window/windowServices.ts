@@ -48,7 +48,7 @@ import {
   queuePendingOpenDirPath,
 } from "../setup/environment.js";
 import { shouldDeferRendererLoadForE2E } from "./earlyRenderer.js";
-import { isFreezeHarness, isIdleHarness } from "../setup/runtimeFlags.js";
+import { isFreezeHarness, isGpuMemoryHarness, isIdleHarness } from "../setup/runtimeFlags.js";
 import {
   extractCliPath,
   hasCliPathFlag,
@@ -610,10 +610,11 @@ export async function setupWindowServices(
     const processArgvCli = !getProcessArgvCliHandled()
       ? extractCliPath(process.argv, process.cwd())
       : null;
-    // The idle harness measures a fixture it builds itself; an extra login
+    // The idle and GPU memory harnesses measure a fixture they build; an extra login
     // shell in the home directory would be unowned cost in every reading.
     const skipDefaultSpawn =
       isIdleHarness ||
+      isGpuMemoryHarness ||
       opts.initialProjectPath ||
       processArgvCli ||
       restoreWorkspace ||

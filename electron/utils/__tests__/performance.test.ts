@@ -96,21 +96,62 @@ describe("startEventLoopLagMonitor", () => {
     });
   });
 
+  it("asks attribution about the stall window and appends its answer to the warning", () => {
+    const describe = vi.fn(() => ({
+      causes: [{ source: "ipc:worktree:list", ms: 4900 }],
+      attributedMs: 4900,
+      unattributedMs: 100,
+    }));
+    stopFn = startEventLoopLagMonitor(1000, 100, undefined, { describe });
+
+    tickAt(6000);
+    expect(describe).not.toHaveBeenCalled();
+    tickAt(7000);
+
+    // The tick due at 1000 ran at 6000: the stall filled that span.
+    expect(describe).toHaveBeenCalledWith(1000, 6000);
+    const [message, context] = vi.mocked(logWarn).mock.calls[0]!;
+    expect(message).toBe("Event loop lag detected");
+    expect(context).toEqual({
+      lagMs: 5000,
+      intervalMs: 1000,
+      causes: [{ source: "ipc:worktree:list", ms: 4900 }],
+      attributedMs: 4900,
+      unattributedMs: 100,
+    });
+    // Log parsers read `lagMs` as the first field of the line.
+    expect(Object.keys(context!).slice(0, 2)).toEqual(["lagMs", "intervalMs"]);
+  });
+
+  it("skips attribution for a sample it will not log", () => {
+    const describe = vi.fn(() => ({}));
+    stopFn = startEventLoopLagMonitor(1000, 100, undefined, { describe });
+
+    tickAt(1200);
+    tickAt(2200);
+
+    expect(describe).not.toHaveBeenCalled();
+  });
+
   it("rate-limits warnings to one per 10 seconds", () => {
-    stopFn = startEventLoopLagMonitor(1000, 100);
+    const describe = vi.fn(() => ({}));
+    stopFn = startEventLoopLagMonitor(1000, 100, undefined, { describe });
 
     // Lag observed at 6s, confirmed on the next tick → warns
     tickAt(6000);
     tickAt(7200);
     expect(logWarn).toHaveBeenCalledTimes(1);
 
-    // The 200ms lag observed at 7.2s is confirmed here but rate-limited
+    // The 200ms lag observed at 7.2s is confirmed here but rate-limited, and
+    // a sample that won't be logged is never attributed.
     tickAt(17500);
     expect(logWarn).toHaveBeenCalledTimes(1);
+    expect(describe).toHaveBeenCalledTimes(1);
 
-    // Lag observed at 17.5s (>10s after the last warning) → warns
+    // Lag observed at 17.5s (>10s after the last warning) → warns, over its own window
     tickAt(18500);
     expect(logWarn).toHaveBeenCalledTimes(2);
+    expect(describe).toHaveBeenLastCalledWith(8200, 17500);
   });
 
   it("cleanup clears the interval", () => {

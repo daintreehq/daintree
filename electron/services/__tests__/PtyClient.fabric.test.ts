@@ -1369,6 +1369,10 @@ describe("PtyClient fabric", () => {
       const portA = createMockPort();
       client.connectMessagePort(1, portA as never);
       expect(messagesOfType(defaultShard().child, "connect-port")).toHaveLength(1);
+      client.noteRendererGone(1, 100);
+      expect(messagesOfType(defaultShard().child, "renderer-gone")).toEqual([
+        { type: "renderer-gone", windowId: 1, webContentsId: 100 },
+      ]);
 
       // Activating a project on another shard triggers a targeted re-mint.
       client.setActiveProject(1, "project-a", "/projects/a");
@@ -1394,6 +1398,13 @@ describe("PtyClient fabric", () => {
       expect(messagesOfType(shardA.child, "set-focused-terminal")).toEqual([
         { type: "set-focused-terminal", windowId: 1, id: "t1" },
       ]);
+
+      // So does word of a dead view, which only the port's shard can act on (#18367).
+      client.noteRendererGone(1, 101);
+      expect(messagesOfType(shardA.child, "renderer-gone")).toEqual([
+        { type: "renderer-gone", windowId: 1, webContentsId: 101 },
+      ]);
+      expect(messagesOfType(defaultShard().child, "renderer-gone")).toHaveLength(1);
       client.dispose();
     });
 
@@ -2538,6 +2549,38 @@ describe("PtyClient fabric", () => {
       expect(messagesOfType(shardA.child, "set-drive-leases")).toEqual([
         { type: "set-drive-leases", leases },
       ]);
+      client.dispose();
+    });
+
+    it("sends the cached-view set to every shard and replays the latest to a fresh one (#18365)", () => {
+      const client = createFabricClient();
+      client.spawn("t1", { cwd: "/a", cols: 80, rows: 24, projectId: "project-a" });
+      const shardA = projectShard("project-a");
+      shardA.child.emit("message", { type: "ready" });
+      client.setCachedViewProjects(["project-a"]);
+      client.setCachedViewProjects(["project-b"]);
+      for (const child of [defaultShard().child, shardA.child]) {
+        expect(messagesOfType(child, "set-cached-view-projects")).toEqual([
+          { type: "set-cached-view-projects", projectIds: ["project-a"] },
+          { type: "set-cached-view-projects", projectIds: ["project-b"] },
+        ]);
+      }
+
+      client.spawn("t2", { cwd: "/c", cols: 80, rows: 24, projectId: "project-c" });
+      const shardC = projectShard("project-c");
+      shardC.child.postMessage.mockClear();
+      shardC.child.emit("message", { type: "ready" });
+      expect(messagesOfType(shardC.child, "set-cached-view-projects")).toEqual([
+        { type: "set-cached-view-projects", projectIds: ["project-b"] },
+      ]);
+
+      // A shard boots empty, so an empty latest set is not replayed.
+      client.setCachedViewProjects([]);
+      client.spawn("t3", { cwd: "/d", cols: 80, rows: 24, projectId: "project-d" });
+      const shardD = projectShard("project-d");
+      shardD.child.postMessage.mockClear();
+      shardD.child.emit("message", { type: "ready" });
+      expect(messagesOfType(shardD.child, "set-cached-view-projects")).toHaveLength(0);
       client.dispose();
     });
 

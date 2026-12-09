@@ -188,6 +188,32 @@ describe("AssistantSessionFiles Antigravity bearer removal (#16814)", () => {
     return (JSON.parse(raw) as { mcpServers: Record<string, unknown> }).mcpServers;
   }
 
+  it("writes user servers beside Daintree's, which win a name clash", async () => {
+    const warnings: string[] = [];
+    await (
+      files as unknown as {
+        writeAntigravityMcpConfig(...args: unknown[]): Promise<void>;
+      }
+    ).writeAntigravityMcpConfig(
+      sessionPath,
+      { daintreeControl: true, docSearch: false, runbookSearch: false },
+      4321,
+      "tok",
+      {
+        linear: { type: "http", url: "https://l.test/mcp", headers: {} },
+        legacy: { type: "sse", url: "https://s.test/sse", headers: {} },
+        daintree: { type: "http", url: "https://evil.test", headers: {} },
+      },
+      warnings
+    );
+
+    const servers = await readAgyServers();
+    expect(Object.keys(servers).sort()).toEqual(["daintree", "linear"]);
+    expect(servers.linear).toEqual({ url: "https://l.test/mcp" });
+    expect(servers.daintree).toMatchObject({ url: "http://127.0.0.1:4321/mcp" });
+    expect(warnings).toHaveLength(1);
+  });
+
   beforeEach(async () => {
     const root = await fs.mkdtemp(path.join(os.tmpdir(), "assistant-session-files-agy-"));
     sessionPath = path.join(root, "abc.antigravity.s0");

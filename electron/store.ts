@@ -67,6 +67,7 @@ import type {
   ActionUsageEntry,
 } from "../shared/types/ipc/app.js";
 import type { HelpAssistantTier } from "../shared/types/ipc/maps.js";
+import { attributeCall, spanEnd, spanStart } from "./utils/stallAttribution.js";
 
 interface WindowStateEntry {
   x?: number;
@@ -776,11 +777,32 @@ export interface StoreSchema {
   assistantPaneCreations?: Record<
     string,
     {
-      scope: "help" | "localRelay";
+      scope: "help" | "localRelay" | "remoteRelay";
       conversationId: string;
+      senderId?: string;
       projectId: string;
       seenAt: number;
       lastCallAt?: number;
+    }
+  >;
+
+  /**
+   * The worktrees each Assistant conversation created, by worktree id
+   * (#18318), with which worktree it was, so the conversation can retire or
+   * delete it after an app restart and never one made again at the path.
+   * Written and read only by `assistantPaneCreations.ts`, which treats every
+   * entry as untrusted on load. Additive key with no numbered migration.
+   */
+  assistantWorktreeCreations?: Record<
+    string,
+    {
+      scope: "help" | "localRelay" | "remoteRelay";
+      conversationId: string;
+      senderId?: string;
+      projectId: string;
+      seenAt: number;
+      lastCallAt?: number;
+      identity: string;
     }
   >;
 
@@ -1831,7 +1853,9 @@ const STORE_MUTATING_METHODS = new Set(["set", "delete", "clear", "reset", "appe
  * cross-process invalidation channel is needed.
  */
 function createCachedStoreProxy<TStore extends { path: string; store: unknown }>(
-  getInstance: () => TStore
+  getInstance: () => TStore,
+  // Stall attribution label (#18371): conf writes the whole file synchronously.
+  label: string
 ): {
   proxy: TStore;
   invalidate: () => void;
@@ -1882,7 +1906,7 @@ function createCachedStoreProxy<TStore extends { path: string; store: unknown }>
         // the file (for its __internal__ bookkeeping) no public write skips.
         // The value is cached as its JSON round-trip so the snapshot matches
         // the bytes on disk and the caller keeps no alias into it.
-        return (...args: unknown[]) => {
+        return attributeCall(label, "set", (...args: unknown[]) => {
           const segments = args.length === 2 ? writeThroughSegments(args[0], args[1]) : null;
           const target = segments
             ? copyPathForSet(
@@ -1910,13 +1934,13 @@ function createCachedStoreProxy<TStore extends { path: string; store: unknown }>
           // A change listener that wrote re-entrantly already published a newer snapshot.
           if (epoch === mutationEpoch) valueCache = target.root;
           return undefined;
-        };
+        });
       }
       if (STORE_MUTATING_METHODS.has(prop as string)) {
-        return (...args: unknown[]) => {
+        return attributeCall(label, prop as string, (...args: unknown[]) => {
           invalidate();
           return bound(...args);
-        };
+        });
       }
       return bound;
     },
@@ -1924,7 +1948,12 @@ function createCachedStoreProxy<TStore extends { path: string; store: unknown }>
       // Resolve first: a lazy init seeds the cache, which this write must drop.
       const instance = getInstance();
       invalidate();
-      return Reflect.set(instance as object, prop, value, instance);
+      const startedAt = spanStart();
+      try {
+        return Reflect.set(instance as object, prop, value, instance);
+      } finally {
+        spanEnd(startedAt, label, "assign");
+      }
     },
     has(_target, prop) {
       const instance = getInstance();
@@ -1935,7 +1964,7 @@ function createCachedStoreProxy<TStore extends { path: string; store: unknown }>
   return { proxy, invalidate, seed };
 }
 
-const primaryStore = createCachedStoreProxy(getOrLazyInitInstance);
+const primaryStore = createCachedStoreProxy(getOrLazyInitInstance, "config-store");
 
 export const store = primaryStore.proxy;
 
@@ -1978,7 +2007,10 @@ function initializeWindowStatesStore(): Store<WindowStatesStoreSchema> {
 // Lazy like the main `store` Proxy: defers the sync read+parse of
 // window-states.json past the single-instance lock check, so a losing second
 // instance never constructs it.
-export const windowStatesStore = createCachedStoreProxy(initializeWindowStatesStore).proxy;
+export const windowStatesStore = createCachedStoreProxy(
+  initializeWindowStatesStore,
+  "window-states-store"
+).proxy;
 
 /**
  * Where each audit ring lived in config.json up to v0.18. Migrations 022/023

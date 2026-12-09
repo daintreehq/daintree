@@ -69,6 +69,7 @@ async function realListener(signal: AbortSignal): Promise<HostListener> {
       listeners.add(fn);
       return () => listeners.delete(fn);
     },
+    disconnectClient: (clientId) => server.disconnectClient(clientId),
     stop: async () => {
       off();
       await server.close();
@@ -277,6 +278,7 @@ describe("HostModeService enable and disable", () => {
               isListening: () => !signal.aborted,
               attachedClients: () => [],
               onChange: () => () => {},
+              disconnectClient: () => false,
               stop: stopped,
             });
         }),

@@ -188,6 +188,7 @@ const assistants = vi.hoisted(() => {
     },
     addSessionEndedListener: () => () => {},
     addSessionReattachedListener: () => () => {},
+    addKeptLaneForgottenListener: () => () => {},
     getRunningLaneSession: () => null,
     getAssistantBackends: () => [],
   };

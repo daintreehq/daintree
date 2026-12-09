@@ -3,6 +3,7 @@
 // Nothing here may import helpActions.ts at runtime.
 import type { ActionCallbacks } from "../actionTypes";
 import type { ActionContext } from "@shared/types/actions";
+import type { HelpPastSession } from "@shared/types/ipc/help";
 import { suppressSidebarResizes } from "@/lib/sidebarToggle";
 import { notify } from "@/lib/notify";
 import { currentHostId, getHostPlatformInfo, isRemoteWindow } from "@/hooks/useHostPlatform";
@@ -15,6 +16,7 @@ import { usePanelStore } from "@/store/panelStore";
 import { useProjectStore } from "@/store/projectStore";
 import { useScratchStore } from "@/store/scratchStore";
 import { usePluginRuntimeStore } from "@/store/pluginRuntimeStore";
+import type { GlobalAssistantSlot } from "@shared/config/globalAssistantSessions";
 import { stageGlobalAssistantReplacement } from "@/store/globalAssistantReplaceConfirmStore";
 import { stageGlobalAssistantResume } from "@/store/globalAssistantResumeConfirmStore";
 import { getViewHostId } from "@/hooks/useHostConnection";
@@ -31,7 +33,9 @@ import { extractHelpSessionErrorCode } from "@/utils/clientHelpSessionError";
 import { getDefaultAgentId } from "@/lib/resolveAgentId";
 import { loadCustomLaunchFlags } from "@/lib/assistantLaunchFlags";
 import { ensureHelpPanelRuntime } from "@/lib/helpPanelRuntimeGate";
+import { openKeptConversations } from "@/store/keptConversationsDialogStore";
 import { claimedHelpLaneKeys } from "@/lib/helpLaneClaims";
+import { isHelpControlHeld, notifyHelpControlHeld } from "@/controllers/helpDriveLease";
 import { requestTour } from "@/components/Tour/tourRequests";
 import { readTourStatus, tourCandidates } from "@/components/Tour/tourStatus";
 import { isBuiltInAgentId } from "@shared/config/agentIds";
@@ -394,6 +398,12 @@ async function resumeHelpPastSession(args: {
     revealHelpLane(holding.slot);
     return { outcome: "focused" };
   }
+  // Resuming claims and provisions on the host, which refuses both from a
+  // window without control (#18396): the picker hears so instead of "resumed".
+  if (isHelpControlHeld(workspace.id)) {
+    notifyHelpControlHeld(workspace.id, "Session not resumed");
+    return { outcome: "unavailable" };
+  }
 
   let target: { slot: number; isNew: boolean } | null;
   if (args.slot !== undefined) {
@@ -427,6 +437,12 @@ async function resumeHelpPastSession(args: {
   } catch (err) {
     claimedHelpLaneKeys.delete(claimKey);
     logError("Failed to load the assistant to resume a past session", err);
+    return { outcome: "unavailable" };
+  }
+  // Control can move while the import resolves: checked again before any tab changes.
+  if (isHelpControlHeld(workspace.id)) {
+    claimedHelpLaneKeys.delete(claimKey);
+    notifyHelpControlHeld(workspace.id, "Session not resumed");
     return { outcome: "unavailable" };
   }
   // A tab still starting its own session would drop this launch on its
@@ -485,6 +501,12 @@ async function startHelpSessionWithAgent(
     );
     return { outcome: "unavailable" };
   }
+  // No tab for a session the host would refuse to start (#18396), checked
+  // before the lanes are read and again once they are.
+  if (isHelpControlHeld(workspace.id)) {
+    notifyHelpControlHeld(workspace.id, "Session not started");
+    return { outcome: "unavailable" };
+  }
   await ensureHelpPanelRuntime();
   // A read that fails can't prove a lane vacant, and a fresh session in a lane
   // main still keeps would take that conversation's place, so it stops here.
@@ -503,6 +525,10 @@ async function startHelpSessionWithAgent(
       priority: "high",
       context: { eventKind: "uiFeedback" },
     });
+    return { outcome: "unavailable" };
+  }
+  if (isHelpControlHeld(workspace.id)) {
+    notifyHelpControlHeld(workspace.id, "Session not started");
     return { outcome: "unavailable" };
   }
 
@@ -553,6 +579,11 @@ async function startHelpSessionWithAgent(
                   "The other assistant slots hold conversations that past sessions can't bring back. Close a session to start another.",
                 priority: "high",
                 context: { eventKind: "uiFeedback" },
+                // The slots without a tab are otherwise out of reach (#18358).
+                action: {
+                  label: "Manage kept conversations",
+                  onClick: () => openKeptConversations(workspace.id),
+                },
               }
             : {
                 type: "warning",
@@ -681,7 +712,7 @@ function askerName(ctx: ActionContext): string {
  * question, and while another waits here.
  */
 async function requestGlobalAssistantResume(
-  args: { agentSessionId: string; slot?: 0 | 1 },
+  args: { agentSessionId: string; slot?: GlobalAssistantSlot },
   ctx: ActionContext
 ): Promise<{ outcome: GlobalAssistantResumeOutcome }> {
   const unavailable = { outcome: "unavailable" as const };
@@ -1150,10 +1181,13 @@ export const helpActionRuns = {
       ctx
     ),
   "help.resumeGlobalConversation": async (args, ctx) =>
-    requestGlobalAssistantResume(readArgs<{ agentSessionId: string; slot?: 0 | 1 }>(args), ctx),
+    requestGlobalAssistantResume(
+      readArgs<{ agentSessionId: string; slot?: GlobalAssistantSlot }>(args),
+      ctx
+    ),
   "help.resumePastSession": async (args) => {
     const picked = readArgs<
-      { agentId: "claude" | "codex"; sessionId: string; slot?: number } | undefined
+      { agentId: HelpPastSession["agentId"]; sessionId: string; slot?: number } | undefined
     >(args);
     if (picked) return resumeHelpPastSession(picked);
     await ensureHelpPanelRuntime();

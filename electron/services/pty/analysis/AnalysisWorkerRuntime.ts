@@ -225,10 +225,10 @@ export class AnalysisWorkerRuntime {
         return session.restorePersistedSession();
       }
       case "data":
-        this.sessions.get(msg.terminalId)?.feedChunk(msg.data, msg.flags, msg.epoch);
+        this.sessions.get(msg.terminalId)?.feedChunk(msg.data, msg.flags, msg.epoch, msg.replyTags);
         return;
       case "prelude":
-        this.sessions.get(msg.terminalId)?.feedPrelude(msg.data);
+        this.sessions.get(msg.terminalId)?.feedPrelude(msg.data, msg.replyTag);
         return;
       case "resize":
         this.sessions.get(msg.terminalId)?.resize(msg.cols, msg.rows);
@@ -301,12 +301,23 @@ export class AnalysisWorkerRuntime {
         }
         const promise =
           msg.op === "serialize"
-            ? session.serialize(msg.tailRows !== undefined ? { tailRows: msg.tailRows } : undefined)
-            : msg.op === "serialize-screen"
-              ? session.serializeScreen()
-              : msg.op === "serialize-persistence"
-                ? session.serializeForPersistence()
-                : session.captureFinalSnapshot();
+            ? session.serialize(
+                msg.tailRows !== undefined
+                  ? {
+                      tailRows: msg.tailRows,
+                      ...(msg.markHistory ? { markHistory: true as const } : {}),
+                    }
+                  : undefined
+              )
+            : msg.op === "serialize-history"
+              ? msg.historyMark !== undefined
+                ? session.serializeHistory(msg.historyMark)
+                : Promise.resolve(null)
+              : msg.op === "serialize-screen"
+                ? session.serializeScreen()
+                : msg.op === "serialize-persistence"
+                  ? session.serializeForPersistence()
+                  : session.captureFinalSnapshot();
         // Returned so handleMessage arms the per-terminal barrier: later
         // messages must not mutate the session until this settles.
         return promise.then(

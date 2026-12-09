@@ -162,32 +162,53 @@ describe("GlobalBannerCoordinator", () => {
     useHostConnectionStore.getState().reset();
   });
 
-  it("shows who has control below a backend crash but above the watchdog", () => {
+  const remoteHolder = {
+    leaseId: 3,
+    endpointId: "remote-1",
+    clientId: "client-2",
+    clientName: "greg-mbp",
+    isHostLocal: false,
+    acquiredAt: 1,
+  };
+
+  it("shows a remote window who has control below a backend crash but above the watchdog", () => {
+    window.__DAINTREE_HOST_ID__ = { id: "studio-01" };
     seedDriveLeaseView({
       projectId: "p1",
-      holder: {
-        leaseId: 3,
-        endpointId: "remote-1",
-        clientId: "client-2",
-        clientName: "greg-mbp",
-        isHostLocal: false,
-        acquiredAt: 1,
-      },
+      holder: remoteHolder,
+      drivingHere: false,
+      isHolderEndpoint: false,
+      viewerIsHostLocal: false,
+    });
+    try {
+      usePanelStore.setState({ watchdogStatus: "disabled" });
+      render(<GlobalBannerCoordinator />);
+      expect(screen.getByText(/^greg-mbp has control\./)).toBeTruthy();
+      expect(screen.queryByText("Crash watchdog disabled")).toBeNull();
+
+      // Still mounted, so the lease is still there when the crash lands over it.
+      act(() => usePanelStore.setState({ backendStatus: "disconnected", lastCrashType: null }));
+      expect(screen.getByText("Terminal service crashed")).toBeTruthy();
+      expect(screen.queryByText(/^greg-mbp has control\./)).toBeNull();
+    } finally {
+      _resetDriveLeaseBannerForTesting();
+      delete (window as { __DAINTREE_HOST_ID__?: unknown }).__DAINTREE_HOST_ID__;
+    }
+  });
+
+  it("leaves the slot to the next banner on the host's own screen, whose toolbar says who has control", () => {
+    seedDriveLeaseView({
+      projectId: "p1",
+      holder: remoteHolder,
       drivingHere: false,
       isHolderEndpoint: false,
       viewerIsHostLocal: true,
     });
     try {
       usePanelStore.setState({ watchdogStatus: "disabled" });
-      const { unmount } = render(<GlobalBannerCoordinator />);
-      expect(screen.getByText(/^greg-mbp has control\./)).toBeTruthy();
-      expect(screen.queryByText("Crash watchdog disabled")).toBeNull();
-      unmount();
-
-      usePanelStore.setState({ backendStatus: "disconnected", lastCrashType: null });
       render(<GlobalBannerCoordinator />);
-      expect(screen.getByText("Terminal service crashed")).toBeTruthy();
       expect(screen.queryByText(/^greg-mbp has control\./)).toBeNull();
+      expect(screen.getByText("Crash watchdog disabled")).toBeTruthy();
     } finally {
       _resetDriveLeaseBannerForTesting();
     }

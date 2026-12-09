@@ -25,6 +25,11 @@ export const ASSISTANT_START_TOOL = "assistant.start";
  */
 export const ASSISTANT_RESUME_TOOL = "assistant.resume";
 /**
+ * Forgets the conversation a stopped assistant lane keeps (#18358), once the
+ * person confirms it, freeing the slot. The agent's own transcript stays.
+ */
+export const ASSISTANT_FORGET_TOOL = "assistant.forget";
+/**
  * This machine's agent quota as an ordinary tool, so `host.call` reads a
  * host's: the Codex account's own reading and the Claude Code usage messages
  * its panes showed (#15727).
@@ -36,6 +41,7 @@ export const ASSISTANT_CONTROL_TOOL_IDS: ReadonlySet<string> = new Set([
   ASSISTANT_LIST_TOOL,
   ASSISTANT_START_TOOL,
   ASSISTANT_RESUME_TOOL,
+  ASSISTANT_FORGET_TOOL,
   AGENT_READ_QUOTA_TOOL,
 ]);
 
@@ -52,7 +58,7 @@ export const AssistantEntrySchema = z.object({
   terminalId: z.string().describe("Its terminal: what a send, notice, read or close names."),
   generation: z
     .number()
-    .describe("Its run's generation. A send passes it back; a restarted run has a new one."),
+    .describe("Its run's generation. A send passes it back; a restart changes it."),
   slot: z.number(),
   agentId: z.string().nullable(),
   agentState: z
@@ -87,13 +93,14 @@ export const KeptAssistantSlotSchema = z.object({
   slot: z.number(),
   agentId: z.string(),
   capturedAt: z.number().describe("When its conversation was last recorded, epoch ms."),
+  hasConversationId: z.boolean().describe("False: no id recorded, so resume is refused."),
 });
 export type KeptAssistantSlot = z.infer<typeof KeptAssistantSlotSchema>;
 
 /**
  * A global session's side, which follows coordination (#18280): the one that
- * coordinates acts on the fleet and hears its notices, the other is the
- * person's conversation. A handover swaps them; a lone session is both.
+ * coordinates acts on the fleet and hears its notices, every other is a
+ * conversation. A handover swaps two of them; a lone session is both.
  */
 export const GLOBAL_ASSISTANT_ROLES = ["coordinator", "conversation"] as const;
 export type GlobalAssistantRole = (typeof GLOBAL_ASSISTANT_ROLES)[number];
@@ -107,16 +114,29 @@ export const AssistantSelfSchema = z.object({
 });
 export type AssistantSelf = z.infer<typeof AssistantSelfSchema>;
 
+/**
+ * An assistant as the listing names it. To a global session, its listing's
+ * assistants are the other global sessions, each with its side (#18322).
+ */
+export const AssistantListEntrySchema = AssistantEntrySchema.extend({
+  role: z.enum(GLOBAL_ASSISTANT_ROLES).optional(),
+});
+export type AssistantListEntry = z.infer<typeof AssistantListEntrySchema>;
+
 export const AssistantListResultSchema = z.object({
   projectId: z.string(),
   /** Absent when the caller isn't one of this project's lanes. */
   self: AssistantSelfSchema.optional(),
-  assistants: z.array(AssistantEntrySchema),
+  assistants: z.array(AssistantListEntrySchema),
   vacantSlots: z.array(z.number()).describe("Slots a start may use."),
   keptSlots: z
     .array(KeptAssistantSlotSchema)
     .describe("Stopped slots keeping a conversation: resume one, never start there."),
-  /** To a global session, the other one (#18280): what its own send reaches. */
+  /**
+   * To a global session (#18280), the coordinator while another session runs
+   * it, or for the coordinator its lowest-numbered peer: `assistants` names
+   * every one (#18322).
+   */
   global: GlobalAssistantEntrySchema.nullable().describe(
     "This machine's global Assistant: send and status only. Null if none runs."
   ),
@@ -140,6 +160,19 @@ export const AssistantResumeArgsSchema = z.object({
   slot: slotSchema.describe("A slot the assistant listing names as kept."),
 });
 export type AssistantResumeArgs = z.infer<typeof AssistantResumeArgsSchema>;
+
+export const AssistantForgetArgsSchema = z.object({
+  slot: slotSchema.describe("A slot the assistant listing names as kept."),
+});
+export type AssistantForgetArgs = z.infer<typeof AssistantForgetArgsSchema>;
+
+/** The kept conversation a confirmed forget let go (#18358); its slot is vacant now. */
+export const AssistantForgetResultSchema = z.object({
+  slot: z.number(),
+  agentId: z.string(),
+  capturedAt: z.number(),
+});
+export type AssistantForgetResult = z.infer<typeof AssistantForgetResultSchema>;
 
 export const ASSISTANT_NOT_READY_REASONS = ["timed-out", "agent-error"] as const;
 
@@ -212,6 +245,8 @@ export const ASSISTANT_TARGET_REFUSALS = {
   startRefused: "ASSISTANT_START_REFUSED",
   /** Reopening a kept conversation was refused (#16763): nothing started, fresh or otherwise. */
   resumeRefused: "ASSISTANT_RESUME_REFUSED",
+  /** Forgetting a kept conversation was refused or declined (#18358): the slot still keeps it. */
+  forgetRefused: "ASSISTANT_FORGET_REFUSED",
   /** The global Assistant takes a project assistant's send or status read, nothing else (#16410). */
   globalSendOnly: "ASSISTANT_GLOBAL_SEND_ONLY",
 } as const;

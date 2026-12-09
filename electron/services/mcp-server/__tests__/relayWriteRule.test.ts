@@ -5,15 +5,19 @@ import {
   setMcpDriveTargetResolver,
   type McpDriveTargetResolver,
 } from "../driveTarget.js";
-import { relayWriteStanding, relayWriteStandingNow } from "../relayWriteRule.js";
+import {
+  relayWriteStanding,
+  relayWriteStandingNow,
+  remoteViewWriteStanding,
+} from "../relayWriteRule.js";
 
-function view(linkSessionId: string, closed = false): ClientEndpoint {
+function view(linkSessionId: string, closed = false, handle = -3): ClientEndpoint {
   return {
-    endpointId: `remote:${linkSessionId}:view-1`,
+    endpointId: `remote:${linkSessionId}:view${handle}`,
     clientId: `client-${linkSessionId}`,
     projectId: "project-1",
     kind: "remote-view",
-    handle: -3,
+    handle,
     linkSessionId,
     send: () => {},
     request: async () => null,
@@ -61,6 +65,17 @@ describe("relayWriteStanding (#13501)", () => {
     expect(relayWriteStanding("project-1", "link-a")).toEqual({
       kind: "elsewhere",
       holderName: "studio-02",
+      hostWindow: false,
+    });
+  });
+
+  it("tells a Shell refused by one of the host's own windows that it is one (#18355)", () => {
+    const local = { ...view("link-a"), kind: "local-view", linkSessionId: undefined } as never;
+    setMcpDriveTargetResolver(() => ({ state: "live", endpoint: local, holderName: "studio-03" }));
+    expect(relayWriteStanding("project-1", "link-a")).toEqual({
+      kind: "elsewhere",
+      holderName: "studio-03",
+      hostWindow: true,
     });
   });
 
@@ -76,9 +91,11 @@ describe("relayWriteStanding (#13501)", () => {
     expect(relayWriteStanding("project-1", null)).toEqual({ kind: "vacant" });
     const local = { ...view("link-a"), kind: "local-view", linkSessionId: undefined } as never;
     setMcpDriveTargetResolver(() => ({ state: "live", endpoint: local, holderName: "this Mac" }));
+    // One of this machine's own windows, told apart from another machine (#18355).
     expect(relayWriteStanding("project-1", null)).toEqual({
       kind: "elsewhere",
       holderName: "this Mac",
+      hostWindow: true,
     });
   });
 
@@ -86,6 +103,7 @@ describe("relayWriteStanding (#13501)", () => {
     expect(relayWriteStanding("project-1", "link-a")).toEqual({
       kind: "elsewhere",
       holderName: null,
+      hostWindow: false,
     });
   });
 
@@ -116,6 +134,7 @@ describe("relayWriteStanding (#13501)", () => {
       expect(relayWriteStanding("project-1", "local", true)).toEqual({
         kind: "elsewhere",
         holderName: "studio-02",
+        hostWindow: false,
       });
     });
 
@@ -142,11 +161,73 @@ describe("relayWriteStandingNow (#18256)", () => {
     expect(relayWriteStandingNow("project-1", "link-a")).toEqual({
       kind: "elsewhere",
       holderName: "studio-02",
+      hostWindow: false,
     });
     expect(asked).toEqual([
       ["project-1", undefined],
       ["project-1", undefined],
       ["project-1", undefined],
     ]);
+  });
+});
+
+describe("remoteViewWriteStanding (#18395)", () => {
+  const own = { handle: -3, linkSessionId: "link-a" };
+
+  it("asks the lease for a change as that view's Shell's", () => {
+    const asked: unknown[] = [];
+    setMcpDriveTargetResolver((projectId, change) => {
+      asked.push([projectId, change]);
+      return { state: "vacant" };
+    });
+    expect(remoteViewWriteStanding("project-1", own)).toEqual({ kind: "vacant" });
+    expect(asked).toEqual([["project-1", { linkSessionId: "link-a" }]]);
+  });
+
+  it("is its own only while that very view drives", () => {
+    setMcpDriveTargetResolver(() => ({ state: "live", endpoint: view("link-a") }));
+    expect(remoteViewWriteStanding("project-1", own)).toEqual({ kind: "own-view" });
+
+    for (const handle of [-4, -2]) {
+      const sibling = view("link-a", false, handle);
+      expect(sibling.endpointId).not.toBe(view("link-a").endpointId);
+      setMcpDriveTargetResolver(() => ({
+        state: "live",
+        endpoint: sibling,
+        holderName: "studio-01",
+      }));
+      expect(remoteViewWriteStanding("project-1", own)).toEqual({
+        kind: "elsewhere",
+        holderName: "studio-01",
+        hostWindow: false,
+      });
+    }
+  });
+
+  it("names a window on the host as one, whatever the holder is called", () => {
+    setMcpDriveTargetResolver(() => ({
+      state: "live",
+      endpoint: { ...view("unused"), kind: "local-view", handle: 3, linkSessionId: undefined },
+      holderName: "host-mac",
+    }));
+    expect(remoteViewWriteStanding("project-1", own)).toEqual({
+      kind: "elsewhere",
+      holderName: "host-mac",
+      hostWindow: true,
+    });
+  });
+
+  it("refuses with routing off, and waits on a holder it can't reach", () => {
+    expect(remoteViewWriteStanding("project-1", own)).toEqual({
+      kind: "elsewhere",
+      holderName: null,
+      hostWindow: false,
+    });
+    setMcpDriveTargetResolver(() => ({ state: "live", endpoint: view("link-a", true) }));
+    expect(remoteViewWriteStanding("project-1", own)).toEqual({ kind: "unavailable" });
+    setMcpDriveTargetResolver(() => {
+      throw new Error("lease unreadable");
+    });
+    expect(remoteViewWriteStanding("project-1", own)).toEqual({ kind: "unavailable" });
   });
 });

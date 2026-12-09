@@ -73,7 +73,6 @@ function makeDelegate(): WorkerAnalysisDelegate {
     onActivityState: vi.fn(),
     onWaitingTimeout: vi.fn(),
     onBootComplete: vi.fn(),
-    onPtyResponse: vi.fn(),
     getProcessState: () => null,
     onProcessTreeRefresh: () => () => {},
     getAgentContext: () => ({ agentLive: false, agentState: undefined }),
@@ -165,9 +164,34 @@ describe("AnalysisWorkerPool", () => {
       metadata: { trigger: "output" },
     });
     expect(delegate.onActivityState).toHaveBeenCalledWith(1000, "busy", { trigger: "output" });
+  });
 
-    worker.emit("message", { type: "pty-response", terminalId: "t1", data: "\x1b[1;1R" });
-    expect(delegate.onPtyResponse).toHaveBeenCalledWith("\x1b[1;1R");
+  it("passes on only the reply candidates of the slot's current generation (#18364)", async () => {
+    vi.useFakeTimers();
+    const delegate = { ...makeDelegate(), onReplyCandidate: vi.fn() };
+    pool.createBackend(makeSpec("t1"), delegate);
+    const first = workers[0];
+    const candidate = (data: string, epoch: number, spawnedAt = 1000) =>
+      ({ type: "reply-candidate", terminalId: "t1", data, epoch, spawnedAt, replyTag: 7 }) as const;
+
+    first.emit("message", candidate("A", 0));
+    // Other registrations under the same id.
+    first.emit("message", candidate("earlier registration", 0, 999));
+    first.emit("message", candidate("later registration", 0, 1001));
+    expect(delegate.onReplyCandidate.mock.calls).toEqual([["A", 7]]);
+
+    // A rebuilt slot's mirror starts over; what the old generation parsed is gone.
+    first.emit("exit", 1);
+    await vi.advanceTimersByTimeAsync(600);
+    const replacement = workers[1];
+    replacement.emit("message", candidate("B", 0));
+    replacement.emit("message", candidate("C", 1));
+    replacement.emit("message", candidate("D", 2));
+
+    expect(delegate.onReplyCandidate.mock.calls).toEqual([
+      ["A", 7],
+      ["C", 7],
+    ]);
   });
 
   it("respawns a dead worker once and rebuilds its slots with fresh, persist-suppressed state", async () => {
@@ -403,8 +427,8 @@ describe("AnalysisWorkerPool", () => {
 
     // Outstanding (120) is above the high watermark — further chunks coalesce
     // host-side instead of being posted.
-    backend.feedChunk("c".repeat(30), { agentLive: false });
-    backend.feedChunk("d".repeat(30), { agentLive: true, agentState: "working" });
+    backend.feedChunk("c".repeat(30), { agentLive: false }, 150);
+    backend.feedChunk("d".repeat(30), { agentLive: true, agentState: "working" }, 180);
     expect(worker.messagesOfType("data")).toHaveLength(2);
 
     // First ack leaves outstanding (70) above the low watermark — still held.
@@ -418,6 +442,8 @@ describe("AnalysisWorkerPool", () => {
     expect(dataMessages).toHaveLength(3);
     expect(dataMessages[2].data).toBe("c".repeat(30) + "d".repeat(30));
     expect(dataMessages[2].flags).toEqual({ agentLive: true, agentState: "working" });
+    // Each chunk keeps its own reply tag, so the worker parses them apart (#18367).
+    expect(dataMessages[2].replyTags).toEqual([30, 150, 60, 180]);
   });
 
   it("drops the hold and rebuilds the slot fresh once the hard cap is exceeded", async () => {
@@ -1252,5 +1278,52 @@ describe("WorkerAnalysisBackend process-state mirror (#17043)", () => {
 
     expect(listeners.size).toBe(0);
     expect(pushes()).toHaveLength(1);
+  });
+});
+
+describe("WorkerAnalysisBackend history marks (#18366)", () => {
+  function markingBackend() {
+    let latest = 0;
+    const pool: AnalysisPoolHost = {
+      post: () => true,
+      request: (_id, op, read) => {
+        if (op === "serialize") {
+          latest++;
+          return Promise.resolve({
+            data: "screen",
+            cols: 80,
+            rows: 24,
+            partial: true,
+            continuation: { pendingEscapeTail: "" },
+            historyMark: { token: latest, lines: 5 },
+          });
+        }
+        if (op === "serialize-history") {
+          // The worker keeps only the newest mark.
+          return Promise.resolve(
+            read?.historyMark === latest
+              ? { data: "rows", cols: 80, rows: 24, historyLines: 5 }
+              : null
+          );
+        }
+        return Promise.resolve(null);
+      },
+      unregister: () => {},
+    };
+    const backend = new WorkerAnalysisBackend(makeSpec("t1"), makeDelegate(), pool);
+    backend.init();
+    return backend;
+  }
+
+  it("leaves a newer mark readable after a superseded token is refused", async () => {
+    const backend = markingBackend();
+    const first = await backend.serialize({ tailRows: 0, markHistory: true });
+    const second = await backend.serialize({ tailRows: 0, markHistory: true });
+    expect(await backend.serializeHistory(first!.historyMark!.token)).toBeNull();
+    expect(await backend.serializeHistory(second!.historyMark!.token)).toMatchObject({
+      historyLines: 5,
+    });
+    // Spent.
+    expect(await backend.serializeHistory(second!.historyMark!.token)).toBeNull();
   });
 });

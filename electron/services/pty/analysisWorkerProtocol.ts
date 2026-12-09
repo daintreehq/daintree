@@ -50,12 +50,27 @@ export interface AnalysisChunkFlags {
  * for it.
  */
 export type AnalysisRequestOp =
-  "serialize" | "serialize-screen" | "serialize-persistence" | "final-snapshot";
+  | "serialize"
+  | "serialize-screen"
+  | "serialize-history"
+  | "serialize-persistence"
+  | "final-snapshot";
 
 export type HostToWorkerMessage =
   | ({ type: "create" } & AnalysisCreateSpec)
-  | { type: "data"; terminalId: string; data: string; flags: AnalysisChunkFlags; epoch: number }
-  | { type: "prelude"; terminalId: string; data: string }
+  | {
+      type: "data";
+      terminalId: string;
+      data: string;
+      flags: AnalysisChunkFlags;
+      epoch: number;
+      /**
+       * Where each chunk in `data` ends and the tag of the renderer-stream chunk
+       * it is, as `ReplyTagSegments` (#18367). Absent for untagged output.
+       */
+      replyTags?: number[];
+    }
+  | { type: "prelude"; terminalId: string; data: string; replyTag?: number }
   | { type: "resize"; terminalId: string; cols: number; rows: number }
   | {
       /**
@@ -103,6 +118,10 @@ export type HostToWorkerMessage =
       generation: number;
       /** `serialize` only: cap the read to this many scrollback rows. */
       tailRows?: number;
+      /** `serialize` with `tailRows: 0` only: mark the rows above the screen. */
+      markHistory?: true;
+      /** `serialize-history` only: the mark whose rows to read. */
+      historyMark?: number;
     };
 
 export interface AnalysisFinalSnapshot {
@@ -202,7 +221,31 @@ export type WorkerToHostMessage =
     }
   | { type: "waiting-timeout"; terminalId: string; spawnedAt: number }
   | { type: "boot-complete"; terminalId: string; spawnedAt: number; timestamp: number }
-  | { type: "pty-response"; terminalId: string; data: string }
+  | {
+      /**
+       * The reply the renderer's xterm would give a query in this terminal's
+       * output (#18364), sent for every query whoever answers it. `epoch` is
+       * the slot generation whose output the mirror was parsing, `replyTag`
+       * the tag of the chunk the query ended in (#18367).
+       */
+      type: "reply-candidate";
+      terminalId: string;
+      data: string;
+      epoch: number;
+      spawnedAt: number;
+      replyTag?: number;
+    }
+  | {
+      /**
+       * A title the program set, as the mirror parsed it (#18369). `epoch`
+       * and `spawnedAt` name the output it came from, as for a reply.
+       */
+      type: "title";
+      terminalId: string;
+      title: string;
+      epoch: number;
+      spawnedAt: number;
+    }
   | {
       /** A submission capture's output, as it grows and when it ends (#16210). */
       type: "submission-capture";

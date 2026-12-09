@@ -4,6 +4,7 @@ export const HOST_MODE_METHOD_CHANNELS = {
   getStatus: "host-mode:get-status",
   setEnabled: "host-mode:set-enabled",
   runKeychainPreflight: "host-mode:run-keychain-preflight",
+  disconnectClient: "host-mode:disconnect-client",
 } as const satisfies Record<string, keyof IpcInvokeMap>;
 
 type Methods = typeof HOST_MODE_METHOD_CHANNELS;

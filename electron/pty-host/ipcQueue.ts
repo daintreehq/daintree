@@ -38,11 +38,13 @@ export class IpcQueueManager {
   // and a frozen view may never ack them, so counting them toward the
   // aggregate gate would hold unrelated primary consumers.
   private readonly hiddenQueuedBytes = new Map<string, number>();
-  // Terminals whose cached views were already told they missed output, so a
-  // sustained skip sends one notice rather than one per chunk.
+  // Terminals whose cached views missed output since a view last restored
+  // from a snapshot: they were told once, and get no copies until then.
   private readonly hiddenSkipNotified = new Set<string>();
-  // Terminals whose latest copy for cached views was skipped rather than sent.
-  private readonly lastHiddenCopySkipped = new Set<string>();
+  // Terminals that had any copy skipped in this incarnation. Showing the
+  // project or a view restoring doesn't clear it: the panes repaint one at a
+  // time, a read can still be in flight, or owed to another view, at exit.
+  private readonly everSkipped = new Set<string>();
   private totalQueuedBytes = 0;
 
   constructor(private readonly deps: IpcQueueDeps) {}
@@ -61,23 +63,28 @@ export class IpcQueueManager {
   }
 
   addHiddenBytes(id: string, bytes: number): void {
-    this.lastHiddenCopySkipped.delete(id);
-    // A terminal whose project was just hidden can still owe acks for primary
-    // copies its view took while shown. They come back from that same view,
-    // ahead of the hidden ones, so they move to the hidden balance: every ack
-    // then settles the balance it belongs to, and none of them keeps holding
-    // the aggregate gate. A held pause keeps its own debt; its safety timer
-    // clears it.
+    this.hiddenQueuedBytes.set(
+      id,
+      (this.hiddenQueuedBytes.get(id) ?? 0) + this.carryPrimaryDebt(id) + bytes
+    );
+  }
+
+  /**
+   * A terminal whose project was just hidden can still owe acks for primary
+   * copies its view took while shown. They come back from that same view,
+   * ahead of the hidden ones, so they move to the hidden balance: every ack
+   * then settles the balance it belongs to, and none of them keeps holding
+   * the aggregate gate. A held pause keeps its own debt; its safety timer
+   * clears it. Returns the bytes moved.
+   */
+  private carryPrimaryDebt(id: string): number {
     const primary = this.queuedBytes.get(id) ?? 0;
-    let carried = 0;
-    if (primary > 0 && !this.pausedTerminals.has(id)) {
-      this.queuedBytes.delete(id);
-      const previousTotal = this.totalQueuedBytes;
-      this.totalQueuedBytes = Math.max(0, this.totalQueuedBytes - primary);
-      this.sweepAggregateResume(previousTotal);
-      carried = primary;
-    }
-    this.hiddenQueuedBytes.set(id, (this.hiddenQueuedBytes.get(id) ?? 0) + carried + bytes);
+    if (primary === 0 || this.pausedTerminals.has(id)) return 0;
+    this.queuedBytes.delete(id);
+    const previousTotal = this.totalQueuedBytes;
+    this.totalQueuedBytes = Math.max(0, this.totalQueuedBytes - primary);
+    this.sweepAggregateResume(previousTotal);
+    return primary;
   }
 
   getHiddenQueuedBytes(id: string): number {
@@ -175,25 +182,41 @@ export class IpcQueueManager {
    * for the first skip since the last {@link clearHiddenSkip}, which is when
    * those views need telling.
    */
-  noteHiddenSkip(id: string): boolean {
-    this.lastHiddenCopySkipped.add(id);
+  noteHiddenSkip(id: string, carryDebt = true): boolean {
+    // Skipped from the first hidden chunk, the terminal never reaches
+    // addHiddenBytes, so its primary debt moves here instead.
+    const carried = carryDebt ? this.carryPrimaryDebt(id) : 0;
+    if (carried > 0) {
+      this.hiddenQueuedBytes.set(id, (this.hiddenQueuedBytes.get(id) ?? 0) + carried);
+    }
+    this.everSkipped.add(id);
     if (this.hiddenSkipNotified.has(id)) return false;
     this.hiddenSkipNotified.add(id);
     return true;
   }
 
-  /**
-   * Whether the latest chunk for `id` was skipped for its cached views rather
-   * than sent: they are not parsing its output now, whatever they missed
-   * before and will repaint.
-   */
-  isLastHiddenCopySkipped(id: string): boolean {
-    return this.lastHiddenCopySkipped.has(id);
+  /** Whether any copy of `id`'s output was skipped since it spawned. */
+  hasSkippedHidden(id: string): boolean {
+    return this.everSkipped.has(id);
+  }
+
+  /** The terminal is gone, and with it any repaint its views owed. */
+  forgetRepaint(id: string): void {
+    this.everSkipped.delete(id);
   }
 
   /**
-   * A snapshot of `id` is being taken, and a view repainting from it has
-   * everything skipped so far. Any later skip is news to that view again.
+   * Whether `id`'s cached views missed a copy since a view last restored from
+   * a snapshot, so later copies are skipped too: a parser that missed bytes
+   * must not resume mid-stream (#18367).
+   */
+  isSkippingHidden(id: string): boolean {
+    return this.hiddenSkipNotified.has(id);
+  }
+
+  /**
+   * A view is restoring from a snapshot of `id`, which has everything skipped
+   * so far. Any later skip is news to that view again.
    */
   clearHiddenSkip(id: string): void {
     this.hiddenSkipNotified.delete(id);
@@ -358,7 +381,6 @@ export class IpcQueueManager {
     this.pauseStartTimes.delete(id);
     this.hiddenQueuedBytes.delete(id);
     this.hiddenSkipNotified.delete(id);
-    this.lastHiddenCopySkipped.delete(id);
     // A cleared terminal (exit, force-resume) can be the one holding most of
     // the aggregate — sweep so aggregate-paused siblings resume now instead of
     // waiting out their safety timeouts.
@@ -378,7 +400,7 @@ export class IpcQueueManager {
     this.queuedBytes.clear();
     this.hiddenQueuedBytes.clear();
     this.hiddenSkipNotified.clear();
-    this.lastHiddenCopySkipped.clear();
+    this.everSkipped.clear();
     this.totalQueuedBytes = 0;
   }
 }

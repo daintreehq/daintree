@@ -118,7 +118,8 @@ export interface SessionHostOptions {
    */
   mcpBindingLive?: (endpoint: RemoteViewEndpoint) => boolean;
   describeProject?: (projectId: string) => ProjectDescription | null;
-  listProjects?: () => HostProjectList;
+  /** `linkSessionId`: the Shell asking, which each project's `driver` is read for. */
+  listProjects?: (asker: { linkSessionId: string }) => HostProjectList;
   /** This machine's sshd host public keys (#18257); absent, the method is unsupported. */
   readSshHostKeys?: () => Promise<SshHostKeysAnswer>;
   eventsHighWaterBytes?: number;
@@ -561,7 +562,10 @@ export class SessionHost {
         ({ projectId }) => this.options.describeProject?.(projectId) ?? null
       ),
       link.registerCallHandler(LinkMethod.LIST_PROJECTS, EmptyPayloadSchema, () =>
-        (this.options.listProjects?.() ?? []).slice(0, MAX_LISTED_PROJECTS)
+        (this.options.listProjects?.({ linkSessionId: s.sessionId }) ?? []).slice(
+          0,
+          MAX_LISTED_PROJECTS
+        )
       ),
       ...(readSshHostKeys
         ? [

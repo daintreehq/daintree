@@ -21,6 +21,7 @@ import type {
 } from "../../../shared/types/terminal.js";
 import { isUsableTerminalGeometry } from "../../../shared/types/terminal.js";
 import { isScreenNeverSaved } from "../../../shared/config/terminalScreenPersistence.js";
+import { withoutCursorAfterScrollRegion } from "./analysis/snapshotCursor.js";
 
 export interface RestoreResult {
   restored: boolean;
@@ -294,6 +295,25 @@ export function mirrorReplayInFlight(headlessTerminal: HeadlessTerminalType): bo
 }
 
 /**
+ * Whether a session replay holds this mirror on a grid other than the one it
+ * will return to, so what the mirror reports about its grid and cursor is not
+ * what the PTY's views see (#18364).
+ */
+export function mirrorParkedOffGrid(headlessTerminal: HeadlessTerminalType): boolean {
+  const target =
+    replayWindows.get(headlessTerminal)?.target ?? closingReplays.get(headlessTerminal);
+  return (
+    target !== undefined &&
+    (target.cols !== headlessTerminal.cols || target.rows !== headlessTerminal.rows)
+  );
+}
+
+// The grid a closing replay is resizing to. xterm parses queued writes before a
+// resize applies, so output can still be parsed on the parked grid after the
+// window has closed.
+const closingReplays = new WeakMap<HeadlessTerminalType, { cols: number; rows: number }>();
+
+/**
  * Park `headlessTerminal` on the grid a snapshot was captured at for the
  * duration of its replay, remembering the grid to return to.
  *
@@ -340,11 +360,13 @@ function closeReplayWindow(headlessTerminal: HeadlessTerminalType): void {
   // live-typing ergonomic, not something to change globally.
   const previous = headlessTerminal.options.reflowCursorLine;
   headlessTerminal.options.reflowCursorLine = true;
+  closingReplays.set(headlessTerminal, { cols, rows });
   try {
     headlessTerminal.resize(cols, rows);
   } catch (error) {
     console.warn(`[terminalSessionPersistence] Failed to restore session geometry:`, error);
   } finally {
+    closingReplays.delete(headlessTerminal);
     headlessTerminal.options.reflowCursorLine = previous;
   }
 }
@@ -483,7 +505,7 @@ export function applySessionRestore(
     openReplayWindow(headlessTerminal, captureGeometry);
 
     headlessTerminal.write(RESTORE_PARSER_RESET_PREAMBLE);
-    headlessTerminal.write(content);
+    headlessTerminal.write(withoutCursorAfterScrollRegion(content));
 
     const wasInAlternateScreen = headlessTerminal.buffer.active.type === "alternate";
     if (wasInAlternateScreen) {

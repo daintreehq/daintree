@@ -623,6 +623,52 @@ describe("PortBatcher", () => {
       expect(batcher.getPendingByteSnapshot()).toEqual([]);
     });
 
+    it("getPendingByteSnapshot carries the pending ranges granted to the view (#18367)", () => {
+      const batcher = new PortBatcher(createDeps());
+
+      batcher.write("t1", bytes("aaaa"), 4, false, false, false, 104, true);
+      batcher.write("t1", bytes("bb"), 2, false, false, false, 106, true);
+      batcher.write("t1", bytes("c"), 1, false, false, false, 107);
+      batcher.write("t1", bytes("dd"), 2, false, false, false, 109, true);
+      batcher.write("t2", bytes("ccc"), 3, false, false, false, 3);
+
+      expect(batcher.getPendingByteSnapshot()).toEqual([
+        { id: "t1", bytes: 9, answered: [100, 106, 107, 109] },
+        { id: "t2", bytes: 3 },
+      ]);
+    });
+
+    it("posts a batch's grants with it, a synchronous flush included (#18367)", () => {
+      const deps = createDeps();
+      const batcher = new PortBatcher(deps);
+
+      batcher.write("t1", bytes("ab"), 2, false, false, false, 2, true);
+      // An echo flushes inside the write: its grant is already on the batch.
+      batcher.write("t1", bytes("echo"), 4, false, true, false, 6, true);
+      batcher.write("t1", bytes("more"), 4, false, false, false, 10);
+      batcher.flush();
+
+      expect(deps.postMessage).toHaveBeenNthCalledWith(1, "t1", bytes("abecho"), 6, 6, [0, 6]);
+      expect(deps.postMessage).toHaveBeenNthCalledWith(2, "t1", bytes("more"), 4, 10, []);
+      expect(batcher.getPendingByteSnapshot()).toEqual([]);
+    });
+
+    it("hands a failed batch's grants to the recovery (#18367)", () => {
+      const onError = vi.fn();
+      const deps = createDeps({
+        postMessage: vi.fn(() => {
+          throw new Error("port closed");
+        }),
+        onError,
+      });
+      const batcher = new PortBatcher(deps);
+      batcher.write("t1", bytes("aaa"), 3, false, false, false, 12, true);
+      batcher.flush();
+      expect(onError.mock.calls[0]![1]).toEqual([
+        { id: "t1", data: bytes("aaa"), bytes: 3, streamEnd: 12, answered: [9, 12] },
+      ]);
+    });
+
     it("flushTerminal cancels only the target's timer, leaving siblings pending", () => {
       const deps = createDeps();
       const batcher = new PortBatcher(deps);
@@ -653,7 +699,7 @@ describe("PortBatcher", () => {
       batcher.write("t1", bytes("bbb"), 3, false, false, false, 6);
       batcher.flush();
       expect(deps.postMessage).toHaveBeenCalledOnce();
-      expect(deps.postMessage).toHaveBeenCalledWith("t1", bytes("aaabbb"), 6, 6);
+      expect(deps.postMessage).toHaveBeenCalledWith("t1", bytes("aaabbb"), 6, 6, []);
     });
 
     it("splits the batch at a gap left by a chunk this window never accepted", () => {
@@ -663,8 +709,8 @@ describe("PortBatcher", () => {
       // Offsets 3..6 went to another window only.
       batcher.write("t1", bytes("ccc"), 3, false, false, false, 9);
       batcher.flush();
-      expect(deps.postMessage).toHaveBeenNthCalledWith(1, "t1", bytes("aaa"), 3, 3);
-      expect(deps.postMessage).toHaveBeenNthCalledWith(2, "t1", bytes("ccc"), 3, 9);
+      expect(deps.postMessage).toHaveBeenNthCalledWith(1, "t1", bytes("aaa"), 3, 3, []);
+      expect(deps.postMessage).toHaveBeenNthCalledWith(2, "t1", bytes("ccc"), 3, 9, []);
     });
 
     it("never merges a chunk that carries an offset with one that does not", () => {
@@ -675,7 +721,7 @@ describe("PortBatcher", () => {
       batcher.write("t1", bytes("ccc"), 3);
       batcher.flush();
       expect(deps.postMessage).toHaveBeenNthCalledWith(1, "t1", bytes("aaa"), 3);
-      expect(deps.postMessage).toHaveBeenNthCalledWith(2, "t1", bytes("bbb"), 3, 6);
+      expect(deps.postMessage).toHaveBeenNthCalledWith(2, "t1", bytes("bbb"), 3, 6, []);
       expect(deps.postMessage).toHaveBeenNthCalledWith(3, "t1", bytes("ccc"), 3);
     });
 

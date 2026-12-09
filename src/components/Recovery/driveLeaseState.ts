@@ -15,13 +15,14 @@ import { getViewWorkspaceId } from "@/store/viewWorkspaceId";
 import { hostScreenName, type ControlFacts } from "./recoveryCopy";
 
 /**
- * Which drive-lease banner this view shows. Both offer the same Take control:
- * the effect is the same from either side, and "taking back" would claim an
- * ownership the host's screen doesn't have.
+ * Who has control of this view's project, when it isn't this view. Both offer
+ * the same Take control: the effect is the same from either side, and "taking
+ * back" would claim an ownership the host's screen doesn't have.
  * - `taken-from-host`: this is a window on the host's own screen and a remote
- *   client has control of the project.
+ *   client has control of the project. Said by the toolbar's connected-machines
+ *   button, not a banner.
  * - `driven-elsewhere`: this is a remote client and another device (a client,
- *   or the host's own screen) has control of the project.
+ *   or the host's own screen) has control of the project. Said by the banner.
  */
 export type DriveLeaseBannerState =
   | { kind: "taken-from-host"; projectId: string; driverName: string }
@@ -33,8 +34,8 @@ export type DriveLeaseBannerState =
       driverIsHostScreen: boolean;
     };
 
-/** Pure: the banner a lease view calls for, or null when this view drives. */
-export function selectDriveLeaseBanner(
+/** Pure: who controls the project instead of this view, or null when this view drives. */
+export function selectDriveLeaseControl(
   lease: DriveLeaseView | null,
   isRemoteView: boolean
 ): DriveLeaseBannerState | null {
@@ -54,6 +55,19 @@ export function selectDriveLeaseBanner(
   return null;
 }
 
+/**
+ * Pure: the banner a lease view calls for. Only a remote window has one; the
+ * host's own screen says who has control in its toolbar, which also offers
+ * Take control and Disconnect.
+ */
+export function selectDriveLeaseBanner(
+  lease: DriveLeaseView | null,
+  isRemoteView: boolean
+): DriveLeaseBannerState | null {
+  const state = selectDriveLeaseControl(lease, isRemoteView);
+  return state?.kind === "driven-elsewhere" ? state : null;
+}
+
 let lease: DriveLeaseView | null = null;
 /**
  * What was left of the away controller's grace when the lease landed here. The
@@ -63,9 +77,9 @@ let lease: DriveLeaseView | null = null;
 let away: { receivedAt: number; ms: number } | null = null;
 const listeners = new Set<() => void>();
 
-/** Who controls the project, as the banner names them; null when this view has control. */
+/** Who controls the project, as this view names them; null when this view has control. */
 function controllerOf(view: DriveLeaseView | null): { key: string; name: string } | null {
-  const state = selectDriveLeaseBanner(view, getViewHostId() !== null);
+  const state = selectDriveLeaseControl(view, getViewHostId() !== null);
   const holder = view?.holder;
   if (state === null || !holder) return null;
   // Compared by device, not by name: two machines can share a name, and a
@@ -80,8 +94,9 @@ function controllerOf(view: DriveLeaseView | null): { key: string; name: string 
 
 /**
  * Say a change of control once per window, whichever banner holds the slot
- * and whoever caused it: the banner and the panes' strips stay quiet, since a
- * higher-priority banner can hide this one and every pane would repeat it.
+ * and whoever caused it: the banner, the toolbar and the panes' strips stay
+ * quiet, since a higher-priority banner can hide this one and every pane would
+ * repeat it.
  */
 function announceControlChange(prev: DriveLeaseView | null, next: DriveLeaseView | null): void {
   if (next === null) return;

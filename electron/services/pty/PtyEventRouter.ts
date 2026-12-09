@@ -187,11 +187,13 @@ export function routeHostEvent(event: PtyHostEvent, deps: PtyEventRouterDeps): b
       // change the arity every listener sees on the ordinary path for no gain.
       if (
         event.portDeliveredWebContentsIds !== undefined ||
-        event.portRecoveryWebContentsId !== undefined
+        event.portRecoveryWebContentsId !== undefined ||
+        event.hostAnswers === true
       ) {
         const routing = {
           portDeliveredWebContentsIds: event.portDeliveredWebContentsIds,
           portRecoveryWebContentsId: event.portRecoveryWebContentsId,
+          ...(event.hostAnswers === true ? { hostAnswers: true as const } : {}),
         };
         if (event.streamEnd === undefined) emitter.emit("data", event.id, event.data, routing);
         else emitter.emit("data", event.id, event.data, routing, event.streamEnd);
@@ -292,6 +294,10 @@ export function routeHostEvent(event: PtyHostEvent, deps: PtyEventRouterDeps): b
 
     case "submit-status":
       emitter.emit("submit-status", { id: event.id, state: event.state });
+      return true;
+
+    case "observed-title":
+      emitter.emit("observed-title", event.id, event.title);
       return true;
 
     case "first-prompt-written":

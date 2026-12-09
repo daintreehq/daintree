@@ -18,6 +18,7 @@ import { WakeContinueDialog } from "@/components/WakeContinue/WakeContinueDialog
 import { DecisionQuestionHost } from "@/components/Decisions/DecisionQuestionHost";
 import { DecisionsAttentionHost } from "@/components/Decisions/DecisionsAttentionHost";
 import { DecisionsInboxHost } from "@/components/Decisions/DecisionsInboxHost";
+import { ProcessesDialogHost } from "@/components/Project/ProcessesDialogHost";
 import { ChordIndicator } from "./ChordIndicator";
 
 import { AllClearOverlay } from "../AllClearOverlay";
@@ -51,6 +52,7 @@ import {
 } from "@/lib/animationUtils";
 import { useCcrPresetsSubscription } from "@/hooks/useCcrPresetsSubscription";
 import { useProjectPresetsSubscription } from "@/hooks/useProjectPresetsSubscription";
+import { useKeptConversationForgottenSync } from "@/hooks/useKeptConversationForgottenSync";
 import { useDiagnosticsAutoOpen } from "@/hooks/useDiagnosticsAutoOpen";
 import { useDockPopoverLayerSync } from "@/components/Layout/useOpenDockPopoverId";
 import type { RetryAction } from "@/store";
@@ -209,6 +211,7 @@ export function AppLayout({
 }: AppLayoutProps) {
   useCcrPresetsSubscription();
   useProjectPresetsSubscription();
+  useKeptConversationForgottenSync();
   useDiagnosticsAutoOpen();
   // The docked panel's share of the signal every AppDialog layers itself
   // against (#11505); status-pill popovers publish their own from their list.
@@ -988,6 +991,7 @@ export function AppLayout({
       {isHydrated && <DecisionsAttentionHost />}
       {/* Every question on this computer, from any window, whatever project it shows (#17231). */}
       {isHydrated && <DecisionsInboxHost />}
+      {isHydrated && <ProcessesDialogHost />}
       <div
         {...(chromeInert ? { inert: true } : {})}
         className="flex-1 flex flex-col overflow-hidden"

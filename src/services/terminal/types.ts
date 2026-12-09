@@ -1,4 +1,5 @@
 import type { TerminalPaddingPaint } from "./terminalPaddingPaint";
+import type { HistoryBackfillJob } from "./TerminalHistoryBackfillController";
 import type { Terminal, IDisposable, IMarker, ILink } from "@xterm/xterm";
 import type { FitAddon } from "@xterm/addon-fit";
 import type { SerializeAddon } from "@xterm/addon-serialize";
@@ -12,6 +13,7 @@ import type { TerminalGeometry } from "@shared/types/terminal";
 import type { TerminalResizeResult } from "@shared/types/pty-host";
 import type { PartialEscapeTracker } from "@shared/utils/terminalPartialEscapeTail";
 import type { StreamRange } from "./streamFence";
+import type { ParserReplySource } from "./parserReplies";
 import type { SuggestedCommandLinks } from "./SuggestedCommandLinksAddon";
 
 export type RefreshTierProvider = () => TerminalRefreshTier;
@@ -311,15 +313,6 @@ export interface ManagedTerminal {
   // Directing state: renderer-only ephemeral state for user typing into waiting agent
   canonicalAgentState?: AgentState;
 
-  // Title-based state detection hysteresis (per-terminal)
-  titleReportTimer?: number;
-  pendingTitleState?: "working" | "waiting";
-
-  // Last-meaningful-title tracking for agent session history
-  observedTitleTimer?: number;
-  pendingObservedTitle?: string;
-  lastObservedTitleSent?: string;
-
   // Input lock state (read-only monitor mode)
   isInputLocked?: boolean;
 
@@ -380,6 +373,14 @@ export interface ManagedTerminal {
   // without painting. Offsets only grow for a host's lifetime, so it never
   // covers newer output; a host restart starts them over and clears it.
   streamFence?: number;
+  // How far into the stream this pane's parser has taken output, and whether
+  // it took all of it in order (see streamFence's StreamParseState). Cleared
+  // with the fence.
+  streamParsedThrough?: number;
+  streamDirty?: boolean;
+  // Tells the reports xterm makes while parsing from input, and which write
+  // they came from (#18367). Null when this xterm doesn't allow it.
+  parserReplies?: ParserReplySource | null;
   // Follows every write to `terminal`, so a serialize of this xterm can hand
   // over the escape sequence it is in the middle of.
   parserTail?: PartialEscapeTracker;
@@ -478,6 +479,24 @@ export interface ManagedTerminal {
   // refill lands, so a failed one is retried on the next reveal.
   historyRefillPending?: boolean;
   historyRefill?: Promise<void>;
+  // The dwell of a pane whose project view is cached (#18368), beside the
+  // hidden-pane one so a quick switch back leaves that deadline alone.
+  cachedReleaseTimer?: ReturnType<typeof setTimeout>;
+  // Released while its project view was cached (#18368). Its history comes
+  // back behind a screen repaint, as a skipped pane's does, not through the
+  // refill: `pending` until the pane is shown again, `queued` once the repaint
+  // pass owes it, cleared when that pass puts the history back.
+  cachedHistoryOwed?: "pending" | "queued";
+  // Settles once a queued pane's screen has been repainted, so a search waits
+  // for the rows reserved behind it rather than running over the floor.
+  cachedHistoryScreen?: { settled: Promise<void>; settle: () => void };
+  // A skipped pane's screen repaint is reading its snapshot. The reset it ends
+  // with would replay over an exit's refill and marker, so an exit meanwhile
+  // holds both until the screen has landed.
+  screenRepaintPending?: boolean;
+  // History rows reserved behind a skip repaint's screen, still to be filled
+  // from the host mirror (#18366).
+  historyBackfill?: HistoryBackfillJob;
   // While the refill replays, typing is held: `isInputLocked` is the
   // effective lock, `inputLockedByUser` the pane's own setting under it.
   historyRefilling?: boolean;
@@ -512,6 +531,12 @@ export const SCROLLBACK_REDUCE_COOLDOWN_MS = 2000;
 // (#14220). Long enough that ordinary navigation between worktrees and tabs
 // never pays a restore.
 export const HISTORY_RELEASE_DWELL_MS = 10 * 60 * 1000;
+
+// How long a cached project view's panes keep their history (#18368). Nobody
+// can see them, and showing the project puts the history back behind the live
+// screen without holding typing or output, so this is far shorter. Long enough
+// that switching straight back pays nothing.
+export const CACHED_VIEW_HISTORY_RELEASE_DWELL_MS = 2 * 60 * 1000;
 
 // Capacity a released terminal keeps. Covers the `@terminal` token's 100-line
 // read while costing well under a megabyte at agent widths.

@@ -1,8 +1,18 @@
-import { Suspense, lazy, useEffect, useState } from "react";
+import { Suspense, lazy, useCallback, useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Callout } from "@/components/ui/Callout";
 import { CanopyTerminal, type CanopyStreamState } from "@/components/Canopy/CanopyTerminal";
+import type { HybridInputBarHandle } from "@/components/Terminal/HybridInputBar";
 import { assistantTerminalApi } from "@/services/assistantSubject";
+import { DICTATION_OWNER_ATTR } from "@/services/canopyReplyDictation";
+import {
+  DICTATION_VOICE_ID_ATTR,
+  globalAssistantVoiceId,
+  noteGlobalAssistantDictationChanged,
+  registerGlobalAssistantDictation,
+  type GlobalAssistantDictation,
+} from "@/services/globalAssistantDictation";
+import type { VoiceRecordingTarget } from "@/store/voiceRecordingStore";
 import { GLOBAL_ASSISTANT_HISTORY_ID } from "@/store/commandHistoryStore";
 import type { BuiltInAgentId } from "@shared/config/agentIds";
 import type { AgentDirectorySubject } from "@shared/types/agentDirectory";
@@ -25,6 +35,7 @@ const INPUT_ELSEWHERE_REASON = "Another window has this assistant's input.";
 const NO_INPUT_REASON = "No window has this assistant's input.";
 const ENDED_REASON = "That assistant isn't running any more.";
 const NOT_READY_REASON = "The assistant's terminal isn't ready yet.";
+const SECRET_REASON = "It's asking for a secret. Type it straight into the terminal above.";
 
 /**
  * The live terminal and this window's composer for one run under one input
@@ -53,6 +64,13 @@ export function GlobalAssistantTerminal({
   const [api] = useState(() => assistantTerminalApi(subject, stamp ?? undefined));
   useEffect(() => () => api.dispose(), [api]);
   const [stream, setStream] = useState<CanopyStreamState>(NO_STREAM);
+  // Read at the send, not when it was queued: a secret prompt can come up while
+  // a dictated send waits on its cleanup.
+  const streamRef = useRef(stream);
+  const onStreamChange = useCallback((next: CanopyStreamState) => {
+    streamRef.current = next;
+    setStream(next);
+  }, []);
 
   const runKey = `${subject.terminalId}:${subject.incarnation}`;
   // What the composer needs to take Enter, so a banner never points at a key it won't take.
@@ -76,6 +94,10 @@ export function GlobalAssistantTerminal({
       attempt.failed(target.reason);
       return false;
     }
+    if (streamRef.current.secretPrompt) {
+      attempt.failed(SECRET_REASON);
+      return false;
+    }
     try {
       await api.terminalSubmit(
         target.watchId,
@@ -90,6 +112,46 @@ export function GlobalAssistantTerminal({
     return true;
   };
 
+  // Its own dictation, under its own draft key: no project's drafts or words reach it.
+  const voiceId = globalAssistantVoiceId(subject.terminalId);
+  const voiceTarget: VoiceRecordingTarget = {
+    panelId: voiceId,
+    panelTitle: "Global assistant",
+    surface: "global-assistant",
+  };
+  const composerRef = useRef<HybridInputBarHandle>(null);
+  // The dictation key takes it only as typing does, and says why not as a send would.
+  const dictation = (): GlobalAssistantDictation => {
+    const target = typingTarget();
+    if ("reason" in target) return { ok: false, message: target.reason };
+    if (stream.secretPrompt) return { ok: false, message: SECRET_REASON };
+    return {
+      ok: true,
+      target: voiceTarget,
+      focus: () => composerRef.current?.focusForDictation(),
+    };
+  };
+  // Whether it can still take words at all: a dictation going here ends once
+  // it can't, rather than recording on into a composer that can't send. A
+  // stream still opening keeps it, as one does when the panel remounts.
+  const holdsInput = stamp !== null && !stream.secretPrompt && !(stream.ended && !stream.watchId);
+  const dictationRef = useRef({ dictation, holdsInput });
+  useEffect(() => {
+    dictationRef.current = { dictation, holdsInput };
+  });
+  useEffect(
+    () =>
+      registerGlobalAssistantDictation(
+        voiceId,
+        () => dictationRef.current.dictation(),
+        () => dictationRef.current.holdsInput
+      ),
+    [voiceId]
+  );
+  useEffect(() => {
+    noteGlobalAssistantDictationChanged();
+  }, [holdsInput]);
+
   const sendKey = (key: string) => {
     const attempt = startSend("key", runKey);
     const target = typingTarget();
@@ -103,12 +165,17 @@ export function GlobalAssistantTerminal({
   };
 
   return (
-    <div className="relative flex min-h-0 min-w-0 flex-1 flex-col bg-surface-canvas">
+    // The whole surface is the composer's for dictation: a key pressed on its
+    // terminal or its Take input button means this assistant, and says why not.
+    <div
+      {...{ [DICTATION_OWNER_ATTR]: "", [DICTATION_VOICE_ID_ATTR]: voiceId }}
+      className="relative flex min-h-0 min-w-0 flex-1 flex-col bg-surface-canvas"
+    >
       <CanopyTerminal
         runId={subject.terminalId}
         spawnedAt={subject.incarnation}
         api={api}
-        onStreamChange={setStream}
+        onStreamChange={onStreamChange}
       />
       {sendFailure && (
         <div className="shrink-0 px-3 pb-2">
@@ -139,6 +206,7 @@ export function GlobalAssistantTerminal({
       <div data-keybindings-isolated="" className="contents">
         <Suspense fallback={null}>
           <LazyHybridInputBar
+            ref={composerRef}
             isolated
             terminalId={subject.terminalId}
             cwd=""
@@ -149,6 +217,7 @@ export function GlobalAssistantTerminal({
             onSend={({ text, imagePaths }) => void submit(text, imagePaths)}
             submitText={submit}
             onSendKey={sendKey}
+            voiceTarget={voiceTarget}
           />
         </Suspense>
       </div>

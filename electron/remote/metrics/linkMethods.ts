@@ -34,6 +34,14 @@ export const MetricsLinkMethod = {
    */
   AGENT_WAITING: "host.agent-waiting",
   /**
+   * Host → Shell: a wait `AGENT_WAITING` said one of the host's project lanes
+   * holds (`heldFor: "lane"`), which no lane or coordinator there could then
+   * take (#18343). A Shell's watches that left it to that lane hear it now as
+   * a wait of their own, once. A Shell from before it, which never left one
+   * to a lane, refuses the call, which the host ignores.
+   */
+  AGENT_WAIT_HANDED_BACK: "host.agent-wait-handed-back",
+  /**
    * Host → Shell: one of the host's agents was seen reaching `completed` or
    * `exited`, or a stop it was sent no longer stands (the agent took up work
    * again, its terminal is being closed, or its run was put aside) (#17933).
@@ -143,6 +151,12 @@ export const AgentWaitingPayloadSchema = z
     refined: z.boolean(),
     /** When the transition was seen, by the host's own clock. */
     seenAt: z.number().finite(),
+    /**
+     * The host's own route takes this wait to one of its project lanes
+     * (#18343), and hands it back should none take it. Absent from an older
+     * host, and a value a later host adds reads as absent.
+     */
+    heldFor: z.literal("lane").optional().catch(undefined),
   })
   .strip();
 export type AgentWaitingPayload = z.infer<typeof AgentWaitingPayloadSchema>;
@@ -363,6 +377,7 @@ const LinkEventSchema = z.discriminatedUnion("kind", [
         "session-cap",
         "session-replaced",
         "host-shutdown",
+        "host-disconnected",
       ]),
       reason: historyText.nullable(),
     })
@@ -371,7 +386,14 @@ const LinkEventSchema = z.discriminatedUnion("kind", [
     .object({
       ...seen,
       kind: z.literal("refused"),
-      reason: z.enum(["unauthorized", "version-mismatch", "protocol", "busy", "shutting-down"]),
+      reason: z.enum([
+        "unauthorized",
+        "version-mismatch",
+        "protocol",
+        "busy",
+        "shutting-down",
+        "disconnected",
+      ]),
       detail: historyText.nullable(),
       count: count.min(1),
       lastAt: epochMs,
@@ -491,6 +513,7 @@ const ClosedProcessSchema = z
       .strip()
       .nullable(),
     closedAt: epochMs,
+    exiting: z.boolean().optional(),
     projectName: name.nullable(),
   })
   .strip();
@@ -531,6 +554,7 @@ export const ProcessInventorySchema = z
         found: tally,
         ended: tally,
         stillRunning: tally,
+        exiting: tally.optional(),
         unchecked: tally,
         lastAt: epochMs,
       })

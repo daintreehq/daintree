@@ -77,6 +77,11 @@ describe("isReplaceableKeptLane", () => {
   it("only lets a new session replace a stopped conversation past sessions can bring back", () => {
     expect(isReplaceableKeptLane(lane(1))).toBe(true);
     expect(isReplaceableKeptLane(lane(1, { agentId: "codex" }))).toBe(true);
+    expect(isReplaceableKeptLane(lane(1, { agentId: "antigravity" }))).toBe(true);
+    expect(isReplaceableKeptLane(lane(1, { agentId: "antigravity", live: true }))).toBe(false);
+    expect(isReplaceableKeptLane(lane(1, { agentId: "antigravity", agentSessionId: "" }))).toBe(
+      false
+    );
     expect(isReplaceableKeptLane(lane(1, { live: true }))).toBe(false);
     expect(isReplaceableKeptLane(lane(1, { agentSessionId: "" }))).toBe(false);
     expect(isReplaceableKeptLane(lane(1, { agentId: "gemini" }))).toBe(false);

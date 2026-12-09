@@ -60,6 +60,23 @@ describe("createTerminalDataMultiplexer", () => {
     expect(second.mock.calls).toStrictEqual(expected.flatMap((call) => [call, call]));
   });
 
+  it("passes on that the host answers a chunk, only beside its offset (#18367)", () => {
+    const ipc = new FakeIpcRenderer();
+    const mux = createTerminalDataMultiplexer(ipc.asPreloadIpc());
+    const subscriber = vi.fn();
+    mux.on("t", subscriber);
+
+    ipc.emit("terminal:data", {}, "t", "a", 3, "host");
+    ipc.emit("terminal:data", {}, "t", "b", undefined, "host");
+    ipc.emit("terminal:data", {}, "t", "c", 5, "view");
+
+    expect(subscriber.mock.calls).toStrictEqual([
+      ["a", 3, "host"],
+      ["b", undefined],
+      ["c", 5],
+    ]);
+  });
+
   it("removes only the disposed registration when one callback subscribes twice", () => {
     const ipc = new FakeIpcRenderer();
     const mux = createTerminalDataMultiplexer(ipc.asPreloadIpc());

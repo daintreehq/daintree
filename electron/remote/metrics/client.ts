@@ -744,6 +744,15 @@ export class HostMetricsClient {
       }
     );
     session.registerCallHandler(
+      MetricsLinkMethod.AGENT_WAIT_HANDED_BACK,
+      AgentWaitingPayloadSchema,
+      // No lane on the host took it after all: a wait of the watches' own (#18343).
+      ({ heldFor: _held, ...payload }) => {
+        this.hearAgentWaiting(hostId, { ...payload, source: "event", handedBack: true });
+        return null;
+      }
+    );
+    session.registerCallHandler(
       MetricsLinkMethod.AGENT_STOP_CHANGED,
       AgentStopChangePayloadSchema,
       (payload) => {

@@ -1,5 +1,21 @@
 import type { AgentConfig } from "../agentRegistry.js";
 
+const escapeRegExp = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+/**
+ * The line agy 1.5 draws in its empty input row for a mode, whole or cut
+ * short with an ellipsis where the pane is too narrow: any shorter prefix
+ * that runs past the mode's name into its first word, and never other words
+ * after it. A pane too narrow to show that word is too narrow to work in,
+ * and a draft as short as `Plan mode:...` is one a person could type.
+ */
+function modePlaceholder(line: string): string {
+  const named = line.indexOf(" ", line.indexOf(":") + 2);
+  const rest = Array.from(line.slice(named, -1));
+  const cut = rest.reduceRight((inner, char) => `(?:${escapeRegExp(char)}${inner})?`, "");
+  return `^(?:${escapeRegExp(line)}|${escapeRegExp(line.slice(0, named))}${cut}(?:\\.\\.\\.|…))$`;
+}
+
 export const config: AgentConfig = {
   id: "antigravity",
   name: "Antigravity",
@@ -18,8 +34,10 @@ export const config: AgentConfig = {
   iconId: "antigravity",
   supportsContextInjection: true,
   // #11282 phase 5: Daintree resumes Antigravity via `--conversation <id>` (not
-  // the path-scoped `-c` shorthand), but whether that id survives a folder move
-  // isn't confirmed — stay honest rather than overclaim.
+  // the path-scoped `-c` shorthand). On agy 1.5.23 that id reopens the
+  // conversation from another folder (#18327), but a moved pane's restart and
+  // cold restore haven't been checked with `crossDirectoryResume` declared —
+  // stay honest rather than overclaim.
   continuity: {
     tier: "unverified",
     detail: "Resuming this conversation after a move isn't confirmed",
@@ -98,6 +116,12 @@ export const config: AgentConfig = {
     supportsBracketedPaste: false,
     softNewlineSequence: "\x1b\r",
     ignoredInputSequences: ["\x1b\r"],
+    // A line submitted mid-turn is never lost: under `queuedMessages` "queue"
+    // (the default) it waits in agy's queued tray for the turn to end, under
+    // "send-immediately" the turn reads it after its current step, as Claude
+    // Code does. Verified live on agy 1.5.23 with the unbracketed body write
+    // and Enter Daintree sends.
+    queuesInputWhileWorking: true,
   },
   // Captured from a live `agy` 1.1.22 session (see
   // `scripts/pattern-discovery/corpus/antigravity_sample.jsonl`), not inferred.
@@ -172,6 +196,12 @@ export const config: AgentConfig = {
       "Requesting permission for:",
       "shift\\+tab to auto-approve",
     ],
+    // The key hint under every selector agy draws (#18324): permissions,
+    // commands, file edits, `ask_question` and folder trust. Its highlight is
+    // a bare `>`, which only reads as a dialog's under this footer, and the
+    // footer sits one blank row under the options, above agy's `esc to
+    // cancel` status bar.
+    choiceDialogFooterPatterns: ["^\\s*↑/↓\\s+Navigate\\b"],
     // Intentionally empty, and empty here means "no such output exists" rather
     // than "not yet tuned": agy prints no completion banner. A turn ends by the
     // spinner clearing and the prompt box plus `? for shortcuts` returning, so
@@ -189,6 +219,24 @@ export const config: AgentConfig = {
     // `/title` toggle ("Toggle custom terminal window title"), off unless the
     // user turns it on. If that ever ships on by default, revisit this.
   },
+  // Captured from 1.5.22 (#18315): the box is a `>` in bright blue (SGR 94)
+  // between `─` rules. A sent message's echo opens with a bold blue `>` under a
+  // shorter rule, so the glyph's colour is what tells them apart. Outside the
+  // default mode the empty box shows the mode in bright black (SGR 90); in the
+  // default mode, or once a draft is cleared, it shows nothing. agy draws no
+  // suggested next prompt.
+  inputSuggestion: {
+    label: "Antigravity",
+    style: "bright-black",
+    promptRowPattern: "^>(?:\\s|$)",
+    borderPattern: "^─{3,}\\s*$",
+    promptGlyphColor: 12,
+    placeholderPatterns: [
+      modePlaceholder("Auto mode: edits & safe commands auto-approved (shift+tab to cycle)"),
+      modePlaceholder("Plan mode: research & plan only (shift+tab to cycle)"),
+      modePlaceholder("Accept-edits mode: file edits auto-approved (shift+tab to cycle)"),
+    ],
+  },
   // `sessionIdPattern` restored from real captured output. #11851 recorded 0
   // captures in 6 teardowns because the old pattern separated the flag and the
   // id with a SPACE; agy actually prints an equals sign. A live 1.1.22 teardown
@@ -199,31 +247,86 @@ export const config: AgentConfig = {
   //
   // The `=` is what the old pattern could never match. `args` keeps the space
   // form because the CLI accepts both, and `-c` remains the latest-restore path.
+  //
+  // No `refusalPattern`: agy doesn't refuse an id it can't find. Launched with
+  // one (1.5.23), it prints `warning: conversation "<id>" not found` as its
+  // first line and carries on as a fresh conversation, so there is no ending
+  // run whose last lines could say so, and declaring one would offer a
+  // conversation-keeping switch that can silently start over (#18328).
   resume: {
     kind: "session-id",
     args: (sessionId: string) => ["--conversation", sessionId],
-    quitCommand: "/quit",
     resumeLatestArgs: ["-c"],
     sessionIdPattern: "agy --conversation=([\\w-]+)",
+    // A gated Ctrl-C instead of `/quit` (#18328), as Codex does (#11851). Typed
+    // mid-turn, `/quit` joins agy's message queue, so the teardown ran out of
+    // budget with no hint and the conversation was lost. Measured on 1.5.23 in
+    // a real PTY:
+    //
+    // - At the composer, empty or with a draft, the first press only arms the
+    //   exit ("press ctrl+c again to exit") and leaves the draft alone; the
+    //   second quits.
+    // - Mid-turn, the first press interrupts ("⎿  Interrupted · What should
+    //   Antigravity CLI do instead?"), the second arms, the third quits.
+    // - The quitting press prints the hint banner and id, then repaints the
+    //   whole screen, armed footer and any interrupt notice included. The
+    //   banner is the quit marker, so that repaint can't release a press.
+    // - A conversation with nothing in it quits on the second press silently.
+    // - A press before agy takes raw mode (its first ~50ms) is a plain SIGINT.
+    //
+    // Gates landed within 40ms of each press, but agy draws the interrupt notice
+    // before it is ready for another key: pressed again at once, 3 of 18
+    // mid-turn runs dropped the second press without a word and stalled. With
+    // 50ms or 100ms between gate and press, 20 of 20 quit. 150ms leaves margin
+    // for a loaded machine, and 750ms per press keeps two stalled gates, both
+    // settles and the final hint inside the 3s teardown budget.
+    shutdownSignal: {
+      kind: "gated-key-escalation",
+      keySequence: "\x03",
+      gateTexts: ["⎿  Interrupted ·", "press ctrl+c again to exit"],
+      quittingTexts: ["Resume with -c (or command below):"],
+      maxPresses: 3,
+      perPressTimeoutMs: 750,
+      pressSettleMs: 150,
+    },
   },
   help: {
     args: [],
   },
-  // The `agy` CLI inherits credentials from the parent Gemini CLI: on a
-  // signed-in machine the authenticated user file is `~/.gemini/oauth_creds.json`
-  // (standard Gemini OAuth JSON), with `~/.gemini/google_accounts.json`
-  // alongside as the active-account signal — the same paths Gemini CLI
-  // probes. The old `~/.antigravity/oauth_creds.json` guess never existed
-  // on disk, so authenticated users always read as unauthenticated. (The
-  // Antigravity IDE stores its own OAuth state in a SQLite db under
-  // ~/Library/Application Support — secondary, since Daintree launches the
-  // CLI, not the IDE, and a `.vscdb` file needs a probe strategy beyond
-  // `fs.access`.) The `GOOGLE_API_KEY` env var fallback remains valid.
+  // What agy 1.5.23 accepts (#18332). A Google sign-in lives in the OS keyring,
+  // which this check never touches, and leaves no file of agy's own under a
+  // name we know, so a keyring-only user reads as sign-in not detected and
+  // agy handles it at launch. Gemini CLI's `~/.gemini/oauth_creds.json` and
+  // `google_accounts.json` are not agy's: the binary never names them.
+  // `GOOGLE_API_KEY` is ignored. `GEMINI_API_KEY` counts only beside
+  // `"modelProvider": "gemini"` in agy's settings, which it parses as strict
+  // JSON (a BOM is fine, a comment drops the file) with a case-sensitive
+  // value. `AGY_ADC_AUTH` is a Go bool, so `1` and `t` turn ADC on and `yes`
+  // does not.
   authCheck: {
-    configPathsAll: [".gemini/oauth_creds.json", ".gemini/google_accounts.json"],
-    envVar: "GOOGLE_API_KEY",
+    envChecks: [
+      { envVar: "AGY_ADC_AUTH", values: ["1", "t", "T", "true", "TRUE", "True"] },
+      {
+        envVar: "GEMINI_API_KEY",
+        json: {
+          path: ".gemini/antigravity-cli/settings.json",
+          key: "modelProvider",
+          equals: "gemini",
+        },
+      },
+    ],
   },
-  account: { kind: "api-key", keyVars: ["GOOGLE_API_KEY"] },
+  account: { kind: "api-key", keyVars: ["GEMINI_API_KEY"] },
+  envSuggestions: [
+    {
+      key: "GEMINI_API_KEY",
+      hint: 'Gemini API key; agy uses it only with "modelProvider": "gemini" in ~/.gemini/antigravity-cli/settings.json',
+    },
+    {
+      key: "GOOGLE_GEMINI_BASE_URL",
+      hint: 'Custom Gemini API endpoint, used with GEMINI_API_KEY and "modelProvider": "gemini"',
+    },
+  ],
   prerequisites: [
     {
       tool: "agy",

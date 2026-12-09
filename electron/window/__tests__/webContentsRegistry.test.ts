@@ -339,6 +339,29 @@ describe("webContentsRegistry", () => {
     expect(isCachedViewWebContents(wc.id)).toBe(true);
   });
 
+  it("tells cached-mark listeners of each real flip, synchronously", async () => {
+    const {
+      onCachedViewMarksChanged,
+      registerCachedViewWebContents,
+      unregisterCachedViewWebContents,
+    } = await loadRegistry();
+    const wc = createWebContents(203);
+    const listener = vi.fn();
+    const stop = onCachedViewMarksChanged(listener);
+
+    registerCachedViewWebContents(wc as unknown as WebContents);
+    registerCachedViewWebContents(wc as unknown as WebContents);
+    expect(listener).toHaveBeenCalledTimes(1);
+
+    unregisterCachedViewWebContents(wc.id);
+    unregisterCachedViewWebContents(wc.id);
+    expect(listener).toHaveBeenCalledTimes(2);
+
+    stop();
+    registerCachedViewWebContents(wc as unknown as WebContents);
+    expect(listener).toHaveBeenCalledTimes(2);
+  });
+
   it("clears the cached mark when the project view's webContents is destroyed", async () => {
     const { isCachedViewWebContents, registerCachedViewWebContents, registerProjectView } =
       await loadRegistry();

@@ -200,6 +200,7 @@ import type {
   TerminalStatusPayload,
   TerminalSubmitStatusPayload,
   TerminalFirstPromptPayload,
+  TerminalObservedTitlePayload,
   PtyHostActivityTier,
   SpawnResult,
   TerminalResourceBatchPayload,
@@ -432,7 +433,7 @@ export interface ElectronAPI extends GeneratedElectronAPI {
     locate(id: string): Promise<TerminalLocation>;
     onData(
       id: string,
-      callback: (data: string | Uint8Array, streamEnd?: number) => void
+      callback: (data: string | Uint8Array, streamEnd?: number, grant?: "host") => void
     ): () => void;
     onExit(
       callback: (id: string, exitCode: number, context?: TerminalExitContext) => void
@@ -470,6 +471,8 @@ export interface ElectronAPI extends GeneratedElectronAPI {
     onSubmitStatus(callback: (data: TerminalSubmitStatusPayload) => void): () => void;
     /** The first send written to an agent run of this project that had no first prompt (#15521). */
     onFirstPrompt(callback: (data: TerminalFirstPromptPayload) => void): () => void;
+    /** An agent run of this project took a new title, as the host observed it (#18369). */
+    onObservedTitle(callback: (data: TerminalObservedTitlePayload) => void): () => void;
     /** A pane's pending terminal notices changed. Callers filter by `terminalId`. */
     onNotifyState(
       callback: (data: import("../terminalNotify.js").PaneNotifyState) => void
@@ -508,8 +511,6 @@ export interface ElectronAPI extends GeneratedElectronAPI {
     batchDoubleEscape(ids: string[]): void;
     broadcastWrite(ids: string[], data: string, reportSuccess?: boolean): void;
     onBroadcastWriteResult(callback: (data: BroadcastWriteResultPayload) => void): () => void;
-    reportTitleState(id: string, state: "working" | "waiting"): void;
-    updateObservedTitle(id: string, title: string): void;
     updateTitle(id: string, title: string, titleMode: PanelTitleMode): void;
     updateWorktreeId(id: string, worktreeId: string | null): void;
     onSpawnResult(callback: (id: string, result: SpawnResult) => void): () => void;
@@ -2659,6 +2660,15 @@ export interface ElectronAPI extends GeneratedElectronAPI {
     /** The global assistant changed: its run, its readers or who holds its input (#14454). */
     onGlobalAssistantChanged(
       callback: (state: import("./help.js").GlobalAssistantView) => void
+    ): () => void;
+    /** A stopped lane's kept conversation was forgotten on purpose (#18358). */
+    onKeptConversationForgotten(
+      callback: (lane: {
+        projectId: string;
+        slot: number;
+        agentId: string;
+        agentSessionId: string;
+      }) => void
     ): () => void;
   };
   // helpAssistant's invoke methods are generated; the persona push is hand-wired.

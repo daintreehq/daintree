@@ -138,6 +138,7 @@ import type {
   TerminalResizeResult,
   TerminalSubmitStatusPayload,
   TerminalFirstPromptPayload,
+  TerminalObservedTitlePayload,
   TerminalStatusPayload,
   TerminalResourceBatchPayload,
   BroadcastWriteResultPayload,
@@ -338,6 +339,11 @@ export interface MainProcessToastPayload {
     hostId: string;
     projectId: string;
     code: import("../appError.js").AppErrorCode | null;
+    /**
+     * A person's reconnect is the way back: the host disconnected this
+     * machine. The presenter offers Reconnect for the same project.
+     */
+    reconnect?: true;
   };
   /**
    * Several copies of this agent's CLI were found, on the machine that raised
@@ -1643,6 +1649,8 @@ export interface IpcEventMap {
   // Carries prompt text (#15521): sent only to this machine's views of the
   // owning project, never relayed off the bus or to a remote view.
   "terminal:first-prompt": TerminalFirstPromptPayload;
+  // An agent run's new title, to the owning project's views (#18369).
+  "terminal:observed-title": TerminalObservedTitlePayload;
   // Every terminal currently handed to an orchestrating pane (#12490). The
   // whole list on each change: it is small and rarely changes.
   "terminal:adoptions-changed": import("./mcpServer.js").TerminalAdoptionEntry[];
@@ -2364,6 +2372,13 @@ export interface IpcEventMap {
   /** Which copy of an agent's CLI launches changed on the machine the agents run on. */
   "agent-cli-copies:changed": { agentId: string };
   "help:global-assistant-changed": import("./help.js").GlobalAssistantView;
+  /** A stopped lane's kept conversation was forgotten on purpose (#18358): drop its mirror. */
+  "help:kept-conversation-forgotten": {
+    projectId: string;
+    slot: number;
+    agentId: string;
+    agentSessionId: string;
+  };
 
   // Plugin action registry events
   "plugin:actions-changed": {
@@ -2862,6 +2877,7 @@ export type IpcEventBusMap = Pick<
   | "terminal:status"
   | "terminal:submit-status"
   | "terminal:first-prompt"
+  | "terminal:observed-title"
   // Terminals handed to an orchestrating pane (global broadcast)
   | "terminal:adoptions-changed"
   | "terminal:canopy-size-holds-changed"

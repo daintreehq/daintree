@@ -16,7 +16,11 @@ import { deserializeError } from "../shared/utils/ipcErrorSerialization.js";
 import type { AppErrorCode } from "../shared/types/appError.js";
 import type { PanelTitleMode } from "../shared/types/panel.js";
 import type { HostMemoryPauseSnapshot } from "../shared/types/pty-host.js";
-import type { TerminalExitContext, TerminalKillOptions } from "../shared/types/terminal.js";
+import type {
+  SerializeReadOptions,
+  TerminalExitContext,
+  TerminalKillOptions,
+} from "../shared/types/terminal.js";
 import type { RendererInputBlockingSnapshot } from "../shared/types/ipc/system.js";
 import type { DeploymentTarget } from "../shared/types/forge.js";
 import type {
@@ -263,6 +267,7 @@ import type {
   TerminalStatusPayload,
   TerminalSubmitStatusPayload,
   TerminalFirstPromptPayload,
+  TerminalObservedTitlePayload,
   SpawnResult,
   TerminalResourceBatchPayload,
   BroadcastWriteResultPayload,
@@ -1020,8 +1025,10 @@ function buildElectronApi(): ElectronAPI {
 
       // Tuple payload [id, data] dispatched via the shared multiplexer above
       // Accepts both string and Uint8Array/Buffer (binary optimization for reduced GC pressure)
-      onData: (id: string, callback: (data: string | Uint8Array, streamEnd?: number) => void) =>
-        _terminalDataOn(id, callback),
+      onData: (
+        id: string,
+        callback: (data: string | Uint8Array, streamEnd?: number, grant?: "host") => void
+      ) => _terminalDataOn(id, callback),
 
       onExit: (callback: (id: string, exitCode: number, context?: TerminalExitContext) => void) =>
         _eventBusOn("terminal:exit", (payload) => {
@@ -1092,7 +1099,7 @@ function buildElectronApi(): ElectronAPI {
       replayHistory: (terminalId: string, maxLines?: number) =>
         _unwrappingInvoke(CHANNELS.TERMINAL_REPLAY_HISTORY, { terminalId, maxLines }),
 
-      getSerializedState: (terminalId: string, options?: { tailRows?: number }) =>
+      getSerializedState: (terminalId: string, options?: SerializeReadOptions) =>
         options === undefined
           ? _unwrappingInvoke(CHANNELS.TERMINAL_GET_SERIALIZED_STATE, terminalId)
           : _unwrappingInvoke(CHANNELS.TERMINAL_GET_SERIALIZED_STATE, terminalId, options),
@@ -1132,6 +1139,9 @@ function buildElectronApi(): ElectronAPI {
 
       onFirstPrompt: (callback: (data: TerminalFirstPromptPayload) => void): (() => void) =>
         _eventBusOn("terminal:first-prompt", callback),
+
+      onObservedTitle: (callback: (data: TerminalObservedTitlePayload) => void): (() => void) =>
+        _eventBusOn("terminal:observed-title", callback),
 
       onNotifyState: (callback: (data: PaneNotifyState) => void): (() => void) =>
         _eventBusOn("terminal:notify-state", callback),
@@ -1183,12 +1193,6 @@ function buildElectronApi(): ElectronAPI {
 
       onBroadcastWriteResult: (callback: (data: BroadcastWriteResultPayload) => void) =>
         _typedOn(CHANNELS.TERMINAL_BROADCAST_WRITE_RESULT, callback),
-
-      reportTitleState: (id: string, state: "working" | "waiting") =>
-        ipcRenderer.send(CHANNELS.TERMINAL_AGENT_TITLE_STATE, { id, state }),
-
-      updateObservedTitle: (id: string, title: string) =>
-        ipcRenderer.send(CHANNELS.TERMINAL_UPDATE_OBSERVED_TITLE, { id, title }),
 
       updateTitle: (id: string, title: string, titleMode: PanelTitleMode) =>
         ipcRenderer.send(CHANNELS.TERMINAL_UPDATE_TITLE, { id, title, titleMode }),
@@ -3804,6 +3808,15 @@ function buildElectronApi(): ElectronAPI {
       onGlobalAssistantChanged: (
         callback: (state: import("../shared/types/ipc/help.js").GlobalAssistantView) => void
       ) => _typedOn(CHANNELS.HELP_GLOBAL_ASSISTANT_CHANGED, callback),
+
+      onKeptConversationForgotten: (
+        callback: (lane: {
+          projectId: string;
+          slot: number;
+          agentId: string;
+          agentSessionId: string;
+        }) => void
+      ) => _typedOn(CHANNELS.HELP_KEPT_CONVERSATION_FORGOTTEN, callback),
     },
 
     perf: {

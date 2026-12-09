@@ -535,12 +535,17 @@ test.describe("Core: Terminal pane", () => {
 
       await test.step("locked input keeps keys and pastes out of the PTY until unlocked", async () => {
         const beforeLock = pastedBytes;
+        const lockIndicator = panel.getByRole("status", {
+          name: "Input locked (read-only monitor mode)",
+          includeHidden: true,
+        });
         expect(JSON.stringify(readRecorded()), "no late paste bytes before locking").toBe(
           JSON.stringify(beforeLock)
         );
 
         await rightClickPane(window, panel);
         await clickSubmenuItem(window, "Session", "Lock input", "menuitemcheckbox");
+        await expect(lockIndicator).toHaveCount(1, { timeout: T_SHORT });
         await rightClickPane(window, panel);
         await openContextSubmenu(window, "Session");
         await expect(
@@ -565,8 +570,8 @@ test.describe("Core: Terminal pane", () => {
 
         await rightClickPane(window, panel);
         await clickSubmenuItem(window, "Session", "Lock input", "menuitemcheckbox");
-        // Menu dispatch waits for focus restoration; closing the menu doesn't finish the action.
-        await expect(panel.locator(".xterm-helper-textarea")).toHaveJSProperty("readOnly", false);
+        // The lock leaves xterm's input enabled so it can reply to terminal queries.
+        await expect(lockIndicator).toHaveCount(0, { timeout: T_SHORT });
         await typeTerminalCommand(window, panelId, "open", { submit: false });
         // Keys reach the PTY in order, so exact equality also proves none of the
         // locked-phase input was queued and released by the unlock.

@@ -18,7 +18,8 @@ export interface PtyDataPipelineHost {
   readonly semanticBufferManager: SemanticBufferManager;
   readonly isAgentLive: boolean;
   readonly shouldHandleOscColorQueries: boolean;
-  emitData(data: string | Uint8Array): void;
+  /** Returns the stream offset just past `data`. */
+  emitData(data: string | Uint8Array): number;
   queueAgentOutput(agentId: string, data: string): void;
   shouldDiscardCapturedChunk(data: string): boolean;
 }
@@ -92,15 +93,21 @@ export class PtyDataPipeline {
     // Forward to the renderer before the analysis stages below: they are
     // bookkeeping the user never sees, and on the batcher's synchronous
     // threshold-flush path every pre-forward millisecond is a millisecond
-    // added to the visible frame's latency.
-    this.host.emitData(rendererData);
+    // added to the visible frame's latency. Routing it also decides who
+    // answers the queries in it, which the mirror's replies look up by the
+    // tag returned here (#18367).
+    const replyTag = this.host.emitData(rendererData);
 
     // Analysis stack: OSC 9;4 tap, ActivityMonitor onData, headless mirror
     // write, agent-output temperature. In worker mode this is one postMessage.
-    this.host.analysis.feedChunk(data, {
-      agentLive: this.host.isAgentLive,
-      agentState: terminal.agentState,
-    });
+    // The mirror parses the renderer's copy: a colour query stripped from the
+    // middle of another sequence leaves the renderer a query the raw bytes
+    // never complete, and the host must find the same queries a view would.
+    this.host.analysis.feedChunk(
+      rendererData,
+      { agentLive: this.host.isAgentLive, agentState: terminal.agentState },
+      replyTag
+    );
     this.host.sessionSnapshotter.schedule();
 
     this.host.forensicsBuffer.capture(data);

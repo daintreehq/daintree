@@ -14,6 +14,7 @@ import type {
   OperationProgress,
   PendingHostPlacement,
 } from "../remoteHosts.js";
+import type { HostProjectDriver } from "../hostControl.js";
 import type { ProjectFocusOnActivateIntent } from "./project.js";
 import type { HostWakeSetup } from "../hostWake.js";
 import type { AppErrorCode } from "../appError.js";
@@ -81,6 +82,11 @@ export interface SwitchWindowHostPayload {
    * without a `projectId`.
    */
   focusIntent?: ProjectFocusOnActivateIntent;
+  /**
+   * A person's Reconnect from the switch screen: the switch's dial also asks
+   * a host that disconnected this machine to let it back in.
+   */
+  reconnect?: boolean;
 }
 
 /**
@@ -130,6 +136,11 @@ export interface PendingHostSwitch {
     code: AppErrorCode;
     message: string;
     phase?: Exclude<PendingHostSwitch["phase"], "failed">;
+    /**
+     * A person's reconnect is the way back: the host disconnected this
+     * machine, or a reconnect asked for didn't get through.
+     */
+    reconnect?: true;
   };
   /**
    * Past the point of no return: the window is moving and can no longer be
@@ -154,6 +165,8 @@ export interface HostProjectSummary {
    * host reads it (#14122). Absent when the host didn't say.
    */
   frontendAttached?: boolean;
+  /** Who has control of it, as the host read it for the Shell asking (#18355). Absent when the host didn't say. */
+  driver?: HostProjectDriver;
 }
 
 export interface ListHostProjectsPayload {

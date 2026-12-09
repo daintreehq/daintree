@@ -35,6 +35,7 @@ import type {
 import type { PtyDataRouting } from "../../../services/pty/types.js";
 import { CodexLiveSessionAttribution } from "../../../services/codex/CodexLiveSessionAttribution.js";
 import { deliverFirstPrompt } from "../../../services/pty/firstPromptDelivery.js";
+import { normalizeObservedTitle } from "../../../../shared/utils/isUselessTitle.js";
 import type { TerminalFirstPrompt } from "../../../../shared/types/panel.js";
 import { isCleaningUp } from "../../../lifecycle/shutdownCoordinator.js";
 import {
@@ -42,6 +43,7 @@ import {
   settleSpawnConfirmation,
 } from "./spawnConfirmation.js";
 import type { HandlerDependencies } from "../../types.js";
+import { spanEnd, spanStart } from "../../../utils/stallAttribution.js";
 
 /**
  * Hands each project view the pause-duration entries and clears for its own
@@ -93,10 +95,11 @@ export function registerTerminalEventHandlers(deps: HandlerDependencies): () => 
   // (high-frequency binary — keeping it off the event bus avoids envelope overhead
   // and JSON/base64 churn; see lessons #4899/#4862/#4639). Project-scoped: only
   // the owning project's views host a panel for the terminal, and its cached
-  // views must get every byte the host sends. (A project no window shows is
-  // capped host-side; panes that missed output repaint from the host snapshot
-  // when their view returns, signalled by a `hidden-view-skip` status.)
-  const handlePtyData = (
+  // views must get every byte the host sends. (A project no window shows gets
+  // none of its plain terminals' output and a budget of its agents'; panes
+  // that missed output repaint from the host snapshot when their view returns,
+  // signalled by a `hidden-view-skip` status.)
+  const relayPtyData = (
     id: string,
     data: string | Uint8Array,
     routing?: PtyDataRouting,
@@ -108,7 +111,10 @@ export function registerTerminalEventHandlers(deps: HandlerDependencies): () => 
     if (isHostSignInTerminalId(id)) return;
     // Omitted rather than sent as a trailing `undefined` when the host had no
     // offset, so the wire shape of an unfenced chunk is unchanged.
-    const offsetArg = streamEnd === undefined ? [] : [streamEnd];
+    // The host's ownership of the chunk's queries rides after the offset it
+    // is measured against (#18367).
+    const offsetArg =
+      streamEnd === undefined ? [] : routing?.hostAnswers ? [streamEnd, "host"] : [streamEnd];
     // Recovery for one view whose port threw mid-flush (#12557). Every other
     // destination already has these bytes, so this goes to that view alone — a
     // re-broadcast would double-deliver to the siblings that took it on their
@@ -146,6 +152,19 @@ export function registerTerminalEventHandlers(deps: HandlerDependencies): () => 
       data,
       ...offsetArg
     );
+  };
+  const handlePtyData = (
+    id: string,
+    data: string | Uint8Array,
+    routing?: PtyDataRouting,
+    streamEnd?: number
+  ) => {
+    const startedAt = spanStart();
+    try {
+      relayPtyData(id, data, routing, streamEnd);
+    } finally {
+      spanEnd(startedAt, "terminal", "data-relay");
+    }
   };
   ptyClient.on("data", handlePtyData);
   handlers.push(() => ptyClient.off("data", handlePtyData));
@@ -199,6 +218,26 @@ export function registerTerminalEventHandlers(deps: HandlerDependencies): () => 
   };
   ptyClient.on("submit-status", handleSubmitStatus);
   handlers.push(() => ptyClient.off("submit-status", handleSubmitStatus));
+
+  // An agent's run retitled, as the host read it from the output (#18369).
+  // The record already has it; the owning project's views, cached ones
+  // included, label the pane from it, since none of them parses titles.
+  const handleObservedTitle = (id: string, rawTitle: string) => {
+    const title = normalizeObservedTitle(rawTitle);
+    if (typeof id !== "string" || !id || !title) return;
+    events.emit("terminal:observed-title-changed", { id, timestamp: Date.now() });
+    const push = { name: "terminal:observed-title", payload: { id, title } };
+    const projectId = ptyClient.getTerminalProjectId(id);
+    // Unplaced, or already gone from Main: no remote view is bound to it, and
+    // the unscoped fallback would show its task to every Shell.
+    if (projectId === null) {
+      broadcastToLocalRenderersExcept(null, CHANNELS.EVENTS_PUSH, push);
+      return;
+    }
+    broadcastToProjectRenderers(projectId, CHANNELS.EVENTS_PUSH, push);
+  };
+  ptyClient.on("observed-title", handleObservedTitle);
+  handlers.push(() => ptyClient.off("observed-title", handleObservedTitle));
 
   // The first send written to a run with no first prompt (#15521), with the
   // project of the run that took it.

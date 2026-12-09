@@ -53,6 +53,17 @@ describe("voiceContext", () => {
       })
     ).toEqual({ outsideView: true });
   });
+
+  it("reads no project's context for the global assistant's composer (#18401)", () => {
+    const composer = {
+      panelId: "isolated-composer:global-1",
+      surface: "global-assistant" as const,
+    };
+    expect(voiceContext(composer)).toEqual({ outsideView: true });
+    // Not even from a terminal or project named on it.
+    expect(voiceContext({ ...composer, terminalId: "global-1" })).toEqual({ outsideView: true });
+    expect(voiceContext({ ...composer, projectId: "proj-1" })).toEqual({ outsideView: true });
+  });
 });
 
 describe("registerCanopyReplyDictation", () => {

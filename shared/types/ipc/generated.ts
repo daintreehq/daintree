@@ -2599,6 +2599,16 @@ export interface GeneratedIpcInvokeMap {
     ];
     result: void;
   };
+  "help:forget-kept-conversation": {
+    args: [
+      projectId: string,
+      rawSlot: number,
+      expected: { agentId: string; agentSessionId: string; capturedAt: number; revision: number },
+    ];
+    result:
+      | { status: "forgotten" }
+      | { status: "refused"; reason: "running" | "busy" | "none" | "changed" };
+  };
   "help:get-folder-path": {
     args: [];
     result: string | null;
@@ -2640,7 +2650,7 @@ export interface GeneratedIpcInvokeMap {
       expectedGeneration?: number | undefined,
       slot?: number | undefined,
       expectedRunning?: boolean | undefined,
-      expectedHandsTo?: number | undefined,
+      expectedHandsTo?: number | null | undefined,
     ];
     result: import("./help.js").GlobalAssistantView;
   };
@@ -2691,6 +2701,10 @@ export interface GeneratedIpcInvokeMap {
   "help:global-assistant-state": {
     args: [slot?: number | undefined];
     result: import("./help.js").GlobalAssistantView;
+  };
+  "help:list-kept-conversations": {
+    args: [projectId: string];
+    result: import("./help.js").KeptConversationRow[];
   };
   "help:list-past-sessions": {
     args: [projectId: string, options?: { listing?: boolean | undefined } | undefined];
@@ -2806,6 +2820,10 @@ export interface GeneratedIpcInvokeMap {
   "host-metrics:submit-fleet": {
     args: [payload: import("./hostMetrics.js").HostFleetSubmitPayload];
     result: void;
+  };
+  "host-mode:disconnect-client": {
+    args: [__0: import("./hostMode.js").DisconnectHostClientPayload];
+    result: boolean;
   };
   "host-mode:get-status": {
     args: [];
@@ -4228,7 +4246,9 @@ export interface GeneratedIpcInvokeMap {
     result: import("./remoteHosts.js").HostAgentForwardingCheck;
   };
   "remote-hosts:connect": {
-    args: [payload: { hostId: string; restart?: boolean | undefined }];
+    args: [
+      payload: { hostId: string; restart?: boolean | undefined; reconnect?: boolean | undefined },
+    ];
     result: import("../remoteHosts.js").HostConnectionState;
   };
   "remote-hosts:disconnect": {

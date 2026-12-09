@@ -29,6 +29,7 @@ import { sessionSlotLabel, trimSessionTabTitle } from "./sessionTabTitle";
 import { claimedHelpLaneKeys } from "@/lib/helpLaneClaims";
 import { isListedAssistantAgent, type PendingCloseCost } from "./pastSessionsNote";
 import { readKeptLanes } from "./keptLanes";
+import { isHelpControlHeld, quietDrivenElsewhere } from "@/controllers/helpDriveLease";
 
 /** How a closed lane's conversation comes back (#15385). */
 export type ClosedSessionRecovery =
@@ -483,6 +484,10 @@ export function useHelpSessionLanes({
 
   const closeSlotNow = useCallback(
     (slot: number) => {
+      // Closing a tab ends its session or discards its conversation, both
+      // refused by the host from a window without control (#18396): the tab
+      // stays, under the panel's offer to take control.
+      if (isHelpControlHeld(activeWorkspaceId)) return;
       const state = useHelpPanelStore.getState();
       const lane = state.sessions[slot];
       // Read before the teardown below discards the lane's resume pointer.
@@ -508,7 +513,11 @@ export function useHelpSessionLanes({
         // into the reused slot would otherwise resume (#13205).
         state.clearHibernateSession(activeWorkspaceId, slot);
         const discarded = window.electron.help.discardConversation?.(activeWorkspaceId, slot);
-        if (discarded) safeFireAndForget(discarded, { context: "HelpPanel.closeSlot discard" });
+        if (discarded) {
+          safeFireAndForget(quietDrivenElsewhere(discarded, "Discard closed tab"), {
+            context: "HelpPanel.closeSlot discard",
+          });
+        }
       }
       // An unbound last lane — dormant, or closed mid-launch before anything
       // bound — never reaches `endSession`'s slide-out, but the recreated slot 0
@@ -557,6 +566,9 @@ export function useHelpSessionLanes({
 
   const handleCloseSlot = useCallback(
     (slot: number) => {
+      // No confirm for a close the host would refuse (#18396); the panel's
+      // banner says why and offers control.
+      if (isHelpControlHeld(activeWorkspaceId)) return;
       const lane = readLaneForClose(slot);
       if (lane.needsConfirm) {
         setPendingCloseCost({
@@ -570,7 +582,7 @@ export function useHelpSessionLanes({
       }
       closeSlotNow(slot);
     },
-    [readLaneForClose, closeSlotNow, sessionTabs]
+    [activeWorkspaceId, readLaneForClose, closeSlotNow, sessionTabs]
   );
 
   const handleConfirmCloseSlot = useCallback(() => {
@@ -615,6 +627,7 @@ export function useHelpSessionLanes({
 
   const handleRestartSlot = useCallback(
     (slot: number) => {
+      if (isHelpControlHeld(activeWorkspaceId)) return;
       const lane = selectSlot(useHelpPanelStore.getState(), slot);
       if (!lane.terminalId && pausedLane?.slot === slot) {
         // Always asks: the captured conversation is exactly what a restart discards.
@@ -628,7 +641,7 @@ export function useHelpSessionLanes({
       }
       restartSlotNow(slot, null);
     },
-    [pausedLane, laneNeedsDiscardConfirm, restartSlotNow]
+    [activeWorkspaceId, pausedLane, laneNeedsDiscardConfirm, restartSlotNow]
   );
 
   // The header's overflow item and the revoked-session banner act on the lane on screen.

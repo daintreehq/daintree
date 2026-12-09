@@ -185,6 +185,27 @@ describe("buildArgsForBackendTerminal", () => {
     expect(result.location).toBe("grid");
   });
 
+  it("hands a rebuilt pane the label the host observed, and nothing when it has none (#18369)", () => {
+    const saved = { id: "t1", location: "grid" };
+    expect(
+      buildArgsForBackendTerminal(
+        { id: "t1", cwd: "/p", lastObservedTitle: "Fix the login flow" },
+        saved,
+        "/p"
+      ).lastObservedTitle
+    ).toBe("Fix the login flow");
+    expect(
+      "lastObservedTitle" in buildArgsForBackendTerminal({ id: "t1", cwd: "/p" }, saved, "/p")
+    ).toBe(false);
+    expect(
+      buildArgsForReconnectedFallback(
+        { id: "t1", cwd: "/p", lastObservedTitle: "Fix the login flow" },
+        saved,
+        "/p"
+      ).lastObservedTitle
+    ).toBe("Fix the login flow");
+  });
+
   it("falls back to projectRoot when backend cwd is empty", () => {
     const result = buildArgsForBackendTerminal(
       { id: "t1", cwd: "", title: "Test" },
@@ -2109,6 +2130,19 @@ describe("everDetectedAgent propagation", () => {
       "/p"
     );
     expect(result.everDetectedAgent).toBe(true);
+  });
+
+  it("buildArgsForOrphanedTerminal labels the adopted pane with the host's observed title (#18369)", () => {
+    const labelled = buildArgsForOrphanedTerminal(
+      { id: "t1", cwd: "/p", kind: "terminal", lastObservedTitle: "Fix the login flow" },
+      "/p"
+    );
+    expect(labelled.lastObservedTitle).toBe("Fix the login flow");
+    const unlabelled = buildArgsForOrphanedTerminal(
+      { id: "t2", cwd: "/p", kind: "terminal" },
+      "/p"
+    );
+    expect("lastObservedTitle" in unlabelled).toBe(false);
   });
 });
 
@@ -4570,6 +4604,33 @@ describe("restore provenance and the plugin hold (#14017)", () => {
         { resumeOnRestart: "never" }
       ).stopObservation
     ).toBeUndefined();
+  });
+
+  it("reports what was seen at the stop, for a pane no view ever showed (#18314)", () => {
+    // A worker launched with no view open: no host report reached a renderer,
+    // only the quit's own reading of it, mid-turn.
+    const killedMidTurn = respawn({
+      ...claudePane,
+      agentSessionId: "sess-c",
+      stopObservation: { agentState: "working", at: 4_000 },
+    });
+    expect(killedMidTurn.restoreProvenance).toEqual({
+      at: 5_000,
+      disposition: "resume",
+      lastSeen: { agentState: "working", at: 4_000 },
+    });
+    // The pane's own observation stays the host's report, which it never had.
+    expect(killedMidTurn.lastAgentObservation).toBeUndefined();
+
+    // The stop is the later word on a pane that reported before it.
+    const finished = respawn({
+      ...claudePane,
+      agentSessionId: "sess-c",
+      lastAgentObservation: { agentState: "working", at: 3_000 },
+      stopObservation: { agentState: "idle", at: 4_000 },
+    });
+    expect(finished.restoreProvenance?.lastSeen).toEqual({ agentState: "idle", at: 4_000 });
+    expect(finished.lastAgentObservation).toEqual({ agentState: "working", at: 3_000 });
   });
 
   it("takes the newer observation once a resumed pane has run again", () => {

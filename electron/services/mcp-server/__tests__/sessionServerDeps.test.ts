@@ -22,8 +22,11 @@ import { setPluginAssistantReachSource } from "../../plugin/pluginAssistantReach
 import type { AssistantControlBinding, McpSessionOrigin } from "../shared.js";
 import type { McpBearerIdentity } from "../../../../shared/types/ipc/mcpServer.js";
 import type { WindowRegistry } from "../../../window/WindowRegistry.js";
+import { getEndpointRegistry } from "../../../ipc/endpointRegistry.js";
+import type { ClientEndpoint } from "../../../ipc/endpoint.js";
 
 const WS_A = "a".repeat(64);
+const WS_B = "b".repeat(64);
 const SHARED_MANIFEST = [{ id: "shared.only" }];
 
 function fakeSource(): SessionServerDepsSource {
@@ -169,6 +172,187 @@ describe("a session in a view reopening a saved session (#16341)", () => {
       signal,
       authorize
     );
+  });
+});
+
+describe("a remote view's assistant making a change main runs (#18395)", () => {
+  const HANDLE = -8;
+  let restore: (() => void) | undefined;
+  let endpoint: ClientEndpoint | undefined;
+
+  afterEach(() => {
+    restore?.();
+    restore = undefined;
+    if (endpoint) getEndpointRegistry().remove(endpoint.endpointId);
+    endpoint = undefined;
+  });
+
+  function remoteView(
+    linkSessionId: string,
+    handle = HANDLE,
+    isClosed: () => boolean = () => false
+  ): ClientEndpoint {
+    return {
+      endpointId: `remote:${linkSessionId}:view${handle}`,
+      clientId: "client-b",
+      projectId: WS_A,
+      kind: "remote-view",
+      handle,
+      linkSessionId,
+      send: vi.fn(),
+      request: vi.fn(),
+      onClose: () => ({ dispose: () => {} }),
+      isClosed,
+    } as ClientEndpoint;
+  }
+
+  function inRemoteView(view = remoteView("link-b")) {
+    endpoint = view;
+    getEndpointRegistry().add(endpoint);
+    const deps = fakeSource();
+    deps.handleAgentResumeOwned = vi.fn();
+    deps.sessionStore.sessionOriginMap.set("s", "help");
+    deps.sessionStore.sessionHelpIdMap.set("s", "help-1");
+    deps.sessionStore.sessionWebContentsMap.set("s", HANDLE);
+    const { state, host } = mutableHost();
+    state.binding = {
+      control: {} as AssistantControlBinding["control"],
+      sessionProject: () => WS_A,
+    };
+    return {
+      deps,
+      sessionDeps: createSessionServerDeps(deps, host, {
+        sessionId: "s",
+        role: "project-assistant",
+      }),
+    };
+  }
+
+  /** The lease's answer per project, every one not named vacant; records each change asked about. */
+  const drivenBy = (targets: Record<string, McpDriveTarget>) => {
+    const asked: Array<[string, string | null | undefined]> = [];
+    restore = setMcpDriveTargetResolver((projectId, change) => {
+      asked.push([projectId, change?.linkSessionId]);
+      return targets[projectId] ?? { state: "vacant" };
+    });
+    return asked;
+  };
+
+  it("runs while its own view holds the project, and asks about the project it is named", () => {
+    const { sessionDeps } = inRemoteView();
+    const asked = drivenBy({
+      [WS_A]: { state: "live", endpoint: endpoint!, holderName: "Greg's Mac Studio" },
+      [WS_B]: {
+        state: "live",
+        endpoint: { ...remoteView("link-c", -9), projectId: WS_B },
+        holderName: "studio-02",
+      },
+    });
+
+    expect(sessionDeps.refuseViewWrite?.(undefined)).toBeNull();
+    expect(sessionDeps.refuseViewWrite?.(WS_A)).toBeNull();
+    expect(sessionDeps.refuseViewWrite?.(WS_B)?.message).toContain("studio-02");
+    expect(asked.map(([projectId]) => projectId)).toEqual([WS_A, WS_A, WS_B]);
+  });
+
+  it("tells the lease a change to a project nobody holds is its Shell's", () => {
+    const { sessionDeps } = inRemoteView();
+    const asked = drivenBy({});
+
+    expect(sessionDeps.refuseViewWrite?.(undefined)).toBeNull();
+    expect(asked).toEqual([[WS_A, "link-b"]]);
+  });
+
+  it("refuses behind another Shell's view, pointing at a window on its own Shell", () => {
+    const { sessionDeps } = inRemoteView();
+    drivenBy({
+      [WS_A]: { state: "live", endpoint: remoteView("link-c", -9), holderName: "studio-02" },
+    });
+
+    const refusal = sessionDeps.refuseViewWrite?.(undefined);
+
+    expect(refusal?.code).toBe("DRIVEN_ELSEWHERE");
+    expect(refusal?.message).toBe(
+      "studio-02 has control of this project on the host, so this call can't change it. Nothing was run. The person can take control in a window on this Shell."
+    );
+  });
+
+  it("refuses behind a window on the host itself, named or not", () => {
+    const { sessionDeps } = inRemoteView();
+    for (const holderName of ["host-mac", undefined]) {
+      drivenBy({
+        [WS_A]: {
+          state: "live",
+          endpoint: { kind: "local-view", handle: 7, isClosed: () => false } as never,
+          ...(holderName !== undefined ? { holderName } : {}),
+        },
+      });
+      const refusal = sessionDeps.refuseViewWrite?.(undefined);
+
+      expect(refusal?.code).toBe("DRIVEN_ELSEWHERE");
+      expect(refusal?.message).toContain("A window on the host itself has control");
+      restore?.();
+    }
+  });
+
+  it.each([
+    ["below", -10],
+    ["above", -7],
+  ])(
+    "refuses while another view of its own Shell, handle %s its own, holds the project",
+    (_label, handle) => {
+      const { sessionDeps } = inRemoteView();
+      const sibling = remoteView("link-b", handle);
+      expect(sibling.endpointId).not.toBe(endpoint!.endpointId);
+      drivenBy({ [WS_A]: { state: "live", endpoint: sibling, holderName: "Mac Studio" } });
+
+      expect(sessionDeps.refuseViewWrite?.(undefined)?.code).toBe("DRIVEN_ELSEWHERE");
+    }
+  );
+
+  it("refuses with Host-mode routing off, where a window here would run", () => {
+    const { sessionDeps } = inRemoteView();
+
+    expect(sessionDeps.refuseViewWrite?.(undefined)?.code).toBe("DRIVEN_ELSEWHERE");
+  });
+
+  it("refuses, asking for a retry, while the holder can't be reached", () => {
+    const { sessionDeps } = inRemoteView();
+    drivenBy({ [WS_A]: { state: "unavailable", reason: "reserved" } });
+
+    const refusal = sessionDeps.refuseViewWrite?.(undefined);
+
+    expect(refusal?.code).toBe("DRIVEN_ELSEWHERE");
+    expect(refusal?.message).toContain("Retry shortly");
+  });
+
+  it("acts for nobody while its view's endpoint is closed but still registered", () => {
+    let closed = false;
+    const { sessionDeps } = inRemoteView(remoteView("link-b", HANDLE, () => closed));
+    const asked = drivenBy({});
+    expect(sessionDeps.refuseViewWrite?.(WS_A)).toBeNull();
+
+    closed = true;
+
+    expect(sessionDeps.refuseViewWrite?.(WS_A)?.code).toBe("DRIVEN_ELSEWHERE");
+    expect(asked).toHaveLength(1);
+  });
+
+  it.each([
+    ["its view's endpoint has gone", () => getEndpointRegistry().remove(endpoint!.endpointId)],
+    [
+      "its pin has been dropped",
+      (deps: SessionServerDepsSource) => deps.sessionStore.sessionWebContentsMap.delete("s"),
+    ],
+  ])("acts for nobody, a project nobody holds included, once %s", (_label, drop) => {
+    const { deps, sessionDeps } = inRemoteView();
+    const asked = drivenBy({});
+    expect(sessionDeps.refuseViewWrite?.(WS_A)).toBeNull();
+
+    drop(deps);
+
+    expect(sessionDeps.refuseViewWrite?.(WS_A)?.code).toBe("DRIVEN_ELSEWHERE");
+    expect(asked).toEqual([[WS_A, "link-b"]]);
   });
 });
 

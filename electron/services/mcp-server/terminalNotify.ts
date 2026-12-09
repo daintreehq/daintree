@@ -4,7 +4,6 @@ import { isGlobalPluginToolOperation } from "../../../shared/config/globalAssist
 import type { ActionErrorCode } from "../../../shared/types/actions.js";
 import type { AgentState, ApprovalKind, WaitingReason } from "../../../shared/types/agent.js";
 import type { TerminalHandback } from "../../../shared/types/handback.js";
-import type { HostWatchAgent } from "../../../shared/types/hostControl.js";
 import type { TerminalSubmitGuard } from "../../../shared/types/pty-host.js";
 import type {
   TerminalSubmissionRecord,
@@ -42,6 +41,8 @@ import {
   type FiredNotice,
   type HostWatchNotice,
   type NoticeObservation,
+  type WorkerSignal,
+  type WorkerSignalAgent,
 } from "./noticeFormat.js";
 import { REPLY_SEARCH_ROWS, extractReply, type ObservedMarker } from "./noticeReply.js";
 
@@ -399,11 +400,18 @@ export interface LaneWake {
   /** A `watch` line's fixed facts. */
   hostWatch?: HostWatchNotice;
   /**
-   * A `worker-wait` line's agents, as seen, and whether its receiver is the
-   * global Assistant, which reads them through `host.status`. Its `recheck`
-   * keeps only those still waiting.
+   * A `worker-wait` line's agents, as seen, whether its receiver is the
+   * global Assistant, which reads them through `host.status`, and what was
+   * seen of them (#18343), a wait when absent. Its `recheck` keeps only those
+   * still as seen.
    */
-  workerWaits?: { agents: readonly HostWatchAgent[]; global: boolean };
+  workerWaits?: {
+    agents: readonly WorkerSignalAgent[];
+    global: boolean;
+    signal?: WorkerSignal;
+    /** For a line a Remote Host offered (#18343): that host's name as this Shell knows it. */
+    hostName?: string;
+  };
   /** An `approval` line's tool or tier. */
   approval?: AssistantApproval;
   /**
@@ -598,6 +606,8 @@ interface FiredEntry {
   quote?: { lines: number; endAtHandback: boolean; firedAt: number; frozen?: boolean };
   /** The line that carries it, while that line's outcome is unknown. */
   wakeToken?: string;
+  /** When it fired, by this machine's clock: a handback fires before its turn ends (#18343). */
+  firedAt: number;
   /** A later prompt to the target superseded it while its line was in flight. */
   superseded?: boolean;
   relay?: RelayTag;
@@ -704,6 +714,12 @@ export class TerminalNotifyService {
    * so a standing route can tell that wait was told (#18279).
    */
   private readonly waitReportedAt = new Map<string, number>();
+  /**
+   * The latest turn's end a requested notice told for each target, once its
+   * line went out, by when what it reported happened, so a standing route
+   * can tell that turn's end was told (#18343).
+   */
+  private readonly turnReportedAt = new Map<string, number>();
   /** When the person last stopped each pane's notices: a standing route never undoes it. */
   private readonly paneStoppedAt = new Map<string, number>();
   /** A restart's hold → the reply wait's hold it took over (#14369). */
@@ -1175,23 +1191,30 @@ export class TerminalNotifyService {
    * when none will. One armed that this wait never settles, such as a target
    * that went from idle straight to waiting, or one that reported an earlier
    * stop, says nothing of it.
+   *
+   * With `turn` (#18343), the same of the end of the turn `terminalId` began
+   * at `since`: a notice that reported any stop, or the handback, of that
+   * turn covers it, wherever the turn stopped.
    */
   coversStop(
     terminalId: string,
     since: number,
-    receiverPane?: string
+    receiverPane?: string,
+    turn = false
   ): "told" | "pending" | "pending-here" | null {
-    const toldAt = this.waitReportedAt.get(terminalId);
+    const toldAt = (turn ? this.turnReportedAt : this.waitReportedAt).get(terminalId);
     if (toldAt !== undefined && toldAt >= since) return "told";
     let pending = false;
     const holds = (owner: PaneOwner): "pending-here" | undefined => {
       pending = true;
       return owner.terminalId === receiverPane ? "pending-here" : undefined;
     };
+    const reports = (entry: FiredEntry): boolean =>
+      turn ? reportsTurn(entry, terminalId, since) : reportsWait(entry.notice, terminalId, since);
     for (const owner of this.ownersByKey.values()) {
       // A pane whose line failed holds its notices until a turn it may never finish.
       if (owner.delivery.status === "failed") continue;
-      if (owner.fired.some((entry) => reportsWait(entry.notice, terminalId, since))) {
+      if (owner.fired.some(reports)) {
         if (holds(owner) !== undefined) return "pending-here";
       }
     }
@@ -1199,10 +1222,10 @@ export class TerminalNotifyService {
       const notice = owner.notices.get(terminalId);
       if (notice === undefined) continue;
       const settling = notice.settling;
-      if (
-        notice.since === undefined ||
-        (settling?.state === "waiting" && settling.lastTransitionAt >= since)
-      ) {
+      const settles = turn
+        ? settling !== undefined && settling.startedAt >= since
+        : settling?.state === "waiting" && settling.lastTransitionAt >= since;
+      if (notice.since === undefined || settles) {
         if (holds(owner) !== undefined) return "pending-here";
       }
     }
@@ -1215,13 +1238,19 @@ export class TerminalNotifyService {
     return at !== undefined && at >= since;
   }
 
-  /** A requested notice on a wait went out: a standing route won't tell it again. */
-  private noteTold(notice: FiredNotice): void {
-    if (!reportsWait(notice, notice.terminalId, Number.NEGATIVE_INFINITY)) return;
-    const at = notice.lastTransitionAt as number;
-    // Lines confirm out of order across panes: an older wait never hides a newer one told.
-    const known = this.waitReportedAt.get(notice.terminalId);
-    if (known === undefined || at > known) remember(this.waitReportedAt, notice.terminalId, at);
+  /** A requested notice on a wait or a turn's end went out: a standing route won't tell it again. */
+  private noteTold(entry: FiredEntry): void {
+    const notice = entry.notice;
+    // Lines confirm out of order across panes: an older stop never hides a newer one told.
+    const note = (map: Map<string, number>, at: number): void => {
+      const known = map.get(notice.terminalId);
+      if (known === undefined || at > known) remember(map, notice.terminalId, at);
+    };
+    if (reportsWait(notice, notice.terminalId, Number.NEGATIVE_INFINITY)) {
+      note(this.waitReportedAt, notice.lastTransitionAt as number);
+    }
+    const turnAt = turnReportAt(entry);
+    if (turnAt !== null) note(this.turnReportedAt, turnAt);
   }
 
   getPaneState(terminalId: string): PaneNotifyState | null {
@@ -2071,6 +2100,7 @@ export class TerminalNotifyService {
     if (kind === "exit") {
       this.lastDeliveryAt.delete(terminalId);
       this.waitReportedAt.delete(terminalId);
+      this.turnReportedAt.delete(terminalId);
     }
 
     const own = this.ownersByTerminal.get(terminalId);
@@ -2232,6 +2262,7 @@ export class TerminalNotifyService {
     // asked for. Its quote is still cut at the marker it saw.
     const summary = notice.source === "when-idle" ? undefined : observed;
     const entry: FiredEntry = {
+      firedAt: this.now(),
       notice: {
         terminalId: notice.targetId,
         ...(notice.note !== undefined ? { note: notice.note } : {}),
@@ -2689,7 +2720,14 @@ export class TerminalNotifyService {
         wake.kind === "worker-wait" &&
         wake.workerWaits !== undefined &&
         wake.workerWaits.agents.length > 0
-          ? [formatWorkerWaitLine(wake.workerWaits.agents, wake.workerWaits.global)]
+          ? [
+              formatWorkerWaitLine(
+                wake.workerWaits.agents,
+                wake.workerWaits.global,
+                wake.workerWaits.signal,
+                wake.workerWaits.hostName
+              ),
+            ]
           : []
       ),
       ...wakes.flatMap(({ wake }) =>
@@ -2851,7 +2889,7 @@ export class TerminalNotifyService {
           ...(heldBy !== undefined ? { heldBy } : {}),
         });
         owner.inHost = undefined;
-        for (const entry of owner.fired) if (entry.wakeToken === token) this.noteTold(entry.notice);
+        for (const entry of owner.fired) if (entry.wakeToken === token) this.noteTold(entry);
         owner.fired = owner.fired.filter((entry) => entry.wakeToken !== token);
         this.finishWakes(
           owner,
@@ -2953,7 +2991,7 @@ export class TerminalNotifyService {
   private handOff(owner: PaneOwner, relay: Pick<RelayNoticeRoute, "deliver">): void {
     const ready = owner.fired.filter((entry) => isDeliverable(entry));
     owner.fired = owner.fired.filter((entry) => !isDeliverable(entry));
-    for (const entry of ready) this.noteTold(entry.notice);
+    for (const entry of ready) this.noteTold(entry);
     owner.droppedCount = 0;
     owner.recheckMs = undefined;
     this.setDelivery(owner, { status: "idle" });
@@ -3165,7 +3203,6 @@ function handbackMatches(notice: Notice, handback: TerminalHandback): boolean {
   return handback.submissionToken === notice.submissionToken;
 }
 
-/** Insert as newest, dropping the oldest entry once the map holds too many. */
 /** A notice reporting `terminalId` waiting, entered at or after `since`. */
 function reportsWait(notice: FiredNotice, terminalId: string, since: number): boolean {
   return (
@@ -3177,6 +3214,27 @@ function reportsWait(notice: FiredNotice, terminalId: string, since: number): bo
   );
 }
 
+/**
+ * When what a fired notice reported of its target's turn happened: the
+ * transition into the stop it reported, or for a handback, which can come
+ * while the target still works, when it fired. Null for anything else.
+ */
+function turnReportAt(entry: FiredEntry): number | null {
+  const observation = entry.notice.observation;
+  // When the marker was seen, not when main got to it: a later turn may have begun between.
+  if (observation.kind === "handback") return entry.observed?.observedAt ?? entry.firedAt;
+  if (observation.kind !== "state" || observation.state === "working") return null;
+  return entry.notice.lastTransitionAt ?? entry.firedAt;
+}
+
+/** A fired notice reporting the end of `terminalId`'s turn that began at `since`. */
+function reportsTurn(entry: FiredEntry, terminalId: string, since: number): boolean {
+  if (entry.notice.terminalId !== terminalId) return false;
+  const at = turnReportAt(entry);
+  return at !== null && at >= since;
+}
+
+/** Insert as newest, dropping the oldest entry once the map holds too many. */
 function remember<V>(map: Map<string, V>, key: string, value: V, prune = true): void {
   map.delete(key);
   map.set(key, value);

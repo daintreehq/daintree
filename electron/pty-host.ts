@@ -73,7 +73,10 @@ import {
 } from "./pty-host/handlers/index.js";
 import { PluginPtyProcessManager } from "./pty-host/services/PluginPtyProcessManager.js";
 import { createVisualOutputRouter } from "./pty-host/visualOutputRouter.js";
-import { createAnsweringViewProbe } from "./pty-host/answeringView.js";
+import {
+  readSkipAgentCachedViewCopies,
+  readSkipPlainCachedViewCopies,
+} from "./pty-host/cachedViewDelivery.js";
 import {
   beginWindowsExitBatch,
   flushWindowsExitBatch,
@@ -519,6 +522,11 @@ const windowProjectMap = new Map<number, string | null>();
 const fallbackEligibleProjects = new Set<string>();
 // Projects whose every view may be CDP-frozen, pushed by Main (#17038).
 const frozenViewProjects = new Set<string>();
+// Projects whose every local view is cached, pushed by Main (#18365).
+const cachedViewProjects = new Set<string>();
+// Read once: a rollback takes an app relaunch, never a rebuild (#18365, #18369).
+const skipPlainCachedViewCopies = readSkipPlainCachedViewCopies();
+const skipAgentCachedViewCopies = readSkipAgentCachedViewCopies();
 // Per-window UI-focused terminal id (from the renderer's focusedId). Read by
 // each window's PortQueueManager/PortBatcher to prioritize the focused pane.
 const windowFocusedTerminalMap = new Map<number, string | null>();
@@ -554,6 +562,11 @@ const ipcQueueManager = new IpcQueueManager({
   emitTerminalStatus: (...args) => backpressureManager.emitTerminalStatus(...args),
   emitReliabilityMetric: (payload) => emitReliabilityMetricWithTracking(payload, "ipc"),
 });
+// A terminal that had any copy skipped keeps its final screen on exit: a pane
+// still repainting, or another view not yet repainted, can only read it here.
+ptyManager.setFinalScreenKeeper(
+  (id) => skipPlainCachedViewCopies && ipcQueueManager.hasSkippedHidden(id)
+);
 
 // PortQueueManager deps factory — creates per-window instances with unique pause tokens
 function createPortQueueManager(windowId: number): PortQueueManager {
@@ -679,8 +692,45 @@ function disconnectTerminalWorkerPort(windowId: number, terminalId: string, reas
   );
 }
 
-/** Disconnect a window's renderer port and clean up its resources */
-function disconnectWindow(windowId: number, reason: string): void {
+interface UnpostedGrants {
+  id: string;
+  answered: number[];
+}
+
+// The reply owner of a window's port that closed or failed under its view,
+// with that view, until a crash notice or the view's next port says whether
+// what it was posted will be parsed (#18367).
+const closedReplyOwners = new Map<number, { owner: number; holder: number }>();
+
+function settleClosedReplyOwner(windowId: number): void {
+  const closed = closedReplyOwners.get(windowId);
+  if (!closed) return;
+  closedReplyOwners.delete(windowId);
+  ptyManager.settleReplyOwner(closed.owner);
+}
+
+function rendererGone(windowId: number, webContentsId: number): void {
+  const conn = rendererConnections.get(windowId);
+  if (conn && conn.holderWebContentsId === webContentsId) {
+    disconnectWindow(windowId, "renderer-gone", { rendererGone: true });
+    return;
+  }
+  const closed = closedReplyOwners.get(windowId);
+  if (closed && closed.holder === webContentsId) {
+    closedReplyOwners.delete(windowId);
+    ptyManager.returnReplyOwner(closed.owner);
+  }
+}
+
+/**
+ * Disconnect a window's renderer port and clean up its resources. `unposted`
+ * names grants of batches that failed to post, which the view never got.
+ */
+function disconnectWindow(
+  windowId: number,
+  reason: string,
+  options?: { rendererGone?: boolean; unposted?: UnpostedGrants[] }
+): void {
   // Dedicated worker-ingest ports die with the window connection — routing
   // for them is meaningless once the window port is gone, and a leaked
   // producer port queues unboundedly (#6283). Runs before the early return:
@@ -698,6 +748,7 @@ function disconnectWindow(windowId: number, reason: string): void {
   if (reason === "explicit-disconnect") {
     windowProjectMap.delete(windowId);
     windowFocusedTerminalMap.delete(windowId);
+    settleClosedReplyOwner(windowId);
   }
 
   const conn = rendererConnections.get(windowId);
@@ -712,11 +763,40 @@ function disconnectWindow(windowId: number, reason: string): void {
   // Batched-but-unflushed bytes die with the port — account them as data loss
   // (they were headed to a renderer that will never receive them; the wake/
   // restore snapshot is the recovery path). dispose() below discards the
-  // chunks without any bookkeeping of its own.
-  for (const { id, bytes } of conn.batcher.getPendingByteSnapshot()) {
+  // chunks without any bookkeeping of its own. Where this window's view was
+  // granted them, it never will answer them, so the host does (#18367). What
+  // was posted stays the view's, as it parses what reached it after its port
+  // goes, unless its renderer died with it: then the host answers everything
+  // the view held, released at once so the replies keep their order. A port
+  // that closed or failed under its view waits for word of which it was.
+  const rendererDied = options?.rendererGone === true;
+  const unposted = [...(options?.unposted ?? [])];
+  for (const { id, bytes, answered } of conn.batcher.getPendingByteSnapshot()) {
     dropAccumulator.droppedBytes += bytes;
     dropAccumulator.dataLossCount += 1;
     recordTerminalDrop(id, bytes);
+    if (answered) unposted.push({ id, answered });
+  }
+  if (rendererDied) {
+    ptyManager.returnReplyOwner(conn.replyOwner);
+  } else if (
+    (reason === "port-close" || reason === "postMessage-error") &&
+    windowId >= 0 &&
+    conn.holderWebContentsId !== undefined
+  ) {
+    for (const { id, answered } of unposted) {
+      ptyManager.settleReplies(id, conn.replyOwner, [], answered);
+    }
+    settleClosedReplyOwner(windowId);
+    closedReplyOwners.set(windowId, {
+      owner: conn.replyOwner,
+      holder: conn.holderWebContentsId,
+    });
+  } else {
+    for (const { id, answered } of unposted) {
+      ptyManager.settleReplies(id, conn.replyOwner, [], answered);
+    }
+    ptyManager.settleReplyOwner(conn.replyOwner);
   }
   // Dispose batcher (drops buffered data — port is closing)
   conn.batcher.dispose();
@@ -779,6 +859,9 @@ const visualOutputRouter = createVisualOutputRouter({
   windowProjectMap,
   fallbackEligibleProjects,
   frozenViewProjects,
+  cachedViewProjects,
+  skipPlainCachedViewCopies,
+  skipAgentCachedViewCopies,
   ipcDataMirrorTerminals,
   packetFramer,
   getVisualBuffers: () => visualBuffers,
@@ -794,21 +877,10 @@ const visualOutputRouter = createVisualOutputRouter({
   emitReliabilityMetric: emitReliabilityMetricWithTracking,
   sendEvent,
   metricsEnabled,
+  mayDriveFrom: (id, connectionId) => ptyManager.mayDriveFrom(id, connectionId),
+  grantReplies: (id, start, end, owner) => ptyManager.grantReplies(id, start, end, owner),
+  withdrawReplies: (id, start, end, owner) => ptyManager.withdrawReplies(id, start, end, owner),
 });
-
-ptyManager.setAnsweringViewProbe(
-  createAnsweringViewProbe({
-    getTerminal: (id) => ptyManager.getTerminal(id),
-    rendererConnections,
-    terminalWorkerConnections,
-    windowProjectMap,
-    fallbackEligibleProjects,
-    frozenViewProjects,
-    mayDriveFrom: (id, connectionId) => ptyManager.mayDriveFrom(id, connectionId),
-    mayDriveLocally: (id) => ptyManager.mayDriveLocally(id),
-    isHiddenCopySkipped: (id) => ipcQueueManager.isLastHiddenCopySkipped(id),
-  })
-);
 
 const resourceGovernor = new ResourceGovernor({
   getTerminalIds: () => ptyManager.getAll().map((t) => t.id),
@@ -955,6 +1027,8 @@ const resourceGovernor = new ResourceGovernor({
 ptyManager.on(
   "data",
   (id: string, data: string | Uint8Array, _routing, streamEnd, encoded?: Uint8Array) => {
+    // Who answers the queries in this chunk is granted as it is routed, and
+    // the mirror's replies look it up later (#18367).
     visualOutputRouter.routeOutput(id, data, streamEnd, encoded);
   }
 );
@@ -1018,6 +1092,8 @@ ptyManager.on(
 
     // Clean up IPC data mirror state
     ipcDataMirrorTerminals.delete(id);
+    // Read for this exit already: a kept final screen is served from here on.
+    ipcQueueManager.forgetRepaint(id);
 
     // Drop-tally entry dies with the terminal — the flow-control snapshot only
     // reports live terminals, and the map stays bounded across long sessions.
@@ -1037,6 +1113,7 @@ ptyManager.on(
 );
 
 ptyManager.on("terminal-removed", (id: string) => {
+  ipcQueueManager.forgetRepaint(id);
   sendEvent({ type: "terminal-removed", id });
 });
 
@@ -1056,6 +1133,10 @@ ptyManager.on(
 
 ptyManager.on("error", (id: string, error: string) => {
   sendEvent({ type: "error", id, error });
+});
+
+ptyManager.on("observed-title", (id: string, title: string) => {
+  sendEvent({ type: "observed-title", id, title });
 });
 
 // Submit-lane status (#11875). Only fires for submits that cross a threshold
@@ -1404,6 +1485,7 @@ const hostContext: HostContext = {
   windowProjectMap,
   fallbackEligibleProjects,
   frozenViewProjects,
+  cachedViewProjects,
   windowFocusedTerminalMap,
   ipcDataMirrorTerminals,
   analysisWorkerPool,
@@ -1441,6 +1523,8 @@ const hostContext: HostContext = {
   getPauseCoordinator,
   getOrCreatePauseCoordinator,
   disconnectWindow,
+  rendererGone,
+  settleClosedReplyOwner,
   disconnectTerminalWorkerPort,
   recomputeActivityTiers,
   tryReplayAndResume: visualOutputRouter.tryReplayAndResume,

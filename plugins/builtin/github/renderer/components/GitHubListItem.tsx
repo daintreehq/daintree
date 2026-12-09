@@ -10,9 +10,14 @@ import {
   type DropdownMenuEntry,
 } from "@daintreehq/plugin-ui";
 import { avatarUrlAtSize } from "@/components/ui/Avatar";
+import {
+  ASSIGNEE_STACK_CUTOUT,
+  ASSIGNEE_STACK_OVERLAP,
+  assigneeStack,
+} from "@/components/ui/avatarStack";
 import { cn } from "@/lib/utils";
 import { getPrStateColor, getPrStateGlyph } from "@/lib/prStateGlyph";
-import { formatTimeAgo } from "@/utils/timeAgo";
+import { LiveAgeText } from "@/components/ui/LiveAgeText";
 import { actionService } from "@/services/ActionService";
 import type { ForgeLabel, Issue, PR } from "@shared/types/forge";
 import type { Worktree } from "@shared/types/worktree";
@@ -247,10 +252,9 @@ export function GitHubListItem({
   const issueLabels: ForgeLabel[] = !isItemPR && "labels" in item ? (item.labels ?? []) : [];
   const [firstLabel, ...restLabels] = issueLabels;
   const assignees = !isItemPR ? item.assignees : [];
-  const [firstAssignee, ...restAssignees] = assignees;
-  const assigneeLabel = firstAssignee
-    ? `Assigned to ${assignees.map((a) => a.login).join(", ")}`
-    : null;
+  const { faces: assigneeFaces, hidden: hiddenAssignees } = assigneeStack(assignees);
+  const assigneeLabel =
+    assigneeFaces.length > 0 ? `Assigned to ${assignees.map((a) => a.login).join(", ")}` : null;
 
   const linkedPR = !isItemPR && "linkedPR" in item ? item.linkedPR : undefined;
 
@@ -497,13 +501,13 @@ export function GitHubListItem({
                 menu. That is what keeps avatars (and CI glyphs) in one column down
                 the list instead of sliding left whenever a neighbour appears. */}
             <div data-rail className={RESOURCE_RAIL}>
-              {restAssignees.length > 0 && (
+              {hiddenAssignees > 0 && (
                 <span
                   data-rail-slot="count"
                   className="shrink-0 text-3xs text-text-secondary tabular-nums"
                   aria-hidden="true"
                 >
-                  +{restAssignees.length}
+                  +{hiddenAssignees}
                 </span>
               )}
 
@@ -540,20 +544,30 @@ export function GitHubListItem({
                   );
                 })()}
 
-              {firstAssignee && assigneeLabel && (
+              {assigneeLabel && (
                 <Tooltip content={assigneeLabel} side="bottom">
                   <span
                     data-rail-slot="assignee"
-                    className={cn(RAIL_SLOT, RESOURCE_RAIL_SLOT.assignee.box)}
+                    className={cn(
+                      RAIL_SLOT,
+                      RESOURCE_RAIL_SLOT.assignee.box,
+                      ASSIGNEE_STACK_OVERLAP
+                    )}
                     role="img"
                     aria-label={assigneeLabel}
                   >
-                    <Avatar
-                      src={avatarUrlAtSize(firstAssignee.avatarUrl, 32)}
-                      name={firstAssignee.login}
-                      size="xs"
-                      decorative
-                    />
+                    {assigneeFaces.map((assignee, index) => (
+                      <Avatar
+                        key={assignee.login}
+                        src={avatarUrlAtSize(assignee.avatarUrl, 32)}
+                        name={assignee.login}
+                        size="xs"
+                        decorative
+                        className={
+                          index < assigneeFaces.length - 1 ? ASSIGNEE_STACK_CUTOUT : undefined
+                        }
+                      />
+                    ))}
                   </span>
                 </Tooltip>
               )}
@@ -732,7 +746,7 @@ export function GitHubListItem({
                   aria-label={timeLabel}
                 >
                   <span aria-hidden="true">&middot;</span>
-                  {formatTimeAgo(timestamp)}
+                  <LiveAgeText timestamp={timestamp} />
                 </span>
               </Tooltip>
 

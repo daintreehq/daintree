@@ -88,6 +88,12 @@ export interface HostClosedTerminalProcess {
   origin: ClosedProcessOrigin | null;
   /** When the ledger saw its root close. */
   closedAt: number;
+  /**
+   * The last identity check saw it exiting: it took a fatal signal and the
+   * kernel hasn't finished releasing it, so no further signal can end it. Its
+   * memory stays held until then. Absent from hosts that predate it.
+   */
+  exiting?: boolean;
 }
 
 /** One shard's answer to `get-process-inventory`. */
@@ -136,6 +142,8 @@ export interface ProcessCleanupReport {
   ended: number;
   /** Of `found`, still listed under the same identity after being signalled. */
   stillRunning: number;
+  /** Of `found`, seen exiting: past any signal, waiting on the system to release them. */
+  exiting?: number;
   /** Recorded processes no probe could answer for. */
   unchecked: number;
   lastAt: number;
@@ -168,6 +176,8 @@ export interface ClosedProcessKillResult {
   ended: number;
   /** Still listed under the recorded identity after SIGKILL. */
   stillRunning: number;
+  /** Seen exiting, before or after signalling: no signal can end them, the system releases them. */
+  exiting: number;
   /** Not signalled, or not confirmed, because the OS couldn't be asked. */
   unchecked: number;
   /** Named in the request but not in any host's record, so never signalled. */

@@ -16,6 +16,8 @@ export const RETAINED_COLLECTIONS: Readonly<Record<string, string>> = {
   "terminalAdoption.listeners": "change subscribers, not session state",
   "workerCreations.byTerminal":
     "display-only creation history, kept past revocation by design (#14166)",
+  "workerCreations.restored":
+    "conversation keys' restored pane records, never a session's (#18318)",
 };
 
 function isCollection(value: unknown): value is Map<unknown, unknown> | Set<unknown> {
@@ -132,8 +134,6 @@ export function opaqueHolders(
 export const OPAQUE_HOLDERS: Readonly<Record<string, string>> = {
   "grantCache.sweepTimer":
     "the cache's own sweep interval handle (a Node Timeout under real timers)",
-  "resourceOwnership.callerNamed":
-    "a WeakSet of creation records whose caller named the id (#16845): keyed by the record objects, so an entry goes with its record and names no session",
   "resourceOwnership.recordedAt":
     "a WeakMap of creation records to when they were made (#16845): keyed by the record objects, so an entry goes with its record and names no session",
   "resourceOwnership.restored":

@@ -788,7 +788,7 @@ function notCoordinatingDetail(slot: number): string {
   const name = isGlobalAssistantSlot(slot)
     ? `Global assistant session ${globalAssistantSessionNumber(slot)}`
     : "This global assistant session";
-  return `${name} isn't coordinating, so it acts on no worker: the other session leads the work, and holds what this one launched before. Nothing was sent. It can still read with ${[...GLOBAL_STANDBY_TOOLS].join(", ")}. The person can hand coordination to it from the Assistant panel.`;
+  return `${name} isn't coordinating, so it acts on no worker: the coordinating session leads the work, and holds what this one launched before. Nothing was sent. It can still read with ${[...GLOBAL_STANDBY_TOOLS].join(", ")}. The person can hand coordination to it from the Assistant panel.`;
 }
 /** Why a global assistant session that isn't coordinating starts no sign-in (#18197). */
 function notCoordinatingSignInDetail(slot: number): string {
@@ -2011,8 +2011,13 @@ export class HostCallRuntime implements HostControlRuntimeHandle {
   }
 
   /** What the agent watches `run` armed say of this machine's terminal's wait (#18279). */
-  watchCoversWait(run: OpenRun, terminalId: string, since: number): "told" | "pending" | null {
-    return this.hostWatches.coversWait(run, LOCAL_HOST_ID, terminalId, since);
+  watchCoversWait(
+    run: OpenRun,
+    terminalId: string,
+    since: number,
+    hostId: HostId = LOCAL_HOST_ID
+  ): "told" | "pending" | null {
+    return this.hostWatches.coversWait(run, hostId, terminalId, since);
   }
 
   /** Forgets every call and notice; calls on hosts are left as they are. */
@@ -2720,6 +2725,9 @@ export class HostCallRuntime implements HostControlRuntimeHandle {
       status: "read",
       directory: agentDirectoryAs(hostId, fitAgentDirectory(capEntries(answer.directory))),
       waitingEvents: answer.waitingEvents === true,
+      ...(answer.heldForLane !== undefined && answer.heldForLane.length > 0
+        ? { heldForLane: answer.heldForLane }
+        : {}),
     };
   }
 

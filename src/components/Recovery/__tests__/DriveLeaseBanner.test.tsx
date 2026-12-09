@@ -26,6 +26,7 @@ import { DriveLeaseBanner } from "../DriveLeaseBanner";
 import {
   _resetDriveLeaseBannerForTesting,
   selectDriveLeaseBanner,
+  selectDriveLeaseControl,
   useDriveLeaseSync,
 } from "../driveLeaseState";
 import { getDriveLeaseBannerCopy, type ControlFacts } from "../recoveryCopy";
@@ -80,6 +81,11 @@ function view(overrides: Partial<DriveLeaseView> = {}): DriveLeaseView {
   };
 }
 
+/** The lease as a remote window on studio-01 sees it. */
+function remote(overrides: Partial<DriveLeaseView> = {}): DriveLeaseView {
+  return view({ viewerIsHostLocal: false, ...overrides });
+}
+
 let emit: ((event: DriveLeaseEvent) => void) | null = null;
 const get = vi.fn<(payload: { projectId: string }) => Promise<DriveLeaseView>>();
 const takeOver = vi.fn<(payload: { projectId: string }) => Promise<DriveLeaseView>>();
@@ -92,6 +98,19 @@ function Harness() {
   useDriveLeaseSync();
   return <DriveLeaseBanner />;
 }
+
+/** A remote window on studio-01 whose claim on open was refused: the banner is up. */
+async function renderRemote() {
+  window.__DAINTREE_HOST_ID__ = { id: "studio-01" };
+  useHostConnectionStore.setState({ hostId: "studio-01", hostName: "studio-01" });
+  takeOver.mockRejectedValue(new Error("refused"));
+  get.mockResolvedValue(remote());
+  const result = render(<Harness />);
+  await screen.findByRole("button", TAKE_CONTROL);
+  return result;
+}
+
+const REMOTE_FACTS = { host: "studio-01" } as const;
 
 beforeAll(() => {
   Object.defineProperty(window, "matchMedia", {
@@ -160,8 +179,10 @@ describe("selectDriveLeaseBanner", () => {
     expect(selectDriveLeaseBanner(view({ drivingHere: true }), true)).toBeNull();
   });
 
-  it("offers control on the host's own screen when a remote client drives", () => {
-    expect(selectDriveLeaseBanner(view(), false)).toEqual({
+  it("leaves the host's own screen to its toolbar when a remote client drives", () => {
+    expect(selectDriveLeaseBanner(view(), false)).toBeNull();
+    // Still who has control there, for the announcements and the toolbar.
+    expect(selectDriveLeaseControl(view(), false)).toEqual({
       kind: "taken-from-host",
       projectId: "p1",
       driverName: "greg-mbp",
@@ -187,17 +208,18 @@ describe("DriveLeaseBanner", () => {
     expect(get).not.toHaveBeenCalled();
   });
 
-  it("hydrates a local view's banner from the gate's lookup once remote hosts are in use", async () => {
+  it("hydrates a local view's lease from the gate's lookup once remote hosts are in use, with no banner", async () => {
     isInUse.mockResolvedValue(true);
     get.mockResolvedValue(view());
-    render(<Harness />);
-    const copy = getDriveLeaseBannerCopy(facts());
-    expect(await screen.findByText(copy.title)).toBeTruthy();
+    const { container } = render(<Harness />);
+    await waitFor(() =>
+      expect(getTerminalInputBlock()).toMatchObject({
+        kind: "driven-elsewhere",
+        driverName: "greg-mbp",
+      })
+    );
     expect(get).toHaveBeenCalledTimes(1);
-    expect(getTerminalInputBlock()).toMatchObject({
-      kind: "driven-elsewhere",
-      driverName: "greg-mbp",
-    });
+    expect(container.textContent).toBe("");
   });
 
   it("shows a remote view's banner when it couldn't claim the project and the lookup retried on reconnect answers", async () => {
@@ -239,15 +261,29 @@ describe("DriveLeaseBanner", () => {
     expect(emit).toBeNull();
   });
 
-  it("tells the host's own screen who has control, and takes it", async () => {
-    render(<Harness />);
-    act(() => emit?.({ type: "changed", state: view() }));
-    const copy = getDriveLeaseBannerCopy(facts());
+  it("keeps the host's own screen read-only and says who has control, with no banner", () => {
+    const announce = vi.fn();
+    const realAnnounce = useAnnouncerStore.getState().announce;
+    useAnnouncerStore.setState({ announce });
+    try {
+      const { container } = render(<Harness />);
+      act(() => emit?.({ type: "changed", state: view() }));
+      expect(container.textContent).toBe("");
+      expect(getTerminalInputBlock()).toMatchObject({ kind: "driven-elsewhere" });
+      expect(announce.mock.calls.map(([message]) => message)).toEqual([
+        "greg-mbp has control of this project",
+      ]);
+    } finally {
+      useAnnouncerStore.setState({ announce: realAnnounce });
+    }
+  });
+
+  it("takes control from a remote window, and goes once it has it", async () => {
+    await renderRemote();
+    const copy = getDriveLeaseBannerCopy(facts(REMOTE_FACTS));
     expect(screen.getByText(copy.title)).toBeTruthy();
-
-    expect(getTerminalInputBlock()).toMatchObject({ kind: "driven-elsewhere" });
-
-    takeOver.mockResolvedValue(view({ holder: holder({ isHostLocal: true }), drivingHere: true }));
+    takeOver.mockReset();
+    takeOver.mockResolvedValue(remote({ holder: holder({ clientId: "me" }), drivingHere: true }));
     fireEvent.click(screen.getByRole("button", TAKE_CONTROL));
     await waitFor(() => expect(takeOver).toHaveBeenCalledWith({ projectId: "p1" }));
     await waitFor(() => expect(screen.queryByText(copy.title)).toBeNull());
@@ -256,12 +292,11 @@ describe("DriveLeaseBanner", () => {
 
   // The busy button says what it's busy doing, so the consequence stays where
   // it is instead of giving way to a progress line.
-  it("keeps Take control readable and the consequence in place while a take-over is in flight (#15304)", () => {
+  it("keeps Take control readable and the consequence in place while a take-over is in flight (#15304)", async () => {
+    await renderRemote();
     vi.useFakeTimers();
     try {
-      render(<Harness />);
-      act(() => emit?.({ type: "changed", state: view() }));
-      const copy = getDriveLeaseBannerCopy(facts());
+      const copy = getDriveLeaseBannerCopy(facts(REMOTE_FACTS));
       const button = screen.getByRole("button", TAKE_CONTROL);
       // Opted in before it's busy: the slot is there idle, holding the width.
       const slot = button.querySelector('[data-slot="button-spinner-slot"]');
@@ -307,19 +342,18 @@ describe("DriveLeaseBanner", () => {
     expect(notify.mock.calls[0]![0]).toMatchObject({ type: "error" });
   });
 
-  it("says a controller that has gone is away, counts down to the handover, and goes back to live when it returns (#13937)", () => {
+  it("says a controller that has gone is away, counts down to the handover, and goes back to live when it returns (#13937)", async () => {
+    await renderRemote();
     vi.useFakeTimers();
     const announce = vi.fn();
     const realAnnounce = useAnnouncerStore.getState().announce;
     useAnnouncerStore.setState({ announce });
     try {
-      render(<Harness />);
-      act(() => emit?.({ type: "changed", state: view() }));
-      const live = getDriveLeaseBannerCopy(facts());
+      const live = getDriveLeaseBannerCopy(facts(REMOTE_FACTS));
       expect(screen.getByText(live.description)).toBeTruthy();
       announce.mockClear();
 
-      act(() => emit?.({ type: "changed", state: view({ holderAwayMs: 15_000 }) }));
+      act(() => emit?.({ type: "changed", state: remote({ holderAwayMs: 15_000 }) }));
       expect(
         screen.getByText(/^greg-mbp is away\. Control passes on in 15s unless it comes back\./)
       ).toBeTruthy();
@@ -333,7 +367,7 @@ describe("DriveLeaseBanner", () => {
       // Said once on going away, not once a second.
       expect(announce.mock.calls.map(([message]) => message)).toEqual(["greg-mbp is away"]);
 
-      act(() => emit?.({ type: "changed", state: view() }));
+      act(() => emit?.({ type: "changed", state: remote() }));
       expect(screen.getByText(live.description)).toBeTruthy();
       expect(screen.queryByText(/is away/)).toBeNull();
       expect(getTerminalInputBlock()).toMatchObject({ driverAway: false });
@@ -347,13 +381,17 @@ describe("DriveLeaseBanner", () => {
     }
   });
 
-  it("says a controller already away when the view first hears of it is away, not in control", () => {
+  it("says a controller already away when the view first hears of it is away, not in control", async () => {
     const announce = vi.fn();
     const realAnnounce = useAnnouncerStore.getState().announce;
     useAnnouncerStore.setState({ announce });
     try {
+      window.__DAINTREE_HOST_ID__ = { id: "studio-01" };
+      useHostConnectionStore.setState({ hostId: "studio-01", hostName: "studio-01" });
+      takeOver.mockRejectedValue(new Error("refused"));
+      get.mockResolvedValue(remote({ holderAwayMs: 45_000 }));
       render(<Harness />);
-      act(() => emit?.({ type: "changed", state: view({ holderAwayMs: 45_000 }) }));
+      await screen.findByText(/^greg-mbp is away\./);
       expect(screen.getByText(/^greg-mbp is away\./)).toBeTruthy();
       expect(announce.mock.calls.map(([message]) => message)).toEqual(["greg-mbp is away"]);
     } finally {
@@ -361,9 +399,8 @@ describe("DriveLeaseBanner", () => {
     }
   });
 
-  it("keeps the live wording for a host that doesn't say whether its controller is away", () => {
-    render(<Harness />);
-    act(() => emit?.({ type: "changed", state: view() }));
+  it("keeps the live wording for a host that doesn't say whether its controller is away", async () => {
+    await renderRemote();
     expect(screen.getByText(/^greg-mbp has control\./)).toBeTruthy();
     expect(screen.queryByText(/is away/)).toBeNull();
   });
@@ -374,9 +411,8 @@ describe("DriveLeaseBanner", () => {
     expect(container.textContent).toBe("");
   });
 
-  it("stays neutral: no accent fill, text or border (the shared focus ring aside)", () => {
-    const { container } = render(<Harness />);
-    act(() => emit?.({ type: "changed", state: view() }));
+  it("stays neutral: no accent fill, text or border (the shared focus ring aside)", async () => {
+    const { container } = await renderRemote();
     for (const el of container.querySelectorAll("*")) {
       expect(el.getAttribute("class") ?? "").not.toMatch(/(^|\s|:)(bg|text|border)-[^\s]*accent/);
     }

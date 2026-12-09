@@ -1,13 +1,4 @@
-import {
-  lazy,
-  Suspense,
-  useEffect,
-  useState,
-  useCallback,
-  useRef,
-  useMemo,
-  type ReactNode,
-} from "react";
+import { useEffect, useState, useCallback, useRef, useMemo, type ReactNode } from "react";
 import { formatElapsedDuration } from "@/utils/formatElapsedDuration";
 import { TruncatedTooltip } from "@/components/ui/TruncatedTooltip";
 import { ChevronRight, Coffee, List, TriangleAlert } from "lucide-react";
@@ -43,14 +34,11 @@ import {
 } from "./ProjectResourceBadge.utils";
 import { pluralize, pluralNoun } from "@/lib/pluralize";
 import { formatAgo, formatBufferEstimate } from "./processesView";
-import { useKeepMounted } from "@/hooks/useKeepMounted";
 import { useClosedTerminalProcessNotice } from "@/hooks/app/useClosedTerminalProcessNotice";
+import { useProcessesDialogStore } from "@/store/processesDialogStore";
+import { topmostOpenModal } from "@/lib/openModalFocus";
 import { isLivePluginTask, usePluginTaskStore } from "@/store/pluginTaskStore";
 import { PluginTaskList } from "@/components/Plugin/PluginTaskList";
-
-const LazyProcessesDialog = lazy(() =>
-  import("./ProcessesDialog").then((m) => ({ default: m.ProcessesDialog }))
-);
 
 const MAX_SAMPLES = 12;
 const BADGE_POLL_MS = 10_000;
@@ -601,13 +589,26 @@ export function ProjectResourceBadge({
   // a stalled read can't stack a second call on the same collector.
   const popoverReadsInFlightRef = useRef<Set<PopoverCollector> | null>(null);
   const popoverContentRef = useRef<HTMLDivElement>(null);
-  const [processesOpen, setProcessesOpen] = useState(false);
-  const processesDialogMounted = useKeepMounted(processesOpen);
-  useClosedTerminalProcessNotice(() => {
-    setOpen(false);
-    setProcessesOpen(true);
-  });
   const readoutRef = useRef<HTMLButtonElement>(null);
+  // The dialog is the view's (`ProcessesDialogHost`), so the palette can open
+  // it too. However it opened, a close whose opener has gone comes back here,
+  // unless a modal is still open underneath: the dialog falls back into it.
+  useEffect(() => {
+    const fallback = () =>
+      readoutRef.current?.isConnected && !topmostOpenModal(null) ? readoutRef.current : null;
+    const store = useProcessesDialogStore.getState();
+    store.setFallbackFocus(fallback);
+    return () => {
+      if (useProcessesDialogStore.getState().fallbackFocus === fallback) {
+        useProcessesDialogStore.getState().setFallbackFocus(null);
+      }
+    };
+  }, []);
+  useClosedTerminalProcessNotice(() => {
+    if (!useProcessesDialogStore.getState().open()) return false;
+    setOpen(false);
+    return true;
+  });
   // Set while the popover closes into the processes dialog: the popover's own
   // close-time restore would otherwise pull focus back to the readout from
   // under the modal that just took it.
@@ -844,10 +845,7 @@ export function ProjectResourceBadge({
   useEffect(
     () =>
       subscribeProjectViewLifecycle((phase) => {
-        if (phase === "cached") {
-          setOpen(false);
-          setProcessesOpen(false);
-        }
+        if (phase === "cached") setOpen(false);
       }),
     []
   );
@@ -970,19 +968,6 @@ export function ProjectResourceBadge({
     if (!showReadout) setOpen(false);
   }, [showReadout]);
 
-  // Mounted on every path: the readout can drop out from under an open dialog
-  // (activity ending before the first read lands), and the dialog — maybe
-  // mid-kill — must not go with it.
-  const processesDialog = processesDialogMounted && (
-    <Suspense fallback={null}>
-      <LazyProcessesDialog
-        isOpen={processesOpen}
-        onClose={() => setProcessesOpen(false)}
-        restoreFocusTo={() => (readoutRef.current?.isConnected ? readoutRef.current : null)}
-      />
-    </Suspense>
-  );
-
   if (!showReadout) {
     // The readout waits for its first read, but whatever the footer pinned
     // beside it must not: Run command has nothing to do with whether the
@@ -997,7 +982,6 @@ export function ProjectResourceBadge({
             {trailing}
           </div>
         )}
-        {processesDialog}
       </>
     );
   }
@@ -1233,9 +1217,11 @@ export function ProjectResourceBadge({
               <button
                 type="button"
                 onClick={() => {
+                  // A refused open leaves the popover up rather than closing it
+                  // into a dialog that never takes focus.
+                  if (!useProcessesDialogStore.getState().open()) return;
                   handingOffRef.current = true;
                   setOpen(false);
-                  setProcessesOpen(true);
                 }}
                 data-testid="open-processes-dialog"
                 className="-mx-1 flex min-h-6 w-[calc(100%+0.5rem)] cursor-pointer items-center gap-2 rounded-[var(--radius-sm)] px-1 text-left text-2xs text-text-secondary hover:bg-overlay-subtle hover:text-text-primary transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent-primary"
@@ -1289,7 +1275,6 @@ export function ProjectResourceBadge({
           </div>
         </PopoverContent>
       </Popover>
-      {processesDialog}
     </>
   );
 }

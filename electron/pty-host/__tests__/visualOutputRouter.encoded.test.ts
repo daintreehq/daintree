@@ -10,6 +10,9 @@ function createRouter(
     windows?: number;
     shownProject?: string;
     metrics?: boolean;
+    agent?: boolean;
+    /** The agents' rollback: their cached views are fed on the hidden budget. */
+    agentDelivery?: boolean;
   } = {}
 ) {
   const terminal = {
@@ -18,6 +21,7 @@ function createRouter(
     contentEpoch: 0,
     lastInputTime: 0,
     analysisEnabled: options.analysisEnabled ?? false,
+    ...(options.agent ? { launchAgentId: "claude" } : {}),
   };
   const events: PtyHostEvent[] = [];
   const sendEvent = (event: PtyHostEvent) => events.push(event);
@@ -53,6 +57,9 @@ function createRouter(
     ),
     fallbackEligibleProjects: new Set(),
     frozenViewProjects: new Set(),
+    cachedViewProjects: new Set(["proj-a"]),
+    skipPlainCachedViewCopies: true,
+    skipAgentCachedViewCopies: options.agentDelivery !== true,
     ipcDataMirrorTerminals: new Set(),
     packetFramer: { frame } as never,
     getVisualBuffers: () => [],
@@ -64,6 +71,9 @@ function createRouter(
     emitReliabilityMetric: vi.fn(),
     sendEvent,
     metricsEnabled: () => options.metrics ?? false,
+    mayDriveFrom: () => true,
+    grantReplies: vi.fn(),
+    withdrawReplies: vi.fn(),
   });
   return { router, writes, frame, events, ipcQueue };
 }
@@ -125,8 +135,14 @@ describe("VisualOutputRouter with pre-encoded output", () => {
     expect(primary.ipcQueue.getQueuedBytes("t1")).toBe(bytes);
     expect(primary.router.takeThroughputAccumulator().get("t1")?.totalBytes).toBe(bytes);
 
-    // A window shows another project: only a cached view's budgeted copy goes out.
-    const hidden = createRouter({ windows: 0, shownProject: "proj-b" });
+    // A window shows another project: only a cached view's budgeted copy of
+    // an agent's output goes out, under the agents' rollback (#18369).
+    const hidden = createRouter({
+      windows: 0,
+      shownProject: "proj-b",
+      agent: true,
+      agentDelivery: true,
+    });
     hidden.router.routeOutput("t1", text, bytes, encoded);
     expect(hidden.ipcQueue.getHiddenQueuedBytes("t1")).toBe(bytes);
     expect(hidden.events.filter((event) => event.type === "data")).toHaveLength(1);

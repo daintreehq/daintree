@@ -552,6 +552,22 @@ describe("terminal:get-for-project handler", () => {
     expect(ptyClient.getProjectTerminalsAsync).toHaveBeenCalledTimes(1);
   });
 
+  it("lists the label the host observed for each terminal (#18369)", async () => {
+    const ptyClient = {
+      getProjectTerminalsAsync: vi.fn(async () => [
+        { id: "t1", kind: "terminal", cwd: "/tmp", spawnedAt: 1, lastObservedTitle: "Fix auth" },
+      ]),
+    };
+    registerTerminalSnapshotHandlers({ ptyClient } as unknown as HandlerDependencies);
+
+    const result = (await getForProjectHandler()(
+      { senderFrame: { url: "http://localhost:5173" } },
+      "project-1"
+    )) as Array<{ id: string; lastObservedTitle?: string }>;
+
+    expect(result).toEqual([expect.objectContaining({ id: "t1", lastObservedTitle: "Fix auth" })]);
+  });
+
   it("excludes dev-preview PTYs from getForProject results", async () => {
     const ptyClient = {
       getProjectTerminalsAsync: vi.fn(async () => [
@@ -1623,4 +1639,125 @@ describe("serialized-state reads vouch for stream offsets to a remote view (#139
       unwrap(await localHandler(CHANNELS.TERMINAL_GET_SERIALIZED_STATES)(event, ["live"]))
     ).toEqual({ live });
   });
+});
+
+describe("terminal:get-serialized-state — a view restoring from the snapshot (#18367)", () => {
+  const client: ClientRef = {
+    clientId: "shell",
+    clientName: "s",
+    platform: "darwin",
+    kind: "remote",
+  };
+  const ptyClient = {
+    getSerializedStateAsync: vi.fn(async (): Promise<SerializedTerminalSnapshot> => ({
+      data: "",
+      cols: 80,
+      rows: 24,
+    })),
+  };
+  let dispose: (() => void) | undefined;
+
+  beforeEach(() => {
+    ptyClient.getSerializedStateAsync.mockClear();
+    dispose = registerTerminalSnapshotHandlers({ ptyClient } as unknown as HandlerDependencies);
+    getIpcDispatcher().setInvokeEnveloper(async (_channel, _args, run) => {
+      try {
+        return { ok: true, data: await run() } as never;
+      } catch (error) {
+        return { ok: false, error } as never;
+      }
+    });
+  });
+
+  afterEach(() => {
+    dispose?.();
+    getIpcDispatcher().setInvokeEnveloper(null);
+  });
+
+  function read(options: unknown) {
+    return getHandler(CHANNELS.TERMINAL_GET_SERIALIZED_STATE)(senderEvent(SENDER_A), "t1", options);
+  }
+
+  function readRemote(options: unknown, endpoint: ClientEndpoint) {
+    return getIpcDispatcher().invokeForEndpoint(
+      { endpoint, client },
+      CHANNELS.TERMINAL_GET_SERIALIZED_STATE,
+      ["t1", options]
+    );
+  }
+
+  it("tells the host when a local view restores from the read", async () => {
+    await read({ forView: true });
+    await read({ forView: true, tailRows: 4.5 });
+    await read({ tailRows: 10 });
+    await read(undefined);
+    await read({ forView: "yes" });
+
+    expect(ptyClient.getSerializedStateAsync.mock.calls).toEqual([
+      ["t1", { forView: true }],
+      ["t1", { tailRows: 4, forView: true }],
+      ["t1", { tailRows: 10 }],
+      ["t1", undefined],
+      ["t1", undefined],
+    ]);
+  });
+
+  it("drops a remote view's marker, which this host's cached-view ledger doesn't cover", async () => {
+    const endpoint = {
+      endpointId: "remote:s:v",
+      clientId: "shell",
+      projectId: null,
+      kind: "remote-view",
+      handle: -3,
+      send: vi.fn(),
+      request: vi.fn(),
+      onClose: () => ({ dispose: () => undefined }),
+      isClosed: () => false,
+    } as unknown as ClientEndpoint;
+
+    const envelope = await readRemote({ forView: true }, endpoint);
+    if (!envelope.ok) throw new Error(JSON.stringify(envelope.error));
+
+    expect(ptyClient.getSerializedStateAsync.mock.calls).toEqual([["t1", undefined]]);
+  });
+});
+
+describe("terminal:get-serialized-state history reads (#18366)", () => {
+  const HISTORY = { data: "old rows", cols: 80, rows: 24, historyLines: 3 };
+  const ptyClient = {
+    getSerializedStateAsync: vi.fn(async () => HISTORY as SerializedTerminalSnapshot),
+  };
+  let dispose: (() => void) | undefined;
+
+  beforeEach(() => {
+    ptyClient.getSerializedStateAsync.mockClear();
+    dispose = registerTerminalSnapshotHandlers({ ptyClient } as unknown as HandlerDependencies);
+  });
+
+  afterEach(() => {
+    dispose?.();
+  });
+
+  it("asks for nothing but the marked rows", async () => {
+    await expect(
+      getHandler(CHANNELS.TERMINAL_GET_SERIALIZED_STATE)(senderEvent(SENDER_A), "t-a", {
+        historyMark: 7,
+        tailRows: 0,
+        markHistory: true,
+        forView: true,
+      })
+    ).resolves.toEqual(HISTORY);
+    expect(ptyClient.getSerializedStateAsync).toHaveBeenCalledWith("t-a", { historyMark: 7 });
+  });
+
+  for (const historyMark of [-1, 1.5, Number.NaN, 2 ** 53, "7", null]) {
+    it(`reads nothing for a malformed mark (${String(historyMark)})`, async () => {
+      await expect(
+        getHandler(CHANNELS.TERMINAL_GET_SERIALIZED_STATE)(senderEvent(SENDER_A), "t-a", {
+          historyMark,
+        })
+      ).resolves.toBeNull();
+      expect(ptyClient.getSerializedStateAsync).not.toHaveBeenCalled();
+    });
+  }
 });

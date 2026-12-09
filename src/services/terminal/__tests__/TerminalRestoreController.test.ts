@@ -1,14 +1,19 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { Terminal } from "@xterm/headless";
 import { SerializeAddon } from "@xterm/addon-serialize";
-import { TerminalRestoreController, safeChunkSlice } from "../TerminalRestoreController";
+import {
+  TerminalRestoreController,
+  leadingInputModes,
+  safeChunkSlice,
+} from "../TerminalRestoreController";
 import { TerminalWriteController } from "../TerminalWriteController";
 import { INCREMENTAL_RESTORE_CONFIG, type ManagedTerminal } from "../types";
-import { streamRangeOf, utf8Length } from "../streamFence";
+import { streamRangeOf, utf8Length, type ReplyGrant } from "../streamFence";
 import type { SuggestedCommandLinks } from "../SuggestedCommandLinksAddon";
 import type { SerializedTerminalSnapshot } from "@shared/types/terminal";
 import { PARSER_GROUND, PartialEscapeTracker } from "@shared/utils/terminalPartialEscapeTail";
 import { terminalClient } from "@/clients";
+import { resumeXtermRender, suspendXtermRender } from "../xtermRenderSuspension";
 import { CHANNELS } from "../../../../electron/ipc/channels";
 import { createTerminalDataMultiplexer } from "../../../../electron/preload/terminalData";
 import { FakeIpcRenderer } from "../../../../electron/preload/__tests__/fakeIpcRenderer";
@@ -33,6 +38,16 @@ vi.mock("@/utils/logger", () => ({
 vi.mock("@/utils/performance", () => ({
   markRendererPerformance: vi.fn(),
 }));
+
+// Headless xterm has no renderer to pause, so the paint hold is observed here.
+vi.mock("../xtermRenderSuspension", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../xtermRenderSuspension")>();
+  return {
+    ...actual,
+    suspendXtermRender: vi.fn(actual.suspendXtermRender),
+    resumeXtermRender: vi.fn(actual.resumeXtermRender),
+  };
+});
 
 describe("TerminalRestoreController", () => {
   let controller: TerminalRestoreController;
@@ -2028,10 +2043,13 @@ describe("TerminalRestoreController replay fidelity (real xterm)", () => {
       parserTail: new PartialEscapeTracker(),
     });
     const acks = { port: 0, ipcBytes: 0 };
+    // The granted ranges the pane hands back to the host (#18367).
+    const returned: number[][] = [];
     const writer = new TerminalWriteController({
       getInstance: (id) => (id === "t1" ? managed : undefined),
-      acknowledgePortData: (_id, _bytes, chunkCount) => {
+      acknowledgePortData: (_id, _bytes, chunkCount, _generation, settlement) => {
         acks.port += chunkCount;
+        if (settlement && settlement.returned.length > 0) returned.push(settlement.returned);
       },
       acknowledgeData: (_id, bytes) => {
         acks.ipcBytes += bytes;
@@ -2046,20 +2064,26 @@ describe("TerminalRestoreController replay fidelity (real xterm)", () => {
     const stream = { end: 0 };
     // What the ingest path does per delivered chunk: stamp its stream range at
     // receipt, then hand it to the write controller.
-    const ingest = (data: string | Uint8Array, streamEnd?: number): void => {
-      writer.write("t1", data, 1, streamRangeOf(data, streamEnd));
+    const ingest = (data: string | Uint8Array, streamEnd?: number, grant?: ReplyGrant): void => {
+      writer.write("t1", data, 1, streamRangeOf(data, streamEnd, grant));
     };
     // A view without a MessagePort reads terminal:data through the preload
     // multiplexer, which must hand the chunk's offset on (#16259).
     const ipc = new FakeIpcRenderer();
     createTerminalDataMultiplexer(ipc.asPreloadIpc()).on("t1", ingest);
     // Port chunks arrive as UTF-8 bytes, IPC chunks as strings.
-    const deliver = (chunk: string, via: "ipc" | "port" = "ipc"): void => {
+    // A local window port grants the queries in its chunks to the pane (#18367).
+    const deliver = (chunk: string, via: "ipc" | "port" | "granted" = "ipc"): void => {
       stream.end += utf8Length(chunk);
       if (via === "ipc") ipc.emit(CHANNELS.TERMINAL_DATA, {}, "t1", chunk, stream.end);
-      else ingest(new TextEncoder().encode(chunk), stream.end);
+      else
+        ingest(
+          new TextEncoder().encode(chunk),
+          stream.end,
+          via === "granted" ? "granted" : undefined
+        );
     };
-    return { managed, restorer, deliver, acks, stream };
+    return { managed, restorer, deliver, acks, stream, returned };
   }
 
   async function uninterrupted(chunks: string[]): Promise<ReturnType<typeof screen>> {
@@ -2238,6 +2262,624 @@ describe("TerminalRestoreController replay fidelity (real xterm)", () => {
       await pane.restorer.fetchAndRestore("t1");
       await settle(terminal);
       expect(screen(terminal).lines[0]?.trimEnd()).toBe("prompt$");
+    });
+  });
+
+  describe("screen-first repaint after a hidden-view skip (#18363)", () => {
+    beforeEach(() => {
+      getSerializedState.mockReset();
+      gridScrollback = 200;
+    });
+
+    // Scrolls the grid, so the screen alone leaves history behind.
+    const HISTORY = Array.from({ length: 20 }, (_, i) => `old ${i}\r\n`).join("");
+
+    /** What the pane shows: visible rows and their colours, cursor, buffer and modes. */
+    function visible(terminal: Terminal) {
+      const buffer = terminal.buffer.active;
+      const lines: string[] = [];
+      const fg: number[] = [];
+      for (let y = buffer.baseY; y < buffer.baseY + terminal.rows; y++) {
+        const line = buffer.getLine(y);
+        lines.push(line?.translateToString(true) ?? "");
+        for (let x = 0; x < (line?.length ?? 0); x++) {
+          const cell = line!.getCell(x);
+          if (cell?.getChars()) fg.push(cell.getFgColor());
+        }
+      }
+      return {
+        lines,
+        fg,
+        cursor: `${buffer.cursorX},${buffer.cursorY}`,
+        buffer: buffer.type,
+        modes: { ...terminal.modes },
+      };
+    }
+
+    async function uninterruptedVisible(chunks: string[]): Promise<ReturnType<typeof visible>> {
+      const terminal = makeGrid();
+      for (const chunk of chunks) terminal.write(chunk);
+      await flush(terminal);
+      return visible(terminal);
+    }
+
+    /** The host's screen-only read after parsing `parsed` chunks, as AnalysisSession answers it. */
+    async function hostScreen(
+      chunks: string[],
+      parsed: number,
+      withContinuation = true
+    ): Promise<SerializedTerminalSnapshot> {
+      const mirror = makeGrid();
+      const addon = new SerializeAddon();
+      mirror.loadAddon(addon);
+      const tracker = new PartialEscapeTracker();
+      let offset = 0;
+      for (const chunk of chunks.slice(0, parsed)) {
+        await new Promise<void>((resolve) => mirror.write(chunk, resolve));
+        tracker.feed(chunk);
+        offset += utf8Length(chunk);
+      }
+      const partial = mirror.buffer.normal.length > mirror.rows;
+      return {
+        data: addon.serialize({ scrollback: 0 }),
+        cols: mirror.cols,
+        rows: mirror.rows,
+        ...(partial ? { partial: true as const } : {}),
+        ...(withContinuation
+          ? {
+              continuation: {
+                pendingEscapeTail: tracker.tail,
+                streamOffset: offset,
+                ...(mirror.modes.synchronizedOutputMode
+                  ? { synchronizedOutput: true as const }
+                  : {}),
+              },
+            }
+          : {}),
+      };
+    }
+
+    /**
+     * The pane was fed the first `painted` chunks, then the host skipped the
+     * next `skipped` while its view was cached. On return the screen read is
+     * cut after `parsed`; the chunks after the skip arrive during the fetch,
+     * except the last `late`, which arrive once the screen has landed.
+     */
+    async function repaintAfterSkip(
+      chunks: string[],
+      cut: { painted: number; skipped: number; parsed: number; late?: number },
+      options: {
+        withContinuation?: boolean;
+        via?: "ipc" | "port";
+        onParsed?: (snapshot: SerializedTerminalSnapshot, terminal: Terminal) => void;
+      } = {}
+    ) {
+      const terminal = makeGrid();
+      const pane = makePane(terminal);
+      const late = cut.late ?? 0;
+      const resumed = cut.painted + cut.skipped;
+      const deliver = (chunk: string) => pane.deliver(chunk, options.via);
+      for (const chunk of chunks.slice(0, cut.painted)) deliver(chunk);
+      for (const chunk of chunks.slice(cut.painted, resumed)) pane.stream.end += utf8Length(chunk);
+      await flush(terminal);
+
+      const snapshot = await hostScreen(chunks, cut.parsed, options.withContinuation ?? true);
+      getSerializedState.mockImplementationOnce(async () => {
+        for (const chunk of chunks.slice(resumed, chunks.length - late)) deliver(chunk);
+        return snapshot;
+      });
+      const onParsed = options.onParsed;
+      const outcome = await pane.restorer.repaintScreen(
+        "t1",
+        onParsed && ((parsedSnapshot) => onParsed(parsedSnapshot, terminal))
+      );
+      await settle(terminal);
+      for (const chunk of chunks.slice(chunks.length - late)) deliver(chunk);
+      await settle(terminal);
+      const delivered = cut.painted + chunks.length - resumed;
+      return { outcome, terminal, pane, delivered, result: visible(terminal) };
+    }
+
+    const WORKLOADS: Record<string, string[]> = {
+      ...Object.fromEntries(
+        Object.entries(SPLITS).map(([name, split]) => [`the ${name} split`, [HISTORY, ...split]])
+      ),
+      "an alternate-screen program": [
+        HISTORY,
+        "\x1b[?1049h\x1b[?1h\x1b[?2004h\x1b[H\x1b[2Jtop bar",
+        "\x1b[3;1H\x1b[32mstatus\x1b[0m",
+        "\x1b[6;1H> typ",
+        "ed",
+      ],
+      "an in-place redraw": [
+        HISTORY,
+        "\x1b[2K\r spinner 1",
+        "\x1b[2K\r spinner 2\x1b[1A\x1b[2Kabove",
+        "\x1b[1B\x1b[2K\r done",
+      ],
+    };
+
+    for (const [name, chunks] of Object.entries(WORKLOADS)) {
+      describe(`repaints ${name} with output before, during and after the read applied once`, () => {
+        // Each cut drives real xterm writes through timers. Give each group of
+        // cuts its own deadline so the whole matrix can run on Windows.
+        for (let painted = 0; painted <= 1; painted++) {
+          for (let skipped = 1; painted + skipped < chunks.length; skipped++) {
+            const resumed = painted + skipped;
+            it(`painted=${painted} skipped=${skipped}`, async () => {
+              const expected = await uninterruptedVisible(chunks);
+              for (let parsed = resumed; parsed <= chunks.length; parsed++) {
+                for (let late = 0; late <= chunks.length - resumed; late++) {
+                  const label = `parsed=${parsed} late=${late}`;
+                  const run = await repaintAfterSkip(chunks, { painted, skipped, parsed, late });
+                  expect(run.result, label).toEqual(expected);
+                  expect(run.outcome, label).toBe("history-owed");
+                  // Every delivered chunk settles its ledger once, painted or fenced off.
+                  expect(run.pane.acks.ipcBytes, label).toBe(
+                    utf8Length([...chunks.slice(0, painted), ...chunks.slice(resumed)].join(""))
+                  );
+                }
+              }
+            });
+          }
+        }
+      });
+    }
+
+    it("fences port-delivered byte chunks the same way", async () => {
+      const chunks = WORKLOADS["the CSI SGR split"]!;
+      const expected = await uninterruptedVisible(chunks);
+      for (let parsed = 2; parsed <= chunks.length; parsed++) {
+        const run = await repaintAfterSkip(
+          chunks,
+          { painted: 1, skipped: 1, parsed, late: 1 },
+          { via: "port" }
+        );
+        expect(run.result, `parsed=${parsed}`).toEqual(expected);
+        expect(run.pane.acks.port).toBe(run.delivered);
+      }
+    });
+
+    it("reads only the screen, and owes no history when the screen held it all", async () => {
+      const chunks = ["one\r\n", "two"];
+      const run = await repaintAfterSkip(chunks, { painted: 0, skipped: 1, parsed: 2 });
+
+      // The host is asked to keep the rows above the screen for a backfill (#18366).
+      expect(getSerializedState).toHaveBeenCalledWith("t1", {
+        tailRows: 0,
+        markHistory: true,
+        forView: true,
+      });
+      expect(run.outcome).toBe("complete");
+      expect(run.result).toEqual(await uninterruptedVisible(chunks));
+    });
+
+    it("hands the parsed screen over before the output held during the read", async () => {
+      const chunks = [HISTORY, "screen", "\r\nduring the read"];
+      const atHook: Array<{ snapshot: SerializedTerminalSnapshot; lines: string[] }> = [];
+      const run = await repaintAfterSkip(
+        chunks,
+        { painted: 0, skipped: 2, parsed: 2 },
+        {
+          onParsed: (snapshot, terminal) =>
+            atHook.push({ snapshot, lines: visible(terminal).lines }),
+        }
+      );
+      expect(atHook).toHaveLength(1);
+      expect(atHook[0]!.snapshot.cols).toBe(run.terminal.cols);
+      expect(atHook[0]!.lines.at(-1)).toBe("screen");
+      expect(atHook[0]!.lines.join("\n")).not.toContain("during the read");
+      expect(run.result).toEqual(await uninterruptedVisible(chunks));
+    });
+
+    it("hands a large snapshot over once its last slice has parsed, before the held output", async () => {
+      gridScrollback = 12000;
+      const filler = Array.from({ length: 11000 }, (_, i) => `line ${i} ${"x".repeat(24)}\r\n`);
+      const chunks = [filler.join("") + "screen", "\r\nduring the read"];
+      const terminal = makeGrid();
+      const pane = makePane(terminal);
+      // The first chunk was skipped while hidden.
+      pane.stream.end += utf8Length(chunks[0]!);
+      const mirror = makeGrid();
+      const addon = new SerializeAddon();
+      mirror.loadAddon(addon);
+      await new Promise<void>((resolve) => mirror.write(chunks[0]!, resolve));
+      const full: SerializedTerminalSnapshot = {
+        data: addon.serialize(),
+        cols: mirror.cols,
+        rows: mirror.rows,
+        continuation: { pendingEscapeTail: "", streamOffset: utf8Length(chunks[0]!) },
+      };
+      expect(full.data.length).toBeGreaterThan(INCREMENTAL_RESTORE_CONFIG.indicatorThresholdBytes);
+      getSerializedState.mockImplementationOnce(async () => {
+        pane.deliver(chunks[1]!);
+        return full;
+      });
+      const atHook: string[][] = [];
+      await pane.restorer.fetchAndRestore("t1", {
+        onParsed: () => atHook.push(visible(terminal).lines),
+      });
+      await settle(terminal);
+      expect(atHook).toHaveLength(1);
+      expect(atHook[0]!.at(-1)).toBe("screen");
+      expect(atHook[0]!.join("\n")).not.toContain("during the read");
+      expect(visible(terminal).lines.at(-1)).toBe("during the read");
+    });
+
+    it("does not run the hook for a screen that never parsed", async () => {
+      const onParsed = vi.fn();
+      getSerializedState.mockResolvedValueOnce(null);
+      const terminal = makeGrid();
+      const pane = makePane(terminal);
+      await expect(pane.restorer.repaintScreen("t1", onParsed)).resolves.toBe("failed");
+      expect(onParsed).not.toHaveBeenCalled();
+    });
+
+    it("keeps the stale screen painted from the reset until the new screen has parsed", async () => {
+      const chunks = [HISTORY, "\x1b[2K\r spinner 1", "\x1b[2K\r spinner 2", "\r\n done"];
+      const seen: Array<{ call: string; owner: string | undefined; screen: string[] }> = [];
+      const lines = (term: unknown) => visible(term as Terminal).lines;
+      vi.mocked(suspendXtermRender).mockImplementation((term, owner) => {
+        seen.push({ call: "suspend", owner, screen: lines(term) });
+        return true;
+      });
+      vi.mocked(resumeXtermRender).mockImplementation((term, owner) => {
+        seen.push({ call: "resume", owner, screen: lines(term) });
+      });
+      try {
+        const run = await repaintAfterSkip(chunks, { painted: 2, skipped: 2, parsed: 4 });
+
+        expect(run.result).toEqual(await uninterruptedVisible(chunks));
+        expect(seen.map(({ call, owner }) => [call, owner])).toEqual([
+          ["suspend", "skip-screen"],
+          ["resume", "skip-screen"],
+        ]);
+        // Held before the reset blanked the pane, released once the snapshot parsed.
+        expect(seen[0]!.screen.join("\n")).toContain("spinner 1");
+        expect(seen[1]!.screen).toEqual(run.result.lines);
+      } finally {
+        vi.mocked(suspendXtermRender).mockReset();
+        vi.mocked(resumeXtermRender).mockReset();
+      }
+    });
+
+    it("lets go of the hold when a newer restore takes the pane after it was taken", async () => {
+      const terminal = makeGrid();
+      const pane = makePane(terminal);
+      pane.deliver(HISTORY);
+      await flush(terminal);
+      getSerializedState.mockResolvedValueOnce(await hostScreen([HISTORY, "more"], 2));
+      const calls: string[] = [];
+      vi.mocked(suspendXtermRender).mockImplementation((_term, owner) => {
+        calls.push(`suspend ${owner}`);
+        pane.managed.restoreGeneration++;
+        return true;
+      });
+      vi.mocked(resumeXtermRender).mockImplementation((_term, owner) => {
+        calls.push(`resume ${owner}`);
+      });
+      try {
+        await expect(pane.restorer.repaintScreen("t1")).resolves.toBe("failed");
+        expect(calls).toEqual(["suspend skip-screen", "resume skip-screen"]);
+      } finally {
+        vi.mocked(suspendXtermRender).mockReset();
+        vi.mocked(resumeXtermRender).mockReset();
+      }
+    });
+
+    it("holds nothing for a reader who scrolled back", async () => {
+      const terminal = makeGrid();
+      const pane = makePane(terminal);
+      pane.deliver(HISTORY);
+      await flush(terminal);
+      pane.managed.isUserScrolledBack = true;
+      getSerializedState.mockResolvedValueOnce(await hostScreen([HISTORY, "more"], 2));
+      vi.mocked(suspendXtermRender).mockClear();
+
+      await expect(pane.restorer.repaintScreen("t1")).resolves.toBe("history-owed");
+      expect(suspendXtermRender).not.toHaveBeenCalled();
+    });
+
+    it("tells the caller just before the snapshot resets the pane, and not when nothing resets", async () => {
+      const terminal = makeGrid();
+      const pane = makePane(terminal);
+      pane.deliver(HISTORY);
+      await flush(terminal);
+      const reset = vi.spyOn(terminal, "reset");
+      const resetsAtNotice: number[] = [];
+      const onReset = vi.fn(() => {
+        resetsAtNotice.push(reset.mock.calls.length);
+      });
+      getSerializedState.mockResolvedValueOnce(await hostScreen([HISTORY, "more"], 2));
+
+      await expect(pane.restorer.repaintScreen("t1", undefined, onReset)).resolves.not.toBe(
+        "failed"
+      );
+      expect(resetsAtNotice).toEqual([0]);
+      expect(reset).toHaveBeenCalled();
+
+      pane.managed.isUserScrolledBack = true;
+      getSerializedState.mockResolvedValueOnce(await hostScreen([HISTORY, "more"], 2));
+      await expect(pane.restorer.repaintScreen("t1", undefined, onReset)).resolves.toBe(
+        "history-owed"
+      );
+      expect(onReset).toHaveBeenCalledOnce();
+    });
+
+    it("lands a synchronized-output block cut at the read as one frame", async () => {
+      const chunks = [HISTORY, "\x1b[?2026h\x1b[Hframe top", "\r\nframe mid", "\x1b[?2026l"];
+      const terminal = makeGrid();
+      const pane = makePane(terminal);
+      pane.stream.end = utf8Length(chunks.slice(0, 3).join(""));
+      getSerializedState.mockResolvedValueOnce(await hostScreen(chunks, 3));
+
+      await pane.restorer.repaintScreen("t1");
+      await settle(terminal);
+      expect(terminal.modes.synchronizedOutputMode).toBe(true);
+
+      pane.deliver(chunks[3]!);
+      await settle(terminal);
+      expect(terminal.modes.synchronizedOutputMode).toBe(false);
+      expect(visible(terminal)).toEqual(await uninterruptedVisible(chunks));
+    });
+
+    it("leaves an unfenced screen unpainted for the full restore to repaint", async () => {
+      const terminal = makeGrid();
+      const pane = makePane(terminal);
+      pane.deliver("stale screen");
+      await flush(terminal);
+      const before = visible(terminal);
+      getSerializedState.mockImplementationOnce(async () => {
+        pane.deliver(" live");
+        // A tail without the offset that places it in the stream.
+        return {
+          ...(await hostScreen([HISTORY, "fresh"], 2, false)),
+          continuation: { pendingEscapeTail: "" },
+        };
+      });
+
+      await expect(pane.restorer.repaintScreen("t1")).resolves.toBe("history-owed");
+      await settle(terminal);
+
+      expect(visible(terminal).lines[0]).toBe(`${before.lines[0]} live`);
+      expect(pane.managed.isSerializedRestoreInProgress).toBe(false);
+      expect(pane.managed.deferredOutput).toEqual([]);
+    });
+
+    it("then restores the history behind the screen to match uninterrupted playback", async () => {
+      const chunks = WORKLOADS["the OSC title split"]!;
+      const run = await repaintAfterSkip(chunks, { painted: 1, skipped: 1, parsed: 2 });
+      // The full read is cut later than the screen was; the chunk in between
+      // was painted on the screen and the full snapshot holds it too.
+      getSerializedState.mockResolvedValueOnce(await hostSnapshot(chunks, chunks.length));
+
+      await expect(run.pane.restorer.fetchAndRestore("t1", { authoritative: true })).resolves.toBe(
+        true
+      );
+      await settle(run.terminal);
+
+      expect(getSerializedState.mock.calls.at(-1)).toEqual(["t1", { forView: true }]);
+      expect(screen(run.terminal)).toEqual(await uninterrupted(chunks));
+    });
+
+    it("leaves the screen to the full restore for a reader who scrolled back during the read", async () => {
+      const terminal = makeGrid();
+      const pane = makePane(terminal);
+      pane.deliver("stale screen");
+      await flush(terminal);
+      const before = visible(terminal);
+      getSerializedState.mockImplementationOnce(async () => {
+        pane.managed.isUserScrolledBack = true;
+        pane.deliver(" live");
+        return hostScreen([HISTORY, "fresh"], 2);
+      });
+
+      await expect(pane.restorer.repaintScreen("t1")).resolves.toBe("history-owed");
+      await settle(terminal);
+
+      expect(visible(terminal).lines[0]).toBe(`${before.lines[0]} live`);
+      expect(pane.managed.isSerializedRestoreInProgress).toBe(false);
+    });
+
+    it("never asks its caller about a read that came back empty", async () => {
+      const terminal = makeGrid();
+      const pane = makePane(terminal);
+      getSerializedState.mockResolvedValueOnce(null);
+      const beforeReset = vi.fn(async () => true);
+
+      await expect(
+        pane.restorer.fetchAndRestore("t1", { authoritative: true, beforeReset })
+      ).resolves.toBe(false);
+
+      expect(beforeReset).not.toHaveBeenCalled();
+      expect(pane.managed.isSerializedRestoreInProgress).toBe(false);
+    });
+
+    it("waits for its caller before resetting, with live output held meanwhile", async () => {
+      const chunks = [HISTORY, "screen"];
+      const run = await repaintAfterSkip(chunks, { painted: 0, skipped: 1, parsed: 2 });
+      getSerializedState.mockResolvedValueOnce(await hostSnapshot(chunks, 2));
+      let release!: (ok: boolean) => void;
+      const beforeReset = vi.fn(() => new Promise<boolean>((resolve) => (release = resolve)));
+
+      const history = run.pane.restorer.fetchAndRestore("t1", {
+        authoritative: true,
+        beforeReset,
+      });
+      await vi.waitFor(() => expect(beforeReset).toHaveBeenCalled());
+      run.pane.deliver(" more");
+      await flush(run.terminal);
+      expect(visible(run.terminal).lines.join("")).not.toContain("more");
+
+      release(true);
+      await expect(history).resolves.toBe(true);
+      await settle(run.terminal);
+      expect(screen(run.terminal)).toEqual(await uninterrupted([...chunks, " more"]));
+    });
+
+    it("gives the restore up, releasing held output, when its caller declines", async () => {
+      const chunks = [HISTORY, "screen"];
+      const run = await repaintAfterSkip(chunks, { painted: 0, skipped: 1, parsed: 2 });
+      getSerializedState.mockResolvedValueOnce(await hostSnapshot(chunks, 2));
+      const beforeReset = vi.fn(async () => {
+        run.pane.deliver(" more");
+        return false;
+      });
+
+      await expect(
+        run.pane.restorer.fetchAndRestore("t1", { authoritative: true, beforeReset })
+      ).resolves.toBe(false);
+      await settle(run.terminal);
+
+      expect(visible(run.terminal).lines.join("")).toContain("screen more");
+      expect(run.pane.managed.isSerializedRestoreInProgress).toBe(false);
+    });
+  });
+
+  describe("input modes ahead of a replay (#18363)", () => {
+    it("lifts only the snapshot's input modes, in order", async () => {
+      const source = makeTerminal(40, 5);
+      const addon = new SerializeAddon();
+      source.loadAddon(addon);
+      await writeAndFlush(
+        source,
+        "text\x1b[?1h\x1b[?66h\x1b[?2004h\x1b[?6h\x1b[4h\x1b[?1002h\x1b[?1004h\x1b[?25l\x1b[?7l"
+      );
+
+      // Focus reporting would answer its own set with a report, and clicks
+      // would be reported before the SGR encoding the host appends is set.
+      expect(leadingInputModes(addon.serialize())).toBe("\x1b[?1h\x1b[?66h\x1b[?2004h");
+      expect(leadingInputModes("plain text\x1b[2;3H")).toBe("");
+    });
+
+    it("reads the modes from behind the scroll region the snapshot ends on", async () => {
+      const source = makeTerminal(40, 5);
+      const addon = new SerializeAddon();
+      source.loadAddon(addon);
+      await writeAndFlush(source, "text\x1b[?1h\x1b[?2004h\x1b[2;4r");
+
+      const serialized = addon.serialize();
+      expect(serialized.endsWith("\x1b[2;4r")).toBe(true);
+      expect(leadingInputModes(serialized)).toBe("\x1b[?1h\x1b[?2004h");
+    });
+
+    it("reads them past the mouse encoding the host puts ahead of the scroll region (#18369)", async () => {
+      const source = makeTerminal(40, 5);
+      const addon = new SerializeAddon();
+      source.loadAddon(addon);
+      await writeAndFlush(source, "text\x1b[?1h\x1b[?2004h\x1b[?1000h\x1b[2;4r");
+      const region = "\x1b[2;4r";
+      const serialized = addon.serialize();
+      expect(serialized.endsWith(region)).toBe(true);
+
+      const fromHost = serialized.slice(0, -region.length) + "\x1b[?1006h" + region;
+      expect(leadingInputModes(fromHost)).toBe("\x1b[?1h\x1b[?2004h");
+    });
+
+    it("reads them past the cursor the host puts back after the scroll region (#18369)", async () => {
+      const source = makeTerminal(40, 5);
+      const addon = new SerializeAddon();
+      source.loadAddon(addon);
+      await writeAndFlush(source, "text\x1b[?66h\x1b[?2004h\x1b[?1003h\x1b[2;4r");
+      const region = "\x1b[2;4r";
+      const serialized = addon.serialize();
+      expect(serialized.endsWith(region)).toBe(true);
+
+      const fromHost = serialized.slice(0, -region.length) + "\x1b[?1016h" + region + "\x1b[3;12H";
+      expect(leadingInputModes(fromHost)).toBe("\x1b[?66h\x1b[?2004h");
+      expect(leadingInputModes("text\x1b[?2004h\x1b[3;12H")).toBe("");
+    });
+
+    it("has the input modes in force from the replay's first chunk", async () => {
+      const { snapshot } = await capture(40, "prompt> \x1b[?1h\x1b[?2004h");
+      const live = makeTerminal(40);
+      const { controller } = makeController(live);
+      const firstChunks: string[] = [];
+      const write = live.write.bind(live);
+      vi.spyOn(live, "write").mockImplementation((data, callback) => {
+        if (typeof data === "string") firstChunks.push(data);
+        write(data, callback);
+      });
+
+      controller.restoreFromSerialized("t1", snapshot.data, snapshot);
+      await flush(live);
+
+      expect(firstChunks[0]!.startsWith(PARSER_GROUND + "\x1b[?1h\x1b[?2004h")).toBe(true);
+      expect(live.modes.applicationCursorKeysMode).toBe(true);
+      expect(live.modes.bracketedPasteMode).toBe(true);
+    });
+  });
+
+  describe("placing the pane's parser at a restore (#18367)", () => {
+    beforeEach(() => {
+      getSerializedState.mockReset();
+      gridScrollback = 200;
+    });
+
+    it("hands back the granted output its fence drops, and answers what follows", async () => {
+      const chunks = ["one\r\n", "two\x1b[6n\r\n", "three\r\n", "four"];
+      const terminal = makeGrid();
+      const pane = makePane(terminal);
+      pane.deliver(chunks[0]!, "granted");
+      await flush(terminal);
+      const snapshot = await hostSnapshot(chunks, 3);
+      // The rest arrives while the fetch is out; the snapshot covers it, so the
+      // pane drops it unparsed and hands its queries back to the host.
+      getSerializedState.mockImplementationOnce(async () => {
+        pane.deliver(chunks[1]!, "granted");
+        pane.deliver(chunks[2]!, "granted");
+        return snapshot;
+      });
+
+      await pane.restorer.fetchAndRestore("t1");
+      await settle(terminal);
+      pane.deliver(chunks[3]!, "granted");
+      await flush(terminal);
+
+      expect(getSerializedState.mock.calls).toEqual([["t1", { forView: true }]]);
+      const fence = utf8Length(chunks.slice(0, 3).join(""));
+      const first = utf8Length(chunks[0]!);
+      expect(pane.returned).toEqual([
+        [first, first + utf8Length(chunks[1]!)],
+        [first + utf8Length(chunks[1]!), fence],
+      ]);
+      expect(pane.managed.streamParsedThrough).toBe(pane.stream.end);
+      expect(pane.managed.streamDirty).toBe(false);
+    });
+
+    it("leaves the parser unplaced by a snapshot without a fence, or one whose tail is a stand-in", async () => {
+      const unfencedTerminal = makeGrid();
+      const unfenced = makePane(unfencedTerminal);
+      unfenced.deliver("$ ", "granted");
+      await flush(unfencedTerminal);
+      getSerializedState.mockResolvedValueOnce(await hostSnapshot(["$ ", "ls"], 2, false));
+      await unfenced.restorer.fetchAndRestore("t1");
+      await settle(unfencedTerminal);
+      expect(unfenced.managed.streamDirty).toBe(true);
+
+      const standInTerminal = makeGrid();
+      const standIn = makePane(standInTerminal);
+      getSerializedState.mockResolvedValueOnce({
+        ...(await hostSnapshot(["$ "], 1)),
+        continuation: { pendingEscapeTail: "\x1b[0?", streamOffset: 2 },
+      });
+      await standIn.restorer.fetchAndRestore("t1");
+      await settle(standInTerminal);
+      expect(standIn.managed.streamDirty).toBe(true);
+      expect(standIn.managed.streamParsedThrough).toBe(2);
+    });
+
+    it("forgets where it parsed when a reset starts the host's stream over", async () => {
+      const live = makeTerminal(40, 5);
+      const { controller, managed } = makeController(live);
+      managed.streamParsedThrough = 5000;
+      managed.streamDirty = true;
+
+      await controller.applyReset("t1", null, { cols: 40, rows: 5 });
+      await settle(live);
+
+      expect(managed.streamParsedThrough).toBeUndefined();
+      expect(managed.streamDirty).toBeUndefined();
     });
   });
 

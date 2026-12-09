@@ -98,6 +98,14 @@ export interface MetricsHostDeps {
    */
   onAgentWaiting(listener: (payload: WaitingEvent) => void): () => void;
   /**
+   * Whether this host's own route takes a wait it is about to send to one of
+   * its project lanes (#18343), asked once a Shell will hear it: a yes is
+   * marked on the wait, and promises it back should no lane take it. Absent, none is.
+   */
+  heldForLane?(seen: AgentWaitingPayload): boolean;
+  /** Told of a wait the route said a lane holds and then handed back (#18343). */
+  onWaitHandedBack?(listener: (seen: AgentWaitingPayload) => void): () => void;
+  /**
    * Told when one of this host's agents stops, or a stop it reported no
    * longer stands (#17933).
    */
@@ -388,9 +396,12 @@ export function installHostMetricsHostWith(
   const offWaiting = deps.onAgentWaiting((event) => {
     // Sent first, so a Shell hears it before the same transition's attention.
     if (deps.acceptsRemoteControl()) {
+      let seen: AgentWaitingPayload | null = null;
       for (const ctx of server.sessions) {
         if (!ctx.session.isOpen) continue;
-        ctx.session.call(MetricsLinkMethod.AGENT_WAITING, event.seen).catch(() => {
+        seen ??=
+          deps.heldForLane?.(event.seen) === true ? { ...event.seen, heldFor: "lane" } : event.seen;
+        ctx.session.call(MetricsLinkMethod.AGENT_WAITING, seen).catch(() => {
           // A Shell from before it, or one that can't take it now: no watch there was told.
         });
       }
@@ -432,6 +443,18 @@ export function installHostMetricsHostWith(
     }
   });
 
+  // What the route promised a lane here and no one took goes to every Shell's watches (#18343).
+  const offHandedBack =
+    deps.onWaitHandedBack?.((seen) => {
+      if (!deps.acceptsRemoteControl()) return;
+      for (const ctx of server.sessions) {
+        if (!ctx.session.isOpen) continue;
+        ctx.session.call(MetricsLinkMethod.AGENT_WAIT_HANDED_BACK, seen).catch(() => {
+          // A Shell from before it left nothing to a lane, so nothing there is owed.
+        });
+      }
+    }) ?? (() => {});
+
   // Only to a Shell that said it reads them, and once: a Shell whose link is
   // down when an agent stops never hears of it, rather than hearing late, nor
   // on the link that comes up after: a stop older than the link was seen while
@@ -460,6 +483,7 @@ export function installHostMetricsHostWith(
     stopLoop();
     disposed = true;
     offWaiting();
+    offHandedBack();
     offStops();
     offWorktrees();
     offProjects();
@@ -525,6 +549,8 @@ export async function installHostMetricsHost(
     { agentNotificationService },
     { getAgentUsageWatch },
     { isAgentUsageTrackingEnabled, onAgentUsageTrackingChanged },
+    { getRemoteService },
+    { onWorkerWaitHandedBack },
   ] = await Promise.all([
     import("./localLoop.js"),
     import("./hostOps.js"),
@@ -535,6 +561,8 @@ export async function installHostMetricsHost(
     import("../../services/AgentNotificationService.js"),
     import("../../services/agentUsage/AgentUsageWatch.js"),
     import("../../services/agentUsage/AgentUsageTracking.js"),
+    import("../runtime.js"),
+    import("../assistant/workerWaitRoute.js"),
   ]);
   return installHostMetricsHostWith(server, {
     loop: getLocalSummaryLoop(),
@@ -548,7 +576,8 @@ export async function installHostMetricsHost(
     onWorktreesMaybeChanged: ops.onLocalWorktreesMaybeChanged,
     onProjectsChanged: ops.onLocalProjectsChanged,
     onAgentWaiting(listener) {
-      return events.on("agent:state-changed", (payload) => {
+      let listening = true;
+      const off = events.on("agent:state-changed", (payload) => {
         const seen = agentWaitingOf(payload, getPtyClient());
         if (seen === null) return;
         const projectId = seen.projectId;
@@ -556,7 +585,7 @@ export async function installHostMetricsHost(
         const agentName = payload.agentId
           ? (registry.getAgentConfig(payload.agentId)?.name ?? payload.agentId)
           : null;
-        listener({
+        const event: WaitingEvent = {
           kind: "waiting",
           terminalId: seen.terminalId,
           projectId,
@@ -564,9 +593,20 @@ export async function installHostMetricsHost(
           agentName,
           previousState: payload.previousState,
           seen,
+        };
+        // Once every listener of this change ran, so the route has heard the wait it may hold (#18343).
+        queueMicrotask(() => {
+          if (listening) listener(event);
         });
       });
+      return () => {
+        listening = false;
+        off();
+      };
     },
+    heldForLane: (seen) =>
+      getRemoteService("workerWaitRoute")?.holdForLane(seen.terminalId, seen.incarnation) === true,
+    onWaitHandedBack: onWorkerWaitHandedBack,
     onAgentStopChanges(listener) {
       const projectOf = (id: string) => getPtyClient()?.getTerminalProjectId(id) ?? null;
       const facts = {

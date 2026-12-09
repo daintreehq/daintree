@@ -39,10 +39,14 @@ export interface MonitorStartOptions {
 export interface AnalysisBackend {
   readonly kind: "in-thread" | "worker";
 
-  /** Per-chunk pipeline: monitor onData, headless write, output temperature. */
-  feedChunk(data: string, flags: AnalysisChunkFlags): void;
+  /**
+   * Per-chunk pipeline: monitor onData, headless write, output temperature.
+   * `replyTag` is the renderer-stream end offset of the chunk, which every
+   * reply candidate to a query ending in it carries (#18367).
+   */
+  feedChunk(data: string, flags: AnalysisChunkFlags, replyTag?: number): void;
   /** Pooled-shell prelude replay: headless write only, no monitor feed. */
-  feedPrelude(data: string): void;
+  feedPrelude(data: string, replyTag?: number): void;
   /**
    * A mode reset Daintree writes as its own output (#17328): a headless write
    * behind every chunk fed before it, with no monitor feed. False when a live
@@ -118,6 +122,13 @@ export interface AnalysisBackend {
    * read that failed. Host-internal; it never answers a view.
    */
   serializeScreen(): Promise<SerializedTerminalSnapshot | null>;
+  /**
+   * The normal-buffer rows above the screen a `markHistory` read marked, read
+   * once every byte fed before the call has parsed (#18366). Null when the
+   * mark is spent, expired or superseded, or when the mirror can no longer say
+   * exactly which rows those are; the view then restores in full.
+   */
+  serializeHistory(token: number): Promise<SerializedTerminalSnapshot | null>;
   serializeForPersistence(): Promise<SerializedTerminalSnapshot | null>;
   /** Drain pending parses, then capture both preserved + persistence forms. */
   captureFinalSnapshot(): Promise<AnalysisFinalCapture>;

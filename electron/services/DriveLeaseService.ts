@@ -444,10 +444,12 @@ export class DriveLeaseService {
   /**
    * The endpoint a lease nobody holds would go to, without granting it: for
    * checks that must treat a window already on the project as holding it.
+   * A window here nobody is using is never granted the lease, but it still
+   * drives the project while nobody holds it, so it is named all the same.
    */
   nextHolderEndpoint(projectId: string): ClientEndpoint | null {
     if (this.disposed || this.leases.has(projectId)) return null;
-    return this.successor(projectId, null) ?? null;
+    return this.successor(projectId, null) ?? this.presentFor(projectId)[0] ?? null;
   }
 
   getState(projectId: string): DriveLeaseState {
@@ -732,14 +734,18 @@ export class DriveLeaseService {
   /**
    * Who a lease goes to when its holder has gone or nobody holds it: another
    * window of the holder's own client or install, then the Host's own screen
-   * while it is in use, then whoever is attached.
+   * while it is in use, then another machine's view (#18355). Short of
+   * continuing a holder of its own client, a window here that only shows the
+   * project while nobody uses this screen is never granted it: the project stays unheld, which lets every window here drive
+   * it and a Shell's relayed changes run on the host as that Shell, rather
+   * than passing to a screen nobody is at.
    */
   private successor(projectId: string, lease: ProjectLease | null): ClientEndpoint | undefined {
     const attached = this.presentFor(projectId);
     return (
       (lease ? this.continuer(attached, lease, true) : undefined) ??
       attached.find((endpoint) => this.hostScreenShows(endpoint)) ??
-      attached[0]
+      attached.find((endpoint) => endpoint.kind !== "local-view")
     );
   }
 
@@ -862,6 +868,22 @@ export class DriveLeaseService {
     );
   }
 
+  /**
+   * A person on this host disconnected a Shell launch: what it holds goes on
+   * now, as a grace running out would hand it on, since nothing is coming
+   * back for it. Only once its endpoints have closed; a holder still there
+   * keeps its lease.
+   */
+  releaseClient(clientId: string): void {
+    if (this.disposed) return;
+    for (const [projectId, lease] of [...this.leases]) {
+      if (lease.holder.clientId !== clientId) continue;
+      if (lease.releaseTimer) clearTimeout(lease.releaseTimer);
+      lease.releaseTimer = null;
+      this.release(projectId, lease.holder.leaseId);
+    }
+  }
+
   /** Fenced on the lease id: a grace that outlived a takeover, or a resume, releases nothing. */
   private release(projectId: string, leaseId: number): void {
     const lease = this.leases.get(projectId);
@@ -889,6 +911,9 @@ export class DriveLeaseService {
       });
     }
     logger.info("Drive lease released", holderContext(projectId, lease.holder));
+    // A window here already on the project drives it from now on, so the
+    // tenure ends before the release is saved rather than on a later read.
+    this.settleVacatedTenure(projectId);
     this.publish(projectId, null);
   }
 
@@ -1151,8 +1176,11 @@ export function drivenElsewhereError(
   return new AppError({
     code: "DRIVEN_ELSEWHERE",
     message: `${channel} changes ${projectId ?? "a project"}, which another window drives`,
+    // A window on the host is named as one, never by the host's own name (#18355).
     userMessage: holder
-      ? `${holder.clientName} has control of this project. Take control first.`
+      ? holder.isHostLocal
+        ? "A window on the host has control of this project. Take control first."
+        : `${holder.clientName} has control of this project. Take control first.`
       : "Another screen has control of this project. Take control first.",
     context: { channel, projectId },
   });

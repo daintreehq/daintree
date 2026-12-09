@@ -93,6 +93,7 @@ const EXPECTED_CONFIRM_DANGER = new Set([
   "forge.reopenIssue",
   "session.bookmarkAndClose",
   "session.bookmark.delete",
+  "assistant.forget",
 ]);
 
 // Actions with a ConfirmDialog-family component co-located in the same source file
@@ -211,6 +212,10 @@ const BYPASS_WIRED = new Set([
   // will add a co-located ConfirmDialog; until then there is none to scan.
   "session.bookmarkAndClose",
   "session.bookmark.delete",
+  // Main-process and assistant-only (#18358): main reads the kept slot, then puts
+  // its own account of it to the person as an approval-only ask through the
+  // generic McpConfirmDialog. The panel's own discard uses IPC, not this action.
+  "assistant.forget",
 ]);
 
 // Text tokens identifying a ConfirmDialog-family component in a source file.

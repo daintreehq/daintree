@@ -96,6 +96,15 @@ function overflowSink(state: S): string | null {
   }
 }
 
+/**
+ * Whether `tail` is the stand-in for a sequence that outgrew the cap rather
+ * than the sequence itself. A parser seeded with it meets the continuation in
+ * a different state from the source, so what it makes of it can differ.
+ */
+export function isOverflowStandIn(tail: string): boolean {
+  return tail === "\x1b[0?" || tail === "\x1b]x" || tail === "\x1bP0?" || tail === "\x1b_x";
+}
+
 function isStringState(state: S): boolean {
   return state === S.OscString || state === S.DcsPassthrough || state === S.ApcPassthrough;
 }

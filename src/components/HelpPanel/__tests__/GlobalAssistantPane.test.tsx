@@ -12,6 +12,7 @@ const composer = vi.hoisted(() => ({
   props: null as {
     isolated?: boolean;
     historyProjectId?: string;
+    voiceTarget?: { panelId: string; projectId?: string; surface?: string };
     submitText: (text: string, imagePaths: readonly string[]) => Promise<boolean>;
     onSendKey: (key: string) => void;
   } | null,
@@ -41,6 +42,7 @@ vi.mock("@/lib/terminalIdCopy", async (importOriginal) => ({
   copyTerminalId,
 }));
 vi.mock("@/clients/agentDefaultsClient", () => ({ agentDefaultsClient: { set: vi.fn() } }));
+
 vi.mock("@/hooks/useHostConnection", () => ({ getViewHostId: () => host.id }));
 vi.mock("@/store/canopyStore", () => ({
   useCanopyStore: (select: (state: { isOpen: boolean }) => unknown) => select(canopy),
@@ -430,6 +432,59 @@ describe("GlobalAssistantPane (#14454)", () => {
     expect(composer.props?.historyProjectId).toBe(GLOBAL_ASSISTANT_HISTORY_ID);
   });
 
+  it("takes dictation under its own draft only while this window holds its input (#18401)", async () => {
+    const {
+      globalAssistantHoldsInput,
+      resolveFocusedGlobalAssistantDictation,
+      resolveGlobalAssistantDictation,
+    } = await import("@/services/globalAssistantDictation");
+    const { makeDraftKey } = await import("@/lib/draftKey");
+    installHelp(running({ inputOwner: "a1", inputEpoch: 3 }));
+    const { unmount } = renderPane();
+    await flush();
+
+    // Its own dictation id, the same key its isolated draft is kept under, of no project.
+    const voiceTarget = composer.props?.voiceTarget;
+    expect(voiceTarget?.surface).toBe("global-assistant");
+    expect(voiceTarget?.projectId).toBeUndefined();
+    expect(voiceTarget?.panelId).toBe(makeDraftKey("g1", "isolated-composer"));
+    // The key finds it from inside the composer.
+    expect(resolveFocusedGlobalAssistantDictation(screen.getByTestId("global-composer"))).toEqual(
+      expect.objectContaining({ ok: true, target: voiceTarget })
+    );
+    expect(globalAssistantHoldsInput(voiceTarget!.panelId)).toBe(true);
+
+    // Another window takes input: no dictation here, for the reason typing gives,
+    // and one already going here stops.
+    push(running({ inputOwner: "b1", inputEpoch: 4 }));
+    await flush();
+    expect(resolveGlobalAssistantDictation()).toEqual({
+      ok: false,
+      message: "Another window has this assistant's input.",
+    });
+    expect(globalAssistantHoldsInput(voiceTarget!.panelId)).toBe(false);
+    // The key pressed on Take input says the same.
+    expect(
+      resolveFocusedGlobalAssistantDictation(screen.getByTestId("help-global-take-input"))
+    ).toEqual({ ok: false, message: "Another window has this assistant's input." });
+    push(running({ inputOwner: null, inputEpoch: 5 }));
+    await flush();
+    expect(resolveGlobalAssistantDictation()).toEqual({
+      ok: false,
+      message: "No window has this assistant's input.",
+    });
+    expect(globalAssistantHoldsInput(voiceTarget!.panelId)).toBe(false);
+
+    // Taken back: it holds the input again.
+    fireEvent.click(screen.getByTestId("help-global-take-input"));
+    await flush();
+    expect(globalAssistantHoldsInput(voiceTarget!.panelId)).toBe(true);
+
+    unmount();
+    expect(resolveGlobalAssistantDictation()).toBeNull();
+    expect(globalAssistantHoldsInput(voiceTarget!.panelId)).toBe(false);
+  });
+
   it("types under input main hands it when the holder goes, without asking (#16098)", async () => {
     installHelp(running({ inputOwner: "b1", inputEpoch: 4 }));
     renderPane();
@@ -679,7 +734,38 @@ describe("GlobalAssistantPane (#14454)", () => {
     expect(help.discardGlobalAssistant).not.toHaveBeenCalled();
     fireEvent.click(await screen.findByRole("button", { name: "Stop global assistant" }));
     await flush();
-    expect(help.discardGlobalAssistant).toHaveBeenCalledWith(7, 0, true);
+    expect(help.discardGlobalAssistant).toHaveBeenCalledWith(7, 0, true, null);
+  });
+
+  it("says no session takes over only once every session is known (#18322)", async () => {
+    const lone = running({ generation: 7, coordinating: true });
+    installHelp(lone);
+    help.listGlobalAssistantSessions.mockResolvedValue([
+      lone,
+      viewOf({ slot: 1 }),
+      viewOf({ slot: 2 }),
+    ]);
+    help.discardGlobalAssistant.mockResolvedValue(true);
+    renderPane();
+    await flush();
+    fireEvent.pointerDown(screen.getByTestId("help-global-more"), { button: 0, ctrlKey: false });
+    fireEvent.click(await screen.findByText("Stop global assistant"));
+    fireEvent.click(await screen.findByRole("button", { name: "Stop global assistant" }));
+    await flush();
+    expect(help.discardGlobalAssistant).toHaveBeenLastCalledWith(7, 0, true, null);
+    cleanup();
+
+    // The listing failed: what else is open is unknown, so nothing is claimed.
+    installHelp(lone);
+    help.listGlobalAssistantSessions.mockRejectedValue(new Error("unreadable"));
+    help.discardGlobalAssistant.mockResolvedValue(true);
+    renderPane();
+    await flush();
+    fireEvent.pointerDown(screen.getByTestId("help-global-more"), { button: 0, ctrlKey: false });
+    fireEvent.click(await screen.findByText("Stop global assistant"));
+    fireEvent.click(await screen.findByRole("button", { name: "Stop global assistant" }));
+    await flush();
+    expect(help.discardGlobalAssistant.mock.lastCall).toEqual([7, 0, true]);
   });
 
   describe("while it starts (#16603)", () => {
@@ -1218,6 +1304,16 @@ describe("GlobalAssistantPane (#14454)", () => {
       }
     );
 
+    it("sends nothing to a terminal asking for a secret, and takes no dictation (#18401)", async () => {
+      const { globalAssistantHoldsInput } = await import("@/services/globalAssistantDictation");
+      stream.state = { watchId: 1, ended: false, secretPrompt: true };
+      const api = await renderOwned();
+      expect(await sendFromComposer("hunter2")).toBe(false);
+      expect(api.terminalSubmit).not.toHaveBeenCalled();
+      expect(failureBanner()!.textContent).toContain("asking for a secret");
+      expect(globalAssistantHoldsInput(composer.props!.voiceTarget!.panelId)).toBe(false);
+    });
+
     it("forwards the stream the pane is reading", async () => {
       stream.state = { watchId: 7, ended: false, secretPrompt: false };
       const api = await renderOwned();
@@ -1477,12 +1573,21 @@ describe("GlobalAssistantPane (#14454)", () => {
     });
 
     it("isn't offered for an agent whose conversations can't be listed", async () => {
-      installHelp(running({ agentId: "antigravity", inputOwner: "a1", inputEpoch: 3 }));
+      installHelp(running({ agentId: "gemini", inputOwner: "a1", inputEpoch: 3 }));
       renderPane();
       await flush();
       await openMenu();
       await screen.findByText("Open docs");
       expect(earlierItem()).toBeNull();
+    });
+
+    it("is offered for an Antigravity session, whose conversations agy's store lists (#18327)", async () => {
+      installHelp(running({ agentId: "antigravity", inputOwner: "a1", inputEpoch: 3 }));
+      renderPane();
+      await flush();
+      await openMenu();
+      await screen.findByText("Open docs");
+      expect(earlierItem()).not.toBeNull();
     });
 
     it("isn't offered in a window bound to another host", async () => {
@@ -1507,6 +1612,16 @@ describe("GlobalAssistantPane (#14454)", () => {
         subject: { ...subject, terminalId: "g2" },
         ...patch,
       });
+    const third = (patch: Partial<GlobalAssistantView> = {}) =>
+      running({
+        slot: 2,
+        generation: 5,
+        agentId: "antigravity",
+        pinnedAgentId: "antigravity",
+        terminalId: "g3",
+        subject: { ...subject, terminalId: "g3" },
+        ...patch,
+      });
     const openMenu = () =>
       fireEvent.pointerDown(screen.getByTestId("help-global-more"), { button: 0, ctrlKey: false });
 
@@ -1528,25 +1643,37 @@ describe("GlobalAssistantPane (#14454)", () => {
       expect(help.attachGlobalAssistant).toHaveBeenLastCalledWith(true, 1);
     });
 
-    it("says why a new session can't start once two are in use", async () => {
+    it("offers a third session beside two, and says why a fourth can't start (#18322)", async () => {
       installHelp(running());
       help.listGlobalAssistantSessions.mockResolvedValue([running(), second()]);
       renderPane(true, ["codex"]);
       await flush();
 
       openMenu();
+      const open = await screen.findByTestId("help-global-new-codex");
+      expect(open.getAttribute("aria-disabled")).toBeNull();
+      expect(open.textContent).not.toContain("maximum for one machine");
+      fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" });
+      cleanup();
+
+      installHelp(running());
+      help.listGlobalAssistantSessions.mockResolvedValue([running(), second(), third()]);
+      renderPane(true, ["codex"]);
+      await flush();
+
+      openMenu();
       const row = await screen.findByTestId("help-global-new-codex");
       expect(row.getAttribute("aria-disabled")).toBe("true");
-      expect(row.textContent).toContain("2 of 2 open");
+      expect(row.textContent).toContain("3 of 3 open");
       expect(row.textContent).toContain("maximum for one machine");
     });
 
-    it("shows the session refused when a third is asked for", async () => {
+    it("shows the session refused when a fourth is asked for", async () => {
       installHelp(running());
       help.startNewGlobalAssistant.mockRejectedValue(
         refusedBy(
           "VALIDATION",
-          "This machine already has two global assistant sessions. Stop one to start another."
+          "This machine already has 3 global assistant sessions. Stop one to start another."
         )
       );
       renderPane(true, ["codex"]);
@@ -1555,7 +1682,7 @@ describe("GlobalAssistantPane (#14454)", () => {
       openMenu();
       fireEvent.click(await screen.findByTestId("help-global-new-codex"));
       await flush();
-      expect(screen.getByText(/already has two global assistant sessions/)).not.toBeNull();
+      expect(screen.getByText(/already has 3 global assistant sessions/)).not.toBeNull();
       expect(useHelpPanelStore.getState().globalSlot).toBe(0);
     });
 
@@ -1586,7 +1713,7 @@ describe("GlobalAssistantPane (#14454)", () => {
       );
       fireEvent.click(await screen.findByRole("button", { name: "Stop session 2" }));
       await flush();
-      expect(help.discardGlobalAssistant).toHaveBeenCalledWith(3, 1, true);
+      expect(help.discardGlobalAssistant).toHaveBeenCalledWith(3, 1, true, null);
     });
 
     it("copies another session's terminal id from its tab without switching to it (#18308)", async () => {
@@ -1705,7 +1832,7 @@ describe("GlobalAssistantPane (#14454)", () => {
       await flush();
       openMenu();
       await screen.findByTestId("help-global-stop");
-      expect(screen.queryByTestId("help-global-hand-coordination")).toBeNull();
+      expect(screen.queryByText(/^Hand coordination to session/)).toBeNull();
       fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" });
       cleanup();
 
@@ -1728,6 +1855,71 @@ describe("GlobalAssistantPane (#14454)", () => {
       expect(help.discardGlobalAssistant).toHaveBeenCalledWith(1, 0, true, 1);
     });
 
+    it("offers coordination to every other open session, and stops the coordinator onto the lowest left (#18322)", async () => {
+      installHelp(running({ coordinating: true }));
+      help.listGlobalAssistantSessions.mockResolvedValue([
+        running({ coordinating: true }),
+        second({ coordinating: false }),
+        third({ coordinating: false }),
+      ]);
+      help.setGlobalAssistantCoordinator.mockResolvedValue([
+        running({ coordinating: false }),
+        second({ coordinating: false }),
+        third({ coordinating: true }),
+      ]);
+      renderPane();
+      await flush();
+
+      expect(screen.getAllByRole("tab").map((tab) => tab.textContent)).toEqual([
+        expect.stringContaining("Session 1"),
+        expect.stringContaining("Session 2"),
+        expect.stringContaining("Session 3"),
+      ]);
+      openMenu();
+      expect(await screen.findByText("Hand coordination to session 2")).not.toBeNull();
+      fireEvent.click(await screen.findByText("Hand coordination to session 3"));
+      await flush();
+      expect(help.setGlobalAssistantCoordinator).toHaveBeenCalledWith(2);
+      cleanup();
+
+      // Another session's menu offers coordination to that session alone.
+      useHelpPanelStore.setState({ globalSlot: 1 });
+      installHelp(second({ coordinating: false }), "b1");
+      help.listGlobalAssistantSessions.mockResolvedValue([
+        running({ coordinating: false }),
+        second({ coordinating: false }),
+        third({ coordinating: true }),
+      ]);
+      renderPane();
+      await flush();
+      openMenu();
+      expect(await screen.findByText("Hand coordination to session 2")).not.toBeNull();
+      expect(screen.queryByText("Hand coordination to session 1")).toBeNull();
+      expect(screen.queryByText("Hand coordination to session 3")).toBeNull();
+      fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" });
+      cleanup();
+
+      // The coordinator in the last session hands over to the lowest-numbered one left.
+      useHelpPanelStore.setState({ globalSlot: 2 });
+      installHelp(third({ coordinating: true }), "c1");
+      help.listGlobalAssistantSessions.mockResolvedValue([
+        running({ coordinating: false }),
+        second({ coordinating: false }),
+        third({ coordinating: true }),
+      ]);
+      renderPane();
+      await flush();
+      openMenu();
+      fireEvent.click(await screen.findByText("Stop session 3"));
+      expect((await screen.findByRole("alertdialog")).textContent).toContain(
+        "Session 1 takes over coordination and the workers this one launched"
+      );
+      help.discardGlobalAssistant.mockResolvedValue(third({ phase: "absent", occupied: false }));
+      fireEvent.click(await screen.findByRole("button", { name: "Stop session 3" }));
+      await flush();
+      expect(help.discardGlobalAssistant).toHaveBeenCalledWith(5, 2, true, 0);
+    });
+
     it("goes back to the first session once the second is stopped anywhere", async () => {
       useHelpPanelStore.setState({ globalSlot: 1 });
       installHelp(second(), "b1");
@@ -1738,6 +1930,23 @@ describe("GlobalAssistantPane (#14454)", () => {
       push(second({ phase: "absent", occupied: false, pinnedAgentId: null, subject: null }));
       await flush();
       expect(useHelpPanelStore.getState().globalSlot).toBe(0);
+    });
+
+    it("goes to the lowest-numbered session still open once a later one is stopped (#18322)", async () => {
+      useHelpPanelStore.setState({ globalSlot: 2 });
+      installHelp(third(), "c1");
+      help.listGlobalAssistantSessions.mockResolvedValue([
+        viewOf({ occupied: false }),
+        second(),
+        third(),
+      ]);
+      renderPane();
+      await flush();
+      expect(useHelpPanelStore.getState().globalSlot).toBe(2);
+
+      push(third({ phase: "absent", occupied: false, pinnedAgentId: null, subject: null }));
+      await flush();
+      expect(useHelpPanelStore.getState().globalSlot).toBe(1);
     });
 
     it("never shows the first session's state as the second's while switching", async () => {
@@ -1787,7 +1996,7 @@ describe("GlobalAssistantPane (#14454)", () => {
       );
       fireEvent.click(await screen.findByRole("button", { name: "Stop global assistant" }));
       await flush();
-      expect(help.discardGlobalAssistant).toHaveBeenCalledWith(5, 0, false);
+      expect(help.discardGlobalAssistant).toHaveBeenCalledWith(5, 0, false, null);
     });
 
     it("keeps a late answer about one session off the other's pane", async () => {

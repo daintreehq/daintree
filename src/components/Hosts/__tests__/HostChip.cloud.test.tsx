@@ -4,7 +4,8 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-libra
 import type { HostListEntry } from "@shared/types/remoteHosts";
 import type { CloudHostStatus, CloudHostsSnapshot } from "@shared/types/cloudHosts";
 
-const { cloud, machines } = vi.hoisted(() => ({
+const { cloud, machines, pendingPower } = vi.hoisted(() => ({
+  pendingPower: new Set<string>(),
   cloud: { snapshot: { providers: [], accounts: [], hosts: [] } as CloudHostsSnapshot },
   machines: {
     start: vi.fn(),
@@ -41,7 +42,7 @@ vi.mock("@/components/Hosts/cloud/useCloudMachineActions", () => ({
   useCloudMachineActions: () => ({
     ...machines,
     errorFor: () => null,
-    isPending: () => false,
+    isPending: (hostId: string) => pendingPower.has(hostId),
     dialogs: null,
   }),
 }));
@@ -115,6 +116,7 @@ function machine(hostId: string, providerId: string, state: CloudHostStatus["mac
 
 const list = vi.fn<() => Promise<HostListEntry[]>>();
 const switchWindowHost = vi.fn(() => Promise.resolve());
+const connect = vi.fn(() => Promise.resolve({ status: "connecting", attempt: 1 }));
 
 beforeEach(() => {
   _resetHostListForTesting();
@@ -122,12 +124,14 @@ beforeEach(() => {
   useHostConnectionStore.getState().reset();
   Object.values(machines).forEach((spy) => spy.mockClear());
   switchWindowHost.mockClear();
+  connect.mockClear();
+  pendingPower.clear();
   list.mockResolvedValue([host("lease-box"), host("boat-box")]);
   Object.defineProperty(window, "electron", {
     configurable: true,
     writable: true,
     value: {
-      remoteHosts: { list, switchWindowHost, onEvent: () => () => {} },
+      remoteHosts: { list, switchWindowHost, connect, onEvent: () => () => {} },
       update: { checkForUpdates: vi.fn(() => Promise.resolve()) },
     },
   });
@@ -224,5 +228,59 @@ describe("HostChip for a machine whose provider has no stop (#18229)", () => {
     expect(cloudItem("boat-box").textContent).toContain("Start boat-box");
     fireEvent.click(cloudItem("boat-box"));
     expect(machines.start).toHaveBeenCalledWith("boat-box");
+  });
+});
+
+describe("HostChip reconnecting cloud machines (#18313)", () => {
+  async function openWithMachines(machinesNow: CloudHostStatus[]) {
+    cloud.snapshot = {
+      providers: [DELETE_ONLY_PROVIDER, BOAT_PROVIDER],
+      accounts: [],
+      hosts: machinesNow,
+    };
+    render(
+      <TooltipProvider>
+        <HostChip />
+      </TooltipProvider>
+    );
+    await act(async () => {
+      await Promise.resolve();
+    });
+    fireEvent.keyDown(await screen.findByTestId("host-chip"), { key: "Enter" });
+    return screen.findByRole("menu");
+  }
+  const reconnectAll = (menu: HTMLElement) =>
+    menu.querySelector<HTMLElement>("[data-testid='host-chip-reconnect-all']");
+
+  it("never offers to reconnect a machine that isn't running, since only a paid start brings it back", async () => {
+    const menu = await openWith("stopped");
+    expect(menu.textContent).not.toMatch(/Reconnect/);
+    expect(connect).not.toHaveBeenCalled();
+  });
+
+  it("reconnects only the running machine's link, starting and switching nothing", async () => {
+    const menu = await openWithMachines([
+      machine("lease-box", DELETE_ONLY_PROVIDER.id, "running"),
+      machine("boat-box", BOAT_PROVIDER.id, "stopped"),
+    ]);
+    const all = reconnectAll(menu)!;
+    expect(all.textContent).toBe("Reconnect lease-box");
+    fireEvent.click(all);
+    expect(connect.mock.calls).toEqual([[{ hostId: "lease-box", reconnect: true }]]);
+    expect(machines.start).not.toHaveBeenCalled();
+    expect(machines.confirmStart).not.toHaveBeenCalled();
+    expect(switchWindowHost).not.toHaveBeenCalled();
+  });
+
+  it("waits out a machine with a lifecycle step or a power action under way", async () => {
+    pendingPower.add("boat-box");
+    const menu = await openWithMachines([
+      {
+        ...machine("lease-box", DELETE_ONLY_PROVIDER.id, "running"),
+        operation: { id: "op-1", kind: "stopping", startedAt: 1, stage: "Stopping" },
+      },
+      machine("boat-box", BOAT_PROVIDER.id, "running"),
+    ]);
+    expect(reconnectAll(menu)).toBeNull();
   });
 });

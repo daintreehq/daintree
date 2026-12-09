@@ -84,7 +84,6 @@ function createInThreadBackend(): InThreadAnalysisBackend {
     onActivityState: () => {},
     onWaitingTimeout: () => {},
     onBootComplete: () => {},
-    onPtyResponse: () => {},
     onViewport: () => {},
     onOutputPromotion: () => {},
   });

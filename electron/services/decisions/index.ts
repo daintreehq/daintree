@@ -844,6 +844,11 @@ function mcpRouteSources(running: () => DecisionsService | null): DecisionsMcpRo
       return projectStore.getProjectById(projectId)?.name ?? null;
     },
     machineName: () => hostname(),
+    questionOpen: (paneId, questionId) => {
+      const service = running();
+      if (service === null) return undefined;
+      return service.questionListedOpen(paneId, questionId);
+    },
     holdListener: async (id, route) => {
       // With the MCP server off nothing else loads its module, and the route
       // still needs the listener.

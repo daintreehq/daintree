@@ -83,6 +83,7 @@ function listedProject(project: HostProjectSummary): ListedProject {
     projectId: project.id,
     name: boundedName(project.name),
     frontendAttached: project.frontendAttached ?? null,
+    ...(project.driver !== undefined ? { driver: project.driver } : {}),
   };
 }
 

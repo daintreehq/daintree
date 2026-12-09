@@ -22,6 +22,50 @@ export function agentWaitingOf(
   const terminalId = payload.terminalId;
   if (!terminalId) return null;
   return {
+    ...seenOf(payload, facts, terminalId),
+    waitingReason: payload.waitingReason ?? null,
+    ...(payload.waitingReason === "approval" && payload.approvalKind !== undefined
+      ? { approvalKind: payload.approvalKind }
+      : {}),
+    refined: payload.previousState === "waiting",
+  };
+}
+
+/** An agent's turn that ended at `idle` or `completed` rather than at a wait (#18343). */
+export interface AgentTurnEnd extends AgentWaitingPayload {
+  stoppedAs: "idle" | "completed";
+}
+
+/**
+ * An agent leaving `working` for `idle` or `completed`, as observations only
+ * (#18343); null for any other transition, and for one made while Daintree
+ * was ending its terminal, which is the terminal going away.
+ */
+export function agentTurnEndOf(
+  payload: DaintreeEventMap["agent:state-changed"],
+  facts: WaitingTerminalFacts | null | undefined
+): AgentTurnEnd | null {
+  if (payload.state !== "idle" && payload.state !== "completed") return null;
+  if (payload.previousState !== "working" || payload.terminalClosing === true) return null;
+  const terminalId = payload.terminalId;
+  if (!terminalId) return null;
+  return {
+    ...seenOf(payload, facts, terminalId),
+    waitingReason: null,
+    refined: false,
+    stoppedAs: payload.state,
+  };
+}
+
+function seenOf(
+  payload: DaintreeEventMap["agent:state-changed"],
+  facts: WaitingTerminalFacts | null | undefined,
+  terminalId: string
+): Pick<
+  AgentWaitingPayload,
+  "terminalId" | "projectId" | "worktreeId" | "incarnation" | "agentIncarnation" | "seenAt"
+> {
+  return {
     terminalId,
     projectId: facts?.getTerminalProjectId(terminalId) ?? null,
     worktreeId:
@@ -29,11 +73,6 @@ export function agentWaitingOf(
     incarnation: facts?.getLiveGeneration(terminalId) ?? null,
     agentIncarnation:
       typeof payload.agentIncarnation === "number" ? payload.agentIncarnation : null,
-    waitingReason: payload.waitingReason ?? null,
-    ...(payload.waitingReason === "approval" && payload.approvalKind !== undefined
-      ? { approvalKind: payload.approvalKind }
-      : {}),
-    refined: payload.previousState === "waiting",
     seenAt: payload.timestamp,
   };
 }
@@ -46,6 +85,8 @@ export function agentWaitingOf(
 export interface AgentWaitingHeard extends Omit<AgentWaitingPayload, "seenAt"> {
   source: "event" | "attention";
   seenAt: number | null;
+  /** A wait its host said a lane there held, and handed back when none took it (#18343). */
+  handedBack?: true;
 }
 
 export type AgentWaitingListener = (hostId: string, heard: AgentWaitingHeard) => void;

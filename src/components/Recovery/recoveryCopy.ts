@@ -173,6 +173,13 @@ export function getHostConnectionBannerCopy(
       };
     }
     case "connection-unavailable": {
+      // The host's own word: a person there ended this machine's connection.
+      if (blocker?.kind === "host-disconnected") {
+        return {
+          title: `${hostName} disconnected this machine`,
+          description: "Terminals are read-only until you reconnect.",
+        };
+      }
       const said = blocker?.kind === "unusable" ? asSentence(blocker.message) : "";
       return {
         title: `Couldn't connect to ${hostName}`,

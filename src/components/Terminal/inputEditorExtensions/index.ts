@@ -61,6 +61,7 @@ export {
   createFileDropChipTooltip,
   createFilePasteHandler,
 } from "./fileDropChip";
+export { attachmentChipPathAt, createAttachmentChipOpener } from "./attachmentChipOpen";
 export { diffChipField, createDiffChipTooltip } from "./diffChip";
 export { terminalChipField, createTerminalChipTooltip } from "./terminalChip";
 export { selectionChipField, createSelectionChipTooltip } from "./selectionChip";

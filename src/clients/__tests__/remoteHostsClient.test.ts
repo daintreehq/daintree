@@ -38,9 +38,15 @@ describe("connectAndSettle", () => {
   it("asks the Shell to start over only for a person's Retry", async () => {
     const { connect } = stubRemoteHosts();
     void remoteHostsClient.connectAndSettle("studio-01", { restart: true, timeoutMs: 10 });
+    void remoteHostsClient.connectAndSettle("studio-01", {
+      restart: true,
+      reconnect: true,
+      timeoutMs: 10,
+    });
     void remoteHostsClient.connectAndSettle("studio-01", { timeoutMs: 10 });
     expect(connect.mock.calls.map(([payload]) => payload)).toEqual([
       { hostId: "studio-01", restart: true },
+      { hostId: "studio-01", restart: true, reconnect: true },
       { hostId: "studio-01" },
     ]);
   });

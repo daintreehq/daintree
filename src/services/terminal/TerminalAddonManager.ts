@@ -17,8 +17,7 @@ import {
   PluginTerminalLinksAddon,
   type PluginTerminalLinkHandlers,
 } from "./PluginTerminalLinksAddon";
-
-const IMAGE_ADDON_OPTIONS = { pixelLimit: 2_000_000, storageLimit: 8 };
+import { TERMINAL_IMAGE_ADDON_OPTIONS } from "@shared/config/terminalImageAddon";
 
 // Image, search, and Unicode11 addons load via dynamic import so their module
 // code stays out of the renderer's eager critical path — they are parsed and
@@ -173,7 +172,7 @@ export async function createSearchAddon(terminal: Terminal): Promise<SearchAddon
 
 export async function createImageAddon(terminal: Terminal): Promise<ImageAddon> {
   const ImageAddonCtor = await loadImageAddon();
-  const addon = new ImageAddonCtor(IMAGE_ADDON_OPTIONS);
+  const addon = new ImageAddonCtor(TERMINAL_IMAGE_ADDON_OPTIONS);
   terminal.loadAddon(addon);
   return addon;
 }

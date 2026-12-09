@@ -134,6 +134,7 @@ An argument shown as `name?` is optional. Argument names come from each action's
 
 | Action | Title | Danger | Arguments |
 | --- | --- | --- | --- |
+| `diagnostics.openProcesses` | Running processes | safe | — |
 | `diagnostics.openReview` | Send diagnostics | safe | `scope?` |
 | `diagnostics.openWhySlow` | Why am I slow? | safe | — |
 | `eventInspector.clear` | Clear event inspector | confirm | — |

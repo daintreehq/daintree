@@ -42,6 +42,7 @@ import {
 } from "./LaunchNotifications";
 import { McpActivityTracker } from "./McpActivityTracker";
 import { HibernationManager } from "./HibernationManager";
+import { isHelpControlHeld, quietDrivenElsewhere } from "./helpDriveLease";
 import { load as loadTerminalService } from "@/services/terminal/terminalInstanceServiceAccessor";
 
 export type HelpSessionPhase =
@@ -247,6 +248,13 @@ export interface HelpSessionInputs {
   autoLaunchEnabled: boolean;
   /** Bumped each time the panel becomes visible — re-evaluates auto-launch. */
   visibilityEpoch: number;
+  /**
+   * This window can't change the workspace's sessions: another device has
+   * control, or a remote view doesn't know yet who has (#18396). The controller
+   * reads the lease itself when it acts; this re-evaluates auto-launch, left
+   * unspent while held, once control arrives here.
+   */
+  controlHeld?: boolean;
 }
 
 export interface HelpLaunchOptions {
@@ -849,6 +857,10 @@ export class HelpSessionController {
    * know they are about to launch again into the same panel.
    */
   endSession(options: { closePanel?: boolean } = {}): void {
+    // The host refuses the revoke, kill and discard from a window without
+    // control (#18396): the session and its conversation stay as they are, and
+    // the panel offers Take control.
+    if (isHelpControlHeld(this._lastInputs?.currentProject?.id)) return;
     this._stopBoundSession(options.closePanel ?? true, { discard: true });
   }
 
@@ -923,7 +935,11 @@ export class HelpSessionController {
     const discarded = options
       ? window.electron.help.discardConversation?.(workspaceId, this.slot, options)
       : window.electron.help.discardConversation?.(workspaceId, this.slot);
-    if (discarded) safeFireAndForget(discarded, { context: "Help: discard conversation" });
+    if (discarded) {
+      safeFireAndForget(quietDrivenElsewhere(discarded, "Discard conversation"), {
+        context: "Help: discard conversation",
+      });
+    }
   }
 
   /**
@@ -1031,6 +1047,15 @@ export class HelpSessionController {
     // not block every future launch. The watchdog reaps the phase; this keeps
     // the re-entrancy guard from outliving the flow that set it.
     if (this._isLaunching && this._isLaunchingGen === this._launchGen) return;
+
+    // Every launch step is a write the host refuses from a window without
+    // control (#18396). Turned away here, before a replacing launch tears the
+    // bound session down or discards its conversation; the panel says who has
+    // control and offers to take it, after which the same click works.
+    if (isHelpControlHeld(inputs.currentProject.id)) {
+      if (options.isAutoLaunch) this._hasAutoLaunched = false;
+      return;
+    }
 
     // A vacant-only start never displaces a session (#16495, #18140). One bound
     // here since it was asked for — a Retry pressed after another launch took

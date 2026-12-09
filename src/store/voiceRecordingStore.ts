@@ -41,10 +41,12 @@ export interface VoiceRecordingTarget {
   /** Set when this session records a rewrite instruction instead of dictation. */
   rewrite?: VoiceRewriteRequest;
   /**
-   * Canopy's reply box, rather than a pane: `panelId` is the reply's own
-   * dictation id (`canopyReplyVoiceId`), with no project, and names no panel.
+   * An isolated composer, rather than a pane: Canopy's reply box, or the
+   * global assistant's composer. `panelId` is its own dictation id
+   * (`canopyReplyVoiceId`, `globalAssistantVoiceId`), with no project, and
+   * names no panel.
    */
-  surface?: "canopy-reply";
+  surface?: "canopy-reply" | "global-assistant";
   /**
    * The reply's terminal, for main to read context from: only one this view's
    * own project owns, never another project's or another host's.
@@ -938,8 +940,9 @@ export const useVoiceRecordingStore = create<VoiceRecordingState>()(
 
       recordRecentTarget: (target) =>
         set((state) => {
-          // The list recalls panes; a Canopy reply is one only while its row is selected.
-          if (target.surface === "canopy-reply") return state;
+          // The list recalls panes; a Canopy reply is one only while its row is
+          // selected, and the global assistant's composer belongs to no project.
+          if (target.surface !== undefined) return state;
           const entry: RecentDictationTarget = {
             panelId: target.panelId,
             panelTitle: target.panelTitle,

@@ -13,6 +13,8 @@ import {
   MAX_STORED_ASSISTANT_PANE_CREATIONS,
   STORED_ASSISTANT_PANE_CREATION_TTL_MS,
   _resetAssistantPaneCreationsForTests,
+  _setWorktreeIdentityReaderForTests,
+  admitKeptWorktree,
   admitRestoredAssistantPanes,
   assistantPaneCreationLedgerFor,
   assistantPaneCreationObserver,
@@ -22,7 +24,9 @@ import {
   forgetTrashedAssistantPane,
   isKeptAssistantPane,
   keptLocalRelayConversations,
+  keptRemoteRelayConversations,
   noteLocalRelayCall,
+  noteRemoteRelayCall,
   supersedeAssistantPane,
   supersedeByPluginLaunch,
   type StoredAssistantPaneCreation,
@@ -69,6 +73,22 @@ function bindLocalRelay(
   ledger.attachConversation(principal, relayConversationKey("local", conversationId));
   return principalOwnerKey(principal);
 }
+
+function bindRemoteRelay(
+  ledger: ResourceOwnershipLedger,
+  senderId: string,
+  helpSessionId: string,
+  conversationId: string
+) {
+  const principal = relayOwnershipPrincipal(senderId, helpSessionId);
+  ledger.bindPrincipal(`r-${senderId}-${helpSessionId}`, principal);
+  ledger.attachConversation(principal, relayConversationKey(senderId, conversationId));
+  return principalOwnerKey(principal);
+}
+
+/** Two Shells' proven senders, shaped as the host derives them. */
+const SHELL_A = "a".repeat(64);
+const SHELL_B = "b".repeat(64);
 
 const flush = () => Promise.resolve();
 
@@ -165,25 +185,141 @@ describe("assistant pane creations kept across a restart (#16845)", () => {
     expect(second.get(bindHelp(second, "help-b", "conv-1"), "terminal", "t1")).toBeUndefined();
   });
 
-  it("keeps nothing for another machine's relay, a bearer, a caller-named id or an unknown project", async () => {
+  it("keeps nothing for a bare bearer, a worktree or an unknown project", async () => {
     const disk = makeDisk();
     const ledger = startRun(disk);
-    const remote = relayOwnershipPrincipal("abc123", "help-r");
-    ledger.bindPrincipal("r-remote", remote);
-    ledger.attachConversation(remote, relayConversationKey("abc123", "conv-r"));
-    ledger.record(principalOwnerKey(remote), [{ kind: "terminal", id: "remote" }], "proj-1");
     const bare = helpOwnershipPrincipal("help-x");
     ledger.bindPrincipal("s-x", bare);
     ledger.record(principalOwnerKey(bare), [{ kind: "terminal", id: "unbound" }], "proj-1");
     const owner = bindHelp(ledger, "help-a", "conv-1");
-    ledger.record(owner, [{ kind: "terminal", id: "named" }], "proj-1", { callerNamedId: true });
     ledger.record(owner, [{ kind: "terminal", id: "nowhere" }]);
     ledger.record(owner, [{ kind: "worktree", id: "/tmp/wt" }], "proj-1");
+    ledger.record(owner, [{ kind: "terminal", id: "kept" }], "proj-1");
     await flush();
 
+    expect(Object.keys(disk.read())).toEqual(["kept"]);
+  });
+
+  it("keeps another machine's relay creations under the sender its Shell proved (#18314)", async () => {
+    const disk = makeDisk();
+    const first = startRun(disk);
+    first.record(
+      bindRemoteRelay(first, SHELL_A, "help-a", "conv-r"),
+      [{ kind: "terminal", id: "wb0954-u3041" }],
+      "proj-1"
+    );
+    await flush();
+    expect(disk.read()["wb0954-u3041"]).toEqual({
+      scope: "remoteRelay",
+      senderId: SHELL_A,
+      conversationId: "conv-r",
+      projectId: "proj-1",
+      seenAt: T0,
+      lastCallAt: T0,
+    });
+
+    const second = startRun(disk);
+    expect(keptRemoteRelayConversations()).toEqual([
+      { senderId: SHELL_A, conversationId: "conv-r", usedAt: T0 },
+    ]);
+    expect(keptLocalRelayConversations()).toEqual([]);
+    // No lane pointer here names another machine's conversation.
+    admitRestoredAssistantPanes("proj-1", [byRelay("wb0954-u3041")], new Set());
+
+    // Another Shell naming the same conversation, or this machine's own relay, gets nothing.
+    expect(
+      second.get(bindRemoteRelay(second, SHELL_B, "help-x", "conv-r"), "terminal", "wb0954-u3041")
+    ).toBeUndefined();
+    expect(
+      second.get(bindLocalRelay(second, "help-y", "conv-r"), "terminal", "wb0954-u3041")
+    ).toBeUndefined();
+    expect(
+      second.get(bindRemoteRelay(second, SHELL_A, "help-b", "conv-r"), "terminal", "wb0954-u3041")
+    ).toBeDefined();
+  });
+
+  it("holds another machine's conversation for its own day, apart from any other sender's", async () => {
+    const disk = makeDisk();
+    const first = startRun(disk);
+    first.record(
+      bindRemoteRelay(first, SHELL_A, "help-a", "conv-r"),
+      [{ kind: "terminal", id: "a1" }],
+      "proj-1"
+    );
+    first.record(
+      bindRemoteRelay(first, SHELL_B, "help-b", "conv-r"),
+      [{ kind: "terminal", id: "b1" }],
+      "proj-1"
+    );
+    await flush();
+    vi.setSystemTime(T0 + LOCAL_RELAY_CONVERSATION_RETENTION_MS - 60_000);
+    // Only Shell B calls again: its day moves, Shell A's doesn't.
+    noteRemoteRelayCall(SHELL_B, "conv-r");
+    // This machine's own relay under the same conversation id moves neither.
+    noteLocalRelayCall("conv-r");
+    await flush();
+    vi.setSystemTime(T0 + LOCAL_RELAY_CONVERSATION_RETENTION_MS + 60_000);
+
+    const second = startRun(disk);
+    admitRestoredAssistantPanes("proj-1", [byRelay("a1"), byRelay("b1")], new Set());
+    await flush();
+
+    expect(
+      second.get(bindRemoteRelay(second, SHELL_A, "help-c", "conv-r"), "terminal", "a1")
+    ).toBeUndefined();
+    expect(
+      second.get(bindRemoteRelay(second, SHELL_B, "help-d", "conv-r"), "terminal", "b1")
+    ).toBeDefined();
+    expect(Object.keys(disk.read())).toEqual(["b1"]);
+  });
+
+  it("gives back no remote pane another surface launched under the id", async () => {
+    const disk = makeDisk();
+    const first = startRun(disk);
+    first.record(
+      bindRemoteRelay(first, SHELL_A, "help-a", "conv-r"),
+      [{ kind: "terminal", id: "t1" }],
+      "proj-1"
+    );
+    await flush();
+
+    const second = startRun(disk);
+    admitRestoredAssistantPanes("proj-1", [byHelp("t1")], new Set());
+    await flush();
+    expect(
+      second.get(bindRemoteRelay(second, SHELL_A, "help-b", "conv-r"), "terminal", "t1")
+    ).toBeUndefined();
     expect(disk.read()).toEqual({});
-    // A caller-named creation still holds in this run.
-    expect(ledger.get(owner, "terminal", "named")).toBeDefined();
+  });
+
+  it("caps other machines' records apart from this machine's own", async () => {
+    const local = { scope: "help", conversationId: "c", projectId: "p", seenAt: T0 - 10_000 };
+    const remote = {
+      scope: "remoteRelay",
+      senderId: SHELL_A,
+      conversationId: "c",
+      projectId: "p",
+      lastCallAt: T0,
+    };
+    const many: Record<string, unknown> = { mine: local };
+    // Newest first, across two Shells: the cap is all other machines' together, oldest first.
+    for (let i = MAX_STORED_ASSISTANT_PANE_CREATIONS + 4; i >= 0; i--) {
+      many[`r${i}`] = {
+        ...remote,
+        senderId: i % 2 === 0 ? SHELL_A : SHELL_B,
+        seenAt: T0 - (MAX_STORED_ASSISTANT_PANE_CREATIONS + 5 - i),
+      };
+    }
+    const disk = makeDisk(many);
+    startRun(disk);
+    await flush();
+    const kept = Object.keys(disk.read());
+    expect(kept).toContain("mine");
+    const remoteKept = kept.filter((id) => id.startsWith("r"));
+    expect(remoteKept).toHaveLength(MAX_STORED_ASSISTANT_PANE_CREATIONS);
+    expect(remoteKept.sort()).toEqual(
+      Array.from({ length: MAX_STORED_ASSISTANT_PANE_CREATIONS }, (_, i) => `r${i + 5}`).sort()
+    );
   });
 
   it("keeps a bearer's creations once it binds its conversation", async () => {
@@ -396,6 +532,9 @@ describe("assistant pane creations kept across a restart (#16845)", () => {
       expired: { ...valid, seenAt: T0 - STORED_ASSISTANT_PANE_CREATION_TTL_MS - 1 },
       future: { ...valid, seenAt: T0 + 10 * 60_000 },
       relayNoCall: { ...valid, scope: "localRelay" },
+      remoteNoSender: { ...valid, scope: "remoteRelay", lastCallAt: T0 },
+      remoteAsLocal: { ...valid, scope: "remoteRelay", senderId: "local", lastCallAt: T0 },
+      remoteNoCall: { ...valid, scope: "remoteRelay", senderId: SHELL_A },
       notAnObject: "x",
     });
     startRun(disk);
@@ -467,6 +606,35 @@ describe("assistant pane creations kept across a restart (#16845)", () => {
     await flush();
 
     expect(Object.keys(disk.read())).toEqual(["t2"]);
+  });
+
+  it("drops what a conversation let go before the records load, whatever it calls after (#18314)", async () => {
+    const disk = makeDisk();
+    const first = startRun(disk);
+    first.record(
+      bindRemoteRelay(first, SHELL_A, "help-a", "conv-r"),
+      [{ kind: "terminal", id: "a1" }],
+      "proj-1"
+    );
+    first.record(
+      bindRemoteRelay(first, SHELL_B, "help-b", "conv-r"),
+      [{ kind: "terminal", id: "b1" }],
+      "proj-1"
+    );
+    await flush();
+
+    _resetAssistantPaneCreationsForTests();
+    const second = new ResourceOwnershipLedger(assistantPaneCreationObserver);
+    noteRemoteRelayCall(SHELL_A, "conv-r", T0 + 60_000);
+    second.forgetConversation(relayConversationKey(SHELL_A, "conv-r"));
+    noteRemoteRelayCall(SHELL_A, "conv-r", T0 + 120_000);
+    attachAssistantPaneCreationPersistence(disk.persistence);
+    await flush();
+
+    expect(Object.keys(disk.read())).toEqual(["b1"]);
+    expect(keptRemoteRelayConversations()).toEqual([
+      { senderId: SHELL_B, conversationId: "conv-r", usedAt: T0 },
+    ]);
   });
 
   it("lets a pane no one recorded end only what an earlier run kept, and only in its workspace", async () => {
@@ -758,18 +926,297 @@ describe("assistant pane creations kept across a restart (#16845)", () => {
     expect(disk.read().t1.lastCallAt).toBe(T0 + 12 * 60_000);
   });
 
-  it("keeps a caller-named creation off disk after its bearer binds the conversation", async () => {
+  it("keeps a caller-named creation too once its bearer binds the conversation (#18314)", async () => {
     const disk = makeDisk();
     const ledger = startRun(disk);
     const principal = helpOwnershipPrincipal("help-a");
     ledger.bindPrincipal("s-a", principal);
-    ledger.record(principalOwnerKey(principal), [{ kind: "terminal", id: "named" }], "proj-1", {
-      callerNamedId: true,
-    });
-    ledger.record(principalOwnerKey(principal), [{ kind: "terminal", id: "minted" }], "proj-1");
+    ledger.record(principalOwnerKey(principal), [{ kind: "terminal", id: "named" }], "proj-1");
     ledger.attachConversation(principal, helpConversationKey("conv-1"));
     await flush();
 
-    expect(Object.keys(disk.read())).toEqual(["minted"]);
+    expect(disk.read().named).toMatchObject({ scope: "help", conversationId: "conv-1" });
+  });
+});
+
+describe("assistant worktree creations kept across a restart (#18318)", () => {
+  const WT = "/repo-worktrees/feature";
+  /** What sits at each path now, as `readWorktreeIdentity` would read it. */
+  let atPath: Map<string, string | null | Error>;
+
+  function makeWorktreeDisk() {
+    let saved: unknown;
+    let savedWorktrees: unknown;
+    const saveWorktrees = vi.fn((records: unknown) => {
+      savedWorktrees = JSON.parse(JSON.stringify(records));
+    });
+    return {
+      persistence: {
+        load: () => saved,
+        save: (records: unknown) => {
+          saved = JSON.parse(JSON.stringify(records));
+        },
+        loadWorktrees: () => savedWorktrees,
+        saveWorktrees,
+      },
+      saveWorktrees,
+      worktrees: () => (savedWorktrees ?? {}) as Record<string, Record<string, unknown>>,
+    };
+  }
+
+  function startWorktreeRun(disk: ReturnType<typeof makeWorktreeDisk>) {
+    _resetAssistantPaneCreationsForTests();
+    _setWorktreeIdentityReaderForTests(async (worktreeId) => {
+      const found = atPath.get(worktreeId) ?? null;
+      if (found instanceof Error) throw found;
+      return found;
+    });
+    const ledger = new ResourceOwnershipLedger(assistantPaneCreationObserver);
+    attachAssistantPaneCreationPersistence(disk.persistence);
+    attachAssistantPaneCreationLedger(
+      assistantPaneCreationLedgerFor(ledger, new TerminalAdoptionLedger())
+    );
+    return ledger;
+  }
+
+  const settle = async () => {
+    for (let i = 0; i < 6; i++) await Promise.resolve();
+  };
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.setSystemTime(T0);
+    atPath = new Map([[WT, "stamp-1"]]);
+  });
+
+  afterEach(() => {
+    _resetAssistantPaneCreationsForTests();
+    vi.useRealTimers();
+  });
+
+  /** Run one creates the worktree under a help conversation; run two resumes it. */
+  async function createdBeforeRestart(disk = makeWorktreeDisk()) {
+    const first = startWorktreeRun(disk);
+    first.record(bindHelp(first, "help-a", "conv-1"), [{ kind: "worktree", id: WT }], "proj-1");
+    await settle();
+    const second = startWorktreeRun(disk);
+    const owner = bindHelp(second, "help-b", "conv-1");
+    return { disk, second, owner };
+  }
+
+  it("gives the conversation that created a worktree it back after the restart", async () => {
+    const { disk, second, owner } = await createdBeforeRestart();
+    expect(disk.worktrees()[WT]).toEqual({
+      scope: "help",
+      conversationId: "conv-1",
+      projectId: "proj-1",
+      seenAt: T0,
+      identity: "stamp-1",
+    });
+    expect(second.get(owner, "worktree", WT)).toBeUndefined();
+
+    vi.setSystemTime(T0 + 1_000);
+    expect(await admitKeptWorktree(second.conversationHeldBy(owner), WT)).toBe(true);
+
+    expect(second.get(owner, "worktree", WT)).toMatchObject({ id: WT, workspaceId: "proj-1" });
+    await settle();
+    // Given back, its 30 days start again.
+    expect(disk.worktrees()[WT]?.seenAt).toBe(T0 + 1_000);
+    // Released by the delete, it is kept for no later run.
+    second.release(owner, "worktree", WT);
+    await settle();
+    expect(disk.worktrees()).toEqual({});
+  });
+
+  it("gives another conversation nothing, and leaves the record for its own", async () => {
+    const { disk, second, owner } = await createdBeforeRestart();
+    const other = bindHelp(second, "help-c", "conv-2");
+
+    const reads: string[] = [];
+    _setWorktreeIdentityReaderForTests(async (worktreeId) => {
+      reads.push(worktreeId);
+      return "stamp-1";
+    });
+    atPath.set(WT, null);
+    await admitKeptWorktree(second.conversationHeldBy(other), WT);
+    await admitKeptWorktree(undefined, WT);
+
+    expect(second.get(other, "worktree", WT)).toBeUndefined();
+    expect(second.get(owner, "worktree", WT)).toBeUndefined();
+    // Nothing about the path is read, or changed, for another conversation.
+    expect(reads).toEqual([]);
+    expect(disk.worktrees()[WT]).toBeDefined();
+    await admitKeptWorktree(second.conversationHeldBy(owner), WT);
+    expect(second.get(owner, "worktree", WT)).toBeDefined();
+  });
+
+  it("treats a worktree made again at the path, or one gone, as no one's", async () => {
+    for (const now of ["stamp-2", null]) {
+      atPath = new Map([[WT, "stamp-1"]]);
+      const { disk, second, owner } = await createdBeforeRestart();
+      atPath.set(WT, now);
+
+      await admitKeptWorktree(second.conversationHeldBy(owner), WT);
+      await settle();
+
+      expect(second.get(owner, "worktree", WT)).toBeUndefined();
+      expect(disk.worktrees()).toEqual({});
+    }
+  });
+
+  it("keeps the record through a read that can't tell, for the next call", async () => {
+    const { disk, second, owner } = await createdBeforeRestart();
+    atPath.set(WT, new Error("EIO"));
+
+    expect(await admitKeptWorktree(second.conversationHeldBy(owner), WT)).toBe(false);
+    expect(second.get(owner, "worktree", WT)).toBeUndefined();
+    expect(disk.worktrees()[WT]).toBeDefined();
+
+    atPath.set(WT, "stamp-1");
+    expect(await admitKeptWorktree(second.conversationHeldBy(owner), WT)).toBe(true);
+    expect(second.get(owner, "worktree", WT)).toBeDefined();
+
+    // Given back, a read that can't tell still refuses its use, and keeps it.
+    atPath.set(WT, new Error("EIO"));
+    expect(await admitKeptWorktree(second.conversationHeldBy(owner), WT)).toBe(false);
+    expect(second.get(owner, "worktree", WT)).toBeDefined();
+  });
+
+  it("checks a given-back record against the path even once the disk's cap dropped its row", async () => {
+    const { disk, second, owner } = await createdBeforeRestart();
+    await admitKeptWorktree(second.conversationHeldBy(owner), WT);
+    const crowd = bindHelp(second, "help-z", "conv-z");
+    for (let i = 0; i <= MAX_STORED_ASSISTANT_PANE_CREATIONS; i++) {
+      vi.setSystemTime(T0 + 10_000 + i);
+      atPath.set(`/crowd/${i}`, `crowd-${i}`);
+      second.record(crowd, [{ kind: "worktree", id: `/crowd/${i}` }], "proj-1");
+    }
+    await settle();
+    expect(disk.worktrees()[WT]).toBeUndefined();
+
+    atPath.set(WT, "stamp-2");
+    expect(await admitKeptWorktree(second.conversationHeldBy(owner), WT)).toBe(false);
+    expect(second.get(owner, "worktree", WT)).toBeUndefined();
+  });
+
+  it("lets go of this run's record once the worktree at the path is another", async () => {
+    const disk = makeWorktreeDisk();
+    const ledger = startWorktreeRun(disk);
+    const owner = bindHelp(ledger, "help-a", "conv-1");
+    ledger.record(owner, [{ kind: "worktree", id: WT }], "proj-1");
+    await settle();
+    atPath.set(WT, "stamp-2");
+
+    expect(await admitKeptWorktree(ledger.conversationHeldBy(owner), WT)).toBe(false);
+    await settle();
+
+    expect(ledger.get(owner, "worktree", WT)).toBeUndefined();
+    expect(disk.worktrees()).toEqual({});
+  });
+
+  it("keeps nothing for a worktree Daintree didn't stamp, or one replaced before the read", async () => {
+    const disk = makeWorktreeDisk();
+    const ledger = startWorktreeRun(disk);
+    const owner = bindHelp(ledger, "help-a", "conv-1");
+    atPath.set("/unstamped", null);
+    ledger.record(owner, [{ kind: "worktree", id: "/unstamped" }], "proj-1");
+    ledger.record(owner, [{ kind: "worktree", id: WT }], "proj-1");
+    // Recorded again by someone else before the first record's read landed.
+    const bare = helpOwnershipPrincipal("help-x");
+    ledger.bindPrincipal("s-x", bare);
+    ledger.record(principalOwnerKey(bare), [{ kind: "worktree", id: WT }], "proj-1");
+    await settle();
+
+    expect(disk.worktrees()).toEqual({});
+  });
+
+  it("keeps nothing whose conversation ended while its identity was read", async () => {
+    const disk = makeWorktreeDisk();
+    const ledger = startWorktreeRun(disk);
+    let land: (identity: string) => void = () => {};
+    _setWorktreeIdentityReaderForTests(
+      () =>
+        new Promise((resolve) => {
+          land = resolve;
+        })
+    );
+    ledger.record(bindHelp(ledger, "help-a", "conv-1"), [{ kind: "worktree", id: WT }], "proj-1");
+    ledger.forgetConversation(helpConversationKey("conv-1"));
+    land("stamp-1");
+    await settle();
+
+    expect(disk.worktrees()).toEqual({});
+  });
+
+  it("ends with the conversation, and survives the quit's teardown", async () => {
+    const disk = makeWorktreeDisk();
+    const ledger = startWorktreeRun(disk);
+    const owner = bindHelp(ledger, "help-a", "conv-1");
+    ledger.record(owner, [{ kind: "worktree", id: WT }], "proj-1");
+    await settle();
+
+    beginAssistantPaneCreationQuit();
+    ledger.revokePrincipal(helpOwnershipPrincipal("help-a"));
+    ledger.forgetConversation(helpConversationKey("conv-1"));
+    await settle();
+    expect(disk.worktrees()[WT]).toBeDefined();
+
+    const second = startWorktreeRun(disk);
+    second.forgetConversation(helpConversationKey("conv-1"));
+    await settle();
+    expect(disk.worktrees()).toEqual({});
+  });
+
+  it("keeps a remote caller's worktree under the sender its Shell proved, for its day", async () => {
+    const disk = makeWorktreeDisk();
+    const first = startWorktreeRun(disk);
+    first.record(
+      bindRemoteRelay(first, SHELL_A, "help-a", "conv-r"),
+      [{ kind: "worktree", id: WT }],
+      "proj-1"
+    );
+    await settle();
+    expect(disk.worktrees()[WT]).toMatchObject({
+      scope: "remoteRelay",
+      senderId: SHELL_A,
+      lastCallAt: T0,
+    });
+
+    const second = startWorktreeRun(disk);
+    // A worktree alone keeps the conversation held by the relay.
+    expect(keptRemoteRelayConversations()).toEqual([
+      { senderId: SHELL_A, conversationId: "conv-r", usedAt: T0 },
+    ]);
+    const otherShell = bindRemoteRelay(second, SHELL_B, "help-b", "conv-r");
+    await admitKeptWorktree(second.conversationHeldBy(otherShell), WT);
+    expect(second.get(otherShell, "worktree", WT)).toBeUndefined();
+    const owner = bindRemoteRelay(second, SHELL_A, "help-c", "conv-r");
+    await admitKeptWorktree(second.conversationHeldBy(owner), WT);
+    expect(second.get(owner, "worktree", WT)).toBeDefined();
+
+    // A day without a call ends it at the next load.
+    vi.setSystemTime(T0 + LOCAL_RELAY_CONVERSATION_RETENTION_MS + 60_000);
+    const third = startWorktreeRun(disk);
+    await admitKeptWorktree(
+      third.conversationHeldBy(bindRemoteRelay(third, SHELL_A, "help-d", "conv-r")),
+      WT
+    );
+    expect(keptRemoteRelayConversations()).toEqual([]);
+    await settle();
+    expect(disk.worktrees()).toEqual({});
+  });
+
+  it("drops a record whose conversation ended before the records loaded", async () => {
+    const disk = makeWorktreeDisk();
+    const first = startWorktreeRun(disk);
+    first.record(bindHelp(first, "help-a", "conv-1"), [{ kind: "worktree", id: WT }], "proj-1");
+    await settle();
+
+    _resetAssistantPaneCreationsForTests();
+    assistantPaneCreationObserver.dropped(helpConversationKey("conv-1"));
+    attachAssistantPaneCreationPersistence(disk.persistence);
+    await settle();
+
+    expect(disk.worktrees()).toEqual({});
   });
 });

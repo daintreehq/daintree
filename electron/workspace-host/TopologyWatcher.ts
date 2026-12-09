@@ -1,19 +1,11 @@
-import {
-  closeSync,
-  existsSync,
-  fstatSync,
-  openSync,
-  realpathSync,
-  statSync,
-  watch as fsWatch,
-  type FSWatcher,
-} from "fs";
+import { closeSync, existsSync, fstatSync, openSync, realpathSync, statSync } from "fs";
 import { basename, dirname, isAbsolute, relative, resolve as pathResolve, sep } from "path";
 import PQueue from "p-queue";
 import { MutableDisposable } from "../utils/lifecycle.js";
 import { withTimeout } from "../utils/withTimeout.js";
 import { getGitCommonDir } from "../utils/gitUtils.js";
 import { subscribeParcelWatcher } from "../utils/parcelWatcherBackend.js";
+import { watchDirectory, type DirectoryWatchLease } from "../utils/directoryWatch.js";
 import type { WorkspaceHostEvent } from "../../shared/types/workspace-host.js";
 import type { WorktreeMonitor } from "./WorktreeMonitor.js";
 
@@ -98,7 +90,7 @@ export class TopologyWatcher {
   // Watch the stable common git dir across deletion and recreation of
   // `.git/worktrees/`. A watcher rooted in that metadata dir can go silent
   // when the last linked worktree is removed, especially on Windows.
-  private metadataSentinel: FSWatcher | null = null;
+  private metadataSentinel: DirectoryWatchLease | null = null;
   private metadataRootIdentity: string | null = null;
   // Linux hands a freed inode straight back out, so a root removed and
   // recreated between two sentinel callbacks can carry the old dev:ino. An
@@ -370,40 +362,43 @@ export class TopologyWatcher {
     if (this.metadataSentinel) return;
     const commonDir = dirname(metadataDir);
     try {
-      const sentinel = fsWatch(commonDir, { persistent: false }, (_eventType, name) => {
-        // Only the `worktrees` entry matters — the common dir churns
-        // constantly (index, HEAD, refs). A null name can't be classified,
-        // so fall through to the existence check.
-        if (name && name.toString().replaceAll("\\", "/") !== "worktrees") return;
-        if (this.metadataSentinel !== sentinel) return;
-        if (!this.enabled || !this.host.pollingEnabled) return;
-        const currentIdentity = this.rootIdentity(metadataDir);
-        // fs.watch on the parent can also report child metadata churn as a
-        // `worktrees` rename. Keep the subscription when its root inode is
-        // unchanged; only a removed or replaced root invalidates it.
-        const replaced = currentIdentity !== this.metadataRootIdentity;
-        if (this.subscription.value && !replaced) return;
-        if (this.subscription.value || replaced) {
-          // Bumping the generation also discards a subscribe still in flight
-          // for the old root, so it can't land after its pin is released.
-          this.generation++;
-          this.subscription.value = undefined;
-          this.releaseMetadataRoot();
-        }
-        this.metadataRootIdentity = currentIdentity;
-        if (currentIdentity === null) {
+      const sentinel: DirectoryWatchLease = watchDirectory(
+        commonDir,
+        (_eventType, name) => {
+          // Only the `worktrees` entry matters — the common dir churns
+          // constantly (index, HEAD, refs). A null name can't be classified,
+          // so fall through to the existence check.
+          if (name && name.toString().replaceAll("\\", "/") !== "worktrees") return;
+          if (this.metadataSentinel !== sentinel) return;
+          if (!this.enabled || !this.host.pollingEnabled) return;
+          const currentIdentity = this.rootIdentity(metadataDir);
+          // fs.watch on the parent can also report child metadata churn as a
+          // `worktrees` rename. Keep the subscription when its root inode is
+          // unchanged; only a removed or replaced root invalidates it.
+          const replaced = currentIdentity !== this.metadataRootIdentity;
+          if (this.subscription.value && !replaced) return;
+          if (this.subscription.value || replaced) {
+            // Bumping the generation also discards a subscribe still in flight
+            // for the old root, so it can't land after its pin is released.
+            this.generation++;
+            this.subscription.value = undefined;
+            this.releaseMetadataRoot();
+          }
+          this.metadataRootIdentity = currentIdentity;
+          if (currentIdentity === null) {
+            this.scheduleReconcile();
+            return;
+          }
+          this.reconcileAfterArm = true;
+          void this.startWatcher();
           this.scheduleReconcile();
-          return;
+        },
+        () => {
+          if (this.metadataSentinel === sentinel) {
+            this.disarmMetadataSentinel();
+          }
         }
-        this.reconcileAfterArm = true;
-        void this.startWatcher();
-        this.scheduleReconcile();
-      });
-      sentinel.on("error", () => {
-        if (this.metadataSentinel === sentinel) {
-          this.disarmMetadataSentinel();
-        }
-      });
+      );
       this.metadataSentinel = sentinel;
     } catch {
       // fs.watch unavailable — the periodic safety reconcile still discovers
@@ -415,11 +410,7 @@ export class TopologyWatcher {
     if (!this.metadataSentinel) return;
     const sentinel = this.metadataSentinel;
     this.metadataSentinel = null;
-    try {
-      sentinel.close();
-    } catch {
-      // Stale handle on Windows — ignore.
-    }
+    sentinel.close();
   }
 
   /**

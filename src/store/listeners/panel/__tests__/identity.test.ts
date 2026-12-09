@@ -90,6 +90,7 @@ import {
   setPluginAgentRegistry,
 } from "@shared/config/pluginAgentRegistry";
 import { notify } from "@/lib/notify";
+import { observedTitleChangedSince, observedTitleEventMark } from "@/store/observedTitleEvents";
 
 function makePayload(overrides: Partial<AgentStateChangePayload> = {}): AgentStateChangePayload {
   return {
@@ -793,6 +794,29 @@ describe("identity listener — plugin agent in a plain terminal (#16469)", () =
     expect(pane()).toMatchObject({ agentState: "exited", title: "Terminal" });
     expect(pane().detectedAgentId).toBeUndefined();
     expect(pane().runtimeIdentity).toBeUndefined();
+    d.dispose();
+  });
+});
+
+describe("identity listener — a new process's label (#18369)", () => {
+  function detect(agentType: string): void {
+    for (const cb of onAgentDetectedHandlers) {
+      cb({ terminalId: "term-1", agentType, processName: agentType, timestamp: nextTimestamp() });
+    }
+  }
+
+  it("counts a new process as a title event, so a host record read before it can't restore the last run's label", () => {
+    setupPanel({ detectedAgentId: "claude", detectedProcessId: "claude" });
+    const d = setupIdentityListeners();
+
+    const beforeSame = observedTitleEventMark();
+    detect("claude");
+    expect(observedTitleChangedSince("term-1", beforeSame)).toBe(false);
+
+    const beforeNew = observedTitleEventMark();
+    detect("codex");
+    expect(observedTitleChangedSince("term-1", beforeNew)).toBe(true);
+
     d.dispose();
   });
 });

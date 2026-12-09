@@ -2,6 +2,7 @@ import { useEffect } from "react";
 import { useHelpPanelStore, selectSlot } from "@/store/helpPanelStore";
 import { useHelpSessionController } from "@/controllers/helpSessionControllerRegistry";
 import type { HelpProjectRef } from "@/controllers/HelpSessionController";
+import { useHelpControlHold } from "./useHelpControlHold";
 
 interface HelpSessionLaneRuntimeProps {
   slot: number;
@@ -46,6 +47,7 @@ export function HelpSessionLaneRuntime({
 }: HelpSessionLaneRuntimeProps) {
   const controller = useHelpSessionController(slot);
   const terminalId = useHelpPanelStore((s) => selectSlot(s, slot).terminalId);
+  const controlHeld = useHelpControlHold(currentProject?.id) !== null;
 
   useEffect(() => {
     controller.start();
@@ -66,6 +68,7 @@ export function HelpSessionLaneRuntime({
       supportedInstalledAgentIds,
       autoLaunchEnabled,
       visibilityEpoch,
+      controlHeld,
     });
   }, [
     controller,
@@ -78,6 +81,7 @@ export function HelpSessionLaneRuntime({
     supportedInstalledAgentIds,
     autoLaunchEnabled,
     visibilityEpoch,
+    controlHeld,
   ]);
 
   return null;

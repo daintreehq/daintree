@@ -534,14 +534,37 @@ export function unregisterProjectView(webContentsId: number): void {
  * every ProjectViewManager instance, so the set spans all windows.
  */
 export function registerCachedViewWebContents(webContents: WebContents): void {
+  if (cachedViewWebContents.has(webContents.id)) return;
   cachedViewWebContents.add(webContents.id);
+  notifyCachedViewMarksChanged();
 }
 
 /**
  * Clear the cached mark — call on reactivation. Idempotent.
  */
 export function unregisterCachedViewWebContents(webContentsId: number): void {
-  cachedViewWebContents.delete(webContentsId);
+  if (!cachedViewWebContents.delete(webContentsId)) return;
+  notifyCachedViewMarksChanged();
+}
+
+const cachedViewMarkListeners = new Set<() => void>();
+
+/**
+ * Call `listener` synchronously whenever a view is marked cached or
+ * reactivated, so a consumer hears of a reactivation before anything the
+ * activation sends afterwards. A view that goes away with its mark is reported
+ * through {@link onRendererScopeChanged} instead. Returns the disposer.
+ */
+export function onCachedViewMarksChanged(listener: () => void): () => void {
+  const registered = (): void => listener();
+  cachedViewMarkListeners.add(registered);
+  return () => {
+    cachedViewMarkListeners.delete(registered);
+  };
+}
+
+function notifyCachedViewMarksChanged(): void {
+  for (const listener of [...cachedViewMarkListeners]) listener();
 }
 
 /**

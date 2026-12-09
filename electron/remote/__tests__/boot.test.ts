@@ -573,6 +573,12 @@ vi.mock("../assistant/hostSenders.js", () => ({
 vi.mock("../assistant/hostMcpRelay.js", () => ({
   installHostMcpRelay: vi.fn(() => ({ dispose: vi.fn() })),
 }));
+vi.mock("../assistant/hostWorkerOffers.js", () => ({
+  HostWorkerOffers: vi.fn(function HostWorkerOffers() {
+    return { refresh: vi.fn(), dispose: vi.fn() };
+  }),
+  workerOfferDriverOf: vi.fn(() => ({ kind: "vacant" })),
+}));
 const pluginControl = vi.hoisted(() => {
   const uninstallClient = vi.fn();
   const uninstallHost = vi.fn();

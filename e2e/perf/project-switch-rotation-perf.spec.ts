@@ -5,14 +5,30 @@ import {
   copyFileSync,
   existsSync,
   mkdirSync,
+  mkdtempSync,
   readFileSync,
   realpathSync,
   writeFileSync,
 } from "node:fs";
+import { tmpdir } from "node:os";
 import path from "node:path";
 import { launchApp, closeApp, getActiveAppWindow, type AppContext } from "../helpers/launch";
 import { openAndOnboardProject } from "../helpers/project";
-import { addAndSwitchToProject } from "../helpers/workflows";
+import { addAndSwitchToProject, spawnTerminalAndVerify } from "../helpers/workflows";
+import { createFixtureRepo, type FixtureRepo } from "../helpers/fixtures";
+import { RevealFixture, switchToProject, waitForFrozen } from "../helpers/revealOracle";
+import {
+  median,
+  numberedRows,
+  paneScreenScript,
+  quantile,
+  rowsPayload,
+  SKIP_REVEAL_PROBE_DISPOSE_SCRIPT,
+  SKIP_REVEAL_PROBE_READ_SCRIPT,
+  skipRevealProbeInstallScript,
+  type SkipRevealPaneExpectation,
+  type SkipRevealProbeState,
+} from "../helpers/skipRevealProbe";
 import {
   createSwitchFixture,
   seedProjectWorkload,
@@ -43,6 +59,15 @@ import {
   type SampleTimings,
   type SwitchTraceStep,
 } from "../helpers/switchRotation";
+import {
+  evaluateInProjectView,
+  getAttachedProjectId,
+  isProbeFocused,
+  pageForProject,
+  probeInstallScript,
+  waitForAttached,
+  waitForProbeDone,
+} from "../helpers/projectSwitchProbe";
 
 // Real-UI project-switch rotation benchmark. Every isolated sample drives the
 // shortcut, palette or toolbar the user would, waits for the target view to
@@ -64,6 +89,11 @@ const SEED = Number(process.env.PERF_SWITCH_SEED ?? 1);
 const EXTRA_STRATA = Number(process.env.PERF_SWITCH_EXTRA_STRATA ?? 5);
 const RAPID_BURSTS = Number(process.env.PERF_SWITCH_RAPID_BURSTS ?? 3);
 const INCLUDE_MARKS = process.env.PERF_SWITCH_INCLUDE_MARKS === "1";
+// The build to launch: the checkout this spec runs from unless named, so one
+// harness can drive two builds (a branch and its base) interleaved.
+const APP_ROOT = process.env.PERF_SWITCH_APP_ROOT
+  ? path.resolve(process.env.PERF_SWITCH_APP_ROOT)
+  : undefined;
 const PROJECT_COUNT = 5;
 const WORKTREES_PER_PROJECT = 3;
 const AGENTS_PER_PROJECT = 3;
@@ -131,9 +161,10 @@ function countLogMatches(logPath: string, sinceMs: number, needle: RegExp): numb
   return count;
 }
 
-function gitHead(): string {
+function gitHead(dir: string = APP_ROOT ?? process.cwd()): string {
   try {
     return execSync("git rev-parse HEAD", {
+      cwd: dir,
       encoding: "utf8",
       stdio: ["ignore", "pipe", "ignore"],
     }).trim();
@@ -142,124 +173,7 @@ function gitHead(): string {
   }
 }
 
-// ── Main-process view access ─────────────────────────────
-
-async function getAttachedProjectId(): Promise<string | null> {
-  return ctx.app.evaluate(async ({ BrowserWindow }) => {
-    const win = BrowserWindow.getAllWindows()[0];
-    if (!win || win.isDestroyed()) return null;
-    const views = (win.contentView?.children ?? []) as Electron.WebContentsView[];
-    for (let i = views.length - 1; i >= 0; i--) {
-      const wc = views[i]?.webContents;
-      if (!wc || wc.isDestroyed()) continue;
-      const id = await wc
-        .executeJavaScript("window.__DAINTREE_INITIAL_PROJECT__?.id ?? null", true)
-        .catch(() => null);
-      if (typeof id === "string" && id.length > 0) return id;
-    }
-    return null;
-  });
-}
-
-interface ViewEval<T> {
-  found: boolean;
-  value: T | null;
-  error?: string;
-}
-
-/** Run a script inside the (possibly hidden, cached) view for a project. */
-async function evaluateInProjectView<T>(projectId: string, script: string): Promise<ViewEval<T>> {
-  return ctx.app.evaluate(
-    async ({ BrowserWindow }, { projectId, script }) => {
-      const g = globalThis as Record<string, unknown>;
-      const pvm = (g.__daintreeGetPvm as (() => any) | undefined)?.();
-      const candidates: Electron.WebContents[] = [];
-      for (const entry of pvm?.getAllViews?.() ?? []) {
-        const wc = entry?.view?.webContents as Electron.WebContents | undefined;
-        if (wc && !wc.isDestroyed()) candidates.push(wc);
-      }
-      if (candidates.length === 0) {
-        const win = BrowserWindow.getAllWindows()[0];
-        for (const view of (win?.contentView?.children ?? []) as Electron.WebContentsView[]) {
-          const wc = view?.webContents;
-          if (wc && !wc.isDestroyed()) candidates.push(wc);
-        }
-      }
-      for (const wc of candidates) {
-        const id = await wc
-          .executeJavaScript("window.__DAINTREE_INITIAL_PROJECT__?.id ?? null", true)
-          .catch(() => null);
-        if (id !== projectId) continue;
-        try {
-          const value = await Promise.race([
-            wc.executeJavaScript(script, true),
-            new Promise((_, reject) =>
-              setTimeout(() => reject(new Error("view eval timeout")), 10_000)
-            ),
-          ]);
-          return { found: true, value: value as any };
-        } catch (error) {
-          return { found: true, value: null, error: String(error) };
-        }
-      }
-      return { found: false, value: null };
-    },
-    { projectId, script }
-  );
-}
-
-// ── Nonce probe (runs inside the target view) ────────────
-
-function probeInstallScript(panelId: string, nonce: string): string {
-  return `(() => {
-    const w = window;
-    const getTerm = w.__daintreeGetTerminalForE2E;
-    const term = typeof getTerm === "function" ? getTerm(${JSON.stringify(panelId)}) : null;
-    if (!term) return { armed: false, reason: "no-terminal" };
-    if (w.__switchProbe && typeof w.__switchProbe.dispose === "function") w.__switchProbe.dispose();
-    const nonce = ${JSON.stringify(nonce)};
-    const panelId = ${JSON.stringify(panelId)};
-    const state = { nonce, panelId, hits: 0, done: false, paintedAt: null, frameAt: null, dispose: null, renders: 0, lastScan: null };
-    const scan = () => {
-      // The echo lands on the cursor row, which on a tall, fresh pane is row 0,
-      // so scan the whole viewport rather than the buffer tail.
-      const buf = term.buffer.active;
-      const start = buf.baseY;
-      const end = Math.min(buf.length, start + term.rows);
-      let hits = 0;
-      for (let i = Math.max(0, start); i < end; i++) {
-        const line = buf.getLine(i);
-        if (line && line.translateToString(true).includes(nonce)) hits++;
-      }
-      return hits;
-    };
-    const sub = term.onRender(() => {
-      state.renders += 1;
-      if (state.done) return;
-      const hits = scan();
-      state.lastScan = hits;
-      if (hits === 0) return;
-      state.hits = hits;
-      state.done = true;
-      state.paintedAt = performance.now();
-      if (typeof w.__daintreeMarkPerf === "function") {
-        w.__daintreeMarkPerf("project_switch.nonce_painted", { nonce, panelId });
-      }
-      requestAnimationFrame(() => {
-        state.frameAt = performance.now();
-        if (typeof w.__daintreeMarkPerf === "function") {
-          w.__daintreeMarkPerf("project_switch.nonce_frame", { nonce, panelId });
-        }
-      });
-    });
-    state.dispose = () => sub.dispose();
-    w.__switchProbe = state;
-    return { armed: true };
-  })()`;
-}
-
-const PROBE_READ_SCRIPT =
-  "window.__switchProbe ? { done: window.__switchProbe.done, hits: window.__switchProbe.hits, nonce: window.__switchProbe.nonce, markHook: typeof window.__daintreeMarkPerf, renders: window.__switchProbe.renders, lastScan: window.__switchProbe.lastScan } : null";
+// ── Nonce leak check (runs inside each view) ─────────────
 
 /** Count buffer lines containing each nonce across the given panels, whole scrollback. */
 function nonceCountScript(panelIds: string[], nonces: string[]): string {
@@ -557,85 +471,6 @@ async function driveSwitch(
   return { pressedAt: fallbackAt, fallback: true };
 }
 
-async function waitForAttached(targetProjectId: string, timeoutMs: number): Promise<boolean> {
-  const deadline = Date.now() + timeoutMs;
-  while (Date.now() < deadline) {
-    if ((await getAttachedProjectId()) === targetProjectId) return true;
-    await sleep(10);
-  }
-  return false;
-}
-
-async function pageForProject(projectId: string): Promise<Page> {
-  for (let attempt = 0; attempt < 5; attempt++) {
-    const page = await getActiveAppWindow(ctx.app, 60_000, { requireProject: true });
-    const id = await page
-      .evaluate(() => (window as any).__DAINTREE_INITIAL_PROJECT__?.id ?? null)
-      .catch(() => null);
-    if (id === projectId) return page;
-    await sleep(100);
-  }
-  throw new Error(`active page never resolved to project ${projectId}`);
-}
-
-async function isProbeFocused(page: Page, probePanelId: string): Promise<boolean> {
-  return page
-    .evaluate((id) => {
-      const el = document.activeElement;
-      return Boolean(
-        el &&
-        el.classList.contains("xterm-helper-textarea") &&
-        el.closest(`[data-panel-id="${id}"]`) !== null
-      );
-    }, probePanelId)
-    .catch(() => false);
-}
-
-let warnedMissingMarkHook = false;
-
-async function waitForProbeDone(page: Page, timeoutMs: number): Promise<boolean> {
-  const deadline = Date.now() + timeoutMs;
-  while (Date.now() < deadline) {
-    const probe = (await page.evaluate(PROBE_READ_SCRIPT).catch(() => null)) as {
-      done: boolean;
-      markHook?: string;
-    } | null;
-    if (probe && probe.markHook !== "function" && !warnedMissingMarkHook) {
-      warnedMissingMarkHook = true;
-      console.log(`[rotation] probe has no __daintreeMarkPerf (typeof=${probe.markHook})`);
-    }
-    if (probe?.done) return true;
-    await sleep(25);
-  }
-  const diag = await page
-    .evaluate(() => {
-      const w = window as any;
-      const probe = w.__switchProbe;
-      const term = probe ? w.__daintreeGetTerminalForE2E?.(probe.panelId) : null;
-      const buf = term?.buffer?.active;
-      const tail: string[] = [];
-      if (buf) {
-        for (let i = Math.max(0, buf.length - 4); i < buf.length; i++) {
-          tail.push(buf.getLine(i)?.translateToString(true) ?? "");
-        }
-      }
-      return {
-        probe: probe
-          ? { done: probe.done, renders: probe.renders, lastScan: probe.lastScan }
-          : null,
-        bufLength: buf?.length ?? null,
-        baseY: buf?.baseY ?? null,
-        cursorY: buf?.cursorY ?? null,
-        rows: term?.rows ?? null,
-        tail,
-        activeElement: document.activeElement?.className?.toString().slice(0, 60) ?? null,
-      };
-    })
-    .catch((e) => ({ evaluateError: String(e) }));
-  console.log(`[rotation] probe not done: ${JSON.stringify(diag)}`);
-  return false;
-}
-
 interface SettleResult {
   settled: boolean;
   backstop: boolean;
@@ -694,7 +529,7 @@ perfDescribe("Resilience: project-switch rotation (real UI, nonce-to-paint)", ()
     // Real GPU + WebGL terminals: the default E2E launch disables both, which
     // renders a 6K window in software at a few frames per second and makes
     // every frame-paced interval here an artefact rather than a measurement.
-    ctx = await launchApp({ env: fixture.launchEnv, enableWebgl: true });
+    ctx = await launchApp({ env: fixture.launchEnv, enableWebgl: true, appRoot: APP_ROOT });
   });
 
   test.afterAll(async () => {
@@ -758,10 +593,10 @@ perfDescribe("Resilience: project-switch rotation (real UI, nonce-to-paint)", ()
     // Unmeasured warm-all rotation, visiting in reverse so the MRU stack ends
     // up in fixture order: head = project 0.
     for (const id of [...projectIds].reverse()) {
-      if ((await getAttachedProjectId()) === id) continue;
+      if ((await getAttachedProjectId(ctx.app)) === id) continue;
       const page = await getActiveAppWindow(ctx.app, 60_000, { requireProject: true });
       await dispatchOn(page, "project.switch", { projectId: id });
-      expect(await waitForAttached(id, 60_000), `warm-all switch to ${id}`).toBe(true);
+      expect(await waitForAttached(ctx.app, id, 60_000), `warm-all switch to ${id}`).toBe(true);
       await sleep(1_000);
     }
     await sleep(2_000);
@@ -796,13 +631,14 @@ perfDescribe("Resilience: project-switch rotation (real UI, nonce-to-paint)", ()
 
       let probeArmedAfterSwitch = false;
       const preArm = await evaluateInProjectView<{ armed: boolean }>(
+        ctx.app,
         step.targetProjectId,
         probeScript
       );
       if (!preArm.found || !preArm.value?.armed) probeArmedAfterSwitch = true;
 
       const recordsBefore = readMarks().length;
-      const currentPage = await pageForProject(step.fromProjectId);
+      const currentPage = await pageForProject(ctx.app, step.fromProjectId);
       console.log(
         `[rotation] step #${step.index} d${step.depth} ${step.entryPoint} ${states.get(step.fromProjectId)?.fixtureName} -> ${target.fixtureName} (${step.expectedCache})`
       );
@@ -814,9 +650,9 @@ perfDescribe("Resilience: project-switch rotation (real UI, nonce-to-paint)", ()
         recordsBefore
       );
 
-      const attached = await waitForAttached(step.targetProjectId, 20_000);
+      const attached = await waitForAttached(ctx.app, step.targetProjectId, 20_000);
       if (!attached) attachedMismatches++;
-      const targetPage = await pageForProject(step.targetProjectId);
+      const targetPage = await pageForProject(ctx.app, step.targetProjectId);
 
       if (probeArmedAfterSwitch) {
         await expect
@@ -1000,7 +836,7 @@ perfDescribe("Resilience: project-switch rotation (real UI, nonce-to-paint)", ()
         mruStack.unshift(target);
         finalTarget = target;
       }
-      const attachedMatchedTarget = await waitForAttached(finalTarget, 60_000);
+      const attachedMatchedTarget = await waitForAttached(ctx.app, finalTarget, 60_000);
       // Every switch the burst produced, in arrival order; settle on the last.
       let mainReceiveds = readMarks()
         .slice(recordsBefore)
@@ -1053,6 +889,7 @@ perfDescribe("Resilience: project-switch rotation (real UI, nonce-to-paint)", ()
     for (const state of states.values()) {
       const panelIds = [state.workload.probePanelId, ...state.workload.agentPanelIds];
       const result = await evaluateInProjectView<NonceCount>(
+        ctx.app,
         state.info.id,
         nonceCountScript(panelIds, nonces)
       );
@@ -1225,3 +1062,629 @@ perfDescribe("Resilience: project-switch rotation (real UI, nonce-to-paint)", ()
     ).not.toBeNaN();
   });
 });
+
+// ── Skipped-terminal reveal (#18363) ─────────────────────
+//
+// The rotation above never reaches the hidden-view skip: agents' output is
+// never skipped and nothing freezes a cached view without the Efficiency
+// profile. This arm builds the workload #18363 measures: a project whose four
+// plain terminals hold full history (2,000 lines, the most a plain shell's host
+// mirror keeps, `PLAIN_SHELL_SCROLLBACK_MAX`) and miss output while their view
+// is frozen, then return through the real MRU shortcut. Each warm sample arms
+// an in-view probe before the switch, so it times the first render that shows
+// every pane's current screen and the first that shows a nonce typed as soon as
+// the pane holds focus. Samples where nothing was missed and forced-cold
+// samples run in the same launch as the guards. Latency is reported, never
+// gated; only apparatus and end-state correctness (the #18361 oracle) are.
+//   RUN_PERF_SWITCH_SKIP_REVEAL=1 [PERF_SWITCH_APP_ROOT=<checkout>] \
+//     npx playwright test --config=playwright.perf.config.ts \
+//     e2e/perf/project-switch-rotation-perf.spec.ts
+const SKIP_PANES = 4;
+const SKIP_HISTORY_ROWS = Number(process.env.PERF_SKIP_REVEAL_HISTORY_ROWS ?? 2_100);
+const SKIP_MISSED_ROWS = Number(process.env.PERF_SKIP_REVEAL_MISSED_ROWS ?? 200);
+const SKIP_SAMPLES = Number(process.env.PERF_SKIP_REVEAL_SAMPLES ?? 10);
+const SKIP_UNSKIPPED_SAMPLES = Number(process.env.PERF_SKIP_REVEAL_UNSKIPPED_SAMPLES ?? 5);
+const SKIP_COLD_SAMPLES = Number(process.env.PERF_SKIP_REVEAL_COLD_SAMPLES ?? 3);
+const SKIP_LABEL = process.env.PERF_SKIP_REVEAL_LABEL ?? "skip-reveal";
+const SKIP_OUTPUT_PATH =
+  process.env.PERF_SKIP_REVEAL_OUT ??
+  path.join(
+    process.cwd(),
+    ".tmp",
+    "perf-results",
+    "project-switch-skip-reveal",
+    `${SKIP_LABEL}.json`
+  );
+// Past the 3 s reveal-repaint backstop, so no sample's tail runs into the next.
+const SKIP_SETTLE_MS = 4_000;
+// The window sets the panes' width, so the history payload's size: the
+// renderer replays a payload over 262,144 characters in frame-budgeted chunks
+// (`INCREMENTAL_RESTORE_CONFIG`) and a smaller one in a single write.
+const [SKIP_WINDOW_WIDTH, SKIP_WINDOW_HEIGHT] = (process.env.PERF_SKIP_REVEAL_WINDOW ?? "1600x1000")
+  .split("x")
+  .map(Number) as [number, number];
+// A smaller font widens the panes the same way where the display caps the window.
+const SKIP_FONT_SIZE = process.env.PERF_SKIP_REVEAL_FONT_SIZE
+  ? Number(process.env.PERF_SKIP_REVEAL_FONT_SIZE)
+  : null;
+
+type SkipRevealKind = "warmup" | "skipped" | "unskipped" | "cold";
+
+interface SkipRevealSample {
+  index: number;
+  kind: SkipRevealKind;
+  switchId: string | null;
+  cacheState: string | null;
+  fallback: boolean;
+  focusRescued: boolean;
+  probeArmedLate: boolean;
+  /**
+   * Skipped samples, per pane: the hidden write never reached the renderer, a
+   * fresh skip notice arrived and the pane owed a repaint before the switch.
+   * Samples that missed nothing: a notice or an owed repaint showed up anyway.
+   */
+  skipConfirmed: boolean[];
+  /** Times the nonce reached the focused fixture's stdin: exactly once. */
+  nonceInputs: number;
+  correctAtArm: boolean[];
+  wrongAfterCorrect: number;
+  flashes: Array<{ pane: number; atMs: number } & Record<string, unknown>>;
+  /** Renders before a pane's first correct one that showed neither its stale screen nor the expected one. */
+  intermediateFrames: number;
+  intermediates: Array<{ pane: number; atMs: number } & Record<string, unknown>>;
+  rendersBeforeCorrect: number[];
+  oracleDiffs: number[];
+  oracleContext: string | null;
+  endScreenCorrect: boolean;
+  intentToRevealedMs: number;
+  /** Reveal-relative paint times are 0 when the pane was already painted right at reveal. */
+  revealedToFocusedCorrectMs: number;
+  revealedToAllCorrectMs: number;
+  /** Signed: negative when the repaint painted before the bridge came down. */
+  revealedToAllCorrectSignedMs: number;
+  intentToAllCorrectMs: number;
+  revealedToNonceMs: number;
+  intentToNonceMs: number;
+  /** Per pane, intent to its first correct paint. */
+  paneCorrectMs: number[];
+}
+
+const skipRevealDescribe = process.env.RUN_PERF_SWITCH_SKIP_REVEAL
+  ? test.describe.serial
+  : test.describe.skip;
+
+/**
+ * Wall-clock time main marked a switch revealed, from the raw NDJSON:
+ * `parseNdjson` keeps only numeric timestamps and main writes ISO strings.
+ * Waits out the writer's flush.
+ */
+async function revealedWallClock(metricsPath: string, switchId: string): Promise<number> {
+  const deadline = Date.now() + 5_000;
+  while (Date.now() < deadline) {
+    const text = existsSync(metricsPath) ? readFileSync(metricsPath, "utf8") : "";
+    for (const line of text.split("\n")) {
+      if (!line.includes(switchId) || !line.includes(SWITCH_MARK.REVEALED)) continue;
+      try {
+        const record = JSON.parse(line) as { mark?: string; timestamp?: string; meta?: any };
+        if (record.mark === SWITCH_MARK.REVEALED && record.meta?.switchId === switchId) {
+          return Date.parse(String(record.timestamp));
+        }
+      } catch {
+        // A line the app is still writing.
+      }
+    }
+    await sleep(100);
+  }
+  return NaN;
+}
+
+skipRevealDescribe("Resilience: skipped-terminal reveal (screen first vs full history)", () => {
+  let skipCtx: AppContext;
+  let subjectRepo: FixtureRepo;
+  let otherRepo: FixtureRepo;
+  let metricsDir: string;
+  let metricsPath: string;
+
+  test.beforeAll(async () => {
+    if (process.platform === "win32") {
+      const reason = "ConPTY re-renders the fixture's output";
+      test.info().annotations.push({ type: "platform-skip", description: reason });
+      test.skip(true, reason);
+    }
+    subjectRepo = createFixtureRepo({ name: "skip-subject" });
+    otherRepo = createFixtureRepo({ name: "skip-other" });
+    metricsDir = mkdtempSync(path.join(tmpdir(), "daintree-e2e-skip-reveal-"));
+    metricsPath = path.join(metricsDir, "perf-marks.ndjson");
+    skipCtx = await launchApp({
+      env: {
+        DAINTREE_E2E_FAULT_MODE: "1",
+        DAINTREE_PERF_CAPTURE: "1",
+        DAINTREE_PERF_METRICS_FILE: metricsPath,
+        DAINTREE_E2E_SYSTEM_AVAILABLE_MEMORY_MB: "40000",
+      },
+      enableWebgl: true,
+      appRoot: APP_ROOT,
+      windowSize: { width: SKIP_WINDOW_WIDTH, height: SKIP_WINDOW_HEIGHT },
+    });
+  });
+
+  test.afterAll(async () => {
+    if (skipCtx?.app) await closeApp(skipCtx.app);
+    subjectRepo?.cleanup();
+    otherRepo?.cleanup();
+  });
+
+  test("times a frozen project's skipped terminals back to a correct screen", async () => {
+    test.setTimeout(1_800_000);
+    const app = skipCtx.app;
+    const marks = (): MarkRecord[] =>
+      existsSync(metricsPath) ? parseNdjson(readFileSync(metricsPath, "utf8")) : [];
+    const mainReceivedFor = (before: number, target: string): MarkRecord | null =>
+      marks()
+        .slice(before)
+        .filter((r) => r.mark === SWITCH_MARK.MAIN_RECEIVED && r.meta?.targetProjectId === target)
+        .at(-1) ?? null;
+
+    // ── Setup: two projects, Efficiency, four filled plain terminals ──
+    let subjectPage = await openAndOnboardProject(
+      app,
+      skipCtx.window,
+      subjectRepo.dir,
+      "skip-subject"
+    );
+    const subjectId = await currentProjectIdOf(subjectPage);
+    const otherPage = await addAndSwitchToProject(app, subjectPage, otherRepo.dir, "skip-other");
+    const otherId = await currentProjectIdOf(otherPage);
+    await app.evaluate(() => {
+      const force = (globalThis as Record<string, unknown>).__daintreeForceResourceProfile as
+        ((profile: string) => void) | undefined;
+      if (!force) throw new Error("launch with DAINTREE_E2E_FAULT_MODE=1");
+      force("efficiency");
+    });
+    await switchToProject(app, otherPage, subjectId);
+    // The largest setting gives a plain shell the most history its host mirror
+    // keeps: plain panes keep 0.3x the setting, capped at 2,000 lines.
+    await subjectPage.evaluate(() => (window as any).electron.terminalConfig.setScrollback(10_000));
+    if (SKIP_FONT_SIZE !== null) {
+      await subjectPage.evaluate(
+        (size) => (window as any).electron.terminalConfig.setFontSize(size),
+        SKIP_FONT_SIZE
+      );
+    }
+
+    const panelIds: string[] = [];
+    for (let i = 0; i < SKIP_PANES; i++) {
+      const panel = await spawnTerminalAndVerify(subjectPage);
+      panelIds.push((await panel.getAttribute("data-panel-id")) ?? "");
+    }
+    expect(panelIds.every(Boolean), "every terminal has a panel id").toBe(true);
+    const fixtures: RevealFixture[] = [];
+    for (const id of panelIds) fixtures.push(await RevealFixture.launch(subjectPage, id));
+    const focusPanelId = panelIds[0]!;
+    await fixtures[0]!.setEcho(true);
+
+    const geometry: Array<{ cols: number; rows: number }> = [];
+    for (const fx of fixtures) {
+      const g = await fx.subjectGeometry();
+      expect(g, "pane geometry").not.toBeNull();
+      geometry.push(g!);
+    }
+    const screens: string[][] = panelIds.map(() => []);
+    let rowCounter = 0;
+
+    const waitForScreens = async (page: Page, label: string): Promise<void> => {
+      for (let i = 0; i < panelIds.length; i++) {
+        await expect
+          .poll(
+            async () =>
+              (
+                (await page.evaluate(paneScreenScript(panelIds[i]!)).catch(() => null)) as {
+                  screen: string[];
+                } | null
+              )?.screen.join("\n") ?? null,
+            { timeout: 20_000, message: `${label}: pane ${i} shows its expected screen` }
+          )
+          .toBe(screens[i]!.join("\n"));
+      }
+    };
+    const writeVisible = async (page: Page, tag: string, count: number): Promise<void> => {
+      for (let i = 0; i < fixtures.length; i++) {
+        const rows = numberedRows(rowCounter, count, geometry[i]!.cols, `${tag}p${i}`);
+        await fixtures[i]!.write(rowsPayload(rows), { marker: false });
+        screens[i] = rows.slice(-(geometry[i]!.rows - 1));
+      }
+      rowCounter += count;
+      await waitForScreens(page, tag);
+    };
+
+    await writeVisible(subjectPage, "fill", SKIP_HISTORY_ROWS);
+    const panes = (await subjectPage.evaluate(async (ids) => {
+      const w = window as any;
+      const out = [];
+      for (const id of ids) {
+        const term = w.__daintreeGetTerminalForE2E?.(id);
+        const snapshot = await w.electron.terminal.getSerializedState(id);
+        out.push({
+          scrollback: term?.options?.scrollback ?? null,
+          bufferLines: term?.buffer?.normal?.length ?? null,
+          hostPayloadChars: typeof snapshot?.data === "string" ? snapshot.data.length : null,
+        });
+      }
+      return out;
+    }, panelIds)) as Array<{
+      scrollback: number | null;
+      bufferLines: number | null;
+      hostPayloadChars: number | null;
+    }>;
+    console.log(
+      `[skip-reveal] subject ready: geometry=${geometry.map((g) => `${g.cols}x${g.rows}`).join(",")} panes=${JSON.stringify(panes)} build=${gitHead()}`
+    );
+    expect(
+      panes.map((pane) => pane.scrollback),
+      "every plain pane keeps the host mirror's 2,000 lines"
+    ).toEqual(panelIds.map(() => 2_000));
+
+    const focusPane = async (page: Page): Promise<boolean> => {
+      const deadline = Date.now() + 5_000;
+      while (Date.now() < deadline) {
+        if (await isProbeFocused(page, focusPanelId)) return false;
+        await sleep(15);
+      }
+      await page
+        .locator(`[data-panel-id="${focusPanelId}"] ${SEL.terminal.xtermRows}`)
+        .first()
+        .click({ force: true });
+      await expect
+        .poll(() => isProbeFocused(page, focusPanelId), { timeout: 5_000, intervals: [50, 100] })
+        .toBe(true);
+      return true;
+    };
+    await focusPane(subjectPage);
+
+    const samples: SkipRevealSample[] = [];
+    const runSample = async (index: number, kind: SkipRevealKind): Promise<void> => {
+      const warm = kind !== "cold";
+      const nonce = `sk${index}x${Math.random().toString(36).slice(2, 7)}`;
+      // A known screen on every pane, written while shown.
+      await writeVisible(subjectPage, `v${index}`, Math.max(...geometry.map((g) => g.rows)) + 2);
+
+      const noticesBefore = warm
+        ? await Promise.all(fixtures.map((fx) => fx.skipNotices()))
+        : panelIds.map(() => 0);
+      await switchToProject(app, subjectPage, otherId);
+      const skipConfirmed = panelIds.map(() => false);
+      if (warm) {
+        await waitForFrozen(app, subjectId);
+        if (kind === "unskipped") {
+          // Nothing missed: no notice and nothing owed, a beat after freezing.
+          await sleep(500);
+          for (let i = 0; i < fixtures.length; i++) {
+            const notices = await fixtures[i]!.skipNotices();
+            const state = await fixtures[i]!.repaintState();
+            skipConfirmed[i] = !(notices === noticesBefore[i] && state?.pending === false);
+          }
+        } else {
+          for (let i = 0; i < fixtures.length; i++) {
+            const rows = numberedRows(
+              rowCounter,
+              SKIP_MISSED_ROWS,
+              geometry[i]!.cols,
+              `h${index}p${i}`
+            );
+            const { seq } = await fixtures[i]!.writeThroughHost(rowsPayload(rows));
+            screens[i] = rows.slice(-(geometry[i]!.rows - 1));
+            const parsed = await subjectPage.evaluate(
+              (id) =>
+                (window as unknown as { __daintreeReveal?: { seq: Record<string, number> } })
+                  .__daintreeReveal?.seq[id] ?? -1,
+              panelIds[i]!
+            );
+            let owed = false;
+            const deadline = Date.now() + 10_000;
+            while (!owed && Date.now() < deadline) {
+              const notices = await fixtures[i]!.skipNotices();
+              const state = await fixtures[i]!.repaintState();
+              owed = notices > noticesBefore[i]! && state?.pending === true;
+              if (!owed) await sleep(50);
+            }
+            skipConfirmed[i] = parsed < seq && owed;
+          }
+          rowCounter += SKIP_MISSED_ROWS;
+        }
+      } else {
+        const destroyed = await app.evaluate(
+          (_electron, id) => (globalThis as any).__daintreeGetPvm().destroyView(id),
+          subjectId
+        );
+        expect(destroyed, "cold sample destroyed the subject view").toBe(true);
+        await expect
+          .poll(async () => (await evaluateInProjectView(app, subjectId, "1")).found, {
+            timeout: 10_000,
+          })
+          .toBe(false);
+      }
+
+      const expectations: SkipRevealPaneExpectation[] = panelIds.map((panelId, i) => ({
+        panelId,
+        rows: screens[i]!,
+      }));
+      const install = skipRevealProbeInstallScript(expectations, { panelId: focusPanelId, nonce });
+      const probeArmedLate = !warm;
+      let correctAtArm = panelIds.map(() => false);
+      if (warm) {
+        const armed = (await subjectPage.evaluate(install)) as {
+          armed: boolean;
+          reason?: string;
+          correctAtArm?: boolean[];
+        };
+        expect(armed.armed, `probe armed in the cached view: ${armed.reason ?? ""}`).toBe(true);
+        correctAtArm = armed.correctAtArm ?? correctAtArm;
+      }
+
+      // ── The measured switch ──
+      const before = marks().length;
+      const fromPage = await pageForProject(app, otherId);
+      let pressedAt = Date.now();
+      let fallback = false;
+      await fromPage.keyboard.press(MRU_COMBO);
+      if (!(await waitForSwitchStartIn(mainReceivedFor, before, subjectId, 1_500))) {
+        fallback = true;
+        pressedAt = Date.now();
+        await dispatchOn(fromPage, "project.mruCycleOlder");
+      }
+      expect(await waitForAttached(app, subjectId, 20_000), "subject attached").toBe(true);
+      subjectPage = await pageForProject(app, subjectId);
+      if (!warm) {
+        const deadline = Date.now() + 15_000;
+        let armed = false;
+        while (!armed && Date.now() < deadline) {
+          const r = (await subjectPage.evaluate(install).catch(() => null)) as {
+            armed: boolean;
+            correctAtArm?: boolean[];
+          } | null;
+          armed = Boolean(r?.armed);
+          if (armed) correctAtArm = r?.correctAtArm ?? correctAtArm;
+          else await sleep(10);
+        }
+        expect(armed, "probe armed in the recreated view").toBe(true);
+      }
+      const focusRescued = await focusPane(subjectPage);
+      await subjectPage.keyboard.type(nonce);
+
+      let probe: SkipRevealProbeState | null = null;
+      const done = (p: SkipRevealProbeState | null): boolean =>
+        !!p &&
+        p.noncePaintedAt !== null &&
+        Object.values(p.panes).every((pane) => pane.correctAt !== null || pane.correctAtArm);
+      const probeDeadline = Date.now() + 20_000;
+      while (Date.now() < probeDeadline) {
+        probe = (await subjectPage
+          .evaluate(SKIP_REVEAL_PROBE_READ_SCRIPT)
+          .catch(() => null)) as SkipRevealProbeState | null;
+        if (done(probe)) break;
+        await sleep(25);
+      }
+      expect(done(probe), `sample ${index}: every pane painted and the nonce showed`).toBe(true);
+
+      // ── Settle, then check the end state ──
+      if (warm) for (const fx of fixtures) await fx.waitForRepaintIdle();
+      const settleFor = pressedAt + SKIP_SETTLE_MS - Date.now();
+      if (settleFor > 0) await sleep(settleFor);
+      probe = (await subjectPage.evaluate(SKIP_REVEAL_PROBE_READ_SCRIPT)) as SkipRevealProbeState;
+      await subjectPage.evaluate(SKIP_REVEAL_PROBE_DISPOSE_SCRIPT);
+      let endScreenCorrect = true;
+      try {
+        await waitForScreens(subjectPage, `sample ${index} end`);
+      } catch {
+        endScreenCorrect = false;
+      }
+      const oracleDiffs: number[] = [];
+      let oracleContext: string | null = null;
+      if (warm && kind !== "unskipped") {
+        for (const fx of fixtures) {
+          const compared = await fx.compareWithOracle();
+          oracleDiffs.push(compared.diffs.length);
+          if (compared.diffs.length > 0 && oracleContext === null) {
+            oracleContext = `${compared.diffs.slice(0, 5).join("; ")}\n${compared.context}`;
+          }
+        }
+      }
+
+      const received = mainReceivedFor(before, subjectId);
+      const switchId = (received?.meta?.switchId as string | undefined) ?? null;
+      const revealedAt = switchId ? await revealedWallClock(metricsPath, switchId) : NaN;
+      const correctTimes = panelIds.map((id) => {
+        const pane = probe!.panes[id];
+        if (!pane) return NaN;
+        if (pane.correctAt !== null) return pane.correctAt;
+        // Already right when armed: correct from the moment the view showed.
+        return pane.correctAtArm ? (warm ? revealedAt : probe!.armedAt) : NaN;
+      });
+      const allCorrectAt = Math.max(...correctTimes);
+      const focusedCorrectAt = correctTimes[0]!;
+      const nonceAt = probe!.noncePaintedAt ?? NaN;
+      const sample: SkipRevealSample = {
+        index,
+        kind,
+        switchId,
+        cacheState: (received?.meta?.cacheState as string | undefined) ?? null,
+        fallback,
+        focusRescued,
+        probeArmedLate,
+        skipConfirmed,
+        nonceInputs: fixtures[0]!.stdin().split(nonce).length - 1,
+        correctAtArm,
+        wrongAfterCorrect: Object.values(probe!.panes).reduce((n, p) => n + p.wrongAfterCorrect, 0),
+        flashes: panelIds.flatMap((id, pane) =>
+          (probe!.panes[id]?.flashes ?? []).map((f) => ({ pane, atMs: f.at - pressedAt, ...f }))
+        ),
+        intermediateFrames: Object.values(probe!.panes).reduce((n, p) => n + p.intermediate, 0),
+        intermediates: panelIds.flatMap((id, pane) =>
+          (probe!.panes[id]?.intermediates ?? []).map((f) => ({
+            pane,
+            atMs: f.at - pressedAt,
+            ...f,
+          }))
+        ),
+        rendersBeforeCorrect: panelIds.map((id) => probe!.panes[id]?.rendersBeforeCorrect ?? NaN),
+        oracleDiffs,
+        oracleContext,
+        endScreenCorrect,
+        intentToRevealedMs: revealedAt - pressedAt,
+        revealedToFocusedCorrectMs: Math.max(0, focusedCorrectAt - revealedAt),
+        revealedToAllCorrectMs: Math.max(0, allCorrectAt - revealedAt),
+        revealedToAllCorrectSignedMs: allCorrectAt - revealedAt,
+        intentToAllCorrectMs: allCorrectAt - pressedAt,
+        revealedToNonceMs: nonceAt - revealedAt,
+        intentToNonceMs: nonceAt - pressedAt,
+        paneCorrectMs: correctTimes.map((at) => at - pressedAt),
+      };
+      samples.push(sample);
+      console.log(
+        `[skip-reveal] #${index} ${kind} ${sample.cacheState ?? "?"} revealed=${fmt(sample.intentToRevealedMs)}ms focusedCorrect=+${fmt(sample.revealedToFocusedCorrectMs)} allCorrect=+${fmt(sample.revealedToAllCorrectMs)} nonce=+${fmt(sample.revealedToNonceMs)} (intent→all ${fmt(sample.intentToAllCorrectMs)}, intent→nonce ${fmt(sample.intentToNonceMs)}) skipped=${skipConfirmed.filter(Boolean).length}/${panelIds.length} flash=${sample.wrongAfterCorrect} between=${sample.intermediateFrames} oracle=${oracleDiffs.join(",") || "-"} panes=${sample.paneCorrectMs.map(fmt).join("/")}${fallback ? " fallback" : ""}${focusRescued ? " focusRescued" : ""}`
+      );
+    };
+
+    // Warm kinds interleaved, so drift over the launch hits them alike; the
+    // cold samples recreate the view, so they run last.
+    const plan: SkipRevealKind[] = ["warmup"];
+    let skippedLeft = SKIP_SAMPLES;
+    let unskippedLeft = SKIP_UNSKIPPED_SAMPLES;
+    while (skippedLeft > 0 || unskippedLeft > 0) {
+      for (let k = 0; k < 2 && skippedLeft > 0; k++, skippedLeft--) plan.push("skipped");
+      if (unskippedLeft-- > 0) plan.push("unskipped");
+    }
+    for (let i = 0; i < SKIP_COLD_SAMPLES; i++) plan.push("cold");
+    const startedAt = Date.now();
+    for (let i = 0; i < plan.length; i++) await runSample(i, plan[i]!);
+
+    const METRICS = [
+      "intentToRevealedMs",
+      "revealedToFocusedCorrectMs",
+      "revealedToAllCorrectMs",
+      "revealedToAllCorrectSignedMs",
+      "intentToAllCorrectMs",
+      "revealedToNonceMs",
+      "intentToNonceMs",
+    ] as const;
+    const summary: Record<
+      string,
+      Record<string, { n: number; p25: number; p50: number; p75: number }>
+    > = {};
+    for (const kind of ["skipped", "unskipped", "cold"] as const) {
+      const ofKind = samples.filter((s) => s.kind === kind);
+      summary[kind] = {};
+      for (const metric of METRICS) {
+        const values = ofKind.map((s) => s[metric]);
+        summary[kind]![metric] = {
+          n: values.filter(Number.isFinite).length,
+          p25: quantile(values, 0.25),
+          p50: median(values),
+          p75: quantile(values, 0.75),
+        };
+      }
+    }
+    const measured = samples.filter((s) => s.kind !== "warmup");
+    const apparatus = {
+      fallbacks: measured.filter((s) => s.fallback).length,
+      focusRescued: measured.filter((s) => s.focusRescued).length,
+      skipNotConfirmed: measured.filter(
+        (s) => s.kind === "skipped" && s.skipConfirmed.some((ok) => !ok)
+      ).length,
+      unskippedButOwed: measured.filter(
+        (s) => s.kind === "unskipped" && s.skipConfirmed.some(Boolean)
+      ).length,
+      nonceInputsWrong: measured.filter((s) => s.nonceInputs !== 1).length,
+      staleScreenAlreadyCorrect: measured.filter(
+        (s) => s.kind === "skipped" && s.correctAtArm.some(Boolean)
+      ).length,
+      cacheMisclassified: measured.filter(
+        (s) => s.cacheState !== (s.kind === "cold" ? "cold" : "warm")
+      ).length,
+      flashes: measured.reduce((n, s) => n + s.wrongAfterCorrect, 0),
+      intermediateFrames: measured.reduce((n, s) => n + s.intermediateFrames, 0),
+      revealMarkMissing: measured.filter((s) => !Number.isFinite(s.intentToRevealedMs)).length,
+      endScreenWrong: measured.filter((s) => !s.endScreenCorrect).length,
+      oracleMismatches: samples.filter((s) => s.oracleDiffs.some((d) => d > 0)).length,
+    };
+    const result = {
+      schema: 1,
+      label: SKIP_LABEL,
+      appRoot: APP_ROOT ?? process.cwd(),
+      commit: gitHead(),
+      platform: process.platform,
+      startedAt: new Date(startedAt).toISOString(),
+      config: {
+        panes: SKIP_PANES,
+        window: { width: SKIP_WINDOW_WIDTH, height: SKIP_WINDOW_HEIGHT },
+        fontSize: SKIP_FONT_SIZE,
+        historyRows: SKIP_HISTORY_ROWS,
+        missedRows: SKIP_MISSED_ROWS,
+        geometry,
+        paneState: panes,
+        samples: SKIP_SAMPLES,
+        unskippedSamples: SKIP_UNSKIPPED_SAMPLES,
+        coldSamples: SKIP_COLD_SAMPLES,
+      },
+      apparatus,
+      summary,
+      samples,
+    };
+    mkdirSync(path.dirname(SKIP_OUTPUT_PATH), { recursive: true });
+    if (existsSync(metricsPath)) {
+      copyFileSync(metricsPath, SKIP_OUTPUT_PATH.replace(/\.json$/, ".marks.ndjson"));
+    }
+    writeFileSync(
+      SKIP_OUTPUT_PATH,
+      JSON.stringify(
+        result,
+        (_k, v) => (typeof v === "number" && !Number.isFinite(v) ? null : v),
+        2
+      )
+    );
+    console.log(
+      `──────── skipped-terminal reveal (${SKIP_LABEL}, ${gitHead().slice(0, 10)}) ────────`
+    );
+    for (const kind of ["skipped", "unskipped", "cold"] as const) {
+      const k = summary[kind]!;
+      console.log(
+        `${kind.padEnd(10)} n=${k.intentToRevealedMs!.n}  revealed p50=${fmt(k.intentToRevealedMs!.p50)}  focusedCorrect p50=+${fmt(k.revealedToFocusedCorrectMs!.p50)}  allCorrect p50=+${fmt(k.revealedToAllCorrectMs!.p50)} (p25/p75 ${fmt(k.revealedToAllCorrectMs!.p25)}/${fmt(k.revealedToAllCorrectMs!.p75)})  nonce p50=+${fmt(k.revealedToNonceMs!.p50)}  intent→nonce p50=${fmt(k.intentToNonceMs!.p50)}`
+      );
+    }
+    console.log(`apparatus: ${JSON.stringify(apparatus)}`);
+    console.log(`written: ${SKIP_OUTPUT_PATH}`);
+
+    // Apparatus and end-state correctness only; latency is never asserted.
+    expect(apparatus.revealMarkMissing, "every sample's reveal was marked").toBe(0);
+    expect(apparatus.skipNotConfirmed, "every skipped sample's output was skipped").toBe(0);
+    expect(apparatus.unskippedButOwed, "a sample that missed nothing owed nothing").toBe(0);
+    expect(apparatus.nonceInputsWrong, "every nonce reached its fixture exactly once").toBe(0);
+    expect(apparatus.staleScreenAlreadyCorrect, "a skipped pane's stale screen differed").toBe(0);
+    expect(apparatus.cacheMisclassified, "warm samples warm, cold samples cold").toBe(0);
+    expect(apparatus.endScreenWrong, "every pane ended on its expected screen").toBe(0);
+    expect(apparatus.oracleMismatches, "every repainted pane matches the #18361 oracle").toBe(0);
+  });
+});
+
+async function currentProjectIdOf(page: Page): Promise<string> {
+  const id = await page.evaluate(
+    async () => (await (window as any).electron?.project?.getCurrent?.())?.id ?? null
+  );
+  expect(id, "page belongs to a project").not.toBeNull();
+  return id as string;
+}
+
+async function waitForSwitchStartIn(
+  find: (before: number, target: string) => MarkRecord | null,
+  before: number,
+  targetProjectId: string,
+  timeoutMs: number
+): Promise<MarkRecord | null> {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    const hit = find(before, targetProjectId);
+    if (hit) return hit;
+    await sleep(25);
+  }
+  return null;
+}

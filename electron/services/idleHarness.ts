@@ -119,7 +119,7 @@ function delay(ms: number): Promise<void> {
   });
 }
 
-async function withTimeout<T>(promise: Promise<T>, ms: number, message: string): Promise<T> {
+export async function withTimeout<T>(promise: Promise<T>, ms: number, message: string): Promise<T> {
   let timer: NodeJS.Timeout | undefined;
   try {
     return await Promise.race([
@@ -134,7 +134,7 @@ async function withTimeout<T>(promise: Promise<T>, ms: number, message: string):
   }
 }
 
-async function waitFor<T>(
+export async function waitFor<T>(
   probe: () => T | null | undefined | false | Promise<T | null | undefined | false>,
   timeoutMs: number,
   what: string
@@ -157,7 +157,7 @@ function round(value: number, digits = 2): number | null {
   return Number.isFinite(value) ? Number(value.toFixed(digits)) : null;
 }
 
-interface FixtureProject {
+export interface FixtureProject {
   index: number;
   id: string;
   path: string;
@@ -187,7 +187,7 @@ function inWindow<T extends { atMs: number }>(list: T[], startMs: number, endMs:
   return list.filter((entry) => entry.atMs >= startMs && entry.atMs < endMs);
 }
 
-async function createFixtureRepo(root: string, name: string): Promise<string> {
+export async function createFixtureRepo(root: string, name: string): Promise<string> {
   const repoPath = path.join(root, name);
   await mkdir(repoPath, { recursive: true });
   await writeFile(path.join(repoPath, "README.md"), `# ${name}\n`, "utf8");
@@ -198,7 +198,7 @@ async function createFixtureRepo(root: string, name: string): Promise<string> {
   return repoPath;
 }
 
-function projectState(project: FixtureProject): ProjectState {
+export function projectState(project: FixtureProject): ProjectState {
   const terminals = Array.from({ length: project.terminals }, (_, n) => ({
     id: `idle-harness-p${project.index + 1}-t${String(n + 1).padStart(2, "0")}`,
     kind: "terminal" as const,
@@ -234,7 +234,7 @@ function visibleWebContents(
  * page for the timeout message. "Active and loaded" only proves the skeleton
  * painted; the view's own hydration signal proves its panels were restored.
  */
-async function switchToProject(
+export async function switchToProject(
   pvm: ProjectViewManager,
   appView: WebContentsView,
   project: FixtureProject
@@ -294,7 +294,7 @@ async function switchToProject(
   }
 }
 
-async function liveTerminalsByProject(
+export async function liveTerminalsByProject(
   pty: PtyClient,
   projects: readonly FixtureProject[]
 ): Promise<{
@@ -557,13 +557,13 @@ function environmentReport(win: BrowserWindow) {
   };
 }
 
-interface HarnessServices {
+export interface HarnessServices {
   pty: PtyClient;
   workspace: WorkspaceClient;
   profiles: ResourceProfileService;
 }
 
-async function waitForApp(): Promise<HarnessServices> {
+export async function waitForApp(): Promise<HarnessServices> {
   const pty = await waitFor(() => getPtyClient(), READY_TIMEOUT_MS, "the PTY client");
   await pty.waitForReady();
   const workspace = await waitFor(

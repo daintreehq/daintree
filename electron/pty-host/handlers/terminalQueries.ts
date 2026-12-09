@@ -147,14 +147,24 @@ export function createTerminalQueryHandlers(ctx: HostContext): HandlerMap {
     // Fire-and-forget: serialization can take a while; we deliberately do not
     // await it so subsequent messages aren't blocked by the read.
     "get-serialized-state": (msg) => {
-      // The snapshot covers everything skipped for this terminal's cached
-      // views so far, so a skip from here on has to be reported afresh.
-      ctx.ipcQueueManager.clearHiddenSkip(msg.id);
+      // A view restoring from this snapshot has everything skipped for the
+      // terminal's cached views so far, so a skip from here on has to be
+      // reported afresh. A read for anything else repaints no view, history
+      // rows (#18366) included: a skip noted since must still be repainted.
+      // The read itself moves no query: what the view's fence drops comes back
+      // in its acknowledgements (#18367).
+      if (msg.forView === true && msg.historyMark === undefined) {
+        ctx.ipcQueueManager.clearHiddenSkip(msg.id);
+      }
       void (async () => {
         try {
           const serializedState = await ptyManager.getSerializedStateAsync(
             msg.id,
-            msg.tailRows !== undefined ? { tailRows: msg.tailRows } : undefined
+            msg.historyMark !== undefined
+              ? { historyMark: msg.historyMark }
+              : msg.tailRows !== undefined
+                ? { tailRows: msg.tailRows, ...(msg.markHistory ? { markHistory: true } : {}) }
+                : undefined
           );
           sendEvent({
             type: "serialized-state",

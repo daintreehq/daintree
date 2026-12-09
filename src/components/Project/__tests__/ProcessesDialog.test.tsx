@@ -582,7 +582,13 @@ describe("ProcessesDialog (#13175)", () => {
       mockGetSnapshot.mockResolvedValue(
         snapshot({ closedTerminalProcesses: [closed(201), closed(202)] })
       );
-      mockKillClosed.mockResolvedValue({ ended: 2, stillRunning: 0, unchecked: 0, notTracked: 0 });
+      mockKillClosed.mockResolvedValue({
+        ended: 2,
+        stillRunning: 0,
+        exiting: 0,
+        unchecked: 0,
+        notTracked: 0,
+      });
       await renderOpen();
 
       fireEvent.click(screen.getByRole("button", { name: "Kill 2 processes from 'npm run dev'" }));
@@ -607,7 +613,13 @@ describe("ProcessesDialog (#13175)", () => {
       mockGetSnapshot.mockResolvedValue(
         snapshot({ closedTerminalProcesses: [closed(201), closed(202), closed(203)] })
       );
-      mockKillClosed.mockResolvedValue({ ended: 1, stillRunning: 1, unchecked: 1, notTracked: 0 });
+      mockKillClosed.mockResolvedValue({
+        ended: 1,
+        stillRunning: 1,
+        exiting: 0,
+        unchecked: 1,
+        notTracked: 0,
+      });
       await renderOpen();
 
       fireEvent.click(screen.getByRole("button", { name: "Kill 3 processes from 'npm run dev'" }));
@@ -620,6 +632,89 @@ describe("ProcessesDialog (#13175)", () => {
       expect(alert.textContent).toContain("Ended 1 of 3 processes.");
       expect(alert.textContent).toContain("1 process is still running.");
       expect(alert.textContent).toContain("Couldn't check 1 process");
+      expect(screen.getByTestId("closed-process-row")).toBeTruthy();
+    });
+
+    it("shows processes stuck exiting as stopped, with their memory and no kill (#18383)", async () => {
+      mockGetSnapshot.mockResolvedValue(
+        snapshot({
+          closedTerminalProcesses: [
+            closed(14246, { exiting: true, memoryKb: 4_500 * 1024 }),
+            closed(46726, { exiting: true, memoryKb: 4_500 * 1024 }),
+          ],
+        })
+      );
+      await renderOpen();
+
+      expect(screen.queryByTestId("closed-process-row")).toBeNull();
+      const row = screen.getByTestId("exiting-process-row");
+      expect(row.textContent).toContain("npm run dev");
+      expect(row.textContent).toContain("Stopped, waiting on the system");
+      expect(row.textContent).not.toMatch(/still running/i);
+      expect(row.textContent).toContain("8.8 GB");
+      expect(row.querySelector("[data-process-kill]")).toBeNull();
+      expect(screen.queryByRole("button", { name: /^Kill/ })).toBeNull();
+      const group = row.closest("tbody");
+      const heading = document.getElementById(group?.getAttribute("aria-labelledby") ?? "");
+      expect(heading?.textContent).toContain("2 processes exiting");
+      expect(heading?.textContent).not.toContain("left running");
+    });
+
+    it("offers a kill for a terminal's running processes only, beside its exiting ones", async () => {
+      mockGetSnapshot.mockResolvedValue(
+        snapshot({
+          closedTerminalProcesses: [closed(201), closed(14246, { exiting: true })],
+        })
+      );
+      mockKillClosed.mockResolvedValue({
+        ended: 1,
+        stillRunning: 0,
+        exiting: 0,
+        unchecked: 0,
+        notTracked: 0,
+      });
+      await renderOpen();
+
+      expect(screen.getByTestId("closed-process-row")).toBeTruthy();
+      const row = screen.getByTestId("exiting-process-row");
+      expect(row.querySelector("[data-process-kill]")).toBeNull();
+      const heading = document.getElementById(
+        row.closest("tbody")?.getAttribute("aria-labelledby") ?? ""
+      );
+      expect(heading?.textContent).toContain("1 process left running · 1 process exiting");
+      fireEvent.click(screen.getByRole("button", { name: "Kill 1 process from 'npm run dev'" }));
+      await screen.findByRole("alertdialog");
+      await act(async () => {
+        fireEvent.click(screen.getByRole("button", { name: "Kill process" }));
+      });
+
+      expect(mockKillClosed).toHaveBeenCalledWith([{ pid: 201, startTime: "start-201" }]);
+    });
+
+    it("reports a process a kill found exiting as exiting, not as surviving it", async () => {
+      mockGetSnapshot.mockResolvedValue(
+        snapshot({ closedTerminalProcesses: [closed(201), closed(202)] })
+      );
+      mockKillClosed.mockResolvedValue({
+        ended: 1,
+        stillRunning: 0,
+        exiting: 1,
+        unchecked: 0,
+        notTracked: 0,
+      });
+      await renderOpen();
+
+      fireEvent.click(screen.getByRole("button", { name: "Kill 2 processes from 'npm run dev'" }));
+      await screen.findByRole("alertdialog");
+      await act(async () => {
+        fireEvent.click(screen.getByRole("button", { name: "Kill 2 processes" }));
+      });
+
+      const status = await screen.findByRole("status");
+      expect(status.textContent).toContain("From 'npm run dev': 1 process is still exiting.");
+      expect(status.textContent).toContain("releases its memory when the exit finishes");
+      expect(screen.queryByRole("alert")).toBeNull();
+      // The counts don't say which row is exiting, so none is hidden ahead of the read.
       expect(screen.getByTestId("closed-process-row")).toBeTruthy();
     });
 

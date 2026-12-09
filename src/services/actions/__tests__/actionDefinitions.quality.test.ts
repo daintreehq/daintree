@@ -640,7 +640,11 @@ describe("LLM-facing tool descriptions (#11542)", () => {
   // SSH host keys to pin it. It has to say they are read on the host over the
   // link rather than scanned, and that the answer names the trust that link
   // rests on. Trimmed once; in-app only, off the external surface.
-  const MAX_COHORT_TOTAL_BYTES = 28_300;
+  // 28_300 → 28_400 for #18358, measured at 28_337 B: `assistant.forget`, so an
+  // Assistant can free a stopped slot whose kept conversation blocks a new
+  // session. It has to say the person confirms and the agent keeps its
+  // transcript. Trimmed once; in-app only, off the external surface.
+  const MAX_COHORT_TOTAL_BYTES = 28_400;
 
   const ARG_SECTION = /\b(?:args?|arguments?|parameters?)\s*(?:\([^)]*\))?\s*:|\btakes no args\b/i;
 
@@ -1239,6 +1243,7 @@ const EXPECTED_CONFIRM_DANGER: ReadonlyArray<ActionId> = [
   "forge.reopenIssue",
   "session.bookmarkAndClose",
   "session.bookmark.delete",
+  "assistant.forget",
 ];
 
 /**
@@ -1363,6 +1368,11 @@ const BYPASS_WIRED: ReadonlyArray<ActionId> = [
   // Agent-dispatch only — no user-side ConfirmDialog. danger:"confirm" gates MCP/agent
   // dispatch only; user dispatch of recipe.run is intentionally ungated.
   "recipe.run",
+  // Main-process and assistant-only (#18358): main reads the kept slot, then
+  // puts its own account of it to the person through the generic
+  // McpConfirmDialog as an approval-only ask; the panel's own discard is the
+  // kept-conversations dialog, which uses IPC rather than this action.
+  "assistant.forget",
   // Agent/MCP-only batch kill (#12123). Palette-hidden because it acts only on
   // explicit caller-supplied ids, so there is no user-facing dispatch path to
   // co-locate a dialog with. Its confirmation is the selectable checklist inside
@@ -1535,6 +1545,7 @@ describe("destructive-action danger metadata", () => {
     // Strict schemas, which the union above can't satisfy: its extra keys are
     // themselves a VALIDATION_ERROR, so the confirm gate would never be reached.
     const STRICT_ARGS: Readonly<Record<string, Record<string, unknown>>> = {
+      "assistant.forget": { slot: 0 },
       "agent.createPreset": { agentId: "claude", name: "placeholder" },
       "agent.updatePreset": { agentId: "claude", presetId: "preset-placeholder", name: "p" },
       "agent.deletePreset": { agentId: "claude", presetId: "preset-placeholder" },
@@ -1722,6 +1733,7 @@ describe("plugin-dispatch injection guard (#10558)", () => {
       "assistant.list": {},
       "assistant.start": {},
       "assistant.resume": { slot: 0 },
+      "assistant.forget": { slot: 0 },
       "agent.readQuota": {},
       "agent.resumeOwned": { worktreeId: "wt-1", agentId: "claude", sessionId: "sess-1" },
       "host.list": {},

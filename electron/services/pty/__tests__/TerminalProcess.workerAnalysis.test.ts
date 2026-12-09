@@ -56,7 +56,11 @@ function createMockPty(write: (data: string) => void = () => {}): IPty {
 }
 
 function createWorkerModeTerminal(
-  options: { write?: (data: string) => void; hasAnsweringView?: (id: string) => boolean } = {}
+  options: {
+    write?: (data: string) => void;
+    launchAgentId?: string;
+    onObservedTitle?: (id: string, title: string) => void;
+  } = {}
 ) {
   const workers: FakeWorker[] = [];
   const pool = new AnalysisWorkerPool(1, () => {
@@ -67,19 +71,25 @@ function createWorkerModeTerminal(
   const agentStateService = {
     handleActivityState: vi.fn(),
     updateAgentState: vi.fn(),
+    transitionState: vi.fn(),
   };
   const ctx: SpawnContext = { shell: "/bin/zsh", args: ["-l"], env: {} };
   const terminal = new TerminalProcess(
     "t1",
-    { cwd: process.cwd(), cols: 80, rows: 24, kind: "terminal" as const },
-    { emitData: () => {}, onExit: () => {} },
+    {
+      cwd: process.cwd(),
+      cols: 80,
+      rows: 24,
+      kind: "terminal" as const,
+      launchAgentId: options.launchAgentId,
+    },
+    { emitData: () => {}, onExit: () => {}, onObservedTitle: options.onObservedTitle },
     {
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       agentStateService: agentStateService as any,
       ptyPool: null,
       processTreeCache: null,
       analysisWorkerPool: pool,
-      hasAnsweringView: options.hasAnsweringView,
     },
     ctx,
     createMockPty(options.write)
@@ -105,21 +115,60 @@ describe("TerminalProcess worker-mode analysis events", () => {
     terminal.dispose();
   });
 
-  it("writes the worker mirror's reply only while no view answers the terminal (#18185)", () => {
-    let viewAnswers = true;
+  it("writes the worker mirror's reply only for a chunk no answering view was handed (#18367)", () => {
     const write = vi.fn<(data: string) => void>();
-    const { terminal, worker } = createWorkerModeTerminal({
-      write,
-      hasAnsweringView: () => viewAnswers,
+    const { terminal, worker } = createWorkerModeTerminal({ write });
+    const spawnedAt = terminal.getInfo().spawnedAt;
+    const candidate = (data: string, replyTag?: number, epoch = 0): WorkerToHostMessage => ({
+      type: "reply-candidate",
+      terminalId: "t1",
+      data,
+      epoch,
+      spawnedAt,
+      replyTag,
     });
+    terminal.grantReplies(0, 10, 1);
+    terminal.settleReplies(1, [0, 10]);
 
-    worker.emit("message", { type: "pty-response", terminalId: "t1", data: "\x1b[1;1R" });
-    expect(write).not.toHaveBeenCalled();
+    worker.emit("message", candidate("\x1b[1;1R", 10));
+    worker.emit("message", candidate("\x1b[2;1R", 20));
+    worker.emit("message", candidate("\x1b[3;1R"));
+    worker.emit("message", candidate("\x1b[4;1R", 30, 1));
 
-    viewAnswers = false;
-    worker.emit("message", { type: "pty-response", terminalId: "t1", data: "\x1b[2;1R" });
     expect(write.mock.calls).toEqual([["\x1b[2;1R"]]);
     terminal.dispose();
+  });
+
+  it("labels the run from the worker mirror's titles, and none from an earlier feed or pty (#18369)", () => {
+    vi.useFakeTimers();
+    try {
+      const onObservedTitle = vi.fn<(id: string, title: string) => void>();
+      const { terminal, worker } = createWorkerModeTerminal({
+        launchAgentId: "claude",
+        onObservedTitle,
+      });
+      const spawnedAt = terminal.getInfo().spawnedAt;
+      const title = (text: string, epoch = 0, at = spawnedAt): WorkerToHostMessage => ({
+        type: "title",
+        terminalId: "t1",
+        title: text,
+        epoch,
+        spawnedAt: at,
+      });
+
+      worker.emit("message", title("From the replaced feed", 1));
+      worker.emit("message", title("From the last pty", 0, spawnedAt - 1));
+      vi.advanceTimersByTime(1_000);
+      expect(onObservedTitle).not.toHaveBeenCalled();
+
+      worker.emit("message", title("Fix the login flow"));
+      vi.advanceTimersByTime(1_000);
+      expect(onObservedTitle.mock.calls).toEqual([["t1", "Fix the login flow"]]);
+      expect(terminal.getInfo().lastObservedTitle).toBe("Fix the login flow");
+      terminal.dispose();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("rejects a stale waiting-timeout from an old monitor generation", () => {

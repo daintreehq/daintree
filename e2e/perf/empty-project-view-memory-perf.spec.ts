@@ -16,11 +16,11 @@ import { parseHeapSnapshot } from "../helpers/heapSnapshot";
 import {
   bucketVmmapRegions,
   median,
-  parseTopFootprints,
   parseVmmapSummary,
   summarizeHeapSnapshot,
   summarizeMemoryInfra,
 } from "../helpers/emptyProjectViewMemory";
+import { listAppTree, readFootprints, viewInventory, withDebugger } from "../helpers/appProcesses";
 
 // Footprint of one project view's renderer, attributed by category, at three
 // points: freshly opened with no terminals, cached behind another project
@@ -53,64 +53,6 @@ interface TargetView {
   pid: number;
 }
 
-interface ProcessRow {
-  pid: number;
-  ppid: number;
-  command: string;
-}
-
-function listAppTree(rootPid: number): ProcessRow[] {
-  const output = execFileSync("ps", ["-axo", "pid=,ppid=,command="], {
-    encoding: "utf8",
-    maxBuffer: 64 * 1024 * 1024,
-  });
-  const rows: ProcessRow[] = [];
-  for (const line of output.split("\n")) {
-    const match = line.match(/^\s*(\d+)\s+(\d+)\s+(.*)$/);
-    if (match) rows.push({ pid: Number(match[1]), ppid: Number(match[2]), command: match[3] });
-  }
-  const tree = rows.filter((row) => row.pid === rootPid);
-  for (let i = 0; i < tree.length; i++) {
-    for (const row of rows) if (row.ppid === tree[i].pid) tree.push(row);
-  }
-  return tree;
-}
-
-function readFootprints(pids: number[]): Map<number, number> {
-  const output = execFileSync(
-    "top",
-    [
-      "-l",
-      "1",
-      "-n",
-      String(pids.length),
-      "-F",
-      "-R",
-      ...pids.flatMap((pid) => ["-pid", String(pid)]),
-      "-stats",
-      "pid,mem",
-    ],
-    { encoding: "utf8", timeout: 10_000 }
-  );
-  return parseTopFootprints(output);
-}
-
-async function viewInventory(app: ElectronApplication) {
-  return app.evaluate(() => {
-    const pvm = (globalThis as any).__daintreeGetPvm?.();
-    return {
-      views: (pvm?.getViewInventory?.() ?? []) as Array<{
-        projectId: string;
-        webContentsId: number;
-        state: string;
-        pid: number | null;
-        guestPids: number[];
-      }>,
-      activeProjectId: (pvm?.getCacheConfig?.().activeProjectId ?? null) as string | null,
-    };
-  });
-}
-
 async function resolveView(app: ElectronApplication, projectId?: string) {
   const { views, activeProjectId } = await viewInventory(app);
   const pids = views.map((view) => view.pid).filter((pid): pid is number => pid !== null);
@@ -122,39 +64,6 @@ async function resolveView(app: ElectronApplication, projectId?: string) {
     state: view!.state,
     viewCount: views.length,
   };
-}
-
-/** Runs CDP commands on one view's webContents, attaching only if nobody else has. */
-async function withDebugger(
-  app: ElectronApplication,
-  webContentsId: number,
-  commands: Array<[key: string, method: string, params?: Record<string, unknown>]>
-): Promise<Record<string, unknown>> {
-  return app.evaluate(
-    async ({ webContents }, args) => {
-      const wc = webContents.fromId(args.webContentsId);
-      if (!wc || wc.isDestroyed()) throw new Error("target view is gone");
-      const owned = !wc.debugger.isAttached();
-      if (owned) wc.debugger.attach("1.3");
-      const results: Record<string, unknown> = {};
-      try {
-        for (const [key, method, params] of args.commands) {
-          try {
-            results[key] = await Promise.race([
-              wc.debugger.sendCommand(method, params ?? {}),
-              new Promise((_, reject) => setTimeout(() => reject(new Error("timeout")), 15_000)),
-            ]);
-          } catch (error) {
-            results[key] = { error: String(error) };
-          }
-        }
-      } finally {
-        if (owned && wc.debugger.isAttached()) wc.debugger.detach();
-      }
-      return results;
-    },
-    { webContentsId, commands }
-  );
 }
 
 async function collectGarbage(app: ElectronApplication, target: TargetView): Promise<void> {

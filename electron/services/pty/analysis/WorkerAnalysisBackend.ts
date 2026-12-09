@@ -20,6 +20,7 @@ import type {
   HostToWorkerMessage,
   WorkerToHostMessage,
 } from "../analysisWorkerProtocol.js";
+import { appendReplySegment, singleReplySegment } from "./replyTags.js";
 
 // Flow control on the analysis feed (worker_threads postMessage queues
 // unbounded in the receiver, so a saturated worker would otherwise accumulate
@@ -66,7 +67,13 @@ export interface WorkerAnalysisDelegate {
   ): void;
   onWaitingTimeout(spawnedAt: number): void;
   onBootComplete(timestamp: number): void;
-  onPtyResponse(data: string): void;
+  /**
+   * A reply the renderer's xterm would give, for every query the mirror parses
+   * (#18364), with the tag of the chunk the query ended in (#18367).
+   */
+  onReplyCandidate?(data: string, replyTag: number | undefined): void;
+  /** Every title the program set, as the mirror parsed it (#18369). */
+  onTitleChange?(title: string): void;
   getProcessState(): { hasActiveChildren: boolean; cpuUsage: number } | null;
   /**
    * Called after each census refresh, the only time process state can change;
@@ -105,7 +112,7 @@ export interface AnalysisPoolHost {
   request(
     terminalId: string,
     op: AnalysisRequestOp,
-    tailRows?: number
+    read?: SerializeReadOptions
   ): Promise<AnalysisRequestResult>;
   /** With `backend`, only while it is still the one registered under the id. */
   unregister(terminalId: string, backend?: WorkerAnalysisBackend): void;
@@ -140,6 +147,8 @@ export class WorkerAnalysisBackend implements AnalysisBackend {
   // When the mirror last lost output, or was created: what it reports covers
   // only the stream since. Moved on by every loss; see `loseContinuity`.
   private continuousSince = Date.now();
+  // The latest history mark and the continuity it was taken under (#18366).
+  private historyMarkContinuity: { token: number; since: number } | undefined;
   private viewportLines: string[] = [];
   private cursorLine: string | null = null;
   private bracketedPasteMode = false;
@@ -157,7 +166,7 @@ export class WorkerAnalysisBackend implements AnalysisBackend {
   // Flow control: string-length units posted-but-unacked, and the coalesced
   // hold accumulated while above the high watermark.
   private outstandingFeedBytes = 0;
-  private heldFeed: { data: string; flags: AnalysisChunkFlags } | null = null;
+  private heldFeed: { data: string; flags: AnalysisChunkFlags; replyTags: number[] } | null = null;
   private readonly flowControl: AnalysisFeedFlowControl;
   // Monotonic slot generation. Bumped on every fresh-slot rebuild (worker
   // loss, feed overflow); stamped on create/data and echoed in data-ack so a
@@ -210,7 +219,7 @@ export class WorkerAnalysisBackend implements AnalysisBackend {
     });
   }
 
-  feedChunk(data: string, flags: AnalysisChunkFlags): void {
+  feedChunk(data: string, flags: AnalysisChunkFlags, replyTag?: number): void {
     if (this.inactive()) return;
     this.persistSuppressed = false;
 
@@ -220,10 +229,11 @@ export class WorkerAnalysisBackend implements AnalysisBackend {
     // without bound.
     if (this.heldFeed !== null || this.outstandingFeedBytes >= this.flowControl.highWatermark) {
       if (this.heldFeed === null) {
-        this.heldFeed = { data, flags };
+        this.heldFeed = { data, flags, replyTags: singleReplySegment(data.length, replyTag) };
       } else {
         this.heldFeed.data += data;
         this.heldFeed.flags = flags;
+        appendReplySegment(this.heldFeed.replyTags, this.heldFeed.data.length, replyTag);
       }
       if (this.heldFeed.data.length > this.flowControl.holdHardCap) {
         this.overflowResetSlot();
@@ -231,19 +241,20 @@ export class WorkerAnalysisBackend implements AnalysisBackend {
       return;
     }
 
-    this.postData(data, flags);
+    this.postData(data, flags, singleReplySegment(data.length, replyTag));
   }
 
   // Posts a data message stamped with the current epoch, crediting outstanding
   // bytes ONLY when the worker actually received it (a no-op/failed post must
   // not leave phantom outstanding bytes that never ack).
-  private postData(data: string, flags: AnalysisChunkFlags): boolean {
+  private postData(data: string, flags: AnalysisChunkFlags, replyTags: number[]): boolean {
     const sent = this.pool.post(this.spec.terminalId, {
       type: "data",
       terminalId: this.spec.terminalId,
       data,
       flags,
       epoch: this.feedEpoch,
+      replyTags,
     });
     if (sent) {
       this.outstandingFeedBytes += data.length;
@@ -270,19 +281,20 @@ export class WorkerAnalysisBackend implements AnalysisBackend {
     if (this.heldFeed === null || this.inactive()) return true;
     const held = this.heldFeed;
     this.heldFeed = null;
-    if (this.postData(held.data, held.flags)) return true;
+    if (this.postData(held.data, held.flags, held.replyTags)) return true;
     // Nothing can have appended in between — postData is synchronous — so the
     // hold is restored whole, keeping later chunks behind it in FIFO order.
     this.heldFeed = held;
     return false;
   }
 
-  feedPrelude(data: string): void {
+  feedPrelude(data: string, replyTag?: number): void {
     if (this.inactive()) return;
     this.pool.post(this.spec.terminalId, {
       type: "prelude",
       terminalId: this.spec.terminalId,
       data,
+      ...(replyTag === undefined ? {} : { replyTag }),
     });
   }
 
@@ -558,12 +570,44 @@ export class WorkerAnalysisBackend implements AnalysisBackend {
   async serialize(options?: SerializeReadOptions): Promise<SerializedTerminalSnapshot | null> {
     if (this.inactive()) return null;
     const flushed = this.flushHeldFeed();
-    const result = await this.pool.request(this.spec.terminalId, "serialize", options?.tailRows);
+    const since = this.continuousSince;
+    const result = await this.pool.request(
+      this.spec.terminalId,
+      "serialize",
+      options?.tailRows !== undefined
+        ? {
+            tailRows: options.tailRows,
+            ...(options.markHistory ? { markHistory: true as const } : {}),
+          }
+        : undefined
+    );
     const snapshot = asSnapshot(result);
-    if (!snapshot || (flushed && !this.continuityLost)) return snapshot;
-    // Held output the worker never received is missing from this snapshot.
-    const { continuation: _dropped, ...screenOnly } = snapshot;
+    if (!snapshot || (flushed && !this.continuityLost)) {
+      if (snapshot?.historyMark) {
+        this.historyMarkContinuity = { token: snapshot.historyMark.token, since };
+      }
+      return snapshot;
+    }
+    // Held output the worker never received is missing from this snapshot,
+    // and from the rows its mark would count.
+    const { continuation: _dropped, historyMark: _unfenced, ...screenOnly } = snapshot;
     return screenOnly;
+  }
+
+  async serializeHistory(token: number): Promise<SerializedTerminalSnapshot | null> {
+    if (this.inactive()) return null;
+    const mark = this.historyMarkContinuity;
+    // A superseded token leaves the newer mark for the view that holds it.
+    if (mark?.token !== token) return null;
+    this.historyMarkContinuity = undefined;
+    const since = mark.since;
+    // A mirror that lost output since the mark could have moved the cut in a
+    // way the view's pane never did.
+    if (since !== this.continuousSince || !this.flushHeldFeed()) return null;
+    const history = asSnapshot(
+      await this.pool.request(this.spec.terminalId, "serialize-history", { historyMark: token })
+    );
+    return history !== null && !this.inactive() && this.continuousSince === since ? history : null;
   }
 
   async serializeScreen(): Promise<SerializedTerminalSnapshot | null> {
@@ -670,8 +714,17 @@ export class WorkerAnalysisBackend implements AnalysisBackend {
       case "boot-complete":
         this.delegate.onBootComplete(msg.timestamp);
         return;
-      case "pty-response":
-        this.delegate.onPtyResponse(msg.data);
+      case "reply-candidate":
+        // A superseded generation's mirror, or an earlier registration's under
+        // the same id, parsed output this slot does not hold.
+        if (msg.epoch === this.feedEpoch && msg.spawnedAt === this.spec.spawnedAt) {
+          this.delegate.onReplyCandidate?.(msg.data, msg.replyTag);
+        }
+        return;
+      case "title":
+        if (msg.epoch === this.feedEpoch && msg.spawnedAt === this.spec.spawnedAt) {
+          this.delegate.onTitleChange?.(msg.title);
+        }
         return;
       case "submission-capture":
         this.takeCaptureEvent(msg);
@@ -722,7 +775,7 @@ export class WorkerAnalysisBackend implements AnalysisBackend {
     ) {
       const held = this.heldFeed;
       this.heldFeed = null;
-      this.postData(held.data, held.flags);
+      this.postData(held.data, held.flags, held.replyTags);
     }
   }
 

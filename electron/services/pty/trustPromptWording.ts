@@ -28,6 +28,10 @@ const TRUST_PROMPT_FORMS: Readonly<Record<string, readonly TrustPromptForm[]>> =
     // Older builds ask it outright, over "1. Yes, proceed".
     { option: /^Yes, proceed\b/, question: /^Do you trust the files in this(?:\s+folder\b|\s*$)/ },
   ],
+  // "Do you trust the contents of this project?" sits a block above the options
+  // under a "requires permission" line, out of the question's reach, so the
+  // option stands alone as Claude's does.
+  antigravity: [{ option: /^Yes, I trust this(?:\s+folder\b|\s*$)/ }],
   codex: [
     // "Trust this folder?" over "Trust and continue" since 0.156, "Do you trust
     // the contents of this directory?" over "Yes, continue" before it.

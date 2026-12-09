@@ -95,6 +95,7 @@ export async function buildTerminalInventory(
         launchAgentId: terminal.launchAgentId,
         title: terminal.title,
         titleMode: terminal.titleMode,
+        lastObservedTitle: terminal.lastObservedTitle,
         cwd: terminal.cwd,
         // Restore builds each pane's xterm on this grid instead of 80×24,
         // so a reconnected pane never parses its live PTY at the wrong

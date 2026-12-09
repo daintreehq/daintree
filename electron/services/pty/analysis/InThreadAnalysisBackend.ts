@@ -11,7 +11,10 @@ import { ActivityMonitor, type ActivityStateMetadata } from "../../ActivityMonit
 import type { ProcessTreeCache } from "../../ProcessTreeCache.js";
 import type { PatternDetectionConfig } from "../AgentPatternDetector.js";
 import type { TerminalInfo } from "../types.js";
-import { installHeadlessResponder } from "../headlessResponder.js";
+import { installRendererReplyParity, type RendererReplyParity } from "./rendererReplyParity.js";
+import { installTitleTap, type TitleTap } from "./titleTap.js";
+import { trackMouseEncoding } from "./mouseEncoding.js";
+import { ReplyTagQueue } from "./replyTags.js";
 import { headlessMirrorScheduler } from "../HeadlessMirrorScheduler.js";
 import {
   ParseBarrier,
@@ -22,6 +25,7 @@ import { Osc94Parser } from "../Osc94Parser.js";
 import { SynchronizedFrameDetector } from "../SynchronizedFrameDetector.js";
 import {
   mirrorNeedsResize,
+  mirrorParkedOffGrid,
   mirrorReplayInFlight,
   resizeMirror,
   restoreSessionFromFile,
@@ -58,9 +62,11 @@ import type {
   MonitorStartOptions,
 } from "./AnalysisBackend.js";
 import type { AnalysisChunkFlags } from "../analysisWorkerProtocol.js";
+import { HistoryMarks } from "./historyMarks.js";
 import type {
   SerializeReadOptions,
   SerializedTerminalSnapshot,
+  SnapshotContinuation,
 } from "../../../../shared/types/terminal.js";
 
 // Floor between agent-output content comparisons (noteAgentOutputActivity).
@@ -99,8 +105,13 @@ export interface InThreadAnalysisDeps {
   ): void;
   onWaitingTimeout(spawnedAt: number): void;
   onBootComplete(timestamp: number): void;
-  /** Device-attribute reply from the headless responder (plain terminals). */
-  onPtyResponse(data: string): void;
+  /**
+   * A reply the renderer's xterm would give, for every query the mirror parses
+   * (#18364), with the tag of the chunk the query ended in (#18367).
+   */
+  onReplyCandidate?(data: string, replyTag: number | undefined): void;
+  /** Every title the program set, as the mirror parsed it (#18369). */
+  onTitleChange?(title: string): void;
   /** The mirror's non-empty viewport lines, one trailing read per burst. */
   onViewport(lines: string[]): void;
   /** Agent-output temperature crossed into busy for a settled agent. */
@@ -135,7 +146,8 @@ export class InThreadAnalysisBackend implements AnalysisBackend {
     onWorking: (now) => this.activityMonitor?.onOscProgressWorking(now),
     onIdle: (now) => this.activityMonitor?.onOscProgressIdle(now),
   });
-  private headlessResponderDisposable: { dispose: () => void } | null = null;
+  private replyParity: RendererReplyParity | null;
+  private titleTap: TitleTap | null;
   private synchronizedFrameDetector: SynchronizedFrameDetector | null = null;
   private readonly agentOutputTemperature = new AgentActivityTemperature();
   private agentOutputContentSnapshot: VisibleContentSnapshot | undefined;
@@ -151,10 +163,14 @@ export class InThreadAnalysisBackend implements AnalysisBackend {
   private _restoreBannerStart: IMarker | null = null;
   private _restoreBannerEnd: IMarker | null = null;
   private readonly parserTail = new PartialEscapeTracker();
+  private readonly historyMarks = new HistoryMarks();
+  // A cleared mirror queue never calls a pending flush back.
+  private readonly pendingHistoryReads = new Set<(value: null) => void>();
   /** Created by the first submission capture (#16210); a terminal never sent to pays nothing. */
   private submissionCaptures: SubmissionCaptureHost | undefined;
   private capturePublish: SubmissionCapturePublish | undefined;
   private readonly parseBarrier = new ParseBarrier();
+  private readonly replyTags = new ReplyTagQueue();
   /** Captures asked for whose start is still waiting on the parse barrier. */
   private readonly pendingCaptureStarts = new Set<number>();
 
@@ -179,6 +195,14 @@ export class InThreadAnalysisBackend implements AnalysisBackend {
     this.terminalInfo.headlessTerminal = headlessTerminal;
     this.terminalInfo.serializeAddon = serializeAddon;
     this.viewportSnapshotCache.attach(headlessTerminal);
+    // Before anything is written, so the first query parsed has its reply.
+    this.replyParity = installRendererReplyParity(
+      headlessTerminal,
+      (data) => this.deps.onReplyCandidate?.(data, this.replyTags.current),
+      { isOffGrid: () => mirrorParkedOffGrid(headlessTerminal) }
+    );
+    this.titleTap = installTitleTap(headlessTerminal, (title) => this.deps.onTitleChange?.(title));
+    trackMouseEncoding(headlessTerminal);
     this.restoreSessionIfPresent(headlessTerminal);
     this.createdAt = Date.now();
   }
@@ -190,7 +214,9 @@ export class InThreadAnalysisBackend implements AnalysisBackend {
     // persistence kill switch and an explicit `restore: false` into `restore`.
     if (!this.deps.restore) return;
 
-    const result = restoreSessionFromFile(headlessTerminal, this.id);
+    const restore = () => restoreSessionFromFile(headlessTerminal, this.id);
+    const replay = () => (this.replyParity ? this.replyParity.withholdDuring(restore) : restore());
+    const result = this.titleTap ? this.titleTap.withholdDuring(replay) : replay();
     if (result.restored) {
       this._restoreBannerStart = result.bannerStartMarker;
       this._restoreBannerEnd = result.bannerEndMarker;
@@ -201,7 +227,7 @@ export class InThreadAnalysisBackend implements AnalysisBackend {
     return !!(this._restoreBannerStart || this._restoreBannerEnd);
   }
 
-  feedChunk(data: string, _flags: AnalysisChunkFlags): void {
+  feedChunk(data: string, _flags: AnalysisChunkFlags, replyTag?: number): void {
     const terminal = this.terminalInfo;
 
     // Tap OSC 9;4 progress sequences upstream of the rest of the analysis so
@@ -217,16 +243,6 @@ export class InThreadAnalysisBackend implements AnalysisBackend {
       this.activityMonitor.onData(data);
     }
 
-    // The headless responder answers device-attribute queries (CSI 6n, 5n)
-    // for plain terminals so zsh et al. don't block waiting while no view
-    // is parsing them; TerminalProcess drops its replies while one is
-    // (#18185). When an agent is live the renderer's xterm.js is the sole
-    // responder (installing both would double-respond and corrupt TUI
-    // parsers), so skip.
-    if (!this.deps.isAgentLive() && (data.includes("\x1b[6n") || data.includes("\x1b[5n"))) {
-      this.ensureHeadlessResponder();
-    }
-
     if (terminal.headlessTerminal) {
       // Outstanding-parse counter: the wake path only trusts a serialized
       // snapshot to cover the current contentEpoch when no headless writes
@@ -234,7 +250,9 @@ export class InThreadAnalysisBackend implements AnalysisBackend {
       // the callback fires only after the chunk has actually parsed).
       terminal.pendingHeadlessWrites = (terminal.pendingHeadlessWrites ?? 0) + 1;
       const parsed = this.parseBarrier.noteFed();
+      this.replyTags.push(replyTag);
       headlessMirrorScheduler.enqueue(this.id, terminal.headlessTerminal, data, () => {
+        this.replyTags.shift();
         this.parserTail.feed(data);
         this.activityMonitor?.noteParsed();
         terminal.pendingHeadlessWrites = (terminal.pendingHeadlessWrites ?? 1) - 1;
@@ -259,12 +277,14 @@ export class InThreadAnalysisBackend implements AnalysisBackend {
     return true;
   }
 
-  feedPrelude(prelude: string): void {
+  feedPrelude(prelude: string, replyTag?: number): void {
     const terminal = this.terminalInfo;
     if (terminal.headlessTerminal) {
       terminal.pendingHeadlessWrites = (terminal.pendingHeadlessWrites ?? 0) + 1;
       const parsed = this.parseBarrier.noteFed();
+      this.replyTags.push(replyTag);
       headlessMirrorScheduler.enqueue(this.id, terminal.headlessTerminal, prelude, () => {
+        this.replyTags.shift();
         this.parserTail.feed(prelude);
         terminal.pendingHeadlessWrites = (terminal.pendingHeadlessWrites ?? 1) - 1;
         this.submissionCaptures?.sync();
@@ -469,14 +489,50 @@ export class InThreadAnalysisBackend implements AnalysisBackend {
           resolve(serializeTerminal(this.id, terminal));
           return;
         }
-        // A capped read carries no continuation, matching the worker's.
-        if (tailRows !== undefined) {
-          resolve(serializeTerminalTail(this.id, terminal, tailRows));
+        // A capped read is fenced like a full one, matching the worker's.
+        const snapshot =
+          tailRows !== undefined
+            ? serializeTerminalTail(this.id, terminal, tailRows)
+            : serializeTerminal(this.id, terminal);
+        if (!snapshot) {
+          resolve(null);
           return;
         }
-        const snapshot = serializeTerminal(this.id, terminal);
+        const pendingEscapeTail = this.parserTail.tail;
+        // Not in the snapshot: the frame is mid-draw until the block ends.
+        const continuation: SnapshotContinuation = headless.modes.synchronizedOutputMode
+          ? { pendingEscapeTail, synchronizedOutput: true }
+          : { pendingEscapeTail };
+        const historyMark =
+          options?.markHistory && tailRows === 0 && snapshot.partial
+            ? this.historyMarks.mark(headless)
+            : null;
         resolve(
-          snapshot && { ...snapshot, continuation: { pendingEscapeTail: this.parserTail.tail } }
+          historyMark ? { ...snapshot, continuation, historyMark } : { ...snapshot, continuation }
+        );
+      });
+    });
+  }
+
+  serializeHistory(token: number): Promise<SerializedTerminalSnapshot | null> {
+    const terminal = this.terminalInfo;
+    const headless = terminal.headlessTerminal;
+    if (!headless) {
+      this.historyMarks.release();
+      return Promise.resolve(null);
+    }
+    return new Promise((resolve) => {
+      const settle = (value: SerializedTerminalSnapshot | null): void => {
+        if (this.pendingHistoryReads.delete(settle)) resolve(value);
+      };
+      this.pendingHistoryReads.add(settle);
+      headlessMirrorScheduler.flush(this.id, headless, () => {
+        settle(
+          this.historyMarks.read(
+            terminal.headlessTerminal === headless ? headless : null,
+            terminal.serializeAddon ?? null,
+            token
+          )
         );
       });
     });
@@ -580,6 +636,8 @@ export class InThreadAnalysisBackend implements AnalysisBackend {
     this.parseBarrier.reset();
     this.agentOutputTemperature.reset();
     this.agentOutputContentSnapshot = undefined;
+    this.historyMarks.release();
+    for (const settle of [...this.pendingHistoryReads]) settle(null);
     this.viewportSnapshotCache.detach();
     // The owner normally stops the monitor first, but the parser hook must not
     // outlive the mirror either way.
@@ -591,14 +649,11 @@ export class InThreadAnalysisBackend implements AnalysisBackend {
     // discarded (matching disposed-xterm write callbacks never firing) and the
     // scheduler's aggregate in-flight accounting is released.
     headlessMirrorScheduler.clear(this.id);
-    if (this.headlessResponderDisposable) {
-      try {
-        this.headlessResponderDisposable.dispose();
-      } catch {
-        // Ignore disposal errors
-      }
-      this.headlessResponderDisposable = null;
-    }
+    // A preserved terminal keeps this backend; the mirror must not stay with it.
+    this.replyParity?.dispose();
+    this.replyParity = null;
+    this.titleTap?.dispose();
+    this.titleTap = null;
     try {
       terminal.headlessTerminal.dispose();
     } catch {
@@ -611,37 +666,6 @@ export class InThreadAnalysisBackend implements AnalysisBackend {
   private disposeSynchronizedFrameDetector(): void {
     this.synchronizedFrameDetector?.dispose();
     this.synchronizedFrameDetector = null;
-  }
-
-  private ensureHeadlessTerminal(): void {
-    const terminal = this.terminalInfo;
-
-    if (terminal.wasKilled) {
-      throw new Error("Terminal was killed");
-    }
-
-    if (terminal.headlessTerminal && terminal.serializeAddon) {
-      return;
-    }
-
-    throw new Error("Headless terminal unavailable (unexpected)");
-  }
-
-  private ensureHeadlessResponder(): void {
-    this.ensureHeadlessTerminal();
-    const terminal = this.terminalInfo;
-
-    if (terminal.wasKilled) {
-      return;
-    }
-
-    if (this.headlessResponderDisposable || !terminal.headlessTerminal) {
-      return;
-    }
-
-    this.headlessResponderDisposable = installHeadlessResponder(terminal.headlessTerminal, (data) =>
-      this.deps.onPtyResponse(data)
-    );
   }
 
   private getAgentOutputContentSnapshot(): VisibleContentSnapshot | undefined {

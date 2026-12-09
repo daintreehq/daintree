@@ -58,6 +58,7 @@ import { installDecisionsHost } from "../decisions/hostInstall.js";
 import { installVoicePaneHost } from "../voice/hostInstall.js";
 import { installAssistantSenderHost } from "../assistant/hostSenders.js";
 import { installHostMcpRelay, relayCallerOf } from "../assistant/hostMcpRelay.js";
+import { HostWorkerOffers, workerOfferDriverOf } from "../assistant/hostWorkerOffers.js";
 import { createHostPluginTools } from "../assistant/hostPluginTools.js";
 import { installHostPluginControlHost } from "../pluginControl/hostInstall.js";
 import {
@@ -70,6 +71,10 @@ import { observeAgents } from "../metrics/hostSources.js";
 import type { RemoteViewEndpoint } from "./RemoteViewEndpoint.js";
 import { createRemoteScopeGate } from "../../ipc/channelRemoteScope.js";
 import { createLogger } from "../../utils/logger.js";
+import {
+  keptRemoteRelayConversations,
+  noteRemoteRelayCall,
+} from "../../services/mcp-server/assistantPaneCreations.js";
 
 const logger = createLogger("main:hostListener");
 
@@ -93,6 +98,11 @@ export interface HostListener {
   attachedClients(): AttachedClientInfo[];
   /** Sessions or endpoints came or went, or a lease moved. */
   onChange(listener: () => void): () => void;
+  /**
+   * End every session of one Shell launch and turn it away until a person
+   * there reconnects. False when it had none (already gone, or never here).
+   */
+  disconnectClient(clientId: string): boolean;
   stop(): Promise<void>;
 }
 
@@ -272,6 +282,9 @@ async function buildHostListener(
         await import("../../services/assistants/localAgentDirectory.js");
       return getLocalAgentDirectory().read(options);
     },
+    // A Shell's watch leaves a wait to the lane here that its route takes it to (#18343).
+    heldForLane: (terminalId, incarnation) =>
+      getRemoteService("workerWaitRoute")?.holdForLane(terminalId, incarnation) === true,
     openSession: async (spec) => {
       const [{ mcpServerService }, { helpSessionService }] = await Promise.all([
         import("../../services/McpServerService.js"),
@@ -309,8 +322,26 @@ async function buildHostListener(
       const { mcpServerService } = await import("../../services/McpServerService.js");
       return mcpServerService.relayNoticeCallsWatching(senderId, helpSessionId);
     },
+    // What another machine's conversation launched here before a restart
+    // keeps the day its caller would have had (#18314).
+    keptConversations: () => keptRemoteRelayConversations(),
+    noteConversationCall: (senderId, conversationId, at) =>
+      noteRemoteRelayCall(senderId, conversationId, at),
   });
   teardowns.push(() => relay.dispose());
+  // A linked Shell's coordinator hearing this host's workers that no Assistant here hears (#18343).
+  const workerOffers = new HostWorkerOffers({
+    server,
+    senders: () => getRemoteService("assistantSenderSessions"),
+    acceptsRemoteControl: () => getHelpAssistantSettings().acceptRemoteControl,
+    driver: workerOfferDriverOf,
+  });
+  teardowns.push(() => workerOffers.dispose());
+  teardowns.push(registerRemoteService("hostWorkerOffers", workerOffers));
+  // A driver taking or leaving a project moves which Shell hears it, with no session changing.
+  teardowns.push(onMcpDriveTargetChange(() => workerOffers.refresh()));
+  teardowns.push(getEndpointRegistry().onChange(() => workerOffers.refresh()));
+  teardowns.push(onHelpAssistantSettingsChanged(() => workerOffers.refresh()));
   // A Shell's installed plugins reaching this host, as themselves (#16767).
   teardowns.push(installHostPluginControlHost(server));
 
@@ -576,6 +607,14 @@ async function buildHostListener(
     onChange(fn) {
       changeListeners.add(fn);
       return () => changeListeners.delete(fn);
+    },
+    disconnectClient(clientId) {
+      if (stopped) return false;
+      // Its sessions end synchronously, closing their endpoints, so its
+      // leases can go on now rather than wait out the away grace.
+      const ended = server.disconnectClient(clientId);
+      if (ended) lease.releaseClient(clientId);
+      return ended;
     },
     stop() {
       if (stopping) return stopping;

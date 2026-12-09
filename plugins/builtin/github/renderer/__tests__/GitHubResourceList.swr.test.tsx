@@ -174,8 +174,9 @@ vi.mock("../components/BulkActionBar", () => ({
 
 const mockAnimate = vi.fn();
 
-vi.mock("framer-motion", () => {
-  const MotionDiv = React.forwardRef<HTMLDivElement, React.HTMLAttributes<HTMLDivElement>>(
+vi.mock("framer-motion", async () => {
+  const { forwardRef } = await import("react");
+  const MotionDiv = forwardRef<HTMLDivElement, React.HTMLAttributes<HTMLDivElement>>(
     ({ children, ...props }, ref) => (
       <div ref={ref} {...props}>
         {children}

@@ -377,6 +377,112 @@ describe("switchToHost", () => {
   });
 });
 
+describe("a switch to a host that disconnected this machine (#18397)", () => {
+  const disconnected = (details?: { code: "HOST_RECONNECT_NEEDED" }) =>
+    new ClientAppError(
+      "HOST_CONNECTION_UNUSABLE",
+      "studio-01 disconnected this machine",
+      "studio-01 disconnected this machine. Reconnect to it to use it again.",
+      details
+    );
+
+  it("offers Reconnect where main said a reconnect is the way back", () => {
+    const reconnect = vi.fn();
+    const retry = vi.fn();
+    const recovery = hostSwitchRecovery("h1", disconnected(), retry, {
+      reconnect,
+      needsReconnect: true,
+    });
+    expect(recovery).toMatchObject({ kind: "reconnect", label: "Reconnect" });
+    expect(recovery.hint).toBeUndefined();
+    recovery.run();
+    expect(reconnect).toHaveBeenCalledTimes(1);
+    expect(retry).not.toHaveBeenCalled();
+    // In a window with no project shell too: reconnecting runs anywhere.
+    const standalone = hostSwitchRecovery(
+      "h1",
+      disconnected({ code: "HOST_RECONNECT_NEEDED" }),
+      retry,
+      { reconnect, standalone: true }
+    );
+    expect(standalone.kind).toBe("reconnect");
+    standalone.run();
+    expect(reconnect).toHaveBeenCalledTimes(2);
+    expect(retry).not.toHaveBeenCalled();
+  });
+
+  it("keeps Settings… for the other unusable connections, whatever an older host list says", () => {
+    m.hosts = [
+      studio({
+        status: "unreachable",
+        lastSeenAt: 1,
+        detail: null,
+        stoppedRetrying: true,
+        blocker: { kind: "host-disconnected" },
+      }),
+    ];
+    const wsl = new ClientAppError(
+      "HOST_CONNECTION_UNUSABLE",
+      "WSL has no distribution named Ubuntu-24.04"
+    );
+    expect(hostSwitchRecovery("h1", wsl, vi.fn(), { reconnect: vi.fn() }).kind).toBe("settings");
+    // A caller with no reconnect to run keeps what it offered before.
+    expect(
+      hostSwitchRecovery("h1", disconnected({ code: "HOST_RECONNECT_NEEDED" }), vi.fn()).kind
+    ).toBe("settings");
+  });
+
+  it("offers Reconnect on a failure's toast, which asks again for the same switch", async () => {
+    const focusIntent = { intent: "focus-panel" as const, panelId: "agent-1" };
+    m.switchWindowHost.mockRejectedValueOnce(disconnected({ code: "HOST_RECONNECT_NEEDED" }));
+    await switchToHost("h1", true, "p", { focusIntent });
+
+    const toast = m.notify.mock.calls[0]![0] as {
+      message: string;
+      actions: Array<{ label: string; onClick: () => void }>;
+    };
+    expect(toast.message).toBe(
+      "studio-01 disconnected this machine. Reconnect to it to use it again."
+    );
+    expect(toast.actions.map((action) => action.label)).toEqual(["Reconnect"]);
+
+    m.switchWindowHost.mockResolvedValueOnce({
+      outcome: "switched",
+      hostId: "h1",
+      projectId: "p",
+    });
+    toast.actions[0]!.onClick();
+    await vi.waitFor(() => expect(m.switchWindowHost).toHaveBeenCalledTimes(2));
+    expect(m.switchWindowHost.mock.calls[0]![0]).not.toHaveProperty("reconnect");
+    expect(m.switchWindowHost.mock.calls[1]![0]).toEqual({
+      hostId: "h1",
+      newWindow: true,
+      projectId: "p",
+      focusIntent,
+      reconnect: true,
+    });
+  });
+
+  it("never repeats the ask from a later Retry, which a host's newer Disconnect must still stop", async () => {
+    m.switchWindowHost.mockRejectedValueOnce(disconnected({ code: "HOST_RECONNECT_NEEDED" }));
+    await switchToHost("h1", true, "p");
+    const first = m.notify.mock.calls[0]![0] as { actions: Array<{ onClick: () => void }> };
+    // Let back in, then the project lookup fails: an ordinary failure with a Retry.
+    m.switchWindowHost.mockRejectedValueOnce(new ClientAppError("HOST_DISCONNECTED", "gone"));
+    first.actions[0]!.onClick();
+    await vi.waitFor(() => expect(m.notify).toHaveBeenCalledTimes(2));
+    const second = m.notify.mock.calls[1]![0] as {
+      actions: Array<{ label: string; onClick: () => void }>;
+    };
+    expect(second.actions.map((action) => action.label)).toEqual(["Retry"]);
+    m.switchWindowHost.mockResolvedValueOnce({ outcome: "switched", hostId: "h1", projectId: "p" });
+    second.actions[0]!.onClick();
+    await vi.waitFor(() => expect(m.switchWindowHost).toHaveBeenCalledTimes(3));
+    expect(m.switchWindowHost.mock.calls[1]![0]).toMatchObject({ reconnect: true });
+    expect(m.switchWindowHost.mock.calls[2]![0]).not.toHaveProperty("reconnect");
+  });
+});
+
 describe("a switch asked from a window with no project shell (#16337)", () => {
   const goTo = () =>
     switchToHost("h1", true, "p", {

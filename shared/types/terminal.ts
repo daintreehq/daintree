@@ -107,12 +107,51 @@ export interface SerializedTerminalSnapshot extends TerminalGeometry {
    * a caller that needs more than the tail knows to read again in full.
    */
   partial?: true;
+  /**
+   * On a screen read that asked for `markHistory`: the host keeps the rows the
+   * screen left out findable until the view reads them with `historyMark`.
+   */
+  historyMark?: HistoryMark;
+  /**
+   * On a `historyMark` read: how many normal-buffer rows `data` holds. Those
+   * rows are history alone, never a screen, so the payload is not a restore.
+   */
+  historyLines?: number;
+  /** On a `historyMark` read: the oldest row continues a row the host no longer holds. */
+  historyWrapped?: true;
+}
+
+/**
+ * The normal-buffer rows above a screen-only snapshot's first row, held by the
+ * host after the read (#18366).
+ */
+export interface HistoryMark {
+  token: number;
+  /** Rows above the screen when it was read. */
+  lines: number;
+  /** The screen's first row continues the history row above it. */
+  seamWrapped?: true;
 }
 
 /** Options for a live snapshot read that only needs the newest rows. */
 export interface SerializeReadOptions {
   /** Scrollback rows to include beyond the visible screen; omit for the whole buffer. */
   tailRows?: number;
+  /**
+   * Set only by a view restoring from the snapshot (#18365): it repaints from
+   * this read, so every copy skipped for the terminal's cached views so far is
+   * covered. The queries in output its fence then drops go back to the host
+   * in its acknowledgements, not here (#18367).
+   */
+  forView?: true;
+  /** With `tailRows: 0`: keep the rows above the screen for a `historyMark` read. */
+  markHistory?: true;
+  /**
+   * Read the rows above a marked screen instead of a snapshot. Resolves null
+   * when the host could no longer say exactly which rows those are. Repaints
+   * no view, so it never carries `forView`.
+   */
+  historyMark?: number;
 }
 
 /**
@@ -132,6 +171,12 @@ export interface SnapshotContinuation {
    * covers up to. Chunks ending at or before it are already in the snapshot.
    */
   streamOffset?: number;
+  /**
+   * The source was inside a DEC 2026 synchronized-output block, which `data`
+   * cannot represent: the frame it shows is still being drawn, and the block's
+   * end arrives after `streamOffset`.
+   */
+  synchronizedOutput?: true;
 }
 
 /** Upper bound for a plausible terminal grid; guards replay against a corrupt or hostile geometry. */
@@ -177,11 +222,15 @@ export function isValidTerminalGeometry(value: unknown): value is TerminalGeomet
  */
 export function toSnapshotContinuation(value: unknown): SnapshotContinuation | undefined {
   if (typeof value !== "object" || value === null) return undefined;
-  const { pendingEscapeTail, streamOffset } = value as Partial<Record<string, unknown>>;
+  const { pendingEscapeTail, streamOffset, synchronizedOutput } = value as Partial<
+    Record<string, unknown>
+  >;
   if (pendingEscapeTail !== null && typeof pendingEscapeTail !== "string") return undefined;
-  if (streamOffset === undefined) return { pendingEscapeTail };
+  if (synchronizedOutput !== undefined && synchronizedOutput !== true) return undefined;
+  const sync = synchronizedOutput === true ? { synchronizedOutput: true as const } : {};
+  if (streamOffset === undefined) return { pendingEscapeTail, ...sync };
   if (!Number.isSafeInteger(streamOffset) || (streamOffset as number) < 0) return undefined;
-  return { pendingEscapeTail, streamOffset: streamOffset as number };
+  return { pendingEscapeTail, streamOffset: streamOffset as number, ...sync };
 }
 
 /**

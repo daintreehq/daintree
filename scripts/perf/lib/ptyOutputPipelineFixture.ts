@@ -415,10 +415,11 @@ export function createPipelineHarness(
     semanticBufferManager,
     isAgentLive: true,
     shouldHandleOscColorQueries: true,
-    emitData: (data: string | Uint8Array): void => {
+    emitData: (data: string | Uint8Array): number => {
       emitCalls += 1;
       lastEmitted = typeof data === "string" ? data : "";
       emittedChars += lastEmitted.length;
+      return emittedChars;
     },
     queueAgentOutput: (agentId: string, data: string): void => {
       agentQueueCalls += 1;

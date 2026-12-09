@@ -87,6 +87,18 @@ describe("boundProcessInventory", () => {
     expect(parsed).toMatchObject({ samplesAvailable: false, sampledAt: 4, truncated: false });
   });
 
+  it("carries a process's exiting state and the cleanup's exiting count, and reads rows without them (#18383)", () => {
+    const snap = snapshot({ closed: 2 });
+    snap.closedTerminalProcesses[0].exiting = true;
+    snap.cleanup = { found: 1, ended: 0, stillRunning: 0, exiting: 1, unchecked: 0, lastAt: 3 };
+
+    const parsed = ProcessInventorySchema.parse(boundProcessInventory(snap));
+
+    expect(parsed.closedTerminalProcesses[0].exiting).toBe(true);
+    expect(parsed.closedTerminalProcesses[1]).not.toHaveProperty("exiting");
+    expect(parsed.cleanup?.exiting).toBe(1);
+  });
+
   it.each([
     ["terminals", { terminals: MAX_PROCESS_TERMINALS }, MAX_PROCESS_TERMINALS],
     ["plugins", { plugins: MAX_PROCESS_PLUGINS }, MAX_PROCESS_PLUGINS],

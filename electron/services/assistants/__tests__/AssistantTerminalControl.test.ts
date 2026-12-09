@@ -8,6 +8,7 @@ import {
   liveAssistantTerminalControl,
 } from "../AssistantTerminalControl.js";
 import { MAX_ASSISTANT_SLOTS } from "../../../../shared/config/assistantSlots.js";
+import { ASSISTANT_TARGET_REFUSALS } from "../../../../shared/types/assistantControl.js";
 import {
   GLOBAL_ASSISTANT_ID,
   GLOBAL_ASSISTANT_SLOT,
@@ -129,6 +130,7 @@ describe("AssistantTerminalControl (#13496)", () => {
       sleep: async () => {},
       projectName: (projectId) => (projectId === PROJECT ? "Web App" : null),
       keptLanes: (projectId) => (projectId === PROJECT ? kept : []),
+      forgetKeptLane: async () => ({ status: "refused", reason: "none" }),
       ...mocks,
     };
     control = new AssistantTerminalControl(deps);
@@ -238,21 +240,92 @@ describe("AssistantTerminalControl (#13496)", () => {
       addLane(1, "t-one");
       kept = [
         // A running lane keeps its pointer too: it is listed as running, not kept.
-        { slot: 1, agentId: "codex", agentSessionId: "thread-1", capturedAt: 10 },
-        { slot: 3, agentId: "claude", agentSessionId: "conv-3", capturedAt: 30 },
-        { slot: 4, agentId: "codex", agentSessionId: "", capturedAt: 40 },
+        { slot: 1, agentId: "codex", agentSessionId: "thread-1", capturedAt: 10, revision: 1 },
+        { slot: 3, agentId: "claude", agentSessionId: "conv-3", capturedAt: 30, revision: 1 },
+        { slot: 4, agentId: "codex", agentSessionId: "", capturedAt: 40, revision: 1 },
       ];
 
       const listed = await control.list(LOCAL);
+      // Whether an id was recorded says which kept slot a resume would refuse (#18358).
       expect(listed.keptSlots).toEqual([
-        { slot: 3, agentId: "claude", capturedAt: 30 },
-        { slot: 4, agentId: "codex", capturedAt: 40 },
+        { slot: 3, agentId: "claude", capturedAt: 30, hasConversationId: true },
+        { slot: 4, agentId: "codex", capturedAt: 40, hasConversationId: false },
       ]);
       expect(listed.vacantSlots).toEqual(
         Array.from({ length: MAX_ASSISTANT_SLOTS }, (_, slot) => slot).filter(
           (slot) => ![1, 3, 4].includes(slot)
         )
       );
+    });
+  });
+
+  describe("forgetting a kept conversation (#18358)", () => {
+    const keptCodex: KeptLane = {
+      slot: 4,
+      agentId: "codex",
+      agentSessionId: "",
+      capturedAt: Date.UTC(2026, 10, 25, 9, 30),
+      revision: 2,
+    };
+
+    it("reads the slot to put to the person, naming the agent, the date and what stays", () => {
+      kept = [keptCodex];
+
+      const { kept: read, preview } = control.keptSlotToForget(LOCAL, { slot: 4 });
+
+      expect(read).toBe(keptCodex);
+      expect(preview.subject).toBe("Assistant session 5");
+      expect(preview.lines.join("\n")).toContain("Codex");
+      expect(preview.lines.join("\n")).toContain("2026");
+      expect(preview.lines.join("\n")).toContain("No conversation id was recorded");
+    });
+
+    it("refuses a slot that keeps nothing or runs an assistant, before anyone is asked", () => {
+      addLane(2, "t-two");
+      kept = [{ ...keptCodex, slot: 2 }];
+      const refusal = (slot: number) => {
+        try {
+          control.keptSlotToForget(LOCAL, { slot });
+        } catch (err) {
+          return (err as { code?: string }).code;
+        }
+        return null;
+      };
+
+      expect(refusal(2)).toBe(ASSISTANT_TARGET_REFUSALS.forgetRefused);
+      expect(refusal(5)).toBe(ASSISTANT_TARGET_REFUSALS.forgetRefused);
+    });
+
+    it("forgets exactly the conversation read, and reports what went", async () => {
+      const forgetKeptLane = vi.fn<Deps["forgetKeptLane"]>(async () => ({
+        status: "forgotten" as const,
+      }));
+      control = new AssistantTerminalControl({ ...deps, forgetKeptLane });
+
+      await expect(control.forget(LOCAL, { slot: 4 }, keptCodex)).resolves.toEqual({
+        slot: 4,
+        agentId: "codex",
+        capturedAt: keptCodex.capturedAt,
+      });
+      expect(forgetKeptLane).toHaveBeenCalledExactlyOnceWith(PROJECT, 4, {
+        agentId: "codex",
+        agentSessionId: "",
+        capturedAt: keptCodex.capturedAt,
+        revision: 2,
+      });
+    });
+
+    it("refuses, saying why, when the slot changed while the person was asked", async () => {
+      const forgetKeptLane = vi.fn<Deps["forgetKeptLane"]>(async () => ({
+        status: "refused" as const,
+        reason: "changed" as const,
+      }));
+      control = new AssistantTerminalControl({ ...deps, forgetKeptLane });
+
+      await expect(control.forget(LOCAL, { slot: 4 }, keptCodex)).rejects.toMatchObject({
+        code: ASSISTANT_TARGET_REFUSALS.forgetRefused,
+        message: expect.stringContaining("another conversation"),
+      });
     });
   });
 
@@ -392,6 +465,29 @@ describe("AssistantTerminalControl (#13496)", () => {
       await expect(
         control.submit(LOCAL, target, { command: "x", generation: 3, handback: true })
       ).rejects.toThrow(/state: working/);
+    });
+
+    it.each(["prompt", "question"] as const)(
+      "says a run waiting at a %s it hasn't drawn yet is unseen, not elsewhere (#18315)",
+      async (waitingReason) => {
+        byTerminal("t-one")!.record = atPrompt({ promptUnseen: true, waitingReason });
+        const target = control.require(LOCAL, "t-one");
+        const refused = await control
+          .submit(LOCAL, target, { command: "x", generation: 3, handback: true })
+          .catch((error: unknown) => error as Error);
+        expect(refused).toMatchObject({ code: "ASSISTANT_BUSY" });
+        expect((refused as Error).message).toMatch(/hasn't been seen at its own input row/);
+        expect((refused as Error).message).not.toMatch(/isn't waiting at its prompt/);
+        expect(mocks.submit).not.toHaveBeenCalled();
+      }
+    );
+
+    it("keeps saying a mid-turn run isn't at its prompt when its run is unseen", async () => {
+      byTerminal("t-one")!.record = atPrompt({ promptUnseen: true, agentState: "idle" });
+      const target = control.require(LOCAL, "t-one");
+      await expect(
+        control.submit(LOCAL, target, { command: "x", generation: 3, handback: true })
+      ).rejects.toThrow(/isn't waiting at its prompt/);
     });
   });
 
@@ -1518,9 +1614,12 @@ describe("AssistantTerminalControl (#13496)", () => {
       expect(control.resolve(LOCAL, "t-global-2")).toBeNull();
       // One global session is never a project peer of the other, only its global peer.
       expect(control.resolve(GLOBAL_CALLER, "t-global-2")?.scope).toBe("global-peer");
-      // Its listing's `global` is that other session, and it has no project's lanes.
+      // Its listing names that other session among its assistants, and as its `global`.
       const fromGlobal = await control.list(GLOBAL_CALLER);
-      expect(fromGlobal.assistants).toEqual([]);
+      expect(fromGlobal.assistants.map((entry) => [entry.terminalId, entry.role])).toEqual([
+        ["t-global-2", "conversation"],
+      ]);
+      expect(fromGlobal.vacantSlots).toEqual([]);
       expect(fromGlobal.global?.terminalId).toBe("t-global-2");
     });
 
@@ -1624,6 +1723,103 @@ describe("AssistantTerminalControl (#13496)", () => {
       expect(mocks.extractReply).not.toHaveBeenCalled();
     });
 
+    describe("among three sessions (#18322)", () => {
+      const callerAt = (slot: number): AssistantCaller => ({
+        kind: "local",
+        helpSessionId: `global-session-${slot}`,
+        projectId: GLOBAL_ASSISTANT_ID,
+        machineName: "studio-01",
+      });
+      let coordinator: number;
+
+      beforeEach(() => {
+        coordinator = 0;
+        control = new AssistantTerminalControl({
+          ...deps,
+          globalCoordinatorSlot: () => coordinator,
+        });
+        for (const [slot, agentId] of [
+          [2, "antigravity"],
+          [0, "claude"],
+          [1, "codex"],
+        ] as const) {
+          addLane(slot, `t-global-${slot}`, {
+            projectId: GLOBAL_ASSISTANT_ID,
+            sessionId: `global-session-${slot}`,
+            attached: false,
+            agentId,
+            generation: 10 + slot,
+            record: atPrompt({ detectedAgentId: agentId }),
+          });
+        }
+      });
+
+      it("names every other session, in slot order, each with its side", async () => {
+        const listed = await control.list(callerAt(1));
+        expect(listed.self).toMatchObject({ slot: 1, role: "conversation" });
+        expect(listed.assistants.map((peer) => [peer.slot, peer.agentId, peer.role])).toEqual([
+          [0, "claude", "coordinator"],
+          [2, "antigravity", "conversation"],
+        ]);
+        expect(listed.global?.terminalId).toBe("t-global-0");
+
+        // The coordinator's `global` is its lowest-numbered peer.
+        const fromCoordinator = await control.list(callerAt(0));
+        expect(fromCoordinator.assistants.map((peer) => peer.slot)).toEqual([1, 2]);
+        expect(fromCoordinator.global?.terminalId).toBe("t-global-1");
+
+        coordinator = 2;
+        const afterHandover = await control.list(callerAt(1));
+        expect(afterHandover.assistants.map((peer) => [peer.slot, peer.role])).toEqual([
+          [0, "conversation"],
+          [2, "coordinator"],
+        ]);
+        expect(afterHandover.global?.terminalId).toBe("t-global-2");
+      });
+
+      it("gives a conversation no `global` while the coordinator isn't running, only the others", async () => {
+        coordinator = 2;
+        lanes.splice(
+          lanes.findIndex((lane) => lane.running.terminalId === "t-global-2"),
+          1
+        );
+        const listed = await control.list(callerAt(0));
+        expect(listed.global).toBeNull();
+        expect(listed.assistants.map((peer) => [peer.slot, peer.role])).toEqual([
+          [1, "conversation"],
+        ]);
+      });
+
+      it("reaches every other session from each, and never itself or a project", async () => {
+        addLane(3, "t-project");
+        for (const from of [0, 1, 2]) {
+          for (const to of [0, 1, 2]) {
+            const target = control.resolve(callerAt(from), `t-global-${to}`);
+            if (from === to) expect(target).toBeNull();
+            else expect(target).toMatchObject({ scope: "global-peer", slot: to });
+          }
+          expect(control.resolve(callerAt(from), "t-project")).toBeNull();
+        }
+        // A project's assistant still reaches the coordinator alone.
+        expect(control.resolve(LOCAL, "t-global-0")?.scope).toBe("global");
+        expect(control.resolve(LOCAL, "t-global-1")).toBeNull();
+        expect(control.resolve(LOCAL, "t-global-2")).toBeNull();
+      });
+
+      it("sends between two conversations, stamped with the sender's side", async () => {
+        await control.submit(callerAt(1), control.require(callerAt(1), "t-global-2"), {
+          command: "A second opinion on the queue order?",
+          generation: 12,
+          handback: false,
+        });
+        const [terminalId, text] = mocks.submit.mock.calls[0]!;
+        expect(terminalId).toBe("t-global-2");
+        expect(String(text)).toMatch(
+          /^From the global Daintree Assistant's conversation session \(slot 1\) on studio-01\. A session the person talks to/
+        );
+      });
+    });
+
     describe("between its two sessions (#18280)", () => {
       const CONVERSATION: AssistantCaller = {
         kind: "local",
@@ -1654,12 +1850,27 @@ describe("AssistantTerminalControl (#13496)", () => {
         expect(fromCoordinator).toEqual({
           projectId: GLOBAL_ASSISTANT_ID,
           self: { slot: GLOBAL_ASSISTANT_SLOT, agentId: "claude", role: "coordinator" },
-          assistants: [],
+          assistants: [
+            {
+              terminalId: "t-global-2",
+              generation: 4,
+              slot: 1,
+              agentId: "codex",
+              agentState: "waiting",
+              waitingReason: "prompt",
+              attached: false,
+              startedByYou: false,
+              role: "conversation",
+            },
+          ],
           vacantSlots: [],
           keptSlots: [],
           global: { terminalId: "t-global-2", generation: 4, agentState: "waiting" },
         });
-        byTerminal("t-global")!.record = atPrompt({ agentState: "working" });
+        byTerminal("t-global")!.record = atPrompt({
+          agentState: "working",
+          detectedAgentId: "claude",
+        });
         const fromConversation = await control.list(CONVERSATION);
         expect(fromConversation.self).toMatchObject({ slot: 1, role: "conversation" });
         expect(fromConversation.global).toEqual({
@@ -1667,6 +1878,20 @@ describe("AssistantTerminalControl (#13496)", () => {
           generation: 7,
           agentState: "working",
         });
+        expect(fromConversation.assistants).toEqual([
+          expect.objectContaining({
+            terminalId: "t-global",
+            generation: 7,
+            agentState: "working",
+            slot: 0,
+            agentId: "claude",
+            role: "coordinator",
+          }),
+        ]);
+        // A project's listing names no global session among its own: only the coordinator, as `global`.
+        const fromProject = await control.list(LOCAL);
+        expect(fromProject.assistants.map((entry) => entry.terminalId)).toEqual(["t-one"]);
+        expect(fromProject.assistants[0]!.role).toBeUndefined();
       });
 
       it("reads coordination once per listing, whatever changes while it reads", async () => {
@@ -1739,6 +1964,7 @@ describe("AssistantTerminalControl (#13496)", () => {
         const listed = await control.list(GLOBAL_CALLER);
         expect(listed.self?.role).toBe("coordinator");
         expect(listed.global).toBeNull();
+        expect(listed.assistants).toEqual([]);
       });
 
       it("lists no peer for a global caller whose own session isn't running", async () => {
@@ -1746,6 +1972,7 @@ describe("AssistantTerminalControl (#13496)", () => {
         const listed = await control.list(gone);
         expect(listed.self).toBeUndefined();
         expect(listed.global).toBeNull();
+        expect(listed.assistants).toEqual([]);
         expect(control.resolve(gone, "t-global-2")).toBeNull();
       });
 
@@ -1875,6 +2102,7 @@ describe("liveAssistantTerminalControl (#15521)", () => {
         revokeSession: async () => {},
         listKeptLanes: () => [],
         claimLaneResume: async () => ({ status: "none" }),
+        forgetKeptLane: async () => ({ status: "refused", reason: "none" }),
       },
       pty: () => pty as never,
       extractReply: () => ({ reply: null, reachedHandback: false }),
@@ -1919,6 +2147,7 @@ describe("liveAssistantTerminalControl (#15521)", () => {
         revokeSession: async () => {},
         listKeptLanes: () => [],
         claimLaneResume: async () => ({ status: "none" }),
+        forgetKeptLane: async () => ({ status: "refused", reason: "none" }),
       },
       pty: () => pty as never,
       extractReply: () => ({ reply: null, reachedHandback: false }),

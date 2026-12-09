@@ -1,6 +1,7 @@
 import { lstat, open, readdir, realpath } from "fs/promises";
 import os from "os";
 import path from "path";
+import { fileURLToPath } from "url";
 import { LAUNCH_GREETINGS } from "../../shared/config/helpAssistantGreeting.js";
 import {
   HELP_PAST_SESSIONS_LIMIT,
@@ -8,17 +9,19 @@ import {
   type HelpPastSessionsListing,
 } from "../../shared/types/ipc/help.js";
 import type { CodexFolderSessionsResult } from "../../shared/types/ipc/agentSubagents.js";
+import type { AntigravitySummaries, AntigravitySummaryRow } from "./antigravitySummaryStore.js";
 
 /**
  * Past assistant conversations for one project (#13206).
  *
  * Every assistant lane of a project on one agent runs in the same
- * `help-sessions/<hash>` directory (`<hash>.<agent>` for any agent but Claude),
- * so the agents' own transcript stores already hold that project's whole
- * history. This reads them — never writes — and turns each conversation into a
- * picker row. Both stores are uncontracted formats, so every field is
- * optional and a failure degrades to fewer rows rather than an error — but the
- * listing says which store came up short, so fewer never passes for all.
+ * `help-sessions/<hash>` directory (`<hash>.<agent>` for any agent but Claude,
+ * and `<hash>.antigravity.<lane>` for Antigravity), so the agents' own
+ * transcript stores already hold that project's whole history. This reads
+ * them — never writes — and turns each conversation into a picker row. Every
+ * store is an uncontracted format, so every field is optional and a failure
+ * degrades to fewer rows rather than an error — but the listing says which
+ * store came up short, so fewer never passes for all.
  */
 
 const TITLE_MAX_CHARS = 120;
@@ -390,19 +393,105 @@ export function codexHelpSessionsFrom(result: CodexFolderSessionsResult): HelpPa
   return out;
 }
 
+const AGY_TIME =
+  /^(\d{4}-\d{2}-\d{2})[ T](\d{2}:\d{2}:\d{2})(?:\.(\d+))?\s*(Z|[+-]\d{2}:?\d{2})?$/i;
+
+/** Epoch ms from agy's `2026-12-03 18:43:20.934033+00:00`, or null. */
+export function parseAntigravityTime(value: unknown): number | null {
+  if (typeof value !== "string") return null;
+  const match = AGY_TIME.exec(value.trim());
+  if (!match) return null;
+  const [, date, time, fraction = "", zone = "Z"] = match;
+  const ms = fraction.padEnd(3, "0").slice(0, 3);
+  const offset = /^z$/i.test(zone) ? "Z" : zone.replace(/^([+-]\d{2}):?(\d{2})$/, "$1:$2");
+  const parsed = Date.parse(`${date}T${time}.${ms}${offset}`);
+  return Number.isNaN(parsed) ? null : parsed;
+}
+
+const AGY_SESSION_ID = /^[\w-]{1,256}$/;
+
+/** How two spellings of a folder compare: Windows paths ignore case. */
+function folderKey(folder: string): string {
+  const resolved = path.resolve(folder);
+  return process.platform === "win32" ? resolved.toLowerCase() : resolved;
+}
+
+function workspaceFolders(value: unknown): string[] {
+  if (typeof value !== "string") return [];
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(value);
+  } catch {
+    return [];
+  }
+  if (!Array.isArray(parsed)) return [];
+  const folders: string[] = [];
+  for (const uri of parsed) {
+    if (typeof uri !== "string" || !uri.startsWith("file:")) continue;
+    try {
+      folders.push(fileURLToPath(uri));
+    } catch {
+      // A URI this platform can't turn into a path names no folder of ours.
+    }
+  }
+  return folders;
+}
+
+/**
+ * agy's summary rows that started in one of `folders`, as picker rows (#18327).
+ * A row naming no folder, or only folders outside these, belongs to another
+ * workspace and stays out; so does a subagent's conversation, which has a
+ * parent. agy's title is its own summary of the conversation, never a prompt.
+ */
+export function antigravityHelpSessionsFrom(
+  rows: readonly AntigravitySummaryRow[],
+  folders: readonly string[]
+): HelpPastSession[] {
+  const wanted = new Set(folders.map(folderKey));
+  const out = new Map<string, HelpPastSession>();
+  for (const row of rows) {
+    const sessionId = row.conversation_id;
+    if (typeof sessionId !== "string" || !AGY_SESSION_ID.test(sessionId)) continue;
+    // Any parent at all, in whatever type the store holds it, marks a subagent.
+    const parent = row.parent_conversation_id;
+    if (parent !== null && parent !== undefined && String(parent).trim() !== "") continue;
+    if (Number(row.nesting_depth ?? 0) > 0) continue;
+    if (!workspaceFolders(row.workspace_uris).some((folder) => wanted.has(folderKey(folder)))) {
+      continue;
+    }
+    const title = typeof row.title === "string" ? normalizePromptTitle(row.title) : "";
+    const session: HelpPastSession = {
+      agentId: "antigravity",
+      sessionId,
+      title: title || "Untitled conversation",
+      updatedAt: parseAntigravityTime(row.last_modified_time) ?? 0,
+    };
+    const seen = out.get(sessionId);
+    if (!seen || session.updatedAt > seen.updatedAt) out.set(sessionId, session);
+  }
+  return [...out.values()];
+}
+
 export interface ListHelpPastSessionsDeps {
   claudeProjectsRoot: string;
   listCodexSessions: (cwd: string) => Promise<CodexFolderSessionsResult>;
+  /**
+   * agy's newest summary rows mentioning any of these folder names, null when
+   * agy keeps no store; throws when the store can't be read.
+   */
+  readAntigravitySummaries: (terms: readonly string[]) => Promise<AntigravitySummaries | null>;
 }
 
 /**
  * Where each agent's assistant conversations were started: Claude's one
- * session directory, and every directory Codex has run in — its own, and the
- * project's shared one from before lanes on different agents were split.
+ * session directory, every directory Codex has run in — its own, and the
+ * project's shared one from before lanes on different agents were split — and
+ * each Antigravity lane's own directory.
  */
 export interface HelpPastSessionPaths {
   claude: string;
   codex: readonly string[];
+  antigravity: readonly string[];
 }
 
 /** A directory, or a path that couldn't be inspected and so may be one. */
@@ -442,6 +531,43 @@ async function readCodexHelpSessions(
   return { sessions: [], readable: !ranHere, more: false };
 }
 
+interface AntigravityRead {
+  sessions: HelpPastSession[];
+  readable: boolean;
+  more: boolean;
+}
+
+async function readAntigravityHelpSessions(
+  folders: readonly string[],
+  deps: ListHelpPastSessionsDeps
+): Promise<AntigravityRead> {
+  // agy records the folder as it resolved it. A lane folder that isn't there
+  // has never run agy, so no store is read for a project that never did.
+  const spellings = new Set<string>();
+  for (const folder of folders) {
+    if (!(await mayBeDirectory(folder))) continue;
+    spellings.add(folder);
+    try {
+      spellings.add(await realpath(folder));
+    } catch {
+      // Matched under the spelling main knows it by.
+    }
+  }
+  if (spellings.size === 0) return { sessions: [], readable: true, more: false };
+  const matchable = [...spellings];
+  const terms = [...new Set(matchable.map((folder) => path.basename(folder)))];
+  try {
+    const read = await deps.readAntigravitySummaries(terms);
+    return {
+      sessions: read ? antigravityHelpSessionsFrom(read.rows, matchable) : [],
+      readable: true,
+      more: read?.more === true,
+    };
+  } catch {
+    return { sessions: [], readable: false, more: false };
+  }
+}
+
 /** Narrows a listing to what one assistant may reopen (#18169). */
 export interface ListHelpPastSessionsOptions {
   /** Only this agent's store is read, so the other's rows never take the cap. */
@@ -452,7 +578,7 @@ export interface ListHelpPastSessionsOptions {
 
 const NO_SESSIONS = { sessions: [] as HelpPastSession[] };
 
-/** Newest first, capped. Each store fails on its own without hiding the other. */
+/** Newest first, capped. Each store fails on its own without hiding the others. */
 export async function listHelpPastSessions(
   paths: HelpPastSessionPaths,
   deps: ListHelpPastSessionsDeps,
@@ -462,7 +588,12 @@ export async function listHelpPastSessions(
   const kept = (session: HelpPastSession) => !exclude.has(session.sessionId.toLowerCase());
   const readsClaude = options.agentId === undefined || options.agentId === "claude";
   const readsCodex = options.agentId === undefined || options.agentId === "codex";
-  const [claude, ...codexByPath] = await Promise.all([
+  const readsAntigravity = options.agentId === undefined || options.agentId === "antigravity";
+  const antigravityRead = readsAntigravity
+    ? readAntigravityHelpSessions(paths.antigravity, deps)
+    : Promise.resolve<AntigravityRead>({ sessions: [], readable: true, more: false });
+  const [antigravity, claude, ...codexByPath] = await Promise.all([
+    antigravityRead,
     // One row past the cap, and room for the rows left out: enough to know the
     // merged list is cut without opening a transcript that can't be shown.
     readsClaude
@@ -482,10 +613,11 @@ export async function listHelpPastSessions(
     const seen = codex.get(session.sessionId);
     if (!seen || session.updatedAt > seen.updatedAt) codex.set(session.sessionId, session);
   }
-  const merged = [...claude.sessions, ...codex.values()].filter(kept);
+  const merged = [...claude.sessions, ...codex.values(), ...antigravity.sessions].filter(kept);
   const unreadable: HelpPastSessionsListing["unreadable"] = [];
   if (!claude.complete) unreadable.push("claude");
   if (codexByPath.some((read) => !read.readable)) unreadable.push("codex");
+  if (!antigravity.readable) unreadable.push("antigravity");
   return {
     sessions: merged
       // Ties break on identity so the order — and what the cap keeps — is stable.
@@ -497,7 +629,11 @@ export async function listHelpPastSessions(
       )
       .slice(0, HELP_PAST_SESSIONS_LIMIT),
     unreadable,
-    // Codex hands back one page, so older threads past it are cut there.
-    truncated: merged.length > HELP_PAST_SESSIONS_LIMIT || codexByPath.some((read) => read.more),
+    // Codex hands back one page, and agy's store is read to a bound, so older
+    // conversations past either are cut there.
+    truncated:
+      merged.length > HELP_PAST_SESSIONS_LIMIT ||
+      codexByPath.some((read) => read.more) ||
+      antigravity.more,
   };
 }

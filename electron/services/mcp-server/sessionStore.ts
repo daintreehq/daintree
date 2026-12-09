@@ -39,6 +39,11 @@ export interface SessionStoreOptions {
    */
   launchGenerationOf?: (terminalId: string) => number | null;
   /**
+   * The first run a hydrate's restore started under a terminal id in this
+   * process (#18318), the one a restored pane's record speaks for.
+   */
+  restoreGenerationOf?: (terminalId: string) => number | null;
+  /**
    * Lifecycle emitter wired through to the {@link GrantCache} so audit
    * entries and renderer broadcasts fire for every `issued`/`expired`/
    * `revoked` transition. Optional so the bare `new SessionStore(...)`
@@ -260,7 +265,12 @@ export class SessionStore {
     this.onTierDecayedFn = options.onTierDecayed ?? (() => {});
     this.resourceOwnership = new ResourceOwnershipLedger(options.ownershipObserver);
     this.grantCache = new GrantCache({ emit: options.emitGrantLifecycle });
-    this.workerCreations = new WorkerCreationHistory(options.launchGenerationOf);
+    this.workerCreations = new WorkerCreationHistory(
+      options.launchGenerationOf,
+      undefined,
+      undefined,
+      options.restoreGenerationOf
+    );
   }
 
   clearDedupState(sessionId: string): void {

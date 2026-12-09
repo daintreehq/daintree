@@ -126,10 +126,15 @@ import {
 import { useHelpPanelStore } from "@/store/helpPanelStore";
 import { useGlobalAssistantReplaceConfirmStore } from "@/store/globalAssistantReplaceConfirmStore";
 import { useGlobalAssistantResumeConfirmStore } from "@/store/globalAssistantResumeConfirmStore";
+import { useKeptConversationsDialogStore } from "@/store/keptConversationsDialogStore";
 import { usePluginRuntimeStore } from "@/store/pluginRuntimeStore";
 import { claimedHelpLaneKeys } from "@/lib/helpLaneClaims";
 import { ASSISTANT_SLOTS } from "@shared/config/assistantSlots";
 import { usePaletteStore } from "@/store/paletteStore";
+import {
+  _resetTerminalInputGateForTesting,
+  setLeaseInputBlock,
+} from "@/services/terminal/inputGate";
 import { makePluginTourId } from "@shared/utils/tourIds";
 import type { ActionCallbacks, ActionRegistry } from "../../actionTypes";
 import type { ActionContext } from "@shared/types/actions";
@@ -1576,6 +1581,29 @@ describe("help.resumePastSession", () => {
     expect(controllers.size).toBe(0);
   });
 
+  it("says the pick wasn't resumed while another device has control (#18396)", async () => {
+    setLeaseInputBlock({
+      kind: "driven-elsewhere",
+      driverName: "greg-studio",
+      projectId: "proj-1",
+    });
+    try {
+      const result = await run({ agentId: "claude", sessionId: "abc-1" });
+
+      expect(result).toEqual({ outcome: "unavailable" });
+      expect(controllers.size).toBe(0);
+      expect(useHelpPanelStore.getState().sessions[1]).toBeUndefined();
+      expect(mockNotify).toHaveBeenCalledWith(
+        expect.objectContaining({
+          title: "Session not resumed",
+          action: expect.objectContaining({ label: "Take control" }),
+        })
+      );
+    } finally {
+      _resetTerminalInputGateForTesting();
+    }
+  });
+
   it("resumes into the free active tab by exact id", async () => {
     const result = await run({ agentId: "claude", sessionId: "abc-1" });
 
@@ -1780,6 +1808,26 @@ describe("help.newSessionWithAgent (#13442)", () => {
     expect(action.palette).toEqual({ mode: "hidden" });
   });
 
+  it("opens no tab while another device has control (#18396)", async () => {
+    bindLane(0, "term-0", "claude");
+    setLeaseInputBlock({
+      kind: "driven-elsewhere",
+      driverName: "greg-studio",
+      projectId: "proj-1",
+    });
+    try {
+      expect(await run("codex")).toEqual({ outcome: "unavailable" });
+
+      expect(useHelpPanelStore.getState().sessions[1]).toBeUndefined();
+      expect(controllers.size).toBe(0);
+      expect(mockNotify).toHaveBeenCalledWith(
+        expect.objectContaining({ title: "Session not started" })
+      );
+    } finally {
+      _resetTerminalInputGateForTesting();
+    }
+  });
+
   it("starts the picked agent in a new tab beside a busy one, and leaves the default alone", async () => {
     bindLane(0, "term-0", "claude");
     const before = useHelpPanelStore.getState();
@@ -1958,6 +2006,13 @@ describe("help.newSessionWithAgent (#13442)", () => {
     expect(mockNotify).toHaveBeenCalledWith(
       expect.objectContaining({ title: "No room for another session" })
     );
+    // The slots without a tab are reachable from the warning itself (#18358).
+    const { action } = mockNotify.mock.calls.at(-1)![0] as {
+      action: { label: string; onClick: () => void };
+    };
+    expect(action.label).toBe("Manage kept conversations");
+    action.onClick();
+    expect(useKeptConversationsDialogStore.getState().projectId).toBe(PROJECT.id);
   });
 
   it("never starts an agent that can't resume over a kept conversation, which it would leave attached", async () => {
@@ -2253,7 +2308,8 @@ describe("help.resumeGlobalConversation (#18169)", () => {
     expect(action.nonRepeatable).toBe(true);
     expect(action.danger).toBe("safe");
     expect(action.argsSchema!.safeParse({ agentSessionId: "" }).success).toBe(false);
-    expect(action.argsSchema!.safeParse({ agentSessionId: "x", slot: 2 }).success).toBe(false);
+    expect(action.argsSchema!.safeParse({ agentSessionId: "x", slot: 2 }).success).toBe(true);
+    expect(action.argsSchema!.safeParse({ agentSessionId: "x", slot: 3 }).success).toBe(false);
   });
 
   it("asks about the coordinating session's conversation under main's title, and reopens nothing itself", async () => {

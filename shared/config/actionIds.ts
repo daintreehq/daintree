@@ -385,6 +385,7 @@ export const BUILT_IN_ACTION_IDS = [
   // -- diagnosticsActions --
   "diagnostics.openReview",
   "diagnostics.openWhySlow",
+  "diagnostics.openProcesses",
 
   // -- errorActions --
   "errors.clearAll",
@@ -591,6 +592,7 @@ export const BUILT_IN_ACTION_IDS = [
   // -- assistantControlActions --
   "assistant.list",
   "assistant.resume",
+  "assistant.forget",
   "assistant.start",
   "agent.readQuota",
 
@@ -756,6 +758,7 @@ export const DENY_PLUGIN_DISPATCH_ACTION_IDS = [
   // Main-process only, for an assistant caller: a plugin is no assistant (#13496).
   "assistant.list",
   "assistant.resume",
+  "assistant.forget",
   "assistant.start",
   "agent.readQuota",
   // Main-process only, for one of this machine's own assistants (#13493).

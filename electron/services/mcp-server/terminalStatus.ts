@@ -85,6 +85,52 @@ const MAX_SUBMISSION_TOKEN_LENGTH = 128;
  * keeps its existing `SESSION_BINDING_GONE`, with the id requirement spelled
  * out, rather than turning into a validation error a poller cannot act on.
  */
+/**
+ * A status answer with who hears each worker unasked (#18343), as main reads
+ * it: added to each row that names an agent still running and was read
+ * without an error, and only where `receiverOf` knows the pane as a worker.
+ * The answer itself when nothing is added.
+ */
+export function withSignalReceivers(
+  result: Record<string, unknown>,
+  receiverOf: ((terminalId: string) => string | null | undefined) | undefined
+): Record<string, unknown> {
+  const terminals = result.terminals;
+  if (receiverOf === undefined || !Array.isArray(terminals)) return result;
+  let added = false;
+  const rows = terminals.map((row: unknown) => {
+    if (typeof row !== "object" || row === null) return row;
+    const entry = row as Record<string, unknown>;
+    if (typeof entry.terminalId !== "string" || typeof entry.agentId !== "string") return row;
+    // A launched agent that quit leaves its shell, still naming the agent it ran.
+    if (entry.error !== undefined || entry.agentState === "exited" || entry.hasPty === false) {
+      return row;
+    }
+    const receiver = receiverOf(entry.terminalId);
+    if (receiver === undefined) return row;
+    added = true;
+    return { ...entry, heardBy: receiver };
+  });
+  return added ? { ...result, terminals: rows } : result;
+}
+
+/**
+ * A status answer main added its own fields to, fitted again: the producer
+ * fitted its tails before those were added, and the transport cuts a reply
+ * past the cap instead of sending it (#12450).
+ */
+export function refitStatusAnswer(result: Record<string, unknown>): Record<string, unknown> {
+  const terminals: unknown = result.terminals;
+  if (!isStatusRows(terminals)) return result;
+  return boundTerminalStatusOutput({ ...result, terminals }, MCP_RESPONSE_TEXT_MAX_BYTES);
+}
+
+function isStatusRows(
+  value: unknown
+): value is Array<Pick<TerminalStatusEntry, "recentOutput" | "recentOutputTruncated">> {
+  return Array.isArray(value) && value.every((row) => typeof row === "object" && row !== null);
+}
+
 export function viewlessStatusArgsAreAnswerable(rawArgs: unknown): boolean {
   if (rawArgs === undefined || rawArgs === null) return false;
   if (typeof rawArgs !== "object" || Array.isArray(rawArgs)) return false;

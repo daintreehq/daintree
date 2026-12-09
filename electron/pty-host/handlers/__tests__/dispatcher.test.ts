@@ -45,7 +45,6 @@ function makeCtx(overrides: Partial<HostContext> = {}): HostContext {
       terminalTypes: [],
     })),
     markChecked: vi.fn(),
-    updateObservedTitle: vi.fn(),
     transitionState: vi.fn(() => true),
     trimScrollback: vi.fn(() => ({ trimmed: 7, skipped: 0 })),
     trimIdleAnalysisSessions: vi.fn(() => ({ trimmed: 2, skipped: 5 })),
@@ -92,6 +91,7 @@ function makeCtx(overrides: Partial<HostContext> = {}): HostContext {
     windowProjectMap: new Map(),
     fallbackEligibleProjects: new Set(),
     frozenViewProjects: new Set(),
+    cachedViewProjects: new Set(),
     windowFocusedTerminalMap: new Map(),
     ipcDataMirrorTerminals: new Set(),
     visualBuffers: [],
@@ -103,6 +103,8 @@ function makeCtx(overrides: Partial<HostContext> = {}): HostContext {
     getPauseCoordinator: vi.fn(),
     getOrCreatePauseCoordinator: vi.fn(),
     disconnectWindow: vi.fn(),
+    rendererGone: vi.fn(),
+    settleClosedReplyOwner: vi.fn(),
     recomputeActivityTiers: vi.fn(),
     tryReplayAndResume: vi.fn(),
     resumePausedTerminal: vi.fn(),
@@ -199,6 +201,37 @@ describe("createPtyHostMessageDispatcher", () => {
       id: "term-1",
       state: { data: "payload", cols: 80, rows: 24 },
     });
+  });
+
+  it("clears skips only for a read a view restores from, and moves no query (#18367)", async () => {
+    const ctx = makeCtx();
+    ctx.ptyManager.getSerializedStateAsync = vi.fn(async () => null);
+    const clearHiddenSkip = vi.fn();
+    (
+      ctx.ipcQueueManager as unknown as { clearHiddenSkip: typeof clearHiddenSkip }
+    ).clearHiddenSkip = clearHiddenSkip;
+    const dispatch = createPtyHostMessageDispatcher(ctx);
+
+    dispatch({ type: "get-serialized-state", id: "a", requestId: "r1", forView: true });
+    dispatch({ type: "get-serialized-state", id: "b", requestId: "r2", tailRows: 5 });
+    dispatch({ type: "get-serialized-state", id: "c", requestId: "r3" });
+    dispatch({
+      type: "get-serialized-state",
+      id: "d",
+      requestId: "r4",
+      forView: true,
+      historyMark: 3,
+    });
+    await new Promise((r) => setTimeout(r, 0));
+
+    expect(vi.mocked(ctx.ptyManager.getSerializedStateAsync).mock.calls).toEqual([
+      ["a", undefined],
+      ["b", { tailRows: 5 }],
+      ["c", undefined],
+      ["d", { historyMark: 3 }],
+    ]);
+    // History rows repaint no view, so a skip noted since still needs one.
+    expect(clearHiddenSkip.mock.calls).toEqual([["a"]]);
   });
 
   it("mirrors the plugin-agent registry into this process (#10587)", () => {

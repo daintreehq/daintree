@@ -6,6 +6,9 @@ import {
 } from "../terminalSerialization.js";
 import { disposeTerminalSerializerService } from "../TerminalSerializerService.js";
 import type { TerminalInfo } from "../types.js";
+import { Terminal } from "@xterm/headless";
+import { SerializeAddon } from "@xterm/addon-serialize";
+import { trackMouseEncoding } from "../analysis/mouseEncoding.js";
 
 type AddonStub = { serialize: ReturnType<typeof vi.fn> };
 
@@ -93,6 +96,7 @@ describe("terminalSerialization guards", () => {
         cols: 120,
         rows: 40,
         buffer: { active: { length: 10 } },
+        modes: { mouseTrackingMode: "none" },
       } as unknown as TerminalInfo["headlessTerminal"],
       serializeAddon: makeAddon() as unknown as TerminalInfo["serializeAddon"],
       preservedSnapshot: undefined,
@@ -155,5 +159,43 @@ describe("serializeTerminalTail", () => {
     const preserved = { data: "final", cols: 80, rows: 24 };
     const info = makeTerminalInfo({ preservedSnapshot: preserved });
     expect(serializeTerminalTail("t1", info, 0)).toBe(preserved);
+  });
+});
+
+describe("terminalSerialization mouse encoding (#18369)", () => {
+  it("ends the in-thread mirror's snapshot on the SGR encoding its program set", async () => {
+    const headless = new Terminal({ cols: 40, rows: 5, allowProposedApi: true });
+    const addon = new SerializeAddon();
+    headless.loadAddon(addon);
+    trackMouseEncoding(headless);
+    await new Promise<void>((resolve) => headless.write("\x1b[?1000h\x1b[?1006hhi", resolve));
+
+    const info = makeTerminalInfo({
+      headlessTerminal: headless as unknown as TerminalInfo["headlessTerminal"],
+      serializeAddon: addon as unknown as TerminalInfo["serializeAddon"],
+    });
+    expect(serializeTerminal("t1", info)?.data.endsWith("\x1b[?1006h")).toBe(true);
+    expect(serializeTerminalTail("t1", info, 10)?.data.endsWith("\x1b[?1006h")).toBe(true);
+    headless.dispose();
+  });
+
+  it("keeps the encoding with tracking off and puts the cursor back after a scroll region", async () => {
+    const headless = new Terminal({ cols: 40, rows: 6, allowProposedApi: true });
+    const addon = new SerializeAddon();
+    headless.loadAddon(addon);
+    trackMouseEncoding(headless);
+    await new Promise<void>((resolve) =>
+      headless.write("\x1b[?1000h\x1b[?1016h\x1b[?1000lhi\x1b[2;5r\x1b[4;7H", resolve)
+    );
+
+    const info = makeTerminalInfo({
+      headlessTerminal: headless as unknown as TerminalInfo["headlessTerminal"],
+      serializeAddon: addon as unknown as TerminalInfo["serializeAddon"],
+    });
+    expect(serializeTerminal("t1", info)?.data.endsWith("\x1b[?1016h\x1b[2;5r\x1b[4;7H")).toBe(
+      true
+    );
+    expect(serializeTerminalTail("t1", info, 0)?.data.endsWith("\x1b[2;5r\x1b[4;7H")).toBe(true);
+    headless.dispose();
   });
 });

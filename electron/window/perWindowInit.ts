@@ -12,6 +12,7 @@ import {
 import { getFocusedPanelTracker } from "../services/FocusedPanelTracker.js";
 import { distributePortsToView, releaseAllTerminalWorkerPorts } from "./portDistribution.js";
 import { startFrozenViewProjectsPublisher } from "./frozenViewProjects.js";
+import { startCachedViewProjectsPublisher } from "./cachedViewProjects.js";
 import { PtyClient } from "../services/PtyClient.js";
 import { startTerminalLifecycleObserver } from "../services/pty/TerminalLifecycleObserver.js";
 import { startScheduledRunFacts } from "../services/scheduledRuns/index.js";
@@ -33,6 +34,7 @@ import { SCROLLBACK_BACKGROUND } from "../../shared/config/scrollback.js";
 import { reduceHiddenRendererScrollback } from "./rendererScrollbackReclaim.js";
 import type { HostMemoryPauseSnapshot } from "../../shared/types/pty-host.js";
 import { isDemoMode } from "../setup/environment.js";
+import { isE2EMode } from "../setup/runtimeFlags.js";
 import type { WindowContext, WindowRegistry } from "./WindowRegistry.js";
 import { registerDeferredTask, finalizeDeferredRegistration } from "./deferredInitQueue.js";
 import { toDisposable } from "../utils/lifecycle.js";
@@ -427,6 +429,16 @@ export function ensureCriticalServices(windowRegistry: WindowRegistry | undefine
   // stops copying output a hidden project's views could not read.
   startFrozenViewProjectsPublisher((projectIds) => {
     ptyClient?.setFrozenViewProjects(projectIds);
+    // E2E: the set the host was last told, so the reveal-correctness spec
+    // knows when a cached project's output starts being skipped.
+    if (isE2EMode) {
+      (globalThis as Record<string, unknown>).__daintreeFrozenViewProjectIds = projectIds;
+    }
+  });
+  // And the projects whose views are all cached (#18365), which the host
+  // stops copying plain terminals' output to while no window shows them.
+  startCachedViewProjectsPublisher((projectIds) => {
+    ptyClient?.setCachedViewProjects(projectIds);
   });
 
   // A window whose port the host tore down has no reachable view any more,
