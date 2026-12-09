@@ -1483,19 +1483,16 @@ export function registerTerminalLifecycleHandlers(deps: HandlerDependencies): ()
     })();
 
     try {
-      // A view's exact resume of a paused lane is judged again here, with no
-      // await before the dispatch below: the lane may have moved on, or the
-      // view lost control of the project, while the lookups above ran (#14981).
+      // A view's assistant launch is judged again here, with no await before
+      // the dispatch below: the view may have lost control of the project, or
+      // an exact resume's lane moved on, while the lookups above ran (#14981).
       // Thrown inside the try so the catch releases the help binding.
-      if (
-        isHelpLaunch &&
-        helpSessions !== null &&
-        validatedOptions.exactResume === true &&
-        validatedOptions.agentSessionId
-      ) {
-        const refused = helpSessions.refuseStaleExactResume(
+      if (isHelpLaunch && helpSessions !== null) {
+        const refused = helpSessions.refuseStaleLaunch(
           helpToken,
-          validatedOptions.agentSessionId,
+          validatedOptions.exactResume === true && validatedOptions.agentSessionId
+            ? validatedOptions.agentSessionId
+            : undefined,
           (projectId) => isProjectDriver(ctx, projectId)
         );
         if (refused === "session-ended") {

@@ -260,7 +260,7 @@ const mockMarkTerminalForToken = vi.hoisted(() =>
 );
 
 const mockUnbindTerminal = vi.hoisted(() => vi.fn<(terminalId: string) => void>());
-const mockRefuseStaleExactResume = vi.hoisted(() =>
+const mockRefuseStaleLaunch = vi.hoisted(() =>
   vi.fn<
     (
       token: string,
@@ -311,8 +311,8 @@ vi.mock("../../../../services/HelpSessionService.js", () => ({
     markTerminalForToken: (token: string, terminalId: string, expectedAgentId?: string) =>
       mockMarkTerminalForToken(token, terminalId, expectedAgentId),
     unbindTerminal: (terminalId: string) => mockUnbindTerminal(terminalId),
-    refuseStaleExactResume: (...args: Parameters<typeof mockRefuseStaleExactResume>) =>
-      mockRefuseStaleExactResume(...args),
+    refuseStaleLaunch: (...args: Parameters<typeof mockRefuseStaleLaunch>) =>
+      mockRefuseStaleLaunch(...args),
     isHelpTerminal: (terminalId: string) => mockIsHelpTerminal(terminalId),
     recordLaneLaunchForToken: (...args: Parameters<typeof mockRecordLaneLaunchForToken>) =>
       mockRecordLaneLaunchForToken(...args),
@@ -1459,7 +1459,7 @@ describe("terminal spawn handler - cwd fallback (#5139: worktree is now renderer
       it("asks main for the last word right before dispatch, and starts what it lets through", async () => {
         await spawnClaude(asAssistant);
 
-        expect(mockRefuseStaleExactResume).toHaveBeenCalledWith(
+        expect(mockRefuseStaleLaunch).toHaveBeenCalledWith(
           "help-token",
           SESSION,
           expect.any(Function)
@@ -1472,17 +1472,38 @@ describe("terminal spawn handler - cwd fallback (#5139: worktree is now renderer
         ["conversation-gone", "discarded or replaced"],
         ["session-ended", "ended before it started"],
       ] as const)("spawns nothing main refuses as %s, and unbinds it", async (refusal, says) => {
-        mockRefuseStaleExactResume.mockReturnValueOnce(refusal);
+        mockRefuseStaleLaunch.mockReturnValueOnce(refusal);
 
         await expect(spawnClaude(asAssistant)).rejects.toThrow(says);
         expect(ptyClient.spawn).not.toHaveBeenCalled();
         expect(mockUnbindTerminal).toHaveBeenCalled();
       });
 
-      it("leaves an ordinary resume to start as before", async () => {
+      it("asks of any other assistant launch only whether its view still drives", async () => {
         await spawnClaude({ ...asAssistant, exactResume: undefined });
 
-        expect(mockRefuseStaleExactResume).not.toHaveBeenCalled();
+        expect(mockRefuseStaleLaunch).toHaveBeenCalledWith(
+          "help-token",
+          undefined,
+          expect.any(Function)
+        );
+        expect(ptyClient.spawn).toHaveBeenCalledTimes(1);
+      });
+
+      it("spawns no other assistant launch whose view lost control of the project", async () => {
+        mockRefuseStaleLaunch.mockReturnValueOnce("driven-elsewhere");
+
+        await expect(spawnClaude({ ...asAssistant, exactResume: undefined })).rejects.toThrow(
+          "took control"
+        );
+        expect(ptyClient.spawn).not.toHaveBeenCalled();
+      });
+
+      it("asks nothing of a launch that isn't an assistant's", async () => {
+        mockValidateToken.mockImplementation(() => false);
+        await spawnClaude({ ...asAssistant, exactResume: undefined, env: {} });
+
+        expect(mockRefuseStaleLaunch).not.toHaveBeenCalled();
         expect(ptyClient.spawn).toHaveBeenCalledTimes(1);
       });
     });

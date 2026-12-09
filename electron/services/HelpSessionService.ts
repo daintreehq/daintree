@@ -81,7 +81,8 @@ export { HelpSessionError, type HelpSessionErrorCode } from "./helpSessionError.
 // eviction-revoke path to capture the agent's resume session ID before
 // killing — that's what powers the renderer's `[[hibernateSessions]]` resume
 // the next time the user reopens the project.
-type PtyKillClient = Pick<PtyClient, "kill" | "gracefulKill">;
+type PtyKillClient = Pick<PtyClient, "kill" | "gracefulKill"> &
+  Partial<Pick<PtyClient, "hasTerminal">>;
 
 // Injected rather than imported: the reader pulls in ProjectStore (sqlite) and
 // the git service cache, which this eagerly-loaded service must not drag into
@@ -682,7 +683,12 @@ export class HelpSessionService {
   // never free a claim a later take holds. In-memory only.
   private readonly claimsBySlotKey = new Map<
     string,
-    { claimId: string; ownerWebContentsId: number | null }
+    {
+      claimId: string;
+      ownerWebContentsId: number | null;
+      /** Whether the taking view still drives its project (#14981). */
+      viewDrives?: () => boolean;
+    }
   >();
   // Which conversation each lane's pointer is on, as a counter bumped by every
   // relaunch and discard (#13205). Shutdown's late captures compare it, so one
@@ -2161,7 +2167,8 @@ export class HelpSessionService {
     projectId: string,
     slot: number,
     ownerWebContentsId?: number,
-    forToken?: string
+    forToken?: string,
+    viewDrives?: () => boolean
   ): Promise<{
     agentId: string;
     agentSessionId: string;
@@ -2202,19 +2209,30 @@ export class HelpSessionService {
     const held = this.claimsBySlotKey.get(slotKey);
     if (held && held.ownerWebContentsId !== owner) {
       // Held for another view's launch that lost control of the project
-      // before it spawned: that view can't spend or release it any more.
+      // before it spawned: that view can't spend or release it any more. A
+      // claim taken ahead of any launch (a cold restore's) goes the same way
+      // once the view that took it no longer drives.
       const holder = [...this.sessionsById.values()].find(
-        (record) => record.heldClaimId === held.claimId && this.lostControlUnspawned(record)
+        (record) => !record.revoked && record.heldClaimId === held.claimId
       );
-      if (!holder) return null;
-      this.endLaunchFromMain(holder);
+      if (holder && this.lostControlUnspawned(holder)) {
+        this.endLaunchFromMain(holder);
+      } else if (!holder && held.viewDrives !== undefined && !held.viewDrives()) {
+        this.claimsBySlotKey.delete(slotKey);
+      } else {
+        return null;
+      }
     }
     // #10048: invalidate the in-flight capture owner so the post-gracefulKill
     // finalize block can't overwrite the entry the renderer just claimed with
     // the already-killed agent's resume ID. Mirrors displacePriorSessions.
     this.pendingCapturesBySlotKey.delete(slotKey);
     const claimId = randomUUID();
-    this.claimsBySlotKey.set(slotKey, { claimId, ownerWebContentsId: owner });
+    this.claimsBySlotKey.set(slotKey, {
+      claimId,
+      ownerWebContentsId: owner,
+      ...(viewDrives ? { viewDrives } : {}),
+    });
     if (forLaunch) forLaunch.heldClaimId = claimId;
     return {
       agentId: entry.agentId,
@@ -3019,14 +3037,20 @@ export class HelpSessionService {
   }
 
   /**
-   * A view's launch that hasn't spawned and whose view no longer drives the
-   * project (#14981). Its spawn would be refused, and its view's revoke and
+   * A view's launch that hasn't spawned, or whose spawn the PTY host refused,
+   * and whose view no longer drives the project (#14981). Its spawn would be refused, and its view's revoke and
    * claim release all need the lease it lost, so it holds its lane and claim
    * for nobody until the orphan sweep.
    */
   private lostControlUnspawned(record: HelpSessionRecord): boolean {
     if (record.revoked || record.ending || record.startedBy || record.outlivesView) return false;
-    if (this.terminalBySessionId.has(record.sessionId)) return false;
+    // A bound terminal counts as spawned while the PTY client still tracks it:
+    // one the host refused is dropped there, a stale refusal of an older run
+    // under the same id is not.
+    const terminalId = this.terminalBySessionId.get(record.sessionId);
+    if (terminalId !== undefined && this.ptyClient?.hasTerminal?.(terminalId) !== false) {
+      return false;
+    }
     return record.viewDrives !== undefined && !record.viewDrives();
   }
 
@@ -3045,26 +3069,28 @@ export class HelpSessionService {
   }
 
   /**
-   * The last word on a view's exact resume of a paused lane (#14981), taken as
-   * its spawn is dispatched: the transcript lookups before it await, and the
-   * lane can move on meanwhile. Refused when the lane no longer points at the
-   * conversation (another window discarded or replaced it), or when the view
-   * no longer drives the project (`stillDriving`). Starting it then would write
-   * back a pointer that was cleared, or leave an assistant running that the
-   * view which asked can no longer stop, since its revoke, claim release and
-   * kill all need the lease. So main ends the attempt itself: its session is
-   * revoked and the claim its view took is let go, freeing the lane for
-   * whoever acts on it next. A session ended meanwhile (a discard revokes one
-   * not yet spawned) is refused as it stands. Null for anything else, which
-   * starts as before.
+   * The last word on a view's assistant launch (#14981), taken as its spawn is
+   * dispatched: the lookups before it await, and the project can change hands
+   * meanwhile. Refused when the view no longer drives the project
+   * (`stillDriving`), which would leave an assistant running that the view can
+   * no longer stop, since its revoke, claim release and kill all need the
+   * lease; and, for an exact resume (`exactAgentSessionId`), when the lane no
+   * longer points at that conversation (another window discarded or replaced
+   * it), which would write back a pointer that was cleared. Main then ends the
+   * attempt itself: its session is revoked and the claim its view took is let
+   * go, freeing the lane for whoever acts on it next. An exact resume whose
+   * session ended meanwhile (a discard revokes one not yet spawned) is refused
+   * as it stands. Null for anything else, which starts as before.
    */
-  refuseStaleExactResume(
+  refuseStaleLaunch(
     token: string,
-    agentSessionId: string,
+    exactAgentSessionId: string | undefined,
     stillDriving: (projectId: string) => boolean
   ): "session-ended" | "conversation-gone" | "driven-elsewhere" | null {
     const record = this.sessionsByToken.get(token);
-    if (!record || record.revoked || record.ending) return "session-ended";
+    if (!record || record.revoked || record.ending) {
+      return exactAgentSessionId !== undefined ? "session-ended" : null;
+    }
     const store = this.pendingHibernationStore;
     if (!store) return null;
     // Main's own launches (the global assistant, its switches, a host start)
@@ -3075,7 +3101,8 @@ export class HelpSessionService {
     const slotKey = assistantSlotKey(record.projectId, record.slot);
     const kept = store.get(slotKey);
     const refusal =
-      kept?.agentId !== record.agentId || kept.agentSessionId !== agentSessionId
+      exactAgentSessionId !== undefined &&
+      (kept?.agentId !== record.agentId || kept.agentSessionId !== exactAgentSessionId)
         ? ("conversation-gone" as const)
         : !stillDriving(record.projectId)
           ? ("driven-elsewhere" as const)

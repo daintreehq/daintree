@@ -27,16 +27,31 @@ afterEach(() => {
 });
 
 describe("a take for a provisioned launch (#14981)", () => {
-  it("passes the launch's token on", async () => {
+  it("passes the launch's token on, with whether this view still drives", async () => {
     await handleTakePendingHibernation(view, "p1", 0, "tok-1");
 
-    expect(service.takePendingHibernation).toHaveBeenCalledWith("p1", 0, 7, "tok-1");
+    expect(service.takePendingHibernation).toHaveBeenCalledWith(
+      "p1",
+      0,
+      7,
+      "tok-1",
+      expect.any(Function)
+    );
+    const viewDrives = service.takePendingHibernation.mock.calls[0]![4] as () => boolean;
+    lease.current = { isDriving: () => false };
+    expect(viewDrives()).toBe(false);
   });
 
-  it("takes as before when no launch is named", async () => {
+  it("ties a take that names no launch to nothing, but still says whether its view drives", async () => {
     await handleTakePendingHibernation(view, "p1", 0);
 
-    expect(service.takePendingHibernation).toHaveBeenCalledWith("p1", 0, 7);
+    expect(service.takePendingHibernation).toHaveBeenCalledWith(
+      "p1",
+      0,
+      7,
+      undefined,
+      expect.any(Function)
+    );
   });
 
   it("refuses a token that isn't one, rather than taking a claim nothing can tie", async () => {

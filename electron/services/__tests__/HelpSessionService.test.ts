@@ -4114,9 +4114,7 @@ describe("HelpSessionService", () => {
           it("lets the conversation the lane still points at start", async () => {
             const resume = await resumeInFlight();
 
-            expect(
-              service.refuseStaleExactResume(resume.token, "claude-conv-x", driving)
-            ).toBeNull();
+            expect(service.refuseStaleLaunch(resume.token, "claude-conv-x", driving)).toBeNull();
             expect(service.validateToken(resume.token)).toBeTruthy();
             // The claim is still this view's: another can't take the lane.
             await expect(service.takePendingHibernation("proj-1", 0, 99)).resolves.toBeNull();
@@ -4126,7 +4124,7 @@ describe("HelpSessionService", () => {
             const resume = await resumeInFlight();
             await service.revokeSession(resume.sessionId);
 
-            expect(service.refuseStaleExactResume(resume.token, "claude-conv-x", driving)).toBe(
+            expect(service.refuseStaleLaunch(resume.token, "claude-conv-x", driving)).toBe(
               "session-ended"
             );
           });
@@ -4136,7 +4134,7 @@ describe("HelpSessionService", () => {
             await service.discardConversation("proj-1", 0);
 
             expect(
-              service.refuseStaleExactResume(resume.token, "claude-conv-x", driving)
+              service.refuseStaleLaunch(resume.token, "claude-conv-x", driving)
             ).not.toBeNull();
             expect(backing.get(slotKey("proj-1", 0))).toBeFalsy();
             await vi.waitFor(() => {
@@ -4151,7 +4149,7 @@ describe("HelpSessionService", () => {
               agentSessionId: "claude-conv-y",
             });
 
-            expect(service.refuseStaleExactResume(resume.token, "claude-conv-x", driving)).toBe(
+            expect(service.refuseStaleLaunch(resume.token, "claude-conv-x", driving)).toBe(
               "conversation-gone"
             );
             await vi.waitFor(() => {
@@ -4163,7 +4161,7 @@ describe("HelpSessionService", () => {
           it("refuses one whose view lost control, ending its session and letting go of its claim", async () => {
             const resume = await resumeInFlight();
 
-            expect(service.refuseStaleExactResume(resume.token, "claude-conv-x", () => false)).toBe(
+            expect(service.refuseStaleLaunch(resume.token, "claude-conv-x", () => false)).toBe(
               "driven-elsewhere"
             );
             await vi.waitFor(() => {
@@ -4174,6 +4172,34 @@ describe("HelpSessionService", () => {
             await expect(service.takePendingHibernation("proj-1", 0, 99)).resolves.toMatchObject({
               agentSessionId: "claude-conv-x",
             });
+          });
+
+          it("asks a launch that names no conversation only whether its view still drives", async () => {
+            const fresh = await startOver();
+            if (!fresh) throw new Error("expected provision");
+            // A fresh start doesn't care what the lane points at.
+            backing.set(slotKey("proj-1", 0), {
+              ...backing.get(slotKey("proj-1", 0))!,
+              agentSessionId: "claude-conv-y",
+            });
+
+            expect(service.refuseStaleLaunch(fresh.token, undefined, driving)).toBeNull();
+            expect(service.validateToken(fresh.token)).toBeTruthy();
+
+            expect(service.refuseStaleLaunch(fresh.token, undefined, () => false)).toBe(
+              "driven-elsewhere"
+            );
+            await vi.waitFor(() => {
+              expect(service.validateToken(fresh.token)).toBe(false);
+            });
+          });
+
+          it("lets a launch that names no conversation go on when its session already ended", async () => {
+            const fresh = await startOver();
+            if (!fresh) throw new Error("expected provision");
+            await service.revokeSession(fresh.sessionId);
+
+            expect(service.refuseStaleLaunch(fresh.token, undefined, () => false)).toBeNull();
           });
         });
 
@@ -4302,6 +4328,27 @@ describe("HelpSessionService", () => {
             expect(service.validateToken(launch.token)).toBeTruthy();
           });
 
+          it("counts as unspawned once the PTY host refused its spawn, and not while it runs", async () => {
+            const tracked = new Set<string>();
+            service.setPtyClient({
+              kill: mockPtyKill,
+              gracefulKill: mockPtyGracefulKill,
+              hasTerminal: (id: string) => tracked.has(id),
+            });
+            const { launch, drive } = await strandable();
+            service.markTerminalForToken(launch.token, "term-bound");
+            tracked.add("term-bound");
+            drive.drives = false;
+
+            await expect(startOver()).rejects.toMatchObject({ code: "LANE_OCCUPIED" });
+            expect(service.validateToken(launch.token)).toBeTruthy();
+
+            // Refused by the host: the PTY client no longer tracks it.
+            tracked.delete("term-bound");
+            await expect(startOver()).resolves.toBeTruthy();
+            expect(service.validateToken(launch.token)).toBe(false);
+          });
+
           it("keeps the claim it holds from a take that is itself refused", async () => {
             const { launch, drive } = await strandable();
             await service.takePendingHibernation("proj-1", 0, 42, launch.token);
@@ -4316,6 +4363,22 @@ describe("HelpSessionService", () => {
             // can take the lane.
             drive.drives = true;
             await expect(service.takePendingHibernation("proj-1", 0, 77)).resolves.toBeNull();
+          });
+        });
+
+        it("gives up a claim taken ahead of any launch once the view that took it lost control", async () => {
+          const x = await launchLane("term-x", "claude-conv-x");
+          await service.revokeSession(x.sessionId);
+          // A cold restore's take, before it provisions anything.
+          const drive = { drives: true };
+          await expect(
+            service.takePendingHibernation("proj-1", 0, 42, undefined, () => drive.drives)
+          ).resolves.toBeTruthy();
+          await expect(service.takePendingHibernation("proj-1", 0, 99)).resolves.toBeNull();
+
+          drive.drives = false;
+          await expect(service.takePendingHibernation("proj-1", 0, 99)).resolves.toMatchObject({
+            agentSessionId: "claude-conv-x",
           });
         });
 
