@@ -622,9 +622,11 @@ import { assistantSlotKey } from "@shared/config/assistantSlots";
 // The real `app:view-revealed` bridge fans out to every registered listener;
 // HelpPanel registers the switch-back recovery effect against it (#10739).
 let viewRevealedCbs: Array<() => void> = [];
+let viewCachedCbs: Array<() => void> = [];
 
 function resetState() {
   viewRevealedCbs = [];
+  viewCachedCbs = [];
   mockPeekPendingHibernation.mockReset();
   mockPeekPendingHibernation.mockResolvedValue(null);
   helpPanelState.isOpen = true;
@@ -813,6 +815,12 @@ beforeEach(() => {
           saveSettings: vi.fn().mockResolvedValue(undefined),
         },
         app: {
+          onViewCached: (cb: () => void) => {
+            viewCachedCbs.push(cb);
+            return () => {
+              viewCachedCbs = viewCachedCbs.filter((c) => c !== cb);
+            };
+          },
           onViewRevealed: (cb: () => void) => {
             viewRevealedCbs.push(cb);
             return () => {
@@ -1415,6 +1423,7 @@ describe("HelpPanel — restarting a paused lane (#14981)", () => {
         "a round trip to the global assistant",
         "the panel closing",
         "the panel hiding",
+        "the view parking for another project",
         "Resume",
         "unmounting",
       ] as const
@@ -1447,6 +1456,8 @@ describe("HelpPanel — restarting a paused lane (#14981)", () => {
         else if (how === "the panel closing") {
           state.isOpen = false;
           rerender();
+        } else if (how === "the view parking for another project") {
+          for (const cb of [...viewCachedCbs]) cb();
         } else if (how === "the panel hiding") {
           act(() => {
             useFocusStore.setState({ gestureAssistantHidden: true });

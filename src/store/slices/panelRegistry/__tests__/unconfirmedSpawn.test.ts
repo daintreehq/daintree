@@ -2,7 +2,6 @@ import { describe, it, expect, vi } from "vitest";
 import type { TerminalReconnectResult } from "@shared/types/ipc/terminal";
 import { ClientAppError } from "@/utils/clientAppError";
 import {
-  probeByTerminalInfo,
   findSpawnOnHost,
   isLostSpawnReply,
   isSpawnUnconfirmed,
@@ -41,40 +40,6 @@ describe("markSpawnUnconfirmed", () => {
 
     settleNew();
     expect(isSpawnUnconfirmed("t-reused")).toBe(false);
-  });
-});
-
-describe("probeByTerminalInfo", () => {
-  function withGetInfo(getInfo: (id: string) => Promise<unknown>) {
-    Object.defineProperty(globalThis, "window", {
-      value: { electron: { terminal: { getInfo } } },
-      writable: true,
-      configurable: true,
-    });
-  }
-
-  it("reads a live record as started, with whether its PTY still runs", async () => {
-    withGetInfo(() => Promise.resolve({ id: "t-1", hasPty: false }));
-
-    await expect(probeByTerminalInfo("t-1")).resolves.toEqual({
-      exists: true,
-      id: "t-1",
-      hasPty: false,
-    });
-  });
-
-  it("reads a terminal the host doesn't know as absent", async () => {
-    withGetInfo(() =>
-      Promise.reject(new Error("Failed to get terminal info: Terminal t-2 not found"))
-    );
-
-    await expect(probeByTerminalInfo("t-2")).resolves.toEqual({ exists: false });
-  });
-
-  it("doesn't count a link that dropped while asking as an answer", async () => {
-    withGetInfo(() => Promise.reject(linkError("HOST_DISCONNECTED")));
-
-    await expect(probeByTerminalInfo("t-3")).rejects.toMatchObject({ code: "HOST_DISCONNECTED" });
   });
 });
 

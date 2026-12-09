@@ -130,7 +130,7 @@ export function useHelpSessionLanes({
   // The re-read of past sessions a no-confirm fresh start is waiting on. Dropped
   // whenever the pause stops being what's on screen (another lane or project,
   // the panel closed, which clears the pause, or hidden, the global assistant,
-  // or it unmounts) and when
+  // the view parked for another project, or it unmounts) and when
   // Resume is pressed meanwhile, so a late answer acts on nothing.
   const startNewCheckRef = useRef<{ key: string } | null>(null);
   const pausedKeyInView = pausedLane ? pausedLaneKey(pausedLane) : null;
@@ -145,6 +145,8 @@ export function useHelpSessionLanes({
   const cancelStartNewCheck = useCallback(() => {
     startNewCheckRef.current = null;
   }, []);
+  // Switching projects parks this view with everything above unchanged.
+  useEffect(() => window.electron?.app?.onViewCached?.(cancelStartNewCheck), [cancelStartNewCheck]);
   const notePausedPastSessions = useCallback(
     (paused: PausedLaneIdentity, verdict: PausedStartNewOptions["pastSessions"] | null) => {
       pausedVerdictRef.current = verdict ? { key: pausedLaneKey(paused), verdict } : null;

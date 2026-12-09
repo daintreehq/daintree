@@ -55,22 +55,6 @@ export interface FindSpawnOnHostOptions {
 }
 
 /**
- * Asks the host about a terminal by its live record rather than the reconnect
- * probe, which leaves the assistant's own terminal out and so could only ever
- * answer that it's absent. A terminal the host doesn't know is absent; a link
- * that drops while asking is not an answer.
- */
-export async function probeByTerminalInfo(id: string): Promise<TerminalReconnectResult> {
-  try {
-    const info = await window.electron.terminal.getInfo(id);
-    return { exists: true, id, hasPty: info.hasPty };
-  } catch (error) {
-    if (isUnknownOutcomeError(error)) throw error;
-    return { exists: false };
-  }
-}
-
-/**
  * What became of a spawn whose answer never came: waits for the link, then
  * asks the host about the terminal by the id this view gave it. A link that
  * drops again mid-check is waited out rather than read as an answer. Absent

@@ -8,6 +8,8 @@ import { formatErrorMessage } from "@shared/utils/errorMessage";
 import type { ActionContext } from "@shared/types/actions";
 import type { HelpProjectRef, LaunchErrorKind } from "./HelpSessionController";
 import { DEFAULT_ASSISTANT_SLOT } from "@shared/config/assistantSlots";
+import { isUnknownOutcomeError } from "@/utils/resolveUnknownOutcome";
+import { waitForHostConnected } from "@/store/hostConnectionStore";
 
 export interface HelpSessionRef {
   sessionId: string;
@@ -129,11 +131,28 @@ export function buildHelpEnv(
   return env;
 }
 
+/** How many times a revoke the host link lost is sent again once the link is back. */
+const REVOKE_RESENDS = 3;
+
 export function revokeHelpSession(sessionId: string | null): void {
   if (!sessionId) return;
-  window.electron.help.revokeSession(sessionId).catch((err) => {
-    logError("Failed to revoke help session", err);
-  });
+  void (async () => {
+    for (let resent = 0; ; resent++) {
+      try {
+        await window.electron.help.revokeSession(sessionId);
+        return;
+      } catch (err) {
+        // A revoke the link lost goes again once it's back (#14981): a session
+        // left live holds its lane, refusing every Retry, until its view
+        // closes. Main ignores a second revoke of the same session.
+        if (!isUnknownOutcomeError(err) || resent >= REVOKE_RESENDS) {
+          logError("Failed to revoke help session", err);
+          return;
+        }
+        await waitForHostConnected();
+      }
+    }
+  })();
 }
 
 export function asStringRecord(value: unknown): Record<string, string> | undefined {

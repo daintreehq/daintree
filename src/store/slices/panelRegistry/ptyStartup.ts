@@ -19,12 +19,7 @@ import { safeFireAndForget } from "@/utils/safeFireAndForget";
 import { isUnknownOutcomeError } from "@/utils/resolveUnknownOutcome";
 import { useHostConnectionStore, waitForHostConnected } from "@/store/hostConnectionStore";
 import { takeHostAgentState } from "@/store/hostTerminalResync";
-import {
-  findSpawnOnHost,
-  isLostSpawnReply,
-  markSpawnUnconfirmed,
-  probeByTerminalInfo,
-} from "./unconfirmedSpawn";
+import { findSpawnOnHost, isLostSpawnReply, markSpawnUnconfirmed } from "./unconfirmedSpawn";
 import { agentLifecycleLedger } from "@/services/terminal/lifecycleLedger";
 import {
   clearPanelMemoryPressureMark,
@@ -561,12 +556,7 @@ export function enqueuePtyStartup(
           safeFireAndForget(
             (async () => {
               try {
-                // The assistant's own terminal is left off the reconnect
-                // probe, so it's asked about by its live record instead.
-                const found = await findSpawnOnHost(
-                  id,
-                  location === "overlay" ? { probe: probeByTerminalInfo } : {}
-                );
+                const found = await findSpawnOnHost(id);
                 // A later launch under this id settles its own spawn.
                 if (!agentLifecycleLedger.isCurrent(id, launchGeneration)) return;
                 if (found.status === "absent") {
@@ -741,7 +731,10 @@ export function enqueuePtyStartup(
               }),
           });
         } catch (error) {
-          if (!isLostSpawnReply(error)) throw error;
+          // The assistant's own terminal is never on the host's reconnect
+          // probe, so asking could only ever answer "absent"; its lane checks
+          // for itself (HelpSessionController).
+          if (!isLostSpawnReply(error) || location === "overlay") throw error;
           followLostSpawnReply(error);
           return;
         }
