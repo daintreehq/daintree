@@ -42,9 +42,17 @@ function usePausedConversationSummary(conversation: PausedConversation): Lookup 
   useEffect(() => {
     if (!listable) return;
     let cancelled = false;
-    window.electron.help.listPastSessions(workspaceId, { listing: true }).then(
+    // Optional-chained like the panel's peek: a missing binding reads as unchecked.
+    const request =
+      window.electron.help.listPastSessions?.(workspaceId, { listing: true }) ??
+      Promise.resolve(null);
+    request.then(
       (answer) => {
         if (cancelled) return;
+        if (!answer) {
+          setLookup({ key, status: "unknown" });
+          return;
+        }
         const listing: HelpPastSessionsListing = Array.isArray(answer)
           ? { sessions: answer, unreadable: [], truncated: false }
           : answer;

@@ -13,6 +13,7 @@ const {
   mockRevokeSession,
   mockTakePendingHibernation,
   mockPeekPendingHibernation,
+  mockListPastSessions,
   mockDiscardConversation,
   mockGetAssistantSupportedAgentIds,
   mockGetHelpAssistantSettings,
@@ -42,6 +43,7 @@ const {
   mockRevokeSession: vi.fn().mockResolvedValue(undefined),
   mockTakePendingHibernation: vi.fn().mockResolvedValue(null),
   mockPeekPendingHibernation: vi.fn().mockResolvedValue(null),
+  mockListPastSessions: vi.fn(),
   mockDiscardConversation: vi.fn().mockResolvedValue(undefined),
   mockGetAssistantSupportedAgentIds: vi.fn(() => ["claude"]),
   mockGetHelpAssistantSettings: vi.fn().mockResolvedValue({
@@ -455,6 +457,7 @@ vi.mock("@/lib/notify", () => ({
 
 vi.mock("@/utils/logger", () => ({
   logError: (...args: unknown[]) => mockLogError(...args),
+  logWarn: vi.fn(),
 }));
 
 vi.mock("@/utils/safeFireAndForget", () => ({
@@ -728,6 +731,9 @@ beforeEach(() => {
   __resetHelpSessionControllersForTests();
   vi.clearAllMocks();
   resetState();
+  // Read whole and empty: a paused conversation isn't in past sessions unless a test lists it.
+  mockListPastSessions.mockReset();
+  mockListPastSessions.mockResolvedValue({ sessions: [], unreadable: [], truncated: false });
 
   systemSleepListeners.suspend.length = 0;
   systemSleepListeners.wake.length = 0;
@@ -767,6 +773,7 @@ beforeEach(() => {
           revokeSession: mockRevokeSession,
           takePendingHibernation: mockTakePendingHibernation,
           peekPendingHibernation: mockPeekPendingHibernation,
+          listPastSessions: mockListPastSessions,
           discardConversation: mockDiscardConversation,
           restorePendingHibernation: vi.fn().mockResolvedValue(false),
           getPinnedActionContext: vi.fn().mockResolvedValue({}),
@@ -1172,7 +1179,9 @@ describe("HelpPanel — restarting a paused lane (#14981)", () => {
 
     const { container, getByTestId } = await renderPaused();
 
-    expect(getByTestId("help-restart-paused-conversation").textContent).toBe("Clear conversation");
+    expect(getByTestId("help-restart-paused-conversation").textContent).toBe(
+      "Start new conversation"
+    );
     expect(restartConversationButton(container)).not.toBeNull();
     expect(tabMenuItem(container, 0, "Clear conversation")).not.toBeNull();
     // Stop still needs something running to stop.
@@ -1183,19 +1192,81 @@ describe("HelpPanel — restarting a paused lane (#14981)", () => {
     ).toBeUndefined();
   });
 
-  it("always asks first, naming a new conversation rather than an agent that stops", async () => {
+  it("asks first when past sessions don't hold the conversation, and says so", async () => {
     setupPausedLane();
 
-    const { getByTestId } = await renderPaused();
+    const { getByTestId, queryByText } = await renderPaused();
+    await flushLaunch();
+    expect(queryByText("This conversation stays in past sessions")).toBeNull();
     fireEvent.click(getByTestId("help-restart-paused-conversation"));
 
-    expect(getByTestId("dialog-title").textContent).toBe("Clear this conversation?");
-    const description = getByTestId("dialog-description").textContent;
-    expect(description).toMatch(
-      /^This session starts a new conversation\. .*stays in past sessions/
+    expect(getByTestId("dialog-title").textContent).toBe("Start a new conversation?");
+    expect(getByTestId("dialog-confirm").textContent).toBe("Start new conversation");
+    expect(getByTestId("dialog-description").textContent).toBe(
+      "This session starts a new conversation. The current one wasn't found in past sessions, so it may not be resumable."
     );
     expect(mockDiscardConversation).not.toHaveBeenCalled();
     expect(helpPanelState.clearHibernateSession).not.toHaveBeenCalled();
+  });
+
+  it("asks without promising past sessions when the listing couldn't be read", async () => {
+    setupPausedLane();
+    mockListPastSessions.mockRejectedValue(new Error("store unreadable"));
+
+    const { getByTestId } = await renderPaused();
+    await flushLaunch();
+    fireEvent.click(getByTestId("help-restart-paused-conversation"));
+
+    expect(getByTestId("dialog-description").textContent).toBe(
+      "This session starts a new conversation. Daintree couldn't check whether the current one stays in past sessions."
+    );
+  });
+
+  it("names the conversation and starts over at once when past sessions hold it", async () => {
+    setupPausedLane();
+    mockListPastSessions.mockResolvedValue({
+      sessions: [
+        {
+          agentId: "claude",
+          sessionId: "abc-123",
+          title: "Set up a recipe for new worktrees",
+          updatedAt: Date.now() - 2 * 60 * 60 * 1000,
+        },
+      ],
+      unreadable: [],
+      truncated: false,
+    });
+    const newSession = vi.spyOn(acquireHelpSessionController(0), "newSession");
+
+    const { getByTestId, getByText, queryByTestId } = await renderPaused();
+    await flushLaunch();
+
+    expect(getByText("Set up a recipe for new worktrees")).toBeTruthy();
+    expect(getByText("This conversation stays in past sessions")).toBeTruthy();
+    expect(getByTestId("help-resume-assistant").textContent).toContain("Resume conversation");
+    fireEvent.click(getByTestId("help-restart-paused-conversation"));
+
+    expect(queryByTestId("confirm-dialog")).toBeNull();
+    expect(newSession).toHaveBeenCalledExactlyOnceWith("claude");
+  });
+
+  it("never shows another conversation's title for the paused one", async () => {
+    setupPausedLane();
+    mockListPastSessions.mockResolvedValue({
+      sessions: [
+        { agentId: "claude", sessionId: "other-456", title: "Another chat", updatedAt: 1 },
+        { agentId: "codex", sessionId: "abc-123", title: "Codex chat", updatedAt: 1 },
+      ],
+      unreadable: [],
+      truncated: false,
+    });
+
+    const { getByText, queryByText } = await renderPaused();
+    await flushLaunch();
+
+    expect(queryByText("Another chat")).toBeNull();
+    expect(queryByText("Codex chat")).toBeNull();
+    expect(getByText("Paused conversation")).toBeTruthy();
   });
 
   it("says the agent stops when the paused lane's assistant is still running on the host", async () => {
