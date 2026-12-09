@@ -1,5 +1,79 @@
 # Changelog
 
+## [0.54.0] - 2026-12-09
+
+Projects no window shows stop feeding terminal output to their cached views in every resource profile, cutting those views' CPU from 6-11% of a core to 0.2%, and switching back paints every pane in 5 ms instead of 138 ms. Three global Assistant sessions can run at once, more of what agents stop on reaches the Assistant above them unasked, Host mode gets one toolbar button that can disconnect a machine, the host menu reconnects down hosts in one go, the global Assistant takes dictation, and Antigravity works properly as an agent and as an Assistant.
+
+### Features
+
+**Assistant**
+
+- Three global Assistant sessions can run at once, so Claude Code, Codex and Antigravity can each hold one (or any mix, the same agent included): stopping the coordinating session hands coordination and its workers to the lowest-numbered session left, its menu can hand over to any other open session, and `assistant.list` lists every other running global session with its slot, agent and role (#18345)
+- More of what agents stop on reaches the Assistant above them unasked, once per stop and never with screen contents: a worker stopping on an error such as a usage limit, a worker an Assistant launched finishing with no notice reporting it, a worker's `ask_human` question (that it asked, not what), and a project Assistant's own approvals and questions, which go to the coordinating global session. On a Remote Host the host's project Assistant hears that host's workers, a host project with no Assistant is told to the coordinating global session of the machine driving it when Let other machines' assistants work here is on, and `terminal.getStatus` names who hears each running agent in `heardBy`. Both machines must run this version for the host parts (#18349, #18386, #18389, #18390)
+- Antigravity Assistant sessions get the MCP servers in `~/.daintree/assistant/mcp.json` when that opt-in is on, as Claude Code, Codex and Copilot sessions do; `sse` servers are skipped and `${VAR}` references are passed unexpanded with a warning, since agy supports neither (#18336)
+- Resume a past session… on a project Assistant and Resume an earlier conversation… on a global session list Antigravity conversations too, read from agy's own store without writing to it, and closing an Antigravity tab no longer warns that its conversation can't be resumed (#18346)
+- When stopped sessions that keep a conversation fill every slot, the "No room for another session" warning offers Manage kept conversations, listing each with its agent and last-saved date and a Discard conversation that leaves the agent's own transcript in place, where a new project session had no way forward; project Assistants can free a slot with `assistant.forget`, which asks you first (#18359)
+
+**Remote Hosts**
+
+- On a machine in Host mode, one toolbar button replaces the connected-machines pill and the full-width Take control banner: its pip lights while another machine has control, and its menu lists each connected machine and what it controls, with Take control of this project and Disconnect {machine}…, which ends that machine's sessions and frees what it controlled at once. A disconnected machine stays off, saying "{host} disconnected this machine.", until someone there presses Reconnect in its banner, the host menu, Settings or the host switch screen (#18357, #18400)
+- The host menu reconnects hosts that are down without switching the window: Reconnect 3 hosts (Reconnect studio-02 when one is down) dials them all at once, Reconnect a host lists each with its state, and every row shows Connecting… then the outcome (Connected, Unreachable, Can't log in); a stopped or sleeping cloud machine is never woken from here (#18316)
+
+**Voice**
+
+- The global Assistant's composer, in the Assistant panel and in Canopy, takes dictation: it has a mic, the dictation key reaches it when it's focused, and while the Assistant panel shows the global Assistant its dictation key and Toggle voice dictation in assistant go to it instead of the project's hidden lane; words land in its own draft, the mic is off whenever typing is (another window holds the input, the run ended, a secret prompt), and dictation stops, keeping what it heard, when the composer loses its input (#18402)
+
+**Terminals and agents**
+
+- Clicking an image or dropped-file chip in a terminal's input opens that file in the read-only file viewer, so a pasted screenshot or dropped file can be checked before it's sent (the x still removes it), and the viewer, also opened from terminal and Markdown links, now zooms and pans images (#18312)
+
+**Other**
+
+- Running processes is in the command palette (type "processes", "memory" or "kill"), opening the dialog for the window's machine without going through the footer's resource popover (#18384)
+- Issue rows show up to three assignees' avatars as an overlapping stack with a count for the rest, instead of one avatar and +N; plugin forge rows get the same (#18353)
+
+### Bug Fixes
+
+**Terminals and agents**
+
+- Stopping, restarting or hibernating an Antigravity pane mid-turn, or quitting Daintree, ends agy with Ctrl+C instead of typing `/quit` into its message queue, so the conversation can be resumed afterwards (#18342)
+- The Auto permission level launches Antigravity with `--mode auto`, where it fell back to the CLI's default; a launch whose own arguments pick a mode (`--mode plan`, `--permission-mode plan`) keeps that mode alone instead of getting Auto's too, and switching a pane's preset or account no longer doubles flags such as Codex's `--approve-for-me` (#18339)
+- Antigravity reads as signed in from `GEMINI_API_KEY` (with `"modelProvider": "gemini"` in agy's settings) or `AGY_ADC_AUTH`, the way agy itself signs in, where an unrelated `GOOGLE_API_KEY` or a Gemini CLI login counted and a real key didn't; a sign-in held only in the OS keyring reads "sign-in not detected" but still launches (#18344)
+- Antigravity's permission dialogs (file access, `Requesting permission for:` commands, file edits) and its questions read as waiting for an approval instead of at a prompt, so messages are no longer typed into them, Answer from another device lists their options and picks a long wrapped option correctly, and its folder-trust prompt reports `approvalKind: "trust"` like Claude Code's and Codex's (#18347, #18340)
+- Wake notices and Decisions answers reach a working Antigravity pane straight away, queued by agy for the end of its turn as Claude Code and Codex already do, instead of waiting until the turn ends (#18348)
+
+**Assistant**
+
+- An Antigravity Assistant no longer refuses a message from another Assistant while it sits idle with "isn't waiting at its prompt", no longer stops on a permission prompt the first time a project session reads a project file with Skip permission prompts off, no longer waits the full 20 s and then reports ready when a start without a window hits a bad API key, exhausted quota or signed-out CLI, and no longer loses the end of its instructions past agy's 24,000-byte limit (#18319, #18341, #18338, #18335)
+- In a window without control of its project, the Daintree Assistant panel holds New session, Restart, Stop and Discard with a banner naming who has control and offering Take control, where New session tore the running session down and then failed with a raw `DRIVEN_ELSEWHERE` error; a remote window whose first question about control went unanswered retries instead of staying held for good (#18399)
+
+**Remote Hosts**
+
+- When this machine's view of a Remote Host project closes or is evicted, control no longer passes after 15 s to the host's own idle window, which made every later change from this machine's Assistant fail `DRIVEN_ELSEWHERE` as if someone there had taken control: the project is left unheld, a refusal that does come from a window on the host says so, and `host.list` reports who drives each project as `driver` (`this-shell`, `host`, `other-shell`, `vacant`, `away`) (#18356)
+- A remote window's own Daintree Assistant can resume agents, send to its workers and run the Claude Code update while that window has control of the project, where these were refused `DRIVEN_ELSEWHERE` and told to take control in a window it already was (#18398)
+
+**MCP Server**
+
+- An Assistant keeps the panes and worktrees it created across a restart: panes it launched on a Remote Host through `host.call`, or under its own `requestedId`, no longer come back `RESOURCE_NOT_OWNED` to `terminal.sendCommandOwned`, `terminal.readLastMessageOwned` and `terminal.closeOwned` after the host restarts, and `worktree.deleteOwned` and `worktree.retireOwned` work on a worktree it created before Daintree restarted (#18317, #18320)
+
+**Worktrees and files**
+
+- The worktree file watcher leaves out what git ignores instead of a fixed list of folder names, so a large ignored folder such as `.tmp/` no longer floods file events until macOS drops them, and changes in tracked folders that happen to be named `build` or `coverage` are seen; the file browser and file panel poll expanded folders and open files inside a left-out folder so they stay current (#18351)
+- Creating a worktree no longer adds an entry to Problems when the project's workspace connection drops right after the create; nothing was lost, and the worktree list now refreshes once the connection is back (#18394)
+- Ages in the issue, PR and commit dropdowns ("5m ago") keep advancing while the list stays open instead of freezing at the time the row first rendered (#18392)
+
+**Memory and stability**
+
+- A process that can't finish exiting after its terminal is killed (macOS) is no longer reported as left running with a Kill that could never work: Running processes shows it as "Stopped, waiting on the system" with its memory and no Kill, a manual kill reports it as information rather than a failure, and the closed-terminal notice says processes are stuck exiting instead of left running (#18385)
+- On macOS a stuck `fseventsd` no longer hangs the workspace service into a restart loop until it gives up, which stopped worktrees and git status from updating (#18337)
+- View release notes on the Update ready toast and its inbox entry opens the GitHub release for the version it names, where it opened the site-wide changelog (#18321)
+
+### Performance
+
+- Projects no window shows no longer feed their terminals' output to their cached views in any resource profile, where only Efficiency skipped them: Daintree keeps every byte, answers the programs' terminal queries itself and observes agent titles and state, and each pane repaints from it when its project is shown again. With three cached projects of four streaming terminals each, the cached views' CPU fell from 6-11% of a core to 0.2%, Main's from 3-8% to under 1%, and the cached views' memory by up to 150 MB; agents whose screens Daintree adjusts (Codex, Antigravity, Gemini, Copilot, Amp, Cursor and a few others) still get their share (#18380, #18388, #18374)
+- Switching back to a project paints each pane's current screen at once and fills its scrollback in behind it while you can already type, instead of resetting every pane and replaying its history one at a time: four 136x150 panes show correctly in 5 ms instead of 138 ms, with no blank or half-replayed frames (#18375, #18379)
+- Terminals in a project view cached for two minutes trim their scrollback to 200 lines and get it back, screen first, when the project is shown again; a pane with a selection, scrolled back, a search open or on the alternate screen keeps its history. Three cached projects of four agents each dropped from 540 MB to 467 MB (#18381)
+
 ## [0.53.0] - 2026-12-01
 
 Agent CLIs on a Remote Host can be signed in from this computer: Sign in on each agent in Settings › Hosts opens that CLI's own login in a terminal on the host. Agent 37 machines come in Europe and India and as VM or Performance instances up to 8 vCPU / 64 GB, Assistant lanes and sessions can come back by themselves after a restart, Claude Code panes can continue when their usage limit resets, Settings › Hosts shows each host's SSH host keys, and a GitHub token saved in Code forge can sign in `gh` as well.
