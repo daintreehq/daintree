@@ -27,7 +27,11 @@ import type { HelpPastSessionPickOutcome } from "@/services/actions/definitions/
 import type { HelpSessionTab } from "./HelpSessionTabs";
 import { sessionSlotLabel, trimSessionTabTitle } from "./sessionTabTitle";
 import { claimedHelpLaneKeys } from "@/lib/helpLaneClaims";
-import { isListedAssistantAgent, type PendingCloseCost } from "./pastSessionsNote";
+import {
+  isListedAssistantAgent,
+  lookUpPastSession,
+  type PendingCloseCost,
+} from "./pastSessionsNote";
 import { freshSessionLaunch, readKeptLanes } from "./keptLanes";
 import { isHelpControlHeld, quietDrivenElsewhere } from "@/controllers/helpDriveLease";
 
@@ -122,6 +126,8 @@ export function useHelpSessionLanes({
     key: string;
     verdict: PausedStartNewOptions["pastSessions"];
   } | null>(null);
+  // The paused lane a no-confirm fresh start is re-reading past sessions for.
+  const startNewCheckRef = useRef<string | null>(null);
   const notePausedPastSessions = useCallback(
     (paused: PausedLaneIdentity, verdict: PausedStartNewOptions["pastSessions"] | null) => {
       pausedVerdictRef.current = verdict ? { key: pausedLaneKey(paused), verdict } : null;
@@ -675,6 +681,12 @@ export function useHelpSessionLanes({
     },
     [pausedLane]
   );
+  // The latest one, for a restart decided after an await: it checks the pause
+  // against the lane as it is then, not as it was at the click.
+  const restartSlotNowRef = useRef(restartSlotNow);
+  useEffect(() => {
+    restartSlotNowRef.current = restartSlotNow;
+  }, [restartSlotNow]);
 
   const handleRestartSlot = useCallback(
     (slot: number, startNew?: PausedStartNewOptions) => {
@@ -689,7 +701,29 @@ export function useHelpSessionLanes({
           startNew?.pastSessions ??
           (seen && seen.key === pausedLaneKey(pausedLane) ? seen.verdict : "unchecked");
         if (startNew && verdict === "kept" && !pausedLane.live) {
-          restartSlotNow(slot, pausedLane);
+          // Read once more at the click: what the screen last saw can have
+          // slipped out of the listing since, and a start main then refuses
+          // has already moved the lane's pointer on (#14981).
+          const asked = pausedLane;
+          const askedKey = pausedLaneKey(asked);
+          if (startNewCheckRef.current === askedKey) return;
+          startNewCheckRef.current = askedKey;
+          void lookUpPastSession(asked.workspaceId, asked.agentId, asked.agentSessionId)
+            .catch((): { status: "unknown" } => ({ status: "unknown" }))
+            .then((found) => {
+              if (startNewCheckRef.current === askedKey) startNewCheckRef.current = null;
+              // Acted on as the lane stands now: a pause gone meanwhile restarts nothing.
+              if (found.status === "found") {
+                restartSlotNowRef.current(slot, asked);
+                return;
+              }
+              setPendingRestart({
+                slot,
+                paused: asked,
+                startsNew: true,
+                pastSessions: found.status === "missing" ? "not-found" : "unchecked",
+              });
+            });
           return;
         }
         setPendingRestart({

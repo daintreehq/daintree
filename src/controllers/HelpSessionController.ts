@@ -63,6 +63,30 @@ export interface VersionTooOld {
  */
 const RESUME_SPAWN_WATCH_MS = 60_000;
 
+/** Bounds the deadline's question to the PTY host, which a broken link may never answer. */
+const RESUME_SPAWN_PROBE_MS = 5_000;
+
+/**
+ * Whether the PTY host runs `panelId`'s process, asked of the host itself.
+ * An error or no answer in time counts as not.
+ */
+async function hostRunsPane(panelId: string): Promise<boolean> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    const info = await Promise.race([
+      terminalClient.getInfo(panelId),
+      new Promise<null>((resolve) => {
+        timer = setTimeout(() => resolve(null), RESUME_SPAWN_PROBE_MS);
+      }),
+    ]);
+    return info !== null && info.hasPty !== false;
+  } catch {
+    return false;
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
+  }
+}
+
 /**
  * The PTY host's first answer to each spawn, heard from before the spawn is
  * queued: the host can answer before `addPanel` returns the pane's id.
@@ -98,8 +122,9 @@ function listenForHostSpawnAnswers(): HostSpawnAnswers {
 /**
  * Whether the spawn queued for `panelId` didn't take, once both main and the
  * PTY host have answered: refused by either, the pane gone before they did,
- * or no answer in time. Main's "host hasn't confirmed it yet" report counts
- * as refused: the pane is handed back with Retry rather than shown blank. `onCancel` hands the caller a way to end the wait
+ * or no answer in time (unless the host, asked directly then, runs it). Main's
+ * "host hasn't confirmed it yet" report counts as refused: the pane is handed
+ * back with Retry rather than shown blank. `onCancel` hands the caller a way to end the wait
  * early, which also counts as not taken.
  */
 function spawnRefused(
@@ -130,7 +155,18 @@ function spawnRefused(
     if (settled) return;
     watch.unsubscribe = usePanelStore.subscribe(check);
     host.onAnswer(() => check(usePanelStore.getState()));
-    watch.timer = setTimeout(() => settle(true), RESUME_SPAWN_WATCH_MS);
+    watch.timer = setTimeout(() => {
+      // The host's answer can be lost on its way while main's got through (a
+      // remote link drops pushes while it resyncs): ask the host itself before
+      // calling a spawn main took refused.
+      const panel = usePanelStore.getState().panelsById[panelId];
+      const status = panel && "spawnStatus" in panel ? panel.spawnStatus : undefined;
+      if (!panel || status === "spawning" || status === "failed") {
+        settle(true);
+        return;
+      }
+      void hostRunsPane(panelId).then((runs) => settle(!runs));
+    }, RESUME_SPAWN_WATCH_MS);
   });
 }
 

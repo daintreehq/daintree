@@ -1375,6 +1375,39 @@ describe("HelpPanel — restarting a paused lane (#14981)", () => {
     );
   });
 
+  it.each([
+    [
+      "slipped out of the listing since",
+      { sessions: [], truncated: false, unreadable: [] },
+      "wasn't found",
+    ],
+    ["can't be read again", null, "couldn't check"],
+  ] as const)(
+    "asks after all when, read again at the click, past sessions %s",
+    async (_case, listing, says) => {
+      setupPausedLane();
+      listClaudeSession();
+      const launch = vi.spyOn(acquireHelpSessionController(0), "launch");
+
+      const { getByTestId, getByText } = await renderPaused();
+      await flushLaunch();
+      expect(getByText("This conversation stays in past sessions")).toBeTruthy();
+
+      // Changed with no focus or visibility change to prompt the screen's re-read.
+      if (listing) mockListPastSessions.mockResolvedValue(listing);
+      else mockListPastSessions.mockRejectedValue(new Error("store unreadable"));
+      const reads = mockListPastSessions.mock.calls.length;
+      fireEvent.click(getByTestId("help-restart-paused-conversation"));
+      fireEvent.click(getByTestId("help-restart-paused-conversation"));
+      await flushLaunch();
+
+      expect(mockListPastSessions.mock.calls.length).toBe(reads + 1);
+      expect(getByTestId("dialog-title").textContent).toBe("Start a new conversation?");
+      expect(getByTestId("dialog-description").textContent).toContain(says);
+      expect(launch).not.toHaveBeenCalled();
+    }
+  );
+
   it("asks instead while a re-read of past sessions is still out", async () => {
     setupPausedLane();
     listClaudeSession();

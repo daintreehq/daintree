@@ -369,6 +369,7 @@ beforeEach(() => {
         },
         terminal: {
           gracefulKill: vi.fn().mockResolvedValue(null),
+          getInfo: vi.fn().mockRejectedValue(new Error("Terminal not found")),
           onSpawnResult: vi.fn((listener: SpawnResultListener) => {
             spawnResultListeners.add(listener);
             return () => spawnResultListeners.delete(listener);
@@ -1207,6 +1208,8 @@ describe("HelpSessionController — a fresh start over a kept conversation (#164
       await vi.waitFor(() => {
         expect(ctrl.getSnapshot().launchError).toMatchObject({ kind: "spawn-failed" });
       });
+      // Main never took it, so there's nothing for the host to be asked about.
+      expect(window.electron.terminal.getInfo).not.toHaveBeenCalled();
       expect(window.electron.help.restorePendingHibernation).toHaveBeenCalledWith(
         "proj-1",
         "claim-1",
@@ -1222,6 +1225,90 @@ describe("HelpSessionController — a fresh start over a kept conversation (#164
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it.each([
+    ["shows it once the host, asked at the deadline, runs it", { hasPty: true }, true],
+    ["fails it once the host, asked at the deadline, doesn't know it", null, false],
+    [
+      "fails it once the host, asked at the deadline, says its process is gone",
+      { hasPty: false },
+      false,
+    ],
+  ] as const)(
+    "with a named pause main took but whose host answer never arrived, %s",
+    async (_case, info, live) => {
+      vi.useFakeTimers({ shouldAdvanceTime: true });
+      try {
+        namedPauseHarness({ agentSessionId: "kept-conv" }, "dispatched");
+        const getInfo = vi.mocked(window.electron.terminal.getInfo);
+        if (info) getInfo.mockResolvedValue(info as never);
+        const ctrl = new HelpSessionController();
+        syncWorkspaceInputs(ctrl, { id: "proj-1", path: "/repo" }, { terminalId: null });
+
+        ctrl.launch({ agentId: "claude", replaceExisting: true, vacantOnly: true, expectKept });
+        await vi.waitFor(() => {
+          expect(panelStoreListeners.size).toBe(1);
+        });
+        expect(getInfo).not.toHaveBeenCalled();
+        await vi.advanceTimersByTimeAsync(60_000);
+
+        await vi.waitFor(() => {
+          if (live) {
+            expect(helpPanelState.setTerminal).toHaveBeenCalledWith(
+              0,
+              "term-resumed",
+              expect.anything(),
+              expect.anything()
+            );
+          } else {
+            expect(ctrl.getSnapshot().launchError).toMatchObject({ kind: "spawn-failed" });
+          }
+        });
+        expect(getInfo).toHaveBeenCalledWith("term-resumed");
+        expect(vi.mocked(window.electron.help.restorePendingHibernation).mock.calls.length).toBe(
+          live ? 0 : 1
+        );
+        ctrl.stop();
+      } finally {
+        vi.useRealTimers();
+      }
+    }
+  );
+
+  it("doesn't show a named pause the host started until main has answered its spawn too", async () => {
+    namedPauseHarness({ agentSessionId: "kept-conv" }, "spawning");
+    const ctrl = new HelpSessionController();
+    syncWorkspaceInputs(ctrl, { id: "proj-1", path: "/repo" }, { terminalId: null });
+
+    ctrl.launch({ agentId: "claude", replaceExisting: true, vacantOnly: true, expectKept });
+    await vi.waitFor(() => {
+      expect(panelStoreListeners.size).toBe(1);
+    });
+    answerSpawn("term-resumed", true);
+    for (let i = 0; i < 10; i++) await Promise.resolve();
+    expect(helpPanelState.setTerminal).not.toHaveBeenCalledWith(
+      0,
+      "term-resumed",
+      expect.anything(),
+      expect.anything()
+    );
+
+    panelStoreState.panelsById = {
+      ...panelStoreState.panelsById,
+      "term-resumed": { id: "term-resumed", spawnStatus: "ready" },
+    };
+    for (const listener of [...panelStoreListeners]) listener(panelStoreState);
+    await vi.waitFor(() => {
+      expect(helpPanelState.setTerminal).toHaveBeenCalledWith(
+        0,
+        "term-resumed",
+        expect.anything(),
+        expect.anything()
+      );
+    });
+    expect(spawnResultListeners.size).toBe(0);
+    ctrl.stop();
   });
 
   it("won't resume a conversation other than the named one, nor a local copy main no longer holds", async () => {

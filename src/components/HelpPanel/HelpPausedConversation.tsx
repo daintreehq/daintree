@@ -5,8 +5,11 @@ import { TimeAgo } from "@/components/ui/TimeAgo";
 import { getAgentConfig } from "@/config/agents";
 import { useDohertyGate } from "@/hooks/useDeferredLoading";
 import { logWarn } from "@/utils/logger";
-import type { HelpPastSession, HelpPastSessionsListing } from "@shared/types/ipc/help";
-import { isListedAssistantAgent } from "./pastSessionsNote";
+import {
+  isListedAssistantAgent,
+  lookUpPastSession,
+  type PastSessionLookup,
+} from "./pastSessionsNote";
 import type { PausedStartNewOptions } from "./useHelpSessionLanes";
 
 type PastSessionsVerdict = PausedStartNewOptions["pastSessions"];
@@ -20,13 +23,7 @@ interface PausedConversation {
   live: boolean;
 }
 
-type Lookup = { key: string; read?: number } & (
-  | { status: "found"; session: HelpPastSession }
-  // The listing was read whole and this conversation isn't in it.
-  | { status: "missing" }
-  // The listing failed, or left out what it couldn't read or hold.
-  | { status: "unknown" }
-);
+type Lookup = { key: string; read?: number } & PastSessionLookup;
 
 const lookupKey = (c: PausedConversation) =>
   `${c.workspaceId}\u0000${c.slot}\u0000${c.agentId}\u0000${c.agentSessionId}`;
@@ -65,31 +62,9 @@ function usePausedConversationSummary(conversation: PausedConversation): {
   useEffect(() => {
     if (!listable) return;
     let cancelled = false;
-    // Optional-chained like the panel's peek: a missing binding reads as unchecked.
-    const request =
-      window.electron.help.listPastSessions?.(workspaceId, { listing: true }) ??
-      Promise.resolve(null);
-    request.then(
-      (answer) => {
-        if (cancelled) return;
-        if (!answer) {
-          setLookup({ key, read: readCount, status: "unknown" });
-          return;
-        }
-        // A host on an older build sends bare rows, which can't say whether they're all of them.
-        const listing: HelpPastSessionsListing = Array.isArray(answer)
-          ? { sessions: answer, unreadable: [], truncated: true }
-          : answer;
-        const session = listing.sessions.find(
-          (s) => s.sessionId === agentSessionId && s.agentId === agentId
-        );
-        const partial =
-          listing.truncated || listing.unreadable.some((unreadable) => unreadable === agentId);
-        setLookup(
-          session
-            ? { key, read: readCount, status: "found", session }
-            : { key, read: readCount, status: partial ? "unknown" : "missing" }
-        );
+    lookUpPastSession(workspaceId, agentId, agentSessionId).then(
+      (found) => {
+        if (!cancelled) setLookup({ key, read: readCount, ...found });
       },
       (error: unknown) => {
         logWarn("HelpPanel: failed to look up the paused conversation", { error });
