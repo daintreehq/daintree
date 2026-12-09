@@ -463,6 +463,10 @@ export class HelpSessionController {
    * the lane from whoever holds it now.
    */
   private _lastVacantFresh: string | null = null;
+  // The guards the last launch carried, so a Retry or a released version gate
+  // starts it the same way: never over a lane someone took, or one that moved on.
+  private _lastVacantOnly = false;
+  private _lastExpectKept: HelpLaunchOptions["expectKept"] = undefined;
 
   private readonly _versionGate = new HelpVersionGate({
     getSnapshot: () => this._snapshot,
@@ -649,10 +653,15 @@ export class HelpSessionController {
       this._relaunchVacantFresh(agentId);
       return;
     }
+    const guard = this._lastVacantOnly ? { vacantOnly: true } : {};
     this.launch(
       resumeTarget
-        ? { agentId, replaceExisting: true, resumeTarget }
-        : { agentId, ...(pinAgent ? { pinAgent, ...this._pinnedSeed(agentId) } : {}) }
+        ? { agentId, replaceExisting: true, resumeTarget, ...guard }
+        : {
+            agentId,
+            ...(this._lastVacantOnly ? { replaceExisting: true, ...guard } : {}),
+            ...(pinAgent ? { pinAgent, ...this._pinnedSeed(agentId) } : {}),
+          }
     );
   }
 
@@ -663,6 +672,7 @@ export class HelpSessionController {
       requestedId: `terminal-${crypto.randomUUID()}`,
       checkVersion: true,
       vacantOnly: true,
+      ...(this._lastExpectKept ? { expectKept: this._lastExpectKept } : {}),
       ...(this._lastPinnedAgentId === agentId
         ? { pinAgent: true, ...this._pinnedSeed(agentId) }
         : {}),
@@ -678,6 +688,8 @@ export class HelpSessionController {
     this._lastPinnedAgentId = null;
     this._lastPinnedSeedPrompt = undefined;
     this._lastVacantFresh = null;
+    this._lastVacantOnly = false;
+    this._lastExpectKept = undefined;
     this._lastResumeTarget = undefined;
     if (this._snapshot.launchError || this._snapshot.assistantVersionTooOld) {
       this._versionGate.clearCooldownTimer();
@@ -1080,6 +1092,8 @@ export class HelpSessionController {
     this._lastPinnedSeedPrompt = options.pinAgent ? options.seedPrompt : undefined;
     this._lastVacantFresh =
       options.vacantOnly === true && options.requestedId !== undefined ? launchAgentId : null;
+    this._lastVacantOnly = options.vacantOnly === true;
+    this._lastExpectKept = options.vacantOnly === true ? options.expectKept : undefined;
 
     // A launch supersedes any revoked-session banner — the user is starting a
     // fresh session, so the prior session's revocation no longer applies (#10017).

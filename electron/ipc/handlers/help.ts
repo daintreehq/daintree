@@ -164,7 +164,6 @@ async function handleProvisionSession(
     actionContext: input.context,
     slot,
     vacantOnly: input.vacantOnly === true,
-    isTerminalLive: isAssistantTerminalLive,
     ...expectKeptFrom(input.expectKept),
   });
 }
@@ -447,7 +446,6 @@ async function provisionForRemoteView(
     actionContext: input.context,
     slot,
     vacantOnly: input.vacantOnly === true,
-    isTerminalLive: isAssistantTerminalLive,
     ...expectKeptFrom(input.expectKept),
   });
   // The view closed or moved while this ran: the revoke for that found no

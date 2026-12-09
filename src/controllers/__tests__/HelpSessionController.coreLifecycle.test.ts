@@ -842,8 +842,10 @@ describe("HelpSessionController — a fresh start over a kept conversation (#164
       requestedId: `terminal-${crypto.randomUUID()}`,
       checkVersion: true,
       vacantOnly: true,
+      expectKept: { agentId: "claude", agentSessionId: "kept-conv" },
     };
   }
+  const expectKept = { agentId: "claude", agentSessionId: "kept-conv" };
 
   it("refuses an occupied lane rather than taking it, and keeps main's pointer through Retry", async () => {
     const ctrl = new HelpSessionController();
@@ -855,7 +857,7 @@ describe("HelpSessionController — a fresh start over a kept conversation (#164
       expect(window.electron.help.provisionSession).toHaveBeenCalledTimes(1);
     });
     expect(window.electron.help.provisionSession).toHaveBeenCalledWith(
-      expect.objectContaining({ slot: 0, vacantOnly: true })
+      expect.objectContaining({ slot: 0, vacantOnly: true, expectKept })
     );
     // Its own mirror goes, so nothing resumes it here; main's pointer stays until
     // a new session spawns over it.
@@ -870,11 +872,33 @@ describe("HelpSessionController — a fresh start over a kept conversation (#164
     await vi.waitFor(() => {
       expect(window.electron.help.provisionSession).toHaveBeenCalledTimes(2);
     });
+    // Retry names the same kept conversation, so it can't replace a newer one either.
     expect(vi.mocked(window.electron.help.provisionSession).mock.calls[1]?.[0]).toMatchObject({
       vacantOnly: true,
+      expectKept,
     });
     expect(window.electron.help.discardConversation).not.toHaveBeenCalled();
     expect(window.electron.help.takePendingHibernation).not.toHaveBeenCalled();
+    ctrl.stop();
+  });
+
+  it("retries a vacant-only resume as vacant-only, so Retry can't displace another window's run", async () => {
+    const ctrl = new HelpSessionController();
+    syncWorkspaceInputs(ctrl, { id: "proj-1", path: "/repo" }, { terminalId: null });
+
+    ctrl.launch({ agentId: "claude", replaceExisting: true, vacantOnly: true });
+    await vi.waitFor(() => {
+      expect(window.electron.help.provisionSession).toHaveBeenCalledTimes(1);
+    });
+
+    helpPanelState.terminalId = null;
+    ctrl.retryLaunch("claude");
+    await vi.waitFor(() => {
+      expect(window.electron.help.provisionSession).toHaveBeenCalledTimes(2);
+    });
+    expect(vi.mocked(window.electron.help.provisionSession).mock.calls[1]?.[0]).toMatchObject({
+      vacantOnly: true,
+    });
     ctrl.stop();
   });
 
@@ -901,7 +925,7 @@ describe("HelpSessionController — a fresh start over a kept conversation (#164
     ctrl.checkVersionAgain();
     await vi.waitFor(() => {
       expect(window.electron.help.provisionSession).toHaveBeenCalledWith(
-        expect.objectContaining({ slot: 0, vacantOnly: true })
+        expect.objectContaining({ slot: 0, vacantOnly: true, expectKept })
       );
     });
     // Reserved again, which never adopts or resumes, rather than a plain launch.

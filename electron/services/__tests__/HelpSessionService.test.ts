@@ -4041,7 +4041,6 @@ describe("HelpSessionService", () => {
             ...provisionInput(),
             vacantOnly: true,
             expectKept: stopped,
-            isTerminalLive: () => true,
             ...extra,
           });
 
@@ -4067,20 +4066,26 @@ describe("HelpSessionService", () => {
           expect(service.validateToken(resumed.token)).toBeTruthy();
         });
 
-        it("clears an occupant whose terminal already exited, rather than be refused by it", async () => {
-          const exited = await launchLane("term-exited", "claude-conv-x");
+        it("waits for a run still being captured, which could move the pointer after the check", async () => {
+          let resolveKill!: (id: string | null) => void;
+          mockPtyGracefulKill.mockImplementationOnce(
+            () => new Promise<string | null>((resolve) => (resolveKill = resolve))
+          );
+          const stopping = await launchLane("term-stopping", "claude-conv-x");
+          const revoke = service.revokeSession(stopping.sessionId, { captureHibernation: true });
 
-          const fresh = await startOver({ isTerminalLive: (id: string) => id !== "term-exited" });
+          await expect(startOver()).rejects.toMatchObject({ code: "LANE_OCCUPIED" });
 
-          expect(fresh?.sessionId).toBeTruthy();
-          expect(service.validateToken(exited.token)).toBe(false);
+          resolveKill(null);
+          await revoke;
+          await expect(startOver()).resolves.toBeTruthy();
         });
 
         it("still counts an occupant with no terminal yet as busy", async () => {
           const inFlight = await service.provisionSession(provisionInput());
           if (!inFlight) throw new Error("expected provision");
 
-          await expect(startOver({ isTerminalLive: () => false })).rejects.toMatchObject({
+          await expect(startOver()).rejects.toMatchObject({
             code: "LANE_OCCUPIED",
           });
           expect(service.validateToken(inFlight.token)).toBeTruthy();
