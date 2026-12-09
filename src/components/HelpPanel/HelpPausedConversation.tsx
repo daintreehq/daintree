@@ -9,6 +9,8 @@ import type { HelpPastSession, HelpPastSessionsListing } from "@shared/types/ipc
 import { isListedAssistantAgent } from "./pastSessionsNote";
 import type { PausedStartNewOptions } from "./useHelpSessionLanes";
 
+type PastSessionsVerdict = PausedStartNewOptions["pastSessions"];
+
 interface PausedConversation {
   workspaceId: string;
   slot: number;
@@ -36,8 +38,25 @@ const lookupKey = (c: PausedConversation) =>
 function usePausedConversationSummary(conversation: PausedConversation): Lookup | null {
   const key = lookupKey(conversation);
   const { workspaceId, agentId, agentSessionId } = conversation;
-  const listable = agentSessionId !== "" && isListedAssistantAgent(agentId);
+  const listed = isListedAssistantAgent(agentId);
+  const listable = agentSessionId !== "" && listed;
   const [lookup, setLookup] = useState<Lookup | null>(null);
+  // Past sessions can change while the screen waits (a thread archived in the
+  // agent's own app): read again whenever the window comes back to the person.
+  const [readCount, setReadCount] = useState(0);
+  useEffect(() => {
+    if (!listable) return;
+    const reread = () => {
+      if (document.visibilityState === "visible") setReadCount((n) => n + 1);
+    };
+    const view = document.defaultView;
+    view?.addEventListener("focus", reread);
+    document.addEventListener("visibilitychange", reread);
+    return () => {
+      view?.removeEventListener("focus", reread);
+      document.removeEventListener("visibilitychange", reread);
+    };
+  }, [listable]);
 
   useEffect(() => {
     if (!listable) return;
@@ -76,9 +95,10 @@ function usePausedConversationSummary(conversation: PausedConversation): Lookup 
     return () => {
       cancelled = true;
     };
-  }, [key, listable, workspaceId, agentId, agentSessionId]);
+  }, [key, listable, workspaceId, agentId, agentSessionId, readCount]);
 
-  if (!listable) return { key, status: "missing" };
+  // A listed agent with no recorded id was never looked for, which isn't "not there".
+  if (!listable) return { key, status: listed ? "unknown" : "missing" };
   return lookup && lookup.key === key ? lookup : null;
 }
 
@@ -89,6 +109,8 @@ interface HelpPausedConversationProps {
   onResume: () => void;
   /** Absent when a fresh start isn't possible here (the captured agent isn't installed). */
   onStartNew?: (options: PausedStartNewOptions) => void;
+  /** What the lookup established, for the lane's other restart entry points. */
+  onPastSessionsKnown?: (verdict: PastSessionsVerdict | null) => void;
 }
 
 /**
@@ -100,6 +122,7 @@ export function HelpPausedConversation({
   icon: AgentIcon,
   onResume,
   onStartNew,
+  onPastSessionsKnown,
 }: HelpPausedConversationProps) {
   const lookup = usePausedConversationSummary(conversation);
   const showSkeleton = useDohertyGate(lookup === null);
@@ -116,6 +139,17 @@ export function HelpPausedConversation({
   const keptInPastSessions = !conversation.live && session !== null;
   // A store that recorded no time gives 0, which is no time at all.
   const lastActive = session && session.updatedAt > 0 ? session.updatedAt : null;
+  const verdict: PastSessionsVerdict | null =
+    lookup === null
+      ? null
+      : lookup.status === "found"
+        ? "kept"
+        : lookup.status === "missing"
+          ? "not-found"
+          : "unchecked";
+  useEffect(() => {
+    onPastSessionsKnown?.(verdict);
+  }, [onPastSessionsKnown, verdict]);
 
   return (
     <div className="flex flex-col items-center gap-5 w-full max-w-[36ch]">
@@ -171,15 +205,7 @@ export function HelpPausedConversation({
             type="button"
             variant="outline"
             className="w-full"
-            onClick={() =>
-              onStartNew({
-                pastSessions: keptInPastSessions
-                  ? "kept"
-                  : lookup?.status === "missing"
-                    ? "not-found"
-                    : "unchecked",
-              })
-            }
+            onClick={() => onStartNew({ pastSessions: verdict ?? "unchecked" })}
             aria-describedby={keptInPastSessions ? noteId : undefined}
             data-testid="help-restart-paused-conversation"
           >

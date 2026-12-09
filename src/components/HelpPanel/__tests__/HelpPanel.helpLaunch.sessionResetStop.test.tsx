@@ -1290,6 +1290,68 @@ describe("HelpPanel — restarting a paused lane (#14981)", () => {
     expect(newSession).not.toHaveBeenCalled();
   });
 
+  it("has the header's Clear conversation say only what the paused screen established", async () => {
+    setupPausedLane();
+
+    const { container, getByTestId } = await renderPaused();
+    await flushLaunch();
+    fireEvent.click(restartConversationButton(container)!);
+
+    expect(getByTestId("dialog-title").textContent).toBe("Clear this conversation?");
+    expect(getByTestId("dialog-description").textContent).toBe(
+      "This session starts a new conversation. The current one wasn't found in past sessions, so it may not be resumable."
+    );
+  });
+
+  it("has the header's Clear conversation promise past sessions once the screen found it", async () => {
+    setupPausedLane();
+    listClaudeSession();
+    const newSession = vi.spyOn(acquireHelpSessionController(0), "newSession");
+
+    const { container, getByTestId } = await renderPaused();
+    await flushLaunch();
+    fireEvent.click(restartConversationButton(container)!);
+
+    // The menus always ask, but now say what the listing showed.
+    expect(getByTestId("dialog-title").textContent).toBe("Clear this conversation?");
+    expect(getByTestId("dialog-description").textContent).toMatch(
+      /^This session starts a new conversation\. .*stays in past sessions/
+    );
+    expect(newSession).not.toHaveBeenCalled();
+  });
+
+  it("reads past sessions again when the window comes back, and drops a promise it no longer holds", async () => {
+    setupPausedLane();
+    listClaudeSession();
+
+    const { getByText, queryByText } = await renderPaused();
+    await flushLaunch();
+    expect(getByText("This conversation stays in past sessions")).toBeTruthy();
+
+    // Archived in the agent's own app while Daintree was in the background.
+    mockListPastSessions.mockResolvedValue({ sessions: [], unreadable: [], truncated: false });
+    await act(async () => {
+      document.defaultView?.dispatchEvent(new Event("focus"));
+    });
+    await flushLaunch();
+
+    expect(queryByText("This conversation stays in past sessions")).toBeNull();
+    expect(getByText("Paused conversation")).toBeTruthy();
+  });
+
+  it("tells a running lane with no recorded id that the agent stops and nothing was checked", async () => {
+    setupPausedLane({ live: true });
+
+    const { getByTestId } = await renderPaused();
+    await flushLaunch();
+    fireEvent.click(getByTestId("help-restart-paused-conversation"));
+
+    expect(mockListPastSessions).not.toHaveBeenCalled();
+    expect(getByTestId("dialog-description").textContent).toBe(
+      "The agent stops and this session starts a new conversation. Daintree couldn't check whether the current one stays in past sessions."
+    );
+  });
+
   it("names the conversation and starts over at once when past sessions hold it", async () => {
     setupPausedLane();
     const updatedAt = listClaudeSession();

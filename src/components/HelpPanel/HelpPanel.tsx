@@ -903,6 +903,7 @@ export function HelpPanel({
     pendingRestartStartsNew,
     pendingRestartPastSessions,
     handleStartNewFromPause,
+    notePausedPastSessions,
     handleConfirmRestartSlot,
     handleCancelRestartSlot,
     resolveRestartFocusTarget,
@@ -928,15 +929,17 @@ export function HelpPanel({
   );
   // A fresh start the paused screen couldn't vouch for says what it saw, not what
   // the agent's store usually keeps.
+  const restartConsequence =
+    pendingRestartPaused && !pendingRestartPaused.live
+      ? "This session starts a new conversation"
+      : "The agent stops and this session starts a new conversation";
   const restartDescription = usePastSessionsNote(
     pendingRestartSlot !== null,
     pendingRestartPastSessions === "not-found"
-      ? "This session starts a new conversation. The current one wasn't found in past sessions, so it may not be resumable."
+      ? `${restartConsequence}. The current one wasn't found in past sessions, so it may not be resumable.`
       : pendingRestartPastSessions === "unchecked"
-        ? "This session starts a new conversation. Daintree couldn't check whether the current one stays in past sessions."
-        : pendingRestartPaused && !pendingRestartPaused.live
-          ? "This session starts a new conversation"
-          : "The agent stops and this session starts a new conversation",
+        ? `${restartConsequence}. Daintree couldn't check whether the current one stays in past sessions.`
+        : restartConsequence,
     pendingRestartPastSessions !== null
       ? null
       : (pendingRestartPaused?.agentId ?? pendingRestartLaneAgentId)
@@ -1655,6 +1658,7 @@ export function HelpPanel({
                   icon={ResumeAssistantIcon}
                   onResume={handleResumeAssistant}
                   onStartNew={pausedLane ? handleStartNewFromPause : undefined}
+                  onPastSessionsKnown={(verdict) => notePausedPastSessions(pendingInView, verdict)}
                 />
               ) : launchableAgentId ? (
                 <div className="flex flex-col items-center gap-4 w-full max-w-[34ch]">

@@ -77,6 +77,11 @@ interface PendingRestart {
 }
 
 /** How the paused screen's fresh start asks for a restart. */
+type PausedLaneIdentity = Pick<PausedLane, "workspaceId" | "slot" | "agentId" | "agentSessionId">;
+
+const pausedLaneKey = (p: PausedLaneIdentity) =>
+  `${p.workspaceId}\u0000${p.slot}\u0000${p.agentId}\u0000${p.agentSessionId}`;
+
 export interface PausedStartNewOptions {
   /**
    * `kept`: found by exact id in past sessions, so starting over loses nothing.
@@ -111,6 +116,18 @@ export function useHelpSessionLanes({
   // that restarts is the one the request named rather than whichever is in front
   // when the user confirms.
   const [pendingRestart, setPendingRestart] = useState<PendingRestart | null>(null);
+  // What the paused screen last established about its conversation, so a restart
+  // from the header or a tab menu says no more than the screen's own button would.
+  const pausedVerdictRef = useRef<{
+    key: string;
+    verdict: PausedStartNewOptions["pastSessions"];
+  } | null>(null);
+  const notePausedPastSessions = useCallback(
+    (paused: PausedLaneIdentity, verdict: PausedStartNewOptions["pastSessions"] | null) => {
+      pausedVerdictRef.current = verdict ? { key: pausedLaneKey(paused), verdict } : null;
+    },
+    []
+  );
   // The lane a tab's close is waiting on confirmation for (#12108). Only a
   // conversation the app can't bring back asks (#15385); every other close acts
   // at once and offers the way back instead.
@@ -650,7 +667,11 @@ export function useHelpSessionLanes({
         // A stopped conversation the paused screen found in past sessions is one
         // pick away there, so starting over loses nothing and doesn't ask. One still
         // running stops, and one nobody saw listed may have nowhere to come back from.
-        if (startNew?.pastSessions === "kept" && !pausedLane.live) {
+        const seen = pausedVerdictRef.current;
+        const verdict =
+          startNew?.pastSessions ??
+          (seen && seen.key === pausedLaneKey(pausedLane) ? seen.verdict : "unchecked");
+        if (startNew && verdict === "kept" && !pausedLane.live) {
           restartSlotNow(slot, pausedLane);
           return;
         }
@@ -658,10 +679,7 @@ export function useHelpSessionLanes({
           slot,
           paused: pausedLane,
           startsNew: startNew !== undefined,
-          pastSessions:
-            startNew && startNew.pastSessions !== "kept" && !pausedLane.live
-              ? startNew.pastSessions
-              : null,
+          pastSessions: verdict === "kept" ? null : verdict,
         });
         return;
       }
@@ -723,6 +741,7 @@ export function useHelpSessionLanes({
     pendingRestartStartsNew: pendingRestart?.startsNew ?? false,
     pendingRestartPastSessions: pendingRestart?.pastSessions ?? null,
     handleStartNewFromPause,
+    notePausedPastSessions,
     handleConfirmRestartSlot,
     handleCancelRestartSlot,
     resolveRestartFocusTarget,
