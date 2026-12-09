@@ -4059,6 +4059,15 @@ describe("HelpSessionService", () => {
           expect(backing.get(slotKey("proj-1", 0))?.agentSessionId).toBe("claude-conv-y");
         });
 
+        it("refuses a pointer with the same id on another agent", async () => {
+          const x = await launchLane("term-x", "claude-conv-x");
+          await service.revokeSession(x.sessionId);
+
+          await expect(
+            startOver({ expectKept: { agentId: "codex", agentSessionId: "claude-conv-x" } })
+          ).rejects.toMatchObject({ code: "LANE_KEPT" });
+        });
+
         it("refuses while another window runs the conversation, and leaves it running", async () => {
           const resumed = await launchLane("term-other-window", "claude-conv-x");
 
@@ -4073,8 +4082,15 @@ describe("HelpSessionService", () => {
           );
           const stopping = await launchLane("term-stopping", "claude-conv-x");
           const revoke = service.revokeSession(stopping.sessionId, { captureHibernation: true });
+          // Its view has processed the exit, so nothing occupies the lane: only the
+          // capture still out holds it.
+          await service.revokeSession(stopping.sessionId);
+          expect(service.getRunningLaneSession("proj-1", 0)).toBeFalsy();
 
-          await expect(startOver()).rejects.toMatchObject({ code: "LANE_OCCUPIED" });
+          await expect(startOver()).rejects.toMatchObject({
+            code: "LANE_OCCUPIED",
+            message: expect.stringContaining("still stopping"),
+          });
 
           resolveKill(null);
           await revoke;

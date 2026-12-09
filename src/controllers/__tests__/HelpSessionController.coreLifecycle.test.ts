@@ -902,6 +902,39 @@ describe("HelpSessionController — a fresh start over a kept conversation (#164
     ctrl.stop();
   });
 
+  it("replays a held vacant-only Resume with its guards once the version is current", async () => {
+    vi.mocked(window.electron.system.getAgentVersion).mockResolvedValue({
+      installedVersion: "0.5.0",
+      latestVersion: null,
+    } as never);
+    const ctrl = new HelpSessionController();
+    syncWorkspaceInputs(ctrl, { id: "proj-1", path: "/repo" }, { terminalId: null });
+
+    ctrl.launch({
+      agentId: "claude",
+      replaceExisting: true,
+      vacantOnly: true,
+      checkVersion: true,
+      expectKept,
+    });
+    await vi.waitFor(() => {
+      expect(ctrl.getSnapshot().assistantVersionTooOld).toMatchObject({ agentId: "claude" });
+    });
+    expect(window.electron.help.provisionSession).not.toHaveBeenCalled();
+
+    vi.mocked(window.electron.system.getAgentVersion).mockResolvedValue({
+      installedVersion: "99.0.0",
+      latestVersion: null,
+    } as never);
+    ctrl.checkVersionAgain();
+    await vi.waitFor(() => {
+      expect(window.electron.help.provisionSession).toHaveBeenCalledWith(
+        expect.objectContaining({ slot: 0, vacantOnly: true, expectKept })
+      );
+    });
+    ctrl.stop();
+  });
+
   it("starts afresh again, not a resume, once a version it was held back for is current", async () => {
     vi.mocked(window.electron.system.getAgentVersion).mockResolvedValue({
       installedVersion: "0.5.0",

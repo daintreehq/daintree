@@ -1508,6 +1508,7 @@ describe("HelpPanel — restarting a paused lane (#14981)", () => {
       agentId: "claude",
       replaceExisting: true,
       vacantOnly: true,
+      expectKept: { agentId: "claude", agentSessionId: "abc-123" },
     });
   });
 

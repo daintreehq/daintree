@@ -466,6 +466,7 @@ export class HelpSessionController {
   // The guards the last launch carried, so a Retry or a released version gate
   // starts it the same way: never over a lane someone took, or one that moved on.
   private _lastVacantOnly = false;
+  private _lastVacantAgentId: string | null = null;
   private _lastExpectKept: HelpLaunchOptions["expectKept"] = undefined;
 
   private readonly _versionGate = new HelpVersionGate({
@@ -480,8 +481,18 @@ export class HelpSessionController {
     maybeAutoLaunch: (inputs) => {
       const pinned = this._lastPinnedAgentId;
       const fresh = this._lastVacantFresh;
+      const vacant = this._lastVacantOnly ? this._lastVacantAgentId : null;
       if (fresh) this._relaunchVacantFresh(fresh);
-      else if (pinned) {
+      else if (vacant && !pinned) {
+        // A held vacant-only Resume goes ahead as it was asked, guards and all,
+        // never as an unguarded auto-launch.
+        this.launch({
+          agentId: vacant,
+          replaceExisting: true,
+          vacantOnly: true,
+          ...(this._lastExpectKept ? { expectKept: this._lastExpectKept } : {}),
+        });
+      } else if (pinned) {
         this.launch({
           agentId: pinned,
           replaceExisting: true,
@@ -653,7 +664,12 @@ export class HelpSessionController {
       this._relaunchVacantFresh(agentId);
       return;
     }
-    const guard = this._lastVacantOnly ? { vacantOnly: true } : {};
+    const guard = this._lastVacantOnly
+      ? {
+          vacantOnly: true,
+          ...(this._lastExpectKept ? { expectKept: this._lastExpectKept } : {}),
+        }
+      : {};
     this.launch(
       resumeTarget
         ? { agentId, replaceExisting: true, resumeTarget, ...guard }
@@ -689,6 +705,7 @@ export class HelpSessionController {
     this._lastPinnedSeedPrompt = undefined;
     this._lastVacantFresh = null;
     this._lastVacantOnly = false;
+    this._lastVacantAgentId = null;
     this._lastExpectKept = undefined;
     this._lastResumeTarget = undefined;
     if (this._snapshot.launchError || this._snapshot.assistantVersionTooOld) {
@@ -1093,6 +1110,7 @@ export class HelpSessionController {
     this._lastVacantFresh =
       options.vacantOnly === true && options.requestedId !== undefined ? launchAgentId : null;
     this._lastVacantOnly = options.vacantOnly === true;
+    this._lastVacantAgentId = options.vacantOnly === true ? launchAgentId : null;
     this._lastExpectKept = options.vacantOnly === true ? options.expectKept : undefined;
 
     // A launch supersedes any revoked-session banner — the user is starting a

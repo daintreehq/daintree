@@ -1269,18 +1269,22 @@ export function HelpPanel({
   // spawns a `--resume` process (HelpSessionController._executeLaunch). Launched
   // with the captured agent id (not the CTA agent) so the resume branch — gated
   // on `hibernated.agentId === launchAgentId` — actually fires.
-  const resumesStoppedPause = pendingInView !== null && !pendingInView.live;
+  const stoppedPause =
+    pendingInView !== null && !pendingInView.live && pendingInView.agentSessionId !== ""
+      ? { agentId: pendingInView.agentId, agentSessionId: pendingInView.agentSessionId }
+      : null;
   const handleResumeAssistant = useCallback(() => {
     if (!resumableAgentId) return;
     controller.launch({
       agentId: resumableAgentId,
       replaceExisting: true,
-      // A stopped pause has nothing in its lane: if another window resumed it
-      // since, main refuses rather than displace that run. A running one is
-      // taken over, which needs the lane as it is.
-      ...(resumesStoppedPause ? { vacantOnly: true } : {}),
+      // A stopped pause has nothing in its lane, and names the conversation shown:
+      // if another window resumed it, or moved the lane on to another, main refuses
+      // rather than displace that run or open a conversation this screen didn't
+      // name. A running one is taken over, which needs the lane as it is.
+      ...(stoppedPause ? { vacantOnly: true, expectKept: stoppedPause } : {}),
     });
-  }, [controller, resumableAgentId, resumesStoppedPause]);
+  }, [controller, resumableAgentId, stoppedPause]);
 
   const dismissResume = useCallback(() => controller.dismissResumeBanner(), [controller]);
   const dismissTierMismatch = useCallback(() => controller.dismissTierMismatch(), [controller]);
