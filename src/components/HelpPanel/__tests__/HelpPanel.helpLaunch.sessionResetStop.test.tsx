@@ -1355,7 +1355,7 @@ describe("HelpPanel — restarting a paused lane (#14981)", () => {
   it("names the conversation and starts over at once when past sessions hold it", async () => {
     setupPausedLane();
     const updatedAt = listClaudeSession();
-    const newSession = vi.spyOn(acquireHelpSessionController(0), "newSession");
+    const launch = vi.spyOn(acquireHelpSessionController(0), "launch");
 
     const { container, getByTestId, getByText, queryByTestId } = await renderPaused();
     await flushLaunch();
@@ -1370,7 +1370,31 @@ describe("HelpPanel — restarting a paused lane (#14981)", () => {
     await flushLaunch();
 
     expect(queryByTestId("confirm-dialog")).toBeNull();
-    expect(newSession).toHaveBeenCalledExactlyOnceWith("claude");
+    expect(launch).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ agentId: "claude", replaceExisting: true, vacantOnly: true })
+    );
+  });
+
+  it("asks instead while a re-read of past sessions is still out", async () => {
+    setupPausedLane();
+    listClaudeSession();
+    const launch = vi.spyOn(acquireHelpSessionController(0), "launch");
+
+    const { getByTestId, getByText } = await renderPaused();
+    await flushLaunch();
+    expect(getByText("This conversation stays in past sessions")).toBeTruthy();
+
+    mockListPastSessions.mockReturnValue(new Promise(() => {}));
+    await act(async () => {
+      document.defaultView?.dispatchEvent(new Event("focus"));
+    });
+    // The last answer stays on screen, but the click doesn't act on it.
+    expect(getByText("Set up a recipe for new worktrees")).toBeTruthy();
+    fireEvent.click(getByTestId("help-restart-paused-conversation"));
+
+    expect(getByTestId("dialog-title").textContent).toBe("Start a new conversation?");
+    expect(getByTestId("dialog-description").textContent).toContain("couldn't check");
+    expect(launch).not.toHaveBeenCalled();
   });
 
   it("never shows another conversation's title for the paused one", async () => {
@@ -1392,15 +1416,6 @@ describe("HelpPanel — restarting a paused lane (#14981)", () => {
     expect(getByText("Paused conversation")).toBeTruthy();
   });
 
-  it("says the agent stops when the paused lane's assistant is still running on the host", async () => {
-    setupPausedLane({ live: true });
-
-    const { getByTestId } = await renderPaused();
-    fireEvent.click(getByTestId("help-restart-paused-conversation"));
-
-    expectStaysInPastSessions(getByTestId("dialog-description").textContent);
-  });
-
   it("keeps the paused conversation when the confirm is cancelled", async () => {
     setupPausedLane();
 
@@ -1420,7 +1435,7 @@ describe("HelpPanel — restarting a paused lane (#14981)", () => {
     );
   });
 
-  it("discards the paused conversation and starts the captured agent fresh once confirmed", async () => {
+  it("starts the captured agent fresh once confirmed, refusing a lane taken since", async () => {
     // Captured on Codex while the default is Claude, with the renderer still holding
     // the capture: a resume, or a launch of the default, would both show up here.
     mockGetAssistantSupportedAgentIds.mockReturnValue(["claude", "codex"]);
@@ -1448,10 +1463,12 @@ describe("HelpPanel — restarting a paused lane (#14981)", () => {
     await flushLaunch();
 
     expect(helpPanelState.clearHibernateSession).toHaveBeenCalledWith("proj-1", 0);
-    // Starting the lane over keeps it running across restarts if it was (#18177).
-    expect(mockDiscardConversation).toHaveBeenCalledExactlyOnceWith("proj-1", 0, {
-      keepRunningChoice: true,
-    });
+    // Vacant-only: main refuses the start if another window resumed the lane, so
+    // nothing discards it up front; the new session replaces the pointer as it spawns.
+    expect(mockDiscardConversation).not.toHaveBeenCalled();
+    expect(mockProvisionSession).toHaveBeenCalledWith(
+      expect.objectContaining({ projectId: "proj-1", agentId: "codex", slot: 0, vacantOnly: true })
+    );
     expect(mockDispatch).toHaveBeenCalledWith(
       "agent.launch",
       expect.objectContaining({

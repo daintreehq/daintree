@@ -20,12 +20,13 @@ interface PausedConversation {
   live: boolean;
 }
 
-type Lookup =
-  | { key: string; status: "found"; session: HelpPastSession }
+type Lookup = { key: string; read?: number } & (
+  | { status: "found"; session: HelpPastSession }
   // The listing was read whole and this conversation isn't in it.
-  | { key: string; status: "missing" }
+  | { status: "missing" }
   // The listing failed, or left out what it couldn't read or hold.
-  | { key: string; status: "unknown" };
+  | { status: "unknown" }
+);
 
 const lookupKey = (c: PausedConversation) =>
   `${c.workspaceId}\u0000${c.slot}\u0000${c.agentId}\u0000${c.agentSessionId}`;
@@ -35,7 +36,10 @@ const lookupKey = (c: PausedConversation) =>
  * the same listing "Resume a past session…" reads, matched by exact id, so the
  * title shown is never another conversation's.
  */
-function usePausedConversationSummary(conversation: PausedConversation): Lookup | null {
+function usePausedConversationSummary(conversation: PausedConversation): {
+  lookup: Lookup | null;
+  rereading: boolean;
+} {
   const key = lookupKey(conversation);
   const { workspaceId, agentId, agentSessionId } = conversation;
   const listed = isListedAssistantAgent(agentId);
@@ -69,7 +73,7 @@ function usePausedConversationSummary(conversation: PausedConversation): Lookup 
       (answer) => {
         if (cancelled) return;
         if (!answer) {
-          setLookup({ key, status: "unknown" });
+          setLookup({ key, read: readCount, status: "unknown" });
           return;
         }
         // A host on an older build sends bare rows, which can't say whether they're all of them.
@@ -83,13 +87,13 @@ function usePausedConversationSummary(conversation: PausedConversation): Lookup 
           listing.truncated || listing.unreadable.some((unreadable) => unreadable === agentId);
         setLookup(
           session
-            ? { key, status: "found", session }
-            : { key, status: partial ? "unknown" : "missing" }
+            ? { key, read: readCount, status: "found", session }
+            : { key, read: readCount, status: partial ? "unknown" : "missing" }
         );
       },
       (error: unknown) => {
         logWarn("HelpPanel: failed to look up the paused conversation", { error });
-        if (!cancelled) setLookup({ key, status: "unknown" });
+        if (!cancelled) setLookup({ key, read: readCount, status: "unknown" });
       }
     );
     return () => {
@@ -98,8 +102,12 @@ function usePausedConversationSummary(conversation: PausedConversation): Lookup 
   }, [key, listable, workspaceId, agentId, agentSessionId, readCount]);
 
   // A listed agent with no recorded id was never looked for, which isn't "not there".
-  if (!listable) return { key, status: listed ? "unknown" : "missing" };
-  return lookup && lookup.key === key ? lookup : null;
+  if (!listable) {
+    return { lookup: { key, status: listed ? "unknown" : "missing" }, rereading: false };
+  }
+  const current = lookup && lookup.key === key ? lookup : null;
+  // The last answer stays on screen while a re-read is out, but nothing acts on it.
+  return { lookup: current, rereading: current !== null && current.read !== readCount };
 }
 
 interface HelpPausedConversationProps {
@@ -124,7 +132,7 @@ export function HelpPausedConversation({
   onStartNew,
   onPastSessionsKnown,
 }: HelpPausedConversationProps) {
-  const lookup = usePausedConversationSummary(conversation);
+  const { lookup, rereading } = usePausedConversationSummary(conversation);
   const showSkeleton = useDohertyGate(lookup === null);
   const titleId = useId();
   const metaId = useId();
@@ -142,11 +150,13 @@ export function HelpPausedConversation({
   const verdict: PastSessionsVerdict | null =
     lookup === null
       ? null
-      : lookup.status === "found"
-        ? "kept"
-        : lookup.status === "missing"
-          ? "not-found"
-          : "unchecked";
+      : rereading
+        ? "unchecked"
+        : lookup.status === "found"
+          ? "kept"
+          : lookup.status === "missing"
+            ? "not-found"
+            : "unchecked";
   useEffect(() => {
     onPastSessionsKnown?.(verdict);
   }, [onPastSessionsKnown, verdict]);

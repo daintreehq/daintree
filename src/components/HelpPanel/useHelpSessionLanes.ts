@@ -28,7 +28,7 @@ import type { HelpSessionTab } from "./HelpSessionTabs";
 import { sessionSlotLabel, trimSessionTabTitle } from "./sessionTabTitle";
 import { claimedHelpLaneKeys } from "@/lib/helpLaneClaims";
 import { isListedAssistantAgent, type PendingCloseCost } from "./pastSessionsNote";
-import { readKeptLanes } from "./keptLanes";
+import { freshSessionLaunch, readKeptLanes } from "./keptLanes";
 import { isHelpControlHeld, quietDrivenElsewhere } from "@/controllers/helpDriveLease";
 
 /** How a closed lane's conversation comes back (#15385). */
@@ -650,7 +650,17 @@ export function useHelpSessionLanes({
         ) {
           return;
         }
-        acquireHelpSessionController(slot).newSession(paused.agentId);
+        const controller = acquireHelpSessionController(slot);
+        if (paused.live) {
+          // Still running on its host: the confirm said the agent stops.
+          controller.newSession(paused.agentId);
+        } else {
+          // Vacant-only, so main refuses the start under the lane lock if another
+          // window resumed this conversation since this one last looked, rather
+          // than discarding it from under that window. The pointer goes when the
+          // new session spawns.
+          controller.launch(freshSessionLaunch(paused.agentId));
+        }
         return;
       }
       if (!lane.terminalId || !lane.agentId) return;
