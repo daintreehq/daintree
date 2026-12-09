@@ -4306,50 +4306,6 @@ describe("HelpSessionService", () => {
             return { launch, drive };
           }
 
-          it("counts as unspawned again once the PTY host refuses exactly the spawn it sent", async () => {
-            const pty = new EventEmitter();
-            service.watchStandingRuns(pty as never);
-            const { launch, drive } = await strandable();
-            service.markTerminalForToken(launch.token, "term-sent");
-            service.noteLaunchDispatched(launch.token, "term-sent", 5);
-            drive.drives = false;
-
-            // A refusal of some other run under the same id changes nothing.
-            pty.emit("spawn-result", "term-sent", {
-              success: false,
-              id: "term-sent",
-              launchGeneration: 4,
-            });
-            await expect(startOver()).rejects.toMatchObject({ code: "LANE_OCCUPIED" });
-            expect(service.validateToken(launch.token)).toBeTruthy();
-
-            pty.emit("spawn-result", "term-sent", {
-              success: false,
-              id: "term-sent",
-              launchGeneration: 5,
-            });
-            await expect(startOver()).resolves.toBeTruthy();
-            expect(service.validateToken(launch.token)).toBe(false);
-          });
-
-          it("keeps its binding when the host says that terminal already runs", async () => {
-            const pty = new EventEmitter();
-            service.watchStandingRuns(pty as never);
-            const { launch, drive } = await strandable();
-            service.markTerminalForToken(launch.token, "term-live");
-            service.noteLaunchDispatched(launch.token, "term-live", 5);
-            drive.drives = false;
-
-            pty.emit("spawn-result", "term-live", {
-              success: false,
-              id: "term-live",
-              launchGeneration: 5,
-              error: { code: "TERMINAL_ALREADY_LIVE" },
-            });
-
-            await expect(startOver()).rejects.toMatchObject({ code: "LANE_OCCUPIED" });
-          });
-
           it("is ended by a vacant-only start, which then goes ahead", async () => {
             const { launch, drive } = await strandable();
             await expect(startOver()).rejects.toMatchObject({ code: "LANE_OCCUPIED" });
@@ -4399,6 +4355,30 @@ describe("HelpSessionService", () => {
             drive.drives = true;
             await expect(service.takePendingHibernation("proj-1", 0, 77)).resolves.toBeNull();
           });
+        });
+
+        it("lets a view release only its own claim, never one main's own launch holds", async () => {
+          const x = await launchLane("term-x", "claude-conv-x");
+          await service.revokeSession(x.sessionId);
+          const hosts = await service.takePendingHibernation("proj-1", 0);
+          if (!hosts) throw new Error("expected claim");
+
+          await expect(
+            service.restorePendingHibernation("proj-1", 0, hosts.claimId, 42)
+          ).resolves.toBe(false);
+          await expect(service.takePendingHibernation("proj-1", 0, 99)).resolves.toBeNull();
+
+          await expect(service.restorePendingHibernation("proj-1", 0, hosts.claimId)).resolves.toBe(
+            true
+          );
+          const views = await service.takePendingHibernation("proj-1", 0, 42);
+          if (!views) throw new Error("expected claim");
+          await expect(
+            service.restorePendingHibernation("proj-1", 0, views.claimId, 99)
+          ).resolves.toBe(false);
+          await expect(
+            service.restorePendingHibernation("proj-1", 0, views.claimId, 42)
+          ).resolves.toBe(true);
         });
 
         it("refuses, before claiming anything, a take for a launch that ended or isn't the view's", async () => {

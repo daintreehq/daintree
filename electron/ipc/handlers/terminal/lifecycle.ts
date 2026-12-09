@@ -1760,9 +1760,6 @@ export function registerTerminalLifecycleHandlers(deps: HandlerDependencies): ()
           ? ({ ...laneLaunch, spawnRefused: true } as const)
           : laneLaunch;
         try {
-          // Sent to the host as this generation: a refusal the host reports
-          // for exactly it ends the binding, not a later run's (#14981).
-          if (!spawnRefused) helpSessions.noteLaunchDispatched(helpToken, id, launchGeneration);
           (options
             ? helpSessions.recordLaneLaunchForToken(helpToken, spawnAgentSessionId, options)
             : helpSessions.recordLaneLaunchForToken(helpToken, spawnAgentSessionId)

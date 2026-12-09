@@ -278,7 +278,6 @@ const mockGetAssistantScratchEnv = vi.hoisted(() =>
 
 const mockIsHelpTerminal = vi.hoisted(() => vi.fn<(terminalId: string) => boolean>(() => false));
 
-const mockNoteLaunchDispatched = vi.hoisted(() => vi.fn((..._args: unknown[]) => {}));
 const mockRecordLaneLaunchForToken = vi.hoisted(() =>
   vi.fn<
     (
@@ -317,7 +316,6 @@ vi.mock("../../../../services/HelpSessionService.js", () => ({
     isHelpTerminal: (terminalId: string) => mockIsHelpTerminal(terminalId),
     recordLaneLaunchForToken: (...args: Parameters<typeof mockRecordLaneLaunchForToken>) =>
       mockRecordLaneLaunchForToken(...args),
-    noteLaunchDispatched: (...args: unknown[]) => mockNoteLaunchDispatched(...args),
     snapshotLaneTerminals: () => mockSnapshotLaneTerminals(),
     noteQuitCapture: (lane: unknown, agentSessionId: string) =>
       mockNoteQuitCapture(lane, agentSessionId),
@@ -442,7 +440,6 @@ function getSpawnHandler() {
 beforeEach(() => {
   mockEnsureReady.mockReset();
   mockRecordLaneLaunchForToken.mockClear();
-  mockNoteLaunchDispatched.mockClear();
   mockEnsureReady.mockResolvedValue(false);
 });
 
@@ -1500,24 +1497,6 @@ describe("terminal spawn handler - cwd fallback (#5139: worktree is now renderer
           "took control"
         );
         expect(ptyClient.spawn).not.toHaveBeenCalled();
-      });
-
-      it("notes the generation the spawn was sent to the host as", async () => {
-        // As PtyClient.spawn does once it sends the spawn.
-        ptyClient.spawn.mockImplementation(
-          (id: string, options: Parameters<typeof ledgerFactsFromSpawnOptions>[0]) => {
-            getLifecycleLedger().recordLaunch(id, ledgerFactsFromSpawnOptions(options));
-          }
-        );
-        await spawnClaude({ ...asAssistant, exactResume: undefined });
-
-        expect(mockNoteLaunchDispatched).toHaveBeenCalledWith(
-          "help-token",
-          expect.any(String),
-          expect.any(Number)
-        );
-        const [, id, generation] = mockNoteLaunchDispatched.mock.calls[0]!;
-        expect(generation).toBe(getLifecycleLedger().currentGeneration(id as string));
       });
 
       it("asks nothing of a launch that isn't an assistant's", async () => {
