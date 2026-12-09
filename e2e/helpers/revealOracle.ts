@@ -422,6 +422,17 @@ export class RevealFixture {
     }, this.panelId);
   }
 
+  /** The grid the PTY last took, as the fixture saw it. */
+  ptyGeometry(): { cols: number; rows: number } {
+    const last = this.resizes().at(-1);
+    if (last) return { cols: last.cols, rows: last.rows };
+    const start = this.events().find(
+      (event): event is Extract<FixtureEvent, { t: "start" }> => event.t === "start"
+    );
+    if (!start) throw new Error("fixture never recorded its start geometry");
+    return { cols: start.cols, rows: start.rows };
+  }
+
   subjectGeometry(): Promise<{ cols: number; rows: number } | null> {
     return this.page.evaluate(
       (id) =>
@@ -616,6 +627,20 @@ export class RevealFixture {
 
   /** Assert the subject matches the oracle, with a legible report when it does not. */
   async expectMatchesOracle(checkpoint: string): Promise<void> {
+    // The pane can refit (a reveal, the alternate screen dropping the
+    // scrollbar) a moment before the PTY's resize reaches the fixture, and the
+    // oracle only follows the PTY: compare once both hold the same grid.
+    await expect
+      .poll(
+        async () => {
+          const subject = await this.subjectGeometry();
+          const pty = this.ptyGeometry();
+          if (subject && subject.cols === pty.cols && subject.rows === pty.rows) return "same";
+          return `pane ${subject?.cols}x${subject?.rows}, PTY ${pty.cols}x${pty.rows}`;
+        },
+        { timeout: T_MEDIUM, message: `${checkpoint}: the PTY took the pane's grid` }
+      )
+      .toBe("same");
     const result = await this.compareWithOracle();
     expect(
       result.diffs,
