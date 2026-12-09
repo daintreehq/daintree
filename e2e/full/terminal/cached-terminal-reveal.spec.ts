@@ -445,6 +445,8 @@ async function typeNonceAndCompare(
 interface WindowState {
   width: number;
   height: number;
+  minWidth: number;
+  minHeight: number;
   maximized: boolean;
   fullScreen: boolean;
 }
@@ -454,7 +456,15 @@ async function readWindowState(): Promise<WindowState> {
     const win = BrowserWindow.getAllWindows().find((w) => !w.isDestroyed());
     if (!win) throw new Error("no window");
     const [width, height] = win.getSize();
-    return { width, height, maximized: win.isMaximized(), fullScreen: win.isFullScreen() };
+    const [minWidth, minHeight] = win.getMinimumSize();
+    return {
+      width,
+      height,
+      minWidth,
+      minHeight,
+      maximized: win.isMaximized(),
+      fullScreen: win.isFullScreen(),
+    };
   });
 }
 
@@ -859,7 +869,14 @@ test.describe("cached terminal reveal", () => {
             });
           }
 
-          await setWindowSize({ width: original.width - 260, height: original.height - 140 });
+          // A short runner screen leaves the window near its minimum height;
+          // a narrower window is what changes the grid's columns.
+          const shrunkWindow = {
+            width: Math.max(original.minWidth, original.width - 260),
+            height: Math.max(original.minHeight, original.height - 140),
+          };
+          expect(shrunkWindow.width, "window can get narrower").toBeLessThan(original.width);
+          await setWindowSize(shrunkWindow);
           await expectRevealPath(subject, fixture);
           await revealSubject();
           const shrunk = await waitForNewGrid(fixture, before);

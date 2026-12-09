@@ -30,6 +30,7 @@ import { dispatchAction } from "./actions";
 import { runTerminalCommand } from "./terminal";
 import { E2E_TEMP_PREFIX, recordTempDir } from "./tempDirs";
 import { T_LONG, T_MEDIUM } from "./timeouts";
+import { PASTE_THRESHOLD_CHARS } from "../../shared/utils/terminalInputProtocol";
 
 /** An OSC number nothing in Daintree or xterm handles, so the oracle ignores it. */
 export const REVEAL_MARKER_OSC = 7791;
@@ -281,11 +282,16 @@ export class RevealFixture {
     await instrumentSubject(page, panelId, REVEAL_MARKER_OSC);
     const fixture = new RevealFixture(page, panelId, dir);
     const panel = page.locator(`[data-panel-id="${panelId}"]`);
-    await runTerminalCommand(
-      page,
-      panel,
-      `${shellQuote(process.execPath)} ${shellQuote(program)} ${shellQuote(dir)}`
-    );
+    // A submit longer than the paste threshold goes in as a bracketed paste,
+    // which macOS's bash 3.2 runs as literal `00~…01~`. The fixture reads its
+    // directory from the embedded config, so the command carries nothing else.
+    const command = `${shellQuote(process.execPath)} ${shellQuote(program)}`;
+    if (command.length > PASTE_THRESHOLD_CHARS) {
+      throw new Error(
+        `reveal fixture command is ${command.length} chars, over the paste threshold`
+      );
+    }
+    await runTerminalCommand(page, panel, command);
     try {
       await expect.poll(() => fixture.ackOffset(0), { timeout: T_LONG }).not.toBeNull();
     } catch {
@@ -414,6 +420,17 @@ export class RevealFixture {
       if (typeof read !== "function") throw new Error("terminal buffer bridge missing");
       return read(id);
     }, this.panelId);
+  }
+
+  /** The grid the PTY last took, as the fixture saw it. */
+  ptyGeometry(): { cols: number; rows: number } {
+    const last = this.resizes().at(-1);
+    if (last) return { cols: last.cols, rows: last.rows };
+    const start = this.events().find(
+      (event): event is Extract<FixtureEvent, { t: "start" }> => event.t === "start"
+    );
+    if (!start) throw new Error("fixture never recorded its start geometry");
+    return { cols: start.cols, rows: start.rows };
   }
 
   subjectGeometry(): Promise<{ cols: number; rows: number } | null> {
@@ -610,6 +627,35 @@ export class RevealFixture {
 
   /** Assert the subject matches the oracle, with a legible report when it does not. */
   async expectMatchesOracle(checkpoint: string): Promise<void> {
+    // Entering or leaving the alternate screen changes the pane's padding, so
+    // it refits a moment after the bytes are parsed, and the oracle only
+    // follows the PTY. Compare once the pane and its PTY agree on a grid that
+    // holds across consecutive reads with no resize in between.
+    let seen: string | null = null;
+    let holds = 0;
+    await expect
+      .poll(
+        async () => {
+          const resizes = this.resizes().length;
+          const subject = await this.subjectGeometry();
+          const pty = this.ptyGeometry();
+          if (!subject || subject.cols !== pty.cols || subject.rows !== pty.rows) {
+            seen = null;
+            holds = 0;
+            return `pane ${subject?.cols}x${subject?.rows}, PTY ${pty.cols}x${pty.rows}`;
+          }
+          const key = `${pty.cols}x${pty.rows}:${resizes}`;
+          holds = key === seen ? holds + 1 : 0;
+          seen = key;
+          return holds >= 2 ? "held" : `settling at ${key}`;
+        },
+        {
+          timeout: T_MEDIUM,
+          intervals: [250],
+          message: `${checkpoint}: the pane and its PTY held one grid`,
+        }
+      )
+      .toBe("held");
     const result = await this.compareWithOracle();
     expect(
       result.diffs,
