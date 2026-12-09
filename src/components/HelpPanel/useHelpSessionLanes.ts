@@ -60,6 +60,8 @@ export interface PausedLane {
   workspaceId: string;
   slot: number;
   agentId: string;
+  /** The conversation's exact id; empty when main recorded none (a lane still running on its host). */
+  agentSessionId: string;
   /** Its assistant is still running on the host, so a restart stops it. */
   live: boolean;
 }
@@ -68,6 +70,20 @@ interface PendingRestart {
   slot: number;
   /** Set when the request was for a paused lane rather than a running one. */
   paused: PausedLane | null;
+  /** Asked from the paused screen's "Start new conversation", whose words the confirm keeps. */
+  startsNew: boolean;
+  /** What that screen saw of a stopped conversation it can't vouch for, so the body says that instead. */
+  pastSessions: Exclude<PausedStartNewOptions["pastSessions"], "kept"> | null;
+}
+
+/** How the paused screen's fresh start asks for a restart. */
+export interface PausedStartNewOptions {
+  /**
+   * `kept`: found by exact id in past sessions, so starting over loses nothing.
+   * `not-found`: the whole listing was read and it isn't there. `unchecked`: the
+   * lookup hadn't answered, failed, or couldn't read everything.
+   */
+  pastSessions: "kept" | "not-found" | "unchecked";
 }
 
 interface UseHelpSessionLanesOptions {
@@ -612,7 +628,8 @@ export function useHelpSessionLanes({
           lane.terminalId ||
           pausedLane?.slot !== slot ||
           pausedLane.workspaceId !== paused.workspaceId ||
-          pausedLane.agentId !== paused.agentId
+          pausedLane.agentId !== paused.agentId ||
+          pausedLane.agentSessionId !== paused.agentSessionId
         ) {
           return;
         }
@@ -626,17 +643,31 @@ export function useHelpSessionLanes({
   );
 
   const handleRestartSlot = useCallback(
-    (slot: number) => {
+    (slot: number, startNew?: PausedStartNewOptions) => {
       if (isHelpControlHeld(activeWorkspaceId)) return;
       const lane = selectSlot(useHelpPanelStore.getState(), slot);
       if (!lane.terminalId && pausedLane?.slot === slot) {
-        // Always asks: the captured conversation is exactly what a restart discards.
-        setPendingRestart({ slot, paused: pausedLane });
+        // A stopped conversation the paused screen found in past sessions is one
+        // pick away there, so starting over loses nothing and doesn't ask. One still
+        // running stops, and one nobody saw listed may have nowhere to come back from.
+        if (startNew?.pastSessions === "kept" && !pausedLane.live) {
+          restartSlotNow(slot, pausedLane);
+          return;
+        }
+        setPendingRestart({
+          slot,
+          paused: pausedLane,
+          startsNew: startNew !== undefined,
+          pastSessions:
+            startNew && startNew.pastSessions !== "kept" && !pausedLane.live
+              ? startNew.pastSessions
+              : null,
+        });
         return;
       }
       if (!lane.terminalId || !lane.agentId) return;
       if (laneNeedsDiscardConfirm(slot)) {
-        setPendingRestart({ slot, paused: null });
+        setPendingRestart({ slot, paused: null, startsNew: false, pastSessions: null });
         return;
       }
       restartSlotNow(slot, null);
@@ -647,6 +678,11 @@ export function useHelpSessionLanes({
   // The header's overflow item and the revoked-session banner act on the lane on screen.
   const handleRestartActiveSlot = useCallback(
     () => handleRestartSlot(activeSlot),
+    [handleRestartSlot, activeSlot]
+  );
+
+  const handleStartNewFromPause = useCallback(
+    (options: PausedStartNewOptions) => handleRestartSlot(activeSlot, options),
     [handleRestartSlot, activeSlot]
   );
 
@@ -684,6 +720,9 @@ export function useHelpSessionLanes({
     handleRestartActiveSlot,
     pendingRestartSlot: pendingRestart?.slot ?? null,
     pendingRestartPaused: pendingRestart?.paused ?? null,
+    pendingRestartStartsNew: pendingRestart?.startsNew ?? false,
+    pendingRestartPastSessions: pendingRestart?.pastSessions ?? null,
+    handleStartNewFromPause,
     handleConfirmRestartSlot,
     handleCancelRestartSlot,
     resolveRestartFocusTarget,
