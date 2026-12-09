@@ -1407,6 +1407,7 @@ export class HelpSessionController {
     // A picked conversation or agent owns this lane — queued, in flight, or
     // failed and waiting on Retry. A blank session must not take its place.
     if (this._queuedLaunch || this._lastResumeTarget || this._lastPinnedAgentId) return;
+    if (this._lastVacantOnly && !this._lastVacantFresh && this._lastExpectKept) return;
     if (typeof document !== "undefined" && document.hidden) return;
     if (!inputs.isOpen) return;
     if (!inputs.isReadyToLaunch) return;
@@ -1470,7 +1471,8 @@ export class HelpSessionController {
     hibernated: { sessionId: string; cwd: string },
     session: HelpSessionRef | null,
     folderPath: string,
-    launchProject: HelpProjectRef
+    launchProject: HelpProjectRef,
+    exact = false
   ): Promise<ResumeSpawnResult | null> {
     const customLaunchFlags = withResumeDisplayChoices(
       await loadCustomLaunchFlags(launchAgentId),
@@ -1511,6 +1513,9 @@ export class HelpSessionController {
       // Carried to the spawn so main re-records it as the lane's pointer, and a
       // lane resumed once stays recoverable the next time (#13205).
       agentSessionId: hibernated.sessionId,
+      // The screen promised this conversation: main refuses one it can't find
+      // rather than starting a blank one under its id.
+      ...(exact && { exactResume: true as const }),
       ...(env && { env }),
       ...(customLaunchFlags.length > 0 && { agentLaunchFlags: customLaunchFlags }),
     });
@@ -1619,6 +1624,9 @@ export class HelpSessionController {
     const launchAgentId = options.agentId;
     const reservedId = options.requestedId ?? null;
     const resetAutoLaunch = options.isAutoLaunch === true;
+    // A Resume of the stopped conversation the screen named: vacant-only, naming
+    // it, and not a reserved fresh start.
+    const namedPause = !reservedId && options.vacantOnly === true ? options.expectKept : undefined;
     let session: HelpSessionRef | null = null;
     // The finally drops the phase back to idle on a non-success exit that's
     // still the current generation, so the loading skeleton never sticks.
@@ -1645,6 +1653,9 @@ export class HelpSessionController {
       claimId: string;
       mirrored: boolean;
     } | null = null;
+    // Whether this launch took the lane's pointer from main, rather than only
+    // finding a local copy of it.
+    let claimedFromMain = false;
     // Clear any prior failure banner up front so a retry immediately drops the
     // stale error while the new attempt is in flight.
     this._patch({ launchError: null });
@@ -1665,7 +1676,11 @@ export class HelpSessionController {
       // show it instead of launching. Replacing launches (new session, run
       // anyway, a starter prompt, a picked conversation) don't ask: displacing
       // it is what they are for.
-      const asksAdoption = !reservedId && !options.seedPrompt && !options.resumeTarget;
+      // A named pause doesn't either: the screen saw that conversation stopped,
+      // so a run there now is someone else's, and vacant-only provisioning
+      // refuses it rather than this launch taking it over.
+      const asksAdoption =
+        !reservedId && !options.seedPrompt && !options.resumeTarget && !namedPause;
       if (asksAdoption) {
         const adoption = await this._adoptRunningLane(gen, launchProject);
         if (adoption === "bound") {
@@ -1868,6 +1883,7 @@ export class HelpSessionController {
         // (`resumeTarget`) replaces the lane's pointer instead of resuming it.
         if (!options.resumeOnly && !options.resumeTarget) {
           const seeded = await this._hibernationManager.seedFromMain(launchProject.id, gen);
+          claimedFromMain = seeded.status === "seeded";
           // "released" already handed it back inside seedFromMain (it saw the
           // stale gen first); only a live seed leaves this launch owning it.
           if (seeded.status === "seeded") {
@@ -1899,13 +1915,22 @@ export class HelpSessionController {
           this._abandonInFlightLaunch(reservedId, session, { resetAutoLaunch: false });
           return;
         }
-        if (hibernated && hibernated.agentId === launchAgentId && folderPath) {
+        // A named pause resumes only the conversation it names, and only from
+        // main's claim: a local copy left after another window took or dropped
+        // the pointer isn't the lane's any more.
+        const resumable =
+          !namedPause ||
+          (claimedFromMain &&
+            hibernated?.agentId === namedPause.agentId &&
+            hibernated.sessionId === namedPause.agentSessionId);
+        if (hibernated && hibernated.agentId === launchAgentId && folderPath && resumable) {
           const resumed = await this._spawnResumed(
             launchAgentId,
             hibernated,
             session,
             folderPath,
-            launchProject
+            launchProject,
+            namedPause !== undefined
           );
           if (gen !== this._launchGen) {
             if (resumed) usePanelStore.getState().removePanel(resumed.panelId);
@@ -1923,6 +1948,7 @@ export class HelpSessionController {
             // from here leaves the marker set so the `finally` releases it.
             unreleasedHibernation = null;
             this._lastResumeTarget = undefined;
+            this._lastExpectKept = undefined;
             this._lastPinnedAgentId = null;
             this._lastPinnedSeedPrompt = undefined;
             useHelpPanelStore.getState().clearHibernateSession(launchProject.id, this.slot);
@@ -1957,13 +1983,10 @@ export class HelpSessionController {
 
       // A picked conversation is resumed or nothing: starting a blank session
       // in its place would answer "open this conversation" with a different one.
-      // A Resume of the stopped conversation the screen named (vacant-only, naming
-      // it, and not a reserved fresh start) means that conversation or nothing:
-      // with it gone (forgotten in another window, or claimed there) it never
-      // becomes a blank session, from the click, a Retry or a released gate.
-      const resumesNamedPause =
-        !reservedId && options.vacantOnly === true && options.expectKept !== undefined;
-      if (options.resumeTarget || resumesNamedPause) {
+      // A Resume of the named pause means that conversation or nothing: with it
+      // gone (forgotten in another window, or claimed there) it never becomes a
+      // blank session, from the click, a Retry or a released gate.
+      if (options.resumeTarget || namedPause) {
         this._abandonInFlightLaunch(reservedId, session, { resetAutoLaunch });
         this._surfaceLaunchError(launchAgentId, "spawn-failed");
         return;

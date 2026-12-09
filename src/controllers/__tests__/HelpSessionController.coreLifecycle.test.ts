@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { assistantSlotKey } from "@shared/config/assistantSlots";
 
 const {
   mockMcpOnTierNotPermitted,
@@ -936,6 +937,102 @@ describe("HelpSessionController — a fresh start over a kept conversation (#164
     );
     expect(window.electron.help.revokeSession).toHaveBeenCalledWith("sess-named");
     expect(ctrl.getSnapshot().phase).not.toBe("live");
+    ctrl.stop();
+  });
+
+  function namedPauseHarness(take: { agentSessionId: string } | null) {
+    vi.mocked(window.electron.help.provisionSession).mockResolvedValue({
+      sessionId: "sess-named",
+      sessionPath: "/sessions/named",
+      token: "tok-named",
+      tier: "core",
+      mcpUrl: null,
+      windowId: 1,
+    } as never);
+    vi.mocked(window.electron.help.takePendingHibernation).mockResolvedValue(
+      take
+        ? ({
+            agentId: "claude",
+            agentSessionId: take.agentSessionId,
+            cwd: "/help",
+            claimId: "claim-1",
+          } as never)
+        : null
+    );
+    const adopt = vi.fn().mockResolvedValue({ status: "absent" });
+    Object.assign(window.electron.help, { adoptDetachedSession: adopt });
+    helpPanelState.setHibernateSession = vi.fn(
+      (
+        projectId: string,
+        slot: number,
+        entry: { sessionId: string; cwd: string; agentId: string }
+      ) => {
+        helpPanelState.hibernateSessions[assistantSlotKey(projectId, slot)] = entry;
+      }
+    ) as never;
+    panelStoreState.addPanel = vi.fn().mockResolvedValue("term-resumed");
+    return { adopt };
+  }
+
+  it("resumes a named pause by exact id only, without adopting whatever runs in the lane", async () => {
+    const { adopt } = namedPauseHarness({ agentSessionId: "kept-conv" });
+    const ctrl = new HelpSessionController();
+    syncWorkspaceInputs(ctrl, { id: "proj-1", path: "/repo" }, { terminalId: null });
+
+    ctrl.launch({ agentId: "claude", replaceExisting: true, vacantOnly: true, expectKept });
+    await vi.waitFor(() => {
+      expect(panelStoreState.addPanel).toHaveBeenCalled();
+    });
+
+    // Main refuses a transcript it can't find instead of starting a blank one under its id.
+    expect(panelStoreState.addPanel).toHaveBeenCalledWith(
+      expect.objectContaining({ agentSessionId: "kept-conv", exactResume: true })
+    );
+    expect(adopt).not.toHaveBeenCalled();
+    ctrl.stop();
+  });
+
+  it("won't resume a conversation other than the named one, nor a local copy main no longer holds", async () => {
+    for (const take of [{ agentSessionId: "newer-conv" }, null]) {
+      vi.clearAllMocks();
+      resetState();
+      namedPauseHarness(take);
+      // A copy this window kept from before another window took or dropped the pointer.
+      helpPanelState.hibernateSessions[assistantSlotKey("proj-1", 0)] = {
+        sessionId: "kept-conv",
+        cwd: "/help",
+        agentId: "claude",
+      };
+      const ctrl = new HelpSessionController();
+      syncWorkspaceInputs(ctrl, { id: "proj-1", path: "/repo" }, { terminalId: null });
+
+      ctrl.launch({ agentId: "claude", replaceExisting: true, vacantOnly: true, expectKept });
+      await vi.waitFor(() => {
+        expect(ctrl.getSnapshot().launchError).toMatchObject({ kind: "spawn-failed" });
+      });
+
+      expect(panelStoreState.addPanel).not.toHaveBeenCalled();
+      ctrl.stop();
+    }
+  });
+
+  it("doesn't auto-start over a named Resume waiting on its Retry", async () => {
+    namedPauseHarness(null);
+    const ctrl = new HelpSessionController();
+    syncWorkspaceInputs(ctrl, { id: "proj-1", path: "/repo" }, { terminalId: null });
+    ctrl.launch({ agentId: "claude", replaceExisting: true, vacantOnly: true, expectKept });
+    await vi.waitFor(() => {
+      expect(ctrl.getSnapshot().launchError).toMatchObject({ kind: "spawn-failed" });
+    });
+    expect(window.electron.help.provisionSession).toHaveBeenCalledTimes(1);
+
+    // "Start when the panel opens" on, and the panel closed and opened again.
+    const reopened = { terminalId: null, autoLaunchEnabled: true, preferredAgentId: "claude" };
+    syncWorkspaceInputs(ctrl, { id: "proj-1", path: "/repo" }, { ...reopened, isOpen: false });
+    syncWorkspaceInputs(ctrl, { id: "proj-1", path: "/repo" }, reopened);
+    for (let i = 0; i < 20; i++) await Promise.resolve();
+
+    expect(window.electron.help.provisionSession).toHaveBeenCalledTimes(1);
     ctrl.stop();
   });
 
