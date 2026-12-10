@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { assistantSlotKey } from "@shared/config/assistantSlots";
 
 const {
   mockMcpOnTierNotPermitted,
@@ -25,6 +26,7 @@ const {
   outcomeAlertListeners,
   helpPanelState,
   panelStoreState,
+  panelStoreListeners,
   projectStoreState,
 } = vi.hoisted(() => ({
   mockMcpOnTierNotPermitted: vi.fn(),
@@ -88,6 +90,7 @@ const {
     setHibernateSession: vi.fn(),
     clearHibernateSession: vi.fn(),
   },
+  panelStoreListeners: new Set<(s: unknown) => void>(),
   panelStoreState: {
     panelIds: [] as string[],
     panelsById: {} as Record<string, unknown>,
@@ -140,6 +143,10 @@ vi.mock("@/store", () => {
   const panelStore = (selector?: (s: typeof panelStoreState) => unknown) =>
     selector ? selector(panelStoreState) : panelStoreState;
   panelStore.getState = () => panelStoreState;
+  panelStore.subscribe = (listener: (s: unknown) => void) => {
+    panelStoreListeners.add(listener);
+    return () => panelStoreListeners.delete(listener);
+  };
 
   const projectStore = (selector?: (s: typeof projectStoreState) => unknown) =>
     selector ? selector(projectStoreState) : projectStoreState;
@@ -168,6 +175,12 @@ import {
   setLeaseInputBlock,
 } from "@/services/terminal/inputGate";
 import type { HelpSessionInputs } from "../HelpSessionController";
+
+type SpawnResultListener = (id: string, result: { success: boolean; id: string }) => void;
+const spawnResultListeners = new Set<SpawnResultListener>();
+const answerSpawn = (id: string, success: boolean): void => {
+  for (const listener of [...spawnResultListeners]) listener(id, { success, id });
+};
 
 /**
  * Prime the controller's synced inputs with an active workspace. The controller
@@ -212,6 +225,8 @@ function resetState() {
   panelStoreState.panelsById = {};
   panelStoreState.removePanel = vi.fn();
   panelStoreState.addPanel = vi.fn().mockResolvedValue("");
+  panelStoreListeners.clear();
+  spawnResultListeners.clear();
   projectStoreState.currentProject = null;
 }
 
@@ -352,7 +367,14 @@ beforeEach(() => {
           resetDenialCounts: mockMcpResetDenialCounts,
           revokeGrant: mockMcpRevokeGrant,
         },
-        terminal: { gracefulKill: vi.fn().mockResolvedValue(null) },
+        terminal: {
+          gracefulKill: vi.fn().mockResolvedValue(null),
+          getInfo: vi.fn().mockRejectedValue(new Error("Terminal not found")),
+          onSpawnResult: vi.fn((listener: SpawnResultListener) => {
+            spawnResultListeners.add(listener);
+            return () => spawnResultListeners.delete(listener);
+          }),
+        },
       },
     },
     writable: true,
@@ -842,8 +864,10 @@ describe("HelpSessionController — a fresh start over a kept conversation (#164
       requestedId: `terminal-${crypto.randomUUID()}`,
       checkVersion: true,
       vacantOnly: true,
+      expectKept: { agentId: "claude", agentSessionId: "kept-conv" },
     };
   }
+  const expectKept = { agentId: "claude", agentSessionId: "kept-conv" };
 
   it("refuses an occupied lane rather than taking it, and keeps main's pointer through Retry", async () => {
     const ctrl = new HelpSessionController();
@@ -855,7 +879,7 @@ describe("HelpSessionController — a fresh start over a kept conversation (#164
       expect(window.electron.help.provisionSession).toHaveBeenCalledTimes(1);
     });
     expect(window.electron.help.provisionSession).toHaveBeenCalledWith(
-      expect.objectContaining({ slot: 0, vacantOnly: true })
+      expect.objectContaining({ slot: 0, vacantOnly: true, expectKept })
     );
     // Its own mirror goes, so nothing resumes it here; main's pointer stays until
     // a new session spawns over it.
@@ -870,11 +894,519 @@ describe("HelpSessionController — a fresh start over a kept conversation (#164
     await vi.waitFor(() => {
       expect(window.electron.help.provisionSession).toHaveBeenCalledTimes(2);
     });
+    // Retry names the same kept conversation, so it can't replace a newer one either.
     expect(vi.mocked(window.electron.help.provisionSession).mock.calls[1]?.[0]).toMatchObject({
       vacantOnly: true,
+      expectKept,
     });
     expect(window.electron.help.discardConversation).not.toHaveBeenCalled();
     expect(window.electron.help.takePendingHibernation).not.toHaveBeenCalled();
+    ctrl.stop();
+  });
+
+  it("retries a vacant-only resume as vacant-only, so Retry can't displace another window's run", async () => {
+    const ctrl = new HelpSessionController();
+    syncWorkspaceInputs(ctrl, { id: "proj-1", path: "/repo" }, { terminalId: null });
+
+    ctrl.launch({ agentId: "claude", replaceExisting: true, vacantOnly: true });
+    await vi.waitFor(() => {
+      expect(window.electron.help.provisionSession).toHaveBeenCalledTimes(1);
+    });
+
+    helpPanelState.terminalId = null;
+    ctrl.retryLaunch("claude");
+    await vi.waitFor(() => {
+      expect(window.electron.help.provisionSession).toHaveBeenCalledTimes(2);
+    });
+    expect(vi.mocked(window.electron.help.provisionSession).mock.calls[1]?.[0]).toMatchObject({
+      vacantOnly: true,
+    });
+    ctrl.stop();
+  });
+
+  it("starts nothing for a named Resume whose conversation is gone, rather than a blank session", async () => {
+    vi.mocked(window.electron.help.provisionSession).mockResolvedValue({
+      sessionId: "sess-named",
+      sessionPath: "/sessions/named",
+      token: "tok-named",
+      tier: "core",
+      mcpUrl: null,
+      windowId: 1,
+    } as never);
+    // Forgotten in another window: main has nothing left to hand this launch.
+    vi.mocked(window.electron.help.takePendingHibernation).mockResolvedValue(null);
+    const ctrl = new HelpSessionController();
+    syncWorkspaceInputs(ctrl, { id: "proj-1", path: "/repo" }, { terminalId: null });
+
+    ctrl.launch({ agentId: "claude", replaceExisting: true, vacantOnly: true, expectKept });
+    await vi.waitFor(() => {
+      expect(ctrl.getSnapshot().launchError).toMatchObject({
+        agentId: "claude",
+        kind: "spawn-failed",
+      });
+    });
+
+    expect(window.electron.help.provisionSession).toHaveBeenCalledWith(
+      expect.objectContaining({ vacantOnly: true, expectKept })
+    );
+    // Its provisioned session is released, and no agent was launched on it.
+    const { actionService } = await import("@/services/ActionService");
+    expect(actionService.dispatch).not.toHaveBeenCalledWith(
+      "agent.launch",
+      expect.anything(),
+      expect.anything()
+    );
+    expect(window.electron.help.revokeSession).toHaveBeenCalledWith("sess-named");
+    expect(ctrl.getSnapshot().phase).not.toBe("live");
+    ctrl.stop();
+  });
+
+  function namedPauseHarness(
+    take: { agentSessionId: string } | null,
+    spawnAnswer: "ready" | "failed" | "spawning" | "gone" | "host-refused" | "dispatched" = "ready"
+  ) {
+    vi.mocked(window.electron.help.provisionSession).mockResolvedValue({
+      sessionId: "sess-named",
+      sessionPath: "/sessions/named",
+      token: "tok-named",
+      tier: "core",
+      mcpUrl: null,
+      windowId: 1,
+    } as never);
+    vi.mocked(window.electron.help.takePendingHibernation).mockResolvedValue(
+      take
+        ? ({
+            agentId: "claude",
+            agentSessionId: take.agentSessionId,
+            cwd: "/help",
+            claimId: "claim-1",
+          } as never)
+        : null
+    );
+    const adopt = vi.fn().mockResolvedValue({ status: "absent" });
+    Object.assign(window.electron.help, { adoptDetachedSession: adopt });
+    helpPanelState.setHibernateSession = vi.fn(
+      (
+        projectId: string,
+        slot: number,
+        entry: { sessionId: string; cwd: string; agentId: string }
+      ) => {
+        helpPanelState.hibernateSessions[assistantSlotKey(projectId, slot)] = entry;
+      }
+    ) as never;
+    panelStoreState.addPanel = vi.fn(async () => {
+      if (spawnAnswer !== "gone") {
+        panelStoreState.panelsById = {
+          ...panelStoreState.panelsById,
+          "term-resumed": {
+            id: "term-resumed",
+            spawnStatus:
+              spawnAnswer === "host-refused" || spawnAnswer === "dispatched"
+                ? "ready"
+                : spawnAnswer,
+          },
+        };
+      }
+      // The PTY host's own answer, which can arrive before the spawn's IPC returns.
+      if (spawnAnswer === "ready") answerSpawn("term-resumed", true);
+      if (spawnAnswer === "host-refused") answerSpawn("term-resumed", false);
+      return "term-resumed";
+    });
+    return { adopt };
+  }
+
+  it("resumes a named pause by exact id only, without adopting whatever runs in the lane", async () => {
+    const { adopt } = namedPauseHarness({ agentSessionId: "kept-conv" });
+    const ctrl = new HelpSessionController();
+    syncWorkspaceInputs(ctrl, { id: "proj-1", path: "/repo" }, { terminalId: null });
+
+    ctrl.launch({ agentId: "claude", replaceExisting: true, vacantOnly: true, expectKept });
+    await vi.waitFor(() => {
+      expect(panelStoreState.addPanel).toHaveBeenCalled();
+    });
+
+    // Main refuses a transcript it can't find instead of starting a blank one under its id.
+    expect(panelStoreState.addPanel).toHaveBeenCalledWith(
+      expect.objectContaining({ agentSessionId: "kept-conv", exactResume: true })
+    );
+    expect(adopt).not.toHaveBeenCalled();
+    ctrl.stop();
+  });
+
+  it.each([
+    // Main found no transcript for it and refused, rather than start a blank one.
+    ["refused", "failed"],
+    ["lost its pane before main answered", "gone"],
+    // Main dispatched it, but the PTY host couldn't start it.
+    ["dispatched but refused by the PTY host", "host-refused"],
+  ] as const)(
+    "treats a named pause whose spawn was %s as not resumed, and gives its claim back",
+    async (_case, answer) => {
+      namedPauseHarness({ agentSessionId: "kept-conv" }, answer);
+      const ctrl = new HelpSessionController();
+      syncWorkspaceInputs(ctrl, { id: "proj-1", path: "/repo" }, { terminalId: null });
+
+      ctrl.launch({ agentId: "claude", replaceExisting: true, vacantOnly: true, expectKept });
+      await vi.waitFor(() => {
+        expect(ctrl.getSnapshot().launchError).toMatchObject({ kind: "spawn-failed" });
+      });
+
+      expect(helpPanelState.setTerminal).not.toHaveBeenCalledWith(
+        0,
+        "term-resumed",
+        expect.anything(),
+        expect.anything()
+      );
+      await vi.waitFor(() => {
+        expect(window.electron.help.restorePendingHibernation).toHaveBeenCalledWith(
+          "proj-1",
+          "claim-1",
+          0
+        );
+      });
+      ctrl.stop();
+    }
+  );
+
+  it("shows a named pause only once the PTY host has started it, not when main dispatched it", async () => {
+    namedPauseHarness({ agentSessionId: "kept-conv" }, "dispatched");
+    const ctrl = new HelpSessionController();
+    syncWorkspaceInputs(ctrl, { id: "proj-1", path: "/repo" }, { terminalId: null });
+
+    ctrl.launch({ agentId: "claude", replaceExisting: true, vacantOnly: true, expectKept });
+    await vi.waitFor(() => {
+      expect(panelStoreListeners.size).toBe(1);
+    });
+    for (let i = 0; i < 10; i++) await Promise.resolve();
+    expect(helpPanelState.setTerminal).not.toHaveBeenCalledWith(
+      0,
+      "term-resumed",
+      expect.anything(),
+      expect.anything()
+    );
+
+    // Another pane's answer settles nothing.
+    answerSpawn("term-other", true);
+    for (let i = 0; i < 10; i++) await Promise.resolve();
+    expect(panelStoreListeners.size).toBe(1);
+
+    answerSpawn("term-resumed", true);
+    await vi.waitFor(() => {
+      expect(helpPanelState.setTerminal).toHaveBeenCalledWith(
+        0,
+        "term-resumed",
+        expect.anything(),
+        expect.anything()
+      );
+    });
+    expect(spawnResultListeners.size).toBe(0);
+    expect(window.electron.help.restorePendingHibernation).not.toHaveBeenCalled();
+    ctrl.stop();
+  });
+
+  it("hands back a named pause's session and claim as soon as it's cancelled mid-spawn", async () => {
+    namedPauseHarness({ agentSessionId: "kept-conv" }, "spawning");
+    const ctrl = new HelpSessionController();
+    syncWorkspaceInputs(ctrl, { id: "proj-1", path: "/repo" }, { terminalId: null });
+
+    ctrl.launch({ agentId: "claude", replaceExisting: true, vacantOnly: true, expectKept });
+    // Waiting on main's answer to the spawn.
+    await vi.waitFor(() => {
+      expect(panelStoreListeners.size).toBe(1);
+    });
+    expect(window.electron.help.restorePendingHibernation).not.toHaveBeenCalled();
+
+    ctrl.cancelLaunch();
+
+    await vi.waitFor(() => {
+      expect(window.electron.help.restorePendingHibernation).toHaveBeenCalledWith(
+        "proj-1",
+        "claim-1",
+        0
+      );
+    });
+    expect(window.electron.help.revokeSession).toHaveBeenCalledWith("sess-named");
+    expect(panelStoreState.removePanel).toHaveBeenCalledWith("term-resumed");
+    expect(helpPanelState.setTerminal).not.toHaveBeenCalledWith(
+      0,
+      "term-resumed",
+      expect.anything(),
+      expect.anything()
+    );
+    expect(panelStoreListeners.size).toBe(0);
+    ctrl.stop();
+  });
+
+  it("doesn't wait on the spawn of a named pause superseded before it got there", async () => {
+    namedPauseHarness({ agentSessionId: "kept-conv" }, "spawning");
+    const ctrl = new HelpSessionController();
+    syncWorkspaceInputs(ctrl, { id: "proj-1", path: "/repo" }, { terminalId: null });
+    const queue = panelStoreState.addPanel;
+    // Cancelled while its pane was being queued, before any wait could register.
+    panelStoreState.addPanel = vi.fn(async (...args: unknown[]) => {
+      const id = await queue(...args);
+      ctrl.cancelLaunch();
+      return id;
+    });
+
+    ctrl.launch({ agentId: "claude", replaceExisting: true, vacantOnly: true, expectKept });
+
+    await vi.waitFor(() => {
+      expect(window.electron.help.restorePendingHibernation).toHaveBeenCalledWith(
+        "proj-1",
+        "claim-1",
+        0
+      );
+    });
+    expect(panelStoreState.removePanel).toHaveBeenCalledWith("term-resumed");
+    expect(panelStoreListeners.size).toBe(0);
+    ctrl.stop();
+  });
+
+  it("leaves a named pause mid-spawn alone when its project view is revealed", async () => {
+    namedPauseHarness({ agentSessionId: "kept-conv" }, "spawning");
+    const ctrl = new HelpSessionController();
+    const autoStart = {
+      terminalId: null,
+      autoLaunchEnabled: true,
+      supportedInstalledAgentIds: ["claude", "codex"],
+    };
+    syncWorkspaceInputs(ctrl, { id: "proj-1", path: "/repo" }, autoStart);
+
+    ctrl.launch({ agentId: "claude", replaceExisting: true, vacantOnly: true, expectKept });
+    await vi.waitFor(() => {
+      expect(panelStoreListeners.size).toBe(1);
+    });
+    // The sidebar closed and reopened meanwhile: auto-start found the claimed
+    // conversation and spent its budget, though the launch in flight declined it.
+    syncWorkspaceInputs(ctrl, { id: "proj-1", path: "/repo" }, { ...autoStart, isOpen: false });
+    syncWorkspaceInputs(ctrl, { id: "proj-1", path: "/repo" }, autoStart);
+
+    ctrl.handleViewRevealed();
+    for (let i = 0; i < 20; i++) await Promise.resolve();
+
+    expect(window.electron.help.provisionSession).toHaveBeenCalledTimes(1);
+    expect(window.electron.help.revokeSession).not.toHaveBeenCalled();
+    expect(panelStoreListeners.size).toBe(1);
+    ctrl.cancelLaunch();
+    ctrl.stop();
+  });
+
+  it("fails a named pause main never answers, with Retry, rather than go live on it", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      namedPauseHarness({ agentSessionId: "kept-conv" }, "spawning");
+      const ctrl = new HelpSessionController();
+      syncWorkspaceInputs(ctrl, { id: "proj-1", path: "/repo" }, { terminalId: null });
+
+      ctrl.launch({ agentId: "claude", replaceExisting: true, vacantOnly: true, expectKept });
+      await vi.waitFor(() => {
+        expect(panelStoreListeners.size).toBe(1);
+      });
+      await vi.advanceTimersByTimeAsync(60_000);
+
+      await vi.waitFor(() => {
+        expect(ctrl.getSnapshot().launchError).toMatchObject({ kind: "spawn-failed" });
+      });
+      // Main never took it, so there's nothing for the host to be asked about.
+      expect(window.electron.terminal.getInfo).not.toHaveBeenCalled();
+      expect(window.electron.help.restorePendingHibernation).toHaveBeenCalledWith(
+        "proj-1",
+        "claim-1",
+        0
+      );
+      expect(helpPanelState.setTerminal).not.toHaveBeenCalledWith(
+        0,
+        "term-resumed",
+        expect.anything(),
+        expect.anything()
+      );
+      ctrl.stop();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it.each([
+    ["shows it once the host, asked at the deadline, runs it", { hasPty: true }, true],
+    ["fails it once the host, asked at the deadline, doesn't know it", null, false],
+    [
+      "fails it once the host, asked at the deadline, says its process is gone",
+      { hasPty: false },
+      false,
+    ],
+    [
+      "fails it once the host, asked at the deadline, says its agent exited inside the shell",
+      { hasPty: true, agentState: "exited" },
+      false,
+    ],
+  ] as const)(
+    "with a named pause main took but whose host answer never arrived, %s",
+    async (_case, info, live) => {
+      vi.useFakeTimers({ shouldAdvanceTime: true });
+      try {
+        namedPauseHarness({ agentSessionId: "kept-conv" }, "dispatched");
+        const getInfo = vi.mocked(window.electron.terminal.getInfo);
+        if (info) getInfo.mockResolvedValue(info as never);
+        const ctrl = new HelpSessionController();
+        syncWorkspaceInputs(ctrl, { id: "proj-1", path: "/repo" }, { terminalId: null });
+
+        ctrl.launch({ agentId: "claude", replaceExisting: true, vacantOnly: true, expectKept });
+        await vi.waitFor(() => {
+          expect(panelStoreListeners.size).toBe(1);
+        });
+        expect(getInfo).not.toHaveBeenCalled();
+        await vi.advanceTimersByTimeAsync(60_000);
+
+        await vi.waitFor(() => {
+          if (live) {
+            expect(helpPanelState.setTerminal).toHaveBeenCalledWith(
+              0,
+              "term-resumed",
+              expect.anything(),
+              expect.anything()
+            );
+          } else {
+            expect(ctrl.getSnapshot().launchError).toMatchObject({ kind: "spawn-failed" });
+          }
+        });
+        expect(getInfo).toHaveBeenCalledWith("term-resumed");
+        expect(vi.mocked(window.electron.help.restorePendingHibernation).mock.calls.length).toBe(
+          live ? 0 : 1
+        );
+        ctrl.stop();
+      } finally {
+        vi.useRealTimers();
+      }
+    }
+  );
+
+  it("doesn't show a named pause the host started until main has answered its spawn too", async () => {
+    namedPauseHarness({ agentSessionId: "kept-conv" }, "spawning");
+    const ctrl = new HelpSessionController();
+    syncWorkspaceInputs(ctrl, { id: "proj-1", path: "/repo" }, { terminalId: null });
+
+    ctrl.launch({ agentId: "claude", replaceExisting: true, vacantOnly: true, expectKept });
+    await vi.waitFor(() => {
+      expect(panelStoreListeners.size).toBe(1);
+    });
+    answerSpawn("term-resumed", true);
+    for (let i = 0; i < 10; i++) await Promise.resolve();
+    expect(helpPanelState.setTerminal).not.toHaveBeenCalledWith(
+      0,
+      "term-resumed",
+      expect.anything(),
+      expect.anything()
+    );
+
+    panelStoreState.panelsById = {
+      ...panelStoreState.panelsById,
+      "term-resumed": { id: "term-resumed", spawnStatus: "ready" },
+    };
+    for (const listener of [...panelStoreListeners]) listener(panelStoreState);
+    await vi.waitFor(() => {
+      expect(helpPanelState.setTerminal).toHaveBeenCalledWith(
+        0,
+        "term-resumed",
+        expect.anything(),
+        expect.anything()
+      );
+    });
+    expect(spawnResultListeners.size).toBe(0);
+    ctrl.stop();
+  });
+
+  it("won't resume a conversation other than the named one, nor a local copy main no longer holds", async () => {
+    for (const take of [{ agentSessionId: "newer-conv" }, null]) {
+      vi.clearAllMocks();
+      resetState();
+      namedPauseHarness(take);
+      // A copy this window kept from before another window took or dropped the pointer.
+      helpPanelState.hibernateSessions[assistantSlotKey("proj-1", 0)] = {
+        sessionId: "kept-conv",
+        cwd: "/help",
+        agentId: "claude",
+      };
+      const ctrl = new HelpSessionController();
+      syncWorkspaceInputs(ctrl, { id: "proj-1", path: "/repo" }, { terminalId: null });
+
+      ctrl.launch({ agentId: "claude", replaceExisting: true, vacantOnly: true, expectKept });
+      await vi.waitFor(() => {
+        expect(ctrl.getSnapshot().launchError).toMatchObject({ kind: "spawn-failed" });
+      });
+
+      expect(panelStoreState.addPanel).not.toHaveBeenCalled();
+      ctrl.stop();
+    }
+  });
+
+  it("doesn't auto-start over a named Resume while its Retry is on screen", async () => {
+    namedPauseHarness(null);
+    const ctrl = new HelpSessionController();
+    // "Start when the panel opens" is on; with two agents and none preferred,
+    // opening the panel started nothing.
+    const autoStart = { terminalId: null, autoLaunchEnabled: true };
+    syncWorkspaceInputs(
+      ctrl,
+      { id: "proj-1", path: "/repo" },
+      { ...autoStart, supportedInstalledAgentIds: ["claude", "codex"] }
+    );
+    ctrl.launch({ agentId: "claude", replaceExisting: true, vacantOnly: true, expectKept });
+    await vi.waitFor(() => {
+      expect(ctrl.getSnapshot().launchError).toMatchObject({ kind: "spawn-failed" });
+    });
+    expect(window.electron.help.provisionSession).toHaveBeenCalledTimes(1);
+
+    // With its Retry still on screen, one agent is left installed: auto-start
+    // would now launch it.
+    syncWorkspaceInputs(ctrl, { id: "proj-1", path: "/repo" }, autoStart);
+    for (let i = 0; i < 20; i++) await Promise.resolve();
+
+    expect(window.electron.help.provisionSession).toHaveBeenCalledTimes(1);
+
+    // Once the Retry is dismissed nothing is held, and the lane auto-starts as usual.
+    ctrl.dismissLaunchError();
+    syncWorkspaceInputs(
+      ctrl,
+      { id: "proj-1", path: "/repo" },
+      { ...autoStart, visibilityEpoch: 1 }
+    );
+    await vi.waitFor(() => {
+      expect(window.electron.help.provisionSession).toHaveBeenCalledTimes(2);
+    });
+    ctrl.stop();
+  });
+
+  it("replays a held vacant-only Resume with its guards once the version is current", async () => {
+    vi.mocked(window.electron.system.getAgentVersion).mockResolvedValue({
+      installedVersion: "0.5.0",
+      latestVersion: null,
+    } as never);
+    const ctrl = new HelpSessionController();
+    syncWorkspaceInputs(ctrl, { id: "proj-1", path: "/repo" }, { terminalId: null });
+
+    ctrl.launch({
+      agentId: "claude",
+      replaceExisting: true,
+      vacantOnly: true,
+      checkVersion: true,
+      expectKept,
+    });
+    await vi.waitFor(() => {
+      expect(ctrl.getSnapshot().assistantVersionTooOld).toMatchObject({ agentId: "claude" });
+    });
+    expect(window.electron.help.provisionSession).not.toHaveBeenCalled();
+
+    vi.mocked(window.electron.system.getAgentVersion).mockResolvedValue({
+      installedVersion: "99.0.0",
+      latestVersion: null,
+    } as never);
+    ctrl.checkVersionAgain();
+    await vi.waitFor(() => {
+      expect(window.electron.help.provisionSession).toHaveBeenCalledWith(
+        expect.objectContaining({ slot: 0, vacantOnly: true, expectKept })
+      );
+    });
     ctrl.stop();
   });
 
@@ -901,7 +1433,7 @@ describe("HelpSessionController — a fresh start over a kept conversation (#164
     ctrl.checkVersionAgain();
     await vi.waitFor(() => {
       expect(window.electron.help.provisionSession).toHaveBeenCalledWith(
-        expect.objectContaining({ slot: 0, vacantOnly: true })
+        expect.objectContaining({ slot: 0, vacantOnly: true, expectKept })
       );
     });
     // Reserved again, which never adopts or resumes, rather than a plain launch.

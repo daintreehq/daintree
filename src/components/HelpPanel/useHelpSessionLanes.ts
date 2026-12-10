@@ -27,8 +27,13 @@ import type { HelpPastSessionPickOutcome } from "@/services/actions/definitions/
 import type { HelpSessionTab } from "./HelpSessionTabs";
 import { sessionSlotLabel, trimSessionTabTitle } from "./sessionTabTitle";
 import { claimedHelpLaneKeys } from "@/lib/helpLaneClaims";
-import { isListedAssistantAgent, type PendingCloseCost } from "./pastSessionsNote";
-import { readKeptLanes } from "./keptLanes";
+import {
+  isListedAssistantAgent,
+  lookUpPastSession,
+  type PendingCloseCost,
+} from "./pastSessionsNote";
+import { freshSessionLaunch, readKeptLanes } from "./keptLanes";
+import { useFocusStore } from "@/store/focusStore";
 import { isHelpControlHeld, quietDrivenElsewhere } from "@/controllers/helpDriveLease";
 
 /** How a closed lane's conversation comes back (#15385). */
@@ -60,6 +65,8 @@ export interface PausedLane {
   workspaceId: string;
   slot: number;
   agentId: string;
+  /** The conversation's exact id; empty when main recorded none (a lane still running on its host). */
+  agentSessionId: string;
   /** Its assistant is still running on the host, so a restart stops it. */
   live: boolean;
 }
@@ -68,6 +75,25 @@ interface PendingRestart {
   slot: number;
   /** Set when the request was for a paused lane rather than a running one. */
   paused: PausedLane | null;
+  /** Asked from the paused screen's "Start new conversation", whose words the confirm keeps. */
+  startsNew: boolean;
+  /** What that screen saw of a stopped conversation it can't vouch for, so the body says that instead. */
+  pastSessions: Exclude<PausedStartNewOptions["pastSessions"], "kept"> | null;
+}
+
+/** How the paused screen's fresh start asks for a restart. */
+type PausedLaneIdentity = Pick<PausedLane, "workspaceId" | "slot" | "agentId" | "agentSessionId">;
+
+const pausedLaneKey = (p: PausedLaneIdentity) =>
+  `${p.workspaceId}\u0000${p.slot}\u0000${p.agentId}\u0000${p.agentSessionId}`;
+
+export interface PausedStartNewOptions {
+  /**
+   * `kept`: found by exact id in past sessions, so starting over loses nothing.
+   * `not-found`: the whole listing was read and it isn't there. `unchecked`: the
+   * lookup hadn't answered, failed, or couldn't read everything.
+   */
+  pastSessions: "kept" | "not-found" | "unchecked";
 }
 
 interface UseHelpSessionLanesOptions {
@@ -95,6 +121,38 @@ export function useHelpSessionLanes({
   // that restarts is the one the request named rather than whichever is in front
   // when the user confirms.
   const [pendingRestart, setPendingRestart] = useState<PendingRestart | null>(null);
+  // What the paused screen last established about its conversation, so a restart
+  // from the header or a tab menu says no more than the screen's own button would.
+  const pausedVerdictRef = useRef<{
+    key: string;
+    verdict: PausedStartNewOptions["pastSessions"];
+  } | null>(null);
+  // The re-read of past sessions a no-confirm fresh start is waiting on. Dropped
+  // whenever the pause stops being what's on screen (another lane or project,
+  // the panel closed, which clears the pause, or hidden, the global assistant,
+  // the view parked for another project, or it unmounts) and when
+  // Resume is pressed meanwhile, so a late answer acts on nothing.
+  const startNewCheckRef = useRef<{ key: string } | null>(null);
+  const pausedKeyInView = pausedLane ? pausedLaneKey(pausedLane) : null;
+  const globalSelected = useHelpPanelStore((s) => s.globalSelected);
+  const assistantHidden = useFocusStore((s) => s.gestureAssistantHidden);
+  useEffect(
+    () => () => {
+      startNewCheckRef.current = null;
+    },
+    [pausedKeyInView, activeSlot, activeWorkspaceId, globalSelected, assistantHidden]
+  );
+  const cancelStartNewCheck = useCallback(() => {
+    startNewCheckRef.current = null;
+  }, []);
+  // Switching projects parks this view with everything above unchanged.
+  useEffect(() => window.electron?.app?.onViewCached?.(cancelStartNewCheck), [cancelStartNewCheck]);
+  const notePausedPastSessions = useCallback(
+    (paused: PausedLaneIdentity, verdict: PausedStartNewOptions["pastSessions"] | null) => {
+      pausedVerdictRef.current = verdict ? { key: pausedLaneKey(paused), verdict } : null;
+    },
+    []
+  );
   // The lane a tab's close is waiting on confirmation for (#12108). Only a
   // conversation the app can't bring back asks (#15385); every other close acts
   // at once and offers the way back instead.
@@ -612,11 +670,29 @@ export function useHelpSessionLanes({
           lane.terminalId ||
           pausedLane?.slot !== slot ||
           pausedLane.workspaceId !== paused.workspaceId ||
-          pausedLane.agentId !== paused.agentId
+          pausedLane.agentId !== paused.agentId ||
+          pausedLane.agentSessionId !== paused.agentSessionId
         ) {
           return;
         }
-        acquireHelpSessionController(slot).newSession(paused.agentId);
+        const controller = acquireHelpSessionController(slot);
+        if (paused.live) {
+          // Still running on its host: the confirm said the agent stops.
+          controller.newSession(paused.agentId);
+        } else {
+          // Vacant-only and naming the pause it replaces, so main refuses under the
+          // lane lock if another window resumed this conversation, or moved the
+          // lane on to a newer one, since this view last looked. The pointer goes
+          // when the new session spawns.
+          controller.launch({
+            ...freshSessionLaunch(paused.agentId),
+            ...(paused.agentSessionId
+              ? {
+                  expectKept: { agentId: paused.agentId, agentSessionId: paused.agentSessionId },
+                }
+              : {}),
+          });
+        }
         return;
       }
       if (!lane.terminalId || !lane.agentId) return;
@@ -624,19 +700,65 @@ export function useHelpSessionLanes({
     },
     [pausedLane]
   );
+  // The latest one, for a restart decided after an await: it checks the pause
+  // against the lane as it is then, not as it was at the click.
+  const restartSlotNowRef = useRef(restartSlotNow);
+  useEffect(() => {
+    restartSlotNowRef.current = restartSlotNow;
+  }, [restartSlotNow]);
 
   const handleRestartSlot = useCallback(
-    (slot: number) => {
+    (slot: number, startNew?: PausedStartNewOptions) => {
       if (isHelpControlHeld(activeWorkspaceId)) return;
       const lane = selectSlot(useHelpPanelStore.getState(), slot);
       if (!lane.terminalId && pausedLane?.slot === slot) {
-        // Always asks: the captured conversation is exactly what a restart discards.
-        setPendingRestart({ slot, paused: pausedLane });
+        // A stopped conversation the paused screen found in past sessions is one
+        // pick away there, so starting over loses nothing and doesn't ask. One still
+        // running stops, and one nobody saw listed may have nowhere to come back from.
+        const seen = pausedVerdictRef.current;
+        const verdict =
+          startNew?.pastSessions ??
+          (seen && seen.key === pausedLaneKey(pausedLane) ? seen.verdict : "unchecked");
+        if (startNew && verdict === "kept" && !pausedLane.live) {
+          // Read once more at the click: what the screen last saw can have
+          // slipped out of the listing since, and a start main then refuses
+          // has already moved the lane's pointer on (#14981).
+          const asked = pausedLane;
+          const askedKey = pausedLaneKey(asked);
+          if (startNewCheckRef.current?.key === askedKey) return;
+          const check = { key: askedKey };
+          startNewCheckRef.current = check;
+          void lookUpPastSession(asked.workspaceId, asked.agentId, asked.agentSessionId)
+            .catch((): { status: "unknown" } => ({ status: "unknown" }))
+            .then((found) => {
+              // The pause left view, or the panel went, while the read was out.
+              if (startNewCheckRef.current !== check) return;
+              startNewCheckRef.current = null;
+              // Acted on as the lane stands now: a pause gone meanwhile restarts nothing.
+              if (found.status === "found") {
+                restartSlotNowRef.current(slot, asked);
+                return;
+              }
+              setPendingRestart({
+                slot,
+                paused: asked,
+                startsNew: true,
+                pastSessions: found.status === "missing" ? "not-found" : "unchecked",
+              });
+            });
+          return;
+        }
+        setPendingRestart({
+          slot,
+          paused: pausedLane,
+          startsNew: startNew !== undefined,
+          pastSessions: verdict === "kept" ? null : verdict,
+        });
         return;
       }
       if (!lane.terminalId || !lane.agentId) return;
       if (laneNeedsDiscardConfirm(slot)) {
-        setPendingRestart({ slot, paused: null });
+        setPendingRestart({ slot, paused: null, startsNew: false, pastSessions: null });
         return;
       }
       restartSlotNow(slot, null);
@@ -647,6 +769,11 @@ export function useHelpSessionLanes({
   // The header's overflow item and the revoked-session banner act on the lane on screen.
   const handleRestartActiveSlot = useCallback(
     () => handleRestartSlot(activeSlot),
+    [handleRestartSlot, activeSlot]
+  );
+
+  const handleStartNewFromPause = useCallback(
+    (options: PausedStartNewOptions) => handleRestartSlot(activeSlot, options),
     [handleRestartSlot, activeSlot]
   );
 
@@ -684,6 +811,11 @@ export function useHelpSessionLanes({
     handleRestartActiveSlot,
     pendingRestartSlot: pendingRestart?.slot ?? null,
     pendingRestartPaused: pendingRestart?.paused ?? null,
+    pendingRestartStartsNew: pendingRestart?.startsNew ?? false,
+    pendingRestartPastSessions: pendingRestart?.pastSessions ?? null,
+    handleStartNewFromPause,
+    cancelStartNewCheck,
+    notePausedPastSessions,
     handleConfirmRestartSlot,
     handleCancelRestartSlot,
     resolveRestartFocusTarget,

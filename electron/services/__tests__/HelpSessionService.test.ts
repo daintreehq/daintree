@@ -4034,6 +4034,400 @@ describe("HelpSessionService", () => {
         return result;
       }
 
+      describe("starting a stopped pause over from a view that may be behind (#14981)", () => {
+        const stopped = { agentId: "claude", agentSessionId: "claude-conv-x" };
+        const startOver = (extra: Record<string, unknown> = {}) =>
+          service.provisionSession({
+            ...provisionInput(),
+            vacantOnly: true,
+            expectKept: stopped,
+            ...extra,
+          });
+
+        it("starts over the pause the view showed", async () => {
+          const x = await launchLane("term-x", "claude-conv-x");
+          await service.revokeSession(x.sessionId);
+
+          await expect(startOver()).resolves.toBeTruthy();
+        });
+
+        it("refuses once the lane has moved on to a newer conversation, and leaves its pointer", async () => {
+          const y = await launchLane("term-y", "claude-conv-y");
+          await service.revokeSession(y.sessionId);
+
+          await expect(startOver()).rejects.toMatchObject({ code: "LANE_KEPT" });
+          expect(backing.get(slotKey("proj-1", 0))?.agentSessionId).toBe("claude-conv-y");
+        });
+
+        it("refuses a pointer with the same id on another agent", async () => {
+          const x = await launchLane("term-x", "claude-conv-x");
+          await service.revokeSession(x.sessionId);
+
+          await expect(
+            startOver({ expectKept: { agentId: "codex", agentSessionId: "claude-conv-x" } })
+          ).rejects.toMatchObject({ code: "LANE_KEPT" });
+        });
+
+        it("refuses while another window runs the conversation, and leaves it running", async () => {
+          const resumed = await launchLane("term-other-window", "claude-conv-x");
+
+          await expect(startOver()).rejects.toMatchObject({ code: "LANE_OCCUPIED" });
+          expect(service.validateToken(resumed.token)).toBeTruthy();
+        });
+
+        it("waits for a run still being captured, which could move the pointer after the check", async () => {
+          let resolveKill!: (id: string | null) => void;
+          mockPtyGracefulKill.mockImplementationOnce(
+            () => new Promise<string | null>((resolve) => (resolveKill = resolve))
+          );
+          const stopping = await launchLane("term-stopping", "claude-conv-x");
+          const revoke = service.revokeSession(stopping.sessionId, { captureHibernation: true });
+          // Its view has processed the exit, so nothing occupies the lane: only the
+          // capture still out holds it.
+          await service.revokeSession(stopping.sessionId);
+          expect(service.getRunningLaneSession("proj-1", 0)).toBeFalsy();
+
+          await expect(startOver()).rejects.toMatchObject({
+            code: "LANE_OCCUPIED",
+            message: expect.stringContaining("still stopping"),
+          });
+
+          resolveKill(null);
+          await revoke;
+          await expect(startOver()).resolves.toBeTruthy();
+        });
+
+        describe("the last word on a named resume, as its spawn is dispatched", () => {
+          // A view resuming the pause it showed: provisioned vacant-only, then
+          // holding the lane's claim while main looks for the transcript.
+          async function resumeInFlight() {
+            const x = await launchLane("term-x", "claude-conv-x");
+            await service.revokeSession(x.sessionId);
+            const resume = await startOver();
+            if (!resume) throw new Error("expected provision");
+            const claim = await service.takePendingHibernation("proj-1", 0, 42, resume.token);
+            if (!claim) throw new Error("expected claim");
+            return resume;
+          }
+          const driving = () => true;
+
+          it("lets the conversation the lane still points at start", async () => {
+            const resume = await resumeInFlight();
+
+            expect(service.refuseStaleLaunch(resume.token, "claude-conv-x", driving)).toBeNull();
+            expect(service.validateToken(resume.token)).toBeTruthy();
+            // The claim is still this view's: another can't take the lane.
+            await expect(service.takePendingHibernation("proj-1", 0, 99)).resolves.toBeNull();
+          });
+
+          it("refuses one whose session ended meanwhile, though the lane still points at it", async () => {
+            const resume = await resumeInFlight();
+            await service.revokeSession(resume.sessionId);
+
+            expect(service.refuseStaleLaunch(resume.token, "claude-conv-x", driving)).toBe(
+              "session-ended"
+            );
+          });
+
+          it("refuses one discarded in another window meanwhile", async () => {
+            const resume = await resumeInFlight();
+            await service.discardConversation("proj-1", 0);
+
+            expect(
+              service.refuseStaleLaunch(resume.token, "claude-conv-x", driving)
+            ).not.toBeNull();
+            expect(backing.get(slotKey("proj-1", 0))).toBeFalsy();
+            await vi.waitFor(() => {
+              expect(service.validateToken(resume.token)).toBe(false);
+            });
+          });
+
+          it("refuses one the lane has moved on from, ends its session and leaves the pointer", async () => {
+            const resume = await resumeInFlight();
+            backing.set(slotKey("proj-1", 0), {
+              ...backing.get(slotKey("proj-1", 0))!,
+              agentSessionId: "claude-conv-y",
+            });
+
+            expect(service.refuseStaleLaunch(resume.token, "claude-conv-x", driving)).toBe(
+              "conversation-gone"
+            );
+            await vi.waitFor(() => {
+              expect(service.validateToken(resume.token)).toBe(false);
+            });
+            expect(backing.get(slotKey("proj-1", 0))?.agentSessionId).toBe("claude-conv-y");
+          });
+
+          it("refuses one whose view lost control, ending its session and letting go of its claim", async () => {
+            const resume = await resumeInFlight();
+
+            expect(service.refuseStaleLaunch(resume.token, "claude-conv-x", () => false)).toBe(
+              "driven-elsewhere"
+            );
+            await vi.waitFor(() => {
+              expect(service.validateToken(resume.token)).toBe(false);
+            });
+            // The conversation stays the lane's, and whoever drives now can resume it.
+            expect(backing.get(slotKey("proj-1", 0))?.agentSessionId).toBe("claude-conv-x");
+            await expect(service.takePendingHibernation("proj-1", 0, 99)).resolves.toMatchObject({
+              agentSessionId: "claude-conv-x",
+            });
+          });
+
+          it("asks a launch that names no conversation only whether its view still drives", async () => {
+            const fresh = await startOver();
+            if (!fresh) throw new Error("expected provision");
+            // A fresh start doesn't care what the lane points at.
+            backing.set(slotKey("proj-1", 0), {
+              ...backing.get(slotKey("proj-1", 0))!,
+              agentSessionId: "claude-conv-y",
+            });
+
+            expect(service.refuseStaleLaunch(fresh.token, undefined, driving)).toBeNull();
+            expect(service.validateToken(fresh.token)).toBeTruthy();
+
+            expect(service.refuseStaleLaunch(fresh.token, undefined, () => false)).toBe(
+              "driven-elsewhere"
+            );
+            await vi.waitFor(() => {
+              expect(service.validateToken(fresh.token)).toBe(false);
+            });
+          });
+
+          it("still asks whether the view drives before the pointer store is up", async () => {
+            const fresh = await startOver();
+            if (!fresh) throw new Error("expected provision");
+            service.setPendingHibernationStore(null);
+
+            expect(service.refuseStaleLaunch(fresh.token, "claude-conv-x", () => false)).toBe(
+              "driven-elsewhere"
+            );
+          });
+
+          it("refuses a launch that names no conversation once its session ended", async () => {
+            const fresh = await startOver();
+            if (!fresh) throw new Error("expected provision");
+            await service.revokeSession(fresh.sessionId);
+
+            expect(service.refuseStaleLaunch(fresh.token, undefined, driving)).toBe(
+              "session-ended"
+            );
+          });
+        });
+
+        it("still counts an occupant with no terminal yet as busy", async () => {
+          const inFlight = await service.provisionSession(provisionInput());
+          if (!inFlight) throw new Error("expected provision");
+
+          await expect(startOver()).rejects.toMatchObject({
+            code: "LANE_OCCUPIED",
+          });
+          expect(service.validateToken(inFlight.token)).toBeTruthy();
+        });
+
+        it("lets a displacement free the claim a stranded launch held", async () => {
+          const x = await launchLane("term-x", "claude-conv-x");
+          await service.revokeSession(x.sessionId);
+          const stranded = await service.provisionSession(provisionInput());
+          if (!stranded) throw new Error("expected provision");
+          await expect(
+            service.takePendingHibernation("proj-1", 0, 42, stranded.token)
+          ).resolves.toBeTruthy();
+
+          // The driver now, starting in the lane from its own view.
+          await service.provisionSession({ ...provisionInput(), projectViewWebContentsId: 99 });
+
+          expect(service.validateToken(stranded.token)).toBe(false);
+          await expect(service.takePendingHibernation("proj-1", 0, 99)).resolves.toMatchObject({
+            agentSessionId: "claude-conv-x",
+          });
+        });
+
+        it("keeps the claim a resuming provision brought through the displacement it makes", async () => {
+          const x = await launchLane("term-x", "claude-conv-x");
+          await service.revokeSession(x.sessionId);
+          const earlier = await service.provisionSession(provisionInput());
+          if (!earlier) throw new Error("expected provision");
+          const claim = await service.takePendingHibernation("proj-1", 0, 42, earlier.token);
+          if (!claim) throw new Error("expected claim");
+
+          await expect(
+            service.provisionSession({ ...provisionInput(), resumeClaimId: claim.claimId })
+          ).resolves.toBeTruthy();
+
+          expect(service.validateToken(earlier.token)).toBe(false);
+          // Still the resuming launch's: no other view can take the lane.
+          await expect(service.takePendingHibernation("proj-1", 0, 99)).resolves.toBeNull();
+        });
+
+        it("ties no claim to a launch the take doesn't name, so a cold restore's claim outlives an older orphan", async () => {
+          const x = await launchLane("term-x", "claude-conv-x");
+          await service.revokeSession(x.sessionId);
+          const orphan = await service.provisionSession(provisionInput());
+          if (!orphan) throw new Error("expected provision");
+          // The same view takes the lane for a cold restore it hasn't
+          // provisioned yet.
+          await expect(service.takePendingHibernation("proj-1", 0, 42)).resolves.toBeTruthy();
+
+          await service.sweepOrphanSessions(0);
+
+          expect(service.validateToken(orphan.token)).toBe(false);
+          await expect(service.takePendingHibernation("proj-1", 0, 99)).resolves.toBeNull();
+        });
+
+        it("frees the claim of a launch revoked before it spawned, whose view never releases it", async () => {
+          const x = await launchLane("term-x", "claude-conv-x");
+          await service.revokeSession(x.sessionId);
+          const launch = await service.provisionSession(provisionInput());
+          if (!launch) throw new Error("expected provision");
+          await expect(
+            service.takePendingHibernation("proj-1", 0, 42, launch.token)
+          ).resolves.toBeTruthy();
+
+          // The view's watchdog ends it, then the view loses the lease its
+          // release needs.
+          await service.revokeSession(launch.sessionId);
+
+          await expect(service.takePendingHibernation("proj-1", 0, 99)).resolves.toMatchObject({
+            agentSessionId: "claude-conv-x",
+          });
+        });
+
+        describe("a launch whose view lost control of the project before it spawned", () => {
+          async function strandable() {
+            const x = await launchLane("term-x", "claude-conv-x");
+            await service.revokeSession(x.sessionId);
+            const drive = { drives: true };
+            const launch = await service.provisionSession({
+              ...provisionInput(),
+              viewDrives: () => drive.drives,
+            });
+            if (!launch) throw new Error("expected provision");
+            return { launch, drive };
+          }
+
+          it("is ended by a vacant-only start, which then goes ahead", async () => {
+            const { launch, drive } = await strandable();
+            await expect(startOver()).rejects.toMatchObject({ code: "LANE_OCCUPIED" });
+
+            drive.drives = false;
+            await expect(startOver()).resolves.toBeTruthy();
+
+            expect(service.validateToken(launch.token)).toBe(false);
+          });
+
+          it("gives up the claim it held to another view's take", async () => {
+            const { launch, drive } = await strandable();
+            await service.takePendingHibernation("proj-1", 0, 42, launch.token);
+            await expect(service.takePendingHibernation("proj-1", 0, 99)).resolves.toBeNull();
+
+            drive.drives = false;
+            await expect(service.takePendingHibernation("proj-1", 0, 99)).resolves.toMatchObject({
+              agentSessionId: "claude-conv-x",
+            });
+
+            await vi.waitFor(() => {
+              expect(service.validateToken(launch.token)).toBe(false);
+            });
+          });
+
+          it("is left to its own view once its spawn is under way", async () => {
+            const { launch, drive } = await strandable();
+            service.markTerminalForToken(launch.token, "term-live");
+            drive.drives = false;
+
+            await expect(startOver()).rejects.toMatchObject({ code: "LANE_OCCUPIED" });
+            expect(service.validateToken(launch.token)).toBeTruthy();
+          });
+
+          it("keeps the claim it holds from a take that is itself refused", async () => {
+            const { launch, drive } = await strandable();
+            await service.takePendingHibernation("proj-1", 0, 42, launch.token);
+            drive.drives = false;
+
+            await expect(
+              service.takePendingHibernation("proj-1", 0, 99, "not-a-launch")
+            ).resolves.toBeNull();
+
+            expect(service.validateToken(launch.token)).toBeTruthy();
+            // Its claim still stands: with its view driving again, no one else
+            // can take the lane.
+            drive.drives = true;
+            await expect(service.takePendingHibernation("proj-1", 0, 77)).resolves.toBeNull();
+          });
+        });
+
+        it("lets a view release only its own claim, never one main's own launch holds", async () => {
+          const x = await launchLane("term-x", "claude-conv-x");
+          await service.revokeSession(x.sessionId);
+          const hosts = await service.takePendingHibernation("proj-1", 0);
+          if (!hosts) throw new Error("expected claim");
+
+          await expect(
+            service.restorePendingHibernation("proj-1", 0, hosts.claimId, 42)
+          ).resolves.toBe(false);
+          await expect(service.takePendingHibernation("proj-1", 0, 99)).resolves.toBeNull();
+
+          await expect(service.restorePendingHibernation("proj-1", 0, hosts.claimId)).resolves.toBe(
+            true
+          );
+          const views = await service.takePendingHibernation("proj-1", 0, 42);
+          if (!views) throw new Error("expected claim");
+          await expect(
+            service.restorePendingHibernation("proj-1", 0, views.claimId, 99)
+          ).resolves.toBe(false);
+          await expect(
+            service.restorePendingHibernation("proj-1", 0, views.claimId, 42)
+          ).resolves.toBe(true);
+        });
+
+        it("refuses, before claiming anything, a take for a launch that ended or isn't the view's", async () => {
+          const x = await launchLane("term-x", "claude-conv-x");
+          await service.revokeSession(x.sessionId);
+          const launch = await service.provisionSession(provisionInput());
+          if (!launch) throw new Error("expected provision");
+
+          // Each refusal is followed by a take from a view that played no part,
+          // which only succeeds if the refused call left no claim behind.
+          const unclaimed = async (probe: number) => {
+            const claim = await service.takePendingHibernation("proj-1", 0, probe);
+            expect(claim).toMatchObject({ agentSessionId: "claude-conv-x" });
+            await service.restorePendingHibernation("proj-1", 0, claim!.claimId, probe);
+          };
+
+          await expect(
+            service.takePendingHibernation("proj-1", 0, 99, launch.token)
+          ).resolves.toBeNull();
+          await unclaimed(77);
+          await service.revokeSession(launch.sessionId);
+          await expect(
+            service.takePendingHibernation("proj-1", 0, 42, launch.token)
+          ).resolves.toBeNull();
+          await unclaimed(78);
+        });
+
+        it("lets the sweep that reaps a launch stranded unspawned free the claim its view took", async () => {
+          const x = await launchLane("term-x", "claude-conv-x");
+          await service.revokeSession(x.sessionId);
+          // Another window provisioned and took the lane's claim, then lost
+          // control of the project before it could spawn or clean up.
+          const stranded = await service.provisionSession(provisionInput());
+          if (!stranded) throw new Error("expected provision");
+          await expect(
+            service.takePendingHibernation("proj-1", 0, 42, stranded.token)
+          ).resolves.toBeTruthy();
+          // Until it is reaped it still holds the lane.
+          await expect(startOver()).rejects.toMatchObject({ code: "LANE_OCCUPIED" });
+
+          await service.sweepOrphanSessions(0);
+
+          expect(service.validateToken(stranded.token)).toBe(false);
+          await expect(service.takePendingHibernation("proj-1", 0, 99)).resolves.toMatchObject({
+            agentSessionId: "claude-conv-x",
+          });
+        });
+      });
+
       it("records the launch's exact id at spawn and keeps it through an app quit", async () => {
         const result = await launchLane("term-live", "claude-conv-1");
 

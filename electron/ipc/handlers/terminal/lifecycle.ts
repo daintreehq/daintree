@@ -1134,8 +1134,8 @@ export function registerTerminalLifecycleHandlers(deps: HandlerDependencies): ()
         );
       }
       // A session whose teardown began while its plugin servers were prepared
-      // still binds — its capture needs the PTY — but must not hand them over:
-      // that teardown already revoked whatever its old PTY held.
+      // must not hand them over: that teardown already revoked whatever its old
+      // PTY held. It still binds here, and the check before dispatch refuses it.
       if (pluginsPrepared && helpSessions.getPluginLaunchContext(helpToken) === null) {
         pluginMcpGrantRegistry.revokeTerminal(id);
       }
@@ -1483,6 +1483,29 @@ export function registerTerminalLifecycleHandlers(deps: HandlerDependencies): ()
     })();
 
     try {
+      // An assistant launch is judged again here, with no await before the
+      // dispatch below: its session may have ended, its view lost control of
+      // the project, or an exact resume's lane moved on, while the lookups
+      // above ran (#14981).
+      // Thrown inside the try so the catch releases the help binding.
+      if (isHelpLaunch && helpSessions !== null) {
+        const refused = helpSessions.refuseStaleLaunch(
+          helpToken,
+          validatedOptions.exactResume === true && validatedOptions.agentSessionId
+            ? validatedOptions.agentSessionId
+            : undefined,
+          (projectId) => isProjectDriver(ctx, projectId)
+        );
+        if (refused === "session-ended") {
+          throw new Error("this assistant session ended before it started");
+        }
+        if (refused === "conversation-gone") {
+          throw new Error("this conversation was discarded or replaced in another window");
+        }
+        if (refused === "driven-elsewhere") {
+          throw new Error("another window took control of this project before it started");
+        }
+      }
       // Inside the try: a failed resolution throws here, and the catch below is
       // what releases the pane config and help binding made above.
       const startupCommand = windowsAgentExecutable

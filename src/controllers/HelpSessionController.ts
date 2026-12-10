@@ -44,6 +44,7 @@ import { McpActivityTracker } from "./McpActivityTracker";
 import { HibernationManager } from "./HibernationManager";
 import { isHelpControlHeld, quietDrivenElsewhere } from "./helpDriveLease";
 import { load as loadTerminalService } from "@/services/terminal/terminalInstanceServiceAccessor";
+import { terminalClient } from "@/clients/terminalClient";
 
 export type HelpSessionPhase =
   "idle" | "version-checking" | "provisioning" | "launching" | "live" | "hibernating";
@@ -53,6 +54,122 @@ export interface VersionTooOld {
   agentName: string;
   installedVersion: string;
   requiredVersion: string;
+}
+
+/**
+ * Bounds the wait on a resumed spawn. Main unanswered past it counts as not
+ * taken, so the launch fails with Retry and gives its claim back rather than
+ * going live on a spawn main may still refuse.
+ */
+const RESUME_SPAWN_WATCH_MS = 60_000;
+
+/** Bounds the deadline's question to the PTY host, which a broken link may never answer. */
+const RESUME_SPAWN_PROBE_MS = 5_000;
+
+/**
+ * Whether the PTY host runs `panelId`'s process, asked of the host itself.
+ * An error or no answer in time counts as not.
+ */
+async function hostRunsPane(panelId: string): Promise<boolean> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    const info = await Promise.race([
+      terminalClient.getInfo(panelId),
+      new Promise<null>((resolve) => {
+        timer = setTimeout(() => resolve(null), RESUME_SPAWN_PROBE_MS);
+      }),
+    ]);
+    // The CLI runs inside a shell that outlives it: a shell whose agent has
+    // exited is not the conversation resumed.
+    return info?.hasPty === true && info.agentState !== "exited";
+  } catch {
+    return false;
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
+  }
+}
+
+/**
+ * The PTY host's first answer to each spawn, heard from before the spawn is
+ * queued: the host can answer before `addPanel` returns the pane's id.
+ * Main's own answer (`spawnStatus`) only says the spawn was dispatched.
+ */
+interface HostSpawnAnswers {
+  /** Whether the host started `panelId`'s process, once it has said. */
+  answerFor(panelId: string): boolean | undefined;
+  onAnswer(listener: () => void): void;
+  dispose(): void;
+}
+
+function listenForHostSpawnAnswers(): HostSpawnAnswers {
+  const answers = new Map<string, boolean>();
+  let listener: (() => void) | null = null;
+  let unsubscribe: (() => void) | null = terminalClient.onSpawnResult((id, result) => {
+    answers.set(id, result.success);
+    listener?.();
+  });
+  return {
+    answerFor: (panelId) => answers.get(panelId),
+    onAnswer: (next) => {
+      listener = next;
+    },
+    dispose: () => {
+      unsubscribe?.();
+      unsubscribe = null;
+      listener = null;
+    },
+  };
+}
+
+/**
+ * Whether the spawn queued for `panelId` didn't take, once both main and the
+ * PTY host have answered: refused by either, the pane gone before they did,
+ * or no answer in time (unless the host, asked directly then, runs it). Main's
+ * "host hasn't confirmed it yet" report counts as refused: the pane is handed
+ * back with Retry rather than shown blank. `onCancel` hands the caller a way to end the wait
+ * early, which also counts as not taken.
+ */
+function spawnRefused(
+  panelId: string,
+  host: HostSpawnAnswers,
+  onCancel: (cancel: () => void) => void
+): Promise<boolean> {
+  return new Promise((resolve) => {
+    let settled = false;
+    const watch: { unsubscribe?: () => void; timer?: ReturnType<typeof setTimeout> } = {};
+    const settle = (refused: boolean): void => {
+      if (settled) return;
+      settled = true;
+      watch.unsubscribe?.();
+      host.onAnswer(() => {});
+      if (watch.timer !== undefined) clearTimeout(watch.timer);
+      resolve(refused);
+    };
+    const check = (state: ReturnType<typeof usePanelStore.getState>): void => {
+      const panel = state.panelsById[panelId];
+      const status = panel && "spawnStatus" in panel ? panel.spawnStatus : undefined;
+      const started = host.answerFor(panelId);
+      if (!panel || status === "failed" || started === false) settle(true);
+      else if (status !== "spawning" && started === true) settle(false);
+    };
+    onCancel(() => settle(true));
+    check(usePanelStore.getState());
+    if (settled) return;
+    watch.unsubscribe = usePanelStore.subscribe(check);
+    host.onAnswer(() => check(usePanelStore.getState()));
+    watch.timer = setTimeout(() => {
+      // The host's answer can be lost on its way while main's got through (a
+      // remote link drops pushes while it resyncs): ask the host itself before
+      // calling a spawn main took refused.
+      const panel = usePanelStore.getState().panelsById[panelId];
+      const status = panel && "spawnStatus" in panel ? panel.spawnStatus : undefined;
+      if (!panel || status === "spawning" || status === "failed") {
+        settle(true);
+        return;
+      }
+      void hostRunsPane(panelId).then((runs) => settle(!runs));
+    }, RESUME_SPAWN_WATCH_MS);
+  });
 }
 
 /** Outcome of `_spawnResumed`: the panel the exact-id resume spawned into. */
@@ -285,6 +402,11 @@ export interface HelpLaunchOptions {
    * spawns, so a refusal or a failed launch leaves that conversation in place.
    */
   vacantOnly?: boolean;
+  /**
+   * With `vacantOnly`: the stopped conversation this start replaces. Main refuses
+   * if the lane's pointer has moved to another since the caller looked.
+   */
+  expectKept?: { agentId: string; agentSessionId: string };
   /** For new-session / run-anyway: ask the dispatcher to activate the dock. */
   activateDock?: boolean;
   /** Remove the existing terminal+session before launching the new one. */
@@ -458,6 +580,14 @@ export class HelpSessionController {
    * the lane from whoever holds it now.
    */
   private _lastVacantFresh: string | null = null;
+  // The guards the last launch carried, so a Retry or a released version gate
+  // starts it the same way: never over a lane someone took, or one that moved on.
+  private _lastVacantOnly = false;
+  private _lastVacantAgentId: string | null = null;
+  private _lastExpectKept: HelpLaunchOptions["expectKept"] = undefined;
+  // Ends a named Resume's wait on its spawn, so a cancel, stop or stalled
+  // launch hands back its session and claim now rather than once main answers.
+  private _cancelResumeSpawnWait: (() => void) | null = null;
 
   private readonly _versionGate = new HelpVersionGate({
     getSnapshot: () => this._snapshot,
@@ -471,8 +601,18 @@ export class HelpSessionController {
     maybeAutoLaunch: (inputs) => {
       const pinned = this._lastPinnedAgentId;
       const fresh = this._lastVacantFresh;
+      const vacant = this._lastVacantOnly ? this._lastVacantAgentId : null;
       if (fresh) this._relaunchVacantFresh(fresh);
-      else if (pinned) {
+      else if (vacant && !pinned) {
+        // A held vacant-only Resume goes ahead as it was asked, guards and all,
+        // never as an unguarded auto-launch.
+        this.launch({
+          agentId: vacant,
+          replaceExisting: true,
+          vacantOnly: true,
+          ...(this._lastExpectKept ? { expectKept: this._lastExpectKept } : {}),
+        });
+      } else if (pinned) {
         this.launch({
           agentId: pinned,
           replaceExisting: true,
@@ -546,6 +686,7 @@ export class HelpSessionController {
     // teardown happens through user-driven paths (`newSession`,
     // `replaceExisting`) or main-side eviction.
     this._launchGen++;
+    this._cancelResumeSpawnWait?.();
     this._lastInputs = null;
   }
 
@@ -644,10 +785,20 @@ export class HelpSessionController {
       this._relaunchVacantFresh(agentId);
       return;
     }
+    const guard = this._lastVacantOnly
+      ? {
+          vacantOnly: true,
+          ...(this._lastExpectKept ? { expectKept: this._lastExpectKept } : {}),
+        }
+      : {};
     this.launch(
       resumeTarget
-        ? { agentId, replaceExisting: true, resumeTarget }
-        : { agentId, ...(pinAgent ? { pinAgent, ...this._pinnedSeed(agentId) } : {}) }
+        ? { agentId, replaceExisting: true, resumeTarget, ...guard }
+        : {
+            agentId,
+            ...(this._lastVacantOnly ? { replaceExisting: true, ...guard } : {}),
+            ...(pinAgent ? { pinAgent, ...this._pinnedSeed(agentId) } : {}),
+          }
     );
   }
 
@@ -658,6 +809,7 @@ export class HelpSessionController {
       requestedId: `terminal-${crypto.randomUUID()}`,
       checkVersion: true,
       vacantOnly: true,
+      ...(this._lastExpectKept ? { expectKept: this._lastExpectKept } : {}),
       ...(this._lastPinnedAgentId === agentId
         ? { pinAgent: true, ...this._pinnedSeed(agentId) }
         : {}),
@@ -673,6 +825,9 @@ export class HelpSessionController {
     this._lastPinnedAgentId = null;
     this._lastPinnedSeedPrompt = undefined;
     this._lastVacantFresh = null;
+    this._lastVacantOnly = false;
+    this._lastVacantAgentId = null;
+    this._lastExpectKept = undefined;
     this._lastResumeTarget = undefined;
     if (this._snapshot.launchError || this._snapshot.assistantVersionTooOld) {
       this._versionGate.clearCooldownTimer();
@@ -767,7 +922,10 @@ export class HelpSessionController {
     if (
       isStuckLaunch &&
       this._hasAutoLaunched &&
+      // A picked or named conversation is the user's ask, not a stranded
+      // auto-launch: re-driving it would start one without its guards.
       !this._lastResumeTarget &&
+      !this._lastExpectKept &&
       (this._lastInputs?.terminalId ?? null) === null
     ) {
       // Supersede the stranded flow so its in-flight awaits bail at their next
@@ -1075,6 +1233,9 @@ export class HelpSessionController {
     this._lastPinnedSeedPrompt = options.pinAgent ? options.seedPrompt : undefined;
     this._lastVacantFresh =
       options.vacantOnly === true && options.requestedId !== undefined ? launchAgentId : null;
+    this._lastVacantOnly = options.vacantOnly === true;
+    this._lastVacantAgentId = options.vacantOnly === true ? launchAgentId : null;
+    this._lastExpectKept = options.vacantOnly === true ? options.expectKept : undefined;
 
     // A launch supersedes any revoked-session banner — the user is starting a
     // fresh session, so the prior session's revocation no longer applies (#10017).
@@ -1178,6 +1339,7 @@ export class HelpSessionController {
    */
   cancelLaunch(): void {
     this._launchGen++;
+    this._cancelResumeSpawnWait?.();
     this._isLaunching = false;
     this._clearLaunchWatchdog();
     this._resetPhase();
@@ -1247,6 +1409,7 @@ export class HelpSessionController {
       // Supersede the stranded flow so its in-flight await resolves into a
       // gen-mismatch bail instead of patching stale state back in.
       this._launchGen++;
+      this._cancelResumeSpawnWait?.();
       this._hasAutoLaunched = false;
       this._isLaunching = false;
       // The gen-check above proves we still own `_pendingSessionId`, so a
@@ -1370,6 +1533,16 @@ export class HelpSessionController {
     // A picked conversation or agent owns this lane — queued, in flight, or
     // failed and waiting on Retry. A blank session must not take its place.
     if (this._queuedLaunch || this._lastResumeTarget || this._lastPinnedAgentId) return;
+    // Nor a named Resume whose Retry or version gate is still on screen; once
+    // that's dismissed, answered or gone, the lane auto-starts as usual.
+    if (
+      this._lastVacantOnly &&
+      !this._lastVacantFresh &&
+      this._lastExpectKept &&
+      (this._snapshot.launchError || this._snapshot.assistantVersionTooOld)
+    ) {
+      return;
+    }
     if (typeof document !== "undefined" && document.hidden) return;
     if (!inputs.isOpen) return;
     if (!inputs.isReadyToLaunch) return;
@@ -1433,7 +1606,9 @@ export class HelpSessionController {
     hibernated: { sessionId: string; cwd: string },
     session: HelpSessionRef | null,
     folderPath: string,
-    launchProject: HelpProjectRef
+    launchProject: HelpProjectRef,
+    gen: number,
+    exact = false
   ): Promise<ResumeSpawnResult | null> {
     const customLaunchFlags = withResumeDisplayChoices(
       await loadCustomLaunchFlags(launchAgentId),
@@ -1463,22 +1638,50 @@ export class HelpSessionController {
     // Mirrors the fresh-launch path, which passes `launchProject.id`.
     const env = buildHelpEnv(session, launchProject.id, launchAgentId);
 
-    const newId = await usePanelStore.getState().addPanel({
-      kind: "terminal",
-      launchAgentId,
-      command,
-      cwd,
-      location: "overlay",
-      excludeFromPersistence: true,
-      removeOnExit: true,
-      // Carried to the spawn so main re-records it as the lane's pointer, and a
-      // lane resumed once stays recoverable the next time (#13205).
-      agentSessionId: hibernated.sessionId,
-      ...(env && { env }),
-      ...(customLaunchFlags.length > 0 && { agentLaunchFlags: customLaunchFlags }),
-    });
-    if (!newId) return null;
-    return { panelId: newId };
+    const host = exact ? listenForHostSpawnAnswers() : null;
+    try {
+      const newId = await usePanelStore.getState().addPanel({
+        kind: "terminal",
+        launchAgentId,
+        command,
+        cwd,
+        location: "overlay",
+        excludeFromPersistence: true,
+        removeOnExit: true,
+        // Carried to the spawn so main re-records it as the lane's pointer, and a
+        // lane resumed once stays recoverable the next time (#13205).
+        agentSessionId: hibernated.sessionId,
+        // The screen promised this conversation: main refuses one it can't find
+        // rather than starting a blank one under its id.
+        ...(exact && { exactResume: true as const }),
+        ...(env && { env }),
+        ...(customLaunchFlags.length > 0 && { agentLaunchFlags: customLaunchFlags }),
+      });
+      if (!newId) return null;
+      // `addPanel` answers once the spawn is queued. A named pause isn't resumed
+      // until main has taken it and the PTY host has started it: a refusal (its
+      // transcript is gone, or the host couldn't start it) would otherwise read
+      // as the agent exiting, closing the panel without a word, or leave a blank
+      // pane under the resumed banner, with this window holding the lane's claim.
+      if (host) {
+        let cancel: (() => void) | null = null;
+        const refused = await spawnRefused(newId, host, (fn) => {
+          cancel = fn;
+          // A launch superseded while it got here ends at once, and never takes
+          // the cancel from the launch that replaced it.
+          if (gen === this._launchGen) this._cancelResumeSpawnWait = fn;
+          else fn();
+        });
+        if (this._cancelResumeSpawnWait === cancel) this._cancelResumeSpawnWait = null;
+        if (refused) {
+          usePanelStore.getState().removePanel(newId);
+          return null;
+        }
+      }
+      return { panelId: newId };
+    } finally {
+      host?.dispose();
+    }
   }
 
   /**
@@ -1582,6 +1785,9 @@ export class HelpSessionController {
     const launchAgentId = options.agentId;
     const reservedId = options.requestedId ?? null;
     const resetAutoLaunch = options.isAutoLaunch === true;
+    // A Resume of the stopped conversation the screen named: vacant-only, naming
+    // it, and not a reserved fresh start.
+    const namedPause = !reservedId && options.vacantOnly === true ? options.expectKept : undefined;
     let session: HelpSessionRef | null = null;
     // The finally drops the phase back to idle on a non-success exit that's
     // still the current generation, so the loading skeleton never sticks.
@@ -1608,6 +1814,9 @@ export class HelpSessionController {
       claimId: string;
       mirrored: boolean;
     } | null = null;
+    // Whether this launch took the lane's pointer from main, rather than only
+    // finding a local copy of it.
+    let claimedFromMain = false;
     // Clear any prior failure banner up front so a retry immediately drops the
     // stale error while the new attempt is in flight.
     this._patch({ launchError: null });
@@ -1628,7 +1837,11 @@ export class HelpSessionController {
       // show it instead of launching. Replacing launches (new session, run
       // anyway, a starter prompt, a picked conversation) don't ask: displacing
       // it is what they are for.
-      const asksAdoption = !reservedId && !options.seedPrompt && !options.resumeTarget;
+      // A named pause doesn't either: the screen saw that conversation stopped,
+      // so a run there now is someone else's, and vacant-only provisioning
+      // refuses it rather than this launch taking it over.
+      const asksAdoption =
+        !reservedId && !options.seedPrompt && !options.resumeTarget && !namedPause;
       if (asksAdoption) {
         const adoption = await this._adoptRunningLane(gen, launchProject);
         if (adoption === "bound") {
@@ -1780,7 +1993,8 @@ export class HelpSessionController {
         launchAgentId,
         launchContext,
         this.slot,
-        options.vacantOnly === true
+        options.vacantOnly === true,
+        options.vacantOnly === true ? options.expectKept : undefined
       );
       if (gen !== this._launchGen) {
         if (outcome.ok) session = outcome.session;
@@ -1829,7 +2043,12 @@ export class HelpSessionController {
         // only re-claim what this launch already holds. A picked conversation
         // (`resumeTarget`) replaces the lane's pointer instead of resuming it.
         if (!options.resumeOnly && !options.resumeTarget) {
-          const seeded = await this._hibernationManager.seedFromMain(launchProject.id, gen);
+          const seeded = await this._hibernationManager.seedFromMain(
+            launchProject.id,
+            gen,
+            session.token
+          );
+          claimedFromMain = seeded.status === "seeded";
           // "released" already handed it back inside seedFromMain (it saw the
           // stale gen first); only a live seed leaves this launch owning it.
           if (seeded.status === "seeded") {
@@ -1861,13 +2080,23 @@ export class HelpSessionController {
           this._abandonInFlightLaunch(reservedId, session, { resetAutoLaunch: false });
           return;
         }
-        if (hibernated && hibernated.agentId === launchAgentId && folderPath) {
+        // A named pause resumes only the conversation it names, and only from
+        // main's claim: a local copy left after another window took or dropped
+        // the pointer isn't the lane's any more.
+        const resumable =
+          !namedPause ||
+          (claimedFromMain &&
+            hibernated?.agentId === namedPause.agentId &&
+            hibernated.sessionId === namedPause.agentSessionId);
+        if (hibernated && hibernated.agentId === launchAgentId && folderPath && resumable) {
           const resumed = await this._spawnResumed(
             launchAgentId,
             hibernated,
             session,
             folderPath,
-            launchProject
+            launchProject,
+            gen,
+            namedPause !== undefined
           );
           if (gen !== this._launchGen) {
             if (resumed) usePanelStore.getState().removePanel(resumed.panelId);
@@ -1885,6 +2114,7 @@ export class HelpSessionController {
             // from here leaves the marker set so the `finally` releases it.
             unreleasedHibernation = null;
             this._lastResumeTarget = undefined;
+            this._lastExpectKept = undefined;
             this._lastPinnedAgentId = null;
             this._lastPinnedSeedPrompt = undefined;
             useHelpPanelStore.getState().clearHibernateSession(launchProject.id, this.slot);
@@ -1919,7 +2149,10 @@ export class HelpSessionController {
 
       // A picked conversation is resumed or nothing: starting a blank session
       // in its place would answer "open this conversation" with a different one.
-      if (options.resumeTarget) {
+      // A Resume of the named pause means that conversation or nothing: with it
+      // gone (forgotten in another window, or claimed there) it never becomes a
+      // blank session, from the click, a Retry or a released gate.
+      if (options.resumeTarget || namedPause) {
         this._abandonInFlightLaunch(reservedId, session, { resetAutoLaunch });
         this._surfaceLaunchError(launchAgentId, "spawn-failed");
         return;

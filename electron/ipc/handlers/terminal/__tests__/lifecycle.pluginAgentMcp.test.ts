@@ -148,6 +148,7 @@ const {
   mockCopilotLaunchArgs,
   mockPluginLaunchContext,
   mockIsHelpTerminal,
+  mockRefuseStaleLaunch,
 } = vi.hoisted(() => ({
   mockValidateToken: vi.fn<(token: string) => "core" | "full" | false>(),
   mockMarkTerminalForToken: vi.fn(() => true),
@@ -156,6 +157,7 @@ const {
   mockCopilotLaunchArgs: vi.fn<() => string[] | null>(() => null),
   mockPluginLaunchContext: vi.fn<(token: string) => PluginLaunchContext | null>(() => null),
   mockIsHelpTerminal: vi.fn<(terminalId: string) => boolean>(() => false),
+  mockRefuseStaleLaunch: vi.fn((..._args: unknown[]): string | null => null),
 }));
 
 vi.mock("../../../../services/HelpSessionService.js", () => ({
@@ -169,6 +171,7 @@ vi.mock("../../../../services/HelpSessionService.js", () => ({
     getPluginLaunchContext: (token: string) => mockPluginLaunchContext(token),
     getAssistantPluginLane: () => null,
     markTerminalForToken: mockMarkTerminalForToken,
+    refuseStaleLaunch: (...args: unknown[]) => mockRefuseStaleLaunch(...args),
     unbindTerminal: vi.fn(),
     isHelpTerminal: (terminalId: string) => mockIsHelpTerminal(terminalId),
   },
@@ -1167,12 +1170,14 @@ describe("terminal spawn handler - plugin MCP servers for agent launches", () =>
       setProjectAgentMcpAccess(PROJECT_A, "acme.ledger", "read-write");
       setProjectAssistantAgentMcpAccess(PROJECT_A, "acme.ledger", "read-only");
       const context = mockPluginLaunchContext.getMockImplementation()!;
-      // Live when the launch asks, ending once it has bound.
+      // Live when the launch asks, ending once it has bound: main refuses its
+      // dispatch then (#14981).
       mockPluginLaunchContext.mockImplementationOnce(context).mockImplementation(() => null);
+      mockRefuseStaleLaunch.mockReturnValueOnce("session-ended");
 
-      await helpSpawn();
+      await expect(helpSpawn()).rejects.toThrow("ended before it started");
 
-      expect(ptyClient.spawn).toHaveBeenCalledTimes(1);
+      expect(ptyClient.spawn).not.toHaveBeenCalled();
       expect(pluginMcpGrantRegistry.listForTerminal("term-help")).toEqual([]);
     });
 

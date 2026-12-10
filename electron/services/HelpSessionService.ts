@@ -173,11 +173,23 @@ interface ProvisionInput {
    */
   vacantOnly?: boolean;
   /**
+   * Whether the view asking still drives the project, read when its launch
+   * stands in another's way (#14981): a launch whose view lost control can no
+   * longer spawn, end itself, or let go of its claim, so main ends it then.
+   */
+  viewDrives?: () => boolean;
+  /**
    * Refuse with `LANE_KEPT` a lane that keeps a stopped conversation, or one
    * claimed for a resume (#16763): a start never takes the person's
    * conversation over, so it can't replace the lane's pointer at its spawn.
    */
   refuseKept?: true;
+  /**
+   * The stopped conversation the caller is starting over: refuse with
+   * `LANE_KEPT` if the lane's pointer now names another one, so a view that
+   * last saw an older pause can't replace the conversation that followed it.
+   */
+  expectKept?: { agentId: string; agentSessionId: string };
   /**
    * The claim a main-side resume holds on the lane (`claimLaneResume`): the
    * one provision a lane being resumed admits, and only while the claim still
@@ -449,6 +461,15 @@ interface HelpSessionRecord {
    * closing that view ends it as before.
    */
   outlivesView?: true;
+  /**
+   * The lane claim this launch's view took for it before it spawned (#14981):
+   * by a cold restore before provisioning, or by a named resume after. Main
+   * lets go of exactly this claim when it ends the launch itself (an orphan
+   * sweep, a displacement, a refused resume), and never a later one.
+   */
+  heldClaimId?: string;
+  /** Whether its view still drives the project (`ProvisionInput.viewDrives`). */
+  viewDrives?: () => boolean;
   /** Who asked for it, when the host started it with no view (#13511). */
   startedBy?: HelpSessionStartedBy;
   /**
@@ -1416,10 +1437,34 @@ export class HelpSessionService {
     // and the provision below.
     if (input.vacantOnly) {
       const occupant = this.laneOccupant(input.projectId, slot);
-      if (occupant) {
+      if (occupant && this.lostControlUnspawned(occupant)) {
+        this.endLaunchFromMain(occupant);
+      } else if (occupant) {
         throw new HelpSessionError(
           "LANE_OCCUPIED",
           `Assistant ${slot + 1} of this project is already in use; it was left running.`
+        );
+      }
+    }
+
+    if (input.expectKept && this.pendingHibernationStore) {
+      // A run still being captured can publish its conversation after this
+      // check, so the lane isn't free to start over until that settles.
+      if (this.pendingCapturesBySlotKey.has(slotKey)) {
+        throw new HelpSessionError(
+          "LANE_OCCUPIED",
+          `Assistant ${slot + 1} of this project is still stopping; try again in a moment.`
+        );
+      }
+      const kept = this.pendingHibernationStore.get(slotKey);
+      if (
+        kept &&
+        (kept.agentId !== input.expectKept.agentId ||
+          kept.agentSessionId !== input.expectKept.agentSessionId)
+      ) {
+        throw new HelpSessionError(
+          "LANE_KEPT",
+          `Assistant ${slot + 1} of this project keeps a newer conversation now; it was left for resuming.`
         );
       }
     }
@@ -1440,7 +1485,7 @@ export class HelpSessionService {
     // from its cooperative cleanup paths — this enforcement is defense-in-depth
     // for when those paths drop the kill or never fire (crash, project
     // switch, hibernate race).
-    this.displacePriorSessions(input.projectId, slot);
+    this.displacePriorSessions(input.projectId, slot, resuming ? input.resumeClaimId : undefined);
 
     // Gathered before taking the directory lock so a slow git call, or a wait
     // for plugins to start, doesn't serialize sibling lanes behind it. Neither
@@ -1542,7 +1587,8 @@ export class HelpSessionService {
       createdAt: now,
       revoked: false,
       actionContext: input.actionContext,
-      ...(resuming ? { resumingLane: true as const } : {}),
+      ...(resuming ? { resumingLane: true as const, heldClaimId: input.resumeClaimId } : {}),
+      ...(input.viewDrives && !input.startedBy ? { viewDrives: input.viewDrives } : {}),
       ...(input.startedBy
         ? {
             startedBy: { ...input.startedBy },
@@ -1826,6 +1872,9 @@ export class HelpSessionService {
   ): Promise<void> {
     const record = this.sessionsById.get(sessionId);
     if (!record || record.revoked) return;
+    // An ended launch spends no claim, and its view's own release may never
+    // come (it lost the drive lease, #14981).
+    this.releaseLaunchClaim(record);
     // Before the capture await: the lane stops being reachable now, while the
     // bearer stays valid for the agent flushing its transcript.
     if (!record.ending) {
@@ -2111,7 +2160,8 @@ export class HelpSessionService {
   async takePendingHibernation(
     projectId: string,
     slot: number,
-    ownerWebContentsId?: number
+    ownerWebContentsId?: number,
+    forToken?: string
   ): Promise<{
     agentId: string;
     agentSessionId: string;
@@ -2131,14 +2181,41 @@ export class HelpSessionService {
     const entry = this.pendingHibernationStore.get(slotKey);
     if (!entry) return null;
     const owner = ownerWebContentsId ?? null;
+    // Taken for a launch the view already provisioned (#14981): tied to that
+    // launch, so main lets the claim go with it, and refused when that launch
+    // has ended, since no one would then spend or release it.
+    let forLaunch: HelpSessionRecord | undefined;
+    if (forToken !== undefined) {
+      forLaunch = this.sessionsByToken.get(forToken);
+      if (
+        !forLaunch ||
+        forLaunch.revoked ||
+        forLaunch.ending ||
+        forLaunch.projectId !== projectId ||
+        forLaunch.slot !== slot ||
+        forLaunch.projectViewWebContentsId !== owner ||
+        this.terminalBySessionId.has(forLaunch.sessionId)
+      ) {
+        return null;
+      }
+    }
     const held = this.claimsBySlotKey.get(slotKey);
-    if (held && held.ownerWebContentsId !== owner) return null;
+    if (held && held.ownerWebContentsId !== owner) {
+      // Held for another view's launch that lost control of the project
+      // before it spawned: that view can't spend or release it any more.
+      const holder = [...this.sessionsById.values()].find(
+        (record) => record.heldClaimId === held.claimId && this.lostControlUnspawned(record)
+      );
+      if (!holder) return null;
+      this.endLaunchFromMain(holder);
+    }
     // #10048: invalidate the in-flight capture owner so the post-gracefulKill
     // finalize block can't overwrite the entry the renderer just claimed with
     // the already-killed agent's resume ID. Mirrors displacePriorSessions.
     this.pendingCapturesBySlotKey.delete(slotKey);
     const claimId = randomUUID();
     this.claimsBySlotKey.set(slotKey, { claimId, ownerWebContentsId: owner });
+    if (forLaunch) forLaunch.heldClaimId = claimId;
     return {
       agentId: entry.agentId,
       agentSessionId: entry.agentSessionId,
@@ -2168,11 +2245,9 @@ export class HelpSessionService {
     const slotKey = assistantSlotKey(projectId, slot);
     const held = this.claimsBySlotKey.get(slotKey);
     if (!held || held.claimId !== claimId) return false;
-    if (
-      held.ownerWebContentsId !== null &&
-      ownerWebContentsId !== undefined &&
-      held.ownerWebContentsId !== ownerWebContentsId
-    ) {
+    // A view lets go of only its own claim: since a view may release after
+    // losing the drive lease (#14981), never one main's own launch holds.
+    if (ownerWebContentsId !== undefined && held.ownerWebContentsId !== ownerWebContentsId) {
       return false;
     }
     this.claimsBySlotKey.delete(slotKey);
@@ -2926,10 +3001,87 @@ export class HelpSessionService {
   }
 
   /** The unrevoked session in the lane, running or still provisioned. */
+  /**
+   * Lets go of the lane claim a never-spawned launch held, when main ends that
+   * launch itself: the view's own release needs the drive lease it may have
+   * lost (#14981), and a claim left behind would refuse every later resume of
+   * the lane until that view closed. Only that launch's own claim, matched by
+   * id: a later one the same view took for another attempt stays.
+   */
+  private releaseLaunchClaim(record: HelpSessionRecord): void {
+    if (record.heldClaimId === undefined) return;
+    const slotKey = assistantSlotKey(record.projectId, record.slot);
+    if (this.claimsBySlotKey.get(slotKey)?.claimId === record.heldClaimId) {
+      this.claimsBySlotKey.delete(slotKey);
+    }
+  }
+
+  /**
+   * A view's launch that hasn't spawned and whose view no longer drives the
+   * project (#14981). Its spawn would be refused, and its view's revoke and
+   * claim release all need the lease it lost, so it holds its lane and claim
+   * for nobody until the orphan sweep.
+   */
+  private lostControlUnspawned(record: HelpSessionRecord): boolean {
+    if (record.revoked || record.ending || record.startedBy || record.outlivesView) return false;
+    if (this.terminalBySessionId.has(record.sessionId)) return false;
+    return record.viewDrives !== undefined && !record.viewDrives();
+  }
+
+  /** Ends a view's launch from main: its session, and the claim its view took. */
+  private endLaunchFromMain(record: HelpSessionRecord): void {
+    this.releaseLaunchClaim(record);
+    void this.revokeSession(record.sessionId).catch((err: unknown) => {
+      console.warn("[HelpSessionService] Ending a launch from main failed:", err);
+    });
+  }
+
   private laneOccupant(projectId: string, slot: number): HelpSessionRecord | undefined {
     return [...this.sessionsByToken.values()].find(
       (record) => !record.revoked && record.projectId === projectId && record.slot === slot
     );
+  }
+
+  /**
+   * The last word on an assistant launch (#14981), taken as its spawn is
+   * dispatched: the lookups before it await, and the project can change hands
+   * meanwhile. A session that ended meanwhile (a discard or a displacement
+   * revokes one not yet spawned) is refused as it stands. A view's launch is
+   * refused when that view no longer drives the project (`stillDriving`),
+   * which would leave an assistant running that it can no longer stop, since
+   * its revoke, claim release and kill all need the lease; and an exact resume
+   * (`exactAgentSessionId`) when the lane no longer points at that
+   * conversation (another window discarded or replaced it), which would write
+   * back a pointer that was cleared. For those two main ends the attempt
+   * itself: its session is revoked and the claim its view took is let go,
+   * freeing the lane for whoever acts on it next. Null for anything else,
+   * which starts as before.
+   */
+  refuseStaleLaunch(
+    token: string,
+    exactAgentSessionId: string | undefined,
+    stillDriving: (projectId: string) => boolean
+  ): "session-ended" | "conversation-gone" | "driven-elsewhere" | null {
+    const record = this.sessionsByToken.get(token);
+    if (!record || record.revoked || record.ending) return "session-ended";
+    // Main's own launches (the global assistant, its switches, a host start)
+    // settle their spawns themselves.
+    if (isGlobalAssistantId(record.projectId) || record.switchingTo || record.startedBy) {
+      return null;
+    }
+    const store = this.pendingHibernationStore;
+    const kept = store ? store.get(assistantSlotKey(record.projectId, record.slot)) : undefined;
+    const refusal =
+      store &&
+      exactAgentSessionId !== undefined &&
+      (kept?.agentId !== record.agentId || kept.agentSessionId !== exactAgentSessionId)
+        ? ("conversation-gone" as const)
+        : !stillDriving(record.projectId)
+          ? ("driven-elsewhere" as const)
+          : null;
+    if (refusal === null) return null;
+    this.endLaunchFromMain(record);
+    return refusal;
   }
 
   /** Whether `claimId` still holds the lane's pointer; a discard drops it. */
@@ -3248,13 +3400,16 @@ export class HelpSessionService {
    * This is why `record.slot` is required rather than optional: a record whose
    * lane were unknown would be displaced by nobody and would protect nobody.
    */
-  private displacePriorSessions(projectId: string, slot: number): void {
+  private displacePriorSessions(projectId: string, slot: number, keepClaimId?: string): void {
     const slotKey = assistantSlotKey(projectId, slot);
     const priors = [...this.sessionsById.values()].filter(
       (record) => record.projectId === projectId && record.slot === slot && !record.revoked
     );
     for (const prior of priors) {
       prior.revoked = true;
+      // A displaced launch leaves no claim behind (#14981), except the one a
+      // resuming provision brought, which is the new launch's.
+      if (prior.heldClaimId !== keepClaimId) this.releaseLaunchClaim(prior);
       this.sessionsByToken.delete(prior.token);
       this.dropSessionRecord(prior);
       // #9639: if this displaced session owns an in-flight capture, release
@@ -3674,7 +3829,12 @@ export class HelpSessionService {
         !this.terminalBySessionId.has(record.sessionId) &&
         record.createdAt <= cutoff
     );
-    await Promise.all(orphans.map((record) => this.revokeSession(record.sessionId)));
+    await Promise.all(
+      orphans.map((record) => {
+        this.releaseLaunchClaim(record);
+        return this.revokeSession(record.sessionId);
+      })
+    );
   }
 
   dispose(): void {

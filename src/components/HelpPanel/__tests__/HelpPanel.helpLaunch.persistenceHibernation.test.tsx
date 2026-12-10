@@ -907,7 +907,8 @@ describe("HelpPanel — resume from main-captured hibernation (eviction recovery
 
     expect(mockTakePendingHibernation).toHaveBeenCalledWith(
       projectStoreState.currentProject?.id,
-      0
+      0,
+      "tok-default"
     );
     expect(helpPanelState.setHibernateSession).toHaveBeenCalledWith(
       projectStoreState.currentProject?.id,

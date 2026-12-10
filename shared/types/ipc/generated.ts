@@ -2742,6 +2742,7 @@ export interface GeneratedIpcInvokeMap {
         context?: import("../actions.js").ActionContext | undefined;
         slot?: number | undefined;
         vacantOnly?: boolean | undefined;
+        expectKept?: { agentId: string; agentSessionId: string } | undefined;
       },
     ];
     result: {
@@ -2774,7 +2775,7 @@ export interface GeneratedIpcInvokeMap {
     result: boolean;
   };
   "help:take-pending-hibernation": {
-    args: [projectId: string, rawSlot?: number | undefined];
+    args: [projectId: string, rawSlot?: number | undefined, rawForToken?: string | undefined];
     result: { agentId: string; agentSessionId: string; cwd: string; claimId: string } | null;
   };
   "help:unmark-terminal": {

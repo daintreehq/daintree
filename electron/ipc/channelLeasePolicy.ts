@@ -410,7 +410,10 @@ export const CHANNEL_LEASE_POLICY = {
   "help:peek-pending-hibernation": "free",
   "help:provision-session": "driver",
   "help:report-panel-open": "free",
-  "help:restore-pending-hibernation": "driver",
+  // A view letting go of its own claim, which main checks is that view's: it
+  // takes nothing from anyone, and a view that lost the lease must still be
+  // able to, or the claim holds the lane against the new driver (#14981).
+  "help:restore-pending-hibernation": "free",
   "help:revoke-session": "driver",
   "help:take-pending-hibernation": "driver",
   "help:unmark-terminal": "free",
@@ -1030,7 +1033,6 @@ export const CHANNEL_LEASE_TARGETS = {
     { from: "project", at: [0, "projectId"] },
     { from: "path", at: [0, "projectPath"] },
   ],
-  "help:restore-pending-hibernation": PROJECT_ARG,
   "help:revoke-session": [{ from: "help-session", at: [0] }],
   "help:take-pending-hibernation": PROJECT_ARG,
   "idle-terminal:close-project": PROJECT_ARG,

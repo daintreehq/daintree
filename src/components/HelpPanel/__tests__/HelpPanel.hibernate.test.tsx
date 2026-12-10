@@ -219,6 +219,9 @@ vi.mock("@/components/Terminal/HybridInputBar", () => ({
   ),
 }));
 
+type HostSpawnListener = (id: string, result: { success: boolean; id: string }) => void;
+const hostSpawnListeners = new Set<HostSpawnListener>();
+
 vi.mock("@/clients", () => ({
   terminalClient: {
     submit: (...args: unknown[]) => mockTerminalSubmit(...args),
@@ -636,6 +639,10 @@ beforeEach(() => {
         },
         terminal: {
           gracefulKill: mockGracefulKill,
+          onSpawnResult: (listener: HostSpawnListener) => {
+            hostSpawnListeners.add(listener);
+            return () => hostSpawnListeners.delete(listener);
+          },
         },
         mcpServer: {
           onTierNotPermitted: vi.fn(() => () => {}),
@@ -936,11 +943,28 @@ describe("HelpPanel — Resume affordance for eviction-captured sessions", () =>
       windowId: 1,
     });
     mockBuildResumeLatestCommand.mockReturnValue("claude resume --last");
-    panelStoreState.addPanel = vi.fn().mockResolvedValue("resumed-term-1");
+    // The resumed pane is in the store with its spawn already taken by main,
+    // and started by the PTY host.
+    panelStoreState.addPanel = vi.fn(async () => {
+      panelStoreState.panelsById = {
+        "resumed-term-1": { id: "resumed-term-1", spawnStatus: "ready" },
+      };
+      for (const listener of [...hostSpawnListeners]) {
+        listener("resumed-term-1", { success: true, id: "resumed-term-1" });
+      }
+      return "resumed-term-1";
+    });
     mockPeekPendingHibernation.mockResolvedValue({
       agentId: "claude",
       agentSessionId: "abc-123",
       cwd: "/tmp/help/proj-1",
+    });
+    // A stopped pause resumes only from main's claim on the conversation shown.
+    mockTakePendingHibernation.mockResolvedValue({
+      agentId: "claude",
+      agentSessionId: "abc-123",
+      cwd: "/tmp/help/proj-1",
+      claimId: "claim-1",
     });
 
     const { findByTestId } = await act(async () => render(<HelpPanel width={380} />));

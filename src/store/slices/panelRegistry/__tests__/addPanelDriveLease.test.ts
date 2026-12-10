@@ -642,3 +642,46 @@ describe("launches the drive lease blocks (#13913)", () => {
     expect(spawnedIds()).toEqual(["trashed-1"]);
   });
 });
+
+describe("an exact resume reaches the spawn", () => {
+  beforeEach(async () => {
+    await usePanelStore.getState().reset();
+    _resetTerminalInputGateForTesting();
+    resetDriveLeaseHoldsForTesting();
+    terminalClient.spawn.mockReset();
+    terminalClient.spawn.mockImplementation(async ({ id }) => id ?? "spawn-id");
+    terminalClient.reconnect.mockReset();
+    terminalClient.reconnect.mockResolvedValue({ exists: false });
+    isMemoryPressureCriticalMock.mockReset();
+    isMemoryPressureCriticalMock.mockResolvedValue(false);
+    resetMemoryPressureHoldsForTesting();
+  });
+
+  afterEach(() => {
+    resetMemoryPressureHoldsForTesting();
+    resetDriveLeaseHoldsForTesting();
+    _resetTerminalInputGateForTesting();
+  });
+
+  it("asks main to refuse a missing conversation rather than start one under its id", async () => {
+    await restoreAgent("exact-1", { restore: false, exactResume: true });
+    await drainMicrotasks();
+
+    expect(terminalClient.spawn.mock.calls[0]![0]).toMatchObject({
+      agentSessionId: "session-abc",
+      exactResume: true,
+    });
+  });
+
+  it("asks nothing of a launch that names no conversation", async () => {
+    await restoreAgent("exact-2", {
+      restore: false,
+      exactResume: true,
+      agentSessionId: undefined,
+      command: "claude",
+    });
+    await drainMicrotasks();
+
+    expect(terminalClient.spawn.mock.calls[0]![0]).not.toHaveProperty("exactResume");
+  });
+});

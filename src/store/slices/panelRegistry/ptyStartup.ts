@@ -698,6 +698,7 @@ export function enqueuePtyStartup(
               options.conversationStore,
               options.agentSessionId
             ),
+            ...(options.exactResume && options.agentSessionId && { exactResume: true }),
             // Live, for the same reason as `title` above: a move landing while
             // the spawn was queued reaches a pty-host with no record yet and is
             // dropped, so the spawn itself has to carry the current filing.

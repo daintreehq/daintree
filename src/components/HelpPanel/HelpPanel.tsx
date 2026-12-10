@@ -9,15 +9,7 @@ import {
   useSyncExternalStore,
 } from "react";
 import { useShallow } from "zustand/react/shallow";
-import {
-  Eraser,
-  ExternalLink,
-  History,
-  MessageCircle,
-  RefreshCw,
-  Settings2,
-  Sparkles,
-} from "lucide-react";
+import { ExternalLink, History, MessageCircle, RefreshCw, Settings2, Sparkles } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { reportCanopySent } from "@/lib/canopySeen";
 import { Button } from "@/components/ui/button";
@@ -64,6 +56,7 @@ import {
 import { HelpPanelVersionGate } from "./HelpPanelVersionGate";
 import { HelpAssistantAgentChooser } from "./HelpAssistantAgentChooser";
 import { HelpLaunchingState } from "./HelpLaunchingState";
+import { HelpPausedConversation } from "./HelpPausedConversation";
 import { HelpPanelFooter } from "./HelpPanelFooter";
 import { HelpPanelResizeHandle } from "./HelpPanelResizeHandle";
 import { useHelpPanelResize } from "./useHelpPanelResize";
@@ -542,6 +535,7 @@ export function HelpPanel({
                 workspaceId: activeWorkspaceId,
                 slot: activeSlot,
                 agentId: pendingAgentId,
+                agentSessionId: pending?.agentSessionId ?? "",
                 live: pending?.live === true,
               }
             : null
@@ -906,6 +900,11 @@ export function HelpPanel({
     handleRestartActiveSlot,
     pendingRestartSlot,
     pendingRestartPaused,
+    pendingRestartStartsNew,
+    pendingRestartPastSessions,
+    handleStartNewFromPause,
+    cancelStartNewCheck,
+    notePausedPastSessions,
     handleConfirmRestartSlot,
     handleCancelRestartSlot,
     resolveRestartFocusTarget,
@@ -929,13 +928,31 @@ export function HelpPanel({
   const pendingRestartLaneAgentId = useHelpPanelStore((s) =>
     pendingRestartSlot === null ? null : selectSlot(s, pendingRestartSlot).agentId
   );
-  const restartDescription = usePastSessionsNote(
-    pendingRestartSlot !== null,
+  // A fresh start the paused screen couldn't vouch for says what it saw, not what
+  // the agent's store usually keeps.
+  const restartConsequence =
     pendingRestartPaused && !pendingRestartPaused.live
       ? "This session starts a new conversation"
-      : "The agent stops and this session starts a new conversation",
-    pendingRestartPaused?.agentId ?? pendingRestartLaneAgentId
+      : "The agent stops and this session starts a new conversation";
+  const restartDescription = usePastSessionsNote(
+    pendingRestartSlot !== null,
+    pendingRestartPastSessions === "not-found"
+      ? `${restartConsequence}. The current one wasn't found in past sessions, so it may not be resumable.`
+      : pendingRestartPastSessions === "unchecked"
+        ? `${restartConsequence}. Daintree couldn't check whether the current one stays in past sessions.`
+        : restartConsequence,
+    pendingRestartPastSessions !== null
+      ? null
+      : (pendingRestartPaused?.agentId ?? pendingRestartLaneAgentId)
   );
+  // The paused screen offers a fresh start, not a clear: its confirm keeps those words.
+  const restartWording =
+    useLatchedWhileOpen(
+      pendingRestartSlot !== null,
+      pendingRestartStartsNew ? "start-new" : "clear"
+    ) === "start-new"
+      ? { title: "Start a new conversation?", confirm: "Start new conversation" }
+      : { title: "Clear this conversation?", confirm: "Clear conversation" };
   const endSessionDescription = usePastSessionsNote(
     showEndSessionConfirm,
     "The agent stops and the next start opens a new conversation",
@@ -1253,13 +1270,24 @@ export function HelpPanel({
   // spawns a `--resume` process (HelpSessionController._executeLaunch). Launched
   // with the captured agent id (not the CTA agent) so the resume branch — gated
   // on `hibernated.agentId === launchAgentId` — actually fires.
+  const stoppedPause =
+    pendingInView !== null && !pendingInView.live && pendingInView.agentSessionId !== ""
+      ? { agentId: pendingInView.agentId, agentSessionId: pendingInView.agentSessionId }
+      : null;
   const handleResumeAssistant = useCallback(() => {
     if (!resumableAgentId) return;
+    // A fresh start still re-reading past sessions gives way to the Resume.
+    cancelStartNewCheck();
     controller.launch({
       agentId: resumableAgentId,
       replaceExisting: true,
+      // A stopped pause has nothing in its lane, and names the conversation shown:
+      // if another window resumed it, or moved the lane on to another, main refuses
+      // rather than displace that run or open a conversation this screen didn't
+      // name. A running one is taken over, which needs the lane as it is.
+      ...(stoppedPause ? { vacantOnly: true, expectKept: stoppedPause } : {}),
     });
-  }, [controller, resumableAgentId]);
+  }, [controller, resumableAgentId, stoppedPause, cancelStartNewCheck]);
 
   const dismissResume = useCallback(() => controller.dismissResumeBanner(), [controller]);
   const dismissTierMismatch = useCallback(() => controller.dismissTierMismatch(), [controller]);
@@ -1626,42 +1654,24 @@ export function HelpPanel({
               />
             )}
             <div className="flex-1 flex flex-col items-center justify-center gap-6 p-8 text-center">
-              <p className="text-sm text-text-secondary max-w-[30ch]">
-                {resumableAgentId
-                  ? "Your last assistant session is paused"
-                  : "Use Daintree Assistant to configure and navigate Daintree."}
-              </p>
-              {resumableAgentId ? (
-                <div className="flex flex-col items-center gap-4 w-full max-w-[34ch]">
-                  {/* Recovery resume — the eviction/crash path killed the PTY on
-                      switch-away, but the conversation can be picked back up.
-                      Does not record auto-launch consent (#10699). This is the
-                      single primary here. */}
-                  <Button
-                    type="button"
-                    variant="contrast"
-                    onClick={handleResumeAssistant}
-                    data-testid="help-resume-assistant"
-                  >
-                    <ResumeAssistantIcon />
-                    Resume assistant
-                  </Button>
-                  {/* Coming back to a stale conversation is when a clean one is most
-                      likely wanted (#14981): the same confirmed restart the overflow
-                      menu offers, kept neutral so Resume stays the primary. */}
-                  {pausedLane && (
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="sm"
-                      onClick={handleRestartActiveSlot}
-                      data-testid="help-restart-paused-conversation"
-                    >
-                      <Eraser aria-hidden="true" />
-                      Clear conversation
-                    </Button>
-                  )}
-                </div>
+              {!pendingInView && (
+                <p className="text-sm text-text-secondary max-w-[30ch]">
+                  Use Daintree Assistant to configure and navigate Daintree.
+                </p>
+              )}
+              {pendingInView ? (
+                // Recovery resume — the eviction/crash path killed the PTY on
+                // switch-away, but the conversation can be picked back up. Does not
+                // record auto-launch consent (#10699). Coming back to a stale
+                // conversation is also when a clean one is most likely wanted
+                // (#14981), so the fresh start sits beside it.
+                <HelpPausedConversation
+                  conversation={pendingInView}
+                  icon={ResumeAssistantIcon}
+                  onResume={handleResumeAssistant}
+                  onStartNew={pausedLane ? handleStartNewFromPause : undefined}
+                  onPastSessionsKnown={(verdict) => notePausedPastSessions(pendingInView, verdict)}
+                />
               ) : launchableAgentId ? (
                 <div className="flex flex-col items-center gap-4 w-full max-w-[34ch]">
                   {/* Explicit start — opening the panel no longer auto-bills a
@@ -1788,9 +1798,9 @@ export function HelpPanel({
         // old wording ("Start a new session?") described the outcome as a gain when
         // the thing being confirmed is a loss, and it collided with the strip's own
         // new-session control.
-        title="Clear this conversation?"
+        title={restartWording.title}
         description={restartDescription}
-        confirmLabel="Clear conversation"
+        confirmLabel={restartWording.confirm}
         onConfirm={handleConfirmRestartSlot}
         onClose={handleCancelRestartSlot}
         variant="destructive"

@@ -686,7 +686,8 @@ describe("HelpSessionController — resume-only auto-resume (#10815)", () => {
     await ctrl["_executeLaunch"](7, { agentId: "claude" }, { id: "p1", path: "/repo" }, undefined);
 
     // _seedHibernateFromMain ran (the take is its only caller on this path).
-    expect(takeMock).toHaveBeenCalledWith("p1", 0);
+    // Named with the launch it seeds, so main ties the claim to it (#14981).
+    expect(takeMock).toHaveBeenCalledWith("p1", 0, "tok");
     expect(panelStoreState.addPanel).toHaveBeenCalled();
     expect(helpPanelState.clearHibernateSession).toHaveBeenCalledWith("p1", 0);
     expect(ctrl.getSnapshot().phase).toBe("live");
