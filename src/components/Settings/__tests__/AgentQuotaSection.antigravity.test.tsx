@@ -18,7 +18,8 @@ import { setAgentUsageExpanded } from "@/components/Layout/agentUsageExpanded";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { useAgentUsageTrackingStore } from "@/store/agentUsageTrackingStore";
 
-const NOW = Date.UTC(2026, 11, 10, 8, 0, 0);
+// The sidebar moves its clock on at a reset by the wall clock, so readings sit around now.
+const NOW = Date.now();
 
 const OK: AntigravityQuota = {
   status: "ok",
@@ -206,6 +207,7 @@ describe("Antigravity quota (#18414)", () => {
     await act(async () => {});
     const row = container.querySelector<HTMLElement>("[data-sidebar-agent-usage-row]")!;
     expect(row.getAttribute("aria-label")).not.toContain("5-hour limit 23%");
-    expect(row.textContent).toMatch(/^Gemini Models · 67% · resets /);
+    // Three hours on, the reading missed its read and says so.
+    expect(row.textContent).toMatch(/^Gemini Models · 67% · stale · resets /);
   });
 });
