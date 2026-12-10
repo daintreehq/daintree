@@ -7,6 +7,10 @@ const storeState = vi.hoisted(() => ({
   panelIds: [] as string[],
   addPanel: vi.fn(async (_options: AddPanelOptions): Promise<string | null> => null),
   trashPanel: vi.fn((_id: string) => {}),
+  focusedId: null as string | null,
+  setFocused: vi.fn((_id: string | null) => {}),
+  tabGroups: [] as { panelIds: string[]; activeTabId: string }[],
+  getTabGroups: (_location: "grid", _worktreeId?: string) => storeState.tabGroups,
 }));
 
 const closing = vi.hoisted(() => new Set<string>());
@@ -103,6 +107,9 @@ beforeEach(() => {
   storeState.panelIds = [];
   storeState.addPanel.mockReset();
   storeState.trashPanel.mockReset();
+  storeState.setFocused.mockReset();
+  storeState.focusedId = null;
+  storeState.tabGroups = [];
   recordedCloses.length = 0;
   closing.clear();
   storeState.addPanel.mockImplementation(async (options) => options.requestedId ?? null);
@@ -665,6 +672,39 @@ describe("closing every held pane with no process (#18408)", () => {
 
     expect(storeState.trashPanel.mock.calls.map((call) => call[0])).toEqual(["kept"]);
     expect(recordedCloses).toEqual([["kept"]]);
+  });
+
+  it("hands focus to the tab its group shows, not the roster's first", () => {
+    const tab = (id: string) => ({
+      ...livePane(id, `sess-${id}`),
+      worktreeId: "/worktrees/task-a",
+    });
+    storeState.panelsById = {
+      a: heldPane({ id: "a" }),
+      hidden: tab("hidden"),
+      shown: tab("shown"),
+    };
+    storeState.panelIds = ["a", "hidden", "shown"];
+    storeState.tabGroups = [
+      { panelIds: ["a"], activeTabId: "a" },
+      { panelIds: ["hidden", "shown"], activeTabId: "shown" },
+    ];
+    storeState.focusedId = "a";
+
+    closeHeldPanes(["a"]);
+
+    expect(storeState.setFocused).toHaveBeenCalledWith("shown");
+  });
+
+  it("leaves focus to the store when the focused pane isn't one it closes", () => {
+    storeState.panelsById = { a: heldPane({ id: "a" }), live: livePane("live", "sess-live") };
+    storeState.panelIds = ["a", "live"];
+    storeState.focusedId = "live";
+
+    closeHeldPanes(["a"]);
+
+    expect(storeState.trashPanel).toHaveBeenCalledWith("a");
+    expect(storeState.setFocused).not.toHaveBeenCalled();
   });
 
   it("closes nothing when nothing confirmed is still held", () => {

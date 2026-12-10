@@ -877,8 +877,20 @@ describe("RestoreRecoveryGate — Close all (#18408)", () => {
     fireEvent.click(screen.getByRole("button", { name: "Close all 2" }));
     rerender(<RestoreRecoveryGate panelId="p-1" isFocused />);
     await act(async () => {});
-
     expect(launchFromRestoreRecovery).not.toHaveBeenCalled();
+
+    // Declining gives the pane back its resume on focus.
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(dialog()).toBeNull());
+    act(() => {
+      window.dispatchEvent(new Event("focus"));
+    });
+    await waitFor(() =>
+      expect(launchFromRestoreRecovery).toHaveBeenCalledWith("p-1", {
+        kind: "resume",
+        sessionId: "sess-1",
+      })
+    );
   });
 
   it("stays out of the way when this is the only held pane", () => {

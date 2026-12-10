@@ -14,6 +14,7 @@ import { logError } from "@/utils/logger";
 import { reconcileMovedPanel } from "@/services/terminal/crossWorktreeMove";
 import { isOptimisticallyClosing } from "@/services/terminal/optimisticPanelCloseIds";
 import { prepareUserClose } from "@/services/terminal/panelCloseHistory";
+import { pickGridSuccessorFocusId } from "@/store/panelFocusFallback";
 
 export type RestoreRecoveryChoice = { kind: "resume"; sessionId: string } | { kind: "fresh" };
 
@@ -374,7 +375,20 @@ export function closeHeldPanes(ids: readonly string[]): void {
   const state = usePanelStore.getState();
   const toClose = ids.filter((id) => isClosableHeldPane(state.panelsById[id]));
   if (toClose.length === 0) return;
+  // Each trash falls back to the roster's first grid pane, which can be a tab
+  // its group isn't showing; pick the successor as a single close does, from
+  // the focused pane's own worktree.
+  const { focusedId } = state;
+  const successor =
+    focusedId !== null && toClose.includes(focusedId)
+      ? pickGridSuccessorFocusId(
+          state,
+          [focusedId, ...toClose.filter((id) => id !== focusedId)],
+          isOptimisticallyClosing
+        )
+      : undefined;
   prepareUserClose(toClose)(() => {
     for (const id of toClose) state.trashPanel(id);
+    if (successor !== undefined) usePanelStore.getState().setFocused(successor);
   });
 }
