@@ -111,12 +111,12 @@ timeout = "20m"
 run = '''projects=$(node -e 'import("./scripts/typecheck.mjs").then(m => console.log(m.PROJECTS.map(p => p.name).join(" ")))') && [ -n "$projects" ] || { echo "[typecheck] no projects found"; exit 1; }; status=0; for p in $projects; do s=$SECONDS; node scripts/typecheck.mjs --only "$p" && echo "[typecheck] $p ok ($((SECONDS - s))s)" || { echo "[typecheck] $p failed"; status=1; }; done; exit $status'''
 timeout = "30m"
 
-# ESLint lints untyped and oxlint runs the type-aware rules first, in seconds
-# and about 5 GB, so lint shares a VM like any other job. Four ESLint threads
-# took 15.5 GB while each built its own typed program; untyped, one thread
-# peaks near 1.6 GB.
+# ESLint lints untyped and oxlint runs the type-aware rules first (seconds,
+# about 5 GB, exited before ESLint starts), so lint shares a VM like any other
+# job. Four typed ESLint threads took 15.5 GB; two untyped ones peak at 3.7 GB,
+# and on a busy VM four untyped ones were no faster.
 [tasks.lint]
-run = "ESLINT_CONCURRENCY=4 npm run lint:ratchet"
+run = "ESLINT_CONCURRENCY=2 npm run lint:ratchet"
 timeout = "30m"
 
 [tasks.guards]

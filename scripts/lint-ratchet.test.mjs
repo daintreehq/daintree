@@ -3,7 +3,7 @@ import { spawnSync } from "child_process";
 import { copyFileSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "fs";
 import { createRequire } from "module";
 import { tmpdir } from "os";
-import { dirname, join } from "path";
+import { dirname, join, resolve } from "path";
 import { fileURLToPath } from "url";
 import {
   checkShrinkageGuard,
@@ -260,12 +260,19 @@ describe("oxlintResultsFromReport", () => {
       "/repo"
     );
     expect(results.map((file) => file.filePath)).toEqual([
-      "/repo/src/a.ts",
-      "/repo/src/__tests__/a.test.ts",
+      resolve("/repo", "src/a.ts"),
+      resolve("/repo", "src/__tests__/a.test.ts"),
     ]);
-    expect(results[0].messages.map(({ ruleId, line }) => `${ruleId}:${line}`)).toEqual([
-      "@typescript-eslint/no-floating-promises:4",
-      "@typescript-eslint/no-unsafe-type-assertion:9",
+    expect(
+      results.map((file) =>
+        file.messages.map(({ ruleId, line, column }) => `${ruleId}:${line}:${column}`)
+      )
+    ).toEqual([
+      [
+        "@typescript-eslint/no-floating-promises:4:3",
+        "@typescript-eslint/no-unsafe-type-assertion:9:3",
+      ],
+      ["@typescript-eslint/no-unsafe-type-assertion:2:3"],
     ]);
     expect(aggregateByRule([results[0]])).toEqual({
       "@typescript-eslint/no-floating-promises": 1,
@@ -301,14 +308,30 @@ describe("oxlintResultsFromReport", () => {
   });
 
   it("fails on a rule OXLINT_RULES does not map, a missing file, or a malformed report", () => {
+    for (const code of ["eslint(no-console)", "constructor"]) {
+      expect(() =>
+        oxlintResultsFromReport(
+          { diagnostics: [{ code, severity: "warning", filename: "src/a.ts" }] },
+          "/repo"
+        )
+      ).toThrow(/does not map/);
+    }
+    expect(() =>
+      oxlintResultsFromReport(
+        { diagnostics: [{ severity: "warning", message: "Something new", filename: "src/a.ts" }] },
+        "/repo"
+      )
+    ).toThrow(/without a rule/);
     expect(() =>
       oxlintResultsFromReport(
         {
-          diagnostics: [{ code: "eslint(no-console)", severity: "warning", filename: "src/a.ts" }],
+          diagnostics: [
+            { code: "typescript(no-floating-promises)", severity: "warning", filename: "" },
+          ],
         },
         "/repo"
       )
-    ).toThrow(/eslint\(no-console\)/);
+    ).toThrow(/without a file/);
     expect(() =>
       oxlintResultsFromReport({ diagnostics: [{ severity: "error", message: "boom" }] }, "/repo")
     ).toThrow(/without a file/);
@@ -330,14 +353,31 @@ describe("compareSrcFileSets", () => {
     ).toEqual({ onlyEslint: [], onlyOxlint: [] });
   });
 
-  it("names the files on each side when the sets differ at the same size", () => {
+  it("names the files on each side, sorted, when the sets differ at the same size", () => {
     expect(
       compareSrcFileSets(
-        ["/work/my repo/src/a.ts", "/work/my repo/src/out/task.ts"],
-        ["src/a.ts", "src/b.ts"],
+        [
+          "/work/my repo/src/a.ts",
+          "/work/my repo/src/z/out/task.ts",
+          "/work/my repo/src/out/task.tsx",
+        ],
+        ["src/a.ts", "src/c.ts", "src/b.d.ts"],
         root
       )
-    ).toEqual({ onlyEslint: ["src/out/task.ts"], onlyOxlint: ["src/b.ts"] });
+    ).toEqual({
+      onlyEslint: ["src/out/task.tsx", "src/z/out/task.ts"],
+      onlyOxlint: ["src/b.d.ts", "src/c.ts"],
+    });
+  });
+
+  it("ignores files outside the typed rules' TypeScript scope", () => {
+    expect(
+      compareSrcFileSets(
+        ["/work/my repo/src/a.ts", "/work/my repo/src/b.js"],
+        ["src/a.ts", "src/c.vue"],
+        root
+      )
+    ).toEqual({ onlyEslint: [], onlyOxlint: [] });
   });
 });
 
@@ -361,7 +401,20 @@ describe("findMisplacedDirectives", () => {
             message:
               "Unused eslint-disable directive (no problems were reported from 'no-restricted-syntax').",
           },
-          { severity: 1, ruleId: "no-console", line: 9, message: "Unexpected console statement." },
+          {
+            severity: 1,
+            ruleId: null,
+            line: 12,
+            message:
+              "Unused eslint-disable directive (no problems were reported from '@typescript-eslint/no-floating-promises' or '@typescript-eslint/no-unsafe-type-assertion').",
+          },
+          {
+            severity: 1,
+            ruleId: "no-console",
+            line: 9,
+            message:
+              "Unused eslint-disable directive (no problems were reported from '@typescript-eslint/no-floating-promises').",
+          },
         ],
       },
     ];
@@ -369,6 +422,12 @@ describe("findMisplacedDirectives", () => {
       {
         filePath: "/repo/src/a.ts",
         line: 3,
+        ruleId: "@typescript-eslint/no-unsafe-type-assertion",
+      },
+      { filePath: "/repo/src/a.ts", line: 12, ruleId: "@typescript-eslint/no-floating-promises" },
+      {
+        filePath: "/repo/src/a.ts",
+        line: 12,
         ruleId: "@typescript-eslint/no-unsafe-type-assertion",
       },
     ]);
@@ -410,7 +469,8 @@ describe("oxlint with .oxlintrc.json", () => {
     mkdirSync(join(fixture, "src"));
     writeFileSync(
       join(fixture, "src", "safe.ts"),
-      "export function safeFireAndForget(promise: Promise<unknown>): void {\n  promise.catch(() => {});\n}\n"
+      // Returns the promise, so only allowForKnownSafeCalls keeps line 6 quiet.
+      "export function safeFireAndForget(promise: Promise<unknown>): Promise<unknown> {\n  return promise.catch(() => {});\n}\n"
     );
     writeFileSync(
       join(fixture, "src", "a.ts"),
@@ -446,7 +506,7 @@ describe("oxlint with .oxlintrc.json", () => {
         "json",
         "src",
       ],
-      { cwd: fixture, encoding: "utf8" }
+      { cwd: fixture, encoding: "utf8", timeout: 50_000 }
     );
     expect(run.stderr).toBe("");
     expect(run.status).toBe(0);

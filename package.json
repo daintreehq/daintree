@@ -71,7 +71,7 @@
     "db:generate": "drizzle-kit generate",
     "db:check": "drizzle-kit check",
     "db:freeze": "tsx scripts/freeze-migrations.ts",
-    "lint": "eslint . && oxlint --type-aware",
+    "lint": "eslint . && oxlint --type-aware src",
     "lint:fix": "eslint . --fix",
     "lint:ratchet": "node --max-old-space-size=8192 scripts/lint-ratchet.mjs",
     "knip": "knip",
