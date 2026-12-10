@@ -735,6 +735,7 @@ export class McpServerService {
       assistantLanes: {
         laneOfConversation: (id) => this.assistantLaneReader?.laneOfConversation(id) ?? null,
         getSessionLane: (id) => this.assistantLaneReader?.getSessionLane(id) ?? null,
+        resumableAtBoot: (id) => this.assistantLaneReader?.resumableAtBoot(id) ?? false,
       },
       workerSteerQueue: this.workerSteerQueue,
       replyWaiter: this.replyWaiter,

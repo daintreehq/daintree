@@ -140,6 +140,7 @@ import { WorktreeRetireOwnedArgsSchema } from "../../../shared/types/worktreeRet
 import { LAST_MESSAGE_TEXT_MAX_BYTES } from "../../../shared/types/agentLastMessage.js";
 import { assistantPrincipalOf, type OwnedResourceRecord } from "./resourceOwnership.js";
 import { admitKeptWorktree, keptCreationHolderOf } from "./assistantPaneCreations.js";
+import { MCP_RESPONSE_TEXT_MAX_BYTES } from "../../../shared/config/mcpLimits.js";
 import { creationHolderOf, withCreationHolders } from "./creationHolder.js";
 import type { TerminalAdoptionRecord } from "./terminalAdoption.js";
 import { isCreationOf } from "./workerCreationHistory.js";
@@ -1364,33 +1365,57 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
       (callerAssistant.kind === "help" ||
         deps.relay?.local === true ||
         deps.relay?.global === true);
-    const holderOf = (workspaceId: string | undefined) => (terminalId: string) =>
-      creationHolderOf(
-        sessionStore.resourceOwnership.creatorOf("terminal", terminalId) ??
-          keptCreationHolderOf(terminalId, workspaceId),
-        assistantLanes
+    // The holder of a pane in `workspaceId`, when known: the ledger's, unless
+    // its record is of another project's pane under the same id, else a record
+    // an earlier run kept that the project's hydrate would still give back,
+    // which it never does over a pane handed to another (#12490).
+    const holderOf = (workspaceId: string | undefined) => (terminalId: string) => {
+      const ownership = sessionStore.resourceOwnership;
+      const live = ownership.creatorOf("terminal", terminalId);
+      if (live !== undefined) {
+        const where = ownership.recordOf("terminal", terminalId)?.workspaceId;
+        const elsewhere = workspaceId !== undefined && where !== undefined && where !== workspaceId;
+        return creationHolderOf(elsewhere ? undefined : live, assistantLanes);
+      }
+      if (sessionStore.terminalAdoption.holderOf(terminalId) !== undefined) {
+        return creationHolderOf(undefined, assistantLanes);
+      }
+      const kept = keptCreationHolderOf(
+        terminalId,
+        workspaceId,
+        (conversationId) => assistantLanes?.resumableAtBoot(conversationId) ?? false
       );
+      return creationHolderOf(kept, assistantLanes);
+    };
+    // Holders are left off an answer they would push past the reply cap: the
+    // tails are all a refit can cut, and a reply over it loses its structured half.
+    const withinReplyCap = (answer: Record<string, unknown>): boolean =>
+      Buffer.byteLength(JSON.stringify(answer), "utf8") <= MCP_RESPONSE_TEXT_MAX_BYTES;
     const finishTerminalRead = (result: unknown, workspaceId?: string): unknown => {
       if (typeof result !== "object" || result === null || Array.isArray(result)) return result;
       const answer = result as Record<string, unknown>;
       if (listRead) {
-        return namesCreationHolders
-          ? withCreationHolders(answer, "id", holderOf(workspaceId))
-          : answer;
+        if (!namesCreationHolders) return answer;
+        const named = withCreationHolders(answer, "id", holderOf(workspaceId));
+        return named === answer || withinReplyCap(named) ? named : answer;
       }
       if (!statusRead) return result;
       const heard = withSignalReceivers(answer, signalReceiverOf);
-      const read = namesCreationHolders
-        ? withCreationHolders(heard, "terminalId", holderOf(workspaceId))
-        : heard;
-      const told =
-        queuedSendToken === undefined
-          ? read
-          : {
-              ...read,
-              queuedSend: workerSteerQueue?.status(ownershipOwner, queuedSendToken) ?? null,
-            };
-      return told === answer ? answer : refitStatusAnswer(told);
+      const tell = (read: Record<string, unknown>): Record<string, unknown> => {
+        const told =
+          queuedSendToken === undefined
+            ? read
+            : {
+                ...read,
+                queuedSend: workerSteerQueue?.status(ownershipOwner, queuedSendToken) ?? null,
+              };
+        return told === answer ? answer : refitStatusAnswer(told);
+      };
+      if (!namesCreationHolders) return tell(heard);
+      const named = withCreationHolders(heard, "terminalId", holderOf(workspaceId));
+      if (named === heard) return tell(heard);
+      const fitted = tell(named);
+      return withinReplyCap(fitted) ? fitted : tell(heard);
     };
     // An api-key client (#12987): no bearer bound it, so its records are held
     // by the session and die with it. Asked of the owner, not the origin — a

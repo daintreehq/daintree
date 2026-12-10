@@ -9,6 +9,8 @@ export interface AssistantLaneLookup {
     conversationOwnershipId: string
   ): { projectId: string; slot: number; previous: boolean } | null;
   getSessionLane(helpSessionId: string): { projectId: string; slot: number } | null;
+  /** Whether the lane pointers this launch loaded could resume the conversation: what a restore admits. */
+  resumableAtBoot(conversationOwnershipId: string): boolean;
 }
 
 const NONE: TerminalCreationHolder = { kind: "none" };

@@ -786,17 +786,21 @@ export function forgetTrashedAssistantPane(terminalId: string): void {
 /**
  * The conversation an earlier run's record for `terminalId` is kept under,
  * before a hydrate of its project gives it back (#18407), or undefined. Only
- * a record kept for `projectId` when that is known, and for a relayed
+ * a record kept for `projectId` when that is known, of this machine's own
+ * conversation only while `resumedAtBoot` says the lane pointers this launch
+ * loaded could resume it (the first hydrate drops the rest), and of a relayed
  * conversation only within its day: what a restore would still hand back.
  * Whether a lane still names the conversation is the caller's to ask.
  */
 export function keptCreationHolderOf(
   terminalId: string,
-  projectId?: string | null
+  projectId: string | null | undefined,
+  resumedAtBoot: (conversationId: string) => boolean
 ): string | undefined {
   const record = stored.get(terminalId);
   if (record === undefined) return undefined;
   if (projectId != null && record.projectId !== projectId) return undefined;
+  if (unchecked.has(terminalId) && !resumedAtBoot(record.conversationId)) return undefined;
   const holder = conversationKeyOf(record);
   if (isRelayed(record) && relayDayRanOut(holder, Date.now())) return undefined;
   return holder;

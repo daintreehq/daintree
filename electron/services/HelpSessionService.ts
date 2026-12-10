@@ -1829,6 +1829,14 @@ export class HelpSessionService {
     return null;
   }
 
+  /** Whether the lane pointers this launch loaded could resume the conversation (#16845, #18407). */
+  resumableAtBoot(conversationOwnershipId: string): boolean {
+    return (
+      this.pendingHibernationStore?.loadedConversationOwnershipIds().has(conversationOwnershipId) ??
+      false
+    );
+  }
+
   /** A session's record goes; a schedule's run it was started for is remembered (#16169). */
   private dropSessionRecord(record: HelpSessionRecord): void {
     this.sessionsById.delete(record.sessionId);

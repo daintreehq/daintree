@@ -19,6 +19,10 @@ import {
 } from "../resourceOwnership.js";
 import { noteClosedTerminals } from "../sessionCallOwnership.js";
 import type { AssistantLaneLookup } from "../creationHolder.js";
+import {
+  _resetAssistantPaneCreationsForTests,
+  attachAssistantPaneCreationPersistence,
+} from "../assistantPaneCreations.js";
 import { GLOBAL_ASSISTANT_ID } from "../../../../shared/config/globalAssistant.js";
 import type { TerminalProcessRecord, WorktreeLiveTerminal } from "../worktreeProcessGuard.js";
 import type { AgentLastMessageResult } from "../../../../shared/types/agentLastMessage.js";
@@ -5557,6 +5561,7 @@ describe("session-scoped ownership note for api-key callers (#12987)", () => {
         getSessionLane: vi.fn((id: string) =>
           id === "h-1" ? { projectId: "p-1", slot: 2 } : null
         ),
+        resumableAtBoot: vi.fn(() => true),
         ...overrides,
       };
     }
@@ -5700,8 +5705,150 @@ describe("session-scoped ownership note for api-key callers (#12987)", () => {
       });
 
       const listed = await callTool(server, { name: "terminal.list", arguments: {} });
+      const status = await callTool(server, {
+        name: "terminal.getStatus",
+        arguments: { terminalIds: ["t-claude"] },
+      });
 
       expect(JSON.stringify(listed.structuredContent).includes("creationHeldBy")).toBe(given);
+      expect(JSON.stringify(status.structuredContent).includes("creationHeldBy")).toBe(given);
+    });
+
+    it("leaves the holders off a status answer they would push past the reply cap", async () => {
+      const rows = Array.from({ length: 600 }, () => ({
+        terminalId: "t-claude",
+        agentId: "claude",
+        agentState: "idle",
+      }));
+      const launch = launchDispatch();
+      const { server } = session("s-help", {
+        ...HELP,
+        overrides: {
+          assistantLanes: lanes(),
+          dispatchAction: vi.fn().mockImplementation((actionId: string, args: unknown) =>
+            actionId === "terminal.getStatus"
+              ? Promise.resolve({
+                  result: { ok: true, result: { terminals: rows, source: "renderer" } },
+                })
+              : launch(actionId, args)
+          ),
+          requestManifest: vi.fn().mockResolvedValue(withStatus()),
+          getCachedManifest: vi.fn(() => withStatus()),
+        },
+      });
+      await callTool(server, { name: "agent.launch", arguments: { agentId: "claude" } });
+
+      const status = await callTool(server, {
+        name: "terminal.getStatus",
+        arguments: { terminalIds: ["t-claude"] },
+      });
+
+      expect(status.isError).toBeUndefined();
+      expect(status.structuredContent).toEqual({ terminals: rows, source: "renderer" });
+    });
+
+    it("names no holder from a record of another project's pane under the same id", async () => {
+      const launch = launchDispatch();
+      const { store, server } = session("s-help", {
+        ...HELP,
+        overrides: {
+          assistantLanes: lanes(),
+          dispatchAction: vi.fn().mockImplementation((actionId: string, args: unknown) =>
+            actionId === "terminal.list"
+              ? launch(actionId, args).then((envelope: Record<string, unknown>) => ({
+                  ...envelope,
+                  dispatchedWorkspace: { kind: "project", workspaceId: "p-a", workspacePath: "/a" },
+                }))
+              : launch(actionId, args)
+          ),
+        },
+      });
+      const owner = store.resourceOwnership.ownerOf("s-help");
+      store.resourceOwnership.record(owner, [{ kind: "terminal", id: "t-claude" }], "p-a");
+      store.resourceOwnership.record(owner, [{ kind: "terminal", id: "t-users" }], "p-b");
+
+      const listed = await callTool(server, { name: "terminal.list", arguments: {} });
+
+      expect(listed.structuredContent).toEqual({
+        terminals: [
+          { id: "t-claude", creationHeldBy: { kind: "assistant", projectId: "p-1", slot: 2 } },
+          { id: "t-users", creationHeldBy: { kind: "none" } },
+        ],
+      });
+    });
+
+    describe("a pane an earlier run's conversation launched, before its hydrate", () => {
+      afterEach(() => {
+        _resetAssistantPaneCreationsForTests();
+      });
+
+      function keep(conversationId: string) {
+        _resetAssistantPaneCreationsForTests();
+        attachAssistantPaneCreationPersistence({
+          load: () => ({
+            "t-users": { scope: "help", conversationId, projectId: "p-1", seenAt: Date.now() },
+          }),
+          save: vi.fn(),
+        });
+      }
+
+      const keptLanes = (resumable: boolean) =>
+        lanes({
+          laneOfConversation: vi.fn((id: string) =>
+            id === "c-kept" ? { projectId: "p-1", slot: 4, previous: false } : null
+          ),
+          resumableAtBoot: vi.fn((id: string) => resumable && id === "c-kept"),
+        });
+
+      it("names the lane that can resume the conversation it is kept under", async () => {
+        keep("c-kept");
+        const { server } = session("s-help", {
+          ...HELP,
+          overrides: { assistantLanes: keptLanes(true) },
+        });
+
+        const listed = await callTool(server, { name: "terminal.list", arguments: {} });
+
+        expect(listed.structuredContent).toEqual({
+          terminals: [
+            { id: "t-claude", creationHeldBy: { kind: "none" } },
+            { id: "t-users", creationHeldBy: { kind: "assistant", projectId: "p-1", slot: 4 } },
+          ],
+        });
+      });
+
+      it("names none when the pointers this launch loaded couldn't resume it", async () => {
+        keep("c-kept");
+        const { server } = session("s-help", {
+          ...HELP,
+          overrides: { assistantLanes: keptLanes(false) },
+        });
+
+        const listed = await callTool(server, { name: "terminal.list", arguments: {} });
+
+        expect(listed.structuredContent).toMatchObject({
+          terminals: [{ id: "t-claude" }, { id: "t-users", creationHeldBy: { kind: "none" } }],
+        });
+      });
+
+      it("names none for a pane the person handed to another", async () => {
+        keep("c-kept");
+        const { store, server } = session("s-help", {
+          ...HELP,
+          overrides: { assistantLanes: keptLanes(true) },
+        });
+        store.terminalAdoption.adopt({
+          terminalId: "t-users",
+          orchestratorPaneId: "pane-o",
+          principalId: "principal-pane",
+        });
+
+        const listed = await callTool(server, { name: "terminal.list", arguments: {} });
+
+        expect(listed.structuredContent).toMatchObject({
+          terminals: [{ id: "t-claude" }, { id: "t-users", creationHeldBy: { kind: "none" } }],
+        });
+      });
     });
 
     it("adds it to an Assistant's status read, leaving a terminal that wasn't found as it was", async () => {

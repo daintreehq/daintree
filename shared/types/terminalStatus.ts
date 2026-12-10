@@ -211,10 +211,10 @@ export interface TerminalCreationHolder {
   kind: "assistant" | "global" | "remote" | "none";
   /** The project lane's project: `assistant` only. */
   projectId?: string;
-  /** The lane: `assistant` and `globalAssistant` only. */
+  /** The lane: `assistant` and `global` only. */
   slot?: number;
   /** The record is held by that lane's earlier conversation, not the one it runs or would resume. */
-  previous?: true;
+  previous?: boolean;
 }
 
 /** `heardBy` naming the global coordinator, where a project lane is named by its terminal id. */

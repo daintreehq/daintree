@@ -1233,6 +1233,8 @@ describe("whose conversation keeps a pane no hydrate has given back yet (#18407)
     vi.useRealTimers();
   });
 
+  const resumable = () => true;
+
   it("names the conversation a record is kept under, for its own project only", async () => {
     const disk = makeDisk();
     const first = startRun(disk);
@@ -1242,10 +1244,28 @@ describe("whose conversation keeps a pane no hydrate has given back yet (#18407)
     const second = startRun(disk);
 
     expect(second.creatorOf("terminal", "t1")).toBeUndefined();
-    expect(keptCreationHolderOf("t1", "proj-1")).toBe(helpConversationKey("conv-1"));
-    expect(keptCreationHolderOf("t1")).toBe(helpConversationKey("conv-1"));
-    expect(keptCreationHolderOf("t1", "proj-2")).toBeUndefined();
-    expect(keptCreationHolderOf("t-other", "proj-1")).toBeUndefined();
+    expect(keptCreationHolderOf("t1", "proj-1", resumable)).toBe(helpConversationKey("conv-1"));
+    expect(keptCreationHolderOf("t1", undefined, resumable)).toBe(helpConversationKey("conv-1"));
+    expect(keptCreationHolderOf("t1", "proj-2", resumable)).toBeUndefined();
+    expect(keptCreationHolderOf("t-other", "proj-1", resumable)).toBeUndefined();
+    // Read from disk and not yet checked against the pointers this launch
+    // loaded: only a conversation they could resume holds it.
+    expect(keptCreationHolderOf("t1", "proj-1", (id) => id === "conv-2")).toBeUndefined();
+  });
+
+  it("asks nothing of the loaded pointers once a hydrate checked the records against them", async () => {
+    const disk = makeDisk();
+    const first = startRun(disk);
+    first.record(bindHelp(first, "help-a", "conv-1"), [{ kind: "terminal", id: "t1" }], "proj-1");
+    first.record(bindHelp(first, "help-b", "conv-2"), [{ kind: "terminal", id: "t2" }], "proj-2");
+    await flush();
+
+    startRun(disk);
+    admitRestoredAssistantPanes("proj-1", [byHelp("t1")], new Set(["conv-2"]));
+
+    // conv-1 no pointer named: dropped. conv-2's record, kept for its own project's hydrate.
+    expect(keptCreationHolderOf("t1", "proj-1", resumable)).toBeUndefined();
+    expect(keptCreationHolderOf("t2", "proj-2", () => false)).toBe(helpConversationKey("conv-2"));
   });
 
   it("names no relayed conversation whose day ran out, as a restore would give it nothing", async () => {
@@ -1269,8 +1289,10 @@ describe("whose conversation keeps a pane no hydrate has given back yet (#18407)
 
     startRun(disk);
 
-    expect(keptCreationHolderOf("t1", "proj-1")).toBeUndefined();
-    expect(keptCreationHolderOf("t2", "proj-1")).toBe(relayConversationKey("local", "conv-2"));
+    expect(keptCreationHolderOf("t1", "proj-1", resumable)).toBeUndefined();
+    expect(keptCreationHolderOf("t2", "proj-1", resumable)).toBe(
+      relayConversationKey("local", "conv-2")
+    );
   });
 
   it("names nothing once the person trashed the pane", async () => {
@@ -1282,6 +1304,6 @@ describe("whose conversation keeps a pane no hydrate has given back yet (#18407)
     startRun(disk);
     forgetTrashedAssistantPane("t1");
 
-    expect(keptCreationHolderOf("t1", "proj-1")).toBeUndefined();
+    expect(keptCreationHolderOf("t1", "proj-1", resumable)).toBeUndefined();
   });
 });

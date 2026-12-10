@@ -26,6 +26,7 @@ function lanes(overrides: Partial<AssistantLaneLookup> = {}): AssistantLaneLooku
             : null
     ),
     getSessionLane: vi.fn((id: string) => (id === "h-live" ? { projectId: "p-2", slot: 4 } : null)),
+    resumableAtBoot: vi.fn(() => true),
     ...overrides,
   };
 }
