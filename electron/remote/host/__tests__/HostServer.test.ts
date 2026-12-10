@@ -3,19 +3,26 @@ import { existsSync } from "node:fs";
 import fs from "node:fs/promises";
 import net from "node:net";
 import path from "node:path";
+import { Duplex } from "node:stream";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { encodeFrame, FrameDecoder, Lane, type LinkFrame } from "../../link/frames.js";
 import {
   ControlKind,
   EventKind,
+  HOST_DISCONNECTED_REASON,
   frameToMessage,
   messageToFrame,
+  type HelloMessage,
   type LinkMessage,
 } from "../../link/messages.js";
 import { LinkClient, type LinkClientState } from "../../client/LinkClient.js";
-import { createDirectTransport, type LinkTransport } from "../../client/transport.js";
+import {
+  createDirectTransport,
+  type LinkTransport,
+  type LinkTransportConnection,
+} from "../../client/transport.js";
 import { HostServer, MAX_PENDING_HANDSHAKES, type HostSessionContext } from "../HostServer.js";
-import { HANDSHAKE_MAX_FRAME_BYTES } from "../../link/session.js";
+import { HANDSHAKE_MAX_FRAME_BYTES, LinkSession } from "../../link/session.js";
 import {
   SocketPathTooLongError,
   hostSocketLocation,
@@ -1592,6 +1599,532 @@ describe("HostServer disconnecting one Shell", () => {
       raw.frames.some((frame) => frameToMessage(frame)?.kind === ControlKind.WELCOME)
     );
     raw.socket.destroy();
+  });
+});
+
+describe("HostServer binding a reconnect ask to the Disconnect it answers (#18404)", () => {
+  type Goodbye = { reason: string; disconnectEpoch?: number };
+
+  function answerIn(frames: LinkFrame[]): LinkMessage | undefined {
+    return frames
+      .map((frame) => frameToMessage(frame))
+      .find((m) => m?.kind === ControlKind.WELCOME || m?.kind === ControlKind.GOODBYE);
+  }
+
+  function goodbyeIn(frames: LinkFrame[]): Goodbye | undefined {
+    const message = frames
+      .map((frame) => frameToMessage(frame))
+      .find((m) => m?.kind === ControlKind.GOODBYE);
+    return message?.body as Goodbye | undefined;
+  }
+
+  /** A hand-driven Shell's HELLO, asking to reconnect when `ask` is given; resolves with the host's answer. */
+  async function askingHello(
+    server: HostServer,
+    ask: { epoch?: number | null } | null,
+    extra: object = {}
+  ) {
+    const raw = await rawConnect();
+    raw.socket.write(
+      encodeFrame(
+        messageToFrame({
+          lane: Lane.CONTROL,
+          kind: ControlKind.HELLO,
+          body: {
+            handshake: TEST_HANDSHAKE,
+            token: server.token,
+            client: { clientId: "client-a", clientName: "n", platform: "linux" },
+            resumeSessionId: null,
+            ...(ask
+              ? {
+                  reconnect: true as const,
+                  ...(ask.epoch === undefined ? {} : { reconnectEpoch: ask.epoch }),
+                }
+              : {}),
+            ...extra,
+          },
+        })
+      )
+    );
+    await waitFor(() => answerIn(raw.frames) !== undefined);
+    cleanups.push(() => raw.socket.destroy());
+    return { raw, answer: answerIn(raw.frames)! };
+  }
+
+  /** Disconnects client-a and resolves with the number its live link was told. */
+  async function disconnect(server: HostServer, raw: { frames: LinkFrame[] }): Promise<number> {
+    expect(server.disconnectClient("client-a")).toBe(true);
+    await waitFor(() => goodbyeIn(raw.frames) !== undefined);
+    const goodbye = goodbyeIn(raw.frames)!;
+    expect(goodbye.reason).toBe(HOST_DISCONNECTED_REASON);
+    expect(Number.isSafeInteger(goodbye.disconnectEpoch)).toBe(true);
+    return goodbye.disconnectEpoch!;
+  }
+
+  /**
+   * Records the HELLO the Shell writes first on `connection`. With
+   * `olderHost`, the host reads it as one from before #18404 would: without
+   * the ask's number, which its schema drops.
+   */
+  function recordHello<C extends LinkTransportConnection>(
+    connection: C,
+    hellos: HelloMessage[],
+    olderHost = false
+  ): C {
+    const socket = connection.socket;
+    const write = socket.write.bind(socket) as (...a: unknown[]) => boolean;
+    // The HELLO is the first frame a Shell writes, in a write of its own.
+    socket.write = ((chunk: Uint8Array, ...rest: unknown[]) => {
+      socket.write = write as typeof socket.write;
+      const [frame] = new FrameDecoder().push(chunk);
+      const message = frame ? frameToMessage(frame) : null;
+      if (message?.lane !== Lane.CONTROL || message.kind !== ControlKind.HELLO) {
+        return write(chunk, ...rest);
+      }
+      hellos.push(message.body);
+      if (!olderHost) return write(chunk, ...rest);
+      const { reconnectEpoch: _dropped, ...body } = message.body;
+      return write(encodeFrame(messageToFrame({ ...message, body })), ...rest);
+    }) as typeof socket.write;
+    return connection;
+  }
+
+  /** Dials the host directly, recording each HELLO the Shell sends (see {@link recordHello}). */
+  function helloRecordingTransport(options: { olderHost?: boolean } = {}): {
+    transport: LinkTransport;
+    hellos: HelloMessage[];
+  } {
+    const direct = createDirectTransport({ discoveryPath: location.discoveryPath });
+    const hellos: HelloMessage[] = [];
+    const transport: LinkTransport = {
+      ...direct,
+      open: async (...args) =>
+        recordHello(await direct.open(...args), hellos, options.olderHost === true),
+    };
+    return { transport, hellos };
+  }
+
+  /** The person asks to reconnect just after the Shell's HELLO goes out on `socket`, without the ask. */
+  function askJustAfterHello(socket: Duplex, shell: { client?: LinkClient }): void {
+    const write = socket.write.bind(socket) as (...a: unknown[]) => boolean;
+    socket.write = ((...args: unknown[]) => {
+      socket.write = write as typeof socket.write;
+      const written = write(...args);
+      shell.client?.retryNow({ reconnect: true });
+      return written;
+    }) as typeof socket.write;
+  }
+
+  /** The number of the Disconnect client-a is now turned away for, as another window of the launch is told it. */
+  async function currentEpoch(server: HostServer): Promise<number> {
+    const turned = await askingHello(server, null);
+    expect(turned.answer.kind).toBe(ControlKind.GOODBYE);
+    return (turned.answer.body as Goodbye).disconnectEpoch!;
+  }
+
+  /** `socket` with everything the host says lost on the way: the Shell's frames still reach it, and its end still ends the Shell's side. */
+  function deafened(socket: Duplex): Duplex {
+    const proxy = new Duplex({
+      read() {},
+      write(chunk, encoding, callback) {
+        socket.write(chunk, encoding, callback);
+      },
+      final(callback) {
+        socket.end();
+        callback();
+      },
+      destroy(error, callback) {
+        socket.destroy();
+        callback(error);
+      },
+    });
+    socket.resume();
+    socket.once("close", () => proxy.destroy());
+    return proxy;
+  }
+
+  function settled(client: LinkClient): boolean {
+    const state = client.getState();
+    return (
+      state.status === "connected" ||
+      (state.status === "unreachable" && state.blocker?.kind === "host-disconnected")
+    );
+  }
+
+  it("numbers each Disconnect on the GOODBYE that tells of it, live and at the gate", async () => {
+    const server = await startServer();
+    const first = await helloOn(server, "client-a", null);
+    const epoch = await disconnect(server, first.raw);
+
+    const turned = await askingHello(server, null);
+    expect(turned.answer.kind).toBe(ControlKind.GOODBYE);
+    expect(turned.answer.body).toEqual({
+      reason: HOST_DISCONNECTED_REASON,
+      disconnectEpoch: epoch,
+    });
+
+    const back = await askingHello(server, { epoch });
+    expect(back.answer.kind).toBe(ControlKind.WELCOME);
+    expect(await disconnect(server, back.raw)).toBeGreaterThan(epoch);
+  });
+
+  it("turns away an ask from an earlier Disconnect with the latest one's number, and lets in an ask from that", async () => {
+    const server = await startServer();
+    const first = await helloOn(server, "client-a", null);
+    const earlier = await disconnect(server, first.raw);
+    const back = await askingHello(server, { epoch: earlier });
+    expect(back.answer.kind).toBe(ControlKind.WELCOME);
+    const latest = await disconnect(server, back.raw);
+
+    const stale = await askingHello(server, { epoch: earlier });
+    expect(stale.answer.kind).toBe(ControlKind.GOODBYE);
+    expect(stale.answer.body).toEqual({
+      reason: HOST_DISCONNECTED_REASON,
+      disconnectEpoch: latest,
+    });
+    // A number from another host process can be larger: it names another Disconnect all the same.
+    const larger = await askingHello(server, { epoch: latest + 1 });
+    expect(larger.answer.body).toEqual({
+      reason: HOST_DISCONNECTED_REASON,
+      disconnectEpoch: latest,
+    });
+    // The latest number alone, with no person's ask, is an automatic dial.
+    const unasked = await askingHello(server, null, { reconnectEpoch: latest });
+    expect(unasked.answer.body).toEqual({
+      reason: HOST_DISCONNECTED_REASON,
+      disconnectEpoch: latest,
+    });
+    const current = await askingHello(server, { epoch: latest });
+    expect(current.answer.kind).toBe(ControlKind.WELCOME);
+  });
+
+  it("lets in an older Shell's ask, which names no Disconnect", async () => {
+    const server = await startServer();
+    const first = await helloOn(server, "client-a", null);
+    const earlier = await disconnect(server, first.raw);
+    const back = await askingHello(server, { epoch: earlier });
+    await disconnect(server, back.raw);
+
+    const older = await askingHello(server, {});
+    expect(older.answer.kind).toBe(ControlKind.WELCOME);
+  });
+
+  it("turns away a newer Shell's ask that names no Disconnect, with the one it should name", async () => {
+    const server = await startServer();
+    const first = await helloOn(server, "client-a", null);
+    const epoch = await disconnect(server, first.raw);
+
+    const unknown = await askingHello(server, { epoch: null });
+    expect(unknown.answer.kind).toBe(ControlKind.GOODBYE);
+    expect(unknown.answer.body).toEqual({
+      reason: HOST_DISCONNECTED_REASON,
+      disconnectEpoch: epoch,
+    });
+  });
+
+  it("asks with the number its live link was told, and is let in", async () => {
+    const server = await startServer();
+    const { transport, hellos } = helloRecordingTransport();
+    const client = startClient(server, { transport });
+    await waitFor(() => client.getState().status === "connected");
+    expect(server.disconnectClient("client-a")).toBe(true);
+    await waitFor(() => client.getState().status === "unreachable");
+    // Another window of the launch is told the same number at the gate.
+    const turned = await askingHello(server, null);
+    const epoch = (turned.answer.body as Goodbye).disconnectEpoch;
+    expect(epoch).toBeDefined();
+
+    client.retryNow({ restart: true, reconnect: true });
+    await waitFor(() => client.getState().status === "connected");
+    expect(hellos.at(-1)).toMatchObject({ reconnect: true, reconnectEpoch: epoch });
+  });
+
+  it("asks a host it never heard number a Disconnect with no number, is told one, and gets in on the next ask", async () => {
+    const server = await startServer();
+    const seen: HostSessionContext[] = [];
+    server.onSession((ctx) => seen.push(ctx));
+    // The launch's earlier connection to this host, since let go of.
+    const earlier = await helloOn(server, "client-a", null);
+    const epoch = await disconnect(server, earlier.raw);
+
+    const { transport, hellos } = helloRecordingTransport();
+    const client = new LinkClient({
+      transport,
+      handshake: TEST_HANDSHAKE,
+      client: { clientId: "client-a", clientName: "greg-mbp", platform: "darwin" },
+      session: { pingIntervalMs: 0, idleTimeoutMs: 0 },
+      backoff: { initialMs: 10, maxMs: 50 },
+    });
+    clients.push(client);
+    client.start({ reconnect: true });
+    await waitFor(() => settled(client));
+    expect(client.getState()).toMatchObject({
+      status: "unreachable",
+      blocker: { kind: "host-disconnected" },
+      retryAt: null,
+    });
+    expect(hellos[0]).toMatchObject({ reconnect: true, reconnectEpoch: null });
+
+    client.retryNow({ reconnect: true });
+    await waitFor(() => client.getState().status === "connected");
+    expect(hellos.at(-1)).toMatchObject({ reconnect: true, reconnectEpoch: epoch });
+    expect(seen).toHaveLength(2);
+  });
+
+  it("asks an older host, which numbers no Disconnect, with no number, and is let in", async () => {
+    const server = await startServer();
+    // An older host's GOODBYE: the reason alone.
+    const close = LinkSession.prototype.close;
+    vi.spyOn(LinkSession.prototype, "close").mockImplementation(function (
+      this: LinkSession,
+      reason: string
+    ) {
+      close.call(this, reason);
+    });
+    const { transport, hellos } = helloRecordingTransport({ olderHost: true });
+    const client = startClient(server, { transport });
+    await waitFor(() => client.getState().status === "connected");
+    server.disconnectClient("client-a");
+    await waitFor(() => {
+      const state = client.getState();
+      return state.status === "unreachable" && state.blocker?.kind === "host-disconnected";
+    });
+
+    client.retryNow({ restart: true, reconnect: true });
+    await waitFor(() => client.getState().status === "connected");
+    expect(hellos.at(-1)).toMatchObject({ reconnect: true, reconnectEpoch: null });
+  });
+  it("doesn't let an ask whose answers were lost lift a Disconnect made after it, on the fresh dial a remembered link gets", async () => {
+    const server = await startServer();
+    const seen: HostSessionContext[] = [];
+    server.onSession((ctx) => seen.push(ctx));
+    const direct = createDirectTransport({ discoveryPath: location.discoveryPath });
+    const hellos: HelloMessage[] = [];
+    const freshOpens: boolean[] = [];
+    let deafNext = false;
+    const transport: LinkTransport = {
+      ...direct,
+      open: async (signal, options) => {
+        freshOpens.push(options?.fresh === true);
+        const connection = await direct.open(signal, options);
+        if (!deafNext) return recordHello(connection, hellos);
+        deafNext = false;
+        // An ssh forward the Shell remembered, whose replies go nowhere.
+        const deaf = {
+          ...connection,
+          remembered: true as const,
+          socket: deafened(connection.socket),
+        };
+        return recordHello(deaf, hellos);
+      },
+    };
+    const client = startClient(server, { transport });
+    await waitFor(() => client.getState().status === "connected");
+    server.disconnectClient("client-a");
+    await waitFor(() => client.getState().status === "unreachable");
+
+    // The host admits the ask, a person there disconnects the Shell again, and
+    // neither answer reaches it.
+    deafNext = true;
+    client.retryNow({ reconnect: true });
+    await waitFor(() => seen.length === 2);
+    expect(server.disconnectClient("client-a")).toBe(true);
+
+    // The fresh dial still carries the ask, from the Disconnect before.
+    await waitFor(() => settled(client));
+    const state = client.getState() as Extract<LinkClientState, { status: "unreachable" }>;
+    expect(state.blocker).toEqual({ kind: "host-disconnected" });
+    expect(state.retryAt).toBeNull();
+    expect(seen).toHaveLength(2);
+    const asked = hellos[1]!;
+    expect(asked).toMatchObject({ reconnect: true, reconnectEpoch: expect.any(Number) });
+    expect(freshOpens.slice(1)).toEqual([false, true]);
+    expect(hellos[2]).toMatchObject({ reconnect: true, reconnectEpoch: asked.reconnectEpoch });
+
+    // A person's Reconnect now, from the Disconnect it was just told of, is let in.
+    client.retryNow({ reconnect: true });
+    await waitFor(() => client.getState().status === "connected");
+    expect(seen).toHaveLength(3);
+    expect(hellos).toHaveLength(4);
+    expect(hellos[3]).toMatchObject({ reconnect: true });
+    expect(hellos[3]!.reconnectEpoch).not.toBe(asked.reconnectEpoch);
+  });
+
+  it("doesn't let an ask queued behind a HELLO whose answers were lost undo a later Disconnect", async () => {
+    const server = await startServer();
+    const seen: HostSessionContext[] = [];
+    server.onSession((ctx) => seen.push(ctx));
+    const direct = createDirectTransport({ discoveryPath: location.discoveryPath });
+    const hellos: HelloMessage[] = [];
+    const freshOpens: boolean[] = [];
+    let deafNext = false;
+    const shell: { client?: LinkClient } = {};
+    const transport: LinkTransport = {
+      ...direct,
+      open: async (signal, options) => {
+        freshOpens.push(options?.fresh === true);
+        const connection = await direct.open(signal, options);
+        if (!deafNext) return recordHello(connection, hellos);
+        deafNext = false;
+        const deaf = {
+          ...connection,
+          remembered: true as const,
+          socket: deafened(connection.socket),
+        };
+        askJustAfterHello(deaf.socket, shell);
+        return recordHello(deaf, hellos);
+      },
+    };
+    const client = startClient(server, { transport });
+    shell.client = client;
+    await waitFor(() => client.getState().status === "connected");
+    server.disconnectClient("client-a");
+    await waitFor(() => client.getState().status === "unreachable");
+    const earlier = await currentEpoch(server);
+
+    // Another window of the same launch is let back in, so the HELLO without
+    // the ask is let in too; a person there disconnects the launch again, and
+    // neither answer reaches the Shell.
+    const alias = await askingHello(server, {});
+    expect(alias.answer.kind).toBe(ControlKind.WELCOME);
+    deafNext = true;
+    client.retryNow();
+    await waitFor(() => seen.length === 3);
+    expect(server.disconnectClient("client-a")).toBe(true);
+
+    await waitFor(() => settled(client));
+    const state = client.getState() as Extract<LinkClientState, { status: "unreachable" }>;
+    expect(state.blocker).toEqual({ kind: "host-disconnected" });
+    expect(seen).toHaveLength(3);
+    expect(hellos[1]).not.toHaveProperty("reconnect");
+    expect(freshOpens.slice(1)).toEqual([false, true]);
+    expect(hellos[2]).toMatchObject({ reconnect: true, reconnectEpoch: earlier });
+
+    client.retryNow({ reconnect: true });
+    await waitFor(() => client.getState().status === "connected");
+    expect(seen).toHaveLength(4);
+    expect(hellos[3]!.reconnectEpoch).not.toBe(earlier);
+  });
+
+  it("doesn't let an ask queued behind a HELLO the host let in undo a later Disconnect", async () => {
+    const server = await startServer();
+    const seen: HostSessionContext[] = [];
+    server.onSession((ctx) => seen.push(ctx));
+    const direct = createDirectTransport({ discoveryPath: location.discoveryPath });
+    const hellos: HelloMessage[] = [];
+    let askOnNextHello = false;
+    const shell: { client?: LinkClient } = {};
+    const transport: LinkTransport = {
+      ...direct,
+      open: async (...args) => {
+        const connection = await direct.open(...args);
+        if (askOnNextHello) {
+          askOnNextHello = false;
+          askJustAfterHello(connection.socket, shell);
+        }
+        return recordHello(connection, hellos);
+      },
+    };
+    const client = startClient(server, { transport });
+    shell.client = client;
+    await waitFor(() => client.getState().status === "connected");
+    server.disconnectClient("client-a");
+    await waitFor(() => client.getState().status === "unreachable");
+    const earlier = await currentEpoch(server);
+
+    // Another window of the same launch is let back in (an older Shell's ask),
+    // so the HELLO without the ask is let in too, and the person's ask stays queued.
+    const alias = await askingHello(server, {});
+    expect(alias.answer.kind).toBe(ControlKind.WELCOME);
+    askOnNextHello = true;
+    client.retryNow();
+    await waitFor(() => client.getState().status === "connected");
+    expect(seen).toHaveLength(3);
+
+    // Disconnected again: the queued ask names the Disconnect before, so the
+    // next automatic dial is turned away.
+    server.disconnectClient("client-a");
+    await waitFor(() => client.getState().status === "unreachable");
+    client.retryNow();
+    await waitFor(() => settled(client));
+    const state = client.getState() as Extract<LinkClientState, { status: "unreachable" }>;
+    expect(state.blocker).toEqual({ kind: "host-disconnected" });
+    expect(seen).toHaveLength(3);
+    expect(hellos[1]).not.toHaveProperty("reconnect");
+    expect(hellos[2]).toMatchObject({ reconnect: true, reconnectEpoch: earlier });
+
+    // A person's Reconnect after this Disconnect is let in.
+    client.retryNow({ reconnect: true });
+    await waitFor(() => client.getState().status === "connected");
+    expect(seen).toHaveLength(4);
+    expect(hellos).toHaveLength(4);
+    expect(hellos[3]!.reconnectEpoch).not.toBe(earlier);
+  });
+
+  it("doesn't let an ask queued behind a HELLO the host was too full for undo a later Disconnect", async () => {
+    const server = await startServer({ maxSessions: 1 });
+    const seen: HostSessionContext[] = [];
+    server.onSession((ctx) => seen.push(ctx));
+    const direct = createDirectTransport({ discoveryPath: location.discoveryPath });
+    const hellos: HelloMessage[] = [];
+    let opens = 0;
+    let gate: Promise<void> = Promise.resolve();
+    let openGate = () => {};
+    let askOnNextHello = false;
+    const shell: { client?: LinkClient } = {};
+    const transport: LinkTransport = {
+      ...direct,
+      open: async (...args) => {
+        opens++;
+        await gate;
+        const connection = await direct.open(...args);
+        if (askOnNextHello) {
+          askOnNextHello = false;
+          askJustAfterHello(connection.socket, shell);
+        }
+        return recordHello(connection, hellos);
+      },
+    };
+    const client = startClient(server, { transport });
+    shell.client = client;
+    await waitFor(() => client.getState().status === "connected");
+    server.disconnectClient("client-a");
+    await waitFor(() => client.getState().status === "unreachable");
+    const earlier = await currentEpoch(server);
+
+    // Another window of the same launch is let back in and takes the only
+    // slot: the HELLO without the ask passes the gate and is refused as busy,
+    // with the person's ask queued behind it.
+    const alias = await askingHello(server, {});
+    expect(alias.answer.kind).toBe(ControlKind.WELCOME);
+    askOnNextHello = true;
+    const before = opens;
+    client.retryNow();
+    await waitFor(() => {
+      const state = client.getState();
+      return opens > before && state.status === "unreachable" && state.blocker === undefined;
+    });
+    gate = new Promise((resolve) => (openGate = resolve));
+    expect(
+      (client.getState() as Extract<LinkClientState, { status: "unreachable" }>).detail
+    ).toMatch(/busy/);
+    expect(hellos[1]).not.toHaveProperty("reconnect");
+
+    // The host disconnects the launch again before the Shell's retry goes.
+    expect(server.disconnectClient("client-a")).toBe(true);
+    await closedSocket(alias.raw.socket);
+    openGate();
+    await waitFor(() => settled(client));
+    const state = client.getState() as Extract<LinkClientState, { status: "unreachable" }>;
+    expect(state.blocker).toEqual({ kind: "host-disconnected" });
+    expect(seen).toHaveLength(2);
+    expect(hellos[2]).toMatchObject({ reconnect: true, reconnectEpoch: earlier });
+
+    client.retryNow({ reconnect: true });
+    await waitFor(() => client.getState().status === "connected");
+    expect(seen).toHaveLength(3);
+    expect(hellos).toHaveLength(4);
+    expect(hellos[3]!.reconnectEpoch).not.toBe(earlier);
   });
 });
 

@@ -270,6 +270,20 @@ export class LinkClient {
    */
   private reconnectAsk = 0;
   private reconnectAsks = 0;
+  /**
+   * The host Disconnect the ask answers: the one this link was last told of
+   * when the person asked, null when it was told no number. The host lets
+   * the ask in only while that Disconnect is still its latest, so an ask
+   * that outlives its HELLO can't lift a block made after the click.
+   */
+  private reconnectAskEpoch: number | null = null;
+  /**
+   * The number the host's last disconnect GOODBYE gave, on the live link or
+   * at the handshake: the last one heard, since a relaunched host numbers
+   * afresh. Null until one is heard, or after one with none (an older host).
+   * Kept across a stop: the host keeps the block for the whole launch.
+   */
+  private disconnectEpoch: number | null = null;
   /** The ask the HELLO now out carries (0 for none, or no HELLO out). */
   private helloAsk = 0;
   private connection: LinkTransportConnection | null = null;
@@ -367,7 +381,7 @@ export class LinkClient {
   start(options: { reconnect?: boolean } = {}): void {
     if (this.running) return;
     this.running = true;
-    if (options.reconnect === true) this.reconnectAsk = ++this.reconnectAsks;
+    if (options.reconnect === true) this.askToReconnect();
     void this.connect();
   }
 
@@ -385,7 +399,7 @@ export class LinkClient {
     // answer to that one answers this too, and a second left queued could
     // outlive it and undo a later Disconnect. A restart abandons that HELLO.
     if (options.reconnect === true && (options.restart === true || this.helloAsk === 0)) {
-      this.reconnectAsk = ++this.reconnectAsks;
+      this.askToReconnect();
     }
     if (this.attemptAbort) {
       if (options.restart !== true) return;
@@ -438,6 +452,12 @@ export class LinkClient {
   noteForegrounded(): void {
     if (!this.running) return;
     this.dialSoon();
+  }
+
+  /** A person here asked to come back, from the Disconnect this link last heard of. */
+  private askToReconnect(): void {
+    this.reconnectAsk = ++this.reconnectAsks;
+    this.reconnectAskEpoch = this.disconnectEpoch;
   }
 
   async stop(): Promise<void> {
@@ -539,7 +559,13 @@ export class LinkClient {
       // Read as the HELLO goes, so an ask made while the transport opened rides on it.
       const ask = this.reconnectAsk;
       this.helloAsk = ask;
-      const outcome = await this.handshake(session, connection.token, ask !== 0);
+      const outcome = await this.handshake(
+        session,
+        connection.token,
+        ask === 0 ? null : { epoch: this.reconnectAskEpoch }
+      );
+      // A newer attempt's word on the Disconnect is the latest, not this one's.
+      if (!stale()) this.noteDisconnected(session.closedWith);
       // A newer attempt's HELLO may be out by now: only this one's is cleared.
       if (this.helloAsk === ask) this.helloAsk = 0;
       abort.signal.removeEventListener("abort", abandon);
@@ -660,6 +686,12 @@ export class LinkClient {
     if (info.by === "remote" && info.reason === "shutting-down") this.heardShutdown();
   }
 
+  /** Keep the number of a Disconnect the host just told of, for the next ask to name. */
+  private noteDisconnected(info: LinkCloseInfo | null): void {
+    if (!info || !disconnectedByHost(info)) return;
+    this.disconnectEpoch = info.disconnectEpoch ?? null;
+  }
+
   private heardShutdown(): void {
     if (this.shutdownHeardAt !== null) return;
     this.shutdownHeardAt = this.now();
@@ -696,7 +728,7 @@ export class LinkClient {
   private handshake(
     session: LinkSession,
     token: string,
-    reconnect: boolean
+    reconnect: { epoch: number | null } | null
   ): Promise<HandshakeOutcome> {
     return new Promise((resolve) => {
       let done = false;
@@ -733,7 +765,7 @@ export class LinkClient {
             resumeSessionId: this.sessionId,
             resumeSecret: this.sessionId === null ? null : this.resumeSecret,
             messageFragments: true,
-            ...(reconnect ? { reconnect: true as const } : {}),
+            ...(reconnect ? { reconnect: true as const, reconnectEpoch: reconnect.epoch } : {}),
           },
         });
       } catch (err) {
@@ -751,6 +783,7 @@ export class LinkClient {
   ): void {
     if (session.isClosed) {
       if (session.closedWith) this.noteClose(session.closedWith);
+      this.noteDisconnected(session.closedWith);
       void this.release(connection);
       this.fail(session.closedWith?.reason ?? "closed", {
         answered: true,
@@ -858,6 +891,7 @@ export class LinkClient {
       });
       if (this.current !== session) return;
       this.current = null;
+      this.noteDisconnected(info);
       // Before the state below: whoever hears it records when the host was last seen.
       this.lastSeenAt = Math.max(this.lastSeenAt ?? 0, session.lastReceivedAt);
       this.noteClose(info);

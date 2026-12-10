@@ -7,6 +7,8 @@ import {
   RpcKind,
   frameToMessage,
   messageToFrame,
+  type GoodbyeMessage,
+  type HelloMessage,
   type HostSummaryFrame,
 } from "../messages.js";
 import { parseInboundFrame } from "../schemas.js";
@@ -44,6 +46,49 @@ const hostSummary = (extra: object) =>
   ).body as HostMetricsSummary;
 
 describe("link messages", () => {
+  it("reads a reconnect ask's Disconnect number, an unknown one, and an older Shell's ask with none", () => {
+    const hello = (extra: object) =>
+      parseInboundFrame(
+        messageToFrame({
+          lane: Lane.CONTROL,
+          kind: ControlKind.HELLO,
+          body: {
+            handshake: TEST_HANDSHAKE,
+            token: "t",
+            client: { clientId: "c", clientName: "n", platform: "linux" },
+            resumeSessionId: null,
+            reconnect: true,
+            ...extra,
+          },
+        } as never)
+      ).body as HelloMessage;
+    expect(hello({ reconnectEpoch: 7 }).reconnectEpoch).toBe(7);
+    expect(hello({ reconnectEpoch: null }).reconnectEpoch).toBeNull();
+    expect(hello({})).not.toHaveProperty("reconnectEpoch");
+    // One this side can't read names no Disconnect it knows, which isn't an older Shell's none.
+    for (const unreadable of [-1, 1.5, "7", Number.MAX_SAFE_INTEGER + 1]) {
+      expect(hello({ reconnectEpoch: unreadable }).reconnectEpoch).toBeNull();
+    }
+  });
+
+  it("reads a GOODBYE's Disconnect number, and drops one it can't read", () => {
+    const goodbye = (extra: object) =>
+      parseInboundFrame(
+        messageToFrame({
+          lane: Lane.CONTROL,
+          kind: ControlKind.GOODBYE,
+          body: { reason: "disconnected by host", ...extra },
+        } as never)
+      ).body as GoodbyeMessage;
+    expect(goodbye({ disconnectEpoch: 3 })).toEqual({
+      reason: "disconnected by host",
+      disconnectEpoch: 3,
+    });
+    expect(goodbye({})).not.toHaveProperty("disconnectEpoch");
+    expect(goodbye({ disconnectEpoch: -2 }).disconnectEpoch).toBeUndefined();
+    expect(goodbye({ disconnectEpoch: "3" }).disconnectEpoch).toBeUndefined();
+  });
+
   it("frames a structured message's encoded body without copying it", () => {
     const frame = messageToFrame({
       lane: Lane.CONTROL,

@@ -120,6 +120,13 @@ export interface HelloMessage {
    * on this word alone, never on an automatic retry.
    */
   reconnect?: true;
+  /**
+   * With `reconnect`: the Disconnect the person was answering, as the host's
+   * GOODBYE numbered it, or null when this Shell was told no number. The host
+   * lets it back in only while that Disconnect is still its latest. Absent
+   * from older Shells, whose ask any Disconnect answers.
+   */
+  reconnectEpoch?: number | null;
 }
 
 export interface WelcomeMessage {
@@ -209,6 +216,11 @@ export interface EndpointCloseMessage {
 
 export interface GoodbyeMessage {
   reason: string;
+  /**
+   * With {@link HOST_DISCONNECTED_REASON}: which of the host's Disconnects
+   * this is, for a person's reconnect ask to name. Absent from older hosts.
+   */
+  disconnectEpoch?: number;
 }
 
 /**

@@ -37,6 +37,8 @@ const shortText = z.string().max(4096);
 const channel = z.string().min(1).max(256);
 const args = z.array(z.unknown()).max(64);
 const epochMs = z.number().finite();
+/** A host's number for one of its Disconnects. */
+const disconnectEpoch = z.number().int().min(0).max(Number.MAX_SAFE_INTEGER);
 /** A project name a host sends: longer ones are cut there, since a body over its bounds ends the session. */
 export const MAX_PROJECT_NAME_CHARS = 1024;
 
@@ -71,6 +73,9 @@ export const HelloSchema = z.object({
   resumeSecret: z.string().max(256).nullable().optional(),
   messageFragments: z.boolean().optional(),
   reconnect: z.literal(true).optional().catch(undefined),
+  // An ask naming a number this side cannot read names no Disconnect it knows,
+  // which is not the same as an older Shell's, which names none at all.
+  reconnectEpoch: disconnectEpoch.nullable().optional().catch(null),
 });
 
 const WelcomeSchema = z.object({
@@ -274,7 +279,11 @@ const HostSummarySchema = z.object({
   agentUsage: AgentUsageSchema.optional(),
 });
 
-const GoodbyeSchema = z.object({ reason: shortText });
+const GoodbyeSchema = z.object({
+  reason: shortText,
+  // One this side cannot read is dropped: the GOODBYE then reads as an older host's.
+  disconnectEpoch: disconnectEpoch.optional().catch(undefined),
+});
 
 const SerializedErrorSchema = z.looseObject({
   name: z.string().max(256),
