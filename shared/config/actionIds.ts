@@ -593,6 +593,7 @@ export const BUILT_IN_ACTION_IDS = [
   "assistant.list",
   "assistant.resume",
   "assistant.forget",
+  "assistant.keepPreference",
   "assistant.start",
   "agent.readQuota",
 
@@ -759,6 +760,7 @@ export const DENY_PLUGIN_DISPATCH_ACTION_IDS = [
   "assistant.list",
   "assistant.resume",
   "assistant.forget",
+  "assistant.keepPreference",
   "assistant.start",
   "agent.readQuota",
   // Main-process only, for one of this machine's own assistants (#13493).

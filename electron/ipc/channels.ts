@@ -692,6 +692,8 @@ export const CHANNELS = {
   HELP_LIST_KEPT_CONVERSATIONS: "help:list-kept-conversations",
   HELP_FORGET_KEPT_CONVERSATION: "help:forget-kept-conversation",
   HELP_KEPT_CONVERSATION_FORGOTTEN: "help:kept-conversation-forgotten",
+  HELP_LIST_KEPT_PREFERENCES: "help:list-kept-preferences",
+  HELP_EDIT_KEPT_PREFERENCE: "help:edit-kept-preference",
   HELP_GET_KEEP_RUNNING: "help:get-keep-running",
   HELP_SET_KEEP_RUNNING: "help:set-keep-running",
   HELP_LIST_PAST_SESSIONS: "help:list-past-sessions",

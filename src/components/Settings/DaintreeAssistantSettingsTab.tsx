@@ -50,6 +50,7 @@ import {
 import { StatusLine } from "./Assistant/AssistantStatus";
 import { AssistantExternalClientsSection } from "./Assistant/AssistantExternalClientsSection";
 import { AssistantPrivacySection } from "./Assistant/AssistantPrivacySection";
+import { KeptPreferencesSection } from "./Assistant/KeptPreferencesSection";
 import { SessionLiveStatusCard } from "./Assistant/SessionLiveStatusCard";
 import {
   ASSISTANT_LAUNCH_SECTION_ID,
@@ -916,6 +917,8 @@ export function DaintreeAssistantSettingsTab() {
           />
         </SettingsGroup>
       </SettingsSection>
+
+      <KeptPreferencesSection />
 
       <SettingsSection title="Custom commands and skills">
         {saveError("content")}

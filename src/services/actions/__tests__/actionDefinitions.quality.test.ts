@@ -644,7 +644,11 @@ describe("LLM-facing tool descriptions (#11542)", () => {
   // Assistant can free a stopped slot whose kept conversation blocks a new
   // session. It has to say the person confirms and the agent keeps its
   // transcript. Trimmed once; in-app only, off the external surface.
-  const MAX_COHORT_TOTAL_BYTES = 28_400;
+  // 28_400 → 28_500 for #18415, measured at 28_495 B: `assistant.keepPreference`,
+  // so an Assistant keeps what the person asked it to remember for its later
+  // sessions. It has to say it grants no permission and that the reply names
+  // what was kept. Trimmed once; in-app only, off the external surface.
+  const MAX_COHORT_TOTAL_BYTES = 28_500;
 
   const ARG_SECTION = /\b(?:args?|arguments?|parameters?)\s*(?:\([^)]*\))?\s*:|\btakes no args\b/i;
 
@@ -1734,6 +1738,7 @@ describe("plugin-dispatch injection guard (#10558)", () => {
       "assistant.start": {},
       "assistant.resume": { slot: 0 },
       "assistant.forget": { slot: 0 },
+      "assistant.keepPreference": { text: "Leave the sidebar as it is." },
       "agent.readQuota": {},
       "agent.resumeOwned": { worktreeId: "wt-1", agentId: "claude", sessionId: "sess-1" },
       "host.list": {},

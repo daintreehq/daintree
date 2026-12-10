@@ -15,6 +15,8 @@ export const HELP_METHOD_CHANNELS = {
   discardConversation: "help:discard-conversation",
   listKeptConversations: "help:list-kept-conversations",
   forgetKeptConversation: "help:forget-kept-conversation",
+  listKeptPreferences: "help:list-kept-preferences",
+  editKeptPreference: "help:edit-kept-preference",
   getKeepRunning: "help:get-keep-running",
   setKeepRunning: "help:set-keep-running",
   listPastSessions: "help:list-past-sessions",

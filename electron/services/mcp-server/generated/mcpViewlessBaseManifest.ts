@@ -809,6 +809,58 @@ export const MCP_VIEWLESS_BASE_MANIFEST: readonly ActionManifestEntry[] = [
     category: "help",
     danger: "safe",
     description:
+      "When the user asks you to remember something, keep it for this Assistant's later sessions on any agent. Grants no permission. Say in your reply what you kept.",
+    enabled: true,
+    id: "assistant.keepPreference",
+    inputSchema: {
+      $schema: "https://json-schema.org/draft/2020-12/schema",
+      type: "object",
+      properties: {
+        text: {
+          type: "string",
+          minLength: 1,
+          maxLength: 500,
+          description: "One preference, in the user's words.",
+        },
+      },
+      required: ["text"],
+    },
+    keywords: ["assistant", "remember", "preference", "memory", "keep"],
+    kind: "command",
+    mcpAnnotations: {
+      readOnlyHint: false,
+      idempotentHint: true,
+      destructiveHint: false,
+      openWorldHint: false,
+    },
+    name: "assistant.keepPreference",
+    outputSchema: {
+      $schema: "https://json-schema.org/draft/2020-12/schema",
+      type: "object",
+      properties: {
+        kept: {
+          type: "string",
+        },
+        scope: {
+          type: "string",
+          enum: ["project", "global"],
+          description: "This project, or every project.",
+        },
+        alreadyKept: {
+          type: "boolean",
+        },
+      },
+      required: ["kept", "scope", "alreadyKept"],
+      additionalProperties: false,
+    },
+    requiresArgs: true,
+    title: "Keep a preference",
+  },
+  {
+    band: "reversible",
+    category: "help",
+    danger: "safe",
+    description:
       "List this project's other Assistants, vacant slots and the global one; self is you. Message one by terminalId with its generation.",
     enabled: true,
     id: "assistant.list",

@@ -76,6 +76,8 @@ export const GLOBAL_ASSISTANT_TOOL_IDS: ReadonlySet<string> = new Set([
   HOST_SSH_HOST_KEYS_TOOL,
   "mcp.surface",
   "assistant.list",
+  // Kept for every project, from the global Assistant's own session (#18415).
+  "assistant.keepPreference",
   GLOBAL_PEER_SEND_TOOL,
 ]);
 

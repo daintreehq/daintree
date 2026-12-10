@@ -493,6 +493,7 @@ describe("workspace-bound external sessions (#11789)", () => {
         "assistant.list": { args: {} },
         "assistant.start": { args: {} },
         "assistant.resume": { args: { slot: 1 } },
+        "assistant.keepPreference": { args: { text: "Leave the sidebar as it is." } },
         "agent.readQuota": { args: {} },
         "agent.resumeOwned": {
           args: { worktreeId: "wt-1", agentId: "claude", sessionId: "sess-1" },

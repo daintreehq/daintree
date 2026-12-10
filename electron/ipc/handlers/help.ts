@@ -806,6 +806,92 @@ export async function handleListKeptConversations(
 }
 
 /**
+ * The preferences the person's Assistants keep (#18415): every project's, and
+ * the project the asking view shows. Settings is where they are read, edited
+ * and removed.
+ */
+export async function handleListKeptPreferences(
+  ctx: import("../types.js").IpcContext,
+  projectId: string | null
+): Promise<import("../../../shared/types/assistantKeptPreferences.js").KeptPreferencesListing> {
+  const store = await import("../../services/AssistantKeptPreferences.js");
+  return readKeptPreferencesListing(store, keptPreferencesProject(ctx, projectId));
+}
+
+function keptPreferencesProject(
+  ctx: import("../types.js").IpcContext,
+  projectId: unknown
+): string | null {
+  if (typeof projectId !== "string" || !projectId || isGlobalAssistantId(projectId)) return null;
+  // Only the project the asking view shows: a stale view never reaches another's.
+  return ctx.projectId === projectId ? projectId : null;
+}
+
+async function readKeptPreferencesListing(
+  store: typeof import("../../services/AssistantKeptPreferences.js"),
+  projectId: string | null
+): Promise<import("../../../shared/types/assistantKeptPreferences.js").KeptPreferencesListing> {
+  const [global, project] = await Promise.all([
+    store.readKeptPreferences({ scope: "global", projectId: null }),
+    projectId === null
+      ? Promise.resolve(null)
+      : store.readKeptPreferences({ scope: "project", projectId }),
+  ]);
+  return { global, project };
+}
+
+/**
+ * The person edited or removed a kept preference in Settings (#18415). The
+ * store is the one source every session is provisioned from, so a removal
+ * here is what every later session sees.
+ */
+export async function handleEditKeptPreference(
+  ctx: import("../types.js").IpcContext,
+  scope: import("../../../shared/types/assistantKeptPreferences.js").KeptPreferenceScope,
+  projectId: string | null,
+  edit: import("../../../shared/types/assistantKeptPreferences.js").KeptPreferenceEdit
+): Promise<import("../../../shared/types/assistantKeptPreferences.js").KeptPreferenceEditResult> {
+  const invalid = {
+    status: "refused",
+    reason: "invalid",
+    message: "That change can't be made.",
+  } as const;
+  const project = keptPreferencesProject(ctx, projectId);
+  if (scope !== "global" && (scope !== "project" || project === null)) return invalid;
+  if (
+    typeof edit !== "object" ||
+    edit === null ||
+    typeof edit.id !== "string" ||
+    typeof edit.keptAt !== "number" ||
+    (edit.kind !== "delete" && (edit.kind !== "update" || typeof edit.text !== "string"))
+  ) {
+    return invalid;
+  }
+  const store = await import("../../services/AssistantKeptPreferences.js");
+  const bucket = { scope, projectId: scope === "global" ? null : project };
+  try {
+    if (edit.kind === "delete") await store.deleteKeptPreference(bucket, edit.id, edit.keptAt);
+    else await store.updateKeptPreference(bucket, edit.id, edit.text, Date.now(), edit.keptAt);
+  } catch (err) {
+    if (err instanceof store.KeptPreferenceError) {
+      return { status: "refused", reason: err.reason, message: err.message };
+    }
+    logger.warn(`Couldn't edit a kept preference: ${formatErrorMessage(err, "unknown error")}`);
+    return {
+      status: "refused",
+      reason: "error",
+      message: formatErrorMessage(err, "Couldn't save the change."),
+    };
+  }
+  // The change is made: a read that fails now must not report it as refused.
+  try {
+    return { status: "ok", listing: await readKeptPreferencesListing(store, project) };
+  } catch {
+    return { status: "ok", listing: null };
+  }
+}
+
+/**
  * The person let go of a stopped lane's kept conversation from the panel
  * (#18358): cleared as closing its tab would, only while the lane still keeps
  * the conversation the dialog showed them.
@@ -1093,6 +1179,12 @@ export const helpNamespace = defineIpcNamespace({
       handleForgetKeptConversation,
       { withContext: true }
     ),
+    listKeptPreferences: op(HELP_METHOD_CHANNELS.listKeptPreferences, handleListKeptPreferences, {
+      withContext: true,
+    }),
+    editKeptPreference: op(HELP_METHOD_CHANNELS.editKeptPreference, handleEditKeptPreference, {
+      withContext: true,
+    }),
     getKeepRunning: op(HELP_METHOD_CHANNELS.getKeepRunning, handleGetKeepRunning, {
       withContext: true,
     }),

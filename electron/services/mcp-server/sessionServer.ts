@@ -166,16 +166,19 @@ import {
   NotifyReplyLinesSchema,
 } from "../../../shared/types/terminalNotify.js";
 import { REPLY_WAIT_DEFAULT_SECONDS, WaitSecondsSchema } from "../../../shared/types/replyWait.js";
+import { KEPT_PREFERENCE_MAX_CHARS } from "../../../shared/types/assistantKeptPreferences.js";
 import type { ReplyWait } from "./replyWaiter.js";
 import {
   AGENT_READ_QUOTA_TOOL,
   ASSISTANT_CONTROL_TOOL_IDS,
+  ASSISTANT_KEEP_PREFERENCE_TOOL,
   ASSISTANT_LIST_TOOL,
   ASSISTANT_FORGET_TOOL,
   ASSISTANT_RESUME_TOOL,
   ASSISTANT_START_TOOL,
   ASSISTANT_TARGET_REFUSALS,
   AssistantForgetArgsSchema,
+  AssistantKeepPreferenceArgsSchema,
   AssistantResumeArgsSchema,
   AssistantStartArgsSchema,
   RunGenerationArgSchema,
@@ -342,6 +345,7 @@ export const VIEWLESS_MAIN_PROCESS_TOOLS: ReadonlySet<string> = new Set([
   ASSISTANT_LIST_TOOL,
   ASSISTANT_START_TOOL,
   ASSISTANT_RESUME_TOOL,
+  ASSISTANT_KEEP_PREFERENCE_TOOL,
   AGENT_READ_QUOTA_TOOL,
   // Reopens a session from the journal main holds (#16341), with or without a
   // view: recovering after a restart can't wait for a window to open.
@@ -3786,6 +3790,24 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
                 dispatchAuthorization = "skip-preference";
               }
               result = await assistantControl.forget(assistantCaller, parsed.data, kept);
+            } else if (actionId === ASSISTANT_KEEP_PREFERENCE_TOOL) {
+              const parsed = AssistantKeepPreferenceArgsSchema.safeParse(args ?? {});
+              if (!parsed.success) {
+                return refuseAssistant(
+                  "VALIDATION_ERROR",
+                  `A preference is 1 to ${KEPT_PREFERENCE_MAX_CHARS} characters of text. Nothing was kept.`
+                );
+              }
+              // Kept where this machine's own assistant reads it: another
+              // machine's assistant keeps its preferences on its own machine.
+              if (assistantCaller.kind !== "local") {
+                return refuseAssistant(
+                  "RESTRICTED",
+                  "Only this machine's own Assistants keep preferences here. Nothing was kept."
+                );
+              }
+              const { keepAssistantPreference } = await import("./assistantKeepPreference.js");
+              result = await keepAssistantPreference(assistantCaller.projectId, parsed.data.text);
             } else {
               const readQuota = deps.readCodexQuota;
               if (readQuota === undefined) {

@@ -5,6 +5,7 @@ import {
   CLAUDE_USAGE_WINDOWS,
   CODEX_QUOTA_UNAVAILABLE_REASONS,
 } from "./ipc/agentQuota.js";
+import { KEPT_PREFERENCE_MAX_CHARS } from "./assistantKeptPreferences.js";
 
 /**
  * One assistant addressing another (#13496): a help session here, or another
@@ -36,12 +37,21 @@ export const ASSISTANT_FORGET_TOOL = "assistant.forget";
  */
 export const AGENT_READ_QUOTA_TOOL = "agent.readQuota";
 
+/**
+ * Keeps a standing preference the person told their assistant to keep
+ * (#18415), for every later session of the caller's own assistant: its
+ * project's, or every project's for the global one. Only this machine's own
+ * assistants keep one; a relayed caller is refused.
+ */
+export const ASSISTANT_KEEP_PREFERENCE_TOOL = "assistant.keepPreference";
+
 /** Offered only to an assistant caller, at any in-app tier. */
 export const ASSISTANT_CONTROL_TOOL_IDS: ReadonlySet<string> = new Set([
   ASSISTANT_LIST_TOOL,
   ASSISTANT_START_TOOL,
   ASSISTANT_RESUME_TOOL,
   ASSISTANT_FORGET_TOOL,
+  ASSISTANT_KEEP_PREFERENCE_TOOL,
   AGENT_READ_QUOTA_TOOL,
 ]);
 
@@ -173,6 +183,22 @@ export const AssistantForgetResultSchema = z.object({
   capturedAt: z.number(),
 });
 export type AssistantForgetResult = z.infer<typeof AssistantForgetResultSchema>;
+
+export const AssistantKeepPreferenceArgsSchema = z.object({
+  text: z
+    .string()
+    .min(1)
+    .max(KEPT_PREFERENCE_MAX_CHARS)
+    .describe("One preference, in the user's words."),
+});
+export type AssistantKeepPreferenceArgs = z.infer<typeof AssistantKeepPreferenceArgsSchema>;
+
+export const AssistantKeepPreferenceResultSchema = z.object({
+  kept: z.string(),
+  scope: z.enum(["project", "global"]).describe("This project, or every project."),
+  alreadyKept: z.boolean(),
+});
+export type AssistantKeepPreferenceResult = z.infer<typeof AssistantKeepPreferenceResultSchema>;
 
 export const ASSISTANT_NOT_READY_REASONS = ["timed-out", "agent-error"] as const;
 

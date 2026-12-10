@@ -4,6 +4,8 @@ import {
   AgentReadQuotaResultSchema,
   AssistantForgetArgsSchema,
   AssistantForgetResultSchema,
+  AssistantKeepPreferenceArgsSchema,
+  AssistantKeepPreferenceResultSchema,
   AssistantListArgsSchema,
   AssistantListResultSchema,
   AssistantResumeArgsSchema,
@@ -125,6 +127,30 @@ export function registerAssistantControlActions(actions: ActionRegistry): void {
       openWorldHint: false,
     },
     run: mainProcessOnly("assistant.forget"),
+  }));
+
+  actions.set("assistant.keepPreference", () => ({
+    id: "assistant.keepPreference",
+    title: "Keep a preference",
+    description:
+      "When the user asks you to remember something, keep it for this Assistant's later sessions on any agent. Grants no permission. Say in your reply what you kept.",
+    category: "help",
+    kind: "command",
+    danger: "safe",
+    denyPluginDispatch: true,
+    scope: "renderer",
+    keywords: ["assistant", "remember", "preference", "memory", "keep"],
+    palette: { mode: "hidden" },
+    argsSchema: AssistantKeepPreferenceArgsSchema,
+    resultSchema: AssistantKeepPreferenceResultSchema,
+    mcpOutputSchema: true,
+    mcpAnnotations: {
+      readOnlyHint: false,
+      idempotentHint: true,
+      destructiveHint: false,
+      openWorldHint: false,
+    },
+    run: mainProcessOnly("assistant.keepPreference"),
   }));
 
   actions.set("agent.readQuota", () => ({
