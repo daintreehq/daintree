@@ -7,6 +7,11 @@ import type {
 } from "@shared/types/assistantKeptPreferences";
 import { KeptPreferencesSection } from "../KeptPreferencesSection";
 
+vi.mock("@/store/scratchStore", () => ({
+  useScratchStore: (select: (state: { currentScratch: null }) => unknown) =>
+    select({ currentScratch: null }),
+}));
+
 vi.mock("@/store/projectStore", () => ({
   useProjectStore: (select: (state: { currentProject: { id: string } }) => unknown) =>
     select({ currentProject: { id: "p1" } }),
@@ -62,6 +67,7 @@ describe("KeptPreferencesSection (#18415)", () => {
     expect(editKeptPreference).toHaveBeenCalledWith("project", "p1", {
       kind: "update",
       id: "p-1",
+      keptAt: 2,
       text: "Leave the sidebar alone.",
     });
   });
@@ -80,7 +86,45 @@ describe("KeptPreferencesSection (#18415)", () => {
     expect(editKeptPreference).toHaveBeenCalledWith("project", "p1", {
       kind: "delete",
       id: "p-1",
+      keptAt: 2,
     });
+  });
+
+  it("keeps the remove dialog open and says why when the removal is refused", async () => {
+    editKeptPreference.mockResolvedValueOnce({
+      status: "refused",
+      reason: "changed",
+      message: "That preference changed since it was shown. Check it again.",
+    });
+    render(<KeptPreferencesSection />);
+    await screen.findByText("Leave the sidebar as it is.");
+
+    fireEvent.click(screen.getAllByRole("button", { name: "Remove preference" })[1]!);
+    const dialog = await screen.findByRole("alertdialog");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Remove preference" }));
+
+    await within(dialog).findByText("That preference changed since it was shown. Check it again.");
+    // Read again, so the dialog's next answer is about what is kept now.
+    await waitFor(() => expect(listKeptPreferences).toHaveBeenCalledTimes(2));
+  });
+
+  it("drops a read that answers after a newer change", async () => {
+    let answerStale!: (listing: KeptPreferencesListing) => void;
+    render(<KeptPreferencesSection />);
+    await screen.findByText("Leave the sidebar as it is.");
+
+    listKeptPreferences.mockImplementationOnce(
+      () => new Promise<KeptPreferencesListing>((resolve) => (answerStale = resolve))
+    );
+    window.dispatchEvent(new Event("focus"));
+    fireEvent.click(screen.getAllByRole("button", { name: "Remove preference" })[1]!);
+    const dialog = await screen.findByRole("alertdialog");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Remove preference" }));
+    await waitFor(() => expect(screen.queryByText("Leave the sidebar as it is.")).toBeNull());
+
+    answerStale(LISTING);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(screen.queryByText("Leave the sidebar as it is.")).toBeNull();
   });
 
   it("says why an edit was refused", async () => {

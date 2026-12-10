@@ -499,13 +499,13 @@ export interface KeptPreferencesPrompt {
 /**
  * A kept preference sits inside a tag, so the tag may not appear in it: a
  * stray closing tag would end the kept text early and let the rest read as
- * Daintree's own words.
+ * Daintree's own words. Nor may it import a file: Claude Code expands an
+ * `@path` in CLAUDE.md, which would put that file's text in its place.
  */
 function neutralizeKeptPreference(content: string): string {
-  return neutralizeManagedMarkers(content).replace(
-    /<(\/?)(\s*)kept-preferences/gi,
-    "<$1$2kept\u200B-preferences"
-  );
+  return neutralizeManagedMarkers(content)
+    .replace(/<(\/?)(\s*)kept-preferences/gi, "<$1$2kept\u200B-preferences")
+    .replace(/@(?=\S)/g, "@\u200B");
 }
 
 // Nothing kept, nothing added: the tool's own description says it exists, and

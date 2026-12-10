@@ -212,6 +212,8 @@ export const GLOBAL_ALLOWED_TOOLS: ReadonlySet<string> = new Set([
  * guard test can tell a deliberate refusal from a tool nobody placed.
  */
 export const GLOBAL_WITHHELD_TOOLS: ReadonlySet<string> = new Set([
+  // A host's Assistants keep their own preferences there (#18415).
+  "assistant.keepPreference",
   "canopy.openWindow",
   "project.runCommand",
   "project.runCheck",

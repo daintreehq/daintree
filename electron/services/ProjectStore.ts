@@ -1229,6 +1229,14 @@ export class ProjectStore {
     } catch (error) {
       logError(`Failed to forget the kept assistant lanes of ${projectId}`, error);
     }
+    // Its Assistant's kept preferences go too (#18415): the same folder added
+    // back gets the same id, and must not inherit what the old one was told.
+    try {
+      const { removeProjectKeptPreferences } = await import("./AssistantKeptPreferences.js");
+      await removeProjectKeptPreferences(projectId);
+    } catch (error) {
+      logError(`Failed to remove the kept assistant preferences of ${projectId}`, error);
+    }
     // Those runs, open ones included, will never end now.
     if (runsRemoved > 0) {
       events.emit("scheduled-runs:deleted", { projectId, scheduleId: null, timestamp: Date.now() });

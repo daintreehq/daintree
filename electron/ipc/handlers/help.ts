@@ -862,6 +862,7 @@ export async function handleEditKeptPreference(
     typeof edit !== "object" ||
     edit === null ||
     typeof edit.id !== "string" ||
+    typeof edit.keptAt !== "number" ||
     (edit.kind !== "delete" && (edit.kind !== "update" || typeof edit.text !== "string"))
   ) {
     return invalid;
@@ -869,19 +870,24 @@ export async function handleEditKeptPreference(
   const store = await import("../../services/AssistantKeptPreferences.js");
   const bucket = { scope, projectId: scope === "global" ? null : project };
   try {
-    if (edit.kind === "delete") await store.deleteKeptPreference(bucket, edit.id);
-    else await store.updateKeptPreference(bucket, edit.id, edit.text);
-    return { status: "ok", listing: await readKeptPreferencesListing(store, project) };
+    if (edit.kind === "delete") await store.deleteKeptPreference(bucket, edit.id, edit.keptAt);
+    else await store.updateKeptPreference(bucket, edit.id, edit.text, Date.now(), edit.keptAt);
   } catch (err) {
     if (err instanceof store.KeptPreferenceError) {
       return { status: "refused", reason: err.reason, message: err.message };
     }
-    logger.warn("Couldn't edit a kept preference", err);
+    logger.warn(`Couldn't edit a kept preference: ${formatErrorMessage(err, "unknown error")}`);
     return {
       status: "refused",
       reason: "error",
       message: formatErrorMessage(err, "Couldn't save the change."),
     };
+  }
+  // The change is made: a read that fails now must not report it as refused.
+  try {
+    return { status: "ok", listing: await readKeptPreferencesListing(store, project) };
+  } catch {
+    return { status: "ok", listing: null };
   }
 }
 

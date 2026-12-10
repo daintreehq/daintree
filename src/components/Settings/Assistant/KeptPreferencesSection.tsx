@@ -1,9 +1,10 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Pencil, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 import { Textarea } from "@/components/ui/textarea";
 import { useProjectStore } from "@/store/projectStore";
+import { useScratchStore } from "@/store/scratchStore";
 import { formatErrorMessage } from "@shared/utils/errorMessage";
 import {
   KEPT_PREFERENCE_MAX_CHARS,
@@ -35,22 +36,39 @@ interface PendingDelete {
  * provisioned from, so what is removed here no later session brings back.
  */
 export function KeptPreferencesSection() {
-  const projectId = useProjectStore((s) => s.currentProject?.id ?? null);
+  const currentProjectId = useProjectStore((s) => s.currentProject?.id ?? null);
+  const scratchId = useScratchStore((s) => s.currentScratch?.id ?? null);
+  // A scratch workspace's Assistant keeps under its scratch id, as its identity does.
+  const projectId = currentProjectId ?? scratchId;
   const [listing, setListing] = useState<KeptPreferencesListing | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [editError, setEditError] = useState<string | null>(null);
-  const [editing, setEditing] = useState<{ id: string; text: string } | null>(null);
+  const [editing, setEditing] = useState<{ entry: KeptPreference; text: string } | null>(null);
   const [pendingDelete, setPendingDelete] = useState<PendingDelete | null>(null);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  // Every read and change takes a number; an answer older than the newest one
+  // shown is dropped, so a slow read never brings back a row just removed.
+  const sequence = useRef(0);
+  const shown = useRef(0);
+
+  const show = (ticket: number, next: KeptPreferencesListing) => {
+    if (ticket < shown.current) return;
+    shown.current = ticket;
+    setListing(next);
+  };
 
   const load = useCallback(async () => {
     const help = window.electron?.help;
     if (!help?.listKeptPreferences) return;
+    const ticket = ++sequence.current;
     try {
-      setListing(await help.listKeptPreferences(projectId));
+      show(ticket, await help.listKeptPreferences(projectId));
       setLoadError(null);
     } catch (err) {
-      setLoadError(formatErrorMessage(err, "Couldn't read the kept preferences"));
+      if (ticket >= shown.current) {
+        setLoadError(formatErrorMessage(err, "Couldn't read the kept preferences"));
+      }
     }
   }, [projectId]);
 
@@ -62,21 +80,24 @@ export function KeptPreferencesSection() {
     return () => window.removeEventListener("focus", onFocus);
   }, [load]);
 
-  const apply = async (scope: KeptPreferenceScope, edit: KeptPreferenceEdit): Promise<boolean> => {
+  /** Null when the change was made; otherwise why it wasn't. */
+  const apply = async (
+    scope: KeptPreferenceScope,
+    edit: KeptPreferenceEdit
+  ): Promise<string | null> => {
     setBusy(true);
+    const ticket = ++sequence.current;
     try {
       const result = await window.electron.help.editKeptPreference(scope, projectId, edit);
       if (result.status === "ok") {
-        setListing(result.listing);
-        setEditError(null);
-        return true;
+        if (result.listing) show(ticket, result.listing);
+        else void load();
+        return null;
       }
-      setEditError(result.message);
-      if (result.reason === "missing") void load();
-      return false;
+      if (result.reason === "missing" || result.reason === "changed") void load();
+      return result.message;
     } catch (err) {
-      setEditError(formatErrorMessage(err, "Couldn't save the change"));
-      return false;
+      return formatErrorMessage(err, "Couldn't save the change");
     } finally {
       setBusy(false);
     }
@@ -84,16 +105,28 @@ export function KeptPreferencesSection() {
 
   const saveEdit = async (scope: KeptPreferenceScope) => {
     if (!editing) return;
-    if (await apply(scope, { kind: "update", id: editing.id, text: editing.text })) {
-      setEditing(null);
-    }
+    const { entry, text } = editing;
+    const failure = await apply(scope, {
+      kind: "update",
+      id: entry.id,
+      keptAt: entry.keptAt,
+      text,
+    });
+    setEditError(failure);
+    if (failure === null) setEditing(null);
   };
 
   const confirmDelete = async () => {
     if (!pendingDelete) return;
-    if (await apply(pendingDelete.scope, { kind: "delete", id: pendingDelete.entry.id })) {
-      setPendingDelete(null);
-    }
+    const { scope, entry } = pendingDelete;
+    const failure = await apply(scope, { kind: "delete", id: entry.id, keptAt: entry.keptAt });
+    setDeleteError(failure);
+    if (failure === null) setPendingDelete(null);
+  };
+
+  const closeDelete = () => {
+    setPendingDelete(null);
+    setDeleteError(null);
   };
 
   const renderGroup = (scope: KeptPreferenceScope, label: string, entries: KeptPreference[]) => (
@@ -101,19 +134,19 @@ export function KeptPreferencesSection() {
       {entries.length === 0 ? (
         <SettingsEmptyRow>
           {scope === "global"
-            ? "Ask any Assistant to remember something for every project"
+            ? "Ask the global Assistant to remember something for every project"
             : "Ask this project's Assistant to remember something"}
         </SettingsEmptyRow>
       ) : (
         entries.map((entry) =>
-          editing?.id === entry.id ? (
+          editing?.entry.id === entry.id ? (
             <div key={entry.id} className={cn("space-y-2", settingsRowFrameClass(0))}>
               <Textarea
                 aria-label="Preference"
                 value={editing.text}
                 maxLength={KEPT_PREFERENCE_MAX_CHARS}
                 rows={2}
-                onChange={(event) => setEditing({ id: entry.id, text: event.target.value })}
+                onChange={(event) => setEditing({ entry, text: event.target.value })}
               />
               <div className="flex justify-end gap-2">
                 <Button variant="outline" size="sm" onClick={() => setEditing(null)}>
@@ -139,7 +172,7 @@ export function KeptPreferencesSection() {
                 size="icon-sm"
                 aria-label="Edit preference"
                 disabled={busy}
-                onClick={() => setEditing({ id: entry.id, text: entry.text })}
+                onClick={() => setEditing({ entry, text: entry.text })}
               >
                 <Pencil />
               </Button>
@@ -175,7 +208,7 @@ export function KeptPreferencesSection() {
       )}
       <ConfirmDialog
         isOpen={pendingDelete !== null}
-        onClose={() => setPendingDelete(null)}
+        onClose={closeDelete}
         title={
           pendingDelete ? `Remove “${shorten(pendingDelete.entry.text)}”?` : "Remove preference?"
         }
@@ -190,7 +223,9 @@ export function KeptPreferencesSection() {
         isConfirmLoading={busy}
         variant="destructive"
         zIndex="nested"
-      />
+      >
+        {deleteError && <TabError>{deleteError}</TabError>}
+      </ConfirmDialog>
     </SettingsSection>
   );
 }

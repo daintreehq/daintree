@@ -17,11 +17,13 @@ import {
   keepPreference,
   normalizeKeptPreferenceText,
   readKeptPreferences,
+  removeProjectKeptPreferences,
   setKeptPreferencesRootForTests,
   updateKeptPreference,
 } from "../AssistantKeptPreferences.js";
 import {
   KEPT_PREFERENCE_MAX_CHARS,
+  KEPT_PREFERENCES_MAX_COUNT,
   KEPT_PREFERENCES_MAX_TOTAL_CHARS,
 } from "../../../shared/types/assistantKeptPreferences.js";
 
@@ -114,6 +116,49 @@ describe("AssistantKeptPreferences (#18415)", () => {
     }
     await expect(keepPreference(project, "One more.")).rejects.toMatchObject({ reason: "full" });
     expect(await readKeptPreferences(project)).toHaveLength(fits);
+  });
+
+  it("caps how many are kept, so a keep that succeeds always reads back", async () => {
+    for (let index = 0; index < KEPT_PREFERENCES_MAX_COUNT; index += 1) {
+      await keepPreference(global, `漢${index}`);
+    }
+    await expect(keepPreference(global, "漢")).rejects.toMatchObject({ reason: "full" });
+    expect(await readKeptPreferences(global)).toHaveLength(KEPT_PREFERENCES_MAX_COUNT);
+  });
+
+  it("refuses an edit or removal of a preference changed since it was shown", async () => {
+    const { entry } = await keepPreference(project, "Leave the sidebar alone.", 10);
+    await updateKeptPreference(project, entry.id, "Leave the sidebar as it is.", 10, 10);
+    // The second edit still holds the stamp the first one replaced.
+    await expect(
+      updateKeptPreference(project, entry.id, "Move the sidebar.", 11, 10)
+    ).rejects.toMatchObject({ reason: "changed" });
+    await expect(deleteKeptPreference(project, entry.id, 10)).rejects.toMatchObject({
+      reason: "changed",
+    });
+    const [current] = await readKeptPreferences(project);
+    expect(current?.text).toBe("Leave the sidebar as it is.");
+    await deleteKeptPreference(project, entry.id, current!.keptAt);
+    expect(await readKeptPreferences(project)).toEqual([]);
+  });
+
+  it("removes a removed project's preferences and no other's", async () => {
+    await keepPreference(project, "Leave the sidebar as it is.");
+    await keepPreference(global, "Answer in British English.");
+    await removeProjectKeptPreferences(project.projectId);
+    expect(await readKeptPreferences(project)).toEqual([]);
+    expect(await readKeptPreferences(global)).toHaveLength(1);
+  });
+
+  it("refuses a bucket file that links out of the store", async () => {
+    const outside = path.join(os.tmpdir(), `kept-outside-${process.pid}.json`);
+    await fs.writeFile(outside, JSON.stringify({ version: 1, entries: [] }));
+    try {
+      await fs.symlink(outside, path.join(root, "global.json"));
+      await expect(readKeptPreferences(global)).rejects.toThrow(/outside/);
+    } finally {
+      await fs.rm(outside, { force: true });
+    }
   });
 
   it("refuses a project id that isn't a safe file name", async () => {

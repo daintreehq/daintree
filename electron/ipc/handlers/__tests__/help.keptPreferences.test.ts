@@ -49,6 +49,7 @@ describe("kept preferences over IPC (#18415)", () => {
     const edited = await handleEditKeptPreference(viewOf("p1"), "project", "p1", {
       kind: "update",
       id: entry.id,
+      keptAt: entry.keptAt,
       text: "Leave the sidebar as it is.",
     });
     expect(edited.status).toBe("ok");
@@ -57,9 +58,19 @@ describe("kept preferences over IPC (#18415)", () => {
       "Leave the sidebar as it is.",
     ]);
 
+    const [edited1] = await store.readKeptPreferences(P1);
+    // The stamp the view showed before the edit no longer matches.
+    await expect(
+      handleEditKeptPreference(viewOf("p1"), "project", "p1", {
+        kind: "delete",
+        id: entry.id,
+        keptAt: entry.keptAt,
+      })
+    ).resolves.toMatchObject({ status: "refused", reason: "changed" });
     const removed = await handleEditKeptPreference(viewOf("p1"), "project", "p1", {
       kind: "delete",
       id: entry.id,
+      keptAt: edited1!.keptAt,
     });
     expect(removed).toMatchObject({ status: "ok", listing: { project: [] } });
     expect(await store.readKeptPreferences(P1)).toEqual([]);
@@ -67,6 +78,7 @@ describe("kept preferences over IPC (#18415)", () => {
     const again = await handleEditKeptPreference(viewOf("p1"), "project", "p1", {
       kind: "delete",
       id: entry.id,
+      keptAt: edited1!.keptAt,
     });
     expect(again).toMatchObject({ status: "refused", reason: "missing" });
   });
@@ -75,10 +87,11 @@ describe("kept preferences over IPC (#18415)", () => {
     const { entry } = await store.keepPreference(P1, "Leave the sidebar as it is.");
 
     for (const [view, scope, projectId, edit] of [
-      [viewOf("p2"), "project", "p1", { kind: "delete", id: entry.id }],
-      [viewOf("p1"), "project", null, { kind: "delete", id: entry.id }],
-      [viewOf("p1"), "elsewhere", "p1", { kind: "delete", id: entry.id }],
-      [viewOf("p1"), "project", "p1", { kind: "update", id: entry.id }],
+      [viewOf("p2"), "project", "p1", { kind: "delete", id: entry.id, keptAt: entry.keptAt }],
+      [viewOf("p1"), "project", null, { kind: "delete", id: entry.id, keptAt: entry.keptAt }],
+      [viewOf("p1"), "elsewhere", "p1", { kind: "delete", id: entry.id, keptAt: entry.keptAt }],
+      [viewOf("p1"), "project", "p1", { kind: "update", id: entry.id, keptAt: entry.keptAt }],
+      [viewOf("p1"), "project", "p1", { kind: "delete", id: entry.id }],
       [viewOf("p1"), "project", "p1", null],
     ] as const) {
       await expect(
@@ -88,11 +101,22 @@ describe("kept preferences over IPC (#18415)", () => {
     expect(await store.readKeptPreferences(P1)).toHaveLength(1);
   });
 
+  it("edits every project's preferences from a view with no project", async () => {
+    const { entry } = await store.keepPreference(GLOBAL, "Answer in British English.");
+    const result = await handleEditKeptPreference(viewOf(null), "global", null, {
+      kind: "delete",
+      id: entry.id,
+      keptAt: entry.keptAt,
+    });
+    expect(result).toMatchObject({ status: "ok", listing: { global: [], project: null } });
+  });
+
   it("refuses an empty edit and keeps the preference as it was", async () => {
     const { entry } = await store.keepPreference(GLOBAL, "Answer in British English.");
     const refused = await handleEditKeptPreference(viewOf(null), "global", null, {
       kind: "update",
       id: entry.id,
+      keptAt: entry.keptAt,
       text: "   ",
     });
     expect(refused).toMatchObject({ status: "refused", reason: "invalid" });

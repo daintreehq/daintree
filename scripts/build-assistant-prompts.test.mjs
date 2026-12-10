@@ -600,9 +600,10 @@ describe("global assistant prompts (#14546)", () => {
     expect(Buffer.byteLength(body, "utf8")).toBeLessThanOrEqual(15_300);
   });
 
-  it.each(GLOBAL)("%s carries the routing guidance and its eleven tools", (_name, body) => {
+  it.each(GLOBAL)("%s carries the routing guidance and its twelve tools", (_name, body) => {
     for (const tool of [
       "assistant.list",
+      "assistant.keepPreference",
       "terminal.sendCommand",
       "host.list",
       "host.call",

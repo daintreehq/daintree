@@ -240,7 +240,12 @@ export function callerGatedMinimumTier(id: string): "core" | null {
 }
 
 /** This machine's own assistant-panel tools, which mean nothing to another machine's assistant. */
-const RELAY_WITHHELD_TOOL_IDS: ReadonlySet<string> = new Set(["help.displayImage"]);
+const RELAY_WITHHELD_TOOL_IDS: ReadonlySet<string> = new Set([
+  "help.displayImage",
+  // Kept where this machine's own assistant reads them (#18415): another
+  // machine's assistant keeps its preferences on its own machine.
+  "assistant.keepPreference",
+]);
 
 /**
  * What a session another machine's assistant reaches through its Shell

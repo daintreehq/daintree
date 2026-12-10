@@ -379,9 +379,10 @@ export const CHANNEL_LEASE_POLICY = {
   "help:list-kept-conversations": "free",
   "help:forget-kept-conversation": "driver",
   "help:kept-conversation-forgotten": "free",
-  // The person's own preferences, not project state: like a bookmark.
   "help:list-kept-preferences": "free",
-  "help:edit-kept-preference": "free",
+  // A project's change what its Assistant reads at launch (#18415); the
+  // global scope names no project and is host-wide, like `agent-settings:set`.
+  "help:edit-kept-preference": "driver",
   "help:get-keep-running": "free",
   "help:set-keep-running": "driver",
   "help:get-folder-path": "free",
@@ -1031,6 +1032,7 @@ export const CHANNEL_LEASE_TARGETS = {
   "help:adopt-detached-session": PROJECT_ARG,
   "help:discard-conversation": PROJECT_ARG,
   "help:forget-kept-conversation": PROJECT_ARG,
+  "help:edit-kept-preference": [{ from: "project", at: [1], optional: true }],
   "help:set-keep-running": PROJECT_ARG,
   "help:provision-session": [
     { from: "project", at: [0, "projectId"] },

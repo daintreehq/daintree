@@ -478,6 +478,18 @@ const AUDIT_RESULT_PROJECTIONS: ReadonlyMap<string, (result: unknown) => unknown
   ["host.status", projectHostStatus],
   ["plugin.capturePanel", projectPanelCapture],
   ["project.runCommand", projectCommandRun],
+  // Which scope, never the words (#18415): the person can remove a preference
+  // in Settings, and the audit must not keep what they removed.
+  [
+    "assistant.keepPreference",
+    (result) => {
+      const record = asRecord(result);
+      return {
+        scope: record?.scope === "global" || record?.scope === "project" ? record.scope : null,
+        alreadyKept: record?.alreadyKept === true,
+      };
+    },
+  ],
 ]);
 
 /** The value to summarize for `toolId`'s audit record: its projection when it has one, else the result as is. */
@@ -495,6 +507,14 @@ const AUDIT_ARGS_PROJECTIONS: ReadonlyMap<string, (args: unknown) => unknown> = 
   string,
   (args: unknown) => unknown
 >([
+  [
+    "assistant.keepPreference",
+    // Its length, never the preference (#18415).
+    (args) => {
+      const record = asRecord(args);
+      return { chars: typeof record?.text === "string" ? record.text.length : null };
+    },
+  ],
   [
     "host.watch",
     // What was watched for and for how long, never the note.

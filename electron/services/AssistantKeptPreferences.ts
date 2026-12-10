@@ -23,6 +23,7 @@ import { resilientAtomicWriteFile } from "../utils/fs.js";
 import { readBoundedFile } from "./AssistantUserConfig.js";
 import {
   KEPT_PREFERENCE_MAX_CHARS,
+  KEPT_PREFERENCES_MAX_COUNT,
   KEPT_PREFERENCES_MAX_TOTAL_CHARS,
   type KeptPreference,
   type KeptPreferenceScope,
@@ -42,7 +43,7 @@ export interface KeptPreferenceBucket {
 
 export class KeptPreferenceError extends Error {
   constructor(
-    readonly reason: "missing" | "invalid" | "full",
+    readonly reason: "missing" | "changed" | "invalid" | "full",
     message: string
   ) {
     super(message);
@@ -118,7 +119,15 @@ function isEntry(value: unknown): value is KeptPreference {
  */
 export async function readKeptPreferences(bucket: KeptPreferenceBucket): Promise<KeptPreference[]> {
   const file = bucketPath(bucket);
-  const raw = await readBoundedFile(file, MAX_FILE_BYTES);
+  // Only a file inside the store: a link out of it would feed the prompt from elsewhere.
+  const root = storeRoot();
+  const raw = await fs
+    .access(root)
+    .then(() => readBoundedFile(file, MAX_FILE_BYTES, root))
+    .catch((err: unknown) => {
+      if ((err as NodeJS.ErrnoException)?.code === "ENOENT") return null;
+      throw err;
+    });
   if (raw === null) return [];
   let parsed: unknown;
   try {
@@ -139,15 +148,14 @@ export async function readKeptPreferences(bucket: KeptPreferenceBucket): Promise
   return data.entries.map((entry) => ({ id: entry.id, text: entry.text, keptAt: entry.keptAt }));
 }
 
+function serialize(entries: KeptPreference[]): string {
+  return JSON.stringify({ version: SCHEMA_VERSION, entries }, null, 2) + "\n";
+}
+
 async function writeBucket(bucket: KeptPreferenceBucket, entries: KeptPreference[]): Promise<void> {
   const file = bucketPath(bucket);
   await fs.mkdir(path.dirname(file), { recursive: true, mode: 0o700 });
-  await resilientAtomicWriteFile(
-    file,
-    JSON.stringify({ version: SCHEMA_VERSION, entries }, null, 2) + "\n",
-    "utf-8",
-    { mode: 0o600 }
-  );
+  await resilientAtomicWriteFile(file, serialize(entries), "utf-8", { mode: 0o600 });
 }
 
 // One read-modify-write at a time per bucket, so two sessions keeping at once,
@@ -177,10 +185,16 @@ async function withBucket<T>(
 
 function assertFits(entries: KeptPreference[]): void {
   const total = entries.reduce((sum, entry) => sum + entry.text.length, 0);
-  if (total > KEPT_PREFERENCES_MAX_TOTAL_CHARS) {
+  // The count and the file's own size are capped too, so a keep that succeeds
+  // never leaves a file the next read refuses.
+  if (
+    total > KEPT_PREFERENCES_MAX_TOTAL_CHARS ||
+    entries.length > KEPT_PREFERENCES_MAX_COUNT ||
+    Buffer.byteLength(serialize(entries), "utf8") > MAX_FILE_BYTES
+  ) {
     throw new KeptPreferenceError(
       "full",
-      `These preferences would pass the ${KEPT_PREFERENCES_MAX_TOTAL_CHARS}-character limit. Remove or shorten some in Settings > Daintree Assistant first.`
+      `These preferences would pass the limit of ${KEPT_PREFERENCES_MAX_COUNT} preferences or ${KEPT_PREFERENCES_MAX_TOTAL_CHARS} characters. Remove or shorten some in Settings > Daintree Assistant first.`
     );
   }
 }
@@ -192,7 +206,7 @@ export async function keepPreference(
   now: number = Date.now()
 ): Promise<{ entry: KeptPreference; created: boolean }> {
   const text = validText(rawText);
-  return withBucket(bucket, async (entries) => {
+  return withBucket<{ entry: KeptPreference; created: boolean }>(bucket, async (entries) => {
     const existing = entries.find((entry) => entry.text === text);
     if (existing) return { entries: null, result: { entry: existing, created: false } };
     const entry: KeptPreference = { id: randomUUID(), text, keptAt: now };
@@ -202,21 +216,40 @@ export async function keepPreference(
   });
 }
 
+function findExpected(
+  entries: KeptPreference[],
+  id: string,
+  expectedKeptAt: number | undefined
+): number {
+  const index = entries.findIndex((entry) => entry.id === id);
+  if (index === -1) {
+    throw new KeptPreferenceError("missing", "That preference is no longer kept.");
+  }
+  // Changed since the person read it, here or in another window: they never
+  // saw what they would overwrite or remove.
+  if (expectedKeptAt !== undefined && entries[index]!.keptAt !== expectedKeptAt) {
+    throw new KeptPreferenceError(
+      "changed",
+      "That preference changed since it was shown. Check it again."
+    );
+  }
+  return index;
+}
+
 /** Replaces one preference's text, as the person edited it. */
 export async function updateKeptPreference(
   bucket: KeptPreferenceBucket,
   id: string,
   rawText: unknown,
-  now: number = Date.now()
+  now: number = Date.now(),
+  expectedKeptAt?: number
 ): Promise<KeptPreference[]> {
   const text = validText(rawText);
   return withBucket(bucket, async (entries) => {
-    const index = entries.findIndex((entry) => entry.id === id);
-    if (index === -1) {
-      throw new KeptPreferenceError("missing", "That preference is no longer kept.");
-    }
+    const index = findExpected(entries, id, expectedKeptAt);
     const next = entries.slice();
-    next[index] = { id, text, keptAt: now };
+    // Strictly newer, so a view still holding the old stamp is refused.
+    next[index] = { id, text, keptAt: Math.max(now, entries[index]!.keptAt + 1) };
     assertFits(next);
     return { entries: next, result: next };
   });
@@ -225,13 +258,21 @@ export async function updateKeptPreference(
 /** Removes one preference for good. */
 export async function deleteKeptPreference(
   bucket: KeptPreferenceBucket,
-  id: string
+  id: string,
+  expectedKeptAt?: number
 ): Promise<KeptPreference[]> {
   return withBucket(bucket, async (entries) => {
-    const next = entries.filter((entry) => entry.id !== id);
-    if (next.length === entries.length) {
-      throw new KeptPreferenceError("missing", "That preference is no longer kept.");
-    }
+    const index = findExpected(entries, id, expectedKeptAt);
+    const next = entries.filter((_, at) => at !== index);
     return { entries: next, result: next };
+  });
+}
+
+/** A removed project's preferences go with it, so a project added back later starts with none. */
+export async function removeProjectKeptPreferences(projectId: string): Promise<void> {
+  const bucket = { scope: "project" as const, projectId };
+  await withBucket(bucket, async () => {
+    await fs.rm(bucketPath(bucket), { force: true });
+    return { entries: null, result: undefined };
   });
 }
