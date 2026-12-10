@@ -364,9 +364,21 @@ export function ScratchSection({
   }, [isCreating, onCreatingChange]);
 
   const toggleCollapsed = () => {
-    // The fold takes the field, and focus with it; the next frame, once it is
-    // gone, hands focus to the palette's input the way Enter and Escape do.
-    if (!collapsed && editor !== null && onReturnFocus) requestAnimationFrame(onReturnFocus);
+    // A fold takes an open field, and focus with it when the field held it.
+    // The next frame, once it is gone, hands focus to the palette's input the
+    // way Enter and Escape do, unless something else has taken it since.
+    const active = document.activeElement;
+    if (
+      !collapsed &&
+      onReturnFocus &&
+      active instanceof HTMLElement &&
+      active.hasAttribute("data-scratch-name-input")
+    ) {
+      requestAnimationFrame(() => {
+        const now = document.activeElement;
+        if (now === null || now === document.body) onReturnFocus();
+      });
+    }
     if (onToggleCollapsed) onToggleCollapsed(!collapsed);
     else setBandCollapsed(PROJECT_SWITCHER_SCRATCH_BAND_KEY, !collapsed);
   };

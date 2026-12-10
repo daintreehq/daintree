@@ -744,6 +744,25 @@ describe("opening the create field keeps the list where it was (#18420)", () => 
     expect(paletteInput().getAttribute("aria-activedescendant")).toBe("band-option-scratch");
   });
 
+  it("leaves focus where the user moved it when a fold closes the field", async () => {
+    renderLongList();
+    fireEvent.click(screen.getByTestId("scratch-create-button"));
+    // The draft survives the blur; focus is on another control entirely.
+    const elsewhere = document.createElement("button");
+    document.body.appendChild(elsewhere);
+    try {
+      elsewhere.focus();
+
+      fireEvent.click(screen.getByTestId("scratch-band-toggle"));
+      await act(() => new Promise<void>((resolve) => requestAnimationFrame(() => resolve())));
+
+      expect(screen.queryByTestId("scratch-create-input")).toBeNull();
+      expect(document.activeElement).toBe(elsewhere);
+    } finally {
+      elsewhere.remove();
+    }
+  });
+
   it("closes the field on a fold, so unfolding an empty band doesn't jump the list", async () => {
     renderPalette({
       results: Array.from({ length: 12 }, (_, index) => makeProject(index)),
