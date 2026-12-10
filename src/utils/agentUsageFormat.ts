@@ -30,6 +30,11 @@ export interface AgentUsageLine {
   attention: boolean;
   /** A Codex reading that missed its read; already spoken in `text` and `row`. */
   stale: boolean;
+  /**
+   * What the row names before its figure, cut short on its own so the figure
+   * and reset always show: an Antigravity model group's name.
+   */
+  label?: string;
 }
 
 /** A readout of Codex or Claude Code: one window per reading. */
@@ -151,10 +156,11 @@ export function describeAgentUsage(
 
 /** What Settings and the sidebar say when agy gave no quota (#18414). */
 export const ANTIGRAVITY_UNAVAILABLE_COPY: Record<AntigravityQuotaUnavailableReason, string> = {
-  "cli-missing": "Antigravity CLI isn't installed, so there's no quota to read",
+  "cli-missing":
+    "Daintree couldn't find an Antigravity CLI it can run, so there's no quota to read",
   timeout: "Antigravity didn't answer in time. Daintree will ask again shortly.",
   "read-failed":
-    "Antigravity didn't return a quota. It only reports one when signed in with a Google account, not an API key.",
+    "Antigravity didn't return a quota. It has none to report when signed out or signed in with an API key.",
   "unsupported-response": "Antigravity answered in a format Daintree doesn't read yet",
   "no-groups": "Antigravity didn't report any model groups for this account",
 };
@@ -214,7 +220,7 @@ export function describeAntigravityUsage(
     ];
   }
   const shown = antigravityWindowsShown(reading, now);
-  return reading.quota.groups.flatMap((group) => {
+  return reading.quota.groups.flatMap((group, index) => {
     const windows = shown.filter((entry) => entry.group === group).map(({ window }) => window);
     if (windows.length === 0) return [];
     const tightest = tightestWindow(windows);
@@ -225,9 +231,11 @@ export function describeAntigravityUsage(
       .join(" · ");
     return [
       {
-        key: `group:${group.name}`,
+        // Index-qualified: nothing stops two groups reporting the same name.
+        key: `group:${index}:${group.name}`,
         text: stale ? `Stale · ${text}` : text,
-        row: [group.name, figureText, stale ? "stale" : undefined, reset]
+        label: group.name,
+        row: [figureText, stale ? "stale" : undefined, reset]
           .filter((part): part is string => Boolean(part))
           .join(" · "),
         detail: [

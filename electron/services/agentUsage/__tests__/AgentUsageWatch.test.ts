@@ -805,9 +805,15 @@ describe("Antigravity usage (#18414)", () => {
     antigravity: true,
   };
 
-  it("counts a pane running Antigravity however it started, and never an exited or trashed one", () => {
-    expect(liveAgentOf({ launchAgentId: "antigravity" })).toBe("antigravity");
+  it("counts a pane seen running Antigravity however it started, and never a launch alone or an exited or trashed one", () => {
+    expect(liveAgentOf({ launchAgentId: "antigravity" })).toBeNull();
+    expect(liveAgentOf({ launchAgentId: "antigravity", detectedAgentId: "antigravity" })).toBe(
+      "antigravity"
+    );
     expect(liveAgentOf({ detectedAgentId: "antigravity" })).toBe("antigravity");
+    expect(liveAgentOf({ detectedAgentId: "antigravity", agentIncarnation: 2 })).toBe(
+      "antigravity"
+    );
     expect(liveAgentOf({ launchAgentId: "codex", detectedAgentId: "antigravity" })).toBe(
       "antigravity"
     );
@@ -815,7 +821,15 @@ describe("Antigravity usage (#18414)", () => {
     expect(liveAgentOf({ detectedAgentId: "antigravity", isTrashed: true })).toBeNull();
     expect(liveAgentOf({ detectedAgentId: "antigravity", hasPty: false })).toBeNull();
     expect(liveAgentOf({ launchAgentId: "antigravity", everDetectedAgent: true })).toBeNull();
-    expect(liveAgentFolders([{ detectedAgentId: "antigravity" }], true).antigravity).toBe(true);
+    expect(
+      liveAgentFolders(
+        [
+          { launchAgentId: "codex", detectedAgentId: "codex", codexHome: "/a" },
+          { detectedAgentId: "antigravity" },
+        ],
+        true
+      )
+    ).toEqual({ complete: true, codexHomes: ["/a"], claudeConfigDirs: [], antigravity: true });
     expect(liveAgentFolders([{ launchAgentId: "codex" }], true).antigravity).toBe(false);
   });
 
@@ -875,6 +889,7 @@ describe("Antigravity usage (#18414)", () => {
     h.live.current = running;
     h.watch.acquire();
     await settle();
+    expect(h.watch.latest()).toMatchObject([{ agentId: "antigravity", quota: { status: "ok" } }]);
     h.antigravity.current = { status: "unavailable", reason: "timeout" };
     await vi.advanceTimersByTimeAsync(CADENCE);
     expect(h.watch.latest()).toMatchObject([
@@ -888,6 +903,7 @@ describe("Antigravity usage (#18414)", () => {
     h.live.current = running;
     h.watch.acquire();
     await settle();
+    expect(h.watch.latest()).toHaveLength(1);
     h.live.current = { ...running, antigravity: false };
     await vi.advanceTimersByTimeAsync(TICK);
     expect(h.watch.latest()).toEqual([]);
@@ -908,12 +924,77 @@ describe("Antigravity usage (#18414)", () => {
     await settle();
     const [[stillWanted]] = h.readAntigravity.mock.calls;
     release();
-    expect(stillWanted!()).toBe(false);
+    expect(await stillWanted!()).toBe(false);
     answer(null);
     await settle();
     expect(listener).not.toHaveBeenCalled();
     h.watch.acquire();
     await settle();
+    expect(h.readAntigravity).toHaveBeenCalledTimes(2);
+    expect(h.watch.latest()).toHaveLength(1);
+    h.watch.dispose();
+  });
+
+  it("starts no agy once the last Antigravity agent has gone by the time it would spawn", async () => {
+    const h = harness();
+    h.live.current = running;
+    let wanted: boolean | undefined;
+    h.readAntigravity.mockImplementationOnce(async (stillWanted) => {
+      h.live.current = { ...running, antigravity: false };
+      wanted = await stillWanted();
+      return null;
+    });
+    h.watch.acquire();
+    await settle();
+    expect(wanted).toBe(false);
+    expect(h.watch.latest()).toEqual([]);
+    // Never asked, so it is due as soon as one runs again.
+    h.live.current = running;
+    await vi.advanceTimersByTimeAsync(TICK);
+    expect(h.readAntigravity).toHaveBeenCalledTimes(2);
+    h.watch.dispose();
+  });
+
+  it("keeps a late answer that finished after the release, and shows it when wanted again", async () => {
+    const h = harness();
+    h.live.current = running;
+    let answer!: (value: AntigravityQuotaAnswer | null) => void;
+    h.readAntigravity.mockImplementationOnce(
+      () => new Promise<AntigravityQuotaAnswer | null>((resolve) => (answer = resolve))
+    );
+    const release = h.watch.acquire();
+    await settle();
+    release();
+    answer({ quota: { status: "unavailable", reason: "no-groups" }, observedAt: Date.now() });
+    await settle();
+    expect(h.watch.latest()).toEqual([]);
+    h.watch.acquire();
+    await settle();
+    expect(h.readAntigravity).toHaveBeenCalledTimes(1);
+    expect(h.watch.latest()).toMatchObject([{ quota: { reason: "no-groups" } }]);
+    h.watch.dispose();
+  });
+
+  it("never starts a second agy beside one still running, even across tracking off and on", async () => {
+    const h = harness();
+    h.live.current = running;
+    let answer!: (value: AntigravityQuotaAnswer | null) => void;
+    h.readAntigravity.mockImplementationOnce(
+      () => new Promise<AntigravityQuotaAnswer | null>((resolve) => (answer = resolve))
+    );
+    const release = h.watch.acquire();
+    await settle();
+    release();
+    h.watch.trackingTurnedOff();
+    h.watch.acquire();
+    await settle();
+    await vi.advanceTimersByTimeAsync(TICK);
+    expect(h.readAntigravity).toHaveBeenCalledTimes(1);
+    answer({ quota: h.antigravity.current, observedAt: Date.now() });
+    await settle();
+    // The answer from before tracking went off isn't kept; the next look asks afresh.
+    expect(h.watch.latest()).toEqual([]);
+    await vi.advanceTimersByTimeAsync(TICK);
     expect(h.readAntigravity).toHaveBeenCalledTimes(2);
     expect(h.watch.latest()).toHaveLength(1);
     h.watch.dispose();

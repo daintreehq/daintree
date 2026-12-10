@@ -29,6 +29,8 @@ const logger = createLogger("main:antigravityQuota");
 // agy asks its server before it prints, as `agy models` does.
 const AGY_USAGE_TIMEOUT_MS = 15_000;
 const MAX_AGY_USAGE_BUFFER = 256 * 1024;
+/** An RFC 3339 time with its zone, as agy sends `reset_time`; `Date.parse` alone takes "0". */
+const RESET_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/i;
 
 export interface AntigravityQuotaAnswer {
   quota: AntigravityQuota;
@@ -62,12 +64,14 @@ function toWindow(raw: unknown): AntigravityQuotaWindow | null {
   let resetsAt: number | null = null;
   // An absent reset shows none; a reset sent in a form this can't read isn't guessed at.
   if (resetTime !== undefined && resetTime !== null) {
-    if (typeof resetTime !== "string") return null;
+    if (typeof resetTime !== "string" || !RESET_TIME.test(resetTime)) return null;
     const parsed = Date.parse(resetTime);
     if (!Number.isFinite(parsed)) return null;
     resetsAt = parsed;
   }
-  return { window: window.trim(), usedPercent: (1 - remaining) * 100, resetsAt };
+  // To a tenth, so 0.8 remaining reads 20% everywhere rather than 19.999…%.
+  const usedPercent = Math.round((1 - remaining) * 1000) / 10;
+  return { window: window.trim(), usedPercent, resetsAt };
 }
 
 function toGroup(raw: unknown): AntigravityQuotaGroup | null {
@@ -129,6 +133,8 @@ export function parseAntigravityUsage(output: string): AntigravityQuota {
  * The binary a launch would run, or null when none can: a chosen copy that is
  * missing runs nothing rather than another copy, and a WSL-only install can't
  * be run from here. The registry command from PATH before the first check.
+ * Only what the last availability check published: starting a check could
+ * read agy's sign-in settings, which a quota read never does.
  */
 async function resolveAgyCommand(deps: AntigravityQuotaDeps): Promise<string | null> {
   const command = getEffectiveAgentConfig("antigravity")?.command ?? "agy";
@@ -147,7 +153,7 @@ async function resolveAgyCommand(deps: AntigravityQuotaDeps): Promise<string | n
 
 async function defaultCliDetail(): Promise<AgentCliDetail | null | undefined> {
   const { getCliAvailabilityServiceRef } = await import("../../window/serviceRefs.js");
-  return (await getCliAvailabilityServiceRef()?.getSettledDetails())?.antigravity;
+  return getCliAvailabilityServiceRef()?.getDetails()?.antigravity;
 }
 
 interface ExecFailure {
@@ -157,11 +163,11 @@ interface ExecFailure {
 }
 
 /**
- * Ask agy for its quota once. Null when `stillWanted` turned false before agy
- * started: that read was never made. Never rejects.
+ * Ask agy for its quota once. Null when `stillWanted` answered false before
+ * agy started: that read was never made. Never rejects.
  */
 export async function readAntigravityQuota(
-  stillWanted: () => boolean,
+  stillWanted: () => boolean | Promise<boolean>,
   deps: AntigravityQuotaDeps = {}
 ): Promise<AntigravityQuotaAnswer | null> {
   const now = deps.now ?? Date.now;
@@ -170,7 +176,6 @@ export async function readAntigravityQuota(
     observedAt: now(),
   });
   const command = await resolveAgyCommand(deps);
-  if (!stillWanted()) return null;
   if (!command) return answer(unavailable("cli-missing"));
   const exec = deps.execFile ?? execFileWithTreeKill;
   let stdout: string;
@@ -178,7 +183,7 @@ export async function readAntigravityQuota(
     const env = buildAgyProbeEnv();
     const target = await cliSpawnTarget(command, ["usage", "--json"], process.platform, { env });
     // Last, after every wait, so a watch that stopped wanting it spawns nothing.
-    if (!stillWanted()) return null;
+    if (!(await stillWanted())) return null;
     const output = await exec(target.command, target.args, {
       timeout: AGY_USAGE_TIMEOUT_MS,
       maxBuffer: MAX_AGY_USAGE_BUFFER,

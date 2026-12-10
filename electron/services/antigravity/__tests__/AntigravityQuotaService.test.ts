@@ -131,10 +131,52 @@ describe("parseAntigravityUsage", () => {
       { window: "weekly" },
       { reset_time: "soon" },
       { reset_time: 1765000000 },
+      { reset_time: "0" },
+      { reset_time: "2026-12-10 10:23" },
     ]) {
       expect(parseAntigravityUsage(bucket(bad))).toMatchObject({ reason: "unsupported-response" });
     }
     expect(parseAntigravityUsage(bucket({ reset_time: null })).status).toBe("ok");
+    expect(
+      parseAntigravityUsage(bucket({ reset_time: "2026-12-10T10:23:12.5+02:00" })).status
+    ).toBe("ok");
+  });
+
+  it("takes groups and buckets of any name, count and order agy sends, reading 0.8 remaining as 20%", () => {
+    const quota = parseAntigravityUsage(
+      withGroups([
+        { name: "Flash", buckets: [{ window: "1d", remaining_fraction: 0.8 }] },
+        {
+          name: "Gemini Models",
+          buckets: [
+            { window: "5h", remaining_fraction: 0.5 },
+            { window: "weekly", remaining_fraction: 0.25 },
+            { window: "monthly", remaining_fraction: 0 },
+          ],
+        },
+        { name: "Claude and GPT models", buckets: [{ window: "weekly", remaining_fraction: 1 }] },
+      ])
+    );
+    expect(quota).toEqual({
+      status: "ok",
+      groups: [
+        { name: "Flash", windows: [{ window: "1d", usedPercent: 20, resetsAt: null }] },
+        {
+          name: "Gemini Models",
+          windows: [
+            { window: "5h", usedPercent: 50, resetsAt: null },
+            { window: "weekly", usedPercent: 75, resetsAt: null },
+            { window: "monthly", usedPercent: 100, resetsAt: null },
+          ],
+        },
+        {
+          name: "Claude and GPT models",
+          windows: [{ window: "weekly", usedPercent: 0, resetsAt: null }],
+        },
+      ],
+    });
+    expect(parseAntigravityUsage(withGroups(null))).toMatchObject({ reason: "no-groups" });
+    expect(parseAntigravityUsage(withGroups({}))).toMatchObject({ reason: "unsupported-response" });
   });
 });
 
@@ -146,7 +188,10 @@ describe("readAntigravityQuota", () => {
   } as AgentCliDetail;
 
   it("runs the detected agy's read-only usage command and nothing else", async () => {
-    const execFile = vi.fn(async () => ({ stdout: JSON.stringify(REPLY), stderr: "" }));
+    const execFile = vi.fn(async (..._args: unknown[]) => ({
+      stdout: JSON.stringify(REPLY),
+      stderr: "",
+    }));
     const answer = await readAntigravityQuota(() => true, {
       getCliDetail: async () => ready,
       execFile: execFile as never,
@@ -157,13 +202,14 @@ describe("readAntigravityQuota", () => {
       "/home/u/.local/bin/agy",
       ["usage", "--json"],
     ]);
+    expect(execFile.mock.calls[0]![2]).toMatchObject({ timeout: 15_000, maxBuffer: 256 * 1024 });
     expect(answer).toMatchObject({ observedAt: 42, quota: { status: "ok" } });
   });
 
   it("starts nothing for a watch that stopped wanting it", async () => {
     const execFile = vi.fn();
     expect(
-      await readAntigravityQuota(() => false, {
+      await readAntigravityQuota(async () => false, {
         getCliDetail: async () => ready,
         execFile: execFile as never,
       })
@@ -180,6 +226,14 @@ describe("readAntigravityQuota", () => {
         execFile: execFile as never,
       })
     ).toMatchObject({ quota: { status: "unavailable", reason: "cli-missing" } });
+    expect(execFile).not.toHaveBeenCalled();
+    const wsl = { state: "ready", resolvedPath: "/usr/bin/agy", via: "wsl" } as AgentCliDetail;
+    expect(
+      await readAntigravityQuota(() => true, {
+        getCliDetail: async () => wsl,
+        execFile: execFile as never,
+      })
+    ).toMatchObject({ quota: { reason: "cli-missing" } });
     expect(execFile).not.toHaveBeenCalled();
     const enoent = vi.fn(async () => {
       throw Object.assign(new Error("spawn agy ENOENT"), { code: "ENOENT" });
@@ -207,6 +261,9 @@ describe("readAntigravityQuota", () => {
       await failing({ code: "ERR_CHILD_PROCESS_STDIO_MAXBUFFER", killed: true })
     ).toMatchObject({ quota: { reason: "unsupported-response" } });
     expect(await failing({ code: 1, stdout: "" })).toMatchObject({
+      quota: { reason: "read-failed" },
+    });
+    expect(await failing({ code: 1, stdout: "garbled" })).toMatchObject({
       quota: { reason: "read-failed" },
     });
     // A failing exit that printed a successful envelope still shows no figure.

@@ -208,14 +208,30 @@ function AgentUsageRow({ agentId, agentName, line }: Omit<UsageRowLine, "key">) 
             aria-hidden="true"
           />
         </SidebarFooterGlyph>
-        <span
-          className={cn(
-            "min-w-0 flex-1 truncate text-2xs font-medium tabular-nums",
-            line.attention ? "text-text-primary" : "text-text-secondary"
-          )}
-        >
-          {line.row}
-        </span>
+        {line.label === undefined ? (
+          <span
+            className={cn(
+              "min-w-0 flex-1 truncate text-2xs font-medium tabular-nums",
+              line.attention ? "text-text-primary" : "text-text-secondary"
+            )}
+          >
+            {line.row}
+          </span>
+        ) : (
+          <span
+            className={cn(
+              "flex min-w-0 flex-1 items-baseline gap-1.5 text-2xs font-medium tabular-nums",
+              line.attention ? "text-text-primary" : "text-text-secondary"
+            )}
+          >
+            <span data-sidebar-agent-usage-label="" className="min-w-0 truncate">
+              {line.label}
+            </span>
+            <span data-sidebar-agent-usage-figure="" className="ml-auto shrink-0">
+              {line.row}
+            </span>
+          </span>
+        )}
       </button>
     </TruncatedTooltip>
   );

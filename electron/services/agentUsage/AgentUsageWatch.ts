@@ -60,8 +60,11 @@ export interface AgentUsageWatchDeps {
     stillWanted: () => boolean
   ): Promise<CodexHomeQuota[]>;
   readClaudeAccounts(): Promise<ClaudeUsageAccount[]>;
-  /** Null when `stillWanted` turned false before agy started: never asked. */
-  readAntigravity?(stillWanted: () => boolean): Promise<AntigravityQuotaAnswer | null>;
+  /**
+   * Null when `stillWanted` answered false before agy started: never asked.
+   * It is asked again just before the spawn.
+   */
+  readAntigravity?(stillWanted: () => Promise<boolean>): Promise<AntigravityQuotaAnswer | null>;
   /** The names the user gave this host's Codex and Claude Code default logins (#17080). */
   readDefaultLoginNames?(): Promise<DefaultLoginNames>;
   now(): number;
@@ -100,8 +103,9 @@ export type LiveUsageAgent = "codex" | "claude" | "antigravity";
  * known to be the agent's; one typed into a shell can name another folder on
  * its own command line, so it is never taken for any account. One detected
  * before and gone since has exited. A trashed pane isn't running for anyone.
- * Antigravity has no folder to name, so a pane seen running it counts however
- * it started.
+ * Antigravity has no folder to name, so a pane counts once detection sees agy
+ * running in it, however it started; a launch alone asks agy nothing, since
+ * reading its quota starts a process.
  */
 export function liveAgentOf(terminal: LiveAgentTerminal): LiveUsageAgent | null {
   if (terminal.hasPty === false || terminal.isExited === true || terminal.isTrashed === true) {
@@ -109,7 +113,7 @@ export function liveAgentOf(terminal: LiveAgentTerminal): LiveUsageAgent | null 
   }
   if (terminal.detectedAgentId === "antigravity") return "antigravity";
   const launched = terminal.launchAgentId;
-  if (launched !== "codex" && launched !== "claude" && launched !== "antigravity") return null;
+  if (launched !== "codex" && launched !== "claude") return null;
   // One run again in the shell the launched session left can name another folder too.
   if ((terminal.agentIncarnation ?? 0) > 0) return null;
   if (terminal.detectedAgentId !== undefined) {
@@ -217,6 +221,8 @@ export class AgentUsageWatch {
   private antigravity: AntigravityQuotaAnswer | null = null;
   /** When agy was last asked; kept across stops, so hiding and showing can't beat the cadence. */
   private antigravityAskedAt: number | null = null;
+  /** A read still running, perhaps for a stopped watch: never a second agy beside it. */
+  private antigravityInFlight = false;
   /** Bumped when tracking goes off, so a read from before then keeps nothing (#17981). */
   private trackingEpoch = 0;
 
@@ -389,7 +395,12 @@ export class AgentUsageWatch {
       }
     }
     let asked = due.length > 0;
-    if (this.deps.readAntigravity && live.antigravity && this.antigravityAskedAt === null) {
+    if (
+      this.deps.readAntigravity &&
+      live.antigravity &&
+      this.antigravityAskedAt === null &&
+      !this.antigravityInFlight
+    ) {
       if (asked) {
         // Still running after the Codex reads, or it isn't asked about.
         live = await this.readLive();
@@ -399,7 +410,20 @@ export class AgentUsageWatch {
       if (live.antigravity) {
         asked = true;
         this.antigravityAskedAt = this.deps.monotonic();
-        const answer = await this.deps.readAntigravity(() => generation === this.generation);
+        this.antigravityInFlight = true;
+        let answer: AntigravityQuotaAnswer | null;
+        try {
+          // Wanted, and agy still running here, as the spawn is about to happen.
+          answer = await this.deps.readAntigravity(
+            async () =>
+              generation === this.generation &&
+              epoch === this.trackingEpoch &&
+              (await this.readLive().catch(() => null))?.antigravity === true &&
+              generation === this.generation
+          );
+        } finally {
+          this.antigravityInFlight = false;
+        }
         if (epoch !== this.trackingEpoch) return;
         // Kept even when the watch stopped meanwhile: the read was made and counted.
         if (answer) this.antigravity = answer;
@@ -408,6 +432,8 @@ export class AgentUsageWatch {
           if (this.demand > 0) void this.tick();
           return;
         }
+        // Not started, as the last agent left meanwhile: due again when one returns.
+        if (!answer) this.antigravityAskedAt = null;
       }
     }
     if (asked) {

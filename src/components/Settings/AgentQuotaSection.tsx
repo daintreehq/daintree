@@ -503,7 +503,13 @@ function AntigravityQuota({ isActive }: { isActive: boolean }) {
   const reading = readouts.find((readout) => readout.reading.agentId === "antigravity")?.reading;
 
   let body: ReactNode;
-  if (tracking !== true) {
+  if (tracking === null) {
+    body = (
+      <SettingsGroup>
+        <SettingsRow label="Checking…" />
+      </SettingsGroup>
+    );
+  } else if (!tracking) {
     body = (
       <SettingsGroup>
         <SettingsRow

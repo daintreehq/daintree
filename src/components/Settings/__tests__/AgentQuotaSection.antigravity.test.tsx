@@ -70,6 +70,16 @@ function installBridge(readouts: AgentUsageReadout[]) {
   });
 }
 
+/** Each sidebar row as its group name and its figure. */
+function sidebarRows(container: HTMLElement) {
+  return [...container.querySelectorAll<HTMLElement>("[data-sidebar-agent-usage-row]")].map(
+    (row) => [
+      row.querySelector("[data-sidebar-agent-usage-label]")?.textContent ?? null,
+      row.querySelector("[data-sidebar-agent-usage-figure]")?.textContent ?? row.textContent,
+    ]
+  );
+}
+
 function meters() {
   return [...document.querySelectorAll('[role="meter"]')].map((meter) => [
     meter.getAttribute("aria-label"),
@@ -109,14 +119,21 @@ describe("Antigravity quota (#18414)", () => {
     ]);
     expect(screen.getAllByText("Reset time not reported")).toHaveLength(2);
     expect(screen.getByText("Current reading")).toBeTruthy();
+    expect(screen.getByText("Gemini Models")).toBeTruthy();
+    expect(screen.getByText("Claude and GPT models")).toBeTruthy();
   });
 
   it("says why there's no quota instead of showing a figure", async () => {
     installBridge([antigravity({ status: "unavailable", reason: "read-failed" })]);
     await renderSettings();
     expect(screen.getByText("Quota unavailable")).toBeTruthy();
-    expect(document.body.textContent).toContain("not an API key");
+    expect(document.body.textContent).toContain("signed in with an API key");
     expect(meters()).toEqual([]);
+    cleanup();
+    installBridge([antigravity({ status: "unavailable", reason: "timeout" })]);
+    await renderSettings();
+    expect(document.body.textContent).toContain("didn't answer in time");
+    expect(document.body.textContent).not.toContain("API key");
   });
 
   it("shows a host view its host's reading, never this machine's", async () => {
@@ -126,6 +143,7 @@ describe("Antigravity quota (#18414)", () => {
     });
     installBridge([
       antigravity({ status: "unavailable", reason: "timeout" }),
+      antigravity({ status: "unavailable", reason: "no-groups" }, "vps"),
       antigravity(OK, "studio"),
     ]);
     await renderSettings();
@@ -133,8 +151,12 @@ describe("Antigravity quota (#18414)", () => {
     expect(screen.queryByText("Quota unavailable")).toBeNull();
   });
 
-  it("asks for nothing while tracking is off or Settings is on another page", async () => {
+  it("asks for nothing while tracking is off, not yet known, or Settings is on another page", async () => {
     installBridge([antigravity(OK)]);
+    useAgentUsageTrackingStore.setState({ enabled: null });
+    await renderSettings();
+    expect(screen.getByText("Checking…")).toBeTruthy();
+    cleanup();
     useAgentUsageTrackingStore.setState({ enabled: false });
     await renderSettings();
     expect(screen.getByText("Usage tracking is off")).toBeTruthy();
@@ -160,6 +182,25 @@ describe("Antigravity quota (#18414)", () => {
     expect(setFollowing.mock.calls.map(([payload]) => payload.following)).toEqual([true, false]);
   });
 
+  it("follows afresh when tracking goes off and on again before Settings lets go", async () => {
+    installBridge([antigravity(OK)]);
+    useAgentUsageTrackingStore.setState({ enabled: true, revision: 1 });
+    await renderSettings();
+    expect(meters()).toHaveLength(4);
+    // Main dropped this view's follow at the off; both changes land in one batch.
+    act(() => {
+      useAgentUsageTrackingStore.setState({ enabled: false, revision: 2 });
+      useAgentUsageTrackingStore.setState({ enabled: true, revision: 3 });
+    });
+    await act(async () => {});
+    expect(setFollowing.mock.calls.map(([payload]) => payload.following)).toEqual([
+      true,
+      false,
+      true,
+    ]);
+    expect(meters()).toHaveLength(4);
+  });
+
   it("gives the sidebar a row per model group, and opens Antigravity's quota from one", async () => {
     installBridge([antigravity(OK)]);
     const { container } = render(
@@ -169,19 +210,21 @@ describe("Antigravity quota (#18414)", () => {
     );
     await act(async () => {});
     const rows = [...container.querySelectorAll<HTMLElement>("[data-sidebar-agent-usage-row]")];
-    expect(rows.map((row) => row.textContent)).toEqual([
-      expect.stringMatching(/^Gemini Models · 67% · resets /),
-      "Claude and GPT models · 0%",
+    expect(sidebarRows(container)).toEqual([
+      ["Gemini Models", expect.stringMatching(/^67% · resets /)],
+      ["Claude and GPT models", "0%"],
     ]);
     expect(rows[0]!.getAttribute("aria-label")).toMatch(
       /Weekly limit 67% used · resets .*5-hour limit 23% used · resets /
     );
     fireEvent.click(rows[1]!);
-    expect(dispatch.mock.calls[0]![1]).toEqual({
-      tab: "agents",
-      subtab: "antigravity",
-      sectionId: "agents-account-quota",
-    });
+    expect(dispatch.mock.calls).toEqual([
+      [
+        "app.settings.openTab",
+        { tab: "agents", subtab: "antigravity", sectionId: "agents-account-quota" },
+        { source: "user" },
+      ],
+    ]);
   });
 
   it("says in the sidebar that the quota couldn't be read, and drops a window once it resets", async () => {
@@ -192,9 +235,7 @@ describe("Antigravity quota (#18414)", () => {
       </TooltipProvider>
     );
     await act(async () => {});
-    expect(first.container.querySelector("[data-sidebar-agent-usage-row]")?.textContent).toBe(
-      "Quota unavailable"
-    );
+    expect(sidebarRows(first.container)).toEqual([[null, "Quota unavailable"]]);
     first.unmount();
 
     clock.now = NOW + 3 * 3_600_000;
@@ -208,6 +249,42 @@ describe("Antigravity quota (#18414)", () => {
     const row = container.querySelector<HTMLElement>("[data-sidebar-agent-usage-row]")!;
     expect(row.getAttribute("aria-label")).not.toContain("5-hour limit 23%");
     // Three hours on, the reading missed its read and says so.
-    expect(row.textContent).toMatch(/^Gemini Models · 67% · stale · resets /);
+    expect(sidebarRows(container)[0]).toEqual([
+      "Gemini Models",
+      expect.stringMatching(/^67% · stale · resets /),
+    ]);
+  });
+
+  it("warns once a window crosses the threshold, and lets the warning go as that window resets", async () => {
+    const resetsAt = Date.now() + 200;
+    installBridge([
+      antigravity({
+        status: "ok",
+        groups: [
+          {
+            name: "Gemini Models",
+            windows: [
+              { window: "5h", usedPercent: 92, resetsAt },
+              { window: "weekly", usedPercent: 40, resetsAt: NOW + 86_400_000 },
+            ],
+          },
+        ],
+      }),
+    ]);
+    const { container } = render(
+      <TooltipProvider>
+        <SidebarAgentUsage />
+      </TooltipProvider>
+    );
+    await act(async () => {});
+    const row = () => container.querySelector<HTMLElement>("[data-sidebar-agent-usage-row]")!;
+    expect(row().hasAttribute("data-attention")).toBe(true);
+    expect(sidebarRows(container)[0]![1]).toMatch(/^92% · resets /);
+    // The row's own clock moves on at the reset, with no new reading pushed.
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 300));
+    });
+    expect(row().hasAttribute("data-attention")).toBe(false);
+    expect(sidebarRows(container)[0]![1]).toMatch(/^40% · resets /);
   });
 });
