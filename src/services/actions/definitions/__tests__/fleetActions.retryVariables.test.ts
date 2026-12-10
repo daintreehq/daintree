@@ -178,11 +178,14 @@ describe("fleet.retryFailures — recipe variables after a failed write (#17513)
       "Review {{branch_name}}",
     ]);
 
+    const firstSentAt = sent.mock.calls[0]![1];
     writesNowSucceed();
     sent.mockClear();
+    await new Promise((resolve) => setTimeout(resolve, 5));
     await retryFailures();
 
-    expect(sent.mock.calls.map(([authored]) => authored)).toEqual(["Check {{branch_name}}"]);
+    // Noted as of the send it retries, so it can't rise above anything sent since.
+    expect(sent.mock.calls).toEqual([["Check {{branch_name}}", firstSentAt]]);
   });
 
   it("fills in each failed target's own branch when two on different ones fail", async () => {

@@ -469,6 +469,26 @@ describe("commandHistoryStore persistence migration", () => {
     expect(prompts(store)).toEqual(["P", "Q"]);
   });
 
+  it("replaces a fleet entry only with one sent to the same armed set, and every entry with a plain one", async () => {
+    installLocalStorage({});
+    const { useCommandHistoryStore: store } = await import("../commandHistoryStore");
+    const record = (armedIds: string[] | undefined, at: number) =>
+      store.getState().recordPrompt("proj-a", "P", "claude", armedIds && { armedIds }, at);
+    const armedSets = () =>
+      store
+        .getState()
+        .getProjectHistory("proj-a")
+        .map((e) => e.armedIds?.join(",") ?? "plain");
+
+    record(["t1", "t2"], 1_000);
+    record(["t3"], 2_000);
+    expect(armedSets()).toEqual(["t3", "t1,t2"]);
+    record(["t1", "t2"], 3_000);
+    expect(armedSets()).toEqual(["t1,t2", "t3"]);
+    record(undefined, 4_000);
+    expect(armedSets()).toEqual(["plain"]);
+  });
+
   it("files a prompt noted after a later one below it", async () => {
     installLocalStorage({});
     const { useCommandHistoryStore: store } = await import("../commandHistoryStore");

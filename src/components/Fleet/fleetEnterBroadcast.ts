@@ -420,6 +420,7 @@ export function tryFleetBroadcastFromEditor(
     return true;
   }
 
+  const sentAt = Date.now();
   const doSend = async () => {
     // Filter the snapshot against the live armed set so terminals that
     // disarmed between Enter-press and dispatch aren't included. We use
@@ -475,7 +476,9 @@ export function tryFleetBroadcastFromEditor(
       applyFleetBroadcastOutcome(text, result, {
         imagePaths: images,
         perTargetOverrides: effectiveOverrides,
-        onSent,
+        // A retry delivers this send, so it is noted as of this send: a host
+        // answering it from its record of the first try reorders nothing.
+        ...(onSent && { onSent: (authored: string) => onSent(authored, sentAt) }),
       });
     } finally {
       // Per-target overrides are ephemeral per-broadcast (#8691 constraint),
