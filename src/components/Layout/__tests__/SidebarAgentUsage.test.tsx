@@ -23,6 +23,7 @@ vi.mock("@/lib/viewCacheState", () => ({
 import ClaudeIcon from "@/components/icons/brands/ClaudeIcon";
 import CodexIcon from "@/components/icons/brands/CodexIcon";
 import { TooltipProvider } from "@/components/ui/tooltip";
+import { formatResetClock } from "@/utils/agentAccountHeadroom";
 import { AGENT_USAGE_EXPANDED_KEY, setAgentUsageExpanded } from "../agentUsageExpanded";
 import { SidebarAgentUsage } from "../SidebarAgentUsage";
 
@@ -367,7 +368,10 @@ describe("SidebarAgentUsage", () => {
       const label = claudeRow!.getAttribute("aria-label")!;
       expect(label).toMatch(/^Claude 85% · Home · resets /);
       expect(label).toMatch(/Home · default login\./);
-      expect(label).toMatch(/Printed in a terminal 12m ago\. Open account quota$/);
+      // The reset is days off, so the row's own "resets" isn't when it leaves (#18426).
+      expect(label).toMatch(
+        /Printed in a terminal 12m ago\. Clears from the sidebar at .+\. Open account quota$/
+      );
     });
 
     it("keeps the login, machine and age a row leaves out in its tooltip", async () => {
@@ -381,6 +385,7 @@ describe("SidebarAgentUsage", () => {
       expect(tip.textContent).toMatch(/Claude/);
       expect(tip.textContent).toMatch(/Home · default login on studio-03/);
       expect(tip.textContent).toMatch(/Printed in a terminal 12m ago/);
+      expect(tip.textContent).toMatch(/Clears from the sidebar at /);
       expect(tip.textContent).toMatch(/Open account quota/);
     });
 
@@ -553,6 +558,11 @@ describe("SidebarAgentUsage", () => {
           })
         );
         expect(rows(container)).toHaveLength(2);
+        // The time it says it clears is the moment it goes (#18426).
+        const clearsAt = observedAt + AGENT_USAGE_SHOWN_FOR_MS;
+        expect(rows(container)[1]!.getAttribute("aria-label")).toContain(
+          `Clears from the sidebar at ${formatResetClock(clearsAt, Date.now())}.`
+        );
         await act(async () => {
           await vi.advanceTimersByTimeAsync(29_000);
         });
