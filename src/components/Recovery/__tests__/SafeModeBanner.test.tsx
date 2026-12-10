@@ -71,7 +71,7 @@ beforeEach(() => {
   clearQuarantinedPanel.mockReset();
   clearQuarantinedPanel.mockResolvedValue({ cleared: true });
   mockedDispatch.mockReset();
-  // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion
+  // oxlint-disable-next-line typescript/no-unsafe-type-assertion
   mockedDispatch.mockResolvedValue({ ok: true, result: undefined } as never);
   // Minimal stub of window.electron.app for the restart action
   Object.defineProperty(window, "electron", {

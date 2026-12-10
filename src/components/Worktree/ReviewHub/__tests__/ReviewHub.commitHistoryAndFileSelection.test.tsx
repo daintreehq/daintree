@@ -438,7 +438,7 @@ describe("ReviewHub", () => {
     // Production registers this in the store orchestrator, which these tests
     // don't boot: point it at the same fake worktree map and staging cache.
     setViewedMarkSourcesAccessor((worktreePath) => ({
-      // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion -- the fake map holds the fields these tests read
+      // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- the fake map holds the fields these tests read
       worktrees: worktreeStoreData.current as Map<string, WorktreeState>,
       stagingStatus: getCachedStagingStatus(worktreePath),
     }));
@@ -2153,7 +2153,7 @@ describe("ReviewHub", () => {
             title: String(options.title),
             location: "dialog",
             filePath: String(options.filePath),
-            // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion -- the hub always passes a GitStatus
+            // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- the hub always passes a GitStatus
             fileStatus: options.fileStatus as DiffPanelData["fileStatus"],
             diffSource: "working-tree",
             ...(typeof options.viewedKey === "string" && { viewedKey: options.viewedKey }),

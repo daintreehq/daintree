@@ -29,7 +29,7 @@ const ROOT = "/repo";
 
 const NOW = 1_830_000_000_000;
 
-// eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion -- test carrier: openProject uses no callbacks
+// oxlint-disable-next-line typescript/no-unsafe-type-assertion -- test carrier: openProject uses no callbacks
 const NO_CALLBACKS = {} as ActionCallbacks;
 const NO_CTX = {} as ActionContext;
 
@@ -82,11 +82,11 @@ beforeEach(() => {
   usePilotStore.setState({ isOpen: false, scope: { kind: "fleet" }, fellBackFrom: null });
   // The globally-replicated pointers, deliberately seeded to CONTRADICT the
   // view below, so a regression that reads either of them fails loudly.
-  // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion -- test carrier: only the pointer's id matters, and the action must not read it at all
+  // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- test carrier: only the pointer's id matters, and the action must not read it at all
   useProjectStore.setState({ currentProject: { id: PROJECT_ELSEWHERE } } as Partial<
     ReturnType<typeof useProjectStore.getState>
   >);
-  // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion -- test carrier: as above, for the scratch pointer
+  // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- test carrier: as above, for the scratch pointer
   useScratchStore.setState({ currentScratch: { id: SCRATCH_HERE } } as Partial<
     ReturnType<typeof useScratchStore.getState>
   >);

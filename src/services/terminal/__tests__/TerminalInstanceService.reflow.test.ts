@@ -272,13 +272,13 @@ function pauseRenderer(managed: ManagedTerminal): void {
 type MutableModes = { modes?: { synchronizedOutputMode: boolean } | undefined };
 
 function setSyncMode(managed: ManagedTerminal, value: boolean): void {
-  // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion
+  // oxlint-disable-next-line typescript/no-unsafe-type-assertion
   const term = managed.terminal as unknown as MutableModes;
   term.modes = { synchronizedOutputMode: value };
 }
 
 function clearSyncModes(managed: ManagedTerminal): void {
-  // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion
+  // oxlint-disable-next-line typescript/no-unsafe-type-assertion
   const term = managed.terminal as unknown as MutableModes;
   term.modes = undefined;
 }
@@ -1043,7 +1043,7 @@ describe("TerminalInstanceService getSynchronizedOutputMode", () => {
   beforeEach(async () => {
     vi.resetModules();
     const accessor = await import("../terminalInstanceServiceAccessor");
-    // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion
+    // oxlint-disable-next-line typescript/no-unsafe-type-assertion
     service = (await accessor.load()) as unknown as ReflowTestService;
     service.instances.clear();
   });

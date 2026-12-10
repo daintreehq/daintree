@@ -56,7 +56,7 @@ function fullyPopulated(): Parameters<typeof renderWorktreeMenu>[0] {
   return {
     worktree: makeWorktree({
       issueNumber: 42,
-      // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion -- only the PR ref is read.
+      // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- only the PR ref is read.
       linked: {
         pr: { ref: { number: 7 }, url: "https://example.test/pr/7" },
       } as WorktreeState["linked"],
@@ -1581,7 +1581,7 @@ describe("WorktreeMenuItems — Copy → Branch name (#11930)", () => {
 });
 
 function withChanges(count: number): Partial<WorktreeState> {
-  // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion -- WorktreeChanges carries per-file git metadata the menu never reads; only the list length reaches the row.
+  // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- WorktreeChanges carries per-file git metadata the menu never reads; only the list length reaches the row.
   const worktreeChanges = {
     changedFileCount: count,
     changes: Array.from({ length: count }, (_, i) => ({ path: `file-${i}.ts` })),

@@ -360,54 +360,15 @@ export default tseslint.config(
     },
   },
 
-  // Catch un-awaited promises in renderer code. `safeFireAndForget` is the
-  // sanctioned escape hatch for fire-and-forget IPC — see issue #6029.
+  // Renderer hygiene ratchets. The type-aware ones (no-floating-promises,
+  // no-unsafe-type-assertion) run in oxlint: see .oxlintrc.json. Issue #5975.
   {
     files: ["src/**/*.{ts,tsx}"],
-    languageOptions: {
-      parserOptions: {
-        projectService: true,
-        tsconfigRootDir: import.meta.dirname,
-      },
-    },
-    rules: {
-      // why: ratcheting plan from #6029 — start at `warn` to surface the
-      // remaining bare orphan promise calls (settings hydrators, lazy
-      // preloads, store actions) without breaking CI, then ratchet to
-      // `error` once the codebase is swept. `ignoreVoid: true` keeps the
-      // explicit `void X()` escape hatch available for non-IPC fire-and-
-      // forget; `no-restricted-syntax` above bans `void window.electron.*`
-      // at error so IPC calls are forced through `safeFireAndForget`.
-      "@typescript-eslint/no-floating-promises": [
-        "warn",
-        {
-          ignoreVoid: true,
-          allowForKnownSafeCalls: [{ from: "file", name: "safeFireAndForget" }],
-        },
-      ],
-    },
-  },
-
-  // Renderer hygiene ratchets — typed rules require a project-aware parser so
-  // we scope `projectService` to `src/**` (electron/ has its own tsconfig and
-  // would error out under this parser). Issue #5975.
-  {
-    files: ["src/**/*.{ts,tsx}"],
-    languageOptions: {
-      parserOptions: {
-        projectService: true,
-        tsconfigRootDir: import.meta.dirname,
-      },
-    },
     rules: {
       // Force structured logger usage in the renderer. console.warn is allowed
       // for breadcrumbs that don't need IPC; bootstrap/error-fallback paths
       // suppress with `// eslint-disable-next-line no-console` and a comment.
       "no-console": ["error", { allow: ["warn"] }],
-
-      // Flag narrowing assertions (`value as Foo` where value is any/unknown).
-      // Broadening assertions (`value as unknown`) are still allowed.
-      "@typescript-eslint/no-unsafe-type-assertion": "warn",
 
       // Renderer-scoped no-restricted-syntax. Flat-config is last-write-wins per
       // rule, so this array fully overrides the global block above for src/

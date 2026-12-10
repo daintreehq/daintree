@@ -92,7 +92,7 @@ function record(overrides: Partial<AgentSessionRecord> = {}): AgentSessionRecord
 
 function definition(): AnyActionDefinition {
   const actions: ActionRegistry = new Map();
-  // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion -- resume doesn't touch callbacks; a bare stub builds the registry
+  // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- resume doesn't touch callbacks; a bare stub builds the registry
   registerAgentActions(actions, {} as ActionCallbacks);
   const factory = actions.get(RESUME_ID);
   if (!factory) throw new Error(`missing ${RESUME_ID}`);

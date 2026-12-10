@@ -333,9 +333,9 @@ export function enqueuePtyStartup(
         // encoded AppError: its code is not a spawn errno, and the person
         // reads its userMessage, never the wire prefix.
         const appError = isClientAppError(error) ? error : null;
-        // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion -- error shape from node-pty spawn rejection
+        // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- error shape from node-pty spawn rejection
         const err = error as { code?: string; errno?: number; syscall?: string; path?: string };
-        // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion -- SpawnError construction from caught IPC error
+        // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- SpawnError construction from caught IPC error
         const errnoSpawnError = {
           code: appError ? "UNKNOWN" : (err.code ?? "UNKNOWN"),
           message: appError

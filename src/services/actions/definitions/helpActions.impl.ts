@@ -1150,7 +1150,7 @@ type HelpActionRun = (
 ) => Promise<unknown>;
 
 function readArgs<T>(args: unknown): T {
-  // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion -- ActionService validated `argsSchema` before run()
+  // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- ActionService validated `argsSchema` before run()
   return args as T;
 }
 

@@ -4,7 +4,7 @@ import { renderHook } from "@testing-library/react";
 import { useResizeObserverRaf } from "../useResizeObserverRaf";
 
 function createEntry(width: number, height: number): ResizeObserverEntry {
-  // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion
+  // oxlint-disable-next-line typescript/no-unsafe-type-assertion
   return {
     contentRect: { width, height, x: 0, y: 0, top: 0, bottom: 0, left: 0, right: 0 },
     target: document.createElement("div"),
@@ -33,7 +33,7 @@ describe("useResizeObserverRaf", () => {
         cb: (entries: ResizeObserverEntry[]) => void
       ) {
         observerCallback = cb;
-        // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion
+        // oxlint-disable-next-line typescript/no-unsafe-type-assertion
         const obs = {
           observe: vi.fn(),
           unobserve: vi.fn(),

@@ -287,7 +287,7 @@ export function registerPanelCoreActions(
         }
 
         const dialogId = await dialogs.openPanelDialog(
-          // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion -- documented extension-panel spawn boundary, as the grid spawn below
+          // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- documented extension-panel spawn boundary, as the grid spawn below
           {
             kind,
             worktreeId: targetWorktreeId,
@@ -335,7 +335,7 @@ export function registerPanelCoreActions(
         // discriminated-union narrowing for built-in kinds — see
         // `shared/types/addPanelOptions.ts`). Widening at this integration
         // boundary is the documented pattern for spawning a custom kind.
-        // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion -- documented extension-panel spawn boundary
+        // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- documented extension-panel spawn boundary
         {
           kind,
           worktreeId: targetWorktreeId,

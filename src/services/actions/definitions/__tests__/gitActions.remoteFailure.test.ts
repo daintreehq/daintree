@@ -60,7 +60,7 @@ function setup(active: { id?: string; path?: string } = { id: WT_ID, path: WT_PA
   git: GitStub;
 } {
   const actions: ActionRegistry = new Map();
-  // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion -- git actions read no callbacks
+  // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- git actions read no callbacks
   registerGitActions(actions, {} as unknown as ActionCallbacks);
   const service = new ActionService();
   for (const factory of actions.values()) service.register(factory());

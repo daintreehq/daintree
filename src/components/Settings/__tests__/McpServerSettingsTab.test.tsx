@@ -853,7 +853,7 @@ describe("McpServerSettingsTab", () => {
     const parsed: unknown = JSON.parse(jsonArg);
     expect(Array.isArray(parsed)).toBe(true);
     if (!Array.isArray(parsed)) throw new Error("expected array");
-    // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion -- narrowed by Array.isArray guard above
+    // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- narrowed by Array.isArray guard above
     const arr = parsed as Array<{ id: string; toolId: string }>;
     expect(arr).toHaveLength(1);
     expect(arr[0]!.id).toBe("1");

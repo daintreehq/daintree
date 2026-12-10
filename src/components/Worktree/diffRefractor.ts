@@ -71,7 +71,7 @@ function appendChild(nodes: TokenNode[], value: unknown): void {
     for (const child of value) appendChild(nodes, child);
     return;
   }
-  // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion -- hook-returned content is untyped hast
+  // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- hook-returned content is untyped hast
   const node = value as TokenNode & { type?: string; children?: TokenNode[] };
   if (node.type === "root") {
     appendChild(nodes, node.children);
@@ -94,7 +94,7 @@ function isEmptyRecord(record: Record<string, string>): boolean {
 }
 
 function installFastTokenStringify(): void {
-  // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion -- reaching into refractor's Prism internals, pinned by the patched-vs-original differential in diffRefractorStringify.test.ts
+  // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- reaching into refractor's Prism internals, pinned by the patched-vs-original differential in diffRefractorStringify.test.ts
   const internals = refractor as unknown as RefractorInternals;
   const tokenApi = internals.Token as RefractorInternals["Token"] & Record<symbol, unknown>;
   if (tokenApi[FAST_STRINGIFY_MARKER] === true) return;
@@ -138,7 +138,7 @@ function installFastTokenStringify(): void {
         type: value.type,
       };
       for (let i = 0; i < wrapHooks.length; i += 1) {
-        // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion -- Prism hook callbacks are untyped
+        // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- Prism hook callbacks are untyped
         (wrapHooks[i] as (hookEnv: WrapEnv) => void)(env);
       }
       if (env.tag !== "span" || env.classes.length === 0 || !isEmptyRecord(env.attributes)) {

@@ -36,12 +36,12 @@ class MockWorker {
   }
 
   respond(response: DiffTokenizeWorkerResponse): void {
-    // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion -- minimal MessageEvent shape for the handler under test
+    // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- minimal MessageEvent shape for the handler under test
     this.onmessage?.({ data: response } as MessageEvent<DiffTokenizeWorkerResponse>);
   }
 
   fail(message: string): void {
-    // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion -- minimal ErrorEvent shape for the handler under test
+    // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- minimal ErrorEvent shape for the handler under test
     this.onerror?.({ message } as ErrorEvent);
   }
 }
@@ -68,7 +68,7 @@ const tokensA: DiffTokenizeResult = { tokens: { old: [], new: [] }, langLoadFail
 
 function createClient(): { client: DiffTokenizeClient; worker: MockWorker; factory: () => Worker } {
   const worker = new MockWorker();
-  // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion -- MockWorker implements the Worker surface the client uses
+  // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- MockWorker implements the Worker surface the client uses
   const factory = vi.fn(() => worker as unknown as Worker);
   return { client: new DiffTokenizeClient(factory), worker, factory };
 }
@@ -82,7 +82,7 @@ function createReplacingClient(): {
   const factory = vi.fn(() => {
     const worker = new MockWorker();
     workers.push(worker);
-    // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion -- MockWorker implements the Worker surface the client uses
+    // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- MockWorker implements the Worker surface the client uses
     return worker as unknown as Worker;
   });
   return { client: new DiffTokenizeClient(factory), workers, factory };

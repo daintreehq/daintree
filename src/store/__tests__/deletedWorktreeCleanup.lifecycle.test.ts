@@ -88,7 +88,7 @@ function spentAcrossGap(gapMs: number): number {
 
 function setAgentState(agentState: string): void {
   usePanelStore.setState({
-    // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion
+    // oxlint-disable-next-line typescript/no-unsafe-type-assertion
     panelsById: {
       t1: {
         id: "t1",
@@ -143,7 +143,7 @@ beforeEach(() => {
   bulkTrashByWorktree = vi.fn<(worktreeId: string) => void>();
   usePanelStore.setState({
     panelIds: ["t1"],
-    // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion
+    // oxlint-disable-next-line typescript/no-unsafe-type-assertion
     panelsById: {
       t1: { id: "t1", kind: "terminal", title: "t1", worktreeId: "wt-1", location: "grid" },
     } as never,
@@ -318,7 +318,7 @@ describe("startDeletedWorktreeCleanup view lifecycle", () => {
     advance(10_000);
     // An agent starts working, so the row holds.
     usePanelStore.setState({
-      // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion
+      // oxlint-disable-next-line typescript/no-unsafe-type-assertion
       panelsById: {
         t1: {
           id: "t1",

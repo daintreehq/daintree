@@ -93,7 +93,7 @@ const { usePanelStore } = await import("../../../panelStore");
 // by addPanel for every kind even though it isn't declared on every
 // PanelInstance variant — read it through a structural shape.
 function getPanel(id: string): { runtimeStatus?: string } | undefined {
-  // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion -- carrier read; runtimeStatus is set at runtime on every kind
+  // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- carrier read; runtimeStatus is set at runtime on every kind
   return usePanelStore.getState().panelsById[id] as { runtimeStatus?: string } | undefined;
 }
 

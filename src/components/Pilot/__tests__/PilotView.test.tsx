@@ -115,11 +115,11 @@ function seedViewWorkspace(id: string | null): void {
  * only the tests that care about recency have to think about it.
  */
 function seedWorkspaceOpenings(daintreeOpened: number, spikeOpened: number): void {
-  // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion -- test carrier: only id/name/lastOpened are read
+  // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- test carrier: only id/name/lastOpened are read
   useProjectStore.setState({
     projects: [{ id: "p1", name: "daintree", lastOpened: daintreeOpened }],
   } as Partial<ReturnType<typeof useProjectStore.getState>>);
-  // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion -- test carrier: only id/name/lastOpened are read
+  // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- test carrier: only id/name/lastOpened are read
   useScratchStore.setState({
     scratches: [{ id: "s1", name: "spike", lastOpened: spikeOpened }],
   } as Partial<ReturnType<typeof useScratchStore.getState>>);
@@ -138,7 +138,7 @@ const SCRATCH_ID = "3f2504e0-4f89-41d3-9a0c-0305e82c3301";
 
 /** Replaces the default `s1` scratch with one the shape test recognises. */
 function seedRealScratch(): void {
-  // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion -- test carrier: only id/name/lastOpened are read
+  // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- test carrier: only id/name/lastOpened are read
   useScratchStore.setState({
     scratches: [{ id: SCRATCH_ID, name: "spike", lastOpened: NOW - 60_000 }],
   } as Partial<ReturnType<typeof useScratchStore.getState>>);
@@ -2617,7 +2617,7 @@ describe("PilotView worktree scope", () => {
     it("drills into the project the arrows are on, not the first one listed", () => {
       // With one project in the fixture a regression that always took the top
       // group would pass. The selection has to be what decides.
-      // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion -- test carrier: only id/name/lastOpened are read
+      // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- test carrier: only id/name/lastOpened are read
       useProjectStore.setState({
         projects: [
           { id: "p1", name: "daintree", lastOpened: NOW },

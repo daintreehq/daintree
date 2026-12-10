@@ -107,7 +107,7 @@ beforeEach(() => {
     id: "p1",
   };
   usePilotStore.setState({ isOpen: true, scope: { kind: "fleet" }, fellBackFrom: null });
-  // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion -- test carrier: only id/name/lastOpened are read
+  // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- test carrier: only id/name/lastOpened are read
   useProjectStore.setState({
     projects: [
       { id: "p1", name: "daintree", lastOpened: NOW },

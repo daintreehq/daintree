@@ -77,7 +77,7 @@ function makePluginPanel(overrides: Partial<PanelInstance> = {}): PanelInstance 
   // plugin-contributed kind cannot be expressed in it — the same reason
   // `panel.openPluginPanel` widens at its own spawn boundary. Widening here is
   // what lets this suite exercise the plugin-owned branch at all.
-  // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion -- documented extension-panel boundary
+  // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- documented extension-panel boundary
   return {
     id: "p1",
     kind: "acme.explorer",
@@ -97,7 +97,7 @@ function seed(panels: PanelInstance[]): void {
 
 /** A plain built-in terminal — no plugin, no plugin kind, ordinary grid panel. */
 function makeTerminalPanel(overrides: Partial<PanelInstance> = {}): PanelInstance {
-  // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion -- partial panel fixture
+  // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- partial panel fixture
   return {
     id: "t1",
     kind: "terminal",

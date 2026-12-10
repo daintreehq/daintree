@@ -83,7 +83,7 @@ const viewed = (key: string) => selectViewedSet(useDiffViewedStore.getState(), W
 beforeEach(() => {
   listeners.clear();
   seq = 0;
-  // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion -- only the path is read
+  // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- only the path is read
   useProjectStore.setState({ currentProject: { id: "p1", path: "/repo" } as unknown as Project });
   useDiffViewedStore.setState({ viewedByWorktree: {}, baselinesByWorktree: {} });
   setViewedMarkSourcesAccessor(() => ({
@@ -91,7 +91,7 @@ beforeEach(() => {
     stagingStatus: null,
   }));
 
-  // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion -- jsdom global, stubbed per test
+  // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- jsdom global, stubbed per test
   (globalThis as unknown as { window: Window }).window.electron = {
     worktreePort: {
       isReady: () => true,

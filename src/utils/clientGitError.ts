@@ -89,7 +89,7 @@ export function isClientGitError(
     target.name = "GitOperationError";
     // GitOperationReason is a closed union; the cast narrows the runtime
     // string (validated by the regex character class) for downstream consumers.
-    // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion
+    // oxlint-disable-next-line typescript/no-unsafe-type-assertion
     target.gitReason = reason as GitOperationReason;
     const leaseSha = decodeOptional(encodedLeaseSha ?? "");
     const branchName = decodeOptional(encodedBranchName ?? "");
@@ -100,7 +100,7 @@ export function isClientGitError(
   }
 
   // Same-realm fallback (no contextBridge crossing).
-  // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion -- type narrowed by guard checks below
+  // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- type narrowed by guard checks below
   const candidate = e as { gitReason?: unknown };
   return e.name === "GitOperationError" && typeof candidate.gitReason === "string";
 }

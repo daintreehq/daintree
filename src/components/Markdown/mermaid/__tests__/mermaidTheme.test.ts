@@ -96,7 +96,7 @@ describe("resolveMermaidPalette", () => {
       getImageData: vi.fn(() => ({ data: pixelFor([...painted]) })),
     };
     vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(
-      // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion -- jsdom has no 2d context; the stub covers the four members the palette uses
+      // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- jsdom has no 2d context; the stub covers the four members the palette uses
       context as unknown as CanvasRenderingContext2D
     );
     return context;
@@ -110,7 +110,7 @@ describe("resolveMermaidPalette", () => {
     });
     vi.spyOn(window, "getComputedStyle").mockImplementation(
       (element) =>
-        // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion -- only the members the palette reads
+        // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- only the members the palette reads
         ({
           color: "oklch(0.5 0.1 200 / 0.5)",
           fontFamily: element === document.body ? "Inter, sans-serif" : "",

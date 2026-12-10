@@ -294,7 +294,7 @@ export function readGitErrorFields(err: unknown): {
   return {
     // GitOperationReason is a closed string union — runtime-validated via the
     // typeof string check; the cast narrows the union for downstream consumers.
-    // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion
+    // oxlint-disable-next-line typescript/no-unsafe-type-assertion
     gitReason: typeof gitReason === "string" ? (gitReason as GitOperationReason) : undefined,
     leaseSha: typeof leaseSha === "string" ? leaseSha : undefined,
     branchName: typeof branchName === "string" ? branchName : undefined,

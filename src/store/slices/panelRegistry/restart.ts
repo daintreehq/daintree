@@ -494,11 +494,11 @@ export const createRestartActions = (
     // Also set the store flag for UI and other consumers
     // Track whether we're restarting from a failed spawn so we can clear
     // spawnStatus (allowing XtermAdapter to mount) and restore it on failure.
-    const ptyPanel = get().panelsById[id] as import("@shared/types/panel").PtyPanelData | undefined; // eslint-disable-line @typescript-eslint/no-unsafe-type-assertion -- narrow to PtyPanelData for spawnStatus access
+    const ptyPanel = get().panelsById[id] as import("@shared/types/panel").PtyPanelData | undefined; // oxlint-disable-line typescript/no-unsafe-type-assertion -- narrow to PtyPanelData for spawnStatus access
     const wasFailed = ptyPanel?.spawnStatus === "failed";
     set((state) =>
       updateTerminal(state, id, (t) => {
-        const ptyPanel = t as import("@shared/types/panel").PtyPanelData; // eslint-disable-line @typescript-eslint/no-unsafe-type-assertion -- guarded by isPtyPanel check above
+        const ptyPanel = t as import("@shared/types/panel").PtyPanelData; // oxlint-disable-line typescript/no-unsafe-type-assertion -- guarded by isPtyPanel check above
         return {
           ...t,
           restartError: undefined,

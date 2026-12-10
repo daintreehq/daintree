@@ -137,7 +137,7 @@ function seed(panels: MockPanel[], focusedId: string | null = null): void {
 
 function buildService(): ActionService {
   const registry: ActionRegistry = new Map();
-  // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion -- ActionCallbacks has ~40 members; terminal.closeAll reads only this one.
+  // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- ActionCallbacks has ~40 members; terminal.closeAll reads only this one.
   const callbacks = { getActiveWorktreeId: () => WORKTREE } as ActionCallbacks;
   registerTerminalLifecycleActions(registry, callbacks);
   registerTerminalQueryActions(registry, callbacks);

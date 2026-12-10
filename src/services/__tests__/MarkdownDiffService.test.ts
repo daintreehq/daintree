@@ -28,7 +28,7 @@ class MockWorker {
   }
 
   respond(response: MarkdownDiffWorkerResponse): void {
-    // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion -- minimal MessageEvent shape for the handler under test
+    // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- minimal MessageEvent shape for the handler under test
     this.onmessage?.({ data: response } as MessageEvent<MarkdownDiffWorkerResponse>);
   }
 
@@ -37,7 +37,7 @@ class MockWorker {
   }
 
   fail(message: string): void {
-    // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion -- minimal ErrorEvent shape for the handler under test
+    // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- minimal ErrorEvent shape for the handler under test
     this.onerror?.({ message } as ErrorEvent);
   }
 }
@@ -75,7 +75,7 @@ function createClient(): { client: MarkdownDiffClient; workers: MockWorker[] } {
   const factory = vi.fn(() => {
     const worker = new MockWorker();
     workers.push(worker);
-    // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion -- MockWorker implements the Worker surface the client uses
+    // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- MockWorker implements the Worker surface the client uses
     return worker as unknown as Worker;
   });
   return { client: new MarkdownDiffClient(factory), workers };

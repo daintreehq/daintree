@@ -49,7 +49,7 @@ beforeEach(() => {
   held = null;
   hostAnswers = true;
   seq = 0;
-  // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion -- only the fields this suite reads
+  // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- only the fields this suite reads
   const project = { id: "p1", name: "p1", path: "/repo/proj" } as unknown as Project;
   useProjectStore.setState({ currentProject: project, worktreeLoadError: null });
   // The link store starts unbound, which reads as up: the link half is the
@@ -62,7 +62,7 @@ beforeEach(() => {
     readyCallbacks.forEach((cb) => cb());
   });
 
-  // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion -- jsdom global, stubbed per test
+  // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- jsdom global, stubbed per test
   (globalThis as unknown as { window: Window }).window.electron = {
     worktreePort: {
       isReady: () => portReady,

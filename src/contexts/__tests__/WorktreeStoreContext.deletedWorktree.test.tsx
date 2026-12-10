@@ -60,7 +60,7 @@ function setPanels(entries: Array<{ id: string; worktreeId: string; location?: s
   }
   usePanelStore.setState({
     panelIds: entries.map((e) => e.id),
-    // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion
+    // oxlint-disable-next-line typescript/no-unsafe-type-assertion
     panelsById: panelsById as never,
     panelIdsByWorktreeId,
   });
@@ -101,7 +101,7 @@ function expectFullyPruned(worktreeId: string): void {
 function setCurrentProject(path: string | null): void {
   // Only the path is read by the provider; standing up a full Project here
   // would couple this test to fields it never exercises.
-  // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion
+  // oxlint-disable-next-line typescript/no-unsafe-type-assertion
   const project = path ? ({ id: "p1", name: "p1", path } as unknown as Project) : null;
   useProjectStore.setState({ currentProject: project });
 }
@@ -117,7 +117,7 @@ beforeEach(() => {
 
   // Minimal worktree-port double: the provider only touches these members, so
   // the bridge is stubbed rather than reconstructed in full.
-  // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion
+  // oxlint-disable-next-line typescript/no-unsafe-type-assertion
   (globalThis as unknown as { window: Window }).window.electron = {
     worktreePort: {
       isReady: () => true,

@@ -45,7 +45,7 @@ const push = vi.fn();
 
 beforeEach(() => {
   const actions: ActionRegistry = new Map();
-  // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion -- git actions read no callbacks
+  // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- git actions read no callbacks
   registerGitActions(actions, {} as unknown as ActionCallbacks);
   for (const factory of actions.values()) {
     const def = factory();

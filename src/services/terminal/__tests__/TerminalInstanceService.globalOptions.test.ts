@@ -98,15 +98,15 @@ async function setup() {
       origRefresh(s, e);
     };
     // Count effective (non-deduped) theme assignments inside xterm itself.
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any, @typescript-eslint/no-unsafe-type-assertion
-    const core = (managed.terminal as any)._core;
+    // oxlint-disable-next-line typescript/no-unsafe-type-assertion
+    const core = (managed.terminal as any)._core; // eslint-disable-line @typescript-eslint/no-explicit-any
     core.optionsService.onSpecificOptionChange("theme", () => {
       counters.themeSets++;
     });
   }
 
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any, @typescript-eslint/no-unsafe-type-assertion
-  const controller = (terminalInstanceService as any).resizeController;
+  // oxlint-disable-next-line typescript/no-unsafe-type-assertion
+  const controller = (terminalInstanceService as any).resizeController; // eslint-disable-line @typescript-eslint/no-explicit-any
   const origFit = controller.fit.bind(controller);
   controller.fit = (id: string) => {
     counters.fit++;

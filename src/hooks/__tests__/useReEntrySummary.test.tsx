@@ -397,7 +397,7 @@ describe("useReEntrySummary", () => {
 
   it("resolves worktree name from current view store", async () => {
     const { getCurrentViewStoreOrNull } = await import("@/store/createWorktreeStore");
-    // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion
+    // oxlint-disable-next-line typescript/no-unsafe-type-assertion
     vi.mocked(getCurrentViewStoreOrNull).mockReturnValue({
       getState: () => ({
         worktrees: new Map([
@@ -466,7 +466,7 @@ describe("useReEntrySummary", () => {
 
   it("falls back to the path's last segment when the worktree name is empty", async () => {
     const { getCurrentViewStoreOrNull } = await import("@/store/createWorktreeStore");
-    // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion
+    // oxlint-disable-next-line typescript/no-unsafe-type-assertion
     vi.mocked(getCurrentViewStoreOrNull).mockReturnValue({
       getState: () => ({
         worktrees: new Map([
