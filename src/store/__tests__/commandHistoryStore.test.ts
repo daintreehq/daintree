@@ -330,54 +330,133 @@ describe("commandHistoryStore persistence migration", () => {
     ).toEqual(["Please fix the login redirect before lunch", "fix the login redirect"]);
   });
 
-  it("ignores a write to another key", async () => {
+  it("ignores a write to another key, its backup's included", async () => {
     installLocalStorage({});
     const { useCommandHistoryStore: store } = await import("../commandHistoryStore");
     store.getState().recordPrompt("proj-a", "hello", "claude");
     const rehydrate = vi.spyOn(store.persist, "rehydrate");
 
     window.dispatchEvent(new StorageEvent("storage", { key: "daintree-something-else" }));
+    window.dispatchEvent(new StorageEvent("storage", { key: `${STORAGE_KEY}.__bak` }));
 
     expect(rehydrate).not.toHaveBeenCalled();
   });
 
-  it("keeps a prompt whose write hit the quota over a sibling's write, until a write carries it", async () => {
+  const prompts = (store: {
+    getState: () => { getProjectHistory: (id: string) => PromptHistoryEntry[] };
+  }) =>
+    store
+      .getState()
+      .getProjectHistory("proj-a")
+      .map((e) => e.prompt);
+  const stored = (backing: Map<string, string>) =>
+    (JSON.parse(backing.get(STORAGE_KEY)!) as Persisted).state.history["proj-a"]!.map(
+      (e) => e.prompt
+    );
+
+  it("puts back a prompt whose write hit the quota when a sibling's write arrives, and writes it again", async () => {
     const backing = installLocalStorage({});
     const { useCommandHistoryStore: store } = await import("../commandHistoryStore");
-    store.getState().recordPrompt("proj-a", "first", "claude");
+    store.getState().recordPrompt("proj-a", "first", "claude", undefined, 1_000);
 
     const setItem = globalThis.localStorage.setItem;
     globalThis.localStorage.setItem = () => {
       throw new DOMException("full", "QuotaExceededError");
     };
     vi.spyOn(console, "warn").mockImplementation(() => {});
-    store.getState().recordPrompt("proj-a", "unsaved", "claude");
+    store.getState().recordPrompt("proj-a", "unsaved", "claude", undefined, 3_000);
     globalThis.localStorage.setItem = setItem;
+    expect(stored(backing)).toEqual(["first"]);
 
     siblingRecords(backing, {
       id: "sibling-1",
       prompt: "from a sibling",
       agentId: "claude",
-      addedAt: Date.now() - 1,
+      addedAt: 2_000,
     });
-    // Taking the sibling's write now would lose the unsaved prompt.
-    expect(
-      store
-        .getState()
-        .getProjectHistory("proj-a")
-        .map((e) => e.prompt)
-    ).toEqual(["unsaved", "first"]);
 
-    // The next write that lands carries it, and the sibling's entry with it.
-    store.getState().recordPrompt("proj-a", "saved", "claude");
-    window.dispatchEvent(new StorageEvent("storage", { key: STORAGE_KEY }));
+    expect(prompts(store)).toEqual(["unsaved", "from a sibling", "first"]);
+    expect(stored(backing)).toEqual(["unsaved", "from a sibling", "first"]);
+  });
+
+  it("puts back a prompt a sibling's write left out, as one merged from an older copy does", async () => {
+    const backing = installLocalStorage({});
+    const { useCommandHistoryStore: store } = await import("../commandHistoryStore");
+    store.getState().recordPrompt("proj-a", "mine", "claude", undefined, 1_000);
+
+    // The sibling's write lands over a copy of storage from before this view's.
+    backing.set(
+      STORAGE_KEY,
+      JSON.stringify({ version: 0, state: { history: { "proj-a": [] } } } satisfies Persisted)
+    );
+    siblingRecords(backing, { id: "sibling-1", prompt: "theirs", agentId: null, addedAt: 2_000 });
+
+    expect(prompts(store)).toEqual(["theirs", "mine"]);
+    expect(stored(backing)).toEqual(["theirs", "mine"]);
+  });
+
+  it("keeps one entry, the sibling's, for a prompt the sibling sent again since", async () => {
+    const backing = installLocalStorage({});
+    const { useCommandHistoryStore: store } = await import("../commandHistoryStore");
+    store.getState().recordPrompt("proj-a", "same words", "claude", undefined, 1_000);
+    const disk = JSON.parse(backing.get(STORAGE_KEY)!) as Persisted;
+    disk.state.history["proj-a"] = [];
+    backing.set(STORAGE_KEY, JSON.stringify(disk));
+
+    siblingRecords(backing, {
+      id: "sibling-1",
+      prompt: "same words",
+      agentId: "claude",
+      addedAt: 2_000,
+    });
+
     expect(
       store
         .getState()
         .getProjectHistory("proj-a")
-        .map((e) => e.prompt)
-        .sort()
-    ).toEqual(["first", "from a sibling", "saved", "unsaved"]);
+        .map((e) => e.id)
+    ).toEqual(["sibling-1"]);
+  });
+
+  it("takes up a sibling's write when the view is brought back from the cache", async () => {
+    const backing = installLocalStorage({});
+    let warmActivated: (() => void) | undefined;
+    Object.assign(window, {
+      electron: {
+        app: {
+          onViewWarmActivated: (callback: () => void) => {
+            warmActivated = callback;
+            return () => {};
+          },
+        },
+      },
+    });
+    try {
+      const { useCommandHistoryStore: store } = await import("../commandHistoryStore");
+      store.getState().recordPrompt("proj-a", "mine", "claude", undefined, 1_000);
+      const disk = JSON.parse(backing.get(STORAGE_KEY)!) as Persisted;
+      disk.state.history["proj-a"] = [
+        { id: "sibling-1", prompt: "theirs", agentId: null, addedAt: 2_000 },
+        ...disk.state.history["proj-a"]!,
+      ];
+      backing.set(STORAGE_KEY, JSON.stringify(disk));
+      expect(prompts(store)).toEqual(["mine"]);
+
+      warmActivated!();
+
+      expect(prompts(store)).toEqual(["theirs", "mine"]);
+    } finally {
+      Reflect.deleteProperty(window, "electron");
+    }
+  });
+
+  it("files a prompt noted after a later one below it", async () => {
+    installLocalStorage({});
+    const { useCommandHistoryStore: store } = await import("../commandHistoryStore");
+    store.getState().recordPrompt("proj-a", "later", "claude", undefined, 2_000);
+    store.getState().recordPrompt("proj-a", "earlier", "claude", undefined, 1_000);
+
+    expect(prompts(store)).toEqual(["later", "earlier"]);
   });
 
   it("does not resurrect a project's history this view removed (#11351)", async () => {

@@ -1208,7 +1208,7 @@ describe("HybridInputBar prompt history of a dictated draft with typing around i
     const onSend = vi.fn();
     await dictateAndType(onSend);
     await act(async () => {
-      expect(voiceRecordingService.sendActiveSession()).toBe(true);
+      expect(voiceRecordingService.sendActiveSession("session_panel_send")).toBe(true);
     });
     expectRecordedAsSent(onSend);
   });

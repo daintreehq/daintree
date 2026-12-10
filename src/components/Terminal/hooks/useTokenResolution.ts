@@ -326,11 +326,13 @@ export function useTokenResolution({
   const isSendingRef = useRef(false);
 
   // The palette's record of what this composer sent, whichever way it went:
-  // to this pane here, or to the fleet once the broadcast reached an agent.
+  // to this pane here, or to each agent of the fleet that took it.
   const recordSent = useCallback(
-    (authored: string) => {
+    (authored: string, sentAt?: number) => {
       if (!historyProjectId) return;
-      useCommandHistoryStore.getState().recordPrompt(historyProjectId, authored, agentId ?? null);
+      useCommandHistoryStore
+        .getState()
+        .recordPrompt(historyProjectId, authored, agentId ?? null, undefined, sentAt);
     },
     [historyProjectId, agentId]
   );

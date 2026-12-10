@@ -1791,7 +1791,7 @@ export const HybridInputBar = forwardRef<HybridInputBarHandle, HybridInputBarPro
           noteCrossHostRefusal(reason);
         },
         imagePaths,
-        () => recordSent(text)
+        recordSent
       );
       if (intercepted) return !refused;
 
@@ -2294,7 +2294,7 @@ export const HybridInputBar = forwardRef<HybridInputBarHandle, HybridInputBarPro
         },
         noteCrossHostRefusal,
         imagePaths,
-        () => recordSent(text)
+        recordSent
       );
       if (!intercepted) void sendText(text, { imagePaths });
     };

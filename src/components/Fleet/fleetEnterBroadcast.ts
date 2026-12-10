@@ -15,6 +15,7 @@ import {
   findCrossHostContextTargets,
   findCrossHostImageTargets,
   type FleetExecutionResult,
+  type FleetSentListener,
 } from "./fleetExecution";
 import type { FleetFailureReplay } from "@/store/fleetFailureStore";
 import { pluralize } from "@/lib/pluralize";
@@ -86,7 +87,7 @@ export async function runManagedFleetBroadcast(
   draft: string,
   targetIds: string[],
   perTargetOverrides?: Record<string, string>,
-  opts?: { isRetry?: boolean; imagePaths?: readonly string[] }
+  opts?: { isRetry?: boolean; imagePaths?: readonly string[]; onSent?: FleetSentListener }
 ): Promise<FleetExecutionResult> {
   // A newer broadcast pre-empts the in-flight one — leaving a stale controller
   // would race two runs against the shared progress store. Abort then take over.
@@ -109,7 +110,7 @@ export async function runManagedFleetBroadcast(
       targetIds,
       perTargetOverrides,
       controller.signal,
-      { retry: opts?.isRetry === true, imagePaths: opts?.imagePaths }
+      { retry: opts?.isRetry === true, imagePaths: opts?.imagePaths, onSent: opts?.onSent }
     );
     if (runId !== null) {
       useFleetRunStore.getState().applySubmissionResult(runId, result);
@@ -366,8 +367,9 @@ export async function sendDraftToFleet(text: string): Promise<boolean> {
  * ones its own text names as attachments; one on another host can't open a
  * file saved on this machine, so a send handing it one is refused the same way.
  *
- * `onSent` runs whenever the broadcast reached at least one target, pre-empted
- * or not: the text went out, so it is a submission, whoever owns the draft.
+ * `onSent` hears each target that took its submit, as it does, with the text
+ * the user wrote for it and when it went out: pre-empted or not, that text was
+ * submitted, whoever owns the draft now.
  */
 export function tryFleetBroadcastFromEditor(
   terminalId: string,
@@ -375,7 +377,7 @@ export function tryFleetBroadcastFromEditor(
   onDelivered: () => void,
   onRefused?: (reason: CrossHostRefusal) => void,
   imagePaths: readonly string[] = [],
-  onSent?: () => void
+  onSent?: FleetSentListener
 ): boolean {
   const arming = useFleetArmingStore.getState();
   if (!arming.armedIds.has(terminalId) || selectFleetMemberCount(arming) < 2) return false;
@@ -465,6 +467,7 @@ export function tryFleetBroadcastFromEditor(
       // (fleetRunStore), so the record carries watch-phase outcomes too.
       const result = await runManagedFleetBroadcast(text, eligibleTargets, overridesArg, {
         imagePaths: images,
+        onSent,
       });
       // A cancel can't take back writes that already landed, so a cancelled
       // run that reached anyone still counts as sent.
@@ -481,7 +484,6 @@ export function tryFleetBroadcastFromEditor(
       consumeOverrides();
       const owned = latestEditorSend === send;
       if (owned) latestEditorSend = null;
-      if (delivered) onSent?.();
       if (delivered && owned) onDelivered();
     }
   };

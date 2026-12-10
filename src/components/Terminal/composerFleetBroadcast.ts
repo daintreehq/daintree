@@ -2,6 +2,7 @@ import {
   tryFleetBroadcastFromEditor,
   type CrossHostRefusal,
 } from "@/components/Fleet/fleetEnterBroadcast";
+import type { FleetSentListener } from "@/components/Fleet/fleetExecution";
 
 export {
   CROSS_HOST_CONTEXT_REFUSAL,
@@ -17,8 +18,8 @@ import { useFleetArmingStore } from "@/store/fleetArmingStore";
  * usual. True when the fleet took the draft; `onDelivered` runs only once the
  * broadcast has reached at least one target, and `onRefused` when the draft
  * took nowhere because it would hand context or an image to another host's
- * agent. `imagePaths` are the draft's image chips, in order. `onSent` runs
- * whenever the broadcast reached an agent, even one a newer send pre-empted.
+ * agent. `imagePaths` are the draft's image chips, in order. `onSent` hears
+ * each agent that took the send, with the text written for it.
  */
 export function tryComposerFleetBroadcast(
   isFocusedTerminal: boolean,
@@ -27,7 +28,7 @@ export function tryComposerFleetBroadcast(
   onDelivered: () => void,
   onRefused?: (reason: CrossHostRefusal) => void,
   imagePaths?: readonly string[],
-  onSent?: () => void
+  onSent?: FleetSentListener
 ): boolean {
   if (!isFocusedTerminal || !useFleetArmingStore.getState().armedIds.has(terminalId)) return false;
   return tryFleetBroadcastFromEditor(terminalId, text, onDelivered, onRefused, imagePaths, onSent);
