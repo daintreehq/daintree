@@ -365,13 +365,17 @@ export async function sendDraftToFleet(text: string): Promise<boolean> {
  * `imagePaths` are the draft's image chips, in order. Each agent here gets the
  * ones its own text names as attachments; one on another host can't open a
  * file saved on this machine, so a send handing it one is refused the same way.
+ *
+ * `onSent` runs whenever the broadcast reached at least one target, pre-empted
+ * or not: the text went out, so it is a submission, whoever owns the draft.
  */
 export function tryFleetBroadcastFromEditor(
   terminalId: string,
   text: string,
   onDelivered: () => void,
   onRefused?: (reason: CrossHostRefusal) => void,
-  imagePaths: readonly string[] = []
+  imagePaths: readonly string[] = [],
+  onSent?: () => void
 ): boolean {
   const arming = useFleetArmingStore.getState();
   if (!arming.armedIds.has(terminalId) || selectFleetMemberCount(arming) < 2) return false;
@@ -477,6 +481,7 @@ export function tryFleetBroadcastFromEditor(
       consumeOverrides();
       const owned = latestEditorSend === send;
       if (owned) latestEditorSend = null;
+      if (delivered) onSent?.();
       if (delivered && owned) onDelivered();
     }
   };

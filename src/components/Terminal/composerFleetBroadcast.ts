@@ -17,7 +17,8 @@ import { useFleetArmingStore } from "@/store/fleetArmingStore";
  * usual. True when the fleet took the draft; `onDelivered` runs only once the
  * broadcast has reached at least one target, and `onRefused` when the draft
  * took nowhere because it would hand context or an image to another host's
- * agent. `imagePaths` are the draft's image chips, in order.
+ * agent. `imagePaths` are the draft's image chips, in order. `onSent` runs
+ * whenever the broadcast reached an agent, even one a newer send pre-empted.
  */
 export function tryComposerFleetBroadcast(
   isFocusedTerminal: boolean,
@@ -25,8 +26,9 @@ export function tryComposerFleetBroadcast(
   text: string,
   onDelivered: () => void,
   onRefused?: (reason: CrossHostRefusal) => void,
-  imagePaths?: readonly string[]
+  imagePaths?: readonly string[],
+  onSent?: () => void
 ): boolean {
   if (!isFocusedTerminal || !useFleetArmingStore.getState().armedIds.has(terminalId)) return false;
-  return tryFleetBroadcastFromEditor(terminalId, text, onDelivered, onRefused, imagePaths);
+  return tryFleetBroadcastFromEditor(terminalId, text, onDelivered, onRefused, imagePaths, onSent);
 }

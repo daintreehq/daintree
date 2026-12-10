@@ -2,7 +2,7 @@ import { create } from "zustand";
 import { persist } from "zustand/middleware";
 import { hostScopedKey } from "@/hooks/useHostPlatform";
 import type { StorageValue } from "zustand/middleware";
-import { createSafeJSONStorage } from "./persistence/safeStorage";
+import { createSafeJSONStorage, readLocalStorageItemSafely } from "./persistence/safeStorage";
 import {
   mergeRecordByWriterDelta,
   type PersistWriteMergeContext,
@@ -10,6 +10,19 @@ import {
 import { registerPersistedStore } from "./persistence/persistedStoreRegistry";
 
 const MAX_HISTORY_SIZE = 100;
+const COMMAND_HISTORY_STORAGE_KEY = "daintree-command-history";
+
+/**
+ * Entries this view recorded whose write didn't reach storage (a quota
+ * failure): reading a sibling's write over them would lose them, so the view
+ * keeps its own until a later write of its own carries them.
+ */
+const unsavedEntryIds = new Set<string>();
+
+function storedEntryIds(): (id: string) => boolean {
+  const raw = readLocalStorageItemSafely(COMMAND_HISTORY_STORAGE_KEY) ?? "";
+  return (id) => raw.includes(id);
+}
 
 /**
  * The bucket the global assistant's prompts are kept in: it belongs to no
@@ -116,7 +129,8 @@ export const useCommandHistoryStore = create<CommandHistoryState>()(
     (set, get) => ({
       history: {},
 
-      recordPrompt: (projectId, prompt, agentId, fleetMeta) =>
+      recordPrompt: (projectId, prompt, agentId, fleetMeta) => {
+        let recordedId: string | null = null;
         set((state) => {
           const trimmed = prompt.trim();
           if (trimmed === "") return state;
@@ -141,9 +155,13 @@ export const useCommandHistoryStore = create<CommandHistoryState>()(
             armedIds: fleetMeta?.armedIds,
             targetSpec: fleetMeta?.targetSpec,
           };
+          recordedId = entry.id;
           const updated = [entry, ...filtered].slice(0, MAX_HISTORY_SIZE);
           return { history: { ...state.history, [hostScopedKey(projectId)]: updated } };
-        }),
+        });
+        // The write is synchronous: by now the entry is in storage or it never got there.
+        if (recordedId !== null && !storedEntryIds()(recordedId)) unsavedEntryIds.add(recordedId);
+      },
 
       getProjectHistory: (projectId) => {
         if (!projectId) return [];
@@ -170,7 +188,7 @@ export const useCommandHistoryStore = create<CommandHistoryState>()(
         }),
     }),
     {
-      name: "daintree-command-history",
+      name: COMMAND_HISTORY_STORAGE_KEY,
       storage: createSafeJSONStorage<CommandHistoryPersistedState>({
         mergeOnWrite: mergeCommandHistoryPersistedWrite,
       }),
@@ -180,6 +198,36 @@ export const useCommandHistoryStore = create<CommandHistoryState>()(
     }
   )
 );
+
+/**
+ * Takes up what sibling views recorded: Canopy's window and every other
+ * project view keep prompts in the same storage, and a persist store hydrates
+ * once per view, so the palette here would otherwise keep showing the history
+ * it loaded. Skipped while an entry of this view's own is still unsaved.
+ */
+export function syncCommandHistoryFromStorage(): void {
+  if (unsavedEntryIds.size > 0) {
+    const stored = storedEntryIds();
+    const held = new Set(
+      Object.values(useCommandHistoryStore.getState().history).flatMap((entries) =>
+        entries.map((entry) => entry.id)
+      )
+    );
+    for (const id of unsavedEntryIds) {
+      if (stored(id) || !held.has(id)) unsavedEntryIds.delete(id);
+    }
+    if (unsavedEntryIds.size > 0) return;
+  }
+  void useCommandHistoryStore.persist.rehydrate();
+}
+
+if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
+  window.addEventListener("storage", (event) => {
+    if (event.key !== COMMAND_HISTORY_STORAGE_KEY) return;
+    syncCommandHistoryFromStorage();
+  });
+  window.electron?.app?.onViewWarmActivated?.(() => syncCommandHistoryFromStorage());
+}
 
 registerPersistedStore({
   storeId: "commandHistoryStore",
