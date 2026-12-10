@@ -17,6 +17,8 @@ const resolveOxfmtBin = () =>
  * `source` as `npm run format` would write it at `filePath`. Generators go
  * through the CLI rather than oxfmt's JS API, which takes options but resolves
  * no config, so their output and `format:check` read the same `.oxfmtrc.json`.
+ * A `filePath` matched by `.prettierignore` comes back unchanged, since oxfmt
+ * leaves ignored files alone.
  */
 export function formatSource(filePath, source) {
   const result = spawnSync(

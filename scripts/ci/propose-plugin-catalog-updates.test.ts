@@ -265,6 +265,8 @@ describe("catalogWithEntry", () => {
     expect(raw.entries).toEqual([before[0], before[1], before[2], added]);
     expect(rewriteProblem(before, content, added)).toBeUndefined();
     expect(formatSource(path.join(repoRoot, CATALOG_FILE), content)).toBe(content);
+    // Formatted, not just stable: JSON.stringify would put each capability on its own line.
+    expect(content).toContain(`"capabilities": ["fs:user-data-read", "mcp:expose"]`);
   });
 
   it("groups the entry with its plugin rather than appending it", async () => {

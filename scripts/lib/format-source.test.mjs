@@ -26,7 +26,7 @@ describe("formatSource", () => {
 
   it("throws instead of returning unformatted source", () => {
     expect(() => formatSource("scripts/example.ts", "const = ;")).toThrow(
-      /oxfmt could not format scripts\/example\.ts/
+      /oxfmt could not format scripts\/example\.ts \(exit 2\):\n[\s\S]*Unexpected token/
     );
   });
 });
