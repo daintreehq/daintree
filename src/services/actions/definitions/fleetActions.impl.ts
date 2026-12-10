@@ -253,7 +253,8 @@ export const fleetActionRuns = {
     // terminating payloads (`"make deploy\r"`) that double-executes
     // the command.
     if (retryInFlight) return;
-    const { failedIds, payload, imagePaths, perTargetOverrides } = useFleetFailureStore.getState();
+    const { failedIds, payload, imagePaths, perTargetOverrides, onSent } =
+      useFleetFailureStore.getState();
     if (payload == null || failedIds.size === 0) return;
     // Snapshot once — `failedIds` mutates as dismissId fires inside the loop.
     const targets = Array.from(failedIds);
@@ -293,7 +294,7 @@ export const fleetActionRuns = {
         payload,
         eligibleTargets,
         Object.keys(retryOverrides).length > 0 ? retryOverrides : undefined,
-        { isRetry: true, imagePaths }
+        { isRetry: true, imagePaths, ...(onSent && { onSent }) }
       );
       // Permanent failures (dead PTYs) auto-disarm so a future retry doesn't
       // keep firing into the same dead pipes. The retry chip clears for them

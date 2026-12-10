@@ -450,6 +450,25 @@ describe("commandHistoryStore persistence migration", () => {
     }
   });
 
+  it("keeps a repeat sent since above a late note of the same prompt", async () => {
+    installLocalStorage({});
+    const { useCommandHistoryStore: store } = await import("../commandHistoryStore");
+    store.getState().recordPrompt("proj-a", "Q", "claude", undefined, 2_000);
+    store.getState().recordPrompt("proj-a", "P", "claude", undefined, 3_000);
+    const repeat = store.getState().getProjectHistory("proj-a")[0]!.id;
+
+    // The first P's slow agent takes it only now.
+    store.getState().recordPrompt("proj-a", "P", "claude", undefined, 1_000);
+
+    expect(
+      store
+        .getState()
+        .getProjectHistory("proj-a")
+        .map((e) => e.id)[0]
+    ).toBe(repeat);
+    expect(prompts(store)).toEqual(["P", "Q"]);
+  });
+
   it("files a prompt noted after a later one below it", async () => {
     installLocalStorage({});
     const { useCommandHistoryStore: store } = await import("../commandHistoryStore");

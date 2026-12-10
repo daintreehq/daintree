@@ -475,6 +475,7 @@ export function tryFleetBroadcastFromEditor(
       applyFleetBroadcastOutcome(text, result, {
         imagePaths: images,
         perTargetOverrides: effectiveOverrides,
+        onSent,
       });
     } finally {
       // Per-target overrides are ephemeral per-broadcast (#8691 constraint),

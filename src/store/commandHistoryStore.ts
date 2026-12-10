@@ -132,18 +132,6 @@ export const useCommandHistoryStore = create<CommandHistoryState>()(
           const trimmed = prompt.trim();
           if (trimmed === "") return state;
 
-          const projectEntries = [...(state.history[hostScopedKey(projectId)] ?? [])];
-          // For fleet entries with armed IDs, only dedup against entries with
-          // the same armed set — different targets are different intents.
-          const armedKey = fleetMeta?.armedIds?.join(",") ?? "";
-          const filtered = projectEntries.filter((e) => {
-            if (e.prompt !== trimmed) return true;
-            if (armedKey) {
-              const existingKey = e.armedIds?.join(",") ?? "";
-              return existingKey !== armedKey;
-            }
-            return false;
-          });
           const entry: PromptHistoryEntry = {
             id: `cmdhist-${crypto.randomUUID()}`,
             prompt: trimmed,
@@ -153,14 +141,14 @@ export const useCommandHistoryStore = create<CommandHistoryState>()(
             targetSpec: fleetMeta?.targetSpec,
           };
           recordedHere.add(entry.id);
-          // Kept newest first: a fleet agent slow to take a send is noted after
-          // a later one, and goes in below it.
-          const at = filtered.findIndex((e) => e.addedAt <= entry.addedAt);
-          const updated = (
-            at === -1
-              ? [...filtered, entry]
-              : [...filtered.slice(0, at), entry, ...filtered.slice(at)]
-          ).slice(0, MAX_HISTORY_SIZE);
+          // By when each went out: a fleet agent slow to take a send is noted
+          // after a later one, which stays above it, and a repeat sent since
+          // keeps its place. A fleet entry only replaces one sent to the same
+          // armed set: different targets are different intents.
+          const updated = newestPerPrompt([
+            entry,
+            ...(state.history[hostScopedKey(projectId)] ?? []),
+          ]);
           return { history: { ...state.history, [hostScopedKey(projectId)]: updated } };
         }),
 

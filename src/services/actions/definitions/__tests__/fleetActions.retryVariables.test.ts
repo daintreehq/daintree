@@ -167,6 +167,24 @@ describe("fleet.retryFailures — recipe variables after a failed write (#17513)
     });
   });
 
+  it("tells the sending composer's history what each retried target took, its own edit included (#18419)", async () => {
+    useFleetTargetOverridesStore.getState().setPayloadOverride("literal", "Check {{branch_name}}");
+    failWritesTo("literal");
+    const sent = vi.fn<(authored: string, sentAt: number) => void>();
+    tryFleetBroadcastFromEditor("origin", "Review {{branch_name}}", vi.fn(), undefined, [], sent);
+    await flush();
+    expect(sent.mock.calls.map(([authored]) => authored)).toEqual([
+      "Review {{branch_name}}",
+      "Review {{branch_name}}",
+    ]);
+
+    writesNowSucceed();
+    sent.mockClear();
+    await retryFailures();
+
+    expect(sent.mock.calls.map(([authored]) => authored)).toEqual(["Check {{branch_name}}"]);
+  });
+
   it("fills in each failed target's own branch when two on different ones fail", async () => {
     failWritesTo("origin", "beta");
     tryFleetBroadcastFromEditor("literal", "Review {{branch_name}}", vi.fn());
