@@ -63,6 +63,7 @@ const MAIN_PROCESS_TOOLS = [
   "assistant.list",
   "assistant.start",
   "assistant.resume",
+  "assistant.keepPreference",
   "agent.readQuota",
   "agent.resumeOwned",
 ];

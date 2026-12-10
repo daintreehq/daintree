@@ -1734,6 +1734,7 @@ describe("plugin-dispatch injection guard (#10558)", () => {
       "assistant.start": {},
       "assistant.resume": { slot: 0 },
       "assistant.forget": { slot: 0 },
+      "assistant.keepPreference": { text: "Leave the sidebar as it is." },
       "agent.readQuota": {},
       "agent.resumeOwned": { worktreeId: "wt-1", agentId: "claude", sessionId: "sess-1" },
       "host.list": {},
