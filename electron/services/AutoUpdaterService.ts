@@ -19,7 +19,11 @@ import {
   type UpdateDecision,
 } from "../utils/quitWarning.js";
 import { getAgentAvailabilityStore } from "./AgentAvailabilityStore.js";
-import { requestGracefulShutdownForUpdate } from "../lifecycle/shutdownCoordinator.js";
+import {
+  getActiveShutdown,
+  requestGracefulShutdownForUpdate,
+} from "../lifecycle/shutdownCoordinator.js";
+import { events } from "./events.js";
 import { getSystemSleepService } from "./SystemSleepService.js";
 import { trackEvent } from "./TelemetryService.js";
 import { store } from "../store.js";
@@ -228,8 +232,15 @@ class AutoUpdaterService {
   // Names the staged download an answer or a wait was given for. A channel
   // switch or a newer download stages another one, which nobody has said yes to.
   private downloadId = 0;
-  private installWait: { downloadId: number; timer: NodeJS.Timeout; quietPolls: number } | null =
-    null;
+  // The version `downloadId` names: the updater announces a cached download
+  // again on a later check, and that replay is the same download, not a new one.
+  private stagedVersion: string | null = null;
+  private installWait: {
+    downloadId: number;
+    timer: NodeJS.Timeout;
+    quietPolls: number;
+    unsubscribe: () => void;
+  } | null = null;
   private checkingHandler: (() => void) | null = null;
   private availableHandler: ((info: UpdateInfo) => void) | null = null;
   private notAvailableHandler: ((info: UpdateInfo) => void) | null = null;
@@ -337,13 +348,28 @@ class AutoUpdaterService {
       return;
     }
     const timer = setInterval(() => this.pollInstallWait(), INSTALL_WAIT_POLL_MS);
-    this.installWait = { downloadId: this.downloadId, timer, quietPolls: 0 };
+    // A poll only samples. An agent that changed state between two samples
+    // was active in that second, so the quiet count starts over either way.
+    const restart = () => {
+      if (this.installWait) this.installWait.quietPolls = 0;
+    };
+    const unsubscribers = [
+      events.on("agent:state-changed", restart),
+      events.on("agent:spawned", restart),
+    ];
+    this.installWait = {
+      downloadId: this.downloadId,
+      timer,
+      quietPolls: 0,
+      unsubscribe: () => unsubscribers.forEach((off) => off()),
+    };
     this.notifyMenuState();
   }
 
   private disarmInstallWait(): void {
     if (!this.installWait) return;
     clearInterval(this.installWait.timer);
+    this.installWait.unsubscribe();
     this.installWait = null;
     this.notifyMenuState();
   }
@@ -354,7 +380,8 @@ class AutoUpdaterService {
     if (
       !this.updateDownloaded ||
       this.menuState !== "ready" ||
-      wait.downloadId !== this.downloadId
+      wait.downloadId !== this.downloadId ||
+      getActiveShutdown()
     ) {
       this.disarmInstallWait();
       return;
@@ -599,7 +626,19 @@ class AutoUpdaterService {
     return impact.activeAgents > 0 || impact.attachedShells.length > 0 ? impact : null;
   }
 
-  private async confirmRestartImpact(impact: QuitImpact): Promise<UpdateDecision> {
+  /**
+   * What a click has to ask about. While a wait is set it always asks, even
+   * once nothing is working: the click may be meant to stop the wait, and a
+   * restart nobody chose must not be its answer.
+   */
+  private clickImpact(): QuitImpact | null {
+    const impact = this.restartImpact();
+    if (impact || !this.installWait) return impact;
+    return { activeAgents: 0, awaitingApproval: 0, attachedShells: [] };
+  }
+
+  /** Null when the question couldn't be shown, which decides nothing. */
+  private async confirmRestartImpact(impact: QuitImpact): Promise<UpdateDecision | null> {
     setExitConfirmationPending(true);
     const win = BrowserWindow.getFocusedWindow() ?? BrowserWindow.getAllWindows()[0] ?? null;
     // With no window (agents kept running after their windows closed), macOS
@@ -611,10 +650,11 @@ class AutoUpdaterService {
     try {
       return await showUpdateWarning(impact, dialog.showMessageBox, win, {
         offerWait: installsOnQuit(),
+        waiting: this.installWait !== null,
       });
     } catch (error) {
       console.error("[MAIN] Error showing update warning:", error);
-      return "cancel";
+      return null;
     } finally {
       stalledWatchdog?.resume();
       setExitConfirmationPending(false);
@@ -625,6 +665,7 @@ class AutoUpdaterService {
   private async confirmRestart(impact: QuitImpact): Promise<boolean> {
     const downloadId = this.downloadId;
     const decision = await this.confirmRestartImpact(impact);
+    if (decision === null || getActiveShutdown()) return false;
     if (!this.updateDownloaded || this.downloadId !== downloadId) return false;
     if (decision === "wait") {
       this.armInstallWait();
@@ -643,7 +684,9 @@ class AutoUpdaterService {
     // Checked before the impact, so a second click can't slip past an open
     // dialog because the agents stopped or the Shells left meanwhile.
     if (this.installInFlight || isExitConfirmationPending()) return false;
-    const impact = this.restartImpact();
+    // A quit that already owns the process is ending it; nothing is left to ask.
+    if (getActiveShutdown()) return false;
+    const impact = this.clickImpact();
     if (impact) return this.confirmRestart(impact);
     return this.quitAndInstallIfReady();
   }
@@ -1238,10 +1281,14 @@ class AutoUpdaterService {
         // they diverged, this download belongs to the prior channel and must
         // not re-arm install.
         if (this.channelGeneration !== this.downloadGeneration) return;
-        this.updateDownloaded = true;
         // A newer download replaces the one a wait was set for: it asks again.
-        this.downloadId += 1;
-        this.disarmInstallWait();
+        // The same one announced again by a later check is still what was answered.
+        if (!this.updateDownloaded || this.stagedVersion !== info.version) {
+          this.downloadId += 1;
+          this.stagedVersion = info.version;
+          this.disarmInstallWait();
+        }
+        this.updateDownloaded = true;
         // After the guard, never before: a stale download from the previous
         // channel is refused install authorization above, so caching it would
         // hand a late-mounting renderer an actionable "Restart to update" for a
@@ -1343,7 +1390,8 @@ class AutoUpdaterService {
           return;
         }
         if (this.installInFlight || isExitConfirmationPending()) return;
-        const impact = this.restartImpact();
+        if (getActiveShutdown()) return;
+        const impact = this.clickImpact();
         if (!impact) {
           this.startQuitAndInstall();
           return;

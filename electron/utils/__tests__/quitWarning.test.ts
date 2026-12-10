@@ -495,4 +495,36 @@ describe("showUpdateWarning offering to wait for the agents", () => {
     expect(showMessageBox.mock.calls[0]![0].buttons).toEqual(["Restart and Update", "Cancel"]);
     expect(decision).toBe("now");
   });
+
+  it("asks again while waiting, offering to keep waiting", async () => {
+    const showMessageBox = vi.fn().mockResolvedValue({ response: 0 });
+    const decision = await showUpdateWarning(agents(1), showMessageBox, null, {
+      offerWait: true,
+      waiting: true,
+    });
+    const opts = showMessageBox.mock.calls[0]![0];
+    expect(decision).toBe("wait");
+    expect(opts.buttons).toEqual(["Keep Waiting", "Restart and Update", "Cancel"]);
+    expect(opts.detail).toContain("Keep Waiting restarts to update once");
+  });
+
+  it("asks while waiting even once nothing is working, and Cancel stops the wait", async () => {
+    const showMessageBox = vi.fn().mockResolvedValue({ response: 2 });
+    const decision = await showUpdateWarning(agents(0), showMessageBox, null, {
+      offerWait: true,
+      waiting: true,
+    });
+    const opts = showMessageBox.mock.calls[0]![0];
+    expect(decision).toBe("cancel");
+    expect(opts.message).toBe("No agent is working right now");
+    expect(opts.detail).toContain("Cancel stops waiting");
+    expect(opts.buttons).toEqual(["Keep Waiting", "Restart and Update", "Cancel"]);
+  });
+
+  it("offers no wait when the install can't run unattended", async () => {
+    const showMessageBox = vi.fn().mockResolvedValue({ response: 0 });
+    const decision = await showUpdateWarning(agents(2), showMessageBox, null, { offerWait: false });
+    expect(showMessageBox.mock.calls[0]![0].buttons).toEqual(["Restart and Update", "Cancel"]);
+    expect(decision).toBe("now");
+  });
 });

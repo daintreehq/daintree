@@ -129,6 +129,8 @@ export interface UpdateWarningOptions {
    * must not pop its prompt up later, when nobody may be there to answer.
    */
   offerWait?: boolean;
+  /** The update is already set to wait: the question is asked again to change that. */
+  waiting?: boolean;
 }
 
 const WAIT_DECISIONS: readonly UpdateDecision[] = ["wait", "now", "cancel"];
@@ -137,28 +139,36 @@ export async function showUpdateWarning(
   impact: QuitImpact,
   showMessageBox: Dialog["showMessageBox"],
   win?: BrowserWindow | null,
-  { offerWait = false }: UpdateWarningOptions = {}
+  { offerWait = false, waiting = false }: UpdateWarningOptions = {}
 ): Promise<UpdateDecision> {
   const { activeAgents, attachedShells } = impact;
   const agentsWorking = agentsLine(impact);
   const staysReady = "The update stays ready until you restart.";
   const machines = attachedMachines(attachedShells);
   const shellsLine = `Restarting to update disconnects ${machines.object} and ends ${machines.openWork} on this machine.`;
-  const wait = offerWait && activeAgents > 0;
+  const wait = offerWait && (activeAgents > 0 || waiting);
+  const waitLabel = waiting ? "Keep Waiting" : "Update When Agents Finish";
+  const waitsFor = `once ${PRODUCT_NAME} sees no agent working or waiting for permission`;
 
+  let title = attachedShells.length === 0 ? "Agents are working" : "Other machines are attached";
+  let message = attachedShells.length === 0 ? agentsWorking : attachedMachinesMessage(machines);
   let detail: string;
-  if (attachedShells.length === 0) {
-    detail = wait
-      ? `Update When Agents Finish restarts to update once ${PRODUCT_NAME} sees no agent working or waiting for permission. Restarting now will interrupt them. ${staysReady}`
-      : `Restarting to update now will interrupt active agents. ${staysReady}`;
-  } else if (activeAgents > 0) {
-    detail = `${shellsLine} ${agentsWorking}, and restarting will interrupt them too.`;
+  if (attachedShells.length > 0) {
+    detail = shellsLine;
+    if (activeAgents > 0) detail += ` ${agentsWorking}, and restarting will interrupt them too.`;
     if (wait) {
-      detail += ` Update When Agents Finish also waits until no other machine is attached.`;
+      detail += ` ${waitLabel} ${activeAgents > 0 ? "also waits" : "waits"} until no other machine is attached.`;
     }
     detail += ` ${staysReady}`;
+  } else if (activeAgents > 0) {
+    detail = wait
+      ? `${waitLabel} restarts to update ${waitsFor}. Restarting now will interrupt them. ${staysReady}`
+      : `Restarting to update now will interrupt active agents. ${staysReady}`;
   } else {
-    detail = `${shellsLine} ${staysReady}`;
+    // Only while waiting: nothing is working, and the update installs shortly.
+    title = "The update is waiting for agents";
+    message = "No agent is working right now";
+    detail = `${PRODUCT_NAME} restarts to update in a few seconds unless an agent starts working again. Cancel stops waiting. ${staysReady}`;
   }
 
   const opts: Electron.MessageBoxOptions = {
@@ -166,14 +176,14 @@ export async function showUpdateWarning(
     // Off macOS, labels that aren't stock ones become command links without noLink.
     ...(wait
       ? {
-          buttons: ["Update When Agents Finish", "Restart and Update", "Cancel"],
+          buttons: [waitLabel, "Restart and Update", "Cancel"],
           noLink: true,
           defaultId: 0,
           cancelId: 2,
         }
       : { buttons: ["Restart and Update", "Cancel"], defaultId: 1, cancelId: 1 }),
-    title: attachedShells.length === 0 ? "Agents are working" : "Other machines are attached",
-    message: attachedShells.length === 0 ? agentsWorking : attachedMachinesMessage(machines),
+    title,
+    message,
     detail,
   };
 
