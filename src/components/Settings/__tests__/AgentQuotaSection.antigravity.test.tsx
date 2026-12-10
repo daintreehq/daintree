@@ -230,6 +230,51 @@ describe("Antigravity quota (#18414)", () => {
     ]);
   });
 
+  it("clears every model group's row at once, saying so, while Settings keeps the meters (#18425)", async () => {
+    const clearSidebarReading = vi.fn(async () => {});
+    let seed: AgentUsageSnapshot = { readouts: [antigravity(OK)], revision: 1 };
+    setFollowing.mockImplementation(async ({ following }) => (following ? seed : null));
+    let push: ((snapshot: AgentUsageSnapshot) => void) | null = null;
+    Object.defineProperty(window, "electron", {
+      configurable: true,
+      writable: true,
+      value: {
+        agentUsage: {
+          setFollowing,
+          clearSidebarReading,
+          onChanged: (callback: (snapshot: AgentUsageSnapshot) => void) => {
+            push = callback;
+            return () => (push = null);
+          },
+        },
+      },
+    });
+    const { container } = render(
+      <TooltipProvider>
+        <SidebarAgentUsage />
+        <AgentQuotaSection agentId="antigravity" isActive />
+      </TooltipProvider>
+    );
+    await act(async () => {});
+    const rows = [...container.querySelectorAll<HTMLElement>("[data-sidebar-agent-usage-row]")];
+    expect(rows).toHaveLength(2);
+    await act(async () => {
+      fireEvent.contextMenu(rows[1]!, { clientX: 10, clientY: 10 });
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByRole("menuitem", { name: "Clear all Antigravity readings" }));
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    expect(clearSidebarReading).toHaveBeenCalledWith({ hostId: "local", agentId: "antigravity" });
+    const metersBefore = meters();
+    seed = { readouts: [antigravity(OK)], sidebarReadouts: [], revision: 2 };
+    await act(async () => push?.(seed));
+    expect(container.querySelector("[data-sidebar-agent-usage]")).toBeNull();
+    expect(meters()).toEqual(metersBefore);
+    expect(metersBefore.length).toBeGreaterThan(0);
+  });
+
   it("says in the sidebar that the quota couldn't be read, and drops a window once it resets", async () => {
     installBridge([antigravity({ status: "unavailable", reason: "cli-missing" })]);
     const first = render(

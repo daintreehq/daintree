@@ -212,9 +212,15 @@ function AgentUsageRow({
   useLayoutEffect(() => {
     const row = rowRef.current;
     return () => {
-      if (row !== null && row === document.activeElement) {
-        headerRef.current?.focus({ preventScroll: true });
+      if (row === null || row !== document.activeElement) return;
+      // Ringed only if the row was: a pointer pick hands the header no ring it never asked for.
+      let ringed = true;
+      try {
+        ringed = row.matches(":focus-visible");
+      } catch {
+        // An engine without the selector rings it, as a keyboard user needs.
       }
+      headerRef.current?.focus({ preventScroll: true, focusVisible: ringed });
     };
   }, [headerRef]);
 

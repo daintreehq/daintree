@@ -68,7 +68,7 @@ export class AgentUsageReadouts {
   private stopFollowing: (() => void) | null = null;
   private offRemote: (() => void) | null = null;
   private snapshot: AgentUsageSnapshot = { readouts: [], sidebarReadouts: [], revision: 0 };
-  private key = "";
+  private key = JSON.stringify([[], []]);
   private clears: AgentUsageSidebarClears | null = null;
 
   constructor(private readonly deps: AgentUsageReadoutsDeps) {}

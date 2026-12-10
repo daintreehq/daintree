@@ -3,7 +3,10 @@ import type { ClaudeUsageAccount } from "../../../../shared/types/ipc/agentQuota
 import type { CodexHomeQuota } from "../../codex/CodexQuotaService.js";
 import type { AntigravityQuotaAnswer } from "../../antigravity/AntigravityQuotaService.js";
 import type { AntigravityQuota } from "../../../../shared/types/ipc/agentQuota.js";
-import { AGENT_USAGE_SHOWN_FOR_MS } from "../../../../shared/utils/agentUsage.js";
+import {
+  AGENT_USAGE_SHOWN_FOR_MS,
+  tightestAgentUsage,
+} from "../../../../shared/utils/agentUsage.js";
 import {
   AgentUsageWatch,
   liveAgentFolders,
@@ -706,10 +709,12 @@ describe("AgentUsageWatch membership", () => {
       result: { status: "unavailable", reason: "timeout", fetchedAt: Date.now() },
     }));
     await vi.advanceTimersByTimeAsync(CADENCE);
-    expect(h.watch.latest()[0]).toMatchObject({ usedPercent: 60 });
+    // The winner: a's newer, looser read now goes along too, for a sidebar cleared past b's (#18425).
+    const winner = () => tightestAgentUsage(h.watch.latest(), (reading) => reading, Date.now())[0];
+    expect(winner()).toMatchObject({ usedPercent: 60 });
     h.codexAnswers.set("/accts/b", () => codexQuota("/accts/b", 75));
     await vi.advanceTimersByTimeAsync(CADENCE);
-    expect(h.watch.latest()[0]).toMatchObject({ usedPercent: 75 });
+    expect(winner()).toMatchObject({ usedPercent: 75 });
     h.watch.dispose();
   });
 

@@ -184,7 +184,16 @@ describe("createAgentUsageHostsSource", () => {
     h.report("vps", [codex]);
     h.report("mini", [codex]);
     const source = createAgentUsageHostsSource(h.deps);
-    expect(source.list()).toEqual([{ hostId: "vps", hostName: "Build VPS", readings: [codex] }]);
+    // With the placement and the host's own sample time, which a sidebar clear is judged by (#18425).
+    expect(source.list()).toEqual([
+      {
+        hostId: "vps",
+        hostName: "Build VPS",
+        readings: [codex],
+        clockOffset: 0,
+        sampledAt: 9_100_000,
+      },
+    ]);
 
     // A summary from a link that has since closed says nothing about the host now.
     h.report("vps", [codex], false);

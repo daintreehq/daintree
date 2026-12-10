@@ -183,19 +183,27 @@ export function agentUsageWithSuccessors(
     );
     if (successor) kept.add(successor);
   }
-  // Newest first, and in the order given within one moment, so the first of equals is the one kept.
-  const newestFirst = readings
-    .map((reading, index) => ({ reading, index }))
-    .filter(({ reading }) => !hasAgentUsageEnded(reading, now))
-    .sort((a, b) => b.reading.observedAt - a.reading.observedAt || a.index - b.index);
+  // A moment at a time, newest first: what one read saw counts as one, its
+  // tightest picked as among every reading, so a looser window of the same
+  // read never rides along.
+  const byMoment = new Map<number, AgentUsageReading[]>();
+  for (const reading of readings) {
+    const moment = byMoment.get(reading.observedAt);
+    if (moment) moment.push(reading);
+    else byMoment.set(reading.observedAt, [reading]);
+  }
   const tightestSoFar = new Map<AgentUsageReading["agentId"], AgentUsageReading>();
-  for (const { reading } of newestFirst) {
-    const tightest = tightestSoFar.get(reading.agentId);
-    if (tightest !== undefined && compareAgentUsage(reading, tightest) <= 0) continue;
-    tightestSoFar.set(reading.agentId, reading);
-    if (kept.has(reading)) continue;
-    if (kept.size >= MAX_AGENT_USAGE_SHORTLIST) break;
-    kept.add(reading);
+  const moments = [...byMoment.keys()].sort((a, b) => b - a);
+  for (const moment of moments) {
+    for (const reading of tightestAgentUsage(byMoment.get(moment)!, (entry) => entry, now)) {
+      const tightest = tightestSoFar.get(reading.agentId);
+      if (tightest !== undefined && compareAgentUsage(reading, tightest) <= 0) continue;
+      tightestSoFar.set(reading.agentId, reading);
+      if (kept.has(reading)) continue;
+      // Past the cap, the oldest of these go: the newer a moment, the likelier a clear reaches it.
+      if (kept.size >= MAX_AGENT_USAGE_SHORTLIST) return readings.filter((r) => kept.has(r));
+      kept.add(reading);
+    }
   }
   return readings.filter((reading) => kept.has(reading));
 }
