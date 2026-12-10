@@ -414,9 +414,10 @@ vi.mock("@/components/Plugin/AssistantPluginMenuItems", () => ({
     return null;
   },
 }));
-vi.mock("@shared/config/agentIds", () => {
+vi.mock("@shared/config/agentIds", async (importOriginal) => {
   const ids = ["claude", "gemini", "codex"];
   return {
+    ...(await importOriginal<typeof import("@shared/config/agentIds")>()),
     BUILT_IN_AGENT_IDS: ids,
     isBuiltInAgentId: (value: unknown): value is "claude" | "gemini" | "codex" =>
       typeof value === "string" && ids.includes(value),
