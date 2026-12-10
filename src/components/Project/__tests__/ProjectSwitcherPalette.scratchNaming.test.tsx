@@ -744,7 +744,7 @@ describe("opening the create field keeps the list where it was (#18420)", () => 
     expect(paletteInput().getAttribute("aria-activedescendant")).toBe("band-option-scratch");
   });
 
-  it("closes the field on a fold, so unfolding an empty band doesn't jump the list", () => {
+  it("closes the field on a fold, so unfolding an empty band doesn't jump the list", async () => {
     renderPalette({
       results: Array.from({ length: 12 }, (_, index) => makeProject(index)),
     });
@@ -758,6 +758,9 @@ describe("opening the create field keeps the list where it was (#18420)", () => 
     fireEvent.pointerMove(screen.getByTestId("scratch-create-button"));
     fireEvent.click(screen.getByTestId("scratch-create-button"));
     fireEvent.click(screen.getByTestId("scratch-band-toggle"));
+    // The field took focus with it; the palette's input gets it back.
+    await act(() => new Promise<void>((resolve) => requestAnimationFrame(() => resolve())));
+    expect(document.activeElement).toBe(paletteInput());
     scrollIntoView().mockClear();
 
     fireEvent.click(foldedHeader());

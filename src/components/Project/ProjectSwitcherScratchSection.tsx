@@ -363,10 +363,13 @@ export function ScratchSection({
     onCreatingChange?.(isCreating);
   }, [isCreating, onCreatingChange]);
 
-  const toggleCollapsed = () =>
-    onToggleCollapsed
-      ? onToggleCollapsed(!collapsed)
-      : setBandCollapsed(PROJECT_SWITCHER_SCRATCH_BAND_KEY, !collapsed);
+  const toggleCollapsed = () => {
+    // The fold takes the field, and focus with it; the next frame, once it is
+    // gone, hands focus to the palette's input the way Enter and Escape do.
+    if (!collapsed && editor !== null && onReturnFocus) requestAnimationFrame(onReturnFocus);
+    if (onToggleCollapsed) onToggleCollapsed(!collapsed);
+    else setBandCollapsed(PROJECT_SWITCHER_SCRATCH_BAND_KEY, !collapsed);
+  };
 
   // Enter on the create row, from the palette's cursor: the same draft a click opens.
   useEffect(() => {
