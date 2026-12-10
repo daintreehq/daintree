@@ -244,16 +244,24 @@ export function findMisplacedDirectives(eslintResults) {
   return found;
 }
 
-function oxlint(args) {
+/** oxlint's Node entry point, run through `process.execPath`: no shell, on any OS. */
+export function resolveOxlintBin() {
   const require = createRequire(import.meta.url);
   const manifestPath = require.resolve("oxlint/package.json");
   const { bin } = JSON.parse(readFileSync(manifestPath, "utf8"));
-  const binPath = join(dirname(manifestPath), typeof bin === "string" ? bin : bin.oxlint);
-  const run = spawnSync(process.execPath, [binPath, "--config", ".oxlintrc.json", ...args, "src"], {
-    cwd: ROOT,
-    encoding: "utf8",
-    maxBuffer: OXLINT_MAX_OUTPUT_BYTES,
-  });
+  return join(dirname(manifestPath), typeof bin === "string" ? bin : bin.oxlint);
+}
+
+function oxlint(args) {
+  const run = spawnSync(
+    process.execPath,
+    [resolveOxlintBin(), "--config", ".oxlintrc.json", ...args, "src"],
+    {
+      cwd: ROOT,
+      encoding: "utf8",
+      maxBuffer: OXLINT_MAX_OUTPUT_BYTES,
+    }
+  );
   if (run.error) {
     throw new Error(`oxlint ${args.join(" ")} failed: ${run.error.message}`);
   }

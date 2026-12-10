@@ -1,9 +1,19 @@
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, afterEach } from "vitest";
+import { spawnSync } from "child_process";
+import { copyFileSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "fs";
+import { createRequire } from "module";
+import { tmpdir } from "os";
+import { dirname, join } from "path";
+import { fileURLToPath } from "url";
 import {
   checkShrinkageGuard,
   aggregateByRule,
   checkByRule,
+  compareSrcFileSets,
   findErrorLevelSkips,
+  findMisplacedDirectives,
+  oxlintResultsFromReport,
+  resolveOxlintBin,
 } from "./lint-ratchet.mjs";
 
 // These import the pure helpers directly from the script — the `invokedDirectly`
@@ -77,7 +87,7 @@ describe("aggregateByRule", () => {
     expect(aggregateByRule(results)).toEqual({ "no-console": 1 });
   });
 
-  it("excludes messages with null ruleId (parse/syntax errors)", () => {
+  it("excludes messages with null ruleId (parse errors, unused directives)", () => {
     const results = [
       mkFile("/src/a.ts", [
         { severity: 1, ruleId: null },
@@ -192,9 +202,9 @@ describe("checkByRule", () => {
 describe("findErrorLevelSkips", () => {
   const configs = {
     "/repo/src/__tests__/a.test.ts": { rules: { "react-compiler/react-compiler": [1] } },
-    "/repo/src/__tests__/b.test.ts": { rules: { "@typescript-eslint/no-floating-promises": [2] } },
+    "/repo/src/__tests__/b.test.ts": { rules: { "react-compiler/react-compiler": [2] } },
     "/repo/e2e/core/c.ts": {
-      rules: { "@typescript-eslint/no-unsafe-type-assertion": "error", "no-console": [2] },
+      rules: { "react-compiler/react-compiler": "error", "no-console": [2] },
     },
     "/repo/src/store/prod.ts": { rules: { "react-compiler/react-compiler": [2] } },
   };
@@ -202,11 +212,8 @@ describe("findErrorLevelSkips", () => {
 
   it("reports skipped rules that are errors on test files", async () => {
     expect(await findErrorLevelSkips(Object.keys(configs), getConfig)).toEqual([
-      {
-        filePath: "/repo/src/__tests__/b.test.ts",
-        ruleId: "@typescript-eslint/no-floating-promises",
-      },
-      { filePath: "/repo/e2e/core/c.ts", ruleId: "@typescript-eslint/no-unsafe-type-assertion" },
+      { filePath: "/repo/src/__tests__/b.test.ts", ruleId: "react-compiler/react-compiler" },
+      { filePath: "/repo/e2e/core/c.ts", ruleId: "react-compiler/react-compiler" },
     ]);
   });
 
@@ -218,4 +225,238 @@ describe("findErrorLevelSkips", () => {
       )
     ).toEqual([]);
   });
+});
+
+describe("oxlintResultsFromReport", () => {
+  const span = (line) => [{ span: { offset: 0, length: 1, line, column: 3 } }];
+
+  it("counts oxlint's typed findings under the ids ESLint gave those rules", () => {
+    const results = oxlintResultsFromReport(
+      {
+        diagnostics: [
+          {
+            code: "typescript(no-floating-promises)",
+            severity: "warning",
+            message: "floating",
+            filename: "src/a.ts",
+            labels: span(4),
+          },
+          {
+            code: "typescript(no-unsafe-type-assertion)",
+            severity: "warning",
+            message: "unsafe",
+            filename: "src/a.ts",
+            labels: span(9),
+          },
+          {
+            code: "typescript(no-unsafe-type-assertion)",
+            severity: "warning",
+            message: "unsafe",
+            filename: "src/__tests__/a.test.ts",
+            labels: span(2),
+          },
+        ],
+      },
+      "/repo"
+    );
+    expect(results.map((file) => file.filePath)).toEqual([
+      "/repo/src/a.ts",
+      "/repo/src/__tests__/a.test.ts",
+    ]);
+    expect(results[0].messages.map(({ ruleId, line }) => `${ruleId}:${line}`)).toEqual([
+      "@typescript-eslint/no-floating-promises:4",
+      "@typescript-eslint/no-unsafe-type-assertion:9",
+    ]);
+    expect(aggregateByRule([results[0]])).toEqual({
+      "@typescript-eslint/no-floating-promises": 1,
+      "@typescript-eslint/no-unsafe-type-assertion": 1,
+    });
+  });
+
+  it("keeps an unused oxlint-disable as a rule-less warning and an error as severity 2", () => {
+    const [file] = oxlintResultsFromReport(
+      {
+        diagnostics: [
+          {
+            severity: "warning",
+            message: "Unused oxlint-disable directive (no problems were reported).",
+            filename: "src/a.ts",
+            labels: span(1),
+          },
+          {
+            code: "typescript(no-floating-promises)",
+            severity: "error",
+            message: "floating",
+            filename: "src/a.ts",
+            labels: span(2),
+          },
+        ],
+      },
+      "/repo"
+    );
+    expect(file.messages.map(({ ruleId, severity }) => [ruleId, severity])).toEqual([
+      [null, 1],
+      ["@typescript-eslint/no-floating-promises", 2],
+    ]);
+  });
+
+  it("fails on a rule OXLINT_RULES does not map, a missing file, or a malformed report", () => {
+    expect(() =>
+      oxlintResultsFromReport(
+        {
+          diagnostics: [{ code: "eslint(no-console)", severity: "warning", filename: "src/a.ts" }],
+        },
+        "/repo"
+      )
+    ).toThrow(/eslint\(no-console\)/);
+    expect(() =>
+      oxlintResultsFromReport({ diagnostics: [{ severity: "error", message: "boom" }] }, "/repo")
+    ).toThrow(/without a file/);
+    expect(() => oxlintResultsFromReport({}, "/repo")).toThrow(/no diagnostics/);
+    expect(() => oxlintResultsFromReport(null, "/repo")).toThrow(/no diagnostics/);
+  });
+});
+
+describe("compareSrcFileSets", () => {
+  const root = "/work/my repo";
+
+  it("passes when both linters covered the same src files, however each spells them", () => {
+    expect(
+      compareSrcFileSets(
+        ["/work/my repo/src/a.ts", "/work/my repo/src/b.tsx", "/work/my repo/electron/c.ts"],
+        ["src/b.tsx", "src/a.ts"],
+        root
+      )
+    ).toEqual({ onlyEslint: [], onlyOxlint: [] });
+  });
+
+  it("names the files on each side when the sets differ at the same size", () => {
+    expect(
+      compareSrcFileSets(
+        ["/work/my repo/src/a.ts", "/work/my repo/src/out/task.ts"],
+        ["src/a.ts", "src/b.ts"],
+        root
+      )
+    ).toEqual({ onlyEslint: ["src/out/task.ts"], onlyOxlint: ["src/b.ts"] });
+  });
+});
+
+describe("findMisplacedDirectives", () => {
+  it("flags an unused eslint-disable naming a rule oxlint runs, and nothing else", () => {
+    const results = [
+      {
+        filePath: "/repo/src/a.ts",
+        messages: [
+          {
+            severity: 1,
+            ruleId: null,
+            line: 3,
+            message:
+              "Unused eslint-disable directive (no problems were reported from '@typescript-eslint/no-unsafe-type-assertion').",
+          },
+          {
+            severity: 1,
+            ruleId: null,
+            line: 8,
+            message:
+              "Unused eslint-disable directive (no problems were reported from 'no-restricted-syntax').",
+          },
+          { severity: 1, ruleId: "no-console", line: 9, message: "Unexpected console statement." },
+        ],
+      },
+    ];
+    expect(findMisplacedDirectives(results)).toEqual([
+      {
+        filePath: "/repo/src/a.ts",
+        line: 3,
+        ruleId: "@typescript-eslint/no-unsafe-type-assertion",
+      },
+    ]);
+  });
+});
+
+// Runs the real oxlint and oxlint-tsgolint with the repo's .oxlintrc.json, so a
+// config edit that drops an option or a directive form fails here, not in a
+// ratchet run months later. The project lives outside the repo because oxlint
+// skips gitignored paths such as .tmp/; the linked node_modules is how oxlint
+// finds tsgolint.
+describe("oxlint with .oxlintrc.json", () => {
+  const repoRoot = join(dirname(fileURLToPath(import.meta.url)), "..");
+  let fixture;
+
+  afterEach(() => {
+    if (fixture) rmSync(fixture, { recursive: true, force: true });
+    fixture = undefined;
+  });
+
+  it("reports the typed rules the way the ESLint config did, honouring only oxlint directives", () => {
+    fixture = mkdtempSync(join(tmpdir(), "oxlint-ratchet-"));
+    const tsgolintManifest = createRequire(import.meta.url).resolve("oxlint-tsgolint/package.json");
+    symlinkSync(dirname(dirname(tsgolintManifest)), join(fixture, "node_modules"), "junction");
+    copyFileSync(join(repoRoot, ".oxlintrc.json"), join(fixture, ".oxlintrc.json"));
+    writeFileSync(
+      join(fixture, "tsconfig.json"),
+      JSON.stringify({
+        compilerOptions: {
+          strict: true,
+          target: "es2022",
+          module: "esnext",
+          moduleResolution: "bundler",
+          noEmit: true,
+        },
+        include: ["src"],
+      })
+    );
+    mkdirSync(join(fixture, "src"));
+    writeFileSync(
+      join(fixture, "src", "safe.ts"),
+      "export function safeFireAndForget(promise: Promise<unknown>): void {\n  promise.catch(() => {});\n}\n"
+    );
+    writeFileSync(
+      join(fixture, "src", "a.ts"),
+      [
+        'import { safeFireAndForget } from "./safe";',
+        "declare function work(): Promise<void>;",
+        "declare const u: unknown;",
+        "work();",
+        "void work();",
+        "safeFireAndForget(work());",
+        "export const flagged = u as string;",
+        "// oxlint-disable-next-line typescript/no-unsafe-type-assertion -- fixture",
+        "export const nextLine = u as string;",
+        "export const sameLine = u as string; // oxlint-disable-line typescript/no-unsafe-type-assertion",
+        "// eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion -- ESLint's, not oxlint's",
+        "export const eslintComment = u as string;",
+        "/* oxlint-disable typescript/no-unsafe-type-assertion */",
+        "export const inBlock = u as string;",
+        "/* oxlint-enable typescript/no-unsafe-type-assertion */",
+        "",
+      ].join("\n")
+    );
+
+    const run = spawnSync(
+      process.execPath,
+      [
+        resolveOxlintBin(),
+        "--config",
+        ".oxlintrc.json",
+        "--type-aware",
+        "--report-unused-disable-directives",
+        "--format",
+        "json",
+        "src",
+      ],
+      { cwd: fixture, encoding: "utf8" }
+    );
+    expect(run.stderr).toBe("");
+    expect(run.status).toBe(0);
+    const [file, ...others] = oxlintResultsFromReport(JSON.parse(run.stdout), fixture);
+    expect(others).toEqual([]);
+    expect(file.filePath).toBe(join(fixture, "src", "a.ts"));
+    expect(file.messages.map(({ ruleId, line }) => `${ruleId}:${line}`)).toEqual([
+      "@typescript-eslint/no-floating-promises:4",
+      "@typescript-eslint/no-unsafe-type-assertion:7",
+      "@typescript-eslint/no-unsafe-type-assertion:12",
+    ]);
+  }, 60_000);
 });
