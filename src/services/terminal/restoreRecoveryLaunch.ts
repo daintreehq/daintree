@@ -14,7 +14,6 @@ import { logError } from "@/utils/logger";
 import { reconcileMovedPanel } from "@/services/terminal/crossWorktreeMove";
 import { isOptimisticallyClosing } from "@/services/terminal/optimisticPanelCloseIds";
 import { prepareUserClose } from "@/services/terminal/panelCloseHistory";
-import { pickGridSuccessorFocusId } from "@/store/panelFocusFallback";
 
 export type RestoreRecoveryChoice = { kind: "resume"; sessionId: string } | { kind: "fresh" };
 
@@ -370,32 +369,13 @@ export function closableHeldIds(
  * since the confirmation is left alone. Synchronous on purpose: no other close
  * or launch can land between the check and the trash. Held panes carry no
  * close guard, so the optimistic coordinator would have nothing to wait on.
+ * Focus falls back as it does for every other synchronous trash.
  */
 export function closeHeldPanes(ids: readonly string[]): void {
   const state = usePanelStore.getState();
   const toClose = ids.filter((id) => isClosableHeldPane(state.panelsById[id]));
   if (toClose.length === 0) return;
-  // Each trash falls back to the roster's first grid pane, which can be a tab
-  // its group isn't showing, or a pane behind a maximized one. A maximized pane
-  // that stays is the only one on screen, so it takes focus; otherwise a
-  // neighbouring group's shown tab, picked as a single close picks it. With
-  // nothing found, or a maximized group (which repairs its own focus), the
-  // store's own choice stands.
-  const { focusedId, maximizedId, maximizeTarget } = state;
-  let successor: string | null = null;
-  if (focusedId !== null && toClose.includes(focusedId)) {
-    if (maximizedId === null || toClose.includes(maximizedId)) {
-      successor = pickGridSuccessorFocusId(
-        state,
-        [focusedId, ...toClose.filter((id) => id !== focusedId)],
-        isOptimisticallyClosing
-      );
-    } else if (maximizeTarget?.type !== "group") {
-      successor = maximizedId;
-    }
-  }
   prepareUserClose(toClose)(() => {
     for (const id of toClose) state.trashPanel(id);
-    if (successor !== null) usePanelStore.getState().setFocused(successor);
   });
 }
