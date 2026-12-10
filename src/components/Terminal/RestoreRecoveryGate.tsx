@@ -218,12 +218,8 @@ export function RestoreRecoveryGate({
   const closableHeldCount = usePanelStore(
     (state) => closableHeldIds(state.panelsById, state.panelIds).length
   );
-  // The panes the confirmation names, fixed when it opens, and the auto-resume
-  // attempt its opening used up that a Cancel gives back.
-  const [pendingClose, setPendingClose] = useState<{
-    ids: string[];
-    releaseAttempt?: string;
-  } | null>(null);
+  // The panes the confirmation names, fixed when it opens.
+  const [pendingCloseIds, setPendingCloseIds] = useState<string[] | null>(null);
   const [isLaunching, setIsLaunching] = useState(false);
   const [outcome, setOutcome] = useState<RestoreRecoveryLaunchResult | null>(null);
   const bulkOutcome = useSyncExternalStore(subscribeBulkResumeOutcomes, () =>
@@ -362,15 +358,12 @@ export function RestoreRecoveryGate({
               variant="ghost"
               disabled={isLaunching}
               onClick={() => {
-                // A keyboard press selects the pane with no pointer-down first,
-                // and that selection must not resume the pane being closed.
-                const releaseAttempt =
-                  attemptKey !== undefined && !autoResumeAttempts.has(attemptKey)
-                    ? attemptKey
-                    : undefined;
-                if (releaseAttempt !== undefined) autoResumeAttempts.add(releaseAttempt);
+                // A press is that button's choice. A keyboard one selects the
+                // pane with no pointer-down first, and that selection must not
+                // resume the pane being closed.
+                if (attemptKey !== undefined) autoResumeAttempts.add(attemptKey);
                 const { panelsById, panelIds } = usePanelStore.getState();
-                setPendingClose({ ids: closableHeldIds(panelsById, panelIds), releaseAttempt });
+                setPendingCloseIds(closableHeldIds(panelsById, panelIds));
               }}
             >
               <Trash2 aria-hidden="true" />
@@ -447,20 +440,15 @@ export function RestoreRecoveryGate({
         </div>
       </div>
       <ConfirmDialog
-        isOpen={pendingClose !== null}
-        onClose={() => {
-          if (pendingClose?.releaseAttempt !== undefined) {
-            autoResumeAttempts.delete(pendingClose.releaseAttempt);
-          }
-          setPendingClose(null);
-        }}
-        title={`Close ${pluralize(pendingClose?.ids.length ?? 0, "held panel")}?`}
+        isOpen={pendingCloseIds !== null}
+        onClose={() => setPendingCloseIds(null)}
+        title={`Close ${pluralize(pendingCloseIds?.length ?? 0, "held panel")}?`}
         description={`None of them has started, so no agent stops. They stay in Recently closed for ${TRASH_TTL_SECONDS}\u00a0seconds, then close for good.`}
         confirmLabel="Close panels"
         variant="destructive"
         onConfirm={() => {
-          const ids = pendingClose?.ids;
-          setPendingClose(null);
+          const ids = pendingCloseIds;
+          setPendingCloseIds(null);
           if (ids) closeHeldPanes(ids);
         }}
       />

@@ -376,19 +376,20 @@ export function closeHeldPanes(ids: readonly string[]): void {
   const toClose = ids.filter((id) => isClosableHeldPane(state.panelsById[id]));
   if (toClose.length === 0) return;
   // Each trash falls back to the roster's first grid pane, which can be a tab
-  // its group isn't showing; pick the successor as a single close does, from
-  // the focused pane's own worktree.
-  const { focusedId } = state;
+  // its group isn't showing; a neighbouring group's shown tab, picked as a
+  // single close picks it, wins over that. With nothing found, or a maximized
+  // view whose focus the store already keeps, the store's own choice stands.
+  const { focusedId, maximizedId } = state;
   const successor =
-    focusedId !== null && toClose.includes(focusedId)
+    focusedId !== null && maximizedId === null && toClose.includes(focusedId)
       ? pickGridSuccessorFocusId(
           state,
           [focusedId, ...toClose.filter((id) => id !== focusedId)],
           isOptimisticallyClosing
         )
-      : undefined;
+      : null;
   prepareUserClose(toClose)(() => {
     for (const id of toClose) state.trashPanel(id);
-    if (successor !== undefined) usePanelStore.getState().setFocused(successor);
+    if (successor !== null) usePanelStore.getState().setFocused(successor);
   });
 }

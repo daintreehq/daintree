@@ -8,6 +8,7 @@ const storeState = vi.hoisted(() => ({
   addPanel: vi.fn(async (_options: AddPanelOptions): Promise<string | null> => null),
   trashPanel: vi.fn((_id: string) => {}),
   focusedId: null as string | null,
+  maximizedId: null as string | null,
   setFocused: vi.fn((_id: string | null) => {}),
   tabGroups: [] as { panelIds: string[]; activeTabId: string }[],
   getTabGroups: (_location: "grid", _worktreeId?: string) => storeState.tabGroups,
@@ -109,6 +110,7 @@ beforeEach(() => {
   storeState.trashPanel.mockReset();
   storeState.setFocused.mockReset();
   storeState.focusedId = null;
+  storeState.maximizedId = null;
   storeState.tabGroups = [];
   recordedCloses.length = 0;
   closing.clear();
@@ -694,6 +696,36 @@ describe("closing every held pane with no process (#18408)", () => {
     closeHeldPanes(["a"]);
 
     expect(storeState.setFocused).toHaveBeenCalledWith("shown");
+  });
+
+  it("leaves focus to the store when no neighbouring group can take it, or a view is maximized", () => {
+    const tab = (id: string) => ({
+      ...livePane(id, `sess-${id}`),
+      worktreeId: "/worktrees/task-a",
+    });
+    storeState.panelsById = {
+      a: heldPane({ id: "a" }),
+      b: heldPane({ id: "b" }),
+      sibling: tab("sibling"),
+      other: tab("other"),
+    };
+    storeState.panelIds = ["a", "sibling", "b", "other"];
+    // The only survivor shares the closing pane's group, which the picker skips.
+    storeState.tabGroups = [{ panelIds: ["a", "sibling"], activeTabId: "a" }];
+    storeState.focusedId = "a";
+    closeHeldPanes(["a"]);
+    expect(storeState.setFocused).not.toHaveBeenCalled();
+
+    storeState.focusedId = "b";
+    storeState.maximizedId = "sibling";
+    storeState.tabGroups = [
+      { panelIds: ["sibling"], activeTabId: "sibling" },
+      { panelIds: ["b"], activeTabId: "b" },
+      { panelIds: ["other"], activeTabId: "other" },
+    ];
+    closeHeldPanes(["b"]);
+    expect(storeState.trashPanel.mock.calls.map((call) => call[0])).toEqual(["a", "b"]);
+    expect(storeState.setFocused).not.toHaveBeenCalled();
   });
 
   it("leaves focus to the store when the focused pane isn't one it closes", () => {

@@ -860,7 +860,7 @@ describe("RestoreRecoveryGate — Close all (#18408)", () => {
     expect(held("p-4").location).toBe("grid");
   });
 
-  it("doesn't resume the pane whose Close all a keyboard press chose", async () => {
+  it("doesn't resume the pane whose Close all a keyboard press chose, declined or not", async () => {
     __resetRestoreRecoveryAutoResumeForTests();
     vi.spyOn(document, "hasFocus").mockReturnValue(true);
     useAgentSettingsStore.setState({
@@ -879,18 +879,14 @@ describe("RestoreRecoveryGate — Close all (#18408)", () => {
     await act(async () => {});
     expect(launchFromRestoreRecovery).not.toHaveBeenCalled();
 
-    // Declining gives the pane back its resume on focus.
+    // As with any press on the gate, declining doesn't rearm the pane either.
     fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
     await waitFor(() => expect(dialog()).toBeNull());
     act(() => {
       window.dispatchEvent(new Event("focus"));
     });
-    await waitFor(() =>
-      expect(launchFromRestoreRecovery).toHaveBeenCalledWith("p-1", {
-        kind: "resume",
-        sessionId: "sess-1",
-      })
-    );
+    await act(async () => {});
+    expect(launchFromRestoreRecovery).not.toHaveBeenCalled();
   });
 
   it("stays out of the way when this is the only held pane", () => {
