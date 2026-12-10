@@ -192,7 +192,10 @@ vi.mock("@/utils/timeAgo", () => ({
   formatTimeAgo: () => "1h ago",
 }));
 
-import type { SearchableScratch } from "@/hooks/useProjectSwitcherPalette";
+import type {
+  ProjectSwitcherProjectRow,
+  SearchableScratch,
+} from "@/hooks/useProjectSwitcherPalette";
 import { defaultScratchName } from "@shared/utils/scratchName";
 
 const { ProjectSwitcherPalette } = await import("../ProjectSwitcherPalette");
@@ -574,5 +577,106 @@ describe("scratch rename", () => {
 
     // Committing the stale value would resurrect "Original".
     expect(props.onRenameScratch).not.toHaveBeenCalled();
+  });
+});
+
+describe("opening the create field keeps the list where it was (#18420)", () => {
+  function makeProject(index: number): ProjectSwitcherProjectRow {
+    return {
+      kind: "project",
+      id: `p${index}`,
+      name: `Project ${index}`,
+      path: `/tmp/p${index}`,
+      emoji: "🚀",
+      lastOpened: 0,
+      status: "closed",
+      isActive: false,
+      isBackground: false,
+      isMissing: false,
+      isPinned: false,
+      frecencyScore: 3.0,
+      processCount: 0,
+      activeAgentCount: 0,
+      waitingAgentCount: 0,
+      blockedAgentCount: 0,
+      completedAgentCount: 0,
+      unacknowledgedCompletedAgentCount: 0,
+      snoozedAgentCount: 0,
+      section: "other",
+      displayPath: `p${index}`,
+    };
+  }
+
+  // The hook's selection sits on the first project, at the top of a list long
+  // enough to scroll: revealing it is the jump.
+  function renderLongList() {
+    return renderPalette({
+      results: Array.from({ length: 12 }, (_, index) => makeProject(index)),
+      selectedIndex: 0,
+      scratchResults: [makeScratch()],
+    });
+  }
+
+  const scrollIntoView = () => Element.prototype.scrollIntoView as ReturnType<typeof vi.fn>;
+
+  /** Everything revealed since the last reset, as ids, testids or tag names. */
+  function revealed(): string[] {
+    return (scrollIntoView().mock.contexts as Element[]).map(
+      (element) => element.id || element.getAttribute("data-testid") || element.tagName
+    );
+  }
+
+  function expectOnlyTheCreateSlotRevealed() {
+    for (const target of revealed()) {
+      expect(["scratch-create-option", "scratch-create-input"]).toContain(target);
+    }
+  }
+
+  function openAndCancel(open: () => void) {
+    renderLongList();
+    scrollIntoView().mockClear();
+
+    open();
+    const input = screen.getByTestId("scratch-create-input");
+    expect(document.activeElement).toBe(input);
+    expectOnlyTheCreateSlotRevealed();
+
+    scrollIntoView().mockClear();
+    fireEvent.keyDown(input, { key: "Escape" });
+    expect(screen.getByTestId("scratch-create-button")).toBeTruthy();
+    expectOnlyTheCreateSlotRevealed();
+  }
+
+  it("by a click with no move before it", () => {
+    openAndCancel(() => fireEvent.click(screen.getByTestId("scratch-create-button")));
+  });
+
+  it("by hovering the row and then clicking it", () => {
+    openAndCancel(() => {
+      fireEvent.pointerMove(screen.getByTestId("scratch-create-button"));
+      fireEvent.click(screen.getByTestId("scratch-create-button"));
+    });
+  });
+
+  it("by the keyboard, from the last stop", () => {
+    openAndCancel(() => {
+      const input = paletteInput();
+      input.focus();
+      fireEvent.keyDown(input, { key: "End" });
+      expect(paletteInput().getAttribute("aria-activedescendant")).toBe("scratch-create-option");
+      fireEvent.keyDown(paletteInput(), { key: "Enter" });
+    });
+  });
+
+  it("returns the cursor to the create row once the field closes", () => {
+    renderLongList();
+    fireEvent.pointerMove(screen.getByTestId("scratch-create-button"));
+    fireEvent.click(screen.getByTestId("scratch-create-button"));
+
+    // Nothing stands in for the row while its field is open.
+    expect(paletteInput().getAttribute("aria-activedescendant")).toBeNull();
+
+    fireEvent.keyDown(screen.getByTestId("scratch-create-input"), { key: "Escape" });
+    expect(paletteInput().getAttribute("aria-activedescendant")).toBe("scratch-create-option");
   });
 });
