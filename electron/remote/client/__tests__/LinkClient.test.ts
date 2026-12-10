@@ -19,9 +19,11 @@ import { fragmentFrame } from "../../link/messageFragments.js";
 import {
   ControlKind,
   EventKind,
+  HOST_DISCONNECTED_REASON,
   RpcKind,
   frameToMessage,
   messageToFrame,
+  type HelloMessage,
   type LinkMessage,
 } from "../../link/messages.js";
 import {
@@ -2218,6 +2220,201 @@ describe("LinkClient network change and focus (#16386)", () => {
         await new Promise((resolve) => setTimeout(resolve, 10));
       }
       expect(host.hellos).toHaveLength(2);
+    } finally {
+      await client?.stop();
+      client = null;
+      await host.close();
+    }
+  });
+});
+
+describe("LinkClient asking a host that disconnected it to let it back in (#18404)", () => {
+  /** A host that answers each HELLO with `answer`, recording every HELLO and the socket it came on. */
+  async function scriptedHost(answer: (index: number, socket: net.Socket) => void) {
+    const dir = await makeTempDir();
+    const socketPath = path.join(dir, "k.sock");
+    const hellos: HelloMessage[] = [];
+    const sockets: net.Socket[] = [];
+    const server = net.createServer((socket) => {
+      sockets.push(socket);
+      const decoder = new FrameDecoder();
+      socket.on("data", (chunk: Buffer) => {
+        for (const frame of decoder.push(chunk)) {
+          if (frame.lane !== Lane.CONTROL || frame.kind !== ControlKind.HELLO) continue;
+          hellos.push(frameToMessage(frame).body as HelloMessage);
+          answer(hellos.length - 1, socket);
+        }
+      });
+    });
+    await new Promise<void>((resolve) => server.listen(socketPath, resolve));
+    return {
+      transport: createDirectTransport({ socketPath, token: "t" }),
+      hellos,
+      sockets,
+      async close() {
+        for (const socket of sockets) socket.destroy();
+        server.close();
+        await removeTempDir(dir);
+      },
+    };
+  }
+
+  const welcome = () =>
+    encodeFrame(
+      messageToFrame({
+        lane: Lane.CONTROL,
+        kind: ControlKind.WELCOME,
+        body: { handshake: TEST_HANDSHAKE, hostName: "h", sessionId: "s1", resumed: false },
+      })
+    );
+
+  /** The host's word that a person there disconnected this launch, numbered unless `epoch` is undefined. */
+  const disconnected = (epoch: number | undefined) =>
+    encodeFrame(
+      messageToFrame({
+        lane: Lane.CONTROL,
+        kind: ControlKind.GOODBYE,
+        body: {
+          reason: HOST_DISCONNECTED_REASON,
+          ...(epoch === undefined ? {} : { disconnectEpoch: epoch }),
+        },
+      })
+    );
+
+  const say = (socket: net.Socket, ...frames: Uint8Array[]) => socket.write(Buffer.concat(frames));
+  const sayGoodbye = (socket: net.Socket, epoch: number | undefined) => {
+    say(socket, disconnected(epoch));
+    socket.end();
+  };
+
+  const linkTo = (transport: LinkTransport, states: LinkClientState[]) => {
+    const link = new LinkClient({
+      transport,
+      handshake: TEST_HANDSHAKE,
+      client: { clientId: "c", clientName: "n", platform: "linux" },
+      session: { pingIntervalMs: 0, idleTimeoutMs: 0 },
+      backoff: { initialMs: 60_000, maxMs: 60_000, jitter: 0 },
+      quietAfterMs: 0,
+    });
+    link.onStateChange((state) => states.push(state));
+    return link;
+  };
+
+  const parks = (states: LinkClientState[]) =>
+    states.filter(
+      (state) => state.status === "unreachable" && state.blocker?.kind === "host-disconnected"
+    ).length;
+
+  it("asks from the Disconnect it last heard of, even one numbered lower than before", async () => {
+    const host = await scriptedHost((index, socket) => {
+      if (index === 1) sayGoodbye(socket, 7);
+      else say(socket, welcome());
+    });
+    const states: LinkClientState[] = [];
+    try {
+      client = linkTo(host.transport, states);
+      client.start();
+      await waitFor(() => client!.getState().status === "connected");
+      sayGoodbye(host.sockets[0]!, 50);
+      await waitFor(() => parks(states) === 1);
+
+      client.retryNow({ reconnect: true });
+      await waitFor(() => parks(states) === 2);
+      expect(host.hellos[1]).toMatchObject({ reconnect: true, reconnectEpoch: 50 });
+
+      // A relaunched host numbers afresh: the last number heard is the one asked from.
+      client.retryNow({ reconnect: true });
+      await waitFor(() => client!.getState().status === "connected");
+      expect(host.hellos[2]).toMatchObject({ reconnect: true, reconnectEpoch: 7 });
+    } finally {
+      await client?.stop();
+      client = null;
+      await host.close();
+    }
+  });
+
+  it("keeps the Disconnect a person asked from when a newer one is heard before the ask goes", async () => {
+    const shell: { link?: LinkClient } = {};
+    const host = await scriptedHost((index, socket) => {
+      if (index === 0 || index === 4) {
+        say(socket, welcome());
+        return;
+      }
+      // The person asks while a HELLO without the ask is out; the host has
+      // disconnected the launch again since the Disconnect they saw.
+      if (index === 1) shell.link?.retryNow({ reconnect: true });
+      sayGoodbye(socket, 4);
+    });
+    const states: LinkClientState[] = [];
+    try {
+      client = linkTo(host.transport, states);
+      shell.link = client;
+      client.start();
+      await waitFor(() => client!.getState().status === "connected");
+      sayGoodbye(host.sockets[0]!, 3);
+      await waitFor(() => parks(states) === 1);
+
+      client.retryNow();
+      await waitFor(() => host.hellos.length === 3 && parks(states) === 2);
+      expect(host.hellos[1]).not.toHaveProperty("reconnect");
+      // Sent at once, and still from the Disconnect the person saw.
+      expect(host.hellos[2]).toMatchObject({ reconnect: true, reconnectEpoch: 3 });
+
+      client.retryNow({ reconnect: true });
+      await waitFor(() => host.hellos.length === 4 && parks(states) === 3);
+      expect(host.hellos[3]).toMatchObject({ reconnect: true, reconnectEpoch: 4 });
+    } finally {
+      await client?.stop();
+      client = null;
+      await host.close();
+    }
+  });
+
+  it("asks from no Disconnect it knows of when told none, as a fresh link or by an older host", async () => {
+    const host = await scriptedHost((index, socket) => {
+      if (index === 0) sayGoodbye(socket, 6);
+      else if (index === 1) sayGoodbye(socket, undefined);
+      else say(socket, welcome());
+    });
+    const states: LinkClientState[] = [];
+    try {
+      client = linkTo(host.transport, states);
+      client.start({ reconnect: true });
+      await waitFor(() => parks(states) === 1);
+      expect(host.hellos[0]).toMatchObject({ reconnect: true, reconnectEpoch: null });
+
+      client.retryNow({ reconnect: true });
+      await waitFor(() => parks(states) === 2);
+      expect(host.hellos[1]).toMatchObject({ reconnect: true, reconnectEpoch: 6 });
+
+      client.retryNow({ reconnect: true });
+      await waitFor(() => client!.getState().status === "connected");
+      expect(host.hellos[2]).toMatchObject({ reconnect: true, reconnectEpoch: null });
+    } finally {
+      await client?.stop();
+      client = null;
+      await host.close();
+    }
+  });
+
+  it("reads the number of a GOODBYE that came right behind the WELCOME", async () => {
+    const host = await scriptedHost((index, socket) => {
+      if (index > 0) {
+        say(socket, welcome());
+        return;
+      }
+      say(socket, welcome(), disconnected(9));
+      socket.end();
+    });
+    const states: LinkClientState[] = [];
+    try {
+      client = linkTo(host.transport, states);
+      client.start();
+      await waitFor(() => parks(states) === 1);
+
+      client.retryNow({ reconnect: true });
+      await waitFor(() => client!.getState().status === "connected");
+      expect(host.hellos[1]).toMatchObject({ reconnect: true, reconnectEpoch: 9 });
     } finally {
       await client?.stop();
       client = null;
