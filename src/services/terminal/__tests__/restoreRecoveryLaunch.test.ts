@@ -9,14 +9,7 @@ const storeState = vi.hoisted(() => ({
   trashPanel: vi.fn((_id: string) => {}),
 }));
 
-// The close runs when the coordinator commits it, which a test sets off by hand.
-const closeRequests = vi.hoisted(() => [] as { hideIds: string[]; commit: () => void }[]);
 const closing = vi.hoisted(() => new Set<string>());
-vi.mock("@/services/terminal/optimisticPanelClose", () => ({
-  requestPanelClose: (request: { hideIds: string[]; commit: () => void }) => {
-    closeRequests.push(request);
-  },
-}));
 vi.mock("@/services/terminal/optimisticPanelCloseIds", () => ({
   isOptimisticallyClosing: (id: string) => closing.has(id),
 }));
@@ -110,7 +103,6 @@ beforeEach(() => {
   storeState.panelIds = [];
   storeState.addPanel.mockReset();
   storeState.trashPanel.mockReset();
-  closeRequests.length = 0;
   recordedCloses.length = 0;
   closing.clear();
   storeState.addPanel.mockImplementation(async (options) => options.requestedId ?? null);
@@ -624,51 +616,64 @@ describe("closing every held pane with no process (#18408)", () => {
     );
 
     const launch = launchFromRestoreRecovery("a", { kind: "fresh" });
-    await vi.waitFor(() => expect(storeState.addPanel).toHaveBeenCalledTimes(1));
-    expect(closableHeldIds(storeState.panelsById, storeState.panelIds)).toEqual(["b"]);
+    try {
+      await vi.waitFor(() => expect(storeState.addPanel).toHaveBeenCalledTimes(1));
+      expect(closableHeldIds(storeState.panelsById, storeState.panelIds)).toEqual(["b"]);
 
-    closeHeldPanes(["a", "b"]);
-    expect(closeRequests.map((request) => request.hideIds)).toEqual([["b"]]);
-
-    release();
-    await launch;
+      closeHeldPanes(["a", "b"]);
+      expect(storeState.trashPanel.mock.calls.map((call) => call[0])).toEqual(["b"]);
+    } finally {
+      release();
+      await launch;
+    }
   });
 
   it("trashes the confirmed panes as one undoable close", () => {
-    storeState.panelsById = { a: heldPane({ id: "a" }), b: heldPane({ id: "b" }) };
+    storeState.panelsById = {
+      a: heldPane({ id: "a", location: "dock" }),
+      b: heldPane({ id: "b" }),
+    };
     storeState.panelIds = ["a", "b"];
 
     closeHeldPanes(["a", "b"]);
-    expect(storeState.trashPanel).not.toHaveBeenCalled();
-    closeRequests[0]!.commit();
 
     expect(storeState.trashPanel.mock.calls.map((call) => call[0])).toEqual(["a", "b"]);
     expect(recordedCloses).toEqual([["a", "b"]]);
   });
 
-  it("leaves alone a pane resumed or closed after the confirmation", () => {
+  it("leaves alone, and out of the undo step, a pane resumed or closed after the confirmation", () => {
     storeState.panelsById = {
       resumed: heldPane({ id: "resumed" }),
+      started: heldPane({ id: "started" }),
       closed: heldPane({ id: "closed" }),
       kept: heldPane({ id: "kept" }),
       added: heldPane({ id: "added" }),
     };
-    storeState.panelIds = ["resumed", "closed", "kept", "added"];
+    storeState.panelIds = ["resumed", "started", "closed", "kept", "added"];
+    const confirmed = closableHeldIds(storeState.panelsById, [
+      "resumed",
+      "started",
+      "closed",
+      "kept",
+    ]);
 
-    closeHeldPanes(["resumed", "closed", "kept"]);
     storeState.panelsById.resumed = livePane("resumed", "sess-1");
+    // Still marked held, but a process came up behind it.
+    storeState.panelsById.started = heldPane({ id: "started", hasPty: true });
     storeState.panelsById.closed = heldPane({ id: "closed", location: "trash" });
-    closeRequests[0]!.commit();
+    closeHeldPanes(confirmed);
 
     expect(storeState.trashPanel.mock.calls.map((call) => call[0])).toEqual(["kept"]);
+    expect(recordedCloses).toEqual([["kept"]]);
   });
 
-  it("asks for no close when nothing confirmed is still held", () => {
+  it("closes nothing when nothing confirmed is still held", () => {
     storeState.panelsById = { a: livePane("a", "sess-a") };
     storeState.panelIds = ["a"];
 
     closeHeldPanes(["a", "gone"]);
 
-    expect(closeRequests).toEqual([]);
+    expect(storeState.trashPanel).not.toHaveBeenCalled();
+    expect(recordedCloses).toEqual([]);
   });
 });

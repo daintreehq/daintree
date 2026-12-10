@@ -110,8 +110,6 @@ const { usePanelStore } = await import("@/store/panelStore");
 const { RestoreRecoveryGate, __resetRestoreRecoveryAutoResumeForTests } =
   await import("../RestoreRecoveryGate");
 const { useAgentSettingsStore } = await import("@/store/agentSettingsStore");
-const { flushOptimisticCloses, __resetOptimisticPanelCloseForTests } =
-  await import("@/services/terminal/optimisticPanelClose");
 
 function heldPanel(id: string, overrides: Partial<PtyPanelData> = {}): PtyPanelData {
   return {
@@ -805,41 +803,43 @@ describe("RestoreRecoveryGate — held after an unclean end (#14382)", () => {
 
 describe("RestoreRecoveryGate — Close all (#18408)", () => {
   afterEach(() => {
-    __resetOptimisticPanelCloseForTests();
+    vi.restoreAllMocks();
+    useAgentSettingsStore.setState({ settings: null, isInitialized: false });
+    usePanelStore.setState({ trashedTerminals: new Map() });
   });
 
   const awaiting = () =>
     heldPanel("p-1", {
       restoreRecovery: { reason: "destination-unavailable", awaitingDestination: true },
     });
-  const live = (): PtyPanelData => ({
-    ...heldPanel("p-live"),
+  const live = (id = "p-live"): PtyPanelData => ({
+    ...heldPanel(id),
     restoreRecovery: undefined,
     hasPty: true,
   });
+  const dialog = () => screen.queryByRole("alertdialog");
 
-  it("closes every held pane with no process after one confirmation, and nothing when declined", () => {
+  it("closes every held pane with no process after one confirmation, and nothing when declined", async () => {
     seed(awaiting(), heldPanel("p-2"), live());
     render(<RestoreRecoveryGate panelId="p-1" />);
 
     fireEvent.click(screen.getByRole("button", { name: "Close all 2" }));
     expect(screen.getByRole("alertdialog", { name: "Close 2 held panels?" })).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
-    act(() => flushOptimisticCloses());
+    await waitFor(() => expect(dialog()).toBeNull());
     expect(held("p-1").location).toBe("grid");
     expect(held("p-2").location).toBe("grid");
 
     fireEvent.click(screen.getByRole("button", { name: "Close all 2" }));
     fireEvent.click(screen.getByRole("button", { name: "Close panels" }));
-    act(() => flushOptimisticCloses());
 
     expect(held("p-1").location).toBe("trash");
     expect(held("p-2").location).toBe("trash");
     expect(usePanelStore.getState().panelsById["p-live"]?.location).toBe("grid");
   });
 
-  it("leaves a pane resumed while the confirmation was open", () => {
-    seed(heldPanel("p-1"), heldPanel("p-2"), heldPanel("p-3"));
+  it("closes only the panes it named: not one resumed meanwhile, nor one held since", () => {
+    seed(heldPanel("p-1"), heldPanel("p-2"), heldPanel("p-3"), live("p-4"));
     render(<RestoreRecoveryGate panelId="p-1" />);
 
     fireEvent.click(screen.getByRole("button", { name: "Close all 3" }));
@@ -847,16 +847,38 @@ describe("RestoreRecoveryGate — Close all (#18408)", () => {
       usePanelStore.setState((state) => ({
         panelsById: {
           ...state.panelsById,
-          "p-3": { ...state.panelsById["p-3"]!, restoreRecovery: undefined, hasPty: true },
+          "p-3": live("p-3"),
+          "p-4": heldPanel("p-4"),
         },
       }));
     });
     fireEvent.click(screen.getByRole("button", { name: "Close panels" }));
-    act(() => flushOptimisticCloses());
 
     expect(held("p-1").location).toBe("trash");
     expect(held("p-2").location).toBe("trash");
-    expect(usePanelStore.getState().panelsById["p-3"]?.location).toBe("grid");
+    expect(held("p-3").location).toBe("grid");
+    expect(held("p-4").location).toBe("grid");
+  });
+
+  it("doesn't resume the pane whose Close all a keyboard press chose", async () => {
+    __resetRestoreRecoveryAutoResumeForTests();
+    vi.spyOn(document, "hasFocus").mockReturnValue(true);
+    useAgentSettingsStore.setState({
+      settings: { agents: {}, resumeOnRestart: "on-focus" },
+      isInitialized: true,
+    });
+    seed(
+      heldPanel("p-1", { restoreRecovery: { reason: "resume-deferred", sessionId: "sess-1" } }),
+      heldPanel("p-2")
+    );
+    const { rerender } = render(<RestoreRecoveryGate panelId="p-1" />);
+
+    // Enter on a focused button clicks it with no pointer-down; the pane is then selected.
+    fireEvent.click(screen.getByRole("button", { name: "Close all 2" }));
+    rerender(<RestoreRecoveryGate panelId="p-1" isFocused />);
+    await act(async () => {});
+
+    expect(launchFromRestoreRecovery).not.toHaveBeenCalled();
   });
 
   it("stays out of the way when this is the only held pane", () => {

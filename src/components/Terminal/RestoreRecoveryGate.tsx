@@ -358,6 +358,9 @@ export function RestoreRecoveryGate({
               variant="ghost"
               disabled={isLaunching}
               onClick={() => {
+                // A keyboard press selects the pane with no pointer-down first,
+                // and that selection must not resume the pane being closed.
+                if (attemptKey !== undefined) autoResumeAttempts.add(attemptKey);
                 const { panelsById, panelIds } = usePanelStore.getState();
                 setPendingCloseIds(closableHeldIds(panelsById, panelIds));
               }}

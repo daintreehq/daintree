@@ -12,7 +12,6 @@ import {
 } from "@/utils/agentLaunchCommand";
 import { logError } from "@/utils/logger";
 import { reconcileMovedPanel } from "@/services/terminal/crossWorktreeMove";
-import { requestPanelClose } from "@/services/terminal/optimisticPanelClose";
 import { isOptimisticallyClosing } from "@/services/terminal/optimisticPanelCloseIds";
 import { prepareUserClose } from "@/services/terminal/panelCloseHistory";
 
@@ -365,29 +364,17 @@ export function closableHeldIds(
 }
 
 /**
- * Close the panes one confirmation named, as any close does: to the trash, as
- * one step Cmd+Z takes back. Each is read again first, at the request and at
- * the commit, so a pane resumed, closed or launching since is left alone.
+ * Close the panes one confirmation named, to the trash, as one step Cmd+Z
+ * takes back. Each is read again first, so a pane resumed, closed or launching
+ * since the confirmation is left alone. Synchronous on purpose: no other close
+ * or launch can land between the check and the trash. Held panes carry no
+ * close guard, so the optimistic coordinator would have nothing to wait on.
  */
 export function closeHeldPanes(ids: readonly string[]): void {
-  const { panelsById } = usePanelStore.getState();
-  const toClose = ids.filter((id) => isClosableHeldPane(panelsById[id]));
+  const state = usePanelStore.getState();
+  const toClose = ids.filter((id) => isClosableHeldPane(state.panelsById[id]));
   if (toClose.length === 0) return;
-  const recordClose = prepareUserClose(toClose);
-  requestPanelClose({
-    hideIds: toClose,
-    commit: () =>
-      recordClose(() => {
-        const state = usePanelStore.getState();
-        for (const id of toClose) {
-          const panel = state.panelsById[id];
-          // The optimistic hide marks these closing, so only the hold is re-read here.
-          if (!panel || !isPtyPanel(panel) || !panel.restoreRecovery || panel.hasPty === true) {
-            continue;
-          }
-          if (panel.location === "trash" || launchingPanelIds.has(id)) continue;
-          state.trashPanel(id);
-        }
-      }),
+  prepareUserClose(toClose)(() => {
+    for (const id of toClose) state.trashPanel(id);
   });
 }
