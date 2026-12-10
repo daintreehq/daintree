@@ -9,6 +9,7 @@ const storeState = vi.hoisted(() => ({
   trashPanel: vi.fn((_id: string) => {}),
   focusedId: null as string | null,
   maximizedId: null as string | null,
+  maximizeTarget: null as { type: "panel" | "group"; id: string } | null,
   setFocused: vi.fn((_id: string | null) => {}),
   tabGroups: [] as { panelIds: string[]; activeTabId: string }[],
   getTabGroups: (_location: "grid", _worktreeId?: string) => storeState.tabGroups,
@@ -111,6 +112,7 @@ beforeEach(() => {
   storeState.setFocused.mockReset();
   storeState.focusedId = null;
   storeState.maximizedId = null;
+  storeState.maximizeTarget = null;
   storeState.tabGroups = [];
   recordedCloses.length = 0;
   closing.clear();
@@ -698,34 +700,56 @@ describe("closing every held pane with no process (#18408)", () => {
     expect(storeState.setFocused).toHaveBeenCalledWith("shown");
   });
 
-  it("leaves focus to the store when no neighbouring group can take it, or a view is maximized", () => {
+  describe("where focus goes when the focused pane closes", () => {
     const tab = (id: string) => ({
       ...livePane(id, `sess-${id}`),
       worktreeId: "/worktrees/task-a",
     });
-    storeState.panelsById = {
-      a: heldPane({ id: "a" }),
-      b: heldPane({ id: "b" }),
-      sibling: tab("sibling"),
-      other: tab("other"),
-    };
-    storeState.panelIds = ["a", "sibling", "b", "other"];
-    // The only survivor shares the closing pane's group, which the picker skips.
-    storeState.tabGroups = [{ panelIds: ["a", "sibling"], activeTabId: "a" }];
-    storeState.focusedId = "a";
-    closeHeldPanes(["a"]);
-    expect(storeState.setFocused).not.toHaveBeenCalled();
+    beforeEach(() => {
+      storeState.panelsById = {
+        a: heldPane({ id: "a" }),
+        b: heldPane({ id: "b", location: "dock" }),
+        sibling: tab("sibling"),
+        hidden: tab("hidden"),
+        shown: tab("shown"),
+      };
+      storeState.panelIds = ["a", "sibling", "b", "hidden", "shown"];
+    });
 
-    storeState.focusedId = "b";
-    storeState.maximizedId = "sibling";
-    storeState.tabGroups = [
-      { panelIds: ["sibling"], activeTabId: "sibling" },
-      { panelIds: ["b"], activeTabId: "b" },
-      { panelIds: ["other"], activeTabId: "other" },
-    ];
-    closeHeldPanes(["b"]);
-    expect(storeState.trashPanel.mock.calls.map((call) => call[0])).toEqual(["a", "b"]);
-    expect(storeState.setFocused).not.toHaveBeenCalled();
+    it("leaves it to the store when only a tab of the same group survives", () => {
+      storeState.tabGroups = [{ panelIds: ["a", "sibling"], activeTabId: "a" }];
+      storeState.focusedId = "a";
+      closeHeldPanes(["a"]);
+      expect(storeState.setFocused).not.toHaveBeenCalled();
+    });
+
+    it("hands it to a maximized pane that stays", () => {
+      storeState.maximizedId = "sibling";
+      storeState.maximizeTarget = { type: "panel", id: "sibling" };
+      storeState.focusedId = "b";
+      closeHeldPanes(["b"]);
+      expect(storeState.setFocused).toHaveBeenCalledWith("sibling");
+    });
+
+    it("leaves it to a maximized group, which repairs its own focus", () => {
+      storeState.maximizedId = "sibling";
+      storeState.maximizeTarget = { type: "group", id: "group-1" };
+      storeState.focusedId = "b";
+      closeHeldPanes(["b"]);
+      expect(storeState.setFocused).not.toHaveBeenCalled();
+    });
+
+    it("picks the shown tab once the maximized pane itself closes", () => {
+      storeState.maximizedId = "a";
+      storeState.maximizeTarget = { type: "panel", id: "a" };
+      storeState.tabGroups = [
+        { panelIds: ["a"], activeTabId: "a" },
+        { panelIds: ["hidden", "shown"], activeTabId: "shown" },
+      ];
+      storeState.focusedId = "a";
+      closeHeldPanes(["a"]);
+      expect(storeState.setFocused).toHaveBeenCalledWith("shown");
+    });
   });
 
   it("leaves focus to the store when the focused pane isn't one it closes", () => {
