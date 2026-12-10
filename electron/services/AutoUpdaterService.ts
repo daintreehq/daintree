@@ -349,9 +349,21 @@ class AutoUpdaterService {
     }
     const timer = setInterval(() => this.pollInstallWait(), INSTALL_WAIT_POLL_MS);
     // A poll only samples. An agent that changed state between two samples
-    // was active in that second, so the quiet count starts over either way.
-    const restart = () => {
-      if (this.installWait) this.installWait.quietPolls = 0;
+    // was active in that second, so the quiet count starts over either way:
+    // but only for an agent the poll counts, or a help terminal working on
+    // would hold the update forever.
+    const restart = ({ terminalId }: { terminalId?: string }) => {
+      const wait = this.installWait;
+      if (!wait) return;
+      if (
+        terminalId &&
+        !getAgentAvailabilityStore()
+          .getAgentsByAvailability()
+          .some((agent) => agent.terminalId === terminalId)
+      ) {
+        return;
+      }
+      wait.quietPolls = 0;
     };
     const unsubscribers = [
       events.on("agent:state-changed", restart),

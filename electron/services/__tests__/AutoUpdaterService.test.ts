@@ -137,7 +137,13 @@ const updateWarningMock = vi.hoisted(() => ({
   getActiveAgents: vi.fn(() => ({ activeAgents: 0, awaitingApproval: 0 })),
 }));
 vi.mock("../../utils/quitWarning.js", () => updateWarningMock);
-const agentStoreMock = vi.hoisted(() => ({ store: { id: "agent-availability" } }));
+const agentStoreMock = vi.hoisted(() => ({
+  store: {
+    id: "agent-availability",
+    // The terminals the store counts: help and trashed ones are left out.
+    getAgentsByAvailability: () => [{ terminalId: "t1" }],
+  },
+}));
 vi.mock("../AgentAvailabilityStore.js", () => ({
   getAgentAvailabilityStore: () => agentStoreMock.store,
 }));
@@ -2540,6 +2546,24 @@ describe("AutoUpdaterService", () => {
           vi.advanceTimersByTime(3_999);
           expect(requests()).toBe(0);
           vi.advanceTimersByTime(1);
+          expect(requests()).toBe(1);
+        });
+
+        it("isn't held back by state changes in terminals it doesn't count", async () => {
+          updateWarningMock.showUpdateWarning.mockResolvedValue("wait");
+          await autoUpdaterService.confirmAndQuitAndInstall();
+
+          idle();
+          for (let second = 0; second < 5; second++) {
+            vi.advanceTimersByTime(900);
+            events.emit("agent:state-changed", {
+              terminalId: "help-terminal",
+              state: "working",
+              previousState: "idle",
+              timestamp: Date.now(),
+            } as never);
+            vi.advanceTimersByTime(100);
+          }
           expect(requests()).toBe(1);
         });
 
