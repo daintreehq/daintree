@@ -44,8 +44,10 @@ export function KeptPreferencesSection() {
   const [busy, setBusy] = useState(false);
 
   const load = useCallback(async () => {
+    const help = window.electron?.help;
+    if (!help?.listKeptPreferences) return;
     try {
-      setListing(await window.electron.help.listKeptPreferences(projectId));
+      setListing(await help.listKeptPreferences(projectId));
       setLoadError(null);
     } catch (err) {
       setLoadError(formatErrorMessage(err, "Couldn't read the kept preferences"));
