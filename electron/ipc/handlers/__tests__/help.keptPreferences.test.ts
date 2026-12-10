@@ -54,7 +54,7 @@ describe("kept preferences over IPC (#18415)", () => {
     });
     expect(edited.status).toBe("ok");
     if (edited.status !== "ok") throw new Error("expected ok");
-    expect(edited.listing.project?.map((kept) => kept.text)).toEqual([
+    expect(edited.listing?.project?.map((kept) => kept.text)).toEqual([
       "Leave the sidebar as it is.",
     ]);
 
