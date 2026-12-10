@@ -40,6 +40,7 @@ import {
   escapeMarkdown,
   type DownloadOptions,
 } from "./check-plugin-catalog.js";
+import { formatSource } from "../lib/format-source.mjs";
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const GITHUB_API = "https://api.github.com";
@@ -255,10 +256,7 @@ export function cannotBeNew(
 }
 
 export async function formatCatalog(text: string): Promise<string> {
-  const prettier = await import("prettier");
-  const filepath = path.join(repoRoot, CATALOG_FILE);
-  const config = (await prettier.resolveConfig(filepath)) ?? {};
-  return prettier.format(text, { ...config, filepath });
+  return formatSource(path.join(repoRoot, CATALOG_FILE), text);
 }
 
 /**

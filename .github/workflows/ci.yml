@@ -160,22 +160,9 @@ jobs:
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         run: npm run check:guards
 
-      # Prettier's cache is keyed on each file's content and a hash of the
-      # Prettier version, Node version and resolved options, so a restored entry
-      # can only skip a file that is byte-identical under identical settings.
-      # Keyed per commit so every run saves what it checked.
-      - name: Restore Prettier cache
-        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
-        uses: actions/cache@v5
-        with:
-          path: node_modules/.cache/prettier
-          key: prettier-${{ runner.os }}-${{ github.sha }}
-          restore-keys: |
-            prettier-${{ runner.os }}-
-
       - name: Format check
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
-        run: npm run format:check -- --cache --cache-strategy content
+        run: npm run format:check
 
   # The ESLint ratchet. Each ESLint worker thread builds its own typed program:
   # two threads peaked at 11.5 GB locally and four at 15.5 GB, against the
