@@ -1,0 +1,138 @@
+import { promises as fs } from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+vi.mock("electron", () => ({
+  app: {
+    getPath: () => {
+      throw new Error("the store root is set for tests");
+    },
+  },
+}));
+
+import {
+  KeptPreferenceError,
+  deleteKeptPreference,
+  keepPreference,
+  normalizeKeptPreferenceText,
+  readKeptPreferences,
+  setKeptPreferencesRootForTests,
+  updateKeptPreference,
+} from "../AssistantKeptPreferences.js";
+import {
+  KEPT_PREFERENCE_MAX_CHARS,
+  KEPT_PREFERENCES_MAX_TOTAL_CHARS,
+} from "../../../shared/types/assistantKeptPreferences.js";
+
+const project = { scope: "project" as const, projectId: "a".repeat(64) };
+const global = { scope: "global" as const, projectId: null };
+
+let root: string;
+
+beforeEach(async () => {
+  root = await fs.mkdtemp(path.join(os.tmpdir(), "kept-prefs-"));
+  setKeptPreferencesRootForTests(root);
+});
+
+afterEach(async () => {
+  setKeptPreferencesRootForTests(null);
+  await fs.rm(root, { recursive: true, force: true });
+});
+
+describe("AssistantKeptPreferences (#18415)", () => {
+  it("reads nothing kept as an empty list", async () => {
+    await expect(readKeptPreferences(project)).resolves.toEqual([]);
+    await expect(readKeptPreferences(global)).resolves.toEqual([]);
+  });
+
+  it("keeps a preference per scope, in order, where a later read finds it", async () => {
+    await keepPreference(project, "Leave the sidebar as it is.", 1);
+    await keepPreference(project, "UI work goes to Antigravity.", 2);
+    await keepPreference(global, "Answer in British English.", 3);
+
+    const kept = await readKeptPreferences(project);
+    expect(kept.map((entry) => entry.text)).toEqual([
+      "Leave the sidebar as it is.",
+      "UI work goes to Antigravity.",
+    ]);
+    expect((await readKeptPreferences(global)).map((entry) => entry.text)).toEqual([
+      "Answer in British English.",
+    ]);
+    expect(
+      (await readKeptPreferences({ scope: "project", projectId: "b".repeat(64) })).length
+    ).toBe(0);
+  });
+
+  it("answers the same text kept again with the entry already there", async () => {
+    const first = await keepPreference(project, "Leave the sidebar as it is.", 1);
+    const again = await keepPreference(project, "  Leave the sidebar as it is.  ", 2);
+    expect(first.created).toBe(true);
+    expect(again.created).toBe(false);
+    expect(again.entry).toEqual(first.entry);
+    expect(await readKeptPreferences(project)).toHaveLength(1);
+  });
+
+  it("keeps two sessions' preferences when they keep at once", async () => {
+    await Promise.all(
+      Array.from({ length: 10 }, (_, index) => keepPreference(project, `Preference ${index}.`))
+    );
+    expect(await readKeptPreferences(project)).toHaveLength(10);
+  });
+
+  it("edits and removes by id, and a removed preference stays removed", async () => {
+    const { entry } = await keepPreference(project, "Don't merge before I've seen screenshots.");
+    const other = (await keepPreference(project, "Leave the sidebar as it is.")).entry;
+
+    await updateKeptPreference(project, entry.id, "Don't merge before I've seen the screenshots.");
+    expect((await readKeptPreferences(project))[0].text).toBe(
+      "Don't merge before I've seen the screenshots."
+    );
+
+    await deleteKeptPreference(project, other.id);
+    expect((await readKeptPreferences(project)).map((kept) => kept.id)).toEqual([entry.id]);
+    await expect(deleteKeptPreference(project, other.id)).rejects.toMatchObject({
+      reason: "missing",
+    });
+    await expect(updateKeptPreference(project, other.id, "Back again.")).rejects.toMatchObject({
+      reason: "missing",
+    });
+    expect(await readKeptPreferences(project)).toHaveLength(1);
+  });
+
+  it("refuses empty, oversized and over-budget text without writing", async () => {
+    await expect(keepPreference(project, "  \n ")).rejects.toBeInstanceOf(KeptPreferenceError);
+    await expect(keepPreference(project, 42)).rejects.toMatchObject({ reason: "invalid" });
+    await expect(
+      keepPreference(project, "x".repeat(KEPT_PREFERENCE_MAX_CHARS + 1))
+    ).rejects.toMatchObject({ reason: "invalid" });
+
+    const perEntry = KEPT_PREFERENCE_MAX_CHARS;
+    const fits = Math.floor(KEPT_PREFERENCES_MAX_TOTAL_CHARS / perEntry);
+    for (let index = 0; index < fits; index += 1) {
+      await keepPreference(project, `${index}`.padEnd(perEntry, "x"));
+    }
+    await expect(keepPreference(project, "One more.")).rejects.toMatchObject({ reason: "full" });
+    expect(await readKeptPreferences(project)).toHaveLength(fits);
+  });
+
+  it("refuses a project id that isn't a safe file name", async () => {
+    await expect(
+      keepPreference({ scope: "project", projectId: "../escape" }, "Anything.")
+    ).rejects.toMatchObject({ reason: "invalid" });
+  });
+
+  it("throws on a file it can't read rather than reading it as nothing kept", async () => {
+    await fs.writeFile(path.join(root, "global.json"), "{ not json");
+    await expect(readKeptPreferences(global)).rejects.toThrow(/not valid JSON/);
+    await fs.writeFile(
+      path.join(root, "global.json"),
+      JSON.stringify({ version: 99, entries: [] })
+    );
+    await expect(readKeptPreferences(global)).rejects.toThrow(/can read/);
+  });
+
+  it("normalizes line endings and control characters", () => {
+    expect(normalizeKeptPreferenceText("a\r\nb\u0007\n\n\n\nc  ")).toBe("a\nb\n\nc");
+  });
+});

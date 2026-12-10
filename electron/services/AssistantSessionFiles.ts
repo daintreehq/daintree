@@ -607,8 +607,13 @@ function buildUserInstructionsPointer(
       parts.length === 1
         ? parts[0]
         : `${parts.slice(0, -1).join(", ")} and ${parts[parts.length - 1]}`;
+    const titles = [
+      ...(hasPluginNotes ? ["Notes on Plugin Tools"] : []),
+      "Kept Preferences",
+      ...(hasUserInstructions ? ["Instructions From the User"] : []),
+    ];
     const lines = [
-      "## Kept Preferences and Instructions From the User",
+      `## ${titles.join(", ")}`,
       "",
       `The ${listed} are too long to include here. Read \`${sidecarName}\` in your working directory in full before you answer; it says how to treat each part.`,
       "",
