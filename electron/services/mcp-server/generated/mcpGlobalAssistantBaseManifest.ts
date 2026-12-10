@@ -2169,6 +2169,28 @@ export const MCP_GLOBAL_ASSISTANT_BASE_MANIFEST: readonly ActionManifestEntry[] 
                 description:
                   "Set when restore rebuilt the panel (`at`, epoch ms). lastSeen: agent state saved before then, not proof a run ended.",
               },
+              creationHeldBy: {
+                type: "object",
+                properties: {
+                  kind: {
+                    type: "string",
+                    enum: ["assistant", "globalAssistant", "remoteAssistant", "none"],
+                  },
+                  projectId: {
+                    type: "string",
+                  },
+                  slot: {
+                    type: "number",
+                  },
+                  previous: {
+                    type: "boolean",
+                  },
+                },
+                required: ["kind"],
+                additionalProperties: false,
+                description:
+                  "Whose Assistant conversation holds its creation record: a project lane (`projectId`, `slot`), a global lane (`slot`), another machine's, or `none`. `previous`: that lane's earlier conversation.",
+              },
               heardBy: {
                 description: "Who hears it unasked: lane terminalId, `global` or null.",
                 type: ["string", "null"],
