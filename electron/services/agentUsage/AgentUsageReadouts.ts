@@ -16,10 +16,7 @@ import type {
   AgentUsageSnapshot,
 } from "../../../shared/types/ipc/agentUsage.js";
 import { getAgentUsageWatch, type AgentUsageWatch } from "./AgentUsageWatch.js";
-import {
-  readAgentUsageSidebarClears,
-  writeAgentUsageSidebarClears,
-} from "./AgentUsageTracking.js";
+import { readAgentUsageSidebarClears, writeAgentUsageSidebarClears } from "./AgentUsageTracking.js";
 import { webContents } from "electron";
 import { CHANNELS } from "../../ipc/channels.js";
 

@@ -211,6 +211,8 @@ function AgentUsageRow({
   // A cleared row goes with focus on it: the header keeps the keyboard in the section.
   useLayoutEffect(() => {
     const row = rowRef.current;
+    // The header lives as long as the section, which outlives each of its rows.
+    const header = headerRef.current;
     return () => {
       if (row === null || row !== document.activeElement) return;
       // Ringed only if the row was: a pointer pick hands the header no ring it never asked for.
@@ -220,7 +222,7 @@ function AgentUsageRow({
       } catch {
         // An engine without the selector rings it, as a keyboard user needs.
       }
-      headerRef.current?.focus({ preventScroll: true, focusVisible: ringed });
+      header?.focus({ preventScroll: true, focusVisible: ringed });
     };
   }, [headerRef]);
 
