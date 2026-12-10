@@ -330,6 +330,14 @@ export function ScratchSection({
     if (isSearching) setEditor(null);
   }, [isSearching]);
 
+  // Folding unmounts the field, and so it closes the edit: kept, it would come
+  // back on the unfold with focus and a reveal of its own while the palette's
+  // cursor had moved on to the band's first row, and the list would jump
+  // between the two.
+  useEffect(() => {
+    if (collapsed) setEditor(null);
+  }, [collapsed]);
+
   const closeEditor = useCallback(() => setEditor(null), []);
 
   const handleCreateCommit = useCallback(

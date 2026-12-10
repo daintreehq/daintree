@@ -744,6 +744,29 @@ describe("opening the create field keeps the list where it was (#18420)", () => 
     expect(paletteInput().getAttribute("aria-activedescendant")).toBe("band-option-scratch");
   });
 
+  it("closes the field on a fold, so unfolding an empty band doesn't jump the list", () => {
+    renderPalette({
+      results: Array.from({ length: 12 }, (_, index) => makeProject(index)),
+    });
+    const foldedHeader = () => {
+      const header = document.getElementById("band-option-scratch");
+      if (!header) throw new Error("folded scratch header not rendered");
+      return header;
+    };
+    // An empty band starts folded beside projects.
+    fireEvent.click(foldedHeader());
+    fireEvent.pointerMove(screen.getByTestId("scratch-create-button"));
+    fireEvent.click(screen.getByTestId("scratch-create-button"));
+    fireEvent.click(screen.getByTestId("scratch-band-toggle"));
+    scrollIntoView().mockClear();
+
+    fireEvent.click(foldedHeader());
+
+    expect(screen.queryByTestId("scratch-create-input")).toBeNull();
+    expect(paletteInput().getAttribute("aria-activedescendant")).toBe("scratch-create-option");
+    expect(revealed()).not.toContain("project-option-p0");
+  });
+
   it("holds the list still when a blank query is typed while the field is open", () => {
     const props = {
       ...baseProps(),
