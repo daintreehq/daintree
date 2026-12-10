@@ -66,6 +66,8 @@ interface Harness {
   names: { current: DefaultLoginNames };
   readAntigravity: ReturnType<typeof vi.fn<NonNullable<AgentUsageWatchDeps["readAntigravity"]>>>;
   antigravity: { current: AntigravityQuota };
+  /** The inventory an uncached read sees; the cached one's unless a case sets it. */
+  fresh: { current: LiveAgentFolders | null | undefined };
 }
 
 function harness(): Harness {
@@ -96,8 +98,10 @@ function harness(): Harness {
     quota: antigravity.current,
     observedAt: Date.now(),
   }));
+  const fresh: Harness["fresh"] = { current: undefined };
   const watch = new AgentUsageWatch({
-    listLiveAgents: async () => live.current,
+    listLiveAgents: async (uncached) =>
+      uncached && fresh.current !== undefined ? fresh.current : live.current,
     readAntigravity,
     canonicalCodexHome: async (home) => home,
     claudeAccountKey: async (dir) => `key:${dir}`,
@@ -117,6 +121,7 @@ function harness(): Harness {
     names,
     readAntigravity,
     antigravity,
+    fresh,
   };
 }
 
@@ -950,6 +955,47 @@ describe("Antigravity usage (#18414)", () => {
     expect(h.watch.latest()).toEqual([]);
     // Never asked, so it is due as soon as one runs again.
     h.live.current = running;
+    await vi.advanceTimersByTimeAsync(TICK);
+    expect(h.readAntigravity).toHaveBeenCalledTimes(2);
+    h.watch.dispose();
+  });
+
+  it("asks the pty hosts afresh just before agy starts, rather than trusting a cached look", async () => {
+    const h = harness();
+    h.live.current = running;
+    // The cached look still shows the pane; the uncached one sees it gone.
+    h.fresh.current = { ...running, antigravity: false };
+    let wanted: boolean | undefined;
+    h.readAntigravity.mockImplementationOnce(async (stillWanted) => {
+      wanted = await stillWanted();
+      return null;
+    });
+    h.watch.acquire();
+    await settle();
+    expect(wanted).toBe(false);
+    h.fresh.current = { ...running, complete: false };
+    h.readAntigravity.mockImplementationOnce(async (stillWanted) => {
+      wanted = await stillWanted();
+      return null;
+    });
+    await vi.advanceTimersByTimeAsync(TICK);
+    expect(wanted).toBe(false);
+    h.watch.dispose();
+  });
+
+  it("runs the cadence from when agy started, not from when the read was queued", async () => {
+    const h = harness();
+    h.live.current = running;
+    h.readAntigravity.mockImplementationOnce(async (stillWanted) => {
+      // Setting up took most of a minute before agy could start.
+      await vi.advanceTimersByTimeAsync(50_000);
+      await stillWanted();
+      return { quota: h.antigravity.current, observedAt: Date.now() };
+    });
+    h.watch.acquire();
+    await settle();
+    await vi.advanceTimersByTimeAsync(CADENCE - 20_000);
+    expect(h.readAntigravity).toHaveBeenCalledTimes(1);
     await vi.advanceTimersByTimeAsync(TICK);
     expect(h.readAntigravity).toHaveBeenCalledTimes(2);
     h.watch.dispose();

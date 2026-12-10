@@ -319,12 +319,12 @@ export class AgentUsageWatch {
    * Live agents' folders, Codex homes by canonical key; null when nothing can
    * be seen, or when a pty host didn't answer and some may be unseen.
    */
-  private async readLive(fresh = false): Promise<{
+  private async readLive(): Promise<{
     codexHomes: Map<string, string>;
     claudeDirs: string[];
     antigravity: boolean;
   } | null> {
-    const live = await this.deps.listLiveAgents(fresh);
+    const live = await this.deps.listLiveAgents();
     if (!live?.complete) return null;
     const keys = await Promise.all(
       live.codexHomes.map((home) => this.deps.canonicalCodexHome(home))
@@ -415,13 +415,15 @@ export class AgentUsageWatch {
         let answer: AntigravityQuotaAnswer | null;
         try {
           // Wanted, and agy still running here, as the spawn is about to happen.
-          answer = await this.deps.readAntigravity(
-            async () =>
-              generation === this.generation &&
-              epoch === this.trackingEpoch &&
-              (await this.readLive(true).catch(() => null))?.antigravity === true &&
-              generation === this.generation
-          );
+          answer = await this.deps.readAntigravity(async () => {
+            if (generation !== this.generation || epoch !== this.trackingEpoch) return false;
+            const now = await this.deps.listLiveAgents(true).catch(() => null);
+            if (generation !== this.generation || epoch !== this.trackingEpoch) return false;
+            if (!now?.complete || now.antigravity !== true) return false;
+            // The cadence runs from when agy starts, not from when the read was queued.
+            this.antigravityAskedAt = this.deps.monotonic();
+            return true;
+          });
         } finally {
           this.antigravityInFlight = false;
         }
