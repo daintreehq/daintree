@@ -6,6 +6,26 @@ const storeState = vi.hoisted(() => ({
   panelsById: {} as Record<string, PanelInstance>,
   panelIds: [] as string[],
   addPanel: vi.fn(async (_options: AddPanelOptions): Promise<string | null> => null),
+  trashPanel: vi.fn((_id: string) => {}),
+}));
+
+// The close runs when the coordinator commits it, which a test sets off by hand.
+const closeRequests = vi.hoisted(() => [] as { hideIds: string[]; commit: () => void }[]);
+const closing = vi.hoisted(() => new Set<string>());
+vi.mock("@/services/terminal/optimisticPanelClose", () => ({
+  requestPanelClose: (request: { hideIds: string[]; commit: () => void }) => {
+    closeRequests.push(request);
+  },
+}));
+vi.mock("@/services/terminal/optimisticPanelCloseIds", () => ({
+  isOptimisticallyClosing: (id: string) => closing.has(id),
+}));
+const recordedCloses = vi.hoisted(() => [] as string[][]);
+vi.mock("@/services/terminal/panelCloseHistory", () => ({
+  prepareUserClose: (ids: string[]) => (commit: () => void) => {
+    commit();
+    recordedCloses.push(ids);
+  },
 }));
 
 vi.mock("@/store/panelStore", () => ({
@@ -35,6 +55,8 @@ vi.mock("@/config/agents", () => ({
 
 const {
   buildRestoreRecoveryLaunchOptions,
+  closableHeldIds,
+  closeHeldPanes,
   getBulkResumeOutcome,
   heldForHostEndIds,
   launchFromRestoreRecovery,
@@ -87,6 +109,10 @@ beforeEach(() => {
   storeState.panelsById = {};
   storeState.panelIds = [];
   storeState.addPanel.mockReset();
+  storeState.trashPanel.mockReset();
+  closeRequests.length = 0;
+  recordedCloses.length = 0;
+  closing.clear();
   storeState.addPanel.mockImplementation(async (options) => options.requestedId ?? null);
 });
 
@@ -545,5 +571,104 @@ describe("resuming panes an unclean end held (#14382)", () => {
 
     await expect(resumeAllHeldForHostEnd()).resolves.toEqual(["launched"]);
     expect(storeState.addPanel).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("closing every held pane with no process (#18408)", () => {
+  const hostEnd = { cause: "external-kill" as const, at: 1_000 };
+
+  it("names held panes of every reason, resumable or not, in the view's order", () => {
+    const panels: Record<string, PanelInstance> = {
+      resumable: heldPane({
+        id: "resumable",
+        restoreRecovery: { reason: "host-ended-uncleanly", sessionId: "sess-r", hostEnd },
+      }),
+      noSession: heldPane({ id: "noSession" }),
+      noDestination: heldPane({
+        id: "noDestination",
+        restoreRecovery: { reason: "destination-unavailable", awaitingDestination: true },
+      }),
+      parked: heldPane({ id: "parked", location: "background" }),
+      trashed: heldPane({ id: "trashed", location: "trash" }),
+      withProcess: heldPane({ id: "withProcess", hasPty: true }),
+      closingAlready: heldPane({ id: "closingAlready" }),
+      live: livePane("live", "sess-live"),
+    };
+    closing.add("closingAlready");
+
+    expect(
+      closableHeldIds(panels, [
+        "noDestination",
+        "live",
+        "trashed",
+        "withProcess",
+        "closingAlready",
+        "resumable",
+        "parked",
+        "noSession",
+      ])
+    ).toEqual(["noDestination", "resumable", "parked", "noSession"]);
+    // Resume all keeps its own, narrower set.
+    expect(heldForHostEndIds(panels, Object.keys(panels))).toEqual(["resumable"]);
+  });
+
+  it("leaves out a pane whose launch is in flight", async () => {
+    storeState.panelsById = { a: heldPane({ id: "a" }), b: heldPane({ id: "b" }) };
+    storeState.panelIds = ["a", "b"];
+    let release: () => void = () => {};
+    storeState.addPanel.mockImplementationOnce(
+      (options) =>
+        new Promise((resolve) => {
+          release = () => resolve(options.requestedId ?? null);
+        })
+    );
+
+    const launch = launchFromRestoreRecovery("a", { kind: "fresh" });
+    await vi.waitFor(() => expect(storeState.addPanel).toHaveBeenCalledTimes(1));
+    expect(closableHeldIds(storeState.panelsById, storeState.panelIds)).toEqual(["b"]);
+
+    closeHeldPanes(["a", "b"]);
+    expect(closeRequests.map((request) => request.hideIds)).toEqual([["b"]]);
+
+    release();
+    await launch;
+  });
+
+  it("trashes the confirmed panes as one undoable close", () => {
+    storeState.panelsById = { a: heldPane({ id: "a" }), b: heldPane({ id: "b" }) };
+    storeState.panelIds = ["a", "b"];
+
+    closeHeldPanes(["a", "b"]);
+    expect(storeState.trashPanel).not.toHaveBeenCalled();
+    closeRequests[0]!.commit();
+
+    expect(storeState.trashPanel.mock.calls.map((call) => call[0])).toEqual(["a", "b"]);
+    expect(recordedCloses).toEqual([["a", "b"]]);
+  });
+
+  it("leaves alone a pane resumed or closed after the confirmation", () => {
+    storeState.panelsById = {
+      resumed: heldPane({ id: "resumed" }),
+      closed: heldPane({ id: "closed" }),
+      kept: heldPane({ id: "kept" }),
+      added: heldPane({ id: "added" }),
+    };
+    storeState.panelIds = ["resumed", "closed", "kept", "added"];
+
+    closeHeldPanes(["resumed", "closed", "kept"]);
+    storeState.panelsById.resumed = livePane("resumed", "sess-1");
+    storeState.panelsById.closed = heldPane({ id: "closed", location: "trash" });
+    closeRequests[0]!.commit();
+
+    expect(storeState.trashPanel.mock.calls.map((call) => call[0])).toEqual(["kept"]);
+  });
+
+  it("asks for no close when nothing confirmed is still held", () => {
+    storeState.panelsById = { a: livePane("a", "sess-a") };
+    storeState.panelIds = ["a"];
+
+    closeHeldPanes(["a", "gone"]);
+
+    expect(closeRequests).toEqual([]);
   });
 });

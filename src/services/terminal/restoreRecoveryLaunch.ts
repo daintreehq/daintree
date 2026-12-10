@@ -12,6 +12,9 @@ import {
 } from "@/utils/agentLaunchCommand";
 import { logError } from "@/utils/logger";
 import { reconcileMovedPanel } from "@/services/terminal/crossWorktreeMove";
+import { requestPanelClose } from "@/services/terminal/optimisticPanelClose";
+import { isOptimisticallyClosing } from "@/services/terminal/optimisticPanelCloseIds";
+import { prepareUserClose } from "@/services/terminal/panelCloseHistory";
 
 export type RestoreRecoveryChoice = { kind: "resume"; sessionId: string } | { kind: "fresh" };
 
@@ -342,8 +345,9 @@ function isClosableHeldPane(panel: PanelInstance | undefined): panel is PtyPanel
     isPtyPanel(panel) &&
     panel.restoreRecovery !== undefined &&
     panel.hasPty !== true &&
-    (panel.location === "grid" || panel.location === "dock") &&
-    !launchingPanelIds.has(panel.id)
+    (panel.location === "grid" || panel.location === "dock" || panel.location === "background") &&
+    !launchingPanelIds.has(panel.id) &&
+    !isOptimisticallyClosing(panel.id)
   );
 }
 
@@ -361,16 +365,29 @@ export function closableHeldIds(
 }
 
 /**
- * Trash the panes a confirmation named, re-reading each one first: a pane
- * resumed, closed or launching since the confirmation is left alone.
+ * Close the panes one confirmation named, as any close does: to the trash, as
+ * one step Cmd+Z takes back. Each is read again first, at the request and at
+ * the commit, so a pane resumed, closed or launching since is left alone.
  */
-export function closeHeldPanes(ids: readonly string[]): number {
-  let closed = 0;
-  for (const id of ids) {
-    const state = usePanelStore.getState();
-    if (!isClosableHeldPane(state.panelsById[id])) continue;
-    state.trashPanel(id);
-    closed += 1;
-  }
-  return closed;
+export function closeHeldPanes(ids: readonly string[]): void {
+  const { panelsById } = usePanelStore.getState();
+  const toClose = ids.filter((id) => isClosableHeldPane(panelsById[id]));
+  if (toClose.length === 0) return;
+  const recordClose = prepareUserClose(toClose);
+  requestPanelClose({
+    hideIds: toClose,
+    commit: () =>
+      recordClose(() => {
+        const state = usePanelStore.getState();
+        for (const id of toClose) {
+          const panel = state.panelsById[id];
+          // The optimistic hide marks these closing, so only the hold is re-read here.
+          if (!panel || !isPtyPanel(panel) || !panel.restoreRecovery || panel.hasPty === true) {
+            continue;
+          }
+          if (panel.location === "trash" || launchingPanelIds.has(id)) continue;
+          state.trashPanel(id);
+        }
+      }),
+  });
 }

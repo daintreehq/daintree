@@ -110,6 +110,8 @@ const { usePanelStore } = await import("@/store/panelStore");
 const { RestoreRecoveryGate, __resetRestoreRecoveryAutoResumeForTests } =
   await import("../RestoreRecoveryGate");
 const { useAgentSettingsStore } = await import("@/store/agentSettingsStore");
+const { flushOptimisticCloses, __resetOptimisticPanelCloseForTests } =
+  await import("@/services/terminal/optimisticPanelClose");
 
 function heldPanel(id: string, overrides: Partial<PtyPanelData> = {}): PtyPanelData {
   return {
@@ -782,6 +784,8 @@ describe("RestoreRecoveryGate — held after an unclean end (#14382)", () => {
     fireEvent.click(screen.getByRole("button", { name: "Resume all 2" }));
     expect(resumeAllHeldForHostEnd).toHaveBeenCalledTimes(1);
     expect(resumeButton().disabled).toBe(true);
+    // Close all counts the held pane Resume all can't start, too.
+    expect(screen.getByRole("button", { name: "Close all 3" })).toBeTruthy();
     expect(launchFromRestoreRecovery).not.toHaveBeenCalled();
 
     await act(async () => finish([]));
@@ -796,5 +800,68 @@ describe("RestoreRecoveryGate — held after an unclean end (#14382)", () => {
     act(() => bulkOutcomes.set("p-2", "held-elsewhere"));
 
     expect(screen.getByText("Conversation already open")).toBeTruthy();
+  });
+});
+
+describe("RestoreRecoveryGate — Close all (#18408)", () => {
+  afterEach(() => {
+    __resetOptimisticPanelCloseForTests();
+  });
+
+  const awaiting = () =>
+    heldPanel("p-1", {
+      restoreRecovery: { reason: "destination-unavailable", awaitingDestination: true },
+    });
+  const live = (): PtyPanelData => ({
+    ...heldPanel("p-live"),
+    restoreRecovery: undefined,
+    hasPty: true,
+  });
+
+  it("closes every held pane with no process after one confirmation, and nothing when declined", () => {
+    seed(awaiting(), heldPanel("p-2"), live());
+    render(<RestoreRecoveryGate panelId="p-1" />);
+
+    fireEvent.click(screen.getByRole("button", { name: "Close all 2" }));
+    expect(screen.getByRole("alertdialog", { name: "Close 2 held panels?" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    act(() => flushOptimisticCloses());
+    expect(held("p-1").location).toBe("grid");
+    expect(held("p-2").location).toBe("grid");
+
+    fireEvent.click(screen.getByRole("button", { name: "Close all 2" }));
+    fireEvent.click(screen.getByRole("button", { name: "Close panels" }));
+    act(() => flushOptimisticCloses());
+
+    expect(held("p-1").location).toBe("trash");
+    expect(held("p-2").location).toBe("trash");
+    expect(usePanelStore.getState().panelsById["p-live"]?.location).toBe("grid");
+  });
+
+  it("leaves a pane resumed while the confirmation was open", () => {
+    seed(heldPanel("p-1"), heldPanel("p-2"), heldPanel("p-3"));
+    render(<RestoreRecoveryGate panelId="p-1" />);
+
+    fireEvent.click(screen.getByRole("button", { name: "Close all 3" }));
+    act(() => {
+      usePanelStore.setState((state) => ({
+        panelsById: {
+          ...state.panelsById,
+          "p-3": { ...state.panelsById["p-3"]!, restoreRecovery: undefined, hasPty: true },
+        },
+      }));
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Close panels" }));
+    act(() => flushOptimisticCloses());
+
+    expect(held("p-1").location).toBe("trash");
+    expect(held("p-2").location).toBe("trash");
+    expect(usePanelStore.getState().panelsById["p-3"]?.location).toBe("grid");
+  });
+
+  it("stays out of the way when this is the only held pane", () => {
+    seed(awaiting(), live());
+    render(<RestoreRecoveryGate panelId="p-1" />);
+    expect(screen.queryByRole("button", { name: /Close all/ })).toBeNull();
   });
 });
