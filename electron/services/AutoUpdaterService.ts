@@ -12,7 +12,12 @@ import {
   isExitConfirmationPending,
   setExitConfirmationPending,
 } from "../lifecycle/attachedShells.js";
-import { getActiveAgents, showUpdateWarning, type QuitImpact } from "../utils/quitWarning.js";
+import {
+  getActiveAgents,
+  showUpdateWarning,
+  type QuitImpact,
+  type UpdateDecision,
+} from "../utils/quitWarning.js";
 import { getAgentAvailabilityStore } from "./AgentAvailabilityStore.js";
 import { requestGracefulShutdownForUpdate } from "../lifecycle/shutdownCoordinator.js";
 import { getSystemSleepService } from "./SystemSleepService.js";
@@ -26,6 +31,7 @@ import { isWindowsStoreBuild } from "../../shared/config/distribution.js";
 import { notifyAppImageRelocated } from "./appImageRelocation.js";
 import { getStagedUpdate, setStagedUpdate } from "./stagedUpdateState.js";
 import { armRelaunch } from "../lifecycle/armRelaunch.js";
+import { getMainProcessWatchdogClientRef } from "../window/serviceRefs.js";
 import { stripLaunchTargets } from "../lifecycle/launchIntent.js";
 import { routeAppImageRelaunchThroughWaiter } from "./appImageUpdateRelaunch.js";
 import {
@@ -126,6 +132,14 @@ const RESUME_CHECK_DELAY_MS = 7_000;
 // quit on its own, so a healthy install never reaches it.
 const QUIT_AND_INSTALL_WATCHDOG_MS = 5_000;
 
+// An update the user asked to install once the agents finish is looked at once
+// a second, and installs only after five quiet looks in a row: an agent that
+// settles for a moment between steps and starts again must not be caught at
+// the first quiet sample, because once the install claims the shutdown its
+// terminals go, whatever the agent reports next.
+const INSTALL_WAIT_POLL_MS = 1_000;
+const INSTALL_WAIT_QUIET_POLLS = 5;
+
 // 400ms Doherty threshold gates the "Checking…" menu label so a fast CDN
 // round-trip (sub-threshold) never flickers a transient label change.
 const CHECKING_MENU_DELAY_MS = 400;
@@ -161,7 +175,8 @@ function installsOnQuit(): boolean {
   return !linuxPackageInstallNeedsPassword() && !isLinuxPackageUpdater(autoUpdater);
 }
 
-export type UpdateMenuState = "idle" | "checking" | "ready";
+/** "waiting": ready, and set to install once the agents finish. */
+export type UpdateMenuState = "idle" | "checking" | "ready" | "waiting";
 
 // Renderer-facing snapshot of the update the user should currently be told
 // about. Distinct from `updateDownloaded`, which is the install-authorization
@@ -210,6 +225,11 @@ class AutoUpdaterService {
   /** The channel generation when the check now running began. */
   private checkGeneration = 0;
   private downloadGeneration = 0;
+  // Names the staged download an answer or a wait was given for. A channel
+  // switch or a newer download stages another one, which nobody has said yes to.
+  private downloadId = 0;
+  private installWait: { downloadId: number; timer: NodeJS.Timeout; quietPolls: number } | null =
+    null;
   private checkingHandler: (() => void) | null = null;
   private availableHandler: ((info: UpdateInfo) => void) | null = null;
   private notAvailableHandler: ((info: UpdateInfo) => void) | null = null;
@@ -291,6 +311,11 @@ class AutoUpdaterService {
   private setMenuState(state: UpdateMenuState): void {
     if (this.menuState === state) return;
     this.menuState = state;
+    this.notifyMenuState();
+  }
+
+  private notifyMenuState(): void {
+    const state = this.getMenuState();
     for (const listener of this.menuStateListeners) {
       try {
         listener(state);
@@ -300,8 +325,50 @@ class AutoUpdaterService {
     }
   }
 
+  // Derived rather than stored, so a check or an error that leaves a ready
+  // update alone can't overwrite the wait the menu is showing.
   getMenuState(): UpdateMenuState {
-    return this.menuState;
+    return this.menuState === "ready" && this.installWait ? "waiting" : this.menuState;
+  }
+
+  private armInstallWait(): void {
+    if (this.installWait) {
+      this.installWait.quietPolls = 0;
+      return;
+    }
+    const timer = setInterval(() => this.pollInstallWait(), INSTALL_WAIT_POLL_MS);
+    this.installWait = { downloadId: this.downloadId, timer, quietPolls: 0 };
+    this.notifyMenuState();
+  }
+
+  private disarmInstallWait(): void {
+    if (!this.installWait) return;
+    clearInterval(this.installWait.timer);
+    this.installWait = null;
+    this.notifyMenuState();
+  }
+
+  private pollInstallWait(): void {
+    const wait = this.installWait;
+    if (!wait) return;
+    if (
+      !this.updateDownloaded ||
+      this.menuState !== "ready" ||
+      wait.downloadId !== this.downloadId
+    ) {
+      this.disarmInstallWait();
+      return;
+    }
+    // An open confirmation (the quit warning, or this one asked again) is the
+    // user deciding, and what runs while it is open isn't seen as quiet.
+    if (this.installInFlight || isExitConfirmationPending() || this.restartImpact()) {
+      wait.quietPolls = 0;
+      return;
+    }
+    wait.quietPolls += 1;
+    if (wait.quietPolls < INSTALL_WAIT_QUIET_POLLS) return;
+    console.log("[MAIN] Agents finished; installing the update the user set to wait for them");
+    this.startQuitAndInstall();
   }
 
   // Backs UPDATE_GET_LATEST. Returns a copy so a renderer round-trip can never
@@ -398,6 +465,9 @@ class AutoUpdaterService {
   // chain writes them itself, and only once it has actually settled clean.
   private startQuitAndInstall(): boolean {
     if (this.installInFlight) return false;
+    // Installing now answers the wait, and a quit that declines it below owns
+    // the process, so the wait ends either way.
+    this.disarmInstallWait();
 
     const previousAutoInstall = autoUpdater.autoInstallOnAppQuit;
     this.installInFlight = true;
@@ -529,17 +599,42 @@ class AutoUpdaterService {
     return impact.activeAgents > 0 || impact.attachedShells.length > 0 ? impact : null;
   }
 
-  private async confirmRestartImpact(impact: QuitImpact): Promise<boolean> {
+  private async confirmRestartImpact(impact: QuitImpact): Promise<UpdateDecision> {
     setExitConfirmationPending(true);
+    const win = BrowserWindow.getFocusedWindow() ?? BrowserWindow.getAllWindows()[0] ?? null;
+    // With no window (agents kept running after their windows closed), macOS
+    // shows the alert with runModal, which holds Main's event loop until it is
+    // answered; the watchdog would read that as a hang and kill every agent.
+    const stalledWatchdog =
+      win === null && process.platform === "darwin" ? getMainProcessWatchdogClientRef() : null;
+    stalledWatchdog?.pause();
     try {
-      const win = BrowserWindow.getFocusedWindow() ?? BrowserWindow.getAllWindows()[0] ?? null;
-      return await showUpdateWarning(impact, dialog.showMessageBox, win);
+      return await showUpdateWarning(impact, dialog.showMessageBox, win, {
+        offerWait: installsOnQuit(),
+      });
     } catch (error) {
       console.error("[MAIN] Error showing update warning:", error);
-      return false;
+      return "cancel";
     } finally {
+      stalledWatchdog?.resume();
       setExitConfirmationPending(false);
     }
+  }
+
+  /** Asks about what a restart would end, and acts on the answer for the download it was asked about. */
+  private async confirmRestart(impact: QuitImpact): Promise<boolean> {
+    const downloadId = this.downloadId;
+    const decision = await this.confirmRestartImpact(impact);
+    if (!this.updateDownloaded || this.downloadId !== downloadId) return false;
+    if (decision === "wait") {
+      this.armInstallWait();
+      return false;
+    }
+    if (decision === "cancel") {
+      this.disarmInstallWait();
+      return false;
+    }
+    return this.startQuitAndInstall();
   }
 
   async confirmAndQuitAndInstall(): Promise<boolean> {
@@ -549,7 +644,7 @@ class AutoUpdaterService {
     // dialog because the agents stopped or the Shells left meanwhile.
     if (this.installInFlight || isExitConfirmationPending()) return false;
     const impact = this.restartImpact();
-    if (impact && !(await this.confirmRestartImpact(impact))) return false;
+    if (impact) return this.confirmRestart(impact);
     return this.quitAndInstallIfReady();
   }
 
@@ -839,6 +934,7 @@ class AutoUpdaterService {
     // during the await window and install the old channel's payload.
     autoUpdater.autoInstallOnAppQuit = false;
     this.updateDownloaded = false;
+    this.disarmInstallWait();
     // macOS's own updater keeps whatever it was handed and installs it on
     // quit; nothing here takes that back, so a Shell restarting this host must
     // still be told. Elsewhere the cleared download installs nothing.
@@ -1143,6 +1239,9 @@ class AutoUpdaterService {
         // not re-arm install.
         if (this.channelGeneration !== this.downloadGeneration) return;
         this.updateDownloaded = true;
+        // A newer download replaces the one a wait was set for: it asks again.
+        this.downloadId += 1;
+        this.disarmInstallWait();
         // After the guard, never before: a stale download from the previous
         // channel is refused install authorization above, so caching it would
         // hand a late-mounting renderer an actionable "Restart to update" for a
@@ -1249,9 +1348,7 @@ class AutoUpdaterService {
           this.startQuitAndInstall();
           return;
         }
-        void this.confirmRestartImpact(impact).then((confirmed) => {
-          if (confirmed && this.updateDownloaded) this.startQuitAndInstall();
-        });
+        void this.confirmRestart(impact);
       });
 
       // Handle manual check-for-updates request from renderer
@@ -1289,6 +1386,8 @@ class AutoUpdaterService {
           }
           this.clearRetryTimeout();
           this.resetRetryState();
+          // Quiet seen before a sleep says nothing about the agents after it.
+          if (this.installWait) this.installWait.quietPolls = 0;
         });
         this.removeWakeListener = getSystemSleepService().onWake(() => {
           if (this.resumeTimeout || this.checkInterval) return;
@@ -1327,6 +1426,7 @@ class AutoUpdaterService {
       this.recordInstallStage("attempted");
     }
 
+    this.disarmInstallWait();
     if (this.checkInterval) {
       clearInterval(this.checkInterval);
       this.checkInterval = null;

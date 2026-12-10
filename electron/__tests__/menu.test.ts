@@ -227,13 +227,13 @@ const linuxIconPathMock = vi.hoisted(() => vi.fn<() => string | undefined>(() =>
 vi.mock("../window/linuxWindowIcon.js", () => ({ getLinuxAppIconPath: linuxIconPathMock }));
 
 const autoUpdaterServiceMock = vi.hoisted(() => {
-  let menuState: "idle" | "checking" | "ready" = "idle";
+  let menuState: "idle" | "checking" | "ready" | "waiting" = "idle";
   return {
     checkForUpdatesManually: vi.fn(),
     confirmAndQuitAndInstall: vi.fn(),
     getMenuState: vi.fn(() => menuState),
     onMenuStateChange: vi.fn(() => vi.fn()),
-    __setMenuState: (state: "idle" | "checking" | "ready") => {
+    __setMenuState: (state: "idle" | "checking" | "ready" | "waiting") => {
       menuState = state;
     },
   };
@@ -1248,6 +1248,21 @@ describe("update menu lifecycle", () => {
 
     it("calls confirmAndQuitAndInstall when state is ready", async () => {
       autoUpdaterServiceMock.__setMenuState("ready");
+      const item = findUpdateItem(capturedTemplate, "check-for-updates-mac");
+
+      item!.click!(
+        {} as Electron.MenuItem,
+        mockBrowserWindow as unknown as Electron.BaseWindow,
+        {} as Electron.KeyboardEvent
+      );
+      await flushClick();
+
+      expect(autoUpdaterServiceMock.confirmAndQuitAndInstall).toHaveBeenCalledTimes(1);
+      expect(autoUpdaterServiceMock.checkForUpdatesManually).not.toHaveBeenCalled();
+    });
+
+    it("asks again rather than checking when an update waits for the agents", async () => {
+      autoUpdaterServiceMock.__setMenuState("waiting");
       const item = findUpdateItem(capturedTemplate, "check-for-updates-mac");
 
       item!.click!(
