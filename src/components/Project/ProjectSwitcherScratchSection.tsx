@@ -116,7 +116,10 @@ export function ScratchNameEditor({
   useEffect(() => {
     const input = inputRef.current;
     if (!input) return;
-    input.focus();
+    // A plain focus() centres a field it has to scroll to; the field stands in
+    // the slot of the row that opened it, so the nearest edge is enough.
+    input.focus({ preventScroll: true });
+    input.scrollIntoView?.({ block: "nearest" });
     input.select();
   }, []);
 
@@ -217,6 +220,7 @@ interface ScratchSectionProps {
   onHoverBand?: () => void;
   /** True while the cursor is on the "New scratch workspace…" row. */
   cursorOnCreate?: boolean;
+  /** Moves the palette's cursor onto the create row: on hover, and on a click. */
   onHoverCreate?: () => void;
   /** Bumped by the palette when Enter lands on the create row. */
   createRequest?: number;
@@ -672,7 +676,13 @@ export function ScratchSection({
               role="option"
               id={SCRATCH_CREATE_OPTION_ID}
               aria-selected={cursorOnCreate}
-              onClick={() => setEditor({ kind: "create" })}
+              onClick={() => {
+                // A click under a pointer that hasn't moved since the list
+                // scrolled claims the row too, so the cursor waits on it while
+                // the field is open and comes back to it when it closes.
+                if (!cursorOnCreate) onHoverCreate?.();
+                setEditor({ kind: "create" });
+              }}
               onPointerMove={onHoverCreate && !cursorOnCreate ? onHoverCreate : undefined}
               className={cn(
                 PALETTE_ROW_CLASS,

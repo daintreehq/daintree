@@ -617,13 +617,13 @@ describe("opening the create field keeps the list where it was (#18420)", () => 
     });
   }
 
-  const scrollIntoView = () => Element.prototype.scrollIntoView as ReturnType<typeof vi.fn>;
+  const scrollIntoView = () => vi.mocked(Element.prototype.scrollIntoView);
 
   /** Everything revealed since the last reset, as ids, testids or tag names. */
   function revealed(): string[] {
-    return (scrollIntoView().mock.contexts as Element[]).map(
-      (element) => element.id || element.getAttribute("data-testid") || element.tagName
-    );
+    return scrollIntoView()
+      .mock.contexts.filter((context): context is Element => context instanceof Element)
+      .map((element) => element.id || element.getAttribute("data-testid") || element.tagName);
   }
 
   function expectOnlyTheCreateSlotRevealed() {
@@ -632,13 +632,17 @@ describe("opening the create field keeps the list where it was (#18420)", () => 
     }
   }
 
-  function openAndCancel(open: () => void) {
+  /** `reach` puts the cursor in place; `activate` opens the field. */
+  function openAndCancel(activate: () => void, reach: () => void = () => {}) {
     renderLongList();
+    reach();
     scrollIntoView().mockClear();
 
-    open();
+    activate();
     const input = screen.getByTestId("scratch-create-input");
     expect(document.activeElement).toBe(input);
+    // The field is brought to its nearest edge, and nothing else is revealed.
+    expect(revealed()).toContain("scratch-create-input");
     expectOnlyTheCreateSlotRevealed();
 
     scrollIntoView().mockClear();
@@ -652,25 +656,29 @@ describe("opening the create field keeps the list where it was (#18420)", () => 
   });
 
   it("by hovering the row and then clicking it", () => {
-    openAndCancel(() => {
-      fireEvent.pointerMove(screen.getByTestId("scratch-create-button"));
-      fireEvent.click(screen.getByTestId("scratch-create-button"));
-    });
+    openAndCancel(
+      () => fireEvent.click(screen.getByTestId("scratch-create-button")),
+      () => fireEvent.pointerMove(screen.getByTestId("scratch-create-button"))
+    );
   });
 
   it("by the keyboard, from the last stop", () => {
-    openAndCancel(() => {
-      const input = paletteInput();
-      input.focus();
-      fireEvent.keyDown(input, { key: "End" });
-      expect(paletteInput().getAttribute("aria-activedescendant")).toBe("scratch-create-option");
-      fireEvent.keyDown(paletteInput(), { key: "Enter" });
-    });
+    openAndCancel(
+      () => fireEvent.keyDown(paletteInput(), { key: "Enter" }),
+      () => {
+        paletteInput().focus();
+        fireEvent.keyDown(paletteInput(), { key: "End" });
+        expect(paletteInput().getAttribute("aria-activedescendant")).toBe("scratch-create-option");
+      }
+    );
   });
 
-  it("returns the cursor to the create row once the field closes", () => {
+  it.each([
+    ["a hover", () => fireEvent.pointerMove(screen.getByTestId("scratch-create-button"))],
+    ["no move", () => {}],
+  ])("after %s, holds the cursor off the list while the field is open", (_, reach) => {
     renderLongList();
-    fireEvent.pointerMove(screen.getByTestId("scratch-create-button"));
+    reach();
     fireEvent.click(screen.getByTestId("scratch-create-button"));
 
     // Nothing stands in for the row while its field is open.
@@ -678,5 +686,37 @@ describe("opening the create field keeps the list where it was (#18420)", () => 
 
     fireEvent.keyDown(screen.getByTestId("scratch-create-input"), { key: "Escape" });
     expect(paletteInput().getAttribute("aria-activedescendant")).toBe("scratch-create-option");
+  });
+
+  it("puts the cursor back on the create row after a commit that leaves the palette open", () => {
+    const props = renderLongList();
+    fireEvent.click(screen.getByTestId("scratch-create-button"));
+    scrollIntoView().mockClear();
+
+    fireEvent.keyDown(screen.getByTestId("scratch-create-input"), { key: "Enter" });
+
+    expect(props.onCreateScratch).toHaveBeenCalledTimes(1);
+    expect(paletteInput().getAttribute("aria-activedescendant")).toBe("scratch-create-option");
+    expectOnlyTheCreateSlotRevealed();
+  });
+
+  it("swallows the palette shortcut's step while the field is open", () => {
+    const props = {
+      ...baseProps(),
+      results: Array.from({ length: 12 }, (_, index) => makeProject(index)),
+      scratchResults: [makeScratch()],
+      cycleRequest: 0,
+    };
+    const { rerender } = render(<ProjectSwitcherPalette {...props} />);
+    expandScratchSection();
+    fireEvent.pointerMove(screen.getByTestId("scratch-create-button"));
+    fireEvent.click(screen.getByTestId("scratch-create-button"));
+    scrollIntoView().mockClear();
+
+    rerender(<ProjectSwitcherPalette {...props} cycleRequest={1} />);
+
+    expect(revealed()).toEqual([]);
+    expect(paletteInput().getAttribute("aria-activedescendant")).toBeNull();
+    expect(document.activeElement).toBe(screen.getByTestId("scratch-create-input"));
   });
 });
