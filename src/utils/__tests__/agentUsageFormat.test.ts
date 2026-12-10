@@ -236,6 +236,13 @@ describe("describeAgentUsage", () => {
       const readout = claude({ resetsAt });
       const line = describeAgentUsage(readout, "Claude", NOW);
       expect(line.row).toBe(`40% · resets ${formatResetClock(resetsAt, NOW)}`);
+      expect(line.text).not.toMatch(/Clears/);
+      expect(line.detail).toEqual([
+        `Weekly limit 40% used · resets ${formatResetClock(resetsAt, NOW)}`,
+        "Default login",
+        "Printed in a terminal 12m ago",
+        `Clears from the sidebar at ${formatResetClock(NOW - 12 * 60_000 + AGENT_USAGE_SHOWN_FOR_MS, NOW)}`,
+      ]);
       expect(line.detail[3]).toBe(clears(readout));
       expect(agentUsageShownUntil(readout.reading)).toBeLessThan(resetsAt);
     });
@@ -293,12 +300,48 @@ describe("describeAntigravityUsage", () => {
     expect(lines[2]!.detail.at(-1)).toBe(clears);
   });
 
+  it("compares the reset the group's row names, its fullest window's, not any other", () => {
+    const far = NOW + 3 * 86_400_000;
+    const near = NOW + 60 * 60_000;
+    const [mixed] = describeAntigravityUsage(
+      antigravity({
+        status: "ok",
+        groups: [
+          {
+            name: "Mixed",
+            windows: [
+              { window: "5h", usedPercent: 10, resetsAt: near },
+              { window: "weekly", usedPercent: 90, resetsAt: far },
+            ],
+          },
+        ],
+      }),
+      "Antigravity",
+      NOW
+    );
+    expect(mixed!.row).toBe(`90% · resets ${formatResetClock(far, NOW)}`);
+    expect(mixed!.detail.at(-1)).toBe(clears);
+    const [together] = describeAntigravityUsage(
+      antigravity({
+        status: "ok",
+        groups: [{ name: "Edge", windows: [{ window: "5h", usedPercent: 50, resetsAt: until }] }],
+      }),
+      "Antigravity",
+      NOW
+    );
+    expect(together!.detail.join(" ")).not.toMatch(/Clears/);
+  });
+
   it("says when a read that failed clears", () => {
     const [line] = describeAntigravityUsage(
       antigravity({ status: "unavailable", reason: "timeout" }),
       "Antigravity",
       NOW
     );
-    expect(line!.detail.at(-1)).toBe(clears);
+    expect(line!.detail).toEqual([
+      "Antigravity didn't answer in time. Daintree will ask again shortly.",
+      "Read from Antigravity 1m ago",
+      clears,
+    ]);
   });
 });
