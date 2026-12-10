@@ -1268,6 +1268,20 @@ describe("whose conversation keeps a pane no hydrate has given back yet (#18407)
     expect(keptCreationHolderOf("t2", "proj-2", () => false)).toBe(helpConversationKey("conv-2"));
   });
 
+  it("leaves a hydrated project's panes to the ledger, a row the hydrate didn't hand back included", async () => {
+    const disk = makeDisk();
+    const first = startRun(disk);
+    first.record(bindHelp(first, "help-a", "conv-1"), [{ kind: "terminal", id: "t1" }], "proj-1");
+    await flush();
+
+    startRun(disk);
+    expect(keptCreationHolderOf("t1", "proj-1", resumable)).toBe(helpConversationKey("conv-1"));
+    admitRestoredAssistantPanes("proj-1", [], new Set(["conv-1"]));
+
+    expect(isKeptAssistantPane("t1")).toBe(true);
+    expect(keptCreationHolderOf("t1", "proj-1", resumable)).toBeUndefined();
+  });
+
   it("names no relayed conversation whose day ran out, as a restore would give it nothing", async () => {
     const disk = makeDisk();
     const first = startRun(disk);

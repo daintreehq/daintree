@@ -5701,6 +5701,9 @@ describe("session-scoped ownership note for api-key callers (#12987)", () => {
         overrides: {
           assistantLanes: lanes(),
           relay: { shellName: "Shell", refuseWrite: () => null, ...kind },
+          dispatchAction: statusDispatch(),
+          requestManifest: vi.fn().mockResolvedValue(withStatus()),
+          getCachedManifest: vi.fn(() => withStatus()),
         },
       });
 
@@ -5710,8 +5713,13 @@ describe("session-scoped ownership note for api-key callers (#12987)", () => {
         arguments: { terminalIds: ["t-claude"] },
       });
 
-      expect(JSON.stringify(listed.structuredContent).includes("creationHeldBy")).toBe(given);
-      expect(JSON.stringify(status.structuredContent).includes("creationHeldBy")).toBe(given);
+      const holders = (rows: unknown) =>
+        (rows as Array<Record<string, unknown>>).filter((row) => "creationHeldBy" in row).length;
+      const listRows = (listed.structuredContent as { terminals: unknown }).terminals;
+      const statusRows = (status.structuredContent as { terminals: unknown }).terminals;
+      // Every found row, or none: the not-found row is never named.
+      expect(holders(listRows)).toBe(given ? 2 : 0);
+      expect(holders(statusRows)).toBe(given ? 2 : 0);
     });
 
     it("leaves the holders off a status answer they would push past the reply cap", async () => {
