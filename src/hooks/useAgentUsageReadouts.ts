@@ -31,7 +31,6 @@ let heldRevision: number | null = null;
 let holders = 0;
 let offChanged: (() => void) | null = null;
 let offObservable: (() => void) | null = null;
-let offTracking: (() => void) | null = null;
 let stopFollow: (() => void) | null = null;
 
 function setSnapshot(next: AgentUsageSnapshot | null): void {
@@ -79,25 +78,6 @@ function syncFollow(): void {
   }
 }
 
-/** Forget what was held, so a later follow starts from its own seed. */
-function forget(): void {
-  heldRevision = null;
-  confirmed = 0;
-  setSnapshot(null);
-}
-
-/**
- * Main drops every follower when tracking goes off (#17981). A holder that
- * outlived an off and on again, too quick for it to let go, follows afresh.
- */
-function followAfresh(): void {
-  if (stopFollow === null) return;
-  stopFollow();
-  stopFollow = null;
-  forget();
-  syncFollow();
-}
-
 function acquire(): () => void {
   holders++;
   if (holders === 1) {
@@ -110,10 +90,6 @@ function acquire(): () => void {
         setSnapshot(newer(snapshot, next));
       }) ?? null;
     offObservable = subscribeProjectViewObservability(syncFollow);
-    offTracking = useAgentUsageTrackingStore.subscribe((state, previous) => {
-      // Off is each holder's to act on as it lets go; only an on again needs this.
-      if (state.revision !== previous.revision && state.enabled === true) followAfresh();
-    });
   }
   syncFollow();
   let released = false;
@@ -127,10 +103,10 @@ function acquire(): () => void {
     offChanged = null;
     offObservable?.();
     offObservable = null;
-    offTracking?.();
-    offTracking = null;
     // What a later holder sees comes from its own follow, never from before it.
-    forget();
+    heldRevision = null;
+    confirmed = 0;
+    setSnapshot(null);
   };
 }
 
@@ -158,7 +134,11 @@ function getSnapshot(): AgentUsageSnapshot | null {
  */
 export function useAgentUsageReadouts(enabled = true): AgentUsageReadout[] {
   const current = useSyncExternalStore(subscribe, getSnapshot);
-  useEffect(() => (enabled ? acquire() : undefined), [enabled]);
+  // Main drops every follower when tracking goes off (#17981): each change
+  // lets go and takes hold again, every holder's release landing before any
+  // new hold, so an off and on in one render still follows afresh, once.
+  const trackingRevision = useAgentUsageTrackingStore((state) => state.revision);
+  useEffect(() => (enabled ? acquire() : undefined), [enabled, trackingRevision]);
   const hostId = currentHostId();
   const readouts = enabled ? current?.readouts : undefined;
   return readouts ? readouts.filter((readout) => readout.hostId === hostId) : NONE;
