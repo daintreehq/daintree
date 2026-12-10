@@ -1,6 +1,7 @@
-import { useEffect, useId, useState } from "react";
-import { ChevronRight, Gauge } from "lucide-react";
+import { useEffect, useId, useLayoutEffect, useRef, useState, type RefObject } from "react";
+import { ChevronRight, Eraser, Gauge } from "lucide-react";
 import type { AgentUsageReadout } from "@shared/types/ipc/agentUsage";
+import type { HostId } from "@shared/types/remoteHosts";
 import {
   agentUsageNextChange,
   isAgentUsagePastAttention,
@@ -11,10 +12,18 @@ import {
   useAgentUsageExpanded,
 } from "@/components/Layout/agentUsageExpanded";
 import { SidebarFooterGlyph } from "@/components/Layout/SidebarFooterGlyph";
+import {
+  ContextMenu,
+  ContextMenuContent,
+  ContextMenuItem,
+  ContextMenuTrigger,
+} from "@/components/ui/context-menu";
+import { ROW_MENU_TARGET_CLASS } from "@/components/ui/paletteRowStyles";
 import { TruncatedTooltip } from "@/components/ui/TruncatedTooltip";
 import { getAgentConfig } from "@/config/agents";
 import { useAgentUsageReadouts } from "@/hooks/useAgentUsageReadouts";
 import { useGlobalMinuteClock } from "@/hooks/useGlobalMinuteTicker";
+import { isRowMenuKey, openRowMenuFromKeyboard } from "@/lib/rowContextMenu";
 import { SEVERITY_GLYPH } from "@/lib/statusSeverity";
 import { cn } from "@/lib/utils";
 import { actionService } from "@/services/ActionService";
@@ -30,10 +39,13 @@ const RESET_WAKE_HORIZON_MS = 60_000;
 
 const OPEN_QUOTA = "Open account quota";
 
+const MENU_ICON_CLASS = "mr-2 h-3.5 w-3.5 shrink-0 text-text-secondary";
+
 const ROW_CLASS = cn(
   "flex min-h-7 w-full min-w-0 items-center gap-2 py-1 pl-4 pr-3 text-left",
   "transition-colors hover:bg-overlay-soft",
-  "focus-visible:bg-overlay-medium focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent-primary focus-visible:-outline-offset-2"
+  "focus-visible:bg-overlay-medium focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent-primary focus-visible:-outline-offset-2",
+  ROW_MENU_TARGET_CLASS
 );
 
 // The hosts group's header, so the two disclosures in the footer read as one family.
@@ -54,10 +66,13 @@ const HEADER_CLASS = cn(
  * and opens that machine's account quota section. Antigravity gets a row per
  * model group, each a quota of its own (#18414); folded, the header takes
  * the same tone for any of them, without the figures. Open or folded is the
- * machine's, shared by every window and kept across restarts.
+ * machine's, shared by every window and kept across restarts. A row's menu
+ * also clears what its agent was seen to use on that machine so far (#18425),
+ * for the sidebar alone: Settings and the account picker keep it.
  */
 export function SidebarAgentUsage() {
-  const readouts = useAgentUsageReadouts();
+  const readouts = useAgentUsageReadouts(true, "sidebar");
+  const headerRef = useRef<HTMLButtonElement>(null);
   const now = useResetAwareClock(readouts, useGlobalMinuteClock());
   const expanded = useAgentUsageExpanded();
   const listId = useId();
@@ -71,6 +86,7 @@ export function SidebarAgentUsage() {
   return (
     <div data-sidebar-agent-usage="" className="flex w-full shrink-0 flex-col">
       <button
+        ref={headerRef}
         type="button"
         data-sidebar-agent-usage-toggle=""
         data-attention={warning ? "" : undefined}
@@ -116,7 +132,7 @@ export function SidebarAgentUsage() {
         {expanded &&
           lines.map(({ key, ...line }) => (
             // By agent (and Antigravity's group) alone, so a line that moves to another login keeps its focus.
-            <AgentUsageRow key={key} {...line} />
+            <AgentUsageRow key={key} {...line} headerRef={headerRef} />
           ))}
       </div>
     </div>
@@ -144,23 +160,25 @@ function useResetAwareClock(readouts: readonly AgentUsageReadout[], minute: numb
 
 interface UsageRowLine {
   key: string;
-  agentId: string;
+  hostId: HostId;
+  agentId: AgentUsageReadout["reading"]["agentId"];
   agentName: string;
   line: AgentUsageLine;
 }
 
 function usageLines(readout: AgentUsageReadout, now: number): UsageRowLine[] {
-  const { reading } = readout;
+  const { reading, hostId } = readout;
   const agentId = reading.agentId;
   const agentName = getAgentConfig(agentId)?.name ?? agentId;
   if (reading.agentId === "antigravity") {
     return describeAntigravityUsage({ ...readout, reading }, agentName, now).map(
-      ({ key, ...line }) => ({ key: `${agentId}:${key}`, agentId, agentName, line })
+      ({ key, ...line }) => ({ key: `${agentId}:${key}`, hostId, agentId, agentName, line })
     );
   }
   return [
     {
       key: agentId,
+      hostId,
       agentId,
       agentName,
       line: describeAgentUsage({ ...readout, reading }, agentName, now),
@@ -168,71 +186,125 @@ function usageLines(readout: AgentUsageReadout, now: number): UsageRowLine[] {
   ];
 }
 
-function AgentUsageRow({ agentId, agentName, line }: Omit<UsageRowLine, "key">) {
+function openAccountQuota(agentId: string): void {
+  void actionService.dispatch(
+    "app.settings.openTab",
+    { tab: "agents", subtab: agentId, sectionId: "agents-account-quota" },
+    { source: "user" }
+  );
+}
+
+function AgentUsageRow({
+  hostId,
+  agentId,
+  agentName,
+  line,
+  headerRef,
+}: Omit<UsageRowLine, "key"> & { headerRef: RefObject<HTMLButtonElement | null> }) {
   const AgentIcon = getAgentConfig(agentId)?.icon ?? Gauge;
   const label = [line.text, ...line.detail, OPEN_QUOTA].filter(Boolean).join(". ");
+  const rowRef = useRef<HTMLButtonElement>(null);
+  // Antigravity's groups are rows of one read, so a clear takes them all, and says so.
+  const clearLabel =
+    agentId === "antigravity" ? `Clear all ${agentName} readings` : "Clear reading";
+
+  // A cleared row goes with focus on it: the header keeps the keyboard in the section.
+  useLayoutEffect(() => {
+    const row = rowRef.current;
+    return () => {
+      if (row !== null && row === document.activeElement) {
+        headerRef.current?.focus({ preventScroll: true });
+      }
+    };
+  }, [headerRef]);
 
   return (
-    // Forced on: the detail carries the login, machine and age the row leaves
-    // out, which a keyboard user needs as much as a pointer does.
-    <TruncatedTooltip
-      content={
-        <span className="flex flex-col gap-0.5">
-          {[agentName, ...line.detail, OPEN_QUOTA].map((text) => (
-            <span key={text}>{text}</span>
-          ))}
-        </span>
-      }
-      isTruncated
-      side="top"
-      contentClassName="max-w-xs"
-    >
-      <button
-        type="button"
-        data-sidebar-agent-usage-row={agentId}
-        data-attention={line.attention ? "" : undefined}
-        aria-label={label}
-        className={ROW_CLASS}
-        onClick={() =>
-          void actionService.dispatch(
-            "app.settings.openTab",
-            { tab: "agents", subtab: agentId, sectionId: "agents-account-quota" },
-            { source: "user" }
-          )
+    <ContextMenu>
+      {/* Forced on: the detail carries the login, machine and age the row leaves
+          out, which a keyboard user needs as much as a pointer does. */}
+      <TruncatedTooltip
+        content={
+          <span className="flex flex-col gap-0.5">
+            {[agentName, ...line.detail, OPEN_QUOTA].map((text) => (
+              <span key={text}>{text}</span>
+            ))}
+          </span>
         }
+        isTruncated
+        focusable={false}
+        side="top"
+        contentClassName="max-w-xs"
       >
-        <SidebarFooterGlyph>
-          <AgentIcon
-            size={12}
-            className={line.attention ? "text-status-warning" : "text-text-secondary"}
-            aria-hidden="true"
-          />
-        </SidebarFooterGlyph>
-        {line.label === undefined ? (
-          <span
-            className={cn(
-              "min-w-0 flex-1 truncate text-2xs font-medium tabular-nums",
-              line.attention ? "text-text-primary" : "text-text-secondary"
-            )}
+        <ContextMenuTrigger asChild>
+          <button
+            ref={rowRef}
+            type="button"
+            data-sidebar-agent-usage-row={agentId}
+            data-attention={line.attention ? "" : undefined}
+            // Stands the global Shift+F10 / Menu-key handler down, which would
+            // open the focused panel's menu instead of this row's.
+            data-row-menu=""
+            aria-label={label}
+            className={ROW_CLASS}
+            onClick={() => openAccountQuota(agentId)}
+            onKeyDown={(event) => {
+              if (!isRowMenuKey(event)) return;
+              // Also keeps the browser's own contextmenu for the key from opening it twice.
+              event.preventDefault();
+              event.stopPropagation();
+              openRowMenuFromKeyboard(event.currentTarget);
+            }}
           >
-            {line.row}
-          </span>
-        ) : (
-          <span
-            className={cn(
-              "flex min-w-0 flex-1 items-baseline gap-1.5 text-2xs font-medium tabular-nums",
-              line.attention ? "text-text-primary" : "text-text-secondary"
+            <SidebarFooterGlyph>
+              <AgentIcon
+                size={12}
+                className={line.attention ? "text-status-warning" : "text-text-secondary"}
+                aria-hidden="true"
+              />
+            </SidebarFooterGlyph>
+            {line.label === undefined ? (
+              <span
+                className={cn(
+                  "min-w-0 flex-1 truncate text-2xs font-medium tabular-nums",
+                  line.attention ? "text-text-primary" : "text-text-secondary"
+                )}
+              >
+                {line.row}
+              </span>
+            ) : (
+              <span
+                className={cn(
+                  "flex min-w-0 flex-1 items-baseline gap-1.5 text-2xs font-medium tabular-nums",
+                  line.attention ? "text-text-primary" : "text-text-secondary"
+                )}
+              >
+                <span data-sidebar-agent-usage-label="" className="min-w-0 truncate">
+                  {line.label}
+                </span>
+                <span data-sidebar-agent-usage-figure="" className="ml-auto shrink-0">
+                  {line.row}
+                </span>
+              </span>
             )}
-          >
-            <span data-sidebar-agent-usage-label="" className="min-w-0 truncate">
-              {line.label}
-            </span>
-            <span data-sidebar-agent-usage-figure="" className="ml-auto shrink-0">
-              {line.row}
-            </span>
-          </span>
-        )}
-      </button>
-    </TruncatedTooltip>
+          </button>
+        </ContextMenuTrigger>
+      </TruncatedTooltip>
+      <ContextMenuContent>
+        <ContextMenuItem onSelect={() => openAccountQuota(agentId)}>
+          <Gauge className={MENU_ICON_CLASS} aria-hidden="true" />
+          {OPEN_QUOTA}
+        </ContextMenuItem>
+        <ContextMenuItem
+          onSelect={() =>
+            void window.electron?.agentUsage
+              ?.clearSidebarReading({ hostId, agentId })
+              .catch(() => {})
+          }
+        >
+          <Eraser className={MENU_ICON_CLASS} aria-hidden="true" />
+          {clearLabel}
+        </ContextMenuItem>
+      </ContextMenuContent>
+    </ContextMenu>
   );
 }

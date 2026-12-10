@@ -130,9 +130,14 @@ function getSnapshot(): AgentUsageSnapshot | null {
  * while this view is observable and `enabled`; changes arrive pushed, and a
  * seed a newer push overtook is dropped. A refused follow clears what this
  * view held from before, unless a push has since confirmed it, and tries
- * again while the view stays observable.
+ * again while the view stays observable. The sidebar asks for its own list,
+ * less what it was told to stop showing (#18425); everything else sees every
+ * reading.
  */
-export function useAgentUsageReadouts(enabled = true): AgentUsageReadout[] {
+export function useAgentUsageReadouts(
+  enabled = true,
+  list: "all" | "sidebar" = "all"
+): AgentUsageReadout[] {
   const current = useSyncExternalStore(subscribe, getSnapshot);
   // Main drops every follower when tracking goes off (#17981): each change
   // lets go and takes hold again, every holder's release landing before any
@@ -140,6 +145,10 @@ export function useAgentUsageReadouts(enabled = true): AgentUsageReadout[] {
   const trackingRevision = useAgentUsageTrackingStore((state) => state.revision);
   useEffect(() => (enabled ? acquire() : undefined), [enabled, trackingRevision]);
   const hostId = currentHostId();
-  const readouts = enabled ? current?.readouts : undefined;
+  const readouts = !enabled
+    ? undefined
+    : list === "sidebar"
+      ? (current?.sidebarReadouts ?? current?.readouts)
+      : current?.readouts;
   return readouts ? readouts.filter((readout) => readout.hostId === hostId) : NONE;
 }
