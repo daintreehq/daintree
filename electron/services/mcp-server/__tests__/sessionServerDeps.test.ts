@@ -842,6 +842,29 @@ describe("createSessionServerDeps", () => {
     expect(closeTarget).toHaveBeenCalledWith("p", "t");
   });
 
+  // #18406: a held pane's close asks the steer bound at each call, and none is no evidence.
+  it("asks the steer bound at each call whether nothing runs under an id", () => {
+    const { state, host } = mutableHost();
+    const steer = createSessionServerDeps(fakeSource(), host, {
+      sessionId: "s",
+      role: ROLE,
+      relay: { ...RELAY, global: true },
+    }).globalSteer!;
+
+    expect(steer.noProcess("t")).toBe(false);
+
+    const noProcess = vi.fn(() => true);
+    state.binding = {
+      control: {} as AssistantControlBinding["control"],
+      sessionProject: () => null,
+      steer: { noProcess } as never,
+    };
+    expect(steer.noProcess("t")).toBe(true);
+    expect(noProcess).toHaveBeenCalledWith("t");
+    noProcess.mockReturnValue(false);
+    expect(steer.noProcess("t")).toBe(false);
+  });
+
   // #16750: the close's question goes to the Shell inside the call's own wait.
   it("asks the Shell about a global close inside its call's deadline, and not after it", async () => {
     const requestApproval = vi.fn(async () => ({ decision: "approved" as const, deadline: 1 }));

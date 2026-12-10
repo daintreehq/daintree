@@ -196,7 +196,7 @@ import {
   type AssistantCaller,
   type AssistantTarget,
 } from "../assistants/AssistantTerminalControl.js";
-import type { GlobalCloseTarget, WorkerSteerTarget } from "../assistants/GlobalWorkerSteer.js";
+import type { WorkerSteerTarget } from "../assistants/GlobalWorkerSteer.js";
 import type { OwnedWhenBusy } from "../assistants/OwnedWorkerSend.js";
 import type { WorktreeLocalWork } from "../../../shared/types/worktreeLocalWork.js";
 import {
@@ -205,8 +205,11 @@ import {
   globalCloseBatchQuestion,
   globalCloseExpired,
   globalCloseQuestion,
+  heldCloseTargetOf,
   readGlobalCloseWorktrees,
   type GlobalCloseItem,
+  type GlobalCloseTarget,
+  type GlobalHeldCloseTarget,
   sameGlobalCloseTarget,
   settleGlobalCloseAnswer,
 } from "./globalClose.js";
@@ -1531,6 +1534,10 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
     let globalCloseDeadline: number | undefined;
     // The run a global close was admitted on, for its ledger settlement.
     let globalCloseGeneration: number | undefined;
+    // The held pane a global close was admitted on instead (#18406): it goes
+    // out as the owned close carrying that hold, which its view or saved
+    // layout checks again in the same step as the close.
+    let globalCloseHeld: GlobalHeldCloseTarget | undefined;
     // What the question said of that run's worktree, returned with the close (#18151).
     let globalCloseWorktree: WorktreeLocalWork | undefined;
     // The record the gate accepted. A release drops only this record, so a
@@ -1571,23 +1578,25 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
             },
             raised: true,
           })
-        : dispatchOwnedResource(
-            {
-              sessionId,
-              actionId,
-              args,
-              sessionStore,
-              ownershipOwner,
-              adoptedRecordFor,
-              admittedAdoption,
-              admittedCreation: ownedResourceRecord,
-              dispatchToRenderer,
-              dispatchConfirmed,
-              revealOwnedRun: deps.revealOwnedRun,
-            },
-            entry,
-            resourceId
-          );
+        : globalCloseHeld !== undefined
+          ? dispatchHeldClose(resourceId, globalCloseHeld)
+          : dispatchOwnedResource(
+              {
+                sessionId,
+                actionId,
+                args,
+                sessionStore,
+                ownershipOwner,
+                adoptedRecordFor,
+                admittedAdoption,
+                admittedCreation: ownedResourceRecord,
+                dispatchToRenderer,
+                dispatchConfirmed,
+                revealOwnedRun: deps.revealOwnedRun,
+              },
+              entry,
+              resourceId
+            );
 
     // A Claude Code update an assistant asked to apply (#17908). The pane is
     // read before anyone is asked, so nothing is put to the person for one
@@ -2146,12 +2155,68 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
       refuseCall({ code: refusal.code as ActionError["code"], message: refusal.message });
     // Every way a global close can miss, refused exactly as the ledger
     // refuses an id it doesn't hold.
-    const refuseGlobalClose = (terminalId: string): CallToolResultLike => {
+    const globalCloseMiss = (terminalId: string): ActionError => {
       const message = notOwnedMessage("terminal", terminalId);
-      return refuseCall({
+      return {
         code: RESOURCE_NOT_OWNED_CODE,
         message: sessionScopedOwner ? `${message} ${SESSION_OWNERSHIP_NOTE}` : message,
+      };
+    };
+    const refuseGlobalClose = (terminalId: string): CallToolResultLike =>
+      refuseCall(globalCloseMiss(terminalId));
+    // A held pane the global Assistant may close (#18406): one its project's
+    // listing reports held, read through the route its close will take, with
+    // nothing running under its id on this host before that read or after it.
+    const readHeldCloseTarget = async (
+      projectId: string,
+      terminalId: string
+    ): Promise<GlobalHeldCloseTarget | null> => {
+      const steer = deps.globalSteer!;
+      if (!steer.noProcess(terminalId)) return null;
+      let listed: DispatchEnvelope;
+      try {
+        // Every location: a held pane may sit in the background.
+        listed = await dispatchAction("terminal.list", { terminalId, location: "all" }, false);
+      } catch {
+        return null;
+      }
+      if (!listed.result.ok) return null;
+      const held = heldCloseTargetOf(listed.result.result, terminalId);
+      if (held === null || !steer.noProcess(terminalId)) return null;
+      return sessionStore.sessionWorkspaceMap.get(sessionId) === projectId ? held : null;
+    };
+    // What a global close of `terminalId` is about: the live run the steer
+    // reads, or failing that a held pane.
+    const readGlobalCloseTarget = async (
+      projectId: string,
+      terminalId: string
+    ): Promise<GlobalCloseTarget | null> =>
+      (await deps.globalSteer!.closeTarget(projectId, terminalId)) ??
+      (await readHeldCloseTarget(projectId, terminalId));
+    // A held pane's close, sent once its answer still holds (#18406). Its view
+    // or saved layout closes it only while it is still held as the question
+    // said; one that closed nothing found it changed, which is the uniform miss.
+    const dispatchHeldClose = async (
+      terminalId: string,
+      held: GlobalHeldCloseTarget
+    ): Promise<{ envelope: DispatchEnvelope; raised: boolean }> => {
+      if (!deps.globalSteer!.noProcess(terminalId)) {
+        return {
+          envelope: { result: { ok: false, error: globalCloseMiss(terminalId) } },
+          raised: true,
+        };
+      }
+      const envelope = await dispatchToRenderer(GLOBAL_CLOSE_TOOL, {
+        terminalId,
+        held: { reason: held.heldReason, restoredAt: held.restoredAt },
       });
+      if (envelope.result.ok && !closedIdsInclude(envelope.result.result, terminalId)) {
+        return {
+          envelope: { ...envelope, result: { ok: false, error: globalCloseMiss(terminalId) } },
+          raised: true,
+        };
+      }
+      return { envelope, raised: true };
     };
     // The global Assistant's close of a finished agent it didn't launch
     // (#16750), up to the dispatch: undefined once it may go ahead, else the
@@ -2161,14 +2226,13 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
       asked: GlobalCloseItem | null | undefined
     ): Promise<CallToolResultLike | undefined> => {
       if (asked === null) return refuseGlobalClose(terminalId);
-      const steer = deps.globalSteer!;
       const projectId = sessionStore.sessionWorkspaceMap.get(sessionId);
       if (projectId === undefined) return refuseGlobalClose(terminalId);
       // The drive rule is the project's, asked before anything is read of
       // the id, so it answers alike for every id.
       const standing = assistantWriteRefusal(projectId);
       if (standing) return refuseWrite(standing);
-      const first = asked?.target ?? (await steer.closeTarget(projectId, terminalId));
+      const first = asked?.target ?? (await readGlobalCloseTarget(projectId, terminalId));
       // What its worktree holds that exists only on this machine (#18151),
       // read once for the question: a batch item carries its batch's read.
       const worktree: WorktreeLocalWork | undefined =
@@ -2219,7 +2283,7 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
       else dispatchAuthorization = "skip-preference";
       // Read again right before the close: the person may have typed, or
       // the agent moved on or been replaced, while the question was out.
-      const now = await steer.closeTarget(projectId, terminalId);
+      const now = await readGlobalCloseTarget(projectId, terminalId);
       if (sessionStore.getTier(sessionId) === null) {
         return refuseCall({
           code: SESSION_GONE as ActionError["code"],
@@ -2236,7 +2300,8 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
       // An answer covers the close only so long, whatever waited before it.
       if (Date.now() > answered.deadline) return refuseCall(globalCloseExpired(`'${terminalId}'`));
       globalCloseDeadline = answered.deadline;
-      globalCloseGeneration = first.generation;
+      globalCloseGeneration = first.kind === "live" ? first.generation : undefined;
+      globalCloseHeld = first.kind === "held" ? first : undefined;
       globalCloseWorktree = worktree;
       return undefined;
     };
@@ -2538,9 +2603,11 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
         // (#16750). Read on this host where the agent runs, put to the person
         // at the calling Shell, who answers or whose Daintree confirmations
         // answer for them, then read again right before the close, so the
-        // answer only ever closes the run it was about. Every miss is the
-        // ledger's own refusal, word for word. Nothing reaches a renderer
-        // until all of that has passed.
+        // answer only ever closes the run it was about. A held pane (#18406)
+        // is read off its project's listing instead, and only the person
+        // answers for it. Every miss is the ledger's own refusal, word for
+        // word. Nothing but that listing read reaches a renderer until all of
+        // that has passed.
         if (globalCloseTerminalId !== undefined) {
           const refusal = await admitGlobalClose(globalCloseTerminalId, batchItem?.globalClose);
           if (refusal !== undefined) return refusal;
@@ -2958,7 +3025,7 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
             }
             const eligible: Array<{ terminalId: string; target: GlobalCloseTarget }> = [];
             for (const terminalId of candidates) {
-              const target = await deps.globalSteer!.closeTarget(globalBatchProject, terminalId);
+              const target = await readGlobalCloseTarget(globalBatchProject, terminalId);
               if (target === null) globalCloseItems.set(terminalId, null);
               else eligible.push({ terminalId, target });
             }

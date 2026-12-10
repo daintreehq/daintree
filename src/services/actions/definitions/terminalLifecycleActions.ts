@@ -2,7 +2,9 @@ import type { ActionCallbacks, ActionRegistry } from "../actionTypes";
 import type { ActionContext, ActionSource } from "@shared/types/actions";
 import { z } from "zod";
 import { PanelCloseResultSchema } from "@shared/types/panelClose";
-import { RunGenerationArgSchema } from "@shared/types/assistantControl";
+import { GlobalHeldCloseArgsSchema, RunGenerationArgSchema } from "@shared/types/assistantControl";
+import { isPtyPanel } from "@shared/types/panel";
+import { isHeldAsGuarded } from "@shared/utils/restoreProvenance";
 import { ApplyClaudeUpdateResultSchema } from "@shared/types/claudeUpdateApply";
 import { flushOptimisticCloses, requestPanelClose } from "@/services/terminal/optimisticPanelClose";
 import { userCloseCommit } from "@/services/terminal/panelCloseHistory";
@@ -217,15 +219,21 @@ export function registerTerminalLifecycleActions(
     },
   }));
 
-  // Registered here purely for manifest metadata — schema, description, tier
-  // and audit registration. Execution lives in the MCP CallTool handler
+  // Registered here for manifest metadata — schema, description, tier and
+  // audit registration. Execution lives in the MCP CallTool handler
   // (electron/services/mcp-server/sessionServer.ts) because the authorization
   // it needs is session state: the ownership ledger is keyed by MCP session id,
   // which the renderer cannot see and must never be told. Main checks ownership
   // first, then delegates to `terminal.close` for the actual close, so trash
   // recovery and the "reports the exact panel closed" contract are the ones
-  // already shipped rather than a second implementation (#11909). `run()`
-  // throws if the renderer ever invokes it directly.
+  // already shipped rather than a second implementation (#11909).
+  //
+  // The one close `run()` makes itself is a held pane's (#18406): main sends
+  // this id with the hold the global Assistant's person said yes to, and the
+  // pane closes only while it is still held exactly so, checked in the same
+  // step as the close, so one started since stays open. Anything else throws.
+  // The schema is loose so that hold reaches `run()` without being advertised
+  // to callers, whose own values main never sends on.
   actions.set("terminal.closeOwned", () => ({
     id: "terminal.closeOwned",
     title: "Close owned panel",
@@ -241,7 +249,7 @@ export function registerTerminalLifecycleActions(
     // below rather than a closed panel. `terminal.close` is the palette's
     // version of this.
     palette: { mode: "hidden" },
-    argsSchema: z.object({
+    argsSchema: z.looseObject({
       terminalId: z
         .string()
         .min(1)
@@ -251,10 +259,37 @@ export function registerTerminalLifecycleActions(
     }),
     resultSchema: PanelCloseResultSchema,
     mcpOutputSchema: true,
-    run: async () => {
-      throw new Error(
-        "terminal.closeOwned must be invoked through the MCP main-process path, not renderer dispatch."
-      );
+    run: async (args: unknown) => {
+      const parsed = GlobalHeldCloseArgsSchema.safeParse(args);
+      if (!parsed.success) {
+        throw new Error(
+          "terminal.closeOwned must be invoked through the MCP main-process path, not renderer dispatch."
+        );
+      }
+      const { terminalId, held } = parsed.data;
+      const state = usePanelStore.getState();
+      const panel = Object.hasOwn(state.panelsById, terminalId)
+        ? state.panelsById[terminalId]
+        : undefined;
+      if (
+        panel === undefined ||
+        panel.location === "trash" ||
+        !isPtyPanel(panel) ||
+        !isHeldAsGuarded(panel, held)
+      ) {
+        return { closedIds: [] };
+      }
+      // A terminal registers no close guard, so the hide, the flush and the
+      // trash all run in this same step as the check above: a start that
+      // replaces the pane can't land between them. Main found nothing running
+      // under the id, so no host trash goes out: one would land on whatever
+      // took the id elsewhere since.
+      requestPanelClose({
+        hideIds: [terminalId],
+        commit: () => usePanelStore.getState().trashPanel(terminalId, { hostTrashed: true }),
+      });
+      flushOptimisticCloses();
+      return { closedIds: closedPanelIds([terminalId]) };
     },
   }));
 

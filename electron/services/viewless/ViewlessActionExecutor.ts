@@ -51,6 +51,7 @@ import {
 } from "./viewlessResult.js";
 import {
   runTerminalClose,
+  runTerminalCloseHeld,
   runTerminalGetOutput,
   runTerminalGetStatus,
   runTerminalInterrupt,
@@ -122,6 +123,8 @@ export interface ViewlessTerminalRecord {
 /** The pty-host reads a viewless action needs, as `PtyClient` answers them. */
 export interface ViewlessPtyReader {
   getTerminalProjectId(id: string): string | null;
+  /** The launch generation running under `id`, a spawn placed in no project included. */
+  getLiveGeneration?(id: string): number | null;
   /** `strict` rejects on a live host that did not answer, rather than resolving null. */
   getTerminalAsync(
     id: string,
@@ -858,6 +861,8 @@ async function runAction(
       return runTerminalSendKeys(request, project, deps);
     case "terminal.setHoldOnRestartOwned":
       return runTerminalSetHoldOnRestartOwned(request, project, deps);
+    case "terminal.closeOwned":
+      return runTerminalCloseHeld(request, project, deps);
     case "agent.launch":
       return runAgentLaunch(request, project, deps);
     case "agent.listAvailable":
