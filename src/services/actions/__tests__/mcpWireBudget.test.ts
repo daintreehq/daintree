@@ -1179,7 +1179,12 @@ describe("MCP wire budget — aggregate ratchets (§9)", () => {
   // 211_400 → 212_500 for #18407, measured at 212_426 B (+1_119 over develop's
   // 211_307): the same `creationHeldBy`, counted three times across the cohort
   // since `host.status` carries the status row too.
-  const MAX_COHORT_PAYLOAD_BYTES = 212_500;
+  // 212_500 → 213_100 for #18415, measured at 213_063 B (+637 over develop's
+  // 212_426): `assistant.keepPreference`, a tool of its own with closed args and
+  // result schemas, so an Assistant can keep what the person asked it to
+  // remember for its later sessions. In-app only; its description and field
+  // descriptions were trimmed first.
+  const MAX_COHORT_PAYLOAD_BYTES = 213_100;
 
   const wireBytes = (t: WireTool) => t.descriptionBytes + t.paramsBytes + t.outputBytes;
 

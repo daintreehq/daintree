@@ -809,7 +809,7 @@ export const MCP_VIEWLESS_BASE_MANIFEST: readonly ActionManifestEntry[] = [
     category: "help",
     danger: "safe",
     description:
-      "When the user asks you to remember something from now on, keep it for every later session of this Assistant on any agent, in their words. It grants no permission. Say in your reply what you kept.",
+      "When the user asks you to remember something, keep it for this Assistant's later sessions on any agent. Grants no permission. Say in your reply what you kept.",
     enabled: true,
     id: "assistant.keepPreference",
     inputSchema: {
@@ -820,7 +820,7 @@ export const MCP_VIEWLESS_BASE_MANIFEST: readonly ActionManifestEntry[] = [
           type: "string",
           minLength: 1,
           maxLength: 500,
-          description: "The preference, in the user's words: one per call.",
+          description: "One preference, in the user's words.",
         },
       },
       required: ["text"],
@@ -840,7 +840,6 @@ export const MCP_VIEWLESS_BASE_MANIFEST: readonly ActionManifestEntry[] = [
       properties: {
         kept: {
           type: "string",
-          description: "The text kept, as every later session will read it.",
         },
         scope: {
           type: "string",

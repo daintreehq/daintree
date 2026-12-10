@@ -71,7 +71,7 @@ describe("KeptPreferencesSection (#18415)", () => {
     await screen.findByText("Leave the sidebar as it is.");
 
     fireEvent.click(screen.getAllByRole("button", { name: "Remove preference" })[1]!);
-    const dialog = await screen.findByRole("dialog");
+    const dialog = await screen.findByRole("alertdialog");
     expect(within(dialog).getByText(/Leave the sidebar as it is\./)).toBeTruthy();
     expect(editKeptPreference).not.toHaveBeenCalled();
 

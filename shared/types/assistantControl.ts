@@ -189,12 +189,12 @@ export const AssistantKeepPreferenceArgsSchema = z.object({
     .string()
     .min(1)
     .max(KEPT_PREFERENCE_MAX_CHARS)
-    .describe("The preference, in the user's words: one per call."),
+    .describe("One preference, in the user's words."),
 });
 export type AssistantKeepPreferenceArgs = z.infer<typeof AssistantKeepPreferenceArgsSchema>;
 
 export const AssistantKeepPreferenceResultSchema = z.object({
-  kept: z.string().describe("The text kept, as every later session will read it."),
+  kept: z.string(),
   scope: z.enum(["project", "global"]).describe("This project, or every project."),
   alreadyKept: z.boolean(),
 });
