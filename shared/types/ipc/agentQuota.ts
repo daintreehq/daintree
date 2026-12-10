@@ -177,3 +177,47 @@ export interface ClaudeUsageAccount {
   /** Latest per limit, in {@link CLAUDE_USAGE_WINDOWS} order. */
   readings: ClaudeUsageReading[];
 }
+
+/**
+ * Why `agy usage --json` gave no quota to show (#18414). Stable slugs the
+ * renderer maps to copy; none of them falls back to a figure.
+ */
+export const ANTIGRAVITY_QUOTA_UNAVAILABLE_REASONS = [
+  "cli-missing",
+  "timeout",
+  /** agy answered without success: signed in with an API key, signed out, or an error. */
+  "read-failed",
+  /** The reply didn't have the shape this client understands. */
+  "unsupported-response",
+  /** A successful reply that carried no model group. */
+  "no-groups",
+] as const;
+
+export type AntigravityQuotaUnavailableReason =
+  (typeof ANTIGRAVITY_QUOTA_UNAVAILABLE_REASONS)[number];
+
+/** Bounds on what one reading carries, here and across a link. */
+export const MAX_ANTIGRAVITY_QUOTA_GROUPS = 8;
+export const MAX_ANTIGRAVITY_QUOTA_WINDOWS = 8;
+export const MAX_ANTIGRAVITY_QUOTA_NAME_CHARS = 128;
+
+/** One bucket of a model group, as agy reported it. */
+export interface AntigravityQuotaWindow {
+  /** The window as agy names it: `weekly`, `5h`. */
+  window: string;
+  /** `1 - remaining_fraction`, as a percent. */
+  usedPercent: number;
+  /** Epoch ms of `reset_time`; null when agy sent none. */
+  resetsAt: number | null;
+}
+
+/** One model group: a quota of its own, never merged with another group's. */
+export interface AntigravityQuotaGroup {
+  /** The group's name as agy reported it ("Gemini Models"). */
+  name: string;
+  windows: AntigravityQuotaWindow[];
+}
+
+export type AntigravityQuota =
+  | { status: "ok"; groups: AntigravityQuotaGroup[] }
+  | { status: "unavailable"; reason: AntigravityQuotaUnavailableReason };

@@ -2,7 +2,7 @@ import { useEffect, useId, useState } from "react";
 import { ChevronRight, Gauge } from "lucide-react";
 import type { AgentUsageReadout } from "@shared/types/ipc/agentUsage";
 import {
-  agentUsageShownUntil,
+  agentUsageNextChange,
   isAgentUsagePastAttention,
   tightestAgentUsage,
 } from "@shared/utils/agentUsage";
@@ -18,7 +18,11 @@ import { useGlobalMinuteClock } from "@/hooks/useGlobalMinuteTicker";
 import { SEVERITY_GLYPH } from "@/lib/statusSeverity";
 import { cn } from "@/lib/utils";
 import { actionService } from "@/services/ActionService";
-import { describeAgentUsage } from "@/utils/agentUsageFormat";
+import {
+  describeAgentUsage,
+  describeAntigravityUsage,
+  type AgentUsageLine,
+} from "@/utils/agentUsageFormat";
 
 const WarningGlyph = SEVERITY_GLYPH.warning;
 
@@ -47,7 +51,8 @@ const HEADER_CLASS = cn(
  * whatever its login is called, since each host may run its agents on a
  * different account (#17979). A row turns to the warning tone past the fixed
  * threshold, or when Claude Code itself said the limit is near or reached,
- * and opens that machine's account quota section; folded, the header takes
+ * and opens that machine's account quota section. Antigravity gets a row per
+ * model group, each a quota of its own (#18414); folded, the header takes
  * the same tone for any of them, without the figures. Open or folded is the
  * machine's, shared by every window and kept across restarts.
  */
@@ -59,7 +64,10 @@ export function SidebarAgentUsage() {
   const warningId = useId();
   const shown = tightestAgentUsage(readouts, (readout) => readout.reading, now);
   if (shown.length === 0) return null;
-  const warning = !expanded && shown.some((readout) => isAgentUsagePastAttention(readout.reading));
+  const lines = shown.flatMap((readout) => usageLines(readout, now));
+  if (lines.length === 0) return null;
+  const warning =
+    !expanded && shown.some((readout) => isAgentUsagePastAttention(readout.reading, now));
   return (
     <div data-sidebar-agent-usage="" className="flex w-full shrink-0 flex-col">
       <button
@@ -106,9 +114,9 @@ export function SidebarAgentUsage() {
       {/* Always in the tree, so the header's aria-controls names it open or folded. */}
       <div id={listId} hidden={!expanded} className="flex flex-col">
         {expanded &&
-          shown.map((readout) => (
-            // By agent alone, so a line that moves to another login keeps its focus.
-            <AgentUsageRow key={readout.reading.agentId} readout={readout} now={now} />
+          lines.map(({ key, ...line }) => (
+            // By agent (and Antigravity's group) alone, so a line that moves to another login keeps its focus.
+            <AgentUsageRow key={key} {...line} />
           ))}
       </div>
     </div>
@@ -123,12 +131,7 @@ export function SidebarAgentUsage() {
 function useResetAwareClock(readouts: readonly AgentUsageReadout[], minute: number): number {
   const [atReset, setAtReset] = useState(0);
   const now = Math.max(minute, atReset);
-  const next = Math.min(
-    ...readouts.flatMap(({ reading }) => {
-      const until = agentUsageShownUntil(reading);
-      return until > now ? [until] : [];
-    })
-  );
+  const next = Math.min(...readouts.map(({ reading }) => agentUsageNextChange(reading, now)));
   useEffect(() => {
     // From the wall clock, not `now`: the minute sample can be most of a minute old.
     const wait = next - Date.now();
@@ -139,12 +142,34 @@ function useResetAwareClock(readouts: readonly AgentUsageReadout[], minute: numb
   return now;
 }
 
-function AgentUsageRow({ readout, now }: { readout: AgentUsageReadout; now: number }) {
-  const { agentId } = readout.reading;
-  const config = getAgentConfig(agentId);
-  const agentName = config?.name ?? agentId;
-  const AgentIcon = config?.icon ?? Gauge;
-  const line = describeAgentUsage(readout, agentName, now);
+interface UsageRowLine {
+  key: string;
+  agentId: string;
+  agentName: string;
+  line: AgentUsageLine;
+}
+
+function usageLines(readout: AgentUsageReadout, now: number): UsageRowLine[] {
+  const { reading } = readout;
+  const agentId = reading.agentId;
+  const agentName = getAgentConfig(agentId)?.name ?? agentId;
+  if (reading.agentId === "antigravity") {
+    return describeAntigravityUsage({ ...readout, reading }, agentName, now).map(
+      ({ key, ...line }) => ({ key: `${agentId}:${key}`, agentId, agentName, line })
+    );
+  }
+  return [
+    {
+      key: agentId,
+      agentId,
+      agentName,
+      line: describeAgentUsage({ ...readout, reading }, agentName, now),
+    },
+  ];
+}
+
+function AgentUsageRow({ agentId, agentName, line }: Omit<UsageRowLine, "key">) {
+  const AgentIcon = getAgentConfig(agentId)?.icon ?? Gauge;
   const label = [line.text, ...line.detail, OPEN_QUOTA].filter(Boolean).join(". ");
 
   return (
@@ -183,14 +208,30 @@ function AgentUsageRow({ readout, now }: { readout: AgentUsageReadout; now: numb
             aria-hidden="true"
           />
         </SidebarFooterGlyph>
-        <span
-          className={cn(
-            "min-w-0 flex-1 truncate text-2xs font-medium tabular-nums",
-            line.attention ? "text-text-primary" : "text-text-secondary"
-          )}
-        >
-          {line.row}
-        </span>
+        {line.label === undefined ? (
+          <span
+            className={cn(
+              "min-w-0 flex-1 truncate text-2xs font-medium tabular-nums",
+              line.attention ? "text-text-primary" : "text-text-secondary"
+            )}
+          >
+            {line.row}
+          </span>
+        ) : (
+          <span
+            className={cn(
+              "flex min-w-0 flex-1 items-baseline gap-1.5 text-2xs font-medium tabular-nums",
+              line.attention ? "text-text-primary" : "text-text-secondary"
+            )}
+          >
+            <span data-sidebar-agent-usage-label="" className="min-w-0 truncate">
+              {line.label}
+            </span>
+            <span data-sidebar-agent-usage-figure="" className="ml-auto shrink-0">
+              {line.row}
+            </span>
+          </span>
+        )}
       </button>
     </TruncatedTooltip>
   );

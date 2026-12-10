@@ -14,6 +14,10 @@ import { windowLabel } from "@/utils/codexQuotaFormat";
 import { defaultLoginLabel, sanitizeLoginName } from "@shared/utils/agentAccounts";
 import { claudeWindowLabel } from "@/utils/agentAccountHeadroom";
 import { useGlobalMinuteClock } from "@/hooks/useGlobalMinuteTicker";
+import { useAgentUsageReadouts } from "@/hooks/useAgentUsageReadouts";
+import { useAgentUsageTrackingStore } from "@/store/agentUsageTrackingStore";
+import { ANTIGRAVITY_UNAVAILABLE_COPY, antigravityWindowLabel } from "@/utils/agentUsageFormat";
+import { AGENT_USAGE_STALE_AFTER_MS } from "@shared/utils/agentUsage";
 import {
   CODEX_QUOTA_STALE_AFTER_MS,
   type ClaudeUsageAccount,
@@ -124,23 +128,24 @@ function formatReset(resetsAt: number, now: number): string {
   return `Resets ${day}, ${time}`;
 }
 
-function hasResetPassed(window: CodexQuotaWindow, now: number): boolean {
+function hasResetPassed(window: Pick<CodexQuotaWindow, "resetsAt">, now: number): boolean {
   return window.resetsAt !== null && window.resetsAt <= now;
 }
 
 function QuotaWindowRow({
   window,
+  label,
   now,
   stale,
   profile,
 }: {
-  window: CodexQuotaWindow;
+  window: Pick<CodexQuotaWindow, "usedPercent" | "resetsAt">;
+  label: string;
   now: number;
   stale: boolean;
   /** Prefixes the meter's name once several profiles each have one of these. */
   profile?: string;
 }) {
-  const label = windowLabel(window.windowDurationMins);
   const meterLabel = profile ? `${profile} ${label.toLowerCase()} used` : `${label} used`;
   const used = Math.round(window.usedPercent);
   // A reset that has passed means the reading describes a window that's over.
@@ -216,6 +221,7 @@ function CodexQuotaGroup({
         <QuotaWindowRow
           key={`${index}-${window.windowDurationMins}`}
           window={window}
+          label={windowLabel(window.windowDurationMins)}
           now={now}
           stale={stale}
           profile={label}
@@ -485,6 +491,95 @@ function ClaudeUsage({ isActive }: { isActive: boolean }) {
 }
 
 /**
+ * What `agy usage --json` answered on the machine this view shows (#18414),
+ * from the same watch as the sidebar: agy is asked on Codex's cadence while an
+ * Antigravity agent runs there, and never otherwise, so opening this asks
+ * nothing of its own. Each model group is a quota of its own.
+ */
+function AntigravityQuota({ isActive }: { isActive: boolean }) {
+  const tracking = useAgentUsageTrackingStore((state) => state.enabled);
+  const readouts = useAgentUsageReadouts(isActive && tracking === true);
+  const now = useGlobalMinuteClock();
+  const reading = readouts.find((readout) => readout.reading.agentId === "antigravity")?.reading;
+
+  let body: ReactNode;
+  if (tracking === null) {
+    body = (
+      <SettingsGroup>
+        <SettingsRow label="Checking…" />
+      </SettingsGroup>
+    );
+  } else if (!tracking) {
+    body = (
+      <SettingsGroup>
+        <SettingsRow
+          label="Usage tracking is off"
+          description="Antigravity's quota is read only while Track agent usage is on, under General"
+        />
+      </SettingsGroup>
+    );
+  } else if (reading?.agentId !== "antigravity") {
+    body = (
+      <SettingsGroup>
+        <SettingsRow
+          label="No quota read yet"
+          description="Daintree asks Antigravity for its quota while an Antigravity agent runs, and shows it here"
+        />
+      </SettingsGroup>
+    );
+  } else if (reading.quota.status === "unavailable") {
+    body = (
+      <SettingsGroup>
+        <SettingsRow
+          label="Quota unavailable"
+          description={ANTIGRAVITY_UNAVAILABLE_COPY[reading.quota.reason]}
+        />
+      </SettingsGroup>
+    );
+  } else {
+    const stale = now - reading.observedAt > AGENT_USAGE_STALE_AFTER_MS;
+    const anyStale =
+      stale ||
+      reading.quota.groups.some((group) => group.windows.some((w) => hasResetPassed(w, now)));
+    body = (
+      <>
+        {reading.quota.groups.map((group, groupIndex) => (
+          // Index-qualified: nothing stops two groups reporting the same name.
+          <SettingsGroup key={`${groupIndex}-${group.name}`} label={group.name}>
+            {group.windows.map((window, index) => (
+              <QuotaWindowRow
+                key={`${index}-${window.window}`}
+                window={window}
+                label={antigravityWindowLabel(window.window)}
+                now={now}
+                stale={stale}
+                profile={group.name}
+              />
+            ))}
+          </SettingsGroup>
+        ))}
+        <SettingsGroup>
+          <SettingsRow
+            label={anyStale ? "Stale reading" : "Current reading"}
+            description={formatLastChecked(reading.observedAt, now)}
+          />
+        </SettingsGroup>
+      </>
+    );
+  }
+
+  return (
+    <SettingsSection
+      id="agents-account-quota"
+      title="Account quota"
+      description="Read from Antigravity for the signed-in account while an Antigravity agent runs, not from any one terminal"
+    >
+      {body}
+    </SettingsSection>
+  );
+}
+
+/**
  * Account quota under the agent picker (#12797). Codex reports its own
  * through the app-server, once per distinct `CODEX_HOME` (#13686); Claude's is
  * never read, so its section shows what its panes printed (#16370) beside
@@ -500,5 +595,6 @@ export function AgentQuotaSection({
 }) {
   if (agentId === "codex") return <CodexQuota isActive={isActive} />;
   if (agentId === "claude") return <ClaudeUsage isActive={isActive} />;
+  if (agentId === "antigravity") return <AntigravityQuota isActive={isActive} />;
   return null;
 }

@@ -75,6 +75,39 @@ describe("shellClockOffset and onShellClock", () => {
     );
   });
 
+  it("moves only an Antigravity reading's age, leaving each window's reset as agy sent it, with its names made safe (#18414)", () => {
+    const reading: AgentUsageReading = {
+      agentId: "antigravity",
+      accountNames: [],
+      isDefault: true,
+      resetsAt: null,
+      observedAt: 9_000_000,
+      quota: {
+        status: "ok",
+        groups: [
+          {
+            name: "Gemini\u202e Models",
+            windows: [{ window: "weekly", usedPercent: 67, resetsAt: 10_000_000 }],
+          },
+        ],
+      },
+    };
+    const placed = onShellClock(reading, -60_000);
+    expect(placed).toEqual({
+      ...reading,
+      observedAt: 8_940_000,
+      quota: {
+        status: "ok",
+        groups: [
+          {
+            name: "Gemini Models",
+            windows: [{ window: "weekly", usedPercent: 67, resetsAt: 10_000_000 }],
+          },
+        ],
+      },
+    });
+  });
+
   it("takes the host's own times when a summary came with no receipt", () => {
     expect(shellClockOffset({ sampledAt: 5_000_000 }, null)).toBe(0);
   });

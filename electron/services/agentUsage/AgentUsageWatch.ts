@@ -6,12 +6,17 @@
  * Runs only while something wants it: a visible window, or a Shell attached to
  * this machine as a host. Codex is asked at most once per home every five
  * minutes, and only for homes an agent runs in, through the quota service's
- * own cache and queue; one timer here serves every window. Claude Code is
- * never asked anything: its readings are what its panes printed, joined to the
- * folders of the panes running now.
+ * own cache and queue; one timer here serves every window. Antigravity keeps
+ * one account per machine, so `agy usage --json` is asked on the same cadence
+ * while any Antigravity agent runs here, and never otherwise (#18414). Claude
+ * Code is never asked anything: its readings are what its panes printed,
+ * joined to the folders of the panes running now.
  */
 
-import type { AgentUsageReading } from "../../../shared/types/ipc/agentUsage.js";
+import type {
+  AgentUsageReading,
+  AntigravityAgentUsageReading,
+} from "../../../shared/types/ipc/agentUsage.js";
 import type { ClaudeUsageAccount } from "../../../shared/types/ipc/agentQuota.js";
 import {
   AGENT_USAGE_CODEX_READ_INTERVAL_MS,
@@ -20,6 +25,7 @@ import {
   boundAgentUsageAccountNames,
 } from "../../../shared/utils/agentUsage.js";
 import type { CodexHomeQuota } from "../codex/CodexQuotaService.js";
+import type { AntigravityQuotaAnswer } from "../antigravity/AntigravityQuotaService.js";
 import { createLogger } from "../../utils/logger.js";
 
 const logger = createLogger("main:agentUsage");
@@ -27,7 +33,7 @@ const logger = createLogger("main:agentUsage");
 /** How often membership and Claude readings are looked at again while wanted. */
 export const AGENT_USAGE_TICK_MS = 60_000;
 
-/** The folders the live Codex and Claude Code agents launched on, as their panes recorded them. */
+/** The folders the live Codex and Claude Code agents launched on, and whether Antigravity runs. */
 export interface LiveAgentFolders {
   /**
    * False when a pty host didn't answer: an account may be running unseen,
@@ -36,10 +42,13 @@ export interface LiveAgentFolders {
   complete: boolean;
   codexHomes: string[];
   claudeConfigDirs: string[];
+  /** Some live pane runs Antigravity, whose one account is the machine's. */
+  antigravity?: boolean;
 }
 
 export interface AgentUsageWatchDeps {
-  listLiveAgents(): Promise<LiveAgentFolders | null>;
+  /** `fresh` asks the pty hosts now rather than joining a read up to a second old. */
+  listLiveAgents(fresh?: boolean): Promise<LiveAgentFolders | null>;
   canonicalCodexHome(home: string): Promise<string>;
   /** The key `readClaudeAccounts` groups a folder's readings under. */
   claudeAccountKey(configDir: string): Promise<string>;
@@ -52,6 +61,11 @@ export interface AgentUsageWatchDeps {
     stillWanted: () => boolean
   ): Promise<CodexHomeQuota[]>;
   readClaudeAccounts(): Promise<ClaudeUsageAccount[]>;
+  /**
+   * Null when `stillWanted` answered false before agy started: never asked.
+   * It is asked again just before the spawn.
+   */
+  readAntigravity?(stillWanted: () => Promise<boolean>): Promise<AntigravityQuotaAnswer | null>;
   /** The names the user gave this host's Codex and Claude Code default logins (#17080). */
   readDefaultLoginNames?(): Promise<DefaultLoginNames>;
   now(): number;
@@ -82,17 +96,23 @@ export interface LiveAgentTerminal {
   claudeConfigDir?: string;
 }
 
+export type LiveUsageAgent = "codex" | "claude" | "antigravity";
+
 /**
  * The agent Daintree launched in a terminal, while it runs there: detected
  * as that agent, or not yet seen by detection. Only a launch's own env is
  * known to be the agent's; one typed into a shell can name another folder on
  * its own command line, so it is never taken for any account. One detected
  * before and gone since has exited. A trashed pane isn't running for anyone.
+ * Antigravity has no folder to name, so a pane counts once detection sees agy
+ * running in it, however it started; a launch alone asks agy nothing, since
+ * reading its quota starts a process.
  */
-export function liveAgentOf(terminal: LiveAgentTerminal): "codex" | "claude" | null {
+export function liveAgentOf(terminal: LiveAgentTerminal): LiveUsageAgent | null {
   if (terminal.hasPty === false || terminal.isExited === true || terminal.isTrashed === true) {
     return null;
   }
+  if (terminal.detectedAgentId === "antigravity") return "antigravity";
   const launched = terminal.launchAgentId;
   if (launched !== "codex" && launched !== "claude") return null;
   // One run again in the shell the launched session left can name another folder too.
@@ -110,15 +130,22 @@ export function liveAgentFolders(
 ): LiveAgentFolders {
   const codexHomes = new Set<string>();
   const claudeConfigDirs = new Set<string>();
+  let antigravity = false;
   for (const terminal of terminals) {
     const agent = liveAgentOf(terminal);
+    if (agent === "antigravity") antigravity = true;
     // A folder that couldn't be resolved is never taken for any account's.
     if (agent === "codex" && terminal.codexHome) codexHomes.add(terminal.codexHome);
     if (agent === "claude" && terminal.claudeConfigDir) {
       claudeConfigDirs.add(terminal.claudeConfigDir);
     }
   }
-  return { complete, codexHomes: [...codexHomes], claudeConfigDirs: [...claudeConfigDirs] };
+  return {
+    complete,
+    codexHomes: [...codexHomes],
+    claudeConfigDirs: [...claudeConfigDirs],
+    antigravity,
+  };
 }
 
 function codexReadings(quota: CodexHomeQuota, defaultLoginName?: string): AgentUsageReading[] {
@@ -158,6 +185,17 @@ function claudeReadings(
   }));
 }
 
+function antigravityReading(answer: AntigravityQuotaAnswer): AntigravityAgentUsageReading {
+  return {
+    agentId: "antigravity",
+    accountNames: [],
+    isDefault: true,
+    resetsAt: null,
+    observedAt: answer.observedAt,
+    quota: answer.quota,
+  };
+}
+
 export class AgentUsageWatch {
   private demand = 0;
   private timer: ReturnType<typeof setInterval> | null = null;
@@ -177,6 +215,15 @@ export class AgentUsageWatch {
   private readonly codexByHome = new Map<string, CodexHomeQuota>();
   /** Per home, when it was last asked. Kept across stops, so hiding and showing a window can't beat the cadence. */
   private readonly codexAskedAt = new Map<string, number>();
+  /**
+   * agy's last answer, failed or not: a failure says so rather than showing a
+   * figure from before it. Kept across stops beside `antigravityAskedAt`.
+   */
+  private antigravity: AntigravityQuotaAnswer | null = null;
+  /** When agy was last asked; kept across stops, so hiding and showing can't beat the cadence. */
+  private antigravityAskedAt: number | null = null;
+  /** A read still running, perhaps for a stopped watch: never a second agy beside it. */
+  private antigravityInFlight = false;
   /** Bumped when tracking goes off, so a read from before then keeps nothing (#17981). */
   private trackingEpoch = 0;
 
@@ -218,6 +265,8 @@ export class AgentUsageWatch {
     this.trackingEpoch++;
     this.codexByHome.clear();
     this.codexAskedAt.clear();
+    this.antigravity = null;
+    this.antigravityAskedAt = null;
   }
 
   dispose(): void {
@@ -273,6 +322,7 @@ export class AgentUsageWatch {
   private async readLive(): Promise<{
     codexHomes: Map<string, string>;
     claudeDirs: string[];
+    antigravity: boolean;
   } | null> {
     const live = await this.deps.listLiveAgents();
     if (!live?.complete) return null;
@@ -283,7 +333,11 @@ export class AgentUsageWatch {
     keys.forEach((key, index) => {
       if (!codexHomes.has(key)) codexHomes.set(key, live.codexHomes[index]!);
     });
-    return { codexHomes, claudeDirs: live.claudeConfigDirs };
+    return {
+      codexHomes,
+      claudeDirs: live.claudeConfigDirs,
+      antigravity: live.antigravity === true,
+    };
   }
 
   private async refresh(generation: number): Promise<void> {
@@ -303,6 +357,11 @@ export class AgentUsageWatch {
       this.codexAskedAt.delete(home);
       // An agent back in a home within the cadence finds its reading still here.
       if (!live.codexHomes.has(home)) this.codexByHome.delete(home);
+    }
+    if (this.antigravityAskedAt !== null && this.antigravityAskedAt <= askedBefore) {
+      this.antigravityAskedAt = null;
+      // An agent back within the cadence finds the reading still here.
+      if (!live.antigravity) this.antigravity = null;
     }
     const due = [...live.codexHomes.keys()].filter((home) => !this.codexAskedAt.has(home));
     for (const [index, home] of due.entries()) {
@@ -336,7 +395,51 @@ export class AgentUsageWatch {
         return;
       }
     }
-    if (due.length > 0) {
+    let asked = due.length > 0;
+    if (
+      this.deps.readAntigravity &&
+      live.antigravity &&
+      this.antigravityAskedAt === null &&
+      !this.antigravityInFlight
+    ) {
+      if (asked) {
+        // Still running after the Codex reads, or it isn't asked about.
+        live = await this.readLive();
+        if (generation !== this.generation) return;
+        if (!live) return this.publish([]);
+      }
+      if (live.antigravity) {
+        asked = true;
+        this.antigravityAskedAt = this.deps.monotonic();
+        this.antigravityInFlight = true;
+        let answer: AntigravityQuotaAnswer | null;
+        try {
+          // Wanted, and agy still running here, as the spawn is about to happen.
+          answer = await this.deps.readAntigravity(async () => {
+            if (generation !== this.generation || epoch !== this.trackingEpoch) return false;
+            const now = await this.deps.listLiveAgents(true).catch(() => null);
+            if (generation !== this.generation || epoch !== this.trackingEpoch) return false;
+            if (!now?.complete || now.antigravity !== true) return false;
+            // The cadence runs from when agy starts, not from when the read was queued.
+            this.antigravityAskedAt = this.deps.monotonic();
+            return true;
+          });
+        } finally {
+          this.antigravityInFlight = false;
+        }
+        if (epoch !== this.trackingEpoch) return;
+        // Kept even when the watch stopped meanwhile: the read was made and counted.
+        if (answer) this.antigravity = answer;
+        if (generation !== this.generation) {
+          if (!answer) this.antigravityAskedAt = null;
+          if (this.demand > 0) void this.tick();
+          return;
+        }
+        // Not started, as the last agent left meanwhile: due again when one returns.
+        if (!answer) this.antigravityAskedAt = null;
+      }
+    }
+    if (asked) {
       // Membership as it stands after the reads, not as it stood before them.
       live = await this.readLive();
       if (generation !== this.generation) return;
@@ -366,6 +469,7 @@ export class AgentUsageWatch {
       ...claudeAccounts
         .filter((account) => account.kind !== "unknown" && claudeKeys.has(account.key))
         .flatMap((account) => claudeReadings(account, names.claude)),
+      ...(live.antigravity && this.antigravity ? [antigravityReading(this.antigravity)] : []),
     ];
     const now = this.deps.now();
     const shown = agentUsageWithSuccessors(readings, now);
@@ -427,14 +531,16 @@ export function disposeAgentUsageWatch(): void {
 
 function defaultDeps(): AgentUsageWatchDeps {
   return {
-    async listLiveAgents() {
+    async listLiveAgents(fresh) {
       const [{ getPtyClient }, { getSharedTerminalSnapshot }] = await Promise.all([
         import("../../window/serviceRefs.js"),
         import("../sharedTerminalSnapshot.js"),
       ]);
       const pty = getPtyClient();
       if (!pty) return null;
-      const { terminals, degraded } = await getSharedTerminalSnapshot(pty);
+      const { terminals, degraded } = fresh
+        ? await pty.getAllTerminalsWithCompletenessAsync()
+        : await getSharedTerminalSnapshot(pty);
       return liveAgentFolders(terminals, !degraded);
     },
     async canonicalCodexHome(home) {
@@ -453,6 +559,10 @@ function defaultDeps(): AgentUsageWatchDeps {
       const { readClaudeUsageAccountsWithoutPanes } =
         await import("../claude/ClaudeUsageService.js");
       return readClaudeUsageAccountsWithoutPanes();
+    },
+    async readAntigravity(stillWanted) {
+      const { readAntigravityQuota } = await import("../antigravity/AntigravityQuotaService.js");
+      return readAntigravityQuota(stillWanted);
     },
     async readDefaultLoginNames() {
       const [{ store }, { sanitizeLoginName }] = await Promise.all([

@@ -2,7 +2,9 @@ import {
   MAX_AGENT_USAGE_ACCOUNT_NAMES,
   MAX_AGENT_USAGE_ACCOUNT_NAME_CHARS,
   type AgentUsageReading,
+  type AntigravityAgentUsageReading,
 } from "../types/ipc/agentUsage.js";
+import type { AntigravityQuotaGroup, AntigravityQuotaWindow } from "../types/ipc/agentQuota.js";
 
 /** Names cut to what a link carries, so a long preset list never costs a host its reading. */
 export function boundAgentUsageAccountNames(names: readonly string[]): string[] {
@@ -18,11 +20,11 @@ export function boundAgentUsageAccountNames(names: readonly string[]): string[] 
  */
 export const AGENT_USAGE_ATTENTION_PERCENT = 80;
 
-/** How often main asks Codex for the quota of an account with an agent running. */
+/** How often main asks Codex, or Antigravity, for the quota of an account with an agent running. */
 export const AGENT_USAGE_CODEX_READ_INTERVAL_MS = 5 * 60_000;
 
 /**
- * A Codex reading older than this missed its read. Judged by the five-minute
+ * A Codex or Antigravity reading older than this missed its read. Judged by the five-minute
  * cadence, not the two minutes Settings uses, which would read stale most of
  * the time; the slack covers the watch's own tick and a slow read.
  */
@@ -35,7 +37,16 @@ export const AGENT_USAGE_STALE_AFTER_MS = AGENT_USAGE_CODEX_READ_INTERVAL_MS + 2
  * sits, so "12% used" never hides "approaching". No percent is made up for a
  * message that gave none.
  */
-function rank(reading: AgentUsageReading): [tier: number, percent: number, over: number] {
+function rank(
+  reading: AgentUsageReading,
+  now?: number
+): [tier: number, percent: number, over: number] {
+  if (reading.agentId === "antigravity") {
+    const windows = antigravityWindowsShown(reading, now).map(({ window }) => window);
+    if (windows.length === 0) return [0, 0, 0];
+    const percent = Math.max(...windows.map((window) => window.usedPercent));
+    return [percent >= AGENT_USAGE_ATTENTION_PERCENT ? 3 : 1, percent, 0];
+  }
   if (reading.agentId === "claude") {
     if (reading.statement === "reached") return [4, 0, 0];
     if (reading.usedPercent === null || reading.statement === "approaching") return [2, 0, 0];
@@ -45,9 +56,43 @@ function rank(reading: AgentUsageReading): [tier: number, percent: number, over:
   return [percent >= AGENT_USAGE_ATTENTION_PERCENT ? 3 : 1, percent, over];
 }
 
-/** Past the threshold, or a message that says it is near or reached. */
-export function isAgentUsagePastAttention(reading: AgentUsageReading): boolean {
-  return rank(reading)[0] >= 2;
+/**
+ * Past the threshold, or a message that says it is near or reached. With
+ * `now`, an Antigravity window whose reset has passed no longer counts.
+ */
+export function isAgentUsagePastAttention(reading: AgentUsageReading, now?: number): boolean {
+  return rank(reading, now)[0] >= 2;
+}
+
+/**
+ * An Antigravity reading's windows with their groups, less any whose reset
+ * has passed by `now`: that window is over, and no figure is guessed for the
+ * one that follows it. Every window without `now`.
+ */
+export function antigravityWindowsShown(
+  reading: AntigravityAgentUsageReading,
+  now?: number
+): Array<{ group: AntigravityQuotaGroup; window: AntigravityQuotaWindow }> {
+  if (reading.quota.status !== "ok") return [];
+  return reading.quota.groups.flatMap((group) =>
+    group.windows
+      .filter((window) => now === undefined || window.resetsAt === null || window.resetsAt > now)
+      .map((window) => ({ group, window }))
+  );
+}
+
+/**
+ * When what a reading shows next changes: it ends, or one of an Antigravity
+ * reading's windows resets. Infinity when nothing is left to change.
+ */
+export function agentUsageNextChange(reading: AgentUsageReading, now: number): number {
+  const ends = [agentUsageShownUntil(reading)];
+  if (reading.agentId === "antigravity") {
+    for (const { window } of antigravityWindowsShown(reading, now)) {
+      if (window.resetsAt !== null) ends.push(window.resetsAt);
+    }
+  }
+  return Math.min(...ends.filter((at) => at > now));
 }
 
 /**

@@ -44,7 +44,7 @@ export function AgentUsageTrackingSection() {
         <SettingsSwitchCard
           id="agents-usage-tracking"
           title="Track agent usage"
-          subtitle="Shows each agent's usage in the sidebar, read in the background here and on linked hosts. An agent's account quota still reads when you open it."
+          subtitle="Shows each agent's usage in the sidebar, read in the background here and on linked hosts. Codex's account quota still reads when you open it; Antigravity's is read only while this is on."
           isEnabled={isOn}
           onChange={() => save(!isOn)}
           isModified={!isOn}
