@@ -581,6 +581,12 @@ describe("scratch rename", () => {
 });
 
 describe("opening the create field keeps the list where it was (#18420)", () => {
+  // The pointer-claim heuristic is module state: a pointermove in one case
+  // would otherwise carry into the next.
+  beforeEach(() => {
+    fireEvent.keyDown(window, { key: "Shift" });
+  });
+
   function makeProject(index: number): ProjectSwitcherProjectRow {
     return {
       kind: "project",
@@ -648,6 +654,8 @@ describe("opening the create field keeps the list where it was (#18420)", () => 
     scrollIntoView().mockClear();
     fireEvent.keyDown(input, { key: "Escape" });
     expect(screen.getByTestId("scratch-create-button")).toBeTruthy();
+    // The cursor comes back to the row, which stands where the field did.
+    expect(revealed()).toContain("scratch-create-option");
     expectOnlyTheCreateSlotRevealed();
   }
 
@@ -674,11 +682,16 @@ describe("opening the create field keeps the list where it was (#18420)", () => 
   });
 
   it.each([
-    ["a hover", () => fireEvent.pointerMove(screen.getByTestId("scratch-create-button"))],
-    ["no move", () => {}],
-  ])("after %s, holds the cursor off the list while the field is open", (_, reach) => {
+    [
+      "a hover",
+      () => fireEvent.pointerMove(screen.getByTestId("scratch-create-button")),
+      "scratch-create-option",
+    ],
+    ["no move", () => {}, "project-option-p0"],
+  ])("after %s, holds the cursor off the list while the field is open", (_, reach, before) => {
     renderLongList();
     reach();
+    expect(paletteInput().getAttribute("aria-activedescendant")).toBe(before);
     fireEvent.click(screen.getByTestId("scratch-create-button"));
 
     // Nothing stands in for the row while its field is open.
@@ -688,16 +701,47 @@ describe("opening the create field keeps the list where it was (#18420)", () => 
     expect(paletteInput().getAttribute("aria-activedescendant")).toBe("scratch-create-option");
   });
 
-  it("puts the cursor back on the create row after a commit that leaves the palette open", () => {
+  it("puts the cursor back on the create row when the create callback keeps the palette mounted", async () => {
     const props = renderLongList();
     fireEvent.click(screen.getByTestId("scratch-create-button"));
     scrollIntoView().mockClear();
+    const focus = vi.spyOn(paletteInput(), "focus");
 
     fireEvent.keyDown(screen.getByTestId("scratch-create-input"), { key: "Enter" });
 
     expect(props.onCreateScratch).toHaveBeenCalledTimes(1);
+    expect(props.onClose).not.toHaveBeenCalled();
     expect(paletteInput().getAttribute("aria-activedescendant")).toBe("scratch-create-option");
+    expect(revealed()).toContain("scratch-create-option");
     expectOnlyTheCreateSlotRevealed();
+
+    // Focus goes back to the search box without a scroll of its own.
+    await act(() => new Promise<void>((resolve) => requestAnimationFrame(() => resolve())));
+    expect(focus).toHaveBeenCalledWith({ preventScroll: true });
+  });
+
+  it("keeps the automatic pick from taking the row's place while the field is open", () => {
+    // No projects: the automatic pick lands on the first scratch.
+    renderPalette({ scratchResults: [makeScratch()] });
+    expect(paletteInput().getAttribute("aria-activedescendant")).toBe("scratch-option-scratch-1");
+    fireEvent.pointerMove(screen.getByTestId("scratch-create-button"));
+    fireEvent.click(screen.getByTestId("scratch-create-button"));
+
+    expect(paletteInput().getAttribute("aria-activedescendant")).toBeNull();
+
+    fireEvent.keyDown(screen.getByTestId("scratch-create-input"), { key: "Escape" });
+    expect(paletteInput().getAttribute("aria-activedescendant")).toBe("scratch-create-option");
+  });
+
+  it("folding the band while the field is open leaves the cursor on its header", () => {
+    renderLongList();
+    fireEvent.pointerMove(screen.getByTestId("scratch-create-button"));
+    fireEvent.click(screen.getByTestId("scratch-create-button"));
+
+    fireEvent.click(screen.getByTestId("scratch-band-toggle"));
+
+    expect(screen.queryByTestId("scratch-create-input")).toBeNull();
+    expect(paletteInput().getAttribute("aria-activedescendant")).toBe("band-option-scratch");
   });
 
   it("swallows the palette shortcut's step while the field is open", () => {

@@ -821,7 +821,14 @@ function ProjectPaletteInner({
   // it to come back rather than falling through to the hook's row: revealing
   // that, anywhere in the list, is what jumped the list away from the field
   // (#18420). Closing the field puts the row back in the same slot.
-  const claimAwaitsCreateRow = claimLive && claim.key === "scratch-create" && scratchCreating;
+  // Only while the field is on screen: folded or searched away, the claim has
+  // nothing to wait beside.
+  const claimAwaitsCreateRow =
+    claimLive &&
+    claim.key === "scratch-create" &&
+    scratchCreating &&
+    scratchInBrowse &&
+    !scratchCollapsed;
   const cursorIndex = claimAwaitsCreateRow
     ? -1
     : claimedIndex >= 0
@@ -1003,7 +1010,9 @@ function ProjectPaletteInner({
     }
     if (
       cursor?.section === bandKey ||
-      (cursor?.kind === "host" && bandKey === OTHER_HOSTS_BAND_KEY)
+      (cursor?.kind === "host" && bandKey === OTHER_HOSTS_BAND_KEY) ||
+      // The cursor is off the list only because it waits beside the open field.
+      (claimAwaitsCreateRow && bandKey === PROJECT_SWITCHER_SCRATCH_BAND_KEY)
     ) {
       fold(bandKey);
     } else {
