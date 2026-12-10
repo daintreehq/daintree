@@ -31,8 +31,8 @@ export const ASSISTANT_GLOBAL_CLOSE_TOOL = "terminal.closeOwned";
 
 /**
  * Covers the global Assistant's close of a finished agent it didn't launch
- * (#16750), never one stopped on an error. Not a tool id: the owned close
- * also ends what the assistant launched, which never asks.
+ * (#16750), never one stopped on an error or a held pane (#18406). Not a tool
+ * id: the owned close also ends what the assistant launched, which never asks.
  */
 export const ASSISTANT_GLOBAL_CLOSE_CONFIRMATION = "terminal.closeOwned.finishedAgent";
 
@@ -76,7 +76,7 @@ export const DELEGABLE_ASSISTANT_CONFIRMATIONS: readonly DelegableAssistantConfi
     calledActionId: ASSISTANT_GLOBAL_CLOSE_TOOL,
     label: "Close a finished agent",
     detail:
-      "For the global assistant, only an agent that handed its work back with nothing typed; one stopped on an error always asks",
+      "For the global assistant, only an agent that handed its work back with nothing typed; one stopped on an error or held on restart always asks",
   },
   {
     id: ASSISTANT_HOST_SETTINGS_CONFIRMATION,

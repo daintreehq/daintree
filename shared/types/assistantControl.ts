@@ -285,8 +285,28 @@ export const WORKER_STEER_REFUSALS = {
  * How a finished agent the global Assistant didn't launch may be closed
  * (#16750), as the host it runs on read it. `handback`: its stop handed the
  * work back, so the person's Daintree confirmations decide. `requires-person`:
- * it stopped on an error, such as a usage limit it can resume from, so only the
- * person's own yes closes it: neither Never ask nor a tick reaches it.
+ * it stopped on an error, such as a usage limit it can resume from, or it is a
+ * held pane with no process behind it (#18406), so only the person's own yes
+ * closes it: neither Never ask nor a tick reaches it.
  */
 export const GLOBAL_CLOSE_CLASSES = ["handback", "requires-person"] as const;
 export type GlobalCloseClass = (typeof GLOBAL_CLOSE_CLASSES)[number];
+
+/**
+ * The hold the person said yes to closing (#18406): its reason and when
+ * restore held the pane, as its listing reported them. Main sends it with the
+ * owned close it dispatches for a held pane, and the pane's view or its saved
+ * layout closes the pane only while it is still held exactly so, checked in the
+ * same step as the close, so a pane started since is never closed.
+ */
+export const GlobalHeldCloseGuardSchema = z.object({
+  reason: z.string().min(1),
+  restoredAt: z.number(),
+});
+export type GlobalHeldCloseGuard = z.infer<typeof GlobalHeldCloseGuardSchema>;
+
+/** The owned close main dispatches for a held pane: the pane and its hold. */
+export const GlobalHeldCloseArgsSchema = z.object({
+  terminalId: z.string().min(1),
+  held: GlobalHeldCloseGuardSchema,
+});

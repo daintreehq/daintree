@@ -51,7 +51,8 @@ import { HoldRefusedError, type WorkerSteerQueue } from "./WorkerSteerQueue.js";
  * (#16750), as one read saw it: the run, how it may be closed, and the input
  * it had seen, so a later read can tell it is still that.
  */
-export interface GlobalCloseTarget {
+export interface GlobalLiveCloseTarget {
+  kind: "live";
   generation: number;
   closeClass: GlobalCloseClass;
   agentId: string;
@@ -91,6 +92,11 @@ export interface WorkerSteerRecord {
 }
 
 export interface GlobalWorkerSteerDeps {
+  /**
+   * Whether the pty-host is there to ask. Absent or false, nothing is known
+   * of what runs under an id, so no id reads as having no process.
+   */
+  isPtyAvailable?(): boolean;
   getTerminalProjectId(terminalId: string): string | null;
   getLiveGeneration(terminalId: string): number | null;
   /** Main's sealed stamp, or a running assistant lane: either is no worker. */
@@ -618,7 +624,7 @@ export class GlobalWorkerSteer {
    * the record, and a run replaced, a state that moved or a key typed in
    * between is null: what was read is no longer what is there.
    */
-  async closeTarget(projectId: string, terminalId: string): Promise<GlobalCloseTarget | null> {
+  async closeTarget(projectId: string, terminalId: string): Promise<GlobalLiveCloseTarget | null> {
     try {
       return await this.readCloseTarget(projectId, terminalId);
     } catch {
@@ -629,7 +635,7 @@ export class GlobalWorkerSteer {
   private async readCloseTarget(
     projectId: string,
     terminalId: string
-  ): Promise<GlobalCloseTarget | null> {
+  ): Promise<GlobalLiveCloseTarget | null> {
     if (this.writing.has(terminalId)) return null;
     if (this.deps.getTerminalProjectId(terminalId) !== projectId) return null;
     if (this.deps.isAssistantTerminal(terminalId)) return null;
@@ -663,7 +669,7 @@ export class GlobalWorkerSteer {
     projectId: string,
     terminalId: string,
     generation: number
-  ): Promise<GlobalCloseTarget | null> {
+  ): Promise<GlobalLiveCloseTarget | null> {
     const record = await this.deps.getTerminal(terminalId).catch(() => null);
     if (record === null) return null;
     if (record.projectId !== undefined && record.projectId !== projectId) return null;
@@ -680,6 +686,7 @@ export class GlobalWorkerSteer {
         : null;
     if (closeClass === null) return null;
     return {
+      kind: "live",
       generation,
       closeClass,
       agentId: record.detectedAgentId!,
@@ -694,6 +701,23 @@ export class GlobalWorkerSteer {
         : {}),
       ...(record.worktreeId !== undefined ? { worktreeId: record.worktreeId } : {}),
     };
+  }
+
+  /**
+   * Whether nothing runs under `terminalId` on this host, as far as main can
+   * tell (#18406): the pty-host is there to ask, no spawn placed the id in a
+   * project, no launch generation is live under it, no assistant runs there,
+   * and no steer is writing to it. Synchronous, so a held pane's close can ask
+   * it right before the close goes out.
+   */
+  noProcess(terminalId: string): boolean {
+    return (
+      this.deps.isPtyAvailable?.() === true &&
+      !this.writing.has(terminalId) &&
+      !this.deps.isAssistantTerminal(terminalId) &&
+      this.deps.getTerminalProjectId(terminalId) === null &&
+      this.deps.getLiveGeneration(terminalId) === null
+    );
   }
 
   private async exclusive<T>(target: WorkerSteerTarget, run: () => Promise<T>): Promise<T> {
@@ -797,6 +821,7 @@ export function liveGlobalWorkerSteer(deps: {
 }): GlobalWorkerSteer {
   return new GlobalWorkerSteer({
     ...(deps.queue !== undefined ? { queue: deps.queue } : {}),
+    isPtyAvailable: () => deps.pty() !== null,
     getTerminalProjectId: (terminalId) => deps.pty()?.getTerminalProjectId(terminalId) ?? null,
     getLiveGeneration: (terminalId) => deps.pty()?.getLiveGeneration(terminalId) ?? null,
     isAssistantTerminal: (terminalId) =>

@@ -1462,6 +1462,9 @@ export function createSessionServerDeps(
             closeTarget: async (projectId, terminalId) =>
               (await host.assistantControlBinding()?.steer?.closeTarget(projectId, terminalId)) ??
               null,
+            // No steer to read with is no evidence that nothing runs (#18406).
+            noProcess: (terminalId) =>
+              host.assistantControlBinding()?.steer?.noProcess(terminalId) ?? false,
           },
         }
       : {}),

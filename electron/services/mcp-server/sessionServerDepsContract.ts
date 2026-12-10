@@ -414,7 +414,7 @@ export interface SessionServerDeps extends OwnedMainExecutors {
    */
   globalSteer?: Pick<
     import("../assistants/GlobalWorkerSteer.js").GlobalWorkerSteer,
-    "prompt" | "keys" | "interrupt" | "reveal" | "applyUpdate" | "closeTarget"
+    "prompt" | "keys" | "interrupt" | "reveal" | "applyUpdate" | "closeTarget" | "noProcess"
   >;
   /**
    * A send to the caller's own worker that names `whenBusy` (#18172): read,

@@ -51,6 +51,7 @@ import {
 } from "./viewlessResult.js";
 import {
   runTerminalClose,
+  runTerminalCloseHeld,
   runTerminalGetOutput,
   runTerminalGetStatus,
   runTerminalInterrupt,
@@ -858,6 +859,8 @@ async function runAction(
       return runTerminalSendKeys(request, project, deps);
     case "terminal.setHoldOnRestartOwned":
       return runTerminalSetHoldOnRestartOwned(request, project, deps);
+    case "terminal.closeOwned":
+      return runTerminalCloseHeld(request, project, deps);
     case "agent.launch":
       return runAgentLaunch(request, project, deps);
     case "agent.listAvailable":

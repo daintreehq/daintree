@@ -35,7 +35,9 @@ const write = (danger: ActionDanger = "safe"): ViewlessActionEntry => ({ danger,
  * The owned twins and the batches need no entries: main checks ownership or
  * expands the batch, then dispatches the plain action this lists. The restart
  * hold is the exception (#18178): main dispatches its own id once it checked
- * the session launched the pane, so it is listed under that id.
+ * the session launched the pane, so it is listed under that id. So is the
+ * owned close of a held pane (#18406), which main sends with the hold the
+ * global Assistant's person said yes to.
  */
 export const VIEWLESS_ACTIONS: Readonly<Record<string, ViewlessActionEntry>> = {
   "terminal.new": write(),
@@ -47,6 +49,7 @@ export const VIEWLESS_ACTIONS: Readonly<Record<string, ViewlessActionEntry>> = {
   "terminal.interrupt": write(),
   "terminal.sendKeys": write(),
   "terminal.setHoldOnRestartOwned": write(),
+  "terminal.closeOwned": write(),
   "agent.launch": write(),
   "agent.listAvailable": read(),
   "slashCommands.list": read(),
