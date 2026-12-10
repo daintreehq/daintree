@@ -20,6 +20,9 @@ import { useAgentUsageTrackingStore } from "@/store/agentUsageTrackingStore";
 
 // The sidebar moves its clock on at a reset by the wall clock, so readings sit around now.
 const NOW = Date.now();
+/** A reset this close, and a wait well past it but far short of the minute clock. */
+const RESET_IN_MS = 200;
+const PAST_RESET_MS = 300;
 
 const OK: AntigravityQuota = {
   status: "ok",
@@ -256,7 +259,7 @@ describe("Antigravity quota (#18414)", () => {
   });
 
   it("warns once a window crosses the threshold, and lets the warning go as that window resets", async () => {
-    const resetsAt = Date.now() + 200;
+    const resetsAt = Date.now() + RESET_IN_MS;
     installBridge([
       antigravity({
         status: "ok",
@@ -282,7 +285,7 @@ describe("Antigravity quota (#18414)", () => {
     expect(sidebarRows(container)[0]![1]).toMatch(/^92% · resets /);
     // The row's own clock moves on at the reset, with no new reading pushed.
     await act(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 300));
+      await new Promise((resolve) => setTimeout(resolve, PAST_RESET_MS));
     });
     expect(row().hasAttribute("data-attention")).toBe(false);
     expect(sidebarRows(container)[0]![1]).toMatch(/^40% · resets /);
