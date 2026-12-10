@@ -500,9 +500,7 @@ function AntigravityQuota({ isActive }: { isActive: boolean }) {
   const tracking = useAgentUsageTrackingStore((state) => state.enabled);
   const readouts = useAgentUsageReadouts(isActive && tracking === true);
   const now = useGlobalMinuteClock();
-  const reading = readouts.find(
-    (readout) => readout.reading.agentId === "antigravity"
-  )?.reading;
+  const reading = readouts.find((readout) => readout.reading.agentId === "antigravity")?.reading;
 
   let body: ReactNode;
   if (tracking !== true) {

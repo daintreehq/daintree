@@ -1,15 +1,11 @@
 import { describe, expect, it } from "vitest";
-import type {
-  AgentUsageReadout,
-  ClaudeAgentUsageReading,
-  CodexAgentUsageReading,
-} from "@shared/types/ipc/agentUsage";
+import type { ClaudeAgentUsageReading, CodexAgentUsageReading } from "@shared/types/ipc/agentUsage";
 import { formatResetClock } from "../agentAccountHeadroom";
-import { describeAgentUsage } from "../agentUsageFormat";
+import { describeAgentUsage, type WindowReadout } from "../agentUsageFormat";
 
 const NOW = new Date(2026, 10, 18, 12, 0, 0).getTime();
 
-function codex(overrides: Partial<CodexAgentUsageReading> = {}): AgentUsageReadout {
+function codex(overrides: Partial<CodexAgentUsageReading> = {}): WindowReadout {
   return {
     hostId: "local",
     hostName: null,
@@ -26,7 +22,7 @@ function codex(overrides: Partial<CodexAgentUsageReading> = {}): AgentUsageReado
   };
 }
 
-function claude(overrides: Partial<ClaudeAgentUsageReading> = {}): AgentUsageReadout {
+function claude(overrides: Partial<ClaudeAgentUsageReading> = {}): WindowReadout {
   return {
     hostId: "local",
     hostName: null,
@@ -189,7 +185,7 @@ describe("describeAgentUsage", () => {
 
   it("words every Claude Code statement and a stale Codex reading in the dense row", () => {
     const resetsAt = new Date(2026, 10, 18, 15, 40).getTime();
-    const row = (readout: AgentUsageReadout) => describeAgentUsage(readout, "X", NOW).row;
+    const row = (readout: WindowReadout) => describeAgentUsage(readout, "X", NOW).row;
     expect(row(claude({ statement: "approaching", usedPercent: null }))).toBe("Near limit");
     expect(row(claude({ statement: "reached", usedPercent: null }))).toBe("Limit reached");
     expect(row(claude({ statement: "over", usedPercent: 90 }))).toBe("Over 90%");

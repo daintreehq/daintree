@@ -1,9 +1,5 @@
 import type { HostId } from "../remoteHosts.js";
-import type {
-  AntigravityQuota,
-  ClaudeUsageStatement,
-  ClaudeUsageWindow,
-} from "./agentQuota.js";
+import type { AntigravityQuota, ClaudeUsageStatement, ClaudeUsageWindow } from "./agentQuota.js";
 
 /** Account names one reading carries across a link, and the length of each. */
 export const MAX_AGENT_USAGE_ACCOUNT_NAMES = 32;
@@ -60,9 +56,7 @@ export interface AntigravityAgentUsageReading extends AgentUsageReadingBase {
  * (#17318). What was read or printed, never a verdict about the account.
  */
 export type AgentUsageReading =
-  | CodexAgentUsageReading
-  | ClaudeAgentUsageReading
-  | AntigravityAgentUsageReading;
+  CodexAgentUsageReading | ClaudeAgentUsageReading | AntigravityAgentUsageReading;
 
 /** A reading with the machine its agents run on. */
 export interface AgentUsageReadout {

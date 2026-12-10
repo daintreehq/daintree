@@ -281,6 +281,64 @@ describe("link messages", () => {
     expect(() => hostSummary({ agentUsage: Array.from({ length: 17 }, () => codex) })).toThrow();
   });
 
+  it("carries a host's Antigravity reading, failed or not, and drops one it can't read (#18414)", () => {
+    const antigravity = {
+      agentId: "antigravity",
+      accountNames: [],
+      isDefault: true,
+      resetsAt: null,
+      observedAt: 30,
+      quota: {
+        status: "ok",
+        groups: [
+          {
+            name: "Gemini Models",
+            windows: [
+              { window: "weekly", usedPercent: 67.4, resetsAt: 1_800_000 },
+              { window: "5h", usedPercent: 23.2, resetsAt: null },
+            ],
+          },
+          {
+            name: "Claude and GPT models",
+            windows: [{ window: "5h", usedPercent: 0, resetsAt: null }],
+          },
+        ],
+      },
+    };
+    const failed = { ...antigravity, quota: { status: "unavailable", reason: "timeout" } };
+    const codex = {
+      agentId: "codex",
+      accountNames: [],
+      isDefault: true,
+      windowDurationMins: 300,
+      usedPercent: 40,
+      resetsAt: null,
+      observedAt: 10,
+    };
+    expect(hostSummary({ agentUsage: [antigravity, failed, codex] }).agentUsage).toEqual([
+      antigravity,
+      failed,
+      codex,
+    ]);
+    const group = antigravity.quota.groups[0]!;
+    for (const bad of [
+      { ...failed, quota: { status: "unavailable", reason: "exploded" } },
+      { ...antigravity, resetsAt: 5 },
+      { ...antigravity, quota: { status: "ok", groups: [] } },
+      { ...antigravity, quota: { status: "ok", groups: [{ ...group, windows: [] }] } },
+      { ...antigravity, quota: { status: "ok", groups: [{ ...group, name: "x".repeat(129) }] } },
+      {
+        ...antigravity,
+        quota: {
+          status: "ok",
+          groups: [{ ...group, windows: [{ window: "5h", usedPercent: 101, resetsAt: null }] }],
+        },
+      },
+    ]) {
+      expect(hostSummary({ agentUsage: [bad, codex] }).agentUsage).toEqual([codex]);
+    }
+  });
+
   it("carries a host's name for its default login, and a reading from a host that sends none (#17080)", () => {
     const named = {
       agentId: "claude",

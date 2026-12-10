@@ -1,7 +1,4 @@
-import type {
-  AgentUsageReadout,
-  AntigravityAgentUsageReading,
-} from "@shared/types/ipc/agentUsage";
+import type { AgentUsageReadout, AntigravityAgentUsageReading } from "@shared/types/ipc/agentUsage";
 import type {
   AntigravityQuotaUnavailableReason,
   AntigravityQuotaWindow,
@@ -36,7 +33,7 @@ export interface AgentUsageLine {
 }
 
 /** A readout of Codex or Claude Code: one window per reading. */
-type WindowReadout = AgentUsageReadout & {
+export type WindowReadout = AgentUsageReadout & {
   reading: Exclude<AgentUsageReadout["reading"], AntigravityAgentUsageReading>;
 };
 

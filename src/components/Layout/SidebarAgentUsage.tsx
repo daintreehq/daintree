@@ -114,9 +114,9 @@ export function SidebarAgentUsage() {
       {/* Always in the tree, so the header's aria-controls names it open or folded. */}
       <div id={listId} hidden={!expanded} className="flex flex-col">
         {expanded &&
-          lines.map((line) => (
+          lines.map(({ key, ...line }) => (
             // By agent (and Antigravity's group) alone, so a line that moves to another login keeps its focus.
-            <AgentUsageRow key={line.key} {...line} />
+            <AgentUsageRow key={key} {...line} />
           ))}
       </div>
     </div>
@@ -131,9 +131,7 @@ export function SidebarAgentUsage() {
 function useResetAwareClock(readouts: readonly AgentUsageReadout[], minute: number): number {
   const [atReset, setAtReset] = useState(0);
   const now = Math.max(minute, atReset);
-  const next = Math.min(
-    ...readouts.map(({ reading }) => agentUsageNextChange(reading, now))
-  );
+  const next = Math.min(...readouts.map(({ reading }) => agentUsageNextChange(reading, now)));
   useEffect(() => {
     // From the wall clock, not `now`: the minute sample can be most of a minute old.
     const wait = next - Date.now();
@@ -161,11 +159,16 @@ function usageLines(readout: AgentUsageReadout, now: number): UsageRowLine[] {
     );
   }
   return [
-    { key: agentId, agentId, agentName, line: describeAgentUsage({ ...readout, reading }, agentName, now) },
+    {
+      key: agentId,
+      agentId,
+      agentName,
+      line: describeAgentUsage({ ...readout, reading }, agentName, now),
+    },
   ];
 }
 
-function AgentUsageRow({ agentId, agentName, line }: UsageRowLine) {
+function AgentUsageRow({ agentId, agentName, line }: Omit<UsageRowLine, "key">) {
   const AgentIcon = getAgentConfig(agentId)?.icon ?? Gauge;
   const label = [line.text, ...line.detail, OPEN_QUOTA].filter(Boolean).join(". ");
 

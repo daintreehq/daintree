@@ -1,6 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ClaudeUsageAccount } from "../../../../shared/types/ipc/agentQuota.js";
 import type { CodexHomeQuota } from "../../codex/CodexQuotaService.js";
+import type { AntigravityQuotaAnswer } from "../../antigravity/AntigravityQuotaService.js";
+import type { AntigravityQuota } from "../../../../shared/types/ipc/agentQuota.js";
 import { AGENT_USAGE_SHOWN_FOR_MS } from "../../../../shared/utils/agentUsage.js";
 import {
   AgentUsageWatch,
@@ -62,6 +64,8 @@ interface Harness {
   codexAnswers: Map<string, () => CodexHomeQuota>;
   claudeAccounts: { current: ClaudeUsageAccount[] };
   names: { current: DefaultLoginNames };
+  readAntigravity: ReturnType<typeof vi.fn<NonNullable<AgentUsageWatchDeps["readAntigravity"]>>>;
+  antigravity: { current: AntigravityQuota };
 }
 
 function harness(): Harness {
@@ -80,8 +84,21 @@ function harness(): Harness {
   const readClaudeAccounts = vi.fn<AgentUsageWatchDeps["readClaudeAccounts"]>(
     async () => claudeAccounts.current
   );
+  const antigravity: Harness["antigravity"] = {
+    current: {
+      status: "ok",
+      groups: [
+        { name: "Gemini Models", windows: [{ window: "5h", usedPercent: 40, resetsAt: null }] },
+      ],
+    },
+  };
+  const readAntigravity = vi.fn<NonNullable<AgentUsageWatchDeps["readAntigravity"]>>(async () => ({
+    quota: antigravity.current,
+    observedAt: Date.now(),
+  }));
   const watch = new AgentUsageWatch({
     listLiveAgents: async () => live.current,
+    readAntigravity,
     canonicalCodexHome: async (home) => home,
     claudeAccountKey: async (dir) => `key:${dir}`,
     readCodexHomes,
@@ -90,7 +107,17 @@ function harness(): Harness {
     now: () => Date.now(),
     monotonic: () => Date.now(),
   });
-  return { watch, live, readCodexHomes, readClaudeAccounts, codexAnswers, claudeAccounts, names };
+  return {
+    watch,
+    live,
+    readCodexHomes,
+    readClaudeAccounts,
+    codexAnswers,
+    claudeAccounts,
+    names,
+    readAntigravity,
+    antigravity,
+  };
 }
 
 async function settle(): Promise<void> {
@@ -716,7 +743,12 @@ describe("liveAgentFolders", () => {
         ],
         false
       )
-    ).toEqual({ complete: false, codexHomes: ["/a"], claudeConfigDirs: ["/b"] });
+    ).toEqual({
+      complete: false,
+      codexHomes: ["/a"],
+      claudeConfigDirs: ["/b"],
+      antigravity: false,
+    });
   });
 
   it("counts a launched agent until detection first speaks, and not after it saw it exit", () => {
@@ -753,5 +785,150 @@ describe("liveAgentFolders", () => {
     expect(liveAgentOf({ detectedAgentId: "codex" })).toBeNull();
     expect(liveAgentOf({ launchAgentId: "claude", detectedAgentId: "codex" })).toBeNull();
     expect(liveAgentOf({ launchAgentId: "claude", detectedAgentId: "claude" })).toBe("claude");
+  });
+});
+
+describe("Antigravity usage (#18414)", () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.setSystemTime(START);
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  const running: LiveAgentFolders = {
+    complete: true,
+    codexHomes: [],
+    claudeConfigDirs: [],
+    antigravity: true,
+  };
+
+  it("counts a pane running Antigravity however it started, and never an exited or trashed one", () => {
+    expect(liveAgentOf({ launchAgentId: "antigravity" })).toBe("antigravity");
+    expect(liveAgentOf({ detectedAgentId: "antigravity" })).toBe("antigravity");
+    expect(liveAgentOf({ launchAgentId: "codex", detectedAgentId: "antigravity" })).toBe(
+      "antigravity"
+    );
+    expect(liveAgentOf({ detectedAgentId: "antigravity", isExited: true })).toBeNull();
+    expect(liveAgentOf({ detectedAgentId: "antigravity", isTrashed: true })).toBeNull();
+    expect(liveAgentOf({ detectedAgentId: "antigravity", hasPty: false })).toBeNull();
+    expect(liveAgentOf({ launchAgentId: "antigravity", everDetectedAgent: true })).toBeNull();
+    expect(liveAgentFolders([{ detectedAgentId: "antigravity" }], true).antigravity).toBe(true);
+    expect(liveAgentFolders([{ launchAgentId: "codex" }], true).antigravity).toBe(false);
+  });
+
+  it("never asks agy while no Antigravity agent runs", async () => {
+    const h = harness();
+    h.live.current = { complete: true, codexHomes: [], claudeConfigDirs: [] };
+    h.watch.acquire();
+    await settle();
+    await vi.advanceTimersByTimeAsync(CADENCE * 2);
+    expect(h.readAntigravity).not.toHaveBeenCalled();
+    expect(h.watch.latest()).toEqual([]);
+    h.watch.dispose();
+  });
+
+  it("asks agy at most once per cadence however many want it, and shows every group it answered", async () => {
+    const h = harness();
+    h.live.current = running;
+    h.antigravity.current = {
+      status: "ok",
+      groups: [
+        {
+          name: "Gemini Models",
+          windows: [{ window: "weekly", usedPercent: 67.4, resetsAt: START + 9e7 }],
+        },
+        {
+          name: "Claude and GPT models",
+          windows: [{ window: "5h", usedPercent: 0, resetsAt: null }],
+        },
+      ],
+    };
+    const first = h.watch.acquire();
+    const second = h.watch.acquire();
+    await settle();
+    await vi.advanceTimersByTimeAsync(CADENCE - TICK);
+    first();
+    second();
+    h.watch.acquire();
+    await settle();
+    expect(h.readAntigravity).toHaveBeenCalledTimes(1);
+    expect(h.watch.latest()).toEqual([
+      {
+        agentId: "antigravity",
+        accountNames: [],
+        isDefault: true,
+        resetsAt: null,
+        observedAt: START,
+        quota: h.antigravity.current,
+      },
+    ]);
+    await vi.advanceTimersByTimeAsync(TICK);
+    expect(h.readAntigravity).toHaveBeenCalledTimes(2);
+    h.watch.dispose();
+  });
+
+  it("shows a failed read as unavailable rather than the figure from before it", async () => {
+    const h = harness();
+    h.live.current = running;
+    h.watch.acquire();
+    await settle();
+    h.antigravity.current = { status: "unavailable", reason: "timeout" };
+    await vi.advanceTimersByTimeAsync(CADENCE);
+    expect(h.watch.latest()).toMatchObject([
+      { agentId: "antigravity", quota: { status: "unavailable", reason: "timeout" } },
+    ]);
+    h.watch.dispose();
+  });
+
+  it("drops the reading once the last Antigravity agent exits, without asking again", async () => {
+    const h = harness();
+    h.live.current = running;
+    h.watch.acquire();
+    await settle();
+    h.live.current = { ...running, antigravity: false };
+    await vi.advanceTimersByTimeAsync(TICK);
+    expect(h.watch.latest()).toEqual([]);
+    expect(h.readAntigravity).toHaveBeenCalledTimes(1);
+    h.watch.dispose();
+  });
+
+  it("asks again after a read dropped before agy started, and publishes nothing from a read that outlived the release", async () => {
+    const h = harness();
+    h.live.current = running;
+    let answer!: (value: AntigravityQuotaAnswer | null) => void;
+    h.readAntigravity.mockImplementationOnce(
+      () => new Promise<AntigravityQuotaAnswer | null>((resolve) => (answer = resolve))
+    );
+    const listener = vi.fn();
+    h.watch.onChange(listener);
+    const release = h.watch.acquire();
+    await settle();
+    const [[stillWanted]] = h.readAntigravity.mock.calls;
+    release();
+    expect(stillWanted!()).toBe(false);
+    answer(null);
+    await settle();
+    expect(listener).not.toHaveBeenCalled();
+    h.watch.acquire();
+    await settle();
+    expect(h.readAntigravity).toHaveBeenCalledTimes(2);
+    expect(h.watch.latest()).toHaveLength(1);
+    h.watch.dispose();
+  });
+
+  it("forgets what agy answered when tracking goes off", async () => {
+    const h = harness();
+    h.live.current = running;
+    const release = h.watch.acquire();
+    await settle();
+    release();
+    h.watch.trackingTurnedOff();
+    h.watch.acquire();
+    await settle();
+    expect(h.readAntigravity).toHaveBeenCalledTimes(2);
+    h.watch.dispose();
   });
 });
