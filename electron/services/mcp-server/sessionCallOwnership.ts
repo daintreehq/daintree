@@ -300,7 +300,7 @@ export const OWNED_RESOURCE_TOOLS: Record<string, OwnedResourceTool> = {
 };
 
 /** The listing whose `owned` filter main resolves against the ledger (#12308). */
-const TERMINAL_LIST_TOOL = "terminal.list";
+export const TERMINAL_LIST_TOOL = "terminal.list";
 
 /**
  * Split a `terminal.list` call's `owned` flag off the arguments the renderer

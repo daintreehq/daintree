@@ -233,6 +233,68 @@ describe("terminal query actions emit a manifest outputSchema (#10676)", () => {
     expect(accepts({ ...handback, report: "approve" })).toEqual([false, false]);
   });
 
+  it("validates whose Assistant holds a live or held pane, in a listing and a status read (#18407)", () => {
+    const service = registerAll();
+    const ajv = new Ajv2020({ strict: false });
+    const list = ajv.compile(outputSchema(service, "terminal.list")!);
+    const status = ajv.compile(outputSchema(service, "terminal.getStatus")!);
+    const holders = [
+      { kind: "assistant", projectId: "p-1", slot: 2 },
+      { kind: "assistant", projectId: "p-1", slot: 0, previous: true },
+      { kind: "global", slot: 1 },
+      { kind: "remote" },
+      { kind: "none" },
+    ];
+    const listRow = {
+      id: "t1",
+      kind: "agent",
+      worktreeId: null,
+      title: null,
+      location: "grid",
+      agentId: "claude",
+      agentState: "idle",
+      isInputLocked: false,
+      isFocused: false,
+    };
+    const held = { restored: { at: 1, disposition: "held", heldReason: "host-ended-uncleanly" } };
+    const panelLimit = {
+      count: 1,
+      softWarningLimit: 1,
+      confirmationLimit: 1,
+      hardLimit: 1,
+      tier: "ok",
+    };
+    const listing = (extra: Record<string, unknown>) =>
+      list({ terminals: [{ ...listRow, ...extra }], panelLimit });
+    const read = (extra: Record<string, unknown>) =>
+      status({
+        terminals: [{ terminalId: "t1", agentId: "claude", agentState: null, ...extra }],
+        source: "renderer",
+        unavailableFields: [],
+      });
+
+    for (const creationHeldBy of holders) {
+      expect(listing({ creationHeldBy })).toBe(true);
+      expect(listing({ ...held, creationHeldBy })).toBe(true);
+      expect(read({ hasPty: true, creationHeldBy })).toBe(true);
+      expect(read({ hasPty: false, ...held, creationHeldBy })).toBe(true);
+    }
+    // Absent for every caller that isn't an Assistant.
+    expect(listing({})).toBe(true);
+    expect(read({})).toBe(true);
+    expect(listing({ creationHeldBy: { kind: "session" } })).toBe(false);
+    expect(read({ creationHeldBy: { kind: "session" } })).toBe(false);
+    // And main's own check of a status answer carries it through.
+    const parsed = TerminalStatusResultSchema.parse({
+      terminals: [
+        { terminalId: "t1", agentId: null, agentState: null, creationHeldBy: holders[0] },
+      ],
+      source: "pty",
+      unavailableFields: [],
+    });
+    expect(parsed.terminals[0]?.creationHeldBy).toEqual(holders[0]);
+  });
+
   it("terminal.getOutput exposes content/lineCount/truncated properties", () => {
     const props =
       (outputSchema(registerAll(), "terminal.getOutput")!.properties as Record<string, unknown>) ??

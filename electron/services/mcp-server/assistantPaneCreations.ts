@@ -157,6 +157,11 @@ const unchecked = new Set<string>();
 let ledger: AssistantPaneCreationLedger | null = null;
 /** Records a hydrate gave back before the ledger existed, handed over when it attaches. */
 const waiting = new Map<string, StoredAssistantPaneCreation>();
+/**
+ * Projects a hydrate handed their kept records to in this run: from then on the
+ * ledger alone says who holds their panes, a row it refused included (#18407).
+ */
+const hydratedProjects = new Set<string>();
 /** Terminal ids this run recorded itself, which a later creation main didn't record can't be newer than. */
 const writtenThisRun = new Set<string>();
 /**
@@ -693,6 +698,7 @@ export function admitRestoredAssistantPanes(
   resumable: ReadonlySet<string>
 ): void {
   if (persistence === null || quitting) return;
+  hydratedProjects.add(projectId);
   let changed = false;
   for (const terminalId of [...unchecked]) {
     const record = stored.get(terminalId);
@@ -781,6 +787,31 @@ export function forgetTrashedAssistantPane(terminalId: string): void {
     return;
   }
   if (forgetRow(terminalId)) persist();
+}
+
+/**
+ * The conversation an earlier run's record for `terminalId` is kept under,
+ * until a hydrate of its project hands it to the ledger (#18407), or
+ * undefined. Only
+ * a record kept for `projectId` when that is known, of this machine's own
+ * conversation only while `resumedAtBoot` says the lane pointers this launch
+ * loaded could resume it (the first hydrate drops the rest), and of a relayed
+ * conversation only within its day: what a restore would still hand back.
+ * Whether a lane still names the conversation is the caller's to ask.
+ */
+export function keptCreationHolderOf(
+  terminalId: string,
+  projectId: string | null | undefined,
+  resumedAtBoot: (conversationId: string) => boolean
+): string | undefined {
+  const record = stored.get(terminalId);
+  if (record === undefined) return undefined;
+  if (projectId != null && record.projectId !== projectId) return undefined;
+  if (hydratedProjects.has(record.projectId)) return undefined;
+  if (unchecked.has(terminalId) && !resumedAtBoot(record.conversationId)) return undefined;
+  const holder = conversationKeyOf(record);
+  if (isRelayed(record) && relayDayRanOut(holder, Date.now())) return undefined;
+  return holder;
 }
 
 /** Whether a record is kept for `terminalId`, so main mints no new pane under it. */
@@ -973,6 +1004,7 @@ export function _resetAssistantPaneCreationsForTests(): void {
   identities = new WeakMap();
   readIdentity = (worktreeId) => readWorktreeIdentityWithin(worktreeId);
   unchecked.clear();
+  hydratedProjects.clear();
   waiting.clear();
   writtenThisRun.clear();
   relayLastCall.clear();

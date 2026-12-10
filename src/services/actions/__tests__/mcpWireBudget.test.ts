@@ -649,7 +649,14 @@ describe("MCP wire budget — aggregate ratchets (§9)", () => {
   // CLI's folder-trust prompt from a tool approval without reading the screen.
   // The result schema is closed, so the field must be advertised; its one
   // description was cut to a clause first.
-  const MAX_EXTERNAL_PAYLOAD_BYTES = 64_700;
+  // 64_700 → 65_500 for #18407, measured at 65_445 B (+746 over develop's
+  // 64_699): `creationHeldBy` on `terminal.list` and `terminal.getStatus`,
+  // whose Assistant conversation holds each pane's creation record, so the
+  // global Assistant can route a close to the lane that can make it. Main adds
+  // it only for Assistant callers, but the result schemas are closed and shared
+  // across tiers, so it is advertised on both; it is one flat object rather than
+  // a union, its kinds were shortened and its description cut to a sentence.
+  const MAX_EXTERNAL_PAYLOAD_BYTES = 65_500;
   // 190_000 → 192_700 for the same 2_048 B the external half above pays for.
   // Every byte #11909 spends sits on an externally advertised tool, so both
   // totals moved by the identical amount. Only this one needed the ratchet
@@ -1169,7 +1176,10 @@ describe("MCP wire budget — aggregate ratchets (§9)", () => {
   // tool of its own with closed args and result schemas, and `keptSlots`'
   // `hasConversationId` on `assistant.list`, which says why a kept slot's resume
   // is refused. In-app only; both descriptions were trimmed first.
-  const MAX_COHORT_PAYLOAD_BYTES = 211_400;
+  // 211_400 → 212_500 for #18407, measured at 212_426 B (+1_119 over develop's
+  // 211_307): the same `creationHeldBy`, counted three times across the cohort
+  // since `host.status` carries the status row too.
+  const MAX_COHORT_PAYLOAD_BYTES = 212_500;
 
   const wireBytes = (t: WireTool) => t.descriptionBytes + t.paramsBytes + t.outputBytes;
 

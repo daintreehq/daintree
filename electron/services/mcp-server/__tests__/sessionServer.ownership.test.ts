@@ -18,6 +18,12 @@ import {
   relayOwnershipPrincipal,
 } from "../resourceOwnership.js";
 import { noteClosedTerminals } from "../sessionCallOwnership.js";
+import type { AssistantLaneLookup } from "../creationHolder.js";
+import {
+  _resetAssistantPaneCreationsForTests,
+  attachAssistantPaneCreationPersistence,
+} from "../assistantPaneCreations.js";
+import { GLOBAL_ASSISTANT_ID } from "../../../../shared/config/globalAssistant.js";
 import type { TerminalProcessRecord, WorktreeLiveTerminal } from "../worktreeProcessGuard.js";
 import type { AgentLastMessageResult } from "../../../../shared/types/agentLastMessage.js";
 import { encodeMessageCursor } from "../../claude/ClaudeMessageCursor.js";
@@ -5521,9 +5527,14 @@ describe("session-scoped ownership note for api-key callers (#12987)", () => {
     });
 
     it.each([
-      ["a pane bearer", { principal: "principal-pane" }],
-      ["a help session", { principal: "help\u0000h-1", origin: "help" }],
-    ] as const)("is not given to %s", async (_label, options) => {
+      ["a pane bearer", { principal: "principal-pane" }, {}],
+      // An Assistant's listing names whose lane holds each pane (#18407).
+      [
+        "a help session",
+        { principal: "help\u0000h-1", origin: "help" },
+        { creationHeldBy: { kind: "none" } },
+      ],
+    ] as const)("is not given to %s", async (_label, options, holder) => {
       const { server } = session("s-bound", options);
 
       const launched = await callTool(server, {
@@ -5535,9 +5546,369 @@ describe("session-scoped ownership note for api-key callers (#12987)", () => {
       expect(launched.isError).toBeUndefined();
       expect(JSON.parse(texts(launched)[0]!)).toMatchObject({ terminalId: "t-claude" });
       expect(listed.isError).toBeUndefined();
-      expect(listed.structuredContent).toEqual({ terminals: [{ id: "t-claude" }] });
+      expect(listed.structuredContent).toEqual({ terminals: [{ id: "t-claude", ...holder }] });
       expect(texts(launched)).toHaveLength(1);
       expect(texts(listed)).toHaveLength(1);
+    });
+  });
+
+  describe("whose Assistant holds each pane (#18407)", () => {
+    const HELP = { principal: helpOwnershipPrincipal("h-1"), origin: "help" } as const;
+
+    function lanes(overrides: Partial<AssistantLaneLookup> = {}): AssistantLaneLookup {
+      return {
+        laneOfConversation: vi.fn(() => null),
+        getSessionLane: vi.fn((id: string) =>
+          id === "h-1" ? { projectId: "p-1", slot: 2 } : null
+        ),
+        resumableAtBoot: vi.fn(() => true),
+        ...overrides,
+      };
+    }
+
+    function statusDispatch() {
+      const launch = launchDispatch();
+      return vi.fn().mockImplementation((actionId: string, args: unknown) => {
+        if (actionId !== "terminal.getStatus") return launch(actionId, args);
+        return Promise.resolve({
+          result: {
+            ok: true,
+            result: {
+              terminals: [
+                { terminalId: "t-claude", agentId: "claude", agentState: "idle" },
+                { terminalId: "t-users", agentId: null, agentState: null },
+                {
+                  terminalId: "t-gone",
+                  agentId: null,
+                  agentState: null,
+                  error: "Terminal not found",
+                },
+              ],
+              source: "renderer",
+            },
+          },
+        });
+      });
+    }
+
+    function withStatus(): ActionManifestEntry[] {
+      return [
+        ...manifest(),
+        {
+          ...makeManifestEntry("terminal.getStatus"),
+          outputSchema: { type: "object", properties: { terminals: { type: "array" } } },
+        },
+      ];
+    }
+
+    it("names the lane of the live Assistant that launched a pane, and none for the rest", async () => {
+      const { server } = session("s-help", {
+        ...HELP,
+        overrides: { assistantLanes: lanes() },
+      });
+      await callTool(server, { name: "agent.launch", arguments: { agentId: "claude" } });
+
+      const listed = await callTool(server, { name: "terminal.list", arguments: {} });
+
+      expect(listed.structuredContent).toEqual({
+        terminals: [
+          { id: "t-claude", creationHeldBy: { kind: "assistant", projectId: "p-1", slot: 2 } },
+          { id: "t-users", creationHeldBy: { kind: "none" } },
+        ],
+      });
+    });
+
+    it("names the lane that keeps the conversation holding it, and says when it is the lane's earlier one", async () => {
+      const laneOfConversation = vi.fn((id: string) =>
+        id === "c-1" ? { projectId: "p-3", slot: 1, previous: true } : null
+      );
+      const { store, server } = session("s-help", {
+        ...HELP,
+        overrides: { assistantLanes: lanes({ laneOfConversation }) },
+      });
+      store.resourceOwnership.attachConversation(
+        helpOwnershipPrincipal("h-1"),
+        helpConversationKey("c-1")
+      );
+      await callTool(server, { name: "agent.launch", arguments: { agentId: "claude" } });
+
+      const listed = await callTool(server, { name: "terminal.list", arguments: { owned: true } });
+
+      expect(store.resourceOwnership.creatorOf("terminal", "t-claude")).toBe(
+        helpConversationKey("c-1")
+      );
+      expect(listed.structuredContent).toEqual({
+        terminals: [
+          {
+            id: "t-claude",
+            creationHeldBy: { kind: "assistant", projectId: "p-3", slot: 1, previous: true },
+          },
+        ],
+      });
+      expect(JSON.stringify(listed)).not.toContain("c-1");
+      expect(JSON.stringify(listed)).not.toContain("h-1");
+    });
+
+    it("names a global lane by its slot alone", async () => {
+      const { server } = session("s-help", {
+        ...HELP,
+        overrides: {
+          assistantLanes: lanes({
+            getSessionLane: () => ({ projectId: GLOBAL_ASSISTANT_ID, slot: 1 }),
+          }),
+        },
+      });
+      await callTool(server, { name: "agent.launch", arguments: { agentId: "claude" } });
+
+      const listed = await callTool(server, { name: "terminal.list", arguments: { owned: true } });
+
+      expect(listed.structuredContent).toEqual({
+        terminals: [{ id: "t-claude", creationHeldBy: { kind: "global", slot: 1 } }],
+      });
+    });
+
+    it("names another machine's assistant without naming it", async () => {
+      const { store, server } = session("s-help", {
+        ...HELP,
+        overrides: { assistantLanes: lanes() },
+      });
+      const remote = relayOwnershipPrincipal("host-b", "h-9");
+      store.resourceOwnership.bindPrincipal("s-remote", remote);
+      store.resourceOwnership.record(
+        store.resourceOwnership.ownerOf("s-remote"),
+        [{ kind: "terminal", id: "t-users" }],
+        "p-1"
+      );
+
+      const listed = await callTool(server, { name: "terminal.list", arguments: {} });
+
+      expect(listed.structuredContent).toEqual({
+        terminals: [
+          { id: "t-claude", creationHeldBy: { kind: "none" } },
+          { id: "t-users", creationHeldBy: { kind: "remote" } },
+        ],
+      });
+      expect(JSON.stringify(listed)).not.toContain("host-b");
+    });
+
+    it.each([
+      ["this machine's own host.call", "local", { local: true } as const, true],
+      ["another machine's global Assistant", "host-b", { global: true } as const, true],
+      ["another machine's project Assistant", "host-b", {}, false],
+    ] as const)("given to a relayed caller from %s: %s", async (_label, sender, kind, given) => {
+      const { server } = session("s-relay", {
+        principal: relayOwnershipPrincipal(sender, "h-9"),
+        overrides: {
+          assistantLanes: lanes(),
+          relay: { shellName: "Shell", refuseWrite: () => null, ...kind },
+          dispatchAction: statusDispatch(),
+          requestManifest: vi.fn().mockResolvedValue(withStatus()),
+          getCachedManifest: vi.fn(() => withStatus()),
+        },
+      });
+
+      const listed = await callTool(server, { name: "terminal.list", arguments: {} });
+      const status = await callTool(server, {
+        name: "terminal.getStatus",
+        arguments: { terminalIds: ["t-claude"] },
+      });
+
+      const holders = (rows: unknown) =>
+        (rows as Array<Record<string, unknown>>).filter((row) => "creationHeldBy" in row).length;
+      const listRows = (listed.structuredContent as { terminals: unknown }).terminals;
+      const statusRows = (status.structuredContent as { terminals: unknown }).terminals;
+      // Every found row, or none: the not-found row is never named.
+      expect(holders(listRows)).toBe(given ? 2 : 0);
+      expect(holders(statusRows)).toBe(given ? 2 : 0);
+    });
+
+    it("leaves the holders off a status answer they would push past the reply cap", async () => {
+      const rows = Array.from({ length: 600 }, () => ({
+        terminalId: "t-claude",
+        agentId: "claude",
+        agentState: "idle",
+      }));
+      const launch = launchDispatch();
+      const { server } = session("s-help", {
+        ...HELP,
+        overrides: {
+          assistantLanes: lanes(),
+          dispatchAction: vi.fn().mockImplementation((actionId: string, args: unknown) =>
+            actionId === "terminal.getStatus"
+              ? Promise.resolve({
+                  result: { ok: true, result: { terminals: rows, source: "renderer" } },
+                })
+              : launch(actionId, args)
+          ),
+          requestManifest: vi.fn().mockResolvedValue(withStatus()),
+          getCachedManifest: vi.fn(() => withStatus()),
+        },
+      });
+      await callTool(server, { name: "agent.launch", arguments: { agentId: "claude" } });
+
+      const status = await callTool(server, {
+        name: "terminal.getStatus",
+        arguments: { terminalIds: ["t-claude"] },
+      });
+
+      expect(status.isError).toBeUndefined();
+      expect(status.structuredContent).toEqual({ terminals: rows, source: "renderer" });
+    });
+
+    it("names no holder from a record of another project's pane under the same id", async () => {
+      const launch = launchDispatch();
+      const { store, server } = session("s-help", {
+        ...HELP,
+        overrides: {
+          assistantLanes: lanes(),
+          dispatchAction: vi.fn().mockImplementation((actionId: string, args: unknown) =>
+            actionId === "terminal.list"
+              ? launch(actionId, args).then((envelope: Record<string, unknown>) => ({
+                  ...envelope,
+                  dispatchedWorkspace: { kind: "project", workspaceId: "p-a", workspacePath: "/a" },
+                }))
+              : launch(actionId, args)
+          ),
+        },
+      });
+      const owner = store.resourceOwnership.ownerOf("s-help");
+      store.resourceOwnership.record(owner, [{ kind: "terminal", id: "t-claude" }], "p-a");
+      store.resourceOwnership.record(owner, [{ kind: "terminal", id: "t-users" }], "p-b");
+
+      const listed = await callTool(server, { name: "terminal.list", arguments: {} });
+
+      expect(listed.structuredContent).toEqual({
+        terminals: [
+          { id: "t-claude", creationHeldBy: { kind: "assistant", projectId: "p-1", slot: 2 } },
+          { id: "t-users", creationHeldBy: { kind: "none" } },
+        ],
+      });
+    });
+
+    describe("a pane an earlier run's conversation launched, before its hydrate", () => {
+      afterEach(() => {
+        _resetAssistantPaneCreationsForTests();
+      });
+
+      function keep(conversationId: string) {
+        _resetAssistantPaneCreationsForTests();
+        attachAssistantPaneCreationPersistence({
+          load: () => ({
+            "t-users": { scope: "help", conversationId, projectId: "p-1", seenAt: Date.now() },
+          }),
+          save: vi.fn(),
+        });
+      }
+
+      const keptLanes = (resumable: boolean) =>
+        lanes({
+          laneOfConversation: vi.fn((id: string) =>
+            id === "c-kept" ? { projectId: "p-1", slot: 4, previous: false } : null
+          ),
+          resumableAtBoot: vi.fn((id: string) => resumable && id === "c-kept"),
+        });
+
+      it("names the lane that can resume the conversation it is kept under", async () => {
+        keep("c-kept");
+        const { server } = session("s-help", {
+          ...HELP,
+          overrides: { assistantLanes: keptLanes(true) },
+        });
+
+        const listed = await callTool(server, { name: "terminal.list", arguments: {} });
+
+        expect(listed.structuredContent).toEqual({
+          terminals: [
+            { id: "t-claude", creationHeldBy: { kind: "none" } },
+            { id: "t-users", creationHeldBy: { kind: "assistant", projectId: "p-1", slot: 4 } },
+          ],
+        });
+      });
+
+      it("names none when the pointers this launch loaded couldn't resume it", async () => {
+        keep("c-kept");
+        const { server } = session("s-help", {
+          ...HELP,
+          overrides: { assistantLanes: keptLanes(false) },
+        });
+
+        const listed = await callTool(server, { name: "terminal.list", arguments: {} });
+
+        expect(listed.structuredContent).toMatchObject({
+          terminals: [{ id: "t-claude" }, { id: "t-users", creationHeldBy: { kind: "none" } }],
+        });
+      });
+
+      it("names none for a pane the person handed to another", async () => {
+        keep("c-kept");
+        const { store, server } = session("s-help", {
+          ...HELP,
+          overrides: { assistantLanes: keptLanes(true) },
+        });
+        store.terminalAdoption.adopt({
+          terminalId: "t-users",
+          orchestratorPaneId: "pane-o",
+          principalId: "principal-pane",
+        });
+
+        const listed = await callTool(server, { name: "terminal.list", arguments: {} });
+
+        expect(listed.structuredContent).toMatchObject({
+          terminals: [{ id: "t-claude" }, { id: "t-users", creationHeldBy: { kind: "none" } }],
+        });
+      });
+    });
+
+    it("adds it to an Assistant's status read, leaving a terminal that wasn't found as it was", async () => {
+      const { server } = session("s-help", {
+        ...HELP,
+        overrides: {
+          assistantLanes: lanes(),
+          dispatchAction: statusDispatch(),
+          requestManifest: vi.fn().mockResolvedValue(withStatus()),
+          getCachedManifest: vi.fn(() => withStatus()),
+        },
+      });
+      await callTool(server, { name: "agent.launch", arguments: { agentId: "claude" } });
+
+      const status = await callTool(server, {
+        name: "terminal.getStatus",
+        arguments: { terminalIds: ["t-claude", "t-users", "t-gone"] },
+      });
+
+      const rows = (status.structuredContent as { terminals: Array<Record<string, unknown>> })
+        .terminals;
+      expect(rows.map((row) => row.creationHeldBy)).toEqual([
+        { kind: "assistant", projectId: "p-1", slot: 2 },
+        { kind: "none" },
+        undefined,
+      ]);
+    });
+
+    it.each([
+      ["an api-key client", {}],
+      ["a pane bearer", { principal: "principal-pane" }],
+    ] as const)("is not given to %s, listing or status", async (_label, options) => {
+      const { server } = session("s-other", {
+        ...options,
+        overrides: {
+          assistantLanes: lanes(),
+          dispatchAction: statusDispatch(),
+          requestManifest: vi.fn().mockResolvedValue(withStatus()),
+          getCachedManifest: vi.fn(() => withStatus()),
+        },
+      });
+      await callTool(server, { name: "agent.launch", arguments: { agentId: "claude" } });
+
+      const listed = await callTool(server, { name: "terminal.list", arguments: {} });
+      const status = await callTool(server, {
+        name: "terminal.getStatus",
+        arguments: { terminalIds: ["t-claude"] },
+      });
+
+      expect(JSON.stringify(listed.structuredContent)).not.toContain("creationHeldBy");
+      expect(JSON.stringify(status.structuredContent)).not.toContain("creationHeldBy");
+      expect(JSON.stringify(status.content)).not.toContain("creationHeldBy");
     });
   });
 });

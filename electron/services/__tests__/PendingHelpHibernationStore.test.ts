@@ -345,6 +345,24 @@ describe("PendingHelpHibernationStore", () => {
     expect(fresh.get(slotKey("proj-1", 0))?.conversationOwnershipId).toBe("owner-1");
   });
 
+  it("names the lane whose pointer can resume a conversation, and none whose pointer can't (#18407)", async () => {
+    const store = new PendingHelpHibernationStore(filePath);
+    await store.load();
+    const entry = (agentSessionId: string, conversationOwnershipId: string) => ({
+      agentId: "codex",
+      agentSessionId,
+      cwd: "/sessions/proj-1",
+      capturedAt: Date.now(),
+      conversationOwnershipId,
+    });
+    await store.set(slotKey("proj-1", 2), entry("thread-1", "owner-1"));
+    await store.set(slotKey("proj-1", 3), entry("", "owner-2"));
+
+    expect(store.slotKeyOfConversation("owner-1")).toBe(slotKey("proj-1", 2));
+    expect(store.slotKeyOfConversation("owner-2")).toBeNull();
+    expect(store.slotKeyOfConversation("owner-3")).toBeNull();
+  });
+
   describe("the lane that coordinates (#18143)", () => {
     const entry = (agentSessionId: string, conversationOwnershipId: string) => ({
       agentId: "claude",
