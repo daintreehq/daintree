@@ -3,7 +3,7 @@ import { spawnSync } from "child_process";
 import { copyFileSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "fs";
 import { createRequire } from "module";
 import { tmpdir } from "os";
-import { dirname, join, resolve } from "path";
+import { dirname, join, relative, resolve } from "path";
 import { fileURLToPath } from "url";
 import {
   checkShrinkageGuard,
@@ -280,7 +280,7 @@ describe("oxlintResultsFromReport", () => {
     });
   });
 
-  it("keeps an unused oxlint-disable as a rule-less warning and an error as severity 2", () => {
+  it("keeps unused oxlint-disable and oxlint-enable as rule-less warnings and an error as severity 2", () => {
     const [file] = oxlintResultsFromReport(
       {
         diagnostics: [
@@ -289,6 +289,13 @@ describe("oxlintResultsFromReport", () => {
             message: "Unused oxlint-disable directive (no problems were reported).",
             filename: "src/a.ts",
             labels: span(1),
+          },
+          {
+            severity: "warning",
+            message:
+              "Unused oxlint-enable directive (no matching oxlint-disable directives were found for typescript/no-unsafe-type-assertion).",
+            filename: "src/a.ts",
+            labels: [{ span: { offset: 0, length: 1, line: 3, column: 18 } }],
           },
           {
             code: "typescript(no-floating-promises)",
@@ -301,9 +308,12 @@ describe("oxlintResultsFromReport", () => {
       },
       "/repo"
     );
-    expect(file.messages.map(({ ruleId, severity }) => [ruleId, severity])).toEqual([
-      [null, 1],
-      ["@typescript-eslint/no-floating-promises", 2],
+    expect(
+      file.messages.map(({ ruleId, severity, line, column }) => [ruleId, severity, line, column])
+    ).toEqual([
+      [null, 1, 1, 3],
+      [null, 1, 3, 18],
+      ["@typescript-eslint/no-floating-promises", 2, 2, 3],
     ]);
   });
 
@@ -336,6 +346,7 @@ describe("oxlintResultsFromReport", () => {
       oxlintResultsFromReport({ diagnostics: [{ severity: "error", message: "boom" }] }, "/repo")
     ).toThrow(/without a file/);
     expect(() => oxlintResultsFromReport({}, "/repo")).toThrow(/no diagnostics/);
+    expect(() => oxlintResultsFromReport({ diagnostics: "" }, "/repo")).toThrow(/no diagnostics/);
     expect(() => oxlintResultsFromReport(null, "/repo")).toThrow(/no diagnostics/);
   });
 });
@@ -406,7 +417,7 @@ describe("findMisplacedDirectives", () => {
             ruleId: null,
             line: 12,
             message:
-              "Unused eslint-disable directive (no problems were reported from '@typescript-eslint/no-floating-promises' or '@typescript-eslint/no-unsafe-type-assertion').",
+              "Unused eslint-disable directive (no problems were reported from '@typescript-eslint/no-floating-promises', '@typescript-eslint/no-unsafe-type-assertion', or 'no-console').",
           },
           {
             severity: 1,
@@ -473,6 +484,10 @@ describe("oxlint with .oxlintrc.json", () => {
       "export function safeFireAndForget(promise: Promise<unknown>): Promise<unknown> {\n  return promise.catch(() => {});\n}\n"
     );
     writeFileSync(
+      join(fixture, "src", "b.tsx"),
+      "declare const u: unknown;\nexport const inTsx = u as string;\n"
+    );
+    writeFileSync(
       join(fixture, "src", "a.ts"),
       [
         'import { safeFireAndForget } from "./safe";',
@@ -510,13 +525,16 @@ describe("oxlint with .oxlintrc.json", () => {
     );
     expect(run.stderr).toBe("");
     expect(run.status).toBe(0);
-    const [file, ...others] = oxlintResultsFromReport(JSON.parse(run.stdout), fixture);
-    expect(others).toEqual([]);
-    expect(file.filePath).toBe(join(fixture, "src", "a.ts"));
-    expect(file.messages.map(({ ruleId, line }) => `${ruleId}:${line}`)).toEqual([
-      "@typescript-eslint/no-floating-promises:4",
-      "@typescript-eslint/no-unsafe-type-assertion:7",
-      "@typescript-eslint/no-unsafe-type-assertion:12",
+    const found = oxlintResultsFromReport(JSON.parse(run.stdout), fixture).flatMap((file) =>
+      file.messages.map(
+        ({ ruleId, line }) => `${relative(fixture, file.filePath)}:${line} ${ruleId}`
+      )
+    );
+    expect(found.sort()).toEqual([
+      `${join("src", "a.ts")}:12 @typescript-eslint/no-unsafe-type-assertion`,
+      `${join("src", "a.ts")}:4 @typescript-eslint/no-floating-promises`,
+      `${join("src", "a.ts")}:7 @typescript-eslint/no-unsafe-type-assertion`,
+      `${join("src", "b.tsx")}:2 @typescript-eslint/no-unsafe-type-assertion`,
     ]);
   }, 60_000);
 });

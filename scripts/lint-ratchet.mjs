@@ -169,8 +169,8 @@ function repoRelative(root, filePath) {
 
 /**
  * Turn oxlint's `-f json` report into ESLint-shaped results, so the counting
- * below treats both linters alike. An unused oxlint-disable becomes a
- * rule-less warning, the way ESLint counts an unused eslint-disable.
+ * below treats both linters alike. An unused oxlint-disable or oxlint-enable
+ * becomes a rule-less warning, the way ESLint counts an unused eslint-disable.
  */
 export function oxlintResultsFromReport(report, root) {
   if (!isPlainObject(report) || !Array.isArray(report.diagnostics)) {
@@ -188,11 +188,14 @@ export function oxlintResultsFromReport(report, root) {
       ruleId = OXLINT_RULES[diagnostic.code];
     } else if (
       diagnostic.severity === "warning" &&
-      !diagnostic.message?.startsWith("Unused oxlint-disable directive")
+      !/^Unused oxlint-(disable|enable) directive/.test(diagnostic.message ?? "")
     ) {
       // A rule-less warning would count in the total but in no rule; only
-      // the unused-directive one is expected.
-      throw new Error(`oxlint reported a warning without a rule: ${diagnostic.message}`);
+      // the unused-directive ones are expected.
+      const line = diagnostic.labels?.[0]?.span?.line;
+      throw new Error(
+        `oxlint reported a warning without a rule at ${diagnostic.filename}:${line}: ${diagnostic.message}`
+      );
     }
     if (typeof diagnostic.filename !== "string" || diagnostic.filename === "") {
       throw new Error(`oxlint diagnostic without a file: ${diagnostic.message}`);
@@ -399,7 +402,7 @@ async function main() {
   const misplaced = findMisplacedDirectives(eslintResults);
   for (const { filePath, line, ruleId } of misplaced) {
     console.error(
-      `::error::${filePath}:${line} disables "${ruleId}" with eslint-disable, but oxlint runs that rule and ignores eslint-disable. Write it as \`oxlint-disable-next-line ${ruleId.replace("@typescript-eslint/", "typescript/")}\` (see .oxlintrc.json).`
+      `::error::${filePath}:${line} disables "${ruleId}" with eslint-disable, but oxlint runs that rule and ignores eslint-disable. Change that comment's eslint- prefix to oxlint- and name the rule ${ruleId.replace("@typescript-eslint/", "typescript/")} (see .oxlintrc.json).`
     );
   }
 
