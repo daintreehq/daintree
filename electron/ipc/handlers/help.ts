@@ -1173,16 +1173,12 @@ export const helpNamespace = defineIpcNamespace({
       handleForgetKeptConversation,
       { withContext: true }
     ),
-    listKeptPreferences: op(
-      HELP_METHOD_CHANNELS.listKeptPreferences,
-      handleListKeptPreferences,
-      { withContext: true }
-    ),
-    editKeptPreference: op(
-      HELP_METHOD_CHANNELS.editKeptPreference,
-      handleEditKeptPreference,
-      { withContext: true }
-    ),
+    listKeptPreferences: op(HELP_METHOD_CHANNELS.listKeptPreferences, handleListKeptPreferences, {
+      withContext: true,
+    }),
+    editKeptPreference: op(HELP_METHOD_CHANNELS.editKeptPreference, handleEditKeptPreference, {
+      withContext: true,
+    }),
     getKeepRunning: op(HELP_METHOD_CHANNELS.getKeepRunning, handleGetKeepRunning, {
       withContext: true,
     }),

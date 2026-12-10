@@ -130,10 +130,7 @@ export function KeptPreferencesSection() {
               </div>
             </div>
           ) : (
-            <div
-              key={entry.id}
-              className={cn("flex items-start gap-2", settingsRowFrameClass(0))}
-            >
+            <div key={entry.id} className={cn("flex items-start gap-2", settingsRowFrameClass(0))}>
               <p className="min-w-0 flex-1 text-sm whitespace-pre-wrap text-text-primary">
                 {entry.text}
               </p>
@@ -179,7 +176,9 @@ export function KeptPreferencesSection() {
       <ConfirmDialog
         isOpen={pendingDelete !== null}
         onClose={() => setPendingDelete(null)}
-        title={pendingDelete ? `Remove “${shorten(pendingDelete.entry.text)}”?` : "Remove preference?"}
+        title={
+          pendingDelete ? `Remove “${shorten(pendingDelete.entry.text)}”?` : "Remove preference?"
+        }
         description={
           pendingDelete
             ? "No new Assistant session will have it. A session already running keeps what it started with."

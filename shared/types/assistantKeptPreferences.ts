@@ -21,8 +21,7 @@ export interface KeptPreferencesListing {
 }
 
 export type KeptPreferenceEdit =
-  | { kind: "update"; id: string; text: string }
-  | { kind: "delete"; id: string };
+  { kind: "update"; id: string; text: string } | { kind: "delete"; id: string };
 
 export type KeptPreferenceEditResult =
   | { status: "ok"; listing: KeptPreferencesListing }
