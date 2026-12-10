@@ -741,6 +741,14 @@ const HOST_STATE_CLEANUPS: readonly HostStateCleanup[] = [
         (workspaceId) => parseHostScopedKey(workspaceId).hostId === hostId
       ),
   },
+  {
+    name: "usage clears",
+    async run(hostId) {
+      const { getAgentUsageReadouts } =
+        await import("../../services/agentUsage/AgentUsageReadouts.js");
+      getAgentUsageReadouts().forgetHostClears(hostId);
+    },
+  },
   { name: "window titles", run: forgetRemoteWorkspaceTitles },
   { name: "window restores", run: clearPendingRemoteRestoresForHost },
   { name: "window restore retries", run: forgetRemoteRestoresForHost },

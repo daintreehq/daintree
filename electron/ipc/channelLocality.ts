@@ -79,6 +79,7 @@ export const CHANNEL_LOCALITY = {
   // This machine's agents plus every linked host's (#17318): one set per Shell,
   // whichever host a window shows.
   "agent-usage:changed": "shell",
+  "agent-usage:clear-sidebar-reading": "shell",
   "agent-usage:get-tracking": "shell",
   "agent-usage:set-following": "shell",
   "agent-usage:set-tracking": "shell",

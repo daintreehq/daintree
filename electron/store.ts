@@ -318,6 +318,11 @@ export interface StoreSchema {
    * See `electron/services/agentUsage/AgentUsageTracking.ts`.
    */
   agentUsageTrackingEnabled?: boolean;
+  /**
+   * Per machine and agent, the newest observation this device's sidebar
+   * no longer shows (#18425). See `electron/services/agentUsage/AgentUsageTracking.ts`.
+   */
+  agentUsageSidebarClears?: Record<string, Record<string, number>>;
   /** Sounds imported on this device, by id; the WAVs live under `<userData>/sounds/custom/`. */
   customNotificationSounds?: CustomNotificationSound[];
   notificationSettings: {

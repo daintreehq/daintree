@@ -109,6 +109,8 @@ export function createAgentUsageHostsSource(deps: AgentUsageHostsDeps): RemoteAg
             hostId: host.id,
             hostName: displaySafeText(host.name),
             readings: summary.agentUsage.map((reading) => onShellClock(reading, offset)),
+            clockOffset: offset,
+            sampledAt: summary.sampledAt,
           });
         }
       }

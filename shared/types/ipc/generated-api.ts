@@ -81,6 +81,9 @@ export interface GeneratedElectronAPI {
     ): Promise<IpcInvokeMap["agent-toolbar-pins:set"]["result"]>;
   };
   agentUsage: {
+    clearSidebarReading(
+      ...args: IpcInvokeMap["agent-usage:clear-sidebar-reading"]["args"]
+    ): Promise<IpcInvokeMap["agent-usage:clear-sidebar-reading"]["result"]>;
     getTracking(
       ...args: IpcInvokeMap["agent-usage:get-tracking"]["args"]
     ): Promise<IpcInvokeMap["agent-usage:get-tracking"]["result"]>;
