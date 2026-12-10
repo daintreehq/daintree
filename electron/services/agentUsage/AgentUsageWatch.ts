@@ -47,7 +47,8 @@ export interface LiveAgentFolders {
 }
 
 export interface AgentUsageWatchDeps {
-  listLiveAgents(): Promise<LiveAgentFolders | null>;
+  /** `fresh` asks the pty hosts now rather than joining a read up to a second old. */
+  listLiveAgents(fresh?: boolean): Promise<LiveAgentFolders | null>;
   canonicalCodexHome(home: string): Promise<string>;
   /** The key `readClaudeAccounts` groups a folder's readings under. */
   claudeAccountKey(configDir: string): Promise<string>;
@@ -318,12 +319,12 @@ export class AgentUsageWatch {
    * Live agents' folders, Codex homes by canonical key; null when nothing can
    * be seen, or when a pty host didn't answer and some may be unseen.
    */
-  private async readLive(): Promise<{
+  private async readLive(fresh = false): Promise<{
     codexHomes: Map<string, string>;
     claudeDirs: string[];
     antigravity: boolean;
   } | null> {
-    const live = await this.deps.listLiveAgents();
+    const live = await this.deps.listLiveAgents(fresh);
     if (!live?.complete) return null;
     const keys = await Promise.all(
       live.codexHomes.map((home) => this.deps.canonicalCodexHome(home))
@@ -418,7 +419,7 @@ export class AgentUsageWatch {
             async () =>
               generation === this.generation &&
               epoch === this.trackingEpoch &&
-              (await this.readLive().catch(() => null))?.antigravity === true &&
+              (await this.readLive(true).catch(() => null))?.antigravity === true &&
               generation === this.generation
           );
         } finally {
@@ -528,14 +529,16 @@ export function disposeAgentUsageWatch(): void {
 
 function defaultDeps(): AgentUsageWatchDeps {
   return {
-    async listLiveAgents() {
+    async listLiveAgents(fresh) {
       const [{ getPtyClient }, { getSharedTerminalSnapshot }] = await Promise.all([
         import("../../window/serviceRefs.js"),
         import("../sharedTerminalSnapshot.js"),
       ]);
       const pty = getPtyClient();
       if (!pty) return null;
-      const { terminals, degraded } = await getSharedTerminalSnapshot(pty);
+      const { terminals, degraded } = fresh
+        ? await pty.getAllTerminalsWithCompletenessAsync()
+        : await getSharedTerminalSnapshot(pty);
       return liveAgentFolders(terminals, !degraded);
     },
     async canonicalCodexHome(home) {
