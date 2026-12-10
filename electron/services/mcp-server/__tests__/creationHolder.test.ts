@@ -1,7 +1,11 @@
 import { describe, expect, it, vi } from "vitest";
 import { GLOBAL_ASSISTANT_ID } from "../../../../shared/config/globalAssistant.js";
 import { LOCAL_HOST_ID } from "../../../../shared/types/remoteHosts.js";
-import { creationHolderOf, withCreationHolders, type AssistantLaneLookup } from "../creationHolder.js";
+import {
+  creationHolderOf,
+  withCreationHolders,
+  type AssistantLaneLookup,
+} from "../creationHolder.js";
 import {
   helpConversationKey,
   helpOwnershipPrincipal,
@@ -62,7 +66,11 @@ describe("creationHolderOf", () => {
     const live = principalOwnerKey(helpOwnershipPrincipal("h-live"));
     const ended = principalOwnerKey(helpOwnershipPrincipal("h-ended"));
     const relayed = principalOwnerKey(relayOwnershipPrincipal(LOCAL_HOST_ID, "h-live"));
-    expect(creationHolderOf(live, lanes())).toEqual({ kind: "assistant", projectId: "p-2", slot: 4 });
+    expect(creationHolderOf(live, lanes())).toEqual({
+      kind: "assistant",
+      projectId: "p-2",
+      slot: 4,
+    });
     expect(creationHolderOf(relayed, lanes())).toEqual({
       kind: "assistant",
       projectId: "p-2",
@@ -94,7 +102,9 @@ describe("creationHolderOf", () => {
 
 describe("withCreationHolders", () => {
   const holderOf = (id: string) =>
-    id === "t-1" ? ({ kind: "assistant", projectId: "p", slot: 1 } as const) : ({ kind: "none" } as const);
+    id === "t-1"
+      ? ({ kind: "assistant", projectId: "p", slot: 1 } as const)
+      : ({ kind: "none" } as const);
 
   it("adds a holder to each listed row, keeping every other field and the listing's own", () => {
     const listing = { terminals: [{ id: "t-1", title: "a" }, { id: "t-2" }], panelLimit: 3 };
@@ -118,7 +128,11 @@ describe("withCreationHolders", () => {
     const told = withCreationHolders(answer, "terminalId", holderOf) as typeof answer & {
       terminals: Array<Record<string, unknown>>;
     };
-    expect(told.terminals[0]!.creationHeldBy).toEqual({ kind: "assistant", projectId: "p", slot: 1 });
+    expect(told.terminals[0]!.creationHeldBy).toEqual({
+      kind: "assistant",
+      projectId: "p",
+      slot: 1,
+    });
     expect(told.terminals[1]).toEqual(answer.terminals[1]);
   });
 

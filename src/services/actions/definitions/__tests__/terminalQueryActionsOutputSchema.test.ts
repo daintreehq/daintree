@@ -257,7 +257,13 @@ describe("terminal query actions emit a manifest outputSchema (#10676)", () => {
       isFocused: false,
     };
     const held = { restored: { at: 1, disposition: "held", heldReason: "host-ended-uncleanly" } };
-    const panelLimit = { count: 1, softWarningLimit: 1, confirmationLimit: 1, hardLimit: 1, tier: "ok" };
+    const panelLimit = {
+      count: 1,
+      softWarningLimit: 1,
+      confirmationLimit: 1,
+      hardLimit: 1,
+      tier: "ok",
+    };
     const listing = (extra: Record<string, unknown>) =>
       list({ terminals: [{ ...listRow, ...extra }], panelLimit });
     const read = (extra: Record<string, unknown>) =>
@@ -280,7 +286,9 @@ describe("terminal query actions emit a manifest outputSchema (#10676)", () => {
     expect(read({ creationHeldBy: { kind: "session" } })).toBe(false);
     // And main's own check of a status answer carries it through.
     const parsed = TerminalStatusResultSchema.parse({
-      terminals: [{ terminalId: "t1", agentId: null, agentState: null, creationHeldBy: holders[0] }],
+      terminals: [
+        { terminalId: "t1", agentId: null, agentState: null, creationHeldBy: holders[0] },
+      ],
       source: "pty",
       unavailableFields: [],
     });

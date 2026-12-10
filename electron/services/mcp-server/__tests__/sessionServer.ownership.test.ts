@@ -5554,7 +5554,9 @@ describe("session-scoped ownership note for api-key callers (#12987)", () => {
     function lanes(overrides: Partial<AssistantLaneLookup> = {}): AssistantLaneLookup {
       return {
         laneOfConversation: vi.fn(() => null),
-        getSessionLane: vi.fn((id: string) => (id === "h-1" ? { projectId: "p-1", slot: 2 } : null)),
+        getSessionLane: vi.fn((id: string) =>
+          id === "h-1" ? { projectId: "p-1", slot: 2 } : null
+        ),
         ...overrides,
       };
     }
