@@ -1469,6 +1469,7 @@ export const MCP_EXTERNAL_BASE_MANIFEST: readonly ActionManifestEntry[] = [
         },
       },
       required: ["terminalId"],
+      additionalProperties: {},
     },
     keywords: ["trash", "dismiss", "cleanup", "owned"],
     kind: "command",
