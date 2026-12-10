@@ -612,6 +612,11 @@ vi.mock("@/types", () => ({
 // children (XtermAdapter, ConfirmDialog) — its own suite is FigureRail.test.tsx.
 vi.mock("../FigureRail", () => ({ FigureRail: () => null }));
 
+// Selecting the global assistant renders the lazy GlobalAssistantPane, whose graph
+// reaches panelPersistence and this suite's projectClient-less @/clients mock. A
+// slow runner resolves that import before the round-trip case ends and fails it.
+vi.mock("../GlobalAssistantPane", () => ({ GlobalAssistantPane: () => null }));
+
 import { HelpPanel } from "../HelpPanel";
 import { useFocusStore } from "@/store/focusStore";
 import {
