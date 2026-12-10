@@ -126,11 +126,12 @@ describe("KeptPreferencesSection (#18415)", () => {
     });
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
     await waitFor(() =>
-      expect(editKeptPreference).toHaveBeenCalledWith(
-        "project",
-        "p1",
-        expect.objectContaining({ keptAt: 2 })
-      )
+      expect(editKeptPreference).toHaveBeenCalledWith("project", "p1", {
+        kind: "update",
+        id: "p-1",
+        keptAt: 2,
+        text: "Leave the sidebar alone.",
+      })
     );
   });
 

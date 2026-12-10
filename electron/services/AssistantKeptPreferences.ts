@@ -273,6 +273,18 @@ export async function deleteKeptPreference(
 /** A removed project's preferences go with it, so a project added back later starts with none. */
 export async function removeProjectKeptPreferences(projectId: string): Promise<void> {
   const bucket = { scope: "project" as const, projectId };
-  // Never read first: a file too broken to read must still go.
-  await withLock(bucket, () => fs.rm(bucketPath(bucket), { force: true }));
+  const file = bucketPath(bucket);
+  // Never read first: a file too broken to read must still go. But only from
+  // the store's own folder: one linked elsewhere is never deleted through.
+  await withLock(bucket, async () => {
+    const [root, dir] = await Promise.all([
+      fs.realpath(storeRoot()).catch(() => null),
+      fs.realpath(path.dirname(file)).catch(() => null),
+    ]);
+    if (root === null || dir === null) return;
+    if (dir !== path.join(root, "projects")) {
+      throw new Error("The kept preferences folder links outside the store");
+    }
+    await fs.rm(file, { force: true });
+  });
 }

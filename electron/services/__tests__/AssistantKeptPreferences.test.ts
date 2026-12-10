@@ -158,6 +158,20 @@ describe("AssistantKeptPreferences (#18415)", () => {
     expect(await readKeptPreferences(project)).toEqual([]);
   });
 
+  it("never deletes through a projects folder linked out of the store", async () => {
+    const outside = await fs.mkdtemp(path.join(os.tmpdir(), "kept-outside-dir-"));
+    const victim = path.join(outside, `${project.projectId}.json`);
+    await fs.writeFile(victim, "keep me");
+    try {
+      await fs.rm(path.join(root, "projects"), { recursive: true, force: true });
+      await fs.symlink(outside, path.join(root, "projects"));
+      await expect(removeProjectKeptPreferences(project.projectId)).rejects.toThrow(/outside/);
+      expect(await fs.readFile(victim, "utf8")).toBe("keep me");
+    } finally {
+      await fs.rm(outside, { recursive: true, force: true });
+    }
+  });
+
   it("refuses a bucket file that links out of the store", async () => {
     const outside = path.join(os.tmpdir(), `kept-outside-${process.pid}.json`);
     await fs.writeFile(outside, JSON.stringify({ version: 1, entries: [] }));
