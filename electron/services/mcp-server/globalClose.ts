@@ -151,9 +151,9 @@ function agentName(target: GlobalCloseTarget): string {
 // discarded by a close too: only its view knows which those are.
 const TRASH_LINE =
   "A closed panel goes to the trash, where it stays briefly recoverable, unless it was launched to be discarded when its agent exits.";
-// A held pane in a project no window has open lives only in its saved layout,
-// which has no trash to put it in.
-const HELD_TRASH_LINE = `${TRASH_LINE} A held one whose project has no window open is removed from its saved layout instead.`;
+// A held pane's close may land on its saved layout rather than a window
+// (#18406), which has no trash to put it in.
+const HELD_TRASH_LINE = `${TRASH_LINE} A held one may instead be removed from its project's saved layout outright, leaving nothing to recover.`;
 
 function trashLine(targets: readonly GlobalCloseTarget[]): string {
   return targets.some((target) => target.kind === "held") ? HELD_TRASH_LINE : TRASH_LINE;

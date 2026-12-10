@@ -1059,7 +1059,7 @@ describe("terminal.closeOwned as a held pane's close with no frontend (#18406)",
     );
     const queued = store.enqueueProjectStateUpdate.getMockImplementation()!;
     store.enqueueProjectStateUpdate.mockImplementationOnce(async (projectId, updater) => {
-      pty.unplaced.set("h-1", 2);
+      pty.unplaced.set("h-1", 1);
       return queued(projectId, updater);
     });
 
@@ -1072,20 +1072,30 @@ describe("terminal.closeOwned as a held pane's close with no frontend (#18406)",
     expect(store.read()?.terminals.map((t) => t.id)).toEqual(["h-1"]);
   });
 
-  it("forgets nothing when another saved row under the id isn't the held pane", async () => {
-    const other = heldSnapshot({ restoreRecovery: undefined, restoreProvenance: undefined });
-    const { deps, store } = makeDeps(
-      { getPtyReader: () => makePty() },
-      { state: savedState([heldSnapshot(), other]) }
-    );
+  it.each([
+    [
+      "isn't the held pane",
+      heldSnapshot({ restoreRecovery: undefined, restoreProvenance: undefined }),
+    ],
+    ["is held the same way, in another folder", heldSnapshot({ cwd: "/repo-wt/other" })],
+  ])("forgets nothing when another saved row under the id %s", async (_what, other) => {
+    for (const rows of [
+      [heldSnapshot(), other],
+      [other, heldSnapshot()],
+    ]) {
+      const { deps, store } = makeDeps(
+        { getPtyReader: () => makePty() },
+        { state: savedState(rows) }
+      );
 
-    const result = await executeViewlessAction(
-      request("terminal.closeOwned", { terminalId: "h-1", held: HOLD }),
-      deps
-    );
+      const result = await executeViewlessAction(
+        request("terminal.closeOwned", { terminalId: "h-1", held: HOLD }),
+        deps
+      );
 
-    expect(result).toEqual({ ok: true, result: { closedIds: [] } });
-    expect(store.read()?.terminals).toHaveLength(2);
+      expect(result).toEqual({ ok: true, result: { closedIds: [] } });
+      expect(store.read()?.terminals).toHaveLength(2);
+    }
   });
 
   it("runs nothing without the hold main checked, or with no pty-host to ask", async () => {

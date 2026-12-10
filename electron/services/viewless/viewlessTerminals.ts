@@ -597,18 +597,14 @@ export async function runTerminalCloseHeld(
       ) {
         return false;
       }
-      // The write forgets every row under the id, so every one must be the held pane.
+      // The write forgets every row under the id, and the person was shown one.
       const snapshots = existing?.terminals?.filter((terminal) => terminal.id === terminalId) ?? [];
+      const snapshot = snapshots.length === 1 ? snapshots[0] : undefined;
       closed =
-        snapshots.length > 0 &&
-        snapshots.every(
-          (snapshot) =>
-            snapshot.location !== "trash" &&
-            panelKindHasPty(
-              (snapshot.kind ?? "terminal") as Parameters<typeof panelKindHasPty>[0]
-            ) &&
-            isHeldAsGuarded(snapshot, held)
-        );
+        snapshot !== undefined &&
+        snapshot.location !== "trash" &&
+        panelKindHasPty((snapshot.kind ?? "terminal") as Parameters<typeof panelKindHasPty>[0]) &&
+        isHeldAsGuarded(snapshot, held);
       return closed;
     });
   } catch (err) {

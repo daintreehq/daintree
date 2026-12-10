@@ -241,10 +241,12 @@ describe("the global close's question about a held pane (#18406)", () => {
     expect(question.lines.join("\n")).toContain("no process behind it");
   });
 
-  it("says a held pane with no window open leaves its saved layout, not for the trash", () => {
+  it("says a held pane may leave its saved layout outright, past the trash", () => {
     const heldLast = globalCloseQuestion("t-1", HELD).lines.at(-1)!;
     const liveLast = globalCloseQuestion("t-1", TARGET).lines.at(-1)!;
-    expect(heldLast).toMatch(/removed from its saved layout instead\.$/);
+    expect(heldLast).toMatch(
+      /^A closed panel goes to the trash, .*removed from its project's saved layout outright, leaving nothing to recover\.$/
+    );
     expect(liveLast).not.toContain("saved layout");
     const mixed = globalCloseBatchQuestion(
       [
