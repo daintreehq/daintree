@@ -5663,18 +5663,45 @@ describe("session-scoped ownership note for api-key callers (#12987)", () => {
     });
 
     it("names another machine's assistant without naming it", async () => {
-      const { server } = session("s-relay", {
-        principal: relayOwnershipPrincipal("host-b", "h-9"),
+      const { store, server } = session("s-help", {
+        ...HELP,
         overrides: { assistantLanes: lanes() },
       });
-      await callTool(server, { name: "agent.launch", arguments: { agentId: "claude" } });
+      const remote = relayOwnershipPrincipal("host-b", "h-9");
+      store.resourceOwnership.bindPrincipal("s-remote", remote);
+      store.resourceOwnership.record(
+        store.resourceOwnership.ownerOf("s-remote"),
+        [{ kind: "terminal", id: "t-users" }],
+        "p-1"
+      );
 
-      const listed = await callTool(server, { name: "terminal.list", arguments: { owned: true } });
+      const listed = await callTool(server, { name: "terminal.list", arguments: {} });
 
       expect(listed.structuredContent).toEqual({
-        terminals: [{ id: "t-claude", creationHeldBy: { kind: "remote" } }],
+        terminals: [
+          { id: "t-claude", creationHeldBy: { kind: "none" } },
+          { id: "t-users", creationHeldBy: { kind: "remote" } },
+        ],
       });
       expect(JSON.stringify(listed)).not.toContain("host-b");
+    });
+
+    it.each([
+      ["this machine's own host.call", "local", { local: true } as const, true],
+      ["another machine's global Assistant", "host-b", { global: true } as const, true],
+      ["another machine's project Assistant", "host-b", {}, false],
+    ] as const)("given to a relayed caller from %s: %s", async (_label, sender, kind, given) => {
+      const { server } = session("s-relay", {
+        principal: relayOwnershipPrincipal(sender, "h-9"),
+        overrides: {
+          assistantLanes: lanes(),
+          relay: { shellName: "Shell", refuseWrite: () => null, ...kind },
+        },
+      });
+
+      const listed = await callTool(server, { name: "terminal.list", arguments: {} });
+
+      expect(JSON.stringify(listed.structuredContent).includes("creationHeldBy")).toBe(given);
     });
 
     it("adds it to an Assistant's status read, leaving a terminal that wasn't found as it was", async () => {

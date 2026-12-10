@@ -315,6 +315,8 @@ export interface SessionServerDepsSource {
   terminalNotify?: import("./terminalNotify.js").TerminalNotifyHandlers;
   /** Who hears a worker unasked, for a status read (#18343). */
   signalReceiverOf?: import("./sessionServer.js").SessionServerDeps["signalReceiverOf"];
+  /** This machine's Assistant lanes, for whose conversation holds each pane (#18407). */
+  assistantLanes?: import("./sessionServer.js").SessionServerDeps["assistantLanes"];
   /** Prompts held for busy workers (#16187). */
   workerSteerQueue?: import("./sessionServer.js").SessionServerDeps["workerSteerQueue"];
   replyWaiter?: Pick<import("./replyWaiter.js").ReplyWaiterService, "wait">;
@@ -1321,6 +1323,7 @@ export function createSessionServerDeps(
     ...(deps.replyWaiter !== undefined ? { replyWaiter: deps.replyWaiter } : {}),
     ...(deps.terminalNotify !== undefined ? { terminalNotify: deps.terminalNotify } : {}),
     ...(deps.signalReceiverOf !== undefined ? { signalReceiverOf: deps.signalReceiverOf } : {}),
+    ...(deps.assistantLanes !== undefined ? { assistantLanes: deps.assistantLanes } : {}),
     // Only a relayed session or an agent pane holds any: a global Assistant's
     // for a worker (#16187), any assistant's for another assistant (#16620),
     // or either's for its own worker (#18172). Each answers to a principal

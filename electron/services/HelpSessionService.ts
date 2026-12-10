@@ -1803,9 +1803,9 @@ export class HelpSessionService {
 
   /**
    * The lane whose conversation `conversationOwnershipId` is (#18407): the one
-   * a live session runs or its lane's pointer names, else a lane's previous
-   * one, which it holds only until the lane leaves it behind. Null when no
-   * lane keeps it.
+   * a live session runs or its lane's pointer can resume, else a lane's
+   * previous one it can pick back, which it holds only until the lane leaves
+   * it behind. Null when no lane keeps it where it could run again.
    */
   laneOfConversation(
     conversationOwnershipId: string
@@ -1820,7 +1820,9 @@ export class HelpSessionService {
     const current = pointed != null ? laneOfSlotKey(pointed) : null;
     if (current !== null) return { ...current, previous: false };
     for (const [slotKey, previous] of this.previousConversationBySlotKey) {
+      // With no resume id the lane can never pick it back (`laneConversationFor`).
       if (previous.conversationOwnershipId !== conversationOwnershipId) continue;
+      if (previous.agentSessionId === "") continue;
       const lane = laneOfSlotKey(slotKey);
       if (lane !== null) return { ...lane, previous: true };
     }

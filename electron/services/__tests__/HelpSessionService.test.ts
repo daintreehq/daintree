@@ -4800,6 +4800,30 @@ describe("HelpSessionService", () => {
           expect(service.laneOfConversation(id2)).toBeNull();
         });
 
+        it("keeps no conversation in a lane that could never resume it (#18407)", async () => {
+          Object.assign(hibernationStore, {
+            slotKeyOfConversation: (id: string) =>
+              [...backing].find(
+                ([, entry]) =>
+                  (entry as { conversationOwnershipId?: string }).conversationOwnershipId === id &&
+                  entry.agentSessionId !== ""
+              )?.[0] ?? null,
+          });
+          const idless = await launchLane("term-1");
+          const id = ownershipOfLane()!;
+          // Running, the live session holds it whatever its pointer says.
+          expect(service.laneOfConversation(id)).toEqual({
+            projectId: "proj-1",
+            slot: 0,
+            previous: false,
+          });
+
+          await service.revokeSession(idless.sessionId);
+          await launchLane("term-2", "conv-2");
+
+          expect(service.laneOfConversation(id)).toBeNull();
+        });
+
         it("forgets every conversation the lane kept when it is cleared", async () => {
           const first = await launchLane("term-1", "conv-1");
           const id1 = ownershipOfLane();

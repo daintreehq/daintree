@@ -1349,14 +1349,21 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
     // each worker unasked (#18343), and, for an Assistant's listing or status
     // read, whose Assistant conversation holds each pane's creation record
     // (#18407): only main holds any of these, so main adds them to whatever
-    // answers the rest. Only an Assistant is told whose records are whose, so
-    // the global Assistant can route a close to the lane that can make it; an
-    // api-key client or a pane's agent reads what it always did (#12980).
+    // answers the rest. Only this machine's Assistants and a global one are
+    // told whose records are whose, so the global Assistant can route a close
+    // to the lane that can make it; an api-key client, a pane's agent and
+    // another machine's project Assistant read what they always did (#12980),
+    // and pay no reply bytes for it.
     const statusRead = actionId === TERMINAL_GET_STATUS_TOOL;
     const listRead = actionId === TERMINAL_LIST_TOOL;
     const queuedSendToken = statusRead ? readStringArg(args, "queuedSendToken") : undefined;
+    const callerAssistant = assistantPrincipalOf(ownershipOwner);
     const namesCreationHolders =
-      (statusRead || listRead) && assistantPrincipalOf(ownershipOwner) !== null;
+      (statusRead || listRead) &&
+      callerAssistant !== null &&
+      (callerAssistant.kind === "help" ||
+        deps.relay?.local === true ||
+        deps.relay?.global === true);
     const holderOf = (workspaceId: string | undefined) => (terminalId: string) =>
       creationHolderOf(
         sessionStore.resourceOwnership.creatorOf("terminal", terminalId) ??
