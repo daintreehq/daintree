@@ -220,6 +220,8 @@ export function RestoreRecoveryGate({
   );
   // The panes the confirmation names, fixed when it opens.
   const [pendingCloseIds, setPendingCloseIds] = useState<string[] | null>(null);
+  // Kept past the close so the title holds through the dialog's exit.
+  const [confirmedCloseCount, setConfirmedCloseCount] = useState(0);
   const [isLaunching, setIsLaunching] = useState(false);
   const [outcome, setOutcome] = useState<RestoreRecoveryLaunchResult | null>(null);
   const bulkOutcome = useSyncExternalStore(subscribeBulkResumeOutcomes, () =>
@@ -363,7 +365,9 @@ export function RestoreRecoveryGate({
                 // resume the pane being closed.
                 if (attemptKey !== undefined) autoResumeAttempts.add(attemptKey);
                 const { panelsById, panelIds } = usePanelStore.getState();
-                setPendingCloseIds(closableHeldIds(panelsById, panelIds));
+                const ids = closableHeldIds(panelsById, panelIds);
+                setConfirmedCloseCount(ids.length);
+                setPendingCloseIds(ids);
               }}
             >
               <Trash2 aria-hidden="true" />
@@ -442,8 +446,8 @@ export function RestoreRecoveryGate({
       <ConfirmDialog
         isOpen={pendingCloseIds !== null}
         onClose={() => setPendingCloseIds(null)}
-        title={`Close ${pluralize(pendingCloseIds?.length ?? 0, "held panel")}?`}
-        description={`None of them has started, so no agent stops. They stay in Recently closed for ${TRASH_TTL_SECONDS}\u00a0seconds, then close for good.`}
+        title={`Close ${pluralize(confirmedCloseCount, "held panel")}?`}
+        description={`None of them has started here. They stay in Recently closed for ${TRASH_TTL_SECONDS}\u00a0seconds, then close for good.`}
         confirmLabel="Close panels"
         variant="destructive"
         onConfirm={() => {
