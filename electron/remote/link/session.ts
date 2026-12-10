@@ -106,6 +106,8 @@ export interface LinkCloseInfo {
   reason: string;
   /** Who ended it: us, the peer (GOODBYE), or the byte stream itself. */
   by: "local" | "remote" | "transport";
+  /** The GOODBYE's number for the host Disconnect it reports, sent or heard. */
+  disconnectEpoch?: number;
 }
 
 export interface RequestOptions {
@@ -169,6 +171,14 @@ const MAX_REMEMBERED_PINGS = 16;
 // Messages that follow WELCOME before the client has attached its handlers
 // are only the rest of the read that carried it; a peer filling this is broken.
 const MAX_HELD_MESSAGES = 4096;
+
+/** `value` with the GOODBYE's Disconnect number, when there is one: an absent number stays absent. */
+function withEpoch<T extends object>(
+  value: T,
+  disconnectEpoch: number | undefined
+): T & { disconnectEpoch?: number } {
+  return disconnectEpoch === undefined ? value : { ...value, disconnectEpoch };
+}
 
 /**
  * The scheduler flow a message takes turns in: each terminal's output is its
@@ -707,8 +717,8 @@ export class LinkSession {
   }
 
   /** Orderly shutdown: queued control frames and a GOODBYE go out, then the stream ends. */
-  close(reason: string): void {
-    this.shutdown({ reason, by: "local" }, true);
+  close(reason: string, goodbye: { disconnectEpoch?: number } = {}): void {
+    this.shutdown(withEpoch({ reason, by: "local" }, goodbye.disconnectEpoch), true);
   }
 
   /**
@@ -935,7 +945,10 @@ export class LinkSession {
       return;
     }
     if (message.kind === ControlKind.GOODBYE) {
-      this.shutdown({ reason: message.body.reason, by: "remote" }, false);
+      this.shutdown(
+        withEpoch({ reason: message.body.reason, by: "remote" }, message.body.disconnectEpoch),
+        false
+      );
       return;
     }
     const listener = this.handshakeListener;
@@ -965,7 +978,13 @@ export class LinkSession {
             return;
           }
           case ControlKind.GOODBYE:
-            this.shutdown({ reason: message.body.reason, by: "remote" }, false);
+            this.shutdown(
+              withEpoch(
+                { reason: message.body.reason, by: "remote" },
+                message.body.disconnectEpoch
+              ),
+              false
+            );
             return;
           case ControlKind.HELLO:
           case ControlKind.WELCOME:
@@ -1107,7 +1126,7 @@ export class LinkSession {
         messageToFrame({
           lane: Lane.CONTROL,
           kind: ControlKind.GOODBYE,
-          body: { reason: info.reason.slice(0, 1024) },
+          body: withEpoch({ reason: info.reason.slice(0, 1024) }, info.disconnectEpoch),
         })
       );
     }
