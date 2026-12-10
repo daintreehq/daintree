@@ -12,6 +12,8 @@ import {
 } from "@/utils/agentLaunchCommand";
 import { logError } from "@/utils/logger";
 import { reconcileMovedPanel } from "@/services/terminal/crossWorktreeMove";
+import { isOptimisticallyClosing } from "@/services/terminal/optimisticPanelCloseIds";
+import { prepareUserClose } from "@/services/terminal/panelCloseHistory";
 
 export type RestoreRecoveryChoice = { kind: "resume"; sessionId: string } | { kind: "fresh" };
 
@@ -334,4 +336,46 @@ async function resumeEachHeldForHostEnd(): Promise<RestoreRecoveryLaunchResult[]
     results.push(result);
   }
   return results;
+}
+
+function isClosableHeldPane(panel: PanelInstance | undefined): panel is PtyPanelData {
+  return (
+    panel !== undefined &&
+    isPtyPanel(panel) &&
+    panel.restoreRecovery !== undefined &&
+    panel.hasPty !== true &&
+    (panel.location === "grid" || panel.location === "dock" || panel.location === "background") &&
+    !launchingPanelIds.has(panel.id) &&
+    !isOptimisticallyClosing(panel.id)
+  );
+}
+
+/**
+ * Every pane in the view held for any reason with no process behind it, in
+ * the view's own order (#18408). Wider than {@link heldForHostEndIds}: a pane
+ * with no conversation, or one still waiting for a destination, can't be
+ * resumed in bulk but is the likeliest to need closing.
+ */
+export function closableHeldIds(
+  panelsById: Record<string, PanelInstance>,
+  panelIds: readonly string[]
+): string[] {
+  return panelIds.filter((id) => isClosableHeldPane(panelsById[id]));
+}
+
+/**
+ * Close the panes one confirmation named, to the trash, as one step Cmd+Z
+ * takes back. Each is read again first, so a pane resumed, closed or launching
+ * since the confirmation is left alone. Synchronous on purpose: no other close
+ * or launch can land between the check and the trash. Held panes carry no
+ * close guard, so the optimistic coordinator would have nothing to wait on.
+ * Focus falls back as it does for every other synchronous trash.
+ */
+export function closeHeldPanes(ids: readonly string[]): void {
+  const state = usePanelStore.getState();
+  const toClose = ids.filter((id) => isClosableHeldPane(state.panelsById[id]));
+  if (toClose.length === 0) return;
+  prepareUserClose(toClose)(() => {
+    for (const id of toClose) state.trashPanel(id);
+  });
 }
