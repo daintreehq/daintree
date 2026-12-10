@@ -18,7 +18,7 @@ import {
   ContextMenuItem,
   ContextMenuTrigger,
 } from "@/components/ui/context-menu";
-import { ROW_MENU_TARGET_CLASS } from "@/components/ui/paletteRowStyles";
+import { useOverlayFocusRestore } from "@/components/ui/overlay-focus-restore";
 import { TruncatedTooltip } from "@/components/ui/TruncatedTooltip";
 import { getAgentConfig } from "@/config/agents";
 import { useAgentUsageReadouts } from "@/hooks/useAgentUsageReadouts";
@@ -45,8 +45,24 @@ const ROW_CLASS = cn(
   "flex min-h-7 w-full min-w-0 items-center gap-2 py-1 pl-4 pr-3 text-left",
   "transition-colors hover:bg-overlay-soft",
   "focus-visible:bg-overlay-medium focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent-primary focus-visible:-outline-offset-2",
-  ROW_MENU_TARGET_CLASS
+  // ROW_MENU_TARGET_CLASS's look, on an attribute of its own: the row's tooltip
+  // sets `data-state` on the same button, and its value wins over the menu's.
+  "data-[menu-open]:outline data-[menu-open]:outline-1 data-[menu-open]:-outline-offset-1",
+  "data-[menu-open]:outline-border-strong data-[menu-open]:text-text-primary"
 );
+
+const FOCUSABLE =
+  'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
+
+/** The first control at or after `from` among its later siblings. */
+function firstFocusableFrom(from: Element | null): HTMLElement | null {
+  for (let element = from; element !== null; element = element.nextElementSibling) {
+    if (element instanceof HTMLElement && element.matches(FOCUSABLE)) return element;
+    const inner = element.querySelector<HTMLElement>(FOCUSABLE);
+    if (inner) return inner;
+  }
+  return null;
+}
 
 // The hosts group's header, so the two disclosures in the footer read as one family.
 const HEADER_CLASS = cn(
@@ -204,30 +220,51 @@ function AgentUsageRow({
   const AgentIcon = getAgentConfig(agentId)?.icon ?? Gauge;
   const label = [line.text, ...line.detail, OPEN_QUOTA].filter(Boolean).join(". ");
   const rowRef = useRef<HTMLButtonElement>(null);
+  const [menuOpen, setMenuOpen] = useState(false);
+  // Set by a Clear pick: the row goes once main answers, perhaps with focus
+  // still in its closing menu, which goes with it.
+  const clearedRef = useRef<{ ringed: boolean } | null>(null);
   // Antigravity's groups are rows of one read, so a clear takes them all, and says so.
   const clearLabel =
     agentId === "antigravity" ? `Clear all ${agentName} readings` : "Clear reading";
 
-  // A cleared row goes with focus on it: the header keeps the keyboard in the section.
+  // A row that goes with focus on it, or in its menu, hands it to the header,
+  // or past the section when the last row takes the header with it.
   useLayoutEffect(() => {
     const row = rowRef.current;
     // The header lives as long as the section, which outlives each of its rows.
     const header = headerRef.current;
     return () => {
-      if (row === null || row !== document.activeElement) return;
-      // Ringed only if the row was: a pointer pick hands the header no ring it never asked for.
-      let ringed = true;
-      try {
-        ringed = row.matches(":focus-visible");
-      } catch {
-        // An engine without the selector rings it, as a keyboard user needs.
+      if (row === null) return;
+      const active = document.activeElement;
+      const cleared = clearedRef.current;
+      const onRow = active === row;
+      const inMenu =
+        cleared !== null &&
+        (active === null || active === document.body || active.closest('[role="menu"]') !== null);
+      if (!onRow && !inMenu) return;
+      // Ringed only if the row or the pick was keyboard: a pointer gets no ring it never asked for.
+      let ringed = cleared?.ringed ?? true;
+      if (onRow) {
+        try {
+          ringed = row.matches(":focus-visible");
+        } catch {
+          // An engine without the selector rings it, as a keyboard user needs.
+        }
       }
-      header?.focus({ preventScroll: true, focusVisible: ringed });
+      const after = row.closest("[data-sidebar-agent-usage]")?.nextElementSibling ?? null;
+      // Once the commit is done: only then is it known whether the header stayed.
+      queueMicrotask(() => {
+        const now = document.activeElement;
+        if (now !== null && now !== document.body && now.isConnected) return;
+        const target = header?.isConnected ? header : firstFocusableFrom(after);
+        target?.focus({ preventScroll: true, focusVisible: ringed });
+      });
     };
   }, [headerRef]);
 
   return (
-    <ContextMenu>
+    <ContextMenu onOpenChange={setMenuOpen}>
       {/* Forced on: the detail carries the login, machine and age the row leaves
           out, which a keyboard user needs as much as a pointer does. */}
       <TruncatedTooltip
@@ -252,6 +289,7 @@ function AgentUsageRow({
             // Stands the global Shift+F10 / Menu-key handler down, which would
             // open the focused panel's menu instead of this row's.
             data-row-menu=""
+            data-menu-open={menuOpen ? "" : undefined}
             aria-label={label}
             className={ROW_CLASS}
             onClick={() => openAccountQuota(agentId)}
@@ -298,21 +336,55 @@ function AgentUsageRow({
         </ContextMenuTrigger>
       </TruncatedTooltip>
       <ContextMenuContent>
-        <ContextMenuItem onSelect={() => openAccountQuota(agentId)}>
-          <Gauge className={MENU_ICON_CLASS} aria-hidden="true" />
-          {OPEN_QUOTA}
-        </ContextMenuItem>
-        <ContextMenuItem
-          onSelect={() =>
+        <AgentUsageRowMenuItems
+          agentId={agentId}
+          clearLabel={clearLabel}
+          onClear={(ringed) => {
+            clearedRef.current = { ringed };
             void window.electron?.agentUsage
               ?.clearSidebarReading({ hostId, agentId })
-              .catch(() => {})
-          }
-        >
-          <Eraser className={MENU_ICON_CLASS} aria-hidden="true" />
-          {clearLabel}
-        </ContextMenuItem>
+              .catch(() => {});
+          }}
+        />
       </ContextMenuContent>
     </ContextMenu>
+  );
+}
+
+/** Inside the menu, so a pick can tell the menu's close where focus is going. */
+function AgentUsageRowMenuItems({
+  agentId,
+  clearLabel,
+  onClear,
+}: {
+  agentId: string;
+  clearLabel: string;
+  onClear: (ringed: boolean) => void;
+}) {
+  const focusRestore = useOverlayFocusRestore();
+  // Mounted per opening, so a press from an earlier one never counts.
+  const pressedRef = useRef(false);
+  return (
+    <>
+      <ContextMenuItem
+        onSelect={() => {
+          // Settings takes focus: the closing menu mustn't pull it back to the row.
+          focusRestore?.expectHandoff();
+          openAccountQuota(agentId);
+        }}
+      >
+        <Gauge className={MENU_ICON_CLASS} aria-hidden="true" />
+        {OPEN_QUOTA}
+      </ContextMenuItem>
+      <ContextMenuItem
+        onPointerDown={() => {
+          pressedRef.current = true;
+        }}
+        onSelect={() => onClear(!pressedRef.current)}
+      >
+        <Eraser className={MENU_ICON_CLASS} aria-hidden="true" />
+        {clearLabel}
+      </ContextMenuItem>
+    </>
   );
 }

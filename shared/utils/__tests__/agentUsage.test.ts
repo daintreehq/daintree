@@ -305,6 +305,8 @@ describe("agentUsageWithSuccessors", () => {
     expect(sent).toContain(readings.at(-2));
     expect(sent).toEqual(expect.arrayContaining(readings.slice(0, MAX_AGENT_USAGE_SHORTLIST - 2)));
     expect(sent).not.toContain(readings[MAX_AGENT_USAGE_SHORTLIST - 2]);
+    // In the order given.
+    expect(sent).toEqual(readings.filter((reading) => sent.includes(reading)));
   });
 
   it("sends a winner alone when nothing it outranks is shown longer", () => {

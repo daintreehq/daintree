@@ -214,7 +214,8 @@ describe("AgentUsageReadouts sidebar clears (#18425)", () => {
     h.readouts.follow(1);
     h.w.set([at(T - 60_000)]);
     h.readouts.clearSidebarReading("local", "codex");
-    h.w.set([at(T - 120_000, 50)]);
+    h.w.set([at(T - 120_000, 50), at(T, 60)]);
+    // At the cutoff itself counts as seen.
     expect(h.sidebar()).toEqual([]);
     h.w.set([at(T + 1, 50)]);
     expect(h.sidebar()).toEqual([{ hostId: "local", hostName: null, reading: at(T + 1, 50) }]);

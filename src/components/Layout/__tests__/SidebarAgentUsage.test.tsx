@@ -745,6 +745,9 @@ describe("SidebarAgentUsage", () => {
       const reached = claude({ statement: "reached" });
       installBridge([healthy, reached]);
       const { container } = await renderUsage();
+      fireEvent.click(header(container));
+      expect(header(container).hasAttribute("data-attention")).toBe(true);
+      fireEvent.click(header(container));
       const claudeRow = rows(container)[1]!;
       act(() => claudeRow.focus());
       await act(async () => {
@@ -768,6 +771,52 @@ describe("SidebarAgentUsage", () => {
       expect(document.activeElement).toBe(header(container));
       fireEvent.click(header(container));
       expect(header(container).hasAttribute("data-attention")).toBe(false);
+    });
+
+    it("hands focus past the section when the last row goes as its menu closes", async () => {
+      const reached = claude({ statement: "reached" });
+      installBridge([reached]);
+      const { container } = render(
+        <TooltipProvider>
+          <SidebarAgentUsage />
+          <button type="button" data-next="">
+            Next
+          </button>
+        </TooltipProvider>
+      );
+      await act(async () => {});
+      const row = rows(container)[0]!;
+      act(() => row.focus());
+      await act(async () => {
+        fireEvent.keyDown(row, { key: "ContextMenu" });
+      });
+      await flush();
+      const item = screen.getByRole("menuitem", { name: "Clear reading" });
+      act(() => item.focus());
+      // Main answers before the menu has handed focus back: the row and its menu go together.
+      await act(async () => {
+        fireEvent.keyDown(item, { key: "Enter" });
+        pushed?.({ readouts: [reached], sidebarReadouts: [], revision: 2 });
+      });
+      await flush();
+      expect(container.querySelector("[data-sidebar-agent-usage]")).toBeNull();
+      expect(document.activeElement).toBe(container.querySelector("[data-next]"));
+    });
+
+    it("marks its row while the menu is open, whatever the row's tooltip says", async () => {
+      installBridge([codex(30)]);
+      const { container } = await renderUsage();
+      const row = rows(container)[0]!;
+      await act(async () => {
+        fireEvent.contextMenu(row, { clientX: 10, clientY: 10 });
+      });
+      await flush();
+      expect(row.hasAttribute("data-menu-open")).toBe(true);
+      await act(async () => {
+        fireEvent.keyDown(screen.getByRole("menu"), { key: "Escape" });
+      });
+      await flush();
+      expect(row.hasAttribute("data-menu-open")).toBe(false);
     });
 
     it("never lets an older reading take the cleared row, and shows a newer one", async () => {

@@ -267,12 +267,13 @@ describe("Antigravity quota (#18414)", () => {
       await new Promise((resolve) => setTimeout(resolve, 0));
     });
     expect(clearSidebarReading).toHaveBeenCalledWith({ hostId: "local", agentId: "antigravity" });
-    const metersBefore = meters();
-    seed = { readouts: [antigravity(OK)], sidebarReadouts: [], revision: 2 };
+    // Main's answer, with a figure Settings hasn't shown yet: it reads every reading, the sidebar its own.
+    const later = structuredClone(OK);
+    if (later.status === "ok") later.groups[0]!.windows[0]!.usedPercent = 91;
+    seed = { readouts: [antigravity(later)], sidebarReadouts: [], revision: 2 };
     await act(async () => push?.(seed));
     expect(container.querySelector("[data-sidebar-agent-usage]")).toBeNull();
-    expect(meters()).toEqual(metersBefore);
-    expect(metersBefore.length).toBeGreaterThan(0);
+    expect(meters().map(([, value]) => value)).toContain("91");
   });
 
   it("says in the sidebar that the quota couldn't be read, and drops a window once it resets", async () => {
