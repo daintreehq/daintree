@@ -186,7 +186,7 @@ function assertFits(entries: KeptPreference[]): void {
 }
 
 /** Keeps one preference; the same text kept again is the entry already there. */
-export function keepPreference(
+export async function keepPreference(
   bucket: KeptPreferenceBucket,
   rawText: unknown,
   now: number = Date.now()
@@ -203,7 +203,7 @@ export function keepPreference(
 }
 
 /** Replaces one preference's text, as the person edited it. */
-export function updateKeptPreference(
+export async function updateKeptPreference(
   bucket: KeptPreferenceBucket,
   id: string,
   rawText: unknown,
@@ -223,7 +223,7 @@ export function updateKeptPreference(
 }
 
 /** Removes one preference for good. */
-export function deleteKeptPreference(
+export async function deleteKeptPreference(
   bucket: KeptPreferenceBucket,
   id: string
 ): Promise<KeptPreference[]> {

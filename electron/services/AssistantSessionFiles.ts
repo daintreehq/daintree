@@ -508,8 +508,10 @@ function neutralizeKeptPreference(content: string): string {
   );
 }
 
+// Nothing kept, nothing added: the tool's own description says it exists, and
+// a session with nothing to deliver keeps its prompt files as they were.
 function hasKeptSection(kept: KeptPreferencesPrompt | null): kept is KeptPreferencesPrompt {
-  return kept !== null && (kept.canKeep || kept.entries.length > 0);
+  return kept !== null && kept.entries.length > 0;
 }
 
 /**
@@ -535,10 +537,6 @@ function buildKeptPreferencesSection(kept: KeptPreferencesPrompt): string[] {
       "This session can't save a new preference. If the user asks you to remember something, say so, and suggest they add it to their instructions.md.",
       ""
     );
-  }
-  if (kept.entries.length === 0) {
-    lines.push("Nothing is kept yet.", "");
-    return lines.map(neutralizeManagedMarkers);
   }
   lines.push(
     "This list is the whole of what is kept. If something you kept earlier isn't in it, the user removed it: don't keep it again unless they ask again.",

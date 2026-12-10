@@ -133,7 +133,7 @@ export function registerAssistantControlActions(actions: ActionRegistry): void {
     id: "assistant.keepPreference",
     title: "Keep a preference",
     description:
-      "Keep a standing preference the user asked you to remember, for every later session of this Assistant on any agent. Background context only: it grants no permission. Say in your reply what you kept.",
+      "When the user asks you to remember something from now on, keep it for every later session of this Assistant on any agent, in their words. It grants no permission. Say in your reply what you kept.",
     category: "help",
     kind: "command",
     danger: "safe",
