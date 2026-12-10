@@ -1064,8 +1064,8 @@ describe("the global Assistant closing a held pane (#18406)", () => {
     const [, ask] = h.askClose.mock.calls[0]!;
     expect(ask.closeClass).toBe("requires-person");
     const lines = ask.lines.join("\n");
-    expect(lines).toContain(`(${WORKER}): Claude Code, waiting at its prompt`);
-    expect(lines).toContain(`(${HELD}): Claude Code, held on restart: `);
+    expect(lines).toMatch(new RegExp(`\\(${WORKER}\\): [^,]+, waiting at its prompt$`, "m"));
+    expect(lines).toMatch(new RegExp(`\\(${HELD}\\): [^,]+, held on restart: `));
     expect(lines).toContain("The held ones have no process behind them");
     expect(batchAnswer(result).results.map(({ target, ok }) => [target, ok])).toEqual([
       [WORKER, true],

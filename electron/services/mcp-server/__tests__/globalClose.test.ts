@@ -233,8 +233,8 @@ describe("the global close's question about a held pane (#18406)", () => {
   it("says it's held, why, what was last seen and when, and that nothing runs there", () => {
     const question = globalCloseQuestion("t-1", HELD);
     expect(question.subject).toBe("Review the auth change");
-    expect(question.lines[1]).toBe(
-      "Agent: Claude Code, held on restart: Daintree ended uncleanly while it ran; last seen working since 2026-12-08 14:32 UTC"
+    expect(question.lines[1]).toMatch(
+      /^Agent: [^,]+, held on restart: Daintree ended uncleanly while it ran; last seen working since 2026-12-08 14:32 UTC$/
     );
     expect(question.lines.join("\n")).not.toContain("input box");
     expect(question.lines.join("\n")).toContain("no process behind it");

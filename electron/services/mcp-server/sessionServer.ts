@@ -2546,9 +2546,11 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
         // (#16750). Read on this host where the agent runs, put to the person
         // at the calling Shell, who answers or whose Daintree confirmations
         // answer for them, then read again right before the close, so the
-        // answer only ever closes the run it was about. Every miss is the
-        // ledger's own refusal, word for word. Nothing reaches a renderer
-        // until all of that has passed.
+        // answer only ever closes the run it was about. A held pane (#18406)
+        // is read off its project's listing instead, and only the person
+        // answers for it. Every miss is the ledger's own refusal, word for
+        // word. Nothing but that listing read reaches a renderer until all of
+        // that has passed.
         if (globalCloseTerminalId !== undefined) {
           const refusal = await admitGlobalClose(globalCloseTerminalId, batchItem?.globalClose);
           if (refusal !== undefined) return refusal;
