@@ -2174,7 +2174,7 @@ export const MCP_GLOBAL_ASSISTANT_BASE_MANIFEST: readonly ActionManifestEntry[] 
                 properties: {
                   kind: {
                     type: "string",
-                    enum: ["assistant", "globalAssistant", "remoteAssistant", "none"],
+                    enum: ["assistant", "global", "remote", "none"],
                   },
                   projectId: {
                     type: "string",
@@ -2189,7 +2189,7 @@ export const MCP_GLOBAL_ASSISTANT_BASE_MANIFEST: readonly ActionManifestEntry[] 
                 required: ["kind"],
                 additionalProperties: false,
                 description:
-                  "Whose Assistant conversation holds its creation record: a project lane (`projectId`, `slot`), a global lane (`slot`), another machine's, or `none`. `previous`: that lane's earlier conversation.",
+                  "Assistant whose conversation holds its creation record. `previous`: that lane's earlier conversation.",
               },
               heardBy: {
                 description: "Who hears it unasked: lane terminalId, `global` or null.",

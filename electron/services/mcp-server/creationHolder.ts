@@ -23,7 +23,7 @@ function laneHolder(
   previous: boolean
 ): TerminalCreationHolder {
   const base: TerminalCreationHolder = isGlobalAssistantId(lane.projectId)
-    ? { kind: "globalAssistant", slot: lane.slot }
+    ? { kind: "global", slot: lane.slot }
     : { kind: "assistant", projectId: lane.projectId, slot: lane.slot };
   return previous ? { ...base, previous: true } : base;
 }
@@ -43,7 +43,7 @@ export function creationHolderOf(
   const conversation = conversationOf(holder);
   if (conversation !== null) {
     if (conversation.kind === "relay" && conversation.senderId !== LOCAL_HOST_ID) {
-      return { kind: "remoteAssistant" };
+      return { kind: "remote" };
     }
     const lane = lanes?.laneOfConversation(conversation.conversationId) ?? null;
     return lane === null ? NONE : laneHolder(lane, lane.previous);
@@ -51,7 +51,7 @@ export function creationHolderOf(
   const principal = assistantPrincipalOf(holder);
   if (principal === null) return NONE;
   if (principal.kind === "relay" && principal.senderId !== LOCAL_HOST_ID) {
-    return { kind: "remoteAssistant" };
+    return { kind: "remote" };
   }
   const lane = lanes?.getSessionLane(principal.helpSessionId) ?? null;
   return lane === null ? NONE : laneHolder(lane, false);

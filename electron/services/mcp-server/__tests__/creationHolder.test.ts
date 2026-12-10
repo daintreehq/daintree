@@ -52,7 +52,7 @@ describe("creationHolderOf", () => {
       previous: true,
     });
     expect(creationHolderOf(helpConversationKey("c-global"), lanes())).toEqual({
-      kind: "globalAssistant",
+      kind: "global",
       slot: 2,
     });
   });
@@ -82,11 +82,11 @@ describe("creationHolderOf", () => {
   it("names another machine's assistant without asking this machine's lanes", () => {
     const lookup = lanes();
     expect(creationHolderOf(relayConversationKey("host-b", "c-current"), lookup)).toEqual({
-      kind: "remoteAssistant",
+      kind: "remote",
     });
     expect(
       creationHolderOf(principalOwnerKey(relayOwnershipPrincipal("host-b", "h-live")), lookup)
-    ).toEqual({ kind: "remoteAssistant" });
+    ).toEqual({ kind: "remote" });
     expect(lookup.laneOfConversation).not.toHaveBeenCalled();
     expect(lookup.getSessionLane).not.toHaveBeenCalled();
   });

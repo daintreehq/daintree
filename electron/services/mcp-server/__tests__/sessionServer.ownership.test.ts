@@ -5587,7 +5587,13 @@ describe("session-scoped ownership note for api-key callers (#12987)", () => {
     }
 
     function withStatus(): ActionManifestEntry[] {
-      return [...manifest(), makeManifestEntry("terminal.getStatus")];
+      return [
+        ...manifest(),
+        {
+          ...makeManifestEntry("terminal.getStatus"),
+          outputSchema: { type: "object", properties: { terminals: { type: "array" } } },
+        },
+      ];
     }
 
     it("names the lane of the live Assistant that launched a pane, and none for the rest", async () => {
@@ -5652,7 +5658,7 @@ describe("session-scoped ownership note for api-key callers (#12987)", () => {
       const listed = await callTool(server, { name: "terminal.list", arguments: { owned: true } });
 
       expect(listed.structuredContent).toEqual({
-        terminals: [{ id: "t-claude", creationHeldBy: { kind: "globalAssistant", slot: 1 } }],
+        terminals: [{ id: "t-claude", creationHeldBy: { kind: "global", slot: 1 } }],
       });
     });
 
@@ -5666,7 +5672,7 @@ describe("session-scoped ownership note for api-key callers (#12987)", () => {
       const listed = await callTool(server, { name: "terminal.list", arguments: { owned: true } });
 
       expect(listed.structuredContent).toEqual({
-        terminals: [{ id: "t-claude", creationHeldBy: { kind: "remoteAssistant" } }],
+        terminals: [{ id: "t-claude", creationHeldBy: { kind: "remote" } }],
       });
       expect(JSON.stringify(listed)).not.toContain("host-b");
     });

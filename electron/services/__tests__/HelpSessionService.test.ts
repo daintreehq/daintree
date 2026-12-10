@@ -58,6 +58,7 @@ const {
     setHelpSessionIdResolver: vi.fn(),
     setSessionIdResolver: vi.fn(),
     setHelpSessionTerminalResolver: vi.fn(),
+    setAssistantLaneReader: vi.fn(),
     setAssistantControl: vi.fn(),
     disconnectHelpBearer: vi.fn(),
     resetHelpTransports: vi.fn(),

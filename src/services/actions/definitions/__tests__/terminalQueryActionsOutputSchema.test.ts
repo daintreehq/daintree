@@ -241,8 +241,8 @@ describe("terminal query actions emit a manifest outputSchema (#10676)", () => {
     const holders = [
       { kind: "assistant", projectId: "p-1", slot: 2 },
       { kind: "assistant", projectId: "p-1", slot: 0, previous: true },
-      { kind: "globalAssistant", slot: 1 },
-      { kind: "remoteAssistant" },
+      { kind: "global", slot: 1 },
+      { kind: "remote" },
       { kind: "none" },
     ];
     const listRow = {

@@ -208,7 +208,7 @@ export interface TerminalStatusEntry {
  * lanes, never a session or conversation id.
  */
 export interface TerminalCreationHolder {
-  kind: "assistant" | "globalAssistant" | "remoteAssistant" | "none";
+  kind: "assistant" | "global" | "remote" | "none";
   /** The project lane's project: `assistant` only. */
   projectId?: string;
   /** The lane: `assistant` and `globalAssistant` only. */

@@ -109,13 +109,13 @@ export const TerminalRestoredSchema = z
  */
 export const TerminalCreationHolderSchema = z
   .object({
-    kind: z.enum(["assistant", "globalAssistant", "remoteAssistant", "none"]),
+    kind: z.enum(["assistant", "global", "remote", "none"]),
     projectId: z.string().optional(),
     slot: z.number().optional(),
     previous: z.boolean().optional(),
   })
   .describe(
-    "Whose Assistant conversation holds its creation record: a project lane (`projectId`, `slot`), a global lane (`slot`), another machine's, or `none`. `previous`: that lane's earlier conversation."
+    "Assistant whose conversation holds its creation record. `previous`: that lane's earlier conversation."
   );
 
 export const TerminalStatusEntrySchema = z.object({
