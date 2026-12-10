@@ -50,6 +50,7 @@ import {
   relayOwnershipPrincipal,
 } from "./mcp-server/resourceOwnership.js";
 import { readRunAssistantWork, type RunAssistantWork } from "./mcp-server/workerCreationHistory.js";
+import type { AssistantLaneLookup } from "./mcp-server/creationHolder.js";
 import {
   assistantPaneCreationLedgerFor,
   assistantPaneCreationObserver,
@@ -256,6 +257,7 @@ export class McpServerService {
   private readonly workerSteerQueue: WorkerSteerQueue;
   /** Who hears a worker unasked (#18343), from the standing route while it runs. */
   private signalReceiverReader: ((terminalId: string) => string | null | undefined) | null = null;
+  private assistantLaneReader: AssistantLaneLookup | null = null;
   /** Sends to a caller's own worker that name `whenBusy` (#18172), held on the queue above. */
   private readonly ownedSend: OwnedWorkerSend = liveOwnedWorkerSend({
     pty: () => getPtyClient(),
@@ -730,6 +732,10 @@ export class McpServerService {
         isAgentPaneInWorkspace(getPtyClient(), terminalId, workspaceId),
       terminalNotify: this.terminalNotify,
       signalReceiverOf: (terminalId) => this.signalReceiverReader?.(terminalId),
+      assistantLanes: {
+        laneOfConversation: (id) => this.assistantLaneReader?.laneOfConversation(id) ?? null,
+        getSessionLane: (id) => this.assistantLaneReader?.getSessionLane(id) ?? null,
+      },
       workerSteerQueue: this.workerSteerQueue,
       replyWaiter: this.replyWaiter,
       getCachedManifest: () => this.bridge.getCachedManifest(),
@@ -898,6 +904,11 @@ export class McpServerService {
    */
   assistantWorkOf(terminalId: string, launchGeneration: number): RunAssistantWork {
     return readRunAssistantWork(this.sessionStore, terminalId, launchGeneration);
+  }
+
+  /** This machine's Assistant lanes, for naming whose conversation holds a pane (#18407). */
+  setAssistantLaneReader(reader: AssistantLaneLookup | null): void {
+    this.assistantLaneReader = reader;
   }
 
   /** The standing route's answer to who hears a worker unasked (#18343); null while none runs. */

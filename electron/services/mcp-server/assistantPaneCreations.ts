@@ -783,6 +783,25 @@ export function forgetTrashedAssistantPane(terminalId: string): void {
   if (forgetRow(terminalId)) persist();
 }
 
+/**
+ * The conversation an earlier run's record for `terminalId` is kept under,
+ * before a hydrate of its project gives it back (#18407), or undefined. Only
+ * a record kept for `projectId` when that is known, and for a relayed
+ * conversation only within its day: what a restore would still hand back.
+ * Whether a lane still names the conversation is the caller's to ask.
+ */
+export function keptCreationHolderOf(
+  terminalId: string,
+  projectId?: string | null
+): string | undefined {
+  const record = stored.get(terminalId);
+  if (record === undefined) return undefined;
+  if (projectId != null && record.projectId !== projectId) return undefined;
+  const holder = conversationKeyOf(record);
+  if (isRelayed(record) && relayDayRanOut(holder, Date.now())) return undefined;
+  return holder;
+}
+
 /** Whether a record is kept for `terminalId`, so main mints no new pane under it. */
 export function isKeptAssistantPane(terminalId: string): boolean {
   return stored.has(terminalId);

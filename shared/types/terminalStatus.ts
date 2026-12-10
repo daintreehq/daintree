@@ -197,7 +197,24 @@ export interface TerminalStatusEntry {
    * as an Assistant's own pane.
    */
   heardBy?: string | null;
+  /** Whose Assistant conversation holds its creation record (#18407); main adds it for Assistant callers. */
+  creationHeldBy?: TerminalCreationHolder;
   error?: string;
+}
+
+/**
+ * Whose Assistant conversation holds a pane's creation record (#18407): a
+ * project lane, a global lane, another machine's assistant, or none. Names
+ * lanes, never a session or conversation id.
+ */
+export interface TerminalCreationHolder {
+  kind: "assistant" | "globalAssistant" | "remoteAssistant" | "none";
+  /** The project lane's project: `assistant` only. */
+  projectId?: string;
+  /** The lane: `assistant` and `globalAssistant` only. */
+  slot?: number;
+  /** The record is held by that lane's earlier conversation, not the one it runs or would resume. */
+  previous?: true;
 }
 
 /** `heardBy` naming the global coordinator, where a project lane is named by its terminal id. */

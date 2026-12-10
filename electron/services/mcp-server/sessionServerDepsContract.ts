@@ -371,6 +371,12 @@ export interface SessionServerDeps extends OwnedMainExecutors {
    * it. Absent, status reads leave it out.
    */
   signalReceiverOf?(terminalId: string): string | null | undefined;
+  /**
+   * This machine's Assistant lanes (#18407), for naming the lane whose
+   * conversation holds each pane's creation record in an Assistant's listing
+   * or status read. Absent, every holder reads as `none`.
+   */
+  assistantLanes?: import("./creationHolder.js").AssistantLaneLookup;
   workerSteerQueue?: Pick<
     import("../assistants/WorkerSteerQueue.js").WorkerSteerQueue,
     "status" | "cancel"

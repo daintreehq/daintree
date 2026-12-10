@@ -4770,6 +4770,35 @@ describe("HelpSessionService", () => {
           expect(new Set([id1, id2, id3, ownershipOfLane()]).size).toBe(4);
         });
 
+        it("says which lane keeps each conversation: running, pointed at, or left behind (#18407)", async () => {
+          Object.assign(hibernationStore, {
+            slotKeyOfConversation: (id: string) =>
+              [...backing].find(
+                ([, entry]) =>
+                  (entry as { conversationOwnershipId?: string }).conversationOwnershipId === id
+              )?.[0] ?? null,
+          });
+          const first = await launchLane("term-1", "conv-1");
+          const id1 = ownershipOfLane()!;
+          const current = { projectId: "proj-1", slot: 0, previous: false };
+          expect(service.laneOfConversation(id1)).toEqual(current);
+          await service.revokeSession(first.sessionId);
+          // Stopped, the lane's pointer still names it.
+          expect(service.laneOfConversation(id1)).toEqual(current);
+
+          await launchLane("term-2", "conv-2");
+          const id2 = ownershipOfLane()!;
+
+          expect(service.laneOfConversation(id2)).toEqual(current);
+          expect(service.laneOfConversation(id1)).toEqual({ ...current, previous: true });
+          expect(service.laneOfConversation("not-a-conversation")).toBeNull();
+
+          await service.discardConversation("proj-1", 0);
+
+          expect(service.laneOfConversation(id1)).toBeNull();
+          expect(service.laneOfConversation(id2)).toBeNull();
+        });
+
         it("forgets every conversation the lane kept when it is cleared", async () => {
           const first = await launchLane("term-1", "conv-1");
           const id1 = ownershipOfLane();

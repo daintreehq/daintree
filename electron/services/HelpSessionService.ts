@@ -65,6 +65,7 @@ import {
   isAssistantSessionDirName,
   isValidAssistantSlot,
   projectIdFromSlotKey,
+  slotFromSlotKey,
 } from "../../shared/config/assistantSlots.js";
 
 export {
@@ -563,6 +564,11 @@ export function conversationOwnershipFor(
     forget: (conversationOwnershipId) =>
       service.forgetAssistantConversation(conversationOwnershipId),
   };
+}
+
+function laneOfSlotKey(slotKey: string): { projectId: string; slot: number } | null {
+  const slot = slotFromSlotKey(slotKey);
+  return slot === null ? null : { projectId: projectIdFromSlotKey(slotKey), slot };
 }
 
 /** The ownership id a pointer write carries for the conversation `record` runs (#17919). */
@@ -1793,6 +1799,32 @@ export class HelpSessionService {
     const record = this.sessionsById.get(sessionId);
     if (!record || record.revoked || record.ending) return null;
     return { projectId: record.projectId, slot: record.slot };
+  }
+
+  /**
+   * The lane whose conversation `conversationOwnershipId` is (#18407): the one
+   * a live session runs or its lane's pointer names, else a lane's previous
+   * one, which it holds only until the lane leaves it behind. Null when no
+   * lane keeps it.
+   */
+  laneOfConversation(
+    conversationOwnershipId: string
+  ): { projectId: string; slot: number; previous: boolean } | null {
+    for (const record of this.sessionsById.values()) {
+      if (record.revoked || record.ending) continue;
+      if (record.conversationOwnershipId === conversationOwnershipId) {
+        return { projectId: record.projectId, slot: record.slot, previous: false };
+      }
+    }
+    const pointed = this.pendingHibernationStore?.slotKeyOfConversation(conversationOwnershipId);
+    const current = pointed != null ? laneOfSlotKey(pointed) : null;
+    if (current !== null) return { ...current, previous: false };
+    for (const [slotKey, previous] of this.previousConversationBySlotKey) {
+      if (previous.conversationOwnershipId !== conversationOwnershipId) continue;
+      const lane = laneOfSlotKey(slotKey);
+      if (lane !== null) return { ...lane, previous: true };
+    }
+    return null;
   }
 
   /** A session's record goes; a schedule's run it was started for is remembered (#16169). */
@@ -4166,6 +4198,7 @@ export class HelpSessionService {
     );
     this.setOnMcpSessionRepinned((token) => mcpServerService.resetHelpTransports(token));
     this.setConversationOwnershipListener(conversationOwnershipFor(mcpServerService));
+    mcpServerService.setAssistantLaneReader(this);
     if (!mcpServerService.isEnabled()) {
       // setEnabled() will only call start() internally if it has its own
       // `registry` already set — which it doesn't on cold boot if the

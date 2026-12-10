@@ -138,8 +138,9 @@ import {
 import type { WorktreeGitObservation } from "./worktreeRetirementGit.js";
 import { WorktreeRetireOwnedArgsSchema } from "../../../shared/types/worktreeRetirement.js";
 import { LAST_MESSAGE_TEXT_MAX_BYTES } from "../../../shared/types/agentLastMessage.js";
-import type { OwnedResourceRecord } from "./resourceOwnership.js";
-import { admitKeptWorktree } from "./assistantPaneCreations.js";
+import { assistantPrincipalOf, type OwnedResourceRecord } from "./resourceOwnership.js";
+import { admitKeptWorktree, keptCreationHolderOf } from "./assistantPaneCreations.js";
+import { creationHolderOf, withCreationHolders } from "./creationHolder.js";
 import type { TerminalAdoptionRecord } from "./terminalAdoption.js";
 import { isCreationOf } from "./workerCreationHistory.js";
 import {
@@ -269,6 +270,7 @@ import {
   noteClosedTerminals,
   readOwnedResourceId,
   recordOwnershipFromDispatch,
+  TERMINAL_LIST_TOOL,
   type RendererOwnedResourceTool,
 } from "./sessionCallOwnership.js";
 import { lookupCallDedup, registerCallDedup } from "./sessionCallDedup.js";
@@ -930,6 +932,7 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
     workspaceBinding,
     terminalNotify,
     signalReceiverOf,
+    assistantLanes,
     workerSteerQueue,
     hostControl,
     assistantControl,
@@ -1342,17 +1345,37 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
     // completes after the transport dropped still lands with the principal the
     // call was authorized under, where the pane's next session finds it.
     const ownershipOwner = sessionStore.resourceOwnership.ownerOf(sessionId);
-    // A status read naming a prompt held for a worker (#16187), and who hears
-    // each worker unasked (#18343): only main holds either, so main adds them
-    // to whatever answers the rest.
+    // A status read naming a prompt held for a worker (#16187), who hears
+    // each worker unasked (#18343), and, for an Assistant's listing or status
+    // read, whose Assistant conversation holds each pane's creation record
+    // (#18407): only main holds any of these, so main adds them to whatever
+    // answers the rest. Only an Assistant is told whose records are whose, so
+    // the global Assistant can route a close to the lane that can make it; an
+    // api-key client or a pane's agent reads what it always did (#12980).
     const statusRead = actionId === TERMINAL_GET_STATUS_TOOL;
+    const listRead = actionId === TERMINAL_LIST_TOOL;
     const queuedSendToken = statusRead ? readStringArg(args, "queuedSendToken") : undefined;
-    const withQueuedSend = (result: unknown): unknown => {
-      if (!statusRead || typeof result !== "object" || result === null || Array.isArray(result)) {
-        return result;
-      }
+    const namesCreationHolders =
+      (statusRead || listRead) && assistantPrincipalOf(ownershipOwner) !== null;
+    const holderOf = (workspaceId: string | undefined) => (terminalId: string) =>
+      creationHolderOf(
+        sessionStore.resourceOwnership.creatorOf("terminal", terminalId) ??
+          keptCreationHolderOf(terminalId, workspaceId),
+        assistantLanes
+      );
+    const finishTerminalRead = (result: unknown, workspaceId?: string): unknown => {
+      if (typeof result !== "object" || result === null || Array.isArray(result)) return result;
       const answer = result as Record<string, unknown>;
-      const read = withSignalReceivers(answer, signalReceiverOf);
+      if (listRead) {
+        return namesCreationHolders
+          ? withCreationHolders(answer, "id", holderOf(workspaceId))
+          : answer;
+      }
+      if (!statusRead) return result;
+      const heard = withSignalReceivers(answer, signalReceiverOf);
+      const read = namesCreationHolders
+        ? withCreationHolders(heard, "terminalId", holderOf(workspaceId))
+        : heard;
       const told =
         queuedSendToken === undefined
           ? read
@@ -2294,13 +2317,14 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
         ) {
           emitToolCallStarted(false, false);
           try {
-            const result = withQueuedSend(
+            const result = finishTerminalRead(
               await handleTerminalGetStatusViewless(
                 args,
                 assistantCaller.projectId,
                 new Set(assistantIds),
                 globalAssistantIds.size > 0 ? globalAssistantIds : undefined
-              )
+              ),
+              assistantCaller.projectId
             );
             outcome = { kind: "result", value: { ok: true, result } };
             return buildToolCallResult(result, {
@@ -3391,8 +3415,9 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
         if (viewlessStatusWorkspaceId !== undefined) {
           emitToolCallStarted(false, false);
           try {
-            const result = withQueuedSend(
-              await handleTerminalGetStatusViewless(args, viewlessStatusWorkspaceId)
+            const result = finishTerminalRead(
+              await handleTerminalGetStatusViewless(args, viewlessStatusWorkspaceId),
+              viewlessStatusWorkspaceId
             );
             outcome = { kind: "result", value: { ok: true, result } };
             return buildToolCallResult(result, {
@@ -4967,7 +4992,10 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
               dispatchedWorkspace
             );
           }
-          const answered = withQueuedSend(outcome.value.result);
+          const answered = finishTerminalRead(
+            outcome.value.result,
+            dispatchedWorkspace?.workspaceId
+          );
           if (answered !== outcome.value.result) {
             outcome = { kind: "result", value: { ok: true, result: answered } };
           }

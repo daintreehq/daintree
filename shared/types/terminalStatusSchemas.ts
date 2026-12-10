@@ -100,6 +100,24 @@ export const TerminalRestoredSchema = z
     "Set when restore rebuilt the panel (`at`, epoch ms). lastSeen: agent state saved before then, not proof a run ended."
   );
 
+/**
+ * Whose Assistant conversation holds a pane's creation record (#18407), as
+ * main reads it for an Assistant caller: what lets the global Assistant route
+ * "close these" to the lane that can. One flat object rather than a union,
+ * which renders as `anyOf` that strict MCP clients reject. Never a session or
+ * conversation id.
+ */
+export const TerminalCreationHolderSchema = z
+  .object({
+    kind: z.enum(["assistant", "globalAssistant", "remoteAssistant", "none"]),
+    projectId: z.string().optional(),
+    slot: z.number().optional(),
+    previous: z.boolean().optional(),
+  })
+  .describe(
+    "Whose Assistant conversation holds its creation record: a project lane (`projectId`, `slot`), a global lane (`slot`), another machine's, or `none`. `previous`: that lane's earlier conversation."
+  );
+
 export const TerminalStatusEntrySchema = z.object({
   terminalId: z.string(),
   agentId: z.string().nullable(),
@@ -162,6 +180,7 @@ export const TerminalStatusEntrySchema = z.object({
       "False once it exited, a kill was requested or restore held it. Not a health probe: a keep-open shell or a wedged agent still reads true. `renderer`: held panes only."
     ),
   restored: TerminalRestoredSchema.optional(),
+  creationHeldBy: TerminalCreationHolderSchema.optional(),
   submission: TerminalSubmissionRecordSchema.optional().describe(
     "Delivery record for the named token. Absent without a token or when the terminal could not be read, which differs from holding no record."
   ),

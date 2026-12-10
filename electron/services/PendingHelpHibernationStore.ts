@@ -237,6 +237,14 @@ export class PendingHelpHibernationStore {
     return this.persist();
   }
 
+  /** The lane whose pointer names the conversation `conversationOwnershipId` (#18407), or null. */
+  slotKeyOfConversation(conversationOwnershipId: string): string | null {
+    for (const [slotKey, entry] of this.entries) {
+      if (entry.conversationOwnershipId === conversationOwnershipId) return slotKey;
+    }
+    return null;
+  }
+
   /** `slotKey` is `assistantSlotKey(projectId, slot)` — see #12108. */
   get(slotKey: string): PendingHelpHibernation | null {
     return this.entries.get(slotKey) ?? null;

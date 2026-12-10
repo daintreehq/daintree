@@ -1,5 +1,8 @@
 import { z } from "zod";
-import { TerminalRestoredSchema } from "@shared/types/terminalStatusSchemas";
+import {
+  TerminalCreationHolderSchema,
+  TerminalRestoredSchema,
+} from "@shared/types/terminalStatusSchemas";
 import { AwaitedReplySchema } from "@shared/types/replyWait";
 import { BUILT_IN_AGENT_IDS, BUILT_IN_TERMINAL_TYPES } from "@shared/config/agentIds";
 import { DANGEROUS_MODES } from "@shared/types/dangerousMode";
@@ -494,9 +497,11 @@ export const TerminalSummarySchema = z.object({
   // empty object schema — dropping the very payload the field exists to carry.
   clientMetadata: z.record(z.string(), z.unknown()).nullable().optional(),
   restored: TerminalRestoredSchema.optional(),
+  creationHeldBy: TerminalCreationHolderSchema.optional(),
 });
 
 export {
+  TerminalCreationHolderSchema,
   TerminalInputLineSchema,
   TerminalRestoredSchema,
   TerminalStatusEntrySchema,
