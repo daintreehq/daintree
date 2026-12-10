@@ -150,6 +150,14 @@ describe("AssistantKeptPreferences (#18415)", () => {
     expect(await readKeptPreferences(global)).toHaveLength(1);
   });
 
+  it("removes a removed project's preferences even when the file can't be read", async () => {
+    await keepPreference(project, "Leave the sidebar as it is.");
+    await fs.writeFile(path.join(root, "projects", `${project.projectId}.json`), "{not json");
+    await expect(readKeptPreferences(project)).rejects.toThrow();
+    await removeProjectKeptPreferences(project.projectId);
+    expect(await readKeptPreferences(project)).toEqual([]);
+  });
+
   it("refuses a bucket file that links out of the store", async () => {
     const outside = path.join(os.tmpdir(), `kept-outside-${process.pid}.json`);
     await fs.writeFile(outside, JSON.stringify({ version: 1, entries: [] }));

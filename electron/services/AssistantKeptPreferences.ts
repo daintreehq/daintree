@@ -162,25 +162,27 @@ async function writeBucket(bucket: KeptPreferenceBucket, entries: KeptPreference
 // or a keep racing an edit in Settings, never drop each other's change.
 const bucketLocks = new Map<string, Promise<unknown>>();
 
-async function withBucket<T>(
-  bucket: KeptPreferenceBucket,
-  fn: (entries: KeptPreference[]) => Promise<{ entries: KeptPreference[] | null; result: T }>
-): Promise<T> {
+async function withLock<T>(bucket: KeptPreferenceBucket, fn: () => Promise<T>): Promise<T> {
   const key = bucketPath(bucket);
   const previous = bucketLocks.get(key) ?? Promise.resolve();
-  const run = previous
-    .catch(() => {})
-    .then(async () => {
-      const { entries, result } = await fn(await readKeptPreferences(bucket));
-      if (entries !== null) await writeBucket(bucket, entries);
-      return result;
-    });
+  const run = previous.catch(() => {}).then(fn);
   bucketLocks.set(key, run);
   try {
     return await run;
   } finally {
     if (bucketLocks.get(key) === run) bucketLocks.delete(key);
   }
+}
+
+function withBucket<T>(
+  bucket: KeptPreferenceBucket,
+  fn: (entries: KeptPreference[]) => Promise<{ entries: KeptPreference[] | null; result: T }>
+): Promise<T> {
+  return withLock(bucket, async () => {
+    const { entries, result } = await fn(await readKeptPreferences(bucket));
+    if (entries !== null) await writeBucket(bucket, entries);
+    return result;
+  });
 }
 
 function assertFits(entries: KeptPreference[]): void {
@@ -271,8 +273,6 @@ export async function deleteKeptPreference(
 /** A removed project's preferences go with it, so a project added back later starts with none. */
 export async function removeProjectKeptPreferences(projectId: string): Promise<void> {
   const bucket = { scope: "project" as const, projectId };
-  await withBucket(bucket, async () => {
-    await fs.rm(bucketPath(bucket), { force: true });
-    return { entries: null, result: undefined };
-  });
+  // Never read first: a file too broken to read must still go.
+  await withLock(bucket, () => fs.rm(bucketPath(bucket), { force: true }));
 }

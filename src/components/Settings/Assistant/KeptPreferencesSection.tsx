@@ -52,10 +52,11 @@ export function KeptPreferencesSection() {
   const sequence = useRef(0);
   const shown = useRef(0);
 
-  const show = (ticket: number, next: KeptPreferencesListing) => {
-    if (ticket < shown.current) return;
+  const show = (ticket: number, next: KeptPreferencesListing): boolean => {
+    if (ticket < shown.current) return false;
     shown.current = ticket;
     setListing(next);
+    return true;
   };
 
   const load = useCallback(async () => {
@@ -88,10 +89,19 @@ export function KeptPreferencesSection() {
     setBusy(true);
     const ticket = ++sequence.current;
     try {
-      const result = await window.electron.help.editKeptPreference(scope, projectId, edit);
+      // Every project's preferences name no project, so a project's lease
+      // never holds back their change.
+      const result = await window.electron.help.editKeptPreference(
+        scope,
+        scope === "global" ? null : projectId,
+        edit
+      );
       if (result.status === "ok") {
-        if (result.listing) show(ticket, result.listing);
-        else void load();
+        // A global change answers without this project's list; a read begun
+        // before the change may have shown first. Either way, read again.
+        if (scope === "global" || !result.listing || !show(ticket, result.listing)) {
+          void load();
+        }
         return null;
       }
       if (result.reason === "missing" || result.reason === "changed") void load();
@@ -146,7 +156,11 @@ export function KeptPreferencesSection() {
                 value={editing.text}
                 maxLength={KEPT_PREFERENCE_MAX_CHARS}
                 rows={2}
-                onChange={(event) => setEditing({ entry, text: event.target.value })}
+                onChange={(event) => {
+                  const text = event.target.value;
+                  // Keep the stamp the editor opened on, so a newer row is never overwritten unseen.
+                  setEditing((current) => current && { ...current, text });
+                }}
               />
               <div className="flex justify-end gap-2">
                 <Button variant="outline" size="sm" onClick={() => setEditing(null)}>

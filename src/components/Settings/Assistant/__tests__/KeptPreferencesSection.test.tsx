@@ -90,6 +90,50 @@ describe("KeptPreferencesSection (#18415)", () => {
     });
   });
 
+  it("removes an every-project preference without naming this project, then reads again", async () => {
+    render(<KeptPreferencesSection />);
+    await screen.findByText("Answer in British English.");
+    listKeptPreferences.mockResolvedValue({ ...LISTING, global: [] });
+
+    fireEvent.click(screen.getAllByRole("button", { name: "Remove preference" })[0]!);
+    const dialog = await screen.findByRole("alertdialog");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Remove preference" }));
+
+    await waitFor(() => expect(screen.queryByText("Answer in British English.")).toBeNull());
+    expect(editKeptPreference).toHaveBeenCalledWith("global", null, {
+      kind: "delete",
+      id: "g1",
+      keptAt: 1,
+    });
+    // This project's list stays, from the fresh read.
+    expect(screen.getByText("Leave the sidebar as it is.")).toBeTruthy();
+  });
+
+  it("saves an open edit against the row it opened on, even after a refresh", async () => {
+    render(<KeptPreferencesSection />);
+    await screen.findByText("Leave the sidebar as it is.");
+    fireEvent.click(screen.getAllByRole("button", { name: "Edit preference" })[1]!);
+
+    listKeptPreferences.mockResolvedValue({
+      ...LISTING,
+      project: [{ id: "p-1", text: "Changed elsewhere.", keptAt: 9 }],
+    });
+    window.dispatchEvent(new Event("focus"));
+    await waitFor(() => expect(listKeptPreferences).toHaveBeenCalledTimes(2));
+
+    fireEvent.change(screen.getByLabelText("Preference"), {
+      target: { value: "Leave the sidebar alone." },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() =>
+      expect(editKeptPreference).toHaveBeenCalledWith(
+        "project",
+        "p1",
+        expect.objectContaining({ keptAt: 2 })
+      )
+    );
+  });
+
   it("keeps the remove dialog open and says why when the removal is refused", async () => {
     editKeptPreference.mockResolvedValueOnce({
       status: "refused",
