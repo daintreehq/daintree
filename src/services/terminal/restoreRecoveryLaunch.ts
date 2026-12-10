@@ -335,3 +335,42 @@ async function resumeEachHeldForHostEnd(): Promise<RestoreRecoveryLaunchResult[]
   }
   return results;
 }
+
+function isClosableHeldPane(panel: PanelInstance | undefined): panel is PtyPanelData {
+  return (
+    panel !== undefined &&
+    isPtyPanel(panel) &&
+    panel.restoreRecovery !== undefined &&
+    panel.hasPty !== true &&
+    (panel.location === "grid" || panel.location === "dock") &&
+    !launchingPanelIds.has(panel.id)
+  );
+}
+
+/**
+ * Every pane in the view held for any reason with no process behind it, in
+ * the view's own order (#18408). Wider than {@link heldForHostEndIds}: a pane
+ * with no conversation, or one still waiting for a destination, can't be
+ * resumed in bulk but is the likeliest to need closing.
+ */
+export function closableHeldIds(
+  panelsById: Record<string, PanelInstance>,
+  panelIds: readonly string[]
+): string[] {
+  return panelIds.filter((id) => isClosableHeldPane(panelsById[id]));
+}
+
+/**
+ * Trash the panes a confirmation named, re-reading each one first: a pane
+ * resumed, closed or launching since the confirmation is left alone.
+ */
+export function closeHeldPanes(ids: readonly string[]): number {
+  let closed = 0;
+  for (const id of ids) {
+    const state = usePanelStore.getState();
+    if (!isClosableHeldPane(state.panelsById[id])) continue;
+    state.trashPanel(id);
+    closed += 1;
+  }
+  return closed;
+}
