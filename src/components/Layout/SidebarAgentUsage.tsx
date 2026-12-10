@@ -221,30 +221,35 @@ function AgentUsageRow({
   const label = [line.text, ...line.detail, OPEN_QUOTA].filter(Boolean).join(". ");
   const rowRef = useRef<HTMLButtonElement>(null);
   const [menuOpen, setMenuOpen] = useState(false);
+  const menuRef = useRef<HTMLDivElement>(null);
   // Set by a Clear pick: the row goes once main answers, perhaps with focus
   // still in its closing menu, which goes with it.
   const clearedRef = useRef<{ ringed: boolean } | null>(null);
+  // Whether the open menu came from the keyboard, for the ring on wherever focus goes next.
+  const keyOpeningRef = useRef(false);
+  const menuByKeyRef = useRef(false);
   // Antigravity's groups are rows of one read, so a clear takes them all, and says so.
   const clearLabel =
     agentId === "antigravity" ? `Clear all ${agentName} readings` : "Clear reading";
 
-  // A row that goes with focus on it, or in its menu, hands it to the header,
-  // or past the section when the last row takes the header with it.
+  // A row that goes with focus on it or in its own menu (a clear, a reset, a
+  // group re-keyed), or just after a clear dropped focus, hands it to the
+  // header, or past the section when the last row takes the header with it.
   useLayoutEffect(() => {
     const row = rowRef.current;
     // The header lives as long as the section, which outlives each of its rows.
     const header = headerRef.current;
+    const menu = menuRef;
     return () => {
       if (row === null) return;
       const active = document.activeElement;
       const cleared = clearedRef.current;
       const onRow = active === row;
-      const inMenu =
-        cleared !== null &&
-        (active === null || active === document.body || active.closest('[role="menu"]') !== null);
-      if (!onRow && !inMenu) return;
-      // Ringed only if the row or the pick was keyboard: a pointer gets no ring it never asked for.
-      let ringed = cleared?.ringed ?? true;
+      const inOwnMenu = active !== null && menu.current?.contains(active) === true;
+      const afterClear = cleared !== null && (active === null || active === document.body);
+      if (!onRow && !inOwnMenu && !afterClear) return;
+      // Ringed only if the row, the opening or the pick was keyboard: a pointer gets no ring it never asked for.
+      let ringed = cleared?.ringed ?? menuByKeyRef.current;
       if (onRow) {
         try {
           ringed = row.matches(":focus-visible");
@@ -264,7 +269,17 @@ function AgentUsageRow({
   }, [headerRef]);
 
   return (
-    <ContextMenu onOpenChange={setMenuOpen}>
+    <ContextMenu
+      onOpenChange={(open) => {
+        setMenuOpen(open);
+        if (open) {
+          menuByKeyRef.current = keyOpeningRef.current;
+          // A new opening is a new gesture: an earlier clear that left the row here says nothing now.
+          clearedRef.current = null;
+        }
+        keyOpeningRef.current = false;
+      }}
+    >
       {/* Forced on: the detail carries the login, machine and age the row leaves
           out, which a keyboard user needs as much as a pointer does. */}
       <TruncatedTooltip
@@ -298,6 +313,7 @@ function AgentUsageRow({
               // Also keeps the browser's own contextmenu for the key from opening it twice.
               event.preventDefault();
               event.stopPropagation();
+              keyOpeningRef.current = true;
               openRowMenuFromKeyboard(event.currentTarget);
             }}
           >
@@ -335,15 +351,17 @@ function AgentUsageRow({
           </button>
         </ContextMenuTrigger>
       </TruncatedTooltip>
-      <ContextMenuContent>
+      <ContextMenuContent ref={menuRef}>
         <AgentUsageRowMenuItems
           agentId={agentId}
           clearLabel={clearLabel}
           onClear={(ringed) => {
-            clearedRef.current = { ringed };
-            void window.electron?.agentUsage
-              ?.clearSidebarReading({ hostId, agentId })
-              .catch(() => {});
+            const cleared = { ringed };
+            clearedRef.current = cleared;
+            void window.electron?.agentUsage?.clearSidebarReading({ hostId, agentId }).catch(() => {
+              // Nothing was cleared, so the row stays and keeps no claim on focus.
+              if (clearedRef.current === cleared) clearedRef.current = null;
+            });
           }}
         />
       </ContextMenuContent>

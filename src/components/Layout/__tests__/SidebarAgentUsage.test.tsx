@@ -803,6 +803,25 @@ describe("SidebarAgentUsage", () => {
       expect(document.activeElement).toBe(container.querySelector("[data-next]"));
     });
 
+    it("keeps the keyboard in the section when a row goes under its open menu", async () => {
+      const healthy = codex(30);
+      const reached = claude({ statement: "reached" });
+      installBridge([healthy, reached]);
+      const { container } = await renderUsage();
+      const claudeRow = rows(container)[1]!;
+      act(() => claudeRow.focus());
+      await act(async () => {
+        fireEvent.keyDown(claudeRow, { key: "ContextMenu" });
+      });
+      await flush();
+      act(() => screen.getByRole("menuitem", { name: "Clear reading" }).focus());
+      // Cleared from another window, say: nothing was picked here.
+      await push({ readouts: [healthy, reached], sidebarReadouts: [healthy], revision: 2 });
+      await flush();
+      expect(screen.queryByRole("menu")).toBeNull();
+      expect(document.activeElement).toBe(header(container));
+    });
+
     it("marks its row while the menu is open, whatever the row's tooltip says", async () => {
       installBridge([codex(30)]);
       const { container } = await renderUsage();
