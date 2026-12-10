@@ -11,9 +11,10 @@ import {
 import type { ResolvedModelCatalog } from "../../shared/types/ipc/agentCapabilities.js";
 import type { AgentCliDetail } from "../../shared/types/ipc/system.js";
 import { isAgentLaunchable } from "../../shared/utils/agentAvailability.js";
-import { buildNetworkProbeEnv, buildProbeEnv } from "../utils/spawnEnv.js";
+import { buildProbeEnv } from "../utils/spawnEnv.js";
 import { cliSpawnTarget } from "../utils/windowsCliSpawn.js";
 import { parseAgyModelsOutput } from "./antigravityModelList.js";
+import { buildAgyProbeEnv } from "./antigravity/agyProbeEnv.js";
 
 const execFileAsync = execFileWithTreeKill;
 
@@ -171,22 +172,6 @@ const MAX_AGY_BUFFER = 256 * 1024;
 // An offline machine fails every probe; without a pause each catalog read
 // would spawn agy and wait on the network again.
 const AGY_RETRY_MS = 60_000;
-/**
- * Sign-in settings `agy models` needs beside the declared key: ADC
- * (`AGY_ADC_AUTH` and where its credentials and project come from) and the
- * custom endpoint a `GEMINI_API_KEY` may point at, so the list is the one the
- * user's own account sees.
- */
-const AGY_PROBE_ENV_KEYS = [
-  "AGY_ADC_AUTH",
-  "GOOGLE_APPLICATION_CREDENTIALS",
-  "CLOUDSDK_CONFIG",
-  "GOOGLE_CLOUD_PROJECT",
-  "GOOGLE_CLOUD_LOCATION",
-  "GOOGLE_CLOUD_REGION",
-  "GOOGLE_CLOUD_QUOTA_PROJECT",
-  "GOOGLE_GEMINI_BASE_URL",
-];
 // A missing or too-old Codex fails the same way every time; without a pause
 // each catalog read would fork it and parse its output again.
 const CODEX_RETRY_MS = 5 * 60_000;
@@ -617,10 +602,7 @@ export class AgentModelCatalogService {
     const exec = this.deps.execFileImpl ?? execFileAsync;
     let output: { stdout: string; stderr: string };
     try {
-      const env = buildNetworkProbeEnv([
-        ...(config?.account?.kind === "api-key" ? config.account.keyVars : []),
-        ...AGY_PROBE_ENV_KEYS,
-      ]);
+      const env = buildAgyProbeEnv();
       const target = await cliSpawnTarget(command, ["models"], process.platform, { env });
       output = await exec(target.command, target.args, {
         timeout: AGY_TIMEOUT_MS,

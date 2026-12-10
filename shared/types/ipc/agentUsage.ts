@@ -1,5 +1,9 @@
 import type { HostId } from "../remoteHosts.js";
-import type { ClaudeUsageStatement, ClaudeUsageWindow } from "./agentQuota.js";
+import type {
+  AntigravityQuota,
+  ClaudeUsageStatement,
+  ClaudeUsageWindow,
+} from "./agentQuota.js";
 
 /** Account names one reading carries across a link, and the length of each. */
 export const MAX_AGENT_USAGE_ACCOUNT_NAMES = 32;
@@ -20,7 +24,7 @@ interface AgentUsageReadingBase {
   defaultLoginName?: string;
   /** Epoch ms of the reset the reading names; null when it named none. */
   resetsAt: number | null;
-  /** Epoch ms: when Codex answered, or when a Claude Code pane printed the message. */
+  /** Epoch ms: when Codex or Antigravity answered, or when a Claude Code pane printed the message. */
   observedAt: number;
 }
 
@@ -41,10 +45,24 @@ export interface ClaudeAgentUsageReading extends AgentUsageReadingBase {
 }
 
 /**
+ * What `agy usage --json` answered on this machine (#18414): every model
+ * group and window together, or why there was nothing to read. agy keeps one
+ * account per machine, so this is always the default login's, with no
+ * account names and no reset of its own: each window carries its own.
+ */
+export interface AntigravityAgentUsageReading extends AgentUsageReadingBase {
+  agentId: "antigravity";
+  quota: AntigravityQuota;
+}
+
+/**
  * The tightest known window of an account that has an agent running now
  * (#17318). What was read or printed, never a verdict about the account.
  */
-export type AgentUsageReading = CodexAgentUsageReading | ClaudeAgentUsageReading;
+export type AgentUsageReading =
+  | CodexAgentUsageReading
+  | ClaudeAgentUsageReading
+  | AntigravityAgentUsageReading;
 
 /** A reading with the machine its agents run on. */
 export interface AgentUsageReadout {

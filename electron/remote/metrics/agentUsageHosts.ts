@@ -41,8 +41,8 @@ export function shellClockOffset(
 /**
  * A host's reading on this machine's clock: its age, so a host whose clock is
  * off by an hour still reads its true age. Resets are left as sent: Codex's
- * come from its server and Claude Code's from the time the message named,
- * neither from the host's clock.
+ * and Antigravity's come from their servers and Claude Code's from the time
+ * the message named, none from the host's clock.
  */
 export function onShellClock(reading: AgentUsageReading, offset: number): AgentUsageReading {
   const next: AgentUsageReading = {
@@ -55,6 +55,18 @@ export function onShellClock(reading: AgentUsageReading, offset: number): AgentU
   const name = reading.isDefault ? sanitizeLoginName(reading.defaultLoginName) : undefined;
   if (name) next.defaultLoginName = name;
   else delete next.defaultLoginName;
+  if (next.agentId === "antigravity" && next.quota.status === "ok") {
+    next.quota = {
+      status: "ok",
+      groups: next.quota.groups.map((group) => ({
+        name: displaySafeText(group.name),
+        windows: group.windows.map((window) => ({
+          ...window,
+          window: displaySafeText(window.window),
+        })),
+      })),
+    };
+  }
   return next;
 }
 

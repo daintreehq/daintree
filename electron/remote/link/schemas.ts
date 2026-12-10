@@ -3,8 +3,12 @@ import type { IpcEnvelope } from "../../../shared/types/ipc/errors.js";
 import { MAX_TERMINAL_GRID_DIMENSION } from "../../../shared/types/terminal.js";
 import { MAX_HOST_SUMMARY_DRIVERS } from "../../../shared/types/remoteHosts.js";
 import {
+  ANTIGRAVITY_QUOTA_UNAVAILABLE_REASONS,
   CLAUDE_USAGE_STATEMENTS,
   CLAUDE_USAGE_WINDOWS,
+  MAX_ANTIGRAVITY_QUOTA_GROUPS,
+  MAX_ANTIGRAVITY_QUOTA_NAME_CHARS,
+  MAX_ANTIGRAVITY_QUOTA_WINDOWS,
 } from "../../../shared/types/ipc/agentQuota.js";
 import {
   MAX_AGENT_USAGE_ACCOUNT_NAMES,
@@ -172,6 +176,36 @@ const usageDefaultLoginName = z
   .optional()
   .catch(undefined);
 
+const antigravityName = z.string().trim().min(1).max(MAX_ANTIGRAVITY_QUOTA_NAME_CHARS);
+
+const AntigravityQuotaSchema = z.discriminatedUnion("status", [
+  z.object({
+    status: z.literal("ok"),
+    groups: z
+      .array(
+        z.object({
+          name: antigravityName,
+          windows: z
+            .array(
+              z.object({
+                window: antigravityName,
+                usedPercent: percent,
+                resetsAt: epochMs.nullable(),
+              })
+            )
+            .min(1)
+            .max(MAX_ANTIGRAVITY_QUOTA_WINDOWS),
+        })
+      )
+      .min(1)
+      .max(MAX_ANTIGRAVITY_QUOTA_GROUPS),
+  }),
+  z.object({
+    status: z.literal("unavailable"),
+    reason: z.enum(ANTIGRAVITY_QUOTA_UNAVAILABLE_REASONS),
+  }),
+]);
+
 const AgentUsageReadingSchema = z.discriminatedUnion("agentId", [
   z.object({
     agentId: z.literal("codex"),
@@ -193,6 +227,16 @@ const AgentUsageReadingSchema = z.discriminatedUnion("agentId", [
     usedPercent: percent.nullable(),
     resetsAt: epochMs.nullable(),
     observedAt: epochMs,
+  }),
+  // Its windows carry the resets; the reading itself names none (#18414).
+  z.object({
+    agentId: z.literal("antigravity"),
+    accountNames: usageAccountNames,
+    isDefault: z.boolean(),
+    defaultLoginName: usageDefaultLoginName,
+    resetsAt: z.null(),
+    observedAt: epochMs,
+    quota: AntigravityQuotaSchema,
   }),
 ]);
 

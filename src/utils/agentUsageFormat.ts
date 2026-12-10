@@ -1,6 +1,18 @@
-import type { AgentUsageReadout } from "@shared/types/ipc/agentUsage";
+import type {
+  AgentUsageReadout,
+  AntigravityAgentUsageReading,
+} from "@shared/types/ipc/agentUsage";
+import type {
+  AntigravityQuotaUnavailableReason,
+  AntigravityQuotaWindow,
+} from "@shared/types/ipc/agentQuota";
 import { defaultLoginLabel, sanitizeLoginName } from "@shared/utils/agentAccounts";
-import { AGENT_USAGE_STALE_AFTER_MS, isAgentUsagePastAttention } from "@shared/utils/agentUsage";
+import {
+  AGENT_USAGE_ATTENTION_PERCENT,
+  AGENT_USAGE_STALE_AFTER_MS,
+  antigravityWindowsShown,
+  isAgentUsagePastAttention,
+} from "@shared/utils/agentUsage";
 import { claudeWindowLabel, formatResetClock } from "./agentAccountHeadroom";
 import { windowLabel } from "./codexQuotaFormat";
 import { formatTimeAgo } from "./timeAgo";
@@ -23,12 +35,17 @@ export interface AgentUsageLine {
   stale: boolean;
 }
 
+/** A readout of Codex or Claude Code: one window per reading. */
+type WindowReadout = AgentUsageReadout & {
+  reading: Exclude<AgentUsageReadout["reading"], AntigravityAgentUsageReading>;
+};
+
 // Floored, so a figure shown as 80% always carries the tone 80% does.
 function percent(value: number): string {
   return `${Math.floor(value)}%`;
 }
 
-function figure(readout: AgentUsageReadout): string {
+function figure(readout: WindowReadout): string {
   const { reading } = readout;
   if (reading.agentId === "codex") return percent(reading.usedPercent);
   if (reading.statement === "reached") return `${reading.window} reached`;
@@ -46,7 +63,7 @@ function figure(readout: AgentUsageReadout): string {
  * in ~150px: the window ("weekly limit") is the detail's to name, and an
  * unquantified "approaching" message reads as "Near limit".
  */
-function denseFigure(readout: AgentUsageReadout): string {
+function denseFigure(readout: WindowReadout): string {
   const { reading } = readout;
   if (reading.agentId === "codex") return percent(reading.usedPercent);
   if (reading.statement === "reached") return "Limit reached";
@@ -59,7 +76,7 @@ function denseFigure(readout: AgentUsageReadout): string {
   return "Near limit";
 }
 
-function limitLine(readout: AgentUsageReadout): string {
+function limitLine(readout: WindowReadout): string {
   const { reading } = readout;
   if (reading.agentId === "codex") {
     return `${windowLabel(reading.windowDurationMins)} ${percent(reading.usedPercent)} used`;
@@ -76,12 +93,12 @@ function limitLine(readout: AgentUsageReadout): string {
 }
 
 /** The name the reading's own host gave its default login (#17080). */
-function loginName(readout: AgentUsageReadout): string | undefined {
+function loginName(readout: WindowReadout): string | undefined {
   const { reading } = readout;
   return reading.isDefault ? sanitizeLoginName(reading.defaultLoginName) : undefined;
 }
 
-function accountLabel(readout: AgentUsageReadout): string {
+function accountLabel(readout: WindowReadout): string {
   const { reading } = readout;
   const names = reading.accountNames.join(", ");
   if (!reading.isDefault) {
@@ -99,7 +116,7 @@ function accountLabel(readout: AgentUsageReadout): string {
  * fixed threshold's tone.
  */
 export function describeAgentUsage(
-  readout: AgentUsageReadout,
+  readout: WindowReadout,
   agentName: string,
   now: number
 ): AgentUsageLine {
@@ -133,4 +150,105 @@ export function describeAgentUsage(
     attention: isAgentUsagePastAttention(reading),
     stale,
   };
+}
+
+/** What Settings and the sidebar say when agy gave no quota (#18414). */
+export const ANTIGRAVITY_UNAVAILABLE_COPY: Record<AntigravityQuotaUnavailableReason, string> = {
+  "cli-missing": "Antigravity CLI isn't installed, so there's no quota to read",
+  timeout: "Antigravity didn't answer in time. Daintree will ask again shortly.",
+  "read-failed":
+    "Antigravity didn't return a quota. It only reports one when signed in with a Google account, not an API key.",
+  "unsupported-response": "Antigravity answered in a format Daintree doesn't read yet",
+  "no-groups": "Antigravity didn't report any model groups for this account",
+};
+
+/** agy's window names as limits: `5h` as "5-hour limit", `weekly` as "Weekly limit". */
+export function antigravityWindowLabel(window: string): string {
+  const hours = /^(\d+)h$/.exec(window);
+  if (hours) return `${hours[1]}-hour limit`;
+  const days = /^(\d+)d$/.exec(window);
+  if (days) return `${days[1]}-day limit`;
+  return `${window.charAt(0).toUpperCase()}${window.slice(1)} limit`;
+}
+
+/** The fullest window still running, the sooner reset first among equals. */
+function tightestWindow(windows: readonly AntigravityQuotaWindow[]): AntigravityQuotaWindow {
+  return windows.reduce((best, window) => {
+    if (window.usedPercent !== best.usedPercent) {
+      return window.usedPercent > best.usedPercent ? window : best;
+    }
+    const left = window.resetsAt ?? Infinity;
+    const right = best.resetsAt ?? Infinity;
+    return left < right ? window : best;
+  });
+}
+
+function resetText(resetsAt: number | null, now: number): string | undefined {
+  return resetsAt === null ? undefined : `resets ${formatResetClock(resetsAt, now)}`;
+}
+
+/**
+ * The sidebar rows for an Antigravity reading (#18414): one per model group,
+ * since each is a quota of its own, with the group's fullest window still
+ * running and its reset; every window and its reset in the detail. A group
+ * whose windows have all reset waits for the next read. A read that failed
+ * is one row that says so, never a figure.
+ */
+export function describeAntigravityUsage(
+  readout: AgentUsageReadout & { reading: AntigravityAgentUsageReading },
+  agentName: string,
+  now: number
+): Array<AgentUsageLine & { key: string }> {
+  const { reading, hostName: machine } = readout;
+  const stale = now - reading.observedAt > AGENT_USAGE_STALE_AFTER_MS;
+  const age = `Read from ${agentName} ${formatTimeAgo(reading.observedAt, now)}`;
+  const where = machine ? [`On ${machine}`] : [];
+  if (reading.quota.status === "unavailable") {
+    const copy = ANTIGRAVITY_UNAVAILABLE_COPY[reading.quota.reason];
+    return [
+      {
+        key: "unavailable",
+        text: [`${agentName} quota unavailable`, machine ?? undefined].filter(Boolean).join(" · "),
+        row: "Quota unavailable",
+        detail: [copy, ...where, age],
+        attention: false,
+        stale: false,
+      },
+    ];
+  }
+  const shown = antigravityWindowsShown(reading, now);
+  return reading.quota.groups.flatMap((group) => {
+    const windows = shown.filter((entry) => entry.group === group).map(({ window }) => window);
+    if (windows.length === 0) return [];
+    const tightest = tightestWindow(windows);
+    const reset = resetText(tightest.resetsAt, now);
+    const figureText = percent(tightest.usedPercent);
+    const text = [`${agentName} ${group.name} ${figureText}`, machine ?? undefined, reset]
+      .filter((part): part is string => Boolean(part))
+      .join(" · ");
+    return [
+      {
+        key: `group:${group.name}`,
+        text: stale ? `Stale · ${text}` : text,
+        row: [group.name, figureText, stale ? "stale" : undefined, reset]
+          .filter((part): part is string => Boolean(part))
+          .join(" · "),
+        detail: [
+          group.name,
+          ...windows.map((window) =>
+            [
+              `${antigravityWindowLabel(window.window)} ${percent(window.usedPercent)} used`,
+              resetText(window.resetsAt, now),
+            ]
+              .filter(Boolean)
+              .join(" · ")
+          ),
+          ...where,
+          age,
+        ],
+        attention: windows.some((window) => window.usedPercent >= AGENT_USAGE_ATTENTION_PERCENT),
+        stale,
+      },
+    ];
+  });
 }
