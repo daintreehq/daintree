@@ -822,10 +822,12 @@ function ProjectPaletteInner({
   // that, anywhere in the list, is what jumped the list away from the field
   // (#18420). Closing the field puts the row back in the same slot.
   // Only while the field is on screen: folded or searched away, the claim has
-  // nothing to wait beside.
+  // nothing to wait beside. A query that doesn't rank (a space) leaves the
+  // field open, so the wait doesn't belong to the query the way a claim does.
   const claimAwaitsCreateRow =
-    claimLive &&
+    claim !== null &&
     claim.key === "scratch-create" &&
+    !(claim.auto && results.length > 0) &&
     scratchCreating &&
     scratchInBrowse &&
     !scratchCollapsed;
@@ -913,8 +915,16 @@ function ProjectPaletteInner({
       ? stops[defaultIndex]!.key
       : null;
   useEffect(() => {
-    setClaim((prev) => (prev !== null && prev.query !== query ? null : prev));
-  }, [query]);
+    setClaim((prev) =>
+      prev === null || prev.query === query
+        ? prev
+        : // Carried to the new query rather than kept under the old one, so
+          // clearing a search can't bring it back after the field has closed.
+          claimAwaitsCreateRow
+          ? { ...prev, query }
+          : null
+    );
+  }, [query, claimAwaitsCreateRow]);
   useEffect(() => {
     if (defaultKey !== null) setClaim({ query, key: defaultKey, auto: true });
   }, [defaultKey, query]);

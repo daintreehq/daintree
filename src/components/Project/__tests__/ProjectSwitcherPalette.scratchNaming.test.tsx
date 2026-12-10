@@ -744,6 +744,52 @@ describe("opening the create field keeps the list where it was (#18420)", () => 
     expect(paletteInput().getAttribute("aria-activedescendant")).toBe("band-option-scratch");
   });
 
+  it("holds the list still when a blank query is typed while the field is open", () => {
+    const props = {
+      ...baseProps(),
+      results: Array.from({ length: 12 }, (_, index) => makeProject(index)),
+      scratchResults: [makeScratch()],
+    };
+    const { rerender } = render(<ProjectSwitcherPalette {...props} />);
+    expandScratchSection();
+    fireEvent.pointerMove(screen.getByTestId("scratch-create-button"));
+    fireEvent.click(screen.getByTestId("scratch-create-button"));
+    scrollIntoView().mockClear();
+
+    // A space doesn't rank, so the browse list and the open field both stay.
+    rerender(<ProjectSwitcherPalette {...props} query=" " />);
+
+    expect(screen.getByTestId("scratch-create-input")).toBeTruthy();
+    expect(revealed()).toEqual([]);
+    expect(paletteInput().getAttribute("aria-activedescendant")).toBeNull();
+
+    // Cleared again and cancelled, the cursor comes back to the row.
+    rerender(<ProjectSwitcherPalette {...props} query="" />);
+    fireEvent.keyDown(screen.getByTestId("scratch-create-input"), { key: "Escape" });
+    expect(paletteInput().getAttribute("aria-activedescendant")).toBe("scratch-create-option");
+  });
+
+  it("lets the cursor go once a query takes the list over", () => {
+    const props = {
+      ...baseProps(),
+      results: Array.from({ length: 12 }, (_, index) => makeProject(index)),
+      scratchResults: [makeScratch()],
+    };
+    const { rerender } = render(<ProjectSwitcherPalette {...props} />);
+    expandScratchSection();
+    fireEvent.pointerMove(screen.getByTestId("scratch-create-button"));
+    fireEvent.click(screen.getByTestId("scratch-create-button"));
+
+    rerender(<ProjectSwitcherPalette {...props} query="proj" />);
+    expect(screen.queryByTestId("scratch-create-input")).toBeNull();
+    expect(paletteInput().getAttribute("aria-activedescendant")).toBe("project-option-p0");
+
+    // Back to browse, the claim from before the search doesn't pull the cursor
+    // down to the create row.
+    rerender(<ProjectSwitcherPalette {...props} query="" />);
+    expect(paletteInput().getAttribute("aria-activedescendant")).not.toBe("scratch-create-option");
+  });
+
   it("swallows the palette shortcut's step while the field is open", () => {
     const props = {
       ...baseProps(),
