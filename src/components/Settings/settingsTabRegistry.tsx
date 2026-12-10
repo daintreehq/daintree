@@ -1434,6 +1434,13 @@ export const SETTINGS_REGISTRY = [
         ],
       },
       {
+        id: "assistant-kept-preferences",
+        section: "Kept preferences",
+        title: "Kept preferences",
+        description: "What you asked an Assistant to remember, for every new session on any agent",
+        keywords: ["assistant", "remember", "memory", "preferences", "kept", "forget"],
+      },
+      {
         id: "assistant-audit-retention",
         section: "Privacy",
         title: "Audit log retention",

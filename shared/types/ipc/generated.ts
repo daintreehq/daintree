@@ -2599,6 +2599,14 @@ export interface GeneratedIpcInvokeMap {
     ];
     result: void;
   };
+  "help:edit-kept-preference": {
+    args: [
+      scope: import("../assistantKeptPreferences.js").KeptPreferenceScope,
+      projectId: string | null,
+      edit: import("../assistantKeptPreferences.js").KeptPreferenceEdit,
+    ];
+    result: import("../assistantKeptPreferences.js").KeptPreferenceEditResult;
+  };
   "help:forget-kept-conversation": {
     args: [
       projectId: string,
@@ -2705,6 +2713,10 @@ export interface GeneratedIpcInvokeMap {
   "help:list-kept-conversations": {
     args: [projectId: string];
     result: import("./help.js").KeptConversationRow[];
+  };
+  "help:list-kept-preferences": {
+    args: [projectId: string | null];
+    result: import("../assistantKeptPreferences.js").KeptPreferencesListing;
   };
   "help:list-past-sessions": {
     args: [projectId: string, options?: { listing?: boolean | undefined } | undefined];

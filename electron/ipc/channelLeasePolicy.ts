@@ -379,6 +379,9 @@ export const CHANNEL_LEASE_POLICY = {
   "help:list-kept-conversations": "free",
   "help:forget-kept-conversation": "driver",
   "help:kept-conversation-forgotten": "free",
+  // The person's own preferences, not project state: like a bookmark.
+  "help:list-kept-preferences": "free",
+  "help:edit-kept-preference": "free",
   "help:get-keep-running": "free",
   "help:set-keep-running": "driver",
   "help:get-folder-path": "free",

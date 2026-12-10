@@ -624,6 +624,8 @@ export const CHANNEL_LOCALITY = {
   "help:list-kept-conversations": "host",
   "help:forget-kept-conversation": "host",
   "help:kept-conversation-forgotten": "host",
+  "help:list-kept-preferences": "host",
+  "help:edit-kept-preference": "host",
   "help:get-keep-running": "host",
   "help:set-keep-running": "host",
   "help:get-folder-path": "host",

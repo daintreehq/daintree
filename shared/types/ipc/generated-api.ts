@@ -1018,6 +1018,9 @@ export interface GeneratedElectronAPI {
     discardGlobalAssistant(
       ...args: IpcInvokeMap["help:global-assistant-discard"]["args"]
     ): Promise<IpcInvokeMap["help:global-assistant-discard"]["result"]>;
+    editKeptPreference(
+      ...args: IpcInvokeMap["help:edit-kept-preference"]["args"]
+    ): Promise<IpcInvokeMap["help:edit-kept-preference"]["result"]>;
     ensureGlobalAssistant(
       ...args: IpcInvokeMap["help:global-assistant-ensure"]["args"]
     ): Promise<IpcInvokeMap["help:global-assistant-ensure"]["result"]>;
@@ -1051,6 +1054,9 @@ export interface GeneratedElectronAPI {
     listKeptConversations(
       ...args: IpcInvokeMap["help:list-kept-conversations"]["args"]
     ): Promise<IpcInvokeMap["help:list-kept-conversations"]["result"]>;
+    listKeptPreferences(
+      ...args: IpcInvokeMap["help:list-kept-preferences"]["args"]
+    ): Promise<IpcInvokeMap["help:list-kept-preferences"]["result"]>;
     listPastSessions(
       ...args: IpcInvokeMap["help:list-past-sessions"]["args"]
     ): Promise<IpcInvokeMap["help:list-past-sessions"]["result"]>;
