@@ -42,7 +42,13 @@ export const FAKE_AGENT_MARK_OUTPUT = "FAKE_CLAUDE_MARK_";
 export const FAKE_AGENT_DEFAULT_VERSION = "9.9.9";
 
 export type FakeAgentCommand =
-  "work" | "idle" | "stream-on" | "stream-off" | "mark" | "query" | "handback";
+  | "work"
+  | "idle"
+  | "stream-on"
+  | "stream-off"
+  | "mark"
+  | "query"
+  | "handback";
 
 export type FakeAgentIdentity = "claude" | "codex";
 

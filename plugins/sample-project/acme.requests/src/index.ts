@@ -91,7 +91,8 @@ export async function activate(host: PluginHostApi): Promise<() => void> {
     }
     const store = await openStore();
     const row = (await store.db.get("SELECT path FROM reports WHERE id = ?", [reportId])) as
-      { path: string } | undefined;
+      | { path: string }
+      | undefined;
     if (!row) return null;
     const artifact = await host.artifacts.import(
       { path: row.path },

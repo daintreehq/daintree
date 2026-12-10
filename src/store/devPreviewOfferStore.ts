@@ -17,7 +17,13 @@ import { create } from "zustand";
  * Only a default: the project's own level beats every one of these.
  */
 export type DevPreviewOfferReason =
-  "always" | "pinned" | "in-use" | "command" | "web-project" | "unknown" | null;
+  | "always"
+  | "pinned"
+  | "in-use"
+  | "command"
+  | "web-project"
+  | "unknown"
+  | null;
 
 export interface DevPreviewOfferFacts {
   alwaysShow: boolean;

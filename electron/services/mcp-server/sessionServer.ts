@@ -2050,7 +2050,8 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
 
     let outcome: CallOutcome | undefined;
     let confirmationDecision:
-      import("../../../shared/types/ipc/mcpServer.js").McpConfirmationDecision | undefined;
+      | import("../../../shared/types/ipc/mcpServer.js").McpConfirmationDecision
+      | undefined;
     // What pre-authorizes this dispatch's `danger: "confirm"` modal, if
     // anything. A native automation grant is an explicit user approval of the
     // tool's scope, so it authorizes the dispatch without surfacing a per-call
@@ -4444,7 +4445,9 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
             pagedWorkspace = pagedWorkspace ?? envelope.dispatchedWorkspace;
             if (!envelope.result.ok) return envelope;
             const payload = envelope.result.result as
-              { actions?: unknown; hasMore?: unknown; limit?: unknown } | null | undefined;
+              | { actions?: unknown; hasMore?: unknown; limit?: unknown }
+              | null
+              | undefined;
             if (!payload || !Array.isArray(payload.actions)) break;
             collected.push(...payload.actions);
             // Not stopped by an empty page: a Shell answering for this host

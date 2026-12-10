@@ -8,7 +8,9 @@ import { OPERATION_SENTINEL_NAMES } from "./gitRepoOperationState.js";
  * every failure to look.
  */
 export type GitSleepSafety =
-  { state: "clear" } | { state: "busy"; marker: string } | { state: "unknown"; reason: string };
+  | { state: "clear" }
+  | { state: "busy"; marker: string }
+  | { state: "unknown"; reason: string };
 
 /**
  * A held index lock means some git process is mid-write in this worktree. The

@@ -243,7 +243,8 @@ describe("plugin framework extractors", () => {
     (page.target as HTMLElement).click();
     await settle();
     const event = h.pickerEvents("selectionChanged").at(-1)?.event as
-      { observations: Array<{ frameworkEvidence: unknown[] }> } | undefined;
+      | { observations: Array<{ frameworkEvidence: unknown[] }> }
+      | undefined;
     expect(event?.observations[0]?.frameworkEvidence).toEqual([
       expect.objectContaining({ kind: "generic", framework: PROVIDER_ID }),
     ]);
@@ -262,7 +263,8 @@ describe("plugin framework extractors", () => {
     (page.target as HTMLElement).click();
     await settle();
     const selected = h.pickerEvents("selectionChanged").at(-1)?.event as
-      { observations: Array<{ sourceCandidates: unknown[] }> } | undefined;
+      | { observations: Array<{ sourceCandidates: unknown[] }> }
+      | undefined;
     expect(selected?.observations[0]?.sourceCandidates).toEqual([
       {
         kind: "template-location",
@@ -278,7 +280,8 @@ describe("plugin framework extractors", () => {
     (page.target as HTMLElement).click();
     await settle();
     const malformed = h.pickerEvents("selectionChanged").at(-1)?.event as
-      { observations: Array<{ sourceCandidates: unknown[] }> } | undefined;
+      | { observations: Array<{ sourceCandidates: unknown[] }> }
+      | undefined;
     expect(malformed?.observations[0]?.sourceCandidates).toEqual([]);
   });
 

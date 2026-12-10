@@ -184,7 +184,11 @@ export interface DecisionThreadMessage {
   onComputer?: boolean;
   sentAt: string;
   deliveryStatus:
-    "received" | "terminal-delivered" | "needs-attention" | "delivery-uncertain" | null;
+    | "received"
+    | "terminal-delivered"
+    | "needs-attention"
+    | "delivery-uncertain"
+    | null;
   /**
    * A person's message that will never be typed in: its question was
    * withdrawn, or the person handled it, so it stays in the thread only.
@@ -195,7 +199,10 @@ export interface DecisionThreadMessage {
 }
 
 export type DecisionThreadEntry =
-  DecisionThreadAnswer | DecisionThreadExpiry | DecisionThreadDecline | DecisionThreadMessage;
+  | DecisionThreadAnswer
+  | DecisionThreadExpiry
+  | DecisionThreadDecline
+  | DecisionThreadMessage;
 
 /**
  * Why a closed question has no answer: `declined` by the person from their

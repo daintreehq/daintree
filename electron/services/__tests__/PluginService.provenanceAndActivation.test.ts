@@ -569,7 +569,8 @@ describe("Plugin provenance persistence", () => {
 
     // Record stored under the dotted name without nesting
     const stored = storeMock._state.get("plugins") as
-      { installed?: Record<string, unknown> } | undefined;
+      | { installed?: Record<string, unknown> }
+      | undefined;
     expect(stored?.installed).toHaveProperty("acme.foo");
     expect(stored?.installed?.["acme.foo"]).toBeDefined();
   });
@@ -1264,7 +1265,8 @@ describe("Deferred activation — activatePlugin", () => {
       const host = devWorkerMock.instances[base.hosts];
       const calls = host.on.mock.calls as unknown[][];
       const onCrashLoop = calls.find(([event]) => event === "crash-loop")?.[1] as
-        ((code: number) => void) | undefined;
+        | ((code: number) => void)
+        | undefined;
       expect(onCrashLoop).toBeTypeOf("function");
 
       onCrashLoop?.(139);
@@ -1507,7 +1509,8 @@ describe("project plugin load errors", () => {
     );
     return (
       pushed.at(-1)?.[2] as
-        { payload: { plugins: Array<{ loadError?: { message: string } }> } } | undefined
+        | { payload: { plugins: Array<{ loadError?: { message: string } }> } }
+        | undefined
     )?.payload.plugins;
   }
 
@@ -1743,7 +1746,8 @@ describe("project plugin load errors", () => {
     // The whole reason the error lives in memory: the key names one machine's
     // project id and must never reach `plugins.installed`.
     const plugins = storeMock._state.get("plugins") as
-      { installed?: Record<string, unknown> } | undefined;
+      | { installed?: Record<string, unknown> }
+      | undefined;
     expect(Object.keys(plugins?.installed ?? {})).not.toContain(INSTANCE_KEY);
     expect(Object.keys(plugins?.installed ?? {})).toHaveLength(0);
   });

@@ -20,7 +20,12 @@ import type {
  * terminal's output and often wrong: an observation, never a fact.
  */
 export type PluginAgentState =
-  "idle" | "working" | "waiting" | "directing" | "completed" | "exited";
+  | "idle"
+  | "working"
+  | "waiting"
+  | "directing"
+  | "completed"
+  | "exited";
 
 /** What an action dispatch from a kit control came to. */
 export interface PluginActionDispatchOutcome {

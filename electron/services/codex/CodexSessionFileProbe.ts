@@ -191,7 +191,8 @@ export function isCodexExecutable(comm: string): boolean {
 }
 
 export type PaneCodexProcess =
-  { status: "found"; process: CensusEntry } | { status: "none" | "ambiguous" | "too-big" };
+  | { status: "found"; process: CensusEntry }
+  | { status: "none" | "ambiguous" | "too-big" };
 
 /**
  * The outermost Codex process under `rootPid`, the root included. A `codex`

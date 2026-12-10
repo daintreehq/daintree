@@ -420,7 +420,8 @@ describe("terminal.close read-your-writes against the real coordinator (#11805)"
       // fail. Asserting the generated schema catches that; asserting the
       // `mcpOutputSchema` flag would not.
       const schema = service.get(id as ActionId)?.outputSchema as
-        { type?: string; properties?: Record<string, unknown> } | undefined;
+        | { type?: string; properties?: Record<string, unknown> }
+        | undefined;
       expect(schema?.type, id).toBe("object");
       expect(schema?.properties?.closedIds, id).toBeDefined();
     }

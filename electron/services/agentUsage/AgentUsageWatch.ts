@@ -570,7 +570,8 @@ function defaultDeps(): AgentUsageWatchDeps {
         import("../../../shared/utils/agentAccounts.js"),
       ]);
       const settings = store.get("agentSettings") as
-        { agents?: Record<string, { defaultLoginName?: unknown } | undefined> } | undefined;
+        | { agents?: Record<string, { defaultLoginName?: unknown } | undefined> }
+        | undefined;
       const agents = settings && typeof settings === "object" ? settings.agents : undefined;
       return {
         codex: sanitizeLoginName(agents?.codex?.defaultLoginName),

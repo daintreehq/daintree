@@ -127,7 +127,8 @@ const {
     treeArgs: {
       changeTick: undefined as number | undefined,
       changedDirs: undefined as
-        { at: number; previousAt: number | null; dirs: readonly string[] | null } | undefined,
+        | { at: number; previousAt: number | null; dirs: readonly string[] | null }
+        | undefined,
       gitChangeTick: undefined as number | undefined,
       pollTick: undefined as number | undefined,
       sort: undefined as { key: string; direction: string } | undefined,

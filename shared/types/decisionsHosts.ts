@@ -149,7 +149,12 @@ export type DecisionsHostRuntime =
       state: "running";
       deviceId: string;
       connection:
-        "not-connected" | "connecting" | "connected" | "reconnecting" | "replaced" | "revoked";
+        | "not-connected"
+        | "connecting"
+        | "connected"
+        | "reconnecting"
+        | "replaced"
+        | "revoked";
       nextAttemptAt?: number;
       problem?: DecisionsConnectionProblem;
       questionPolicy?: DecisionsHostQuestionPolicy;
@@ -192,7 +197,8 @@ export interface DecisionsHost {
  * has enrolled or seen revoked. `not-set-up`: no relay identity of an owner here.
  */
 export type DecisionsHostsResult = (
-  { result: "listed"; autoEnroll: boolean; hosts: DecisionsHost[] } | { result: "not-set-up" }
+  | { result: "listed"; autoEnroll: boolean; hosts: DecisionsHost[] }
+  | { result: "not-set-up" }
 ) & {
   /**
    * The Hosts whose questions this computer's inbox lists now (#18049), by
@@ -212,4 +218,6 @@ export interface EnrollDecisionsHostPayload {
 
 /** Enroll on one Host: what became of it, or why it couldn't start. */
 export type DecisionsHostEnrollResult =
-  { result: "done"; host: DecisionsHost } | { result: "not-connected" } | { result: "not-set-up" };
+  | { result: "done"; host: DecisionsHost }
+  | { result: "not-connected" }
+  | { result: "not-set-up" };

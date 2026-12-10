@@ -12,7 +12,8 @@ export const migration025: Migration = {
   description: "Migrate voice correction model to gpt-5.6-luna (retires gpt-5-mini/gpt-5-nano)",
   up: (store) => {
     const voiceInput = store.get("voiceInput") as
-      { correctionModel?: string; [key: string]: unknown } | undefined;
+      | { correctionModel?: string; [key: string]: unknown }
+      | undefined;
 
     if (!voiceInput) {
       console.log("[Migration 025] No voiceInput settings found, skipping");

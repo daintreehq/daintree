@@ -470,7 +470,11 @@ export interface WorkspaceFetchResult {
   reason?: import("./ipc/errors.js").GitOperationReason;
   /** Why we skipped — for logging / diagnostics. */
   skipReason?:
-    "no-common-dir" | "in-failure-window" | "auth-suspended" | "stale-generation" | "no-remotes";
+    | "no-common-dir"
+    | "in-failure-window"
+    | "auth-suspended"
+    | "stale-generation"
+    | "no-remotes";
   /**
    * `RepoFetchCoordinator`'s `lastSuccessfulFetch` for the primary
    * (commondir, remote)
@@ -881,7 +885,8 @@ export interface WorktreeSetupStepTarget {
  * it: unloaded, hidden for the project, not activating, or with no handler.
  */
 export type WorktreeSetupStepRunOutcome =
-  { state: "succeeded" } | { state: "failed" | "timed-out" | "skipped"; error: string };
+  | { state: "succeeded" }
+  | { state: "failed" | "timed-out" | "skipped"; error: string };
 
 /**
  * Forge RPC methods the workspace-host can request from main. The

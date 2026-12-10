@@ -121,7 +121,8 @@ export interface PluginDiffViewProps extends PluginRootAttributes {
   context?: number;
   /** Buttons in every hunk header: the same list for each hunk, or a list per hunk. */
   hunkActions?:
-    readonly PluginDiffHunkAction[] | ((hunk: PluginDiffHunk) => readonly PluginDiffHunkAction[]);
+    | readonly PluginDiffHunkAction[]
+    | ((hunk: PluginDiffHunk) => readonly PluginDiffHunkAction[]);
   /** A hunk action was pressed. */
   onHunkAction?: (actionId: string, hunk: PluginDiffHunk) => void;
   /** Your own controls at the end of each hunk header, drawn after `hunkActions`. */

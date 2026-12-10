@@ -157,7 +157,11 @@ export interface WelcomeMessage {
 }
 
 export type RejectReason =
-  "unauthorized" | "version-mismatch" | "protocol" | "busy" | "shutting-down";
+  | "unauthorized"
+  | "version-mismatch"
+  | "protocol"
+  | "busy"
+  | "shutting-down";
 
 export interface RejectMessage {
   reason: RejectReason;

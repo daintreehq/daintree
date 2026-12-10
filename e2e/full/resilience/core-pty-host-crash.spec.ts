@@ -57,7 +57,8 @@ async function readWindowId(): Promise<number> {
 async function hookHostPid(): Promise<number | null> {
   return ctx.app.evaluate((_electron, id) => {
     const fn = (globalThis as Record<string, unknown>).__daintreeGetPtyHostPid as
-      ((windowId: number) => number | null) | undefined;
+      | ((windowId: number) => number | null)
+      | undefined;
     if (!fn)
       throw new Error("__daintreeGetPtyHostPid not present — is DAINTREE_E2E_FAULT_MODE set?");
     return fn(id);

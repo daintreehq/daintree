@@ -253,7 +253,8 @@ describe("terminal.interruptOwned (#12338)", () => {
     for (const [, factory] of buildRegistry()) service.register(factory());
     const advertised = service.list().find((e) => e.id === "terminal.interruptOwned")
       ?.outputSchema as
-      { properties?: Record<string, { const?: unknown }>; required?: string[] } | undefined;
+      | { properties?: Record<string, { const?: unknown }>; required?: string[] }
+      | undefined;
     expect(advertised?.properties?.inputSinceSettle?.const).toBe("own-keys");
     expect(advertised?.required).not.toContain("inputSinceSettle");
   });

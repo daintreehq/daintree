@@ -906,7 +906,8 @@ export interface WorktreeDeleteNoteSource {
 
 /** One plugin's answer: its vetted notes, or that it missed the deadline, failed or broke the rules. */
 export type WorktreeDeleteNotesAnswer =
-  { status: "answered"; notes: PluginWorktreeDeleteNote[] } | { status: "no-answer" };
+  | { status: "answered"; notes: PluginWorktreeDeleteNote[] }
+  | { status: "no-answer" };
 
 /** An answer with the plugin it came from, as the no-window confirmation collects them. */
 export interface WorktreeDeleteNotesReport extends WorktreeDeleteNoteSource {
@@ -987,7 +988,12 @@ export type MenuItemLocation = "terminal" | "file" | "view" | "help";
 // pill; `assistant` is the Assistant panel's session menus, kept apart from
 // `terminal` so an item written for worker panes never lands on an assistant).
 export type ContextMenuLocation =
-  "worktree" | "terminal" | "file" | "browser" | "project" | "assistant";
+  | "worktree"
+  | "terminal"
+  | "file"
+  | "browser"
+  | "project"
+  | "assistant";
 
 export const BUILT_IN_PLUGIN_CAPABILITIES = [
   "fs:project-read",
@@ -1360,7 +1366,13 @@ export interface PluginSettingsPageContribution {
  * as exhaustive.
  */
 export type PluginViewHostKind =
-  "panel" | "surface" | "settings" | "sidebar" | "fileEditor" | "popover" | "canopy";
+  | "panel"
+  | "surface"
+  | "settings"
+  | "sidebar"
+  | "fileEditor"
+  | "popover"
+  | "canopy";
 
 export interface PluginViewHostContext {
   readonly kind: PluginViewHostKind;
@@ -1983,7 +1995,13 @@ export interface PanelViewProps {
  * stays in the renderer; only the fact of failure crosses to the worker.
  */
 export type PluginPanelLifecyclePhase =
-  "mounted" | "hidden" | "backgrounded" | "trashed" | "restored" | "removed" | "render-failed";
+  | "mounted"
+  | "hidden"
+  | "backgrounded"
+  | "trashed"
+  | "restored"
+  | "removed"
+  | "render-failed";
 
 /**
  * One panel lifecycle transition delivered to a plugin worker (#11301).
@@ -2208,7 +2226,12 @@ export type PluginDatabaseQueryParamType = "string" | "number" | "integer" | "bo
 
 /** The `format`s a declared `"string"` param may require, as JSON Schema defines them. */
 export type PluginDatabaseQueryParamFormat =
-  "date" | "time" | "date-time" | "email" | "uri" | "uuid";
+  | "date"
+  | "time"
+  | "date-time"
+  | "email"
+  | "uri"
+  | "uuid";
 
 /**
  * One parameter of a declared query, bound to the placeholder of the same name.
@@ -3372,7 +3395,8 @@ export type PluginSetupStepDone =
  *   It runs with no arguments.
  */
 export type PluginSetupStepAction =
-  { kind: "settings"; key?: string } | { kind: "command"; actionId: string };
+  | { kind: "settings"; key?: string }
+  | { kind: "command"; actionId: string };
 
 /** One `contributes.setup` entry (#13824). */
 export interface PluginSetupStepContribution {
@@ -3391,7 +3415,8 @@ export interface PluginSetupStepContribution {
 
 /** A setup step's action as the renderer runs it: a command already in the instance's namespace. */
 export type PluginSetupStepUiAction =
-  { kind: "settings"; key: string | null } | { kind: "command"; actionId: string };
+  | { kind: "settings"; key: string | null }
+  | { kind: "command"; actionId: string };
 
 /**
  * What the host saw for one setup step. A `context` step carries its clause
@@ -3399,7 +3424,8 @@ export type PluginSetupStepUiAction =
  * own view mirrors.
  */
 export type PluginSetupStepCheck =
-  { kind: "observed"; done: boolean } | { kind: "context"; when: string };
+  | { kind: "observed"; done: boolean }
+  | { kind: "context"; when: string };
 
 export interface PluginSetupStepUiStatus {
   id: string;
@@ -3600,7 +3626,15 @@ export type PluginAccountConnectResult =
  *   `mustExist` is set the form flags a stored path that no longer resolves.
  */
 export type SettingFieldType =
-  "string" | "number" | "boolean" | "enum" | "json" | "secret" | "path" | "directory" | "file";
+  | "string"
+  | "number"
+  | "boolean"
+  | "enum"
+  | "json"
+  | "secret"
+  | "path"
+  | "directory"
+  | "file";
 
 /**
  * Declaration for a single plugin setting under `contributes.settings` (#9301).
@@ -5194,7 +5228,12 @@ export type PluginWorktreeGitOperation = "merge" | "rebase" | "cherry-pick" | "r
  *   skipped. The checkout exists, but its initialization may be incomplete
  */
 export type PluginWorktreeSetupState =
-  "pending" | "running" | "ready" | "failed" | "timed-out" | "needs-approval";
+  | "pending"
+  | "running"
+  | "ready"
+  | "failed"
+  | "timed-out"
+  | "needs-approval";
 
 /**
  * The stages of worktree setup, in the order they run. `setup-script` covers
@@ -5202,7 +5241,10 @@ export type PluginWorktreeSetupState =
  * `plugin-steps` covers every plugin's {@link WorktreeSetupStepContribution}.
  */
 export type PluginWorktreeSetupStage =
-  "copy-config" | "submodules" | "setup-script" | "plugin-steps";
+  | "copy-config"
+  | "submodules"
+  | "setup-script"
+  | "plugin-steps";
 
 /** The workspace host's record of a worktree's setup run, including a retry. */
 export interface PluginWorktreeSetup {
@@ -7001,7 +7043,10 @@ export interface PluginFsWatchOptions extends PluginHostCallOptions {
  * message, so hand a conflict to a view as a handler result, not a throw.
  */
 export type PluginFsWriteErrorCode =
-  "REVISION_MISMATCH" | "TARGET_UNAVAILABLE" | "TARGET_EXISTS" | "TARGET_IS_SYMLINK";
+  | "REVISION_MISMATCH"
+  | "TARGET_UNAVAILABLE"
+  | "TARGET_EXISTS"
+  | "TARGET_IS_SYMLINK";
 
 export interface PluginFsRevisionMismatchError extends Error {
   code: "REVISION_MISMATCH";

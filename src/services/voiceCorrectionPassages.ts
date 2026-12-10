@@ -204,7 +204,10 @@ export function transcribedPassage(
 
 /** Where one passage's cleanup ended: main's verdict, or what became of it here. */
 export type PassageFate =
-  Exclude<VoiceCorrectionVerdict, "replaced"> | "applied" | "unlanded" | "dropped";
+  | Exclude<VoiceCorrectionVerdict, "replaced">
+  | "applied"
+  | "unlanded"
+  | "dropped";
 
 const PASSAGE_FATE_FIELDS: Record<PassageFate, Exclude<keyof VoiceCorrectionPassages, "sent">> = {
   applied: "applied",

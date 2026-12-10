@@ -432,7 +432,13 @@ export interface GeneratedIpcInvokeMap {
             };
             agentId: string | null;
             agentState:
-              "completed" | "waiting" | "idle" | "working" | "directing" | "exited" | null;
+              | "completed"
+              | "waiting"
+              | "idle"
+              | "working"
+              | "directing"
+              | "exited"
+              | null;
             waitingReason: "error" | "prompt" | "question" | "approval" | null;
             since: number | null;
             label: string | null;
@@ -1478,7 +1484,14 @@ export interface GeneratedIpcInvokeMap {
         sessionId: string;
         elementId?: string | undefined;
         framework?:
-          "svelte" | "react" | "vue" | "angular" | "astro" | "preact" | "solid" | undefined;
+          | "svelte"
+          | "react"
+          | "vue"
+          | "angular"
+          | "astro"
+          | "preact"
+          | "solid"
+          | undefined;
         locator?:
           | {
               loc: { file: string; line: number; column: number };
@@ -2038,7 +2051,8 @@ export interface GeneratedIpcInvokeMap {
                 | "file-hint";
               state: "unavailable";
               read?:
-                { file: { workspaceId: string; path: string }; fileRevision: string } | undefined;
+                | { file: { workspaceId: string; path: string }; fileRevision: string }
+                | undefined;
             }
         )[];
       }[];
@@ -4431,7 +4445,11 @@ export interface GeneratedIpcInvokeMap {
             | {
                 kind: "unverifiable";
                 reason:
-                  "unreadable" | "file-too-large" | "byte-limit" | "deadline" | "special-file";
+                  | "unreadable"
+                  | "file-too-large"
+                  | "byte-limit"
+                  | "deadline"
+                  | "special-file";
               };
           path: string;
           pathBytes?: string | undefined;
@@ -5221,7 +5239,13 @@ export interface GeneratedIpcInvokeMap {
               scratchName?: string | undefined;
               scratchPath?: string | undefined;
               dispatchSource?:
-                "user" | "menu" | "agent" | "keybinding" | "context-menu" | "plugin" | undefined;
+                | "user"
+                | "menu"
+                | "agent"
+                | "keybinding"
+                | "context-menu"
+                | "plugin"
+                | undefined;
             }
           | undefined;
         requiredPluginTools?: string[] | undefined;

@@ -40,7 +40,11 @@ export type WorktreeLifecyclePhase =
  * commands never got the chance to fail.
  */
 export type WorktreeLifecycleState =
-  "running" | "success" | "failed" | "timed-out" | "needs-approval";
+  | "running"
+  | "success"
+  | "failed"
+  | "timed-out"
+  | "needs-approval";
 
 /** Status of worktree lifecycle script execution (serializable) */
 export interface WorktreeLifecycleStatus {
@@ -138,7 +142,13 @@ export interface WorktreeSetupClone {
  * `needs-approval` — the user has not allowed this step for the project.
  */
 export type WorktreeSetupPluginStepState =
-  "pending" | "running" | "succeeded" | "failed" | "timed-out" | "skipped" | "needs-approval";
+  | "pending"
+  | "running"
+  | "succeeded"
+  | "failed"
+  | "timed-out"
+  | "skipped"
+  | "needs-approval";
 
 /** What became of one plugin's setup step on one worktree. */
 export interface WorktreeSetupPluginStep {
@@ -165,7 +175,12 @@ export interface WorktreeSetupPluginStep {
  * the worktree card; the worktree itself is usable.
  */
 export type WorktreeSetupState =
-  "pending" | "running" | "ready" | "failed" | "timed-out" | "needs-approval";
+  | "pending"
+  | "running"
+  | "ready"
+  | "failed"
+  | "timed-out"
+  | "needs-approval";
 
 /**
  * The stages of the create tail, in the order they run. `setup-script`

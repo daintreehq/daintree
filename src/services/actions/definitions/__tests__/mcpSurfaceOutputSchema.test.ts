@@ -53,7 +53,8 @@ function registerAll(): ActionService {
 describe("mcp.surface emits a manifest outputSchema (#11549)", () => {
   function schemaOf(): Record<string, unknown> {
     const schema = registerAll().get("mcp.surface" as ActionId)?.outputSchema as
-      Record<string, unknown> | undefined;
+      | Record<string, unknown>
+      | undefined;
     expect(schema).toBeDefined();
     return schema!;
   }

@@ -134,7 +134,11 @@ export interface PluginApplicationDescriptor {
  * Anything but `active` means the standard workspace.
  */
 export type ProjectApplicationStatus =
-  "loading" | "active" | "disabled" | "unavailable" | "replaced";
+  | "loading"
+  | "active"
+  | "disabled"
+  | "unavailable"
+  | "replaced";
 
 export type ProjectApplicationReason =
   | "untrusted"

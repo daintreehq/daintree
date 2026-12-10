@@ -118,7 +118,9 @@ interface PaneRead {
 }
 
 type Reading =
-  { kind: "screen"; input: PaneSnapshotInput } | { kind: "exited" } | { kind: "unreadable" };
+  | { kind: "screen"; input: PaneSnapshotInput }
+  | { kind: "exited" }
+  | { kind: "unreadable" };
 
 /**
  * Only an open question is shared: one queued here or open on the relay.

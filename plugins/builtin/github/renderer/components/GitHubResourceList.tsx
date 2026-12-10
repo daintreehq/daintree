@@ -1258,11 +1258,10 @@ export function GitHubResourceList({
             tooltipSide="bottom"
             tooltip={
               showSpinner ? (
-                "Refreshing…"
-              ) : /* When the footer is already stating freshness, the tooltip
+                "Refreshing…" /* When the footer is already stating freshness, the tooltip
                      stays out of it. The banners no longer carry it, so over
                      saved rows this is where "how old" is answered. */
-              lastUpdatedAt != null && !showStaleFreshness ? (
+              ) : lastUpdatedAt != null && !showStaleFreshness ? (
                 <>
                   Refresh &middot; updated <LiveTimeAgo timestamp={lastUpdatedAt} />
                 </>

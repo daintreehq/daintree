@@ -276,7 +276,8 @@ export type KeptLaneForgottenListener = (
 ) => void;
 
 export type ForgetKeptLaneOutcome =
-  { status: "forgotten" } | { status: "refused"; reason: "none" | "running" | "busy" | "changed" };
+  | { status: "forgotten" }
+  | { status: "refused"; reason: "none" | "running" | "busy" | "changed" };
 
 /** What `claimLaneResume` got: the lane's pointer, or why there is none to take. */
 export type LaneResumeClaim =
@@ -309,7 +310,11 @@ export interface ProvisionResult {
 
 /** Why a help session stopped being the one its lane runs. */
 export type HelpSessionEndReason =
-  "probe-failed" | "revoked" | "displaced" | "relaunched" | "discarded";
+  | "probe-failed"
+  | "revoked"
+  | "displaced"
+  | "relaunched"
+  | "discarded";
 
 export interface HelpSessionEndedEvent {
   projectId: string;

@@ -731,7 +731,8 @@ export const SUBMISSION_CAPTURE_PUBLISH_MS = 250;
  */
 export class SubmissionCaptureHost {
   private open:
-    { id: number; capture: SubmissionOutputCapture; published: string | undefined } | undefined;
+    | { id: number; capture: SubmissionOutputCapture; published: string | undefined }
+    | undefined;
   private timer: ReturnType<typeof setTimeout> | undefined;
 
   constructor(private readonly publish: SubmissionCapturePublish) {}

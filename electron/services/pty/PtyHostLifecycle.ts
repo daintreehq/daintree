@@ -243,7 +243,8 @@ export class PtyHostLifecycle {
   pendingChildProcessGoneReason: { reason: string; exitCode: number } | null = null;
 
   private childProcessGoneHandler:
-    ((event: Electron.Event, details: Electron.Details) => void) | null = null;
+    | ((event: Electron.Event, details: Electron.Details) => void)
+    | null = null;
 
   /**
    * Drains the *current* child's stdout/stderr remainders. Replaced on every

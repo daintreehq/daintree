@@ -119,7 +119,13 @@ export type PRMergeMethod = "merge" | "squash" | "rebase";
  * means the forge hasn't computed it yet and must never read as mergeable.
  */
 export type PRMergeStatus =
-  "clean" | "unstable" | "has_hooks" | "blocked" | "behind" | "dirty" | "unknown";
+  | "clean"
+  | "unstable"
+  | "has_hooks"
+  | "blocked"
+  | "behind"
+  | "dirty"
+  | "unknown";
 
 /**
  * A merge the forge itself has been asked to carry out later, whoever asked.
@@ -193,7 +199,13 @@ export type CheckRunStatus = "queued" | "in_progress" | "completed";
  * whether a PR is green.
  */
 export type CheckRunConclusion =
-  "success" | "failure" | "neutral" | "cancelled" | "timed_out" | "action_required" | "skipped";
+  | "success"
+  | "failure"
+  | "neutral"
+  | "cancelled"
+  | "timed_out"
+  | "action_required"
+  | "skipped";
 
 /**
  * One CI check on a pull request, as returned by
@@ -256,7 +268,12 @@ export interface ChecksCapability {
  * `rawData`.
  */
 export type DeploymentState =
-  "pending" | "in_progress" | "success" | "failure" | "inactive" | "unknown";
+  | "pending"
+  | "in_progress"
+  | "success"
+  | "failure"
+  | "inactive"
+  | "unknown";
 
 /**
  * What {@link DeploymentsCapability.getDeployments} reports on: a branch by its
@@ -266,7 +283,8 @@ export type DeploymentState =
  * branch alone doesn't reach.
  */
 export type DeploymentTarget =
-  { kind: "branch"; branch: string } | { kind: "pullRequest"; prNumber: number };
+  | { kind: "branch"; branch: string }
+  | { kind: "pullRequest"; prNumber: number };
 
 /**
  * One deployment the forge recorded, as returned by
@@ -788,7 +806,12 @@ export interface ReviewThread {
  * model, so a provider never has to lie about what the forge reported.
  */
 export type NormalizedReviewState =
-  "approved" | "changes_requested" | "commented" | "dismissed" | "pending" | "unknown";
+  | "approved"
+  | "changes_requested"
+  | "commented"
+  | "dismissed"
+  | "pending"
+  | "unknown";
 
 /**
  * A submitted pull-request review, returned by the review-write operations so
@@ -1055,7 +1078,9 @@ export interface PRSnapshot {
  *     cache); the caller must run its full revalidation as if no probe existed.
  */
 export type PRListProbeResult =
-  { kind: "unchanged" } | { kind: "changed"; changed: PRSnapshot[] } | { kind: "fallback" };
+  | { kind: "unchanged" }
+  | { kind: "changed"; changed: PRSnapshot[] }
+  | { kind: "fallback" };
 
 /**
  * Optional multi-key batch lookups. The host's host-side `BatchLoader`
@@ -1845,7 +1870,9 @@ export type ForgeProviderImpl = ForgeIssueProviderImpl & ForgeCodeProviderImpl;
  * implementation against it at registration.
  */
 export type AnyForgeProviderImpl =
-  ForgeProviderImpl | ForgeIssueProviderImpl | ForgeCodeProviderImpl;
+  | ForgeProviderImpl
+  | ForgeIssueProviderImpl
+  | ForgeCodeProviderImpl;
 
 /**
  * Suggested capability vocabulary surfaced in the manifest's `capabilities`

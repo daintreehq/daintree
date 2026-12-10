@@ -314,7 +314,14 @@ export type PluginTextSize = "3xs" | "2xs" | "xs" | "sm" | "base" | "lg" | "inhe
  * `inherit` takes the surrounding colour.
  */
 export type PluginTextTone =
-  "primary" | "secondary" | "muted" | "danger" | "success" | "warning" | "accent" | "inherit";
+  | "primary"
+  | "secondary"
+  | "muted"
+  | "danger"
+  | "success"
+  | "warning"
+  | "accent"
+  | "inherit";
 
 /**
  * Props of `Text`: a run of text on the app's type ramp and in one of its

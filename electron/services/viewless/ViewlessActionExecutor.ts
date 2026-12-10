@@ -305,7 +305,8 @@ export type ViewlessApprovalDecision =
 
 /** A preview to put to the person, or the answer the call gets without asking. */
 export type ViewlessApprovalPreview =
-  { ok: true; subject?: string; lines: string[] } | { ok: false; result: ActionDispatchResult };
+  | { ok: true; subject?: string; lines: string[] }
+  | { ok: false; result: ActionDispatchResult };
 
 const TerminalNewArgsSchema = z
   .object({

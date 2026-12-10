@@ -123,7 +123,8 @@ export async function readCustomPresets(
   return page.evaluate(async (id) => {
     const settings = await window.electron.agentSettings.get();
     const agents = settings.agents as
-      Record<string, { customPresets?: PersistedPreset[] } | undefined> | undefined;
+      | Record<string, { customPresets?: PersistedPreset[] } | undefined>
+      | undefined;
     const presets = agents?.[id]?.customPresets;
     return Array.isArray(presets) ? presets : [];
   }, agentId);

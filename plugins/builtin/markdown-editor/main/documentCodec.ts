@@ -50,7 +50,8 @@ export function detectEol(raw: string): { eol: Eol; mixedEol: boolean } {
 }
 
 export type DecodeResult =
-  { ok: true; document: DecodedDocument } | { ok: false; reason: "NOT_UTF8" };
+  | { ok: true; document: DecodedDocument }
+  | { ok: false; reason: "NOT_UTF8" };
 
 export function decodeDocument(bytes: Uint8Array): DecodeResult {
   const bom = hasUtf8Bom(bytes);

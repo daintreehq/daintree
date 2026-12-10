@@ -675,7 +675,8 @@ function createWindowControl(hooks: RemoteHostsClientHooks): WindowControl {
       if (!win || win.isDestroyed()) return;
       // A window with no project shows its first view.
       const view = win.contentView.children[0] as
-        { webContents?: Electron.WebContents } | undefined;
+        | { webContents?: Electron.WebContents }
+        | undefined;
       const wc = view?.webContents;
       // A view still loading asks for the offer itself once it can show it.
       if (!wc || wc.isDestroyed() || wc.isLoadingMainFrame()) return;

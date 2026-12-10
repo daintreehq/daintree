@@ -12,4 +12,5 @@ export interface MarkdownDiffWorkerRequest {
  * a failure of the worker. `ok: false` means the engine threw.
  */
 export type MarkdownDiffWorkerResponse =
-  { id: number; ok: true; result: MarkdownDiffResult } | { id: number; ok: false; error: string };
+  | { id: number; ok: true; result: MarkdownDiffResult }
+  | { id: number; ok: false; error: string };

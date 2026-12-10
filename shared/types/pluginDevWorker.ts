@@ -1075,7 +1075,9 @@ export interface ArtifactsListParams {
 export interface ProcessSpawnParams {
   command: string;
   options?:
-    PluginProcessSpawnOptions | PluginDuplexProcessSpawnOptions | PluginPtyProcessSpawnOptions;
+    | PluginProcessSpawnOptions
+    | PluginDuplexProcessSpawnOptions
+    | PluginPtyProcessSpawnOptions;
 }
 
 /**

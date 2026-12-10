@@ -86,7 +86,11 @@ export interface DevPreviewFrame {
  */
 export interface DevPreviewDiagnosticExpectation {
   type:
-    "first-output" | "url-detected" | "candidate-url-chosen" | "marker-recognized" | "output-error";
+    | "first-output"
+    | "url-detected"
+    | "candidate-url-chosen"
+    | "marker-recognized"
+    | "output-error";
   /**
    * The field of the event that says WHICH plant it came from — the URL for a
    * bind, the error type for a fault, the marker kind for a recognition. Absent

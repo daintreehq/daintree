@@ -28,7 +28,9 @@ type Offer = { kind: "invite" } | { kind: "resume"; chapter: number };
 type NotePhase = "card-out" | "note" | "note-out";
 
 type InviteState =
-  { kind: "hidden" } | Offer | { kind: "dismissed-note"; from: Offer; phase: NotePhase };
+  | { kind: "hidden" }
+  | Offer
+  | { kind: "dismissed-note"; from: Offer; phase: NotePhase };
 
 /** The Daintree tour is built in, so its registration is always there. */
 function daintreeSummary(): TourSummary {

@@ -97,7 +97,9 @@ function instanceAt(node: Node): VueInstance | null {
  *   describes the tag that used the component rather than the node.
  */
 export type OwnVNode =
-  { kind: "element"; vnode: VNode } | { kind: "static"; vnode: VNode } | { kind: "pending" };
+  | { kind: "element"; vnode: VNode }
+  | { kind: "static"; vnode: VNode }
+  | { kind: "pending" };
 
 export function ownVNodeAt(node: Node): OwnVNode | null {
   const vnode = field(node, "__vnode");

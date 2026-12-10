@@ -52,7 +52,8 @@ export interface TerminalAdoptionRecord {
 }
 
 export type TerminalAdoptionOutcome =
-  { ok: true; record: TerminalAdoptionRecord } | { ok: false; heldByPaneId: string };
+  | { ok: true; record: TerminalAdoptionRecord }
+  | { ok: false; heldByPaneId: string };
 
 interface StoredAdoption {
   record: TerminalAdoptionRecord;

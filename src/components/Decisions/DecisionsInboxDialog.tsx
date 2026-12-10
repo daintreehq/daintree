@@ -235,7 +235,9 @@ const SCOPE_OPTIONS: SegmentedRadioOption<InboxScope>[] = [
 const LAYER_HANDBACK_MS = 1_000;
 
 type ListRead =
-  { state: "loading" } | { state: "failed" } | { state: "listed"; list: DecisionQuestionList };
+  | { state: "loading" }
+  | { state: "failed" }
+  | { state: "listed"; list: DecisionQuestionList };
 
 const LOADING: ListRead = { state: "loading" };
 

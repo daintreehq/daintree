@@ -199,7 +199,12 @@ export interface PluginUnsavedChangesBarProps extends PluginRootAttributes {
  * works but lacks something (a scope, a plan); `error` could not be checked.
  */
 export type PluginConnectionStatus =
-  "connected" | "connecting" | "disconnected" | "expired" | "limited" | "error";
+  | "connected"
+  | "connecting"
+  | "disconnected"
+  | "expired"
+  | "limited"
+  | "error";
 
 /**
  * Props of `ConnectionCard`: one outside service your plugin talks to: who it

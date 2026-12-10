@@ -98,7 +98,9 @@ interface WalkStep {
 }
 
 type WalkResult =
-  { steps: WalkStep[]; canonicalPath: string; viaProc: boolean } | "wrong-kind" | null;
+  | { steps: WalkStep[]; canonicalPath: string; viaProc: boolean }
+  | "wrong-kind"
+  | null;
 
 /**
  * The walk both entry points share. It ends on a regular file (`want:

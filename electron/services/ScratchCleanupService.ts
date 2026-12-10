@@ -103,7 +103,8 @@ export interface ScratchCleanupResult {
  * "delete" — the sweep only ever acts on an explicit `"safe"` disposition.
  */
 export type ScratchCleanupSafetyDecision =
-  { disposition: "safe"; reason: string } | { disposition: "protect"; reason: string };
+  | { disposition: "safe"; reason: string }
+  | { disposition: "protect"; reason: string };
 
 /**
  * Injectable per-candidate safety classifier. Given the directory that would be

@@ -377,7 +377,11 @@ export type ReviewPointIncomplete = NonNullable<ReviewPoint["incomplete"]>;
 export type ReviewPointUncovered = ReviewPointIncomplete["uncovered"][number];
 
 export type ReviewPointCaptureFailure =
-  "not-a-repository" | "invalid-request" | "cancelled" | "deadline" | "git-failed";
+  | "not-a-repository"
+  | "invalid-request"
+  | "cancelled"
+  | "deadline"
+  | "git-failed";
 
 export type ReviewPointCaptureResult =
   | { kind: "captured"; point: ReviewPoint }

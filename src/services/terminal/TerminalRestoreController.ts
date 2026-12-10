@@ -39,7 +39,11 @@ function hasBeenFed(managed: ManagedTerminal): boolean {
 }
 
 export type MissingOutputRecoveryOutcome =
-  "recovered" | "no-host-output" | "live-output" | "stale" | "failed";
+  | "recovered"
+  | "no-host-output"
+  | "live-output"
+  | "stale"
+  | "failed";
 
 /**
  * How a screen-first repaint ended: `"complete"` when the screen held the
@@ -132,7 +136,9 @@ export function leadingInputModes(serializedState: string): string {
 const WRITE_BARRIER = new Uint8Array(0);
 
 type FetchedRestore =
-  { kind: "restored"; partial: boolean } | { kind: "unfenced" } | { kind: "failed" };
+  | { kind: "restored"; partial: boolean }
+  | { kind: "unfenced" }
+  | { kind: "failed" };
 
 function untilAborted<T>(work: Promise<T>, signal: AbortSignal): Promise<T | typeof ABORTED> {
   if (signal.aborted) return Promise.resolve(ABORTED);

@@ -133,7 +133,10 @@ export interface PluginCapabilityConsentRecord {
  * {@link PluginCapabilityConsentOutcome}.
  */
 export type PluginCapabilityConsentDecision =
-  "approved-once" | "approved-and-pin" | "rejected" | "timeout";
+  | "approved-once"
+  | "approved-and-pin"
+  | "rejected"
+  | "timeout";
 
 /**
  * What the main-process consent bridge resolves with — every
@@ -264,7 +267,8 @@ export interface PluginCapabilityRestoreRequestEvent {
 }
 
 export type PluginCapabilityConsentRequestEvent =
-  PluginCapabilityFirstUseRequestEvent | PluginCapabilityRestoreRequestEvent;
+  | PluginCapabilityFirstUseRequestEvent
+  | PluginCapabilityRestoreRequestEvent;
 
 /**
  * Renderer → main receipt for a `plugin-capability:consent-request` push

@@ -2170,7 +2170,8 @@ describe("voiceInput — one dictation across hosts (#14773)", () => {
     view.sent.filter((m) => m.channel === channel).map((m) => m.payload);
   const lastLive = (view: FakeSender) =>
     sentOn(view, CHANNELS.VOICE_INPUT_LIVE_SESSION).at(-1) as
-      { revision: number; session: unknown } | undefined;
+      | { revision: number; session: unknown }
+      | undefined;
   const invoke = (channel: string, sender: FakeSender, ...args: unknown[]) =>
     getHandler(channel)({ sender }, ...args);
   const startIn = (sender: FakeSender, sessionId: string, workspaceName?: string) => {

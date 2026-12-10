@@ -656,7 +656,8 @@ describe("createSessionServerDeps", () => {
           dispatchActionForWorkspace.mock.calls.map(
             (call) =>
               (call as unknown[])[5] as
-                { callerOrigin?: string; relay?: { readOnly?: boolean } } | undefined
+                | { callerOrigin?: string; relay?: { readOnly?: boolean } }
+                | undefined
           );
         return { sessionDeps, options };
       };
@@ -1065,7 +1066,8 @@ describe("createSessionServerDeps", () => {
       });
 
       const sent = (dispatchActionForWebContents.mock.calls[1] as unknown[])[6] as
-        Record<string, unknown> | undefined;
+        | Record<string, unknown>
+        | undefined;
       expect(sent?.delegationOffer).toBeUndefined();
     });
 

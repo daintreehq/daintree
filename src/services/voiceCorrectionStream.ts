@@ -34,7 +34,9 @@ interface Token {
 
 /** One step of an alignment: a streamed unit against a dictated one, or either alone. */
 type Step =
-  { kind: "pair"; s: number; d: number; score: number } | { kind: "added" } | { kind: "dropped" };
+  | { kind: "pair"; s: number; d: number; score: number }
+  | { kind: "added" }
+  | { kind: "dropped" };
 
 const MATCH = 2;
 const FUZZY = 1;

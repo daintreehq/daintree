@@ -134,7 +134,12 @@ export function isBlockingMismatch(mismatch: HandshakeMismatch): boolean {
 
 /** How a host was found. Discovery only proves reachability; `wsl` is a distro installed on this PC, `ssh-config` an alias the user's ssh config names. */
 export type HostDiscoverySource =
-  "tailscale" | "netbird" | "bonjour" | "ssh-config" | "manual" | "wsl";
+  | "tailscale"
+  | "netbird"
+  | "bonjour"
+  | "ssh-config"
+  | "manual"
+  | "wsl";
 
 /**
  * How this client reaches a host. Each kind names the one command that gets a
@@ -299,7 +304,9 @@ export function readStoredHostConnection(entry: {
   sshTarget?: unknown;
 }): HostConnection | null {
   const connection = entry.connection as
-    { kind?: unknown; target?: unknown; distro?: unknown; bindingId?: unknown } | null | undefined;
+    | { kind?: unknown; target?: unknown; distro?: unknown; bindingId?: unknown }
+    | null
+    | undefined;
   if (connection && typeof connection === "object") {
     if (connection.kind === "ssh" && typeof connection.target === "string") {
       return sshConnection(connection.target);

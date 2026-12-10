@@ -45,7 +45,11 @@ export type SettingEntry = SettingDeclaration | SplitSetting;
  */
 interface SettingStore {
   readonly kind:
-    "electron-store" | "localStorage" | "sessionStorage" | "project-state-file" | "user-folder";
+    | "electron-store"
+    | "localStorage"
+    | "sessionStorage"
+    | "project-state-file"
+    | "user-folder";
   readonly entries: Readonly<Record<string, SettingEntry>>;
 }
 

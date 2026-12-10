@@ -8,7 +8,14 @@ import type { PluginAriaRootAttributes, PluginRootAttributes } from "./common.js
 
 /** A file's state in git, as the host's change lists letter it. */
 export type PluginGitFileStatus =
-  "modified" | "added" | "deleted" | "untracked" | "renamed" | "copied" | "ignored" | "conflicted";
+  | "modified"
+  | "added"
+  | "deleted"
+  | "untracked"
+  | "renamed"
+  | "copied"
+  | "ignored"
+  | "conflicted";
 
 /**
  * A worktree as the kit's worktree components read it. The field names are
@@ -308,7 +315,12 @@ export interface PluginChecksListProps extends PluginRootAttributes {
 
 /** A dev server's process state. */
 export type PluginDevServerState =
-  "starting" | "installing" | "running" | "crashed" | "stopping" | "stopped";
+  | "starting"
+  | "installing"
+  | "running"
+  | "crashed"
+  | "stopping"
+  | "stopped";
 
 /** Props of `PortLink`: a local server's address that opens in Daintree's browser. */
 export interface PluginPortLinkProps extends PluginRootAttributes {

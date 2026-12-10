@@ -919,7 +919,8 @@ describe("registerWebviewHandlers", () => {
         if (cmd === "Runtime.enable") {
           const call = debuggerMock.on.mock.calls.find(([event]: string[]) => event === "message");
           const listener = call?.[1] as
-            ((event: unknown, method: string, params: unknown) => void) | undefined;
+            | ((event: unknown, method: string, params: unknown) => void)
+            | undefined;
           for (const row of rows) listener?.({}, "Runtime.consoleAPICalled", row);
         }
         return Promise.resolve();
@@ -1039,7 +1040,8 @@ describe("registerWebviewHandlers", () => {
               ([event]: string[]) => event === "message"
             );
             const listener = call?.[1] as
-              ((event: unknown, method: string, params: unknown) => void) | undefined;
+              | ((event: unknown, method: string, params: unknown) => void)
+              | undefined;
             for (const event of events) listener?.({}, "Runtime.exceptionThrown", event);
           }
           return Promise.resolve();
@@ -1197,7 +1199,8 @@ describe("registerWebviewHandlers", () => {
               ([event]: string[]) => event === "message"
             );
             const listener = call?.[1] as
-              ((event: unknown, method: string, params: unknown) => void) | undefined;
+              | ((event: unknown, method: string, params: unknown) => void)
+              | undefined;
             for (const entry of entries) listener?.({}, "Log.entryAdded", entry);
           }
           return Promise.resolve();

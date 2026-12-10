@@ -44,7 +44,9 @@ export type LauncherItemToolbarButtonId =
 
 /** Identifier for any toolbar button (built-in, plugin, or launcher item) */
 export type AnyToolbarButtonId =
-  ToolbarButtonId | PluginToolbarButtonId | LauncherItemToolbarButtonId;
+  | ToolbarButtonId
+  | PluginToolbarButtonId
+  | LauncherItemToolbarButtonId;
 
 /**
  * Unique identifier for built-in toolbar buttons.

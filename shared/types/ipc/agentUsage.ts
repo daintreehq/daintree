@@ -58,7 +58,9 @@ export interface AntigravityAgentUsageReading extends AgentUsageReadingBase {
  * (#17318). What was read or printed, never a verdict about the account.
  */
 export type AgentUsageReading =
-  CodexAgentUsageReading | ClaudeAgentUsageReading | AntigravityAgentUsageReading;
+  | CodexAgentUsageReading
+  | ClaudeAgentUsageReading
+  | AntigravityAgentUsageReading;
 
 /** A reading with the machine its agents run on. */
 export interface AgentUsageReadout {

@@ -55,7 +55,11 @@ export const DECISIONS_STORE_MAX_BATCH = 256;
  * `storage-fault`: any other failure of the database.
  */
 export type DecisionsStoreUnavailableReason =
-  "disk-pressure" | "disk-full" | "storage-busy" | "storage-fault" | "closed";
+  | "disk-pressure"
+  | "disk-full"
+  | "storage-busy"
+  | "storage-fault"
+  | "closed";
 
 /** A call the store refused. Nothing it carried was stored. */
 export class DecisionsStoreUnavailableError extends Error {
@@ -1305,7 +1309,8 @@ export class DaintreeLocalStore implements LocalStore {
    */
   checkFormat(): void {
     const row = this.st("SELECT value FROM decisions_meta WHERE key = ?").get(STORE_FORMAT_KEY) as
-      { value: unknown } | undefined;
+      | { value: unknown }
+      | undefined;
     checkStoreFormat(row?.value);
   }
 
@@ -1726,7 +1731,8 @@ export class DaintreeLocalStore implements LocalStore {
 
   private readMeta(key: string): string | null {
     const r = this.st("SELECT value FROM decisions_meta WHERE key = ?").get(key) as
-      { value: string } | undefined;
+      | { value: string }
+      | undefined;
     return r ? r.value : null;
   }
 
@@ -1744,7 +1750,8 @@ export class DaintreeLocalStore implements LocalStore {
 
   private readQuestion(id: string): QuestionRow | null {
     const r = this.st("SELECT * FROM decisions_questions WHERE question_id = ?").get(id) as
-      QuestionRecord | undefined;
+      | QuestionRecord
+      | undefined;
     return r ? fromRecord(r) : null;
   }
 

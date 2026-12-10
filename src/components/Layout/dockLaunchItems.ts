@@ -194,7 +194,10 @@ export interface DockLaunchPluginEntryItem extends DockLaunchItemBase, DockLaunc
 }
 
 export type DockLaunchItem =
-  DockLaunchAgentItem | DockLaunchPanelItem | DockLaunchRecipeItem | DockLaunchPluginEntryItem;
+  | DockLaunchAgentItem
+  | DockLaunchPanelItem
+  | DockLaunchRecipeItem
+  | DockLaunchPluginEntryItem;
 
 /** Heading a launcher row renders under. `results` is the filtered list. */
 export type DockLaunchBandId =

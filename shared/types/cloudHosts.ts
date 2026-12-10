@@ -130,7 +130,10 @@ export function cloudLifetimeIsChosen(model: CloudLifetimeModel): boolean {
  *   when it is rebuilt or moved.
  */
 export type CloudSshTrust =
-  "pinned-from-api" | "confirm-on-first-connect" | "api-or-confirm" | "provider-tunnel";
+  | "pinned-from-api"
+  | "confirm-on-first-connect"
+  | "api-or-confirm"
+  | "provider-tunnel";
 
 /**
  * How the desktop reaches the machine's sshd: straight to an address, or
@@ -360,7 +363,14 @@ export interface CloudAccountCheckResult {
  * down while the machine runs.
  */
 export type CloudMachineState =
-  "not-created" | "starting" | "running" | "stopping" | "stopped" | "error" | "deleted" | "unknown";
+  | "not-created"
+  | "starting"
+  | "running"
+  | "stopping"
+  | "stopped"
+  | "error"
+  | "deleted"
+  | "unknown";
 
 export interface CloudMachineType {
   id: string;

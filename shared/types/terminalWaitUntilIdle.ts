@@ -25,7 +25,11 @@ export const MAX_WAIT_UNTIL_IDLE_TIMEOUT_MS = 2 * 60 * 60 * 1000;
  * silently desyncing.
  */
 export type WaitUntilIdleIdleReason =
-  "idle" | "waiting_for_user" | "completed" | "exited" | "unknown";
+  | "idle"
+  | "waiting_for_user"
+  | "completed"
+  | "exited"
+  | "unknown";
 
 /** Literal values of {@link WaitUntilIdleIdleReason}, for the raw JSON schemas. */
 export const WAIT_UNTIL_IDLE_IDLE_REASONS: readonly WaitUntilIdleIdleReason[] = [

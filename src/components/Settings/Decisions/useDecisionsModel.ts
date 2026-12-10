@@ -4,7 +4,12 @@ import type { DecisionsModelState, SetDecisionsModelPayload } from "@shared/type
 
 /** What was asked of main, so the failure that comes back says which. */
 export type DecisionsModelAction =
-  "learning" | "adapter" | "evaluate" | "cancel" | "threshold" | "clear";
+  | "learning"
+  | "adapter"
+  | "evaluate"
+  | "cancel"
+  | "threshold"
+  | "clear";
 
 export interface DecisionsModelFailure {
   action: DecisionsModelAction;

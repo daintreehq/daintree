@@ -152,7 +152,8 @@ describe("TerminalInstanceService renderer buffer counts (#14213)", () => {
   function lastBufferMemory() {
     const payload = report.mock.calls.at(-1)?.[0];
     return payload?.bufferMemory as
-      { sampledAt: number; terminals: Array<Record<string, unknown>> } | undefined;
+      | { sampledAt: number; terminals: Array<Record<string, unknown>> }
+      | undefined;
   }
 
   it("answers a sample request with each terminal's line counts and width", () => {

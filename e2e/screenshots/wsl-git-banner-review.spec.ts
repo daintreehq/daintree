@@ -299,7 +299,8 @@ async function setReprobe(app: ElectronApplication, mode: "reject" | "hang" | "o
 async function releaseReprobe(app: ElectronApplication): Promise<void> {
   await app.evaluate(() => {
     const release = (globalThis as Record<string, unknown>).__wslReleaseReprobe as
-      (() => void) | undefined;
+      | (() => void)
+      | undefined;
     release?.();
   });
 }

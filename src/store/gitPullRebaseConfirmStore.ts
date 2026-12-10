@@ -24,7 +24,8 @@ import type { GitPullRebaseReview } from "@shared/types/git";
  * against, and the pull refuses if either moved. Always `null` when declined.
  */
 export type GitPullRebaseConfirmResult =
-  { confirmed: true; review: GitPullRebaseReview } | { confirmed: false; review: null };
+  | { confirmed: true; review: GitPullRebaseReview }
+  | { confirmed: false; review: null };
 
 const DECLINED: GitPullRebaseConfirmResult = { confirmed: false, review: null };
 

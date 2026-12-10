@@ -12,7 +12,13 @@ const DESCRIPTION_WEIGHT = 0.5;
  * category id from `PLUGIN_CATEGORY_IDS`); the boolean flags don't.
  */
 export type PluginFilterOperator =
-  "builtin" | "installed" | "enabled" | "disabled" | "problem" | "cap" | "cat";
+  | "builtin"
+  | "installed"
+  | "enabled"
+  | "disabled"
+  | "problem"
+  | "cap"
+  | "cat";
 
 const KNOWN_OPERATORS: ReadonlySet<string> = new Set([
   "builtin",

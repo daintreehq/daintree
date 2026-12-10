@@ -138,7 +138,8 @@ function fireKey(
   } = {}
 ) {
   const onKeyDown = lastSearchablePaletteProps.current?.onKeyDown as
-    ((e: React.KeyboardEvent<HTMLInputElement>) => void) | undefined;
+    | ((e: React.KeyboardEvent<HTMLInputElement>) => void)
+    | undefined;
   if (!onKeyDown) throw new Error("onKeyDown not forwarded to SearchablePalette");
   let prevented = false;
   const currentTarget = {
@@ -161,7 +162,8 @@ function fireKey(
   } as unknown as React.KeyboardEvent<HTMLInputElement>;
   // The shell's order on the field: its own keys first, then the list chords.
   const onListKeyDown = lastSearchablePaletteProps.current?.onListKeyDown as
-    ((e: React.KeyboardEvent<HTMLElement>) => void) | undefined;
+    | ((e: React.KeyboardEvent<HTMLElement>) => void)
+    | undefined;
   act(() => {
     onKeyDown(event);
     if (!prevented) onListKeyDown?.(event);
@@ -172,7 +174,8 @@ function fireKey(
 /** A key on the results region, which hands the shell only the list keys. */
 function fireRegionKey(key: string) {
   const onListKeyDown = lastSearchablePaletteProps.current?.onListKeyDown as
-    ((e: React.KeyboardEvent<HTMLElement>) => void) | undefined;
+    | ((e: React.KeyboardEvent<HTMLElement>) => void)
+    | undefined;
   let prevented = false;
   const event = {
     key,
@@ -742,7 +745,8 @@ describe("ActionPalette", () => {
         />
       );
       const renderBody = lastSearchablePaletteProps.current?.renderBody as
-        (() => React.ReactNode) | undefined;
+        | (() => React.ReactNode)
+        | undefined;
       expect(typeof renderBody).toBe("function");
       return render(<>{renderBody!()}</>).container;
     }

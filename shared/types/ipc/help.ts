@@ -75,7 +75,9 @@ export interface HelpAdoptedLane {
  * that may only restore must stand down rather than displace it.
  */
 export type HelpAdoptResult =
-  { status: "adopted"; lane: HelpAdoptedLane } | { status: "absent" } | { status: "occupied" };
+  | { status: "adopted"; lane: HelpAdoptedLane }
+  | { status: "absent" }
+  | { status: "occupied" };
 
 export type GlobalAssistantPhase = "absent" | "launching" | "running";
 

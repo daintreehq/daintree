@@ -21,7 +21,14 @@ export interface RawAncestryFrame {
  * a selection that resolved correctly.
  */
 export type AncestryKind =
-  "component" | "each" | "if" | "await" | "key" | "render" | "snippet" | "unknown";
+  | "component"
+  | "each"
+  | "if"
+  | "await"
+  | "key"
+  | "render"
+  | "snippet"
+  | "unknown";
 
 export interface AncestryEntry {
   kind: AncestryKind;

@@ -54,4 +54,5 @@ export function isOpenFoldersInNewWindow(value: unknown): value is OpenFoldersIn
  *   and the user chose not to open it (#13638). Nothing changed.
  */
 export type ProjectOpenOutcome =
-  { kind: "focused" | "activated" | "created"; windowId: number } | { kind: "cancelled" };
+  | { kind: "focused" | "activated" | "created"; windowId: number }
+  | { kind: "cancelled" };

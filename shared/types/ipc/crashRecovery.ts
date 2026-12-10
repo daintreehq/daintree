@@ -49,7 +49,12 @@ export type CrashCause =
  * survived, so the time is when the next launch found the marker.
  */
 export type CrashTimestampSource =
-  "recorded" | "watchdog" | "suspend" | "backup" | "heartbeat" | "relaunch";
+  | "recorded"
+  | "watchdog"
+  | "suspend"
+  | "backup"
+  | "heartbeat"
+  | "relaunch";
 
 export interface CrashLogEntry {
   id: string;
@@ -110,7 +115,9 @@ export interface CrashLogEntry {
  *   for, and showed no sign of progress for the longest deadline.
  */
 export type WatchdogKillReason =
-  "unresponsive" | "unresponsive-under-pressure" | "no-progress-under-external-pressure";
+  | "unresponsive"
+  | "unresponsive-under-pressure"
+  | "no-progress-under-external-pressure";
 
 /**
  * Why a panel was flagged `isSuspect`. `crash-window` = created within

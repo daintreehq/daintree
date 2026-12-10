@@ -50,7 +50,8 @@ export function syntheticReportKind(
   async function jobBy(column: "idempotency_key" | "provider_id", value: string) {
     const store = await deps.openStore();
     return (await store.db.get(`SELECT * FROM provider_jobs WHERE ${column} = ?`, [value])) as
-      JobRow | undefined;
+      | JobRow
+      | undefined;
   }
 
   return {
