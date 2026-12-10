@@ -176,8 +176,13 @@ function harness(
   const dispatchAction = vi.fn(async (id: string, args: unknown) => {
     const { terminalId } = args as { terminalId: string };
     if (id === "terminal.list") {
+      // As the view lists: with no location, the trash and the background are left out.
       const row = panels.get(terminalId);
-      return { result: { ok: true as const, result: { terminals: row ? [row] : [] } } };
+      const everywhere = (args as { location?: string }).location === "all";
+      const listed =
+        row !== undefined &&
+        (everywhere || !["trash", "background"].includes(String(row.location)));
+      return { result: { ok: true as const, result: { terminals: listed ? [row] : [] } } };
     }
     if (id === "terminal.closeOwned") {
       beforeHeldClose(terminalId);
@@ -1020,6 +1025,35 @@ describe("the global Assistant closing a held pane (#18406)", () => {
     expect(toolErrorPayload(result).code).toBe(RESOURCE_NOT_OWNED_CODE);
     expect(closeCalls(h.dispatchAction)).toHaveLength(1);
     expect(h.panels.has(HELD)).toBe(true);
+  });
+
+  it("closes a held pane sent to the background", async () => {
+    const h = harness({ ptyAvailable: true });
+    h.panels.set(HELD, { ...heldRow(HELD), location: "background" });
+    const server = await serve(h.deps);
+
+    const result = await callTool(server, relayed("terminal.closeOwned", { terminalId: HELD }));
+
+    expect(result.isError).toBeFalsy();
+    expect(h.askClose).toHaveBeenCalledTimes(1);
+    expect(h.panels.has(HELD)).toBe(false);
+  });
+
+  it("asks nothing about a held pane that starts while its listing is read", async () => {
+    const h = harness({ ptyAvailable: true });
+    const listing = h.dispatchAction.getMockImplementation()!;
+    h.dispatchAction.mockImplementationOnce(async (id, args) => {
+      const answer = await listing(id, args);
+      h.generations.set(HELD, 1);
+      return answer;
+    });
+    const server = await serve(h.deps);
+
+    const refused = await callTool(server, relayed("terminal.closeOwned", { terminalId: HELD }));
+
+    expect(toolErrorPayload(refused).code).toBe(RESOURCE_NOT_OWNED_CODE);
+    expect(h.askClose).not.toHaveBeenCalled();
+    expect(closeCalls(h.dispatchAction)).toEqual([]);
   });
 
   it("refuses a held pane as any miss while the pty-host can't be asked", async () => {

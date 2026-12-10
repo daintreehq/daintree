@@ -2120,7 +2120,8 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
       if (!steer.noProcess(terminalId)) return null;
       let listed: DispatchEnvelope;
       try {
-        listed = await dispatchAction("terminal.list", { terminalId }, false);
+        // Every location: a held pane may sit in the background.
+        listed = await dispatchAction("terminal.list", { terminalId, location: "all" }, false);
       } catch {
         return null;
       }

@@ -151,6 +151,13 @@ function agentName(target: GlobalCloseTarget): string {
 // discarded by a close too: only its view knows which those are.
 const TRASH_LINE =
   "A closed panel goes to the trash, where it stays briefly recoverable, unless it was launched to be discarded when its agent exits.";
+// A held pane in a project no window has open lives only in its saved layout,
+// which has no trash to put it in.
+const HELD_TRASH_LINE = `${TRASH_LINE} A held one whose project has no window open is removed from its saved layout instead.`;
+
+function trashLine(targets: readonly GlobalCloseTarget[]): string {
+  return targets.some((target) => target.kind === "held") ? HELD_TRASH_LINE : TRASH_LINE;
+}
 
 const NOT_READ: WorktreeLocalWork = { kind: "not-applicable" };
 
@@ -215,7 +222,7 @@ export function globalCloseQuestion(
       target.kind === "held"
         ? "It has no process behind it: nothing runs there unless someone resumes it."
         : "Its input box holds nothing typed.",
-      TRASH_LINE,
+      trashLine([target]),
     ],
   };
 }
@@ -245,7 +252,7 @@ export function globalCloseBatchQuestion(
             `The call also closes up to ${pluralize(ownCount, "panel")} the assistant launched itself; declining closes nothing.`,
           ]
         : []),
-      TRASH_LINE,
+      trashLine(targets.map(({ target }) => target)),
     ],
   };
 }

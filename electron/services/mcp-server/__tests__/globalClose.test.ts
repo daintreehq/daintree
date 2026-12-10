@@ -219,6 +219,7 @@ describe("heldCloseTargetOf (#18406)", () => {
     ["two rows for it", listing(row(), row())],
     ["a pane in the trash", listing(row({ location: "trash" }))],
     ["a pane restore resumed", listing(row({}, { disposition: "resume", heldReason: undefined }))],
+    ["a row resumed that still names a reason", listing(row({}, { disposition: "resume" }))],
     ["a hold with no reason", listing(row({}, { heldReason: "" }))],
     ["a pane no agent was launched in", listing(row({ agentId: null }))],
     ["a pane restore never rebuilt", listing(row({ restored: undefined }))],
@@ -238,6 +239,21 @@ describe("the global close's question about a held pane (#18406)", () => {
     );
     expect(question.lines.join("\n")).not.toContain("input box");
     expect(question.lines.join("\n")).toContain("no process behind it");
+  });
+
+  it("says a held pane with no window open leaves its saved layout, not for the trash", () => {
+    const heldLast = globalCloseQuestion("t-1", HELD).lines.at(-1)!;
+    const liveLast = globalCloseQuestion("t-1", TARGET).lines.at(-1)!;
+    expect(heldLast).toMatch(/removed from its saved layout instead\.$/);
+    expect(liveLast).not.toContain("saved layout");
+    const mixed = globalCloseBatchQuestion(
+      [
+        { terminalId: "t-1", target: TARGET },
+        { terminalId: "t-2", target: HELD },
+      ],
+      0
+    ).lines.at(-1);
+    expect(mixed).toBe(heldLast);
   });
 
   it("says when nothing was seen before the hold, or not when", () => {

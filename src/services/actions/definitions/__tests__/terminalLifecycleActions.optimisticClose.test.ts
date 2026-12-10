@@ -497,7 +497,8 @@ describe("terminal.closeOwned as a held pane's close (#18406)", () => {
     );
 
     expect(closed.ok && closed.result.closedIds).toEqual(["h"]);
-    expect(store.state.trashPanel).toHaveBeenCalledWith("h");
+    // Nothing runs under the id, so no host trash goes out after it.
+    expect(store.state.trashPanel).toHaveBeenCalledWith("h", { hostTrashed: true });
     expect(await listedIds(service)).toEqual([]);
   });
 

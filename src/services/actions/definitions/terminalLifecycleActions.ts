@@ -281,10 +281,12 @@ export function registerTerminalLifecycleActions(
       }
       // A terminal registers no close guard, so the hide, the flush and the
       // trash all run in this same step as the check above: a start that
-      // replaces the pane can't land between them.
+      // replaces the pane can't land between them. Main found nothing running
+      // under the id, so no host trash goes out: one would land on whatever
+      // took the id elsewhere since.
       requestPanelClose({
         hideIds: [terminalId],
-        commit: () => usePanelStore.getState().trashPanel(terminalId),
+        commit: () => usePanelStore.getState().trashPanel(terminalId, { hostTrashed: true }),
       });
       flushOptimisticCloses();
       return { closedIds: closedPanelIds([terminalId]) };

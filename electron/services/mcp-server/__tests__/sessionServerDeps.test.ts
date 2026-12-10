@@ -861,6 +861,8 @@ describe("createSessionServerDeps", () => {
     };
     expect(steer.noProcess("t")).toBe(true);
     expect(noProcess).toHaveBeenCalledWith("t");
+    noProcess.mockReturnValue(false);
+    expect(steer.noProcess("t")).toBe(false);
   });
 
   // #16750: the close's question goes to the Shell inside the call's own wait.

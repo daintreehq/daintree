@@ -591,13 +591,24 @@ export async function runTerminalCloseHeld(
   let closed = false;
   try {
     await forgetViewlessTerminal(deps.stateWriter, project.id, terminalId, (existing) => {
-      if (pty.getTerminalProjectId(terminalId) !== null) return false;
-      const snapshot = existing?.terminals?.find((terminal) => terminal.id === terminalId);
+      if (
+        pty.getTerminalProjectId(terminalId) !== null ||
+        (pty.getLiveGeneration?.(terminalId) ?? null) !== null
+      ) {
+        return false;
+      }
+      // The write forgets every row under the id, so every one must be the held pane.
+      const snapshots = existing?.terminals?.filter((terminal) => terminal.id === terminalId) ?? [];
       closed =
-        snapshot !== undefined &&
-        snapshot.location !== "trash" &&
-        panelKindHasPty((snapshot.kind ?? "terminal") as Parameters<typeof panelKindHasPty>[0]) &&
-        isHeldAsGuarded(snapshot, held);
+        snapshots.length > 0 &&
+        snapshots.every(
+          (snapshot) =>
+            snapshot.location !== "trash" &&
+            panelKindHasPty(
+              (snapshot.kind ?? "terminal") as Parameters<typeof panelKindHasPty>[0]
+            ) &&
+            isHeldAsGuarded(snapshot, held)
+        );
       return closed;
     });
   } catch (err) {
