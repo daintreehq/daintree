@@ -207,6 +207,7 @@ export const CORE_TIER_TOOLS = [
   "assistant.list",
   "assistant.resume",
   "assistant.forget",
+  "assistant.keepPreference",
   "assistant.start",
   "agent.readQuota",
   // This Shell's hosts, and their own tools run there for this machine's
@@ -388,6 +389,7 @@ export const RENDERER_OWNED_ORIGIN_ONLY_TOOLS = [
   "assistant.list",
   "assistant.resume",
   "assistant.forget",
+  "assistant.keepPreference",
   "assistant.start",
   "agent.readQuota",
   // So is the Shell's reach into its hosts (#13493).
