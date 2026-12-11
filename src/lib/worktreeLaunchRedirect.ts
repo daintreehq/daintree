@@ -22,6 +22,10 @@ export function followLaunchRedirect(fromWorktreeId: string, toWorktreeId: strin
   const deletedName = selection.deletedWorktrees.get(fromWorktreeId)?.title;
   notify({
     type: "info",
+    // `uiFeedback` alone resolves to inbox only, and the switch needs saying
+    // where it happens, screen readers included.
+    priority: "high",
+    context: { eventKind: "uiFeedback" },
     title: `Switched to ${targetName}`,
     message: deletedName
       ? `${deletedName} was deleted, so new panels open here.`
