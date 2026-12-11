@@ -2275,30 +2275,6 @@ describe("WorkspaceClient multi-process manager", () => {
       expect(wcB.send).not.toHaveBeenCalled();
     });
 
-    it("moves an incoming view to its own project before the window's mapping does (#18440)", async () => {
-      const wcA = createMockWebContents();
-      const load1 = client.loadProject("/project-a", 1);
-      await readyAndResolveLoad(0);
-      await load1;
-      client.attachDirectPort(1, wcA as any);
-
-      const load2 = client.loadProject("/project-b", 1);
-      // B's view finished loading while B's host is still starting: by window
-      // alone it lands in A, and by its own project it moves to B.
-      const wcB = createMockWebContents();
-      client.attachDirectPort(1, wcB as any);
-      client.attachDirectPort(1, wcB as any, "/project-b");
-
-      h(0).emit("host-event", { type: "worktree-removed", worktreeId: "wt-a" });
-      expect(wcA.send).toHaveBeenCalled();
-      expect(wcB.send).not.toHaveBeenCalled();
-
-      await readyAndResolveLoad(1);
-      await load2;
-      h(1).emit("host-event", { type: "worktree-removed", worktreeId: "wt-b" });
-      expect(wcB.send).toHaveBeenCalled();
-    });
-
     it("restores old host event routing when new host init fails", async () => {
       const wcA = createMockWebContents();
 

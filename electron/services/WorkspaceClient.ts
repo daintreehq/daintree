@@ -328,12 +328,8 @@ export class WorkspaceClient extends EventEmitter {
 
   // ── Direct port management ──
 
-  attachDirectPort(
-    windowId: number,
-    webContents: Electron.WebContents,
-    projectPath?: string
-  ): void {
-    const entry = this.pool.attachDirectPort(windowId, webContents, projectPath);
+  attachDirectPort(windowId: number, webContents: Electron.WebContents): void {
+    const entry = this.pool.attachDirectPort(windowId, webContents);
     // A warning a sweep raised before any view of the project was there.
     if (entry && !this.isDisposed) this.eventRouter.retryPruneRetained(entry);
   }

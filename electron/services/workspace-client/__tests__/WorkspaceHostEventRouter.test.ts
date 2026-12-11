@@ -1,4 +1,6 @@
 import path from "node:path";
+import { setWindowRegistry } from "../../../window/windowRef.js";
+import type { WindowRegistry } from "../../../window/WindowRegistry.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { WorkspaceHostEventRouter } from "../WorkspaceHostEventRouter.js";
 import { CHANNELS } from "../../../ipc/channels.js";
@@ -615,6 +617,64 @@ describe("WorkspaceHostEventRouter", () => {
       state.url = "app://daintree/index.html";
       router.retryPruneRetained(entry);
       expect(toasts(send)).toHaveLength(1);
+    });
+
+    it("skips a view of another project that joined the entry by window during a switch", () => {
+      const own = vi.fn();
+      const incoming = vi.fn();
+      const viewProjects = new Map([
+        [7, "test-project-id"],
+        [8, "other-project-id"],
+      ]);
+      setWindowRegistry({
+        getByWebContentsId: () => ({
+          services: {
+            projectViewManager: {
+              getProjectIdForWebContents: (id: number) => viewProjects.get(id) ?? null,
+            },
+          },
+        }),
+      } as unknown as WindowRegistry);
+      try {
+        const entry = makeEntry({
+          directPortViews: new Map([
+            [8, view(8, incoming)],
+            [7, view(7, own)],
+          ]) as never,
+        });
+
+        router.routeHostEvent(entry, retained(kept("a")));
+
+        expect(toasts(incoming)).toHaveLength(0);
+        expect(toasts(own)).toHaveLength(1);
+      } finally {
+        setWindowRegistry(null as unknown as WindowRegistry);
+      }
+    });
+
+    it("holds the warning while the only attached view shows another project", () => {
+      const send = vi.fn();
+      setWindowRegistry({
+        getByWebContentsId: () => ({
+          services: {
+            projectViewManager: { getProjectIdForWebContents: () => "other-project-id" },
+          },
+        }),
+      } as unknown as WindowRegistry);
+      const entry = makeEntry({
+        directPortViews: new Map([[8, view(8, send)]]) as never,
+      });
+      try {
+        router.routeHostEvent(entry, retained(kept("a")));
+        expect(toasts(send)).toHaveLength(0);
+      } finally {
+        setWindowRegistry(null as unknown as WindowRegistry);
+      }
+
+      // The project's own view attaches.
+      const own = vi.fn();
+      attach(entry, 7, own);
+      expect(toasts(own)).toHaveLength(1);
     });
 
     it("keeps a held entry a later sweep couldn't settle, alongside what that sweep kept", () => {

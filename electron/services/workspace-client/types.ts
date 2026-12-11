@@ -4,6 +4,7 @@ import type { CopyTreeProgress } from "../../../shared/types/ipc.js";
 import type { MainProcessToastPayload } from "../../../shared/types/ipc/maps.js";
 import { CHANNELS } from "../../ipc/channels.js";
 import { isMainAppRoute } from "../../../shared/utils/trustedRenderer.js";
+import { getWindowRegistry } from "../../window/windowRef.js";
 
 export type CopyTreeProgressCallback = (progress: CopyTreeProgress) => void;
 
@@ -66,6 +67,20 @@ export function sendToEntryWindows(entry: ProcessEntry, channel: string, ...args
 }
 
 /**
+ * Whether the view shows this entry's project, as far as its window's view
+ * manager knows. Views join an entry by window, and a window's mapping moves
+ * to a new project only once that project's host is ready, so during a switch
+ * an entry can hold another project's view (#18440).
+ */
+function viewShowsEntryProject(entry: ProcessEntry, wc: WebContents): boolean {
+  if (!entry.projectId) return true;
+  const viewProjectId = getWindowRegistry()
+    ?.getByWebContentsId(wc.id)
+    ?.services?.projectViewManager?.getProjectIdForWebContents(wc.id);
+  return !viewProjectId || viewProjectId === entry.projectId;
+}
+
+/**
  * Sends a toast to the project's live views and returns how many took it. A
  * view whose App hasn't subscribed yet still gets it: the preload holds toasts
  * until the first listener. A caller that counts the toast as shown only on a
@@ -84,6 +99,7 @@ export function sendToastToEntryWindows(
     // A dead renderer or the crash-recovery page would drop it; the app
     // document that replaces either attaches afresh.
     if (wc.isCrashed() || !isMainAppRoute(wc.getURL())) continue;
+    if (!viewShowsEntryProject(entry, wc)) continue;
     try {
       wc.send(CHANNELS.NOTIFICATION_SHOW_TOAST, payload);
       delivered += 1;

@@ -915,15 +915,8 @@ if (!gotTheLock) {
           getWorkspaceClientRef()?.removeDirectPort(wc.id);
           remoteViewHooks?.redeliverWorktreePort(wc);
         } else {
-          // Refresh workspace direct port (preload context is reset on reload).
-          // Joined by the view's own project: a cold switch's incoming view can
-          // load before the window's mapping moves to it, and would otherwise
-          // take the outgoing project's events (#18440).
-          const viewProjectId = pvm.getProjectIdForWebContents(wc.id);
-          const viewProjectPath = viewProjectId
-            ? pvm.getAllViews().find((v) => v.projectId === viewProjectId)?.projectPath
-            : undefined;
-          getWorkspaceClientRef()?.attachDirectPort(win.id, wc, viewProjectPath);
+          // Refresh workspace direct port (preload context is reset on reload)
+          getWorkspaceClientRef()?.attachDirectPort(win.id, wc);
         }
 
         // Re-broker worktree port (preload context is reset on reload)
