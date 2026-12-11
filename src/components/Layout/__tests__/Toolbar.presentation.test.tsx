@@ -562,11 +562,17 @@ describe("Toolbar Browse files on a deleted worktree (#18436)", () => {
       }));
       getCurrentViewStoreOrNull()!.setState({
         worktrees: new Map(
-          ids.map((id) => [id, { id, path: `/repo/${id}`, name: id, isMainWorktree: id === "wt-main" }])
+          ids.map((id) => [
+            id,
+            { id, path: `/repo/${id}`, name: id, isMainWorktree: id === "wt-main" },
+          ])
         ) as never,
         isInitialized: true,
       });
-      useWorktreeSelectionStore.setState({ activeWorktreeId: selected, focusedWorktreeId: selected });
+      useWorktreeSelectionStore.setState({
+        activeWorktreeId: selected,
+        focusedWorktreeId: selected,
+      });
     });
     await settle();
   }
