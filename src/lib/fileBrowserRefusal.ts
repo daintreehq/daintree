@@ -52,24 +52,35 @@ function openWorkspaceSwitcher(): void {
 
 /**
  * The toast for a Browse files refusal, naming its real cause with a recovery
- * that works (#18436). Neither "worktree not found" nor "no folder" is
- * transient, so neither offers Retry.
+ * that works (#18436). Neither a deleted worktree nor a missing workspace is
+ * transient, so neither offers Retry. `retry` repeats the caller's own launch
+ * (a dock placement, say) where a refusal is transient.
  */
-export function reportFileBrowserRefusal(error: { message: string }): void {
-  // A full grid is the one refusal `addPanel` has already reported, with an
-  // accurate message and the actual recovery (#11666).
-  if (isPanelLimitError(error.message)) return;
-
+export function reportFileBrowserRefusal(
+  error: { message: string },
+  retry: () => void = openFileBrowserFromUi
+): void {
   // `uiFeedback` is a passive kind that resolves to `priority: "low"` (inbox
   // only), which would leave the refusal with no visible signal at all.
   const base = { type: "error", title: TITLE, priority: "high" } as const;
   const context = { eventKind: "uiFeedback" } as const;
 
+  // Ahead of the panel-limit test: a worktree id is a path, and one whose
+  // folder name ends like the limit sentinel must still be reported.
   if (error.message.startsWith(FILE_BROWSER_WORKTREE_NOT_FOUND_PREFIX)) {
-    const targetId = fallbackWorktreeId();
-    const isMain =
-      targetId !== null &&
-      getCurrentViewStoreOrNull()?.getState().worktrees.get(targetId)?.isMainWorktree === true;
+    const view = getCurrentViewStoreOrNull()?.getState() ?? null;
+    if (view === null || !view.isInitialized) {
+      // A restored selection the list hasn't delivered yet, not a deletion.
+      notify({
+        ...base,
+        message: "Worktrees are still loading.",
+        context,
+        action: { label: "Retry", onClick: retry },
+      });
+      return;
+    }
+    const targetId = pickFallbackWorktreeId(view.worktrees);
+    const isMain = targetId !== null && view.worktrees.get(targetId)?.isMainWorktree === true;
     notify({
       ...base,
       message: "This worktree was deleted, so there's no folder left to browse.",
@@ -85,6 +96,10 @@ export function reportFileBrowserRefusal(error: { message: string }): void {
     return;
   }
 
+  // A full grid is the one refusal `addPanel` has already reported, with an
+  // accurate message and the actual recovery (#11666).
+  if (isPanelLimitError(error.message)) return;
+
   if (error.message === FILE_BROWSER_NO_FOLDER_ERROR) {
     notify({
       ...base,
@@ -99,6 +114,6 @@ export function reportFileBrowserRefusal(error: { message: string }): void {
     ...base,
     message: "Something went wrong opening the panel.",
     context,
-    action: { label: "Retry", onClick: openFileBrowserFromUi },
+    action: { label: "Retry", onClick: retry },
   });
 }

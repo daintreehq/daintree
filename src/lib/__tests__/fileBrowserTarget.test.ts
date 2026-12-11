@@ -18,6 +18,10 @@ describe("fileBrowserTargetUnavailableReason (#18436)", () => {
     expect(fileBrowserTargetUnavailableReason(null, null)).toBeUndefined();
   });
 
+  it("allows a live target even before the list reports itself loaded", () => {
+    expect(fileBrowserTargetUnavailableReason("wt-1", view(["wt-1"], false))).toBeUndefined();
+  });
+
   it("calls an unresolved target deleted once the list has loaded", () => {
     expect(fileBrowserTargetUnavailableReason("wt-gone", view(["wt-1"]))).toBe(
       FILE_BROWSER_WORKTREE_DELETED_REASON
@@ -38,6 +42,7 @@ describe("fileBrowserContextWorktreeId", () => {
   it("takes focus first, then the active worktree", () => {
     expect(fileBrowserContextWorktreeId("wt-focus", "wt-active")).toBe("wt-focus");
     expect(fileBrowserContextWorktreeId(null, "wt-active")).toBe("wt-active");
+    expect(fileBrowserContextWorktreeId(undefined, "wt-active")).toBe("wt-active");
     expect(fileBrowserContextWorktreeId(undefined, null)).toBeUndefined();
   });
 });

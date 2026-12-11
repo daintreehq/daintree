@@ -213,14 +213,18 @@ export function PanelPaletteHost({
     })
       .then((outcome) => {
         if (outcome.route !== "action" || outcome.result.ok) return;
+        // Its refusals have causes and recoveries of their own, full grid
+        // included (#18436).
+        if (kindId === "file-browser") {
+          logError("File browser launch from palette refused", outcome.result.error);
+          reportFileBrowserRefusal(outcome.result.error, () =>
+            launchPanelFromPalette(kindId, name)
+          );
+          return;
+        }
         // A full grid is already reported by `addPanel` with the real recovery.
         if (isPanelLimitError(outcome.result.error.message)) return;
         logError("Panel launch from palette refused", outcome.result.error);
-        // Its refusals have causes and recoveries of their own (#18436).
-        if (kindId === "file-browser") {
-          reportFileBrowserRefusal(outcome.result.error);
-          return;
-        }
         notify({
           type: "error",
           title: `Couldn't open ${name}`,

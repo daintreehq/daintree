@@ -6,13 +6,16 @@ const h = vi.hoisted(() => ({
   selectWorktree: vi.fn(),
   setFocusedWorktree: vi.fn(),
   activeWorktreeId: null as string | null,
+  isInitialized: true,
   worktrees: new Map<string, { id: string; isMainWorktree?: boolean; name: string }>(),
 }));
 
 vi.mock("@/lib/notify", () => ({ notify: h.notify }));
 vi.mock("@/services/ActionService", () => ({ actionService: { dispatch: h.dispatch } }));
 vi.mock("@/store/createWorktreeStore", () => ({
-  getCurrentViewStoreOrNull: () => ({ getState: () => ({ worktrees: h.worktrees }) }),
+  getCurrentViewStoreOrNull: () => ({
+    getState: () => ({ worktrees: h.worktrees, isInitialized: h.isInitialized }),
+  }),
 }));
 vi.mock("@/store/worktreeStore", () => ({
   useWorktreeSelectionStore: {
@@ -42,6 +45,7 @@ describe("reportFileBrowserRefusal (#18436)", () => {
   beforeEach(() => {
     h.worktrees = new Map();
     h.activeWorktreeId = null;
+    h.isInitialized = true;
   });
 
   afterEach(() => {
@@ -114,6 +118,40 @@ describe("reportFileBrowserRefusal (#18436)", () => {
     });
   });
 
+  it("re-reads the worktrees when the recovery is pressed", () => {
+    h.worktrees = new Map([["wt-main", { id: "wt-main", isMainWorktree: true, name: "main" }]]);
+    reportFileBrowserRefusal({ message: "Worktree not found: wt-gone" });
+    h.worktrees = new Map([["wt-other", { id: "wt-other", name: "other" }]]);
+    lastToast().action.onClick();
+    expect(h.selectWorktree).toHaveBeenCalledWith("wt-other");
+  });
+
+  it("doesn't call a selection deleted before the worktree list has loaded", () => {
+    h.isInitialized = false;
+    const retry = vi.fn();
+    reportFileBrowserRefusal({ message: "Worktree not found: wt-restored" }, retry);
+    const toast = lastToast();
+    expect(toast.message).not.toMatch(/deleted/);
+    toast.action.onClick();
+    expect(retry).toHaveBeenCalledTimes(1);
+  });
+
+  it("reports a deleted worktree whose path ends like the panel-limit sentinel", () => {
+    // Worktree ids are paths, and `addPanel` was never reached, so nothing
+    // else has said anything.
+    h.worktrees = new Map([["wt-main", { id: "wt-main", isMainWorktree: true, name: "main" }]]);
+    reportFileBrowserRefusal({ message: `Worktree not found: /repo/${PANEL_LIMIT_ERROR_SUFFIX}` });
+    expect(lastToast().message).toMatch(/deleted/);
+  });
+
+  it("retries the caller's own launch for a refusal it can't name", () => {
+    const retry = vi.fn();
+    reportFileBrowserRefusal({ message: "Something else" }, retry);
+    lastToast().action.onClick();
+    expect(retry).toHaveBeenCalledTimes(1);
+    expect(h.dispatch).not.toHaveBeenCalled();
+  });
+
   it("adds no second toast to a full grid (#11666)", () => {
     reportFileBrowserRefusal({ message: PANEL_LIMIT_MESSAGE });
     expect(h.notify).not.toHaveBeenCalled();
@@ -130,10 +168,12 @@ describe("reportFileBrowserRefusal (#18436)", () => {
     });
   });
 
-  it("reports a refused press from the UI", async () => {
-    h.dispatch.mockResolvedValue({ ok: false, error: { message: "No folder to browse" } });
+  it("reports a refused press from the UI with the refusal's own cause", async () => {
+    h.worktrees = new Map([["wt-main", { id: "wt-main", isMainWorktree: true, name: "main" }]]);
+    h.dispatch.mockResolvedValue({ ok: false, error: { message: "Worktree not found: wt-gone" } });
     openFileBrowserFromUi();
     await vi.waitFor(() => expect(h.notify).toHaveBeenCalledTimes(1));
+    expect(lastToast().action.label).toBe("Go to main worktree");
   });
 
   it("stays quiet when the browser opens", async () => {

@@ -117,6 +117,7 @@ import {
 } from "./dockLaunchItems";
 import { unavailableAgentHint } from "@/utils/agentAvailabilityCopy";
 import { PANEL_KIND_ORIGIN_LABELS } from "@/utils/panelKindOriginCopy";
+import { useFileBrowserTargetReason } from "@/hooks/useFileBrowserTargetReason";
 import type { RecipeContext } from "@/utils/recipeVariables";
 import type { DockLaunchPlacement } from "./DockLaunchButton";
 
@@ -310,6 +311,7 @@ export function DockLaunchPalette({
     [activeWorktreeId, agentSettings, agents, ccrPresetsByAgent, newAgentIds, projectPresetsByAgent]
   );
 
+  const fileBrowserTargetReason = useFileBrowserTargetReason();
   const model = useDockLaunchModel({
     agents: enrichedAgents,
     pinnedCount,
@@ -318,6 +320,7 @@ export function DockLaunchPalette({
     agentInventoryState,
     hasWorkspace,
     hasProject,
+    fileBrowserTargetReason,
   });
 
   const resolvePinTarget = useCallback(

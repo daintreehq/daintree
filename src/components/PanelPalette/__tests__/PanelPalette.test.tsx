@@ -2,7 +2,7 @@
 import { useState } from "react";
 import { render, screen, fireEvent } from "@testing-library/react";
 import { beforeAll, describe, expect, it, vi } from "vitest";
-import { PanelPalette } from "../PanelPalette";
+import { PanelPalette, getPanelPaletteEnterLabel } from "../PanelPalette";
 import { LISTBOX_PAGE_SIZE } from "@/hooks/useListboxCursor";
 import type { PanelKindOption } from "@/hooks/usePanelPalette";
 
@@ -80,6 +80,23 @@ describe("PanelPalette resume section", () => {
   it("shows a 'Worktree removed' badge on stale entries", () => {
     render(<PanelPalette {...baseProps} query="" results={resumeResults} />);
     expect(screen.getByText("Worktree removed")).toBeTruthy();
+  });
+
+  it("badges an unavailable tool with its reason and promises no Enter (#18436)", () => {
+    const fileBrowser: PanelKindOption = {
+      id: "file-browser",
+      name: "File browser",
+      iconId: "folder-tree",
+      color: "#fff",
+      category: "tool",
+      unavailableReason: "Worktree deleted",
+    };
+    render(<PanelPalette {...baseProps} query="" results={[fileBrowser]} />);
+    expect(screen.getByText("Worktree deleted")).toBeTruthy();
+    expect(getPanelPaletteEnterLabel(fileBrowser)).toBeNull();
+    expect(getPanelPaletteEnterLabel({ ...fileBrowser, unavailableReason: undefined })).toBe(
+      "to open File browser"
+    );
   });
 
   it("never uses role=group for headers (VoiceOver regression guard, #9006)", () => {

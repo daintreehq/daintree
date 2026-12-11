@@ -27,6 +27,8 @@ import { createActionRanker, extractAcronym, rankActionMatches } from "@/lib/act
 import { getActionCategoryLabel, orderActionCategories } from "@/config/actionCategoryOrder";
 import { formatErrorMessage } from "@shared/utils/errorMessage";
 import { isPanelLimitError } from "@/services/actions/definitions/panelLimitError";
+import { reportFileBrowserRefusal } from "@/lib/fileBrowserRefusal";
+import { useFileBrowserTargetReason } from "@/hooks/useFileBrowserTargetReason";
 import { useSearchablePalette } from "./useSearchablePalette";
 import { deferPaletteFocusRestore } from "@/components/ui/paletteFocusRestore";
 import { isStagedConfirmation } from "@/services/actions/confirmationStaged";
@@ -261,8 +263,16 @@ export function useActionPalette(): UseActionPaletteReturn {
   const pluginWhenContext = usePluginContextKeyStore((s) => s.whenContext);
   const pluginMetaById = usePluginRuntimeStore((s) => s.pluginMetaById);
 
+  // Browse files' readiness hangs on the worktree map, which nothing else here
+  // watches: a deletion while the palette is open must disable its row, as it
+  // does the toolbar's button (#18436).
+  const fileBrowserTargetReason = useFileBrowserTargetReason();
+
   const allActions = useMemo<ActionPaletteItem[]>(() => {
     if (!isActionOpen) return [];
+    // Referenced so the memo re-derives when it changes; the manifest reads
+    // the live store itself.
+    void fileBrowserTargetReason;
     // Palette rows never read the JSON schemas — skip their compilation and
     // cloning so first open doesn't pay the deferred ~300-action compile.
     const entries = actionService.list(undefined, { includeSchemas: false });
@@ -306,7 +316,7 @@ export function useActionPalette(): UseActionPaletteReturn {
         }
         return item;
       });
-  }, [isActionOpen, pluginGates, pluginWhenContext]);
+  }, [isActionOpen, pluginGates, pluginWhenContext, fileBrowserTargetReason]);
 
   // Strip confirm-danger ids from the MRU/Favorites lists so destructive actions
   // persisted from a pre-fix session don't keep surfacing in the
@@ -536,6 +546,12 @@ export function useActionPalette(): UseActionPaletteReturn {
           // would contradict it. Matched by sentinel, not by code, so a genuine
           // refusal from the outer gate still toasts.
           if (isStagedConfirmation(result.error)) return;
+          // Browse files names its refusal's cause and offers the recovery
+          // that works, as its toolbar button does (#18436).
+          if (dispatchId === "worktree.openFileBrowserPanel") {
+            reportFileBrowserRefusal(result.error);
+            return;
+          }
           // Two kinds of action own their failure toast, and only for a failure
           // thrown out of run() (EXECUTION_ERROR): a plugin action, whose
           // synthetic run() self-notifies in usePluginActions, and a built-in

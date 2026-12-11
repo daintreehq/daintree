@@ -22,7 +22,6 @@ import { actionService } from "@/services/ActionService";
 import { launchPanelKind } from "@/registry/panelKindLaunch";
 import { isPanelLimitError } from "@/services/actions/definitions/panelLimitError";
 import { notify } from "@/lib/notify";
-import { reportFileBrowserRefusal } from "@/lib/fileBrowserRefusal";
 import { notifyRecipeSpawnFailures } from "@/utils/recipeNotify";
 import { getRecipeScope } from "@/utils/recipeScope";
 import { logError } from "@/utils/logger";
@@ -54,7 +53,6 @@ import type { ActionSource, AgentAvailabilityState, TerminalRecipe } from "@shar
 import type { PluginLaunchEntryConfig, PluginLaunchEntryTarget } from "@shared/types/plugin";
 import type { WhenClauseContext } from "@shared/utils/whenClause";
 import type { RecipeContext } from "@/utils/recipeVariables";
-import { useFileBrowserTargetReason } from "@/hooks/useFileBrowserTargetReason";
 
 export const AGENT_MRU_PREFIX = "agent.";
 
@@ -1219,6 +1217,7 @@ export function useDockLaunchModel(options: {
   agentInventoryState?: DockLaunchInventoryState;
   hasWorkspace?: boolean;
   hasProject?: boolean;
+  fileBrowserTargetReason?: string;
 }): DockLaunchModel {
   const {
     agents,
@@ -1228,6 +1227,7 @@ export function useDockLaunchModel(options: {
     agentInventoryState,
     hasWorkspace,
     hasProject,
+    fileBrowserTargetReason,
   } = options;
   // Both registries, because a plugin's metadata lands before its renderer
   // definition and `getSpawnablePanelKinds` requires both. Without these the
@@ -1268,9 +1268,6 @@ export function useDockLaunchModel(options: {
   const whenContext = useChromeWhenContext();
   const arrangement = useLauncherArrangement();
   const hiddenPanelKinds = useDevPreviewHidden() ? DEV_PREVIEW_HIDDEN : undefined;
-  // Read here rather than passed in, so every launcher surface — the toolbar's
-  // and the dock's `+`, and the dock's context menu — gates the row alike.
-  const fileBrowserTargetReason = useFileBrowserTargetReason();
   useEffect(() => {
     initLaunchEntries();
   }, [initLaunchEntries]);
@@ -1502,15 +1499,21 @@ export function activateDockLaunchItem(
     })
       .then((outcome) => {
         if (outcome.route !== "action" || outcome.result.ok) return;
+        // Its refusals have causes and recoveries of their own, full grid
+        // included (#18436). Loaded on refusal: the helper reaches the
+        // worktree stores, which this pure model module otherwise never loads.
+        if (item.kindId === "file-browser") {
+          const error = outcome.result.error;
+          logError("File browser launch from dock refused", error);
+          void import("@/lib/fileBrowserRefusal").then(({ reportFileBrowserRefusal }) =>
+            reportFileBrowserRefusal(error, () => activateDockLaunchItem(item, ctx))
+          );
+          return;
+        }
         // A full grid is already reported by `addPanel`, with an accurate
         // message and the actual recovery (#11666).
         if (isPanelLimitError(outcome.result.error.message)) return;
         logError("Panel launch from dock refused", outcome.result.error);
-        // Its refusals have causes and recoveries of their own (#18436).
-        if (item.kindId === "file-browser") {
-          reportFileBrowserRefusal(outcome.result.error);
-          return;
-        }
         notify({
           type: "error",
           title: `Couldn't open ${item.name}`,

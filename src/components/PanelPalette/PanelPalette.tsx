@@ -9,7 +9,11 @@ import {
 } from "@/components/ui/AppPaletteDialog";
 import { PaletteOverflowNotice } from "@/components/ui/PaletteOverflowNotice";
 import { HighlightedText, findMatchIndices } from "@/components/ui/HighlightedText";
-import { MORE_AGENTS_PANEL_ID, type PanelKindOption } from "@/hooks/usePanelPalette";
+import {
+  MORE_AGENTS_PANEL_ID,
+  isInertPanelOption,
+  type PanelKindOption,
+} from "@/hooks/usePanelPalette";
 import { PANEL_KIND_ORIGIN_LABELS } from "@/utils/panelKindOriginCopy";
 import type { FuseResultMatch } from "@/hooks/useSearchablePalette";
 import { PanelKindIcon } from "./PanelKindIcon";
@@ -48,7 +52,7 @@ interface PanelPaletteProps {
  */
 export function getPanelPaletteEnterLabel(kind: PanelKindOption | null): string | null {
   if (!kind) return null;
-  if (kind.isStale) return null;
+  if (isInertPanelOption(kind)) return null;
   if (kind.id === MORE_AGENTS_PANEL_ID) return "to set up agents";
   if (kind.installed === false) return `to set up ${kind.name}`;
   if (kind.category === "resume") return "to resume session";
@@ -117,8 +121,9 @@ export function PanelPalette({
         case "PageUp":
         case "PageDown": {
           if (keyBelongsToField(e) || !onHoverIndex) break;
-          // A stale row is never selectable; the cursor moves over live rows.
-          const live = results.flatMap((item, index) => (item.isStale ? [] : [index]));
+          // A stale or unavailable row is never selectable; the cursor moves
+          // over live rows.
+          const live = results.flatMap((item, index) => (isInertPanelOption(item) ? [] : [index]));
           const at =
             e.key === "Home"
               ? 0
@@ -191,14 +196,16 @@ export function PanelPalette({
 
   const renderOption = (kind: PanelKindOption, index: number) => {
     const isStale = kind.isStale === true;
-    const isUnavailable = kind.installed === false || isStale;
+    const isUnavailable = kind.installed === false || isInertPanelOption(kind);
     const badgeLabel = isStale
       ? "Worktree removed"
-      : kind.installed === false
-        ? remoteHostName === null
-          ? "Not installed"
-          : `Not installed on ${remoteHostName}`
-        : null;
+      : kind.unavailableReason !== undefined
+        ? kind.unavailableReason
+        : kind.installed === false
+          ? remoteHostName === null
+            ? "Not installed"
+            : `Not installed on ${remoteHostName}`
+          : null;
     // The palette already has a second line, so provenance goes there rather
     // than into the trailing badge, which is reserved for state ("Not
     // installed", "Worktree removed") — what a row IS never outranks whether it

@@ -590,11 +590,7 @@ describe("Toolbar Browse files on a deleted worktree (#18436)", () => {
     expect(deleted!.getAttribute("aria-disabled")).toBe("true");
     expect(deleted!.disabled).toBe(false);
     fireEvent.click(deleted!);
-    expect(dispatch).not.toHaveBeenCalledWith(
-      "worktree.openFileBrowserPanel",
-      expect.anything(),
-      expect.anything()
-    );
+    expect(dispatch.mock.calls.some(([id]) => id === "worktree.openFileBrowserPanel")).toBe(false);
 
     await seedWorktrees(["wt-main"], "wt-main");
     const live = button();

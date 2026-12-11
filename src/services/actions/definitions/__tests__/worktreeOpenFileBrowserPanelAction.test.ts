@@ -1081,6 +1081,13 @@ describe("worktree.openFileBrowserPanel", () => {
       await expect(getAction().run(undefined, ctx)).rejects.toThrow(/Worktree not found/);
     });
 
+    it("stays ready for live focus whatever the active id says", () => {
+      seedWorktree("wt-1");
+      expect(
+        isReady({ focusedWorktreeId: "wt-1", activeWorktreeId: "wt-gone" } as ActionContext)
+      ).toBe(true);
+    });
+
     it("rejects an empty worktreeId rather than treating it as absent", () => {
       // `""` is falsy, so a truthiness-based presence check would skip the
       // unknown-worktree guard and open the workspace root instead.

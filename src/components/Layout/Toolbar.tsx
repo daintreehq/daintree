@@ -807,6 +807,7 @@ export function Toolbar({
     agentInventoryState: launcherData.agentInventoryState,
     hasWorkspace: launcherData.hasWorkspace,
     hasProject: launcherData.hasProject,
+    fileBrowserTargetReason,
   });
   const launcherCatalog = useLauncherToolbarCatalog(
     launcherModel.searchItems,
