@@ -65,24 +65,49 @@ function isToastGroup(group: unknown): boolean {
 /**
  * Toasts are this machine's to raise, except one reporting the agent CLIs found
  * on a machine: a remote view's agent settings show the host's copies, so that
- * view hears about the host's and never this machine's (#16409).
+ * view hears about the host's and never this machine's (#16409). `misfit` names
+ * an agent's copies but carries more than such a toast may, so it is neither
+ * taken from a host nor sent from here to a remote view as an ordinary toast.
  */
-function isAgentCliCopiesToast(args: readonly unknown[]): boolean {
+function agentCliCopiesToast(args: readonly unknown[]): "fits" | "misfit" | null {
   const payload = args[0];
-  if (!payload || typeof payload !== "object") return false;
+  if (!payload || typeof payload !== "object" || !Object.hasOwn(payload, "agentCliCopies")) {
+    return null;
+  }
   if (!Object.keys(payload).every((field) => AGENT_CLI_COPIES_TOAST_FIELDS.has(field))) {
-    return false;
+    return "misfit";
   }
   if (Object.hasOwn(payload, "group") && !isToastGroup((payload as { group?: unknown }).group)) {
-    return false;
+    return "misfit";
   }
   const notice = (payload as { agentCliCopies?: { agentId?: unknown } }).agentCliCopies;
-  return typeof notice?.agentId === "string" && notice.agentId.length > 0;
+  return typeof notice?.agentId === "string" && notice.agentId.length > 0 ? "fits" : "misfit";
+}
+
+/**
+ * A push as a Shell on another build gets it. A toast's `group` is dropped
+ * because a Shell from before it refuses the whole duplicate-install toast for
+ * the unknown field; without it the toast shows on its own, as it always did.
+ */
+export function pushForShellOnAnotherBuild(
+  channel: string,
+  args: readonly unknown[]
+): readonly unknown[] {
+  if (channel !== CHANNELS.NOTIFICATION_SHOW_TOAST) return args;
+  const payload = args[0];
+  if (!payload || typeof payload !== "object" || !Object.hasOwn(payload, "group")) return args;
+  const rest: Record<string, unknown> = { ...payload };
+  delete rest.group;
+  return [rest, ...args.slice(1)];
 }
 
 function pushSource(channel: string, args: readonly unknown[]): Source {
   if (channel === CHANNELS.EVENTS_PUSH) return eventsPushSource(args);
-  if (channel === CHANNELS.NOTIFICATION_SHOW_TOAST && isAgentCliCopiesToast(args)) return "host";
+  if (channel === CHANNELS.NOTIFICATION_SHOW_TOAST) {
+    const copies = agentCliCopiesToast(args);
+    if (copies === "fits") return "host";
+    if (copies === "misfit") return null;
+  }
   const locality = getChannelLocality(channel);
   if (locality === "host" || locality === "shell") return locality;
   if (locality === "hybrid") {

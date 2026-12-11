@@ -46,6 +46,11 @@ describe("toast routing for a remote-bound view (#16409)", () => {
     );
   });
 
+  it("withholds this machine's duplicate-install toast whose group doesn't fit", () => {
+    const misfit = { ...copiesToast, group: { key: "k", title: "t", singular: "s" } };
+    expect(acceptLocalPushForRemoteView(CHANNELS.NOTIFICATION_SHOW_TOAST, [misfit])).toBe(false);
+  });
+
   it("leaves every other toast as this machine's to raise", () => {
     expect(acceptHostPush(CHANNELS.NOTIFICATION_SHOW_TOAST, [ordinaryToast])).toBe(false);
     expect(acceptLocalPushForRemoteView(CHANNELS.NOTIFICATION_SHOW_TOAST, [ordinaryToast])).toBe(

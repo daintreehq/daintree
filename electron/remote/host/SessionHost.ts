@@ -13,7 +13,7 @@ import { formatErrorMessage } from "../../../shared/utils/errorMessage.js";
 import { AppError } from "../../utils/errorTypes.js";
 import { createLogger } from "../../utils/logger.js";
 import { toTransportSafeError } from "../../ipc/transportSafeError.js";
-import { acceptHostPush } from "../hybrid/eventsPush.js";
+import { acceptHostPush, pushForShellOnAnotherBuild } from "../hybrid/eventsPush.js";
 import { appErrorEnvelope } from "../link/envelopes.js";
 import { Lane } from "../link/frames.js";
 import { ControlKind, EventKind } from "../link/messages.js";
@@ -850,7 +850,13 @@ export class SessionHost {
       result = link.post({
         lane: Lane.EVENTS,
         kind: EventKind.EVENT,
-        body: { endpointId, channel: frame.channel, args: frame.args },
+        body: {
+          endpointId,
+          channel: frame.channel,
+          args: state.sameBuild
+            ? frame.args
+            : pushForShellOnAnotherBuild(frame.channel, frame.args),
+        },
       });
     } catch (error) {
       // Unencodable or oversized: only this event is lost, but the Shell's view
