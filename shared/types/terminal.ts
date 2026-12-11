@@ -119,6 +119,15 @@ export interface SerializedTerminalSnapshot extends TerminalGeometry {
   historyLines?: number;
   /** On a `historyMark` read: the oldest row continues a row the host no longer holds. */
   historyWrapped?: true;
+  /** On a live full read: the normal-buffer rows scrolled off the mirror's screen. */
+  historyRows?: number;
+  /**
+   * On a live full read: the mirror has dropped rows at some point (its
+   * scrollback filled, or a trim cut it), so a view may hold history older
+   * than `historyRows` reaches. Without it, the mirror has every row since the
+   * session began.
+   */
+  historyEvicted?: true;
 }
 
 /**

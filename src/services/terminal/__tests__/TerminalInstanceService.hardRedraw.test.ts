@@ -63,6 +63,8 @@ interface Snapshot {
   rows: number;
   partial?: true;
   continuation?: { streamOffset?: number };
+  historyRows?: number;
+  historyEvicted?: true;
 }
 
 type FetchAndRestore = (
@@ -117,7 +119,13 @@ function makeManaged(
     terminal: {
       cols: 80,
       rows: 24,
-      buffer: { normal: { length: rows.length, getLine: (index: number) => rows[index] } },
+      buffer: {
+        normal: {
+          length: rows.length,
+          baseY: Math.max(0, rows.length - 24),
+          getLine: (index: number) => rows[index],
+        },
+      },
       options: { scrollback: 5000 },
       // Every write the pane accepted has parsed by the time the callback runs.
       write: vi.fn((_data: unknown, callback?: () => void) => callback?.()),
@@ -220,19 +228,22 @@ describe("TerminalInstanceService hardRedraw (#18452)", () => {
     expect(managed.isInputLocked).toBeFalsy();
   });
 
-  it("keeps the pane's longer history when the host trimmed its own", async () => {
-    hostSnapshot = snapshot(100);
+  it("keeps the pane's longer history when the host dropped rows of its own", async () => {
+    hostSnapshot = snapshot(100, { historyRows: 76, historyEvicted: true });
     const managed = makeManaged({}, { lines: 500 });
     service.instances.set("t1", managed);
+    const release = vi.spyOn(service.historyBackfill, "release");
 
     await service.hardRedraw("t1");
 
     expect(order).toEqual(["renderer"]);
+    expect(release).not.toHaveBeenCalled();
     expect(managed.isInputLocked).toBeFalsy();
   });
 
-  it("rebuilds from a host whose history matches the pane's", async () => {
-    hostSnapshot = snapshot(500);
+  it("rebuilds from a host that never dropped a row, whatever the pane gained", async () => {
+    // The pane's extra rows are output the host never saw.
+    hostSnapshot = snapshot(100, { historyRows: 76 });
     service.instances.set("t1", makeManaged({}, { lines: 500, wrapped: 300 }));
 
     await service.hardRedraw("t1");

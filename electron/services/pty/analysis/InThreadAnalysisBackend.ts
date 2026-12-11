@@ -63,6 +63,7 @@ import type {
 } from "./AnalysisBackend.js";
 import type { AnalysisChunkFlags } from "../analysisWorkerProtocol.js";
 import { HistoryMarks } from "./historyMarks.js";
+import { mayHaveEvictedHistory, withHistoryExtent } from "./historyEviction.js";
 import type {
   SerializeReadOptions,
   SerializedTerminalSnapshot,
@@ -164,6 +165,8 @@ export class InThreadAnalysisBackend implements AnalysisBackend {
   private _restoreBannerEnd: IMarker | null = null;
   private readonly parserTail = new PartialEscapeTracker();
   private readonly historyMarks = new HistoryMarks();
+  // Sticky: rows a mirror dropped never come back, whatever its cap does later.
+  private historyEvicted = false;
   // A cleared mirror queue never calls a pending flush back.
   private readonly pendingHistoryReads = new Set<(value: null) => void>();
   /** Created by the first submission capture (#16210); a terminal never sent to pays nothing. */
@@ -442,6 +445,9 @@ export class InThreadAnalysisBackend implements AnalysisBackend {
 
   setScrollback(lines: number): boolean {
     if (!this.terminalInfo.headlessTerminal) return false;
+    if (mayHaveEvictedHistory(this.terminalInfo.headlessTerminal, lines)) {
+      this.historyEvicted = true;
+    }
     this.terminalInfo.headlessTerminal.options.scrollback = lines;
     // A scrollback shrink can trim the buffer; viewport-relative reads
     // should not trust a snapshot taken before the trim.
@@ -490,10 +496,14 @@ export class InThreadAnalysisBackend implements AnalysisBackend {
           return;
         }
         // A capped read is fenced like a full one, matching the worker's.
-        const snapshot =
+        let snapshot =
           tailRows !== undefined
             ? serializeTerminalTail(this.id, terminal, tailRows)
             : serializeTerminal(this.id, terminal);
+        if (snapshot && tailRows === undefined) {
+          if (mayHaveEvictedHistory(headless)) this.historyEvicted = true;
+          snapshot = withHistoryExtent(snapshot, headless, this.historyEvicted);
+        }
         if (!snapshot) {
           resolve(null);
           return;

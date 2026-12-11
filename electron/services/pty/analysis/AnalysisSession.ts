@@ -44,6 +44,7 @@ import {
   readViewportNonEmptyLines,
   ViewportSnapshotCache,
 } from "./headlessViewport.js";
+import { mayHaveEvictedHistory, withHistoryExtent } from "./historyEviction.js";
 import type {
   AnalysisCreateSpec,
   AnalysisFinalSnapshot,
@@ -105,6 +106,8 @@ export class AnalysisSession {
   // than what has merely been queued to it.
   private readonly parserTail = new PartialEscapeTracker();
   private readonly historyMarks = new HistoryMarks();
+  // Sticky: rows a mirror dropped never come back, whatever its cap does later.
+  private historyEvicted = false;
   // A freed mirror never calls a queued drain back.
   private readonly pendingHistoryReads = new Set<(value: null) => void>();
 
@@ -440,6 +443,7 @@ export class AnalysisSession {
 
   setScrollback(lines: number): void {
     if (this.disposed || !this.headlessTerminal) return;
+    if (mayHaveEvictedHistory(this.headlessTerminal, lines)) this.historyEvicted = true;
     this.headlessTerminal.options.scrollback = lines;
     // A scrollback shrink can trim the buffer; viewport-relative reads should
     // not trust a snapshot taken before the trim.
@@ -475,7 +479,8 @@ export class AnalysisSession {
         const tail = this.withGeometry(data);
         snapshot = tail && partial ? { ...tail, partial: true } : tail;
       } else {
-        snapshot = this.withGeometry(this.serializeFull());
+        const full = this.withGeometry(this.serializeFull());
+        snapshot = full && this.headlessTerminal ? this.withHistoryExtent(full) : full;
       }
       if (!snapshot) return null;
       // Read in the same drain callback as the serialize, so the tail and the
@@ -488,6 +493,13 @@ export class AnalysisSession {
           : null;
       return historyMark ? { ...fenced, historyMark } : fenced;
     });
+  }
+
+  private withHistoryExtent(snapshot: SerializedTerminalSnapshot): SerializedTerminalSnapshot {
+    const terminal = this.headlessTerminal;
+    if (!terminal) return snapshot;
+    if (mayHaveEvictedHistory(terminal)) this.historyEvicted = true;
+    return withHistoryExtent(snapshot, terminal, this.historyEvicted);
   }
 
   /** The rows above a screen read's mark, once everything fed has parsed (#18366). */

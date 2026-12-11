@@ -3713,11 +3713,10 @@ class TerminalInstanceService {
               if (snapshot.partial || snapshot.continuation?.streamOffset === undefined) {
                 return false;
               }
-              const covered = await snapshotCoversPaneHistory(
+              const covered = snapshotCoversPaneHistory(
                 {
-                  buffer: managed.terminal.buffer.normal,
-                  rows: managed.terminal.rows,
-                  scrollback: managed.terminal.options.scrollback ?? 0,
+                  cols: managed.terminal.cols,
+                  scrolledOffRows: managed.terminal.buffer.normal.baseY,
                 },
                 snapshot
               );
