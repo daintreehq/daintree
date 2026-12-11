@@ -42,6 +42,7 @@ type ToastCallback = (payload: {
   type: "success" | "error" | "info" | "warning";
   title?: string;
   message: string;
+  inboxMessage?: string;
   duration?: number;
   rateLimitKey?: string;
   rateLimitLabel?: string;
@@ -165,6 +166,23 @@ describe("useMainProcessToastListener", () => {
     expect(payload.replaceKey).toBeUndefined();
     expect(payload.urgent).toBeUndefined();
     expect(payload.context).toBeUndefined();
+    expect("inboxMessage" in payload).toBe(false);
+  });
+
+  it("keeps main's fuller inbox text apart from the short toast (#18442)", () => {
+    renderHook(() => useMainProcessToastListener());
+    act(() => {
+      capturedCallback!({
+        type: "error",
+        title: "Update failed",
+        message: "Retry, or read the error in the Notification Center.",
+        inboxMessage: "net::ERR_NAME_NOT_RESOLVED",
+      });
+    });
+
+    const payload = notifyMock.mock.calls[0]![0];
+    expect(payload.message).toBe("Retry, or read the error in the Notification Center.");
+    expect(payload.inboxMessage).toBe("net::ERR_NAME_NOT_RESOLVED");
   });
 
   it("hands main's provenance and target to the inbox row (#13818)", () => {

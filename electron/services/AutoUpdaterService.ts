@@ -1248,7 +1248,9 @@ class AutoUpdaterService {
           broadcastToRenderer(CHANNELS.NOTIFICATION_SHOW_TOAST, {
             type: "error",
             title: "Update failed",
-            message: err.message,
+            // The raw error can run to a URL, headers or a stack: the row keeps it.
+            message: `You're still on ${PRODUCT_NAME} ${app.getVersion()}. Retry, or read the error in the Notification Center.`,
+            inboxMessage: err.message || "The updater didn't say why.",
             action: {
               label: "Retry",
               ipcChannel: CHANNELS.UPDATE_CHECK_FOR_UPDATES,

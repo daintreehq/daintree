@@ -694,14 +694,30 @@ function storageOutageToast(
 ): MainProcessToastPayload | null {
   if (status.state !== "not-connected" || status.problem !== "storage") return null;
   const reason = running.getStore()?.faultReason() ?? null;
+  const copy = isDiskSpaceFault(reason)
+    ? {
+        message:
+          "Agents can't ask you questions while disk space is low. Decisions tries again by itself once there's space.",
+        inboxMessage:
+          "The local Decisions database stopped accepting writes while disk space ran low, so agents can't ask you questions through Decisions. It tries again by itself once there's space; if it stays disconnected, turn Decisions off and on in Settings.",
+      }
+    : reason === "storage-busy"
+      ? {
+          message:
+            "Agents can't ask you questions while the local database is busy. Decisions tries again by itself shortly.",
+          inboxMessage:
+            "The local Decisions database was too busy to accept a write, so agents can't ask you questions through Decisions. It tries again by itself shortly; if it stays disconnected, turn Decisions off and on in Settings.",
+        }
+      : {
+          message:
+            "Agents can't ask you questions. Turn Decisions off and on in Settings to try again.",
+          inboxMessage:
+            "The local Decisions database isn't accepting writes, so agents can't ask you questions through Decisions. Turn Decisions off and on in Settings to try again.",
+        };
   return {
     type: "warning",
     title: "Decisions connection lost",
-    message: isDiskSpaceFault(reason)
-      ? "The local Decisions database stopped accepting writes while disk space ran low, so agents can't ask you questions through Decisions. It tries again by itself once there's space; if it stays disconnected, turn Decisions off and on in Settings."
-      : reason === "storage-busy"
-        ? "The local Decisions database was too busy to accept a write, so agents can't ask you questions through Decisions. It tries again by itself shortly; if it stays disconnected, turn Decisions off and on in Settings."
-        : "The local Decisions database isn't accepting writes, so agents can't ask you questions through Decisions. Turn Decisions off and on in Settings to try again.",
+    ...copy,
     rateLimitKey: "decisions-storage",
     rateLimitLabel: "Decisions",
     replaceKey: "decisions-storage",

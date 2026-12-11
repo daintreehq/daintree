@@ -87,7 +87,7 @@ describe("databaseBackupNotice", () => {
 
   describe("confirmed corruption", () => {
     it("names when the preserved backup was written and what relaunching will try", () => {
-      const { message, duration } = buildDatabaseBackupNotice(CORRUPTION);
+      const { inboxMessage: message, duration } = buildDatabaseBackupNotice(CORRUPTION);
 
       expect(message).toContain(formatBackupTime(WRITTEN_AT));
       expect(message).not.toContain(formatBackupTime(DAY_EARLIER));
@@ -105,18 +105,20 @@ describe("databaseBackupNotice", () => {
     });
 
     it("promises no restore when there is no backup to restore", () => {
-      const { message } = buildDatabaseBackupNotice({
+      const { message, inboxMessage } = buildDatabaseBackupNotice({
         reason: "corruption",
         backup: { kind: "missing" },
       });
 
-      expect(message).toMatch(/no earlier backup/i);
-      expect(message).toMatch(/fresh/i);
-      expect(message).not.toMatch(/restor|recover from that backup/i);
+      for (const text of [message, inboxMessage]) {
+        expect(text).toMatch(/no earlier backup/i);
+        expect(text).toMatch(/fresh/i);
+        expect(text).not.toMatch(/restor|recover from that backup/i);
+      }
     });
 
     it("keeps the recovery wording without a time when the backup's metadata is unreadable", () => {
-      const { message } = buildDatabaseBackupNotice({
+      const { inboxMessage: message } = buildDatabaseBackupNotice({
         reason: "corruption",
         backup: { kind: "unreadable" },
       });
@@ -134,33 +136,41 @@ describe("databaseBackupNotice", () => {
     ])("says backups stopped with no restore or relaunch claim (%s backup)", (_label, backup) => {
       const payload = buildDatabaseBackupNotice({ reason: "verification", backup });
 
-      expect(payload.message).toMatch(/stopped making them/i);
-      expect(payload.message).not.toMatch(/restor|recover|relaunch|restart|corrupt|damage/i);
+      expect(payload.inboxMessage).toMatch(/stopped making them/i);
+      for (const text of [payload.message, payload.inboxMessage]) {
+        expect(text).not.toMatch(/restor|recover|relaunch|restart|corrupt|damage/i);
+      }
       expect(payload.title).not.toBe(buildDatabaseBackupNotice(CORRUPTION).title);
       // Raised by an idle tick while the user is away: a timed toast would be gone.
       expect(payload.duration).toBe(0);
     });
 
     it("names when the kept backup was written", () => {
-      const { message } = buildDatabaseBackupNotice(VERIFICATION);
+      const { message, inboxMessage } = buildDatabaseBackupNotice(VERIFICATION);
 
-      expect(message).toContain(formatBackupTime(WRITTEN_AT));
-      expect(message).not.toContain(formatBackupTime(DAY_EARLIER));
-      expect(message).toMatch(/changes made since then aren't backed up/i);
+      for (const text of [message, inboxMessage]) {
+        expect(text).toContain(formatBackupTime(WRITTEN_AT));
+        expect(text).not.toContain(formatBackupTime(DAY_EARLIER));
+      }
+      expect(message).toMatch(/aren't backed up/i);
+      expect(inboxMessage).toMatch(/changes made since then aren't backed up/i);
     });
 
     it("says nothing is backed up when no backup exists", () => {
-      const { message } = buildDatabaseBackupNotice({
+      const { message, inboxMessage } = buildDatabaseBackupNotice({
         reason: "verification",
         backup: { kind: "missing" },
       });
 
-      expect(message).toMatch(/no earlier backup exists/i);
-      expect(message).not.toMatch(/existing backup/i);
+      expect(inboxMessage).toMatch(/no earlier backup exists/i);
+      for (const text of [message, inboxMessage]) {
+        expect(text).toMatch(/nothing is backed up/i);
+        expect(text).not.toMatch(/existing backup/i);
+      }
     });
 
     it("keeps the existing backup without a time when its metadata is unreadable", () => {
-      const { message } = buildDatabaseBackupNotice({
+      const { inboxMessage: message } = buildDatabaseBackupNotice({
         reason: "verification",
         backup: { kind: "unreadable" },
       });
@@ -174,6 +184,39 @@ describe("databaseBackupNotice", () => {
         buildDatabaseBackupNotice(CORRUPTION).rateLimitKey
       );
     });
+  });
+
+  describe("toast copy (#18442)", () => {
+    const BACKUPS = [SAVED, { kind: "unreadable" } as const, { kind: "missing" } as const];
+    const NOTICES: BackupSuspensionNotice[] = BACKUPS.flatMap((backup) => [
+      { reason: "corruption", backup },
+      { reason: "verification", backup },
+    ]);
+    const sentences = (text: string) => text.split(/[.!?](?:\s|$)/).filter((s) => s.trim());
+
+    it.each(NOTICES.map((notice) => [`${notice.reason}/${notice.backup.kind}`, notice] as const))(
+      "keeps the toast to two sentences and the whole explanation for the inbox row (%s)",
+      (_label, notice) => {
+        const { message, inboxMessage } = buildDatabaseBackupNotice(notice);
+
+        expect(sentences(message).length).toBeLessThanOrEqual(2);
+        expect(inboxMessage!.length).toBeGreaterThan(message.length);
+      }
+    );
+
+    it.each(BACKUPS.map((backup) => [backup.kind, backup] as const))(
+      "tells the user to relaunch in the damage toast itself (%s backup)",
+      (_label, backup) => {
+        const { message, inboxMessage } = buildDatabaseBackupNotice({
+          reason: "corruption",
+          backup,
+        });
+
+        expect(message).toMatch(/relaunch/i);
+        expect(inboxMessage).toMatch(/repositories and worktrees on disk aren't affected/i);
+        expect(message).not.toMatch(/will (be )?restore|has been restored|will recover/i);
+      }
+    );
   });
 
   it("formats the backup's local date and time", () => {

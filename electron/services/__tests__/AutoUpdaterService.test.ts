@@ -395,6 +395,35 @@ describe("AutoUpdaterService", () => {
       );
     });
 
+    it("keeps the raw error out of the manual-check toast and in its inbox row (#18442)", () => {
+      const raw =
+        'HttpError: 404 Not Found\n"method: GET url: https://updates.example/latest-mac.yml"';
+      autoUpdaterService.checkForUpdatesManually();
+      errorHandler(new Error(raw));
+
+      expect(broadcastMock).toHaveBeenCalledWith(
+        CHANNELS.NOTIFICATION_SHOW_TOAST,
+        expect.objectContaining({
+          inboxMessage: raw,
+          message: expect.stringMatching(/1\.0\.0.*notification center/i),
+        })
+      );
+      expect(broadcastMock).not.toHaveBeenCalledWith(
+        CHANNELS.NOTIFICATION_SHOW_TOAST,
+        expect.objectContaining({ message: expect.stringMatching(/404|https:/) })
+      );
+    });
+
+    it("gives the inbox row a reason when the updater's error has no message", () => {
+      autoUpdaterService.checkForUpdatesManually();
+      errorHandler(new Error(""));
+
+      expect(broadcastMock).toHaveBeenCalledWith(
+        CHANNELS.NOTIFICATION_SHOW_TOAST,
+        expect.objectContaining({ inboxMessage: expect.stringMatching(/\S/) })
+      );
+    });
+
     it("does not send error toast for automatic check errors", () => {
       errorHandler(new Error("network error"));
 

@@ -279,7 +279,14 @@ export type HelpAssistantTier = "core" | "full";
 export interface MainProcessToastPayload {
   type: "success" | "error" | "info" | "warning";
   title?: string;
+  /** What the toast says: one or two short sentences (docs/architecture/notification-system.md, Toast copy). */
   message: string;
+  /**
+   * Threaded through to `notify({ inboxMessage })`: the Notification Center
+   * row's text when it should say more than the toast, such as the full
+   * explanation, a path or a raw error. Omit to keep the toast's own message.
+   */
+  inboxMessage?: string;
   /**
    * Auto-dismiss delay in milliseconds, threaded through to `notify({ duration })`.
    * Omit to use the app's per-type default. Used by plugin-issued toasts that

@@ -4474,6 +4474,23 @@ describe("Decisions entry", () => {
         expect(messageOf(0)).not.toMatch(/disk space/);
       });
 
+      it.each(["disk-pressure", "storage-busy", "storage-fault"] as const)(
+        "keeps the %s toast short and the Settings fallback in its inbox row (#18442)",
+        async (reason) => {
+          saved.value = { enabled: true, ...RELAY };
+          await startDecisionsIfEnabled();
+          loads.faultReason = reason;
+
+          connections[0]!.options.onStatus({ state: "not-connected", problem: "storage" });
+
+          const [, toast] = toastsShown()[0]!;
+          expect(toast).toMatchObject({
+            message: expect.stringMatching(/^[^.]+\.[^.]+\.$/),
+            inboxMessage: expect.stringMatching(/turn Decisions off and on in Settings/),
+          });
+        }
+      );
+
       it("warns again for an outage after Decisions was turned off and on", async () => {
         saved.value = { enabled: true, ...RELAY };
         await startDecisionsIfEnabled();
