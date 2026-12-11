@@ -30,6 +30,8 @@ import { logWarn } from "@/utils/logger";
 import { safeFireAndForget } from "@/utils/safeFireAndForget";
 import { isBuiltInAgentId } from "@shared/config/agentIds";
 import { HelpIntroBanner } from "./HelpIntroBanner";
+import { AssistantTerminalContextMenu } from "./AssistantTerminalContextMenu";
+import { terminalScreenEnded } from "@/utils/terminalLiveScreen";
 import { usePaletteStore } from "@/store/paletteStore";
 import { HelpPanelHeader, summarizeLaneActivity, type AssistantScope } from "./HelpPanelHeader";
 import { useLaneKeepRunning } from "./useLaneKeepRunning";
@@ -898,6 +900,7 @@ export function HelpPanel({
     handleCloseSlot,
     handleRestartSlot,
     handleRestartActiveSlot,
+    handleRestartLaneRun,
     pendingRestartSlot,
     pendingRestartPaused,
     pendingRestartStartsNew,
@@ -1542,31 +1545,38 @@ export function HelpPanel({
                 <HelpIntroBanner onDismiss={dismissIntro} />
               )}
               {voiceMicNotice && <VoiceMicNoticeBanner notice={voiceMicNotice} />}
-              {/* Claims the right-click so the app views' native edit menu
-                  stays out of the terminal: xterm parks its helper textarea
-                  under the pointer, and Cut or Select all there would act on
-                  that textarea, not the terminal buffer. Grid terminals get
-                  the same from their panel menu's trigger. */}
-              <div
-                className="flex-1 relative min-h-0"
-                onContextMenu={(event) => event.preventDefault()}
+              <AssistantTerminalContextMenu
+                terminalId={terminalId}
+                slot={activeSlot}
+                cwd={terminalPty?.cwd ?? ""}
+                live={
+                  isVisible &&
+                  terminalPty !== undefined &&
+                  (terminalPty.spawnStatus ?? "ready") === "ready"
+                }
+                ended={terminalScreenEnded(terminal)}
+                pasteLocked={terminalPty?.isInputLocked === true}
+                canClearConversation={Boolean(agentId)}
+                onClearConversation={handleRestartLaneRun}
               >
-                <Suspense fallback={null}>
-                  <XtermAdapter
-                    terminalId={terminalId}
-                    launchAgentId={agentId ?? undefined}
-                    detectedAgentId={terminalPty?.detectedAgentId}
-                    agentState={terminalPty?.agentState}
-                    // Without this the adapter's layout effect drives
-                    // setInputLocked(id, false) on mount, unlocking the very
-                    // terminal the hybrid input below is disabling itself for.
-                    isInputLocked={terminalPty?.isInputLocked === true}
-                    getRefreshTier={getRefreshTier}
-                    cwd={terminalPty?.cwd}
-                    hasBottomBar={showHybridInputBar}
-                  />
-                </Suspense>
-              </div>
+                <div className="flex-1 relative min-h-0">
+                  <Suspense fallback={null}>
+                    <XtermAdapter
+                      terminalId={terminalId}
+                      launchAgentId={agentId ?? undefined}
+                      detectedAgentId={terminalPty?.detectedAgentId}
+                      agentState={terminalPty?.agentState}
+                      // Without this the adapter's layout effect drives
+                      // setInputLocked(id, false) on mount, unlocking the very
+                      // terminal the hybrid input below is disabling itself for.
+                      isInputLocked={terminalPty?.isInputLocked === true}
+                      getRefreshTier={getRefreshTier}
+                      cwd={terminalPty?.cwd}
+                      hasBottomBar={showHybridInputBar}
+                    />
+                  </Suspense>
+                </div>
+              </AssistantTerminalContextMenu>
               {showHybridInputBar && (
                 <Suspense fallback={null}>
                   <LazyHybridInputBar

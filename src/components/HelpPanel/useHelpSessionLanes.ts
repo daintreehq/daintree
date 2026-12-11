@@ -79,6 +79,8 @@ interface PendingRestart {
   startsNew: boolean;
   /** What that screen saw of a stopped conversation it can't vouch for, so the body says that instead. */
   pastSessions: Exclude<PausedStartNewOptions["pastSessions"], "kept"> | null;
+  /** The run a request from the terminal's own menu was for: a successor in the slot isn't it. */
+  terminalId?: string;
 }
 
 /** How the paused screen's fresh start asks for a restart. */
@@ -663,8 +665,9 @@ export function useHelpSessionLanes({
   // pause it was asked about still in view: a lane resumed meanwhile, or a pause
   // this view no longer sees, is not what the user agreed to throw away.
   const restartSlotNow = useCallback(
-    (slot: number, paused: PausedLane | null) => {
+    (slot: number, paused: PausedLane | null, terminalId?: string) => {
       const lane = selectSlot(useHelpPanelStore.getState(), slot);
+      if (terminalId !== undefined && lane.terminalId !== terminalId) return;
       if (paused) {
         if (
           lane.terminalId ||
@@ -777,10 +780,25 @@ export function useHelpSessionLanes({
     [handleRestartSlot, activeSlot]
   );
 
+  // The terminal's own menu: bound to the run it was opened on, wherever the lane is now.
+  const handleRestartLaneRun = useCallback(
+    (slot: number, terminalId: string) => {
+      if (isHelpControlHeld(activeWorkspaceId)) return;
+      const lane = selectSlot(useHelpPanelStore.getState(), slot);
+      if (lane.terminalId !== terminalId || !lane.agentId) return;
+      if (laneNeedsDiscardConfirm(slot)) {
+        setPendingRestart({ slot, paused: null, startsNew: false, pastSessions: null, terminalId });
+        return;
+      }
+      restartSlotNow(slot, null, terminalId);
+    },
+    [activeWorkspaceId, laneNeedsDiscardConfirm, restartSlotNow]
+  );
+
   const handleConfirmRestartSlot = useCallback(() => {
     const pending = pendingRestart;
     setPendingRestart(null);
-    if (pending) restartSlotNow(pending.slot, pending.paused);
+    if (pending) restartSlotNow(pending.slot, pending.paused, pending.terminalId);
   }, [pendingRestart, restartSlotNow]);
 
   const handleCancelRestartSlot = useCallback(() => {
@@ -809,6 +827,7 @@ export function useHelpSessionLanes({
     handleCloseSlot,
     handleRestartSlot,
     handleRestartActiveSlot,
+    handleRestartLaneRun,
     pendingRestartSlot: pendingRestart?.slot ?? null,
     pendingRestartPaused: pendingRestart?.paused ?? null,
     pendingRestartStartsNew: pendingRestart?.startsNew ?? false,

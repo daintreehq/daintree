@@ -1,7 +1,16 @@
 import { Suspense, lazy, useCallback, useEffect, useRef, useState } from "react";
+import { Copy, Eraser, RefreshCw } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import {
+  ContextMenuItem,
+  ContextMenuMeta,
+  ContextMenuSeparator,
+} from "@/components/ui/context-menu";
+import { ICON_CLASS } from "@/components/Terminal/contextMenu/menuShared";
+import { copyTerminalId, terminalIdTail } from "@/lib/terminalIdCopy";
 import { Callout } from "@/components/ui/Callout";
 import { CanopyTerminal, type CanopyStreamState } from "@/components/Canopy/CanopyTerminal";
+import type { CanopyTerminalMenuExtras } from "@/components/Canopy/CanopyTerminalMenu";
 import type { HybridInputBarHandle } from "@/components/Terminal/HybridInputBar";
 import { assistantTerminalApi } from "@/services/assistantSubject";
 import { DICTATION_OWNER_ATTR } from "@/services/canopyReplyDictation";
@@ -51,6 +60,7 @@ export function GlobalAssistantTerminal({
   startSend,
   canClaimInput,
   onClaimInput,
+  onClearConversation,
 }: {
   subject: AgentDirectorySubject;
   stamp: GlobalAssistantInputStamp | null;
@@ -60,6 +70,8 @@ export function GlobalAssistantTerminal({
   startSend: (kind: AssistantSendKind, runKey: string) => AssistantSendAttempt;
   canClaimInput: boolean;
   onClaimInput: () => void;
+  /** Asks as the header's Clear conversation does; absent when there is no run to clear. */
+  onClearConversation?: () => void;
 }) {
   const [api] = useState(() => assistantTerminalApi(subject, stamp ?? undefined));
   useEffect(() => () => api.dispose(), [api]);
@@ -164,6 +176,48 @@ export function GlobalAssistantTerminal({
     });
   };
 
+  // The terminal's menu adds what works on this run from here (#18451). Its
+  // modes can't be reset from this window, so that row stays with its own pane.
+  const live = stream.watchId !== null;
+  const menuExtras: CanopyTerminalMenuExtras = {
+    pasteLocked: !stamp || !live,
+    render: ({ defer, redraw }) =>
+      live || onClearConversation ? (
+        <>
+          {live && (
+            <ContextMenuItem onSelect={redraw}>
+              <RefreshCw className={ICON_CLASS} aria-hidden="true" />
+              Redraw
+            </ContextMenuItem>
+          )}
+          {onClearConversation && (
+            <>
+              {live && <ContextMenuSeparator />}
+              <ContextMenuItem destructive onSelect={() => defer(onClearConversation)}>
+                <Eraser className={ICON_CLASS} aria-hidden="true" />
+                Clear conversation
+              </ContextMenuItem>
+            </>
+          )}
+          {live && (
+            <>
+              <ContextMenuSeparator />
+              <ContextMenuItem
+                onSelect={() => copyTerminalId(subject.terminalId)}
+                data-testid="help-global-terminal-copy-id"
+              >
+                <Copy className={ICON_CLASS} aria-hidden="true" />
+                Copy terminal ID
+                <ContextMenuMeta className="font-mono">
+                  …{terminalIdTail(subject.terminalId)}
+                </ContextMenuMeta>
+              </ContextMenuItem>
+            </>
+          )}
+        </>
+      ) : null,
+  };
+
   return (
     // The whole surface is the composer's for dictation: a key pressed on its
     // terminal or its Take input button means this assistant, and says why not.
@@ -176,6 +230,7 @@ export function GlobalAssistantTerminal({
         spawnedAt={subject.incarnation}
         api={api}
         onStreamChange={onStreamChange}
+        menuExtras={menuExtras}
       />
       {sendFailure && (
         <div className="shrink-0 px-3 pb-2">

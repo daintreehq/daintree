@@ -337,6 +337,31 @@ vi.mock("@/components/icons/DaintreeIcon", () => ({
   DaintreeIcon: () => null,
 }));
 
+// The terminal's own menu (#18451), down to what it hands back: a Clear conversation
+// for the run it was opened on. Its rows have their own suite.
+vi.mock("../AssistantTerminalContextMenu", () => ({
+  AssistantTerminalContextMenu: ({
+    terminalId,
+    slot,
+    onClearConversation,
+    children,
+  }: {
+    terminalId: string;
+    slot: number;
+    onClearConversation: (slot: number, terminalId: string) => void;
+    children?: React.ReactNode;
+  }) => (
+    <>
+      {children}
+      <button
+        type="button"
+        data-testid="terminal-menu-clear"
+        onClick={() => onClearConversation(slot, terminalId)}
+      />
+    </>
+  ),
+}));
+
 vi.mock("@/components/Terminal/XtermAdapter", () => ({
   XtermAdapter: () => <div data-testid="xterm-adapter" />,
 }));
@@ -2483,6 +2508,70 @@ describe("HelpPanel — closing one parallel lane (#12108)", () => {
         else expectNoPastSessionsNote(description);
       }
     );
+
+    describe("from the terminal's own menu (#18451)", () => {
+      it("asks as the header does, and clears the run it was opened on", async () => {
+        setupTwoLanes({ frontAgentState: "working" });
+        primeRelaunch();
+        const front = vi.spyOn(acquireHelpSessionController(0), "newSession");
+        const back = vi.spyOn(acquireHelpSessionController(1), "newSession");
+
+        const { getByTestId } = renderPanel();
+        fireEvent.click(getByTestId("terminal-menu-clear"));
+        expect(front).not.toHaveBeenCalled();
+        expect(getByTestId("dialog-title").textContent).toBe("Clear this conversation?");
+        expect(getByTestId("dialog-confirm").textContent).toBe("Clear conversation");
+
+        await act(async () => {
+          fireEvent.click(getByTestId("dialog-confirm"));
+        });
+        expect(front).toHaveBeenCalledTimes(1);
+        expect(back).not.toHaveBeenCalled();
+      });
+
+      it("still clears that run once another lane is in front", async () => {
+        setupTwoLanes({ frontAgentState: "working" });
+        primeRelaunch();
+        const front = vi.spyOn(acquireHelpSessionController(0), "newSession");
+        const back = vi.spyOn(acquireHelpSessionController(1), "newSession");
+
+        const { getByTestId } = renderPanel();
+        fireEvent.click(getByTestId("terminal-menu-clear"));
+        selectLane(1);
+        await act(async () => {
+          fireEvent.click(getByTestId("dialog-confirm"));
+        });
+        expect(front).toHaveBeenCalledTimes(1);
+        expect(back).not.toHaveBeenCalled();
+      });
+
+      it("clears nothing when another run took the lane while the confirm was open", async () => {
+        setupTwoLanes({ frontAgentState: "working" });
+        const front = vi.spyOn(acquireHelpSessionController(0), "newSession");
+
+        const { getByTestId } = renderPanel();
+        fireEvent.click(getByTestId("terminal-menu-clear"));
+        helpPanelState.sessions[0]!.terminalId = "term-successor";
+        helpPanelState.terminalId = "term-successor";
+        await act(async () => {
+          fireEvent.click(getByTestId("dialog-confirm"));
+        });
+        expect(front).not.toHaveBeenCalled();
+      });
+
+      it("restarts an idle, untouched run at once, as the header does", async () => {
+        setupTwoLanes();
+        primeRelaunch();
+        const front = vi.spyOn(acquireHelpSessionController(0), "newSession");
+
+        const { getByTestId, queryByTestId } = renderPanel();
+        await act(async () => {
+          fireEvent.click(getByTestId("terminal-menu-clear"));
+        });
+        expect(queryByTestId("confirm-dialog")).toBeNull();
+        expect(front).toHaveBeenCalledTimes(1);
+      });
+    });
 
     it("confirms for a touched background lane even while it is idle and the front is untouched", () => {
       setupTwoLanes({ backgroundTouched: true });

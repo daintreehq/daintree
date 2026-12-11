@@ -714,6 +714,11 @@ export function GlobalAssistantPane({
             sendFailure={sendFailure}
             startSend={startSend}
             canClaimInput={controllable && attachmentId !== null}
+            onClearConversation={
+              controllable
+                ? () => setPendingConfirm({ kind: "restart", slot, generation, running: true })
+                : undefined
+            }
             onClaimInput={() => {
               // Taking input remounts the terminal under the new ownership, which
               // drops the focused button; the keyboard follows to the composer.

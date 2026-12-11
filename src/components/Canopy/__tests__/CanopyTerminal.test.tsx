@@ -18,6 +18,7 @@ import {
 import type { ILinkHandler } from "@xterm/xterm";
 import type { CanopyTerminalData, CanopyTerminalView } from "@shared/types/ipc/canopy";
 import { LOCAL_HOST_ID } from "@shared/types/remoteHosts";
+import { ContextMenuItem } from "@/components/ui/context-menu";
 import type { FileLinkRoute } from "@/services/terminal/FileLinksAddon";
 
 /** The OSC 8 link the mock terminal holds: Claude Code prints issue links this way. */
@@ -1578,6 +1579,33 @@ describe("CanopyTerminal links, as the run's grid pane opens them (#15332)", () 
     expect(own?.dialogOnly).toBe(true);
     expect(own?.refusal()).toBeNull();
     expect(other?.refusal()).toMatch(/another host/);
+  });
+
+  it("adds only the rows its host asks for, and redraws from a fresh snapshot (#18451)", async () => {
+    const plain = mount();
+    openMenu(plain.frame);
+    expect(screen.getAllByRole("menuitem").map((row) => row.textContent)).not.toContain("Redraw");
+    plain.unmount();
+
+    const watch = vi.fn(() => new Promise<CanopyTerminalView>(() => {}));
+    window.electron.canopy.watchTerminal = watch;
+    const { container } = render(
+      <CanopyTerminal
+        runId="run-1"
+        spawnedAt={100}
+        menuExtras={{
+          pasteLocked: true,
+          render: ({ redraw }) => <ContextMenuItem onSelect={redraw}>Redraw</ContextMenuItem>,
+        }}
+      />
+    );
+    await vi.waitFor(() => expect(watch).toHaveBeenCalledTimes(1));
+    openMenu(container.querySelector("[data-canopy-terminal]")!);
+    expect(screen.getByRole("menuitem", { name: /Paste/ }).getAttribute("aria-disabled")).toBe(
+      "true"
+    );
+    await act(async () => screen.getByRole("menuitem", { name: "Redraw" }).click());
+    await vi.waitFor(() => expect(watch).toHaveBeenCalledTimes(2));
   });
 
   it("offers the hovered link from its menu, and opens it from the run's host", async () => {

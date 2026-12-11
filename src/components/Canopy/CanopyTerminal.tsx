@@ -64,7 +64,11 @@ import {
   unlessHostDisconnected,
   type CanopyTerminalApi,
 } from "./canopyHostSource";
-import { CanopyTerminalMenu, type CanopyTerminalMenuHandle } from "./CanopyTerminalMenu";
+import {
+  CanopyTerminalMenu,
+  type CanopyTerminalMenuExtras,
+  type CanopyTerminalMenuHandle,
+} from "./CanopyTerminalMenu";
 import { gridRise, lastKeptRow } from "./canopyGridRise";
 
 const SCROLLBACK = 2_000;
@@ -161,6 +165,8 @@ interface CanopyTerminalProps {
   uses?: number;
   /** What the pane says once its terminal has exited; Canopy's own words by default. */
   endedMessage?: string;
+  /** Rows its host adds to the terminal's menu; none by default. */
+  menuExtras?: CanopyTerminalMenuExtras;
   /**
    * Take the keyboard when it first opens, unless the person has moved it out
    * of the dialog around the pane, or into a field there, meanwhile.
@@ -210,6 +216,7 @@ export function CanopyTerminal({
   uses = 0,
   endedMessage = "This terminal has exited. Archive it, or trash it to clear it away.",
   autoFocus = false,
+  menuExtras,
 }: CanopyTerminalProps) {
   const frameRef = useRef<HTMLDivElement>(null);
   const terminalRef = useRef<Terminal | null>(null);
@@ -778,6 +785,7 @@ export function CanopyTerminal({
           })
           .catch((error: unknown) => logWarn("[Canopy] paste refused", { error }));
       },
+      redraw: () => reopenRef.current?.("opening"),
       refocus: () => {
         if (disposed) return;
         const active = document.activeElement;
@@ -1037,7 +1045,7 @@ export function CanopyTerminal({
 
   return (
     <div ref={rootRef} className="relative flex min-h-0 min-w-0 flex-1 flex-col">
-      <CanopyTerminalMenu handle={menuRef}>
+      <CanopyTerminalMenu handle={menuRef} extras={menuExtras}>
         <div
           ref={frameRef}
           data-canopy-terminal=""

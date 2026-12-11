@@ -33,6 +33,18 @@ const stream = vi.hoisted(() => ({
   state: { watchId: 1 as number | null, ended: false, secretPrompt: false },
 }));
 
+/** The live view's side of its menu, as the real pane hands it to the menu. */
+const menuHandle = vi.hoisted(() => ({
+  read: () => ({ selection: "", hoveredUrl: null, hoveredUrlPluginName: null }),
+  copy: vi.fn(),
+  copyClean: vi.fn(),
+  paste: vi.fn(),
+  redraw: vi.fn(),
+  refocus: vi.fn(),
+  openHoveredLink: vi.fn(),
+  openLink: vi.fn(),
+}));
+
 const dispatchAction = vi.hoisted(() => vi.fn(() => Promise.resolve({ ok: true })));
 
 vi.mock("@/services/ActionService", () => ({ actionService: { dispatch: dispatchAction } }));
@@ -51,7 +63,10 @@ vi.mock("@/lib/viewCacheState", () => ({
   isProjectViewCached: () => false,
   subscribeProjectViewLifecycle: () => () => {},
 }));
-vi.mock("@/config/agents", () => ({ getAgentConfig: () => ({ name: "Claude Code" }) }));
+vi.mock("@/config/agents", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/config/agents")>()),
+  getAgentConfig: () => ({ name: "Claude Code" }),
+}));
 vi.mock("@/services/assistantSubject", () => ({
   assistantTerminalApi: (subject: unknown, stamp: unknown) => {
     const api = {
@@ -70,11 +85,14 @@ vi.mock("@/services/assistantSubject", () => ({
 }));
 vi.mock("@/components/Canopy/CanopyTerminal", async () => {
   const { useEffect } = await import("react");
+  const { CanopyTerminalMenu } = await import("@/components/Canopy/CanopyTerminalMenu");
+  const handle = { current: menuHandle };
   return {
-    // The stream opens as the real pane's does, once it has mounted.
+    // The stream opens as the real pane's does, once it has mounted, under the real menu.
     CanopyTerminal: ({
       runId,
       onStreamChange,
+      menuExtras,
     }: {
       runId: string;
       onStreamChange?: (state: {
@@ -82,11 +100,16 @@ vi.mock("@/components/Canopy/CanopyTerminal", async () => {
         ended: boolean;
         secretPrompt: boolean;
       }) => void;
+      menuExtras?: import("@/components/Canopy/CanopyTerminalMenu").CanopyTerminalMenuExtras;
     }) => {
       useEffect(() => {
         onStreamChange?.(stream.state);
       }, [onStreamChange]);
-      return <div data-testid="global-terminal" data-run={runId} />;
+      return (
+        <CanopyTerminalMenu handle={handle} extras={menuExtras}>
+          <div data-testid="global-terminal" data-run={runId} />
+        </CanopyTerminalMenu>
+      );
     },
   };
 });
@@ -1339,6 +1362,94 @@ describe("GlobalAssistantPane (#14454)", () => {
       expect(failureBanner()!.textContent).toContain("Your message is still in the box.");
       expect(failureBanner()!.textContent).not.toContain("press Enter");
       expect(failureBanner()!.textContent).not.toContain("take input");
+    });
+  });
+
+  describe("the terminal's own menu (#18451)", () => {
+    const openTerminalMenu = async () => {
+      fireEvent.contextMenu(screen.getByTestId("global-terminal"));
+      return screen.findByRole("menu");
+    };
+    /** Each row's own words, without the shortcut or the id drawn beside them. */
+    const rows = (menu: HTMLElement) =>
+      Array.from(menu.querySelectorAll('[role="menuitem"], [role="separator"]')).map((el) =>
+        el.getAttribute("role") === "separator"
+          ? "—"
+          : Array.from(el.childNodes)
+              .filter((node) => node.nodeType === Node.TEXT_NODE)
+              .map((node) => node.textContent)
+              .join("")
+      );
+
+    beforeEach(() => {
+      menuHandle.redraw.mockClear();
+      copyTerminalId.mockClear();
+    });
+
+    it("adds Redraw, Clear conversation and Copy terminal ID after the output items", async () => {
+      installHelp(running({ inputOwner: "a1", inputEpoch: 3 }));
+      renderPane();
+      await flush();
+      const menu = await openTerminalMenu();
+      expect(rows(menu)).toEqual([
+        "Copy",
+        "Copy clean text",
+        "Paste",
+        "—",
+        "Redraw",
+        "—",
+        "Clear conversation",
+        "—",
+        "Copy terminal ID",
+      ]);
+      // No grid-only rows, and no reset this window can't do on the run.
+      expect(within(menu).queryByText("Reset terminal modes")).toBeNull();
+      expect(within(menu).queryByText(/Trash|Kill|Rename/)).toBeNull();
+
+      fireEvent.click(within(menu).getByRole("menuitem", { name: "Redraw" }));
+      expect(menuHandle.redraw).toHaveBeenCalledTimes(1);
+      await waitFor(() => expect(screen.queryByRole("menu")).toBeNull());
+
+      fireEvent.click(within(await openTerminalMenu()).getByTestId("help-global-terminal-copy-id"));
+      expect(copyTerminalId).toHaveBeenCalledExactlyOnceWith("g1");
+    });
+
+    it("clears the conversation through the header's own confirm, for the run it opened on", async () => {
+      installHelp(running({ generation: 7, inputOwner: "a1", inputEpoch: 3 }));
+      help.restartGlobalAssistant.mockResolvedValue(running({ generation: 8 }));
+      renderPane();
+      await flush();
+      const menu = await openTerminalMenu();
+      fireEvent.click(within(menu).getByRole("menuitem", { name: "Clear conversation" }));
+      const confirm = await screen.findByRole("button", { name: "Clear conversation" });
+      expect(screen.getByText("Clear the global assistant's conversation?")).toBeTruthy();
+      expect(help.restartGlobalAssistant).not.toHaveBeenCalled();
+      fireEvent.click(confirm);
+      await flush();
+      expect(help.restartGlobalAssistant).toHaveBeenCalledWith(7, 0);
+    });
+
+    it("keeps Paste off where another window holds the input", async () => {
+      installHelp(running({ inputOwner: "b1", inputEpoch: 4 }));
+      renderPane();
+      await flush();
+      const menu = await openTerminalMenu();
+      expect(
+        within(menu).getByRole("menuitem", { name: /Paste/ }).getAttribute("aria-disabled")
+      ).toBe("true");
+    });
+
+    it("offers only what still applies once the stream has ended", async () => {
+      installHelp(running({ inputOwner: "a1", inputEpoch: 3 }));
+      stream.state = { watchId: null, ended: true, secretPrompt: false };
+      renderPane();
+      await flush();
+      const menu = await openTerminalMenu();
+      expect(within(menu).queryByText("Redraw")).toBeNull();
+      expect(within(menu).queryByTestId("help-global-terminal-copy-id")).toBeNull();
+      expect(
+        within(menu).getByRole("menuitem", { name: /Paste/ }).getAttribute("aria-disabled")
+      ).toBe("true");
     });
   });
 
