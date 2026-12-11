@@ -1,9 +1,9 @@
 import {
   broadcastToRenderer,
-  broadcastToRendererExcept,
   broadcastToProjectRenderers,
   isWithheldFromView,
 } from "../../ipc/utils.js";
+import { sendToRemoteViewsByProject } from "../../ipc/remoteViewPush.js";
 import { isProjectlessAppView } from "../../window/projectlessViews.js";
 import {
   getAllAppWebContents,
@@ -374,7 +374,8 @@ export class PluginContributionBroadcaster {
    * `broadcastToRenderer` call it has always been — same channel, same payload,
    * same one-shot ordering. Once a project-local plugin exists the snapshot
    * stops being one value: each project's views get `global ∪ that project`,
-   * and every other app webContents gets the global slice alone. Renderer
+   * local or remote, and every other app webContents gets the global slice
+   * alone. Renderer
    * stores replace their state wholesale from this payload, so an audience must
    * receive its merged snapshot in ONE message — never a global message
    * followed by a project one.
@@ -388,22 +389,9 @@ export class PluginContributionBroadcaster {
       broadcastToRenderer(CHANNELS.EVENTS_PUSH, { name, payload: buildPayload(null) });
       return;
     }
-    // A view with no project hears its own snapshot in place of the global
-    // slice when the channel has one, still as a single message.
-    const skipProjectless = buildProjectlessPayload
-      ? (wc: Pick<Electron.WebContents, "id">) => isProjectlessAppView(wc.id)
-      : null;
+    // With no project view registered (startup, or a window that does not
+    // route through ProjectViewManager) every local view gets the global slice.
     const views = getRegisteredProjectViews();
-    if (views.length === 0) {
-      // No project view is registered at all (startup, or a window that does
-      // not route through ProjectViewManager). Mirrors the same widening in
-      // `broadcastToProjectRenderers`.
-      const event = { name, payload: buildPayload(null) };
-      if (skipProjectless) broadcastToRendererExcept(skipProjectless, CHANNELS.EVENTS_PUSH, event);
-      else broadcastToRenderer(CHANNELS.EVENTS_PUSH, event);
-      if (buildProjectlessPayload) this.sendToProjectlessViews(name, buildProjectlessPayload());
-      return;
-    }
     const projectViewIds = new Set<number>();
     const sentProjects = new Set<string>();
     for (const { webContents, projectId } of views) {
@@ -420,7 +408,9 @@ export class PluginContributionBroadcaster {
     for (const wc of getAllAppWebContents()) {
       if (projectViewIds.has(wc.id)) continue;
       if (wc.isDestroyed()) continue;
-      if (skipProjectless?.(wc)) continue;
+      // A view with no project hears its own snapshot in place of the global
+      // slice when the channel has one, still as a single message.
+      if (buildProjectlessPayload && isProjectlessAppView(wc.id)) continue;
       // A view on another host hears that host's contributions, not this machine's.
       if (isWithheldFromView(wc.id, CHANNELS.EVENTS_PUSH, [event])) continue;
       try {
@@ -429,6 +419,13 @@ export class PluginContributionBroadcaster {
         // Silently ignore send failures during window initialization/disposal.
       }
     }
+    // A remote view of a project with no local view here, or of none, would
+    // otherwise hear nothing, or the global slice in place of its project's.
+    sendToRemoteViewsByProject(
+      CHANNELS.EVENTS_PUSH,
+      (projectId) => [{ name, payload: buildPayload(projectId) }],
+      sentProjects
+    );
     if (buildProjectlessPayload) this.sendToProjectlessViews(name, buildProjectlessPayload());
   }
 
