@@ -78,6 +78,7 @@ const shutdownCoordinatorMock = vi.hoisted(() => {
   >(() => "started");
   return {
     requestGracefulShutdownForUpdate,
+    getActiveShutdown: vi.fn<() => object | null>(() => null),
     settleShutdown: (outcome: Outcome = "clean") => {
       const calls = requestGracefulShutdownForUpdate.mock.calls;
       const last = calls[calls.length - 1];
@@ -89,6 +90,7 @@ const shutdownCoordinatorMock = vi.hoisted(() => {
 
 vi.mock("../../lifecycle/shutdownCoordinator.js", () => ({
   requestGracefulShutdownForUpdate: shutdownCoordinatorMock.requestGracefulShutdownForUpdate,
+  getActiveShutdown: shutdownCoordinatorMock.getActiveShutdown,
 }));
 
 const fsMock = vi.hoisted(() => ({
@@ -124,16 +126,24 @@ vi.mock("electron", () => ({
   app: appMock,
   ipcMain: ipcMainMock,
   autoUpdater: nativeUpdaterMock,
-  BrowserWindow: { getAllWindows: () => [windowMock], getFocusedWindow: () => null },
+  BrowserWindow: { getAllWindows: () => windowListMock.list, getFocusedWindow: () => null },
   dialog: { showMessageBox: vi.fn() },
 }));
+
+const windowListMock = vi.hoisted(() => ({ list: [] as unknown[] }));
 
 const updateWarningMock = vi.hoisted(() => ({
   showUpdateWarning: vi.fn(),
   getActiveAgents: vi.fn(() => ({ activeAgents: 0, awaitingApproval: 0 })),
 }));
 vi.mock("../../utils/quitWarning.js", () => updateWarningMock);
-const agentStoreMock = vi.hoisted(() => ({ store: { id: "agent-availability" } }));
+const agentStoreMock = vi.hoisted(() => ({
+  store: {
+    id: "agent-availability",
+    // The terminals the store counts: help and trashed ones are left out.
+    getAgentsByAvailability: () => [{ terminalId: "t1" }],
+  },
+}));
 vi.mock("../AgentAvailabilityStore.js", () => ({
   getAgentAvailabilityStore: () => agentStoreMock.store,
 }));
@@ -172,11 +182,15 @@ const armRelaunchMock = vi.hoisted(() => ({
 vi.mock("../../lifecycle/armRelaunch.js", () => armRelaunchMock);
 
 import { autoUpdaterService } from "../AutoUpdaterService.js";
+import type { UpdateDecision } from "../../utils/quitWarning.js";
+import { events } from "../events.js";
+import { setMainProcessWatchdogClientRef } from "../../window/serviceRefs.js";
 import { getStagedUpdate } from "../stagedUpdateState.js";
 import { CHANNELS } from "../../ipc/channels.js";
 import {
   isExitConfirmationPending,
   setAttachedShellsProvider,
+  setExitConfirmationPending,
 } from "../../lifecycle/attachedShells.js";
 import { PENDING_UPDATE_INSTALL_STAGES } from "../../utils/updateInstallStages.js";
 
@@ -191,6 +205,8 @@ describe("AutoUpdaterService", () => {
   beforeEach(() => {
     vi.useFakeTimers();
     vi.clearAllMocks();
+    windowListMock.list = [windowMock];
+    shutdownCoordinatorMock.getActiveShutdown.mockReset().mockReturnValue(null);
     appMock.isPackaged = true;
     windowMock.isDestroyed.mockReturnValue(false);
     windowMock.webContents.isDestroyed.mockReturnValue(false);
@@ -2253,14 +2269,15 @@ describe("AutoUpdaterService", () => {
       });
 
       it("asks first and leaves the update staged when cancelled", async () => {
-        updateWarningMock.showUpdateWarning.mockResolvedValue(false);
+        updateWarningMock.showUpdateWarning.mockResolvedValue("cancel");
 
         await expect(autoUpdaterService.confirmAndQuitAndInstall()).resolves.toBe(false);
 
         expect(updateWarningMock.showUpdateWarning).toHaveBeenCalledWith(
           { activeAgents: 0, awaitingApproval: 0, attachedShells: [{ clientName: "MacBook Pro" }] },
           expect.anything(),
-          windowMock
+          windowMock,
+          { offerWait: true, waiting: false }
         );
         expect(shutdownCoordinatorMock.requestGracefulShutdownForUpdate).not.toHaveBeenCalled();
         expect(autoUpdaterService.getMenuState()).toBe("ready");
@@ -2268,7 +2285,7 @@ describe("AutoUpdaterService", () => {
       });
 
       it("installs once confirmed", async () => {
-        updateWarningMock.showUpdateWarning.mockResolvedValue(true);
+        updateWarningMock.showUpdateWarning.mockResolvedValue("now");
 
         await expect(autoUpdaterService.confirmAndQuitAndInstall()).resolves.toBe(true);
 
@@ -2276,7 +2293,7 @@ describe("AutoUpdaterService", () => {
       });
 
       it("gates the renderer toast the same way", async () => {
-        updateWarningMock.showUpdateWarning.mockResolvedValue(false);
+        updateWarningMock.showUpdateWarning.mockResolvedValue("cancel");
 
         quitHandler()(TRUSTED_SENDER);
         await vi.waitFor(() => expect(updateWarningMock.showUpdateWarning).toHaveBeenCalled());
@@ -2286,16 +2303,16 @@ describe("AutoUpdaterService", () => {
       });
 
       it("does not stack a second dialog on a pending one", async () => {
-        let answer: (confirmed: boolean) => void = () => {};
+        let answer: (decision: UpdateDecision) => void = () => {};
         updateWarningMock.showUpdateWarning.mockReturnValue(
-          new Promise<boolean>((resolve) => {
+          new Promise<UpdateDecision>((resolve) => {
             answer = resolve;
           })
         );
 
         const first = autoUpdaterService.confirmAndQuitAndInstall();
         await expect(autoUpdaterService.confirmAndQuitAndInstall()).resolves.toBe(false);
-        answer(false);
+        answer("cancel");
         await first;
 
         expect(updateWarningMock.showUpdateWarning).toHaveBeenCalledTimes(1);
@@ -2331,7 +2348,7 @@ describe("AutoUpdaterService", () => {
       });
 
       it("asks first with the working count and leaves the update staged when cancelled", async () => {
-        updateWarningMock.showUpdateWarning.mockResolvedValue(false);
+        updateWarningMock.showUpdateWarning.mockResolvedValue("cancel");
 
         await expect(autoUpdaterService.confirmAndQuitAndInstall()).resolves.toBe(false);
 
@@ -2339,7 +2356,8 @@ describe("AutoUpdaterService", () => {
         expect(updateWarningMock.showUpdateWarning).toHaveBeenCalledWith(
           { activeAgents: 2, awaitingApproval: 0, attachedShells: [] },
           expect.anything(),
-          windowMock
+          windowMock,
+          { offerWait: true, waiting: false }
         );
         expect(shutdownCoordinatorMock.requestGracefulShutdownForUpdate).not.toHaveBeenCalled();
         expect(autoUpdaterService.getMenuState()).toBe("ready");
@@ -2347,7 +2365,7 @@ describe("AutoUpdaterService", () => {
       });
 
       it("installs once confirmed", async () => {
-        updateWarningMock.showUpdateWarning.mockResolvedValue(true);
+        updateWarningMock.showUpdateWarning.mockResolvedValue("now");
 
         await expect(autoUpdaterService.confirmAndQuitAndInstall()).resolves.toBe(true);
 
@@ -2356,21 +2374,22 @@ describe("AutoUpdaterService", () => {
 
       it("asks about agents waiting for permission too, and stays staged when cancelled", async () => {
         updateWarningMock.getActiveAgents.mockReturnValue({ activeAgents: 1, awaitingApproval: 1 });
-        updateWarningMock.showUpdateWarning.mockResolvedValue(false);
+        updateWarningMock.showUpdateWarning.mockResolvedValue("cancel");
 
         await expect(autoUpdaterService.confirmAndQuitAndInstall()).resolves.toBe(false);
 
         expect(updateWarningMock.showUpdateWarning).toHaveBeenCalledWith(
           { activeAgents: 1, awaitingApproval: 1, attachedShells: [] },
           expect.anything(),
-          windowMock
+          windowMock,
+          { offerWait: true, waiting: false }
         );
         expect(shutdownCoordinatorMock.requestGracefulShutdownForUpdate).not.toHaveBeenCalled();
       });
 
       it("asks once about both agents and attached Shells", async () => {
         setAttachedShellsProvider(() => [{ clientName: "MacBook Pro" }]);
-        updateWarningMock.showUpdateWarning.mockResolvedValue(false);
+        updateWarningMock.showUpdateWarning.mockResolvedValue("cancel");
 
         await autoUpdaterService.confirmAndQuitAndInstall();
 
@@ -2378,19 +2397,20 @@ describe("AutoUpdaterService", () => {
         expect(updateWarningMock.showUpdateWarning).toHaveBeenCalledWith(
           { activeAgents: 2, awaitingApproval: 0, attachedShells: [{ clientName: "MacBook Pro" }] },
           expect.anything(),
-          windowMock
+          windowMock,
+          { offerWait: true, waiting: false }
         );
       });
 
       it("gates the renderer toast the same way, and a later restart still works", async () => {
-        updateWarningMock.showUpdateWarning.mockResolvedValue(false);
+        updateWarningMock.showUpdateWarning.mockResolvedValue("cancel");
 
         quitHandler()(TRUSTED_SENDER);
         await vi.waitFor(() => expect(updateWarningMock.showUpdateWarning).toHaveBeenCalled());
         await vi.waitFor(() => expect(isExitConfirmationPending()).toBe(false));
         expect(shutdownCoordinatorMock.requestGracefulShutdownForUpdate).not.toHaveBeenCalled();
 
-        updateWarningMock.showUpdateWarning.mockResolvedValue(true);
+        updateWarningMock.showUpdateWarning.mockResolvedValue("now");
         quitHandler()(TRUSTED_SENDER);
         await vi.waitFor(() =>
           expect(shutdownCoordinatorMock.requestGracefulShutdownForUpdate).toHaveBeenCalledTimes(1)
@@ -2398,9 +2418,9 @@ describe("AutoUpdaterService", () => {
       });
 
       it("does not restart past an open dialog after the agents stop", async () => {
-        let answer: (confirmed: boolean) => void = () => {};
+        let answer: (decision: UpdateDecision) => void = () => {};
         updateWarningMock.showUpdateWarning.mockReturnValue(
-          new Promise<boolean>((resolve) => {
+          new Promise<UpdateDecision>((resolve) => {
             answer = resolve;
           })
         );
@@ -2409,14 +2429,14 @@ describe("AutoUpdaterService", () => {
         updateWarningMock.getActiveAgents.mockReturnValue({ activeAgents: 0, awaitingApproval: 0 });
         await expect(autoUpdaterService.confirmAndQuitAndInstall()).resolves.toBe(false);
         quitHandler()(TRUSTED_SENDER);
-        answer(false);
+        answer("cancel");
         await first;
 
         expect(shutdownCoordinatorMock.requestGracefulShutdownForUpdate).not.toHaveBeenCalled();
       });
 
       describe("when the channel switches while the dialog is open", () => {
-        let answer: (confirmed: boolean) => void = () => {};
+        let answer: (decision: UpdateDecision) => void = () => {};
         const switchChannel = () =>
           (
             (ipcMainMock.handle as Mock).mock.calls.find(
@@ -2426,7 +2446,7 @@ describe("AutoUpdaterService", () => {
 
         beforeEach(() => {
           updateWarningMock.showUpdateWarning.mockReturnValue(
-            new Promise<boolean>((resolve) => {
+            new Promise<UpdateDecision>((resolve) => {
               answer = resolve;
             })
           );
@@ -2435,7 +2455,7 @@ describe("AutoUpdaterService", () => {
         it("installs nothing from the menu", async () => {
           const pending = autoUpdaterService.confirmAndQuitAndInstall();
           await switchChannel();
-          answer(true);
+          answer("now");
 
           await expect(pending).resolves.toBe(false);
           expect(shutdownCoordinatorMock.requestGracefulShutdownForUpdate).not.toHaveBeenCalled();
@@ -2445,10 +2465,372 @@ describe("AutoUpdaterService", () => {
           quitHandler()(TRUSTED_SENDER);
           await vi.waitFor(() => expect(updateWarningMock.showUpdateWarning).toHaveBeenCalled());
           await switchChannel();
-          answer(true);
+          answer("now");
           await vi.waitFor(() => expect(isExitConfirmationPending()).toBe(false));
 
           expect(shutdownCoordinatorMock.requestGracefulShutdownForUpdate).not.toHaveBeenCalled();
+        });
+      });
+
+      describe("updating when the agents finish", () => {
+        const idle = () =>
+          updateWarningMock.getActiveAgents.mockReturnValue({
+            activeAgents: 0,
+            awaitingApproval: 0,
+          });
+        const busy = () =>
+          updateWarningMock.getActiveAgents.mockReturnValue({
+            activeAgents: 1,
+            awaitingApproval: 0,
+          });
+        const requests = () =>
+          shutdownCoordinatorMock.requestGracefulShutdownForUpdate.mock.calls.length;
+
+        it("installs nothing when chosen, and shows the wait in the menu", async () => {
+          updateWarningMock.showUpdateWarning.mockResolvedValue("wait");
+
+          await expect(autoUpdaterService.confirmAndQuitAndInstall()).resolves.toBe(false);
+          vi.advanceTimersByTime(60_000);
+
+          expect(requests()).toBe(0);
+          expect(autoUpdaterService.getMenuState()).toBe("waiting");
+          expect(isExitConfirmationPending()).toBe(false);
+        });
+
+        it("installs once, after five quiet seconds in a row", async () => {
+          updateWarningMock.showUpdateWarning.mockResolvedValue("wait");
+          await autoUpdaterService.confirmAndQuitAndInstall();
+
+          idle();
+          vi.advanceTimersByTime(4_999);
+          expect(requests()).toBe(0);
+          vi.advanceTimersByTime(1);
+          expect(requests()).toBe(1);
+          vi.advanceTimersByTime(30_000);
+          expect(requests()).toBe(1);
+        });
+
+        it("starts the quiet count over when an agent is held on a permission prompt", async () => {
+          updateWarningMock.showUpdateWarning.mockResolvedValue("wait");
+          await autoUpdaterService.confirmAndQuitAndInstall();
+
+          idle();
+          vi.advanceTimersByTime(4_000);
+          updateWarningMock.getActiveAgents.mockReturnValue({
+            activeAgents: 1,
+            awaitingApproval: 1,
+          });
+          vi.advanceTimersByTime(1_000);
+          idle();
+          vi.advanceTimersByTime(4_000);
+          expect(requests()).toBe(0);
+          vi.advanceTimersByTime(1_000);
+          expect(requests()).toBe(1);
+        });
+
+        it("starts the quiet count over when an agent changes state between two looks", async () => {
+          updateWarningMock.showUpdateWarning.mockResolvedValue("wait");
+          await autoUpdaterService.confirmAndQuitAndInstall();
+
+          idle();
+          vi.advanceTimersByTime(4_500);
+          events.emit("agent:state-changed", {
+            terminalId: "t1",
+            state: "idle",
+            previousState: "working",
+            timestamp: Date.now(),
+          } as never);
+          // Five looks after the change, not at the one that would have been the fifth.
+          vi.advanceTimersByTime(500);
+          expect(requests()).toBe(0);
+          vi.advanceTimersByTime(3_999);
+          expect(requests()).toBe(0);
+          vi.advanceTimersByTime(1);
+          expect(requests()).toBe(1);
+        });
+
+        it("isn't held back by state changes in terminals it doesn't count", async () => {
+          updateWarningMock.showUpdateWarning.mockResolvedValue("wait");
+          await autoUpdaterService.confirmAndQuitAndInstall();
+
+          idle();
+          for (let second = 0; second < 5; second++) {
+            vi.advanceTimersByTime(900);
+            events.emit("agent:state-changed", {
+              terminalId: "help-terminal",
+              state: "working",
+              previousState: "idle",
+              timestamp: Date.now(),
+            } as never);
+            vi.advanceTimersByTime(100);
+          }
+          expect(requests()).toBe(1);
+        });
+
+        it("keeps waiting when a later check announces the same download again", async () => {
+          updateWarningMock.showUpdateWarning.mockResolvedValue("wait");
+          await autoUpdaterService.confirmAndQuitAndInstall();
+
+          downloadedHandler({ version: "2.0.0" });
+          expect(autoUpdaterService.getMenuState()).toBe("waiting");
+          idle();
+          vi.advanceTimersByTime(5_000);
+          expect(requests()).toBe(1);
+        });
+
+        it("asks again on a click while quiet, so Cancel can still stop the wait", async () => {
+          updateWarningMock.showUpdateWarning.mockResolvedValue("wait");
+          await autoUpdaterService.confirmAndQuitAndInstall();
+          idle();
+          vi.advanceTimersByTime(2_000);
+
+          updateWarningMock.showUpdateWarning.mockResolvedValue("cancel");
+          await expect(autoUpdaterService.confirmAndQuitAndInstall()).resolves.toBe(false);
+
+          expect(updateWarningMock.showUpdateWarning).toHaveBeenLastCalledWith(
+            { activeAgents: 0, awaitingApproval: 0, attachedShells: [] },
+            expect.anything(),
+            windowMock,
+            { offerWait: true, waiting: true }
+          );
+          expect(autoUpdaterService.getMenuState()).toBe("ready");
+          vi.advanceTimersByTime(30_000);
+          expect(requests()).toBe(0);
+        });
+
+        it("keeps the wait when the question can't be shown", async () => {
+          updateWarningMock.showUpdateWarning.mockResolvedValue("wait");
+          await autoUpdaterService.confirmAndQuitAndInstall();
+
+          updateWarningMock.showUpdateWarning.mockRejectedValue(new Error("no dialog"));
+          await expect(autoUpdaterService.confirmAndQuitAndInstall()).resolves.toBe(false);
+
+          expect(autoUpdaterService.getMenuState()).toBe("waiting");
+          expect(isExitConfirmationPending()).toBe(false);
+        });
+
+        it("tells menu listeners when the wait starts and ends", async () => {
+          const seen: string[] = [];
+          const off = autoUpdaterService.onMenuStateChange((state) => seen.push(state));
+          try {
+            updateWarningMock.showUpdateWarning.mockResolvedValue("wait");
+            await autoUpdaterService.confirmAndQuitAndInstall();
+            updateWarningMock.showUpdateWarning.mockResolvedValue("cancel");
+            await autoUpdaterService.confirmAndQuitAndInstall();
+          } finally {
+            off();
+          }
+          expect(seen).toEqual(["waiting", "ready"]);
+        });
+
+        it("ends the wait, leaving the update staged, when a quit already owns the shutdown", async () => {
+          updateWarningMock.showUpdateWarning.mockResolvedValue("wait");
+          await autoUpdaterService.confirmAndQuitAndInstall();
+          shutdownCoordinatorMock.requestGracefulShutdownForUpdate.mockReturnValueOnce(
+            "already-shutting-down"
+          );
+
+          idle();
+          vi.advanceTimersByTime(5_000);
+          expect(requests()).toBe(1);
+          expect(autoUpdaterService.getMenuState()).toBe("ready");
+          vi.advanceTimersByTime(30_000);
+          expect(requests()).toBe(1);
+        });
+
+        it("asks nothing and installs nothing once a quit has claimed the shutdown", async () => {
+          updateWarningMock.showUpdateWarning.mockResolvedValue("wait");
+          await autoUpdaterService.confirmAndQuitAndInstall();
+          updateWarningMock.showUpdateWarning.mockClear();
+          shutdownCoordinatorMock.getActiveShutdown.mockReturnValue({ reason: "app-quit" });
+
+          await expect(autoUpdaterService.confirmAndQuitAndInstall()).resolves.toBe(false);
+          idle();
+          vi.advanceTimersByTime(30_000);
+
+          expect(updateWarningMock.showUpdateWarning).not.toHaveBeenCalled();
+          expect(requests()).toBe(0);
+          expect(autoUpdaterService.getMenuState()).toBe("ready");
+        });
+
+        it("starts the quiet count over when an agent works again", async () => {
+          updateWarningMock.showUpdateWarning.mockResolvedValue("wait");
+          await autoUpdaterService.confirmAndQuitAndInstall();
+
+          idle();
+          vi.advanceTimersByTime(4_000);
+          busy();
+          vi.advanceTimersByTime(1_000);
+          idle();
+          vi.advanceTimersByTime(4_000);
+          expect(requests()).toBe(0);
+          vi.advanceTimersByTime(1_000);
+          expect(requests()).toBe(1);
+        });
+
+        it("also waits for attached Shells to leave", async () => {
+          updateWarningMock.showUpdateWarning.mockResolvedValue("wait");
+          await autoUpdaterService.confirmAndQuitAndInstall();
+
+          idle();
+          vi.advanceTimersByTime(4_000);
+          setAttachedShellsProvider(() => [{ clientName: "MacBook Pro" }]);
+          vi.advanceTimersByTime(30_000);
+          expect(requests()).toBe(0);
+          setAttachedShellsProvider(null);
+          vi.advanceTimersByTime(4_000);
+          expect(requests()).toBe(0);
+          vi.advanceTimersByTime(1_000);
+          expect(requests()).toBe(1);
+        });
+
+        it("holds while another exit question is open", async () => {
+          updateWarningMock.showUpdateWarning.mockResolvedValue("wait");
+          await autoUpdaterService.confirmAndQuitAndInstall();
+
+          idle();
+          vi.advanceTimersByTime(4_000);
+          setExitConfirmationPending(true);
+          try {
+            vi.advanceTimersByTime(30_000);
+            expect(requests()).toBe(0);
+          } finally {
+            setExitConfirmationPending(false);
+          }
+          vi.advanceTimersByTime(4_000);
+          expect(requests()).toBe(0);
+          vi.advanceTimersByTime(1_000);
+          expect(requests()).toBe(1);
+        });
+
+        it("is set from the renderer toast as well", async () => {
+          updateWarningMock.showUpdateWarning.mockResolvedValue("wait");
+
+          quitHandler()(TRUSTED_SENDER);
+          await vi.waitFor(() => expect(autoUpdaterService.getMenuState()).toBe("waiting"));
+
+          idle();
+          vi.advanceTimersByTime(5_000);
+          expect(requests()).toBe(1);
+        });
+
+        it("stops waiting when a later click cancels, and leaves the update ready", async () => {
+          updateWarningMock.showUpdateWarning.mockResolvedValue("wait");
+          await autoUpdaterService.confirmAndQuitAndInstall();
+
+          expect(autoUpdaterService.getMenuState()).toBe("waiting");
+          updateWarningMock.showUpdateWarning.mockResolvedValue("cancel");
+          await expect(autoUpdaterService.confirmAndQuitAndInstall()).resolves.toBe(false);
+          expect(autoUpdaterService.getMenuState()).toBe("ready");
+
+          idle();
+          vi.advanceTimersByTime(30_000);
+          expect(requests()).toBe(0);
+        });
+
+        it("restarts at once when a later click says so, and only once", async () => {
+          updateWarningMock.showUpdateWarning.mockResolvedValue("wait");
+          await autoUpdaterService.confirmAndQuitAndInstall();
+
+          updateWarningMock.showUpdateWarning.mockResolvedValue("now");
+          await expect(autoUpdaterService.confirmAndQuitAndInstall()).resolves.toBe(true);
+          expect(requests()).toBe(1);
+
+          idle();
+          vi.advanceTimersByTime(30_000);
+          expect(requests()).toBe(1);
+        });
+
+        it("drops the wait when a newer download replaces the update", async () => {
+          updateWarningMock.showUpdateWarning.mockResolvedValue("wait");
+          await autoUpdaterService.confirmAndQuitAndInstall();
+
+          downloadedHandler({ version: "2.0.1" });
+          expect(autoUpdaterService.getMenuState()).toBe("ready");
+          idle();
+          vi.advanceTimersByTime(30_000);
+          expect(requests()).toBe(0);
+        });
+
+        it("drops the wait when the channel switches", async () => {
+          updateWarningMock.showUpdateWarning.mockResolvedValue("wait");
+          await autoUpdaterService.confirmAndQuitAndInstall();
+
+          await autoUpdaterService.setChannel("nightly");
+          idle();
+          vi.advanceTimersByTime(30_000);
+          expect(requests()).toBe(0);
+          expect(autoUpdaterService.getMenuState()).toBe("idle");
+        });
+
+        it("ignores an answer given for a download that has since been replaced", async () => {
+          let answer: (decision: UpdateDecision) => void = () => {};
+          updateWarningMock.showUpdateWarning.mockReturnValue(
+            new Promise<UpdateDecision>((resolve) => {
+              answer = resolve;
+            })
+          );
+
+          const pending = autoUpdaterService.confirmAndQuitAndInstall();
+          downloadedHandler({ version: "2.0.1" });
+          answer("wait");
+          await expect(pending).resolves.toBe(false);
+
+          expect(autoUpdaterService.getMenuState()).toBe("ready");
+          idle();
+          vi.advanceTimersByTime(30_000);
+          expect(requests()).toBe(0);
+        });
+
+        it("stops polling once disposed", async () => {
+          updateWarningMock.showUpdateWarning.mockResolvedValue("wait");
+          await autoUpdaterService.confirmAndQuitAndInstall();
+          expect(autoUpdaterService.getMenuState()).toBe("waiting");
+
+          autoUpdaterService.dispose();
+          expect(vi.getTimerCount()).toBe(0);
+          idle();
+          vi.advanceTimersByTime(30_000);
+          expect(requests()).toBe(0);
+        });
+
+        it("isn't offered where the install asks for an administrator password", async () => {
+          Object.defineProperty(process, "platform", { value: "linux", configurable: true });
+          fsMock.readFileSync.mockReturnValue("deb");
+          updateWarningMock.showUpdateWarning.mockResolvedValue("cancel");
+
+          await autoUpdaterService.confirmAndQuitAndInstall();
+
+          expect(updateWarningMock.showUpdateWarning).toHaveBeenCalledWith(
+            expect.anything(),
+            expect.anything(),
+            windowMock,
+            { offerWait: false, waiting: false }
+          );
+        });
+
+        it("pauses the watchdog while a question with no window is open on macOS", async () => {
+          windowListMock.list = [];
+          const watchdog = { pause: vi.fn(), resume: vi.fn() };
+          setMainProcessWatchdogClientRef(watchdog as never);
+          try {
+            let answer: (decision: UpdateDecision) => void = () => {};
+            updateWarningMock.showUpdateWarning.mockReturnValue(
+              new Promise<UpdateDecision>((resolve) => {
+                answer = resolve;
+              })
+            );
+            const pending = autoUpdaterService.confirmAndQuitAndInstall();
+            await vi.waitFor(() => expect(updateWarningMock.showUpdateWarning).toHaveBeenCalled());
+            expect(updateWarningMock.showUpdateWarning.mock.calls[0]![2]).toBeNull();
+            expect(watchdog.pause).toHaveBeenCalledTimes(1);
+            expect(watchdog.resume).not.toHaveBeenCalled();
+            answer("cancel");
+            await pending;
+            expect(watchdog.resume).toHaveBeenCalledTimes(1);
+          } finally {
+            setMainProcessWatchdogClientRef(null);
+          }
         });
       });
 

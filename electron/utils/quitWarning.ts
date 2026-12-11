@@ -119,42 +119,76 @@ export async function showQuitWarning(
   return response === 0 ? "quit" : "cancel";
 }
 
+/** What the user chose in the update warning. */
+export type UpdateDecision = "now" | "wait" | "cancel";
+
+export interface UpdateWarningOptions {
+  /**
+   * Offer to install once the agents finish instead of now. Only where the
+   * install can run unattended: a package install that asks for a password
+   * must not pop its prompt up later, when nobody may be there to answer.
+   */
+  offerWait?: boolean;
+  /** The update is already set to wait: the question is asked again to change that. */
+  waiting?: boolean;
+}
+
+const WAIT_DECISIONS: readonly UpdateDecision[] = ["wait", "now", "cancel"];
+
 export async function showUpdateWarning(
   impact: QuitImpact,
   showMessageBox: Dialog["showMessageBox"],
-  win?: BrowserWindow | null
-): Promise<boolean> {
+  win?: BrowserWindow | null,
+  { offerWait = false, waiting = false }: UpdateWarningOptions = {}
+): Promise<UpdateDecision> {
   const { activeAgents, attachedShells } = impact;
   const agentsWorking = agentsLine(impact);
   const staysReady = "The update stays ready until you restart.";
   const machines = attachedMachines(attachedShells);
   const shellsLine = `Restarting to update disconnects ${machines.object} and ends ${machines.openWork} on this machine.`;
+  const wait = offerWait && (activeAgents > 0 || waiting);
+  const waitLabel = waiting ? "Keep Waiting" : "Update When Agents Finish";
+  const waitsFor = `once ${PRODUCT_NAME} sees no agent working or waiting for permission`;
 
-  const opts: Electron.MessageBoxOptions =
-    attachedShells.length === 0
+  let title = attachedShells.length === 0 ? "Agents are working" : "Other machines are attached";
+  let message = attachedShells.length === 0 ? agentsWorking : attachedMachinesMessage(machines);
+  let detail: string;
+  if (attachedShells.length > 0) {
+    detail = shellsLine;
+    if (activeAgents > 0) detail += ` ${agentsWorking}, and restarting will interrupt them too.`;
+    if (wait) {
+      detail += ` ${waitLabel} ${activeAgents > 0 ? "also waits" : "waits"} until no other machine is attached.`;
+    }
+    detail += ` ${staysReady}`;
+  } else if (activeAgents > 0) {
+    detail = wait
+      ? `${waitLabel} restarts to update ${waitsFor}. Restarting now will interrupt them. ${staysReady}`
+      : `Restarting to update now will interrupt active agents. ${staysReady}`;
+  } else {
+    // Only while waiting: nothing is working, and the update installs shortly.
+    title = "The update is waiting for agents";
+    message = "No agent is working right now";
+    detail = `${PRODUCT_NAME} restarts to update in a few seconds unless an agent starts working again. Cancel stops waiting. ${staysReady}`;
+  }
+
+  const opts: Electron.MessageBoxOptions = {
+    type: "warning",
+    // Off macOS, labels that aren't stock ones become command links without noLink.
+    ...(wait
       ? {
-          type: "warning",
-          buttons: ["Restart and Update", "Cancel"],
-          defaultId: 1,
-          cancelId: 1,
-          title: "Agents are working",
-          message: agentsWorking,
-          detail: `Restarting to update now will interrupt active agents. ${staysReady}`,
+          buttons: [waitLabel, "Restart and Update", "Cancel"],
+          noLink: true,
+          defaultId: 0,
+          cancelId: 2,
         }
-      : {
-          type: "warning",
-          buttons: ["Restart and Update", "Cancel"],
-          defaultId: 1,
-          cancelId: 1,
-          title: "Other machines are attached",
-          message: attachedMachinesMessage(machines),
-          detail:
-            activeAgents > 0
-              ? `${shellsLine} ${agentsWorking}, and restarting will interrupt them too. ${staysReady}`
-              : `${shellsLine} ${staysReady}`,
-        };
+      : { buttons: ["Restart and Update", "Cancel"], defaultId: 1, cancelId: 1 }),
+    title,
+    message,
+    detail,
+  };
 
   const { response } = win ? await showMessageBox(win, opts) : await showMessageBox(opts);
 
-  return response === 0;
+  if (wait) return WAIT_DECISIONS[response] ?? "cancel";
+  return response === 0 ? "now" : "cancel";
 }
