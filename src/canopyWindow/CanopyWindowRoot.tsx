@@ -12,6 +12,8 @@ import { Toaster } from "@/components/ui/toaster";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { useCanopyDoubleShift } from "@/hooks/app/useCanopyDoubleShift";
 import { useCanopySnapshotSync } from "@/hooks/app/useCanopySnapshotSync";
+import { usePluginAgents } from "@/hooks/usePluginAgents";
+import { usePluginIcons } from "@/hooks/usePluginIcons";
 import { useAppThemeConfig } from "@/hooks/useAppThemeConfig";
 import { useTerminalConfig } from "@/hooks/useTerminalConfig";
 import { keybindingService } from "@/services/KeybindingService";
@@ -46,6 +48,10 @@ export function CanopyWindowRoot() {
   useCanopySnapshotSync();
   // Double-Shift goes back to a project window from here, as Canopy's key does.
   useCanopyDoubleShift(returnToLastProjectWindow);
+  // A plugin agent's run draws its own mark only with the agent's registry
+  // entry and the plugin's SVG both here, hosted view or not (#18433).
+  usePluginAgents();
+  usePluginIcons();
   const offersPluginViews = usePluginHostedViewsStore(
     (state) => state.views?.some((view) => view.location === "canopy") ?? false
   );

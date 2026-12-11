@@ -1,8 +1,10 @@
 import {
   broadcastToRenderer,
+  broadcastToRendererExcept,
   broadcastToProjectRenderers,
   isWithheldFromView,
 } from "../../ipc/utils.js";
+import { isProjectlessAppView } from "../../window/projectlessViews.js";
 import {
   getAllAppWebContents,
   getProjectForWebContents,
@@ -214,6 +216,21 @@ export function getPluginCustomIconsForProject(projectId: string | null | undefi
 }
 
 /**
+ * The custom icons the view `webContentsId` may draw. A view that holds no
+ * project (the Canopy window) lists every project's runs, so it gets every
+ * loaded icon: a project plugin's agent would otherwise keep the neutral glyph
+ * there (#18433). Keys carry the plugin's instance key, so the sets never
+ * collide.
+ */
+export function getPluginCustomIconsForView(
+  webContentsId: number,
+  projectId: string | null | undefined
+) {
+  if (isProjectlessAppView(webContentsId)) return getPluginCustomIcons();
+  return getPluginCustomIconsForProject(projectId);
+}
+
+/**
  * A plugin recipe's owner. Read from `origin`, never split out of the id: a
  * plugin id is itself dotted, so the qualified recipe id is ambiguous.
  */
@@ -362,17 +379,29 @@ export class PluginContributionBroadcaster {
    * receive its merged snapshot in ONE message — never a global message
    * followed by a project one.
    */
-  private emitScoped(name: string, buildPayload: (projectId: string | null) => unknown): void {
+  private emitScoped(
+    name: string,
+    buildPayload: (projectId: string | null) => unknown,
+    buildProjectlessPayload?: () => unknown
+  ): void {
     if (!hasScopedOrHiddenContributions()) {
       broadcastToRenderer(CHANNELS.EVENTS_PUSH, { name, payload: buildPayload(null) });
       return;
     }
+    // A view with no project hears its own snapshot in place of the global
+    // slice when the channel has one, still as a single message.
+    const skipProjectless = buildProjectlessPayload
+      ? (wc: Pick<Electron.WebContents, "id">) => isProjectlessAppView(wc.id)
+      : null;
     const views = getRegisteredProjectViews();
     if (views.length === 0) {
       // No project view is registered at all (startup, or a window that does
       // not route through ProjectViewManager). Mirrors the same widening in
       // `broadcastToProjectRenderers`.
-      broadcastToRenderer(CHANNELS.EVENTS_PUSH, { name, payload: buildPayload(null) });
+      const event = { name, payload: buildPayload(null) };
+      if (skipProjectless) broadcastToRendererExcept(skipProjectless, CHANNELS.EVENTS_PUSH, event);
+      else broadcastToRenderer(CHANNELS.EVENTS_PUSH, event);
+      if (buildProjectlessPayload) this.sendToProjectlessViews(name, buildProjectlessPayload());
       return;
     }
     const projectViewIds = new Set<number>();
@@ -391,7 +420,22 @@ export class PluginContributionBroadcaster {
     for (const wc of getAllAppWebContents()) {
       if (projectViewIds.has(wc.id)) continue;
       if (wc.isDestroyed()) continue;
+      if (skipProjectless?.(wc)) continue;
       // A view on another host hears that host's contributions, not this machine's.
+      if (isWithheldFromView(wc.id, CHANNELS.EVENTS_PUSH, [event])) continue;
+      try {
+        wc.send(CHANNELS.EVENTS_PUSH, event);
+      } catch {
+        // Silently ignore send failures during window initialization/disposal.
+      }
+    }
+    if (buildProjectlessPayload) this.sendToProjectlessViews(name, buildProjectlessPayload());
+  }
+
+  private sendToProjectlessViews(name: string, payload: unknown): void {
+    const event = { name, payload };
+    for (const wc of getAllAppWebContents()) {
+      if (wc.isDestroyed() || !isProjectlessAppView(wc.id)) continue;
       if (isWithheldFromView(wc.id, CHANNELS.EVENTS_PUSH, [event])) continue;
       try {
         wc.send(CHANNELS.EVENTS_PUSH, event);
@@ -758,9 +802,13 @@ export class PluginContributionBroadcaster {
     this.defer(() => {
       this.iconsBroadcastPending = false;
       if (this.deps.isDisposed()) return;
-      this.emitScoped("plugin:icons-changed", (projectId) => ({
-        icons: forProject(getPluginCustomIcons(), (icon) => icon.pluginId, projectId),
-      }));
+      this.emitScoped(
+        "plugin:icons-changed",
+        (projectId) => ({
+          icons: forProject(getPluginCustomIcons(), (icon) => icon.pluginId, projectId),
+        }),
+        () => ({ icons: getPluginCustomIcons() })
+      );
     });
   }
 
@@ -904,7 +952,7 @@ export class PluginContributionBroadcaster {
       },
       {
         name: "plugin:icons-changed",
-        payload: { icons: forProject(getPluginCustomIcons(), (icon) => icon.pluginId, target) },
+        payload: { icons: getPluginCustomIconsForView(webContents.id, target) },
       },
       {
         name: "plugin:hosted-views-changed",
