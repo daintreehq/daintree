@@ -2728,28 +2728,7 @@ function buildElectronApi(): ElectronAPI {
       acknowledgeWorkingPulse: (terminalId: string) =>
         ipcRenderer.send(CHANNELS.NOTIFICATION_WORKING_PULSE_ACKNOWLEDGE, { terminalId }),
       onShowToast: (
-        callback: (payload: {
-          type: "success" | "error" | "info" | "warning";
-          title?: string;
-          message: string;
-          duration?: number;
-          rateLimitKey?: string;
-          rateLimitLabel?: string;
-          priority?: "high" | "low" | "watch";
-          action?: { label: string; ipcChannel: string; data?: string };
-          pluginActions?: Array<{
-            label: string;
-            actionId: string;
-            args?: Record<string, unknown>;
-          }>;
-          replaceKey?: string;
-          context?: {
-            projectId?: string;
-            worktreeId?: string;
-            panelId?: string;
-            plugin?: { id: string; name: string };
-          };
-        }) => void
+        callback: (payload: IpcEventMap[typeof CHANNELS.NOTIFICATION_SHOW_TOAST]) => void
       ) => _typedOn(CHANNELS.NOTIFICATION_SHOW_TOAST, callback),
     },
 
