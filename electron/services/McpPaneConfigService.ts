@@ -17,8 +17,11 @@ import type { LaunchMcpInjection } from "../../shared/config/launchMcp.js";
 import { MCP_CONFIRMABLE_CALL_MAX_MS } from "../../shared/config/mcpConfirmWindow.js";
 import { buildMcpServerUrl } from "../../shared/config/mcpClientConfigs.js";
 import {
+  LAUNCH_MCP_FILE_EXTENSIONS,
   LAUNCH_MCP_FILE_PLACEHOLDER,
+  launchMcpFileExtension,
   renderLaunchMcp,
+  type LaunchMcpFileExtension,
   type LaunchMcpServer,
 } from "./launchMcp/renderLaunchMcp.js";
 import { resolveLaunchMcpBase } from "./launchMcp/resolveLaunchMcpBase.js";
@@ -147,6 +150,18 @@ export interface PreparedDaintreePaneConfig extends PreparedPaneConfig {
   token: string;
 }
 
+async function unlinkPaneFile(file: string): Promise<void> {
+  try {
+    await resilientUnlink(file);
+  } catch (err) {
+    const code =
+      err != null && typeof err === "object" && "code" in err
+        ? (err as NodeJS.ErrnoException).code
+        : undefined;
+    if (code !== "ENOENT") console.error("[MCP] Failed to delete pane config:", err);
+  }
+}
+
 export class McpPaneConfigService {
   private records = new Map<string, PaneRecord>();
   private tokens = new Map<string, TokenRecord>();
@@ -173,9 +188,9 @@ export class McpPaneConfigService {
     return path.join(app.getPath("userData"), PANE_CONFIG_DIR_NAME);
   }
 
-  private configPathFor(paneId: string): string {
+  private configPathFor(paneId: string, extension: LaunchMcpFileExtension = ".json"): string {
     const baseDir = this.baseDir;
-    const candidate = path.join(baseDir, `${paneId}.json`);
+    const candidate = path.join(baseDir, `${paneId}${extension}`);
     // Defense in depth: paneIds are normally crypto.randomUUID(), but the
     // callers' schemas allow arbitrary strings. Require the resulting file to
     // be a direct child of the base dir — rejects `../escape`, `subdir/leak`,
@@ -240,7 +255,7 @@ export class McpPaneConfigService {
       );
     }
     // Validate paneId early — configPathFor throws on traversal attempts.
-    const configPath = this.configPathFor(paneId);
+    const configPath = this.configPathFor(paneId, launchMcpFileExtension(injection.format));
 
     // Also revokes every plugin grant a previous launch of this pane id held,
     // so a restart never leaves the old launch's credentials live.
@@ -463,11 +478,7 @@ export class McpPaneConfigService {
     const record = this.records.get(paneId);
     if (!record) {
       // Defensive: try to remove a stale file even if no record exists.
-      try {
-        await resilientUnlink(this.configPathFor(paneId));
-      } catch {
-        // best-effort cleanup
-      }
+      await this.unlinkPaneFiles(paneId);
       return;
     }
 
@@ -479,19 +490,25 @@ export class McpPaneConfigService {
     // ownership they earned (#12487).
     if (record.principal !== null) this.notifyOwnershipPrincipalRevoked(record.principal);
 
-    try {
-      // A launch without a file still clears the pane's path, in case an
-      // earlier launch of this pane left one behind.
-      await resilientUnlink(record.configPath ?? this.configPathFor(paneId));
-    } catch (err) {
-      const code =
-        err != null && typeof err === "object" && "code" in err
-          ? (err as NodeJS.ErrnoException).code
-          : undefined;
-      if (code !== "ENOENT") {
-        console.error("[MCP] Failed to delete pane config:", err);
-      }
+    // Only the recorded file when there is one: a sibling under another
+    // extension could be a successor's by the time a retried unlink lands. A
+    // launch without a file still clears what an earlier launch left behind.
+    if (record.configPath !== null) {
+      await unlinkPaneFile(record.configPath);
+    } else {
+      await this.unlinkPaneFiles(paneId);
     }
+  }
+
+  /** Best effort: the pane's file under every extension a format writes. */
+  private async unlinkPaneFiles(paneId: string): Promise<void> {
+    let paths: string[];
+    try {
+      paths = LAUNCH_MCP_FILE_EXTENSIONS.map((extension) => this.configPathFor(paneId, extension));
+    } catch {
+      return;
+    }
+    await Promise.all(paths.map(unlinkPaneFile));
   }
 
   async revokeAll(): Promise<void> {

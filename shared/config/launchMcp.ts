@@ -20,6 +20,10 @@
  * - `copilot-additional-mcp-config`: `--additional-mcp-config @<file>`.
  * - `amp-mcp-config`: `--mcp-config <file>` holding a bare server map.
  * - `vibe-mcp-servers-env`: `VIBE_MCP_SERVERS` JSON, bearers read from the env.
+ * - `pi-mcp-extension`: `--extension <file>`, a one-run Pi extension module that
+ *   registers each server with `pi.registerMcpServer`, reading its bearer from
+ *   the env. Pi's MCP config is file-only, so no built-in agent declares it; it
+ *   is for a plugin that contributes Pi.
  */
 export type LaunchMcpInjection =
   | { format: "claude-mcp-config" }
@@ -29,7 +33,8 @@ export type LaunchMcpInjection =
   | { format: "opencode-config-content"; envVar: string }
   | { format: "copilot-additional-mcp-config" }
   | { format: "amp-mcp-config" }
-  | { format: "vibe-mcp-servers-env" };
+  | { format: "vibe-mcp-servers-env" }
+  | { format: "pi-mcp-extension" };
 
 export type LaunchMcpFormat = LaunchMcpInjection["format"];
 
@@ -42,6 +47,7 @@ export const LAUNCH_MCP_FORMATS = [
   "copilot-additional-mcp-config",
   "amp-mcp-config",
   "vibe-mcp-servers-env",
+  "pi-mcp-extension",
 ] as const satisfies readonly LaunchMcpFormat[];
 
 /**
