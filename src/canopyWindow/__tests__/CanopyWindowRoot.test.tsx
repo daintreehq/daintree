@@ -278,6 +278,7 @@ describe("CanopyWindowRoot", () => {
     const svg =
       '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M4 4h16v16H4z"/></svg>';
     let pushIcons: (payload: { icons: PluginCustomIconAsset[] }) => void = () => {};
+    let pushAgents: (payload: { agents: Record<string, unknown> }) => void = () => {};
     const offAgents = vi.fn();
     const offIcons = vi.fn();
     window.electron = {
@@ -293,7 +294,10 @@ describe("CanopyWindowRoot", () => {
             supportsContextInjection: false,
           },
         })),
-        onAgentsChanged: vi.fn(() => offAgents),
+        onAgentsChanged: vi.fn((listener: typeof pushAgents) => {
+          pushAgents = listener;
+          return offAgents;
+        }),
         getIcons: vi.fn(async () => []),
         onIconsChanged: vi.fn((listener: typeof pushIcons) => {
           pushIcons = listener;
@@ -326,6 +330,10 @@ describe("CanopyWindowRoot", () => {
       pushIcons({ icons: [{ key, pluginId: "digitalfrontier.pi", pluginName: "Pi", svg }] })
     );
     expect(row.querySelector("svg")?.getAttribute("data-plugin-icon")).toBe(key);
+
+    // The agent's registration goes, and its run falls back to the glyph.
+    act(() => pushAgents({ agents: {} }));
+    expect(row.querySelector("[data-plugin-icon]")).toBeNull();
 
     view.unmount();
     expect(offAgents).toHaveBeenCalledTimes(1);

@@ -25,7 +25,7 @@ afterEach(cleanup);
 describe("CanopyPluginSupport", () => {
   it("reports while mounted, and leaves nothing unsaved behind when it goes", () => {
     const view = render(<CanopyPluginSupport />);
-    expect(reporter).toHaveBeenCalled();
+    expect(reporter).toHaveBeenCalledTimes(1);
     expect(reportUnsavedPanels).not.toHaveBeenCalled();
 
     view.unmount();
