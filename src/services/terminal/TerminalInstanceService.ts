@@ -3769,15 +3769,14 @@ class TerminalInstanceService {
 
   private awaitPtyRows(id: string, rows: number): Promise<boolean> {
     return new Promise((resolve) => {
-      let unsubscribe: (() => void) | undefined;
       const timer = setTimeout(() => {
-        unsubscribe?.();
+        unsubscribe();
         resolve(false);
       }, HARD_REDRAW_RESIZE_ECHO_TIMEOUT_MS);
-      unsubscribe = terminalClient.onResizeResult((resultId, result) => {
+      const unsubscribe = terminalClient.onResizeResult((resultId, result) => {
         if (resultId !== id) return;
         clearTimeout(timer);
-        unsubscribe?.();
+        unsubscribe();
         resolve(result.appliedRows === rows);
       });
     });

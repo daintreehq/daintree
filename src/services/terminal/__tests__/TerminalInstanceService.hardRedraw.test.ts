@@ -227,9 +227,7 @@ describe("TerminalInstanceService hardRedraw (#18452)", () => {
   it("shares one run between Redraws pressed while it's under way", async () => {
     service.instances.set("t1", makeManaged());
     let finish: (restored: boolean) => void = () => {};
-    fetchAndRestore.mockImplementation(
-      () => new Promise<boolean>((resolve) => (finish = resolve))
-    );
+    fetchAndRestore.mockImplementation(() => new Promise<boolean>((resolve) => (finish = resolve)));
 
     const first = service.hardRedraw("t1");
     const second = service.hardRedraw("t1");
