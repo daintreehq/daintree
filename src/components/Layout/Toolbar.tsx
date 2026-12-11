@@ -103,14 +103,14 @@ import { useWorktreeStore } from "@/hooks/useWorktreeStore";
 import { usePanelStore } from "@/store/panelStore";
 import { useShallow } from "zustand/react/shallow";
 import { useNotificationHistoryStore } from "@/store/slices/notificationHistorySlice";
-import { notify } from "@/lib/notify";
 import type { CliAvailability } from "@shared/types";
 import { agentToolbarPin } from "@shared/types/ipc/agentToolbarPins";
 import { isAgentToolbarVisible } from "../../../shared/utils/agentPinned";
 import { isAgentLaunchable } from "../../../shared/utils/agentAvailability";
 import { projectClient } from "@/clients";
 import { actionService } from "@/services/ActionService";
-import { isPanelLimitError } from "@/services/actions/definitions/panelLimitError";
+import { openFileBrowserFromUi } from "@/lib/fileBrowserRefusal";
+import { useFileBrowserTargetReason } from "@/hooks/useFileBrowserTargetReason";
 import { LazyProjectIdentityEditor, LazyProjectSwitcherPalette } from "@/lazyPanels";
 import { VoiceRecordingToolbarSlot } from "./VoiceRecordingToolbarSlot";
 import { ToolbarProjectPillTooltipBody } from "./ToolbarProjectPill";
@@ -177,36 +177,6 @@ function DevServerPlaceholder() {
       aria-hidden="true"
     />
   );
-}
-
-// The one launcher button whose action can legitimately refuse: it resolves
-// its own target (focused worktree, else the project or scratch root), and a
-// workspace with nothing to browse makes it throw. `dispatch` turns that into
-// `ok: false` rather than a rejection, so without this the press would do
-// nothing at all. Mirrors `LauncherQuickActions`, which offers the same action.
-// At module scope so the Retry can name it: React Compiler can't hoist a named
-// function expression inside a component, and gives up on the whole toolbar.
-function openFileBrowser() {
-  void actionService
-    .dispatch("worktree.openFileBrowserPanel", undefined, { source: "user" })
-    .then((result) => {
-      if (result.ok) return;
-      // A full grid is the one refusal `addPanel` has already reported, with
-      // an accurate message and the actual recovery. Saying "no folder
-      // resolved" on top of it would name the wrong cause (#11666).
-      if (isPanelLimitError(result.error.message)) return;
-      notify({
-        type: "error",
-        title: "Couldn't open the file browser",
-        message: "No folder resolved for this workspace. Select a worktree and try again.",
-        // `uiFeedback` is a passive kind that resolves to `priority: "low"`
-        // (inbox only), which would leave this refusal — and its Retry — with
-        // no visible signal at all.
-        priority: "high",
-        context: { eventKind: "uiFeedback" },
-        action: { label: "Retry", onClick: openFileBrowser },
-      });
-    });
 }
 
 interface ToolbarProps {
@@ -456,6 +426,10 @@ export function Toolbar({
   // already-shown one isn't dismissed by the click, so it would sit beside the
   // completion toast in the same corner. The tooltip still shows the shortcut.
   const fileBrowserHintHover = useShortcutHintHover("worktree.openFileBrowserPanel");
+  const fileBrowserTargetReason = useFileBrowserTargetReason();
+  const fileBrowserUnavailableReason = !hasWorkspace
+    ? "Open a project or scratch to browse files"
+    : fileBrowserTargetReason;
 
   // The shared launcher's own inventory and workspace context (#11691). The
   // toolbar had none of this before — its launcher owned every store read
@@ -979,7 +953,9 @@ export function Toolbar({
         // worktree-less workspaces where it still works. `hasWorkspace` is the
         // gate that does apply — with no workspace of any kind the action
         // resolves no folder at all and can only answer with an error toast, so
-        // it degrades the same way the sidebar toggle above does (#11499).
+        // it degrades the same way the sidebar toggle above does (#11499). A
+        // targeted worktree that no longer resolves degrades it the same way,
+        // by the rule the palette uses (#18436).
         render: () => (
           <ContextMenu>
             <ContextMenuTrigger asChild>
@@ -987,12 +963,16 @@ export function Toolbar({
                 <Tooltip>
                   <TooltipTrigger asChild>
                     <Button
-                      {...(hasWorkspace ? fileBrowserHintHover : {})}
+                      {...(fileBrowserUnavailableReason === undefined ? fileBrowserHintHover : {})}
                       variant="ghost"
                       size="icon"
                       data-toolbar-item=""
-                      onClick={hasWorkspace ? openFileBrowser : undefined}
-                      aria-disabled={!hasWorkspace || undefined}
+                      onClick={
+                        fileBrowserUnavailableReason === undefined
+                          ? openFileBrowserFromUi
+                          : undefined
+                      }
+                      aria-disabled={fileBrowserUnavailableReason !== undefined || undefined}
                       className={cn(
                         toolbarIconButtonClass,
                         "aria-disabled:opacity-50 aria-disabled:cursor-not-allowed"
@@ -1004,9 +984,8 @@ export function Toolbar({
                     </Button>
                   </TooltipTrigger>
                   <TooltipContent side="bottom">
-                    {hasWorkspace
-                      ? createTooltipContent("Browse files", fileBrowserCombo)
-                      : "Open a project or scratch to browse files"}
+                    {fileBrowserUnavailableReason ??
+                      createTooltipContent("Browse files", fileBrowserCombo)}
                   </TooltipContent>
                 </Tooltip>
               </span>
@@ -1364,6 +1343,7 @@ export function Toolbar({
       fileBrowserCombo,
       fileBrowserAriaShortcut,
       fileBrowserHintHover,
+      fileBrowserUnavailableReason,
       hasLinks,
       hasPullRequest,
       hasLiveDevServer,
@@ -1607,7 +1587,7 @@ export function Toolbar({
       ...Object.fromEntries(BUILT_IN_AGENT_IDS.map((id) => [id, () => onLaunchAgent(id)])),
       terminal: () => onLaunchAgent("terminal"),
       browser: () => onLaunchAgent("browser"),
-      "file-browser": openFileBrowser,
+      "file-browser": openFileBrowserFromUi,
       "dev-server": () => {
         void actionService.dispatch("devServer.start", undefined, { source: "user" });
       },
@@ -1683,16 +1663,20 @@ export function Toolbar({
       const reason = entry.item.disabled?.reason;
       if (reason !== undefined) reasons[entry.buttonId] = reason;
     }
-    const preconditions = { hasWorkspace, hasProject: currentProject !== null };
+    const preconditions = {
+      hasWorkspace,
+      hasProject: currentProject !== null,
+      fileBrowserTargetReason,
+    };
     const fileBrowser = panelPrecondition("file-browser", preconditions)?.reason;
     const devPreview = panelPrecondition("dev-preview", preconditions)?.reason;
     if (fileBrowser !== undefined) reasons["file-browser"] = fileBrowser;
     if (devPreview !== undefined) reasons["dev-server"] = devPreview;
     return reasons;
-  }, [launcherCatalog, hasWorkspace, currentProject]);
+  }, [launcherCatalog, hasWorkspace, currentProject, fileBrowserTargetReason]);
 
   const panelTrayDisabled: Partial<Record<string, boolean>> = {
-    "file-browser": !hasWorkspace,
+    "file-browser": fileBrowserUnavailableReason !== undefined,
     "dev-server": !currentProject,
   };
 

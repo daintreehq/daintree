@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AddPanelOptions } from "@shared/types/addPanelOptions";
 import type { PanelInstance, TabGroup } from "@shared/types/panel";
 import type { WorktreeState } from "@/types";
+import { FILE_BROWSER_WORKTREE_DELETED_REASON } from "@/lib/fileBrowserTarget";
 
 const addPanelMock = vi.hoisted(() => vi.fn<(o: AddPanelOptions) => Promise<string | null>>());
 const activateTerminalMock = vi.hoisted(() => vi.fn<(id: string) => void>());
@@ -61,7 +62,7 @@ vi.mock("@/store/createWorktreeStore", () => ({
     getState: () => ({ worktrees: worktreesMock.current }),
   }),
   getCurrentViewStoreOrNull: () => ({
-    getState: () => ({ worktrees: worktreesMock.current }),
+    getState: () => ({ worktrees: worktreesMock.current, isInitialized: true }),
   }),
 }));
 
@@ -1060,6 +1061,24 @@ describe("worktree.openFileBrowserPanel", () => {
       // A stale id now makes `run` throw, so a readiness check that only tested
       // for a non-empty string would enable a row that cannot open anything.
       expect(isReady({ focusedWorktreeId: "wt-gone" } as ActionContext)).toBe(false);
+    });
+
+    it("names a deleted target as the reason, the same one the toolbar shows (#18436)", () => {
+      const palette = getAction().palette;
+      if (palette?.mode !== "requireContext") throw new Error("expected requireContext");
+      const ctx = { focusedWorktreeId: "wt-gone", projectPath: "/repo" } as ActionContext;
+      expect(palette.isReady(ctx)).toBe(false);
+      expect(palette.reasonFor?.(ctx)).toBe(FILE_BROWSER_WORKTREE_DELETED_REASON);
+      // With nothing targeted the generic reason stands.
+      expect(palette.reasonFor?.({} as ActionContext)).toBeUndefined();
+    });
+
+    it("takes focus over a live active worktree, as `run` does", async () => {
+      // The palette, the toolbar and the action must agree on which id decides.
+      seedWorktree("wt-1");
+      const ctx = { focusedWorktreeId: "wt-gone", activeWorktreeId: "wt-1" } as ActionContext;
+      expect(isReady(ctx)).toBe(false);
+      await expect(getAction().run(undefined, ctx)).rejects.toThrow(/Worktree not found/);
     });
 
     it("rejects an empty worktreeId rather than treating it as absent", () => {

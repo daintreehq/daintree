@@ -11,7 +11,12 @@ import type { CliAvailability } from "@shared/types";
 import type { PresentationLevels } from "@shared/config/presentationProfile";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { WorktreeStoreContext } from "@/contexts/WorktreeStoreContext";
-import { createWorktreeStore, setCurrentViewStore } from "@/store/createWorktreeStore";
+import {
+  createWorktreeStore,
+  getCurrentViewStoreOrNull,
+  setCurrentViewStore,
+} from "@/store/createWorktreeStore";
+import { actionService } from "@/services/ActionService";
 import { useWorktreeSelectionStore } from "@/store/worktreeStore";
 import { useProjectStore } from "@/store/projectStore";
 import { useScratchStore } from "@/store/scratchStore";
@@ -538,5 +543,60 @@ describe("Toolbar menus while the project's toolbar is on (#13783)", () => {
         .getByRole("menuitemcheckbox", { name: /Settings/ })
         .getAttribute("data-disabled")
     ).toBeNull();
+  });
+});
+
+describe("Toolbar Browse files on a deleted worktree (#18436)", () => {
+  const button = () =>
+    document.querySelector<HTMLButtonElement>(
+      '[data-toolbar-button-id="file-browser"] button[aria-label="Browse files"]'
+    );
+
+  async function seedWorktrees(ids: string[], selected: string): Promise<void> {
+    act(() => {
+      useToolbarPreferencesStore.setState((state) => ({
+        layout: {
+          ...state.layout,
+          pinnedButtons: { ...state.layout.pinnedButtons, "file-browser": true },
+        },
+      }));
+      getCurrentViewStoreOrNull()!.setState({
+        worktrees: new Map(
+          ids.map((id) => [id, { id, path: `/repo/${id}`, name: id, isMainWorktree: id === "wt-main" }])
+        ) as never,
+        isInitialized: true,
+      });
+      useWorktreeSelectionStore.setState({ activeWorktreeId: selected, focusedWorktreeId: selected });
+    });
+    await settle();
+  }
+
+  afterEach(() => {
+    useWorktreeSelectionStore.setState({ focusedWorktreeId: null });
+  });
+
+  it("stays focusable but inert, saying why, then re-enables on a live selection", async () => {
+    const dispatch = vi.spyOn(actionService, "dispatch");
+    await seedWorktrees(["wt-main"], "wt-gone");
+
+    const deleted = button();
+    expect(deleted).not.toBeNull();
+    expect(deleted!.getAttribute("aria-disabled")).toBe("true");
+    expect(deleted!.disabled).toBe(false);
+    fireEvent.click(deleted!);
+    expect(dispatch).not.toHaveBeenCalledWith(
+      "worktree.openFileBrowserPanel",
+      expect.anything(),
+      expect.anything()
+    );
+
+    await seedWorktrees(["wt-main"], "wt-main");
+    const live = button();
+    expect(live!.getAttribute("aria-disabled")).toBeNull();
+    dispatch.mockResolvedValue({ ok: true } as never);
+    fireEvent.click(live!);
+    expect(dispatch).toHaveBeenCalledWith("worktree.openFileBrowserPanel", undefined, {
+      source: "user",
+    });
   });
 });

@@ -467,25 +467,11 @@ describe("Toolbar overflow menu state preservation — issue #9821", () => {
 
   describe("file browser overflow item — issue #11495", () => {
     it("reuses the visible button's handler rather than re-dispatching inline", () => {
-      // One handler for the button, the overflow item, and the Retry action, so
-      // the refusal path can't drift between them.
-      expect(source).toMatch(/"file-browser":\s*openFileBrowser,/);
-    });
-
-    it("surfaces the refusal instead of pressing silently", () => {
-      // The action resolves its own target and throws when a workspace has
-      // nothing to browse; dispatch converts that to ok:false, so without this
-      // branch the press would do nothing at all.
-      expect(source).toMatch(/if \(result\.ok\) return;/);
-      expect(source).toContain("Couldn't open the file browser");
-      expect(source).toMatch(/label: "Retry", onClick: openFileBrowser/);
-    });
-
-    it("leaves the already-reported full-grid refusal alone (#11666)", () => {
-      // Now that the button opens a real panel it can also be refused for a
-      // full grid — which `addPanel` has already reported accurately. The
-      // workspace-shaped message must not fire on top of it.
-      expect(source).toMatch(/if \(isPanelLimitError\(result\.error\.message\)\) return;/);
+      // One handler for the button and the overflow item, shared with the
+      // launcher's quick-action chip, so the refusal path can't drift between
+      // them. Its toasts are covered in `fileBrowserRefusal.test.ts` (#18436).
+      expect(source).toMatch(/"file-browser":\s*openFileBrowserFromUi,/);
+      expect(source).not.toContain("Couldn't open the file browser");
     });
   });
 

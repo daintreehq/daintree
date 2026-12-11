@@ -1,8 +1,7 @@
 import { useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
 import { getDriveLeaseSnapshot } from "@/services/terminal/inputGate";
-import type { WorktreeSnapshot } from "@shared/types";
 import { useWorktreeStore, useWorktreeStoreApi } from "@/hooks/useWorktreeStore";
-import { getNormalizedWorktreeList } from "@/hooks/useWorktrees";
+import { pickFallbackWorktreeId } from "@/lib/pickFallbackWorktree";
 import { useWorktreeSelectionStore } from "@/store/worktreeStore";
 import { useProjectStore } from "@/store";
 import { useScratchStore } from "@/store/scratchStore";
@@ -15,15 +14,6 @@ import {
   hasHostAppliedActivation,
   markActivationRequested,
 } from "@/store/worktreeActivationOrigin";
-
-// Main first, else the head of the list as `useWorktrees` orders it. The sort
-// only runs for a Map without a main worktree.
-function pickFallbackWorktreeId(worktrees: Map<string, WorktreeSnapshot>): string | null {
-  for (const worktree of worktrees.values()) {
-    if (worktree.isMainWorktree) return worktree.id;
-  }
-  return getNormalizedWorktreeList(worktrees)[0]?.id ?? null;
-}
 
 /**
  * Runs in the app root, so it subscribes only to the primitive facts it acts on

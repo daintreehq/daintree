@@ -10,6 +10,11 @@ import { WORKTREE_CUSTOM_TITLE_MAX_LENGTH } from "@shared/utils/worktreeCustomTi
 import { REVIEW_READINESS_ITEM_IDS } from "@/components/Worktree/ReviewHub/reviewReadinessItemIds";
 import { findReviewHubMarkTarget } from "@/components/Worktree/ReviewHub/reviewHubMarkTargets";
 import { fileBrowserArgsSchema, fileBrowserPanelArgsSchema } from "./worktreeContextActionArgs";
+import {
+  FILE_BROWSER_NO_FOLDER_ERROR,
+  fileBrowserContextWorktreeId,
+  fileBrowserTargetUnavailableReason,
+} from "@/lib/fileBrowserTarget";
 import type {
   WorktreeContextActionRunArgs,
   WorktreeContextActionRunId,
@@ -116,17 +121,30 @@ const reviewReadinessResultSchema = z.object({
 function fileBrowserIsReady(ctx: ActionContext): boolean {
   // Resolvability, not mere presence: a stale id whose worktree is gone
   // now makes `run` throw, so a readiness check that only tested for a
-  // non-empty string would enable a row that cannot open anything.
-  const contextWorktreeId = ctx.focusedWorktreeId ?? ctx.activeWorktreeId;
+  // non-empty string would enable a row that cannot open anything. The
+  // toolbar and the launchers ask the same rule (#18436).
+  const contextWorktreeId = fileBrowserContextWorktreeId(
+    ctx.focusedWorktreeId,
+    ctx.activeWorktreeId
+  );
   if (contextWorktreeId !== undefined) {
-    // `OrNull`, not `getCurrentViewStore`: that one throws before the
-    // worktree provider mounts, and the action manifest is listed in
-    // exactly that window — the throw would disable the row rather than
-    // answer it.
-    const worktrees = getCurrentViewStoreOrNull()?.getState().worktrees;
-    return worktrees ? worktrees.has(contextWorktreeId) : false;
+    return fileBrowserTargetUnavailableReason(contextWorktreeId, fileBrowserView()) === undefined;
   }
   return Boolean(ctx.projectPath ?? ctx.scratchPath);
+}
+
+function fileBrowserUnavailableReason(ctx: ActionContext): string | undefined {
+  return fileBrowserTargetUnavailableReason(
+    fileBrowserContextWorktreeId(ctx.focusedWorktreeId, ctx.activeWorktreeId),
+    fileBrowserView()
+  );
+}
+
+// `OrNull`, not `getCurrentViewStore`: that one throws before the worktree
+// provider mounts, and the action manifest is listed in exactly that window —
+// the throw would disable the row rather than answer it.
+function fileBrowserView() {
+  return getCurrentViewStoreOrNull()?.getState() ?? null;
 }
 
 /** The open Review Hub the context means: a dialog's, else the focused grid panel's. */
@@ -461,7 +479,8 @@ export function registerWorktreeContextActions(
       palette: {
         mode: "requireContext",
         isReady: fileBrowserIsReady,
-        reason: "No folder to browse",
+        reason: FILE_BROWSER_NO_FOLDER_ERROR,
+        reasonFor: fileBrowserUnavailableReason,
       },
       argsSchema: fileBrowserPanelArgsSchema,
       run: (args, ctx) =>

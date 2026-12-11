@@ -703,6 +703,27 @@ describe("buildDockLaunchModel — panel preconditions", () => {
     expect(gated).toEqual([]);
   });
 
+  it("disables only the file browser, with its reason, for a target that doesn't resolve", () => {
+    // #18436: the launcher row used to stay live on a deleted worktree and
+    // answer with a toast the action's palette gate already predicted.
+    const model = build({
+      hasWorkspace: true,
+      hasProject: true,
+      fileBrowserTargetReason: "Worktree deleted",
+    });
+    const gated = [...model.dockPanels, ...model.gridPanels].filter((item) => item.disabled);
+    expect(gated.map((item) => [item.kindId, item.disabled?.reason])).toEqual(
+      gated.map(() => ["file-browser", "Worktree deleted"])
+    );
+    expect(gated.length).toBeGreaterThan(0);
+  });
+
+  it("names the missing workspace before a stale target", () => {
+    const model = build({ hasWorkspace: false, fileBrowserTargetReason: "Worktree deleted" });
+    const fileBrowser = model.gridPanels.find((item) => item.kindId === "file-browser");
+    expect(fileBrowser?.disabled?.reason).toBe("Needs a workspace");
+  });
+
   it("keeps a disabled panel in the row list so its pin stays reachable", () => {
     const model = build({ hasWorkspace: false });
     const row = model.browseRows.find((r) => getDockLaunchRowItem(r)?.key === "panel:file-browser");
@@ -914,7 +935,7 @@ describe("activateDockLaunchItem", () => {
       error: { code: "EXECUTION_ERROR", message: "No folder to browse" },
     });
 
-    activateDockLaunchItem(panelItem("file-browser"), ctx);
+    activateDockLaunchItem(panelItem("browser"), ctx);
     await vi.waitFor(() => expect(notifyMock).toHaveBeenCalled());
 
     expect(notifyMock).toHaveBeenCalledWith(
@@ -926,6 +947,22 @@ describe("activateDockLaunchItem", () => {
         action: expect.objectContaining({ label: "Retry" }),
       })
     );
+  });
+
+  it("names a deleted worktree as the file browser's cause, never offering Retry", async () => {
+    // #18436: the generic copy said to select a worktree while one was
+    // selected, and its Retry could only repeat the refusal.
+    actionDispatchMock.mockResolvedValue({
+      ok: false,
+      error: { code: "EXECUTION_ERROR", message: "Worktree not found: wt-gone" },
+    });
+
+    activateDockLaunchItem(panelItem("file-browser"), ctx);
+    await vi.waitFor(() => expect(notifyMock).toHaveBeenCalled());
+
+    const toast = notifyMock.mock.calls[0]![0] as { message: string; action: { label: string } };
+    expect(toast.message).toMatch(/deleted/);
+    expect(toast.action.label).not.toBe("Retry");
   });
 
   it("stays quiet when addPanel already reported a full grid", async () => {

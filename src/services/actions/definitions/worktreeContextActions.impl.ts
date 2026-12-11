@@ -61,6 +61,10 @@ import {
   type ReviewReadinessItem,
 } from "@/components/Worktree/ReviewHub/reviewReadiness";
 import type { FileBrowserArgs, FileBrowserPanelArgs } from "./worktreeContextActionArgs";
+import {
+  FILE_BROWSER_NO_FOLDER_ERROR,
+  FILE_BROWSER_WORKTREE_NOT_FOUND_PREFIX,
+} from "@/lib/fileBrowserTarget";
 
 type WorktreeIdArgs = { worktreeId?: string } | undefined;
 type OpenReviewHubArgs = { worktreeId?: string; mode?: "since-review" } | undefined;
@@ -164,7 +168,7 @@ function resolveFileBrowserTarget(
   // degraded one — and a stale `focusedWorktreeId` outliving its deleted
   // worktree is exactly how that would happen unnoticed.
   if (targetWorktreeId !== undefined && !worktree) {
-    throw new Error(`Worktree not found: ${targetWorktreeId}`);
+    throw new Error(`${FILE_BROWSER_WORKTREE_NOT_FOUND_PREFIX}${targetWorktreeId}`);
   }
 
   // No worktree id at all is the normal state in a scratch or a
@@ -179,7 +183,7 @@ function resolveFileBrowserTarget(
     // Thrown, not a bare return: a silent no-op still reports ok from
     // dispatch, so the palette and quick action would look like they
     // worked.
-    throw new Error("No folder to browse");
+    throw new Error(FILE_BROWSER_NO_FOLDER_ERROR);
   }
 
   if (worktree) {
@@ -855,7 +859,7 @@ export const worktreeContextActionRuns: {
     }
     const worktree = getCurrentViewStore().getState().worktrees.get(targetWorktreeId);
     if (!worktree) {
-      throw new Error(`Worktree not found: ${targetWorktreeId}`);
+      throw new Error(`${FILE_BROWSER_WORKTREE_NOT_FOUND_PREFIX}${targetWorktreeId}`);
     }
 
     const status = await window.electron.git.getStagingStatus(worktree.path);

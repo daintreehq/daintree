@@ -22,6 +22,7 @@ import { actionService } from "@/services/ActionService";
 import { launchPanelKind } from "@/registry/panelKindLaunch";
 import { isPanelLimitError } from "@/services/actions/definitions/panelLimitError";
 import { notify } from "@/lib/notify";
+import { reportFileBrowserRefusal } from "@/lib/fileBrowserRefusal";
 import { notifyRecipeSpawnFailures } from "@/utils/recipeNotify";
 import { getRecipeScope } from "@/utils/recipeScope";
 import { logError } from "@/utils/logger";
@@ -53,6 +54,7 @@ import type { ActionSource, AgentAvailabilityState, TerminalRecipe } from "@shar
 import type { PluginLaunchEntryConfig, PluginLaunchEntryTarget } from "@shared/types/plugin";
 import type { WhenClauseContext } from "@shared/utils/whenClause";
 import type { RecipeContext } from "@/utils/recipeVariables";
+import { useFileBrowserTargetReason } from "@/hooks/useFileBrowserTargetReason";
 
 export const AGENT_MRU_PREFIX = "agent.";
 
@@ -603,6 +605,11 @@ export type DockLaunchSurface = "dock" | "grid";
 export interface DockLaunchPreconditions {
   hasWorkspace?: boolean;
   hasProject?: boolean;
+  /**
+   * Why the worktree Browse files would open can't be browsed (a deleted one,
+   * say), from the rule the action's palette gate shares (#18436).
+   */
+  fileBrowserTargetReason?: string;
 }
 
 /**
@@ -644,11 +651,14 @@ export interface BuildDockLaunchModelOptions extends DockLaunchPreconditions {
  */
 export function panelPrecondition(
   kindId: string,
-  { hasWorkspace, hasProject }: DockLaunchPreconditions
+  { hasWorkspace, hasProject, fileBrowserTargetReason }: DockLaunchPreconditions
 ): DockLaunchDisabledState | undefined {
   // Undefined means "not supplied", which must not read as false — the dock's
   // context menu doesn't know either answer and must keep offering both rows.
   if (kindId === "file-browser" && hasWorkspace === false) return { reason: "Needs a workspace" };
+  if (kindId === "file-browser" && fileBrowserTargetReason !== undefined) {
+    return { reason: fileBrowserTargetReason };
+  }
   if (kindId === "dev-preview" && hasProject === false) return { reason: "Needs a project" };
   return undefined;
 }
@@ -878,6 +888,7 @@ export function buildDockLaunchModel({
   agentInventoryState = "installed",
   hasWorkspace,
   hasProject,
+  fileBrowserTargetReason,
   launchEntries = [],
   hiddenPluginIds,
   whenContext,
@@ -885,7 +896,11 @@ export function buildDockLaunchModel({
   arrangement = STOCK_LAUNCHER_ARRANGEMENT,
   hiddenPanelKinds,
 }: BuildDockLaunchModelOptions): DockLaunchModel {
-  const preconditions: DockLaunchPreconditions = { hasWorkspace, hasProject };
+  const preconditions: DockLaunchPreconditions = {
+    hasWorkspace,
+    hasProject,
+    fileBrowserTargetReason,
+  };
 
   const panelItems: DockLaunchPanelItem[] = [];
   // A kind a plugin's own entry opens is that entry's to offer, so its bare
@@ -1253,6 +1268,9 @@ export function useDockLaunchModel(options: {
   const whenContext = useChromeWhenContext();
   const arrangement = useLauncherArrangement();
   const hiddenPanelKinds = useDevPreviewHidden() ? DEV_PREVIEW_HIDDEN : undefined;
+  // Read here rather than passed in, so every launcher surface — the toolbar's
+  // and the dock's `+`, and the dock's context menu — gates the row alike.
+  const fileBrowserTargetReason = useFileBrowserTargetReason();
   useEffect(() => {
     initLaunchEntries();
   }, [initLaunchEntries]);
@@ -1279,6 +1297,7 @@ export function useDockLaunchModel(options: {
         agentInventoryState,
         hasWorkspace,
         hasProject,
+        fileBrowserTargetReason,
         launchEntries,
         hiddenPluginIds,
         whenContext,
@@ -1298,6 +1317,7 @@ export function useDockLaunchModel(options: {
       agentInventoryState,
       hasWorkspace,
       hasProject,
+      fileBrowserTargetReason,
       launchEntries,
       hiddenPluginIds,
       whenContext,
@@ -1486,6 +1506,11 @@ export function activateDockLaunchItem(
         // message and the actual recovery (#11666).
         if (isPanelLimitError(outcome.result.error.message)) return;
         logError("Panel launch from dock refused", outcome.result.error);
+        // Its refusals have causes and recoveries of their own (#18436).
+        if (item.kindId === "file-browser") {
+          reportFileBrowserRefusal(outcome.result.error);
+          return;
+        }
         notify({
           type: "error",
           title: `Couldn't open ${item.name}`,
