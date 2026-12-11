@@ -175,6 +175,18 @@ export function useProjectSwitcherPalette({
     () => resolveCurrentGroupId(projects, currentProject?.id, groupsById),
     [projects, currentProject?.id, groupsById]
   );
+  // A group that becomes current while the switcher is open — the current
+  // project refiled into it, or the group list arriving after the open —
+  // unfolds the same way `open()` unfolds it. Keyed on the group, not the fold
+  // map, so folding it again mid-session sticks.
+  useEffect(() => {
+    if (!isOpen || currentGroupId === undefined) return;
+    const key = groupBandKey(currentGroupId);
+    const preferences = usePreferencesStore.getState();
+    if (preferences.projectSwitcherCollapsedBands[key] === true) {
+      preferences.setProjectSwitcherBandCollapsed(key, false);
+    }
+  }, [isOpen, currentGroupId]);
   const bandRanks = useMemo(
     () => buildBandRanks(projectGroups, currentGroupId),
     [projectGroups, currentGroupId]

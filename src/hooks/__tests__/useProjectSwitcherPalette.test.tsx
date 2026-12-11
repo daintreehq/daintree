@@ -4744,6 +4744,8 @@ describe("useProjectSwitcherPalette project groups and archive", () => {
 
     it("moves both groups' members when the current project is refiled while open", async () => {
       seedGroups([group("old", 0), group("new", 1)]);
+      // Folded while it was someone else's group: becoming current unfolds it.
+      usePreferencesStore.setState({ projectSwitcherCollapsedBands: { "group:new": true } });
       projectStatsState.stats = {
         "old-waiting": { activeAgentCount: 0, waitingAgentCount: 1, processCount: 0 },
       };
@@ -4773,6 +4775,7 @@ describe("useProjectSwitcherPalette project groups and archive", () => {
         ["old-waiting", "attention"],
         ["loose", "other"],
       ]);
+      expect(usePreferencesStore.getState().projectSwitcherCollapsedBands["group:new"]).toBe(false);
     });
 
     it("falls back to the first switchable row when nothing has been opened", async () => {
