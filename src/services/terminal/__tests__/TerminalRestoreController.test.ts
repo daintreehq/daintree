@@ -2851,6 +2851,25 @@ describe("TerminalRestoreController replay fidelity (real xterm)", () => {
       expect(shown(terminal)).toEqual(await uninterruptedShown(chunks));
     });
 
+    it("leaves the screen of a pane that keeps a full-screen app on its main screen", async () => {
+      const chunks = [HISTORY, "shell one\r\nshell two", "\x1b[?1049h\x1b[H\x1b[2Jframe"];
+      const terminal = makeGrid();
+      const pane = makePane(terminal);
+      // As TerminalParserHandler does for an agent that blocks the alternate screen.
+      terminal.parser.registerCsiHandler({ prefix: "?", final: "h" }, (params) =>
+        params.some((param) => param === 1049)
+      );
+      for (const chunk of chunks) pane.deliver(chunk);
+      await flush(terminal);
+      const before = { history: history(terminal), shown: shown(terminal) };
+
+      getSerializedState.mockResolvedValueOnce(await hostScreen(chunks));
+      await expect(pane.restorer.repaintScreenKeepingHistory("t1")).resolves.toBe("declined");
+      await settle(terminal);
+
+      expect({ history: history(terminal), shown: shown(terminal) }).toEqual(before);
+    });
+
     it("leaves an alternate screen the host has already left", async () => {
       const chunks = [HISTORY, "prompt$ "];
       const { terminal, pane } = await garbledPane(chunks, "\x1b[?1049hstuck");
@@ -2885,6 +2904,7 @@ describe("TerminalRestoreController replay fidelity (real xterm)", () => {
         (s: SerializedTerminalSnapshot) => ({ ...s, continuation: undefined }),
       ],
       ["was captured at another grid", (s: SerializedTerminalSnapshot) => ({ ...s, cols: 41 })],
+      ["is taller than the pane", (s: SerializedTerminalSnapshot) => ({ ...s, rows: s.rows + 1 })],
     ])("leaves the pane as it is when the host's screen %s", async (_label, alter) => {
       const chunks = [HISTORY, "prompt$ "];
       const { terminal, pane } = await garbledPane(chunks, "\x1b[2;1HGARBLED");

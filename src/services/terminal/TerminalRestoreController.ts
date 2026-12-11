@@ -148,6 +148,9 @@ const SCREEN_CLEAR_KEEPING_HISTORY =
   "\x1b[?9l\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1005l\x1b[?1006l\x1b[?1015l\x1b[?1016l" +
   "\x1b[H\x1b[2J";
 
+// How SerializeAddon leads into the alternate screen's rows.
+const SERIALIZED_ALT_SCREEN_ENTRY = "\x1b[?1049h\x1b[H";
+
 type ScreenRead = "full" | "screen" | "screen-keeping-history";
 
 type FetchedRestore =
@@ -966,6 +969,15 @@ export class TerminalRestoreController {
       }
       if (read === "screen-keeping-history" && snapshot) {
         if (snapshot.cols !== managed.terminal.cols || snapshot.rows !== managed.terminal.rows) {
+          return abandon();
+        }
+        // A pane on its main screen while the host is on the alternate one
+        // keeps agents that block the alternate screen there, and the host's
+        // frame would land over its main screen's text instead of a blank one.
+        if (
+          snapshot.data.includes(SERIALIZED_ALT_SCREEN_ENTRY) &&
+          managed.terminal.buffer.active.type !== "alternate"
+        ) {
           return abandon();
         }
         // The screen must stand exactly where the pane's parser does. Ahead,
