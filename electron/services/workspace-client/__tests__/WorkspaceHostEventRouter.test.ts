@@ -594,14 +594,11 @@ describe("WorkspaceHostEventRouter", () => {
 
     it("holds the warning while a ready view reloads, until its new document is interactive", () => {
       const send = vi.fn();
-      const state = { loading: true };
       const entry = makeEntry({
-        directPortViews: new Map([[7, view(7, send, state)]]) as never,
+        directPortViews: new Map([[7, view(7, send)]]) as never,
       });
 
-      router.routeHostEvent(entry, retained(kept("a")));
-      // Loaded, but the new document's App chunk hasn't mounted the listener.
-      state.loading = false;
+      // The reload started: the old document's listener is going away.
       noteRendererBooting(7);
       router.routeHostEvent(entry, retained(kept("a")));
       expect(toasts(send)).toHaveLength(0);
@@ -609,6 +606,55 @@ describe("WorkspaceHostEventRouter", () => {
       noteRendererFirstInteractive(7);
       router.retryPruneRetained(entry);
       expect(toasts(send)).toHaveLength(1);
+    });
+
+    it("keeps a held entry a later sweep couldn't settle, alongside what that sweep kept", () => {
+      const send = vi.fn();
+      const entry = makeEntry({
+        directPortViews: new Map([[7, view(7, send, { ready: false })]]) as never,
+      });
+      router.routeHostEvent(entry, retained(kept("a")));
+      router.routeHostEvent(entry, {
+        ...retained(kept("b")),
+        unsettled: ["/project/test/.git/worktrees/a"],
+        complete: true,
+      });
+
+      noteRendererFirstInteractive(7);
+      router.retryPruneRetained(entry);
+
+      const [toast] = toasts(send);
+      expect(toast.title).toContain("2 deleted worktrees");
+      expect(toast.inboxMessage).toContain(path.join("/project/test/.git/worktrees/a", "modules"));
+      expect(toast.inboxMessage).toContain(path.join("/project/test/.git/worktrees/b", "modules"));
+    });
+
+    it("keeps every held entry when the registry couldn't be read", () => {
+      const send = vi.fn();
+      const entry = makeEntry({
+        directPortViews: new Map([[7, view(7, send, { ready: false })]]) as never,
+      });
+      router.routeHostEvent(entry, retained(kept("a")));
+      router.routeHostEvent(entry, { ...retained(), complete: false });
+
+      noteRendererFirstInteractive(7);
+      router.retryPruneRetained(entry);
+
+      expect(toasts(send)).toHaveLength(1);
+    });
+
+    it("drops a held warning once a complete sweep cleaned its entry up", () => {
+      const send = vi.fn();
+      const entry = makeEntry({
+        directPortViews: new Map([[7, view(7, send, { ready: false })]]) as never,
+      });
+      router.routeHostEvent(entry, retained(kept("a")));
+      router.routeHostEvent(entry, { ...retained(), unsettled: [], complete: true });
+
+      noteRendererFirstInteractive(7);
+      router.retryPruneRetained(entry);
+
+      expect(toasts(send)).toHaveLength(0);
     });
 
     it("gives every view of the project the same inbox row id", () => {

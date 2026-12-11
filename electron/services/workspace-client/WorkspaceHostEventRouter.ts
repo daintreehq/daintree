@@ -505,7 +505,7 @@ export class WorkspaceHostEventRouter {
         // A toast rather than `notifyError`: the error path renders a generic
         // title and body and keeps the message for "Copy details", and this
         // one is only useful if the user reads where the commits are.
-        this.routePruneRetained(entry, event.entries);
+        this.routePruneRetained(entry, this.mergeHeldPruneRetained(entry, event));
         break;
       }
 
@@ -600,6 +600,26 @@ export class WorkspaceHostEventRouter {
     }
     this.pendingPruneRetained.delete(entry);
     for (const item of fresh) this.pruneRetainedToastKeys.add(keyOf(item));
+  }
+
+  /**
+   * This sweep's kept entries, plus any held one whose verdict it couldn't
+   * settle: a probe that timed out says nothing about whether the commits are
+   * still there. A held entry a complete sweep settled and didn't keep was
+   * cleaned up, so its warning goes.
+   */
+  private mergeHeldPruneRetained(
+    entry: ProcessEntry,
+    event: Extract<WorkspaceHostEvent, { type: "worktree-prune-retained" }>
+  ): WorktreePruneRetainedEntry[] {
+    const held = this.pendingPruneRetained.get(entry) ?? [];
+    const unsettled = new Set(event.unsettled ?? []);
+    const reported = new Set(event.entries.map((item) => item.adminDir));
+    const carried = held.filter(
+      (item) =>
+        !reported.has(item.adminDir) && (event.complete === false || unsettled.has(item.adminDir))
+    );
+    return [...event.entries, ...carried];
   }
 
   /**

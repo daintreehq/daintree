@@ -1174,12 +1174,16 @@ export type WorkspaceHostEvent =
     }
   // Externally-deleted worktrees whose Git metadata the host kept rather than
   // pruned, because their submodule stores hold commits that exist nowhere else
-  // or could not be inspected (#12790). One event per sweep that keeps any,
-  // naming every entry it kept; the router shows the ones not yet shown as one
-  // warning toast (#18440).
+  // or could not be inspected (#12790). One event per sweep, naming every entry
+  // it kept (none, when it kept nothing); the router shows the ones not yet
+  // shown as one warning toast (#18440).
   | {
       type: "worktree-prune-retained";
       entries: WorktreePruneRetainedEntry[];
+      /** Entries whose verdict this sweep couldn't settle: kept as they were, not cleared. */
+      unsettled?: string[];
+      /** False when the registry itself couldn't be read, so nothing was settled. */
+      complete?: boolean;
     }
   // Linux-only: fired once per host-process lifetime when the recursive file
   // watcher hits the inotify watch limit (ENOSPC).

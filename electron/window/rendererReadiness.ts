@@ -13,8 +13,6 @@ const readyListeners = new Set<(webContentsId: number) => void>();
 interface ViewLike {
   readonly id: number;
   isDestroyed(): boolean;
-  isLoadingMainFrame(): boolean;
-  isCrashed(): boolean;
 }
 
 /**
@@ -44,13 +42,18 @@ export function onRendererFirstInteractive(listener: (webContentsId: number) => 
   return () => readyListeners.delete(listener);
 }
 
-/** Whether a toast sent to this view now reaches a mounted listener. */
+/**
+ * Whether a toast sent to this view now reaches a mounted listener. The mark
+ * alone answers it: only the current document's first-interactive sets it,
+ * and a navigation, a boot or a dead renderer clears it, so a document still
+ * loading subresources after it mounted the listener counts.
+ */
 export function isRendererListening(wc: ViewLike): boolean {
   if (wc.isDestroyed()) {
     readyWebContents.delete(wc.id);
     return false;
   }
-  return readyWebContents.has(wc.id) && !wc.isLoadingMainFrame() && !wc.isCrashed();
+  return readyWebContents.has(wc.id);
 }
 
 /** Test-only: no view is ready. Listeners stay with the owners that dispose them. */

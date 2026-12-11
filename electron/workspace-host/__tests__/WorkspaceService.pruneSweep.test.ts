@@ -52,10 +52,15 @@ describe("WorkspaceService worktree cleanup keeps stranded submodule commits (#1
     rmSync(checkout, { recursive: true, force: true });
   }
 
-  function retainedEvents(): RetainedEvent[] {
+  function sweepVerdicts(): RetainedEvent[] {
     return sendEvent.mock.calls
       .map(([event]) => event)
       .filter((event): event is RetainedEvent => event.type === "worktree-prune-retained");
+  }
+
+  /** The sweeps that kept something. */
+  function retainedEvents(): RetainedEvent[] {
+    return sweepVerdicts().filter((event) => event.entries.length > 0);
   }
 
   beforeEach(async () => {
@@ -132,6 +137,16 @@ describe("WorkspaceService worktree cleanup keeps stranded submodule commits (#1
     ]);
   });
 
+  it("reports a sweep that kept nothing, so a held warning can be dropped", async () => {
+    phantomWithSubmodule("wt-safe");
+
+    await service["sweepPrunableWorktreeEntries"]();
+
+    expect(sweepVerdicts()).toEqual([
+      { type: "worktree-prune-retained", entries: [], unsettled: [], complete: true },
+    ]);
+  });
+
   it("never touches a locked phantom entry", async () => {
     phantomWithSubmodule("wt-locked", "locked submodule work");
     git(root, "worktree", "lock", path.join(tmp, "wt-locked"));
@@ -182,6 +197,8 @@ describe("WorkspaceService worktree cleanup keeps stranded submodule commits (#1
 
     expect(existsSync(path.join(adminDir, "modules", "lib"))).toBe(true);
     expect(retainedEvents()).toHaveLength(0);
+    // Unsettled rather than cleared: a warning the router holds for it stays.
+    expect(sweepVerdicts().at(-1)?.unsettled).toEqual([adminDir]);
   });
 
   it("runs selectively through the refresh path, the way the 90s reconcile does", async () => {
