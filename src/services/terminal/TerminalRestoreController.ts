@@ -137,14 +137,19 @@ const WRITE_BARRIER = new Uint8Array(0);
 
 /**
  * Clears what a screen repaint replaces and leaves the history above it
- * (#18452). Out of the alternate screen; a soft reset for the cursor, SGR,
- * charsets, scroll region and the core and keyboard modes; the mouse modes
- * DECSTR leaves on; then the screen, which ED 2 erases in place, since
- * Daintree never sets `scrollOnEraseInDisplay`. The snapshot that follows
- * turns back on what the host has on.
+ * (#18452). Out of the alternate screen; then what a soft reset would put
+ * back, one sequence at a time, because the image addon takes DECSTR and RIS
+ * as a reason to drop every image, history's included: SGR, the scroll
+ * margins, insert and origin modes, autowrap, the cursor, cursor-key and
+ * keypad modes, reverse wrap, bracketed paste, focus reports, the charsets and
+ * the kitty keyboard flags; the mouse modes; then the screen, which ED 2
+ * erases in place, since Daintree never sets `scrollOnEraseInDisplay`. The
+ * snapshot that follows turns back on what the host has on.
  */
 const SCREEN_CLEAR_KEEPING_HISTORY =
-  "\x1b[?1049l\x1b[!p" +
+  "\x1b[?1049l" +
+  "\x1b[0m\x1b[r\x1b[4l\x1b[?6l\x1b[?7h\x1b[?25h\x1b[?1l\x1b>\x1b[?45l\x1b[?2004l\x1b[?1004l" +
+  "\x1b(B\x1b)B\x1b*B\x1b+B\x0f\x1b[=0;1u" +
   "\x1b[?9l\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1005l\x1b[?1006l\x1b[?1015l\x1b[?1016l" +
   "\x1b[H\x1b[2J";
 

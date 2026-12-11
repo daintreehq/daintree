@@ -2819,10 +2819,20 @@ describe("TerminalRestoreController replay fidelity (real xterm)", () => {
       const { terminal, pane } = await garbledPane(
         chunks,
         // A stray scroll region would scroll the replayed rows inside it.
-        "\x1b[2;1HGARBLED\x1b[?1000h\x1b[31m\x1b[2;4r"
+        "\x1b[2;1HGARBLED\x1b[?1000h\x1b[31m\x1b(0\x1b[2;4r"
       );
       const before = history(terminal);
       expect(before).toContain("pane only 0");
+      // The image addon drops every image, history's included, on either reset.
+      const resets: string[] = [];
+      terminal.parser.registerCsiHandler({ intermediates: "!", final: "p" }, () => {
+        resets.push("DECSTR");
+        return false;
+      });
+      terminal.parser.registerEscHandler({ final: "c" }, () => {
+        resets.push("RIS");
+        return false;
+      });
 
       getSerializedState.mockResolvedValueOnce(await hostScreen(chunks));
       await expect(pane.restorer.repaintScreenKeepingHistory("t1")).resolves.toBe("painted");
@@ -2832,6 +2842,7 @@ describe("TerminalRestoreController replay fidelity (real xterm)", () => {
       expect(history(terminal)).toEqual(before);
       expect(shown(terminal)).toEqual(await uninterruptedShown(chunks));
       expect(terminal.modes.mouseTrackingMode).toBe("none");
+      expect(resets).toEqual([]);
     });
 
     it("repaints a full-screen app's frame and the history under it", async () => {
