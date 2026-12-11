@@ -511,12 +511,11 @@ export function setupBrowserWindow(
     return { action: "deny" };
   });
 
-  // A committed new document (a reload included) has no toast listener until
-  // its own first-interactive, even when its entry script never gets to
-  // `app:boot`. Main-frame cross-document commits only, so a blocked
-  // navigation leaves the live document be.
-  appWebContents.on("did-navigate", () => {
-    noteRendererBooting(appWebContents.id);
+  // A new document (a reload, or an error page) has no toast listener until
+  // its own first-interactive; see ProjectViewHandlers for why the reset
+  // happens at the start of the navigation.
+  appWebContents.on("did-start-navigation", (details) => {
+    if (details.isMainFrame && !details.isSameDocument) noteRendererBooting(appWebContents.id);
   });
 
   // Block same-window navigations to untrusted origins

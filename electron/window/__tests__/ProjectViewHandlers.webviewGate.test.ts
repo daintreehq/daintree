@@ -682,23 +682,25 @@ describe("ProjectViewHandlers toast-listener readiness (#18440)", () => {
     resetRendererReadinessForTest();
   });
 
-  it("forgets a ready document once the view commits a new one", () => {
+  it("forgets a ready document once the view starts loading a new one", () => {
     const { listeners, wc } = setup();
     noteRendererFirstInteractive(wc.id);
     const view = { ...wc, ...wcMethods };
 
-    listeners.get("did-navigate")!({}, "app://daintree/index.html", 200, "OK");
+    listeners.get("did-start-navigation")!({ isMainFrame: true, isSameDocument: false });
 
     expect(isRendererListening(view)).toBe(false);
   });
 
-  it("keeps a ready document when no new document commits", () => {
+  it("keeps a ready document through a same-document or subframe navigation", () => {
     const { listeners, wc } = setup();
     noteRendererFirstInteractive(wc.id);
+    const view = { ...wc, ...wcMethods };
 
-    // A blocked or in-page navigation fires no did-navigate.
-    expect(listeners.has("did-start-navigation")).toBe(false);
-    expect(isRendererListening({ ...wc, ...wcMethods })).toBe(true);
+    listeners.get("did-start-navigation")!({ isMainFrame: true, isSameDocument: true });
+    listeners.get("did-start-navigation")!({ isMainFrame: false, isSameDocument: false });
+
+    expect(isRendererListening(view)).toBe(true);
   });
 
   it("forgets the view's ready mark when its handlers are cleaned up", () => {
