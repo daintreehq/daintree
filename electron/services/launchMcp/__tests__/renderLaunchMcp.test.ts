@@ -350,12 +350,12 @@ describe("renderLaunchMcp: pi-mcp-extension", () => {
   it("registers the rest when Pi refuses one name or a bearer is missing from the env", async () => {
     const rendered = renderLaunchMcp({ format: "pi-mcp-extension" }, [
       DAINTREE,
-      LEDGER,
       {
         ...LEDGER,
         key: "daintree-other",
         bearerEnvVar: "DAINTREE_PLUGIN_MCP_TOKEN_2",
       },
+      LEDGER,
     ]);
     vi.stubEnv("DAINTREE_MCP_TOKEN", "orchestration-bearer");
     vi.stubEnv("DAINTREE_PLUGIN_MCP_TOKEN_1", "plugin-bearer");
@@ -395,8 +395,9 @@ describe("renderLaunchMcp: pi-mcp-extension", () => {
     const factory = await loadFactory(rendered.file!);
     await factory({
       registerMcpServer: () => {},
-      on: (_event: string, handler: (event: unknown, ctx: unknown) => void) =>
-        sessionStart.push(handler),
+      on: (event: string, handler: (event: unknown, ctx: unknown) => void) => {
+        if (event === "session_start") sessionStart.push(handler);
+      },
     });
     const write = vi.spyOn(process.stderr, "write").mockImplementation(() => true);
     try {

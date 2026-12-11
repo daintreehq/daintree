@@ -150,6 +150,18 @@ export interface PreparedDaintreePaneConfig extends PreparedPaneConfig {
   token: string;
 }
 
+async function unlinkPaneFile(file: string): Promise<void> {
+  try {
+    await resilientUnlink(file);
+  } catch (err) {
+    const code =
+      err != null && typeof err === "object" && "code" in err
+        ? (err as NodeJS.ErrnoException).code
+        : undefined;
+    if (code !== "ENOENT") console.error("[MCP] Failed to delete pane config:", err);
+  }
+}
+
 export class McpPaneConfigService {
   private records = new Map<string, PaneRecord>();
   private tokens = new Map<string, TokenRecord>();
@@ -478,10 +490,14 @@ export class McpPaneConfigService {
     // ownership they earned (#12487).
     if (record.principal !== null) this.notifyOwnershipPrincipalRevoked(record.principal);
 
-    // Every extension, not just the recorded file: a launch without a file, or
-    // one that switched formats, still clears what an earlier launch of this
-    // pane left behind.
-    await this.unlinkPaneFiles(paneId);
+    // Only the recorded file when there is one: a sibling under another
+    // extension could be a successor's by the time a retried unlink lands. A
+    // launch without a file still clears what an earlier launch left behind.
+    if (record.configPath !== null) {
+      await unlinkPaneFile(record.configPath);
+    } else {
+      await this.unlinkPaneFiles(paneId);
+    }
   }
 
   /** Best effort: the pane's file under every extension a format writes. */
@@ -492,17 +508,7 @@ export class McpPaneConfigService {
     } catch {
       return;
     }
-    await Promise.all(
-      paths.map((file) =>
-        resilientUnlink(file).catch((err: unknown) => {
-          const code =
-            err != null && typeof err === "object" && "code" in err
-              ? (err as NodeJS.ErrnoException).code
-              : undefined;
-          if (code !== "ENOENT") console.error("[MCP] Failed to delete pane config:", err);
-        })
-      )
-    );
+    await Promise.all(paths.map(unlinkPaneFile));
   }
 
   async revokeAll(): Promise<void> {
