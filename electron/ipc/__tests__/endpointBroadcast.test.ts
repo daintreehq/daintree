@@ -41,6 +41,7 @@ import {
   broadcastToRendererExcept,
   broadcastToVisibleRenderers,
   sendToRenderer,
+  sendToRemoteViewsByProject,
   sendToRendererContext,
   setRemoteBoundViewFilter,
   typedBroadcast,
@@ -526,6 +527,43 @@ describe("getProjectPushTargets", () => {
     } finally {
       off();
     }
+  });
+});
+
+describe("sendToRemoteViewsByProject", () => {
+  it("gives each remote view its project's arguments, once per project, skipping projects already sent", () => {
+    const registry = getEndpointRegistry();
+    const sent = endpoint(-1, "proj-1");
+    const other = endpoint(-2, "proj-2");
+    const sibling = endpoint(-3, "proj-2");
+    const unbound = endpoint(-4, null);
+    const local = endpoint(5, "proj-2", "local-view");
+    for (const e of [sent, other, sibling, unbound, local]) registry.add(e);
+    const argsFor = vi.fn((projectId: string | null) => [{ projectId }]);
+
+    sendToRemoteViewsByProject("plugin:push", argsFor, new Set(["proj-1"]));
+
+    expect(sent.send).not.toHaveBeenCalled();
+    expect(local.send).not.toHaveBeenCalled();
+    for (const e of [other, sibling]) {
+      expect(e.send).toHaveBeenCalledExactlyOnceWith({
+        type: "event",
+        channel: "plugin:push",
+        args: [{ projectId: "proj-2" }],
+      });
+    }
+    expect(unbound.send).toHaveBeenCalledExactlyOnceWith({
+      type: "event",
+      channel: "plugin:push",
+      args: [{ projectId: null }],
+    });
+    expect(argsFor.mock.calls.map((call) => call[0])).toEqual(["proj-2", null]);
+  });
+
+  it("does nothing with no remote view attached", () => {
+    const argsFor = vi.fn(() => []);
+    sendToRemoteViewsByProject("plugin:push", argsFor, new Set());
+    expect(argsFor).not.toHaveBeenCalled();
   });
 });
 

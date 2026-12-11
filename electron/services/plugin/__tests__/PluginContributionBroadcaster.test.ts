@@ -2,7 +2,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const ipcUtilsMock = vi.hoisted(() => ({
   broadcastToRenderer: vi.fn(),
-  broadcastToRendererExcept: vi.fn(),
+  /** Remote views attached to this host, each bound to a project or none. */
+  remoteViews: [] as Array<{ projectId: string | null; send: ReturnType<typeof vi.fn> }>,
   broadcastToProjectRenderers: vi.fn(),
   /** Views bound to a remote host, which hear that host's contributions instead. */
   remoteBound: new Set<number>(),
@@ -28,7 +29,16 @@ const contributionsMock = vi.hoisted(() => ({
 
 vi.mock("../../../ipc/utils.js", () => ({
   broadcastToRenderer: ipcUtilsMock.broadcastToRenderer,
-  broadcastToRendererExcept: ipcUtilsMock.broadcastToRendererExcept,
+  sendToRemoteViewsByProject: (
+    channel: string,
+    argsFor: (projectId: string | null) => unknown[],
+    skipProjects: ReadonlySet<string>
+  ) => {
+    for (const view of ipcUtilsMock.remoteViews) {
+      if (view.projectId !== null && skipProjects.has(view.projectId)) continue;
+      view.send(channel, ...argsFor(view.projectId));
+    }
+  },
   broadcastToProjectRenderers: ipcUtilsMock.broadcastToProjectRenderers,
   isWithheldFromView: (webContentsId: number) => ipcUtilsMock.remoteBound.has(webContentsId),
 }));
@@ -161,6 +171,7 @@ function sentPayloads(wc: ReturnType<typeof fakeWebContents>, name: string): unk
 beforeEach(() => {
   vi.clearAllMocks();
   projectlessMock.ids.clear();
+  ipcUtilsMock.remoteViews = [];
   clearAllPluginContributionScopes();
   storeMock.data.clear();
   __resetProjectPluginVisibilityForTesting();
@@ -532,18 +543,49 @@ describe("project-scoped mutation broadcasts", () => {
     }
   });
 
-  it("falls back to an app-wide broadcast of the global slice when no project view is registered", async () => {
+  it("gives every local view the global slice when no project view is registered", async () => {
     registryMock.getRegisteredProjectViews.mockReturnValue([]);
+    const picker = fakeWebContents(99);
+    registryMock.getAllAppWebContents.mockReturnValue([picker]);
     const b = makeBroadcaster();
     b.broadcastPluginActions();
     await flush();
 
     expect(ipcUtilsMock.broadcastToProjectRenderers).not.toHaveBeenCalled();
-    expect(ipcUtilsMock.broadcastToRenderer).toHaveBeenCalledTimes(1);
-    expect(ipcUtilsMock.broadcastToRenderer.mock.calls[0][1]).toEqual({
-      name: "plugin:actions-changed",
-      payload: { actions: [actions[0]] },
-    });
+    expect(ipcUtilsMock.broadcastToRenderer).not.toHaveBeenCalled();
+    expect(sentPayloads(picker, "plugin:actions-changed")).toEqual([{ actions: [actions[0]] }]);
+  });
+
+  it("gives each remote view its own project's slice, with or without local views of it", async () => {
+    const remoteA = { projectId: PROJECT_A, send: vi.fn() };
+    const remoteB = { projectId: PROJECT_B, send: vi.fn() };
+    const remoteNone = { projectId: null, send: vi.fn() };
+    ipcUtilsMock.remoteViews = [remoteA, remoteB, remoteNone];
+    const viewA = fakeWebContents(11);
+    registryMock.getRegisteredProjectViews.mockReturnValue([
+      { webContents: viewA, projectId: PROJECT_A },
+    ]);
+    registryMock.getAllAppWebContents.mockReturnValue([viewA]);
+    const kinds = (remote: { send: ReturnType<typeof vi.fn> }) =>
+      remote.send.mock.calls.map((call) =>
+        (call[1] as { payload: { kinds: Array<{ id: string }> } }).payload.kinds.map((k) => k.id)
+      );
+
+    const b = makeBroadcaster();
+    b.schedulePanelKindsBroadcast();
+    await flush();
+    // Project A's remote view rides on the project send, which this mock leaves local.
+    expect(kinds(remoteA)).toEqual([]);
+    expect(kinds(remoteB)).toEqual([["acme.global.panel", "acme.local-b.panel"]]);
+    expect(kinds(remoteNone)).toEqual([["acme.global.panel"]]);
+
+    // A windowless host: every remote view still gets its own project's slice.
+    registryMock.getRegisteredProjectViews.mockReturnValue([]);
+    b.schedulePanelKindsBroadcast();
+    await flush();
+    expect(kinds(remoteA)).toEqual([["acme.global.panel", "acme.local-a.panel"]]);
+    expect(kinds(remoteB).at(-1)).toEqual(["acme.global.panel", "acme.local-b.panel"]);
+    expect(kinds(remoteNone).at(-1)).toEqual(["acme.global.panel"]);
   });
 });
 
@@ -592,16 +634,10 @@ describe("the Canopy window's custom icons (#18433)", () => {
     await flush();
 
     expect(ipcUtilsMock.broadcastToRenderer).not.toHaveBeenCalled();
-    expect(ipcUtilsMock.broadcastToRendererExcept).toHaveBeenCalledTimes(1);
-    const [skip, channel, event] = ipcUtilsMock.broadcastToRendererExcept.mock.calls[0]!;
-    expect(channel).toBe(CHANNELS.EVENTS_PUSH);
-    expect(event).toEqual({ name: "plugin:icons-changed", payload: { icons: [globalIcon] } });
-    expect((skip as (wc: { id: number }) => boolean)(canopy)).toBe(true);
-    expect((skip as (wc: { id: number }) => boolean)(picker)).toBe(false);
     expect(sentPayloads(canopy, "plugin:icons-changed")).toEqual([
       { icons: [globalIcon, iconA, iconB] },
     ]);
-    expect(picker.send).not.toHaveBeenCalled();
+    expect(sentPayloads(picker, "plugin:icons-changed")).toEqual([{ icons: [globalIcon] }]);
   });
 
   it("keeps an icon hidden in every project drawable there, since its runs still list", async () => {
