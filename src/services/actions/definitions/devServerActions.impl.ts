@@ -168,6 +168,14 @@ export async function toggleDevPreviewTool(
   // Nested dispatches keep the caller's source, so an agent's call isn't
   // recorded as the user's last action.
   const source = ctx.dispatchSource ?? "user";
+  // An agent's call that picked a preview itself never focuses one outside
+  // its context's worktree: focusing it would select that worktree. With a
+  // deleted row selected the context has none, so the pick can land in the
+  // live worktree its launches were redirected to (#18436).
+  const mayFocus = (id: string): boolean =>
+    isForegroundDispatch(source) ||
+    requestedPanelId !== undefined ||
+    (usePanelStore.getState().panelsById[id]?.worktreeId ?? undefined) === ctx.activeWorktreeId;
   if (requestedPanelId !== undefined && isLiveBrowser(requestedPanelId)) {
     return toggleBrowserTool(tool, requestedPanelId, ctx, source);
   }
@@ -223,11 +231,7 @@ export async function toggleDevPreviewTool(
     seedDevPreviewToolContext(devPreviewToolContext(panelId, ctx));
     store.setActive(panelId, toolId);
     const activated = useDevPreviewToolStore.getState().activeByPanel[panelId] === toolId;
-    // An agent's preview redirected out of a deleted worktree isn't focused:
-    // focusing it would select its worktree and move the view (#18436).
-    const redirectedInBackground =
-      !isForegroundDispatch(source) && (live.worktreeId ?? undefined) !== ctx.activeWorktreeId;
-    if (activated && !redirectedInBackground) {
+    if (activated && mayFocus(panelId)) {
       void actionService.dispatch("panel.focus", { panelId }, { source });
     }
     return { panelId, active: activated };
@@ -240,7 +244,9 @@ export async function toggleDevPreviewTool(
   }
   store.toggle(panelId, toolId);
   const active = useDevPreviewToolStore.getState().activeByPanel[panelId] === toolId;
-  if (active) void actionService.dispatch("panel.focus", { panelId }, { source });
+  if (active && mayFocus(panelId)) {
+    void actionService.dispatch("panel.focus", { panelId }, { source });
+  }
   return { panelId, active };
 }
 
