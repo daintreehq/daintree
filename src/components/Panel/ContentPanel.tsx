@@ -42,6 +42,14 @@ import { isFailedExitCode } from "@/store/panelFailureStore";
 import { usePanelFailureEdge } from "./usePanelFailureEdge";
 import { useGridGroupAttention } from "./gridGroupAttention";
 import { useGridGroupTabReorder } from "./gridGroupTabReorder";
+import {
+  TERMINAL_REDRAW_FLASH_EVENT,
+  type TerminalRedrawFlashDetail,
+} from "@/services/terminal/redrawFlash";
+
+// Outlasts the overlay's --duration-300 animation, and is how long the static
+// ring stays up under reduced motion.
+const REDRAW_FLASH_MS = 360;
 
 /**
  * Base props for all panel types.
@@ -346,6 +354,30 @@ const ContentPanelInner = forwardRef<HTMLDivElement, ContentPanelProps>(function
     return () => {
       window.removeEventListener("daintree:fleet-exit-pulse", handler);
       if (pulseTimer !== null) window.clearTimeout(pulseTimer);
+    };
+  }, [id]);
+
+  // A person's Redraw flashes the pane every time it runs (#18452). Each flash
+  // gets a fresh key, so a second Redraw restarts the cue instead of riding out
+  // the first.
+  const [redrawFlashKey, setRedrawFlashKey] = useState(0);
+  useEffect(() => {
+    let flashTimer: number | null = null;
+    const handler = (event: Event) => {
+      const detail = (event as CustomEvent<TerminalRedrawFlashDetail>).detail;
+      if (!detail || detail.panelId !== id) return;
+      setRedrawFlashKey((key) => key + 1);
+      if (flashTimer !== null) window.clearTimeout(flashTimer);
+      flashTimer = window.setTimeout(() => {
+        setRedrawFlashKey(0);
+        flashTimer = null;
+      }, REDRAW_FLASH_MS);
+    };
+    window.addEventListener(TERMINAL_REDRAW_FLASH_EVENT, handler);
+    return () => {
+      window.removeEventListener(TERMINAL_REDRAW_FLASH_EVENT, handler);
+      if (flashTimer !== null) window.clearTimeout(flashTimer);
+      setRedrawFlashKey(0);
     };
   }, [id]);
 
@@ -865,6 +897,14 @@ const ContentPanelInner = forwardRef<HTMLDivElement, ContentPanelProps>(function
       </div>
 
       {showExitPulse ? <span className="fleet-exit-pulse-overlay" aria-hidden="true" /> : null}
+      {redrawFlashKey > 0 ? (
+        <span
+          key={redrawFlashKey}
+          className="terminal-redraw-flash-overlay"
+          data-testid="terminal-redraw-flash"
+          aria-hidden="true"
+        />
+      ) : null}
     </div>
   );
 

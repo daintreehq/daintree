@@ -1108,6 +1108,10 @@ export class PaintFabricCompositor implements TerminalPaintPlane {
     return this.plane(id).resetRenderer(id, options);
   }
 
+  hardRedraw(id: string): Promise<void> {
+    return this.plane(id).hardRedraw(id);
+  }
+
   handleBackendRecovery(): void {
     this.planes().forEach((plane) => plane.handleBackendRecovery());
   }

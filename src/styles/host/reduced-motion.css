@@ -120,6 +120,15 @@
     will-change: auto;
   }
 
+  /* Still shown, as a static ring for as long as the overlay is mounted: the
+   * flash is the only sign a Redraw ran. */
+  .terminal-redraw-flash-overlay {
+    animation: none;
+    opacity: 1;
+    background: none;
+    will-change: auto;
+  }
+
   .fleet-preview-enter-overlay {
     animation: none;
     opacity: 0;

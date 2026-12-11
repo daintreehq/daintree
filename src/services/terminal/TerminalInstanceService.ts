@@ -1,7 +1,7 @@
 import type { Terminal } from "@xterm/xterm";
 import { loadXtermCore } from "./xtermCore";
 import { isMac } from "@/lib/platform";
-import { isHostWindows } from "@/hooks/useHostPlatform";
+import { isHostWindows, isRemoteWindow } from "@/hooks/useHostPlatform";
 import {
   isProjectViewCached,
   isProjectViewObservable,
@@ -86,6 +86,7 @@ import { DEFAULT_TERMINAL_FONT_FAMILY, onTerminalFontArrivedLate } from "@/confi
 import { isPtyPanel } from "@shared/types/panel";
 import {
   isUsableTerminalGeometry,
+  normalizeTerminalGridDimension,
   type SerializedTerminalSnapshot,
   type TerminalGeometry,
 } from "@shared/types/terminal";
@@ -147,6 +148,14 @@ const HIDDEN_SKIP_REPAINT_RETRY_MS = 1000;
 // Long enough for a pane's history to land behind its screen; a fill still
 // pending after this is searched as it stands.
 const SEARCH_BACKFILL_WAIT_MS = 3000;
+// A person's Redraw gives up on a host that hasn't answered by then, and the
+// pane keeps what the renderer repair already drew.
+const HARD_REDRAW_RESTORE_TIMEOUT_MS = 5000;
+const HARD_REDRAW_PARSE_TIMEOUT_MS = 2000;
+const HARD_REDRAW_RESIZE_ECHO_TIMEOUT_MS = 1000;
+// How long the PTY stays a row taller: long enough for a busy app's event loop
+// to handle SIGWINCH and read the size, short enough to read as one redraw.
+const HARD_REDRAW_NUDGE_DWELL_MS = 150;
 
 // Cached (#12514) or in a hidden window (#12798): either way nobody can see
 // these terminals, so no foreground tier, burst or WebGL context is earned.
@@ -271,6 +280,7 @@ class TerminalInstanceService {
    * window showed this project, with how many attempts have failed.
    */
   private hiddenSkipRepaints = new Map<string, number>();
+  private hardRedraws = new WeakMap<ManagedTerminal, Promise<void>>();
   private hiddenSkipRepaintRunning = false;
   // While reactivation re-derives every pane, the panes it queues wait for
   // its own pass, which takes visible ones first.
@@ -3634,6 +3644,143 @@ class TerminalInstanceService {
       managed.geometryRepairGaveUp = false;
       managed.geometryRepairGeneration = managed.attachGeneration;
     }
+  }
+
+  /**
+   * A person's Redraw (#18452). The renderer repair alone repaints the cells
+   * xterm holds, and most garbled agent panes have wrong cells in the buffer
+   * itself, so this rebuilds the pane from the host's copy and then asks a
+   * full-screen app for a fresh frame, for corruption the host shares.
+   * Repeated requests while one runs share it.
+   */
+  hardRedraw(id: string): Promise<void> {
+    const managed = this.instances.get(id);
+    if (!managed) return Promise.resolve();
+    const running = this.hardRedraws.get(managed);
+    if (running) return running;
+    const run = this.runHardRedraw(id, managed).finally(() => {
+      this.hardRedraws.delete(managed);
+    });
+    this.hardRedraws.set(managed, run);
+    return run;
+  }
+
+  private async runHardRedraw(id: string, managed: ManagedTerminal): Promise<void> {
+    if (!this.resetRenderer(id, { force: true })) return;
+    // An exited pane has no app to repaint and keeps its exit marker; a worker
+    // mirror paints its own snapshots, which a host restore would race.
+    if (managed.ptyExited || this.workerIngestController.getIngest(id)?.shouldDivert()) return;
+
+    const controller = new AbortController();
+    const deadline = setTimeout(() => controller.abort(), HARD_REDRAW_RESTORE_TIMEOUT_MS);
+    let restored = false;
+    try {
+      restored = await this.restoreController.fetchAndRestore(id, {
+        authoritative: true,
+        signal: controller.signal,
+        // Released only once the reset is certain, so a failed read leaves the
+        // history the pane already has.
+        beforeReset: async () => {
+          this.historyBackfill.release(managed);
+          if (managed.cachedHistoryOwed === "queued") {
+            this.historyRelease.reclaimCapacity(managed);
+          }
+          return true;
+        },
+      });
+    } catch (error) {
+      logWarn(`[TerminalInstanceService] ${id}: hard redraw restore threw`, { error });
+    } finally {
+      clearTimeout(deadline);
+    }
+    if (!restored || this.instances.get(id) !== managed) return;
+    // The app's frame must land after the snapshot, never under it.
+    await this.writesParsed(managed);
+    if (this.instances.get(id) !== managed) return;
+    await this.nudgeAppRepaint(id, managed);
+  }
+
+  private writesParsed(managed: ManagedTerminal): Promise<void> {
+    return new Promise((resolve) => {
+      const timer = setTimeout(resolve, HARD_REDRAW_PARSE_TIMEOUT_MS);
+      const done = () => {
+        clearTimeout(timer);
+        resolve();
+      };
+      try {
+        managed.terminal.write("", done);
+      } catch {
+        done();
+      }
+    });
+  }
+
+  /**
+   * Get a full-screen app to draw its whole frame again: one PTY row more and
+   * back, at the same width. The width stays put because a narrow-and-restore
+   * is what makes Ink leak duplicate frames into scrollback, and only the PTY
+   * moves, so the pane's own grid never reflows. A same-size resize would be
+   * dropped by the host and by the kernel, and Node apps only see a resize
+   * when the size they read has changed, so the size has to really change.
+   *
+   * Only for the alternate screen: an inline app redraws by cursor-up and
+   * erase over rows it may no longer reach, which is the duplicate-frame
+   * hazard. Never Ctrl+L, which is input to whatever has the foreground. Not
+   * on a Windows host, where ConPTY re-emits and re-wraps the screen on each
+   * resize, nor from a remote window, whose relay coalesces resizes.
+   */
+  private async nudgeAppRepaint(id: string, managed: ManagedTerminal): Promise<void> {
+    if (!managed.isAltBuffer || managed.ptyExited) return;
+    if (isHostWindows() || isRemoteWindow()) return;
+    // A lock or hold means something else owns this pane's grid right now: a
+    // restore, a drag, or another view driving the PTY.
+    if (this.resizeController.isResizeLocked(id)) return;
+    const cols = managed.ptyCols ?? managed.terminal.cols;
+    const rows = managed.ptyRows ?? managed.terminal.rows;
+    const taller = normalizeTerminalGridDimension(rows + 1);
+    if (taller === rows) return;
+
+    this.resizeController.holdGeometry(id);
+    try {
+      const grown = this.awaitPtyRows(id, taller);
+      terminalClient.resize(id, cols, taller);
+      if (!(await grown)) return;
+      // The app reads its size when it handles SIGWINCH, so the return must
+      // wait for that, or it reads the size it started with and skips the frame.
+      await new Promise((resolve) => setTimeout(resolve, HARD_REDRAW_NUDGE_DWELL_MS));
+    } finally {
+      // Always back to the grid the pane shows, even when the pane went away
+      // or the grow never echoed: a PTY left a row taller would draw past it.
+      if (this.instances.get(id) === managed && !managed.ptyExited) {
+        const restoredRows = this.awaitPtyRows(id, rows);
+        terminalClient.resize(id, cols, rows);
+        await restoredRows;
+      }
+      if (this.resizeController.releaseGeometry(id) && this.instances.get(id) === managed) {
+        // A box that changed while held was refused; measure it now.
+        try {
+          this.resizeController.fit(id);
+        } catch (error) {
+          logWarn(`[TerminalInstanceService] ${id}: fit after redraw nudge failed`, { error });
+        }
+      }
+    }
+  }
+
+  private awaitPtyRows(id: string, rows: number): Promise<boolean> {
+    return new Promise((resolve) => {
+      let unsubscribe: (() => void) | undefined;
+      const timer = setTimeout(() => {
+        unsubscribe?.();
+        resolve(false);
+      }, HARD_REDRAW_RESIZE_ECHO_TIMEOUT_MS);
+      unsubscribe = terminalClient.onResizeResult((resultId, result) => {
+        if (resultId !== id) return;
+        clearTimeout(timer);
+        unsubscribe?.();
+        resolve(result.appliedRows === rows);
+      });
+    });
   }
 
   /**
