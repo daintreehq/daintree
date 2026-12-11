@@ -50,6 +50,11 @@ vi.mock("@/clients", () => ({
   },
 }));
 
+const replayFits = vi.hoisted(() => ({ value: true }));
+vi.mock("../screenReplayProbe", () => ({
+  screenReplayStaysOnScreen: vi.fn(async () => replayFits.value),
+}));
+
 vi.mock("@xterm/addon-webgl", () => ({
   WebglAddon: vi.fn().mockImplementation(() => ({
     dispose: vi.fn(),
@@ -59,7 +64,10 @@ vi.mock("@xterm/addon-webgl", () => ({
 
 type RepaintScreen = (
   id: string,
-  options: { signal?: AbortSignal; beforeWrite?: () => Promise<boolean> }
+  options: {
+    signal?: AbortSignal;
+    beforeWrite?: (snapshot: { data: string; cols: number; rows: number }) => Promise<boolean>;
+  }
 ) => Promise<"painted" | "moved" | "declined">;
 
 type HardRedrawService = {
@@ -108,6 +116,7 @@ describe("TerminalInstanceService hardRedraw (#18452)", () => {
     vi.resetModules();
     hostPlatform.windows = false;
     hostPlatform.remote = false;
+    replayFits.value = true;
     resizeResultListeners.clear();
     // oxlint-disable-next-line typescript/no-unsafe-type-assertion
     service = (await (
@@ -130,7 +139,8 @@ describe("TerminalInstanceService hardRedraw (#18452)", () => {
     service.resetRenderer = resetRenderer as unknown as HardRedrawService["resetRenderer"];
     // Resolves as the real repaint does: false when beforeWrite declines.
     repaint = vi.fn<RepaintScreen>(async (id, options) => {
-      if (options.beforeWrite && !(await options.beforeWrite())) return "declined";
+      const snapshot = { data: "screen", cols: 80, rows: 24 };
+      if (options.beforeWrite && !(await options.beforeWrite(snapshot))) return "declined";
       lockedAtReset.push(service.instances.get(id)?.isInputLocked);
       order.push("restore");
       return "painted";
@@ -201,6 +211,17 @@ describe("TerminalInstanceService hardRedraw (#18452)", () => {
     expect(repaint).toHaveBeenCalledTimes(3);
     // The app is still asked for its frame.
     expect(order).toEqual(["renderer", "pty 80x25", "pty 80x24"]);
+    expect(managed.isInputLocked).toBeFalsy();
+  });
+
+  it("keeps the pane's screen when replaying the host's would scroll its history", async () => {
+    const managed = makeManaged();
+    service.instances.set("t1", managed);
+    replayFits.value = false;
+
+    await service.hardRedraw("t1");
+
+    expect(order).toEqual(["renderer"]);
     expect(managed.isInputLocked).toBeFalsy();
   });
 

@@ -81,7 +81,7 @@ export interface FetchAndRestoreOptions {
    * Runs once the snapshot is in hand, before the pane is reset, while the
    * window still holds live output. False gives the restore up.
    */
-  beforeReset?: () => Promise<boolean>;
+  beforeReset?: (snapshot: SerializedTerminalSnapshot) => Promise<boolean>;
   /**
    * Runs once the snapshot has parsed at its capture grid, before the window
    * closes (and with it any corrective resize) and before the output held
@@ -788,7 +788,10 @@ export class TerminalRestoreController {
    */
   async repaintScreenKeepingHistory(
     id: string,
-    options: { signal?: AbortSignal; beforeWrite?: () => Promise<boolean> } = {}
+    options: {
+      signal?: AbortSignal;
+      beforeWrite?: (snapshot: SerializedTerminalSnapshot) => Promise<boolean>;
+    } = {}
   ): Promise<"painted" | "moved" | "declined"> {
     const managed = this.deps.getInstance(id);
     if (!managed) return "declined";
@@ -797,7 +800,8 @@ export class TerminalRestoreController {
       {
         authoritative: true,
         signal: options.signal,
-        beforeReset: async () => (options.beforeWrite ? options.beforeWrite() : true),
+        beforeReset: async (snapshot) =>
+          options.beforeWrite ? options.beforeWrite(snapshot) : true,
       },
       "screen-keeping-history"
     );
@@ -971,15 +975,6 @@ export class TerminalRestoreController {
         if (snapshot.cols !== managed.terminal.cols || snapshot.rows !== managed.terminal.rows) {
           return abandon();
         }
-        // A pane on its main screen while the host is on the alternate one
-        // keeps agents that block the alternate screen there, and the host's
-        // frame would land over its main screen's text instead of a blank one.
-        if (
-          snapshot.data.includes(SERIALIZED_ALT_SCREEN_ENTRY) &&
-          managed.terminal.buffer.active.type !== "alternate"
-        ) {
-          return abandon();
-        }
         // The screen must stand exactly where the pane's parser does. Ahead,
         // the rows its output scrolled off the host's screen would never reach
         // the pane's history; behind, the pane would go back to an older screen.
@@ -987,9 +982,17 @@ export class TerminalRestoreController {
           abandon();
           return { kind: "moved" };
         }
+        // A pane that refuses the alternate screen would take the host's frame
+        // over its main screen's text, which the clear has just left it on.
+        if (
+          snapshot.data.includes(SERIALIZED_ALT_SCREEN_ENTRY) &&
+          managed.parserHandler?.blocksAltScreen?.()
+        ) {
+          return abandon();
+        }
       }
       if (options.beforeReset) {
-        if (!snapshot || !(await options.beforeReset())) return abandon();
+        if (!snapshot || !(await options.beforeReset(snapshot))) return abandon();
         if (
           this.deps.getInstance(id) !== managed ||
           managed.restoreGeneration !== restoreGeneration

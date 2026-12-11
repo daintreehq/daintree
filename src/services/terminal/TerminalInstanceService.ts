@@ -2,6 +2,7 @@ import type { Terminal } from "@xterm/xterm";
 import { loadXtermCore } from "./xtermCore";
 import { isMac } from "@/lib/platform";
 import { isHostWindows, isRemoteWindow } from "@/hooks/useHostPlatform";
+import { screenReplayStaysOnScreen } from "./screenReplayProbe";
 import {
   isProjectViewCached,
   isProjectViewObservable,
@@ -3677,7 +3678,7 @@ class TerminalInstanceService {
     // mirror paints its own snapshots, which a host restore would race.
     if (managed.ptyExited || this.workerIngestController.getIngest(id)?.shouldDivert()) return;
 
-    await this.rebuildFromHost(id);
+    await this.rebuildFromHost(id, managed);
     if (this.instances.get(id) !== managed) return;
     // Whether or not the rebuild ran: corruption the host shares, or a host
     // that couldn't answer, still leaves the app's own frame to fix it.
@@ -3692,7 +3693,7 @@ class TerminalInstanceService {
    * pane's history stays as it is: the host's may be shorter (a trimmed
    * mirror, a respawned session) and is never a safe stand-in for it.
    */
-  private async rebuildFromHost(id: string): Promise<boolean> {
+  private async rebuildFromHost(id: string, managed: ManagedTerminal): Promise<boolean> {
     const controller = new AbortController();
     // Bounds the host's answer only: once a snapshot is in hand, the repaint
     // runs to the end.
@@ -3701,8 +3702,12 @@ class TerminalInstanceService {
       return await this.historyRelease.refillBehindScreen(
         id,
         async (ready) => {
-          const beforeWrite = () => {
+          const beforeWrite = async (snapshot: SerializedTerminalSnapshot) => {
             clearTimeout(deadline);
+            if (!(await screenReplayStaysOnScreen(snapshot.data, managed.terminal))) {
+              logDebug(`[TerminalInstanceService] ${id}: Redraw kept a screen that would scroll`);
+              return false;
+            }
             return ready();
           };
           // Output on its way moves the stream past the read; a quiet moment
