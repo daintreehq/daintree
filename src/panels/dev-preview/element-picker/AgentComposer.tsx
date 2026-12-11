@@ -202,7 +202,8 @@ function callSiteHint(site: { file: string; line: number }): string {
 }
 
 type Destination =
-  { kind: "terminal"; target: AgentTarget } | { kind: "launch"; agentId: string; name: string };
+  | { kind: "terminal"; target: AgentTarget }
+  | { kind: "launch"; agentId: string; name: string };
 
 type DeliveryRecord = ComposerMemory["deliveries"][number];
 

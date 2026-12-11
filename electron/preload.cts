@@ -3299,7 +3299,10 @@ function buildElectronApi(): ElectronAPI {
           correctionEnabled: boolean;
           correctionProvider: "openai" | "anthropic";
           correctionModel:
-            "gpt-6.1-terra" | "gpt-6-luna" | "claude-haiku-5-5" | "claude-sonnet-5-5";
+            | "gpt-6.1-terra"
+            | "gpt-6-luna"
+            | "claude-haiku-5-5"
+            | "claude-sonnet-5-5";
           correctionCustomInstructions: string;
           paragraphingStrategy: "spoken-command" | "manual";
           resolveFileLinks: boolean;

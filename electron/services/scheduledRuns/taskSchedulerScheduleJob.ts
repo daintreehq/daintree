@@ -83,7 +83,8 @@ export interface TaskSchedulerTarget {
 }
 
 export type TaskSchedulerTargetResult =
-  { ok: true; target: TaskSchedulerTarget } | { ok: false; unavailable: string };
+  | { ok: true; target: TaskSchedulerTarget }
+  | { ok: false; unavailable: string };
 
 /** What the task runs for this copy of Daintree, or why it can't run it. */
 export function taskSchedulerTargetFor(input: {

@@ -140,7 +140,8 @@ async function activeProjectId(): Promise<string | null> {
   return ctx.app.evaluate(() => {
     const pvm = (
       (globalThis as Record<string, unknown>).__daintreeGetPvm as
-        (() => { getActiveProjectId?: () => string | null } | null) | undefined
+        | (() => { getActiveProjectId?: () => string | null } | null)
+        | undefined
     )?.();
     return pvm?.getActiveProjectId?.() ?? null;
   });
@@ -618,7 +619,8 @@ test.describe("cached terminal reveal", () => {
         // Forced either way, so a machine on battery can't pick the profile.
         await ctx.app.evaluate((_electron, profile) => {
           const force = (globalThis as Record<string, unknown>).__daintreeForceResourceProfile as
-            ((profile: string) => void) | undefined;
+            | ((profile: string) => void)
+            | undefined;
           if (!force) throw new Error("launch with DAINTREE_E2E_FAULT_MODE=1");
           force(profile);
         }, subject.profile);

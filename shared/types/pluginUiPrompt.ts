@@ -124,7 +124,8 @@ export type PluginUiPromptResultValue =
  * on the work is the user's, and a cancel from the caller no longer ends it.
  */
 export type PluginUiPromptResponse =
-  { promptId: string; result: PluginUiPromptResultValue } | { promptId: string; accepted: true };
+  | { promptId: string; result: PluginUiPromptResultValue }
+  | { promptId: string; accepted: true };
 
 /**
  * Main → renderer broadcast telling the renderer to drop pending prompts —

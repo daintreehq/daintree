@@ -60,7 +60,9 @@ export interface ScheduledAssistantLaunchRequest {
  * the project is taken, and none is ever displaced for a schedule.
  */
 export type ScheduledAssistantLaunchResult =
-  { status: "started" } | { status: "no-session" } | { status: "failed"; message: string };
+  | { status: "started" }
+  | { status: "no-session" }
+  | { status: "failed"; message: string };
 
 /** Why the view launching a run gave no answer: it closed, or took too long. */
 export class ScheduledLaunchUnansweredError extends Error {
@@ -170,7 +172,8 @@ export interface ScheduledRunLaunchInput {
  * carries no occurrence, so it never sees it.
  */
 export type ScheduledRunLaunchOutcome =
-  ScheduleRunNowOutcome | { status: "already-recorded"; runId: string };
+  | ScheduleRunNowOutcome
+  | { status: "already-recorded"; runId: string };
 
 const DEFAULT_SPAWN_TIMEOUT_MS = 60_000;
 const DEFAULT_ANSWER_TIMEOUT_MS = 60_000;

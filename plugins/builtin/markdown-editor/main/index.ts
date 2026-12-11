@@ -65,7 +65,9 @@ type BoundedRead =
   | { status: "unavailable" };
 
 type DiskState =
-  { status: "ok"; revision: string } | { status: "too-large" } | { status: "unavailable" };
+  | { status: "ok"; revision: string }
+  | { status: "too-large" }
+  | { status: "unavailable" };
 
 interface OpenDocument {
   identity: DocumentIdentity;

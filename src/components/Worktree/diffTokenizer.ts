@@ -25,7 +25,8 @@ export interface DiffTokenizeResult {
 export type DiffTokenizeWorkerRequest = DiffTokenizeRequest & { id: number };
 
 export type DiffTokenizeWorkerResponse =
-  ({ id: number; ok: true } & DiffTokenizeResult) | { id: number; ok: false; error: string };
+  | ({ id: number; ok: true } & DiffTokenizeResult)
+  | { id: number; ok: false; error: string };
 
 /** Changed-line budget above which word-level edit marking is skipped. */
 export const MAX_INTRALINE_CHANGES = 3000;

@@ -189,7 +189,8 @@ describe("useMcpBridge", () => {
         hostPreview?: { subject?: string; lines: string[] };
         authorization?: "tier" | "user" | "session-grant" | "native-grant" | "skip-preference";
         requester?:
-          { kind: "pane"; terminalId: string } | { kind: "assistant"; helpSessionId: string };
+          | { kind: "pane"; terminalId: string }
+          | { kind: "assistant"; helpSessionId: string };
         delegationOffer?: { label: string; detail: string; switchesMode?: true };
         dispatchDeadlineAt?: number;
         actionsListWalk?: boolean;

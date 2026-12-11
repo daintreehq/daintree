@@ -138,7 +138,12 @@ export interface McpHostPreview {
  *   assistant inherits "Skip permission prompts" (#12874). Not a confirmation.
  */
 export type McpDispatchAuthorization =
-  "tier" | "project-setting" | "user" | "session-grant" | "native-grant" | "skip-preference";
+  | "tier"
+  | "project-setting"
+  | "user"
+  | "session-grant"
+  | "native-grant"
+  | "skip-preference";
 
 /**
  * A condition under which an unconfirmed dispatch may run without asking,
@@ -757,7 +762,10 @@ export interface McpAuditStats {
 export type McpAnomalySeverity = "info" | "warning" | "danger";
 
 export type McpAnomalyKind =
-  "latency-drift" | "first-seen-combination" | "failure-cluster" | "p95-z-score";
+  | "latency-drift"
+  | "first-seen-combination"
+  | "failure-cluster"
+  | "p95-z-score";
 
 export interface McpAnomalySignal {
   id: string;
@@ -1020,7 +1028,8 @@ export interface McpBearerIdentity {
  * to call it in its own stores. Display-only: it grants and routes nothing.
  */
 export type McpRequester =
-  { kind: "pane"; terminalId: string } | { kind: "assistant"; helpSessionId: string };
+  | { kind: "pane"; terminalId: string }
+  | { kind: "assistant"; helpSessionId: string };
 
 /**
  * Result of a renderer-driven `disconnectBearer` IPC. `disconnected` is true

@@ -594,7 +594,8 @@ describe("VoiceRecordingService — chosen mic that won't open (#14850)", () => 
     // opens the chosen mic; a softer one binds the default alias (#15512).
     harness.getUserMedia.mockImplementation(async (...args: unknown[]) => {
       const asked = (args[0] as MediaStreamConstraints).audio as
-        { deviceId?: { exact?: string } } | boolean;
+        | { deviceId?: { exact?: string } }
+        | boolean;
       const track =
         typeof asked === "object" && asked.deviceId?.exact === "usb-mic"
           ? createTrack("USB Mic", "usb-mic")

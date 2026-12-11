@@ -121,7 +121,10 @@ type LocalStorageKey = keyof (typeof SETTING_CATALOG)["renderer-local-storage"][
  * a folder of the person's own files, written `folder:<name>`.
  */
 export type SettingRef =
-  SettingPath | `storage:${LocalStorageKey}` | `file:${ProjectStateFile}` | `folder:${UserFolder}`;
+  | SettingPath
+  | `storage:${LocalStorageKey}`
+  | `file:${ProjectStateFile}`
+  | `folder:${UserFolder}`;
 
 const STORAGE_PREFIX = "storage:";
 const FILE_PREFIX = "file:";

@@ -603,7 +603,9 @@ function isAbsolutePath(value: string, appRoot: string): boolean {
  * unconfigured `src/routes`.
  */
 type StaticRead =
-  { status: "literal"; value: string } | { status: "absent" } | { status: "unresolved" };
+  | { status: "literal"; value: string }
+  | { status: "absent" }
+  | { status: "unresolved" };
 
 const UNRESOLVED: StaticRead = { status: "unresolved" };
 const ABSENT: StaticRead = { status: "absent" };
@@ -1259,7 +1261,9 @@ function exportedConfigObject(source: string): ExportedConfig {
  * `sveltekit()`, where the Svelte config applies as it always did.
  */
 type ViteKitConfig =
-  { status: "bypass"; text: string } | { status: "passthrough" } | { status: "unresolved" };
+  | { status: "bypass"; text: string }
+  | { status: "passthrough" }
+  | { status: "unresolved" };
 
 const PASSTHROUGH: ViteKitConfig = { status: "passthrough" };
 

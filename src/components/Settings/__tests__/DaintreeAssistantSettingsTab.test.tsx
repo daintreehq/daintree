@@ -27,7 +27,8 @@ vi.mock("@/hooks/useSettingsOwner", async (importOriginal) => ({
 // for one agent with another agent: the gap before the probe's effect clears it.
 const heldVersionWarning = vi.hoisted(() => ({
   value: undefined as
-    undefined | { agentId: string; agentName: string; installed: string; required: string },
+    | undefined
+    | { agentId: string; agentName: string; installed: string; required: string },
 }));
 vi.mock("../Assistant/useAssistantVersionWarning", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../Assistant/useAssistantVersionWarning")>();

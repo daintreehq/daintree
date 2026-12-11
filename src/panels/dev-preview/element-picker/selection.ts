@@ -70,7 +70,8 @@ export interface HeldPlace {
 
 /** The picture of a selection, cropped from the preview, or why there isn't one. */
 export type PageScreenshot =
-  { status: "attached"; path: string } | { status: "omitted"; reason: string };
+  | { status: "attached"; path: string }
+  | { status: "omitted"; reason: string };
 
 export function primaryObservation(selection: PickedSelection): SelectionObservation | undefined {
   return selection.observations[0];

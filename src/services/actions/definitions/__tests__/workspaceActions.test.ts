@@ -57,7 +57,8 @@ describe("workspace.list", () => {
     // `buildToolOutputSchema` drops any schema whose root is not an object, so
     // the array has to be wrapped or the contract silently vanishes.
     const schema = service().get("workspace.list" as ActionId)?.outputSchema as
-      Record<string, unknown> | undefined;
+      | Record<string, unknown>
+      | undefined;
 
     // Narrow rather than assert past each hop: under the repo's index-access
     // strictness a bracket read is `T | undefined`, and a bare `!` would make
@@ -66,7 +67,8 @@ describe("workspace.list", () => {
     expect(schema?.["type"]).toBe("object");
 
     const properties = schema?.["properties"] as
-      Record<string, Record<string, unknown> | undefined> | undefined;
+      | Record<string, Record<string, unknown> | undefined>
+      | undefined;
     const workspaces = properties?.["workspaces"];
     expect(workspaces).toBeDefined();
 

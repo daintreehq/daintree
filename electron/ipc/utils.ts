@@ -59,7 +59,11 @@ function parseIpcPayload<S extends z.ZodTypeAny>(
 const rateLimitTimestamps = new Map<string, number[]>();
 
 export type IpcChannelCategory =
-  "fileOps" | "artifactOps" | "gitOps" | "terminalSpawn" | "pluginInvoke";
+  | "fileOps"
+  | "artifactOps"
+  | "gitOps"
+  | "terminalSpawn"
+  | "pluginInvoke";
 
 export const channelToCategory: Record<string, IpcChannelCategory> = {
   "copytree:generate": "fileOps",

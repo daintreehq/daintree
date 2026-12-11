@@ -421,7 +421,8 @@ export interface TerminalReconnectResult {
  * view of `projectId`; an evicted view keeps its PTYs running without one.
  */
 export type TerminalLocation =
-  { found: false } | { found: true; projectId: string; viewResident: boolean };
+  | { found: false }
+  | { found: true; projectId: string; viewResident: boolean };
 
 /**
  * Terminal information payload for diagnostic display.

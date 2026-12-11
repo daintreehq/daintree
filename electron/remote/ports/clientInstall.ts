@@ -373,7 +373,9 @@ export function installPortForwardClient(deps: PortForwardClientDeps): () => Pro
       // A preview is registered to this machine's own view key, never to the request's project.
       const project: ViewProject = { hostId, projectId: hostProjectId };
       const request = args[0] as
-        { panelId?: unknown; projectId?: unknown; worktreeId?: unknown } | null | undefined;
+        | { panelId?: unknown; projectId?: unknown; worktreeId?: unknown }
+        | null
+        | undefined;
       const worktreeId = typeof request?.worktreeId === "string" ? request.worktreeId : null;
       // A worktree's servers were stopped: its previews' panels look nothing up again.
       if (

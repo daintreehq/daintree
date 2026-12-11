@@ -22,7 +22,12 @@ export const QUEUED_SEND_TTL_MAX_SECONDS = 60 * 60;
  * whether it was written, so it is never sent again.
  */
 export type QueuedSendStatus =
-  "queued" | "delivered" | "superseded" | "dropped" | "cancelled" | "unconfirmed";
+  | "queued"
+  | "delivered"
+  | "superseded"
+  | "dropped"
+  | "cancelled"
+  | "unconfirmed";
 
 /**
  * Why a held prompt ended unwritten. `typed`: someone else sent the worker
@@ -33,7 +38,13 @@ export type QueuedSendStatus =
  * ran out. `stopped`: notices were stopped, or turned off.
  */
 export type QueuedSendDropReason =
-  "typed" | "restarted" | "target-gone" | "session-gone" | "not-allowed" | "expired" | "stopped";
+  | "typed"
+  | "restarted"
+  | "target-gone"
+  | "session-gone"
+  | "not-allowed"
+  | "expired"
+  | "stopped";
 
 /**
  * What became of a held prompt, as a status read reports it: observations

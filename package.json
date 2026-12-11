@@ -34,7 +34,7 @@
     "node": ">=22.23.2"
   },
   "lint-staged": {
-    "*": "prettier --write --ignore-unknown"
+    "*": "oxfmt --write --no-error-on-unmatched-pattern"
   },
   "scripts": {
     "dev": "node scripts/dev.mjs",
@@ -75,8 +75,8 @@
     "lint:fix": "eslint . --fix",
     "lint:ratchet": "node --max-old-space-size=8192 scripts/lint-ratchet.mjs",
     "knip": "knip",
-    "format": "prettier --write .",
-    "format:check": "prettier --check .",
+    "format": "oxfmt --write .",
+    "format:check": "oxfmt --check .",
     "typecheck": "cross-env NODE_OPTIONS=--max-old-space-size=8192 npm run typecheck:projects",
     "typecheck:projects": "node scripts/typecheck.mjs",
     "typecheck:changed": "node scripts/typecheck.mjs --changed",
@@ -355,12 +355,12 @@
     "lucide-react": "^1.69.0",
     "minimatch": "^11.0.4",
     "openai": "^7.51.0",
+    "oxfmt": "0.82.0",
     "oxlint": "^1.97.0",
     "oxlint-tsgolint": "^7.0.2009",
     "p-limit": "^7.3.3",
     "p-queue": "^10.0.0",
     "preact": "^11.1.1",
-    "prettier": "^3.9.10",
     "react": "^19.3.1",
     "react-diff-view": "^3.3.3",
     "react-dom": "^19.3.1",

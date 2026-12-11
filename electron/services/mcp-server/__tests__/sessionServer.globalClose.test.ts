@@ -107,7 +107,8 @@ function harness(
     global?: boolean;
     answer?: ViewlessApprovalDecision;
     refuseWrite?:
-      { code: string; message: string } | (() => { code: string; message: string } | null);
+      | { code: string; message: string }
+      | (() => { code: string; message: string } | null);
     readCloseWorktrees?: SessionServerDeps["readCloseWorktrees"];
     readClosedPaneWorktrees?: SessionServerDeps["readClosedPaneWorktrees"];
     /** The pty-host is there to ask, so a held pane with no process can be read (#18406). */
@@ -188,7 +189,8 @@ function harness(
       beforeHeldClose(terminalId);
       const { held } = args as { held: { reason: string; restoredAt: number } };
       const restored = panels.get(terminalId)?.restored as
-        { disposition: string; heldReason?: string; at: number } | undefined;
+        | { disposition: string; heldReason?: string; at: number }
+        | undefined;
       const stillHeld =
         restored?.disposition === "held" &&
         restored.heldReason === held.reason &&

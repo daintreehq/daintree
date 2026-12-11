@@ -257,7 +257,11 @@ export interface OpenRun {
  * terminal isn't running.
  */
 export type HostCallerRefusal =
-  "ended" | "replaced" | "remote-view" | "no-window" | "terminal-down";
+  | "ended"
+  | "replaced"
+  | "remote-view"
+  | "no-window"
+  | "terminal-down";
 
 export interface HostCallRuntimeDeps {
   /** The lane a live help session was provisioned for; null once it is revoked or ending. */

@@ -53,7 +53,10 @@ export type { TerminalFlowStatus };
  * does NOT carry this discriminator; it only carries `success: boolean`.
  */
 export type AgentStateTransitionDropReason =
-  "no-op" | "hysteresis" | "stale-session" | "schema-invalid";
+  | "no-op"
+  | "hysteresis"
+  | "stale-session"
+  | "schema-invalid";
 
 /** Options for spawning a new PTY process (matches PtyManager interface) */
 export interface PtyHostSpawnOptions {
@@ -256,7 +259,8 @@ export type PluginPtyHostRequest =
 
 /** Outcome of a `plugin-pty-spawn`. */
 export type PluginPtySpawnResult =
-  { success: true; pid: number | null } | { success: false; error: string };
+  | { success: true; pid: number | null }
+  | { success: false; error: string };
 
 /** Host → Main events for the raw plugin-PTY lane (#11300). */
 export type PluginPtyHostEvent =
@@ -1666,7 +1670,11 @@ export interface SpawnError {
 
 /** Crash type classification based on exit codes */
 export type CrashType =
-  "OUT_OF_MEMORY" | "ASSERTION_FAILURE" | "SIGNAL_TERMINATED" | "UNKNOWN_CRASH" | "CLEAN_EXIT";
+  | "OUT_OF_MEMORY"
+  | "ASSERTION_FAILURE"
+  | "SIGNAL_TERMINATED"
+  | "UNKNOWN_CRASH"
+  | "CLEAN_EXIT";
 
 /**
  * `reason` on a `data-loss` status when the only views that missed the bytes
@@ -1874,7 +1882,12 @@ export interface HostMemoryPauseSnapshot {
  * very split this echo exists to catch.
  */
 export type TerminalResizeOutcome =
-  "applied" | "unchanged" | "deferred" | "failed" | "rejected" | "exited";
+  | "applied"
+  | "unchanged"
+  | "deferred"
+  | "failed"
+  | "rejected"
+  | "exited";
 
 /**
  * What the pty-host did with a resize request, and the geometry node-pty holds

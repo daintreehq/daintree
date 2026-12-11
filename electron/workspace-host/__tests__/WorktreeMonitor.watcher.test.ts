@@ -1687,7 +1687,8 @@ describe("WorktreeMonitor", () => {
       const emitsBefore = vi.mocked(callbacks.onUpdate).mock.calls.length;
 
       const fireWorktreeFilesChanged = capturedWatcherOptions?.onWorktreeFilesChanged as
-        ((affectedDirs: readonly string[] | null) => void) | undefined;
+        | ((affectedDirs: readonly string[] | null) => void)
+        | undefined;
       expect(fireWorktreeFilesChanged).toBeDefined();
       fireWorktreeFilesChanged?.(null);
 
@@ -1843,7 +1844,8 @@ describe("WorktreeMonitor", () => {
       const monitor = new WorktreeMonitor(ACTIVE_WORKTREE, WATCH_CONFIG, callbacks, "main");
       await monitor.start();
       const firePathMembershipChanged = capturedWatcherOptions?.onPathMembershipChanged as
-        (() => void) | undefined;
+        | (() => void)
+        | undefined;
       expect(firePathMembershipChanged).toBeDefined();
       const rawBefore = lastSnapshot(callbacks)?.workingTreeChangedAt;
       const emitsBefore = vi.mocked(callbacks.onUpdate).mock.calls.length;

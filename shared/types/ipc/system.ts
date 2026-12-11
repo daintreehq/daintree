@@ -23,7 +23,8 @@ export interface SystemOpenInEditorPayload {
  * means the editor was asked to open it.
  */
 export type SystemOpenInEditorFallback =
-  SystemOpenInEditorCopiedHostPath | SystemOpenInEditorNeedsTerminal;
+  | SystemOpenInEditorCopiedHostPath
+  | SystemOpenInEditorNeedsTerminal;
 
 /**
  * A window attached to a remote host: no editor here could open the host's
@@ -131,7 +132,10 @@ export interface SystemMemoryEpisodeHost {
 
 /** A system-memory notice surface shown at most once per episode (#18274). */
 export type SystemMemoryNoticeSurface =
-  "inbox-warning" | "inbox-critical" | "critical-toast" | "launch-bar";
+  | "inbox-warning"
+  | "inbox-critical"
+  | "critical-toast"
+  | "launch-bar";
 
 /**
  * A system-memory payload as Main hands it to one project view (#18274). Every
@@ -162,7 +166,11 @@ export interface SystemMemoryPressureDelivery extends SystemMemoryPressurePayloa
  *   `ready` so the UI can show a "Login required" nudge without gating launch.
  */
 export type AgentAvailabilityState =
-  "missing" | "installed" | "ready" | "blocked" | "unauthenticated";
+  | "missing"
+  | "installed"
+  | "ready"
+  | "blocked"
+  | "unauthenticated";
 
 /** CLI availability status for AI agents */
 export type CliAvailability = Record<AgentId, AgentAvailabilityState>;
@@ -309,7 +317,9 @@ export interface PrerequisiteSpec {
  * non-functional", which need different recovery flows.
  */
 export type PrerequisiteUnavailableReason =
-  "not-found" | "version-command-failed" | "macos-command-line-tools-missing";
+  | "not-found"
+  | "version-command-failed"
+  | "macos-command-line-tools-missing";
 
 /** Result of checking a single system prerequisite */
 export interface PrerequisiteCheckResult {

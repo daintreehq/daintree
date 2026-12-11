@@ -8,7 +8,11 @@ import { useEffect, useEffectEvent } from "react";
 export const DIFF_COMMAND_EVENT = "daintree:diff-command";
 
 export type DiffCommand =
-  "nextChange" | "previousChange" | "nextFile" | "previousFile" | "toggleViewed";
+  | "nextChange"
+  | "previousChange"
+  | "nextFile"
+  | "previousFile"
+  | "toggleViewed";
 
 export interface DiffCommandDetail {
   /** The diff panel the command is for; every other one ignores it. */

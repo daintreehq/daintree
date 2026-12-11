@@ -3272,7 +3272,11 @@ export interface ElectronAPI extends GeneratedElectronAPI {
 }
 
 export type MicPermissionStatus =
-  "granted" | "denied" | "not-determined" | "restricted" | "unknown";
+  | "granted"
+  | "denied"
+  | "not-determined"
+  | "restricted"
+  | "unknown";
 
 /**
  * The transcription model is single-valued: `gpt-live-transcribe` replaced the
@@ -3308,7 +3312,10 @@ export type VoiceTranscriptionProvider = "openai" | "deepgram" | "grok" | "local
  * (`VOICE_CLEANUP_MODELS`) and names the default (`VOICE_CLEANUP_AI_MODEL`).
  */
 export type VoiceCorrectionModel =
-  "gpt-6.1-terra" | "gpt-6-luna" | "claude-haiku-5-5" | "claude-sonnet-5-5";
+  | "gpt-6.1-terra"
+  | "gpt-6-luna"
+  | "claude-haiku-5-5"
+  | "claude-sonnet-5-5";
 
 /**
  * How long one passage's cleanup took, in its two parts, and what it ran on:
@@ -3527,7 +3534,10 @@ export type HelpAssistantIdleHibernateMinutes = 0 | 5 | 15 | 30 | 60 | 120;
  * in `daintreeConfirmationsExcept` (#16752).
  */
 export type HelpAssistantDaintreeConfirmations =
-  "inherit" | "always-ask" | "never-ask" | "ask-except";
+  | "inherit"
+  | "always-ask"
+  | "never-ask"
+  | "ask-except";
 
 export interface HelpAssistantSettings {
   /** Allow the help assistant to search Daintree documentation. Defaults to true. */

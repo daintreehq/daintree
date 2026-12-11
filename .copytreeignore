@@ -32,7 +32,7 @@ App.demo.tsx
 
 # Configuration files (usually not needed for code context)
 .prettierignore
-prettier.config.js
+.oxfmtrc.json
 eslint.config.js
 vitest.config.ts
 components.json

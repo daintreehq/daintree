@@ -289,7 +289,8 @@ describe("HttpLifecycle", () => {
       let capturedServer: http.Server | null = null;
       vi.spyOn(http, "createServer").mockImplementation(((...args: unknown[]) => {
         const handler = args.find((a) => typeof a === "function") as
-          http.RequestListener | undefined;
+          | http.RequestListener
+          | undefined;
         const s = mockServer();
         capturedServer = s;
         if (handler) s.on("request", handler);
@@ -379,7 +380,8 @@ describe("HttpLifecycle", () => {
       const servers: MockServer[] = [];
       vi.spyOn(http, "createServer").mockImplementation(((...args: unknown[]) => {
         const handler = args.find((a) => typeof a === "function") as
-          http.RequestListener | undefined;
+          | http.RequestListener
+          | undefined;
         const s = mockServer();
         if (handler) s.on("request", handler);
         servers.push(s);

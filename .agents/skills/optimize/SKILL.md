@@ -412,7 +412,7 @@ Phase 8, and a hard gate on the pull request. Delegate every one of these to a �
 
 1. `npm run typecheck` — never a bare `tsc -b`, which emits build artifacts and phantom TS6305s outside the wrapper.
 2. **`npm test` — the full suite, not a subset.** Scoped runs have repeatedly hidden failures here and cost a CI round trip. This is the gate the pull request depends on.
-3. `npm run check` if anything touched types, IPC, keybindings, plugin manifests, or lint-visible code. `prettier` prints "All files formatted correctly" while exiting 1 — trust the exit code.
+3. `npm run check` if anything touched types, IPC, keybindings, plugin manifests, or lint-visible code. Trust the exit code over any summary line.
 4. `git diff --name-only` against the branch point, and audit it twice:
    - **Nothing under `scripts/perf/`.** The apparatus hash already refuses a claim measured against an edited harness, but the diff is what proves it to a reader.
    - **Nothing outside your area's owned paths** in `AREAS.md`. That partition is the only thing keeping concurrent workers from colliding, and it is not enforced anywhere else. A file you had to touch that no area lists is a real finding: name it in the report so the partition can be corrected, rather than silently claiming ownership of it.
@@ -454,7 +454,7 @@ Agent:
       If clean: "PASS ({short note, e.g. '4218 tests', 'no errors'})"
       If failed, one block per failure:
         FAIL
-        Tool: {vitest | tsc | eslint | prettier}
+        Tool: {vitest | tsc | eslint | oxfmt}
         File: {path}:{line}
         Error: {first error line}
         Context (first 3 lines, if relevant)

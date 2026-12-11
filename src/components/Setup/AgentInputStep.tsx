@@ -14,7 +14,8 @@ import { logError } from "@/utils/logger";
 type FocusTarget = "hybrid" | "terminal";
 
 type InputAction =
-  "terminalConfig.setHybridInputEnabled" | "terminalConfig.setHybridInputAutoFocus";
+  | "terminalConfig.setHybridInputEnabled"
+  | "terminalConfig.setHybridInputAutoFocus";
 
 interface FailedWrite {
   actionId: InputAction;

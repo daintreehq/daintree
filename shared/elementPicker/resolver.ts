@@ -155,7 +155,8 @@ export const ResolveCancelSchema = z.strictObject({ requestId: PickerIdSchema })
 export type ResolveCancel = z.infer<typeof ResolveCancelSchema>;
 
 export type SourceAccessResult<T> =
-  { ok: true; value: T } | { ok: false; reason: UnavailableReason };
+  | { ok: true; value: T }
+  | { ok: false; reason: UnavailableReason };
 
 export interface RevisionedSource {
   file: SourceFileRef;

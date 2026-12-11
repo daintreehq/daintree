@@ -1098,4 +1098,5 @@ export type HostControlToolResult =
   | HostSshHostKeysResult;
 
 export type HostControlOutcome<T> =
-  { ok: true; value: T } | { ok: false; code: HostControlRefusalCode; message: string };
+  | { ok: true; value: T }
+  | { ok: false; code: HostControlRefusalCode; message: string };

@@ -16,7 +16,13 @@ import type { WorktreeLocalWork } from "../worktreeLocalWork.js";
 
 /** The screen's current state, as the classifier read it. */
 export type CanopyCategory =
-  "approval" | "question" | "finished" | "error" | "working" | "running" | "idle";
+  | "approval"
+  | "question"
+  | "finished"
+  | "error"
+  | "working"
+  | "running"
+  | "idle";
 
 export const CANOPY_CATEGORIES: readonly CanopyCategory[] = [
   "approval",
@@ -674,7 +680,8 @@ export interface CanopyWorktreeReading {
 
 /** One run of a bulk trash: the receipt Undo takes back, or why that run alone was not trashed. */
 export type CanopyTrashOutcome =
-  { runId: string; receipt: number } | { runId: string; error: string };
+  | { runId: string; receipt: number }
+  | { runId: string; error: string };
 
 /** One receipt of a bulk Undo: put back, or why that one was not. */
 export interface CanopyUntrashOutcome {

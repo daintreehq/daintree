@@ -23,7 +23,11 @@ import { aliasLabel, type AttentionSubject } from "./decisionsAttentionModel";
  * - `unlisted`: no Host this computer knows lists the question now.
  */
 export type HostAttentionUnavailable =
-  "needs-update" | "disconnected" | "not-running" | "too-large" | "unlisted";
+  | "needs-update"
+  | "disconnected"
+  | "not-running"
+  | "too-large"
+  | "unlisted";
 
 /** What a read answered, as the inbox shows it. */
 export type HostAttentionRead =

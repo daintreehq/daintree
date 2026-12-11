@@ -98,7 +98,8 @@ export function cloudProviderWireArgs(
 }
 
 type CloudProviderAnswer =
-  { ok: true; value: unknown } | { ok: false; code: string | null; message: string | null };
+  | { ok: true; value: unknown }
+  | { ok: false; code: string | null; message: string | null };
 
 /**
  * What the worker sends back for one call, as one JSON string: the value, or

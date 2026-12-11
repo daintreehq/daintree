@@ -123,11 +123,10 @@ timeout = "30m"
 run = "npm run check:guards"
 timeout = "30m"
 
-# Prettier over the whole repo, three of guards' seven minutes when they ran
-# together. The cache is keyed on content as in CI, and kept in the slot's
-# ignored .tmp/ rather than the shared node_modules.
+# oxfmt over the whole repo takes about a second; its own task keeps a format
+# failure apart from the guards' in `sx check`.
 [tasks.format]
-run = "npm run format:check -- --cache --cache-strategy content --cache-location .tmp/prettier-cache"
+run = "npm run format:check"
 timeout = "30m"
 
 # `npm run check` in four parts.

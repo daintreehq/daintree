@@ -337,7 +337,8 @@ function summarizeIssues(error: z.ZodError): string {
 }
 
 export type WorkerMessageParseResult =
-  { ok: true; message: PluginWorkerToHostMessage } | { ok: false; issues: string };
+  | { ok: true; message: PluginWorkerToHostMessage }
+  | { ok: false; issues: string };
 
 /** Validate one raw message off the worker's port. Never throws. */
 export function parseWorkerToHostMessage(raw: unknown): WorkerMessageParseResult {

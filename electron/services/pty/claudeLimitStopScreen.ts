@@ -133,7 +133,8 @@ function viewRows(serialized: string): string[] {
 }
 
 export type ClaudeLimitScreenVerdict =
-  { line: "continue" } | { skip: CodexLimitContinueSkipReason };
+  | { line: "continue" }
+  | { skip: CodexLimitContinueSkipReason };
 
 /** Why the screen no longer shows the stop `bannerKey` names, or null while it does, whatever the composer holds. */
 function stopGoneFrom(

@@ -547,7 +547,9 @@ describe("ContentPanel selection chrome", () => {
   const COMPOSITE_STATES = ["selected+waiting", "selected+failed"] as const;
 
   type ChromeState =
-    (typeof CHROME_STATES)[number]["state"] | (typeof COMPOSITE_STATES)[number] | "none";
+    | (typeof CHROME_STATES)[number]["state"]
+    | (typeof COMPOSITE_STATES)[number]
+    | "none";
 
   const KNOWN_CHROME_STATES: readonly ChromeState[] = [
     ...CHROME_STATES.map(({ state }) => state),

@@ -202,7 +202,13 @@ export interface DecisionsSetupCheckRecord {
  * - `revoked`: the relay revoked this computer; nothing reconnects.
  */
 export type DecisionsState =
-  "off" | "not-connected" | "connecting" | "connected" | "reconnecting" | "replaced" | "revoked";
+  | "off"
+  | "not-connected"
+  | "connecting"
+  | "connected"
+  | "reconnecting"
+  | "replaced"
+  | "revoked";
 
 /**
  * Why a relay that is set up isn't being connected to, while `not-connected`:
@@ -297,7 +303,12 @@ export interface DecisionsStatus {
  * failed, or it stopped before it said how the deploy went.
  */
 export type DecisionsRelayDeployState =
-  "waiting" | "running" | "completed" | "cancelled" | "failed" | "interrupted";
+  | "waiting"
+  | "running"
+  | "completed"
+  | "cancelled"
+  | "failed"
+  | "interrupted";
 
 /** What the guided deploy's CLI reported about the relay's claim. */
 export type DecisionsRelayDeployClaimState = "claimed" | "unclaimed" | "unknown";
@@ -326,7 +337,8 @@ export interface DecisionsRelayDeploy {
  * message of main's own when it couldn't make the claim at all.
  */
 export type DecisionsRelayDeployClaimFailure =
-  Exclude<DecisionsConnectResult, { result: "saved" }> | { result: "error"; message: string };
+  | Exclude<DecisionsConnectResult, { result: "saved" }>
+  | { result: "error"; message: string };
 
 export type DecisionsRelayDeployClaim =
   | { state: "claiming" }
@@ -490,7 +502,11 @@ export type DecisionsRelayEndpoint = "health" | "info";
 
 /** Why a request to the relay got no answer. Never the request's own error text. */
 export type DecisionsRelayUnreachableReason =
-  "timeout" | "dns" | "refused" | "certificate" | "network";
+  | "timeout"
+  | "dns"
+  | "refused"
+  | "certificate"
+  | "network";
 
 /**
  * What main observed checking a relay URL, through its unsigned `/health`
@@ -560,7 +576,11 @@ export interface RestoreDecisionsIdentityPayload {
 
 /** Why the relay refused a claim outright. */
 export type DecisionsClaimRefusal =
-  "wrong-secret" | "already-claimed" | "not-configured" | "rate-limited" | "rejected";
+  | "wrong-secret"
+  | "already-claimed"
+  | "not-configured"
+  | "rate-limited"
+  | "rejected";
 
 /** Why a recovery kit wasn't restored. Nothing was saved for any of them. */
 export type DecisionsKitRefusal =
@@ -965,7 +985,8 @@ export interface DecisionsDevice {
 }
 
 export type DecisionsDevicesResult =
-  { result: "listed"; devices: DecisionsDevice[] } | DecisionsRelayRequestFailure;
+  | { result: "listed"; devices: DecisionsDevice[] }
+  | DecisionsRelayRequestFailure;
 
 /** A one-time invitation for a phone to pair (#16009). Its secret is in `url`'s fragment. */
 export interface DecisionsPairingInvitation {

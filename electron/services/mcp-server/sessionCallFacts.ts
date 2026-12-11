@@ -30,7 +30,8 @@ export interface CallerAdmission {
 export type CallAuditWriter = SessionServerDeps["appendAuditRecord"];
 
 export type CallOutcome =
-  { kind: "result"; value: ActionDispatchResult } | { kind: "throw"; error: unknown };
+  | { kind: "result"; value: ActionDispatchResult }
+  | { kind: "throw"; error: unknown };
 
 /** A stage either lets its call go on with what it found, or answers it. */
 export type CallGate<T> =

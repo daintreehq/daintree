@@ -27,7 +27,8 @@ export interface Seen {
   sessionId: string | undefined;
   protocolVersion: string | undefined;
   rpc:
-    { id?: unknown; method?: string; params?: { name?: string; arguments?: unknown } } | undefined;
+    | { id?: unknown; method?: string; params?: { name?: string; arguments?: unknown } }
+    | undefined;
   /** What the server wrote back, as sent. */
   response: string;
 }

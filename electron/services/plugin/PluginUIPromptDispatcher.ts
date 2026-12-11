@@ -198,7 +198,8 @@ interface ParkedPrompt {
 
 /** Where a routed prompt is showing: this machine, or one driver under one lease. */
 type PromptDelivery =
-  { kind: "local" } | { kind: "remote"; endpoint: ClientEndpoint; leaseId: number | undefined };
+  | { kind: "local" }
+  | { kind: "remote"; endpoint: ClientEndpoint; leaseId: number | undefined };
 
 /**
  * A routed prompt on someone's screen. `moveTo` takes it down there and asks

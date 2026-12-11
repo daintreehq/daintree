@@ -17,7 +17,12 @@ export const STATUS_TIMING_REPORT_GRACE_MS = 5_000;
 export type HostLoadKind = "warm" | "cold";
 
 export type StatusTimingOutcome =
-  "applied" | "timeout" | "no-report" | "superseded" | "load-failed" | "swap-failed";
+  | "applied"
+  | "timeout"
+  | "no-report"
+  | "superseded"
+  | "load-failed"
+  | "swap-failed";
 
 type StatusTimingReport = Extract<WorkspaceHostEvent, { type: "switch-status-timing" }>;
 

@@ -44,7 +44,8 @@ const { deriveProjectSlug, findSubagentsDir } = reader;
 // so the cold reading is a first look. On a tree that predates the location
 // memo there is nothing to clear, and cold reads the same as warm.
 const resetCaches = (reader as Record<string, unknown>).__resetClaudeSubagentCaches as
-  (() => void) | undefined;
+  | (() => void)
+  | undefined;
 
 let fsRequests = 0;
 const requestCounter = createHook({

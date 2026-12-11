@@ -25,7 +25,8 @@ export function pluginVariableReferences(text: string): string[] {
 }
 
 export type PluginRecipeVariablesResult =
-  { ok: true; values: Record<string, string> } | { ok: false; reason: string };
+  | { ok: true; values: Record<string, string> }
+  | { ok: false; reason: string };
 
 /**
  * Check values a plugin passes for its recipe's variables, returning a copy

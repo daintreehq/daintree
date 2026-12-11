@@ -68,7 +68,9 @@ export function validateReadFilesCall(
 
 /** What reading one contained path produced. */
 export type ReadOneOutcome =
-  { status: "ok"; bytes: Buffer } | { status: "too-large" } | { status: "not-a-file" };
+  | { status: "ok"; bytes: Buffer }
+  | { status: "too-large" }
+  | { status: "not-a-file" };
 
 const PASSTHROUGH_CODES = new Set<PluginFsReadFilesErrorCode>([
   "TARGET_IS_SYMLINK",

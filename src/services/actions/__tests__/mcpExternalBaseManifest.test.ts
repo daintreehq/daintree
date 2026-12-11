@@ -28,6 +28,7 @@ import { GLOBAL_ASSISTANT_TOOL_IDS } from "@shared/config/globalAssistant";
 import { ActionService } from "@/services/ActionService";
 import { VIEWLESS_ACTIONS } from "../../../../electron/services/viewless/viewlessActionCatalog";
 import { createActionRegistry } from "./helpers/wireSurface";
+import { formatSource } from "../../../../scripts/lib/format-source.mjs";
 
 const ARTIFACT_PATH = path.resolve(
   __dirname,
@@ -209,9 +210,7 @@ import type { ActionManifestEntry } from "../../../../shared/types/actions.js";
 
 export const ${constName}: readonly ActionManifestEntry[] = ${JSON.stringify(entries, null, 2)};
 `;
-  const prettier = await import("prettier");
-  const config = await prettier.resolveConfig(artifactPath);
-  return prettier.format(source, { ...config, filepath: artifactPath });
+  return formatSource(artifactPath, source);
 }
 
 async function expectArtifact(artifactPath: string, rendered: string): Promise<void> {

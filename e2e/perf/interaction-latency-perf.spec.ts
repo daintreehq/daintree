@@ -294,7 +294,8 @@ async function settle(p: Page = page): Promise<void> {
       () =>
         new Promise<void>((r) => {
           const ric = (window as any).requestIdleCallback as
-            ((cb: () => void, o: { timeout: number }) => void) | undefined;
+            | ((cb: () => void, o: { timeout: number }) => void)
+            | undefined;
           if (ric) ric(() => r(), { timeout: 1000 });
           else setTimeout(r, 50);
         })

@@ -47,7 +47,12 @@ import { load as loadTerminalService } from "@/services/terminal/terminalInstanc
 import { terminalClient } from "@/clients/terminalClient";
 
 export type HelpSessionPhase =
-  "idle" | "version-checking" | "provisioning" | "launching" | "live" | "hibernating";
+  | "idle"
+  | "version-checking"
+  | "provisioning"
+  | "launching"
+  | "live"
+  | "hibernating";
 
 export interface VersionTooOld {
   agentId: string;

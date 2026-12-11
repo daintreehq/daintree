@@ -48,7 +48,8 @@ export interface PluginCapabilityRestoreRequest {
 }
 
 export type PluginCapabilityConsentRequest =
-  PluginCapabilityFirstUseRequest | PluginCapabilityRestoreRequest;
+  | PluginCapabilityFirstUseRequest
+  | PluginCapabilityRestoreRequest;
 
 /** What a replacing install hands back to {@link PluginCapabilityConsentService.offerRestore}. */
 export interface PluginCapabilityRestoreOffer {

@@ -83,10 +83,14 @@ export function sendStartupWorktreeLoadFailure(
 
 /** Why a startup worktree port never reached the renderer. */
 export type StartupPortFailureReason =
-  "no-renderer-target" | "no-host" | "no-broker" | "broker-rejected";
+  | "no-renderer-target"
+  | "no-host"
+  | "no-broker"
+  | "broker-rejected";
 
 export type StartupPortAttachResult =
-  { ok: true } | { ok: false; reason: StartupPortFailureReason };
+  | { ok: true }
+  | { ok: false; reason: StartupPortFailureReason };
 
 /**
  * Wire the renderer to the workspace host for a project that has just loaded.

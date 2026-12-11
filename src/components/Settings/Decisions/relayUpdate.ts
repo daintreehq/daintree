@@ -61,7 +61,9 @@ export function relayUpdateCommand(
  * started, or the pane was closed or restarted before the command ended.
  */
 export type RelayUpdateEnd =
-  { reason: "exited"; exitCode: number | null } | { reason: "not-started" } | { reason: "closed" };
+  | { reason: "exited"; exitCode: number | null }
+  | { reason: "not-started" }
+  | { reason: "closed" };
 
 interface RelayUpdateRunBase {
   /** Rises with every update started in this window, so a later one never reads as an earlier one. */

@@ -148,7 +148,8 @@ export function createStore(db: PluginDatabase, now: () => Date = () => new Date
 
   async function get(id: string): Promise<RequestRecord | null> {
     const row = (await db.get("SELECT * FROM requests WHERE id = ?", [id])) as
-      RequestRow | undefined;
+      | RequestRow
+      | undefined;
     return row ? toRecord(row) : null;
   }
 

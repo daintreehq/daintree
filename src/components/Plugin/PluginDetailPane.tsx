@@ -308,7 +308,13 @@ function PluginContributors({ authors }: { authors: PluginAuthor[] }) {
 }
 
 type PluginDetailTab =
-  "overview" | "settings" | "capabilities" | "mcp-servers" | "logs" | "performance" | "styles";
+  | "overview"
+  | "settings"
+  | "capabilities"
+  | "mcp-servers"
+  | "logs"
+  | "performance"
+  | "styles";
 
 interface PluginDetailPaneProps {
   plugin: LoadedPluginInfo;

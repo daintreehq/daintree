@@ -94,7 +94,8 @@ const GUTTER_CLASS = "w-9 shrink-0 pr-1.5 text-right tabular-nums text-text-seco
 
 /** A diff to show as hunks, or a file's own text to show as numbered lines. */
 export type PreviewSection =
-  { kind: "patch"; label: string; patch: string } | { kind: "text"; label: string; text: string };
+  | { kind: "patch"; label: string; patch: string }
+  | { kind: "text"; label: string; text: string };
 
 /**
  * The lines a file mutation would act on, in a bounded region.

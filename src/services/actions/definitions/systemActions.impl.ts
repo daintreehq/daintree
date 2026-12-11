@@ -130,7 +130,8 @@ interface SystemActionRunArgsTable {
   "artifact.applyPatch": WorktreeLocationArgs & { patchContent: string };
   "copyTree.isAvailable": unknown;
   "copyTree.generate":
-    (WorktreeLocationArgs & CopyTreeRunArgs & { includeContent?: boolean }) | undefined;
+    | (WorktreeLocationArgs & CopyTreeRunArgs & { includeContent?: boolean })
+    | undefined;
   "copyTree.generateAndCopyFile": (WorktreeLocationArgs & CopyTreeRunArgs) | undefined;
   "copyTree.injectToTerminal": CopyTreeRunArgs & { terminalId: string; worktreeId?: string };
   "copyTree.cancel": unknown;

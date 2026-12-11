@@ -228,7 +228,11 @@ async function buildStatePatcherBundle(): Promise<StatePatcherModule> {
  * second reading from the subject.
  */
 export type RestoreRoute =
-  "backend" | "reconnected" | "respawnResume" | "respawnWithheld" | "nonPty";
+  | "backend"
+  | "reconnected"
+  | "respawnResume"
+  | "respawnWithheld"
+  | "nonPty";
 
 export interface PlannedPanel {
   saved: SavedPanel;

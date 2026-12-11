@@ -61,7 +61,8 @@ export function useArmedDropTarget({
  */
 export function panelDragOrigin(active: Active): "grid" | "dock" | null {
   const data = active.data.current as
-    { sourceLocation?: "grid" | "dock"; origin?: string } | undefined;
+    | { sourceLocation?: "grid" | "dock"; origin?: string }
+    | undefined;
   if (!data || data.origin === "accordion") return null;
   return data.sourceLocation ?? null;
 }

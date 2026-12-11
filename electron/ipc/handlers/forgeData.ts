@@ -1225,7 +1225,9 @@ function requireValidDeployments(value: unknown): ForgeDeployment[] {
   // `undefined` and fails validation instead of silently dropping a row.
   const rows: ForgeDeployment[] = Array.from({ length: raw.length }, (_, index) => {
     const d = (Object.hasOwn(raw, index) ? raw[index] : undefined) as
-      Partial<Deployment> | null | undefined;
+      | Partial<Deployment>
+      | null
+      | undefined;
     if (
       !d ||
       typeof d !== "object" ||

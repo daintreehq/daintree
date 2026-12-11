@@ -31,7 +31,15 @@ import { isClientAppError } from "@/utils/clientAppError";
 // `daintree-pdf://` into Chromium's built-in viewer. None has readable text
 // content.
 export type LoadState =
-  "idle" | "loading" | "loaded" | "error" | "image" | "svg" | "video" | "audio" | "pdf";
+  | "idle"
+  | "loading"
+  | "loaded"
+  | "error"
+  | "image"
+  | "svg"
+  | "video"
+  | "audio"
+  | "pdf";
 
 // Why a read is happening, which decides two things a single boolean used to
 // conflate. `explicit` is a gesture aimed at this pane (open, toolbar Refresh,

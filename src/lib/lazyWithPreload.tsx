@@ -55,7 +55,9 @@ export function lazyWithPreload<M, P extends object>(
 }
 
 export type PreloadStatus =
-  { status: "loading" } | { status: "ready" } | { status: "failed"; error: unknown };
+  | { status: "loading" }
+  | { status: "ready" }
+  | { status: "failed"; error: unknown };
 
 /**
  * Whether `component` can render now without suspending, loading its chunk

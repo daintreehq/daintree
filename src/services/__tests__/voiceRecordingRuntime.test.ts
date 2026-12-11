@@ -346,8 +346,8 @@ describe("startVoiceRecordingRuntime with on-device transcription (#17338)", () 
   function stubLocalModel(state: "absent" | "ready") {
     const stub = stubVoiceInput(LOCAL as unknown as StoredSettings);
     let push:
-      ((status: { state: string; totalBytes: number; receivedBytes: number }) => void) | null =
-      null;
+      | ((status: { state: string; totalBytes: number; receivedBytes: number }) => void)
+      | null = null;
     const voiceInput = stub.voiceInput as unknown as Record<string, unknown>;
     // Main's status: what a read answers, and what a push announces.
     let current: string = state;

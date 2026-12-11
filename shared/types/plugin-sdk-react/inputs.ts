@@ -1340,7 +1340,8 @@ export interface UseFormOptions<T extends Record<string, unknown>> {
   validate?: (
     values: T
   ) =>
-    Partial<Record<keyof T, PluginFormError>> | Promise<Partial<Record<keyof T, PluginFormError>>>;
+    | Partial<Record<keyof T, PluginFormError>>
+    | Promise<Partial<Record<keyof T, PluginFormError>>>;
   /**
    * Called with the values once every check passes. A throw (or rejection)
    * keeps the form dirty and shows its message as the form's error status.

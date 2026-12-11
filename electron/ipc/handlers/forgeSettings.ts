@@ -210,7 +210,9 @@ export type CredentialSource =
   | { kind: "import"; expected: CredentialImportExpected };
 
 export type PersistCredentialFailureReason =
-  CredentialImportFailureReason | "provider-unavailable" | "unsupported";
+  | CredentialImportFailureReason
+  | "provider-unavailable"
+  | "unsupported";
 
 export type PersistCredentialResult =
   | { saved: true; validation: AuthValidation }

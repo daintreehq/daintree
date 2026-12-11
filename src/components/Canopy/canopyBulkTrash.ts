@@ -17,7 +17,14 @@ import { placeOf } from "./canopyInboxPlace";
  * own input box is not one: nobody typed it.
  */
 export type BulkTrashHold =
-  "working" | "answer" | "question" | "typed" | "reply" | "unpushed" | "uncommitted" | "unreadable";
+  | "working"
+  | "answer"
+  | "question"
+  | "typed"
+  | "reply"
+  | "unpushed"
+  | "uncommitted"
+  | "unreadable";
 
 /** The holds that come from the run's worktree, whose row says what git counted instead. */
 export type BulkTrashWorktreeHold = Extract<

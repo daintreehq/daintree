@@ -65,7 +65,10 @@ export interface HostThrowawayRunsDeps {
  * isn't brought back, or the host stopped serving throwaway runs.
  */
 export type HostThrowawayCloseReason =
-  "expiry" | HostThrowawayOwnerGone | "terminal-lost" | "host-stopped";
+  | "expiry"
+  | HostThrowawayOwnerGone
+  | "terminal-lost"
+  | "host-stopped";
 
 export interface HostThrowawayClosedEntry {
   runId: string;
@@ -77,7 +80,8 @@ export interface HostThrowawayClosedEntry {
 }
 
 export type HostThrowawayOutcome =
-  { ok: true; result: HostThrowawayToolResult } | { ok: false; reason: HostThrowawayFailure };
+  | { ok: true; result: HostThrowawayToolResult }
+  | { ok: false; reason: HostThrowawayFailure };
 
 /** Runs one host holds at once, across every owner. */
 export const MAX_HOST_THROWAWAY_RUNS = 8;

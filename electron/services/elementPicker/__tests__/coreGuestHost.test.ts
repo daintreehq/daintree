@@ -1146,7 +1146,8 @@ type Observed = SelectionObservation;
 
 function lastObservation(h: ReturnType<typeof makeHarness>): Observed | undefined {
   const event = h.pickerEvents("selectionChanged").at(-1)?.event as
-    { observations: Observed[] } | undefined;
+    | { observations: Observed[] }
+    | undefined;
   return event?.observations[0];
 }
 

@@ -143,7 +143,12 @@ export type ProjectFocusOnActivateIntent =
 
 /** Which surface started a project switch — the first field of its perf trace. */
 export type ProjectSwitchEntryPoint =
-  "mru-shortcut" | "palette-keyboard" | "palette-mouse" | "toolbar" | "menu" | "api";
+  | "mru-shortcut"
+  | "palette-keyboard"
+  | "palette-mouse"
+  | "toolbar"
+  | "menu"
+  | "api";
 
 /**
  * Correlation handle threaded from the initiating renderer through main to the

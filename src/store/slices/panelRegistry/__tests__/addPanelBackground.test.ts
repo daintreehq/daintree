@@ -129,7 +129,8 @@ describe("addPanel with location: background (#13661)", () => {
 
     const state = usePanelStore.getState();
     const panel = state.panelsById["bg-1"] as
-      (PanelInstance & { runtimeStatus?: string }) | undefined;
+      | (PanelInstance & { runtimeStatus?: string })
+      | undefined;
     expect(panel?.isVisible).toBe(false);
     expect(panel?.runtimeStatus).toBe("background");
     expect(panel?.backgroundRestoreLocation).toBe("grid");

@@ -300,7 +300,8 @@ function isOpenTotal(value: unknown): value is number {
  */
 function openTotalOf(
   connection:
-    { nodes?: unknown[]; pageInfo?: { hasNextPage?: boolean }; totalCount?: unknown } | undefined
+    | { nodes?: unknown[]; pageInfo?: { hasNextPage?: boolean }; totalCount?: unknown }
+    | undefined
 ): number | undefined {
   if (connection === undefined) return undefined;
   if (connection.totalCount !== undefined) {
@@ -680,7 +681,9 @@ export async function getIssueImpl(repo: RepoRef, number: number): Promise<Issue
       "GET_ISSUE_QUERY"
     );
     const issue = (response?.repository as Record<string, unknown> | undefined)?.issue as
-      Record<string, unknown> | null | undefined;
+      | Record<string, unknown>
+      | null
+      | undefined;
     if (!issue) return null;
     const forgeIssue = toForgeIssue(issue);
     // Warm the hover-tooltip cache as a side effect so a subsequent hover skips
@@ -714,7 +717,9 @@ export async function getPRImpl(
       fresh
     );
     const pr = (response?.repository as Record<string, unknown> | undefined)?.pullRequest as
-      Record<string, unknown> | null | undefined;
+      | Record<string, unknown>
+      | null
+      | undefined;
     if (!pr) return null;
     const forgePR = toForgePR(pr);
     // Side-effect tooltip pre-warm (write-through only); guarded by the
@@ -781,7 +786,9 @@ export async function findPRsByBranchesImpl(
         // than silently recording "no PR found".
         if (!(`b${i}` in response)) continue;
         const aliasNode = response[`b${i}`] as
-          { pullRequests?: { nodes?: unknown[] } } | null | undefined;
+          | { pullRequests?: { nodes?: unknown[] } }
+          | null
+          | undefined;
         if (aliasNode == null) continue;
         const nodes = (aliasNode.pullRequests?.nodes ?? []) as Array<Record<string, unknown>>;
         const first = nodes.find(Boolean);
@@ -1099,7 +1106,9 @@ async function fetchCIRollupPage(
   }
 
   const pr = (response?.repository as Record<string, unknown> | undefined)?.pullRequest as
-    Record<string, unknown> | null | undefined;
+    | Record<string, unknown>
+    | null
+    | undefined;
   // A recovered response is only trusted to have lost workflow names. If the
   // PR itself is missing from it, that is a failed read, not "no such PR".
   if (!pr) {
@@ -1108,7 +1117,8 @@ async function fetchCIRollupPage(
   }
 
   const commits = pr.commits as
-    { nodes?: Array<{ commit?: { oid?: string; statusCheckRollup?: unknown } }> } | undefined;
+    | { nodes?: Array<{ commit?: { oid?: string; statusCheckRollup?: unknown } }> }
+    | undefined;
   const commit = commits?.nodes?.[0]?.commit;
   const rollup = commit?.statusCheckRollup as
     | {
@@ -1169,7 +1179,9 @@ const ROLLUP_NODES_PATH: readonly (string | number)[] = [
  */
 function workflowRunOnlyPartialData(error: unknown): GraphQlQueryResponseData | null {
   const cause = (error as { cause?: unknown } | null)?.cause as
-    { errors?: unknown; data?: unknown } | null | undefined;
+    | { errors?: unknown; data?: unknown }
+    | null
+    | undefined;
   if (!cause || typeof cause !== "object") return null;
   const { errors, data } = cause;
   if (!Array.isArray(errors) || errors.length === 0) return null;
@@ -1466,7 +1478,8 @@ export async function getRepoMetadataImpl(repo: RepoRef): Promise<RepoMetadata> 
   const repository = (response?.repository as Record<string, unknown> | undefined) ?? {};
   const defaultBranch =
     ((repository.defaultBranchRef as { name?: unknown } | null | undefined)?.name as
-      string | undefined) ?? "main";
+      | string
+      | undefined) ?? "main";
   const license =
     ((repository.licenseInfo as { name?: unknown } | null | undefined)?.name as string | null) ??
     null;

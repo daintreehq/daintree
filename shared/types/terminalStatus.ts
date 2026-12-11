@@ -39,7 +39,12 @@ export type TerminalStatusSource = "renderer" | "pty";
  * `lastTypedInputAt` rides the same read (#12718) and drops out with it.
  */
 export type TerminalStatusUnavailableField =
-  "armed" | "lastCheckResult" | "exitCode" | "hasPty" | "lastOutputChangeAt" | "lastTypedInputAt";
+  | "armed"
+  | "lastCheckResult"
+  | "exitCode"
+  | "hasPty"
+  | "lastOutputChangeAt"
+  | "lastTypedInputAt";
 
 /**
  * Model-facing description of `lastOutputChangeAt`, shared by the status and

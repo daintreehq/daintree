@@ -262,7 +262,8 @@ async function installedDir(pluginId: string): Promise<boolean> {
 
 function recordedHash(pluginId: string): string | null | undefined {
   const plugins = storeMock._state.get("plugins") as
-    { installed: Record<string, { archiveHash: string | null }> } | undefined;
+    | { installed: Record<string, { archiveHash: string | null }> }
+    | undefined;
   return plugins?.installed[pluginId]?.archiveHash;
 }
 
@@ -593,7 +594,8 @@ describe("a URL install's review (#16776)", () => {
 
 function record(pluginId: string): InstalledPluginRecord | undefined {
   const plugins = storeMock._state.get("plugins") as
-    { installed: Record<string, InstalledPluginRecord> } | undefined;
+    | { installed: Record<string, InstalledPluginRecord> }
+    | undefined;
   return plugins?.installed[pluginId];
 }
 

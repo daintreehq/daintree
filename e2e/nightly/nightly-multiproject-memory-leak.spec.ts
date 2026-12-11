@@ -186,7 +186,9 @@ test.describe.serial("Nightly: Multi-project switching memory leak", () => {
       const gcAvailable =
         typeof g.__daintree_gc === "function" || typeof (g as { gc?: unknown }).gc === "function";
       const pvm = (g.__daintreeGetPvm as (() => unknown) | undefined)?.() as
-        { getCacheConfig?: () => { maxCachedViews: number } } | null | undefined;
+        | { getCacheConfig?: () => { maxCachedViews: number } }
+        | null
+        | undefined;
       return {
         gcAvailable,
         snapshotAvailable: typeof g.__daintreeWriteHeapSnapshot === "function",
@@ -346,7 +348,9 @@ test.describe.serial("Nightly: Multi-project switching memory leak", () => {
     await app.evaluate(() => {
       const g = globalThis as Record<string, unknown>;
       const pvm = (g.__daintreeGetPvm as (() => unknown) | undefined)?.() as
-        { setCachedViewLimit: (n: number) => void } | null | undefined;
+        | { setCachedViewLimit: (n: number) => void }
+        | null
+        | undefined;
       pvm?.setCachedViewLimit(1);
     });
 
@@ -354,7 +358,9 @@ test.describe.serial("Nightly: Multi-project switching memory leak", () => {
       app.evaluate(({ webContents }, wcId) => {
         const g = globalThis as Record<string, unknown>;
         const pvm = (g.__daintreeGetPvm as (() => unknown) | undefined)?.() as
-          { getAllViews: () => Array<{ projectId: string }> } | null | undefined;
+          | { getAllViews: () => Array<{ projectId: string }> }
+          | null
+          | undefined;
         const evicted = webContents.fromId(wcId);
         return {
           viewCount: pvm?.getAllViews().length ?? -1,

@@ -351,7 +351,8 @@ export class RemoteHostWindowOnlyError extends Error {
  * CDP round trip per tool call for nothing.
  */
 type BridgeRoute =
-  { kind: "workspace"; workspaceId: string } | { kind: "pinned"; webContentsId: number };
+  | { kind: "workspace"; workspaceId: string }
+  | { kind: "pinned"; webContentsId: number };
 
 /**
  * The error a routed operation should fail with when its target dies while the

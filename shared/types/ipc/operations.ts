@@ -9,4 +9,5 @@ export interface ListOperationsPayload {
 }
 
 export type OperationsEvent =
-  { type: "progress"; progress: OperationProgress } | { type: "settled"; record: OperationRecord };
+  | { type: "progress"; progress: OperationProgress }
+  | { type: "settled"; record: OperationRecord };
