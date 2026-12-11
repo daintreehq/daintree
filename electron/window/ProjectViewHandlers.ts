@@ -28,6 +28,7 @@ import {
 import { evictDeadView, getAvailableMemoryMb } from "./ProjectViewEvictionController.js";
 import { deliverPowerPolicy } from "./powerPolicyDelivery.js";
 import { logError, logWarn } from "../utils/logger.js";
+import { noteRendererBooting } from "./rendererReadiness.js";
 import { isWebviewSrcAllowed } from "./webviewSrcGate.js";
 import { gateHtmlPreviewWebviewAttach } from "../setup/htmlPreviewSession.js";
 import type { ProjectViewManager } from "./ProjectViewManager.js";
@@ -192,6 +193,7 @@ export function setupViewHandlers(
     // outgoing view behind a paint gate is neither active nor cached, and the
     // crash-loop branch never reaches the eviction at all.
     host.notifyViewRendererGone(wc);
+    noteRendererBooting(wc.id);
 
     const crashEntry = projectId ? host.views.get(projectId) : null;
 

@@ -13,13 +13,18 @@ import {
   sendToEntryWindows,
   sendToastToListeningEntryWindows,
 } from "./types.js";
-import type { WorkspaceHostEvent, WorktreeSnapshot } from "../../../shared/types/workspace-host.js";
+import type {
+  WorkspaceHostEvent,
+  WorktreePruneRetainedEntry,
+  WorktreeSnapshot,
+} from "../../../shared/types/workspace-host.js";
 import {
   applyWorktreeTick,
   worktreeTickMatches,
 } from "../../../shared/utils/worktreeSnapshotTick.js";
 import { spanEnd, spanStart } from "../../utils/stallAttribution.js";
 import { buildPruneRetainedToast } from "./pruneRetainedToast.js";
+import { onRendererFirstInteractive } from "../../window/rendererReadiness.js";
 
 export type EmitFn = (event: string | symbol, ...args: unknown[]) => boolean;
 
@@ -58,6 +63,14 @@ export class WorkspaceHostEventRouter {
   /** Resource teardowns already announced, by worktree and start: a settled status repeats on every update. */
   private resourceTeardownSuccessKeys = new Set<string>();
   private pruneRetainedToastKeys = new Set<string>();
+  /**
+   * A project's latest kept entries no view could hear yet. Released when one
+   * of its views reports first-interactive rather than left for the next
+   * sweep: a phantom whose pointer is gone drops out of `worktree list`, so
+   * no ordinary refresh may sweep again (#18440).
+   */
+  private pendingPruneRetained = new Map<ProcessEntry, WorktreePruneRetainedEntry[]>();
+  private readonly stopReadyListener: () => void;
 
   private pendingSysWorktreeUpdates = new Map<string, WorktreeSnapshot>();
   // Last full snapshot per worktree for each host run, so a `worktree-tick`
@@ -74,6 +87,9 @@ export class WorkspaceHostEventRouter {
     this.emit = deps.emit;
     this.worktreePathToProject = deps.worktreePathToProject;
     this.copyTreeProgressCallbacks = deps.copyTreeProgressCallbacks;
+    this.stopReadyListener = onRendererFirstInteractive((webContentsId) =>
+      this.releasePruneRetained(webContentsId)
+    );
   }
 
   updateForgeCredentials(
@@ -493,20 +509,7 @@ export class WorkspaceHostEventRouter {
         // A toast rather than `notifyError`: the error path renders a generic
         // title and body and keeps the message for "Copy details", and this
         // one is only useful if the user reads where the commits are.
-        //
-        // The host re-reports on every sweep; an entry counts as shown only
-        // once a view of this project with its toast listener mounted took
-        // the toast, so one raised during a prewarm, while the view is still
-        // loading, or sent to a view mid-teardown, is shown on the next
-        // reconcile instead. One toast per sweep, naming only the entries not
-        // yet shown (#18440).
-        const keyOf = (kept: { adminDir: string; worktreePath?: string; loss: string }) =>
-          `${entry.projectPath}\0${kept.adminDir}\0${kept.worktreePath ?? ""}\0${kept.loss}`;
-        const fresh = event.entries.filter((kept) => !this.pruneRetainedToastKeys.has(keyOf(kept)));
-        if (fresh.length === 0) break;
-        const delivered = sendToastToListeningEntryWindows(entry, buildPruneRetainedToast(fresh));
-        if (delivered === 0) break;
-        for (const kept of fresh) this.pruneRetainedToastKeys.add(keyOf(kept));
+        this.routePruneRetained(entry, event.entries);
         break;
       }
 
@@ -579,9 +582,44 @@ export class WorkspaceHostEventRouter {
     }
   }
 
+  /**
+   * One toast per sweep, naming only the entries not yet shown (#18440). The
+   * host re-reports on every sweep; an entry counts as shown only once a view
+   * of this project with its toast listener mounted took the toast. Until
+   * then the sweep is held, for that view's first-interactive or the next
+   * sweep, whichever comes first.
+   */
+  private routePruneRetained(entry: ProcessEntry, kept: WorktreePruneRetainedEntry[]): void {
+    const keyOf = (item: WorktreePruneRetainedEntry) =>
+      `${entry.projectPath}\0${item.adminDir}\0${item.worktreePath ?? ""}\0${item.loss}`;
+    const fresh = kept.filter((item) => !this.pruneRetainedToastKeys.has(keyOf(item)));
+    if (fresh.length === 0) {
+      this.pendingPruneRetained.delete(entry);
+      return;
+    }
+    const delivered = sendToastToListeningEntryWindows(entry, buildPruneRetainedToast(fresh));
+    if (delivered === 0) {
+      this.pendingPruneRetained.set(entry, kept);
+      return;
+    }
+    this.pendingPruneRetained.delete(entry);
+    for (const item of fresh) this.pruneRetainedToastKeys.add(keyOf(item));
+  }
+
+  private releasePruneRetained(webContentsId: number): void {
+    for (const [entry, kept] of [...this.pendingPruneRetained]) {
+      const hasView = [...entry.directPortViews.values()].some(
+        (wc) => !wc.isDestroyed() && wc.id === webContentsId
+      );
+      if (hasView) this.routePruneRetained(entry, kept);
+    }
+  }
+
   dispose(): void {
     if (this.disposed) return;
     this.disposed = true;
+    this.stopReadyListener();
+    this.pendingPruneRetained.clear();
     if (this.sysWorktreeUpdateTimer !== null) {
       clearTimeout(this.sysWorktreeUpdateTimer);
       this.sysWorktreeUpdateTimer = null;
