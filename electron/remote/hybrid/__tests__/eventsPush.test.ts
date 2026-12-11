@@ -25,6 +25,27 @@ describe("toast routing for a remote-bound view (#16409)", () => {
     );
   });
 
+  it("takes a host's duplicate-install toast that joins a group (#18441)", () => {
+    const grouped = {
+      ...copiesToast,
+      group: { key: "agent-cli-copies", title: "Found", singular: "agent", plural: "agents" },
+    };
+    expect(acceptHostPush(CHANNELS.NOTIFICATION_SHOW_TOAST, [grouped])).toBe(true);
+  });
+
+  it.each([
+    [null],
+    ["agent-cli-copies"],
+    [{ key: "k", title: "t", singular: "s" }],
+    [{ key: "", title: "t", singular: "s", plural: "p" }],
+    [{ key: "k", title: "t", singular: "s", plural: 2 }],
+    [{ key: "k", title: "t", singular: "s", plural: "p", action: { label: "Run" } }],
+  ])("drops a host's duplicate-install toast whose group is %j", (group) => {
+    expect(acceptHostPush(CHANNELS.NOTIFICATION_SHOW_TOAST, [{ ...copiesToast, group }])).toBe(
+      false
+    );
+  });
+
   it("leaves every other toast as this machine's to raise", () => {
     expect(acceptHostPush(CHANNELS.NOTIFICATION_SHOW_TOAST, [ordinaryToast])).toBe(false);
     expect(acceptLocalPushForRemoteView(CHANNELS.NOTIFICATION_SHOW_TOAST, [ordinaryToast])).toBe(

@@ -2650,6 +2650,10 @@ describe("CliAvailabilityService", () => {
       const titles = toastCalls.map((c) => (c[1] as { title: string }).title);
       expect(titles).toContain("Multiple Claude installations found");
       expect(titles).toContain("Multiple Gemini installations found");
+      // One pass's warnings share a group, so they show as one counted toast.
+      const groups = toastCalls.map((c) => (c[1] as { group?: { key: string } }).group);
+      expect(groups[0]?.key).toBeTruthy();
+      expect(groups[1]).toEqual(groups[0]);
     });
 
     it("truncates the 'Also found' list and notes how many additional copies remain", async () => {

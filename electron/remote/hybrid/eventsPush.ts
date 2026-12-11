@@ -45,7 +45,22 @@ const AGENT_CLI_COPIES_TOAST_FIELDS: ReadonlySet<string> = new Set([
   "title",
   "message",
   "agentCliCopies",
+  "group",
 ]);
+
+const GROUP_FIELDS = ["key", "title", "singular", "plural"] as const;
+
+/** A toast group carries text and a key, and no button: anything else drops the toast. */
+function isToastGroup(group: unknown): boolean {
+  if (!group || typeof group !== "object") return false;
+  if (!Object.keys(group).every((field) => (GROUP_FIELDS as readonly string[]).includes(field))) {
+    return false;
+  }
+  return GROUP_FIELDS.every((field) => {
+    const value = (group as Record<string, unknown>)[field];
+    return typeof value === "string" && value.length > 0;
+  });
+}
 
 /**
  * Toasts are this machine's to raise, except one reporting the agent CLIs found
@@ -56,6 +71,9 @@ function isAgentCliCopiesToast(args: readonly unknown[]): boolean {
   const payload = args[0];
   if (!payload || typeof payload !== "object") return false;
   if (!Object.keys(payload).every((field) => AGENT_CLI_COPIES_TOAST_FIELDS.has(field))) {
+    return false;
+  }
+  if (Object.hasOwn(payload, "group") && !isToastGroup((payload as { group?: unknown }).group)) {
     return false;
   }
   const notice = (payload as { agentCliCopies?: { agentId?: unknown } }).agentCliCopies;
