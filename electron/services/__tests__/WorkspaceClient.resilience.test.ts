@@ -167,6 +167,11 @@ import path from "path";
 import { resolve as pathResolve } from "path";
 import { WorkspaceClient } from "../WorkspaceClient.js";
 import { projectStore } from "../ProjectStore.js";
+import { CHANNELS } from "../../ipc/channels.js";
+import {
+  noteRendererFirstInteractive,
+  resetRendererReadinessForTest,
+} from "../../window/rendererReadiness.js";
 
 type MockHost = InstanceType<typeof MockWorkspaceHostProcess>;
 
@@ -180,6 +185,8 @@ function createMockWebContents() {
   return {
     id: nextWcId++,
     isDestroyed: vi.fn(() => false),
+    isLoadingMainFrame: vi.fn(() => false),
+    isCrashed: vi.fn(() => false),
     send: vi.fn(),
     postMessage: vi.fn(),
   };
@@ -2059,6 +2066,52 @@ describe("WorkspaceClient multi-process manager", () => {
       const result = await statesPromise;
       expect(result).toHaveLength(1);
       expect(result[0].id).toBe("wt-c");
+    });
+  });
+
+  describe("held kept-stores warnings (#18440)", () => {
+    const retained = {
+      type: "worktree-prune-retained",
+      entries: [
+        {
+          adminDir: "/project-a/.git/worktrees/wt",
+          worktreePath: "/project-a-wt",
+          loss: "1 submodule commit that exists nowhere else (abc subj)",
+        },
+      ],
+    };
+    const toastCalls = (wc: ReturnType<typeof createMockWebContents>) =>
+      wc.send.mock.calls.filter(([channel]) => channel === CHANNELS.NOTIFICATION_SHOW_TOAST);
+
+    beforeEach(() => {
+      resetRendererReadinessForTest();
+    });
+
+    it("shows a warning from before the view attached once a ready view attaches", async () => {
+      const wc = createMockWebContents();
+      noteRendererFirstInteractive(wc.id);
+      const load = client.loadProject("/project-a", 1);
+      await readyAndResolveLoad(0);
+      await load;
+
+      h(0).emit("host-event", retained);
+      client.attachDirectPort(1, wc as any);
+
+      expect(toastCalls(wc)).toHaveLength(1);
+    });
+
+    it("shows a held warning when an attached view reports first-interactive", async () => {
+      const wc = createMockWebContents();
+      const load = client.loadProject("/project-a", 1);
+      await readyAndResolveLoad(0);
+      await load;
+      client.attachDirectPort(1, wc as any);
+
+      h(0).emit("host-event", retained);
+      expect(toastCalls(wc)).toHaveLength(0);
+
+      noteRendererFirstInteractive(wc.id);
+      expect(toastCalls(wc)).toHaveLength(1);
     });
   });
 

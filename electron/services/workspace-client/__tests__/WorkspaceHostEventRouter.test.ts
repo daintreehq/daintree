@@ -558,38 +558,27 @@ describe("WorkspaceHostEventRouter", () => {
       router.routeHostEvent(entry, retained(kept("a")));
       expect(toasts(send)).toHaveLength(0);
 
-      // Released as soon as the view can hear it, without waiting for a sweep
+      // Retried as soon as the view can hear it, without waiting for a sweep
       // that may never come.
       noteRendererFirstInteractive(7);
+      router.retryPruneRetained(entry);
       expect(toasts(send)).toHaveLength(1);
 
-      // Shown now: neither a later sweep nor another report repeats it.
+      // Shown now: neither a later sweep nor another retry repeats it.
       router.routeHostEvent(entry, retained(kept("a")));
-      noteRendererFirstInteractive(7);
+      router.retryPruneRetained(entry);
       expect(toasts(send)).toHaveLength(1);
     });
 
-    it("releases a held sweep only to the project whose view became ready", () => {
-      const sendA = vi.fn();
-      const sendB = vi.fn();
-      const entryA = makeEntry({
-        projectPath: "/a",
-        directPortViews: new Map([[7, view(7, sendA, { ready: false })]]) as never,
-      });
-      const entryB = makeEntry({
-        projectPath: "/b",
-        directPortViews: new Map([[8, view(8, sendB, { ready: false })]]) as never,
-      });
-      router.routeHostEvent(entryA, retained(kept("a")));
-      router.routeHostEvent(entryB, retained(kept("b")));
+    it("retries nothing for a project with no held warning", () => {
+      const { entry, sends } = viewEntry();
 
-      noteRendererFirstInteractive(7);
+      router.retryPruneRetained(entry);
 
-      expect(toasts(sendA)).toHaveLength(1);
-      expect(toasts(sendB)).toHaveLength(0);
+      expect(toasts(sends[0])).toHaveLength(0);
     });
 
-    it("stops listening for ready views once disposed", () => {
+    it("retries nothing once disposed", () => {
       const send = vi.fn();
       const entry = makeEntry({
         directPortViews: new Map([[7, view(7, send, { ready: false })]]) as never,
@@ -598,6 +587,7 @@ describe("WorkspaceHostEventRouter", () => {
 
       router.dispose();
       noteRendererFirstInteractive(7);
+      router.retryPruneRetained(entry);
 
       expect(toasts(send)).toHaveLength(0);
     });
@@ -617,6 +607,7 @@ describe("WorkspaceHostEventRouter", () => {
       expect(toasts(send)).toHaveLength(0);
 
       noteRendererFirstInteractive(7);
+      router.retryPruneRetained(entry);
       expect(toasts(send)).toHaveLength(1);
     });
 

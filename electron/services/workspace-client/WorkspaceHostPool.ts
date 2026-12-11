@@ -781,14 +781,21 @@ export class WorkspaceHostPool {
 
   // ── Direct port management ──
 
-  attachDirectPort(windowId: number, webContents: WebContents): void {
+  /** Returns the entry the view joined, or null when it joined none. */
+  attachDirectPort(windowId: number, webContents: WebContents): ProcessEntry | null {
     const entry = this.resolveEntryForWindow(windowId);
     if (!entry) {
       console.warn("[WorkspaceClient] No entry for window, cannot attach direct port");
-      return;
+      return null;
     }
-    if (webContents.isDestroyed()) return;
+    if (webContents.isDestroyed()) return null;
     entry.directPortViews.set(webContents.id, webContents);
+    return entry;
+  }
+
+  /** The live entries this view is attached to. */
+  entriesWithDirectPort(webContentsId: number): ProcessEntry[] {
+    return [...this.entries.values()].filter((entry) => entry.directPortViews.has(webContentsId));
   }
 
   removeDirectPort(webContentsId: number): void {

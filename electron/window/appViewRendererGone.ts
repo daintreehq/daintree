@@ -24,6 +24,7 @@ import {
   rendererReloadNotice,
 } from "./rendererReloadNotice.js";
 import { getTerminationIntent } from "../services/processTerminationIntent.js";
+import { noteRendererBooting } from "./rendererReadiness.js";
 
 const CRASH_LOOP_WINDOW_MS = 60_000;
 const CRASH_LOOP_THRESHOLD = 3;
@@ -85,6 +86,8 @@ export function attachAppViewRendererGoneHandler(opts: AppViewRendererGoneOption
     // Captured now, the reopened panel resumes the conversation instead of
     // displacing a live orphan. Same hook ProjectViewHandlers fires.
     pvm?.notifyViewRendererGone(appWebContents);
+    // A crash loop loads the recovery page here, which never mounts a toast listener.
+    noteRendererBooting(appWebContents.id);
 
     // Once registerInitialView has claimed this webContents as the active
     // project view, it gets the same crash hook as every other project view
