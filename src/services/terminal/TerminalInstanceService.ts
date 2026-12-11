@@ -3740,12 +3740,16 @@ class TerminalInstanceService {
   /**
    * Whether the pane's screen shows an image. The host's snapshot carries no
    * pixels, so a repaint would replace it with text. Images in history are
-   * safe: the clear erases row by row, which keeps their markers.
+   * safe: the clear erases row by row, which keeps their markers. Only the
+   * active screen can be read, so a pane on the alternate screen, whose main
+   * screen the clear also erases, counts any stored image; its app is still
+   * asked for a fresh frame.
    */
   private screenHoldsImage(managed: ManagedTerminal): boolean {
     const images = managed.imageAddon;
     if (!images || images.storageUsage <= 0) return false;
     const buffer = managed.terminal.buffer.active;
+    if (buffer.type === "alternate") return true;
     for (let y = buffer.baseY; y < buffer.baseY + managed.terminal.rows; y++) {
       for (let x = 0; x < managed.terminal.cols; x++) {
         if (images.getImageAtBufferCell(x, y)) return true;

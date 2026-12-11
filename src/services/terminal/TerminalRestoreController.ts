@@ -167,6 +167,21 @@ function screenClearKeepingHistory(terminal: ManagedTerminal["terminal"]): strin
   return clear + "\x1b[H";
 }
 
+/**
+ * Whether a host screen can be painted over the pane's as it stands (#18452):
+ * captured at the pane's grid, and with no resize parked for the alternate
+ * screen's exit hook, which leaving it would apply, and whose reflow can push
+ * history out.
+ */
+function screenFitsPane(managed: ManagedTerminal, snapshot: SerializedTerminalSnapshot): boolean {
+  const { terminal } = managed;
+  if (snapshot.cols !== terminal.cols || snapshot.rows !== terminal.rows) return false;
+  return (
+    terminal.buffer.active.type !== "alternate" ||
+    (managed.latestCols === terminal.cols && managed.latestRows === terminal.rows)
+  );
+}
+
 // How SerializeAddon leads into the alternate screen's rows.
 const SERIALIZED_ALT_SCREEN_ENTRY = "\x1b[?1049h\x1b[H";
 
@@ -991,18 +1006,7 @@ export class TerminalRestoreController {
         return { kind: "unfenced" };
       }
       if (read === "screen-keeping-history" && snapshot) {
-        if (snapshot.cols !== managed.terminal.cols || snapshot.rows !== managed.terminal.rows) {
-          return abandon();
-        }
-        // Leaving the alternate screen runs the exit hook, which applies a
-        // resize parked while the app ran; that reflow can push history out.
-        if (
-          managed.terminal.buffer.active.type === "alternate" &&
-          (managed.latestCols !== managed.terminal.cols ||
-            managed.latestRows !== managed.terminal.rows)
-        ) {
-          return abandon();
-        }
+        if (!screenFitsPane(managed, snapshot)) return abandon();
         // The screen must stand exactly where the pane's parser does. Ahead,
         // the rows its output scrolled off the host's screen would never reach
         // the pane's history; behind, the pane would go back to an older screen.
@@ -1033,6 +1037,9 @@ export class TerminalRestoreController {
 
       // restoreFetchedState will take over the isSerializedRestoreInProgress flag
       if (read === "screen-keeping-history" && snapshot) {
+        // Again as the write goes out: the pane may have been resized while
+        // the caller looked the snapshot over.
+        if (!screenFitsPane(managed, snapshot)) return abandon();
         const painted = this.restoreFromSerialized(
           id,
           snapshot.data,

@@ -2971,17 +2971,44 @@ describe("TerminalRestoreController replay fidelity (real xterm)", () => {
       await settle(terminal);
 
       expect(marker.isDisposed).toBe(false);
+      expect(shown(terminal)).toEqual(await uninterruptedShown(chunks));
     });
 
-    it("leaves a full-screen app's pane alone while a resize is parked for its exit", async () => {
+    it.each([
+      ["narrower", { latestCols: 30 }],
+      ["shorter", { latestRows: 4 }],
+    ])(
+      "leaves a full-screen app's pane alone while a %s resize is parked for its exit",
+      async (_label, parked) => {
+        const chunks = [HISTORY, "\x1b[?1049h\x1b[H\x1b[2Jtop bar"];
+        const { terminal, pane } = await garbledPane(chunks, "\x1b[3;1HGARBLED");
+        // Leaving the alternate screen would apply it and reflow the history.
+        Object.assign(pane.managed, parked);
+        const before = { history: history(terminal), shown: shown(terminal) };
+
+        getSerializedState.mockResolvedValueOnce(await hostScreen(chunks));
+        await expect(pane.restorer.repaintScreenKeepingHistory("t1")).resolves.toBe("declined");
+        await settle(terminal);
+
+        expect({ history: history(terminal), shown: shown(terminal) }).toEqual(before);
+      }
+    );
+
+    it("checks for a parked resize again as the write goes out", async () => {
       const chunks = [HISTORY, "\x1b[?1049h\x1b[H\x1b[2Jtop bar"];
       const { terminal, pane } = await garbledPane(chunks, "\x1b[3;1HGARBLED");
-      // Leaving the alternate screen would apply it and reflow the history.
-      pane.managed.latestCols = terminal.cols - 10;
       const before = { history: history(terminal), shown: shown(terminal) };
 
       getSerializedState.mockResolvedValueOnce(await hostScreen(chunks));
-      await expect(pane.restorer.repaintScreenKeepingHistory("t1")).resolves.toBe("declined");
+      await expect(
+        pane.restorer.repaintScreenKeepingHistory("t1", {
+          // The pane is narrowed while the caller looks the snapshot over.
+          beforeWrite: async () => {
+            pane.managed.latestCols = terminal.cols - 10;
+            return true;
+          },
+        })
+      ).resolves.toBe("declined");
       await settle(terminal);
 
       expect({ history: history(terminal), shown: shown(terminal) }).toEqual(before);
