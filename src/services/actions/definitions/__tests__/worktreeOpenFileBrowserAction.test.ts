@@ -16,7 +16,7 @@ vi.mock("@/store/panelDialogStore", () => ({
 
 vi.mock("@/store/createWorktreeStore", () => ({
   getCurrentViewStore: () => ({
-    getState: () => ({ worktrees: worktreesMock.current }),
+    getState: () => ({ worktrees: worktreesMock.current, ...worktreesMock.listFlags }),
   }),
   // The palette gate uses the OrNull variant, which answers before the worktree
   // provider mounts; an explicit factory must export it or every test throws.
@@ -113,6 +113,26 @@ describe("worktree.openFileBrowser", () => {
         } as ActionContext)
       ).rejects.toThrow("Worktree not found: wt-gone");
       expect(openPanelDialogMock).not.toHaveBeenCalled();
+    });
+
+    it("refuses an agent while focus is on the row and the active id is still live", async () => {
+      await expect(
+        getAction().run(undefined, {
+          focusedWorktreeId: "wt-gone",
+          activeWorktreeId: "wt-main",
+          dispatchSource: "agent",
+        } as ActionContext)
+      ).rejects.toThrow("Worktree not found: wt-gone");
+      expect(openPanelDialogMock).not.toHaveBeenCalled();
+    });
+
+    it("still opens a live worktree an agent names", async () => {
+      await getAction().run({ worktreeId: "wt-main" }, {
+        focusedWorktreeId: "wt-gone",
+        dispatchSource: "agent",
+      } as ActionContext);
+
+      expect(dialogOptions()).toMatchObject({ worktreeId: "wt-main" });
     });
   });
 

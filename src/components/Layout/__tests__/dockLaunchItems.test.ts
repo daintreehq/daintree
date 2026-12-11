@@ -1188,6 +1188,21 @@ describe("activateDockLaunchItem", () => {
       ]);
     });
 
+    it("confirms the live worktree when focusing the recipe's panel already promoted it", async () => {
+      runRecipeWithResultsMock.mockResolvedValue({
+        spawned: [{ index: 0, terminalId: "t1" }],
+        failed: [],
+      });
+      const model = build({ recipes: [recipe({ id: "r1", name: "Deploy" })] });
+
+      activateDockLaunchItem(model.recipes[0]!, ghostCtx);
+      selected = "wt-main";
+
+      await vi.waitFor(() =>
+        expect(follow).toHaveBeenCalledWith("wt-gone", "wt-main", { addsPanel: false })
+      );
+    });
+
     it("leaves a person who moved on where they went", async () => {
       runRecipeWithResultsMock.mockResolvedValue({
         spawned: [{ index: 0, terminalId: "t1" }],

@@ -548,10 +548,13 @@ export function useAgentLauncher(): UseAgentLauncherReturn {
         // panel selects its worktree, which would move the view after all.
         const redirectedInBackground =
           redirectedFrom !== undefined && launchOptions?.followRedirect !== true;
+        // The assistant's overlay isn't on the grid, so it opens over the
+        // deleted row without moving anyone.
         if (
           redirectedFrom !== undefined &&
           effectiveWorktreeId !== null &&
-          launchOptions?.followRedirect === true
+          launchOptions?.followRedirect === true &&
+          launchOptions.location !== "overlay"
         ) {
           followLaunchRedirect(redirectedFrom, effectiveWorktreeId);
         }

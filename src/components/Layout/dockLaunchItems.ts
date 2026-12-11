@@ -22,6 +22,7 @@ import { actionService } from "@/services/ActionService";
 import { launchPanelKind } from "@/registry/panelKindLaunch";
 import {
   followLaunchRedirectThroughAccessor,
+  getWorktreeIdSet,
   getWorktreeSelectionSnapshot,
   redirectLaunchFromDeletedWorktree,
 } from "@/store/storeAccessors";
@@ -1549,19 +1550,27 @@ function activateDockRecipe(
   // a toast/inbox entry is the only signal the user gets when terminals are
   // dropped (e.g. panel limit).
   const launch = (options?: RecipeRunOptions) => {
-    // Asked again after a confirm, but cleanup may have pruned the row by then.
-    const redirect = redirectLaunchFromDeletedWorktree(false, fromWorktreeId) ?? initialRedirect;
+    // Asked again after a confirm, but cleanup may have pruned the row by then,
+    // and the first answer holds only while its worktree is still there.
+    const redirect =
+      redirectLaunchFromDeletedWorktree(false, fromWorktreeId) ??
+      (initialRedirect && getWorktreeIdSet()?.has(initialRedirect.worktreeId) !== false
+        ? initialRedirect
+        : null);
     const target = atTarget(redirect);
     const worktreeId = target.activeWorktreeId ?? undefined;
     void useRecipeStore
       .getState()
       .runRecipeWithResults(item.recipe.id, target.cwd, worktreeId, target.recipeContext, options)
       .then((results) => {
+        // Focusing the recipe's last panel may already have promoted its
+        // worktree; anyone who went elsewhere meanwhile stays there.
+        const selected = getWorktreeSelectionSnapshot()?.activeWorktreeId;
         if (
           redirect &&
           fromWorktreeId &&
           results.spawned.length > 0 &&
-          getWorktreeSelectionSnapshot()?.activeWorktreeId === fromWorktreeId
+          (selected === fromWorktreeId || selected === redirect.worktreeId)
         ) {
           followLaunchRedirectThroughAccessor(fromWorktreeId, redirect.worktreeId, {
             addsPanel: false,

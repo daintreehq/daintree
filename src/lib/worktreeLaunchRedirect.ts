@@ -36,9 +36,9 @@ export function followLaunchRedirect(
 ): void {
   if (addsPanel && isAtHardPanelLimit()) return;
   const selection = useWorktreeSelectionStore.getState();
-  if (selection.activeWorktreeId !== toWorktreeId) {
-    selection.selectWorktree(toWorktreeId, { source: "user" });
-  }
+  // Also when focus already promoted it: a deliberate selection is what makes
+  // it the durable restore target.
+  selection.selectWorktree(toWorktreeId, { source: "user" });
   const target = getCurrentViewStoreOrNull()?.getState().worktrees.get(toWorktreeId);
   const targetName = target?.isMainWorktree
     ? "main worktree"
