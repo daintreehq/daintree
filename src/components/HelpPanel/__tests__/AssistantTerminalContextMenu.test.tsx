@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { AssistantTerminalContextMenu } from "../AssistantTerminalContextMenu";
 
 const dispatch = vi.hoisted(() => vi.fn(() => Promise.resolve({ ok: true })));
@@ -75,10 +75,14 @@ const rows = (menu: HTMLElement) =>
 const openMenu = async () => {
   fireEvent.contextMenu(body());
   const menu = await screen.findByTestId("assistant-terminal-menu");
-  // The first opening also loads the rows' chunk, which a cold worker takes a while over.
-  await within(menu).findAllByRole("menuitem", {}, { timeout: 5000 });
+  await within(menu).findAllByRole("menuitem");
   return menu;
 };
+
+// The rows load on first open; loaded here so no test's time goes on the chunk.
+beforeAll(async () => {
+  await import("../AssistantTerminalMenuItems");
+});
 
 beforeEach(() => {
   dispatch.mockClear();
