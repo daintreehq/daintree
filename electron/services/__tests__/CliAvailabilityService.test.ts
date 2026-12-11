@@ -16,6 +16,7 @@ import { execFile, execFileSync } from "child_process";
 import { refreshPath } from "../../setup/environment.js";
 import { broadcastToRenderer, hasBroadcastAudience } from "../../ipc/utils.js";
 import { CHANNELS } from "../../ipc/channels.js";
+import { acceptHostPush } from "../../remote/hybrid/eventsPush.js";
 import { logBuffer } from "../LogBuffer.js";
 import { getLogLevelOverrides, setLogLevelOverrides } from "../../utils/logger.js";
 import { findAllOnPath } from "../../utils/findOnPath.js";
@@ -2650,6 +2651,14 @@ describe("CliAvailabilityService", () => {
       const titles = toastCalls.map((c) => (c[1] as { title: string }).title);
       expect(titles).toContain("Multiple Claude installations found");
       expect(titles).toContain("Multiple Gemini installations found");
+      // One pass's warnings share a group, so they show as one counted toast,
+      // and each still crosses to a remote view as its host's warning.
+      const groups = toastCalls.map((c) => (c[1] as { group?: { key: string } }).group);
+      expect(groups[0]?.key).toBeTruthy();
+      expect(groups[1]).toEqual(groups[0]);
+      for (const call of toastCalls) {
+        expect(acceptHostPush(CHANNELS.NOTIFICATION_SHOW_TOAST, [call[1]])).toBe(true);
+      }
     });
 
     it("truncates the 'Also found' list and notes how many additional copies remain", async () => {

@@ -75,6 +75,14 @@ const SECURITY_ERROR_CODES = new Set(["EACCES", "EPERM"]);
 
 const CHECK_TIMED_OUT_MESSAGE = "The most recent check didn't finish in time.";
 
+/** One pass can find several agents installed twice: their toasts show as one. */
+const DUPLICATE_INSTALLS_GROUP = {
+  key: "agent-cli-copies",
+  title: "Multiple CLI installations found",
+  singular: "agent has more than one copy installed",
+  plural: "agents have more than one copy installed",
+};
+
 const CHOSEN_COPY_MISSING_MESSAGE =
   "The copy chosen to launch isn't there any more. Choose another copy or use the default.";
 
@@ -1232,6 +1240,7 @@ export class CliAvailabilityService {
         title: `Multiple ${agentName} installations found`,
         message: `Launches ${active}. Also found: ${alsoFound}.`,
         agentCliCopies: { agentId },
+        group: DUPLICATE_INSTALLS_GROUP,
       };
 
       // The milestone records having told someone, so with nobody to tell (a window

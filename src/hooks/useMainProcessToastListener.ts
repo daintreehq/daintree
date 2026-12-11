@@ -1,10 +1,13 @@
 import { useEffect } from "react";
-import { notify } from "@/lib/notify";
+import { notify, type CoalesceOptions } from "@/lib/notify";
+import { pluralize } from "@/lib/pluralize";
 import { safeFireAndForget } from "@/utils/safeFireAndForget";
 import { ClientAppError } from "@/utils/clientAppError";
 import type { MainProcessToastPayload } from "@shared/types/ipc/maps";
 import { useDistributionStore } from "@/store/distributionStore";
 import { actionService } from "@/services/ActionService";
+import { useUIStore } from "@/store/uiStore";
+import { useToolbarPreferencesStore } from "@/store/toolbarPreferencesStore";
 import type { NotificationAction } from "@/store/notificationStore";
 import type { ActionId } from "@shared/types/actions";
 
@@ -128,6 +131,35 @@ function toAgentCliCopiesAction(agentId: string): NotificationAction {
   };
 }
 
+/**
+ * A main-process group as `notify()`'s coalesce, which takes callbacks main
+ * can't send. Keys are namespaced so a main group never joins a renderer burst.
+ * The grouped toast opens the Notification Center, where each toast kept its
+ * own row and button.
+ */
+function toGroupCoalesce(group: NonNullable<MainProcessToastPayload["group"]>): CoalesceOptions {
+  return {
+    key: `main-toast:${group.key}`,
+    buildTitle: () => group.title,
+    buildMessage: (count) => pluralize(count, group.singular, group.plural),
+    buildAction: () => ({
+      label: "View all",
+      onClick: () => useUIStore.getState().openNotificationCenter(),
+    }),
+  };
+}
+
+/**
+ * The Notification Center opens from the toolbar bell, which isn't rendered
+ * once unpinned: "View all" would lead nowhere, so a group's toasts stay
+ * separate cards, each with its own button.
+ */
+function canOpenNotificationCenter(): boolean {
+  return (
+    useToolbarPreferencesStore.getState().layout.pinnedButtons["notification-center"] !== false
+  );
+}
+
 export function useMainProcessToastListener(): void {
   useEffect(() => {
     if (!window.electron?.notification?.onShowToast) return;
@@ -211,6 +243,11 @@ export function useMainProcessToastListener(): void {
         ...(payload.urgent !== undefined ? { urgent: payload.urgent } : {}),
         ...(pluginActions ? { actions: pluginActions, urgent: false } : {}),
         ...(payload.replaceKey !== undefined ? { replaceKey: payload.replaceKey } : {}),
+        ...(payload.group !== undefined &&
+        payload.replaceKey === undefined &&
+        canOpenNotificationCenter()
+          ? { coalesce: toGroupCoalesce(payload.group) }
+          : {}),
         // Where it came from and what it is about (#13818): the inbox row's
         // source, its "Silence <Plugin>" and its Go to source.
         ...(payload.context !== undefined ? { context: payload.context } : {}),

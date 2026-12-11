@@ -333,6 +333,16 @@ export interface MainProcessToastPayload {
    */
   replaceKey?: string;
   /**
+   * Joins a burst: two or more toasts with the same `key` inside the coalesce
+   * window show as one live toast titled `title`, reading
+   * `pluralize(count, singular, plural)`, whose button opens the Notification
+   * Center. Each still files its own inbox row with its own action. Plain data
+   * because `notify({ coalesce })` takes callbacks, which can't cross IPC.
+   * Ignored alongside `replaceKey`, which retires the toast a count would join,
+   * and while the toolbar bell that opens the Notification Center is unpinned.
+   */
+  group?: { key: string; title: string; singular: string; plural: string };
+  /**
    * A switch to another host that failed, for the renderer's one host-switch
    * failure presenter: it picks the recovery from the code (Set up…, Update…,
    * Settings…, Retry), so a launch restore reads like every other entry point.

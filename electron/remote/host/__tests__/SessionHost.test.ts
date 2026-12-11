@@ -973,6 +973,43 @@ describe("SessionHost: pushes a Shell would discard by locality (#15901)", () =>
   );
 });
 
+describe("SessionHost: a grouped toast for a Shell on another build (#18441)", () => {
+  const eventFrames = (link: ReturnType<typeof fakeLink>) =>
+    link.posted
+      .filter((m) => m.lane === Lane.EVENTS && m.kind === EventKind.EVENT)
+      .map((m) => m.body as { channel: string; args: unknown[] });
+  const toast = {
+    type: "warning",
+    title: "Multiple Claude installations found",
+    message: "Launches /a/claude. Also found: /b/claude.",
+    agentCliCopies: { agentId: "claude" },
+    group: { key: "agent-cli-copies", title: "Found", singular: "agent", plural: "agents" },
+  };
+  const send = () =>
+    registry
+      .getForProject("p1")[0]!
+      .send({ type: "event", channel: CHANNELS.NOTIFICATION_SHOW_TOAST, args: [toast] });
+
+  it("sends the group to a Shell on the same build", () => {
+    const link = fakeLink();
+    server.attach("s1", link);
+    open(link, "view-1", "p1");
+    send();
+    expect(eventFrames(link).map((f) => f.args[0])).toEqual([toast]);
+  });
+
+  it("leaves the group off for a Shell on another build, which may refuse the field", () => {
+    const link = fakeLink();
+    const mismatch: HandshakeMismatch = { kind: "version", local: "1.2.3", remote: "1.2.4" };
+    server.attach("s1", link, false, "c1", mismatch);
+    open(link, "view-1", "p1");
+    send();
+    const { group: _group, ...ungrouped } = toast;
+    expect(eventFrames(link).map((f) => f.args[0])).toEqual([ungrouped]);
+    expect(toast.group).toBeDefined();
+  });
+});
+
 describe("SessionHost: endpoint changes a dropped link lost (#13917)", () => {
   function resumed(): ReturnType<typeof fakeLink> {
     const link = fakeLink();
