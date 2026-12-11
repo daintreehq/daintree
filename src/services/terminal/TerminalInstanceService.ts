@@ -3704,6 +3704,10 @@ class TerminalInstanceService {
         async (ready) => {
           const beforeWrite = async (snapshot: SerializedTerminalSnapshot) => {
             clearTimeout(deadline);
+            if (this.screenHoldsImage(managed)) {
+              logDebug(`[TerminalInstanceService] ${id}: Redraw kept a screen showing an image`);
+              return false;
+            }
             if (!(await screenReplayStaysOnScreen(snapshot.data, managed.terminal))) {
               logDebug(`[TerminalInstanceService] ${id}: Redraw kept a screen that would scroll`);
               return false;
@@ -3731,6 +3735,26 @@ class TerminalInstanceService {
     } finally {
       clearTimeout(deadline);
     }
+  }
+
+  /**
+   * Whether clearing the pane's screen would take an image with it. The host's
+   * snapshot carries no pixels to put one back, and an image whose last row is
+   * on the screen loses its rows in history too, since erasing that row drops
+   * the whole bitmap. A pane on the alternate screen can't have its main
+   * screen read here, so any stored image counts.
+   */
+  private screenHoldsImage(managed: ManagedTerminal): boolean {
+    const images = managed.imageAddon;
+    if (!images || images.storageUsage <= 0) return false;
+    const buffer = managed.terminal.buffer.active;
+    if (buffer.type === "alternate") return true;
+    for (let y = buffer.baseY; y < buffer.baseY + managed.terminal.rows; y++) {
+      for (let x = 0; x < managed.terminal.cols; x++) {
+        if (images.getImageAtBufferCell(x, y)) return true;
+      }
+    }
+    return false;
   }
 
   /**

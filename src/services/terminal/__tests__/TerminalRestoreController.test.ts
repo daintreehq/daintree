@@ -2819,7 +2819,7 @@ describe("TerminalRestoreController replay fidelity (real xterm)", () => {
       const { terminal, pane } = await garbledPane(
         chunks,
         // A stray scroll region would scroll the replayed rows inside it.
-        "\x1b[2;1HGARBLED\x1b[?1000h\x1b[31m\x1b(0\x1b[2;4r"
+        "\x1b[2;1HGARBLED\x1b[?1000h\x1b[31m\x1b(0\x1b[?7l\x1b]8;;https://stale.example\x1b\\\x1b[2;4r"
       );
       const before = history(terminal);
       expect(before).toContain("pane only 0");
@@ -2843,6 +2843,16 @@ describe("TerminalRestoreController replay fidelity (real xterm)", () => {
       expect(shown(terminal)).toEqual(await uninterruptedShown(chunks));
       expect(terminal.modes.mouseTrackingMode).toBe("none");
       expect(resets).toEqual([]);
+      // Nothing on the repainted screen links to the stale hyperlink.
+      const shownRows = terminal.buffer.normal.baseY;
+      for (let y = shownRows; y < shownRows + terminal.rows; y++) {
+        const line = terminal.buffer.normal.getLine(y)!;
+        for (let x = 0; x < terminal.cols; x++) {
+          // xterm keeps a cell's hyperlink in its extended attributes.
+          const cell = line.getCell(x) as unknown as { extended?: { urlId?: number } };
+          expect(cell.extended?.urlId ?? 0).toBe(0);
+        }
+      }
     });
 
     it("repaints a full-screen app's frame and the history under it", async () => {
@@ -2929,6 +2939,22 @@ describe("TerminalRestoreController replay fidelity (real xterm)", () => {
         await expect(pane.restorer.repaintScreenKeepingHistory("t1")).resolves.toBe("moved");
       }
     );
+
+    it("leaves the alternate-screen exit hook alone on a pane on its main screen", async () => {
+      const chunks = [HISTORY, "prompt$ "];
+      const { terminal, pane } = await garbledPane(chunks, "\x1b[2;1HGARBLED");
+      // As TerminalParserHandler's exit hook, which applies a deferred resize.
+      const exits = vi.fn(() => false);
+      terminal.parser.registerCsiHandler({ prefix: "?", final: "l" }, (params) =>
+        params.some((param) => param === 1049) ? exits() : false
+      );
+
+      getSerializedState.mockResolvedValueOnce(await hostScreen(chunks));
+      await expect(pane.restorer.repaintScreenKeepingHistory("t1")).resolves.toBe("painted");
+      await settle(terminal);
+
+      expect(exits).not.toHaveBeenCalled();
+    });
 
     it("leaves an alternate screen the host has already left", async () => {
       const chunks = [HISTORY, "prompt$ "];

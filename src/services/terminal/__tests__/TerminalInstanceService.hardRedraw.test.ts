@@ -93,6 +93,7 @@ function makeManaged(overrides: Partial<ManagedTerminal> = {}): ManagedTerminal 
     terminal: {
       cols: 80,
       rows: 24,
+      buffer: { active: { type: "normal", baseY: 100 } },
       // Every write the pane accepted has parsed by the time the callback runs.
       write: vi.fn((_data: unknown, callback?: () => void) => callback?.()),
     } as unknown as ManagedTerminal["terminal"],
@@ -223,6 +224,40 @@ describe("TerminalInstanceService hardRedraw (#18452)", () => {
 
     expect(order).toEqual(["renderer"]);
     expect(managed.isInputLocked).toBeFalsy();
+  });
+
+  it.each([
+    ["on the screen", 123, true],
+    ["crossing into history from the screen's top row", 100, true],
+    ["wholly in history", 99, false],
+  ])("keeps the screen when an image is %s", async (_label, imageRow, kept) => {
+    const managed = makeManaged({
+      imageAddon: {
+        storageUsage: 1,
+        getImageAtBufferCell: (x: number, y: number) =>
+          x === 79 && y === imageRow ? ({} as HTMLCanvasElement) : undefined,
+      } as unknown as ManagedTerminal["imageAddon"],
+    });
+    service.instances.set("t1", managed);
+
+    await service.hardRedraw("t1");
+
+    expect(order).toEqual(kept ? ["renderer"] : ["renderer", "restore"]);
+  });
+
+  it("keeps the screen of a pane on the alternate screen that holds any image", async () => {
+    const managed = makeManaged({
+      imageAddon: {
+        storageUsage: 1,
+        getImageAtBufferCell: () => undefined,
+      } as unknown as ManagedTerminal["imageAddon"],
+    });
+    (managed.terminal.buffer.active as { type: string }).type = "alternate";
+    service.instances.set("t1", managed);
+
+    await service.hardRedraw("t1");
+
+    expect(order).toEqual(["renderer"]);
   });
 
   it("gives typing back when the host's screen can't be used", async () => {
