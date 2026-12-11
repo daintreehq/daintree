@@ -1,22 +1,30 @@
 import { computeSearchActivityKey, type SearchActivityKey } from "@/lib/projectSwitcherSearch";
-import { compareProjectsByMode, type OtherProjectsSortMode } from "@/lib/projectSort";
+import type { OtherProjectsSortMode } from "@/lib/projectSort";
 import type { ProjectGroupBandKey } from "@/lib/projectGroupBands";
 import type { ProjectStatusMap } from "@shared/types/ipc/project";
-import { bandRank, compareWithinSection, isSortableBand } from "./ordering";
+import {
+  bandRank,
+  bandsWithCurrentGroup,
+  compareInSortableBand,
+  compareWithinSection,
+  isSortableBand,
+} from "./ordering";
 import type { ProjectBandKey, SearchableProject, SearchableScratch } from "./types";
 
 /**
  * Whether this project's BAND is a guess until main reports stats for it.
  *
- * The active row is banded `current` and a missing one `unavailable` without
- * consulting stats, so neither says anything about hydration — they are excluded
- * from the question, never from the freeze itself.
+ * The active row is banded `current` (or its group), a missing one
+ * `unavailable`, and a sibling in the current group that group (#18437), all
+ * without consulting stats, so none says anything about hydration — they are
+ * excluded from the question, never from the freeze itself.
  *
  * Browse only. Search bands nothing and reads an active row's activity like any
  * other's, so it asks a wider question — see {@link countSearchRowsAwaitingStats}.
  */
 export function isStatsSensitive(project: SearchableProject): boolean {
-  return !project.isActive && !project.isMissing;
+  if (project.isActive || project.isMissing) return false;
+  return !(project.isInCurrentGroup === true && bandsWithCurrentGroup(project));
 }
 
 /**
@@ -87,9 +95,17 @@ export interface FrozenSearchActivity {
   isProvisional: boolean;
 }
 
-/** A row's filing as one comparable value — see {@link FrozenLayout.filing}. */
+/**
+ * A row's filing as one comparable value — see {@link FrozenLayout.filing}.
+ * Membership of the current project's group counts: filing the current project
+ * into another group moves which group comes first, and every member of both
+ * groups has to follow it rather than wait for the next open. Membership, not
+ * availability: a sibling whose folder goes missing mid-session is not refiled.
+ */
 export function filingOf(project: SearchableProject): string {
-  return `${project.groupId ?? ""}|${project.isArchived === true ? 1 : 0}`;
+  return `${project.groupId ?? ""}|${project.isArchived === true ? 1 : 0}|${
+    project.isInCurrentGroup === true ? 1 : 0
+  }`;
 }
 
 /**
@@ -132,7 +148,7 @@ export function resortBand(
       if (projectB) return 1;
       return a.localeCompare(b);
     }
-    return compareProjectsByMode(projectA, projectB, mode);
+    return compareInSortableBand(projectA, projectB, mode);
   });
 
   const order = [...layout.order];
@@ -304,10 +320,15 @@ export function bandTopAfterResort(
   }
   const resorted = resortBand(layout, live, band, sortModesByBand.get(band)!);
   if (!resorted) return selectedId;
-  // Same skip as `open()`'s preselect: a project that went missing while the
+  // Same skips as `open()`'s preselect: a project that went missing while the
   // palette was open keeps its frozen slot, and a reflexive Enter landing on
-  // it opens the relocation dialog rather than switching projects.
-  return resorted.ids.find((id) => live.get(id)?.isMissing === false) ?? resorted.ids[0]!;
+  // it opens the relocation dialog rather than switching projects; the current
+  // project heads its group's band, and Enter on it would switch nowhere.
+  const switchable = (id: string) => {
+    const project = live.get(id);
+    return project !== undefined && !project.isMissing && !project.isActive;
+  };
+  return resorted.ids.find(switchable) ?? resorted.ids[0]!;
 }
 
 /**
@@ -375,9 +396,14 @@ export function foldIntoLayout(
   const filing = new Map(previous.filing);
   for (const project of arrivals) {
     if (sections.has(project.id)) continue;
-    order.push(project.id);
     sections.set(project.id, project.section);
     filing.set(project.id, filingOf(project));
+    // The current project heads its group's band (#18437). Arriving late — the
+    // list refreshed after the palette opened — it still has to, or its
+    // siblings sit above it for the rest of the session.
+    order = project.isActive
+      ? insertIntoBand(order, sections, live, project, sortModeFor)
+      : [...order, project.id];
   }
   for (const project of refiled) {
     if (filing.get(project.id) === filingOf(project)) continue;

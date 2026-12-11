@@ -15,6 +15,7 @@ import { notify } from "@/lib/notify";
 import { useCopyWithFeedback } from "@/hooks/useCopyWithFeedback";
 import { classifyAssistantActivity } from "@/lib/projectAssistantActivity";
 import { formatErrorMessage } from "@shared/utils/errorMessage";
+import { groupBandKey } from "@/lib/projectGroupBands";
 import type { Project } from "@shared/types";
 import {
   buildBandRanks,
@@ -24,6 +25,7 @@ import {
   buildSearchableProjects,
   isBandCollapsed,
   makeSortModeFor,
+  resolveCurrentGroupId,
   sortBrowseOrder,
   toProjectRow,
   toSearchableProject,
@@ -80,12 +82,34 @@ export interface UseProjectSwitcherPaletteOptions {
   liveStatsWhileClosed?: boolean;
 }
 
-/** Where the highlight sits with no row chosen: the top match, or in browse the first row elsewhere. */
+/**
+ * Where browse puts the highlight with nothing chosen: the project opened most
+ * recently other than the current one, so the shortcut followed by Enter goes
+ * back to where you just were (#18437). Never onto an Unavailable row
+ * (selecting one opens the relocation dialog — the right response to a click,
+ * the wrong one to a reflexive Enter). With no history to go on, the first row
+ * elsewhere; ties go to the row drawn first. -1 when nothing qualifies.
+ */
+function browsePreselectIndex(
+  rows: readonly (
+    | Pick<SearchableProject, "isActive" | "isMissing" | "lastOpened">
+    | ProjectSwitcherRow
+  )[]
+): number {
+  const isElsewhere = (row: (typeof rows)[number]) =>
+    !row.isActive && !("isMissing" in row && row.isMissing);
+  let best = -1;
+  rows.forEach((row, index) => {
+    if (!isElsewhere(row) || row.lastOpened <= 0) return;
+    if (best === -1 || row.lastOpened > rows[best]!.lastOpened) best = index;
+  });
+  return best >= 0 ? best : rows.findIndex(isElsewhere);
+}
+
+/** Where the highlight sits with no row chosen: the top match, or in browse where opening lands. */
 function defaultRowIndex(results: readonly ProjectSwitcherRow[], ranked: boolean): number {
   if (ranked) return 0;
-  const index = results.findIndex(
-    (row) => !row.isActive && !(row.kind === "project" && row.isMissing)
-  );
+  const index = browsePreselectIndex(results);
   return index >= 0 ? index : 0;
 }
 
@@ -127,7 +151,9 @@ export function useProjectSwitcherPalette({
   const reopenProject = useProjectStore((state) => state.reopenProject);
   const addProjectFn = useProjectStore((state) => state.addProject);
   const openRelocation = useProjectRelocationStore((state) => state.open);
-  const { copy: copyToClipboard } = useCopyWithFeedback({ announcement: false });
+  const { copy: copyToClipboard } = useCopyWithFeedback({
+    announcement: false,
+  });
   const { projectStats, presenceByProjectId } = useProjectSwitcherHydration({
     isOpen,
     liveStatsWhileClosed,
@@ -145,7 +171,26 @@ export function useProjectSwitcherPalette({
     () => new Map(projectGroups.map((group) => [group.id, group])),
     [projectGroups]
   );
-  const bandRanks = useMemo(() => buildBandRanks(projectGroups), [projectGroups]);
+  const currentGroupId = useMemo(
+    () => resolveCurrentGroupId(projects, currentProject?.id, groupsById),
+    [projects, currentProject?.id, groupsById]
+  );
+  // A group that becomes current while the switcher is open — the current
+  // project refiled into it, or the group list arriving after the open —
+  // unfolds the same way `open()` unfolds it. Keyed on the group, not the fold
+  // map, so folding it again mid-session sticks.
+  useEffect(() => {
+    if (!isOpen || currentGroupId === undefined) return;
+    const key = groupBandKey(currentGroupId);
+    const preferences = usePreferencesStore.getState();
+    if (preferences.projectSwitcherCollapsedBands[key] === true) {
+      preferences.setProjectSwitcherBandCollapsed(key, false);
+    }
+  }, [isOpen, currentGroupId]);
+  const bandRanks = useMemo(
+    () => buildBandRanks(projectGroups, currentGroupId),
+    [projectGroups, currentGroupId]
+  );
 
   // What every row is built against, minus the clock: `buildSearchableProjects`
   // takes its own `now` per build.
@@ -155,13 +200,17 @@ export function useProjectSwitcherPalette({
       displayPathById,
       presenceByProjectId,
       groupsById,
+      currentGroupId,
     }),
-    [currentProject?.id, displayPathById, presenceByProjectId, groupsById]
+    [currentProject?.id, displayPathById, presenceByProjectId, groupsById, currentGroupId]
   );
 
   const searchableProjects = useMemo<SearchableProject[]>(
     () =>
-      buildSearchableProjects(projects, projectStats, { ...rowContext, frecencyNow: Date.now() }),
+      buildSearchableProjects(projects, projectStats, {
+        ...rowContext,
+        frecencyNow: Date.now(),
+      }),
     [projects, projectStats, rowContext]
   );
 
@@ -358,13 +407,30 @@ export function useProjectSwitcherPalette({
       }
       setQuery(initialQuery);
       setSeededQuery(initialQuery);
+      // The current project's group opens unfolded (#18437): a fold saved
+      // while working elsewhere would hide the current row and every sibling's
+      // ask. Undone in the preference itself rather than overridden in the
+      // view, so folding it again mid-session — and the band menu a folded
+      // header gives the keyboard — still work.
+      const currentGroupKey =
+        currentGroupId === undefined ? undefined : groupBandKey(currentGroupId);
+      const openBands =
+        currentGroupKey !== undefined && collapsedBands[currentGroupKey] === true
+          ? { ...collapsedBands, [currentGroupKey]: false }
+          : collapsedBands;
+      if (openBands !== collapsedBands) {
+        usePreferencesStore.getState().setProjectSwitcherBandCollapsed(currentGroupKey!, false);
+      }
       // A closed palette renders against held stats, so the freeze is cut from
       // the store's current map rather than this render's rows.
       const stats = useProjectStatsStore.getState().stats;
       const liveProjects =
         stats === projectStats
           ? searchableProjects
-          : buildSearchableProjects(projects, stats, { ...rowContext, frecencyNow: Date.now() });
+          : buildSearchableProjects(projects, stats, {
+              ...rowContext,
+              frecencyNow: Date.now(),
+            });
       const liveOrder =
         liveProjects === searchableProjects
           ? liveBrowseOrder
@@ -377,15 +443,13 @@ export function useProjectSwitcherPalette({
       // not `browseOrdered`, which is still holding the previous session's
       // frozen shape at this point.
       freeze({ liveOrder, liveProjects, liveScratches, stats });
-      // Preselect the first ENABLED row that isn't the project we're already
-      // in, so open-then-Enter is a one-two return that never defaults onto an
-      // Unavailable row (selecting one opens the relocation dialog — the right
-      // response to a click, the wrong one to a reflexive Enter). Both modes
-      // render the same section-ordered browse list now, so this is the browse
-      // order regardless of which surface is opening. From a scratch there is
-      // no active row, so it lands on row 1 rather than skipping past it
-      // (#11085); an all-missing list still preselects something rather than
-      // nothing.
+      // Preselect the most recently opened project that isn't the one we're
+      // already in, so open-then-Enter is a one-two return (#18437) — see
+      // `browsePreselectIndex`. Both modes render the same section-ordered
+      // browse list, so this is the same pick regardless of which surface is
+      // opening. From a scratch there is no active row, so every project is a
+      // candidate (#11085); an all-missing list still preselects something
+      // rather than nothing.
       //
       // Folded bands are not candidates: their rows are absent from `results`,
       // so preselecting one would leave the highlight addressing a row nobody
@@ -399,10 +463,11 @@ export function useProjectSwitcherPalette({
         return;
       }
       const selectable = liveOrder.filter(
-        (project) => !isBandCollapsed(collapsedBands, project.section)
+        (project) => !isBandCollapsed(openBands, project.section)
       );
+      const preselect = browsePreselectIndex(selectable);
       const initial =
-        selectable.find((project) => !project.isActive && !project.isMissing) ??
+        (preselect >= 0 ? selectable[preselect] : undefined) ??
         selectable.find((project) => !project.isActive) ??
         selectable[0];
       setSelectedRowId(initial?.id ?? null);
@@ -420,6 +485,7 @@ export function useProjectSwitcherPalette({
       currentScratch?.id,
       freeze,
       collapsedBands,
+      currentGroupId,
     ]
   );
 

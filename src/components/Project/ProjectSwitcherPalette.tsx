@@ -452,7 +452,12 @@ function ProjectCommandBar({
 type CursorStop =
   | { key: string; kind: "row"; row: ProjectSwitcherRow; section: string }
   | { key: string; kind: "band"; bandKey: string; section: string }
-  | { key: string; kind: "scratch"; scratch: SearchableScratch; section: string }
+  | {
+      key: string;
+      kind: "scratch";
+      scratch: SearchableScratch;
+      section: string;
+    }
   | { key: string; kind: "scratch-create"; section: string }
   | { key: string; kind: "host"; option: OtherHostOption; section: string }
   | { key: string; kind: "hidden-group"; group: ProjectGroup; section: string };
@@ -840,10 +845,11 @@ function ProjectPaletteInner({
         : hookIndex;
   const cursor: CursorStop | undefined = cursorIndex >= 0 ? stops[cursorIndex] : undefined;
 
-  // Opening lands on the first workspace that isn't where you are — the hook
-  // picks among projects, so when a lifted scratch comes before its pick (a
-  // waiting scratch above everything else), the cursor starts there instead.
-  // Once per open, and only in browse.
+  // Opening lands on the project the hook picked — the one opened most
+  // recently other than where you are (#18437) — even when a lifted scratch is
+  // drawn above it. Only when the hook has no such project does the cursor
+  // start on the first workspace elsewhere, a scratch or another host's
+  // project. Once per open, and only in browse.
   const [initialPicked, setInitialPicked] = useState(false);
   const firstElsewhere = stops.findIndex((stop) =>
     stop.kind === "row"
@@ -856,6 +862,11 @@ function ProjectPaletteInner({
   );
   const elsewhereStop = firstElsewhere >= 0 ? stops[firstElsewhere] : undefined;
   const hookOwnsElsewhere = elsewhereStop?.kind === "row" && results.includes(elsewhereStop.row);
+  const hookPicksElsewhere =
+    hookIndex >= 0 &&
+    hookRow !== undefined &&
+    !hookRow.isActive &&
+    !(hookRow.kind === "project" && hookRow.isMissing);
   const initialKey =
     !initialPicked &&
     claim === null &&
@@ -863,6 +874,7 @@ function ProjectPaletteInner({
     !isRankedSearch &&
     elsewhereStop !== undefined &&
     !hookOwnsElsewhere &&
+    !hookPicksElsewhere &&
     (hookIndex < 0 || firstElsewhere < hookIndex)
       ? elsewhereStop.key
       : null;
@@ -1046,7 +1058,11 @@ function ProjectPaletteInner({
         prev?.fallback === fallback ? { query: prev.query, key: prev.key, auto: prev.auto } : prev
       )
     );
-    setClaim({ query, key: `${FIRST_OF_PREFIX}${groupBandKey(groupId)}`, fallback });
+    setClaim({
+      query,
+      key: `${FIRST_OF_PREFIX}${groupBandKey(groupId)}`,
+      fallback,
+    });
   };
 
   const activeHostOption = cursor?.kind === "host" ? cursor.option : undefined;
@@ -1303,7 +1319,10 @@ function ProjectPaletteInner({
     () =>
       remoteNamesKey === ""
         ? null
-        : { hostName: currentHostName, names: new Set(remoteNamesKey.split("\n")) },
+        : {
+            hostName: currentHostName,
+            names: new Set(remoteNamesKey.split("\n")),
+          },
     [remoteNamesKey, currentHostName]
   );
   const hostProjectCount = hostOptions.filter(
@@ -1518,7 +1537,10 @@ function ProjectPaletteInner({
               }
               onHoverScratch={(scratchId) => setClaim({ query, key: `scratch:${scratchId}` })}
               onHoverBand={() =>
-                setClaim({ query, key: `band:${PROJECT_SWITCHER_SCRATCH_BAND_KEY}` })
+                setClaim({
+                  query,
+                  key: `band:${PROJECT_SWITCHER_SCRATCH_BAND_KEY}`,
+                })
               }
             />
           </>
@@ -1592,7 +1614,10 @@ function ProjectPaletteInner({
           inBrowse={!isRankedSearch && query === "" && stops.length > 1}
           hintOverride={
             cursor?.kind === "band"
-              ? { keys: "Enter", label: isFoldedBand(cursor.bandKey) ? "to expand" : "to collapse" }
+              ? {
+                  keys: "Enter",
+                  label: isFoldedBand(cursor.bandKey) ? "to expand" : "to collapse",
+                }
               : cursor?.kind === "scratch-create"
                 ? { keys: "Enter", label: "to create" }
                 : cursor?.kind === "hidden-group"
