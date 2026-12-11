@@ -4,8 +4,8 @@
  * A view registers for host events before its document loads, and the App
  * chunk that mounts the listener is imported after `did-finish-load`, so a
  * live WebContents that accepts a send is no proof anyone heard it. A document
- * is ready from its `app:first-interactive` until the next document on the
- * same view sends `app:boot` (a reload keeps the WebContents id).
+ * is ready from its `app:first-interactive` until the view navigates to a new
+ * document, boots one, or its renderer dies (a reload keeps the WebContents id).
  */
 const readyWebContents = new Set<number>();
 const readyListeners = new Set<(webContentsId: number) => void>();

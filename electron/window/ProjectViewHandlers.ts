@@ -369,6 +369,12 @@ export function setupViewHandlers(
     }
   };
 
+  // A new document (a reload included) has no toast listener until its own
+  // first-interactive, even when its entry script never gets to `app:boot`.
+  const handleDidStartNavigation = (details: { isMainFrame: boolean; isSameDocument: boolean }) => {
+    if (details.isMainFrame && !details.isSameDocument) noteRendererBooting(wc.id);
+  };
+
   const handleUnresponsive = () => {
     noteRendererUnresponsive(wc.id, host.webContentsToProject.get(wc.id));
   };
@@ -381,6 +387,7 @@ export function setupViewHandlers(
   wc.on("will-attach-webview", handleWillAttachWebview);
   wc.on("before-input-event", handleBeforeInputEvent);
   wc.on("did-finish-load", handleDidFinishLoad);
+  wc.on("did-start-navigation", handleDidStartNavigation);
   wc.on("render-process-gone", handleRenderProcessGone);
   wc.on("unresponsive", handleUnresponsive);
   wc.on("responsive", handleResponsive);
@@ -396,10 +403,13 @@ export function setupViewHandlers(
     wc.removeListener("will-attach-webview", handleWillAttachWebview);
     wc.removeListener("before-input-event", handleBeforeInputEvent);
     wc.removeListener("did-finish-load", handleDidFinishLoad);
+    wc.removeListener("did-start-navigation", handleDidStartNavigation);
     wc.removeListener("render-process-gone", handleRenderProcessGone);
     wc.removeListener("unresponsive", handleUnresponsive);
     wc.removeListener("responsive", handleResponsive);
     detachRendererConsoleCapture(wc);
+    // The view is going away; its id must not stay marked ready.
+    noteRendererBooting(wc.id);
     cleaned = true;
   };
 
