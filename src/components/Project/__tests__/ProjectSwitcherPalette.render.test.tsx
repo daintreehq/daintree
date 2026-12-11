@@ -2,7 +2,7 @@
  * @vitest-environment jsdom
  */
 import { describe, it, expect, vi, beforeAll, afterAll, afterEach, beforeEach } from "vitest";
-import { render, screen, within, fireEvent, act, cleanup } from "@testing-library/react";
+import { render, screen, within, fireEvent, act, cleanup, waitFor } from "@testing-library/react";
 
 const originalScrollIntoView = Element.prototype.scrollIntoView;
 beforeAll(() => {
@@ -2636,5 +2636,82 @@ describe("ProjectSwitcherPalette open-in-another-window marker (#12597)", () => 
     ).toBeTruthy();
     expect(screen.queryByRole("option", { name: /[A-Za-z]Open in another window/ })).toBeNull();
     expect(screen.queryByRole("option", { name: /[A-Za-z]Notifications muted/ })).toBeNull();
+  });
+});
+
+describe("ProjectSwitcherPalette with the current project in a group (#18437)", () => {
+  const rows = [
+    makeProject({
+      id: "here",
+      name: "Here Project",
+      section: "group:site",
+      groupId: "site",
+      isActive: true,
+      isInCurrentGroup: true,
+    }),
+    makeProject({
+      id: "sib",
+      name: "Sibling Project",
+      section: "group:site",
+      groupId: "site",
+      isInCurrentGroup: true,
+      completedAgentCount: 2,
+      unacknowledgedCompletedAgentCount: 2,
+    }),
+    makeProject({ id: "prev", name: "Previous Project", section: "other", lastOpened: 800 }),
+  ];
+  const bands = [
+    {
+      key: "group:site" as const,
+      label: "SITE",
+      itemCount: 2,
+      collapsed: false,
+      isCurrentGroup: true,
+    },
+    { key: "other" as const, label: "Other projects", itemCount: 1, collapsed: false },
+  ];
+  const waitingScratch: SearchableScratch = {
+    id: "s-wait",
+    name: "Waiting Scratch",
+    path: "/userData/scratch/s-wait",
+    createdAt: 0,
+    lastOpened: 900,
+    isActive: false,
+    activeAgentCount: 0,
+    waitingAgentCount: 1,
+    blockedAgentCount: 0,
+    completedAgentCount: 0,
+    unacknowledgedCompletedAgentCount: 0,
+    snoozedAgentCount: 0,
+    processCount: 0,
+  };
+
+  it("draws a scratch-only Needs attention band below the current group, and opens on the hook's pick", async () => {
+    render(
+      <ProjectSwitcherPalette
+        {...modalProps}
+        results={rows}
+        browseBands={bands}
+        scratchResults={[waitingScratch]}
+        selectedIndex={2}
+      />
+    );
+
+    const options = screen.getAllByRole("option").map((option) => option.textContent ?? "");
+    const at = (text: string) => options.findIndex((option) => option.includes(text));
+    expect(at("Here Project")).toBeLessThan(at("Sibling Project"));
+    expect(at("Sibling Project")).toBeLessThan(at("Waiting Scratch"));
+    expect(at("Waiting Scratch")).toBeLessThan(at("Previous Project"));
+    expect(options[at("Sibling Project")]).toContain("2 agents unread");
+
+    const here = document.getElementById("project-option-here")!;
+    expect(here.getAttribute("aria-current")).not.toBeNull();
+
+    // A waiting scratch drawn above the previous project does not take Enter
+    // from it: the hook's pick is the project opened last.
+    const input = screen.getByTestId("palette-input");
+    await waitFor(() => {
+      expect(input.getAttribute("aria-activedescendant")).toBe("project-option-prev");
+    });
   });
 });

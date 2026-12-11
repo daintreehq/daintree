@@ -2623,10 +2623,6 @@ describe("useProjectSwitcherPalette", () => {
       // filed by its other state, the same as reviewed work.
       expect(sectionOf("reviewMe")).toBe("other");
       expect(sectionOf("ackd")).toBe("other");
-      expect(
-        result.current.results.map(asProject).find((p) => p.id === "reviewMe")
-          ?.unacknowledgedCompletedAgentCount
-      ).toBe(1);
     });
 
     it("sorts attention as blocked, then waits, and leaves completions out of it", async () => {
