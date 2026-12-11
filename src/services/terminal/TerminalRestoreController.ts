@@ -150,40 +150,45 @@ const SCREEN_RESET_KEEPING_HISTORY =
   "\x1b(B\x1b)B\x1b*B\x1b+B\x0f\x1b[=0;1u\x1b]8;;\x1b\\" +
   "\x1b[?9l\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1005l\x1b[?1006l\x1b[?1015l\x1b[?1016l";
 
-// Only on the alternate screen: on the main one it would still run the
-// alternate-screen exit hook, which applies a deferred resize.
-const LEAVE_ALT_SCREEN = "\x1b[?1049l";
-
 /**
- * Leaves the pane's history and clears its screen for a repaint (#18452).
- * Row by row: ED 2 disposes the marker an image keeps on its last row, and
- * with it the whole bitmap, the rows in history included; EL leaves markers
- * alone. Neither scrolls, since Daintree never sets `scrollOnEraseInDisplay`.
+ * Leaves the pane's history and clears its active screen for a repaint
+ * (#18452). Row by row: ED 2 disposes the marker an image keeps on its last
+ * row, and with it the whole bitmap, the rows in history included; EL leaves
+ * markers alone. Neither scrolls, since Daintree never sets
+ * `scrollOnEraseInDisplay`.
  */
 function screenClearKeepingHistory(terminal: ManagedTerminal["terminal"]): string {
-  let clear = terminal.buffer.active.type === "alternate" ? LEAVE_ALT_SCREEN : "";
-  clear += SCREEN_RESET_KEEPING_HISTORY;
+  let clear = SCREEN_RESET_KEEPING_HISTORY;
   for (let row = 1; row <= terminal.rows; row++) clear += `\x1b[${row};1H\x1b[2K`;
   return clear + "\x1b[H";
 }
 
+// How SerializeAddon leads into the alternate screen's rows.
+const SERIALIZED_ALT_SCREEN_ENTRY = "\x1b[?1049h\x1b[H";
+
 /**
  * Whether a host screen can be painted over the pane's as it stands (#18452):
- * captured at the pane's grid, and with no resize parked for the alternate
- * screen's exit hook, which leaving it would apply, and whose reflow can push
- * history out.
+ * captured at the pane's grid, and, for a pane on the alternate screen, on
+ * the alternate screen too. Such a pane takes only the host's alternate frame
+ * and never leaves it: leaving would reset the main screen's state the
+ * snapshot can't put back (its margins among it), and run the exit hook,
+ * which applies a resize parked for the app's exit.
  */
 function screenFitsPane(managed: ManagedTerminal, snapshot: SerializedTerminalSnapshot): boolean {
   const { terminal } = managed;
   if (snapshot.cols !== terminal.cols || snapshot.rows !== terminal.rows) return false;
   return (
     terminal.buffer.active.type !== "alternate" ||
-    (managed.latestCols === terminal.cols && managed.latestRows === terminal.rows)
+    snapshot.data.includes(SERIALIZED_ALT_SCREEN_ENTRY)
   );
 }
 
-// How SerializeAddon leads into the alternate screen's rows.
-const SERIALIZED_ALT_SCREEN_ENTRY = "\x1b[?1049h\x1b[H";
+/** What a repaint writes of a host screen: only the alternate frame, for a pane already on it. */
+function screenToPaint(terminal: ManagedTerminal["terminal"], data: string): string {
+  if (terminal.buffer.active.type !== "alternate") return data;
+  const entry = data.indexOf(SERIALIZED_ALT_SCREEN_ENTRY);
+  return entry < 0 ? data : data.slice(entry + SERIALIZED_ALT_SCREEN_ENTRY.length);
+}
 
 type ScreenRead = "full" | "screen" | "screen-keeping-history";
 
@@ -519,7 +524,7 @@ export class TerminalRestoreController {
         PARSER_GROUND +
         (keepHistory ? screenClearKeepingHistory(managed.terminal) : "") +
         leadingInputModes(serializedState) +
-        serializedState +
+        (keepHistory ? screenToPaint(managed.terminal, serializedState) : serializedState) +
         this.restoreTail(continuation);
       managed.parserTail?.feed(payload);
       managed.terminal.write(payload, () => {

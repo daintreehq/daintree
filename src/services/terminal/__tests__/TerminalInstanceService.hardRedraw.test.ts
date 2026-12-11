@@ -376,7 +376,8 @@ describe("TerminalInstanceService hardRedraw (#18452)", () => {
   it("takes only the echo of the grid it sent, and re-asserts a return it never saw", async () => {
     service.instances.set("t1", makeManaged({ isAltBuffer: true }));
     const invalidate = vi.spyOn(service.resizeController, "invalidatePtyGrid");
-    const fit = vi.spyOn(service.resizeController, "fit").mockReturnValue(null);
+    const fit = vi.spyOn(service.resizeController, "fit");
+    const pass = vi.spyOn(service, "runResizePass").mockImplementation(() => {});
     // The host answers every request with an earlier grid, as a stale echo would.
     resize.mockImplementation((id: string, cols: number, rows: number) => {
       order.push(`pty ${cols}x${rows}`);
@@ -397,8 +398,11 @@ describe("TerminalInstanceService hardRedraw (#18452)", () => {
     // The grow never echoed, so the return goes straight out.
     expect(order).toEqual(["renderer", "restore", "pty 80x25", "pty 80x24"]);
     expect(invalidate).toHaveBeenCalledWith("t1");
-    // Its box hasn't changed, so only a fit re-asserts the grid.
-    expect(fit).toHaveBeenCalledWith("t1");
+    // Re-asserted by the ordinary pass, which an immediate fit would skip
+    // past the debounce for a box the person may be about to change back.
+    expect(service.instances.get("t1")?.reassertPtyGrid).toBe(true);
+    expect(pass).toHaveBeenCalledWith(["t1"]);
+    expect(fit).not.toHaveBeenCalled();
   });
 
   it.each([

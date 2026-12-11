@@ -3845,19 +3845,14 @@ class TerminalInstanceService {
     } finally {
       // An unconfirmed return leaves the PTY's grid unknown, so the next fit
       // asserts it rather than trusting the one last sent.
-      if (!returned) this.resizeController.invalidatePtyGrid(id);
+      if (!returned) {
+        this.resizeController.invalidatePtyGrid(id);
+        // The PTY may still be a row off: the next measurement sends its grid
+        // even when the pane's own grid already fits.
+        managed.reassertPtyGrid = true;
+      }
       if (this.resizeController.releaseGeometry(id) && this.instances.get(id) === managed) {
-        if (returned) {
-          this.measureAfterHold(managed, id);
-        } else {
-          // The PTY may still be a row off, and the box hasn't changed, so the
-          // ordinary pass would dedup it: assert the grid now.
-          try {
-            this.resizeController.fit(id);
-          } catch (error) {
-            logWarn(`[TerminalInstanceService] ${id}: fit after redraw nudge failed`, { error });
-          }
-        }
+        this.measureAfterHold(managed, id);
       }
     }
   }

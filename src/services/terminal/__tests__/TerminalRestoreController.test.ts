@@ -2974,60 +2974,60 @@ describe("TerminalRestoreController replay fidelity (real xterm)", () => {
       expect(shown(terminal)).toEqual(await uninterruptedShown(chunks));
     });
 
-    it.each([
-      ["narrower", { latestCols: 30 }],
-      ["shorter", { latestRows: 4 }],
-    ])(
-      "leaves a full-screen app's pane alone while a %s resize is parked for its exit",
-      async (_label, parked) => {
-        const chunks = [HISTORY, "\x1b[?1049h\x1b[H\x1b[2Jtop bar"];
-        const { terminal, pane } = await garbledPane(chunks, "\x1b[3;1HGARBLED");
-        // Leaving the alternate screen would apply it and reflow the history.
-        Object.assign(pane.managed, parked);
-        const before = { history: history(terminal), shown: shown(terminal) };
+    it("repaints a full-screen app's frame without leaving it, a parked resize included", async () => {
+      // A scroll region on the main screen: leaving the alternate screen would
+      // reset it, and the snapshot only carries the active screen's.
+      const chunks = [HISTORY, "\x1b[2;6r", "\x1b[?1049h\x1b[H\x1b[2Jtop bar"];
+      const { terminal, pane } = await garbledPane(chunks, "\x1b[3;1HGARBLED");
+      // The exit hook would apply this and reflow the history.
+      pane.managed.latestCols = terminal.cols - 10;
+      const cols = terminal.cols;
+      const before = history(terminal);
 
-        getSerializedState.mockResolvedValueOnce(await hostScreen(chunks));
-        await expect(pane.restorer.repaintScreenKeepingHistory("t1")).resolves.toBe("declined");
-        await settle(terminal);
+      getSerializedState.mockResolvedValueOnce(await hostScreen(chunks));
+      await expect(pane.restorer.repaintScreenKeepingHistory("t1")).resolves.toBe("painted");
+      await settle(terminal);
 
-        expect({ history: history(terminal), shown: shown(terminal) }).toEqual(before);
-      }
-    );
+      expect(shown(terminal)).toEqual(await uninterruptedShown(chunks));
+      expect(terminal.cols).toBe(cols);
+      expect(history(terminal)).toEqual(before);
+      // Once the app leaves, the main screen still scrolls inside its region.
+      const after = "\x1b[?1049l\x1b[6;1H" + "line\r\n".repeat(8);
+      terminal.write(after);
+      await settle(terminal);
+      expect(history(terminal)).toEqual(before);
+    });
 
-    it.each([
-      ["narrower", { latestCols: 30 }],
-      ["shorter", { latestRows: 4 }],
-    ])("checks for a %s parked resize again as the write goes out", async (_label, parked) => {
+    it("checks the grid again as the write goes out", async () => {
       const chunks = [HISTORY, "\x1b[?1049h\x1b[H\x1b[2Jtop bar"];
       const { terminal, pane } = await garbledPane(chunks, "\x1b[3;1HGARBLED");
-      const before = { history: history(terminal), shown: shown(terminal) };
 
       getSerializedState.mockResolvedValueOnce(await hostScreen(chunks));
       await expect(
         pane.restorer.repaintScreenKeepingHistory("t1", {
           // The pane is resized while the caller looks the snapshot over.
           beforeWrite: async () => {
-            Object.assign(pane.managed, parked);
+            terminal.resize(terminal.cols - 10, terminal.rows);
             return true;
           },
         })
       ).resolves.toBe("declined");
       await settle(terminal);
 
-      expect({ history: history(terminal), shown: shown(terminal) }).toEqual(before);
+      expect(shown(terminal).lines.join("\n")).toContain("GARBLED");
     });
 
-    it("leaves an alternate screen the host has already left", async () => {
+    it("keeps an alternate screen the host has already left", async () => {
       const chunks = [HISTORY, "prompt$ "];
       const { terminal, pane } = await garbledPane(chunks, "\x1b[?1049hstuck");
-      const before = history(terminal);
+      const before = { history: history(terminal), shown: shown(terminal) };
 
       getSerializedState.mockResolvedValueOnce(await hostScreen(chunks));
-      await pane.restorer.repaintScreenKeepingHistory("t1");
+      // Leaving it would reset the main screen's state and run the exit hook.
+      await expect(pane.restorer.repaintScreenKeepingHistory("t1")).resolves.toBe("declined");
       await settle(terminal);
 
-      expect(history(terminal)).toEqual(before);
-      expect(shown(terminal)).toEqual(await uninterruptedShown(chunks));
+      expect({ history: history(terminal), shown: shown(terminal) }).toEqual(before);
     });
 
     it("lands output that arrived during the read once, after the screen", async () => {
