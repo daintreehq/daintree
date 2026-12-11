@@ -3692,8 +3692,30 @@ class TerminalInstanceService {
    * exit marker that lands meanwhile after the repaint, not under it. The
    * pane's history stays as it is: the host's may be shorter (a trimmed
    * mirror, a respawned session) and is never a safe stand-in for it.
+   *
+   * Under a geometry hold throughout: the restore window parks a resize rather
+   * than applying it, defers output the PTY then writes for the new grid, and
+   * a replay leaving the alternate screen would apply a resize parked for its
+   * exit, so a resize inside the window could reflow the pane's history. Held,
+   * the pane closes on the grid it opened with and is measured afresh after.
    */
   private async rebuildFromHost(id: string, managed: ManagedTerminal): Promise<boolean> {
+    this.resizeController.holdGeometry(id);
+    try {
+      return await this.rebuildFromHostHeld(id, managed);
+    } finally {
+      if (this.resizeController.releaseGeometry(id) && this.instances.get(id) === managed) {
+        // A box that changed while held was refused; measure it now.
+        try {
+          this.resizeController.fit(id);
+        } catch (error) {
+          logWarn(`[TerminalInstanceService] ${id}: fit after redraw rebuild failed`, { error });
+        }
+      }
+    }
+  }
+
+  private async rebuildFromHostHeld(id: string, managed: ManagedTerminal): Promise<boolean> {
     const controller = new AbortController();
     // Bounds the host's answer only: once a snapshot is in hand, the repaint
     // runs to the end.

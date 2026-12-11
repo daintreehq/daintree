@@ -112,6 +112,8 @@ describe("TerminalInstanceService hardRedraw (#18452)", () => {
   let repaint: ReturnType<typeof vi.fn<RepaintScreen>>;
   // The pane's input lock as each repaint was written.
   let lockedAtReset: Array<boolean | undefined>;
+  // Whether the pane's grid was held as each read began.
+  let heldAtRepaint: boolean[];
 
   beforeEach(async () => {
     vi.resetModules();
@@ -133,6 +135,7 @@ describe("TerminalInstanceService hardRedraw (#18452)", () => {
 
     order = [];
     lockedAtReset = [];
+    heldAtRepaint = [];
     resetRenderer = vi.fn(() => {
       order.push("renderer");
       return true;
@@ -140,6 +143,7 @@ describe("TerminalInstanceService hardRedraw (#18452)", () => {
     service.resetRenderer = resetRenderer as unknown as HardRedrawService["resetRenderer"];
     // Resolves as the real repaint does: false when beforeWrite declines.
     repaint = vi.fn<RepaintScreen>(async (id, options) => {
+      heldAtRepaint.push(service.resizeController.isResizeLocked(id));
       const snapshot = { data: "screen", cols: 80, rows: 24 };
       if (options.beforeWrite && !(await options.beforeWrite(snapshot))) return "declined";
       lockedAtReset.push(service.instances.get(id)?.isInputLocked);
@@ -176,6 +180,32 @@ describe("TerminalInstanceService hardRedraw (#18452)", () => {
     expect(managed.isInputLocked).toBe(false);
     // The main screen is an inline app's, which a resize would duplicate.
     expect(resize).not.toHaveBeenCalled();
+  });
+
+  it("holds the pane's grid while it repaints, and measures it afresh after", async () => {
+    service.instances.set("t1", makeManaged());
+    const fit = vi.spyOn(service.resizeController, "fit").mockImplementation(() => {
+      order.push(`fit held=${service.resizeController.isResizeLocked("t1")}`);
+      return null;
+    });
+
+    await service.hardRedraw("t1");
+
+    // A resize inside the restore window would be parked, or applied by the
+    // replay's exit from the alternate screen, and could reflow history.
+    expect(heldAtRepaint).toEqual([true]);
+    expect(order).toEqual(["renderer", "restore", "fit held=false"]);
+    expect(fit).toHaveBeenCalledWith("t1");
+    expect(service.resizeController.isResizeLocked("t1")).toBe(false);
+  });
+
+  it("gives the grid back when the repaint throws", async () => {
+    service.instances.set("t1", makeManaged());
+    repaint.mockRejectedValue(new Error("host gone"));
+
+    await service.hardRedraw("t1");
+
+    expect(service.resizeController.isResizeLocked("t1")).toBe(false);
   });
 
   it("leaves the pane's history and any refill it owes as they are", async () => {
