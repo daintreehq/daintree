@@ -262,6 +262,9 @@ function daintreeFromDialect(
       expect(launch.env[envVar], `${envVar} not in the PTY env`).toBeTruthy();
       return { url: entry!.url, bearer: launch.env[envVar], file: null };
     }
+    case "pi-mcp-extension":
+      // A plugin-only format: no built-in agent this spec launches declares it.
+      throw new Error(`${agent.id} declares pi-mcp-extension, which this spec does not read`);
   }
 }
 

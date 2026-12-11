@@ -362,14 +362,49 @@ describe("renderLaunchMcp: pi-mcp-extension", () => {
     vi.stubEnv("DAINTREE_PLUGIN_MCP_TOKEN_2", "");
 
     const registered: string[] = [];
+    const sessionStart: Array<(event: unknown, ctx: unknown) => void> = [];
     const factory = await loadFactory(rendered.file!);
     await factory({
       registerMcpServer: (name: string) => {
         if (name === "daintree") throw new Error(`MCP server "${name}" is already registered`);
         registered.push(name);
       },
+      on: (event: string, handler: (event: unknown, ctx: unknown) => void) => {
+        if (event === "session_start") sessionStart.push(handler);
+      },
     });
 
     expect(registered).toEqual([LEDGER.key]);
+    const notify = vi.fn();
+    const ctx = { hasUI: true, ui: { notify } };
+    for (const handler of sessionStart) handler({ type: "session_start" }, ctx);
+    for (const handler of sessionStart) handler({ type: "session_start" }, ctx);
+    expect(notify).toHaveBeenCalledTimes(1);
+    const [notice, level] = notify.mock.calls[0]!;
+    expect(level).toBe("warning");
+    expect(notice).toContain("daintree (refused by Pi)");
+    expect(notice).toContain("daintree-other (no credential in the environment)");
+    expect(notice).not.toContain(LEDGER.key + " (");
+  });
+
+  it("tells a session with no UI on stderr", async () => {
+    const rendered = renderLaunchMcp({ format: "pi-mcp-extension" }, [DAINTREE]);
+    vi.stubEnv("DAINTREE_MCP_TOKEN", "");
+    const sessionStart: Array<(event: unknown, ctx: unknown) => void> = [];
+    const factory = await loadFactory(rendered.file!);
+    await factory({
+      registerMcpServer: () => {},
+      on: (_event: string, handler: (event: unknown, ctx: unknown) => void) =>
+        sessionStart.push(handler),
+    });
+    const write = vi.spyOn(process.stderr, "write").mockImplementation(() => true);
+    try {
+      for (const handler of sessionStart) handler({ type: "session_start" }, { hasUI: false });
+      expect(write).toHaveBeenCalledWith(
+        "Daintree MCP servers not added: daintree (no credential in the environment)\n"
+      );
+    } finally {
+      write.mockRestore();
+    }
   });
 });
