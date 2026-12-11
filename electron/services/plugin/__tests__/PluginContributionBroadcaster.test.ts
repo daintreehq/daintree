@@ -1,9 +1,9 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from "vitest";
 
 const ipcUtilsMock = vi.hoisted(() => ({
   broadcastToRenderer: vi.fn(),
   /** Remote views attached to this host, each bound to a project or none. */
-  remoteViews: [] as Array<{ projectId: string | null; send: ReturnType<typeof vi.fn> }>,
+  remoteViews: [] as Array<{ projectId: string | null; send: Mock<(...args: unknown[]) => void> }>,
   broadcastToProjectRenderers: vi.fn(),
   /** Views bound to a remote host, which hear that host's contributions instead. */
   remoteBound: new Set<number>(),
@@ -29,6 +29,10 @@ const contributionsMock = vi.hoisted(() => ({
 
 vi.mock("../../../ipc/utils.js", () => ({
   broadcastToRenderer: ipcUtilsMock.broadcastToRenderer,
+  broadcastToProjectRenderers: ipcUtilsMock.broadcastToProjectRenderers,
+  isWithheldFromView: (webContentsId: number) => ipcUtilsMock.remoteBound.has(webContentsId),
+}));
+vi.mock("../../../ipc/remoteViewPush.js", () => ({
   sendToRemoteViewsByProject: (
     channel: string,
     argsFor: (projectId: string | null) => unknown[],
@@ -39,8 +43,6 @@ vi.mock("../../../ipc/utils.js", () => ({
       view.send(channel, ...argsFor(view.projectId));
     }
   },
-  broadcastToProjectRenderers: ipcUtilsMock.broadcastToProjectRenderers,
-  isWithheldFromView: (webContentsId: number) => ipcUtilsMock.remoteBound.has(webContentsId),
 }));
 /** Views of windows that hold no project, as the Canopy window's is. */
 const projectlessMock = vi.hoisted(() => ({ ids: new Set<number>() }));
@@ -557,16 +559,16 @@ describe("project-scoped mutation broadcasts", () => {
   });
 
   it("gives each remote view its own project's slice, with or without local views of it", async () => {
-    const remoteA = { projectId: PROJECT_A, send: vi.fn() };
-    const remoteB = { projectId: PROJECT_B, send: vi.fn() };
-    const remoteNone = { projectId: null, send: vi.fn() };
+    const remoteA = { projectId: PROJECT_A, send: vi.fn<(...args: unknown[]) => void>() };
+    const remoteB = { projectId: PROJECT_B, send: vi.fn<(...args: unknown[]) => void>() };
+    const remoteNone = { projectId: null, send: vi.fn<(...args: unknown[]) => void>() };
     ipcUtilsMock.remoteViews = [remoteA, remoteB, remoteNone];
     const viewA = fakeWebContents(11);
     registryMock.getRegisteredProjectViews.mockReturnValue([
       { webContents: viewA, projectId: PROJECT_A },
     ]);
     registryMock.getAllAppWebContents.mockReturnValue([viewA]);
-    const kinds = (remote: { send: ReturnType<typeof vi.fn> }) =>
+    const kinds = (remote: { send: Mock<(...args: unknown[]) => void> }) =>
       remote.send.mock.calls.map((call) =>
         (call[1] as { payload: { kinds: Array<{ id: string }> } }).payload.kinds.map((k) => k.id)
       );

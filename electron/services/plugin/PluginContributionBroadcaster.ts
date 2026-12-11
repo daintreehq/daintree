@@ -2,8 +2,8 @@ import {
   broadcastToRenderer,
   broadcastToProjectRenderers,
   isWithheldFromView,
-  sendToRemoteViewsByProject,
 } from "../../ipc/utils.js";
+import { sendToRemoteViewsByProject } from "../../ipc/remoteViewPush.js";
 import { isProjectlessAppView } from "../../window/projectlessViews.js";
 import {
   getAllAppWebContents,

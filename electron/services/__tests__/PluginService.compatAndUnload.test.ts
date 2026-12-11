@@ -49,6 +49,8 @@ const storeMock = vi.hoisted(() => {
 vi.mock("electron", () => ({
   app: appMock,
   ipcMain: ipcMainMock,
+  // A scoped push walks the app's views; this suite opens no window.
+  BrowserWindow: { getAllWindows: () => [] },
 }));
 vi.mock("../../window/windowRef.js", () => ({
   getWindowRegistry: windowRefMock.getWindowRegistry,
