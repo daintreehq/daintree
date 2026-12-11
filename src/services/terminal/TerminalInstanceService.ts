@@ -156,24 +156,6 @@ const HARD_REDRAW_RESIZE_ECHO_TIMEOUT_MS = 1000;
 // to handle SIGWINCH and read the size, short enough to read as one redraw.
 const HARD_REDRAW_NUDGE_DWELL_MS = 150;
 
-/**
- * Whether a host snapshot can replace this pane's buffer on a person's Redraw.
- * The history check counts logical lines (rows not continuing the one above),
- * since the snapshot rewraps at its own width; a screen's worth of slack
- * covers blank rows and the alternate screen the snapshot also carries.
- */
-function canRebuildFrom(managed: ManagedTerminal, snapshot: SerializedTerminalSnapshot): boolean {
-  if (snapshot.partial || snapshot.continuation?.streamOffset === undefined) return false;
-  const hostLines = snapshot.data === "" ? 0 : snapshot.data.split("\r\n").length;
-  const buffer = managed.terminal.buffer.normal;
-  let paneLines = 0;
-  for (let index = 0; index < buffer.length; index += 1) {
-    const line = buffer.getLine(index);
-    if (line && !line.isWrapped) paneLines += 1;
-  }
-  return hostLines + managed.terminal.rows >= paneLines;
-}
-
 // Cached (#12514) or in a hidden window (#12798): either way nobody can see
 // these terminals, so no foreground tier, burst or WebGL context is earned.
 const isViewSuppressed = (): boolean => !isProjectViewObservable();
@@ -3707,34 +3689,42 @@ class TerminalInstanceService {
    * nothing is typed against a half-replayed buffer. The refill also writes an
    * exit marker that lands meanwhile after the replay, not under it.
    *
-   * Declined before anything is reset when the snapshot can't stand in for the
-   * pane: one without a stream fence (an older host, a rebuilt worker mirror)
-   * can't say which live chunks it already holds, a partial one is missing
-   * rows, and one with far less history than the pane (a host that trimmed an
-   * idle mirror) would cost the reader their scrollback.
+   * The pane takes the host's history with it, as a pane whose history was
+   * released does when it is shown again: the host mirror is the record. A
+   * snapshot without a stream fence (an older host, a rebuilt worker mirror)
+   * can't say which live chunks it already holds, and a partial one is missing
+   * rows, so either is declined before anything is reset.
    */
   private async rebuildFromHost(id: string, managed: ManagedTerminal): Promise<boolean> {
     const controller = new AbortController();
+    // Bounds the host's answer only: once a snapshot is in hand, the rebuild
+    // runs to the end rather than give up after the backfill is dropped.
     const deadline = setTimeout(() => controller.abort(), HARD_REDRAW_RESTORE_TIMEOUT_MS);
     try {
       return await this.historyRelease.refillBehindScreen(
         id,
-        (ready) =>
-          this.restoreController.fetchAndRestore(id, {
+        async (ready) => {
+          const restored = await this.restoreController.fetchAndRestore(id, {
             authoritative: true,
             signal: controller.signal,
             beforeReset: async (snapshot) => {
-              if (!canRebuildFrom(managed, snapshot)) return false;
+              clearTimeout(deadline);
+              if (snapshot.partial || snapshot.continuation?.streamOffset === undefined) {
+                return false;
+              }
               if (!(await ready())) return false;
               // Only once the reset is certain, so a declined or failed read
               // leaves the history the pane already has.
               this.historyBackfill.release(managed);
-              if (managed.cachedHistoryOwed === "queued") {
-                this.historyRelease.reclaimCapacity(managed);
-              }
+              this.historyRelease.reclaimCapacity(managed);
               return true;
             },
-          }),
+          });
+          // The whole buffer just came back, so a refill still owed from an
+          // earlier failure has nothing left to bring.
+          if (restored && !managed.historyReleased) managed.historyRefillPending = false;
+          return restored;
+        },
         true
       );
     } catch (error) {
@@ -3762,9 +3752,9 @@ class TerminalInstanceService {
   private async nudgeAppRepaint(id: string, managed: ManagedTerminal): Promise<void> {
     if (!managed.isAltBuffer || managed.ptyExited) return;
     if (isHostWindows() || isRemoteWindow()) return;
-    // A lock or hold means something else owns this pane's grid right now: a
-    // restore, a drag, or another view driving the PTY.
-    if (this.resizeController.isResizeLocked(id)) return;
+    // Something else owns this pane's grid or output right now: a drag, a
+    // restore replaying at the stable grid, or another view driving the PTY.
+    if (this.resizeController.isResizeLocked(id) || managed.isSerializedRestoreInProgress) return;
     const cols = managed.ptyCols ?? managed.terminal.cols;
     const rows = managed.ptyRows ?? managed.terminal.rows;
     const taller = normalizeTerminalGridDimension(rows + 1);

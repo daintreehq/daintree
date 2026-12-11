@@ -205,10 +205,9 @@ describe("TerminalInstanceService hardRedraw (#18452)", () => {
   it.each([
     ["has no stream fence", () => snapshot(24, { continuation: {} })],
     ["is partial", () => snapshot(24, { partial: true })],
-    ["holds far less history than the pane", () => snapshot(100)],
   ])("keeps the pane's own buffer when the snapshot %s", async (_label, make) => {
     hostSnapshot = make();
-    const managed = makeManaged({}, { lines: 500 });
+    const managed = makeManaged();
     service.instances.set("t1", managed);
     const release = vi.spyOn(service.historyBackfill, "release");
 
@@ -220,14 +219,23 @@ describe("TerminalInstanceService hardRedraw (#18452)", () => {
     expect(managed.isInputLocked).toBeFalsy();
   });
 
-  it("counts wrapped rows as the lines they continue", async () => {
-    // 480 lines, 400 of them wrapped over two rows: 880 rows, 480 lines.
-    hostSnapshot = snapshot(480);
-    service.instances.set("t1", makeManaged({}, { lines: 480, wrapped: 400 }));
+  it("takes the host's history, as a released pane does when shown again", async () => {
+    hostSnapshot = snapshot(100);
+    service.instances.set("t1", makeManaged({}, { lines: 500, wrapped: 300 }));
 
     await service.hardRedraw("t1");
 
     expect(order).toEqual(["renderer", "restore"]);
+  });
+
+  it("settles a history refill still owed, so no second restore follows", async () => {
+    const managed = makeManaged({ historyRefillPending: true });
+    service.instances.set("t1", managed);
+
+    await service.hardRedraw("t1");
+
+    expect(managed.historyRefillPending).toBe(false);
+    expect(fetchAndRestore).toHaveBeenCalledTimes(1);
   });
 
   it("drops history backfill only once the reset is certain", async () => {
@@ -310,6 +318,20 @@ describe("TerminalInstanceService hardRedraw (#18452)", () => {
       expect.objectContaining({ authoritative: true })
     );
     expect(order).toEqual(["renderer", "restore"]);
+  });
+
+  it("leaves the app alone while another restore is replaying into the pane", async () => {
+    service.instances.set("t1", makeManaged({ isAltBuffer: true }));
+    fetchAndRestore.mockImplementation(async (id) => {
+      // An attach's restore took the pane over; the rebuild declined.
+      const managed = service.instances.get(id);
+      if (managed) managed.isSerializedRestoreInProgress = true;
+      return false;
+    });
+
+    await service.hardRedraw("t1");
+
+    expect(resize).not.toHaveBeenCalled();
   });
 
   it("leaves the app alone while something else owns the pane's grid", async () => {
