@@ -106,7 +106,7 @@ export interface ManagedTerminal {
    */
   syncCachedSelection?: () => void;
   exitSubscribers: Set<(exitCode: number | null) => void>;
-  parserHandler?: { dispose: () => void; blocksAltScreen?: () => boolean };
+  parserHandler?: { dispose: () => void };
   getRefreshTier: RefreshTierProvider;
   keyHandlerInstalled: boolean;
   lastAttachAt: number;

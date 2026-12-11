@@ -2876,11 +2876,10 @@ describe("TerminalRestoreController replay fidelity (real xterm)", () => {
     });
 
     /** A pane whose agent refuses the alternate screen, as TerminalParserHandler does. */
-    function blockAltScreen(terminal: Terminal, managed: ManagedTerminal): void {
+    function blockAltScreen(terminal: Terminal): void {
       terminal.parser.registerCsiHandler({ prefix: "?", final: "h" }, (params) =>
         params.some((param) => param === 1049)
       );
-      managed.parserHandler = { dispose: () => {}, blocksAltScreen: () => true };
     }
 
     const SHELL_THEN_APP = [HISTORY, "shell one\r\nshell two", "\x1b[?1049h\x1b[H\x1b[2Jframe"];
@@ -2893,7 +2892,7 @@ describe("TerminalRestoreController replay fidelity (real xterm)", () => {
       async (_label, chunks) => {
         const terminal = makeGrid();
         const pane = makePane(terminal);
-        blockAltScreen(terminal, pane.managed);
+        blockAltScreen(terminal);
         for (const chunk of chunks) pane.deliver(chunk);
         await flush(terminal);
         const before = { history: history(terminal), shown: shown(terminal) };
@@ -2906,16 +2905,38 @@ describe("TerminalRestoreController replay fidelity (real xterm)", () => {
       }
     );
 
-    it("leaves the screen of a pane that came to block the alternate screen inside it", async () => {
+    it("repaints the frame of a pane that came to block the alternate screen inside it", async () => {
       const terminal = makeGrid();
       const pane = makePane(terminal);
       for (const chunk of SHELL_THEN_APP) pane.deliver(chunk);
       await flush(terminal);
-      // The pane became an agent's that refuses the alternate screen.
-      blockAltScreen(terminal, pane.managed);
-      const before = { history: history(terminal), shown: shown(terminal) };
+      terminal.write("\x1b[2;1HGARBLED");
+      await flush(terminal);
+      // The pane became an agent's that refuses the alternate screen: the
+      // repaint stays on the alternate screen, so it never asks for the switch.
+      blockAltScreen(terminal);
+      const before = history(terminal);
 
       getSerializedState.mockResolvedValueOnce(await hostScreen(SHELL_THEN_APP));
+      await expect(pane.restorer.repaintScreenKeepingHistory("t1")).resolves.toBe("painted");
+      await settle(terminal);
+
+      expect(history(terminal)).toEqual(before);
+      expect(shown(terminal)).toEqual(await uninterruptedShown(SHELL_THEN_APP));
+    });
+
+    it("keeps the main screen of a pane the host's alternate screen never reached", async () => {
+      // As a pane that refused the switch under an earlier policy, with a scroll
+      // region the switch would have reset.
+      const chunks = [HISTORY, "\x1b[2;6r", "\x1b[?1049h\x1b[H\x1b[2Jframe"];
+      const terminal = makeGrid();
+      const pane = makePane(terminal);
+      blockAltScreen(terminal);
+      for (const chunk of chunks) pane.deliver(chunk);
+      await flush(terminal);
+      const before = { history: history(terminal), shown: shown(terminal) };
+
+      getSerializedState.mockResolvedValueOnce(await hostScreen(chunks));
       await expect(pane.restorer.repaintScreenKeepingHistory("t1")).resolves.toBe("declined");
       await settle(terminal);
 
@@ -2930,7 +2951,7 @@ describe("TerminalRestoreController replay fidelity (real xterm)", () => {
       async (_label, refuses) => {
         const terminal = makeGrid();
         const pane = makePane(terminal);
-        if (refuses) blockAltScreen(terminal, pane.managed);
+        if (refuses) blockAltScreen(terminal);
         for (const chunk of SHELL_THEN_APP.slice(0, 2)) pane.deliver(chunk);
         await flush(terminal);
         const snapshot = await hostScreen(SHELL_THEN_APP);

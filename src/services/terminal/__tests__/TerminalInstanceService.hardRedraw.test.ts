@@ -318,7 +318,7 @@ describe("TerminalInstanceService hardRedraw (#18452)", () => {
     expect(order).toEqual(kept ? ["renderer"] : ["renderer", "restore"]);
   });
 
-  it("keeps the screen of a pane on the alternate screen that holds any image", async () => {
+  it("repaints a pane on the alternate screen whose only image is off its screen", async () => {
     const managed = makeManaged({
       isAltBuffer: true,
       imageAddon: {
@@ -331,8 +331,8 @@ describe("TerminalInstanceService hardRedraw (#18452)", () => {
 
     await service.hardRedraw("t1");
 
-    // The main screen under it can't be read; the app still repaints its frame.
-    expect(order).toEqual(["renderer", "pty 80x25", "pty 80x24"]);
+    // The repaint touches only the alternate screen, so the image is safe.
+    expect(order).toEqual(["renderer", "restore", "pty 80x25", "pty 80x24"]);
   });
 
   it("gives typing back when the host's screen can't be used", async () => {

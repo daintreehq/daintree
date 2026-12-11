@@ -163,11 +163,6 @@ export class TerminalParserHandler {
     this.disposables.push(decsetMouseHandler);
   }
 
-  /** Whether this pane would refuse an alternate-screen switch right now. */
-  blocksAltScreen(): boolean {
-    return this.shouldBlock() && this.getAgentCapabilities().blockAltScreen;
-  }
-
   private shouldBlock(): boolean {
     // Runtime identity, not launch intent, decides whether agent parser
     // protections are active.

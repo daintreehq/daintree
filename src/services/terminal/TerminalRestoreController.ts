@@ -166,21 +166,21 @@ function screenClearKeepingHistory(terminal: ManagedTerminal["terminal"]): strin
 // How SerializeAddon leads into the alternate screen's rows.
 const SERIALIZED_ALT_SCREEN_ENTRY = "\x1b[?1049h\x1b[H";
 
+function gridFitsPane(managed: ManagedTerminal, snapshot: SerializedTerminalSnapshot): boolean {
+  return snapshot.cols === managed.terminal.cols && snapshot.rows === managed.terminal.rows;
+}
+
 /**
- * Whether a host screen can be painted over the pane's as it stands (#18452):
- * captured at the pane's grid, and, for a pane on the alternate screen, on
- * the alternate screen too. Such a pane takes only the host's alternate frame
- * and never leaves it: leaving would reset the main screen's state the
- * snapshot can't put back (its margins among it), and run the exit hook,
- * which applies a resize parked for the app's exit.
+ * Whether the host's screen is the one the pane shows, main or alternate
+ * (#18452). A repaint never switches: either way the switch resets the main
+ * screen's state, its margins among it, which the snapshot only carries for
+ * the active screen, and leaving runs the exit hook, which applies a resize
+ * parked for the app's exit. A pane on the alternate screen takes only the
+ * host's alternate frame.
  */
-function screenFitsPane(managed: ManagedTerminal, snapshot: SerializedTerminalSnapshot): boolean {
-  const { terminal } = managed;
-  if (snapshot.cols !== terminal.cols || snapshot.rows !== terminal.rows) return false;
-  return (
-    terminal.buffer.active.type !== "alternate" ||
-    snapshot.data.includes(SERIALIZED_ALT_SCREEN_ENTRY)
-  );
+function sameScreenAsPane(managed: ManagedTerminal, snapshot: SerializedTerminalSnapshot): boolean {
+  const paneOnAlt = managed.terminal.buffer.active.type === "alternate";
+  return paneOnAlt === snapshot.data.includes(SERIALIZED_ALT_SCREEN_ENTRY);
 }
 
 /** What a repaint writes of a host screen: only the alternate frame, for a pane already on it. */
@@ -1011,7 +1011,7 @@ export class TerminalRestoreController {
         return { kind: "unfenced" };
       }
       if (read === "screen-keeping-history" && snapshot) {
-        if (!screenFitsPane(managed, snapshot)) return abandon();
+        if (!gridFitsPane(managed, snapshot)) return abandon();
         // The screen must stand exactly where the pane's parser does. Ahead,
         // the rows its output scrolled off the host's screen would never reach
         // the pane's history; behind, the pane would go back to an older screen.
@@ -1019,14 +1019,7 @@ export class TerminalRestoreController {
           abandon();
           return { kind: "moved" };
         }
-        // A pane that refuses the alternate screen would take the host's frame
-        // over its main screen's text, which the clear has just left it on.
-        if (
-          snapshot.data.includes(SERIALIZED_ALT_SCREEN_ENTRY) &&
-          managed.parserHandler?.blocksAltScreen?.()
-        ) {
-          return abandon();
-        }
+        if (!sameScreenAsPane(managed, snapshot)) return abandon();
       }
       if (options.beforeReset) {
         if (!snapshot || !(await options.beforeReset(snapshot))) return abandon();
@@ -1044,7 +1037,9 @@ export class TerminalRestoreController {
       if (read === "screen-keeping-history" && snapshot) {
         // Again as the write goes out: the pane may have been resized while
         // the caller looked the snapshot over.
-        if (!screenFitsPane(managed, snapshot)) return abandon();
+        if (!gridFitsPane(managed, snapshot) || !sameScreenAsPane(managed, snapshot)) {
+          return abandon();
+        }
         const painted = this.restoreFromSerialized(
           id,
           snapshot.data,
