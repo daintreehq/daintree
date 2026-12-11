@@ -521,7 +521,9 @@ export const agentActionRuns = {
     let decline: LaunchDecline | null = null;
     const result = await callbacks.onLaunchAgent(agentId, {
       location,
-      followRedirect: isForegroundDispatch(ctx?.dispatchSource),
+      // A person's launch follows a redirect out of a deleted worktree; an
+      // agent's or plugin's never moves the view (#18436).
+      ...(isForegroundDispatch(ctx?.dispatchSource) && { followRedirect: true }),
       cwd,
       worktreeId,
       prompt:
