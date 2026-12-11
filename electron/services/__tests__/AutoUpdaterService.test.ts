@@ -410,7 +410,20 @@ describe("AutoUpdaterService", () => {
       );
       expect(broadcastMock).not.toHaveBeenCalledWith(
         CHANNELS.NOTIFICATION_SHOW_TOAST,
-        expect.objectContaining({ message: expect.stringMatching(/404|https:/) })
+        expect.objectContaining({ message: expect.stringMatching(/404|https:|\n/) })
+      );
+    });
+
+    it("gives a manual-check failure its own rate-limit bucket and replaces the last one", () => {
+      autoUpdaterService.checkForUpdatesManually();
+      errorHandler(new Error("network error"));
+
+      expect(broadcastMock).toHaveBeenCalledWith(
+        CHANNELS.NOTIFICATION_SHOW_TOAST,
+        expect.objectContaining({
+          rateLimitKey: expect.stringContaining("update"),
+          replaceKey: expect.stringContaining("update"),
+        })
       );
     });
 

@@ -697,7 +697,7 @@ function storageOutageToast(
   const copy = isDiskSpaceFault(reason)
     ? {
         message:
-          "Agents can't ask you questions while disk space is low. Decisions tries again by itself once there's space.",
+          "Agents can't ask you questions while disk space is low. Free up space and Decisions tries again by itself.",
         inboxMessage:
           "The local Decisions database stopped accepting writes while disk space ran low, so agents can't ask you questions through Decisions. It tries again by itself once there's space; if it stays disconnected, turn Decisions off and on in Settings.",
       }

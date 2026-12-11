@@ -192,7 +192,12 @@ describe("databaseBackupNotice", () => {
       { reason: "corruption", backup },
       { reason: "verification", backup },
     ]);
-    const sentences = (text: string) => text.split(/[.!?](?:\s|$)/).filter((s) => s.trim());
+    // The backup time is masked first: some locales punctuate it ("p.m.").
+    const sentences = (text: string) =>
+      text
+        .replace(formatBackupTime(WRITTEN_AT), "TIME")
+        .split(/[.!?](?:\s|$)/)
+        .filter((s) => s.trim());
 
     it.each(NOTICES.map((notice) => [`${notice.reason}/${notice.backup.kind}`, notice] as const))(
       "keeps the toast to two sentences and the whole explanation for the inbox row (%s)",
@@ -201,6 +206,7 @@ describe("databaseBackupNotice", () => {
 
         expect(sentences(message).length).toBeLessThanOrEqual(2);
         expect(inboxMessage!.length).toBeGreaterThan(message.length);
+        expect(message.replace(formatBackupTime(WRITTEN_AT), "TIME")).not.toMatch(/[/\\]/);
       }
     );
 

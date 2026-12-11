@@ -4443,6 +4443,7 @@ describe("Decisions entry", () => {
           replaceKey: expect.stringContaining("decisions"),
         });
         expect(messageOf(0)).toMatch(/tries again by itself/);
+        expect(messageOf(0)).toMatch(/free up space/i);
 
         connection!.options.onStatus({ state: "connected" });
         loads.faultReason = "storage-fault";
@@ -4488,6 +4489,8 @@ describe("Decisions entry", () => {
             message: expect.stringMatching(/^[^.]+\.[^.]+\.$/),
             inboxMessage: expect.stringMatching(/turn Decisions off and on in Settings/i),
           });
+          const { message, inboxMessage } = toast as { message: string; inboxMessage: string };
+          expect(message.length).toBeLessThan(inboxMessage.length);
         }
       );
 
