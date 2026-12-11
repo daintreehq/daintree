@@ -720,7 +720,9 @@ describe("buildDockLaunchModel — panel preconditions", () => {
 
   it("names the missing workspace before a stale target", () => {
     const model = build({ hasWorkspace: false, fileBrowserTargetReason: "Worktree deleted" });
-    const fileBrowser = model.gridPanels.find((item) => item.kindId === "file-browser");
+    const fileBrowser = [...model.dockPanels, ...model.gridPanels].find(
+      (item) => item.kindId === "file-browser"
+    );
     expect(fileBrowser?.disabled?.reason).toBe("Needs a workspace");
   });
 
