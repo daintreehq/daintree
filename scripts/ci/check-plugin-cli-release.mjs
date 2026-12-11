@@ -33,7 +33,7 @@ export function fingerprint(contents) {
 /** @returns {{ok: true} | {ok: false, message: string}} */
 export function evaluate({ recorded, version, schemaHash }) {
   if (!recorded) {
-    return { ok: false, message: `${RECORD} is missing; run with --update.` };
+    return { ok: false, message: `${RECORD} is missing or invalid; run with --update --init.` };
   }
   if (recorded.schemaSha256 === schemaHash && recorded.version === version) return { ok: true };
   if (recorded.schemaSha256 !== schemaHash && recorded.version === version) {
@@ -57,7 +57,10 @@ function main() {
   const schemaHash = fingerprint(schemaFiles().map(read));
   let recorded = null;
   try {
-    recorded = JSON.parse(read(RECORD));
+    const parsed = JSON.parse(read(RECORD));
+    if (typeof parsed?.version === "string" && typeof parsed?.schemaSha256 === "string") {
+      recorded = parsed;
+    }
   } catch {
     // a missing record is reported by evaluate()
   }
