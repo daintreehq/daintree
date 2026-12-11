@@ -7,6 +7,7 @@ import type { MainProcessToastPayload } from "@shared/types/ipc/maps";
 import { useDistributionStore } from "@/store/distributionStore";
 import { actionService } from "@/services/ActionService";
 import { useUIStore } from "@/store/uiStore";
+import { useToolbarPreferencesStore } from "@/store/toolbarPreferencesStore";
 import type { NotificationAction } from "@/store/notificationStore";
 import type { ActionId } from "@shared/types/actions";
 
@@ -148,6 +149,17 @@ function toGroupCoalesce(group: NonNullable<MainProcessToastPayload["group"]>): 
   };
 }
 
+/**
+ * The Notification Center opens from the toolbar bell, which isn't rendered
+ * once unpinned: "View all" would lead nowhere, so a group's toasts stay
+ * separate cards, each with its own button.
+ */
+function canOpenNotificationCenter(): boolean {
+  return (
+    useToolbarPreferencesStore.getState().layout.pinnedButtons["notification-center"] !== false
+  );
+}
+
 export function useMainProcessToastListener(): void {
   useEffect(() => {
     if (!window.electron?.notification?.onShowToast) return;
@@ -231,7 +243,9 @@ export function useMainProcessToastListener(): void {
         ...(payload.urgent !== undefined ? { urgent: payload.urgent } : {}),
         ...(pluginActions ? { actions: pluginActions, urgent: false } : {}),
         ...(payload.replaceKey !== undefined ? { replaceKey: payload.replaceKey } : {}),
-        ...(payload.group !== undefined && payload.replaceKey === undefined
+        ...(payload.group !== undefined &&
+        payload.replaceKey === undefined &&
+        canOpenNotificationCenter()
           ? { coalesce: toGroupCoalesce(payload.group) }
           : {}),
         // Where it came from and what it is about (#13818): the inbox row's

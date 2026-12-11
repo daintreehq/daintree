@@ -338,7 +338,8 @@ export interface MainProcessToastPayload {
    * `pluralize(count, singular, plural)`, whose button opens the Notification
    * Center. Each still files its own inbox row with its own action. Plain data
    * because `notify({ coalesce })` takes callbacks, which can't cross IPC.
-   * Ignored alongside `replaceKey`, which retires the toast a count would join.
+   * Ignored alongside `replaceKey`, which retires the toast a count would join,
+   * and while the toolbar bell that opens the Notification Center is unpinned.
    */
   group?: { key: string; title: string; singular: string; plural: string };
   /**

@@ -7,6 +7,7 @@ import { useNotificationStore } from "@/store/notificationStore";
 import { useNotificationHistoryStore } from "@/store/slices/notificationHistorySlice";
 import { useNotificationSettingsStore } from "@/store/notificationSettingsStore";
 import { useUIStore } from "@/store/uiStore";
+import { useToolbarPreferencesStore } from "@/store/toolbarPreferencesStore";
 import type { MainProcessToastPayload } from "@shared/types/ipc/maps";
 
 const dispatchMock = vi.hoisted(() =>
@@ -150,6 +151,23 @@ describe("grouped main-process toasts (#18441)", () => {
       "Multiple Claude installations found",
       "Multiple Gemini installations found",
     ]);
+  });
+
+  it("keeps a group's toasts apart while the bell that opens the inbox is unpinned", () => {
+    const { layout } = useToolbarPreferencesStore.getState();
+    useToolbarPreferencesStore.setState({
+      layout: {
+        ...layout,
+        pinnedButtons: { ...layout.pinnedButtons, "notification-center": false },
+      },
+    });
+    try {
+      emit(copiesToast("Claude"));
+      emit(copiesToast("Gemini"));
+      expect(live().map((t) => t.action?.label)).toEqual(["View copies", "View copies"]);
+    } finally {
+      useToolbarPreferencesStore.setState({ layout });
+    }
   });
 
   it("leaves toasts that don't opt in as separate cards", () => {
