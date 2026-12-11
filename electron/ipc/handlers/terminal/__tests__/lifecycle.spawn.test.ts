@@ -4046,6 +4046,34 @@ describe("terminal spawn handler - plugin agent env (#18449)", () => {
     expect(ptyClient.spawn).not.toHaveBeenCalled();
   });
 
+  it("reads each setting once per launch, and stops at the first entry out of bounds", async () => {
+    registerPluginAgents("acme.plugin", [
+      {
+        id: "acme.myagent",
+        name: "My Agent",
+        command: "acme-cli",
+        color: "#3366ff",
+        iconId: "terminal",
+        env: {
+          ACME_CLIENT: "${settings:apiToken}",
+          ACME_BROKER: "${settings:apiToken}",
+          ACME_BIG: "${settings:big}${settings:big}",
+          ACME_LATER: "${settings:later}",
+        },
+      },
+    ]);
+    let reads = 0;
+    mockResolveSettingTemplate.mockImplementation(async (_pluginId, settingId) => {
+      if (settingId === "apiToken") return `token-${++reads}`;
+      return settingId === "big" ? "x".repeat(5000) : "later-value";
+    });
+
+    await expect(spawnAgent()).rejects.toThrow(/ACME_BIG/);
+    expect(reads).toBe(1);
+    expect(mockResolveSettingTemplate).not.toHaveBeenCalledWith("acme.plugin", "later");
+    expect(ptyClient.spawn).not.toHaveBeenCalled();
+  });
+
   it("counts the total in bytes, not characters", async () => {
     registerPluginAgents("acme.plugin", [
       {

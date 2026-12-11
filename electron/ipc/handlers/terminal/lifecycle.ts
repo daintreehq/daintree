@@ -927,9 +927,11 @@ export function registerTerminalLifecycleHandlers(deps: HandlerDependencies): ()
     if (pluginAgentEnv) {
       const { pluginId, env } = pluginAgentEnv;
       const pluginService = await getPluginService();
-      // Each setting is bounded before it is substituted, so a template that
-      // repeats it can't build strings far past the bounds checked below.
-      const resolveSetting = async (settingId: string) => {
+      // Each setting is read once per launch, so entries naming it agree even
+      // if it changes meanwhile, and bounded before it is substituted, so a
+      // template that repeats it can't build strings far past the bounds below.
+      const settingReads = new Map<string, Promise<string>>();
+      const readSetting = async (settingId: string) => {
         const value = await pluginService.resolveSettingTemplate(pluginId, settingId);
         if (!value) throw new SettingTemplateError(pluginId, settingId);
         if (value.length > MAX_PLUGIN_ENV_VALUE_LENGTH) {
@@ -938,6 +940,14 @@ export function registerTerminalLifecycleHandlers(deps: HandlerDependencies): ()
           );
         }
         return value;
+      };
+      const resolveSetting = (settingId: string) => {
+        let read = settingReads.get(settingId);
+        if (!read) {
+          read = readSetting(settingId);
+          settingReads.set(settingId, read);
+        }
+        return read;
       };
       // The manifest bounds its own text, not what a setting expands to. A
       // value past these would be cut short or stop the shell from starting,
