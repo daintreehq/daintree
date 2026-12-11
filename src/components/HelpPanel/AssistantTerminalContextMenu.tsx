@@ -7,9 +7,15 @@ import type { AssistantTerminalMenuOpening } from "./AssistantTerminalMenuItems"
 
 // Loaded on first open: the rows reach the action, worktree and file-routing
 // modules, which the panel needn't carry until someone right-clicks.
+const loadMenuItems = () => import("./AssistantTerminalMenuItems");
 const LazyAssistantTerminalMenuItems = lazy(() =>
-  import("./AssistantTerminalMenuItems").then((m) => ({ default: m.AssistantTerminalMenuItems }))
+  loadMenuItems().then((m) => ({ default: m.AssistantTerminalMenuItems }))
 );
+// Started as the pointer reaches the terminal, as the menu primitive's own chunk
+// is, so a right-click finds the rows ready rather than opening an empty menu.
+const preloadMenuItems = () => {
+  void loadMenuItems().catch(() => {});
+};
 
 type OpenedOn = AssistantTerminalMenuOpening;
 
@@ -85,7 +91,11 @@ export function AssistantTerminalContextMenu({
 
   return (
     // Bubbles after the trigger: claiming the event first would keep the menu shut too.
-    <div className="contents" onContextMenu={(event) => event.preventDefault()}>
+    <div
+      className="contents"
+      onPointerEnter={live ? preloadMenuItems : undefined}
+      onContextMenu={(event) => event.preventDefault()}
+    >
       <ContextMenu
         open={isOpen}
         onOpenChange={(open) => {

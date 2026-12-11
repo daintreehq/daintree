@@ -1522,7 +1522,7 @@ describe("GlobalAssistantPane (#14454)", () => {
         "Clear conversation",
         "—",
         "Resume an earlier conversation…",
-        "Copy terminal ID",
+        "Copy terminal ID…g1",
         "Open docs",
         "—",
         "Hand this run on…",

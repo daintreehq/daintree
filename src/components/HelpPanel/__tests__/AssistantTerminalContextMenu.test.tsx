@@ -75,7 +75,8 @@ const rows = (menu: HTMLElement) =>
 const openMenu = async () => {
   fireEvent.contextMenu(body());
   const menu = await screen.findByTestId("assistant-terminal-menu");
-  await within(menu).findAllByRole("menuitem");
+  // The first opening also loads the rows' chunk, which a cold worker takes a while over.
+  await within(menu).findAllByRole("menuitem", {}, { timeout: 5000 });
   return menu;
 };
 
