@@ -1,6 +1,9 @@
 import type { WebContents } from "electron";
 import type { WorkspaceHostProcess } from "../WorkspaceHostProcess.js";
 import type { CopyTreeProgress } from "../../../shared/types/ipc.js";
+import type { MainProcessToastPayload } from "../../../shared/types/ipc/maps.js";
+import { CHANNELS } from "../../ipc/channels.js";
+import { isRendererListening } from "../../window/rendererReadiness.js";
 
 export type CopyTreeProgressCallback = (progress: CopyTreeProgress) => void;
 
@@ -48,13 +51,7 @@ export interface ProjectHostStateEvent {
 
 export const PROJECT_HOST_STATE_EVENT = "project-host-state";
 
-/** Sends to every live view of the project; returns how many sends went through. */
-export function sendToEntryWindows(
-  entry: ProcessEntry,
-  channel: string,
-  ...args: unknown[]
-): number {
-  let delivered = 0;
+export function sendToEntryWindows(entry: ProcessEntry, channel: string, ...args: unknown[]): void {
   for (const [wcId, wc] of entry.directPortViews) {
     if (wc.isDestroyed()) {
       entry.directPortViews.delete(wcId);
@@ -62,9 +59,34 @@ export function sendToEntryWindows(
     }
     try {
       wc.send(channel, ...args);
-      delivered += 1;
     } catch {
       // Silently ignore send failures during window initialization/disposal.
+    }
+  }
+}
+
+/**
+ * Sends a toast to the project's views whose toast listener is mounted, and
+ * returns how many took it. A view still loading would accept the send and
+ * drop it, so it is skipped: a caller that counts the toast as shown only on a
+ * nonzero return shows it again once a view can hear it (#18440).
+ */
+export function sendToastToListeningEntryWindows(
+  entry: ProcessEntry,
+  payload: MainProcessToastPayload
+): number {
+  let delivered = 0;
+  for (const [wcId, wc] of entry.directPortViews) {
+    if (wc.isDestroyed()) {
+      entry.directPortViews.delete(wcId);
+      continue;
+    }
+    if (!isRendererListening(wc)) continue;
+    try {
+      wc.send(CHANNELS.NOTIFICATION_SHOW_TOAST, payload);
+      delivered += 1;
+    } catch {
+      // Torn down mid-send; the other views still get it.
     }
   }
   return delivered;

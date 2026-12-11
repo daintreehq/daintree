@@ -7,6 +7,11 @@ import type {
   WorktreePruneRetainedEntry,
 } from "../../../../shared/types/workspace-host.js";
 import type { MainProcessToastPayload } from "../../../../shared/types/ipc/maps.js";
+import {
+  noteRendererBooting,
+  noteRendererFirstInteractive,
+  resetRendererReadinessForTest,
+} from "../../../window/rendererReadiness.js";
 import type {
   WorktreeLifecyclePhase,
   WorktreeLifecycleState,
@@ -359,15 +364,33 @@ describe("WorkspaceHostEventRouter", () => {
     const retained = (...entries: WorktreePruneRetainedEntry[]) =>
       ({ type: "worktree-prune-retained", entries }) as const;
 
+    /** A project view; `ready` views have reported first-interactive. */
+    function view(
+      id: number,
+      send: (...args: unknown[]) => void,
+      state: { destroyed?: boolean; ready?: boolean; loading?: boolean } = {}
+    ) {
+      if (state.ready !== false) noteRendererFirstInteractive(id);
+      return {
+        id,
+        isDestroyed: () => state.destroyed ?? false,
+        isLoadingMainFrame: () => state.loading ?? false,
+        isCrashed: () => false,
+        send,
+      };
+    }
+
+    beforeEach(() => {
+      resetRendererReadinessForTest();
+    });
+
     function viewEntry(viewIds: number[] = [7]): {
       entry: ProcessEntry;
       sends: ReturnType<typeof vi.fn>[];
     } {
       const sends = viewIds.map(() => vi.fn());
       const entry = makeEntry({
-        directPortViews: new Map(
-          viewIds.map((id, i) => [id, { isDestroyed: () => false, send: sends[i] }])
-        ) as never,
+        directPortViews: new Map(viewIds.map((id, i) => [id, view(id, sends[i])])) as never,
       });
       return { entry, sends };
     }
@@ -453,7 +476,7 @@ describe("WorkspaceHostEventRouter", () => {
       router.routeHostEvent(entry, retained(kept("a")));
 
       const send = vi.fn();
-      entry.directPortViews.set(7, { isDestroyed: () => false, send } as never);
+      entry.directPortViews.set(7, view(7, send) as never);
       router.routeHostEvent(entry, retained(kept("a")));
 
       expect(toasts(send)).toHaveLength(1);
@@ -461,12 +484,12 @@ describe("WorkspaceHostEventRouter", () => {
 
     it("holds the warning while every attached view is already destroyed", () => {
       const entry = makeEntry({
-        directPortViews: new Map([[7, { isDestroyed: () => true, send: vi.fn() }]]) as never,
+        directPortViews: new Map([[7, view(7, vi.fn(), { destroyed: true })]]) as never,
       });
       router.routeHostEvent(entry, retained(kept("a")));
 
       const send = vi.fn();
-      entry.directPortViews.set(8, { isDestroyed: () => false, send } as never);
+      entry.directPortViews.set(8, view(8, send) as never);
       router.routeHostEvent(entry, retained(kept("a")));
 
       expect(toasts(send)).toHaveLength(1);
@@ -477,14 +500,14 @@ describe("WorkspaceHostEventRouter", () => {
         throw new Error("Render frame was disposed");
       });
       const entry = makeEntry({
-        directPortViews: new Map([[7, { isDestroyed: () => false, send: throwing }]]) as never,
+        directPortViews: new Map([[7, view(7, throwing)]]) as never,
       });
       router.routeHostEvent(entry, retained(kept("a")));
       expect(throwing).toHaveBeenCalledTimes(1);
 
       entry.directPortViews.clear();
       const send = vi.fn();
-      entry.directPortViews.set(8, { isDestroyed: () => false, send } as never);
+      entry.directPortViews.set(8, view(8, send) as never);
       router.routeHostEvent(entry, retained(kept("a")));
 
       expect(toasts(send)).toHaveLength(1);
@@ -497,8 +520,8 @@ describe("WorkspaceHostEventRouter", () => {
       const send = vi.fn();
       const entry = makeEntry({
         directPortViews: new Map([
-          [7, { isDestroyed: () => false, send: throwing }],
-          [8, { isDestroyed: () => false, send }],
+          [7, view(7, throwing)],
+          [8, view(8, send)],
         ]) as never,
       });
 
@@ -524,6 +547,39 @@ describe("WorkspaceHostEventRouter", () => {
       expect(toast.inboxMessage).toMatch(/^b$/m);
       expect(toast.inboxMessage).toContain("submodule contents that could not be inspected");
       expect(toast.inboxMessage).toContain(path.join("/project/test/.git/worktrees/b", "modules"));
+    });
+
+    it("holds the warning for a view whose toast listener isn't mounted yet", () => {
+      const send = vi.fn();
+      const entry = makeEntry({
+        directPortViews: new Map([[7, view(7, send, { ready: false })]]) as never,
+      });
+
+      router.routeHostEvent(entry, retained(kept("a")));
+      expect(toasts(send)).toHaveLength(0);
+
+      noteRendererFirstInteractive(7);
+      router.routeHostEvent(entry, retained(kept("a")));
+      expect(toasts(send)).toHaveLength(1);
+    });
+
+    it("holds the warning while a ready view reloads, until its new document is interactive", () => {
+      const send = vi.fn();
+      const state = { loading: true };
+      const entry = makeEntry({
+        directPortViews: new Map([[7, view(7, send, state)]]) as never,
+      });
+
+      router.routeHostEvent(entry, retained(kept("a")));
+      // Loaded, but the new document's App chunk hasn't mounted the listener.
+      state.loading = false;
+      noteRendererBooting(7);
+      router.routeHostEvent(entry, retained(kept("a")));
+      expect(toasts(send)).toHaveLength(0);
+
+      noteRendererFirstInteractive(7);
+      router.routeHostEvent(entry, retained(kept("a")));
+      expect(toasts(send)).toHaveLength(1);
     });
 
     it("gives every view of the project the same inbox row id", () => {

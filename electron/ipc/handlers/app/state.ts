@@ -68,6 +68,10 @@ import { inferKind } from "../../../../shared/utils/inferPanelKind.js";
 import { broadcastToRenderer, typedHandle, typedHandleWithContext } from "../../utils.js";
 import { signalFirstInteractive } from "../../../window/deferredInitQueue.js";
 import { releaseReloadNotice } from "../../../window/rendererReloadNotice.js";
+import {
+  noteRendererBooting,
+  noteRendererFirstInteractive,
+} from "../../../window/rendererReadiness.js";
 import { markPerformance } from "../../../utils/performance.js";
 import { PERF_MARKS } from "../../../../shared/perf/marks.js";
 import { readHydrateTerminalConfig } from "../../../services/AppHydrationService.js";
@@ -954,6 +958,8 @@ export function registerAppStateHandlers(deps?: HandlerDependencies): () => void
   );
 
   const handleAppBoot = async (ctx: IpcContext) => {
+    // A new document: its toast listener isn't mounted until first-interactive.
+    noteRendererBooting(ctx.webContentsId);
     const boot = composeBootResult(await handleAppHydrate(ctx));
     // A pending crash throws this payload away and restores from the hydrate
     // that follows the user's choice, so only that one hands panes back.
@@ -1352,6 +1358,7 @@ export function registerAppStateHandlers(deps?: HandlerDependencies): () => void
       });
       signalFirstInteractive(ctx.webContentsId);
       endStartupTracking(ctx.webContentsId);
+      noteRendererFirstInteractive(ctx.webContentsId);
       // A backup suspension raised while no window could show it waits for this one.
       noteDatabaseNoticeRendererReady(ctx.webContentsId);
       // So does a Decisions storage outage (#16605), only if Decisions is already loaded.

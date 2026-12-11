@@ -7,7 +7,12 @@ import { clearWslGitEntry } from "../../store.js";
 import { gitServiceCache } from "../GitServiceCache.js";
 import { fileSearchCacheInvalidator } from "./fileSearchCacheInvalidation.js";
 import { projectSwitchStatusTiming } from "../ProjectSwitchStatusTiming.js";
-import { type ProcessEntry, type CopyTreeProgressCallback, sendToEntryWindows } from "./types.js";
+import {
+  type ProcessEntry,
+  type CopyTreeProgressCallback,
+  sendToEntryWindows,
+  sendToastToListeningEntryWindows,
+} from "./types.js";
 import type { WorkspaceHostEvent, WorktreeSnapshot } from "../../../shared/types/workspace-host.js";
 import {
   applyWorktreeTick,
@@ -490,19 +495,16 @@ export class WorkspaceHostEventRouter {
         // one is only useful if the user reads where the commits are.
         //
         // The host re-reports on every sweep; an entry counts as shown only
-        // once a view of this project took the toast, so one raised during a
-        // prewarm, or sent to a view mid-teardown, is shown on the next
+        // once a view of this project with its toast listener mounted took
+        // the toast, so one raised during a prewarm, while the view is still
+        // loading, or sent to a view mid-teardown, is shown on the next
         // reconcile instead. One toast per sweep, naming only the entries not
         // yet shown (#18440).
         const keyOf = (kept: { adminDir: string; worktreePath?: string; loss: string }) =>
           `${entry.projectPath}\0${kept.adminDir}\0${kept.worktreePath ?? ""}\0${kept.loss}`;
         const fresh = event.entries.filter((kept) => !this.pruneRetainedToastKeys.has(keyOf(kept)));
         if (fresh.length === 0) break;
-        const delivered = sendToEntryWindows(
-          entry,
-          CHANNELS.NOTIFICATION_SHOW_TOAST,
-          buildPruneRetainedToast(fresh)
-        );
+        const delivered = sendToastToListeningEntryWindows(entry, buildPruneRetainedToast(fresh));
         if (delivered === 0) break;
         for (const kept of fresh) this.pruneRetainedToastKeys.add(keyOf(kept));
         break;
