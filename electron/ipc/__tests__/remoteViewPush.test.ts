@@ -60,26 +60,37 @@ describe("sendToRemoteViewsByProject", () => {
 
   it("builds each project's arguments once however many views it has", () => {
     const registry = getEndpointRegistry();
-    for (const handle of [-1, -2, -3]) registry.add(endpoint(handle, "proj-1"));
+    const views = [
+      endpoint(-1, "proj-1"),
+      endpoint(-2, "proj-2"),
+      endpoint(-3, "proj-1"),
+      endpoint(-4, "proj-skip"),
+    ];
+    for (const view of views) registry.add(view);
     const build = vi.fn(argsFor);
 
-    sendToRemoteViewsByProject("plugin:push", build, new Set());
+    sendToRemoteViewsByProject("plugin:push", build, new Set(["proj-skip"]));
 
-    expect(build).toHaveBeenCalledExactlyOnceWith("proj-1");
+    expect(build.mock.calls.map((call) => call[0])).toEqual(["proj-1", "proj-2"]);
+    expect(views.map((view) => view.send.mock.calls)).toEqual([
+      [[frame("proj-1")]],
+      [[frame("proj-2")]],
+      [[frame("proj-1")]],
+      [],
+    ]);
   });
 
   it("addresses each view of a link session on its own, never the session's shared frame", () => {
     const registry = getEndpointRegistry();
     const session = group();
+    // Every view shares one project: the case a shared frame would wrongly take.
     const views = [-1, -2].map((handle) => endpoint(handle, "proj-1", { group: session }));
-    const skipped = endpoint(-3, "proj-2", { group: session });
-    for (const view of [...views, skipped]) registry.add(view);
+    for (const view of views) registry.add(view);
 
-    sendToRemoteViewsByProject("plugin:push", argsFor, new Set(["proj-2"]));
+    sendToRemoteViewsByProject("plugin:push", argsFor, new Set());
 
     expect(session.sendToAll).not.toHaveBeenCalled();
     for (const view of views) expect(view.send).toHaveBeenCalledExactlyOnceWith(frame("proj-1"));
-    expect(skipped.send).not.toHaveBeenCalled();
   });
 
   it("keeps delivering when one view's send throws", () => {
@@ -94,6 +105,7 @@ describe("sendToRemoteViewsByProject", () => {
 
     sendToRemoteViewsByProject("plugin:push", argsFor, new Set());
 
+    expect(broken.send).toHaveBeenCalledExactlyOnceWith(frame("proj-1"));
     expect(next.send).toHaveBeenCalledExactlyOnceWith(frame("proj-2"));
   });
 
