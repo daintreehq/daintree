@@ -16,8 +16,7 @@ export function pruneRetainedRecoveryFolder(entry: WorktreePruneRetainedEntry): 
  * and what its stores hold, with the shared instruction stated once.
  */
 export function buildPruneRetainedToast(
-  entries: readonly WorktreePruneRetainedEntry[],
-  projectPath: string
+  entries: readonly WorktreePruneRetainedEntry[]
 ): MainProcessToastPayload {
   const many = entries.length > 1;
   const instruction = many
@@ -31,13 +30,18 @@ export function buildPruneRetainedToast(
     return `${heading}\nRecovery folder: ${folders[index]}\nHolds ${entry.loss}`;
   });
 
+  // Shared by every view of the project, so they file one row between them.
+  // Also the rate-limit bucket: a sweep never shares one with an earlier sweep,
+  // which would leave a later batch inbox-only.
+  const historyId = `worktree-prune-retained:${randomUUID()}`;
+
   return {
     type: "warning",
     title: `Kept submodule repositories for ${pluralize(entries.length, "deleted worktree")}`,
     message: instruction,
     inboxMessage: [instruction, ...details].join("\n\n"),
-    historyId: `worktree-prune-retained:${randomUUID()}`,
-    rateLimitKey: `worktree-prune-retained:${projectPath}`,
+    historyId,
+    rateLimitKey: historyId,
     action: {
       label: many ? "Copy folder paths" : "Copy folder path",
       ipcChannel: CHANNELS.CLIPBOARD_WRITE_TEXT,

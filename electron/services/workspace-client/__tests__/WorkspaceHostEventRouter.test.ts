@@ -2,7 +2,10 @@ import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { WorkspaceHostEventRouter } from "../WorkspaceHostEventRouter.js";
 import { CHANNELS } from "../../../ipc/channels.js";
-import type { WorkspaceHostEvent } from "../../../../shared/types/workspace-host.js";
+import type {
+  WorkspaceHostEvent,
+  WorktreePruneRetainedEntry,
+} from "../../../../shared/types/workspace-host.js";
 import type { MainProcessToastPayload } from "../../../../shared/types/ipc/maps.js";
 import type {
   WorktreeLifecyclePhase,
@@ -350,7 +353,7 @@ describe("WorkspaceHostEventRouter", () => {
       worktreePath: `/project/${name}`,
       loss,
     });
-    const retained = (...entries: ReturnType<typeof kept>[]) =>
+    const retained = (...entries: WorktreePruneRetainedEntry[]) =>
       ({ type: "worktree-prune-retained", entries }) as const;
 
     function viewEntry(viewIds: number[] = [7]): {
@@ -457,6 +460,40 @@ describe("WorkspaceHostEventRouter", () => {
       router.routeHostEvent(entry, retained(kept("a")));
 
       expect(toasts(send)).toHaveLength(1);
+    });
+
+    it("shows the warning again when the only view's send threw mid-teardown", () => {
+      const throwing = vi.fn(() => {
+        throw new Error("Render frame was disposed");
+      });
+      const entry = makeEntry({
+        directPortViews: new Map([[7, { isDestroyed: () => false, send: throwing }]]) as never,
+      });
+      router.routeHostEvent(entry, retained(kept("a")));
+      expect(throwing).toHaveBeenCalledTimes(1);
+
+      entry.directPortViews.clear();
+      const send = vi.fn();
+      entry.directPortViews.set(8, { isDestroyed: () => false, send } as never);
+      router.routeHostEvent(entry, retained(kept("a")));
+
+      expect(toasts(send)).toHaveLength(1);
+    });
+
+    it("lists an entry whose stores couldn't be checked with the reason", () => {
+      const { entry, sends } = viewEntry();
+
+      router.routeHostEvent(
+        entry,
+        retained(kept("a"), {
+          adminDir: "/project/test/.git/worktrees/b",
+          loss: "submodule contents that could not be inspected",
+        })
+      );
+
+      const [toast] = toasts(sends[0]);
+      expect(toast.inboxMessage).toContain("submodule contents that could not be inspected");
+      expect(toast.inboxMessage).toContain(path.join("/project/test/.git/worktrees/b", "modules"));
     });
 
     it("gives every view of the project the same inbox row id", () => {

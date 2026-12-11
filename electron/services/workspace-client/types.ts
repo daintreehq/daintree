@@ -48,7 +48,13 @@ export interface ProjectHostStateEvent {
 
 export const PROJECT_HOST_STATE_EVENT = "project-host-state";
 
-export function sendToEntryWindows(entry: ProcessEntry, channel: string, ...args: unknown[]): void {
+/** Sends to every live view of the project; returns how many sends went through. */
+export function sendToEntryWindows(
+  entry: ProcessEntry,
+  channel: string,
+  ...args: unknown[]
+): number {
+  let delivered = 0;
   for (const [wcId, wc] of entry.directPortViews) {
     if (wc.isDestroyed()) {
       entry.directPortViews.delete(wcId);
@@ -56,8 +62,10 @@ export function sendToEntryWindows(entry: ProcessEntry, channel: string, ...args
     }
     try {
       wc.send(channel, ...args);
+      delivered += 1;
     } catch {
       // Silently ignore send failures during window initialization/disposal.
     }
   }
+  return delivered;
 }
