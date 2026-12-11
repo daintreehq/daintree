@@ -68,35 +68,17 @@ describe("sendToRemoteViewsByProject", () => {
     expect(build).toHaveBeenCalledExactlyOnceWith("proj-1");
   });
 
-  it("sends a link session one frame when all its views get the same arguments", () => {
+  it("addresses each view of a link session on its own, never the session's shared frame", () => {
     const registry = getEndpointRegistry();
     const session = group();
-    const views = [-1, -2, -3].map((handle) => endpoint(handle, "proj-1", { group: session }));
-    for (const view of views) registry.add(view);
+    const views = [-1, -2].map((handle) => endpoint(handle, "proj-1", { group: session }));
+    const skipped = endpoint(-3, "proj-2", { group: session });
+    for (const view of [...views, skipped]) registry.add(view);
 
-    sendToRemoteViewsByProject("plugin:push", argsFor, new Set());
+    sendToRemoteViewsByProject("plugin:push", argsFor, new Set(["proj-2"]));
 
-    expect(session.sendToAll).toHaveBeenCalledExactlyOnceWith(frame("proj-1"));
-    for (const view of views) expect(view.send).not.toHaveBeenCalled();
-  });
-
-  it("addresses each view of a session whose views differ, or that has one skipped", () => {
-    const registry = getEndpointRegistry();
-    const mixed = group();
-    const a = endpoint(-1, "proj-1", { group: mixed });
-    const b = endpoint(-2, "proj-2", { group: mixed });
-    const partial = group();
-    const kept = endpoint(-3, "proj-3", { group: partial });
-    const skipped = endpoint(-4, "proj-4", { group: partial });
-    for (const e of [a, b, kept, skipped]) registry.add(e);
-
-    sendToRemoteViewsByProject("plugin:push", argsFor, new Set(["proj-4"]));
-
-    expect(mixed.sendToAll).not.toHaveBeenCalled();
-    expect(partial.sendToAll).not.toHaveBeenCalled();
-    expect(a.send).toHaveBeenCalledExactlyOnceWith(frame("proj-1"));
-    expect(b.send).toHaveBeenCalledExactlyOnceWith(frame("proj-2"));
-    expect(kept.send).toHaveBeenCalledExactlyOnceWith(frame("proj-3"));
+    expect(session.sendToAll).not.toHaveBeenCalled();
+    for (const view of views) expect(view.send).toHaveBeenCalledExactlyOnceWith(frame("proj-1"));
     expect(skipped.send).not.toHaveBeenCalled();
   });
 

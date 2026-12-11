@@ -580,6 +580,9 @@ describe("project-scoped mutation broadcasts", () => {
     expect(kinds(remoteA)).toEqual([]);
     expect(kinds(remoteB)).toEqual([["acme.global.panel", "acme.local-b.panel"]]);
     expect(kinds(remoteNone)).toEqual([["acme.global.panel"]]);
+    for (const remote of [remoteB, remoteNone]) {
+      expect(remote.send.mock.calls.map((call) => call[0])).toEqual([CHANNELS.EVENTS_PUSH]);
+    }
 
     // A windowless host: every remote view still gets its own project's slice.
     registryMock.getRegisteredProjectViews.mockReturnValue([]);
