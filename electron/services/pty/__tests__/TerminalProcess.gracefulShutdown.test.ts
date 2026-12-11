@@ -2162,6 +2162,66 @@ describe("TerminalProcess.gracefulShutdown — outcome logging", () => {
     expect(elapsed).toBeLessThan(GRACEFUL_SHUTDOWN_TIMEOUT_MS);
   });
 
+  describe("plugin sessionIdPattern that never matches (#18450)", () => {
+    const registerPi = (sessionIdPattern: string) =>
+      registerPluginAgents("digitalfrontier.agents", [
+        {
+          id: "pi",
+          name: "Pi",
+          command: "pi",
+          color: "#3366ff",
+          iconId: "terminal",
+          resume: {
+            kind: "session-id",
+            args: ["--session", "{sessionId}"],
+            sessionIdPattern,
+            quitCommand: "/quit",
+          },
+        },
+      ]);
+
+    const warnings = () => shutdownEntries().filter((entry) => entry.level === "warn");
+
+    afterEach(() => clearPluginAgentRegistryForTests());
+
+    it("warns when an anchored pattern misses the teardown output", async () => {
+      registerPi("^pi\\b.*? --session (\\S+)");
+      const handles = createMockPty();
+      const terminal = createAgentTerminal(handles, "pi");
+      const promise = terminal.gracefulShutdown();
+      await vi.advanceTimersByTimeAsync(GRACEFUL_SHUTDOWN_CLEAR_DELAY_MS + SUBMIT_ENTER_DELAY_MS);
+      handles.emitData("redraw\npi --session abc-123\n");
+      handles.emitExit(0);
+      await expect(promise).resolves.toBeNull();
+
+      const [warning] = warnings();
+      expect(warnings()).toHaveLength(1);
+      expect(warning?.message).toContain("sessionIdPattern");
+      expect(contextOf(warning)?.agentId).toBe("pi");
+      expect(contextOf(warning)?.outcome).toBe("exited-no-match");
+    });
+
+    it("stays quiet when the unanchored pattern captures", async () => {
+      registerPi("pi --session (\\S+)");
+      const handles = createMockPty();
+      const terminal = createAgentTerminal(handles, "pi");
+      const promise = terminal.gracefulShutdown();
+      await vi.advanceTimersByTimeAsync(GRACEFUL_SHUTDOWN_CLEAR_DELAY_MS + SUBMIT_ENTER_DELAY_MS);
+      handles.emitData("redraw\npi --session abc-123\n");
+      await expect(promise).resolves.toBe("abc-123");
+      expect(warnings()).toHaveLength(0);
+    });
+
+    it("never warns for a built-in agent that misses", async () => {
+      const handles = createMockPty();
+      const terminal = createAgentTerminal(handles, "claude");
+      const promise = terminal.gracefulShutdown();
+      await vi.advanceTimersByTimeAsync(GRACEFUL_SHUTDOWN_TIMEOUT_MS + 1);
+      await expect(promise).resolves.toBeNull();
+      expect(warnings()).toHaveLength(0);
+    });
+  });
+
   describe("session id assigned at launch (#11782)", () => {
     it("returns the assigned id without writing anything into the PTY", async () => {
       // The whole point of assigning the id up front: the quit signal that the

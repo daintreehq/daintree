@@ -1,4 +1,5 @@
 import { getEffectiveAgentConfig } from "../../../shared/config/agentRegistry.js";
+import { getPluginAgentRegistry } from "../../../shared/config/pluginAgentRegistry.js";
 import type { AgentGatedKeyEscalation } from "../../../shared/config/agentRegistry.js";
 import { supportsSessionIdAssignment } from "../../../shared/types/agentSettings.js";
 import { stripAnsiCodes } from "../../../shared/utils/artifactParser.js";
@@ -83,6 +84,28 @@ export type GracefulShutdownOutcome =
   | "demoted-during-gated-signal"
   | "quit-signal-write-failed"
   | "gated-signal-write-failed";
+
+/**
+ * A plugin author's `sessionIdPattern` is the one capture input Daintree didn't
+ * write, and a miss degrades restore silently. The pattern is searched
+ * unanchored without the `m` flag, so an anchored one matches nothing.
+ * Built-in agents are skipped: their patterns are tested here.
+ */
+function warnPluginPatternNeverMatched(
+  agentId: string,
+  terminalId: string,
+  outcome: GracefulShutdownOutcome
+): void {
+  // The pty-host holds only the flattened mirror, not the per-plugin map, so
+  // membership is the signal. A built-in or user agent of the same id wins the
+  // merge, and then the effective config no longer carries the plugin's resume.
+  const declared = getPluginAgentRegistry()[agentId]?.resumeTemplate;
+  if (!declared || getEffectiveAgentConfig(agentId)?.resumeTemplate !== declared) return;
+  logger.warn(
+    "Plugin agent's resume.sessionIdPattern matched nothing in the output after its quit signal; restore falls back to resumeLatestArgs or a fresh session. The pattern is searched unanchored, without the multiline flag, so ^ only matches the first character.",
+    { terminalId, agentId, outcome }
+  );
+}
 
 /**
  * Issue the agent's `quitCommand` / `shutdownKeySequence`, optionally wait
@@ -329,6 +352,9 @@ export async function gracefulShutdown(host: TerminalGracefulShutdownHost): Prom
         // Logged before kill() so a throwing kill can't erase the diagnostic, and
         // after the `resolved` guard so a losing racer never double-logs.
         logOutcome(outcome, sessionId !== null);
+        if (matcher && (outcome === "exited-no-match" || outcome === "timeout")) {
+          warnPluginPatternNeverMatched(liveAgentId, terminal.id, outcome);
+        }
 
         // A throwing kill must not escape. `finish()` is reached from the
         // `onData`/`onExit` listeners, so an escaping throw unwinds into
