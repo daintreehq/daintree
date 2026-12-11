@@ -270,6 +270,21 @@ describe("TerminalInstanceService hardRedraw (#18452)", () => {
     expect(fetchAndRestore).toHaveBeenCalledTimes(1);
   });
 
+  it("keeps a refill owed by a pane revealed while its capped replay ran", async () => {
+    const managed = makeManaged({ historyRefillPending: true, scrollbackPressureCapped: true });
+    service.instances.set("t1", managed);
+    fetchAndRestore.mockImplementation(async (_id, options) => {
+      if (options.beforeReset && !(await options.beforeReset(hostSnapshot))) return false;
+      // The reveal lifts the cap partway through the replay.
+      managed.scrollbackPressureCapped = false;
+      return true;
+    });
+
+    await service.hardRedraw("t1");
+
+    expect(managed.historyRefillPending).toBe(true);
+  });
+
   it("keeps a refill owed by a pane whose replay was capped", async () => {
     const managed = makeManaged({ historyRefillPending: true, scrollbackPressureCapped: true });
     service.instances.set("t1", managed);

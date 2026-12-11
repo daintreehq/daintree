@@ -3705,6 +3705,7 @@ class TerminalInstanceService {
       return await this.historyRelease.refillBehindScreen(
         id,
         async (ready) => {
+          let replayedAtFullCapacity = false;
           const restored = await this.restoreController.fetchAndRestore(id, {
             authoritative: true,
             signal: controller.signal,
@@ -3734,12 +3735,16 @@ class TerminalInstanceService {
                 managed.historyRefillPending = true;
                 this.historyRelease.reclaimCapacity(managed);
               }
+              // Read as the replay starts: a reveal partway through lifts the
+              // cap after the oldest rows were already dropped.
+              replayedAtFullCapacity =
+                !managed.historyReleased && !managed.scrollbackPressureCapped;
               return true;
             },
           });
           // The whole buffer came back at full capacity, so a refill still owed
           // has nothing left to bring. A capped pane still owes the rest.
-          if (restored && !managed.historyReleased && !managed.scrollbackPressureCapped) {
+          if (restored && replayedAtFullCapacity && !managed.historyReleased) {
             managed.historyRefillPending = false;
           }
           return restored;
