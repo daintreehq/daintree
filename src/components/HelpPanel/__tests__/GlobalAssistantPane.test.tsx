@@ -63,7 +63,10 @@ vi.mock("@/lib/viewCacheState", () => ({
   isProjectViewCached: () => false,
   subscribeProjectViewLifecycle: () => () => {},
 }));
-vi.mock("@/config/agents", () => ({ getAgentConfig: () => ({ name: "Claude Code" }) }));
+vi.mock("@/config/agents", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/config/agents")>()),
+  getAgentConfig: () => ({ name: "Claude Code" }),
+}));
 vi.mock("@/services/assistantSubject", () => ({
   assistantTerminalApi: (subject: unknown, stamp: unknown) => {
     const api = {
@@ -1367,9 +1370,10 @@ describe("GlobalAssistantPane (#14454)", () => {
       fireEvent.contextMenu(screen.getByTestId("global-terminal"));
       return screen.findByRole("menu");
     };
+    /** Each row's name without the shortcut drawn beside it. */
     const rows = (menu: HTMLElement) =>
       Array.from(menu.querySelectorAll('[role="menuitem"], [role="separator"]')).map((el) =>
-        el.getAttribute("role") === "separator" ? "—" : el.textContent
+        el.getAttribute("role") === "separator" ? "—" : el.textContent!.replace(/(Ctrl|⌘).*$/, "")
       );
 
     beforeEach(() => {

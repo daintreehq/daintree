@@ -61,9 +61,10 @@ function ui(props: Props = {}) {
 }
 
 const body = () => screen.getByTestId("assistant-body");
+/** Each row's name without the shortcut drawn beside it. */
 const rows = (menu: HTMLElement) =>
   Array.from(menu.querySelectorAll('[role="menuitem"], [role="separator"]')).map((el) =>
-    el.getAttribute("role") === "separator" ? "—" : el.textContent
+    el.getAttribute("role") === "separator" ? "—" : el.textContent!.replace(/(Ctrl|⌘).*$/, "")
   );
 const openMenu = async () => {
   fireEvent.contextMenu(body());
