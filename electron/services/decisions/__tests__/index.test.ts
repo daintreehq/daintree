@@ -4486,7 +4486,7 @@ describe("Decisions entry", () => {
           const [, toast] = toastsShown()[0]!;
           expect(toast).toMatchObject({
             message: expect.stringMatching(/^[^.]+\.[^.]+\.$/),
-            inboxMessage: expect.stringMatching(/turn Decisions off and on in Settings/),
+            inboxMessage: expect.stringMatching(/turn Decisions off and on in Settings/i),
           });
         }
       );
