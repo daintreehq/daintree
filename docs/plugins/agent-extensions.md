@@ -362,8 +362,9 @@ Declaring a database or an endpoint exposes nothing. A plugin's server reaches a
 | Amp | `--mcp-config <file>` |
 | Qwen Code | `--mcp-config <file>` |
 | Mistral Vibe | `VIBE_MCP_SERVERS`, each bearer read from its own environment variable |
+| Pi (plugin-contributed) | `--extension <file>`, a one-run `.mjs` extension that registers each server with `pi.registerMcpServer`, the bearer read from its own environment variable; a same-named server in the user's `mcp.json` wins |
 
-These eight formats are the only ones, and the built-in entries above are the ones that declare them. Cursor, Grok, Kimi Code, Antigravity, Crush, Kiro, Goose, Aider and Open Interpreter have no launch-time mechanism that adds to the user's servers without replacing them, so they are not handed plugin servers; nor is an agent CLI a plugin contributes through `contributes.agents` unless it declares a `launchMcp` format (see [Agents](./contribution-points.md#agents--shipped-minimal-tier)). Gemini CLI starts no MCP server at all in a folder the user has not trusted.
+These nine formats are the only ones, and the built-in entries above are the ones that declare them, except `pi-mcp-extension`, which no built-in agent uses: it is for a plugin that contributes Pi, whose MCP config is otherwise file-only. Pi connects the registered servers through its built-in MCP support, so a run started with `--no-mcp` or `--no-extensions`, or with an extension that replaces the built-in MCP support, gets none of them. Cursor, Grok, Kimi Code, Antigravity, Crush, Kiro, Goose, Aider and Open Interpreter have no launch-time mechanism that adds to the user's servers without replacing them, so they are not handed plugin servers; nor is an agent CLI a plugin contributes through `contributes.agents` unless it declares a `launchMcp` format (see [Agents](./contribution-points.md#agents--shipped-minimal-tier)). Gemini CLI starts no MCP server at all in a folder the user has not trusted.
 
 ### The Daintree Assistant
 

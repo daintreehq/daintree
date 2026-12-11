@@ -1,4 +1,8 @@
-import { describe, expect, it } from "vitest";
+import fs from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import { pathToFileURL } from "node:url";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   buildLaunchMcpInjection,
   LAUNCH_MCP_ENV_ONLY_FORMATS,
@@ -6,6 +10,7 @@ import {
 } from "../../../../shared/config/launchMcp.js";
 import {
   LAUNCH_MCP_FILE_PLACEHOLDER,
+  launchMcpFileExtension,
   renderLaunchMcp,
   type LaunchMcpServer,
 } from "../renderLaunchMcp.js";
@@ -108,13 +113,21 @@ describe("renderLaunchMcp", () => {
 
   it("writes Gemini a system-defaults file over the admin's own, named by its env var", () => {
     const rendered = renderLaunchMcp(
-      { format: "gemini-system-defaults", envVar: "GEMINI_CLI_SYSTEM_DEFAULTS_PATH" },
+      {
+        format: "gemini-system-defaults",
+        envVar: "GEMINI_CLI_SYSTEM_DEFAULTS_PATH",
+      },
       [LEDGER],
-      { general: { vimMode: true }, mcpServers: { admin: { command: "admin-mcp" } } }
+      {
+        general: { vimMode: true },
+        mcpServers: { admin: { command: "admin-mcp" } },
+      }
     );
 
     expect(rendered.args).toEqual([]);
-    expect(rendered.env).toEqual({ GEMINI_CLI_SYSTEM_DEFAULTS_PATH: LAUNCH_MCP_FILE_PLACEHOLDER });
+    expect(rendered.env).toEqual({
+      GEMINI_CLI_SYSTEM_DEFAULTS_PATH: LAUNCH_MCP_FILE_PLACEHOLDER,
+    });
     expect(JSON.parse(rendered.file!)).toEqual({
       general: { vimMode: true },
       mcpServers: {
@@ -179,7 +192,10 @@ describe("renderLaunchMcp", () => {
 
     expect(rendered.args).toEqual(["--mcp-config", LAUNCH_MCP_FILE_PLACEHOLDER]);
     expect(JSON.parse(rendered.file!)).toEqual({
-      [LEDGER.key]: { url: LEDGER.url, headers: { Authorization: "Bearer plugin-bearer" } },
+      [LEDGER.key]: {
+        url: LEDGER.url,
+        headers: { Authorization: "Bearer plugin-bearer" },
+      },
     });
   });
 
@@ -209,12 +225,16 @@ describe("renderLaunchMcp", () => {
     const formats = [
       { format: "claude-mcp-config" },
       { format: "codex-config-overrides" },
-      { format: "gemini-system-defaults", envVar: "GEMINI_CLI_SYSTEM_DEFAULTS_PATH" },
+      {
+        format: "gemini-system-defaults",
+        envVar: "GEMINI_CLI_SYSTEM_DEFAULTS_PATH",
+      },
       { format: "qwen-mcp-config" },
       { format: "opencode-config-content", envVar: "OPENCODE_CONFIG_CONTENT" },
       { format: "copilot-additional-mcp-config" },
       { format: "amp-mcp-config" },
       { format: "vibe-mcp-servers-env" },
+      { format: "pi-mcp-extension" },
     ] as const;
     for (const injection of formats) {
       const { args } = renderLaunchMcp(injection, [DAINTREE, LEDGER]);
@@ -224,9 +244,18 @@ describe("renderLaunchMcp", () => {
 
   it("drops an inherited Daintree-owned server, which carries another pane's bearer", () => {
     const gemini = renderLaunchMcp(
-      { format: "gemini-system-defaults", envVar: "GEMINI_CLI_SYSTEM_DEFAULTS_PATH" },
+      {
+        format: "gemini-system-defaults",
+        envVar: "GEMINI_CLI_SYSTEM_DEFAULTS_PATH",
+      },
       [LEDGER],
-      { mcpServers: { daintree: { url: "old" }, "daintree-old": { url: "old" }, admin: {} } }
+      {
+        mcpServers: {
+          daintree: { url: "old" },
+          "daintree-old": { url: "old" },
+          admin: {},
+        },
+      }
     );
     expect(Object.keys(JSON.parse(gemini.file!).mcpServers).sort()).toEqual(
       ["admin", LEDGER.key].sort()
@@ -254,5 +283,93 @@ describe("renderLaunchMcp", () => {
     expect(rendered.args[1]).toBe(
       `mcp_servers.${LEDGER.key}.url="http://127.0.0.1:4000/mcp/plugin/a%22b/\\"x\\""`
     );
+  });
+});
+
+describe("renderLaunchMcp: pi-mcp-extension", () => {
+  const dirs: string[] = [];
+
+  afterEach(async () => {
+    vi.unstubAllEnvs();
+    await Promise.all(dirs.splice(0).map((dir) => fs.rm(dir, { recursive: true, force: true })));
+  });
+
+  /** Load the rendered module the way Pi does, as a file, and return its factory. */
+  async function loadFactory(file: string): Promise<(pi: unknown) => unknown> {
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), "pi-mcp-extension-"));
+    dirs.push(dir);
+    const modulePath = path.join(dir, `pane${launchMcpFileExtension("pi-mcp-extension")}`);
+    await fs.writeFile(modulePath, file);
+    const loaded = (await import(pathToFileURL(modulePath).href)) as {
+      default: (pi: unknown) => unknown;
+    };
+    return loaded.default;
+  }
+
+  it("hands Pi a one-run extension that holds no bearer and reads each from the env", async () => {
+    const rendered = renderLaunchMcp({ format: "pi-mcp-extension" }, [
+      { ...DAINTREE, toolTimeoutSec: 600 },
+      LEDGER,
+    ]);
+
+    expect(rendered.args).toEqual(["--extension", LAUNCH_MCP_FILE_PLACEHOLDER]);
+    expect(rendered.env).toEqual({
+      DAINTREE_MCP_TOKEN: "orchestration-bearer",
+      DAINTREE_PLUGIN_MCP_TOKEN_1: "plugin-bearer",
+    });
+    expect(rendered.file).not.toMatch(/orchestration-bearer|plugin-bearer/);
+
+    for (const [key, value] of Object.entries(rendered.env)) vi.stubEnv(key, value);
+    const registered: Array<[string, unknown]> = [];
+    const factory = await loadFactory(rendered.file!);
+    await factory({
+      registerMcpServer: (name: string, config: unknown) => registered.push([name, config]),
+    });
+
+    expect(registered).toEqual([
+      [
+        "daintree",
+        {
+          type: "http",
+          url: DAINTREE.url,
+          timeout: 600,
+          headers: { Authorization: "Bearer orchestration-bearer" },
+        },
+      ],
+      [
+        LEDGER.key,
+        {
+          type: "http",
+          url: LEDGER.url,
+          headers: { Authorization: "Bearer plugin-bearer" },
+        },
+      ],
+    ]);
+  });
+
+  it("registers the rest when Pi refuses one name or a bearer is missing from the env", async () => {
+    const rendered = renderLaunchMcp({ format: "pi-mcp-extension" }, [
+      DAINTREE,
+      LEDGER,
+      {
+        ...LEDGER,
+        key: "daintree-other",
+        bearerEnvVar: "DAINTREE_PLUGIN_MCP_TOKEN_2",
+      },
+    ]);
+    vi.stubEnv("DAINTREE_MCP_TOKEN", "orchestration-bearer");
+    vi.stubEnv("DAINTREE_PLUGIN_MCP_TOKEN_1", "plugin-bearer");
+    vi.stubEnv("DAINTREE_PLUGIN_MCP_TOKEN_2", "");
+
+    const registered: string[] = [];
+    const factory = await loadFactory(rendered.file!);
+    await factory({
+      registerMcpServer: (name: string) => {
+        if (name === "daintree") throw new Error(`MCP server "${name}" is already registered`);
+        registered.push(name);
+      },
+    });
+
+    expect(registered).toEqual([LEDGER.key]);
   });
 });

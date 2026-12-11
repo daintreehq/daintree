@@ -634,6 +634,57 @@ describe("McpPaneConfigService", () => {
       await expect(fs.stat(again!.configPath!)).resolves.toBeDefined();
     });
 
+    it("writes Pi a 0600 .mjs extension named by --extension, its bearers in the env", async () => {
+      const prepared = await service.preparePaneConfig({
+        paneId: "pane-pi",
+        port: 45454,
+        tier: "core",
+        plugin: { projectId: PROJECT_A, servers: [ledger], launchAgentIdHint: "pi" },
+        injection: { format: "pi-mcp-extension" },
+      });
+
+      const configPath = path.join(testUserData, "mcp-pane-configs", "pane-pi.mjs");
+      expect(prepared!.configPath).toBe(configPath);
+      expect(prepared!.args).toEqual(["--extension", configPath]);
+      if (process.platform !== "win32") {
+        expect((await fs.stat(configPath)).mode & 0o777).toBe(0o600);
+      }
+      const module = await fs.readFile(configPath, "utf-8");
+      expect(module).not.toContain(prepared!.token!);
+      expect(module).not.toContain(prepared!.env.DAINTREE_PLUGIN_MCP_TOKEN_1);
+      expect(service.isValidPaneToken(prepared!.env.DAINTREE_MCP_TOKEN)).toBe(true);
+      expect(grants.authenticate(prepared!.env.DAINTREE_PLUGIN_MCP_TOKEN_1)?.scope).toEqual(
+        ledger.scope
+      );
+
+      await service.revokePaneConfig("pane-pi");
+      await expect(fs.stat(configPath)).rejects.toMatchObject({ code: "ENOENT" });
+    });
+
+    it("removes a relaunched pane's .mjs when it switches to a JSON format, and a stale one with no record", async () => {
+      const pi = await service.preparePaneConfig({
+        paneId: "pane-pi-switch",
+        port: 45454,
+        tier: "off",
+        plugin: { projectId: PROJECT_A, servers: [ledger] },
+        injection: { format: "pi-mcp-extension" },
+      });
+      const claude = await service.preparePaneConfig({
+        paneId: "pane-pi-switch",
+        port: 45454,
+        tier: "off",
+        plugin: { projectId: PROJECT_A, servers: [ledger] },
+      });
+      await expect(fs.stat(pi!.configPath!)).rejects.toMatchObject({ code: "ENOENT" });
+      expect(claude!.configPath!.endsWith("pane-pi-switch.json")).toBe(true);
+      await service.revokePaneConfig("pane-pi-switch");
+
+      const stale = path.join(testUserData, "mcp-pane-configs", "pane-pi-stale.mjs");
+      await fs.writeFile(stale, "export default function () {}\n");
+      await service.revokePaneConfig("pane-pi-stale");
+      await expect(fs.stat(stale)).rejects.toMatchObject({ code: "ENOENT" });
+    });
+
     it("records a relaunch's revocation apart from the pane's exit", async () => {
       const first = await service.preparePaneConfig({
         paneId: "pane-reasons",

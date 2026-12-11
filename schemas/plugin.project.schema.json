@@ -2689,7 +2689,8 @@
                       "opencode-config-content",
                       "copilot-additional-mcp-config",
                       "amp-mcp-config",
-                      "vibe-mcp-servers-env"
+                      "vibe-mcp-servers-env",
+                      "pi-mcp-extension"
                     ]
                   }
                 },

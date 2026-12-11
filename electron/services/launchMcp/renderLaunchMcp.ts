@@ -1,4 +1,4 @@
-import type { LaunchMcpInjection } from "../../../shared/config/launchMcp.js";
+import type { LaunchMcpFormat, LaunchMcpInjection } from "../../../shared/config/launchMcp.js";
 
 /**
  * One MCP server a launch hands its agent, before it is written in any agent's
@@ -33,6 +33,16 @@ export interface RenderedLaunchMcp {
 }
 
 export const LAUNCH_MCP_FILE_PLACEHOLDER = "{file}";
+
+/** Every extension a launch file can carry, so a pane's leftover file is found whatever its format. */
+export const LAUNCH_MCP_FILE_EXTENSIONS = [".json", ".mjs"] as const;
+
+export type LaunchMcpFileExtension = (typeof LAUNCH_MCP_FILE_EXTENSIONS)[number];
+
+/** The extension a format's file needs: Pi imports its extension as an ES module. */
+export function launchMcpFileExtension(format: LaunchMcpFormat): LaunchMcpFileExtension {
+  return format === "pi-mcp-extension" ? ".mjs" : ".json";
+}
 
 /**
  * What the agent would have read without Daintree, where a format replaces it
@@ -106,6 +116,39 @@ function withServers(
   return { ...root, [section]: { ...inherited, ...servers } };
 }
 
+interface PiServerEntry {
+  name: string;
+  bearerEnvVar: string;
+  config: { type: "http"; url: string; timeout?: number };
+}
+
+/**
+ * A Pi extension that registers each server for this run. The bearer is read
+ * from the env at load, so the module holds none: Pi loads extensions through
+ * jiti, whose transform cache would otherwise keep a credential on disk.
+ */
+function piExtensionModule(entries: readonly PiServerEntry[]): string {
+  return [
+    "// Daintree's MCP servers for one terminal, registered for this run only.",
+    "// Written by Daintree and deleted when the terminal exits.",
+    `const servers = ${JSON.stringify(entries, null, 2)};`,
+    "",
+    "export default function daintreeMcpServers(pi) {",
+    "  for (const { name, bearerEnvVar, config } of servers) {",
+    "    const bearer = process.env[bearerEnvVar];",
+    "    if (!bearer) continue;",
+    "    try {",
+    '      pi.registerMcpServer(name, { ...config, headers: { Authorization: "Bearer " + bearer } });',
+    "    } catch {",
+    "      // Pi drops every registration of an extension whose factory throws, so",
+    "      // one refused name (another extension's) must not cost the others.",
+    "    }",
+    "  }",
+    "}",
+    "",
+  ].join("\n");
+}
+
 function fileFlag(flag: string, value: string, file: string): RenderedLaunchMcp {
   return { file, args: [flag, value], env: {} };
 }
@@ -134,7 +177,11 @@ export function renderLaunchMcp(
         json({
           mcpServers: map((server) =>
             server.claudeSseUrl
-              ? { type: "sse", url: server.claudeSseUrl, headers: authHeaders(server) }
+              ? {
+                  type: "sse",
+                  url: server.claudeSseUrl,
+                  headers: authHeaders(server),
+                }
               : { type: "http", url: server.url, headers: authHeaders(server) }
           ),
         })
@@ -167,7 +214,11 @@ export function renderLaunchMcp(
           withServers(
             base,
             "mcpServers",
-            map((server) => ({ type: "http", url: server.url, headers: authHeaders(server) }))
+            map((server) => ({
+              type: "http",
+              url: server.url,
+              headers: authHeaders(server),
+            }))
           )
         ),
         args: [],
@@ -181,7 +232,10 @@ export function renderLaunchMcp(
         "--mcp-config",
         LAUNCH_MCP_FILE_PLACEHOLDER,
         json({
-          mcpServers: map((server) => ({ httpUrl: server.url, headers: authHeaders(server) })),
+          mcpServers: map((server) => ({
+            httpUrl: server.url,
+            headers: authHeaders(server),
+          })),
         })
       );
 
@@ -199,7 +253,11 @@ export function renderLaunchMcp(
           headers: authHeaders(server),
         }))
       );
-      return { file: null, args: [], env: { [injection.envVar]: JSON.stringify(config) } };
+      return {
+        file: null,
+        args: [],
+        env: { [injection.envVar]: JSON.stringify(config) },
+      };
     }
 
     case "copilot-additional-mcp-config":
@@ -245,7 +303,33 @@ export function renderLaunchMcp(
       return {
         file: null,
         args: [],
-        env: { ...env, VIBE_MCP_SERVERS: JSON.stringify([...inherited, ...list]) },
+        env: {
+          ...env,
+          VIBE_MCP_SERVERS: JSON.stringify([...inherited, ...list]),
+        },
+      };
+    }
+
+    case "pi-mcp-extension": {
+      // Registered servers connect beside the user's `mcp.json` ones, and a
+      // same-named `mcp.json` server wins, so nothing the user set is replaced.
+      const env: Record<string, string> = {};
+      const entries = servers.map((server): PiServerEntry => {
+        env[server.bearerEnvVar] = server.bearer;
+        return {
+          name: server.key,
+          bearerEnvVar: server.bearerEnvVar,
+          config: {
+            type: "http",
+            url: server.url,
+            ...(server.toolTimeoutSec !== undefined ? { timeout: server.toolTimeoutSec } : {}),
+          },
+        };
+      });
+      return {
+        file: piExtensionModule(entries),
+        args: ["--extension", LAUNCH_MCP_FILE_PLACEHOLDER],
+        env,
       };
     }
   }
