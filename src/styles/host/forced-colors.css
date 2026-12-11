@@ -305,6 +305,13 @@
     display: none;
   }
 
+  /* The Redraw flash is a wash and a box-shadow ring, both dropped here; the
+     outline keeps the one sign a Redraw ran. */
+  .terminal-redraw-flash-overlay {
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
+  }
+
   .assistant-focused:has([data-composer-state] .cm-content:focus-visible) {
     outline-color: CanvasText;
     border-left-color: CanvasText;

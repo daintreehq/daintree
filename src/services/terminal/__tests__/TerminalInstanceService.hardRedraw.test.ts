@@ -238,7 +238,11 @@ describe("TerminalInstanceService hardRedraw (#18452)", () => {
     expect(resetRenderer).toHaveBeenCalledTimes(1);
     expect(fetchAndRestore).toHaveBeenCalledTimes(1);
 
-    await service.hardRedraw("t1");
+    // Once it has settled, the next Redraw runs afresh.
+    const third = service.hardRedraw("t1");
+    expect(third).not.toBe(first);
+    finish(true);
+    await third;
     expect(fetchAndRestore).toHaveBeenCalledTimes(2);
   });
 
