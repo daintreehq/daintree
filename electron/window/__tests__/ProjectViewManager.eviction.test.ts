@@ -2454,6 +2454,7 @@ describe("ProjectViewManager — listener cleanup", () => {
     "will-attach-webview",
     "before-input-event",
     "did-finish-load",
+    "did-navigate",
     "render-process-gone",
     "unresponsive",
     "responsive",
