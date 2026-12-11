@@ -284,7 +284,7 @@ describe("TerminalInstanceService hardRedraw (#18452)", () => {
 
     expect(repaint).toHaveBeenCalledTimes(3);
     // The app is still asked for its frame.
-    expect(order).toEqual(["renderer", "pty 80x23", "pty 80x24"]);
+    expect(order).toEqual(["renderer", "pty 80x25", "pty 80x24"]);
     expect(managed.isInputLocked).toBeFalsy();
   });
 
@@ -332,7 +332,7 @@ describe("TerminalInstanceService hardRedraw (#18452)", () => {
     await service.hardRedraw("t1");
 
     // The main screen under it can't be read; the app still repaints its frame.
-    expect(order).toEqual(["renderer", "pty 80x23", "pty 80x24"]);
+    expect(order).toEqual(["renderer", "pty 80x25", "pty 80x24"]);
   });
 
   it("gives typing back when the host's screen can't be used", async () => {
@@ -355,8 +355,8 @@ describe("TerminalInstanceService hardRedraw (#18452)", () => {
 
     await service.hardRedraw("t1");
 
-    // One row shorter at the same width, then back to the grid the pane shows.
-    expect(order).toEqual(["renderer", "restore", "pty 80x23", "pty 80x24"]);
+    // One row taller at the same width, then back to the grid the pane shows.
+    expect(order).toEqual(["renderer", "restore", "pty 80x25", "pty 80x24"]);
     expect(hold).toHaveBeenCalledWith("t1");
     expect(release).toHaveBeenCalledWith("t1");
     expect(invalidate).not.toHaveBeenCalled();
@@ -370,7 +370,7 @@ describe("TerminalInstanceService hardRedraw (#18452)", () => {
 
     await service.hardRedraw("t1");
 
-    expect(order).toEqual(["renderer", "pty 80x23", "pty 80x24"]);
+    expect(order).toEqual(["renderer", "pty 80x25", "pty 80x24"]);
   });
 
   it("takes only the echo of the grid it sent, and re-asserts a return it never saw", async () => {
@@ -394,8 +394,8 @@ describe("TerminalInstanceService hardRedraw (#18452)", () => {
       vi.useRealTimers();
     }
 
-    // The shrink never echoed, so the return goes straight out.
-    expect(order).toEqual(["renderer", "restore", "pty 80x23", "pty 80x24"]);
+    // The grow never echoed, so the return goes straight out.
+    expect(order).toEqual(["renderer", "restore", "pty 80x25", "pty 80x24"]);
     expect(invalidate).toHaveBeenCalledWith("t1");
     // Its box hasn't changed, so only a fit re-asserts the grid.
     expect(fit).toHaveBeenCalledWith("t1");

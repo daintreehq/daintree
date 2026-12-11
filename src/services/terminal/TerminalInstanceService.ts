@@ -154,7 +154,7 @@ const SEARCH_BACKFILL_WAIT_MS = 3000;
 const HARD_REDRAW_RESTORE_TIMEOUT_MS = 5000;
 const HARD_REDRAW_RESIZE_ECHO_TIMEOUT_MS = 1000;
 const HARD_REDRAW_READ_ATTEMPTS = 3;
-// How long the PTY stays a row shorter: long enough for a busy app's event loop
+// How long the PTY stays a row taller: long enough for a busy app's event loop
 // to handle SIGWINCH and read the size, short enough to read as one redraw.
 const HARD_REDRAW_NUDGE_DWELL_MS = 150;
 
@@ -3797,10 +3797,9 @@ class TerminalInstanceService {
   }
 
   /**
-   * Get a full-screen app to draw its whole frame again: one PTY row fewer and
-   * back, at the same width. Fewer, so that an app leaving the alternate
-   * screen meanwhile draws inside the pane's rows rather than scrolling its
-   * history off the top. The width stays put because a narrow-and-restore
+   * Get a full-screen app to draw its whole frame again: one PTY row more and
+   * back, at the same width. More, because a shorter PTY makes the host's
+   * mirror trim its own history to keep a bottom-row cursor on screen. The width stays put because a narrow-and-restore
    * is what makes Ink leak duplicate frames into scrollback, and only the PTY
    * moves, so the pane's own grid never reflows. A same-size resize would be
    * dropped by the host and by the kernel, and Node apps only see a resize
@@ -3820,23 +3819,23 @@ class TerminalInstanceService {
     if (this.resizeController.isResizeLocked(id) || managed.isSerializedRestoreInProgress) return;
     const cols = managed.ptyCols ?? managed.terminal.cols;
     const rows = managed.ptyRows ?? managed.terminal.rows;
-    const shorter = normalizeTerminalGridDimension(rows - 1);
-    if (shorter === rows) return;
+    const taller = normalizeTerminalGridDimension(rows + 1);
+    if (taller === rows) return;
 
     this.resizeController.holdGeometry(id);
     let returned = false;
     try {
       try {
-        const shrunk = this.awaitPtyGrid(id, cols, shorter);
-        terminalClient.resize(id, cols, shorter);
-        if (!(await shrunk)) return;
+        const grown = this.awaitPtyGrid(id, cols, taller);
+        terminalClient.resize(id, cols, taller);
+        if (!(await grown)) return;
         // The app reads its size when it handles SIGWINCH, so the return must
         // wait for that, or it reads the size it started with and skips the
         // frame. Best effort: an app busier than this still gets the return.
         await new Promise((resolve) => setTimeout(resolve, HARD_REDRAW_NUDGE_DWELL_MS));
       } finally {
         // Always back to the grid the pane shows, even when the pane went away
-        // or the shrink never echoed: a PTY left a row shorter would draw short of it.
+        // or the grow never echoed: a PTY left a row taller would draw past it.
         if (this.instances.get(id) === managed && !managed.ptyExited) {
           const back = this.awaitPtyGrid(id, cols, rows);
           terminalClient.resize(id, cols, rows);
