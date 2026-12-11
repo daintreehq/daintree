@@ -166,6 +166,61 @@ export const config: AgentConfig = {
     configPathsAll: [".copilot/config.json"],
   },
   account: { kind: "fixed" },
+  // COPILOT_PROVIDER_TYPE, _BASE_URL, _API_KEY and _WIRE_API name one
+  // provider for a launch, with COPILOT_MODEL its model
+  // (docs.github.com/en/copilot/how-tos/copilot-cli/customize-copilot/use-byok-models).
+  // _API_KEY_COMMAND and _BEARER_TOKEN outrank _API_KEY, so whichever the
+  // route doesn't give the key is cleared, along with _HEADERS.
+  // The Anthropic route sends the key as a Bearer token, as Claude Code does
+  // (`copilot help providers`).
+  inferenceEndpoints: {
+    routes: [
+      {
+        kind: "env",
+        family: "openai-chat",
+        env: {
+          COPILOT_PROVIDER_TYPE: "openai",
+          COPILOT_PROVIDER_WIRE_API: "completions",
+          COPILOT_PROVIDER_BASE_URL: { baseUrl: "full" },
+          COPILOT_PROVIDER_API_KEY_COMMAND: "",
+          COPILOT_PROVIDER_HEADERS: "",
+          COPILOT_PROVIDER_BEARER_TOKEN: "",
+          COPILOT_MODEL: { model: "default" },
+        },
+        keyEnv: "COPILOT_PROVIDER_API_KEY",
+        requiresModel: true,
+      },
+      {
+        kind: "env",
+        family: "anthropic-messages",
+        env: {
+          COPILOT_PROVIDER_TYPE: "anthropic",
+          COPILOT_PROVIDER_BASE_URL: { baseUrl: "full" },
+          COPILOT_PROVIDER_API_KEY_COMMAND: "",
+          COPILOT_PROVIDER_HEADERS: "",
+          COPILOT_PROVIDER_API_KEY: "",
+          COPILOT_MODEL: { model: "default" },
+        },
+        keyEnv: "COPILOT_PROVIDER_BEARER_TOKEN",
+        requiresModel: true,
+      },
+      {
+        kind: "env",
+        family: "openai-responses",
+        env: {
+          COPILOT_PROVIDER_TYPE: "openai",
+          COPILOT_PROVIDER_WIRE_API: "responses",
+          COPILOT_PROVIDER_BASE_URL: { baseUrl: "full" },
+          COPILOT_PROVIDER_API_KEY_COMMAND: "",
+          COPILOT_PROVIDER_HEADERS: "",
+          COPILOT_PROVIDER_BEARER_TOKEN: "",
+          COPILOT_MODEL: { model: "default" },
+        },
+        keyEnv: "COPILOT_PROVIDER_API_KEY",
+        requiresModel: true,
+      },
+    ],
+  },
   prerequisites: [
     {
       tool: "copilot",

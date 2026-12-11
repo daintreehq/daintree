@@ -156,6 +156,7 @@ export const config: AgentConfig = {
     envVar: ["ANTHROPIC_API_KEY", "OPENAI_API_KEY", "GOOGLE_API_KEY"],
   },
   account: { kind: "api-key", keyVars: ["ANTHROPIC_API_KEY", "OPENAI_API_KEY", "GOOGLE_API_KEY"] },
+  inferenceEndpoints: { unsupported: "Crush reads custom providers only from crush.json" },
   prerequisites: [
     {
       tool: "crush",

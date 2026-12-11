@@ -2393,6 +2393,8 @@ export interface IpcEventMap {
 
   // This machine's toolbar agent pins changed (#14702)
   "agent-toolbar-pins:changed": AgentToolbarPinsSnapshot;
+  // This host's inference endpoints changed (#18446)
+  "inference-endpoints:changed": import("./inferenceEndpoints.js").InferenceEndpointsSnapshot;
   "agent-usage:changed": AgentUsageSnapshot;
   "agent-usage:tracking-changed": AgentUsageTrackingSnapshot;
   /** Which copy of an agent's CLI launches changed on the machine the agents run on. */

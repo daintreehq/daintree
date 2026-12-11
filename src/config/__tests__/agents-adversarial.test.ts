@@ -397,6 +397,29 @@ describe("Preset fallback chain sanitization", () => {
     ]);
   });
 
+  it("keeps a well-formed endpoint link on the user's own presets alone (#18446)", () => {
+    const link = { endpointId: "gw-1", family: "anthropic-messages" as const };
+    const result = getMergedPresets(
+      "claude",
+      [
+        { id: "linked", name: "Linked", inferenceEndpoint: link },
+        {
+          id: "bad-family",
+          name: "Bad family",
+          inferenceEndpoint: { endpointId: "gw-1", family: "smoke-signals" as never },
+        },
+      ],
+      [{ id: "ccr-route", name: "Route", inferenceEndpoint: link }],
+      [{ id: "shared", name: "Shared", inferenceEndpoint: link }]
+    );
+    expect(result.map((p) => [p.id, p.inferenceEndpoint])).toEqual([
+      ["linked", link],
+      ["bad-family", undefined],
+      ["shared", undefined],
+      ["ccr-route", undefined],
+    ]);
+  });
+
   it("strips self-references from fallbacks", () => {
     const bad = [
       { id: "me", name: "Me", fallbacks: ["me", "other"] },

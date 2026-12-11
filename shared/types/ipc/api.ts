@@ -1172,6 +1172,12 @@ export interface ElectronAPI extends GeneratedElectronAPI {
       callback: (snapshot: import("./agentToolbarPins.js").AgentToolbarPinsSnapshot) => void
     ): () => void;
   };
+  // list / create / update / remove come from GeneratedElectronAPI; onChanged is a renderer-only subscription.
+  inferenceEndpoints: GeneratedElectronAPI["inferenceEndpoints"] & {
+    onChanged(
+      callback: (snapshot: import("./inferenceEndpoints.js").InferenceEndpointsSnapshot) => void
+    ): () => void;
+  };
   // setFollowing / getTracking / setTracking come from GeneratedElectronAPI; the rest are renderer-only subscriptions.
   agentUsage: GeneratedElectronAPI["agentUsage"] & {
     onChanged(

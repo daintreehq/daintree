@@ -311,6 +311,7 @@ import {
 import { refreshWindowsPathForSpawn } from "../../../setup/windowsPath.js";
 import { formatErrorMessage } from "../../../../shared/utils/errorMessage.js";
 import { quoteCommandArg, isPowerShellShell } from "../../../../shared/utils/shellEscape.js";
+import { hasInferenceEndpointLink } from "../../../../shared/utils/inferenceEndpoints.js";
 import { typedLaunchCommand } from "../../../../shared/utils/launchPromptArg.js";
 import {
   buildWindowsAgentLaunchScript,
@@ -971,6 +972,47 @@ export function registerTerminalLifecycleHandlers(deps: HandlerDependencies): ()
         resolved[name] = value;
       }
       pluginLaunchEnv = resolved;
+    }
+
+    // The inference endpoint the launch's preset is linked to (#18446): its
+    // URL, model and key as the endpoint holds them now, applied over whatever
+    // the preset, a saved pane or a resume brought, so a launch can't pair the
+    // key with any other destination. Only the user's own presets carry a
+    // link. Before the MCP wiring, which reads OpenCode's inline config as its
+    // base and so keeps the provider added here. A linked preset the endpoint
+    // can't serve (gone, an unreadable key) refuses the spawn before anything
+    // is minted, rather than launch on the CLI's own provider. The service
+    // loads only for a preset that carries a link.
+    if (
+      typeof launchAgentId === "string" &&
+      safeCommand.length > 0 &&
+      validatedOptions.agentPresetId &&
+      hasInferenceEndpointLink(
+        store.get("agentSettings"),
+        launchAgentId,
+        validatedOptions.agentPresetId
+      )
+    ) {
+      const { resolveInferenceLaunch } =
+        await import("../../../services/InferenceEndpointService.js");
+      // The env the PTY will see, merged as it merges it (case-insensitively
+      // on Windows), so an inherited inline config is read from the winner.
+      const hostEnv = Object.fromEntries(
+        Object.entries(process.env).filter(
+          (entry): entry is [string, string] => typeof entry[1] === "string"
+        )
+      );
+      const inference = await resolveInferenceLaunch(
+        launchAgentId,
+        validatedOptions.agentPresetId,
+        mergeLaunchEnv(hostEnv, spawnEnv ?? {})
+      );
+      if (inference) {
+        spawnEnv = mergeLaunchEnv(spawnEnv ?? {}, inference.env);
+        if (inference.args.length > 0) {
+          safeCommand = `${safeCommand} ${inference.args.map((arg) => quoteCommandArg(arg, quotingShell)).join(" ")}`;
+        }
+      }
     }
 
     const launchMcp =

@@ -12,6 +12,7 @@ import type {
 } from "../shared/types/index.js";
 import type { PendingUpdateInstallStage } from "./utils/updateInstallStages.js";
 import type { TerminalConfig } from "../shared/types/ipc/config.js";
+import type { StoredInferenceEndpoint } from "../shared/types/ipc/inferenceEndpoints.js";
 import type { HostDescriptor } from "../shared/types/remoteHosts.js";
 import type { DeviceAnswerSettings } from "../shared/types/ipc/deviceAnswer.js";
 import type { DecisionsSettings } from "../shared/types/decisions.js";
@@ -307,6 +308,12 @@ export interface StoreSchema {
    * `electron/services/agentToolbarPins.ts`.
    */
   agentToolbarPins?: Record<string, boolean>;
+  /**
+   * Inference endpoints (#18446), each key sealed by this host's keychain.
+   * Absent until the first one is added; see
+   * `electron/services/InferenceEndpointService.ts`.
+   */
+  inferenceEndpoints?: StoredInferenceEndpoint[];
   /**
    * The agent each global assistant session was started on by choice
    * (#18142), by slot, kept until that session is stopped. See

@@ -224,6 +224,8 @@ export type {
   // This machine's toolbar agent pins (#14702)
   AgentToolbarPins,
   AgentToolbarPinsSnapshot,
+  // This host's inference endpoints (#18446)
+  InferenceEndpointsSnapshot,
   // Project presence types
   ProjectPresenceState,
   ProjectPresenceEntry,

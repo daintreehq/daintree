@@ -431,6 +431,12 @@ export const CHANNEL_LEASE_POLICY = {
   "idle-terminal:get-config": "free",
   "idle-terminal:notify": "free",
   "idle-terminal:update-config": "free",
+  // Host-wide settings, like `agent-settings:set` (#18446).
+  "inference-endpoints:changed": "free",
+  "inference-endpoints:create": "free",
+  "inference-endpoints:list": "free",
+  "inference-endpoints:remove": "free",
+  "inference-endpoints:update": "free",
   "issue:detected": "free",
   "issue:not-found": "free",
   "keep-awake:get-state": "free",

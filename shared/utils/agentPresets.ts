@@ -6,6 +6,7 @@ import {
 import { hasShellMetachar } from "./shellEscape.js";
 import { isAccountId } from "./agentAccountId.js";
 import { isPresetHexColor } from "./presetColor.js";
+import { isInferenceEndpointLink } from "../config/inferenceEndpoints.js";
 import {
   combineDangerousModes,
   isDangerousMode,
@@ -151,7 +152,39 @@ export function sanitizePreset(preset: AgentPreset): AgentPreset | null {
     // Kept even when no account answers to it any more: a launch refuses a
     // pin it can't find rather than running on another login.
     accountId: isAccountId(preset.accountId) ? preset.accountId : undefined,
+    inferenceEndpoint: isInferenceEndpointLink(preset.inferenceEndpoint)
+      ? {
+          endpointId: preset.inferenceEndpoint.endpointId,
+          family: preset.inferenceEndpoint.family,
+        }
+      : undefined,
   };
+}
+
+/**
+ * A preset list from a writer that may not link presets to inference
+ * endpoints (#18446): every one but the endpoint's own operations. Each preset
+ * keeps the link the stored preset with its id holds, so a write can neither
+ * mint a link, move one to another endpoint, nor drop one; a preset it leaves
+ * out is still deleted. Read as a launch reads presets: the first valid stored
+ * preset of an id wins.
+ */
+export function keepStoredEndpointLinks(incoming: unknown[], stored: unknown): unknown[] {
+  const links = new Map<string, AgentPreset["inferenceEndpoint"]>();
+  for (const preset of Array.isArray(stored) ? stored : []) {
+    if (preset === null || typeof preset !== "object") continue;
+    const { id, name } = preset as Record<string, unknown>;
+    if (typeof id !== "string" || typeof name !== "string") continue;
+    const valid = sanitizePreset(preset as AgentPreset);
+    if (!valid || links.has(valid.id)) continue;
+    links.set(valid.id, valid.inferenceEndpoint);
+  }
+  return incoming.map((preset) => {
+    if (preset === null || typeof preset !== "object" || Array.isArray(preset)) return preset;
+    const { inferenceEndpoint: _written, ...rest } = preset as Record<string, unknown>;
+    const link = typeof rest.id === "string" ? links.get(rest.id) : undefined;
+    return link ? { ...rest, inferenceEndpoint: link } : rest;
+  });
 }
 
 /**
@@ -183,12 +216,17 @@ export function keepStoredLimitResets(incoming: unknown[], stored: unknown): unk
 }
 
 /**
- * A preset with no pinned account. Accounts are this machine's folders, so
- * only the user's own presets can pin one (#16133): a repository's preset
- * file naming an account id could otherwise refuse every launch of it.
+ * A preset with no pinned account and no endpoint link. Accounts are this
+ * machine's folders, so only the user's own presets can pin one (#16133): a
+ * repository's preset file naming an account id could otherwise refuse every
+ * launch of it. A link would hand the launch the endpoint's key (#18446),
+ * which only a preset the endpoint itself created may ask for.
  */
-function withoutAccountPin(preset: AgentPreset): AgentPreset {
-  return preset.accountId === undefined ? preset : { ...preset, accountId: undefined };
+function withoutLocalBindings(preset: AgentPreset): AgentPreset {
+  const { accountId, inferenceEndpoint } = preset;
+  return accountId === undefined && inferenceEndpoint === undefined
+    ? preset
+    : { ...preset, accountId: undefined, inferenceEndpoint: undefined };
 }
 
 /**
@@ -216,10 +254,10 @@ export function getMergedPresets(
 
   const sanitizedRegistry = (
     registryPresets.map(sanitizePreset).filter(Boolean) as AgentPreset[]
-  ).map(withoutAccountPin);
+  ).map(withoutLocalBindings);
   const sanitizedCustom = custom.map(sanitizePreset).filter(Boolean) as AgentPreset[];
   const sanitizedProject = (project.map(sanitizePreset).filter(Boolean) as AgentPreset[]).map(
-    withoutAccountPin
+    withoutLocalBindings
   );
 
   // Precedence (first-seen-wins): custom > project > CCR/registry. Custom
