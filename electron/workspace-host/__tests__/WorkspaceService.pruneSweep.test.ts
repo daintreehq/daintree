@@ -98,11 +98,27 @@ describe("WorkspaceService worktree cleanup keeps stranded submodule commits (#1
 
     const warnings = retainedEvents();
     expect(warnings).toHaveLength(1);
-    expect(warnings[0]).toMatchObject({
+    expect(warnings[0].entries).toHaveLength(1);
+    expect(warnings[0].entries[0]).toMatchObject({
       adminDir: path.join(registry, "wt-at-risk"),
       worktreePath: path.join(tmp, "wt-at-risk"),
     });
-    expect(warnings[0].message).toContain("stranded submodule work");
+    expect(warnings[0].entries[0].loss).toContain("stranded submodule work");
+  });
+
+  it("reports every entry one sweep keeps in a single event (#18440)", async () => {
+    phantomWithSubmodule("wt-a", "first stranded commit");
+    phantomWithSubmodule("wt-b", "second stranded commit");
+    phantomWithSubmodule("wt-safe");
+
+    await service["sweepPrunableWorktreeEntries"]();
+
+    const warnings = retainedEvents();
+    expect(warnings).toHaveLength(1);
+    expect(warnings[0].entries.map((entry) => entry.adminDir).sort()).toEqual([
+      path.join(registry, "wt-a"),
+      path.join(registry, "wt-b"),
+    ]);
   });
 
   it("never touches a locked phantom entry", async () => {

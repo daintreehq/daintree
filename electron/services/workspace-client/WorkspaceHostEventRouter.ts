@@ -14,6 +14,7 @@ import {
   worktreeTickMatches,
 } from "../../../shared/utils/worktreeSnapshotTick.js";
 import { spanEnd, spanStart } from "../../utils/stallAttribution.js";
+import { buildPruneRetainedToast } from "./pruneRetainedToast.js";
 
 export type EmitFn = (event: string | symbol, ...args: unknown[]) => boolean;
 
@@ -488,23 +489,22 @@ export class WorkspaceHostEventRouter {
         // title and body and keeps the message for "Copy details", and this
         // one is only useful if the user reads where the commits are.
         //
-        // The host re-reports on every sweep; a warning counts as shown only
+        // The host re-reports on every sweep; an entry counts as shown only
         // once a view of this project was attached to receive it, so one
-        // raised during a prewarm is shown on the next reconcile instead.
-        const key = `${entry.projectPath}\0${event.adminDir}\0${event.message}`;
-        if (this.pruneRetainedToastKeys.has(key) || entry.directPortViews.size === 0) break;
-        this.pruneRetainedToastKeys.add(key);
-        sendToEntryWindows(entry, CHANNELS.NOTIFICATION_SHOW_TOAST, {
-          type: "warning",
-          title: "Kept submodule commits from a deleted worktree",
-          message: event.message,
-          rateLimitKey: `worktree-prune-retained:${event.adminDir}`,
-          action: {
-            label: "Copy folder path",
-            ipcChannel: CHANNELS.CLIPBOARD_WRITE_TEXT,
-            data: path.join(event.adminDir, "modules"),
-          },
-        });
+        // raised during a prewarm is shown on the next reconcile instead. One
+        // toast per sweep, naming only the entries not yet shown (#18440).
+        const hasLiveView = [...entry.directPortViews.values()].some((wc) => !wc.isDestroyed());
+        if (!hasLiveView) break;
+        const keyOf = (kept: { adminDir: string; loss: string }) =>
+          `${entry.projectPath}\0${kept.adminDir}\0${kept.loss}`;
+        const fresh = event.entries.filter((kept) => !this.pruneRetainedToastKeys.has(keyOf(kept)));
+        if (fresh.length === 0) break;
+        for (const kept of fresh) this.pruneRetainedToastKeys.add(keyOf(kept));
+        sendToEntryWindows(
+          entry,
+          CHANNELS.NOTIFICATION_SHOW_TOAST,
+          buildPruneRetainedToast(fresh, entry.projectPath)
+        );
         break;
       }
 
