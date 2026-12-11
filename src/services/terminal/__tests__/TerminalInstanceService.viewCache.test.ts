@@ -693,11 +693,10 @@ describe("TerminalInstanceService repaint after a hidden-view skip (#16497)", ()
     });
     const beforeReset = vi.mocked(service.restoreController.fetchAndRestore).mock.calls[0]?.[1]
       ?.beforeReset;
-    const snapshot = { data: "", cols: 80, rows: 24 };
-    await expect(beforeReset?.(snapshot)).resolves.toBe(true);
+    await expect(beforeReset?.()).resolves.toBe(true);
     expect(ready).toHaveBeenCalledOnce();
     emit("cached");
-    await expect(beforeReset?.(snapshot)).resolves.toBe(false);
+    await expect(beforeReset?.()).resolves.toBe(false);
     emit("active");
     vi.mocked(service.restoreController.fetchAndRestore).mockResolvedValueOnce(false);
     await expect(restores[1]!.restore!(ready)).resolves.toBe(false);

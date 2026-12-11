@@ -57,29 +57,16 @@ vi.mock("@xterm/addon-webgl", () => ({
   })),
 }));
 
-interface Snapshot {
-  data: string;
-  cols: number;
-  rows: number;
-  partial?: true;
-  continuation?: { streamOffset?: number };
-  historyRows?: number;
-  historyEvicted?: true;
-}
-
-type FetchAndRestore = (
+type RepaintScreen = (
   id: string,
-  options: {
-    authoritative?: boolean;
-    beforeReset?: (snapshot: Snapshot) => Promise<boolean>;
-  }
+  options: { signal?: AbortSignal; beforeWrite?: () => Promise<boolean> }
 ) => Promise<boolean>;
 
 type HardRedrawService = {
   instances: Map<string, ManagedTerminal>;
   hardRedraw: (id: string) => Promise<void>;
   resetRenderer: (id: string, options?: { force?: boolean }) => boolean;
-  restoreController: { fetchAndRestore: FetchAndRestore };
+  restoreController: { repaintScreenKeepingHistory: RepaintScreen };
   resizeController: {
     isResizeLocked: (id: string) => boolean;
     holdGeometry: (id: string) => void;
@@ -93,40 +80,11 @@ type HardRedrawService = {
   };
 };
 
-// A fenced host snapshot of `lines` logical lines.
-function snapshot(lines: number, overrides: Partial<Snapshot> = {}): Snapshot {
-  return {
-    data: Array.from({ length: lines }, (_, index) => `line ${index}`).join("\r\n"),
-    cols: 80,
-    rows: 24,
-    continuation: { streamOffset: 1000 },
-    ...overrides,
-  };
-}
-
-// A pane whose normal buffer holds `lines` logical lines, the last `wrapped`
-// of them continued over a second row each.
-function makeManaged(
-  overrides: Partial<ManagedTerminal> = {},
-  buffer: { lines?: number; wrapped?: number } = {}
-): ManagedTerminal {
-  const rows: Array<{ isWrapped: boolean }> = [];
-  for (let index = 0; index < (buffer.lines ?? 24); index += 1) {
-    rows.push({ isWrapped: false });
-    if (index >= (buffer.lines ?? 24) - (buffer.wrapped ?? 0)) rows.push({ isWrapped: true });
-  }
+function makeManaged(overrides: Partial<ManagedTerminal> = {}): ManagedTerminal {
   return {
     terminal: {
       cols: 80,
       rows: 24,
-      buffer: {
-        normal: {
-          length: rows.length,
-          baseY: Math.max(0, rows.length - 24),
-          getLine: (index: number) => rows[index],
-        },
-      },
-      options: { scrollback: 5000 },
       // Every write the pane accepted has parsed by the time the callback runs.
       write: vi.fn((_data: unknown, callback?: () => void) => callback?.()),
     } as unknown as ManagedTerminal["terminal"],
@@ -142,9 +100,8 @@ describe("TerminalInstanceService hardRedraw (#18452)", () => {
   let resize: ReturnType<typeof vi.fn>;
   let order: string[];
   let resetRenderer: ReturnType<typeof vi.fn>;
-  let fetchAndRestore: ReturnType<typeof vi.fn<FetchAndRestore>>;
-  let hostSnapshot: Snapshot;
-  // The pane's input lock as each reset began.
+  let repaint: ReturnType<typeof vi.fn<RepaintScreen>>;
+  // The pane's input lock as each repaint was written.
   let lockedAtReset: Array<boolean | undefined>;
 
   beforeEach(async () => {
@@ -166,20 +123,19 @@ describe("TerminalInstanceService hardRedraw (#18452)", () => {
 
     order = [];
     lockedAtReset = [];
-    hostSnapshot = snapshot(24);
     resetRenderer = vi.fn(() => {
       order.push("renderer");
       return true;
     });
     service.resetRenderer = resetRenderer as unknown as HardRedrawService["resetRenderer"];
-    // Resolves as the real restore does: false when beforeReset declines.
-    fetchAndRestore = vi.fn<FetchAndRestore>(async (id, options) => {
-      if (options.beforeReset && !(await options.beforeReset(hostSnapshot))) return false;
+    // Resolves as the real repaint does: false when beforeWrite declines.
+    repaint = vi.fn<RepaintScreen>(async (id, options) => {
+      if (options.beforeWrite && !(await options.beforeWrite())) return false;
       lockedAtReset.push(service.instances.get(id)?.isInputLocked);
       order.push("restore");
       return true;
     });
-    service.restoreController.fetchAndRestore = fetchAndRestore;
+    service.restoreController.repaintScreenKeepingHistory = repaint;
     resize.mockImplementation((id: string, cols: number, rows: number) => {
       order.push(`pty ${cols}x${rows}`);
       for (const listener of [...resizeResultListeners]) {
@@ -192,120 +148,46 @@ describe("TerminalInstanceService hardRedraw (#18452)", () => {
     service.instances.clear();
   });
 
-  it("rebuilds the pane from the host's copy after the forced renderer repair", async () => {
+  it("repaints the screen from the host's copy after the forced renderer repair", async () => {
     const managed = makeManaged();
     service.instances.set("t1", managed);
 
     await service.hardRedraw("t1");
 
     expect(resetRenderer).toHaveBeenCalledWith("t1", { force: true });
-    expect(fetchAndRestore).toHaveBeenCalledWith(
+    expect(repaint).toHaveBeenCalledWith(
       "t1",
-      expect.objectContaining({ authoritative: true })
+      expect.objectContaining({ signal: expect.any(AbortSignal) })
     );
     expect(order).toEqual(["renderer", "restore"]);
-    // Typing is held while the buffer is replaced, and given back after.
+    // Typing is held while the screen is replaced, and given back after.
     expect(lockedAtReset).toEqual([true]);
     expect(managed.isInputLocked).toBe(false);
     // The main screen is an inline app's, which a resize would duplicate.
     expect(resize).not.toHaveBeenCalled();
   });
 
-  it.each([
-    ["has no stream fence", () => snapshot(24, { continuation: {} })],
-    ["is partial", () => snapshot(24, { partial: true })],
-  ])("keeps the pane's own buffer when the snapshot %s", async (_label, make) => {
-    hostSnapshot = make();
-    const managed = makeManaged();
-    service.instances.set("t1", managed);
-    const release = vi.spyOn(service.historyBackfill, "release");
-
-    await service.hardRedraw("t1");
-
-    expect(fetchAndRestore).toHaveBeenCalledTimes(1);
-    expect(order).toEqual(["renderer"]);
-    expect(release).not.toHaveBeenCalled();
-    expect(managed.isInputLocked).toBeFalsy();
-  });
-
-  it("keeps the pane's longer history when the host dropped rows of its own", async () => {
-    hostSnapshot = snapshot(100, { historyRows: 76, historyEvicted: true });
-    const managed = makeManaged({}, { lines: 500 });
-    service.instances.set("t1", managed);
-    const release = vi.spyOn(service.historyBackfill, "release");
-
-    await service.hardRedraw("t1");
-
-    expect(order).toEqual(["renderer"]);
-    expect(release).not.toHaveBeenCalled();
-    expect(managed.isInputLocked).toBeFalsy();
-  });
-
-  it("rebuilds from a host that never dropped a row, whatever the pane gained", async () => {
-    // The pane's extra rows are output the host never saw.
-    hostSnapshot = snapshot(100, { historyRows: 76 });
-    service.instances.set("t1", makeManaged({}, { lines: 500, wrapped: 300 }));
-
-    await service.hardRedraw("t1");
-
-    expect(order).toEqual(["renderer", "restore"]);
-  });
-
-  it("takes a fence at offset zero as a fence", async () => {
-    hostSnapshot = snapshot(24, { continuation: { streamOffset: 0 } });
-    service.instances.set("t1", makeManaged());
-
-    await service.hardRedraw("t1");
-
-    expect(order).toEqual(["renderer", "restore"]);
-  });
-
-  it("settles a history refill still owed, so no second restore follows", async () => {
+  it("leaves the pane's history and any refill it owes as they are", async () => {
     const managed = makeManaged({ historyRefillPending: true });
     service.instances.set("t1", managed);
-
-    await service.hardRedraw("t1");
-
-    expect(managed.historyRefillPending).toBe(false);
-    expect(fetchAndRestore).toHaveBeenCalledTimes(1);
-  });
-
-  it("keeps a refill owed by a pane revealed while its capped replay ran", async () => {
-    const managed = makeManaged({ historyRefillPending: true, scrollbackPressureCapped: true });
-    service.instances.set("t1", managed);
-    fetchAndRestore.mockImplementation(async (_id, options) => {
-      if (options.beforeReset && !(await options.beforeReset(hostSnapshot))) return false;
-      // The reveal lifts the cap partway through the replay.
-      managed.scrollbackPressureCapped = false;
-      return true;
-    });
-
-    await service.hardRedraw("t1");
-
-    expect(managed.historyRefillPending).toBe(true);
-  });
-
-  it("keeps a refill owed by a pane whose replay was capped", async () => {
-    const managed = makeManaged({ historyRefillPending: true, scrollbackPressureCapped: true });
-    service.instances.set("t1", managed);
-
-    await service.hardRedraw("t1");
-
-    expect(managed.historyRefillPending).toBe(true);
-  });
-
-  it("drops history backfill only once the reset is certain", async () => {
-    const managed = makeManaged();
-    service.instances.set("t1", managed);
     const release = vi.spyOn(service.historyBackfill, "release");
 
-    hostSnapshot = snapshot(24, { partial: true });
     await service.hardRedraw("t1");
-    expect(release).not.toHaveBeenCalled();
 
-    hostSnapshot = snapshot(24);
+    expect(order).toEqual(["renderer", "restore"]);
+    expect(release).not.toHaveBeenCalled();
+    expect(managed.historyRefillPending).toBe(true);
+  });
+
+  it("gives typing back when the host's screen can't be used", async () => {
+    const managed = makeManaged();
+    service.instances.set("t1", managed);
+    repaint.mockImplementation(async () => false);
+
     await service.hardRedraw("t1");
-    expect(release).toHaveBeenCalledWith(managed);
+
+    expect(order).toEqual(["renderer"]);
+    expect(managed.isInputLocked).toBeFalsy();
   });
 
   it("asks a full-screen app for its own frame after the snapshot lands", async () => {
@@ -328,7 +210,7 @@ describe("TerminalInstanceService hardRedraw (#18452)", () => {
 
   it("still asks the app for its frame when the host couldn't rebuild the pane", async () => {
     service.instances.set("t1", makeManaged({ isAltBuffer: true }));
-    fetchAndRestore.mockResolvedValue(false);
+    repaint.mockResolvedValue(false);
 
     await service.hardRedraw("t1");
 
@@ -369,16 +251,13 @@ describe("TerminalInstanceService hardRedraw (#18452)", () => {
 
     await service.hardRedraw("t1");
 
-    expect(fetchAndRestore).toHaveBeenCalledWith(
-      "t1",
-      expect.objectContaining({ authoritative: true })
-    );
+    expect(repaint).toHaveBeenCalledTimes(1);
     expect(order).toEqual(["renderer", "restore"]);
   });
 
   it("leaves the app alone while another restore is replaying into the pane", async () => {
     service.instances.set("t1", makeManaged({ isAltBuffer: true }));
-    fetchAndRestore.mockImplementation(async (id) => {
+    repaint.mockImplementation(async (id) => {
       // An attach's restore took the pane over; the rebuild declined.
       const managed = service.instances.get(id);
       if (managed) managed.isSerializedRestoreInProgress = true;
@@ -425,19 +304,19 @@ describe("TerminalInstanceService hardRedraw (#18452)", () => {
     await service.hardRedraw("t1");
 
     expect(resetRenderer).toHaveBeenCalledWith("t1", { force: true });
-    expect(fetchAndRestore).not.toHaveBeenCalled();
+    expect(repaint).not.toHaveBeenCalled();
     expect(resize).not.toHaveBeenCalled();
   });
 
   it("resolves quietly for a pane it doesn't have", async () => {
     await expect(service.hardRedraw("missing")).resolves.toBeUndefined();
     expect(resetRenderer).not.toHaveBeenCalled();
-    expect(fetchAndRestore).not.toHaveBeenCalled();
+    expect(repaint).not.toHaveBeenCalled();
   });
 
   it("never rejects, even when the rebuild throws", async () => {
     service.instances.set("t1", makeManaged());
-    fetchAndRestore.mockRejectedValue(new Error("host gone"));
+    repaint.mockRejectedValue(new Error("host gone"));
 
     await expect(service.hardRedraw("t1")).resolves.toBeUndefined();
     expect(resetRenderer).toHaveBeenCalledWith("t1", { force: true });
@@ -446,13 +325,13 @@ describe("TerminalInstanceService hardRedraw (#18452)", () => {
   it("shares one run between Redraws pressed while it's under way", async () => {
     service.instances.set("t1", makeManaged());
     let finish: (restored: boolean) => void = () => {};
-    fetchAndRestore.mockImplementation(() => new Promise<boolean>((resolve) => (finish = resolve)));
+    repaint.mockImplementation(() => new Promise<boolean>((resolve) => (finish = resolve)));
 
     const first = service.hardRedraw("t1");
     const second = service.hardRedraw("t1");
     expect(second).toBe(first);
     // Let the run reach the host read before answering it.
-    await vi.waitFor(() => expect(fetchAndRestore).toHaveBeenCalledTimes(1));
+    await vi.waitFor(() => expect(repaint).toHaveBeenCalledTimes(1));
     finish(true);
     await first;
     expect(resetRenderer).toHaveBeenCalledTimes(1);
@@ -460,7 +339,7 @@ describe("TerminalInstanceService hardRedraw (#18452)", () => {
     // Once it has settled, the next Redraw runs afresh.
     const third = service.hardRedraw("t1");
     expect(third).not.toBe(first);
-    await vi.waitFor(() => expect(fetchAndRestore).toHaveBeenCalledTimes(2));
+    await vi.waitFor(() => expect(repaint).toHaveBeenCalledTimes(2));
     finish(true);
     await third;
   });
@@ -468,14 +347,14 @@ describe("TerminalInstanceService hardRedraw (#18452)", () => {
   it("gives a pane replaced under the same id a run of its own", async () => {
     service.instances.set("t1", makeManaged());
     let finish: (restored: boolean) => void = () => {};
-    fetchAndRestore.mockImplementation(() => new Promise<boolean>((resolve) => (finish = resolve)));
+    repaint.mockImplementation(() => new Promise<boolean>((resolve) => (finish = resolve)));
 
     const first = service.hardRedraw("t1");
     service.instances.set("t1", makeManaged());
     const second = service.hardRedraw("t1");
 
     expect(second).not.toBe(first);
-    await vi.waitFor(() => expect(fetchAndRestore).toHaveBeenCalledTimes(2));
+    await vi.waitFor(() => expect(repaint).toHaveBeenCalledTimes(2));
     finish(true);
     await second;
   });

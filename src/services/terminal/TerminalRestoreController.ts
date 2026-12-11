@@ -81,7 +81,7 @@ export interface FetchAndRestoreOptions {
    * Runs once the snapshot is in hand, before the pane is reset, while the
    * window still holds live output. False gives the restore up.
    */
-  beforeReset?: (snapshot: SerializedTerminalSnapshot) => Promise<boolean>;
+  beforeReset?: () => Promise<boolean>;
   /**
    * Runs once the snapshot has parsed at its capture grid, before the window
    * closes (and with it any corrective resize) and before the output held
@@ -134,6 +134,21 @@ export function leadingInputModes(serializedState: string): string {
 // A zero-length write still runs its callback in order; an empty string would
 // end xterm's sync drain and drop what is queued behind it (see streamFence).
 const WRITE_BARRIER = new Uint8Array(0);
+
+/**
+ * Clears what a screen repaint replaces and leaves the history above it
+ * (#18452). Out of the alternate screen; a soft reset for the cursor, SGR,
+ * charsets, scroll region and the core and keyboard modes; the mouse modes
+ * DECSTR leaves on; then the screen, which ED 2 erases in place, since
+ * Daintree never sets `scrollOnEraseInDisplay`. The snapshot that follows
+ * turns back on what the host has on.
+ */
+const SCREEN_CLEAR_KEEPING_HISTORY =
+  "\x1b[?1049l\x1b[!p" +
+  "\x1b[?9l\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1005l\x1b[?1006l\x1b[?1015l\x1b[?1016l" +
+  "\x1b[H\x1b[2J";
+
+type ScreenRead = "full" | "screen" | "screen-keeping-history";
 
 type FetchedRestore =
   | { kind: "restored"; partial: boolean }
@@ -410,7 +425,8 @@ export class TerminalRestoreController {
     serializedState: string,
     captureGeometry?: TerminalGeometry,
     continuation?: SnapshotContinuation,
-    onParsed?: () => void
+    onParsed?: () => void,
+    keepHistory = false
   ): boolean {
     const managed = this.deps.getInstance(id);
     if (!managed) {
@@ -424,7 +440,10 @@ export class TerminalRestoreController {
     let restoreWindow = -1;
     let wrote = false;
     try {
-      if (serializedState.length > INCREMENTAL_RESTORE_CONFIG.indicatorThresholdBytes) {
+      if (
+        !keepHistory &&
+        serializedState.length > INCREMENTAL_RESTORE_CONFIG.indicatorThresholdBytes
+      ) {
         void this.restoreFromSerializedIncremental(
           id,
           serializedState,
@@ -450,14 +469,17 @@ export class TerminalRestoreController {
       // CAN leads the payload because reset() leaves xterm's parser wherever
       // the last live chunk stopped (xterm.js #5019): mid-sequence, it would
       // eat the head of the snapshot.
-      managed.terminal.reset();
+      // A screen kept above its history is cleared by the payload instead,
+      // and the caller has matched the capture grid to the pane's.
+      if (!keepHistory) managed.terminal.reset();
       // Until the fence commits, the parser stands where the snapshot does,
       // not where the stream does (#18367).
       managed.streamDirty = true;
       wrote = true;
-      this.alignToCaptureGeometry(managed, captureGeometry);
+      if (!keepHistory) this.alignToCaptureGeometry(managed, captureGeometry);
       const payload =
         PARSER_GROUND +
+        (keepHistory ? SCREEN_CLEAR_KEEPING_HISTORY : "") +
         leadingInputModes(serializedState) +
         serializedState +
         this.restoreTail(continuation);
@@ -742,7 +764,40 @@ export class TerminalRestoreController {
   }
 
   async fetchAndRestore(id: string, options: FetchAndRestoreOptions = {}): Promise<boolean> {
-    return (await this.fetchAndRestoreRead(id, options, false)).kind === "restored";
+    return (await this.fetchAndRestoreRead(id, options, "full")).kind === "restored";
+  }
+
+  /**
+   * Repaint the pane's screen from the host's and keep the history the pane
+   * holds (#18452). The pane's rows above its screen are never cleared, so
+   * nothing the host no longer has (a trimmed mirror, a respawned session,
+   * rows its parser kept differently) can be lost; only the screen, where a
+   * garbled pane shows its damage, is taken from the host.
+   *
+   * Declined before anything is written for a snapshot without a fence, or
+   * one captured at another grid, whose rows wouldn't land where the host
+   * drew them. `beforeWrite` runs once the snapshot is in hand and can still
+   * decline. Resolves once the screen has parsed and the output held meanwhile
+   * has been handed back to xterm.
+   */
+  async repaintScreenKeepingHistory(
+    id: string,
+    options: { signal?: AbortSignal; beforeWrite?: () => Promise<boolean> } = {}
+  ): Promise<boolean> {
+    const managed = this.deps.getInstance(id);
+    if (!managed) return false;
+    const result = await this.fetchAndRestoreRead(
+      id,
+      {
+        authoritative: true,
+        signal: options.signal,
+        beforeReset: async () => (options.beforeWrite ? options.beforeWrite() : true),
+      },
+      "screen-keeping-history"
+    );
+    if (result.kind !== "restored") return false;
+    if (this.deps.getInstance(id) === managed) await this.parsed(managed);
+    return true;
   }
 
   /**
@@ -787,7 +842,7 @@ export class TerminalRestoreController {
           },
           onParsed,
         },
-        true
+        "screen"
       );
       if (result.kind === "unfenced" || scrolledBack) return "history-owed";
       if (result.kind === "failed") return "failed";
@@ -819,8 +874,9 @@ export class TerminalRestoreController {
   private async fetchAndRestoreRead(
     id: string,
     options: FetchAndRestoreOptions,
-    screenOnly: boolean
+    read: ScreenRead
   ): Promise<FetchedRestore> {
+    const screenOnly = read !== "full";
     const failed: FetchedRestore = { kind: "failed" };
     const managed = this.deps.getInstance(id);
     if (!managed) {
@@ -863,7 +919,11 @@ export class TerminalRestoreController {
     try {
       const fetching = terminalClient.getSerializedState(
         id,
-        screenOnly ? { tailRows: 0, markHistory: true, forView: true } : { forView: true }
+        read === "screen"
+          ? { tailRows: 0, markHistory: true, forView: true }
+          : screenOnly
+            ? { tailRows: 0, forView: true }
+            : { forView: true }
       );
       // Awaited below; this only keeps a rejection that lands while the barrier
       // is pending from being reported as unhandled.
@@ -899,8 +959,16 @@ export class TerminalRestoreController {
         abandon();
         return { kind: "unfenced" };
       }
+      if (
+        read === "screen-keeping-history" &&
+        (!snapshot ||
+          snapshot.cols !== managed.terminal.cols ||
+          snapshot.rows !== managed.terminal.rows)
+      ) {
+        return abandon();
+      }
       if (options.beforeReset) {
-        if (!snapshot || !(await options.beforeReset(snapshot))) return abandon();
+        if (!snapshot || !(await options.beforeReset())) return abandon();
         if (
           this.deps.getInstance(id) !== managed ||
           managed.restoreGeneration !== restoreGeneration
@@ -912,6 +980,17 @@ export class TerminalRestoreController {
       }
 
       // restoreFetchedState will take over the isSerializedRestoreInProgress flag
+      if (read === "screen-keeping-history" && snapshot) {
+        const painted = this.restoreFromSerialized(
+          id,
+          snapshot.data,
+          undefined,
+          snapshot.continuation,
+          undefined,
+          true
+        );
+        return painted ? { kind: "restored", partial: false } : failed;
+      }
       const data = snapshot?.data ?? null;
       const onParsed = options.onParsed;
       const result = await this.restoreFetchedState(

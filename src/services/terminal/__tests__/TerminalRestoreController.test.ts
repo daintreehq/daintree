@@ -2736,6 +2736,186 @@ describe("TerminalRestoreController replay fidelity (real xterm)", () => {
     });
   });
 
+  describe("screen repaint that keeps the pane's history (#18452)", () => {
+    beforeEach(() => {
+      getSerializedState.mockReset();
+      gridScrollback = 200;
+    });
+
+    const HISTORY = Array.from({ length: 20 }, (_, i) => `old ${i}\r\n`).join("");
+    // Rows only the pane holds, as after the host trimmed or respawned its mirror.
+    const PANE_ONLY = Array.from({ length: 30 }, (_, i) => `pane only ${i}\r\n`).join("");
+
+    function history(terminal: Terminal): string[] {
+      const buffer = terminal.buffer.normal;
+      const lines: string[] = [];
+      for (let y = 0; y < buffer.baseY; y++) {
+        lines.push(buffer.getLine(y)?.translateToString(true) ?? "");
+      }
+      return lines;
+    }
+
+    function shown(terminal: Terminal) {
+      const buffer = terminal.buffer.active;
+      const lines: string[] = [];
+      const fg: number[] = [];
+      for (let y = buffer.baseY; y < buffer.baseY + terminal.rows; y++) {
+        const line = buffer.getLine(y);
+        lines.push(line?.translateToString(true) ?? "");
+        for (let x = 0; x < (line?.length ?? 0); x++) {
+          const cell = line!.getCell(x);
+          if (cell?.getChars()) fg.push(cell.getFgColor());
+        }
+      }
+      return {
+        lines,
+        fg,
+        cursor: `${buffer.cursorX},${buffer.cursorY}`,
+        buffer: buffer.type,
+        modes: { ...terminal.modes },
+      };
+    }
+
+    async function uninterruptedShown(chunks: string[]): Promise<ReturnType<typeof shown>> {
+      const terminal = makeGrid();
+      for (const chunk of chunks) terminal.write(chunk);
+      await flush(terminal);
+      return shown(terminal);
+    }
+
+    /** The host's fenced screen read after parsing `chunks`, as the pty host answers it. */
+    async function hostScreen(chunks: string[]): Promise<SerializedTerminalSnapshot> {
+      const mirror = makeGrid();
+      const addon = new SerializeAddon();
+      mirror.loadAddon(addon);
+      let offset = 0;
+      for (const chunk of chunks) {
+        await new Promise<void>((resolve) => mirror.write(chunk, resolve));
+        offset += utf8Length(chunk);
+      }
+      return {
+        data: addon.serialize({ scrollback: 0 }),
+        cols: mirror.cols,
+        rows: mirror.rows,
+        continuation: { pendingEscapeTail: "", streamOffset: offset },
+      };
+    }
+
+    /** A pane fed `chunks` live after rows the host never had, then damaged by `garble`. */
+    async function garbledPane(chunks: string[], garble: string) {
+      const terminal = makeGrid();
+      const pane = makePane(terminal);
+      terminal.write(PANE_ONLY);
+      for (const chunk of chunks) pane.deliver(chunk);
+      await flush(terminal);
+      // Bytes the host never parsed, as a dropped or misread chunk leaves them.
+      terminal.write(garble);
+      await flush(terminal);
+      return { terminal, pane };
+    }
+
+    it("replaces a garbled screen and keeps every history row, the host's or not", async () => {
+      const chunks = [HISTORY, "\x1b[32mprompt$\x1b[0m ", "typed"];
+      const { terminal, pane } = await garbledPane(
+        chunks,
+        // A stray scroll region would scroll the replayed rows inside it.
+        "\x1b[2;1HGARBLED\x1b[?1000h\x1b[31m\x1b[2;4r"
+      );
+      const before = history(terminal);
+      expect(before).toContain("pane only 0");
+
+      getSerializedState.mockResolvedValueOnce(await hostScreen(chunks));
+      await expect(pane.restorer.repaintScreenKeepingHistory("t1")).resolves.toBe(true);
+      await settle(terminal);
+
+      expect(getSerializedState).toHaveBeenCalledWith("t1", { tailRows: 0, forView: true });
+      expect(history(terminal)).toEqual(before);
+      expect(shown(terminal)).toEqual(await uninterruptedShown(chunks));
+      expect(terminal.modes.mouseTrackingMode).toBe("none");
+    });
+
+    it("repaints a full-screen app's frame and the history under it", async () => {
+      const chunks = [
+        HISTORY,
+        "\x1b[?1049h\x1b[?1h\x1b[?2004h\x1b[H\x1b[2Jtop bar",
+        "\x1b[3;1H\x1b[32mstatus\x1b[0m",
+      ];
+      const { terminal, pane } = await garbledPane(chunks, "\x1b[5;1HGARBLED");
+      const before = history(terminal);
+
+      getSerializedState.mockResolvedValueOnce(await hostScreen(chunks));
+      await expect(pane.restorer.repaintScreenKeepingHistory("t1")).resolves.toBe(true);
+      await settle(terminal);
+
+      expect(history(terminal)).toEqual(before);
+      expect(shown(terminal)).toEqual(await uninterruptedShown(chunks));
+    });
+
+    it("leaves an alternate screen the host has already left", async () => {
+      const chunks = [HISTORY, "prompt$ "];
+      const { terminal, pane } = await garbledPane(chunks, "\x1b[?1049hstuck");
+      const before = history(terminal);
+
+      getSerializedState.mockResolvedValueOnce(await hostScreen(chunks));
+      await pane.restorer.repaintScreenKeepingHistory("t1");
+      await settle(terminal);
+
+      expect(history(terminal)).toEqual(before);
+      expect(shown(terminal)).toEqual(await uninterruptedShown(chunks));
+    });
+
+    it("lands output that arrived during the read once, after the screen", async () => {
+      const chunks = [HISTORY, "a$ ", "late output"];
+      const { terminal, pane } = await garbledPane(chunks.slice(0, 2), "\x1b[1;1HGARBLED");
+      const snapshot = await hostScreen(chunks.slice(0, 2));
+      getSerializedState.mockImplementationOnce(async () => {
+        pane.deliver(chunks[2]!);
+        return snapshot;
+      });
+
+      await pane.restorer.repaintScreenKeepingHistory("t1");
+      await settle(terminal);
+
+      expect(shown(terminal)).toEqual(await uninterruptedShown(chunks));
+    });
+
+    it.each([
+      [
+        "has no stream fence",
+        (s: SerializedTerminalSnapshot) => ({ ...s, continuation: undefined }),
+      ],
+      ["was captured at another grid", (s: SerializedTerminalSnapshot) => ({ ...s, cols: 41 })],
+    ])("leaves the pane as it is when the host's screen %s", async (_label, alter) => {
+      const chunks = [HISTORY, "prompt$ "];
+      const { terminal, pane } = await garbledPane(chunks, "\x1b[2;1HGARBLED");
+      const before = { history: history(terminal), shown: shown(terminal) };
+      const beforeWrite = vi.fn(async () => true);
+
+      getSerializedState.mockResolvedValueOnce(alter(await hostScreen(chunks)));
+      await expect(pane.restorer.repaintScreenKeepingHistory("t1", { beforeWrite })).resolves.toBe(
+        false
+      );
+      await settle(terminal);
+
+      expect(beforeWrite).not.toHaveBeenCalled();
+      expect({ history: history(terminal), shown: shown(terminal) }).toEqual(before);
+    });
+
+    it("writes nothing when the caller declines", async () => {
+      const chunks = [HISTORY, "prompt$ "];
+      const { terminal, pane } = await garbledPane(chunks, "\x1b[2;1HGARBLED");
+      const before = shown(terminal);
+
+      getSerializedState.mockResolvedValueOnce(await hostScreen(chunks));
+      await expect(
+        pane.restorer.repaintScreenKeepingHistory("t1", { beforeWrite: async () => false })
+      ).resolves.toBe(false);
+      await settle(terminal);
+
+      expect(shown(terminal)).toEqual(before);
+    });
+  });
+
   describe("input modes ahead of a replay (#18363)", () => {
     it("lifts only the snapshot's input modes, in order", async () => {
       const source = makeTerminal(40, 5);
