@@ -20,6 +20,7 @@ import { recipeApprovalDigest } from "@/utils/recipeApprovalDigest";
 import { useActionMruStore } from "@/store/actionMruStore";
 import { actionService } from "@/services/ActionService";
 import { launchPanelKind } from "@/registry/panelKindLaunch";
+import { redirectLaunchFromDeletedWorktree } from "@/store/storeAccessors";
 import { isPanelLimitError } from "@/services/actions/definitions/panelLimitError";
 import { notify } from "@/lib/notify";
 import { notifyRecipeSpawnFailures } from "@/utils/recipeNotify";
@@ -1526,20 +1527,16 @@ export function activateDockLaunchItem(
  * variables blank (#15022). The launcher has closed by then, so the question
  * goes to the app's dialog host rather than anything the menu owns.
  */
-function activateDockRecipe(item: DockLaunchRecipeItem, ctx: ActivateDockLaunchItemContext): void {
+function activateDockRecipe(
+  item: DockLaunchRecipeItem,
+  launchCtx: ActivateDockLaunchItemContext
+): void {
   // A deleted worktree's row is no place for a recipe's panels (#18436); the
-  // person who picked it goes along. Loaded on use: it reaches the worktree
-  // stores, which this pure model module otherwise never loads.
-  void import("@/lib/worktreeLaunchRedirect").then(({ redirectFromDeletedWorktree }) => {
-    const redirect = redirectFromDeletedWorktree(true, ctx.activeWorktreeId);
-    runDockRecipe(
-      item,
-      redirect ? { ...ctx, activeWorktreeId: redirect.worktreeId, cwd: redirect.path } : ctx
-    );
-  });
-}
-
-function runDockRecipe(item: DockLaunchRecipeItem, ctx: ActivateDockLaunchItemContext): void {
+  // person who picked it goes along.
+  const redirect = redirectLaunchFromDeletedWorktree(true, launchCtx.activeWorktreeId);
+  const ctx = redirect
+    ? { ...launchCtx, activeWorktreeId: redirect.worktreeId, cwd: redirect.path }
+    : launchCtx;
   const worktreeId = ctx.activeWorktreeId ?? undefined;
   // Fire-and-forget, but surface spawn failures — the menu closes on select, so
   // a toast/inbox entry is the only signal the user gets when terminals are

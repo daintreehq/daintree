@@ -11,6 +11,7 @@ import { createWorktreeStore, setCurrentViewStore } from "@/store/createWorktree
 import { useWorktreeSelectionStore, type DeletedWorktree } from "@/store/worktreeStore";
 import { usePanelLimitStore } from "@/store/panelLimitStore";
 import { followLaunchRedirect, redirectFromDeletedWorktree } from "../worktreeLaunchRedirect";
+import { redirectLaunchFromDeletedWorktree } from "@/store/storeAccessors";
 
 const originalSelectWorktree = useWorktreeSelectionStore.getState().selectWorktree;
 const selectWorktree = vi.fn();
@@ -109,6 +110,12 @@ describe("redirectFromDeletedWorktree (#18436)", () => {
 
     redirectFromDeletedWorktree(true);
     expect(selectWorktree).toHaveBeenCalledWith("wt-main", { source: "user" });
+  });
+
+  it("answers through the store accessor the action definitions use", () => {
+    installView([{ id: "wt-main", isMainWorktree: true }]);
+    expect(redirectLaunchFromDeletedWorktree(false)?.worktreeId).toBe("wt-main");
+    expect(redirectLaunchFromDeletedWorktree(false, "wt-main")).toBeNull();
   });
 
   it("leaves a live selection, and a missing id that isn't a deleted row, alone", () => {

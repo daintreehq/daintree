@@ -18,10 +18,9 @@ import { useWorktreeSelectionStore } from "@/store/worktreeStore";
 import { getDefaultTitle } from "@/store/slices/panelRegistry/helpers";
 import { getNarrowPanel } from "@/store/slices/panelRegistry/selectors";
 import { TerminalSpawnSourceSchema, AddPanelFocusPolicySchema } from "./schemas";
-import { redirectFromDeletedWorktree } from "@/lib/worktreeLaunchRedirect";
-import { isForegroundDispatch } from "./dispatchSource";
 import { requireExplicitTerminalIdForAgentDispatch } from "./terminalTargetBinding";
 import { getCurrentViewStoreOrNull } from "@/store/createWorktreeStore";
+import { redirectLaunchFromDeletedWorktree } from "@/store/storeAccessors";
 import { isForegroundDispatch } from "./dispatchSource";
 import type { AddPanelOptions } from "@/store/slices/panelRegistry/types";
 import type { PtyPanelData, TerminalSpawnSource } from "@shared/types/panel";
@@ -76,7 +75,7 @@ export function registerTerminalSpawnActions(
       const addPanel = usePanelStore.getState().addPanel;
       // A deleted worktree's row is no place for a new shell (#18436).
       const foreground = isForegroundDispatch(ctx?.dispatchSource);
-      const redirect = redirectFromDeletedWorktree(foreground);
+      const redirect = redirectLaunchFromDeletedWorktree(foreground);
       const terminalId = await addPanel({
         kind: "terminal",
         cwd: cwd ?? redirect?.path ?? callbacks.getDefaultCwd(),

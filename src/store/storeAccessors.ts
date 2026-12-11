@@ -344,3 +344,27 @@ export function resetStoreAccessorsForTesting(): void {
   _isProjectHomePresented = null;
   _panelMaximize = null;
 }
+
+type LaunchRedirect = (
+  follow: boolean,
+  worktreeId?: string | null
+) => { worktreeId: string; path: string } | null;
+let _redirectLaunchFromDeletedWorktree: LaunchRedirect | null = null;
+
+export function setLaunchRedirectAccessor(redirect: LaunchRedirect): void {
+  _redirectLaunchFromDeletedWorktree = redirect;
+}
+
+/**
+ * The live worktree a launch should place its panel in when `worktreeId` (by
+ * default the selection) is a deleted worktree's row, following it when
+ * `follow`; null when there's nothing to redirect (#18436). Reached through
+ * here so the launcher model modules and the eagerly registered action
+ * definitions never load the worktree stores to ask.
+ */
+export function redirectLaunchFromDeletedWorktree(
+  follow: boolean,
+  worktreeId?: string | null
+): { worktreeId: string; path: string } | null {
+  return _redirectLaunchFromDeletedWorktree?.(follow, worktreeId) ?? null;
+}

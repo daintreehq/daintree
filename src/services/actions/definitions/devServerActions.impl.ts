@@ -24,7 +24,7 @@ import { resolveDevPreviewTool } from "@/services/devPreviewTools/builtInTools";
 import { actionService } from "@/services/ActionService";
 import type { DevServerStartArgs } from "./devServerActions";
 import { isForegroundDispatch } from "./dispatchSource";
-import { redirectFromDeletedWorktree } from "@/lib/worktreeLaunchRedirect";
+import { redirectLaunchFromDeletedWorktree } from "@/store/storeAccessors";
 
 function readActiveWorktreePath(activeWorktreeId: string | undefined): string | undefined {
   if (!activeWorktreeId) return undefined;
@@ -256,7 +256,7 @@ export async function runDevServerStart(args: DevServerStartArgs, ctx: ActionCon
 
   // A deleted worktree's row is no place for a new preview (#18436).
   const foreground = isForegroundDispatch(ctx.dispatchSource);
-  const redirect = redirectFromDeletedWorktree(foreground);
+  const redirect = redirectLaunchFromDeletedWorktree(foreground);
   const cwd = firstAbsolutePath(
     redirect?.path,
     ctx.activeWorktreePath,

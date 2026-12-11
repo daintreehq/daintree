@@ -6,6 +6,7 @@ import { countPanelLimitUsage } from "@/store/slices/panelRegistry/panelCount";
 import { notify } from "@/lib/notify";
 import { pickFallbackWorktreeId } from "@/lib/pickFallbackWorktree";
 import { isWorktreeListPending } from "@/lib/fileBrowserTarget";
+import { setLaunchRedirectAccessor } from "@/store/storeAccessors";
 
 /** `addPanel` would refuse a new panel outright, with its own toast. */
 function isAtHardPanelLimit(): boolean {
@@ -77,6 +78,8 @@ export function redirectFromDeletedWorktree(
   if (follow) followLaunchRedirect(worktreeId, toId);
   return { worktreeId: toId, path: target.path };
 }
+
+setLaunchRedirectAccessor(redirectFromDeletedWorktree);
 
 /** What the selected deleted worktree's row tells the user before they launch anything. */
 export function launchRedirectNotice(

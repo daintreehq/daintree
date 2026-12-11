@@ -7,6 +7,7 @@ import { usePanelStore } from "@/store/panelStore";
 import type { ActionSource, ActionDispatchResult } from "@shared/types";
 import type { AddPanelOptions } from "@shared/types/addPanelOptions";
 import { isForegroundDispatch } from "@/services/actions/definitions/dispatchSource";
+import { redirectLaunchFromDeletedWorktree } from "@/store/storeAccessors";
 
 export interface LaunchPanelKindOptions {
   kindId: string;
@@ -90,15 +91,9 @@ export async function launchPanelKind({
   }
 
   // A deleted worktree's row is no place for a new panel (#18436); the launch
-  // actions above redirect for themselves. Loaded here: it reaches the
-  // worktree stores, which the launcher model modules otherwise never load.
+  // actions above redirect for themselves.
   const foreground = isForegroundDispatch(source);
-  const redirect = projectScoped
-    ? null
-    : (await import("@/lib/worktreeLaunchRedirect")).redirectFromDeletedWorktree(
-        foreground,
-        worktreeId
-      );
+  const redirect = projectScoped ? null : redirectLaunchFromDeletedWorktree(foreground, worktreeId);
   const panelId = await usePanelStore.getState().addPanel({
     kind: kindId,
     cwd: redirect?.path ?? cwd,
