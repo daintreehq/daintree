@@ -2199,10 +2199,9 @@ describe("useProjectSwitcherPalette", () => {
       await waitFor(() => {
         expect(view.result.current.results.map((p) => p.id)).toEqual(["alpha", "mike", "zulu"]);
       });
-      // And the highlight opens on the new order's top row rather than the old
-      // order's — the same promise the in-place reset makes, kept here by
-      // `open()`'s preselect reading the freshly sorted list.
-      expect(view.result.current.results[view.result.current.selectedIndex]?.id).toBe("alpha");
+      // The highlight opens on the most recently opened project whatever the
+      // band's order (#18437), so the re-sort moves the row, not the pick.
+      expect(view.result.current.results[view.result.current.selectedIndex]?.id).toBe("mike");
       view.unmount();
     });
 
@@ -2227,6 +2226,9 @@ describe("useProjectSwitcherPalette", () => {
         expect(result.current.results[0]!.id).toBe("waiting");
       });
       expect(asProject(result.current.results[0]).section).toBe("attention");
+      act(() => {
+        result.current.hoverRow("waiting");
+      });
 
       // The agent finishes: live state now puts this row in Other, but the
       // freeze keeps it where the user last saw it.
@@ -2344,13 +2346,10 @@ describe("useProjectSwitcherPalette", () => {
 
     it("restarts the highlight at the top of the band it just reordered", async () => {
       const view = await openBanded("mostUsed");
-      // Walk the highlight to the band's last row, so a highlight that merely
+      // Park the highlight on the band's last row, so a highlight that merely
       // followed its project would be provably somewhere else afterwards.
       act(() => {
-        view.result.current.selectNext();
-        view.result.current.selectNext();
-        view.result.current.selectNext();
-        view.result.current.selectNext();
+        view.result.current.hoverRow("mike");
       });
       expect(selectedId(view)).toBe("mike");
 
@@ -2378,7 +2377,7 @@ describe("useProjectSwitcherPalette", () => {
       // a user parked in Needs attention must not be pulled out of it.
       const view = await openBanded("mostUsed");
       act(() => {
-        view.result.current.selectNext();
+        view.result.current.hoverRow("waiting");
       });
       expect(selectedId(view)).toBe("waiting");
 
@@ -2404,7 +2403,7 @@ describe("useProjectSwitcherPalette", () => {
       // that follows a reflexive reorder (the same skip `open()` makes).
       const view = await openWith("mostUsed", conflicting());
       act(() => {
-        view.result.current.selectNext();
+        view.result.current.hoverRow("alpha");
       });
       expect(selectedId(view)).toBe("alpha");
 
@@ -2584,7 +2583,7 @@ describe("useProjectSwitcherPalette", () => {
       expect(sectionOf("pinnedSnoozed")).toBe("pinned");
     });
 
-    it("holds a project with unseen completed work in the attention band", async () => {
+    it("keeps a project with only unseen completed work out of the attention band", async () => {
       const projects = [base("reviewMe"), base("ackd"), base("idle")];
       projectState.projects = projects;
       projectState.currentProject = null;
@@ -2620,11 +2619,17 @@ describe("useProjectSwitcherPalette", () => {
 
       const sectionOf = (id: string) =>
         result.current.results.map(asProject).find((p) => p.id === id)?.section;
-      expect(sectionOf("reviewMe")).toBe("attention");
+      // A finished agent is not an ask (#18437): the row reports it, but it is
+      // filed by its other state, the same as reviewed work.
+      expect(sectionOf("reviewMe")).toBe("other");
       expect(sectionOf("ackd")).toBe("other");
+      expect(
+        result.current.results.map(asProject).find((p) => p.id === "reviewMe")
+          ?.unacknowledgedCompletedAgentCount
+      ).toBe(1);
     });
 
-    it("sorts attention as blocked, then waits, then oldest-first review", async () => {
+    it("sorts attention as blocked, then waits, and leaves completions out of it", async () => {
       const projects = [base("newDone"), base("oldDone"), base("waitProj"), base("blockedProj")];
       projectState.projects = projects;
       projectState.currentProject = null;
@@ -2664,14 +2669,13 @@ describe("useProjectSwitcherPalette", () => {
         expect(result.current.results).toHaveLength(4);
       });
 
-      // Severity tiers: blocked → waiting → review; review is oldest-first so
-      // a completion can't starve below a stream of newer ones.
-      expect(result.current.results.map((p) => p.id)).toEqual([
-        "blockedProj",
-        "waitProj",
-        "oldDone",
-        "newDone",
+      // Severity tiers: blocked → waiting. Completions are not asks (#18437).
+      const sections = result.current.results.map(asProject).map((p) => [p.id, p.section]);
+      expect(sections.slice(0, 2)).toEqual([
+        ["blockedProj", "attention"],
+        ["waitProj", "attention"],
       ]);
+      expect(new Set(sections.slice(2).map(([, section]) => section))).toEqual(new Set(["other"]));
     });
 
     it("orders Running by agent count, then the freshest working transition", async () => {
@@ -4000,7 +4004,7 @@ describe("assistant presence banding (#11806)", () => {
       return result;
     }
 
-    it("sorts a blocked assistant above an unseen wait above a completion", async () => {
+    it("sorts a blocked assistant above an unseen wait, with a completion outside", async () => {
       const result = await openWithMany({
         "p-a": {
           ...idle,
@@ -4017,11 +4021,13 @@ describe("assistant presence banding (#11806)", () => {
       });
 
       await waitFor(() => {
-        expect(result.current.results.every((r) => asProject(r).section === "attention")).toBe(
-          true
-        );
+        expect(asProject(result.current.results[0]).section).toBe("attention");
       });
-      expect(result.current.results.map((r) => r.id)).toEqual(["p-c", "p-b", "p-a"]);
+      expect(result.current.results.map((r) => [r.id, asProject(r).section])).toEqual([
+        ["p-c", "attention"],
+        ["p-b", "attention"],
+        ["p-a", "other"],
+      ]);
     });
 
     it("puts the assistant stuck longest at the top of the unseen-wait tier", async () => {
@@ -4594,10 +4600,11 @@ describe("useProjectSwitcherPalette project groups and archive", () => {
     seedGroups([group("empty", 0), group("lifted", 1)]);
     projectStatsState.stats = {};
     const { result } = await openWith([
-      base("here", { status: "active", groupId: "lifted" }),
+      base("here", { status: "active" }),
+      base("star", { pinned: true, groupId: "lifted" }),
       base("loose"),
     ]);
-    expect(bandKeys(result)).toEqual(["current", "group:empty", "group:lifted", "other"]);
+    expect(bandKeys(result)).toEqual(["current", "pinned", "group:empty", "group:lifted", "other"]);
     expect(result.current.browseBands.find((b) => b.key === "group:empty")).toMatchObject({
       itemCount: 0,
       liftedCount: 0,
@@ -4605,6 +4612,116 @@ describe("useProjectSwitcherPalette project groups and archive", () => {
     expect(result.current.browseBands.find((b) => b.key === "group:lifted")).toMatchObject({
       itemCount: 0,
       liftedCount: 1,
+    });
+  });
+
+  describe("current project in a group (#18437)", () => {
+    const selectedId = (result: { current: ReturnType<typeof useProjectSwitcherPalette> }) =>
+      result.current.results[result.current.selectedIndex]?.id;
+
+    const fixture = () => [
+      base("current", { status: "active", groupId: "site", lastOpened: 900 }),
+      base("sib-waiting", { groupId: "site", lastOpened: 100 }),
+      base("sib-unread", { groupId: "site", lastOpened: 100 }),
+      base("sib-pinned", { groupId: "site", pinned: true, lastOpened: 100 }),
+      base("asking", { lastOpened: 50 }),
+      base("unread-out", { groupId: "first", lastOpened: 10 }),
+      base("previous", { lastOpened: 800 }),
+    ];
+    const statsFor = () => ({
+      "sib-waiting": { activeAgentCount: 0, waitingAgentCount: 1, processCount: 0 },
+      "sib-unread": {
+        activeAgentCount: 0,
+        waitingAgentCount: 0,
+        processCount: 0,
+        completedAgentCount: 2,
+        unacknowledgedCompletedAgentCount: 2,
+      },
+      asking: { activeAgentCount: 0, waitingAgentCount: 1, blockedAgentCount: 1, processCount: 0 },
+      "unread-out": {
+        activeAgentCount: 0,
+        waitingAgentCount: 0,
+        processCount: 0,
+        completedAgentCount: 1,
+        unacknowledgedCompletedAgentCount: 1,
+      },
+    });
+
+    it.each(["modal", "dropdown"] as const)(
+      "draws the group first and preselects the previous project in %s",
+      async (mode) => {
+        seedGroups([group("first", 0), group("site", 1)]);
+        projectStatsState.stats = statsFor();
+        projectState.projects = fixture();
+        projectState.currentProject = { id: "current" };
+        answerBulkStatsLikeTheStore({ zeroFillRequested: true });
+        const { result } = renderHook(() => useProjectSwitcherPalette());
+        act(() => {
+          result.current.open(mode);
+        });
+        await waitFor(() => {
+          expect(result.current.results).toHaveLength(7);
+        });
+
+        expect(result.current.results.map((r) => [r.id, asProject(r).section])).toEqual([
+          ["current", "group:site"],
+          ["sib-pinned", "group:site"],
+          ["sib-unread", "group:site"],
+          ["sib-waiting", "group:site"],
+          ["asking", "attention"],
+          ["unread-out", "group:first"],
+          ["previous", "other"],
+        ]);
+        expect(bandKeys(result)).toEqual(["group:site", "attention", "group:first", "other"]);
+        expect(asProject(result.current.results[0]).isActive).toBe(true);
+        // Not the first row elsewhere: the one opened most recently.
+        expect(selectedId(result)).toBe("previous");
+      }
+    );
+
+    it("skips folded and missing rows when preselecting, newest first", async () => {
+      seedGroups([group("site", 0)]);
+      usePreferencesStore.setState({ projectSwitcherCollapsedBands: { pinned: true } });
+      const { result } = await openWith([
+        base("current", { status: "active", lastOpened: 1_000 }),
+        base("gone", { status: "missing", lastOpened: 990 }),
+        base("folded", { pinned: true, lastOpened: 980 }),
+        base("older", { lastOpened: 200 }),
+        base("newer", { lastOpened: 300 }),
+      ]);
+      expect(selectedId(result)).toBe("newer");
+    });
+
+    it("falls back to the first switchable row when nothing has been opened", async () => {
+      const { result } = await openWith([
+        base("current", { status: "active", lastOpened: 0 }),
+        base("b-never", { lastOpened: 0 }),
+        base("a-never", { lastOpened: 0 }),
+      ]);
+      expect(result.current.results[0]!.id).toBe("current");
+      expect(selectedId(result)).toBe(result.current.results[1]!.id);
+    });
+
+    it("lands on the previous project again once a query is cleared", async () => {
+      seedGroups([group("site", 0)]);
+      const { result } = await openWith([
+        base("current", { status: "active", groupId: "site", lastOpened: 900 }),
+        base("sib", { groupId: "site", lastOpened: 100 }),
+        base("previous", { lastOpened: 800 }),
+      ]);
+      expect(selectedId(result)).toBe("previous");
+      act(() => {
+        result.current.setQuery("sib");
+      });
+      await waitFor(() => {
+        expect(selectedId(result)).toBe("sib");
+      });
+      act(() => {
+        result.current.setQuery("");
+      });
+      await waitFor(() => {
+        expect(selectedId(result)).toBe("previous");
+      });
     });
   });
 
