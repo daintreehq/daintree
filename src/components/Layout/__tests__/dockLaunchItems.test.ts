@@ -103,6 +103,7 @@ import {
 import { recipeApprovalDigest } from "@/utils/recipeApprovalDigest";
 import { TOOLBAR_CUSTOMIZE_LABEL } from "../toolbarMenuStrings";
 import { PANEL_LIMIT_ERROR_SUFFIX } from "@/services/actions/definitions/panelLimitError";
+import { createWorktreeStore, setCurrentViewStore } from "@/store/createWorktreeStore";
 
 const AGENTS: DockLaunchAgent[] = [
   { id: "claude", name: "Claude", availability: "ready" },
@@ -954,6 +955,12 @@ describe("activateDockLaunchItem", () => {
   it("names a deleted worktree as the file browser's cause, never offering Retry", async () => {
     // #18436: the generic copy said to select a worktree while one was
     // selected, and its Retry could only repeat the refusal.
+    const view = createWorktreeStore();
+    view.setState({
+      worktrees: new Map([["wt-main", { id: "wt-main", isMainWorktree: true }]]) as never,
+      isInitialized: true,
+    });
+    setCurrentViewStore(view);
     actionDispatchMock.mockResolvedValue({
       ok: false,
       error: { code: "EXECUTION_ERROR", message: "Worktree not found: wt-gone" },
@@ -964,7 +971,8 @@ describe("activateDockLaunchItem", () => {
 
     const toast = notifyMock.mock.calls[0]![0] as { message: string; action: { label: string } };
     expect(toast.message).toMatch(/deleted/);
-    expect(toast.action.label).not.toBe("Retry");
+    expect(toast.action.label).toBe("Go to main worktree");
+    expect(notifyMock).toHaveBeenCalledTimes(1);
   });
 
   it("stays quiet when addPanel already reported a full grid", async () => {
