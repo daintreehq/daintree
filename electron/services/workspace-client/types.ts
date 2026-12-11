@@ -3,7 +3,6 @@ import type { WorkspaceHostProcess } from "../WorkspaceHostProcess.js";
 import type { CopyTreeProgress } from "../../../shared/types/ipc.js";
 import type { MainProcessToastPayload } from "../../../shared/types/ipc/maps.js";
 import { CHANNELS } from "../../ipc/channels.js";
-import { isRendererListening } from "../../window/rendererReadiness.js";
 
 export type CopyTreeProgressCallback = (progress: CopyTreeProgress) => void;
 
@@ -66,12 +65,12 @@ export function sendToEntryWindows(entry: ProcessEntry, channel: string, ...args
 }
 
 /**
- * Sends a toast to the project's views whose toast listener is mounted, and
- * returns how many took it. A view still loading would accept the send and
- * drop it, so it is skipped: a caller that counts the toast as shown only on a
- * nonzero return shows it again once a view can hear it (#18440).
+ * Sends a toast to the project's live views and returns how many took it. A
+ * view whose App hasn't subscribed yet still gets it: the preload holds toasts
+ * until the first listener. A caller that counts the toast as shown only on a
+ * nonzero return can show it again once a view attaches (#18440).
  */
-export function sendToastToListeningEntryWindows(
+export function sendToastToEntryWindows(
   entry: ProcessEntry,
   payload: MainProcessToastPayload
 ): number {
@@ -81,7 +80,8 @@ export function sendToastToListeningEntryWindows(
       entry.directPortViews.delete(wcId);
       continue;
     }
-    if (!isRendererListening(wc)) continue;
+    // A dead renderer would drop it; its replacement attaches afresh.
+    if (wc.isCrashed()) continue;
     try {
       wc.send(CHANNELS.NOTIFICATION_SHOW_TOAST, payload);
       delivered += 1;

@@ -11,7 +11,7 @@ import {
   type ProcessEntry,
   type CopyTreeProgressCallback,
   sendToEntryWindows,
-  sendToastToListeningEntryWindows,
+  sendToastToEntryWindows,
 } from "./types.js";
 import type {
   WorkspaceHostEvent,
@@ -63,8 +63,8 @@ export class WorkspaceHostEventRouter {
   private resourceTeardownSuccessKeys = new Set<string>();
   private pruneRetainedToastKeys = new Set<string>();
   /**
-   * A project's latest kept entries no view could hear yet, retried through
-   * {@link retryPruneRetained} as soon as one can rather than left for the next
+   * A project's latest kept entries no view was attached to hear, retried
+   * through {@link retryPruneRetained} when one attaches rather than left for the next
    * sweep: a phantom whose pointer is gone drops out of `worktree list`, so no
    * ordinary refresh may sweep again (#18440). Weak, so an evicted host's
    * payload goes with it.
@@ -580,10 +580,9 @@ export class WorkspaceHostEventRouter {
 
   /**
    * One toast per sweep, naming only the entries not yet shown (#18440). The
-   * host re-reports on every sweep; an entry counts as shown only once a view
-   * of this project with its toast listener mounted took the toast. Until
-   * then the sweep is held for {@link retryPruneRetained} or the next sweep,
-   * whichever comes first.
+   * host re-reports on every sweep; an entry counts as shown once a live view
+   * of this project took the toast. Until then the sweep is held for
+   * {@link retryPruneRetained} or the next sweep, whichever comes first.
    */
   private routePruneRetained(entry: ProcessEntry, kept: WorktreePruneRetainedEntry[]): void {
     const keyOf = (item: WorktreePruneRetainedEntry) =>
@@ -593,7 +592,7 @@ export class WorkspaceHostEventRouter {
       this.pendingPruneRetained.delete(entry);
       return;
     }
-    const delivered = sendToastToListeningEntryWindows(entry, buildPruneRetainedToast(fresh));
+    const delivered = sendToastToEntryWindows(entry, buildPruneRetainedToast(fresh));
     if (delivered === 0) {
       this.pendingPruneRetained.set(entry, kept);
       return;
@@ -622,10 +621,7 @@ export class WorkspaceHostEventRouter {
     return [...event.entries, ...carried];
   }
 
-  /**
-   * A view of this project may hear a held warning now: one attached, or one
-   * attached earlier reported first-interactive.
-   */
+  /** A view of this project attached, so a held warning can reach it now. */
   retryPruneRetained(entry: ProcessEntry): void {
     if (this.disposed) return;
     const kept = this.pendingPruneRetained.get(entry);

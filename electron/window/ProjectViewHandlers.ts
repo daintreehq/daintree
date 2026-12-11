@@ -28,7 +28,6 @@ import {
 import { evictDeadView, getAvailableMemoryMb } from "./ProjectViewEvictionController.js";
 import { deliverPowerPolicy } from "./powerPolicyDelivery.js";
 import { logError, logWarn } from "../utils/logger.js";
-import { noteRendererBooting } from "./rendererReadiness.js";
 import { isWebviewSrcAllowed } from "./webviewSrcGate.js";
 import { gateHtmlPreviewWebviewAttach } from "../setup/htmlPreviewSession.js";
 import type { ProjectViewManager } from "./ProjectViewManager.js";
@@ -193,7 +192,6 @@ export function setupViewHandlers(
     // outgoing view behind a paint gate is neither active nor cached, and the
     // crash-loop branch never reaches the eviction at all.
     host.notifyViewRendererGone(wc);
-    noteRendererBooting(wc.id);
 
     const crashEntry = projectId ? host.views.get(projectId) : null;
 
@@ -369,16 +367,6 @@ export function setupViewHandlers(
     }
   };
 
-  // A new document (a reload, or a Chromium error page when one fails) has
-  // no toast listener until its own first-interactive, even when its entry
-  // script never gets to `app:boot`. Reset at the start rather than on
-  // `did-navigate`, which an error page never fires: a navigation
-  // `will-navigate` then blocks only delays a held warning to the next retry,
-  // where a missed reset would lose it.
-  const handleDidStartNavigation = (details: { isMainFrame: boolean; isSameDocument: boolean }) => {
-    if (details.isMainFrame && !details.isSameDocument) noteRendererBooting(wc.id);
-  };
-
   const handleUnresponsive = () => {
     noteRendererUnresponsive(wc.id, host.webContentsToProject.get(wc.id));
   };
@@ -391,7 +379,6 @@ export function setupViewHandlers(
   wc.on("will-attach-webview", handleWillAttachWebview);
   wc.on("before-input-event", handleBeforeInputEvent);
   wc.on("did-finish-load", handleDidFinishLoad);
-  wc.on("did-start-navigation", handleDidStartNavigation);
   wc.on("render-process-gone", handleRenderProcessGone);
   wc.on("unresponsive", handleUnresponsive);
   wc.on("responsive", handleResponsive);
@@ -407,13 +394,10 @@ export function setupViewHandlers(
     wc.removeListener("will-attach-webview", handleWillAttachWebview);
     wc.removeListener("before-input-event", handleBeforeInputEvent);
     wc.removeListener("did-finish-load", handleDidFinishLoad);
-    wc.removeListener("did-start-navigation", handleDidStartNavigation);
     wc.removeListener("render-process-gone", handleRenderProcessGone);
     wc.removeListener("unresponsive", handleUnresponsive);
     wc.removeListener("responsive", handleResponsive);
     detachRendererConsoleCapture(wc);
-    // The view is going away; its id must not stay marked ready.
-    noteRendererBooting(wc.id);
     cleaned = true;
   };
 

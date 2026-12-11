@@ -793,11 +793,6 @@ export class WorkspaceHostPool {
     return entry;
   }
 
-  /** The live entries this view is attached to. */
-  entriesWithDirectPort(webContentsId: number): ProcessEntry[] {
-    return [...this.entries.values()].filter((entry) => entry.directPortViews.has(webContentsId));
-  }
-
   removeDirectPort(webContentsId: number): void {
     for (const entry of this.entries.values()) {
       entry.directPortViews.delete(webContentsId);

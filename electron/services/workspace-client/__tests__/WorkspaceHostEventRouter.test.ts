@@ -7,11 +7,6 @@ import type {
   WorktreePruneRetainedEntry,
 } from "../../../../shared/types/workspace-host.js";
 import type { MainProcessToastPayload } from "../../../../shared/types/ipc/maps.js";
-import {
-  noteRendererBooting,
-  noteRendererFirstInteractive,
-  resetRendererReadinessForTest,
-} from "../../../window/rendererReadiness.js";
 import type {
   WorktreeLifecyclePhase,
   WorktreeLifecycleState,
@@ -364,25 +359,28 @@ describe("WorkspaceHostEventRouter", () => {
     const retained = (...entries: WorktreePruneRetainedEntry[]) =>
       ({ type: "worktree-prune-retained", entries }) as const;
 
-    /** A project view; `ready` views have reported first-interactive. */
     function view(
       id: number,
       send: (...args: unknown[]) => void,
-      state: { destroyed?: boolean; ready?: boolean; loading?: boolean } = {}
+      state: { destroyed?: boolean; crashed?: boolean } = {}
     ) {
-      if (state.ready !== false) noteRendererFirstInteractive(id);
       return {
         id,
         isDestroyed: () => state.destroyed ?? false,
-        isLoadingMainFrame: () => state.loading ?? false,
-        isCrashed: () => false,
+        isCrashed: () => state.crashed ?? false,
         send,
       };
     }
 
-    beforeEach(() => {
-      resetRendererReadinessForTest();
-    });
+    /** A project with no view attached yet, as during a prewarm. */
+    function viewlessEntry(): ProcessEntry {
+      return makeEntry({ directPortViews: new Map() as never });
+    }
+
+    function attach(entry: ProcessEntry, id: number, send: (...args: unknown[]) => void): void {
+      (entry.directPortViews as Map<number, unknown>).set(id, view(id, send));
+      router.retryPruneRetained(entry);
+    }
 
     function viewEntry(viewIds: number[] = [7]): {
       entry: ProcessEntry;
@@ -549,19 +547,14 @@ describe("WorkspaceHostEventRouter", () => {
       expect(toast.inboxMessage).toContain(path.join("/project/test/.git/worktrees/b", "modules"));
     });
 
-    it("holds the warning for a view whose toast listener isn't mounted yet", () => {
+    it("holds the warning until a view of the project attaches", () => {
       const send = vi.fn();
-      const entry = makeEntry({
-        directPortViews: new Map([[7, view(7, send, { ready: false })]]) as never,
-      });
+      const entry = viewlessEntry();
 
       router.routeHostEvent(entry, retained(kept("a")));
-      expect(toasts(send)).toHaveLength(0);
-
-      // Retried as soon as the view can hear it, without waiting for a sweep
-      // that may never come.
-      noteRendererFirstInteractive(7);
-      router.retryPruneRetained(entry);
+      // Retried as soon as a view attaches, without waiting for a sweep that
+      // may never come.
+      attach(entry, 7, send);
       expect(toasts(send)).toHaveLength(1);
 
       // Shown now: neither a later sweep nor another retry repeats it.
@@ -580,39 +573,34 @@ describe("WorkspaceHostEventRouter", () => {
 
     it("retries nothing once disposed", () => {
       const send = vi.fn();
-      const entry = makeEntry({
-        directPortViews: new Map([[7, view(7, send, { ready: false })]]) as never,
-      });
+      const entry = viewlessEntry();
       router.routeHostEvent(entry, retained(kept("a")));
 
       router.dispose();
-      noteRendererFirstInteractive(7);
-      router.retryPruneRetained(entry);
+      attach(entry, 7, send);
 
       expect(toasts(send)).toHaveLength(0);
     });
 
-    it("holds the warning while a ready view reloads, until its new document is interactive", () => {
+    it("holds the warning while the only view's renderer is dead", () => {
       const send = vi.fn();
+      const state = { crashed: true };
       const entry = makeEntry({
-        directPortViews: new Map([[7, view(7, send)]]) as never,
+        directPortViews: new Map([[7, view(7, send, state)]]) as never,
       });
 
-      // The reload started: the old document's listener is going away.
-      noteRendererBooting(7);
       router.routeHostEvent(entry, retained(kept("a")));
       expect(toasts(send)).toHaveLength(0);
 
-      noteRendererFirstInteractive(7);
+      // The replacement renderer attaches its port again.
+      state.crashed = false;
       router.retryPruneRetained(entry);
       expect(toasts(send)).toHaveLength(1);
     });
 
     it("keeps a held entry a later sweep couldn't settle, alongside what that sweep kept", () => {
       const send = vi.fn();
-      const entry = makeEntry({
-        directPortViews: new Map([[7, view(7, send, { ready: false })]]) as never,
-      });
+      const entry = viewlessEntry();
       router.routeHostEvent(entry, retained(kept("a")));
       router.routeHostEvent(entry, {
         ...retained(kept("b")),
@@ -620,8 +608,7 @@ describe("WorkspaceHostEventRouter", () => {
         complete: true,
       });
 
-      noteRendererFirstInteractive(7);
-      router.retryPruneRetained(entry);
+      attach(entry, 7, send);
 
       const [toast] = toasts(send);
       expect(toast.title).toContain("2 deleted worktrees");
@@ -631,28 +618,22 @@ describe("WorkspaceHostEventRouter", () => {
 
     it("keeps every held entry when the registry couldn't be read", () => {
       const send = vi.fn();
-      const entry = makeEntry({
-        directPortViews: new Map([[7, view(7, send, { ready: false })]]) as never,
-      });
+      const entry = viewlessEntry();
       router.routeHostEvent(entry, retained(kept("a")));
       router.routeHostEvent(entry, { ...retained(), complete: false });
 
-      noteRendererFirstInteractive(7);
-      router.retryPruneRetained(entry);
+      attach(entry, 7, send);
 
       expect(toasts(send)).toHaveLength(1);
     });
 
     it("drops a held warning once a complete sweep cleaned its entry up", () => {
       const send = vi.fn();
-      const entry = makeEntry({
-        directPortViews: new Map([[7, view(7, send, { ready: false })]]) as never,
-      });
+      const entry = viewlessEntry();
       router.routeHostEvent(entry, retained(kept("a")));
       router.routeHostEvent(entry, { ...retained(), unsettled: [], complete: true });
 
-      noteRendererFirstInteractive(7);
-      router.retryPruneRetained(entry);
+      attach(entry, 7, send);
 
       expect(toasts(send)).toHaveLength(0);
     });

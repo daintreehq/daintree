@@ -64,7 +64,6 @@ import type {
   IdlePauseRunOutcome,
 } from "../../shared/types/idlePause.js";
 import type { HostLoadKind } from "./ProjectSwitchStatusTiming.js";
-import { onRendererFirstInteractive } from "../window/rendererReadiness.js";
 import type { CopyTreeOperationOwner, CopyTreeOwnerPredicate } from "./copyTreeOperationOwner.js";
 
 const STATES_INFLIGHT_COALESCE_WINDOW_MS = 150;
@@ -167,7 +166,6 @@ export class WorkspaceClient extends EventEmitter {
   private isDisposed = false;
   private pool: WorkspaceHostPool;
   private eventRouter: WorkspaceHostEventRouter;
-  private readonly stopReadyListener: () => void;
   private copyTree: WorkspaceCopyTreeClient;
 
   private readonly _statesInflight = new Map<string, Promise<WorktreeSnapshot[]>>();
@@ -209,14 +207,6 @@ export class WorkspaceClient extends EventEmitter {
     this.pool.setRouteHostEvent((entry, event) => {
       if (this.isDisposed) return;
       this.eventRouter.routeHostEvent(entry, event);
-    });
-
-    // A view that can now hear a toast gets any warning held for its project.
-    this.stopReadyListener = onRendererFirstInteractive((webContentsId) => {
-      if (this.isDisposed) return;
-      for (const entry of this.pool.entriesWithDirectPort(webContentsId)) {
-        this.eventRouter.retryPruneRetained(entry);
-      }
     });
   }
 
@@ -340,7 +330,7 @@ export class WorkspaceClient extends EventEmitter {
 
   attachDirectPort(windowId: number, webContents: Electron.WebContents): void {
     const entry = this.pool.attachDirectPort(windowId, webContents);
-    // A cached view reattaching reports no new first-interactive.
+    // A warning a sweep raised before any view of the project was there.
     if (entry && !this.isDisposed) this.eventRouter.retryPruneRetained(entry);
   }
 
@@ -1687,7 +1677,6 @@ export class WorkspaceClient extends EventEmitter {
     if (this.isDisposed) return;
     this.isDisposed = true;
 
-    this.stopReadyListener();
     this.eventRouter.dispose();
     this.copyTree.dispose();
     this.pool.dispose();

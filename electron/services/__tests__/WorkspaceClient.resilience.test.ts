@@ -168,10 +168,6 @@ import { resolve as pathResolve } from "path";
 import { WorkspaceClient } from "../WorkspaceClient.js";
 import { projectStore } from "../ProjectStore.js";
 import { CHANNELS } from "../../ipc/channels.js";
-import {
-  noteRendererFirstInteractive,
-  resetRendererReadinessForTest,
-} from "../../window/rendererReadiness.js";
 
 type MockHost = InstanceType<typeof MockWorkspaceHostProcess>;
 
@@ -185,7 +181,6 @@ function createMockWebContents() {
   return {
     id: nextWcId++,
     isDestroyed: vi.fn(() => false),
-    isLoadingMainFrame: vi.fn(() => false),
     isCrashed: vi.fn(() => false),
     send: vi.fn(),
     postMessage: vi.fn(),
@@ -2083,13 +2078,8 @@ describe("WorkspaceClient multi-process manager", () => {
     const toastCalls = (wc: ReturnType<typeof createMockWebContents>) =>
       wc.send.mock.calls.filter(([channel]) => channel === CHANNELS.NOTIFICATION_SHOW_TOAST);
 
-    beforeEach(() => {
-      resetRendererReadinessForTest();
-    });
-
-    it("shows a warning from before the view attached once a ready view attaches", async () => {
+    it("shows a warning from before the view attached once a view attaches", async () => {
       const wc = createMockWebContents();
-      noteRendererFirstInteractive(wc.id);
       const load = client.loadProject("/project-a", 1);
       await readyAndResolveLoad(0);
       await load;
@@ -2100,7 +2090,7 @@ describe("WorkspaceClient multi-process manager", () => {
       expect(toastCalls(wc)).toHaveLength(1);
     });
 
-    it("shows a held warning when an attached view reports first-interactive", async () => {
+    it("shows a warning at once to a view already attached", async () => {
       const wc = createMockWebContents();
       const load = client.loadProject("/project-a", 1);
       await readyAndResolveLoad(0);
@@ -2108,9 +2098,7 @@ describe("WorkspaceClient multi-process manager", () => {
       client.attachDirectPort(1, wc as any);
 
       h(0).emit("host-event", retained);
-      expect(toastCalls(wc)).toHaveLength(0);
 
-      noteRendererFirstInteractive(wc.id);
       expect(toastCalls(wc)).toHaveLength(1);
     });
   });

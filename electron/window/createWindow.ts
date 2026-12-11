@@ -70,7 +70,6 @@ import { SMOKE_BOOT_TIMEOUT_MS } from "../services/smokeTest.js";
 import { attachAppViewRendererGoneHandler } from "./appViewRendererGone.js";
 import { getDefaultAppEntryUrl, recordAppEntryUrl } from "./appEntryUrl.js";
 import type { PrepareWindowRecreation } from "./windowRecreation.js";
-import { noteRendererBooting } from "./rendererReadiness.js";
 
 /**
  * This window's own ProjectViewManager. Resolve it at call time and never
@@ -509,13 +508,6 @@ export function setupBrowserWindow(
       console.warn(`[MAIN] Blocked window.open for unsupported/empty URL: ${url}`);
     }
     return { action: "deny" };
-  });
-
-  // A new document (a reload, or an error page) has no toast listener until
-  // its own first-interactive; see ProjectViewHandlers for why the reset
-  // happens at the start of the navigation.
-  appWebContents.on("did-start-navigation", (details) => {
-    if (details.isMainFrame && !details.isSameDocument) noteRendererBooting(appWebContents.id);
   });
 
   // Block same-window navigations to untrusted origins

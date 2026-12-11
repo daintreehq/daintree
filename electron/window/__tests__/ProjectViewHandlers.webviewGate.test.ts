@@ -63,11 +63,6 @@ import {
   setupViewHandlers,
 } from "../ProjectViewHandlers.js";
 import type { ProjectViewManager } from "../ProjectViewManager.js";
-import {
-  isRendererListening,
-  noteRendererFirstInteractive,
-  resetRendererReadinessForTest,
-} from "../rendererReadiness.js";
 import type { ViewEntry } from "../ProjectViewManagerTypes.js";
 import {
   GUEST_MAX_PENDING_LOOKUPS,
@@ -672,43 +667,5 @@ describe("ProjectViewHandlers key gate (#16618)", () => {
 
     entry.cleanupHandlers();
     expect(wc.removeListener).toHaveBeenCalledWith("before-input-event", gate);
-  });
-});
-
-describe("ProjectViewHandlers toast-listener readiness (#18440)", () => {
-  const wcMethods = { isLoadingMainFrame: () => false, isCrashed: () => false };
-
-  beforeEach(() => {
-    resetRendererReadinessForTest();
-  });
-
-  it("forgets a ready document once the view starts loading a new one", () => {
-    const { listeners, wc } = setup();
-    noteRendererFirstInteractive(wc.id);
-    const view = { ...wc, ...wcMethods };
-
-    listeners.get("did-start-navigation")!({ isMainFrame: true, isSameDocument: false });
-
-    expect(isRendererListening(view)).toBe(false);
-  });
-
-  it("keeps a ready document through a same-document or subframe navigation", () => {
-    const { listeners, wc } = setup();
-    noteRendererFirstInteractive(wc.id);
-    const view = { ...wc, ...wcMethods };
-
-    listeners.get("did-start-navigation")!({ isMainFrame: true, isSameDocument: true });
-    listeners.get("did-start-navigation")!({ isMainFrame: false, isSameDocument: false });
-
-    expect(isRendererListening(view)).toBe(true);
-  });
-
-  it("forgets the view's ready mark when its handlers are cleaned up", () => {
-    const { wc, entry } = setup();
-    noteRendererFirstInteractive(wc.id);
-
-    entry.cleanupHandlers();
-
-    expect(isRendererListening({ ...wc, ...wcMethods })).toBe(false);
   });
 });
