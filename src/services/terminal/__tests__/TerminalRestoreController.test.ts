@@ -2805,6 +2805,9 @@ describe("TerminalRestoreController replay fidelity (real xterm)", () => {
     async function garbledPane(chunks: string[], garble: string) {
       const terminal = makeGrid();
       const pane = makePane(terminal);
+      // Measured at the grid it shows: no resize parked.
+      pane.managed.latestCols = terminal.cols;
+      pane.managed.latestRows = terminal.rows;
       terminal.write(PANE_ONLY);
       for (const chunk of chunks) pane.deliver(chunk);
       await flush(terminal);
@@ -2954,6 +2957,34 @@ describe("TerminalRestoreController replay fidelity (real xterm)", () => {
       await settle(terminal);
 
       expect(exits).not.toHaveBeenCalled();
+    });
+
+    it("keeps the markers on the rows it clears", async () => {
+      const chunks = [HISTORY, "prompt$ "];
+      const { terminal, pane } = await garbledPane(chunks, "\x1b[2;1HGARBLED");
+      // The image addon keeps a marker on an image's last row, and drops the
+      // whole bitmap, history's rows included, when the marker goes.
+      const marker = terminal.registerMarker(0)!;
+
+      getSerializedState.mockResolvedValueOnce(await hostScreen(chunks));
+      await expect(pane.restorer.repaintScreenKeepingHistory("t1")).resolves.toBe("painted");
+      await settle(terminal);
+
+      expect(marker.isDisposed).toBe(false);
+    });
+
+    it("leaves a full-screen app's pane alone while a resize is parked for its exit", async () => {
+      const chunks = [HISTORY, "\x1b[?1049h\x1b[H\x1b[2Jtop bar"];
+      const { terminal, pane } = await garbledPane(chunks, "\x1b[3;1HGARBLED");
+      // Leaving the alternate screen would apply it and reflow the history.
+      pane.managed.latestCols = terminal.cols - 10;
+      const before = { history: history(terminal), shown: shown(terminal) };
+
+      getSerializedState.mockResolvedValueOnce(await hostScreen(chunks));
+      await expect(pane.restorer.repaintScreenKeepingHistory("t1")).resolves.toBe("declined");
+      await settle(terminal);
+
+      expect({ history: history(terminal), shown: shown(terminal) }).toEqual(before);
     });
 
     it("leaves an alternate screen the host has already left", async () => {

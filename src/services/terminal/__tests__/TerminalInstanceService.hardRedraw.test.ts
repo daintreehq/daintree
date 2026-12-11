@@ -228,7 +228,7 @@ describe("TerminalInstanceService hardRedraw (#18452)", () => {
 
   it.each([
     ["on the screen", 123, true],
-    ["crossing into history from the screen's top row", 100, true],
+    ["on the screen's top row", 100, true],
     ["wholly in history", 99, false],
   ])("keeps the screen when an image is %s", async (_label, imageRow, kept) => {
     const managed = makeManaged({
@@ -243,21 +243,6 @@ describe("TerminalInstanceService hardRedraw (#18452)", () => {
     await service.hardRedraw("t1");
 
     expect(order).toEqual(kept ? ["renderer"] : ["renderer", "restore"]);
-  });
-
-  it("keeps the screen of a pane on the alternate screen that holds any image", async () => {
-    const managed = makeManaged({
-      imageAddon: {
-        storageUsage: 1,
-        getImageAtBufferCell: () => undefined,
-      } as unknown as ManagedTerminal["imageAddon"],
-    });
-    (managed.terminal.buffer.active as { type: string }).type = "alternate";
-    service.instances.set("t1", managed);
-
-    await service.hardRedraw("t1");
-
-    expect(order).toEqual(["renderer"]);
   });
 
   it("gives typing back when the host's screen can't be used", async () => {
