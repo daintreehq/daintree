@@ -35,7 +35,7 @@ const ROOT = "/repo/wt-1";
 
 function getAction() {
   const actions: ActionRegistry = new Map();
-  // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion -- registerWorktreeContextActions takes the whole callback surface; openChanges touches none of it. Same shape the sibling openReviewHub test uses.
+  // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- registerWorktreeContextActions takes the whole callback surface; openChanges touches none of it. Same shape the sibling openReviewHub test uses.
   const callbacks = { onInject: vi.fn() } as unknown as ActionCallbacks;
   registerWorktreeContextActions(actions, callbacks);
   const factory = actions.get("worktree.openChanges");

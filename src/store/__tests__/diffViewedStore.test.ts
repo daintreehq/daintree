@@ -174,7 +174,7 @@ describe("diffViewedStore", () => {
     });
 
     const staging = (staged: StagingFileEntry[], unstaged: StagingFileEntry[]) => {
-      // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion -- only the sections the rule reads
+      // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- only the sections the rule reads
       sources = { ...sources, stagingStatus: { staged, unstaged } as unknown as StagingStatus };
     };
 

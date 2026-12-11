@@ -37,7 +37,7 @@ type PanelsById = ReturnType<typeof usePanelStore.getState>["panelsById"];
 
 function seedPanels(panels: Record<string, Record<string, unknown>>): void {
   usePanelStore.setState({
-    // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion -- test carrier: only id/title/kind/location/worktreeId are read
+    // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- test carrier: only id/title/kind/location/worktreeId are read
     panelsById: Object.fromEntries(
       Object.entries(panels).map(([id, panel]) => [id, { id, location: "grid", ...panel }])
     ) as PanelsById,

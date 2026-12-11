@@ -404,7 +404,7 @@ describe("ReviewHub base-branch freshness (#17196)", () => {
         .spyOn(usePanelDialogStore.getState(), "openPanelDialog")
         .mockImplementation(async (rawOptions) => {
           // AddPanelOptions is a union that doesn't name the diff fields.
-          // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion -- the hub's diff request
+          // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- the hub's diff request
           const options = rawOptions as unknown as {
             title: string;
             filePath: string;

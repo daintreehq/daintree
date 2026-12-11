@@ -88,7 +88,7 @@ import {
 
 function getAction() {
   const actions: ActionRegistry = new Map();
-  // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion -- partial callbacks: only onInject is reachable here
+  // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- partial callbacks: only onInject is reachable here
   const callbacks = { onInject: vi.fn() } as unknown as ActionCallbacks;
   registerWorktreeContextActions(actions, callbacks);
   const factory = actions.get("worktree.openFileBrowserPanel");
@@ -102,7 +102,7 @@ function seedWorktree(id: string, overrides: Partial<WorktreeState> = {}) {
 
 /** A file-browser panel record as the registry would hold it. */
 function browserPanel(id: string, fields: Partial<PanelInstance> = {}): PanelInstance {
-  // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion -- test fixture: only the fields the dedup scan reads
+  // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- test fixture: only the fields the dedup scan reads
   return { id, kind: "file-browser", title: id, location: "grid", ...fields } as PanelInstance;
 }
 
@@ -324,7 +324,7 @@ describe("worktree.openFileBrowserPanel", () => {
       // behind whatever tab the group was showing.
       seedWorktree("wt-1");
       panelsMock.byId = [browserPanel("fb-tabbed", { worktreeId: "wt-1" })];
-      // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion -- test fixture: only the id is read
+      // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- test fixture: only the id is read
       getPanelGroupMock.mockReturnValue({ id: "group-1", activeTabId: "other" } as TabGroup);
 
       await getAction().run({ worktreeId: "wt-1" }, {} as ActionContext);
@@ -341,7 +341,7 @@ describe("worktree.openFileBrowserPanel", () => {
       // but whether a browser happened to be open already.
       seedWorktree("wt-1");
       panelsMock.byId = [browserPanel("fb-existing", { worktreeId: "wt-1" })];
-      // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion -- test fixture: only the id is read
+      // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- test fixture: only the id is read
       getPanelGroupMock.mockReturnValue({ id: "group-1", activeTabId: "other" } as TabGroup);
       // The real guard, held the way `useMcpBridge` holds it around every MCP
       // dispatch, rather than a mock of it that could drift.
@@ -397,7 +397,7 @@ describe("worktree.openFileBrowserPanel", () => {
     it("does not reuse a panel of another kind", async () => {
       seedWorktree("wt-1");
       panelsMock.byId = [
-        // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion -- test fixture: only the fields the dedup scan reads
+        // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- test fixture: only the fields the dedup scan reads
         { id: "file-1", kind: "file", location: "grid", worktreeId: "wt-1" } as PanelInstance,
       ];
 

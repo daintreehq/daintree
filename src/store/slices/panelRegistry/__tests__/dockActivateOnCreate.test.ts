@@ -21,7 +21,7 @@ const acknowledgeWaitingMock = vi.fn();
 const acknowledgeWorkingPulseMock = vi.fn();
 
 // Set up window.electron globally before any module imports
-// eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion
+// oxlint-disable-next-line typescript/no-unsafe-type-assertion
 (globalThis as typeof globalThis & { window?: typeof window }).window = {
   electron: {
     globalEnv: {

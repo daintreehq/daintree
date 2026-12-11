@@ -86,7 +86,7 @@ describe("drops over an expanded session list (#16920)", () => {
   }
 
   function droppable(id: string, data: OverDropData): Droppable {
-    // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion -- pointerWithin reads only id and data off a droppable; the node and rect refs it never touches
+    // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- pointerWithin reads only id and data off a droppable; the node and rect refs it never touches
     return { id, key: id, disabled: false, data: { current: data } } as unknown as Droppable;
   }
 

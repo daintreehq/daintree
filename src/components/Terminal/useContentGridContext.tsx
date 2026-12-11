@@ -1126,7 +1126,7 @@ export function useContentGridContext({
         return raw ? getRenderablePanel(byId, raw.id) : undefined;
       })
       .filter((p): p is PanelInstance => p !== undefined);
-    // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion
+    // oxlint-disable-next-line typescript/no-unsafe-type-assertion
     return panels.length === 2 ? (panels as [PanelInstance, PanelInstance]) : null;
   }, [useTwoPaneSplitMode, tabGroups, getTabGroupPanels]);
 

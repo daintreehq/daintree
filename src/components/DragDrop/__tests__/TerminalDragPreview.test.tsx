@@ -13,7 +13,7 @@ vi.mock("@/components/Terminal/TerminalIcon", () => ({
 import { TerminalDragPreview } from "../TerminalDragPreview";
 
 function agentPanel(agentState = "working"): PanelInstance {
-  // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion -- inert fixture
+  // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- inert fixture
   return {
     id: "p1",
     kind: "terminal",

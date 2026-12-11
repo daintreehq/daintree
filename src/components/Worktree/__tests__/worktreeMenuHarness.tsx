@@ -89,10 +89,10 @@ function toRadioChildren(
 ): React.ReactNode {
   return Children.map(children, (child) => {
     if (!isValidElement(child)) return child;
-    // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion -- every child here is a RadioItem; reading its `value` is the whole point of the stand-in.
+    // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- every child here is a RadioItem; reading its `value` is the whole point of the stand-in.
     const childValue = (child.props as { value?: string }).value;
     return cloneElement(
-      // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion -- cloneElement needs the prop bag widened to inject `checked`/`onSelect`, exactly as Radix's RadioGroup context does.
+      // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- cloneElement needs the prop bag widened to inject `checked`/`onSelect`, exactly as Radix's RadioGroup context does.
       child as React.ReactElement<Record<string, unknown>>,
       {
         checked: childValue !== undefined && childValue === value,
@@ -103,7 +103,7 @@ function toRadioChildren(
 }
 
 export function makeWorktree(overrides: Partial<WorktreeState> = {}): WorktreeState {
-  // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion -- WorktreeState has ~60 fields and this render layer reads a handful of them; the repo's other worktree component tests build fixtures the same way.
+  // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- WorktreeState has ~60 fields and this render layer reads a handful of them; the repo's other worktree component tests build fixtures the same way.
   return {
     id: "wt-1",
     name: "feature",

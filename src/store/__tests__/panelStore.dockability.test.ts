@@ -206,7 +206,7 @@ describe("panelStore.addPanel dockability for plugin kinds (#11332)", () => {
   // by `panelCoreActions.ts` for launching a custom kind.
   const spawnPluginPanel = (kind: string, location: "dock" | "grid") => {
     const addPanel = usePanelStore.getState().addPanel;
-    // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion -- documented extension-panel spawn boundary (mirrors panelCoreActions.ts)
+    // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- documented extension-panel spawn boundary (mirrors panelCoreActions.ts)
     return addPanel({ kind, location } as Parameters<typeof addPanel>[0]);
   };
 
@@ -316,7 +316,7 @@ describe("docked plugin panels across a cold restart (#13907)", () => {
       "wt-active"
     );
     return usePanelStore.getState().addPanel(
-      // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion -- builder args are AddTerminalArgs; addPanel takes the narrower options union
+      // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- builder args are AddTerminalArgs; addPanel takes the narrower options union
       args as Parameters<ReturnType<typeof usePanelStore.getState>["addPanel"]>[0]
     );
   };

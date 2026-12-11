@@ -12,21 +12,18 @@ import { fileURLToPath } from "url";
 export const TEST_FILE_PATTERN = /[/\\](__tests__|e2e)[/\\]|\.(?:test|spec)\.[^.]+$/;
 
 // Warn-level rules the ratchet turns off on test files, where it discards
-// warnings anyway. They were over a third of the whole run there, react-compiler
-// mostly. The ratchet fails if any of them is ever an error on a test file.
-export const TEST_FILE_SKIPPED_RULES = [
-  "react-compiler/react-compiler",
-  "@typescript-eslint/no-floating-promises",
-  "@typescript-eslint/no-unsafe-type-assertion",
-];
+// warnings anyway. react-compiler was most of the run there. The ratchet fails
+// if any of them is ever an error on a test file.
+export const TEST_FILE_SKIPPED_RULES = ["react-compiler/react-compiler"];
 
 // A `files` entry also decides which files get linted at all, so the test
 // predicate is ANDed with the extensions eslint.config.js already lints. On its
 // own it would pull every fixture in a test directory (.md, .json, .cast) in.
 const LINTED_EXTENSIONS = "**/*.{js,mjs,cjs,jsx,ts,tsx,cts,mts}";
 
-// ESLINT_CONCURRENCY is set by CI. Every worker thread builds its own typed
-// program: two threads peaked at 11.5 GB locally, four at 15.5 GB.
+// ESLINT_CONCURRENCY is set by CI and spotexec. ESLint lints untyped (the
+// type-aware rules run in oxlint), so a worker no longer builds its own typed
+// program; that program is what took two threads to 11.5 GB and four to 15.5.
 function concurrency(value) {
   if (!value || value === "off" || value === "auto") return value || "off";
   return Number(value);

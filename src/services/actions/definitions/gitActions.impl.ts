@@ -58,7 +58,7 @@ interface BaseIntegrationArgs extends WorktreeLocationArgs {
  * two actions read a named type.
  */
 function readBaseIntegrationArgs(args: unknown): BaseIntegrationArgs {
-  // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion -- ActionService validated `argsSchema` before run()
+  // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- ActionService validated `argsSchema` before run()
   return (args ?? {}) as BaseIntegrationArgs;
 }
 

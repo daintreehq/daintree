@@ -39,7 +39,7 @@ function getAction() {
   const actions: ActionRegistry = new Map();
   // `ActionCallbacks` has ~30 members and this registration only ever reaches
   // `onInject`; stubbing all of them would be noise, not coverage.
-  // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion -- partial callbacks: only onInject is reachable here
+  // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- partial callbacks: only onInject is reachable here
   const callbacks = { onInject: vi.fn() } as unknown as ActionCallbacks;
   registerWorktreeContextActions(actions, callbacks);
   const factory = actions.get("worktree.openFileBrowser");

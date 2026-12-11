@@ -62,7 +62,7 @@ function keyEvent(
     // The handlers touch only the fields above; a real synthetic event cannot
     // be constructed outside React's own dispatch, so this stand-in is the
     // faithful option rather than a shortcut.
-    // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion -- hand-built keyboard event stand-in
+    // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- hand-built keyboard event stand-in
     event: event as unknown as KeyboardEvent<HTMLInputElement>,
     preventDefault,
     stopPropagation,

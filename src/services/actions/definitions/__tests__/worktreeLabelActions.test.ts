@@ -31,7 +31,7 @@ function getAction(
   id: "worktree.setLabelColor" | "worktree.setCustomTitle" = "worktree.setLabelColor"
 ) {
   const actions: ActionRegistry = new Map();
-  // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion -- the action reaches no callback; same stub the sibling suites use.
+  // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- the action reaches no callback; same stub the sibling suites use.
   const callbacks = {} as unknown as ActionCallbacks;
   registerWorktreeContextActions(actions, callbacks);
   const factory = actions.get(id);

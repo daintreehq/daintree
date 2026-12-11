@@ -245,7 +245,7 @@ describe("buildWorkingTreeDiffModel — index lookup", () => {
     // reachable at runtime even though the type forbids it.
     const { sortedChanges } = buildWorkingTreeDiffModel(
       [
-        // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion -- deliberately off-contract: the point is the runtime `?? 99` fallback, which the type makes unreachable.
+        // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- deliberately off-contract: the point is the runtime `?? 99` fallback, which the type makes unreachable.
         change("unknown.ts", "something-new" as GitStatus, 5, 0),
         change("known.ts", "conflicted", 5, 0),
       ],

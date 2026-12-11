@@ -68,7 +68,7 @@ export const sameContainerKeyboardCoordinates: KeyboardCoordinateGetter = (event
   // sortableKeyboardCoordinates only reads getEnabled()/get() off this map, so a
   // thin filtered facade (delegating get() to the full map so the active item
   // still resolves) is sufficient and keeps the active sortable addressable.
-  // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion -- facade implements exactly the getEnabled()/get() surface the resolver invokes
+  // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- facade implements exactly the getEnabled()/get() surface the resolver invokes
   const scopedDroppableContainers = {
     getEnabled: () =>
       droppableContainers
@@ -1355,7 +1355,7 @@ export function DndProvider({ children }: DndProviderProps) {
       // member's kind is checked, not just the representative (#11375) — member
       // kinds are resolved from the live store by id. Read synchronously (no
       // ref) to keep this callback stable.
-      // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion -- dnd-kit data.current is loosely typed
+      // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- dnd-kit data.current is loosely typed
       const activeDragData = args.active.data.current as DragData | undefined;
       const rejectsDock = dragCarriesNonDockableIntoDock(
         "dock",

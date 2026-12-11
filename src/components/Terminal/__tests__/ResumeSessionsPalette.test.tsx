@@ -99,7 +99,7 @@ function makeItem(id: string, overrides: Partial<ResumeSessionItem> = {}): Resum
   return {
     id,
     // Only forwarded to the resume launcher, which is mocked out here.
-    // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion -- journal-record fixture stub
+    // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- journal-record fixture stub
     session: { sessionId: id } as ResumeSessionItem["session"],
     title: `Session ${id}`,
     hasTitle: true,
@@ -412,7 +412,7 @@ describe("ResumeSessionsPalette", () => {
     const lookalike = (id: string, label: string, scheduleId = `id-${label}`) =>
       makeItem(id, {
         title: "Claude session",
-        // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion -- journal-record fixture stub
+        // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- journal-record fixture stub
         session: { sessionId: id, agentId: "claude", savedAt: at } as ResumeSessionItem["session"],
         schedule: { scheduleId, name: label, label },
       });

@@ -17,7 +17,7 @@ describe("useGlobalBannerHeightVar", () => {
     const el = document.createElement("div");
     let current = height;
     el.getBoundingClientRect = () =>
-      // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion
+      // oxlint-disable-next-line typescript/no-unsafe-type-assertion
       ({
         height: current,
         top: 0,
@@ -48,7 +48,7 @@ describe("useGlobalBannerHeightVar", () => {
         cb: (entries: ResizeObserverEntry[]) => void
       ) {
         observerCallback = cb;
-        // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion
+        // oxlint-disable-next-line typescript/no-unsafe-type-assertion
         return {
           observe: vi.fn((el: Element) => observed.push(el)),
           unobserve: vi.fn(),
@@ -79,7 +79,7 @@ describe("useGlobalBannerHeightVar", () => {
 
   /** Deliver a resize notification and run the rAF the hook coalesces onto. */
   function fireResize(el: Element) {
-    // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion
+    // oxlint-disable-next-line typescript/no-unsafe-type-assertion
     observerCallback?.([{ target: el } as unknown as ResizeObserverEntry]);
     const cbs = [...rafCallbacks];
     rafCallbacks = [];
@@ -128,7 +128,7 @@ describe("useGlobalBannerHeightVar", () => {
     const banner = bannerWrapper(72);
 
     renderHook(() => useGlobalBannerHeightVar(banner.el));
-    // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion
+    // oxlint-disable-next-line typescript/no-unsafe-type-assertion
     observerCallback?.([{ target: banner.el } as unknown as ResizeObserverEntry]);
 
     expect(readVar()).toBe("");

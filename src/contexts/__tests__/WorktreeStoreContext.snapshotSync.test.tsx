@@ -35,7 +35,7 @@ let associationRequests = 0;
 let eventListeners = new Map<string, (data: unknown) => void>();
 
 function worktree(id: string): WorktreeSnapshot {
-  // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion -- only the fields the store keys on
+  // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- only the fields the store keys on
   return { id, worktreeId: id, path: `/repo/${id}`, name: id, branch: id } as WorktreeSnapshot;
 }
 
@@ -50,10 +50,10 @@ beforeEach(() => {
   associationRequests = 0;
   eventListeners = new Map();
   resetWorktreeSnapshotSyncForTesting();
-  // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion -- only the fields this suite reads
+  // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- only the fields this suite reads
   useProjectStore.setState({ currentProject: { id: "p1", path: "/repo" } as unknown as Project });
 
-  // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion -- jsdom global, stubbed per test
+  // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- jsdom global, stubbed per test
   (globalThis as unknown as { window: Window }).window.electron = {
     worktreePort: {
       isReady: () => portReady,

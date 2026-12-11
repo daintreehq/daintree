@@ -61,7 +61,7 @@ function dirnameOf(filePath: string): string {
  * this chunk never imports the args schemas at runtime.
  */
 function argsOf<S extends z.ZodType>(args: unknown): z.output<S> {
-  // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion -- ActionService validated `argsSchema` before run()
+  // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- ActionService validated `argsSchema` before run()
   return args as z.output<S>;
 }
 

@@ -216,7 +216,7 @@ describe("navigateFileBrowserView (#17197)", () => {
 });
 
 describe("unsavedDraftLeftBy", () => {
-  // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion -- test fixture: only the id and selection are read
+  // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- test fixture: only the id and selection are read
   const panel = { id: "fb", browserSelectedPath: "docs/a.md" } as FileBrowserPanelData;
 
   it("names the draft only for a dirty document the move would leave", () => {

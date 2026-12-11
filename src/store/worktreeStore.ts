@@ -1480,10 +1480,10 @@ const createWorktreeSelectionStore: StateCreator<WorktreeSelectionState> = (set,
     // a caller that re-enters still holds a token that matches the live scope.
     if (get().isFleetScopeActive) {
       // Non-null in this branch: an active scope always has a live token.
-      // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion -- branded token narrowing
+      // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- branded token narrowing
       return get()._fleetScopeToken as FleetScopeToken;
     }
-    // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion -- branding an opaque uuid
+    // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- branding an opaque uuid
     const token = crypto.randomUUID() as FleetScopeToken;
     const activeWorktreeId = get().activeWorktreeId;
     const generation = get()._policyGeneration + 1;
