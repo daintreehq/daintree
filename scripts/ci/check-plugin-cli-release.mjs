@@ -11,15 +11,16 @@
 // Record after bumping packages/daintree-plugin's version:
 //   node scripts/ci/check-plugin-cli-release.mjs --update
 import { createHash } from "node:crypto";
-import { readFileSync, writeFileSync } from "node:fs";
+import { readFileSync, readdirSync, realpathSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), "../..");
-const SCHEMA_FILES = [
-  "schemas/plugin.schema.json",
-  "schemas/plugin.project.schema.json",
-];
+const schemaFiles = () =>
+  readdirSync(path.join(ROOT, "schemas"))
+    .filter((name) => /^plugin.*\.json$/.test(name))
+    .sort()
+    .map((name) => `schemas/${name}`);
 const RECORD = "packages/daintree-plugin/schema-release.json";
 const PACKAGE = "packages/daintree-plugin/package.json";
 
@@ -34,8 +35,7 @@ export function evaluate({ recorded, version, schemaHash }) {
   if (!recorded) {
     return { ok: false, message: `${RECORD} is missing; run with --update.` };
   }
-  if (recorded.schemaSha256 === schemaHash && recorded.version === version)
-    return { ok: true };
+  if (recorded.schemaSha256 === schemaHash && recorded.version === version) return { ok: true };
   if (recorded.schemaSha256 !== schemaHash && recorded.version === version) {
     return {
       ok: false,
@@ -54,7 +54,7 @@ function read(file) {
 
 function main() {
   const version = JSON.parse(read(PACKAGE)).version;
-  const schemaHash = fingerprint(SCHEMA_FILES.map(read));
+  const schemaHash = fingerprint(schemaFiles().map(read));
   let recorded = null;
   try {
     recorded = JSON.parse(read(RECORD));
@@ -62,19 +62,19 @@ function main() {
     // a missing record is reported by evaluate()
   }
   if (process.argv.includes("--update")) {
-    if (
-      recorded &&
-      recorded.version === version &&
-      recorded.schemaSha256 !== schemaHash
-    ) {
+    if (!recorded && !process.argv.includes("--init")) {
       console.error(
-        `Bump the version in ${PACKAGE} before recording a changed schema.`,
+        `${RECORD} is missing or unreadable; restore it, or pass --init to start a new record.`
       );
+      process.exit(1);
+    }
+    if (recorded && recorded.version === version && recorded.schemaSha256 !== schemaHash) {
+      console.error(`Bump the version in ${PACKAGE} before recording a changed schema.`);
       process.exit(1);
     }
     writeFileSync(
       path.join(ROOT, RECORD),
-      `${JSON.stringify({ version, schemaSha256: schemaHash }, null, 2)}\n`,
+      `${JSON.stringify({ version, schemaSha256: schemaHash }, null, 2)}\n`
     );
     console.log(`Recorded daintree-plugin@${version}.`);
     return;
@@ -87,5 +87,11 @@ function main() {
   console.log(`daintree-plugin@${version} matches the manifest schema.`);
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href)
-  main();
+const isMain = () => {
+  try {
+    return pathToFileURL(realpathSync(process.argv[1])).href === import.meta.url;
+  } catch {
+    return false;
+  }
+};
+if (isMain()) main();

@@ -5,9 +5,7 @@ const recorded = { version: "0.2.0", schemaSha256: "aaa" };
 
 describe("check-plugin-cli-release", () => {
   it("passes when version and schema both match the record", () => {
-    expect(evaluate({ recorded, version: "0.2.0", schemaHash: "aaa" })).toEqual(
-      { ok: true },
-    );
+    expect(evaluate({ recorded, version: "0.2.0", schemaHash: "aaa" })).toEqual({ ok: true });
   });
 
   it("fails a schema change shipped without a version bump", () => {
@@ -23,9 +21,7 @@ describe("check-plugin-cli-release", () => {
   });
 
   it("fails when the record is missing", () => {
-    expect(
-      evaluate({ recorded: null, version: "0.2.0", schemaHash: "aaa" }).ok,
-    ).toBe(false);
+    expect(evaluate({ recorded: null, version: "0.2.0", schemaHash: "aaa" }).ok).toBe(false);
   });
 
   it("fingerprints the files in order and keeps them separate", () => {
