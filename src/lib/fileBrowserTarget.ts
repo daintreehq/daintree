@@ -22,22 +22,34 @@ export function fileBrowserContextWorktreeId(
   return focusedWorktreeId ?? activeWorktreeId ?? undefined;
 }
 
+/** The view's worktree list hasn't arrived yet, as opposed to a stopped service (#18436). */
+export function isWorktreeListPending(view: {
+  isInitialized: boolean;
+  isLoading?: boolean;
+}): boolean {
+  return !view.isInitialized && view.isLoading !== false;
+}
+
 /**
  * Why the targeted worktree can't be browsed, or `undefined` when it can (or
  * when nothing is targeted, which browses the workspace root instead).
  *
  * An id the view's live map doesn't hold is never a cue to browse another
- * folder. Before the map has loaded, a restored selection is pending rather
- * than deleted, and saying "deleted" then would name the wrong cause.
+ * folder. Before the list first arrives, a restored selection is pending
+ * rather than deleted, and saying "deleted" then would name the wrong cause.
  */
 export function fileBrowserTargetUnavailableReason(
   targetWorktreeId: string | null | undefined,
-  view: { worktrees: ReadonlyMap<string, unknown>; isInitialized: boolean } | null
+  view: {
+    worktrees: ReadonlyMap<string, unknown>;
+    isInitialized: boolean;
+    isLoading?: boolean;
+  } | null
 ): string | undefined {
   if (targetWorktreeId === null || targetWorktreeId === undefined) return undefined;
   if (view === null) return FILE_BROWSER_WORKTREES_LOADING_REASON;
   if (view.worktrees.has(targetWorktreeId)) return undefined;
-  return view.isInitialized
-    ? FILE_BROWSER_WORKTREE_DELETED_REASON
-    : FILE_BROWSER_WORKTREES_LOADING_REASON;
+  return isWorktreeListPending(view)
+    ? FILE_BROWSER_WORKTREES_LOADING_REASON
+    : FILE_BROWSER_WORKTREE_DELETED_REASON;
 }

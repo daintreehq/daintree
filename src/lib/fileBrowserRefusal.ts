@@ -7,6 +7,7 @@ import { pickFallbackWorktreeId } from "@/lib/pickFallbackWorktree";
 import {
   FILE_BROWSER_NO_FOLDER_ERROR,
   FILE_BROWSER_WORKTREE_NOT_FOUND_PREFIX,
+  isWorktreeListPending,
 } from "@/lib/fileBrowserTarget";
 
 const TITLE = "Couldn't open the file browser";
@@ -69,7 +70,7 @@ export function reportFileBrowserRefusal(
   // folder name ends like the limit sentinel must still be reported.
   if (error.message.startsWith(FILE_BROWSER_WORKTREE_NOT_FOUND_PREFIX)) {
     const view = getCurrentViewStoreOrNull()?.getState() ?? null;
-    if (view === null || !view.isInitialized) {
+    if (view === null || isWorktreeListPending(view)) {
       // A restored selection the list hasn't delivered yet, not a deletion.
       notify({
         ...base,

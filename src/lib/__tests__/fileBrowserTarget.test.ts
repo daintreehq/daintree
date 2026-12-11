@@ -6,9 +6,10 @@ import {
   fileBrowserTargetUnavailableReason,
 } from "../fileBrowserTarget";
 
-const view = (ids: string[], isInitialized = true) => ({
+const view = (ids: string[], isInitialized = true, isLoading = !isInitialized) => ({
   worktrees: new Map(ids.map((id) => [id, {}])),
   isInitialized,
+  isLoading,
 });
 
 describe("fileBrowserTargetUnavailableReason (#18436)", () => {
@@ -24,6 +25,13 @@ describe("fileBrowserTargetUnavailableReason (#18436)", () => {
 
   it("calls an unresolved target deleted once the list has loaded", () => {
     expect(fileBrowserTargetUnavailableReason("wt-gone", view(["wt-1"]))).toBe(
+      FILE_BROWSER_WORKTREE_DELETED_REASON
+    );
+  });
+
+  it("calls it deleted once a stopped service has given up loading", () => {
+    // `setFatalError` clears both flags and keeps the map: nothing is coming.
+    expect(fileBrowserTargetUnavailableReason("wt-gone", view(["wt-1"], false, false))).toBe(
       FILE_BROWSER_WORKTREE_DELETED_REASON
     );
   });

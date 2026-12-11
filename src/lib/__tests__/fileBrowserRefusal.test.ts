@@ -7,6 +7,7 @@ const h = vi.hoisted(() => ({
   setFocusedWorktree: vi.fn(),
   activeWorktreeId: null as string | null,
   isInitialized: true,
+  isLoading: false,
   worktrees: new Map<string, { id: string; isMainWorktree?: boolean; name: string }>(),
 }));
 
@@ -14,7 +15,11 @@ vi.mock("@/lib/notify", () => ({ notify: h.notify }));
 vi.mock("@/services/ActionService", () => ({ actionService: { dispatch: h.dispatch } }));
 vi.mock("@/store/createWorktreeStore", () => ({
   getCurrentViewStoreOrNull: () => ({
-    getState: () => ({ worktrees: h.worktrees, isInitialized: h.isInitialized }),
+    getState: () => ({
+      worktrees: h.worktrees,
+      isInitialized: h.isInitialized,
+      isLoading: h.isLoading,
+    }),
   }),
 }));
 vi.mock("@/store/worktreeStore", () => ({
@@ -46,6 +51,7 @@ describe("reportFileBrowserRefusal (#18436)", () => {
     h.worktrees = new Map();
     h.activeWorktreeId = null;
     h.isInitialized = true;
+    h.isLoading = false;
   });
 
   afterEach(() => {
@@ -128,12 +134,20 @@ describe("reportFileBrowserRefusal (#18436)", () => {
 
   it("doesn't call a selection deleted before the worktree list has loaded", () => {
     h.isInitialized = false;
+    h.isLoading = true;
     const retry = vi.fn();
     reportFileBrowserRefusal({ message: "Worktree not found: wt-restored" }, retry);
     const toast = lastToast();
     expect(toast.message).not.toMatch(/deleted/);
     toast.action.onClick();
     expect(retry).toHaveBeenCalledTimes(1);
+  });
+
+  it("still offers a live worktree once a stopped service has given up loading", () => {
+    h.isInitialized = false;
+    h.worktrees = new Map([["wt-main", { id: "wt-main", isMainWorktree: true, name: "main" }]]);
+    reportFileBrowserRefusal({ message: "Worktree not found: wt-gone" });
+    expect(lastToast().action.label).toBe("Go to main worktree");
   });
 
   it("reports a deleted worktree whose path ends like the panel-limit sentinel", () => {
