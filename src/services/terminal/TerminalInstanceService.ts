@@ -151,11 +151,28 @@ const SEARCH_BACKFILL_WAIT_MS = 3000;
 // A person's Redraw gives up on a host that hasn't answered by then, and the
 // pane keeps what the renderer repair already drew.
 const HARD_REDRAW_RESTORE_TIMEOUT_MS = 5000;
-const HARD_REDRAW_PARSE_TIMEOUT_MS = 2000;
 const HARD_REDRAW_RESIZE_ECHO_TIMEOUT_MS = 1000;
 // How long the PTY stays a row taller: long enough for a busy app's event loop
 // to handle SIGWINCH and read the size, short enough to read as one redraw.
 const HARD_REDRAW_NUDGE_DWELL_MS = 150;
+
+/**
+ * Whether a host snapshot can replace this pane's buffer on a person's Redraw.
+ * The history check counts logical lines (rows not continuing the one above),
+ * since the snapshot rewraps at its own width; a screen's worth of slack
+ * covers blank rows and the alternate screen the snapshot also carries.
+ */
+function canRebuildFrom(managed: ManagedTerminal, snapshot: SerializedTerminalSnapshot): boolean {
+  if (snapshot.partial || snapshot.continuation?.streamOffset === undefined) return false;
+  const hostLines = snapshot.data === "" ? 0 : snapshot.data.split("\r\n").length;
+  const buffer = managed.terminal.buffer.normal;
+  let paneLines = 0;
+  for (let index = 0; index < buffer.length; index += 1) {
+    const line = buffer.getLine(index);
+    if (line && !line.isWrapped) paneLines += 1;
+  }
+  return hostLines + managed.terminal.rows >= paneLines;
+}
 
 // Cached (#12514) or in a hidden window (#12798): either way nobody can see
 // these terminals, so no foreground tier, burst or WebGL context is earned.
@@ -3658,9 +3675,15 @@ class TerminalInstanceService {
     if (!managed) return Promise.resolve();
     const running = this.hardRedraws.get(managed);
     if (running) return running;
-    const run = this.runHardRedraw(id, managed).finally(() => {
-      this.hardRedraws.delete(managed);
-    });
+    // Never rejects: a person's Redraw has no error to show for a pane it
+    // couldn't rebuild, and the action doesn't wait on it.
+    const run = this.runHardRedraw(id, managed)
+      .catch((error: unknown) => {
+        logWarn(`[TerminalInstanceService] ${id}: hard redraw failed`, { error });
+      })
+      .finally(() => {
+        this.hardRedraws.delete(managed);
+      });
     this.hardRedraws.set(managed, run);
     return run;
   }
@@ -3671,48 +3694,55 @@ class TerminalInstanceService {
     // mirror paints its own snapshots, which a host restore would race.
     if (managed.ptyExited || this.workerIngestController.getIngest(id)?.shouldDivert()) return;
 
-    const controller = new AbortController();
-    const deadline = setTimeout(() => controller.abort(), HARD_REDRAW_RESTORE_TIMEOUT_MS);
-    let restored = false;
-    try {
-      restored = await this.restoreController.fetchAndRestore(id, {
-        authoritative: true,
-        signal: controller.signal,
-        // Released only once the reset is certain, so a failed read leaves the
-        // history the pane already has.
-        beforeReset: async () => {
-          this.historyBackfill.release(managed);
-          if (managed.cachedHistoryOwed === "queued") {
-            this.historyRelease.reclaimCapacity(managed);
-          }
-          return true;
-        },
-      });
-    } catch (error) {
-      logWarn(`[TerminalInstanceService] ${id}: hard redraw restore threw`, { error });
-    } finally {
-      clearTimeout(deadline);
-    }
-    if (!restored || this.instances.get(id) !== managed) return;
-    // The app's frame must land after the snapshot, never under it.
-    await this.writesParsed(managed);
+    if (await this.rebuildFromHost(id, managed)) this.settleCachedHistory(id, managed);
     if (this.instances.get(id) !== managed) return;
+    // Whether or not the rebuild ran: corruption the host shares, or a host
+    // that couldn't answer, still leaves the app's own frame to fix it.
     await this.nudgeAppRepaint(id, managed);
   }
 
-  private writesParsed(managed: ManagedTerminal): Promise<void> {
-    return new Promise((resolve) => {
-      const timer = setTimeout(resolve, HARD_REDRAW_PARSE_TIMEOUT_MS);
-      const done = () => {
-        clearTimeout(timer);
-        resolve();
-      };
-      try {
-        managed.terminal.write("", done);
-      } catch {
-        done();
-      }
-    });
+  /**
+   * Replace the pane's buffer with the host's, under the refill's paint and
+   * input holds, so the stale screen stays up until the new one has parsed and
+   * nothing is typed against a half-replayed buffer. The refill also writes an
+   * exit marker that lands meanwhile after the replay, not under it.
+   *
+   * Declined before anything is reset when the snapshot can't stand in for the
+   * pane: one without a stream fence (an older host, a rebuilt worker mirror)
+   * can't say which live chunks it already holds, a partial one is missing
+   * rows, and one with far less history than the pane (a host that trimmed an
+   * idle mirror) would cost the reader their scrollback.
+   */
+  private async rebuildFromHost(id: string, managed: ManagedTerminal): Promise<boolean> {
+    const controller = new AbortController();
+    const deadline = setTimeout(() => controller.abort(), HARD_REDRAW_RESTORE_TIMEOUT_MS);
+    try {
+      return await this.historyRelease.refillBehindScreen(
+        id,
+        (ready) =>
+          this.restoreController.fetchAndRestore(id, {
+            authoritative: true,
+            signal: controller.signal,
+            beforeReset: async (snapshot) => {
+              if (!canRebuildFrom(managed, snapshot)) return false;
+              if (!(await ready())) return false;
+              // Only once the reset is certain, so a declined or failed read
+              // leaves the history the pane already has.
+              this.historyBackfill.release(managed);
+              if (managed.cachedHistoryOwed === "queued") {
+                this.historyRelease.reclaimCapacity(managed);
+              }
+              return true;
+            },
+          }),
+        true
+      );
+    } catch (error) {
+      logWarn(`[TerminalInstanceService] ${id}: hard redraw restore threw`, { error });
+      return false;
+    } finally {
+      clearTimeout(deadline);
+    }
   }
 
   /**
@@ -3741,21 +3771,29 @@ class TerminalInstanceService {
     if (taller === rows) return;
 
     this.resizeController.holdGeometry(id);
+    let returned = false;
     try {
-      const grown = this.awaitPtyRows(id, taller);
-      terminalClient.resize(id, cols, taller);
-      if (!(await grown)) return;
-      // The app reads its size when it handles SIGWINCH, so the return must
-      // wait for that, or it reads the size it started with and skips the frame.
-      await new Promise((resolve) => setTimeout(resolve, HARD_REDRAW_NUDGE_DWELL_MS));
-    } finally {
-      // Always back to the grid the pane shows, even when the pane went away
-      // or the grow never echoed: a PTY left a row taller would draw past it.
-      if (this.instances.get(id) === managed && !managed.ptyExited) {
-        const restoredRows = this.awaitPtyRows(id, rows);
-        terminalClient.resize(id, cols, rows);
-        await restoredRows;
+      try {
+        const grown = this.awaitPtyGrid(id, cols, taller);
+        terminalClient.resize(id, cols, taller);
+        if (!(await grown)) return;
+        // The app reads its size when it handles SIGWINCH, so the return must
+        // wait for that, or it reads the size it started with and skips the
+        // frame. Best effort: an app busier than this still gets the return.
+        await new Promise((resolve) => setTimeout(resolve, HARD_REDRAW_NUDGE_DWELL_MS));
+      } finally {
+        // Always back to the grid the pane shows, even when the pane went away
+        // or the grow never echoed: a PTY left a row taller would draw past it.
+        if (this.instances.get(id) === managed && !managed.ptyExited) {
+          const back = this.awaitPtyGrid(id, cols, rows);
+          terminalClient.resize(id, cols, rows);
+          returned = await back;
+        }
       }
+    } finally {
+      // An unconfirmed return leaves the PTY's grid unknown, so the next fit
+      // asserts it rather than trusting the one last sent.
+      if (!returned) this.resizeController.invalidatePtyGrid(id);
       if (this.resizeController.releaseGeometry(id) && this.instances.get(id) === managed) {
         // A box that changed while held was refused; measure it now.
         try {
@@ -3767,7 +3805,9 @@ class TerminalInstanceService {
     }
   }
 
-  private awaitPtyRows(id: string, rows: number): Promise<boolean> {
+  // Only the echo of this grid counts: a result for an earlier resize still in
+  // flight says nothing about the one just sent.
+  private awaitPtyGrid(id: string, cols: number, rows: number): Promise<boolean> {
     return new Promise((resolve) => {
       const timer = setTimeout(() => {
         unsubscribe();
@@ -3775,9 +3815,10 @@ class TerminalInstanceService {
       }, HARD_REDRAW_RESIZE_ECHO_TIMEOUT_MS);
       const unsubscribe = terminalClient.onResizeResult((resultId, result) => {
         if (resultId !== id) return;
+        if (result.appliedCols !== cols || result.appliedRows !== rows) return;
         clearTimeout(timer);
         unsubscribe();
-        resolve(result.appliedRows === rows);
+        resolve(true);
       });
     });
   }

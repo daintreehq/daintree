@@ -2114,6 +2114,13 @@ describe("agent dispatch target binding (#11532)", () => {
 
   type GuardSpies = ReturnType<typeof setGuardState>;
 
+  function redrawFlashes(spies: GuardSpies): unknown[] {
+    return spies.dispatchEvent.mock.calls
+      .map((call) => call[0] as CustomEvent<{ panelId: string }>)
+      .filter((event) => event.type === "daintree:terminal-redraw-flash")
+      .map((event) => event.detail);
+  }
+
   beforeEach(() => {
     dispatchEvent.mockClear();
     getInfo.mockClear();
@@ -2188,6 +2195,7 @@ describe("agent dispatch target binding (#11532)", () => {
       hitFocused: (s) => {
         expect(s.hardRedraw).toHaveBeenCalledWith("focused-panel");
         expect(s.resetRenderer).not.toHaveBeenCalled();
+        expect(redrawFlashes(s)).toEqual([{ panelId: "focused-panel" }]);
       },
     },
     {
@@ -2312,10 +2320,21 @@ describe("agent dispatch target binding (#11532)", () => {
       expect(spies.hardRedraw).toHaveBeenCalledTimes(1);
       expect(spies.hardRedraw).toHaveBeenCalledWith("explicit-panel");
       expect(spies.resetRenderer).not.toHaveBeenCalled();
-      const flashes = spies.dispatchEvent.mock.calls
-        .map((call) => call[0] as CustomEvent<{ panelId: string }>)
-        .filter((event) => event.type === "daintree:terminal-redraw-flash");
-      expect(flashes.map((event) => event.detail)).toEqual([{ panelId: "explicit-panel" }]);
+      expect(redrawFlashes(spies)).toEqual([{ panelId: "explicit-panel" }]);
+    }
+  );
+
+  it.each(["browser", "file"])(
+    "neither rebuilds nor flashes a focused %s panel on the shortcut",
+    async (kind) => {
+      const spies = setGuardState({ focusedPanel: { kind } });
+      const run = setupActions();
+
+      await run("terminal.redraw", undefined, { dispatchSource: "keybinding" });
+
+      expect(spies.hardRedraw).not.toHaveBeenCalled();
+      expect(spies.resetRenderer).not.toHaveBeenCalled();
+      expect(redrawFlashes(spies)).toEqual([]);
     }
   );
 
@@ -2327,12 +2346,11 @@ describe("agent dispatch target binding (#11532)", () => {
     await run("terminal.redraw", { terminalId: "explicit-panel" }, { dispatchSource: "plugin" });
 
     expect(spies.hardRedraw).not.toHaveBeenCalled();
-    expect(spies.resetRenderer).toHaveBeenCalledTimes(2);
-    expect(
-      spies.dispatchEvent.mock.calls.some(
-        (call) => (call[0] as Event).type === "daintree:terminal-redraw-flash"
-      )
-    ).toBe(false);
+    expect(spies.resetRenderer.mock.calls).toEqual([
+      ["explicit-panel", { force: false }],
+      ["explicit-panel", { force: false }],
+    ]);
+    expect(redrawFlashes(spies)).toEqual([]);
   });
 
   it("treats an empty terminalId as naming nothing", async () => {
@@ -2349,6 +2367,7 @@ describe("agent dispatch target binding (#11532)", () => {
 
     expect(spies.resetRenderer).not.toHaveBeenCalled();
     expect(spies.hardRedraw).not.toHaveBeenCalled();
+    expect(redrawFlashes(spies)).toEqual([]);
   });
 
   it("refuses an unbound kill before staging a confirm dialog", async () => {

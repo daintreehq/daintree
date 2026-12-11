@@ -9,6 +9,7 @@ import React, {
 } from "react";
 import { useShallow } from "zustand/react/shallow";
 import { cn } from "@/lib/utils";
+import { DURATION_300 } from "@/lib/animationUtils";
 import { PanelHeader } from "./PanelHeader";
 import { useIsDragging } from "@/components/DragDrop";
 import { TitleEditingProvider, useTitleEditing } from "./TitleEditingContext";
@@ -47,9 +48,9 @@ import {
   type TerminalRedrawFlashDetail,
 } from "@/services/terminal/redrawFlash";
 
-// Outlasts the overlay's --duration-300 animation, and is how long the static
-// ring stays up under reduced motion.
-const REDRAW_FLASH_MS = 360;
+// The overlay's --duration-300 animation, and how long the static ring stays
+// up under reduced motion.
+const REDRAW_FLASH_MS = DURATION_300;
 
 /**
  * Base props for all panel types.
@@ -358,18 +359,20 @@ const ContentPanelInner = forwardRef<HTMLDivElement, ContentPanelProps>(function
   }, [id]);
 
   // A person's Redraw flashes the pane every time it runs (#18452). Each flash
-  // gets a fresh key, so a second Redraw restarts the cue instead of riding out
-  // the first.
-  const [redrawFlashKey, setRedrawFlashKey] = useState(0);
+  // gets a key never used before, so a second Redraw restarts the cue instead
+  // of riding out the first.
+  const [redrawFlashKey, setRedrawFlashKey] = useState<number | null>(null);
   useEffect(() => {
     let flashTimer: number | null = null;
+    let flashes = 0;
     const handler = (event: Event) => {
       const detail = (event as CustomEvent<TerminalRedrawFlashDetail>).detail;
       if (!detail || detail.panelId !== id) return;
-      setRedrawFlashKey((key) => key + 1);
+      flashes += 1;
+      setRedrawFlashKey(flashes);
       if (flashTimer !== null) window.clearTimeout(flashTimer);
       flashTimer = window.setTimeout(() => {
-        setRedrawFlashKey(0);
+        setRedrawFlashKey(null);
         flashTimer = null;
       }, REDRAW_FLASH_MS);
     };
@@ -377,7 +380,7 @@ const ContentPanelInner = forwardRef<HTMLDivElement, ContentPanelProps>(function
     return () => {
       window.removeEventListener(TERMINAL_REDRAW_FLASH_EVENT, handler);
       if (flashTimer !== null) window.clearTimeout(flashTimer);
-      setRedrawFlashKey(0);
+      setRedrawFlashKey(null);
     };
   }, [id]);
 
@@ -897,7 +900,7 @@ const ContentPanelInner = forwardRef<HTMLDivElement, ContentPanelProps>(function
       </div>
 
       {showExitPulse ? <span className="fleet-exit-pulse-overlay" aria-hidden="true" /> : null}
-      {redrawFlashKey > 0 ? (
+      {redrawFlashKey !== null ? (
         <span
           key={redrawFlashKey}
           className="terminal-redraw-flash-overlay"

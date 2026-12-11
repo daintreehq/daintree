@@ -85,11 +85,20 @@ describe("ContentPanel Redraw flash", () => {
 
     act(() => emitTerminalRedrawFlash("t-1"));
     const first = flashes(container)[0];
+    act(() => vi.advanceTimersByTime(200));
     act(() => emitTerminalRedrawFlash("t-1"));
     const second = flashes(container)[0];
 
     // A new element replays the animation from its start.
     expect(flashes(container)).toHaveLength(1);
     expect(second).not.toBe(first);
+    expect(second?.classList.contains("terminal-redraw-flash-overlay")).toBe(true);
+
+    // Past the first flash's end, the second is still showing.
+    act(() => vi.advanceTimersByTime(200));
+    expect(flashes(container)).toHaveLength(1);
+
+    act(() => vi.advanceTimersByTime(1000));
+    expect(flashes(container)).toHaveLength(0);
   });
 });

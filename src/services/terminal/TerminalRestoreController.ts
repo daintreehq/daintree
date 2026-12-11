@@ -81,7 +81,7 @@ export interface FetchAndRestoreOptions {
    * Runs once the snapshot is in hand, before the pane is reset, while the
    * window still holds live output. False gives the restore up.
    */
-  beforeReset?: () => Promise<boolean>;
+  beforeReset?: (snapshot: SerializedTerminalSnapshot) => Promise<boolean>;
   /**
    * Runs once the snapshot has parsed at its capture grid, before the window
    * closes (and with it any corrective resize) and before the output held
@@ -900,7 +900,7 @@ export class TerminalRestoreController {
         return { kind: "unfenced" };
       }
       if (options.beforeReset) {
-        if (!snapshot || !(await options.beforeReset())) return abandon();
+        if (!snapshot || !(await options.beforeReset(snapshot))) return abandon();
         if (
           this.deps.getInstance(id) !== managed ||
           managed.restoreGeneration !== restoreGeneration

@@ -39,6 +39,7 @@ import {
 } from "./terminalPlacement";
 import { isForegroundDispatch } from "./dispatchSource";
 import { emitTerminalRedrawFlash } from "@/services/terminal/redrawFlash";
+import { panelKindHasPty } from "@shared/config/panelKindRegistry";
 import { readTerminalPaneInfo } from "@/services/terminal/readTerminalPaneInfo";
 import {
   isRestoreRecoveryLaunching,
@@ -482,7 +483,11 @@ export const terminalLifecycleActionRuns = {
     if (isForegroundDispatch(ctx?.dispatchSource)) {
       // A person's Redraw is a hard redraw (#18452): the pane is rebuilt from
       // the host's copy, not repainted from the cells it already holds. The
-      // flash shows it ran even when the result looks the same.
+      // flash shows it ran even when the result looks the same. The shortcut
+      // targets whatever panel has focus, and a file or browser panel has no
+      // terminal to rebuild or flash.
+      const panel = usePanelStore.getState().panelsById[targetId];
+      if (!panel || !panelKindHasPty(panel.kind ?? "terminal")) return;
       emitTerminalRedrawFlash(targetId);
       void peekTerminalService()?.hardRedraw(targetId);
       return;
