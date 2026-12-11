@@ -58,6 +58,7 @@ type ToastCallback = (payload: {
   };
   pluginActions?: Array<{ label: string; actionId: string; args?: Record<string, unknown> }>;
   replaceKey?: string;
+  historyId?: string;
   context?: {
     projectId?: string;
     worktreeId?: string;
@@ -164,6 +165,8 @@ describe("useMainProcessToastListener", () => {
     const payload = notifyMock.mock.calls[0]![0];
     expect(payload.actions).toBeUndefined();
     expect(payload.replaceKey).toBeUndefined();
+    expect(payload.inboxMessage).toBeUndefined();
+    expect(payload.historyId).toBeUndefined();
     expect(payload.urgent).toBeUndefined();
     expect(payload.context).toBeUndefined();
     expect("inboxMessage" in payload).toBe(false);
@@ -183,6 +186,23 @@ describe("useMainProcessToastListener", () => {
     const payload = notifyMock.mock.calls[0]![0];
     expect(payload.message).toBe("Retry, or read the error in the Notification Center.");
     expect(payload.inboxMessage).toBe("net::ERR_NAME_NOT_RESOLVED");
+  });
+
+  it("files main's inbox detail under main's row id, apart from the toast text (#18440)", () => {
+    renderHook(() => useMainProcessToastListener());
+    act(() => {
+      capturedCallback!({
+        type: "warning",
+        message: "Short toast",
+        inboxMessage: "Short toast\n\nwt-a\nRecovery folder: /repo/.git/worktrees/wt-a/modules",
+        historyId: "worktree-prune-retained:1",
+      });
+    });
+
+    const payload = notifyMock.mock.calls[0]![0];
+    expect(payload.message).toBe("Short toast");
+    expect(payload.inboxMessage).toContain("Recovery folder: /repo/.git/worktrees/wt-a/modules");
+    expect(payload.historyId).toBe("worktree-prune-retained:1");
   });
 
   it("hands main's provenance and target to the inbox row (#13818)", () => {

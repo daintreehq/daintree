@@ -234,6 +234,7 @@ export function useMainProcessToastListener(): void {
         title: payload.title,
         message: payload.message,
         ...(payload.inboxMessage !== undefined ? { inboxMessage: payload.inboxMessage } : {}),
+        ...(payload.historyId !== undefined ? { historyId: payload.historyId } : {}),
         duration: payload.duration,
         rateLimitKey: payload.rateLimitKey,
         rateLimitLabel: payload.rateLimitLabel,

@@ -1,8 +1,14 @@
 import path from "node:path";
+import { setWindowRegistry } from "../../../window/windowRef.js";
+import type { WindowRegistry } from "../../../window/WindowRegistry.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { WorkspaceHostEventRouter } from "../WorkspaceHostEventRouter.js";
 import { CHANNELS } from "../../../ipc/channels.js";
-import type { WorkspaceHostEvent } from "../../../../shared/types/workspace-host.js";
+import type {
+  WorkspaceHostEvent,
+  WorktreePruneRetainedEntry,
+} from "../../../../shared/types/workspace-host.js";
+import type { MainProcessToastPayload } from "../../../../shared/types/ipc/maps.js";
 import type {
   WorktreeLifecyclePhase,
   WorktreeLifecycleState,
@@ -343,62 +349,449 @@ describe("WorkspaceHostEventRouter", () => {
     });
   });
 
-  describe("worktree-prune-retained (#12790)", () => {
-    const retained = (adminDir = "/project/test/.git/worktrees/wt") =>
-      ({
-        type: "worktree-prune-retained",
-        adminDir,
-        worktreePath: "/project/wt",
-        message: "its submodule repositories still hold 1 submodule commit",
-      }) as const;
+  describe("worktree-prune-retained (#12790, #18440)", () => {
+    const kept = (
+      name: string,
+      loss = "1 submodule commit that exists nowhere else (abc subj)"
+    ) => ({
+      adminDir: `/project/test/.git/worktrees/${name}`,
+      worktreePath: `/project/${name}`,
+      loss,
+    });
+    const retained = (...entries: WorktreePruneRetainedEntry[]) =>
+      ({ type: "worktree-prune-retained", entries }) as const;
 
-    function viewEntry(): { entry: ProcessEntry; send: ReturnType<typeof vi.fn> } {
-      const send = vi.fn();
-      const entry = makeEntry({
-        directPortViews: new Map([[7, { isDestroyed: () => false, send }]]) as never,
-      });
-      return { entry, send };
+    function view(
+      id: number,
+      send: (...args: unknown[]) => void,
+      state: { destroyed?: boolean; crashed?: boolean; url?: string } = {}
+    ) {
+      return {
+        id,
+        isDestroyed: () => state.destroyed ?? false,
+        isCrashed: () => state.crashed ?? false,
+        getURL: () => state.url ?? "app://daintree/index.html",
+        send,
+      };
     }
 
-    it("shows the host's explanation in this project's views, with the store location", () => {
-      const { entry, send } = viewEntry();
+    /** A project with no view attached yet, as during a prewarm. */
+    function viewlessEntry(): ProcessEntry {
+      return makeEntry({ directPortViews: new Map() as never });
+    }
 
-      router.routeHostEvent(entry, retained());
+    function attach(entry: ProcessEntry, id: number, send: (...args: unknown[]) => void): void {
+      (entry.directPortViews as Map<number, unknown>).set(id, view(id, send));
+      router.retryPruneRetained(entry);
+    }
 
-      expect(send).toHaveBeenCalledTimes(1);
-      const [channel, payload] = send.mock.calls[0];
-      expect(channel).toBe(CHANNELS.NOTIFICATION_SHOW_TOAST);
-      expect(payload).toMatchObject({
-        type: "warning",
-        message: "its submodule repositories still hold 1 submodule commit",
-        action: {
-          ipcChannel: CHANNELS.CLIPBOARD_WRITE_TEXT,
-          data: path.join("/project/test/.git/worktrees/wt", "modules"),
-        },
+    function viewEntry(viewIds: number[] = [7]): {
+      entry: ProcessEntry;
+      sends: ReturnType<typeof vi.fn>[];
+    } {
+      const sends = viewIds.map(() => vi.fn());
+      const entry = makeEntry({
+        directPortViews: new Map(viewIds.map((id, i) => [id, view(id, sends[i])])) as never,
+      });
+      return { entry, sends };
+    }
+
+    function toasts(send: ReturnType<typeof vi.fn>): MainProcessToastPayload[] {
+      return send.mock.calls
+        .filter(([channel]) => channel === CHANNELS.NOTIFICATION_SHOW_TOAST)
+        .map(([, payload]) => payload as MainProcessToastPayload);
+    }
+
+    it("shows one short warning for a whole sweep, with the detail in the inbox row", () => {
+      const { entry, sends } = viewEntry();
+      const entries = Array.from({ length: 10 }, (_, i) =>
+        kept(`wt-${i}`, `1 submodule commit that exists nowhere else (abc subj-${i})`)
+      );
+
+      router.routeHostEvent(entry, retained(...entries));
+
+      const shown = toasts(sends[0]);
+      expect(shown).toHaveLength(1);
+      const [toast] = shown;
+      expect(toast.type).toBe("warning");
+      // Not held behind the startup quiet period or quiet hours.
+      expect(toast.urgent).toBe(true);
+      expect(toast.title).toContain("10 deleted worktrees");
+      // The toast names no folder and no commit; the inbox row names them all.
+      expect(toast.message).not.toContain("/project");
+      expect(toast.message).not.toContain("abc subj");
+      for (const item of entries) {
+        expect(toast.inboxMessage).toContain(item.worktreePath);
+        expect(toast.inboxMessage).toContain(path.join(item.adminDir, "modules"));
+        expect(toast.inboxMessage).toContain(item.loss);
+      }
+      // The shared instruction is stated once, not per worktree.
+      expect(toast.inboxMessage!.split(toast.message)).toHaveLength(2);
+      expect(toast.action).toMatchObject({
+        ipcChannel: CHANNELS.CLIPBOARD_WRITE_TEXT,
+        data: entries.map((item) => path.join(item.adminDir, "modules")).join("\n"),
       });
       // Scoped to the owning project, not every window.
       expect(broadcastToRenderer).not.toHaveBeenCalled();
     });
 
-    it("shows each kept entry once, however often the host re-reports it", () => {
-      const { entry, send } = viewEntry();
+    it("copies the one recovery folder for a single kept entry", () => {
+      const { entry, sends } = viewEntry();
 
-      router.routeHostEvent(entry, retained());
-      router.routeHostEvent(entry, retained());
-      router.routeHostEvent(entry, retained("/project/test/.git/worktrees/other"));
+      router.routeHostEvent(entry, retained(kept("wt")));
 
-      expect(send).toHaveBeenCalledTimes(2);
+      const [toast] = toasts(sends[0]);
+      expect(toast.title).toContain("1 deleted worktree");
+      expect(toast.title).not.toContain("worktrees");
+      expect(toast.action?.data).toBe(path.join("/project/test/.git/worktrees/wt", "modules"));
+      expect(toast.historyId).toBeTruthy();
+    });
+
+    it("stays quiet when a sweep keeps nothing new, and names only the new entries otherwise", () => {
+      const { entry, sends } = viewEntry();
+
+      router.routeHostEvent(entry, retained(kept("a")));
+      router.routeHostEvent(entry, retained(kept("a")));
+      expect(toasts(sends[0])).toHaveLength(1);
+
+      router.routeHostEvent(entry, retained(kept("a"), kept("b")));
+      const shown = toasts(sends[0]);
+      expect(shown).toHaveLength(2);
+      expect(shown[1].title).toContain("1 deleted worktree");
+      expect(shown[1].action?.data).toBe(path.join("/project/test/.git/worktrees/b", "modules"));
+    });
+
+    it("shows an entry again when what its stores hold or where it pointed changes", () => {
+      const { entry, sends } = viewEntry();
+
+      router.routeHostEvent(entry, retained(kept("a", "1 submodule commit (abc first)")));
+      router.routeHostEvent(entry, retained(kept("a", "1 submodule commit (def second)")));
+      router.routeHostEvent(
+        entry,
+        retained({ ...kept("a", "1 submodule commit (def second)"), worktreePath: "/elsewhere/a" })
+      );
+
+      expect(toasts(sends[0])).toHaveLength(3);
     });
 
     it("holds a warning raised before any view attached until one can show it", () => {
       const entry = makeEntry();
-      router.routeHostEvent(entry, retained());
+      router.routeHostEvent(entry, retained(kept("a")));
 
       const send = vi.fn();
-      entry.directPortViews.set(7, { isDestroyed: () => false, send } as never);
-      router.routeHostEvent(entry, retained());
+      entry.directPortViews.set(7, view(7, send) as never);
+      router.routeHostEvent(entry, retained(kept("a")));
 
-      expect(send).toHaveBeenCalledTimes(1);
+      expect(toasts(send)).toHaveLength(1);
+    });
+
+    it("holds the warning while every attached view is already destroyed", () => {
+      const entry = makeEntry({
+        directPortViews: new Map([[7, view(7, vi.fn(), { destroyed: true })]]) as never,
+      });
+      router.routeHostEvent(entry, retained(kept("a")));
+
+      const send = vi.fn();
+      entry.directPortViews.set(8, view(8, send) as never);
+      router.routeHostEvent(entry, retained(kept("a")));
+
+      expect(toasts(send)).toHaveLength(1);
+    });
+
+    it("shows the warning again when the only view's send threw mid-teardown", () => {
+      const throwing = vi.fn(() => {
+        throw new Error("Render frame was disposed");
+      });
+      const entry = makeEntry({
+        directPortViews: new Map([[7, view(7, throwing)]]) as never,
+      });
+      router.routeHostEvent(entry, retained(kept("a")));
+      expect(throwing).toHaveBeenCalledTimes(1);
+
+      entry.directPortViews.clear();
+      const send = vi.fn();
+      entry.directPortViews.set(8, view(8, send) as never);
+      router.routeHostEvent(entry, retained(kept("a")));
+
+      expect(toasts(send)).toHaveLength(1);
+    });
+
+    it("still reaches a healthy view when a sibling's send throws, and counts that as shown", () => {
+      const throwing = vi.fn(() => {
+        throw new Error("Render frame was disposed");
+      });
+      const send = vi.fn();
+      const entry = makeEntry({
+        directPortViews: new Map([
+          [7, view(7, throwing)],
+          [8, view(8, send)],
+        ]) as never,
+      });
+
+      router.routeHostEvent(entry, retained(kept("a")));
+      router.routeHostEvent(entry, retained(kept("a")));
+
+      expect(toasts(send)).toHaveLength(1);
+    });
+
+    it("lists an entry whose stores couldn't be checked with the reason", () => {
+      const { entry, sends } = viewEntry();
+
+      router.routeHostEvent(
+        entry,
+        retained(kept("a"), {
+          adminDir: "/project/test/.git/worktrees/b",
+          loss: "submodule contents that could not be inspected",
+        })
+      );
+
+      const [toast] = toasts(sends[0]);
+      // No checkout path: the entry is named after its admin directory.
+      expect(toast.inboxMessage).toMatch(/^b$/m);
+      expect(toast.inboxMessage).toContain("submodule contents that could not be inspected");
+      expect(toast.inboxMessage).toContain(path.join("/project/test/.git/worktrees/b", "modules"));
+    });
+
+    it("holds the warning until a view of the project attaches", () => {
+      const send = vi.fn();
+      const entry = viewlessEntry();
+
+      router.routeHostEvent(entry, retained(kept("a")));
+      // Retried as soon as a view attaches, without waiting for a sweep that
+      // may never come.
+      attach(entry, 7, send);
+      expect(toasts(send)).toHaveLength(1);
+
+      // Shown now: neither a later sweep nor another retry repeats it.
+      router.routeHostEvent(entry, retained(kept("a")));
+      router.retryPruneRetained(entry);
+      expect(toasts(send)).toHaveLength(1);
+    });
+
+    it("retries nothing for a project with no held warning", () => {
+      const { entry, sends } = viewEntry();
+
+      router.retryPruneRetained(entry);
+
+      expect(toasts(sends[0])).toHaveLength(0);
+    });
+
+    it("retries nothing once disposed", () => {
+      const send = vi.fn();
+      const entry = viewlessEntry();
+      router.routeHostEvent(entry, retained(kept("a")));
+
+      router.dispose();
+      attach(entry, 7, send);
+
+      expect(toasts(send)).toHaveLength(0);
+    });
+
+    it("holds the warning while the only view's renderer is dead", () => {
+      const send = vi.fn();
+      const state = { crashed: true };
+      const entry = makeEntry({
+        directPortViews: new Map([[7, view(7, send, state)]]) as never,
+      });
+
+      router.routeHostEvent(entry, retained(kept("a")));
+      expect(toasts(send)).toHaveLength(0);
+
+      // The replacement renderer attaches its port again.
+      state.crashed = false;
+      router.retryPruneRetained(entry);
+      expect(toasts(send)).toHaveLength(1);
+    });
+
+    it("holds the warning while the only view shows the crash-recovery page", () => {
+      const send = vi.fn();
+      const state = { url: "app://daintree/recovery.html" };
+      const entry = makeEntry({
+        directPortViews: new Map([[7, view(7, send, state)]]) as never,
+      });
+
+      router.routeHostEvent(entry, retained(kept("a")));
+      expect(toasts(send)).toHaveLength(0);
+
+      // Recovered: the app document attaches its port again.
+      state.url = "app://daintree/index.html";
+      router.retryPruneRetained(entry);
+      expect(toasts(send)).toHaveLength(1);
+    });
+
+    it("skips a view of another project that joined the entry by window during a switch", () => {
+      const own = vi.fn();
+      const incoming = vi.fn();
+      const viewProjects = new Map([
+        [7, "test-project-id"],
+        [8, "other-project-id"],
+      ]);
+      setWindowRegistry({
+        getByWebContentsId: () => ({
+          services: {
+            projectViewManager: {
+              getProjectIdForWebContents: (id: number) => viewProjects.get(id) ?? null,
+            },
+          },
+        }),
+      } as unknown as WindowRegistry);
+      try {
+        const entry = makeEntry({
+          directPortViews: new Map([
+            [8, view(8, incoming)],
+            [7, view(7, own)],
+          ]) as never,
+        });
+
+        router.routeHostEvent(entry, retained(kept("a")));
+
+        expect(toasts(incoming)).toHaveLength(0);
+        expect(toasts(own)).toHaveLength(1);
+      } finally {
+        setWindowRegistry(null as unknown as WindowRegistry);
+      }
+    });
+
+    /** Places each view in a project, as its window's view manager would. */
+    function placeViews(viewProjects: Map<number, string>): void {
+      setWindowRegistry({
+        getByWebContentsId: () => ({
+          services: {
+            projectViewManager: {
+              getProjectIdForWebContents: (id: number) => viewProjects.get(id) ?? null,
+            },
+          },
+        }),
+      } as unknown as WindowRegistry);
+    }
+
+    it("holds the warning while the only attached view shows another project", () => {
+      placeViews(
+        new Map([
+          [7, "test-project-id"],
+          [8, "other-project-id"],
+        ])
+      );
+      try {
+        const incoming = vi.fn();
+        const entry = makeEntry({
+          directPortViews: new Map([[8, view(8, incoming)]]) as never,
+        });
+        router.routeHostEvent(entry, retained(kept("a")));
+        expect(toasts(incoming)).toHaveLength(0);
+
+        // The project's own view attaches; the other project's view still
+        // gets nothing.
+        const own = vi.fn();
+        attach(entry, 7, own);
+        expect(toasts(own)).toHaveLength(1);
+        expect(toasts(incoming)).toHaveLength(0);
+      } finally {
+        setWindowRegistry(null as unknown as WindowRegistry);
+      }
+    });
+
+    function routerWithRegistryId(id: string): WorkspaceHostEventRouter {
+      return new WorkspaceHostEventRouter({
+        emit: vi.fn(),
+        worktreePathToProject: new Map(),
+        copyTreeProgressCallbacks: new Map(),
+        currentProjectId: () => id,
+      });
+    }
+
+    it("reaches a view of a project re-added under a new id while its host stayed warm", () => {
+      placeViews(new Map([[7, "re-added-id"]]));
+      const current = routerWithRegistryId("re-added-id");
+      try {
+        // The entry still carries the id it was spawned with, and the view
+        // attaches only after the sweep.
+        const entry = makeEntry({ directPortViews: new Map() as never });
+        current.routeHostEvent(entry, retained(kept("a")));
+
+        const send = vi.fn();
+        (entry.directPortViews as Map<number, unknown>).set(7, view(7, send));
+        current.retryPruneRetained(entry);
+
+        expect(toasts(send)).toHaveLength(1);
+      } finally {
+        current.dispose();
+        setWindowRegistry(null as unknown as WindowRegistry);
+      }
+    });
+
+    it("still reaches the project's view once its registry row is gone", () => {
+      // A removed project's lookup answers with a path hash no view carries.
+      placeViews(new Map([[7, "test-project-id"]]));
+      const current = routerWithRegistryId("hash-of-path");
+      try {
+        const send = vi.fn();
+        const entry = makeEntry({
+          directPortViews: new Map([[7, view(7, send)]]) as never,
+        });
+
+        current.routeHostEvent(entry, retained(kept("a")));
+
+        expect(toasts(send)).toHaveLength(1);
+      } finally {
+        current.dispose();
+        setWindowRegistry(null as unknown as WindowRegistry);
+      }
+    });
+
+    it("keeps a held entry a later sweep couldn't settle, alongside what that sweep kept", () => {
+      const send = vi.fn();
+      const entry = viewlessEntry();
+      router.routeHostEvent(entry, retained(kept("a")));
+      router.routeHostEvent(entry, {
+        ...retained(kept("b")),
+        unsettled: ["/project/test/.git/worktrees/a"],
+        complete: true,
+      });
+
+      attach(entry, 7, send);
+
+      const [toast] = toasts(send);
+      expect(toast.title).toContain("2 deleted worktrees");
+      expect(toast.inboxMessage).toContain(path.join("/project/test/.git/worktrees/a", "modules"));
+      expect(toast.inboxMessage).toContain(path.join("/project/test/.git/worktrees/b", "modules"));
+    });
+
+    it("keeps every held entry when the registry couldn't be read", () => {
+      const send = vi.fn();
+      const entry = viewlessEntry();
+      router.routeHostEvent(entry, retained(kept("a")));
+      router.routeHostEvent(entry, { ...retained(), complete: false });
+
+      attach(entry, 7, send);
+
+      expect(toasts(send)).toHaveLength(1);
+    });
+
+    it("drops a held warning once a complete sweep cleaned its entry up", () => {
+      const send = vi.fn();
+      const entry = viewlessEntry();
+      router.routeHostEvent(entry, retained(kept("a")));
+      router.routeHostEvent(entry, { ...retained(), unsettled: [], complete: true });
+
+      attach(entry, 7, send);
+
+      expect(toasts(send)).toHaveLength(0);
+    });
+
+    it("gives every view of the project the same inbox row id", () => {
+      const { entry, sends } = viewEntry([7, 8]);
+
+      router.routeHostEvent(entry, retained(kept("a"), kept("b")));
+
+      const [first] = toasts(sends[0]);
+      const [second] = toasts(sends[1]);
+      expect(first.historyId).toBeTruthy();
+      expect(second.historyId).toBe(first.historyId);
+
+      router.routeHostEvent(entry, retained(kept("a"), kept("b"), kept("c")));
+      // A later sweep is its own row.
+      expect(toasts(sends[0])[1].historyId).not.toBe(first.historyId);
     });
   });
 

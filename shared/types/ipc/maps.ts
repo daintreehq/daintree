@@ -288,6 +288,12 @@ export interface MainProcessToastPayload {
    */
   inboxMessage?: string;
   /**
+   * Threaded through to `notify({ historyId })`: the inbox row's id when main
+   * sends the same toast to several views of one project, so they file one row
+   * between them. Names the one event, never its kind.
+   */
+  historyId?: string;
+  /**
    * Auto-dismiss delay in milliseconds, threaded through to `notify({ duration })`.
    * Omit to use the app's per-type default. Used by plugin-issued toasts that
    * pass `durationMs`.

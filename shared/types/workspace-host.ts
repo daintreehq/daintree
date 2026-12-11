@@ -56,6 +56,16 @@ export type InotifyLimit = "watches" | "instances";
  * state plus the host process's own memory usage (the copytree worker is a
  * worker_thread inside this host, so host-level memory is its memory story).
  */
+/** One worktree entry a prune sweep kept for its submodule commits (#12790). */
+export interface WorktreePruneRetainedEntry {
+  /** The entry's directory under `.git/worktrees`; its `modules` folder holds the stores. */
+  adminDir: string;
+  /** The checkout the entry pointed at, when its pointer could be read. */
+  worktreePath?: string;
+  /** What the stores hold: the commit count and previews, or why they couldn't be checked. */
+  loss: string;
+}
+
 export interface WorkspaceHostGovernanceSnapshot {
   timestamp: number;
   workers: WorkerResourceSnapshot[];
@@ -1162,15 +1172,18 @@ export type WorkspaceHostEvent =
       message: string;
       details?: string;
     }
-  // An externally-deleted worktree whose Git metadata the host kept rather than
-  // pruned, because its submodule stores hold commits that exist nowhere else
-  // or could not be inspected (#12790). Emitted on every sweep that keeps the
-  // entry; the router shows it once per project view as a warning toast.
+  // Externally-deleted worktrees whose Git metadata the host kept rather than
+  // pruned, because their submodule stores hold commits that exist nowhere else
+  // or could not be inspected (#12790). One event per sweep, naming every entry
+  // it kept (none, when it kept nothing); the router shows the ones not yet
+  // shown as one warning toast (#18440).
   | {
       type: "worktree-prune-retained";
-      adminDir: string;
-      worktreePath?: string;
-      message: string;
+      entries: WorktreePruneRetainedEntry[];
+      /** Entries whose verdict this sweep couldn't settle: kept as they were, not cleared. */
+      unsettled?: string[];
+      /** False when the registry itself couldn't be read, so nothing was settled. */
+      complete?: boolean;
     }
   // Linux-only: fired once per host-process lifetime when the recursive file
   // watcher hits the inotify watch limit (ENOSPC).

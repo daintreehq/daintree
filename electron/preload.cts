@@ -711,6 +711,40 @@ function _typedOn<K extends Extract<keyof IpcEventMap, string>>(
 }
 
 /**
+ * Main-process toasts that arrived before the App subscribed (#18440). Main
+ * sends to a project view as soon as it attaches, while its App chunk may not
+ * have mounted the listener yet, and an unheard `ipcRenderer` event is gone.
+ * Preload runs before any page script, so it holds them and hands them to the
+ * first subscriber in order. Bounded: only a view that never subscribes fills it.
+ */
+type ShowToastPayload = IpcEventMap[typeof CHANNELS.NOTIFICATION_SHOW_TOAST];
+const SHOW_TOAST_BUFFER_LIMIT = 20;
+const _heldToasts: ShowToastPayload[] = [];
+const _toastListeners = new Set<(payload: ShowToastPayload) => void>();
+ipcRenderer.on(CHANNELS.NOTIFICATION_SHOW_TOAST, (_event, payload: ShowToastPayload) => {
+  if (_toastListeners.size === 0) {
+    if (_heldToasts.length >= SHOW_TOAST_BUFFER_LIMIT) _heldToasts.shift();
+    _heldToasts.push(payload);
+    return;
+  }
+  for (const listener of [..._toastListeners]) listener(payload);
+});
+
+function _onShowToast(callback: (payload: ShowToastPayload) => void): () => void {
+  _toastListeners.add(callback);
+  for (const payload of _heldToasts.splice(0)) {
+    try {
+      callback(payload);
+    } catch (error) {
+      console.error("[preload] held toast listener threw:", error);
+    }
+  }
+  return () => {
+    _toastListeners.delete(callback);
+  };
+}
+
+/**
  * Latched view-cache state, tracked from preload evaluation onward (#11212).
  *
  * The app:view-* signals are non-replaying `ipcRenderer.on` edges, and main
@@ -2729,7 +2763,7 @@ function buildElectronApi(): ElectronAPI {
         ipcRenderer.send(CHANNELS.NOTIFICATION_WORKING_PULSE_ACKNOWLEDGE, { terminalId }),
       onShowToast: (
         callback: (payload: IpcEventMap[typeof CHANNELS.NOTIFICATION_SHOW_TOAST]) => void
-      ) => _typedOn(CHANNELS.NOTIFICATION_SHOW_TOAST, callback),
+      ) => _onShowToast(callback),
     },
 
     // Sound API (Web Audio playback via main → renderer push)
