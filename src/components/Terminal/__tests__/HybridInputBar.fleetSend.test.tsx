@@ -58,6 +58,7 @@ import {
   useFleetTargetOverridesStore,
 } from "@/store/fleetTargetOverridesStore";
 import { initBuiltInPanelKinds } from "@/panels/registry";
+import { useCommandHistoryStore } from "@/store/commandHistoryStore";
 import { HybridInputBar, type HybridInputBarProps } from "../HybridInputBar";
 import { addImageChip, readImageChipPaths } from "../inputEditorExtensions";
 import { composerUploadSurface, trackUpload } from "../uploads/pendingUploads";
@@ -153,12 +154,18 @@ afterEach(() => {
   document.body.innerHTML = "";
 });
 
-async function mount() {
+async function mount(props: Partial<HybridInputBarProps> = {}) {
   const onSend = vi.fn<HybridInputBarProps["onSend"]>(() => Promise.resolve(true));
   const result = render(
     <TooltipProvider>
       <WorktreeStoreContext.Provider value={createWorktreeStore()}>
-        <HybridInputBar terminalId="term-1" cwd={WT_ID} agentId="claude" onSend={onSend} />
+        <HybridInputBar
+          terminalId="term-1"
+          cwd={WT_ID}
+          agentId="claude"
+          onSend={onSend}
+          {...props}
+        />
       </WorktreeStoreContext.Provider>
     </TooltipProvider>
   );
@@ -465,6 +472,96 @@ describe("HybridInputBar's fleet send", () => {
     expect(submitMock.mock.calls.map(([, text]) => text)).toEqual(["/compact", "/compact"]);
     expect(view.state.doc.toString()).toBe("/compa then summarize");
     expect(draft("term-1")).toBe("/compa then summarize");
+  });
+});
+
+describe("HybridInputBar's fleet send in prompt history (#18419)", () => {
+  const PROJECT_ID = "project-18419";
+  const recorded = () =>
+    useCommandHistoryStore
+      .getState()
+      .getProjectHistory(PROJECT_ID)
+      .map((entry) => entry.prompt);
+
+  beforeEach(() => {
+    useCommandHistoryStore.setState({ history: {} });
+  });
+
+  it("records the draft the broadcast sent", async () => {
+    const { type, pressEnter, settle } = await mount({ historyProjectId: PROJECT_ID });
+    await type("to everyone, typed after the dictation");
+    await pressEnter();
+    await settle();
+
+    expect(submitMock.mock.calls.map(([, text]) => text)).toEqual([
+      "to everyone, typed after the dictation",
+      "to everyone, typed after the dictation",
+    ]);
+    expect(recorded()).toEqual(["to everyone, typed after the dictation"]);
+  });
+
+  it("records what each agent was given when the fleet preview edited one's text", async () => {
+    useFleetTargetOverridesStore
+      .getState()
+      .setPayloadOverride("term-2", "Check the logout redirect");
+    const { type, pressEnter, settle } = await mount({ historyProjectId: PROJECT_ID });
+    await type("Review the login redirect");
+    await pressEnter();
+    await settle();
+
+    expect(recorded().sort()).toEqual(["Check the logout redirect", "Review the login redirect"]);
+  });
+
+  it("records only the edited text when the pane it was typed in is left out", async () => {
+    useFleetTargetOverridesStore
+      .getState()
+      .setPayloadOverride("term-2", "Check the logout redirect");
+    useFleetTargetOverridesStore.getState().setSkipped("term-1", true);
+    const { type, pressEnter, settle } = await mount({ historyProjectId: PROJECT_ID });
+    await type("Review the login redirect");
+    await pressEnter();
+    await settle();
+
+    expect(submitMock.mock.calls).toEqual([["term-2", "Check the logout redirect"]]);
+    expect(recorded()).toEqual(["Check the logout redirect"]);
+  });
+
+  it("records what reached the agents that took it when another refused", async () => {
+    submitMock.mockImplementation((id) =>
+      id === "term-2" ? Promise.reject(new Error("gone")) : Promise.resolve()
+    );
+    const { type, pressEnter, settle } = await mount({ historyProjectId: PROJECT_ID });
+    await type("half the fleet");
+    await pressEnter();
+    await settle();
+
+    expect(recorded()).toEqual(["half the fleet"]);
+  });
+
+  it("records nothing for a broadcast that reached no one", async () => {
+    submitMock.mockRejectedValue(new Error("gone"));
+    const { type, pressEnter, settle } = await mount({ historyProjectId: PROJECT_ID });
+    await type("to nobody");
+    await pressEnter();
+    await settle();
+
+    expect(submitMock).toHaveBeenCalled();
+    expect(recorded()).toEqual([]);
+  });
+
+  it("records a slash command picked from the menu and run on every armed pane", async () => {
+    const { type, pressEnter, settle, onSend } = await mount({ historyProjectId: PROJECT_ID });
+    await type("/compa");
+    await settle();
+    await pressEnter();
+    await settle();
+
+    expect(onSend).not.toHaveBeenCalled();
+    expect(submitMock.mock.calls.map(([id, text]) => `${id} ${text}`).sort()).toEqual([
+      "term-1 /compact",
+      "term-2 /compact",
+    ]);
+    expect(recorded()).toEqual(["/compact"]);
   });
 });
 

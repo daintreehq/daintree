@@ -300,6 +300,204 @@ describe("commandHistoryStore persistence migration", () => {
     expect(written.state.history["proj-a"]!.map((e) => e.id)).toEqual([newest.id]);
   });
 
+  type Persisted = { version: number; state: { history: Record<string, PromptHistoryEntry[]> } };
+
+  /** A sibling view's write: an entry added to the stored bucket, and its storage event. */
+  function siblingRecords(backing: Map<string, string>, entry: PromptHistoryEntry): void {
+    const disk = JSON.parse(backing.get(STORAGE_KEY)!) as Persisted;
+    disk.state.history["proj-a"] = [entry, ...(disk.state.history["proj-a"] ?? [])];
+    backing.set(STORAGE_KEY, JSON.stringify(disk));
+    window.dispatchEvent(new StorageEvent("storage", { key: STORAGE_KEY }));
+  }
+
+  it("shows a prompt a sibling view recorded once its write arrives (#18419)", async () => {
+    const backing = installLocalStorage({});
+    const { useCommandHistoryStore: store } = await import("../commandHistoryStore");
+    store.getState().recordPrompt("proj-a", "fix the login redirect", "claude");
+
+    siblingRecords(backing, {
+      id: "canopy-1",
+      prompt: "Please fix the login redirect before lunch",
+      agentId: "claude",
+      addedAt: Date.now() + 1,
+    });
+
+    expect(
+      store
+        .getState()
+        .getProjectHistory("proj-a")
+        .map((e) => e.prompt)
+    ).toEqual(["Please fix the login redirect before lunch", "fix the login redirect"]);
+  });
+
+  it("ignores a write to another key, its backup's included", async () => {
+    installLocalStorage({});
+    const { useCommandHistoryStore: store } = await import("../commandHistoryStore");
+    store.getState().recordPrompt("proj-a", "hello", "claude");
+    const rehydrate = vi.spyOn(store.persist, "rehydrate");
+
+    window.dispatchEvent(new StorageEvent("storage", { key: "daintree-something-else" }));
+    window.dispatchEvent(new StorageEvent("storage", { key: `${STORAGE_KEY}.__bak` }));
+
+    expect(rehydrate).not.toHaveBeenCalled();
+  });
+
+  const prompts = (store: {
+    getState: () => { getProjectHistory: (id: string) => PromptHistoryEntry[] };
+  }) =>
+    store
+      .getState()
+      .getProjectHistory("proj-a")
+      .map((e) => e.prompt);
+  const stored = (backing: Map<string, string>) =>
+    (JSON.parse(backing.get(STORAGE_KEY)!) as Persisted).state.history["proj-a"]!.map(
+      (e) => e.prompt
+    );
+
+  it("puts back a prompt whose write hit the quota when a sibling's write arrives, and writes it again", async () => {
+    const backing = installLocalStorage({});
+    const { useCommandHistoryStore: store } = await import("../commandHistoryStore");
+    store.getState().recordPrompt("proj-a", "first", "claude", undefined, 1_000);
+
+    const setItem = globalThis.localStorage.setItem;
+    globalThis.localStorage.setItem = () => {
+      throw new DOMException("full", "QuotaExceededError");
+    };
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    store.getState().recordPrompt("proj-a", "unsaved", "claude", undefined, 3_000);
+    globalThis.localStorage.setItem = setItem;
+    expect(stored(backing)).toEqual(["first"]);
+
+    siblingRecords(backing, {
+      id: "sibling-1",
+      prompt: "from a sibling",
+      agentId: "claude",
+      addedAt: 2_000,
+    });
+
+    expect(prompts(store)).toEqual(["unsaved", "from a sibling", "first"]);
+    expect(stored(backing)).toEqual(["unsaved", "from a sibling", "first"]);
+  });
+
+  it("puts back a prompt a sibling's write left out, as one merged from an older copy does", async () => {
+    const backing = installLocalStorage({});
+    const { useCommandHistoryStore: store } = await import("../commandHistoryStore");
+    store.getState().recordPrompt("proj-a", "mine", "claude", undefined, 1_000);
+
+    // The sibling's write lands over a copy of storage from before this view's.
+    backing.set(
+      STORAGE_KEY,
+      JSON.stringify({ version: 0, state: { history: { "proj-a": [] } } } satisfies Persisted)
+    );
+    siblingRecords(backing, { id: "sibling-1", prompt: "theirs", agentId: null, addedAt: 2_000 });
+
+    expect(prompts(store)).toEqual(["theirs", "mine"]);
+    expect(stored(backing)).toEqual(["theirs", "mine"]);
+  });
+
+  it("keeps one entry, the sibling's, for a prompt the sibling sent again since", async () => {
+    const backing = installLocalStorage({});
+    const { useCommandHistoryStore: store } = await import("../commandHistoryStore");
+    store.getState().recordPrompt("proj-a", "same words", "claude", undefined, 1_000);
+    const disk = JSON.parse(backing.get(STORAGE_KEY)!) as Persisted;
+    disk.state.history["proj-a"] = [];
+    backing.set(STORAGE_KEY, JSON.stringify(disk));
+
+    siblingRecords(backing, {
+      id: "sibling-1",
+      prompt: "same words",
+      agentId: "claude",
+      addedAt: 2_000,
+    });
+
+    expect(
+      store
+        .getState()
+        .getProjectHistory("proj-a")
+        .map((e) => e.id)
+    ).toEqual(["sibling-1"]);
+  });
+
+  it("takes up a sibling's write when the view is brought back from the cache", async () => {
+    const backing = installLocalStorage({});
+    let warmActivated: (() => void) | undefined;
+    Object.assign(window, {
+      electron: {
+        app: {
+          onViewWarmActivated: (callback: () => void) => {
+            warmActivated = callback;
+            return () => {};
+          },
+        },
+      },
+    });
+    try {
+      const { useCommandHistoryStore: store } = await import("../commandHistoryStore");
+      store.getState().recordPrompt("proj-a", "mine", "claude", undefined, 1_000);
+      const disk = JSON.parse(backing.get(STORAGE_KEY)!) as Persisted;
+      disk.state.history["proj-a"] = [
+        { id: "sibling-1", prompt: "theirs", agentId: null, addedAt: 2_000 },
+        ...disk.state.history["proj-a"]!,
+      ];
+      backing.set(STORAGE_KEY, JSON.stringify(disk));
+      expect(prompts(store)).toEqual(["mine"]);
+
+      warmActivated!();
+
+      expect(prompts(store)).toEqual(["theirs", "mine"]);
+    } finally {
+      Reflect.deleteProperty(window, "electron");
+    }
+  });
+
+  it("keeps a repeat sent since above a late note of the same prompt", async () => {
+    installLocalStorage({});
+    const { useCommandHistoryStore: store } = await import("../commandHistoryStore");
+    store.getState().recordPrompt("proj-a", "Q", "claude", undefined, 2_000);
+    store.getState().recordPrompt("proj-a", "P", "claude", undefined, 3_000);
+    const repeat = store.getState().getProjectHistory("proj-a")[0]!.id;
+
+    // The first P's slow agent takes it only now.
+    store.getState().recordPrompt("proj-a", "P", "claude", undefined, 1_000);
+
+    expect(
+      store
+        .getState()
+        .getProjectHistory("proj-a")
+        .map((e) => e.id)[0]
+    ).toBe(repeat);
+    expect(prompts(store)).toEqual(["P", "Q"]);
+  });
+
+  it("replaces a fleet entry only with one sent to the same armed set, and every entry with a plain one", async () => {
+    installLocalStorage({});
+    const { useCommandHistoryStore: store } = await import("../commandHistoryStore");
+    const record = (armedIds: string[] | undefined, at: number) =>
+      store.getState().recordPrompt("proj-a", "P", "claude", armedIds && { armedIds }, at);
+    const armedSets = () =>
+      store
+        .getState()
+        .getProjectHistory("proj-a")
+        .map((e) => e.armedIds?.join(",") ?? "plain");
+
+    record(["t1", "t2"], 1_000);
+    record(["t3"], 2_000);
+    expect(armedSets()).toEqual(["t3", "t1,t2"]);
+    record(["t1", "t2"], 3_000);
+    expect(armedSets()).toEqual(["t1,t2", "t3"]);
+    record(undefined, 4_000);
+    expect(armedSets()).toEqual(["plain"]);
+  });
+
+  it("files a prompt noted after a later one below it", async () => {
+    installLocalStorage({});
+    const { useCommandHistoryStore: store } = await import("../commandHistoryStore");
+    store.getState().recordPrompt("proj-a", "later", "claude", undefined, 2_000);
+    store.getState().recordPrompt("proj-a", "earlier", "claude", undefined, 1_000);
+
+    expect(prompts(store)).toEqual(["later", "earlier"]);
+  });
+
   it("does not resurrect a project's history this view removed (#11351)", async () => {
     const backing = installLocalStorage({});
     const { useCommandHistoryStore: store } = await import("../commandHistoryStore");

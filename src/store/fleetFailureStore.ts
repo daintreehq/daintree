@@ -1,5 +1,6 @@
 import { create } from "zustand";
 import { useFleetArmingStore } from "@/store/fleetArmingStore";
+import type { FleetSentListener } from "@/components/Fleet/fleetExecution";
 
 /**
  * Records the targets that rejected the most recent fleet broadcast plus
@@ -37,12 +38,15 @@ export interface FleetFailureSnapshot {
    * image or a token its edit took out.
    */
   perTargetOverrides: Readonly<Record<string, string>>;
+  /** Told what a retry delivers, as the broadcast it replays was: its composer's prompt history. */
+  onSent: FleetSentListener | null;
 }
 
 /** What a replayable failure carries beside its payload. */
 export interface FleetFailureReplay {
   imagePaths?: readonly string[];
   perTargetOverrides?: Readonly<Record<string, string>>;
+  onSent?: FleetSentListener;
 }
 
 interface FleetFailureState extends FleetFailureSnapshot {
@@ -67,6 +71,7 @@ const EMPTY_FAILURE: FleetFailureSnapshot = {
   disarmedCount: 0,
   imagePaths: NO_IMAGES,
   perTargetOverrides: NO_OVERRIDES,
+  onSent: null,
 };
 
 export const useFleetFailureStore = create<FleetFailureState>((set) => ({
@@ -87,6 +92,7 @@ export const useFleetFailureStore = create<FleetFailureState>((set) => ({
       disarmedCount,
       imagePaths: replay?.imagePaths?.length ? [...replay.imagePaths] : NO_IMAGES,
       perTargetOverrides: Object.keys(overrides).length > 0 ? overrides : NO_OVERRIDES,
+      onSent: replay?.onSent ?? null,
     });
   },
   dismissId: (id) =>

@@ -41,9 +41,11 @@ import { describeChord, formatChordText } from "@/lib/kbdShortcut";
 import { hasWaitingStopAndSend } from "@/services/voiceDraftSend";
 import { isMac } from "@/lib/platform";
 import { addImageChip } from "../inputEditorExtensions";
+import { useCommandHistoryStore } from "@/store/commandHistoryStore";
 
 type DeltaPayload = { text: string; itemId?: string };
 type CompletePayload = {
+  send?: boolean;
   text: string;
   willCorrect: boolean;
   itemId?: string;
@@ -1128,5 +1130,86 @@ describe("HybridInputBar stop-and-send pressed again while its send waits (#1570
       pending.resolve({ action: "no_change", correctedText: "hello wrld" });
     });
     expect(onSend).not.toHaveBeenCalled();
+  });
+});
+
+describe("HybridInputBar prompt history of a dictated draft with typing around it (#18419)", () => {
+  const PROJECT_ID = "project-18419";
+  const newest = () => useCommandHistoryStore.getState().getProjectHistory(PROJECT_ID)[0]?.prompt;
+
+  beforeEach(() => {
+    useCommandHistoryStore.setState({ history: {} });
+    correct.mockResolvedValue({ action: "no_change", correctedText: "" });
+  });
+
+  /** A dictation still running, with words typed before and after it. */
+  async function dictateAndType(onSend: (payload: { text: string }) => void) {
+    act(() => {
+      dictate("fix the login redirect");
+    });
+    const result = render(
+      <TooltipProvider>
+        <WorktreeStoreContext.Provider value={createWorktreeStore()}>
+          <HybridInputBar
+            terminalId={PANEL_ID}
+            cwd={WT_ID}
+            agentId="claude"
+            onSend={onSend}
+            historyProjectId={PROJECT_ID}
+          />
+        </WorktreeStoreContext.Provider>
+      </TooltipProvider>
+    );
+    await act(async () => {});
+    const view = EditorView.findFromDOM(
+      result.container.querySelector<HTMLElement>(".cm-editor")!
+    )!;
+    await act(async () => {
+      view.dispatch({ changes: { from: 0, insert: "Please " }, userEvent: "input.type" });
+    });
+    await act(async () => {
+      view.dispatch({
+        changes: { from: view.state.doc.length, insert: " before lunch" },
+        userEvent: "input.type",
+      });
+    });
+    expect(view.state.doc.toString()).toBe("Please fix the login redirect before lunch");
+    // Dictation alone, and typing, record nothing: only a send does.
+    expect(newest()).toBeUndefined();
+    return view;
+  }
+
+  const expectRecordedAsSent = (onSend: ReturnType<typeof vi.fn>) => {
+    expect(onSend.mock.calls.map(([payload]) => payload.text)).toEqual([
+      "Please fix the login redirect before lunch",
+    ]);
+    expect(newest()).toBe("Please fix the login redirect before lunch");
+  };
+
+  it("records the dictated and typed text together on Enter", async () => {
+    const onSend = vi.fn();
+    const view = await dictateAndType(onSend);
+    await act(async () => {
+      runScopeHandlers(view, new KeyboardEvent("keydown", { key: "Enter" }), "editor");
+    });
+    expectRecordedAsSent(onSend);
+  });
+
+  it("records the dictated and typed text together on a spoken send", async () => {
+    const onSend = vi.fn();
+    await dictateAndType(onSend);
+    await act(async () => {
+      callbacks.complete!({ text: "", willCorrect: false, itemId: "item-send", send: true });
+    });
+    expectRecordedAsSent(onSend);
+  });
+
+  it("records the dictated and typed text together on the session panel's send", async () => {
+    const onSend = vi.fn();
+    await dictateAndType(onSend);
+    await act(async () => {
+      expect(voiceRecordingService.sendActiveSession("session_panel_send")).toBe(true);
+    });
+    expectRecordedAsSent(onSend);
   });
 });
