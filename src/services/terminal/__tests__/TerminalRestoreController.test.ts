@@ -2980,23 +2980,24 @@ describe("TerminalRestoreController replay fidelity (real xterm)", () => {
       expect(exits).not.toHaveBeenCalled();
     });
 
-    it("resets a stale mouse encoding when the host sets tracking alone", async () => {
-      const chunks = [HISTORY, "\x1b[?1049h\x1b[?1000h\x1b[H\x1b[2Jframe"];
-      const { terminal, pane } = await garbledPane(chunks, "\x1b[?1006h\x1b[3;1HGARBLED");
+    it("keeps the pane's mouse encoding when the host reports tracking without one", async () => {
+      // An older host serializes ?1000h and leaves out the SGR encoding the app set.
+      const chunks = [HISTORY, "\x1b[?1049h\x1b[?1000h\x1b[?1006h\x1b[H\x1b[2Jframe"];
+      const { terminal, pane } = await garbledPane(chunks, "\x1b[3;1HGARBLED");
+      const snapshot = await hostScreen(chunks);
+      snapshot.data = snapshot.data.replaceAll("\x1b[?1006h", "");
 
-      getSerializedState.mockResolvedValueOnce(await hostScreen(chunks));
+      getSerializedState.mockResolvedValueOnce(snapshot);
       await expect(pane.restorer.repaintScreenKeepingHistory("t1")).resolves.toBe("painted");
       await settle(terminal);
 
       expect(terminal.modes.mouseTrackingMode).toBe("vt200");
-      expect(shown(terminal)).toEqual(await uninterruptedShown(chunks));
-      // The serialized modes don't cover the encoding, so read the parser's.
       const encoding = (
         terminal as unknown as {
           _core: { mouseStateService: { activeEncoding: string } };
         }
       )._core.mouseStateService.activeEncoding;
-      expect(encoding).toBe("DEFAULT");
+      expect(encoding).toBe("SGR");
     });
 
     it("keeps the screen when a restarted host clears the stream as the write goes out", async () => {

@@ -148,19 +148,14 @@ const SCREEN_RESET_KEEPING_HISTORY =
   "\x1b[0m\x1b[r\x1b[4l\x1b[?6l\x1b[?7h\x1b[?25h\x1b[?1l\x1b>\x1b[?45l\x1b[?2004l\x1b[?1004l" +
   "\x1b(B\x1b)B\x1b*B\x1b+B\x0f\x1b[=0;1u\x1b]8;;\x1b\\";
 
-// Mouse tracking and its encoding, each reset only when the host sets none
-// of its group: an agent's parser handler can refuse the snapshot's attempt
-// to turn one back on.
-const MOUSE_TRACKING_MODES = ["9", "1000", "1002", "1003"];
-const MOUSE_ENCODING_MODES = ["1005", "1006", "1015", "1016"];
+// Mouse modes are reset only when the host reports none: an agent's parser
+// handler can refuse the snapshot's attempt to turn one back on, and an older
+// host serializes tracking without its encoding.
+const MOUSE_MODES = ["9", "1000", "1002", "1003", "1005", "1006", "1015", "1016"];
 
 function mouseReset(data: string): string {
-  let reset = "";
-  for (const group of [MOUSE_TRACKING_MODES, MOUSE_ENCODING_MODES]) {
-    if (group.some((mode) => data.includes(`\x1b[?${mode}h`))) continue;
-    for (const mode of group) reset += `\x1b[?${mode}l`;
-  }
-  return reset;
+  if (MOUSE_MODES.some((mode) => data.includes(`\x1b[?${mode}h`))) return "";
+  return MOUSE_MODES.map((mode) => `\x1b[?${mode}l`).join("");
 }
 
 /**
