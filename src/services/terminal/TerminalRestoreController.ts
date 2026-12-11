@@ -148,14 +148,19 @@ const SCREEN_RESET_KEEPING_HISTORY =
   "\x1b[0m\x1b[r\x1b[4l\x1b[?6l\x1b[?7h\x1b[?25h\x1b[?1l\x1b>\x1b[?45l\x1b[?2004l\x1b[?1004l" +
   "\x1b(B\x1b)B\x1b*B\x1b+B\x0f\x1b[=0;1u\x1b]8;;\x1b\\";
 
-// Only when the host reports no mouse mode: an agent's parser handler can
-// refuse the snapshot's attempt to turn one back on.
-const MOUSE_RESET =
-  "\x1b[?9l\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1005l\x1b[?1006l\x1b[?1015l\x1b[?1016l";
-const MOUSE_MODES = ["9", "1000", "1002", "1003", "1005", "1006", "1015", "1016"];
+// Mouse tracking and its encoding, each reset only when the host sets none
+// of its group: an agent's parser handler can refuse the snapshot's attempt
+// to turn one back on.
+const MOUSE_TRACKING_MODES = ["9", "1000", "1002", "1003"];
+const MOUSE_ENCODING_MODES = ["1005", "1006", "1015", "1016"];
 
-function setsMouseMode(data: string): boolean {
-  return MOUSE_MODES.some((mode) => data.includes(`\x1b[?${mode}h`));
+function mouseReset(data: string): string {
+  let reset = "";
+  for (const group of [MOUSE_TRACKING_MODES, MOUSE_ENCODING_MODES]) {
+    if (group.some((mode) => data.includes(`\x1b[?${mode}h`))) continue;
+    for (const mode of group) reset += `\x1b[?${mode}l`;
+  }
+  return reset;
 }
 
 /**
@@ -168,7 +173,7 @@ function setsMouseMode(data: string): boolean {
  * when it next reflows, and the screen-only snapshot can't say it was.
  */
 function screenClearKeepingHistory(terminal: ManagedTerminal["terminal"], data: string): string {
-  let clear = SCREEN_RESET_KEEPING_HISTORY + (setsMouseMode(data) ? "" : MOUSE_RESET);
+  let clear = SCREEN_RESET_KEEPING_HISTORY + mouseReset(data);
   const keepsTopWrap = terminal.buffer.active.type === "normal";
   for (let row = 1; row <= terminal.rows; row++) {
     clear += `\x1b[${row};1H` + (row === 1 && keepsTopWrap ? `\x1b[${terminal.cols}X` : "\x1b[2K");
@@ -1049,8 +1054,13 @@ export class TerminalRestoreController {
       // restoreFetchedState will take over the isSerializedRestoreInProgress flag
       if (read === "screen-keeping-history" && snapshot) {
         // Again as the write goes out: the pane may have been resized while
-        // the caller looked the snapshot over.
-        if (!gridFitsPane(managed, snapshot) || !sameScreenAsPane(managed, snapshot)) {
+        // the caller looked the snapshot over, or a restarted host may have
+        // cleared the stream offsets the snapshot's fence would reinstall.
+        if (
+          !gridFitsPane(managed, snapshot) ||
+          !sameScreenAsPane(managed, snapshot) ||
+          snapshot.continuation?.streamOffset !== managed.streamParsedThrough
+        ) {
           return abandon();
         }
         const painted = this.restoreFromSerialized(

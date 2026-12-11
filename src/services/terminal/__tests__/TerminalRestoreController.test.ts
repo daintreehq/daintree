@@ -2980,6 +2980,46 @@ describe("TerminalRestoreController replay fidelity (real xterm)", () => {
       expect(exits).not.toHaveBeenCalled();
     });
 
+    it("resets a stale mouse encoding when the host sets tracking alone", async () => {
+      const chunks = [HISTORY, "\x1b[?1049h\x1b[?1000h\x1b[H\x1b[2Jframe"];
+      const { terminal, pane } = await garbledPane(chunks, "\x1b[?1006h\x1b[3;1HGARBLED");
+
+      getSerializedState.mockResolvedValueOnce(await hostScreen(chunks));
+      await expect(pane.restorer.repaintScreenKeepingHistory("t1")).resolves.toBe("painted");
+      await settle(terminal);
+
+      expect(terminal.modes.mouseTrackingMode).toBe("vt200");
+      expect(shown(terminal)).toEqual(await uninterruptedShown(chunks));
+      // The serialized modes don't cover the encoding, so read the parser's.
+      const encoding = (
+        terminal as unknown as {
+          _core: { mouseStateService: { activeEncoding: string } };
+        }
+      )._core.mouseStateService.activeEncoding;
+      expect(encoding).toBe("DEFAULT");
+    });
+
+    it("keeps the screen when a restarted host clears the stream as the write goes out", async () => {
+      const chunks = [HISTORY, "prompt$ "];
+      const { terminal, pane } = await garbledPane(chunks, "\x1b[2;1HGARBLED");
+
+      getSerializedState.mockResolvedValueOnce(await hostScreen(chunks));
+      await expect(
+        pane.restorer.repaintScreenKeepingHistory("t1", {
+          beforeWrite: async () => {
+            // As handleBackendRecovery: the new host numbers its stream afresh.
+            pane.managed.streamFence = undefined;
+            pane.managed.streamParsedThrough = undefined;
+            return true;
+          },
+        })
+      ).resolves.toBe("declined");
+      await settle(terminal);
+
+      expect(shown(terminal).lines.join("\n")).toContain("GARBLED");
+      expect(pane.managed.streamFence).toBeUndefined();
+    });
+
     it("keeps a line wrapping from history into the screen one line", async () => {
       // One logical line from history into the screen's top row.
       const chunks = [HISTORY, "w".repeat(80 * 30 + 5)];
