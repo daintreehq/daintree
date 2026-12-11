@@ -7,6 +7,7 @@ import { defaultLoginLabel, sanitizeLoginName } from "@shared/utils/agentAccount
 import {
   AGENT_USAGE_ATTENTION_PERCENT,
   AGENT_USAGE_STALE_AFTER_MS,
+  agentUsageShownUntil,
   antigravityWindowsShown,
   isAgentUsagePastAttention,
 } from "@shared/utils/agentUsage";
@@ -112,6 +113,21 @@ function accountLabel(readout: WindowReadout): string {
 }
 
 /**
+ * When the sidebar drops the reading (#18426), at the same moment it does, but
+ * only when that comes before the reset the row names or it names none: a
+ * reset that comes first already says it.
+ */
+function clearsLine(
+  reading: AgentUsageReadout["reading"],
+  namedReset: number | null,
+  now: number
+): string[] {
+  const until = agentUsageShownUntil(reading);
+  if (namedReset !== null && namedReset <= until) return [];
+  return [`Clears from the sidebar at ${formatResetClock(until, now)}`];
+}
+
+/**
  * One sidebar row for a readout (#17318): what was read or printed and when
  * it resets for the row, and the login it is for, the host it came from and
  * how old it is for the detail. Never a verdict about the account beyond the
@@ -148,6 +164,7 @@ export function describeAgentUsage(
       [limitLine(readout), reset].filter(Boolean).join(" · "),
       machine ? `${account} on ${machine}` : account,
       reading.agentId === "codex" ? `Read from Codex ${age}` : `Printed in a terminal ${age}`,
+      ...clearsLine(reading, reading.resetsAt, now),
     ],
     attention: isAgentUsagePastAttention(reading),
     stale,
@@ -213,7 +230,7 @@ export function describeAntigravityUsage(
         key: "unavailable",
         text: [`${agentName} quota unavailable`, machine ?? undefined].filter(Boolean).join(" · "),
         row: "Quota unavailable",
-        detail: [copy, ...where, age],
+        detail: [copy, ...where, age, ...clearsLine(reading, null, now)],
         attention: false,
         stale: false,
       },
@@ -250,6 +267,7 @@ export function describeAntigravityUsage(
           ),
           ...where,
           age,
+          ...clearsLine(reading, tightest.resetsAt, now),
         ],
         attention: windows.some((window) => window.usedPercent >= AGENT_USAGE_ATTENTION_PERCENT),
         stale,

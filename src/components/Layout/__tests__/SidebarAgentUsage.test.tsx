@@ -23,6 +23,7 @@ vi.mock("@/lib/viewCacheState", () => ({
 import ClaudeIcon from "@/components/icons/brands/ClaudeIcon";
 import CodexIcon from "@/components/icons/brands/CodexIcon";
 import { TooltipProvider } from "@/components/ui/tooltip";
+import { formatResetClock } from "@/utils/agentAccountHeadroom";
 import { AGENT_USAGE_EXPANDED_KEY, setAgentUsageExpanded } from "../agentUsageExpanded";
 import { SidebarAgentUsage } from "../SidebarAgentUsage";
 
@@ -367,7 +368,13 @@ describe("SidebarAgentUsage", () => {
       const label = claudeRow!.getAttribute("aria-label")!;
       expect(label).toMatch(/^Claude 85% · Home · resets /);
       expect(label).toMatch(/Home · default login\./);
-      expect(label).toMatch(/Printed in a terminal 12m ago\. Open account quota$/);
+      // The reset is days off, so the row's own "resets" isn't when it leaves (#18426).
+      const clears = (observedAt: number) =>
+        `Clears from the sidebar at ${formatResetClock(observedAt + AGENT_USAGE_SHOWN_FOR_MS, Date.now())}. Open account quota`;
+      expect(label.endsWith(`Printed in a terminal 12m ago. ${clears(NOW - 12 * 60_000)}`)).toBe(
+        true
+      );
+      expect(codexRow!.getAttribute("aria-label")!.endsWith(clears(NOW))).toBe(true);
     });
 
     it("keeps the login, machine and age a row leaves out in its tooltip", async () => {
@@ -381,6 +388,11 @@ describe("SidebarAgentUsage", () => {
       expect(tip.textContent).toMatch(/Claude/);
       expect(tip.textContent).toMatch(/Home · default login on studio-03/);
       expect(tip.textContent).toMatch(/Printed in a terminal 12m ago/);
+      const clears = `Clears from the sidebar at ${formatResetClock(
+        NOW - 12 * 60_000 + AGENT_USAGE_SHOWN_FOR_MS,
+        Date.now()
+      )}`;
+      expect([...tip.querySelectorAll("span")].map((line) => line.textContent)).toContain(clears);
       expect(tip.textContent).toMatch(/Open account quota/);
     });
 
@@ -540,6 +552,7 @@ describe("SidebarAgentUsage", () => {
       try {
         installBridge([codex(30)]);
         const { container } = await renderUsage();
+        const sampled = Date.now();
         // The wall clock moves on without the minute clock seeing it.
         vi.setSystemTime(Date.now() + 20_000);
         const observedAt = Date.now() - AGENT_USAGE_SHOWN_FOR_MS + 30_000;
@@ -553,6 +566,11 @@ describe("SidebarAgentUsage", () => {
           })
         );
         expect(rows(container)).toHaveLength(2);
+        // The time it says it clears is the moment it goes (#18426).
+        const clearsAt = observedAt + AGENT_USAGE_SHOWN_FOR_MS;
+        expect(rows(container)[1]!.getAttribute("aria-label")).toContain(
+          `Clears from the sidebar at ${formatResetClock(clearsAt, sampled)}.`
+        );
         await act(async () => {
           await vi.advanceTimersByTimeAsync(29_000);
         });

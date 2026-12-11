@@ -1,7 +1,18 @@
 import { describe, expect, it } from "vitest";
-import type { ClaudeAgentUsageReading, CodexAgentUsageReading } from "@shared/types/ipc/agentUsage";
+import type {
+  AgentUsageReadout,
+  AntigravityAgentUsageReading,
+  ClaudeAgentUsageReading,
+  CodexAgentUsageReading,
+} from "@shared/types/ipc/agentUsage";
+import type { AntigravityQuotaGroup } from "@shared/types/ipc/agentQuota";
+import { AGENT_USAGE_SHOWN_FOR_MS, agentUsageShownUntil } from "@shared/utils/agentUsage";
 import { formatResetClock } from "../agentAccountHeadroom";
-import { describeAgentUsage, type WindowReadout } from "../agentUsageFormat";
+import {
+  describeAgentUsage,
+  describeAntigravityUsage,
+  type WindowReadout,
+} from "../agentUsageFormat";
 
 const NOW = new Date(2026, 10, 18, 12, 0, 0).getTime();
 
@@ -120,6 +131,7 @@ describe("describeAgentUsage", () => {
       "Approaching weekly limit",
       "Default login",
       "Printed in a terminal 12m ago",
+      `Clears from the sidebar at ${formatResetClock(NOW - 12 * 60_000 + AGENT_USAGE_SHOWN_FOR_MS, NOW)}`,
     ]);
     expect(
       describeAgentUsage(claude({ statement: "reached", usedPercent: null }), "Claude", NOW).text
@@ -202,5 +214,134 @@ describe("describeAgentUsage", () => {
     );
     expect(approaching.text).toBe("Claude approaching weekly limit");
     expect(approaching.detail[0]).toBe("Approaching weekly limit");
+  });
+
+  describe("when the sidebar drops the reading (#18426)", () => {
+    const clears = (readout: WindowReadout) =>
+      `Clears from the sidebar at ${formatResetClock(agentUsageShownUntil(readout.reading), NOW)}`;
+
+    it("says when a reading with no reset clears, at the moment the sidebar drops it", () => {
+      for (const readout of [claude({ resetsAt: null }), codex({ resetsAt: null })]) {
+        const line = describeAgentUsage(readout, "X", NOW);
+        expect(line.detail).toHaveLength(4);
+        expect(line.detail[3]).toBe(clears(readout));
+        expect(line.detail[3]).toBe(
+          `Clears from the sidebar at ${formatResetClock(readout.reading.observedAt + AGENT_USAGE_SHOWN_FOR_MS, NOW)}`
+        );
+      }
+    });
+
+    it("says when it clears beside a reset that comes after the sidebar drops it", () => {
+      const resetsAt = NOW + 3 * 86_400_000;
+      const readout = claude({ resetsAt });
+      const line = describeAgentUsage(readout, "Claude", NOW);
+      expect(line.row).toBe(`40% · resets ${formatResetClock(resetsAt, NOW)}`);
+      expect(line.text).not.toMatch(/Clears/);
+      expect(line.detail).toEqual([
+        `Weekly limit 40% used · resets ${formatResetClock(resetsAt, NOW)}`,
+        "Default login",
+        "Printed in a terminal 12m ago",
+        `Clears from the sidebar at ${formatResetClock(NOW - 12 * 60_000 + AGENT_USAGE_SHOWN_FOR_MS, NOW)}`,
+      ]);
+      expect(line.detail[3]).toBe(clears(readout));
+      expect(agentUsageShownUntil(readout.reading)).toBeLessThan(resetsAt);
+    });
+
+    it("adds nothing when the reset comes first, or at the same moment", () => {
+      const soon = codex({ resetsAt: NOW + 60 * 60_000 });
+      expect(describeAgentUsage(soon, "Codex", NOW).detail).toHaveLength(3);
+      const observedAt = NOW - 60_000;
+      const together = codex({ observedAt, resetsAt: observedAt + AGENT_USAGE_SHOWN_FOR_MS });
+      const detail = describeAgentUsage(together, "Codex", NOW).detail;
+      expect(detail).toHaveLength(3);
+      expect(detail.join(" ")).not.toMatch(/Clears/);
+    });
+  });
+});
+
+describe("describeAntigravityUsage", () => {
+  const observedAt = NOW - 60_000;
+  const until = observedAt + AGENT_USAGE_SHOWN_FOR_MS;
+  const clears = `Clears from the sidebar at ${formatResetClock(until, NOW)}`;
+
+  function antigravity(
+    quota: AntigravityAgentUsageReading["quota"]
+  ): AgentUsageReadout & { reading: AntigravityAgentUsageReading } {
+    return {
+      hostId: "local",
+      hostName: null,
+      reading: {
+        agentId: "antigravity",
+        accountNames: [],
+        isDefault: true,
+        resetsAt: null,
+        observedAt,
+        quota,
+      },
+    };
+  }
+
+  it("says when each group clears unless the reset it names comes first (#18426)", () => {
+    const groups: AntigravityQuotaGroup[] = [
+      { name: "Soon", windows: [{ window: "5h", usedPercent: 50, resetsAt: NOW + 60 * 60_000 }] },
+      {
+        name: "Later",
+        windows: [{ window: "weekly", usedPercent: 70, resetsAt: NOW + 3 * 86_400_000 }],
+      },
+      { name: "Open", windows: [{ window: "weekly", usedPercent: 20, resetsAt: null }] },
+    ];
+    const readout = antigravity({ status: "ok", groups });
+    expect(agentUsageShownUntil(readout.reading)).toBe(until);
+    const lines = describeAntigravityUsage(readout, "Antigravity", NOW);
+    expect(lines.map((line) => line.label)).toEqual(["Soon", "Later", "Open"]);
+    expect(lines[0]!.detail.join(" ")).not.toMatch(/Clears/);
+    expect(lines[1]!.detail.at(-1)).toBe(clears);
+    expect(lines[1]!.row).toBe(`70% · resets ${formatResetClock(NOW + 3 * 86_400_000, NOW)}`);
+    expect(lines[2]!.detail.at(-1)).toBe(clears);
+  });
+
+  it("compares the reset the group's row names, its fullest window's, not any other", () => {
+    const far = NOW + 3 * 86_400_000;
+    const near = NOW + 60 * 60_000;
+    const [mixed] = describeAntigravityUsage(
+      antigravity({
+        status: "ok",
+        groups: [
+          {
+            name: "Mixed",
+            windows: [
+              { window: "5h", usedPercent: 10, resetsAt: near },
+              { window: "weekly", usedPercent: 90, resetsAt: far },
+            ],
+          },
+        ],
+      }),
+      "Antigravity",
+      NOW
+    );
+    expect(mixed!.row).toBe(`90% · resets ${formatResetClock(far, NOW)}`);
+    expect(mixed!.detail.at(-1)).toBe(clears);
+    const [together] = describeAntigravityUsage(
+      antigravity({
+        status: "ok",
+        groups: [{ name: "Edge", windows: [{ window: "5h", usedPercent: 50, resetsAt: until }] }],
+      }),
+      "Antigravity",
+      NOW
+    );
+    expect(together!.detail.join(" ")).not.toMatch(/Clears/);
+  });
+
+  it("says when a read that failed clears", () => {
+    const [line] = describeAntigravityUsage(
+      antigravity({ status: "unavailable", reason: "timeout" }),
+      "Antigravity",
+      NOW
+    );
+    expect(line!.detail).toEqual([
+      "Antigravity didn't answer in time. Daintree will ask again shortly.",
+      "Read from Antigravity 1m ago",
+      clears,
+    ]);
   });
 });
