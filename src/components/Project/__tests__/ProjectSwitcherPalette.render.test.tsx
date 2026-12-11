@@ -2770,9 +2770,6 @@ describe("ProjectSwitcherPalette initial pick past a lifted scratch (#18437)", (
     expect(options.findIndex((o) => o.includes("Waiting Scratch"))).toBeLessThan(
       options.findIndex((o) => o.includes("Previous Project"))
     );
-    // The current group has no fold control while it is current.
-    expect(screen.queryByTestId("band-collapse-toggle-group-site")).toBeNull();
-
     const input = screen.getByTestId("palette-input");
     await waitFor(() => {
       expect(input.getAttribute("aria-activedescendant")).toBe("project-option-prev");

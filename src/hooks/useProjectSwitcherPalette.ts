@@ -235,17 +235,7 @@ export function useProjectSwitcherPalette({
   }, [searchableProjects]);
 
   const otherProjectsSortMode = usePreferencesStore((state) => state.projectSwitcherOtherSortMode);
-  const savedCollapsedBands = usePreferencesStore((state) => state.projectSwitcherCollapsedBands);
-  // The current project's group never folds while it is current (#18437): a
-  // fold saved while working elsewhere would hide the current row and every
-  // sibling's ask. The saved fold is kept for when another group is current.
-  const collapsedBands = useMemo(() => {
-    if (currentGroupId === undefined) return savedCollapsedBands;
-    const key = groupBandKey(currentGroupId);
-    return savedCollapsedBands[key]
-      ? { ...savedCollapsedBands, [key]: false }
-      : savedCollapsedBands;
-  }, [savedCollapsedBands, currentGroupId]);
+  const collapsedBands = usePreferencesStore((state) => state.projectSwitcherCollapsedBands);
 
   const sortModeFor = useMemo(
     () => makeSortModeFor(otherProjectsSortMode, groupsById),
@@ -405,6 +395,20 @@ export function useProjectSwitcherPalette({
       }
       setQuery(initialQuery);
       setSeededQuery(initialQuery);
+      // The current project's group opens unfolded (#18437): a fold saved
+      // while working elsewhere would hide the current row and every sibling's
+      // ask. Undone in the preference itself rather than overridden in the
+      // view, so folding it again mid-session — and the band menu a folded
+      // header gives the keyboard — still work.
+      const currentGroupKey =
+        currentGroupId === undefined ? undefined : groupBandKey(currentGroupId);
+      const openBands =
+        currentGroupKey !== undefined && collapsedBands[currentGroupKey] === true
+          ? { ...collapsedBands, [currentGroupKey]: false }
+          : collapsedBands;
+      if (openBands !== collapsedBands) {
+        usePreferencesStore.getState().setProjectSwitcherBandCollapsed(currentGroupKey!, false);
+      }
       // A closed palette renders against held stats, so the freeze is cut from
       // the store's current map rather than this render's rows.
       const stats = useProjectStatsStore.getState().stats;
@@ -447,7 +451,7 @@ export function useProjectSwitcherPalette({
         return;
       }
       const selectable = liveOrder.filter(
-        (project) => !isBandCollapsed(collapsedBands, project.section)
+        (project) => !isBandCollapsed(openBands, project.section)
       );
       const preselect = browsePreselectIndex(selectable);
       const initial =
@@ -469,6 +473,7 @@ export function useProjectSwitcherPalette({
       currentScratch?.id,
       freeze,
       collapsedBands,
+      currentGroupId,
     ]
   );
 

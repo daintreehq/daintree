@@ -1005,10 +1005,7 @@ function ProjectPaletteInner({
     if (stop.kind === "host") return OTHER_HOSTS_BAND_KEY;
     if (stop.kind === "hidden-group") return HIDDEN_GROUPS_BAND_KEY;
     if (stop.kind === "band" && !isFoldedBand(stop.bandKey)) return stop.bandKey;
-    if (
-      stop.kind === "row" &&
-      viewBands?.some((band) => band.key === stop.section && band.isCurrentGroup !== true)
-    ) {
+    if (stop.kind === "row" && viewBands?.some((band) => band.key === stop.section)) {
       return stop.section;
     }
     return null;

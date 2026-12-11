@@ -267,8 +267,8 @@ describe("freeze and scratch lift with a current group", () => {
   it("re-sorts a current group with the current project first and restarts on a sibling", () => {
     const resortable = [
       project("z-current", { groupId: "site", status: "active", lastOpened: 1 }),
-      project("a-sib", { groupId: "site", lastOpened: 900 }),
-      project("b-sib", { groupId: "site", lastOpened: 100 }),
+      project("a-sib", { groupId: "site", lastOpened: 100 }),
+      project("b-sib", { groupId: "site", lastOpened: 900 }),
     ];
     const { ordered } = browse(resortable, {}, groups, "z-current");
     expect(ordered.map((row) => row.id)).toEqual(["z-current", "a-sib", "b-sib"]);
@@ -278,12 +278,12 @@ describe("freeze and scratch lift with a current group", () => {
 
     expect(resortBand(frozen, live, "group:site", "recent")?.ids).toEqual([
       "z-current",
-      "a-sib",
       "b-sib",
+      "a-sib",
     ]);
-    // Parked on the last sibling, the reset goes to the top sibling — not to
-    // the current project, which heads the band.
-    expect(bandTopAfterResort(frozen, live, "b-sib", ["group:site"], modes)).toBe("a-sib");
+    // Parked on the sibling that drops to last, the reset goes to the new top
+    // sibling — not to the current project, which heads the band.
+    expect(bandTopAfterResort(frozen, live, "a-sib", ["group:site"], modes)).toBe("b-sib");
   });
 
   it("leaves a scratch with only unread completions in the Scratch section", () => {

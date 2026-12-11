@@ -4714,23 +4714,32 @@ describe("useProjectSwitcherPalette project groups and archive", () => {
       expect(selectedId(result)).toBe("b-sib");
     });
 
-    it("keeps the current group open even when its fold was saved", async () => {
-      seedGroups([group("site", 0)]);
-      usePreferencesStore.setState({ projectSwitcherCollapsedBands: { "group:site": true } });
+    it("unfolds the current group on open and leaves other folds alone", async () => {
+      seedGroups([group("site", 0), group("away", 1)]);
+      usePreferencesStore.setState({
+        projectSwitcherCollapsedBands: { "group:site": true, "group:away": true },
+      });
       projectStatsState.stats = {
         "sib-waiting": { activeAgentCount: 0, waitingAgentCount: 1, processCount: 0 },
       };
       const { result } = await openWith([
         base("current", { status: "active", groupId: "site", lastOpened: 900 }),
         base("sib-waiting", { groupId: "site", lastOpened: 800 }),
+        base("away-newest", { groupId: "away", lastOpened: 850 }),
         base("loose", { lastOpened: 100 }),
       ]);
-      const band = result.current.browseBands.find((b) => b.key === "group:site")!;
-      expect(band.collapsed).toBe(false);
+      await waitFor(() => {
+        expect(result.current.browseBands.find((b) => b.key === "group:site")?.collapsed).toBe(
+          false
+        );
+      });
+      expect(result.current.browseBands.find((b) => b.key === "group:away")?.collapsed).toBe(true);
       expect(result.current.results.map((r) => r.id)).toEqual(["current", "sib-waiting", "loose"]);
+      // The newest project sits in a folded band, so the pick is the newest visible one.
       expect(selectedId(result)).toBe("sib-waiting");
-      // The saved preference survives for when another group is current.
-      expect(usePreferencesStore.getState().projectSwitcherCollapsedBands["group:site"]).toBe(true);
+      const saved = usePreferencesStore.getState().projectSwitcherCollapsedBands;
+      expect(saved["group:site"]).toBe(false);
+      expect(saved["group:away"]).toBe(true);
     });
 
     it("moves both groups' members when the current project is refiled while open", async () => {
@@ -4749,7 +4758,10 @@ describe("useProjectSwitcherPalette project groups and archive", () => {
       expect(sectionOf(result, "new-pinned")).toBe("pinned");
 
       act(() => {
-        projectState.projects = [{ ...current, groupId: "new" }, ...rest];
+        projectState.projects = [
+          base("current", { status: "active", groupId: "new", lastOpened: 900 }),
+          ...rest,
+        ];
         rerender();
       });
       await waitFor(() => {
