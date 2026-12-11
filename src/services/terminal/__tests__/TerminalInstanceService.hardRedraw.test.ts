@@ -60,7 +60,7 @@ vi.mock("@xterm/addon-webgl", () => ({
 type RepaintScreen = (
   id: string,
   options: { signal?: AbortSignal; beforeWrite?: () => Promise<boolean> }
-) => Promise<boolean>;
+) => Promise<"painted" | "moved" | "declined">;
 
 type HardRedrawService = {
   instances: Map<string, ManagedTerminal>;
@@ -130,10 +130,10 @@ describe("TerminalInstanceService hardRedraw (#18452)", () => {
     service.resetRenderer = resetRenderer as unknown as HardRedrawService["resetRenderer"];
     // Resolves as the real repaint does: false when beforeWrite declines.
     repaint = vi.fn<RepaintScreen>(async (id, options) => {
-      if (options.beforeWrite && !(await options.beforeWrite())) return false;
+      if (options.beforeWrite && !(await options.beforeWrite())) return "declined";
       lockedAtReset.push(service.instances.get(id)?.isInputLocked);
       order.push("restore");
-      return true;
+      return "painted";
     });
     service.restoreController.repaintScreenKeepingHistory = repaint;
     resize.mockImplementation((id: string, cols: number, rows: number) => {
@@ -179,10 +179,35 @@ describe("TerminalInstanceService hardRedraw (#18452)", () => {
     expect(managed.historyRefillPending).toBe(true);
   });
 
+  it("reads again while output moves the stream past the read", async () => {
+    service.instances.set("t1", makeManaged());
+    const painted = repaint.getMockImplementation()!;
+    repaint.mockResolvedValueOnce("moved").mockResolvedValueOnce("moved");
+    repaint.mockImplementation(painted);
+
+    await service.hardRedraw("t1");
+
+    expect(repaint).toHaveBeenCalledTimes(3);
+    expect(order).toEqual(["renderer", "restore"]);
+  });
+
+  it("keeps the pane's screen when the stream never holds still", async () => {
+    const managed = makeManaged({ isAltBuffer: true });
+    service.instances.set("t1", managed);
+    repaint.mockResolvedValue("moved");
+
+    await service.hardRedraw("t1");
+
+    expect(repaint).toHaveBeenCalledTimes(3);
+    // The app is still asked for its frame.
+    expect(order).toEqual(["renderer", "pty 80x25", "pty 80x24"]);
+    expect(managed.isInputLocked).toBeFalsy();
+  });
+
   it("gives typing back when the host's screen can't be used", async () => {
     const managed = makeManaged();
     service.instances.set("t1", managed);
-    repaint.mockImplementation(async () => false);
+    repaint.mockImplementation(async () => "declined");
 
     await service.hardRedraw("t1");
 
@@ -210,7 +235,7 @@ describe("TerminalInstanceService hardRedraw (#18452)", () => {
 
   it("still asks the app for its frame when the host couldn't rebuild the pane", async () => {
     service.instances.set("t1", makeManaged({ isAltBuffer: true }));
-    repaint.mockResolvedValue(false);
+    repaint.mockResolvedValue("declined");
 
     await service.hardRedraw("t1");
 
@@ -261,7 +286,7 @@ describe("TerminalInstanceService hardRedraw (#18452)", () => {
       // An attach's restore took the pane over; the rebuild declined.
       const managed = service.instances.get(id);
       if (managed) managed.isSerializedRestoreInProgress = true;
-      return false;
+      return "declined";
     });
 
     await service.hardRedraw("t1");
@@ -324,15 +349,15 @@ describe("TerminalInstanceService hardRedraw (#18452)", () => {
 
   it("shares one run between Redraws pressed while it's under way", async () => {
     service.instances.set("t1", makeManaged());
-    let finish: (restored: boolean) => void = () => {};
-    repaint.mockImplementation(() => new Promise<boolean>((resolve) => (finish = resolve)));
+    let finish: (outcome: "painted") => void = () => {};
+    repaint.mockImplementation(() => new Promise((resolve) => (finish = resolve)));
 
     const first = service.hardRedraw("t1");
     const second = service.hardRedraw("t1");
     expect(second).toBe(first);
     // Let the run reach the host read before answering it.
     await vi.waitFor(() => expect(repaint).toHaveBeenCalledTimes(1));
-    finish(true);
+    finish("painted");
     await first;
     expect(resetRenderer).toHaveBeenCalledTimes(1);
 
@@ -340,14 +365,14 @@ describe("TerminalInstanceService hardRedraw (#18452)", () => {
     const third = service.hardRedraw("t1");
     expect(third).not.toBe(first);
     await vi.waitFor(() => expect(repaint).toHaveBeenCalledTimes(2));
-    finish(true);
+    finish("painted");
     await third;
   });
 
   it("gives a pane replaced under the same id a run of its own", async () => {
     service.instances.set("t1", makeManaged());
-    let finish: (restored: boolean) => void = () => {};
-    repaint.mockImplementation(() => new Promise<boolean>((resolve) => (finish = resolve)));
+    let finish: (outcome: "painted") => void = () => {};
+    repaint.mockImplementation(() => new Promise((resolve) => (finish = resolve)));
 
     const first = service.hardRedraw("t1");
     service.instances.set("t1", makeManaged());
@@ -355,7 +380,7 @@ describe("TerminalInstanceService hardRedraw (#18452)", () => {
 
     expect(second).not.toBe(first);
     await vi.waitFor(() => expect(repaint).toHaveBeenCalledTimes(2));
-    finish(true);
+    finish("painted");
     await second;
   });
 });

@@ -152,6 +152,7 @@ const SEARCH_BACKFILL_WAIT_MS = 3000;
 // pane keeps what the renderer repair already drew.
 const HARD_REDRAW_RESTORE_TIMEOUT_MS = 5000;
 const HARD_REDRAW_RESIZE_ECHO_TIMEOUT_MS = 1000;
+const HARD_REDRAW_READ_ATTEMPTS = 3;
 // How long the PTY stays a row taller: long enough for a busy app's event loop
 // to handle SIGWINCH and read the size, short enough to read as one redraw.
 const HARD_REDRAW_NUDGE_DWELL_MS = 150;
@@ -3699,14 +3700,24 @@ class TerminalInstanceService {
     try {
       return await this.historyRelease.refillBehindScreen(
         id,
-        (ready) =>
-          this.restoreController.repaintScreenKeepingHistory(id, {
-            signal: controller.signal,
-            beforeWrite: () => {
-              clearTimeout(deadline);
-              return ready();
-            },
-          }),
+        async (ready) => {
+          const beforeWrite = () => {
+            clearTimeout(deadline);
+            return ready();
+          };
+          // Output on its way moves the stream past the read; a quiet moment
+          // between chunks is usually one more read away.
+          for (let attempt = 0; attempt < HARD_REDRAW_READ_ATTEMPTS; attempt++) {
+            const outcome = await this.restoreController.repaintScreenKeepingHistory(id, {
+              signal: controller.signal,
+              beforeWrite,
+            });
+            if (outcome !== "moved") return outcome === "painted";
+            if (controller.signal.aborted || this.instances.get(id) === undefined) return false;
+          }
+          logDebug(`[TerminalInstanceService] ${id}: Redraw kept the screen; output kept moving`);
+          return false;
+        },
         true
       );
     } catch (error) {

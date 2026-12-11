@@ -2825,7 +2825,7 @@ describe("TerminalRestoreController replay fidelity (real xterm)", () => {
       expect(before).toContain("pane only 0");
 
       getSerializedState.mockResolvedValueOnce(await hostScreen(chunks));
-      await expect(pane.restorer.repaintScreenKeepingHistory("t1")).resolves.toBe(true);
+      await expect(pane.restorer.repaintScreenKeepingHistory("t1")).resolves.toBe("painted");
       await settle(terminal);
 
       expect(getSerializedState).toHaveBeenCalledWith("t1", { tailRows: 0, forView: true });
@@ -2844,7 +2844,7 @@ describe("TerminalRestoreController replay fidelity (real xterm)", () => {
       const before = history(terminal);
 
       getSerializedState.mockResolvedValueOnce(await hostScreen(chunks));
-      await expect(pane.restorer.repaintScreenKeepingHistory("t1")).resolves.toBe(true);
+      await expect(pane.restorer.repaintScreenKeepingHistory("t1")).resolves.toBe("painted");
       await settle(terminal);
 
       expect(history(terminal)).toEqual(before);
@@ -2893,12 +2893,44 @@ describe("TerminalRestoreController replay fidelity (real xterm)", () => {
 
       getSerializedState.mockResolvedValueOnce(alter(await hostScreen(chunks)));
       await expect(pane.restorer.repaintScreenKeepingHistory("t1", { beforeWrite })).resolves.toBe(
-        false
+        "declined"
       );
       await settle(terminal);
 
       expect(beforeWrite).not.toHaveBeenCalled();
       expect({ history: history(terminal), shown: shown(terminal) }).toEqual(before);
+    });
+
+    it("leaves the pane to the live stream when the read is ahead of its parser", async () => {
+      const chunks = [HISTORY, "a$ ", "scrolls\r\n".repeat(8)];
+      const { terminal, pane } = await garbledPane(chunks.slice(0, 2), "\x1b[1;1HGARBLED");
+      // The host had parsed output still on its way to the pane, whose
+      // scrolled-off rows a screen read can't carry.
+      const snapshot = await hostScreen(chunks);
+      getSerializedState.mockImplementationOnce(async () => {
+        pane.deliver(chunks[2]!);
+        return snapshot;
+      });
+
+      await expect(pane.restorer.repaintScreenKeepingHistory("t1")).resolves.toBe("moved");
+      await settle(terminal);
+
+      // The held output was written live, onto the pane as it was.
+      const rows = [...history(terminal), ...shown(terminal).lines];
+      expect(rows.join("\n")).toContain("GARBLED");
+      expect(rows.filter((line) => line.endsWith("scrolls"))).toHaveLength(8);
+    });
+
+    it("never takes the pane back to a screen older than its parser", async () => {
+      const chunks = [HISTORY, "a$ ", "newer"];
+      const { terminal, pane } = await garbledPane(chunks, "");
+      const before = shown(terminal);
+
+      getSerializedState.mockResolvedValueOnce(await hostScreen(chunks.slice(0, 2)));
+      await expect(pane.restorer.repaintScreenKeepingHistory("t1")).resolves.toBe("moved");
+      await settle(terminal);
+
+      expect(shown(terminal)).toEqual(before);
     });
 
     it("writes nothing when the caller declines", async () => {
@@ -2909,7 +2941,7 @@ describe("TerminalRestoreController replay fidelity (real xterm)", () => {
       getSerializedState.mockResolvedValueOnce(await hostScreen(chunks));
       await expect(
         pane.restorer.repaintScreenKeepingHistory("t1", { beforeWrite: async () => false })
-      ).resolves.toBe(false);
+      ).resolves.toBe("declined");
       await settle(terminal);
 
       expect(shown(terminal)).toEqual(before);

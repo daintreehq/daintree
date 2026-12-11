@@ -153,6 +153,7 @@ type ScreenRead = "full" | "screen" | "screen-keeping-history";
 type FetchedRestore =
   | { kind: "restored"; partial: boolean }
   | { kind: "unfenced" }
+  | { kind: "moved" }
   | { kind: "failed" };
 
 function untilAborted<T>(work: Promise<T>, signal: AbortSignal): Promise<T | typeof ABORTED> {
@@ -774,18 +775,20 @@ export class TerminalRestoreController {
    * rows its parser kept differently) can be lost; only the screen, where a
    * garbled pane shows its damage, is taken from the host.
    *
-   * Declined before anything is written for a snapshot without a fence, or
-   * one captured at another grid, whose rows wouldn't land where the host
-   * drew them. `beforeWrite` runs once the snapshot is in hand and can still
-   * decline. Resolves once the screen has parsed and the output held meanwhile
-   * has been handed back to xterm.
+   * Declined before anything is written for a snapshot without a fence, one
+   * captured at another grid, whose rows wouldn't land where the host drew
+   * them, or one read at another point in the stream than the pane's parser
+   * stands ("moved": output was on its way, and a read may catch up).
+   * `beforeWrite` runs once the snapshot is in hand and can still decline.
+   * "painted" resolves once the screen has parsed and the output held
+   * meanwhile has been handed back to xterm.
    */
   async repaintScreenKeepingHistory(
     id: string,
     options: { signal?: AbortSignal; beforeWrite?: () => Promise<boolean> } = {}
-  ): Promise<boolean> {
+  ): Promise<"painted" | "moved" | "declined"> {
     const managed = this.deps.getInstance(id);
-    if (!managed) return false;
+    if (!managed) return "declined";
     const result = await this.fetchAndRestoreRead(
       id,
       {
@@ -795,9 +798,10 @@ export class TerminalRestoreController {
       },
       "screen-keeping-history"
     );
-    if (result.kind !== "restored") return false;
+    if (result.kind === "moved") return "moved";
+    if (result.kind !== "restored") return "declined";
     if (this.deps.getInstance(id) === managed) await this.parsed(managed);
-    return true;
+    return "painted";
   }
 
   /**
@@ -959,13 +963,17 @@ export class TerminalRestoreController {
         abandon();
         return { kind: "unfenced" };
       }
-      if (
-        read === "screen-keeping-history" &&
-        (!snapshot ||
-          snapshot.cols !== managed.terminal.cols ||
-          snapshot.rows !== managed.terminal.rows)
-      ) {
-        return abandon();
+      if (read === "screen-keeping-history" && snapshot) {
+        if (snapshot.cols !== managed.terminal.cols || snapshot.rows !== managed.terminal.rows) {
+          return abandon();
+        }
+        // The screen must stand exactly where the pane's parser does. Ahead,
+        // the rows its output scrolled off the host's screen would never reach
+        // the pane's history; behind, the pane would go back to an older screen.
+        if (snapshot.continuation?.streamOffset !== managed.streamParsedThrough) {
+          abandon();
+          return { kind: "moved" };
+        }
       }
       if (options.beforeReset) {
         if (!snapshot || !(await options.beforeReset())) return abandon();
