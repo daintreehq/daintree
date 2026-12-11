@@ -12,9 +12,11 @@ import { LOCAL_HOST_ID, type HostId } from "../../../shared/types/remoteHosts.js
 import type {
   AgentUsageReading,
   AgentUsageReadout,
+  AgentUsageSidebarClears,
   AgentUsageSnapshot,
 } from "../../../shared/types/ipc/agentUsage.js";
 import { getAgentUsageWatch, type AgentUsageWatch } from "./AgentUsageWatch.js";
+import { readAgentUsageSidebarClears, writeAgentUsageSidebarClears } from "./AgentUsageTracking.js";
 import { webContents } from "electron";
 import { CHANNELS } from "../../ipc/channels.js";
 
@@ -23,6 +25,10 @@ export interface RemoteAgentUsage {
   hostName: string;
   /** In this machine's clock. */
   readings: AgentUsageReading[];
+  /** What was added to the host's clock to put its readings on this one's; 0 when absent. */
+  clockOffset?: number;
+  /** When the host took the sample these readings came in, on the host's own clock. */
+  sampledAt?: number;
 }
 
 /** What the linked hosts last reported. Installed by the remote runtime where it runs. */
@@ -36,6 +42,21 @@ export interface AgentUsageReadoutsDeps {
   watch(): AgentUsageWatch;
   /** To the views following now: never a broadcast, which a host forwards to its Shells' views. */
   publish(snapshot: AgentUsageSnapshot, followers: ReadonlySet<number>): void;
+  /** This device's sidebar clears (#18425), read once; kept in memory only when absent. */
+  readClears?(): AgentUsageSidebarClears;
+  writeClears?(clears: AgentUsageSidebarClears): void;
+  now?(): number;
+}
+
+/** A reading its machine observed after any clear of its agent there, judged on that machine's clock. */
+function shownAfterClear(
+  clears: AgentUsageSidebarClears,
+  hostId: HostId,
+  reading: AgentUsageReading,
+  clockOffset: number
+): boolean {
+  const through = clears[hostId]?.[reading.agentId];
+  return through === undefined || reading.observedAt - clockOffset > through;
 }
 
 export class AgentUsageReadouts {
@@ -43,8 +64,9 @@ export class AgentUsageReadouts {
   private remote: RemoteAgentUsageSource | null = null;
   private stopFollowing: (() => void) | null = null;
   private offRemote: (() => void) | null = null;
-  private snapshot: AgentUsageSnapshot = { readouts: [], revision: 0 };
-  private key = "[]";
+  private snapshot: AgentUsageSnapshot = { readouts: [], sidebarReadouts: [], revision: 0 };
+  private key = JSON.stringify([[], []]);
+  private clears: AgentUsageSidebarClears | null = null;
 
   constructor(private readonly deps: AgentUsageReadoutsDeps) {}
 
@@ -79,6 +101,62 @@ export class AgentUsageReadouts {
     };
   }
 
+  /**
+   * Stops the sidebar showing what an agent on a machine was seen to use up
+   * to now (#18425), in every view and after a restart; a reading observed
+   * later shows as usual. A host's clear runs through the last sample this
+   * machine had from it, on the host's own clock, so a reading it held then
+   * never steps in. Nothing of a host this machine isn't hearing from can
+   * be shown here, so there is nothing to clear.
+   */
+  clearSidebarReading(hostId: HostId, agentId: AgentUsageReading["agentId"]): void {
+    const clears = this.readClears();
+    let through = clears[hostId]?.[agentId] ?? -Infinity;
+    if (hostId === LOCAL_HOST_ID) {
+      through = Math.max(
+        through,
+        this.deps.now?.() ?? Date.now(),
+        ...this.deps
+          .watch()
+          .latest()
+          .filter((reading) => reading.agentId === agentId)
+          .map((reading) => reading.observedAt)
+      );
+    } else {
+      const host = this.remote?.list().find((entry) => entry.hostId === hostId);
+      if (!host) return;
+      const offset = host.clockOffset ?? 0;
+      through = Math.max(
+        through,
+        host.sampledAt ?? -Infinity,
+        ...host.readings
+          .filter((reading) => reading.agentId === agentId)
+          .map((reading) => reading.observedAt - offset)
+      );
+    }
+    if (!Number.isFinite(through)) return;
+    this.writeClearsFor({ ...clears, [hostId]: { ...clears[hostId], [agentId]: through } });
+  }
+
+  /** A host removed or re-pointed takes its clears with it: another machine's clock means nothing to them. */
+  forgetHostClears(hostId: HostId): void {
+    const clears = this.readClears();
+    if (!(hostId in clears)) return;
+    const { [hostId]: _forgotten, ...rest } = clears;
+    this.writeClearsFor(rest);
+  }
+
+  private readClears(): AgentUsageSidebarClears {
+    this.clears ??= this.deps.readClears?.() ?? {};
+    return this.clears;
+  }
+
+  private writeClearsFor(clears: AgentUsageSidebarClears): void {
+    this.clears = clears;
+    this.deps.writeClears?.(clears);
+    this.recompute();
+  }
+
   dispose(): void {
     this.followers.clear();
     this.stop();
@@ -105,19 +183,25 @@ export class AgentUsageReadouts {
 
   private recompute(): void {
     if (this.stopFollowing === null) return;
-    const readouts: AgentUsageReadout[] = [
-      ...this.deps
-        .watch()
-        .latest()
-        .map((reading) => ({ hostId: LOCAL_HOST_ID, hostName: null, reading })),
-      ...(this.remote?.list() ?? []).flatMap(({ hostId, hostName, readings }) =>
-        readings.map((reading) => ({ hostId, hostName, reading }))
-      ),
-    ];
-    const key = JSON.stringify(readouts);
+    const clears = this.readClears();
+    const readouts: AgentUsageReadout[] = [];
+    const sidebarReadouts: AgentUsageReadout[] = [];
+    const take = (readout: AgentUsageReadout, clockOffset: number) => {
+      readouts.push(readout);
+      if (shownAfterClear(clears, readout.hostId, readout.reading, clockOffset)) {
+        sidebarReadouts.push(readout);
+      }
+    };
+    for (const reading of this.deps.watch().latest()) {
+      take({ hostId: LOCAL_HOST_ID, hostName: null, reading }, 0);
+    }
+    for (const { hostId, hostName, readings, clockOffset } of this.remote?.list() ?? []) {
+      for (const reading of readings) take({ hostId, hostName, reading }, clockOffset ?? 0);
+    }
+    const key = JSON.stringify([readouts, sidebarReadouts]);
     if (key === this.key) return;
     this.key = key;
-    this.snapshot = { readouts, revision: this.snapshot.revision + 1 };
+    this.snapshot = { readouts, sidebarReadouts, revision: this.snapshot.revision + 1 };
     this.deps.publish(this.snapshot, this.followers);
   }
 }
@@ -128,6 +212,8 @@ let shared: AgentUsageReadouts | null = null;
 export function getAgentUsageReadouts(): AgentUsageReadouts {
   shared ??= new AgentUsageReadouts({
     watch: getAgentUsageWatch,
+    readClears: readAgentUsageSidebarClears,
+    writeClears: writeAgentUsageSidebarClears,
     publish: (snapshot, followers) => {
       for (const id of followers) {
         const view = webContents.fromId(id);

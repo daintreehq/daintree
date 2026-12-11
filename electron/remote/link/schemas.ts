@@ -13,6 +13,7 @@ import {
 import {
   MAX_AGENT_USAGE_ACCOUNT_NAMES,
   MAX_AGENT_USAGE_ACCOUNT_NAME_CHARS,
+  MAX_AGENT_USAGE_SHORTLIST,
   type AgentUsageReading,
 } from "../../../shared/types/ipc/agentUsage.js";
 import { BULK_CHUNK_BYTES, Lane, type LinkFrame } from "./frames.js";
@@ -251,7 +252,7 @@ function figureMatchesStatement(reading: AgentUsageReading): boolean {
 // out rather than failing this Shell's whole summary.
 const AgentUsageSchema = z
   .array(z.unknown())
-  .max(16)
+  .max(MAX_AGENT_USAGE_SHORTLIST)
   .transform((items) =>
     items.flatMap((item): AgentUsageReading[] => {
       const parsed = AgentUsageReadingSchema.safeParse(item);

@@ -146,6 +146,10 @@ export interface GeneratedIpcInvokeMap {
     args: [agentId: string, pinned: boolean];
     result: import("./agentToolbarPins.js").AgentToolbarPinsSnapshot;
   };
+  "agent-usage:clear-sidebar-reading": {
+    args: [payload: import("./agentUsage.js").ClearAgentUsageSidebarReadingPayload];
+    result: void;
+  };
   "agent-usage:get-tracking": {
     args: [];
     result: import("./agentUsage.js").AgentUsageTrackingSnapshot;

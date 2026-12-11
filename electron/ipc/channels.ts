@@ -1534,6 +1534,7 @@ export const CHANNELS = {
   AGENT_USAGE_GET_TRACKING: "agent-usage:get-tracking",
   AGENT_USAGE_SET_TRACKING: "agent-usage:set-tracking",
   AGENT_USAGE_TRACKING_CHANGED: "agent-usage:tracking-changed",
+  AGENT_USAGE_CLEAR_SIDEBAR_READING: "agent-usage:clear-sidebar-reading",
 
   // The person's own prompt templates, from a folder on this machine (#16398)
   USER_PROMPT_TEMPLATES_LIST: "user-prompt-templates:list",

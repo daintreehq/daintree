@@ -1,9 +1,13 @@
-// eager-import-allow: reads this machine's switch via store.get synchronously, so a follow and the check that admits it share one turn
+// eager-import-allow: reads this machine's switch and sidebar clears via store.get synchronously, so a follow and the check that admits it, and a clear and the snapshot it changes, share one turn
 import { store } from "../../store.js";
 import { CHANNELS } from "../../ipc/channels.js";
 import { broadcastToRenderer } from "../../ipc/utils.js";
 import { peekAgentUsageWatch } from "./AgentUsageWatch.js";
-import type { AgentUsageTrackingSnapshot } from "../../../shared/types/ipc/agentUsage.js";
+import type {
+  AgentUsageReading,
+  AgentUsageSidebarClears,
+  AgentUsageTrackingSnapshot,
+} from "../../../shared/types/ipc/agentUsage.js";
 import { createLogger } from "../../utils/logger.js";
 
 const logger = createLogger("main:agentUsage");
@@ -50,6 +54,34 @@ export function setAgentUsageTracking(enabled: boolean): AgentUsageTrackingSnaps
   }
   broadcastToRenderer(CHANNELS.AGENT_USAGE_TRACKING_CHANGED, snapshot);
   return snapshot;
+}
+
+const USAGE_AGENT_IDS: ReadonlySet<string> = new Set<AgentUsageReading["agentId"]>([
+  "codex",
+  "claude",
+  "antigravity",
+]);
+
+/** The sidebar's clears on this device (#18425), less anything malformed. */
+export function readAgentUsageSidebarClears(): AgentUsageSidebarClears {
+  const stored: unknown = store.get("agentUsageSidebarClears");
+  const out: AgentUsageSidebarClears = {};
+  if (!stored || typeof stored !== "object" || Array.isArray(stored)) return out;
+  for (const [hostId, agents] of Object.entries(stored)) {
+    if (!agents || typeof agents !== "object" || Array.isArray(agents)) continue;
+    const kept: Partial<Record<AgentUsageReading["agentId"], number>> = {};
+    for (const [agentId, through] of Object.entries(agents)) {
+      if (!USAGE_AGENT_IDS.has(agentId)) continue;
+      if (typeof through !== "number" || !Number.isFinite(through)) continue;
+      kept[agentId as AgentUsageReading["agentId"]] = through;
+    }
+    if (Object.keys(kept).length > 0) out[hostId] = kept;
+  }
+  return out;
+}
+
+export function writeAgentUsageSidebarClears(clears: AgentUsageSidebarClears): void {
+  store.set("agentUsageSidebarClears", clears as Record<string, Record<string, number>>);
 }
 
 export function _resetAgentUsageTrackingForTests(): void {

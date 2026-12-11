@@ -86,6 +86,8 @@ function showHost(id: string) {
 let pushed: ((snapshot: AgentUsageSnapshot) => void) | null = null;
 const setFollowing =
   vi.fn<(payload: { following: boolean }) => Promise<AgentUsageSnapshot | null>>();
+const clearSidebarReading =
+  vi.fn<(payload: { hostId: string; agentId: string }) => Promise<void>>();
 
 function installBridge(seed: AgentUsageReadout[] | (() => Promise<AgentUsageSnapshot>)) {
   setFollowing.mockImplementation(async ({ following }) => {
@@ -98,6 +100,7 @@ function installBridge(seed: AgentUsageReadout[] | (() => Promise<AgentUsageSnap
     value: {
       agentUsage: {
         setFollowing,
+        clearSidebarReading,
         onChanged: (callback: (snapshot: AgentUsageSnapshot) => void) => {
           pushed = callback;
           return () => (pushed = null);
@@ -144,6 +147,8 @@ describe("SidebarAgentUsage", () => {
   beforeEach(() => {
     dispatch.mockReset();
     setFollowing.mockReset();
+    clearSidebarReading.mockReset();
+    clearSidebarReading.mockResolvedValue(undefined);
     view.observable = true;
     view.listeners.clear();
     setAgentUsageExpanded(true);
@@ -682,6 +687,198 @@ describe("SidebarAgentUsage", () => {
         });
         expect(header(container).getAttribute("aria-expanded")).toBe("true");
       });
+    });
+  });
+
+  describe("row menu (#18425)", () => {
+    async function flush() {
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      });
+    }
+
+    function menuItems(): string[] {
+      return screen.queryAllByRole("menuitem").map((item) => item.textContent ?? "");
+    }
+
+    async function pick(name: string) {
+      await act(async () => {
+        fireEvent.click(screen.getByRole("menuitem", { name }));
+      });
+      await flush();
+    }
+
+    async function push(snapshot: AgentUsageSnapshot) {
+      await act(async () => pushed?.(snapshot));
+    }
+
+    it("opens on right-click, with the quota a click opens and a clear", async () => {
+      installBridge([codex(30)]);
+      const { container } = await renderUsage();
+      await act(async () => {
+        fireEvent.contextMenu(rows(container)[0]!, { clientX: 10, clientY: 10 });
+      });
+      await flush();
+      expect(menuItems()).toEqual(["Open account quota", "Clear reading"]);
+      await pick("Open account quota");
+      expect(dispatch.mock.calls.map(([, args]) => args)).toEqual([
+        { tab: "agents", subtab: "codex", sectionId: "agents-account-quota" },
+      ]);
+      expect(clearSidebarReading).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ["Shift+F10", { key: "F10", shiftKey: true }],
+      ["the Menu key", { key: "ContextMenu" }],
+    ])("opens from %s on a focused row, which keeps the global handler off it", async (_, key) => {
+      installBridge([codex(30)]);
+      const { container } = await renderUsage();
+      const row = rows(container)[0]!;
+      expect(row.hasAttribute("data-row-menu")).toBe(true);
+      act(() => row.focus());
+      let unhandled = true;
+      await act(async () => {
+        unhandled = fireEvent.keyDown(row, key);
+      });
+      await flush();
+      // Handled, so the browser's own contextmenu for the key can't open it a second time.
+      expect(unhandled).toBe(false);
+      expect(menuItems()).toEqual(["Open account quota", "Clear reading"]);
+    });
+
+    it("leaves other keys on a row alone", async () => {
+      installBridge([codex(30)]);
+      const { container } = await renderUsage();
+      const row = rows(container)[0]!;
+      act(() => row.focus());
+      await act(async () => {
+        fireEvent.keyDown(row, { key: "F10" });
+      });
+      await flush();
+      expect(screen.queryByRole("menu")).toBeNull();
+    });
+
+    it("clears the row's agent on its machine, and the row and folded warning go with it", async () => {
+      const healthy = codex(30);
+      const reached = claude({ statement: "reached" });
+      installBridge([healthy, reached]);
+      const { container } = await renderUsage();
+      fireEvent.click(header(container));
+      expect(header(container).hasAttribute("data-attention")).toBe(true);
+      fireEvent.click(header(container));
+      const claudeRow = rows(container)[1]!;
+      act(() => claudeRow.focus());
+      await act(async () => {
+        fireEvent.keyDown(claudeRow, { key: "ContextMenu" });
+      });
+      await flush();
+      await act(async () => {
+        fireEvent.keyDown(screen.getByRole("menuitem", { name: "Clear reading" }), {
+          key: "Enter",
+        });
+      });
+      await flush();
+      expect(clearSidebarReading).toHaveBeenCalledWith({ hostId: "local", agentId: "claude" });
+
+      // Main's answer: the sidebar's list loses it, Settings' keeps it.
+      await push({ readouts: [healthy, reached], sidebarReadouts: [healthy], revision: 2 });
+      expect(
+        rows(container).map((row) => row.getAttribute("data-sidebar-agent-usage-row"))
+      ).toEqual(["codex"]);
+      // The cleared row had focus: the header keeps the keyboard in the section.
+      expect(document.activeElement).toBe(header(container));
+      fireEvent.click(header(container));
+      expect(header(container).hasAttribute("data-attention")).toBe(false);
+    });
+
+    it("hands focus past the section when the last row goes as its menu closes", async () => {
+      const reached = claude({ statement: "reached" });
+      installBridge([reached]);
+      const { container } = render(
+        <TooltipProvider>
+          <SidebarAgentUsage />
+          <button type="button" data-next="">
+            Next
+          </button>
+        </TooltipProvider>
+      );
+      await act(async () => {});
+      const row = rows(container)[0]!;
+      act(() => row.focus());
+      await act(async () => {
+        fireEvent.keyDown(row, { key: "ContextMenu" });
+      });
+      await flush();
+      const item = screen.getByRole("menuitem", { name: "Clear reading" });
+      act(() => item.focus());
+      // Main answers before the menu has handed focus back: the row and its menu go together.
+      await act(async () => {
+        fireEvent.keyDown(item, { key: "Enter" });
+        pushed?.({ readouts: [reached], sidebarReadouts: [], revision: 2 });
+      });
+      await flush();
+      expect(container.querySelector("[data-sidebar-agent-usage]")).toBeNull();
+      expect(document.activeElement).toBe(container.querySelector("[data-next]"));
+    });
+
+    it("keeps the keyboard in the section when a row goes under its open menu", async () => {
+      const healthy = codex(30);
+      const reached = claude({ statement: "reached" });
+      installBridge([healthy, reached]);
+      const { container } = await renderUsage();
+      const claudeRow = rows(container)[1]!;
+      act(() => claudeRow.focus());
+      await act(async () => {
+        fireEvent.keyDown(claudeRow, { key: "ContextMenu" });
+      });
+      await flush();
+      act(() => screen.getByRole("menuitem", { name: "Clear reading" }).focus());
+      // Cleared from another window, say: nothing was picked here.
+      await push({ readouts: [healthy, reached], sidebarReadouts: [healthy], revision: 2 });
+      await flush();
+      expect(screen.queryByRole("menu")).toBeNull();
+      expect(document.activeElement).toBe(header(container));
+    });
+
+    it("marks its row while the menu is open, whatever the row's tooltip says", async () => {
+      installBridge([codex(30)]);
+      const { container } = await renderUsage();
+      const row = rows(container)[0]!;
+      await act(async () => {
+        fireEvent.contextMenu(row, { clientX: 10, clientY: 10 });
+      });
+      await flush();
+      expect(row.hasAttribute("data-menu-open")).toBe(true);
+      await act(async () => {
+        fireEvent.keyDown(screen.getByRole("menu"), { key: "Escape" });
+      });
+      await flush();
+      expect(row.hasAttribute("data-menu-open")).toBe(false);
+    });
+
+    it("never lets an older reading take the cleared row, and shows a newer one", async () => {
+      const reached = claude({ statement: "reached" });
+      installBridge([reached]);
+      const { container } = await renderUsage();
+      const older = claude({ statement: "used", usedPercent: 92, observedAt: NOW - 30 * 60_000 });
+      await push({ readouts: [reached, older], sidebarReadouts: [], revision: 2 });
+      // With no rows left the section goes, warning and all.
+      expect(container.querySelector("[data-sidebar-agent-usage]")).toBeNull();
+      const newer = claude({ statement: "used", usedPercent: 40, observedAt: NOW });
+      await push({ readouts: [reached, older, newer], sidebarReadouts: [newer], revision: 3 });
+      expect(rows(container).map((row) => row.textContent)).toEqual(["40%"]);
+    });
+
+    it("clears a host window's row on that host", async () => {
+      showHost("studio-03");
+      installBridge([codex(30), codex(95, STUDIO)]);
+      const { container } = await renderUsage();
+      await act(async () => {
+        fireEvent.contextMenu(rows(container)[0]!, { clientX: 10, clientY: 10 });
+      });
+      await flush();
+      await pick("Clear reading");
+      expect(clearSidebarReading).toHaveBeenCalledWith({ hostId: "studio-03", agentId: "codex" });
     });
   });
 });
