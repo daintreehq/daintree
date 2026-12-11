@@ -318,9 +318,9 @@ describe("CanopyWindowRoot", () => {
     const row = view.getByTestId("row-run-pi");
     // The agent is known, its SVG not yet: the neutral glyph holds its place.
     expect(row.querySelector("[data-plugin-icon]")).toBeNull();
-    expect(row.querySelector("[data-terminal-icon-id]")?.getAttribute("data-terminal-icon-id")).toBe(
-      key
-    );
+    expect(
+      row.querySelector("[data-terminal-icon-id]")?.getAttribute("data-terminal-icon-id")
+    ).toBe(key);
 
     act(() =>
       pushIcons({ icons: [{ key, pluginId: "digitalfrontier.pi", pluginName: "Pi", svg }] })
