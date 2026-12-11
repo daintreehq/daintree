@@ -28,6 +28,9 @@ import {
   labelDeletedWorktreeTimer,
 } from "./DeletedWorktreeTimer";
 import { pluralize } from "@/lib/pluralize";
+import { useWorktreeStoreOptional } from "@/hooks/useWorktreeStore";
+import { pickFallbackWorktreeId } from "@/lib/pickFallbackWorktree";
+import { launchRedirectNotice } from "@/lib/worktreeLaunchRedirect";
 import { Badge } from "@/components/ui/badge";
 import { TruncatedTooltip } from "@/components/ui/TruncatedTooltip";
 
@@ -69,6 +72,13 @@ export function DeletedWorktreeCard({
   const requestDestructiveAction = useTerminalPendingDestructiveActionStore((s) => s.request);
   const dismissDeletedWorktree = useWorktreeSelectionStore((s) => s.dismissDeletedWorktree);
   const isActive = useWorktreeSelectionStore((s) => s.activeWorktreeId === worktree.id);
+  // Said before anything is launched, while the row is selected: a launch
+  // from here opens in a live worktree and takes the user there (#18436).
+  const redirectNotice = useWorktreeStoreOptional(
+    (s) =>
+      isActive ? launchRedirectNotice(s.worktrees, pickFallbackWorktreeId(s.worktrees)) : null,
+    null
+  );
   const selectWorktree = useWorktreeSelectionStore((s) => s.selectWorktree);
   const trackTerminalFocus = useWorktreeSelectionStore((s) => s.trackTerminalFocus);
   // Open by default, and local rather than the live card's persisted
@@ -272,6 +282,14 @@ export function DeletedWorktreeCard({
             </Tooltip>
           )}
         </div>
+        {redirectNotice !== null && (
+          <p
+            className="mt-1 text-2xs text-text-secondary"
+            data-testid="deleted-worktree-redirect-notice"
+          >
+            {redirectNotice}
+          </p>
+        )}
         <LiveWorktreeTerminalSection
           worktreeId={worktree.id}
           worktreeLabel={worktree.title}

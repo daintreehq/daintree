@@ -57,16 +57,7 @@ export type ActionScope = "renderer";
 export type PaletteBehavior =
   | { mode: "hidden" }
   | { mode: "redirect"; to: ActionId }
-  | {
-      mode: "requireContext";
-      isReady: (ctx: ActionContext) => boolean;
-      reason: string;
-      /**
-       * A more specific reason for this context, read only when `isReady` says
-       * no. `undefined` falls back to `reason`.
-       */
-      reasonFor?: (ctx: ActionContext) => string | undefined;
-    };
+  | { mode: "requireContext"; isReady: (ctx: ActionContext) => boolean; reason: string };
 
 /**
  * Explicit MCP tool annotation overrides. The spec defaults to a conservative

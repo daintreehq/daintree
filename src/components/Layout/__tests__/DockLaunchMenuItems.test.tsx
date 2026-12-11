@@ -86,11 +86,6 @@ vi.mock("@/components/PanelPalette/PanelKindIcon", () => ({
   PanelKindIcon: ({ iconId }: { iconId: string }) => <span data-icon={iconId} />,
 }));
 
-const fileBrowserReason = vi.hoisted(() => ({ current: undefined as string | undefined }));
-vi.mock("@/hooks/useFileBrowserTargetReason", () => ({
-  useFileBrowserTargetReason: () => fileBrowserReason.current,
-}));
-
 import { DockLaunchMenuItems, type DockLaunchAgent } from "../DockLaunchMenuItems";
 import type { LauncherArrangement } from "@shared/config/launcherArrangement";
 import {
@@ -106,21 +101,13 @@ const MENU_COMPONENTS = {
     onSelect,
     title,
     className,
-    disabled,
   }: {
     children: ReactNode;
     onSelect?: () => void;
     title?: string;
     className?: string;
-    disabled?: boolean;
   }) => (
-    <button
-      type="button"
-      onClick={() => onSelect?.()}
-      title={title}
-      className={className}
-      disabled={disabled}
-    >
+    <button type="button" onClick={() => onSelect?.()} title={title} className={className}>
       {children}
     </button>
   ),
@@ -149,7 +136,6 @@ function renderItems(props: Partial<Parameters<typeof DockLaunchMenuItems>[0]> =
 }
 
 beforeEach(() => {
-  fileBrowserReason.current = undefined;
   mockRecipes = [];
   mockMruEntries = [];
   actionDispatchMock.mockReset();
@@ -158,21 +144,6 @@ beforeEach(() => {
 });
 
 describe("DockLaunchMenuItems", () => {
-  it("disables the file browser row with its reason on a deleted worktree (#18436)", () => {
-    fileBrowserReason.current = "Worktree deleted";
-    const { getAllByRole } = renderItems();
-    const fileBrowserRows = getAllByRole("button").filter((el) =>
-      el.querySelector('[data-icon="folder-tree"]')
-    );
-    expect(fileBrowserRows.length).toBeGreaterThan(0);
-    for (const row of fileBrowserRows) {
-      expect((row as HTMLButtonElement).disabled).toBe(true);
-      expect(row.textContent).toContain("Worktree deleted");
-    }
-    const otherRows = getAllByRole("button").filter((el) => !fileBrowserRows.includes(el));
-    expect(otherRows.some((row) => (row as HTMLButtonElement).disabled)).toBe(false);
-  });
-
   it("renders the banded list for a dock surface", () => {
     mockRecipes = [{ id: "r-1", name: "My recipe" }];
     const { getAllByTestId } = renderItems();

@@ -49,21 +49,10 @@ export interface PanelKindOption {
    * removed" badge and excluded from keyboard navigation / launch (#10851).
    */
   isStale?: boolean;
-  /**
-   * Why a tool row can't open right now (Browse files on a deleted worktree,
-   * #18436). Rendered like a stale row: the reason as its badge, skipped by
-   * navigation, never launched.
-   */
-  unavailableReason?: string;
   /** Live worktree display name for a resume entry, when it still resolves. */
   worktreeName?: string;
   /** Branch a resume entry was captured on (live value preferred over recorded). */
   branchName?: string;
-}
-
-/** A row the palette shows but never launches: a stale resume entry or an unavailable tool. */
-export function isInertPanelOption(option: PanelKindOption): boolean {
-  return option.isStale === true || option.unavailableReason !== undefined;
 }
 
 export type UsePanelPaletteReturn = UseSearchablePaletteReturn<PanelKindOption> & {
@@ -73,7 +62,6 @@ export type UsePanelPaletteReturn = UseSearchablePaletteReturn<PanelKindOption> 
 
 import { BUILT_IN_AGENT_IDS, isBuiltInAgentId } from "@shared/config/agentIds";
 import { isAgentInstalled } from "../../shared/utils/agentAvailability";
-import { useFileBrowserTargetReason } from "@/hooks/useFileBrowserTargetReason";
 
 const STALE_THRESHOLD_MS = 5 * 60 * 1000;
 
@@ -132,7 +120,6 @@ export function usePanelPalette(): UsePanelPaletteReturn {
   // A project that hides the dev preview leaves it out of this list too
   // (#14069); the action palette and its keybinding still open it.
   const devPreviewHidden = useDevPreviewHidden();
-  const fileBrowserTargetReason = useFileBrowserTargetReason();
 
   useEffect(() => {
     return keybindingService.subscribe(() => setKeybindingVersion((v) => v + 1));
@@ -153,9 +140,6 @@ export function usePanelPalette(): UsePanelPaletteReturn {
         searchAliases: config.searchAliases,
         category: "tool" as const,
         origin: getPanelKindOrigin(config),
-        ...(config.id === "file-browser" && fileBrowserTargetReason !== undefined
-          ? { unavailableReason: fileBrowserTargetReason }
-          : {}),
       }));
 
     const isAgentHidden = (agentId: string): boolean => {
@@ -256,7 +240,6 @@ export function usePanelPalette(): UsePanelPaletteReturn {
     isAvailabilityInitialized,
     pluginAgentRegistry,
     devPreviewHidden,
-    fileBrowserTargetReason,
   ]);
 
   const { results, selectedIndex, close, isOpen, matchesById, ...paletteRest } =
@@ -268,7 +251,7 @@ export function usePanelPalette(): UsePanelPaletteReturn {
       // surface many closed sessions across worktrees without one crowding out
       // agents/tools; rendered DOM stays capped via the palette overflow notice.
       maxResults: 60,
-      canNavigate: (item) => !isInertPanelOption(item),
+      canNavigate: (item) => !item.isStale,
       paletteId: "panel",
       // Opened from the action registry through the store, not through `open()`.
       resetOnStoreOpen: true,
@@ -295,10 +278,9 @@ export function usePanelPalette(): UsePanelPaletteReturn {
 
   const handleSelect = useCallback(
     (option: PanelKindOption): PanelKindOption | null => {
-      // Stale resume entries (removed worktree) and unavailable tools can't be
-      // launched — swallow the click rather than routing to the setup wizard
-      // or attempting a launch that can only be refused.
-      if (isInertPanelOption(option)) return null;
+      // Stale resume entries (removed worktree) can't be launched — swallow the
+      // click rather than routing to the setup wizard or attempting a resume.
+      if (option.isStale) return null;
       if (option.id === MORE_AGENTS_PANEL_ID || option.installed === false) {
         closeOnPick();
         window.dispatchEvent(
@@ -318,7 +300,7 @@ export function usePanelPalette(): UsePanelPaletteReturn {
     if (results.length === 0 || selectedIndex < 0) return null;
     const selected = results[selectedIndex];
     if (!selected) return null;
-    if (isInertPanelOption(selected)) return null;
+    if (selected.isStale) return null;
 
     if (selected.id === MORE_AGENTS_PANEL_ID || selected.installed === false) {
       closeOnPick();

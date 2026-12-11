@@ -1,56 +1,80 @@
 import { describe, expect, it } from "vitest";
-import {
-  FILE_BROWSER_WORKTREE_DELETED_REASON,
-  FILE_BROWSER_WORKTREES_LOADING_REASON,
-  fileBrowserContextWorktreeId,
-  fileBrowserTargetUnavailableReason,
-} from "../fileBrowserTarget";
+import { isWorktreeListPending, resolveAmbientWorktree } from "../fileBrowserTarget";
 
 const view = (ids: string[], isInitialized = true, isLoading = !isInitialized) => ({
   worktrees: new Map(ids.map((id) => [id, {}])),
   isInitialized,
   isLoading,
 });
+const toMain = () => "wt-main";
+const nowhere = () => null;
 
-describe("fileBrowserTargetUnavailableReason (#18436)", () => {
-  it("allows a live target, and no target (the workspace root)", () => {
-    expect(fileBrowserTargetUnavailableReason("wt-1", view(["wt-1"]))).toBeUndefined();
-    expect(fileBrowserTargetUnavailableReason(undefined, view([]))).toBeUndefined();
-    expect(fileBrowserTargetUnavailableReason(null, null)).toBeUndefined();
+describe("resolveAmbientWorktree (#18436)", () => {
+  it("names no target when nothing is selected, so the workspace root opens", () => {
+    expect(resolveAmbientWorktree(undefined, null, view(["wt-main"]), toMain)).toEqual({
+      kind: "none",
+    });
   });
 
-  it("allows a live target even before the list reports itself loaded", () => {
-    expect(fileBrowserTargetUnavailableReason("wt-1", view(["wt-1"], false))).toBeUndefined();
+  it("keeps a live focused worktree over the active one", () => {
+    expect(resolveAmbientWorktree("wt-1", "wt-2", view(["wt-1", "wt-2"]), toMain)).toEqual({
+      kind: "live",
+      worktreeId: "wt-1",
+    });
   });
 
-  it("calls an unresolved target deleted once the list has loaded", () => {
-    expect(fileBrowserTargetUnavailableReason("wt-gone", view(["wt-1"]))).toBe(
-      FILE_BROWSER_WORKTREE_DELETED_REASON
-    );
+  it("falls to a live active worktree when only the focus is stale", () => {
+    expect(resolveAmbientWorktree("wt-gone", "wt-2", view(["wt-2"]), toMain)).toEqual({
+      kind: "live",
+      worktreeId: "wt-2",
+    });
   });
 
-  it("calls it deleted once a stopped service has given up loading", () => {
+  it("sends a selection that's gone to the live fallback", () => {
+    expect(resolveAmbientWorktree("wt-gone", "wt-gone", view(["wt-main"]), toMain)).toEqual({
+      kind: "live",
+      worktreeId: "wt-main",
+      redirectedFrom: "wt-gone",
+    });
+  });
+
+  it("reports a selection that's gone with nothing live left", () => {
+    expect(resolveAmbientWorktree("wt-gone", null, view([]), nowhere)).toEqual({
+      kind: "gone",
+      worktreeId: "wt-gone",
+    });
+  });
+
+  it("never redirects before the list first arrives", () => {
+    expect(resolveAmbientWorktree("wt-restored", null, view(["wt-main"], false), toMain)).toEqual({
+      kind: "pending",
+      worktreeId: "wt-restored",
+    });
+    expect(resolveAmbientWorktree(undefined, "wt-restored", null, toMain)).toEqual({
+      kind: "pending",
+      worktreeId: "wt-restored",
+    });
+  });
+
+  it("redirects once a stopped service has given up loading", () => {
     // `setFatalError` clears both flags and keeps the map: nothing is coming.
-    expect(fileBrowserTargetUnavailableReason("wt-gone", view(["wt-1"], false, false))).toBe(
-      FILE_BROWSER_WORKTREE_DELETED_REASON
-    );
+    expect(
+      resolveAmbientWorktree("wt-gone", null, view(["wt-main"], false, false), toMain)
+    ).toEqual({ kind: "live", worktreeId: "wt-main", redirectedFrom: "wt-gone" });
   });
 
-  it("doesn't call a restored selection deleted before the list loads", () => {
-    expect(fileBrowserTargetUnavailableReason("wt-1", view([], false))).toBe(
-      FILE_BROWSER_WORKTREES_LOADING_REASON
-    );
-    expect(fileBrowserTargetUnavailableReason("wt-1", null)).toBe(
-      FILE_BROWSER_WORKTREES_LOADING_REASON
-    );
+  it("keeps a live target before the list reports itself loaded", () => {
+    expect(resolveAmbientWorktree("wt-1", null, view(["wt-1"], false), nowhere)).toEqual({
+      kind: "live",
+      worktreeId: "wt-1",
+    });
   });
 });
 
-describe("fileBrowserContextWorktreeId", () => {
-  it("takes focus first, then the active worktree", () => {
-    expect(fileBrowserContextWorktreeId("wt-focus", "wt-active")).toBe("wt-focus");
-    expect(fileBrowserContextWorktreeId(null, "wt-active")).toBe("wt-active");
-    expect(fileBrowserContextWorktreeId(undefined, "wt-active")).toBe("wt-active");
-    expect(fileBrowserContextWorktreeId(undefined, null)).toBeUndefined();
+describe("isWorktreeListPending", () => {
+  it("is pending only before the first load finishes", () => {
+    expect(isWorktreeListPending({ isInitialized: false, isLoading: true })).toBe(true);
+    expect(isWorktreeListPending({ isInitialized: false, isLoading: false })).toBe(false);
+    expect(isWorktreeListPending({ isInitialized: true, isLoading: true })).toBe(false);
   });
 });

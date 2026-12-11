@@ -64,7 +64,9 @@ import type { FileBrowserArgs, FileBrowserPanelArgs } from "./worktreeContextAct
 import {
   FILE_BROWSER_NO_FOLDER_ERROR,
   FILE_BROWSER_WORKTREE_NOT_FOUND_PREFIX,
+  resolveAmbientWorktree,
 } from "@/lib/fileBrowserTarget";
+import { pickFallbackWorktreeId } from "@/lib/pickFallbackWorktree";
 
 type WorktreeIdArgs = { worktreeId?: string } | undefined;
 type OpenReviewHubArgs = { worktreeId?: string; mode?: "since-review" } | undefined;
@@ -155,18 +157,27 @@ function toReadinessResultItem(
 function resolveFileBrowserTarget(
   args: FileBrowserArgs,
   ctx: ActionContext
-): { worktreeId: string | undefined; title: string | undefined } {
-  const targetWorktreeId = args?.worktreeId ?? ctx.focusedWorktreeId ?? ctx.activeWorktreeId;
-  const worktree = targetWorktreeId
-    ? getCurrentViewStore().getState().worktrees.get(targetWorktreeId)
-    : undefined;
+): { worktreeId: string | undefined; title: string | undefined; redirectedFrom?: string } {
+  const view = getCurrentViewStore().getState();
+  let targetWorktreeId = args?.worktreeId;
+  let redirectedFrom: string | undefined;
+  if (targetWorktreeId === undefined) {
+    // An ambient selection that's gone (a deleted worktree's row, still
+    // selected for its leftover terminals) browses a live worktree instead
+    // (#18436). One still loading, or with nothing live left, stays as it is
+    // and is refused below.
+    const ambient = resolveAmbientWorktree(ctx.focusedWorktreeId, ctx.activeWorktreeId, view, () =>
+      pickFallbackWorktreeId(view.worktrees)
+    );
+    if (ambient.kind !== "none") targetWorktreeId = ambient.worktreeId;
+    if (ambient.kind === "live") redirectedFrom = ambient.redirectedFrom;
+  }
+  const worktree = targetWorktreeId ? view.worktrees.get(targetWorktreeId) : undefined;
 
-  // One rule for every source of the id, explicit arg or ambient context:
-  // a named worktree that doesn't resolve is an error, never a cue to
-  // browse something else. Falling through to the workspace root would
-  // open the folder *above* the one named — the wrong folder, not a
-  // degraded one — and a stale `focusedWorktreeId` outliving its deleted
-  // worktree is exactly how that would happen unnoticed.
+  // An unresolved id is an error, never a cue to browse the workspace root:
+  // that is the folder *above* the one meant — the wrong folder, not a
+  // degraded one. An explicit id names its target, and an ambient one is
+  // only redirected to a worktree that exists, above.
   if (targetWorktreeId !== undefined && !worktree) {
     throw new Error(`${FILE_BROWSER_WORKTREE_NOT_FOUND_PREFIX}${targetWorktreeId}`);
   }
@@ -190,6 +201,7 @@ function resolveFileBrowserTarget(
     return {
       worktreeId: targetWorktreeId,
       title: composeFileBrowserTitle(worktree.branch ?? worktree.name),
+      ...(redirectedFrom !== undefined && { redirectedFrom }),
     };
   }
   return {
@@ -574,7 +586,7 @@ export const worktreeContextActionRuns: {
   },
 
   "worktree.openFileBrowserPanel": async (args, ctx) => {
-    const { worktreeId, title } = resolveFileBrowserTarget(args, ctx);
+    const { worktreeId, title, redirectedFrom } = resolveFileBrowserTarget(args, ctx);
     const reveal = await resolveFileBrowserReveal(args);
     const rootPath = resolveFileBrowserRoot(args);
     // Settled before anything is selected or focused: a request that can't
@@ -607,6 +619,11 @@ export const worktreeContextActionRuns: {
     // leaves the user where they were.
     const followToWorktree = async () => {
       if (!foreground || worktreeId === undefined) return;
+      if (redirectedFrom !== undefined) {
+        const { followLaunchRedirect } = await import("@/lib/worktreeLaunchRedirect");
+        followLaunchRedirect(redirectedFrom, worktreeId);
+        return;
+      }
       const { useWorktreeSelectionStore } = await import("@/store/worktreeStore");
       const selection = useWorktreeSelectionStore.getState();
       // Guarded rather than unconditional: `selectWorktree` is a no-op for

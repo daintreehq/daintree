@@ -1093,16 +1093,7 @@ export class ActionService {
         }
         if (!ready) {
           paletteDisabled = true;
-          let specificReason: string | undefined;
-          try {
-            specificReason = palette.reasonFor?.(context);
-          } catch (err) {
-            logWarn("Action palette.requireContext reason threw", {
-              actionId: definition.id,
-              error: err,
-            });
-          }
-          paletteDisabledReason = specificReason ?? palette.reason;
+          paletteDisabledReason = palette.reason;
         }
       }
     }

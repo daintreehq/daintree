@@ -83,11 +83,6 @@ vi.mock("@/store/cliAvailabilityStore", () => {
   return { useCliAvailabilityStore: store };
 });
 
-const fileBrowserReason = vi.hoisted(() => ({ current: undefined as string | undefined }));
-vi.mock("@/hooks/useFileBrowserTargetReason", () => ({
-  useFileBrowserTargetReason: () => fileBrowserReason.current,
-}));
-
 vi.mock("@/hooks/useWorktreeStore", () => ({
   useWorktreeStore: (selector: (s: typeof worktreeState) => unknown) => selector(worktreeState),
 }));
@@ -161,7 +156,6 @@ describe("usePanelPalette", () => {
     cliAvailabilityState.lastCheckedAt = Date.now();
 
     worktreeState.worktrees = new Map();
-    fileBrowserReason.current = undefined;
     projectState.currentProject = { id: "proj-1" };
     devPreview.hidden = false;
 
@@ -208,41 +202,6 @@ describe("usePanelPalette", () => {
     devPreview.hidden = true;
     expect(ids()).not.toContain("dev-preview");
     expect(ids()).toContain("browser");
-  });
-
-  it("keeps the file browser listed but inert, with its reason, on a deleted worktree (#18436)", () => {
-    const fileBrowserConfig = {
-      id: "file-browser",
-      name: "File browser",
-      iconId: "folder-tree",
-      color: "#aaa",
-      showInPalette: true,
-      hasPty: false,
-      canRestart: false,
-      canConvert: false,
-    };
-    getPanelKindIdsMock.mockReturnValue(["browser", "file-browser"]);
-    const browserConfig = getPanelKindConfigMock("browser");
-    getPanelKindConfigMock.mockImplementation((kind: string) =>
-      kind === "file-browser" ? fileBrowserConfig : kind === "browser" ? browserConfig : undefined
-    );
-    getPanelKindDefinitionMock.mockImplementation((kind: string) => ({
-      id: kind,
-      component: () => null,
-    }));
-    fileBrowserReason.current = "Worktree deleted";
-
-    const { result } = renderHook(() => usePanelPalette());
-
-    const fileBrowser = result.current.results.find((item) => item.id === "file-browser");
-    const browser = result.current.results.find((item) => item.id === "browser");
-    expect(fileBrowser?.unavailableReason).toBe("Worktree deleted");
-    expect(browser?.unavailableReason).toBeUndefined();
-    let picked: unknown = "unset";
-    act(() => {
-      picked = result.current.handleSelect(fileBrowser!);
-    });
-    expect(picked).toBeNull();
   });
 
   it("assigns category 'tool' to panel kind items", () => {

@@ -521,6 +521,7 @@ export const agentActionRuns = {
     let decline: LaunchDecline | null = null;
     const result = await callbacks.onLaunchAgent(agentId, {
       location,
+      followRedirect: isForegroundDispatch(ctx?.dispatchSource),
       cwd,
       worktreeId,
       prompt:

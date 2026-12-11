@@ -357,7 +357,8 @@ function AppInner() {
       // built-in or synthetic ids, so both are only reachable via a stale-state
       // race — keep it a quiet no-op rather than an unhandled rejection.
       try {
-        await launchAgent(type);
+        // Every caller is a control the user pressed (#18436).
+        await launchAgent(type, { followRedirect: true });
       } catch (error) {
         logError("Failed to launch agent", error);
       }

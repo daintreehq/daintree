@@ -520,12 +520,6 @@ export function OverflowMenu({
             >
               <Icon className="mr-2 h-3.5 w-3.5" />
               <span className="flex-1">{item.label}</span>
-              {/* The launcher row's reason, as the direct row shows it. */}
-              {panelTrayDisabled[item.id] && unavailableReasonById[item.id] !== undefined && (
-                <DropdownMenuMeta aria-hidden={false}>
-                  {unavailableReasonById[item.id]}
-                </DropdownMenuMeta>
-              )}
             </DropdownMenuItem>
           );
         }),

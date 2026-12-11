@@ -110,7 +110,6 @@ import { isAgentLaunchable } from "../../../shared/utils/agentAvailability";
 import { projectClient } from "@/clients";
 import { actionService } from "@/services/ActionService";
 import { openFileBrowserFromUi } from "@/lib/fileBrowserRefusal";
-import { useFileBrowserTargetReason } from "@/hooks/useFileBrowserTargetReason";
 import { LazyProjectIdentityEditor, LazyProjectSwitcherPalette } from "@/lazyPanels";
 import { VoiceRecordingToolbarSlot } from "./VoiceRecordingToolbarSlot";
 import { ToolbarProjectPillTooltipBody } from "./ToolbarProjectPill";
@@ -426,10 +425,6 @@ export function Toolbar({
   // already-shown one isn't dismissed by the click, so it would sit beside the
   // completion toast in the same corner. The tooltip still shows the shortcut.
   const fileBrowserHintHover = useShortcutHintHover("worktree.openFileBrowserPanel");
-  const fileBrowserTargetReason = useFileBrowserTargetReason();
-  const fileBrowserUnavailableReason = !hasWorkspace
-    ? "Open a project or scratch to browse files"
-    : fileBrowserTargetReason;
 
   // The shared launcher's own inventory and workspace context (#11691). The
   // toolbar had none of this before — its launcher owned every store read
@@ -807,7 +802,6 @@ export function Toolbar({
     agentInventoryState: launcherData.agentInventoryState,
     hasWorkspace: launcherData.hasWorkspace,
     hasProject: launcherData.hasProject,
-    fileBrowserTargetReason,
   });
   const launcherCatalog = useLauncherToolbarCatalog(
     launcherModel.searchItems,
@@ -954,9 +948,7 @@ export function Toolbar({
         // worktree-less workspaces where it still works. `hasWorkspace` is the
         // gate that does apply — with no workspace of any kind the action
         // resolves no folder at all and can only answer with an error toast, so
-        // it degrades the same way the sidebar toggle above does (#11499). A
-        // targeted worktree that no longer resolves degrades it the same way,
-        // by the rule the palette uses (#18436).
+        // it degrades the same way the sidebar toggle above does (#11499).
         render: () => (
           <ContextMenu>
             <ContextMenuTrigger asChild>
@@ -964,16 +956,12 @@ export function Toolbar({
                 <Tooltip>
                   <TooltipTrigger asChild>
                     <Button
-                      {...(fileBrowserUnavailableReason === undefined ? fileBrowserHintHover : {})}
+                      {...(hasWorkspace ? fileBrowserHintHover : {})}
                       variant="ghost"
                       size="icon"
                       data-toolbar-item=""
-                      onClick={
-                        fileBrowserUnavailableReason === undefined
-                          ? openFileBrowserFromUi
-                          : undefined
-                      }
-                      aria-disabled={fileBrowserUnavailableReason !== undefined || undefined}
+                      onClick={hasWorkspace ? openFileBrowserFromUi : undefined}
+                      aria-disabled={!hasWorkspace || undefined}
                       className={cn(
                         toolbarIconButtonClass,
                         "aria-disabled:opacity-50 aria-disabled:cursor-not-allowed"
@@ -985,8 +973,9 @@ export function Toolbar({
                     </Button>
                   </TooltipTrigger>
                   <TooltipContent side="bottom">
-                    {fileBrowserUnavailableReason ??
-                      createTooltipContent("Browse files", fileBrowserCombo)}
+                    {hasWorkspace
+                      ? createTooltipContent("Browse files", fileBrowserCombo)
+                      : "Open a project or scratch to browse files"}
                   </TooltipContent>
                 </Tooltip>
               </span>
@@ -1344,7 +1333,6 @@ export function Toolbar({
       fileBrowserCombo,
       fileBrowserAriaShortcut,
       fileBrowserHintHover,
-      fileBrowserUnavailableReason,
       hasLinks,
       hasPullRequest,
       hasLiveDevServer,
@@ -1664,20 +1652,16 @@ export function Toolbar({
       const reason = entry.item.disabled?.reason;
       if (reason !== undefined) reasons[entry.buttonId] = reason;
     }
-    const preconditions = {
-      hasWorkspace,
-      hasProject: currentProject !== null,
-      fileBrowserTargetReason,
-    };
+    const preconditions = { hasWorkspace, hasProject: currentProject !== null };
     const fileBrowser = panelPrecondition("file-browser", preconditions)?.reason;
     const devPreview = panelPrecondition("dev-preview", preconditions)?.reason;
     if (fileBrowser !== undefined) reasons["file-browser"] = fileBrowser;
     if (devPreview !== undefined) reasons["dev-server"] = devPreview;
     return reasons;
-  }, [launcherCatalog, hasWorkspace, currentProject, fileBrowserTargetReason]);
+  }, [launcherCatalog, hasWorkspace, currentProject]);
 
   const panelTrayDisabled: Partial<Record<string, boolean>> = {
-    "file-browser": fileBrowserUnavailableReason !== undefined,
+    "file-browser": !hasWorkspace,
     "dev-server": !currentProject,
   };
 

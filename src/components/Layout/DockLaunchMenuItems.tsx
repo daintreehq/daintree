@@ -23,7 +23,6 @@ import {
   type DockLaunchSurface,
 } from "./dockLaunchItems";
 import { PANEL_KIND_ORIGIN_LABELS } from "@/utils/panelKindOriginCopy";
-import { useFileBrowserTargetReason } from "@/hooks/useFileBrowserTargetReason";
 
 export type { DockLaunchAgent } from "./dockLaunchItems";
 
@@ -79,14 +78,7 @@ export function DockLaunchMenuItems({
   source = "menu",
   surface,
 }: DockLaunchMenuItemsProps) {
-  const fileBrowserTargetReason = useFileBrowserTargetReason();
-  const model = useDockLaunchModel({
-    agents,
-    pinnedCount,
-    activeWorktreeId,
-    surface,
-    fileBrowserTargetReason,
-  });
+  const model = useDockLaunchModel({ agents, pinnedCount, activeWorktreeId, surface });
 
   const activate = (item: DockLaunchItem) =>
     activateDockLaunchItem(item, {
@@ -149,26 +141,13 @@ export function DockLaunchMenuItems({
     // keep in sync.
     const originLabel = PANEL_KIND_ORIGIN_LABELS[item.origin];
     return (
-      <C.Item
-        key={item.key}
-        // An unmet precondition (a deleted worktree for the file browser) opens
-        // nothing, so the row says why instead of closing the menu silently,
-        // as the overflow menu's row does (#18436).
-        disabled={item.disabled !== undefined}
-        onSelect={() => activate(item)}
-      >
+      <C.Item key={item.key} onSelect={() => activate(item)}>
         <PanelKindIcon iconId={item.iconId} color={item.color} size={14} className="mr-2" />
         <span className="truncate">{item.name}</span>
-        {item.disabled ? (
+        {originLabel && (
           <C.Meta aria-hidden={false} className="shrink-0">
-            {item.disabled.reason}
+            {originLabel}
           </C.Meta>
-        ) : (
-          originLabel && (
-            <C.Meta aria-hidden={false} className="shrink-0">
-              {originLabel}
-            </C.Meta>
-          )
         )}
       </C.Item>
     );

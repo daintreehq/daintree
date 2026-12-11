@@ -704,29 +704,6 @@ describe("buildDockLaunchModel — panel preconditions", () => {
     expect(gated).toEqual([]);
   });
 
-  it("disables only the file browser, with its reason, for a target that doesn't resolve", () => {
-    // #18436: the launcher row used to stay live on a deleted worktree and
-    // answer with a toast the action's palette gate already predicted.
-    const model = build({
-      hasWorkspace: true,
-      hasProject: true,
-      fileBrowserTargetReason: "Worktree deleted",
-    });
-    const gated = [...model.dockPanels, ...model.gridPanels].filter((item) => item.disabled);
-    expect(gated.map((item) => [item.kindId, item.disabled?.reason])).toEqual(
-      gated.map(() => ["file-browser", "Worktree deleted"])
-    );
-    expect(gated.length).toBeGreaterThan(0);
-  });
-
-  it("names the missing workspace before a stale target", () => {
-    const model = build({ hasWorkspace: false, fileBrowserTargetReason: "Worktree deleted" });
-    const fileBrowser = [...model.dockPanels, ...model.gridPanels].find(
-      (item) => item.kindId === "file-browser"
-    );
-    expect(fileBrowser?.disabled?.reason).toBe("Needs a workspace");
-  });
-
   it("keeps a disabled panel in the row list so its pin stays reachable", () => {
     const model = build({ hasWorkspace: false });
     const row = model.browseRows.find((r) => getDockLaunchRowItem(r)?.key === "panel:file-browser");

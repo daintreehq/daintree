@@ -78,13 +78,10 @@ describe("Toolbar shortcut tooltips — issue #3443", () => {
       expect(source).toContain('useAriaKeyshortcuts("worktree.openFileBrowserPanel")');
       expect(source).toContain('useShortcutHintHover("worktree.openFileBrowserPanel")');
       expect(source).toContain("aria-keyshortcuts={fileBrowserAriaShortcut}");
-      // Spread conditionally since #11499: with no workspace, or a targeted
-      // worktree that was deleted (#18436), the button degrades to
-      // aria-disabled and the press-and-hold hint would advertise a shortcut
-      // that only errors.
-      expect(source).toContain(
-        "fileBrowserUnavailableReason === undefined ? fileBrowserHintHover : {}"
-      );
+      // Spread conditionally since #11499: with no workspace the action can
+      // resolve no folder, so the button degrades to aria-disabled and the
+      // press-and-hold hint would advertise a shortcut that only errors.
+      expect(source).toContain("hasWorkspace ? fileBrowserHintHover : {}");
     });
 
     it("uses createTooltipContent for the file browser tooltip", () => {

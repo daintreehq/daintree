@@ -28,7 +28,6 @@ import { getActionCategoryLabel, orderActionCategories } from "@/config/actionCa
 import { formatErrorMessage } from "@shared/utils/errorMessage";
 import { isPanelLimitError } from "@/services/actions/definitions/panelLimitError";
 import { reportFileBrowserRefusal } from "@/lib/fileBrowserRefusal";
-import { useFileBrowserTargetReason } from "@/hooks/useFileBrowserTargetReason";
 import { useSearchablePalette } from "./useSearchablePalette";
 import { deferPaletteFocusRestore } from "@/components/ui/paletteFocusRestore";
 import { isStagedConfirmation } from "@/services/actions/confirmationStaged";
@@ -263,16 +262,8 @@ export function useActionPalette(): UseActionPaletteReturn {
   const pluginWhenContext = usePluginContextKeyStore((s) => s.whenContext);
   const pluginMetaById = usePluginRuntimeStore((s) => s.pluginMetaById);
 
-  // Browse files' readiness hangs on the worktree map, which nothing else here
-  // watches: a deletion while the palette is open must disable its row, as it
-  // does the toolbar's button (#18436).
-  const fileBrowserTargetReason = useFileBrowserTargetReason();
-
   const allActions = useMemo<ActionPaletteItem[]>(() => {
     if (!isActionOpen) return [];
-    // Referenced so the memo re-derives when it changes; the manifest reads
-    // the live store itself.
-    void fileBrowserTargetReason;
     // Palette rows never read the JSON schemas — skip their compilation and
     // cloning so first open doesn't pay the deferred ~300-action compile.
     const entries = actionService.list(undefined, { includeSchemas: false });
@@ -316,7 +307,7 @@ export function useActionPalette(): UseActionPaletteReturn {
         }
         return item;
       });
-  }, [isActionOpen, pluginGates, pluginWhenContext, fileBrowserTargetReason]);
+  }, [isActionOpen, pluginGates, pluginWhenContext]);
 
   // Strip confirm-danger ids from the MRU/Favorites lists so destructive actions
   // persisted from a pre-fix session don't keep surfacing in the

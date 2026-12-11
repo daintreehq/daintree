@@ -603,11 +603,6 @@ export type DockLaunchSurface = "dock" | "grid";
 export interface DockLaunchPreconditions {
   hasWorkspace?: boolean;
   hasProject?: boolean;
-  /**
-   * Why the worktree Browse files would open can't be browsed (a deleted one,
-   * say), from the rule the action's palette gate shares (#18436).
-   */
-  fileBrowserTargetReason?: string;
 }
 
 /**
@@ -649,14 +644,11 @@ export interface BuildDockLaunchModelOptions extends DockLaunchPreconditions {
  */
 export function panelPrecondition(
   kindId: string,
-  { hasWorkspace, hasProject, fileBrowserTargetReason }: DockLaunchPreconditions
+  { hasWorkspace, hasProject }: DockLaunchPreconditions
 ): DockLaunchDisabledState | undefined {
   // Undefined means "not supplied", which must not read as false — the dock's
   // context menu doesn't know either answer and must keep offering both rows.
   if (kindId === "file-browser" && hasWorkspace === false) return { reason: "Needs a workspace" };
-  if (kindId === "file-browser" && fileBrowserTargetReason !== undefined) {
-    return { reason: fileBrowserTargetReason };
-  }
   if (kindId === "dev-preview" && hasProject === false) return { reason: "Needs a project" };
   return undefined;
 }
@@ -886,7 +878,6 @@ export function buildDockLaunchModel({
   agentInventoryState = "installed",
   hasWorkspace,
   hasProject,
-  fileBrowserTargetReason,
   launchEntries = [],
   hiddenPluginIds,
   whenContext,
@@ -894,11 +885,7 @@ export function buildDockLaunchModel({
   arrangement = STOCK_LAUNCHER_ARRANGEMENT,
   hiddenPanelKinds,
 }: BuildDockLaunchModelOptions): DockLaunchModel {
-  const preconditions: DockLaunchPreconditions = {
-    hasWorkspace,
-    hasProject,
-    fileBrowserTargetReason,
-  };
+  const preconditions: DockLaunchPreconditions = { hasWorkspace, hasProject };
 
   const panelItems: DockLaunchPanelItem[] = [];
   // A kind a plugin's own entry opens is that entry's to offer, so its bare
@@ -1217,7 +1204,6 @@ export function useDockLaunchModel(options: {
   agentInventoryState?: DockLaunchInventoryState;
   hasWorkspace?: boolean;
   hasProject?: boolean;
-  fileBrowserTargetReason?: string;
 }): DockLaunchModel {
   const {
     agents,
@@ -1227,7 +1213,6 @@ export function useDockLaunchModel(options: {
     agentInventoryState,
     hasWorkspace,
     hasProject,
-    fileBrowserTargetReason,
   } = options;
   // Both registries, because a plugin's metadata lands before its renderer
   // definition and `getSpawnablePanelKinds` requires both. Without these the
@@ -1294,7 +1279,6 @@ export function useDockLaunchModel(options: {
         agentInventoryState,
         hasWorkspace,
         hasProject,
-        fileBrowserTargetReason,
         launchEntries,
         hiddenPluginIds,
         whenContext,
@@ -1314,7 +1298,6 @@ export function useDockLaunchModel(options: {
       agentInventoryState,
       hasWorkspace,
       hasProject,
-      fileBrowserTargetReason,
       launchEntries,
       hiddenPluginIds,
       whenContext,
