@@ -171,21 +171,28 @@ describe("fleet.retryFailures — recipe variables after a failed write (#17513)
     useFleetTargetOverridesStore.getState().setPayloadOverride("literal", "Check {{branch_name}}");
     failWritesTo("literal");
     const sent = vi.fn<(authored: string, sentAt: number) => void>();
-    tryFleetBroadcastFromEditor("origin", "Review {{branch_name}}", vi.fn(), undefined, [], sent);
-    await flush();
-    expect(sent.mock.calls.map(([authored]) => authored)).toEqual([
-      "Review {{branch_name}}",
-      "Review {{branch_name}}",
-    ]);
+    // The broadcast and each target read the clock separately, so a free clock
+    // can put them a millisecond apart; pinning it makes the send's time exact.
+    let now = 1_000_000;
+    const clock = vi.spyOn(Date, "now").mockImplementation(() => now);
+    try {
+      tryFleetBroadcastFromEditor("origin", "Review {{branch_name}}", vi.fn(), undefined, [], sent);
+      await flush();
+      expect(sent.mock.calls).toEqual([
+        ["Review {{branch_name}}", 1_000_000],
+        ["Review {{branch_name}}", 1_000_000],
+      ]);
 
-    const firstSentAt = sent.mock.calls[0]![1];
-    writesNowSucceed();
-    sent.mockClear();
-    await new Promise((resolve) => setTimeout(resolve, 5));
-    await retryFailures();
+      writesNowSucceed();
+      sent.mockClear();
+      now = 1_005_000;
+      await retryFailures();
 
-    // Noted as of the send it retries, so it can't rise above anything sent since.
-    expect(sent.mock.calls).toEqual([["Check {{branch_name}}", firstSentAt]]);
+      // Noted as of the send it retries, so it can't rise above anything sent since.
+      expect(sent.mock.calls).toEqual([["Check {{branch_name}}", 1_000_000]]);
+    } finally {
+      clock.mockRestore();
+    }
   });
 
   it("fills in each failed target's own branch when two on different ones fail", async () => {
