@@ -185,7 +185,8 @@ describe("TerminalInstanceService hardRedraw (#18452)", () => {
   });
 
   it("holds the pane's grid while it repaints, and measures it afresh after", async () => {
-    service.instances.set("t1", makeManaged());
+    const managed = makeManaged({ lastWidth: 800 });
+    service.instances.set("t1", managed);
     const fit = vi.spyOn(service.resizeController, "fit");
     const pass = vi.spyOn(service, "runResizePass").mockImplementation(() => {
       order.push(`measure held=${service.resizeController.isResizeLocked("t1")}`);
@@ -201,7 +202,35 @@ describe("TerminalInstanceService hardRedraw (#18452)", () => {
     // resize the person was about to reverse, and reflow history.
     expect(pass).toHaveBeenCalledWith(["t1"]);
     expect(fit).not.toHaveBeenCalled();
+    // The hold cancelled any resize queued for the cached box, so the pass
+    // must not dedup against it.
+    expect(managed.lastWidth).toBe(0);
     expect(service.resizeController.isResizeLocked("t1")).toBe(false);
+  });
+
+  it("stops its read when the pane starts following another view", async () => {
+    service.instances.set("t1", makeManaged());
+    let following = false;
+    vi.spyOn(service, "followsPty").mockImplementation(() => following);
+    let signal: AbortSignal | undefined;
+    repaint.mockImplementation(async (_id, options) => {
+      signal = options.signal;
+      // Another view takes the pane over while the host answers.
+      following = true;
+      (service as unknown as { watchTerminal: (id: string, m: unknown) => void }).watchTerminal(
+        "t1",
+        service.instances.get("t1")
+      );
+      const snapshot = { data: "screen", cols: 80, rows: 24 };
+      if (options.beforeWrite && !(await options.beforeWrite(snapshot))) return "declined";
+      order.push("restore");
+      return "painted";
+    });
+
+    await service.hardRedraw("t1");
+
+    expect(signal?.aborted).toBe(true);
+    expect(order).toEqual(["renderer"]);
   });
 
   it("leaves a pane that follows another view's grid to that view", async () => {
@@ -255,7 +284,7 @@ describe("TerminalInstanceService hardRedraw (#18452)", () => {
 
     expect(repaint).toHaveBeenCalledTimes(3);
     // The app is still asked for its frame.
-    expect(order).toEqual(["renderer", "pty 80x25", "pty 80x24"]);
+    expect(order).toEqual(["renderer", "pty 80x23", "pty 80x24"]);
     expect(managed.isInputLocked).toBeFalsy();
   });
 
@@ -303,7 +332,7 @@ describe("TerminalInstanceService hardRedraw (#18452)", () => {
     await service.hardRedraw("t1");
 
     // The main screen under it can't be read; the app still repaints its frame.
-    expect(order).toEqual(["renderer", "pty 80x25", "pty 80x24"]);
+    expect(order).toEqual(["renderer", "pty 80x23", "pty 80x24"]);
   });
 
   it("gives typing back when the host's screen can't be used", async () => {
@@ -326,8 +355,8 @@ describe("TerminalInstanceService hardRedraw (#18452)", () => {
 
     await service.hardRedraw("t1");
 
-    // One row taller at the same width, then back to the grid the pane shows.
-    expect(order).toEqual(["renderer", "restore", "pty 80x25", "pty 80x24"]);
+    // One row shorter at the same width, then back to the grid the pane shows.
+    expect(order).toEqual(["renderer", "restore", "pty 80x23", "pty 80x24"]);
     expect(hold).toHaveBeenCalledWith("t1");
     expect(release).toHaveBeenCalledWith("t1");
     expect(invalidate).not.toHaveBeenCalled();
@@ -341,12 +370,13 @@ describe("TerminalInstanceService hardRedraw (#18452)", () => {
 
     await service.hardRedraw("t1");
 
-    expect(order).toEqual(["renderer", "pty 80x25", "pty 80x24"]);
+    expect(order).toEqual(["renderer", "pty 80x23", "pty 80x24"]);
   });
 
   it("takes only the echo of the grid it sent, and re-asserts a return it never saw", async () => {
     service.instances.set("t1", makeManaged({ isAltBuffer: true }));
     const invalidate = vi.spyOn(service.resizeController, "invalidatePtyGrid");
+    const fit = vi.spyOn(service.resizeController, "fit").mockReturnValue(null);
     // The host answers every request with an earlier grid, as a stale echo would.
     resize.mockImplementation((id: string, cols: number, rows: number) => {
       order.push(`pty ${cols}x${rows}`);
@@ -364,9 +394,11 @@ describe("TerminalInstanceService hardRedraw (#18452)", () => {
       vi.useRealTimers();
     }
 
-    // The grow never echoed, so the return goes straight out.
-    expect(order).toEqual(["renderer", "restore", "pty 80x25", "pty 80x24"]);
+    // The shrink never echoed, so the return goes straight out.
+    expect(order).toEqual(["renderer", "restore", "pty 80x23", "pty 80x24"]);
     expect(invalidate).toHaveBeenCalledWith("t1");
+    // Its box hasn't changed, so only a fit re-asserts the grid.
+    expect(fit).toHaveBeenCalledWith("t1");
   });
 
   it.each([

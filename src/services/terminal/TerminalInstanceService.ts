@@ -154,7 +154,7 @@ const SEARCH_BACKFILL_WAIT_MS = 3000;
 const HARD_REDRAW_RESTORE_TIMEOUT_MS = 5000;
 const HARD_REDRAW_RESIZE_ECHO_TIMEOUT_MS = 1000;
 const HARD_REDRAW_READ_ATTEMPTS = 3;
-// How long the PTY stays a row taller: long enough for a busy app's event loop
+// How long the PTY stays a row shorter: long enough for a busy app's event loop
 // to handle SIGWINCH and read the size, short enough to read as one redraw.
 const HARD_REDRAW_NUDGE_DWELL_MS = 150;
 
@@ -282,6 +282,9 @@ class TerminalInstanceService {
    */
   private hiddenSkipRepaints = new Map<string, number>();
   private hardRedraws = new WeakMap<ManagedTerminal, Promise<void>>();
+  // Cancels a Redraw's host read: a pane that starts following another view
+  // adopts its echoed resizes, which the read's restore window would park.
+  private hardRedrawReads = new Map<string, AbortController>();
   private hiddenSkipRepaintRunning = false;
   // While reactivation re-derives every pane, the panes it queues wait for
   // its own pass, which takes visible ones first.
@@ -1463,6 +1466,7 @@ class TerminalInstanceService {
 
   private watchTerminal(id: string, managed: ManagedTerminal): void {
     if (this.watchHolds.has(id)) return;
+    this.hardRedrawReads.get(id)?.abort();
     this.resizeController.holdGeometry(id);
     this.watchHolds.add(id);
     this.watchUnseeded.add(id);
@@ -3708,10 +3712,20 @@ class TerminalInstanceService {
       return await this.rebuildFromHostHeld(id, managed);
     } finally {
       if (this.resizeController.releaseGeometry(id) && this.instances.get(id) === managed) {
-        // A box that changed while held was refused; measure it now.
-        this.runResizePass([id]);
+        this.measureAfterHold(managed, id);
       }
     }
+  }
+
+  /**
+   * Measure a pane whose resizes a hold refused, the way an observer tick
+   * would, with its debounce and resize strategy. The hold also cancelled any
+   * resize queued for a box already cached, which the tick would dedup, so the
+   * cache goes first.
+   */
+  private measureAfterHold(managed: ManagedTerminal, id: string): void {
+    managed.lastWidth = 0;
+    this.runResizePass([id]);
   }
 
   private async rebuildFromHostHeld(id: string, managed: ManagedTerminal): Promise<boolean> {
@@ -3719,12 +3733,14 @@ class TerminalInstanceService {
     // Bounds the host's answer only: once a snapshot is in hand, the repaint
     // runs to the end.
     const deadline = setTimeout(() => controller.abort(), HARD_REDRAW_RESTORE_TIMEOUT_MS);
+    this.hardRedrawReads.set(id, controller);
     try {
       return await this.historyRelease.refillBehindScreen(
         id,
         async (ready) => {
           const beforeWrite = async (snapshot: SerializedTerminalSnapshot) => {
             clearTimeout(deadline);
+            if (controller.signal.aborted || this.followsPty(id)) return false;
             if (this.screenHoldsImage(managed)) {
               logDebug(`[TerminalInstanceService] ${id}: Redraw kept a screen showing an image`);
               return false;
@@ -3755,6 +3771,7 @@ class TerminalInstanceService {
       return false;
     } finally {
       clearTimeout(deadline);
+      if (this.hardRedrawReads.get(id) === controller) this.hardRedrawReads.delete(id);
     }
   }
 
@@ -3780,8 +3797,10 @@ class TerminalInstanceService {
   }
 
   /**
-   * Get a full-screen app to draw its whole frame again: one PTY row more and
-   * back, at the same width. The width stays put because a narrow-and-restore
+   * Get a full-screen app to draw its whole frame again: one PTY row fewer and
+   * back, at the same width. Fewer, so that an app leaving the alternate
+   * screen meanwhile draws inside the pane's rows rather than scrolling its
+   * history off the top. The width stays put because a narrow-and-restore
    * is what makes Ink leak duplicate frames into scrollback, and only the PTY
    * moves, so the pane's own grid never reflows. A same-size resize would be
    * dropped by the host and by the kernel, and Node apps only see a resize
@@ -3801,23 +3820,23 @@ class TerminalInstanceService {
     if (this.resizeController.isResizeLocked(id) || managed.isSerializedRestoreInProgress) return;
     const cols = managed.ptyCols ?? managed.terminal.cols;
     const rows = managed.ptyRows ?? managed.terminal.rows;
-    const taller = normalizeTerminalGridDimension(rows + 1);
-    if (taller === rows) return;
+    const shorter = normalizeTerminalGridDimension(rows - 1);
+    if (shorter === rows) return;
 
     this.resizeController.holdGeometry(id);
     let returned = false;
     try {
       try {
-        const grown = this.awaitPtyGrid(id, cols, taller);
-        terminalClient.resize(id, cols, taller);
-        if (!(await grown)) return;
+        const shrunk = this.awaitPtyGrid(id, cols, shorter);
+        terminalClient.resize(id, cols, shorter);
+        if (!(await shrunk)) return;
         // The app reads its size when it handles SIGWINCH, so the return must
         // wait for that, or it reads the size it started with and skips the
         // frame. Best effort: an app busier than this still gets the return.
         await new Promise((resolve) => setTimeout(resolve, HARD_REDRAW_NUDGE_DWELL_MS));
       } finally {
         // Always back to the grid the pane shows, even when the pane went away
-        // or the grow never echoed: a PTY left a row taller would draw past it.
+        // or the shrink never echoed: a PTY left a row shorter would draw short of it.
         if (this.instances.get(id) === managed && !managed.ptyExited) {
           const back = this.awaitPtyGrid(id, cols, rows);
           terminalClient.resize(id, cols, rows);
@@ -3829,8 +3848,17 @@ class TerminalInstanceService {
       // asserts it rather than trusting the one last sent.
       if (!returned) this.resizeController.invalidatePtyGrid(id);
       if (this.resizeController.releaseGeometry(id) && this.instances.get(id) === managed) {
-        // A box that changed while held was refused; measure it now.
-        this.runResizePass([id]);
+        if (returned) {
+          this.measureAfterHold(managed, id);
+        } else {
+          // The PTY may still be a row off, and the box hasn't changed, so the
+          // ordinary pass would dedup it: assert the grid now.
+          try {
+            this.resizeController.fit(id);
+          } catch (error) {
+            logWarn(`[TerminalInstanceService] ${id}: fit after redraw nudge failed`, { error });
+          }
+        }
       }
     }
   }
