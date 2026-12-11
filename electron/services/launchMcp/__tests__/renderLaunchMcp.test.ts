@@ -308,7 +308,7 @@ describe("renderLaunchMcp: pi-mcp-extension", () => {
 
   it("hands Pi a one-run extension that holds no bearer and reads each from the env", async () => {
     const rendered = renderLaunchMcp({ format: "pi-mcp-extension" }, [
-      { ...DAINTREE, toolTimeoutSec: 600 },
+      { ...DAINTREE, toolTimeoutSec: 937 },
       LEDGER,
     ]);
 
@@ -332,7 +332,7 @@ describe("renderLaunchMcp: pi-mcp-extension", () => {
         {
           type: "http",
           url: DAINTREE.url,
-          timeout: 600,
+          timeout: 937,
           headers: { Authorization: "Bearer orchestration-bearer" },
         },
       ],
@@ -359,14 +359,14 @@ describe("renderLaunchMcp: pi-mcp-extension", () => {
     ]);
     vi.stubEnv("DAINTREE_MCP_TOKEN", "orchestration-bearer");
     vi.stubEnv("DAINTREE_PLUGIN_MCP_TOKEN_1", "plugin-bearer");
-    vi.stubEnv("DAINTREE_PLUGIN_MCP_TOKEN_2", "");
+    vi.stubEnv("DAINTREE_PLUGIN_MCP_TOKEN_2", undefined);
 
     const registered: string[] = [];
     const sessionStart: Array<(event: unknown, ctx: unknown) => void> = [];
     const factory = await loadFactory(rendered.file!);
     await factory({
       registerMcpServer: (name: string) => {
-        if (name === "daintree") throw new Error(`MCP server "${name}" is already registered`);
+        if (name === "daintree") throw new Error("raw-pi-error-text");
         registered.push(name);
       },
       on: (event: string, handler: (event: unknown, ctx: unknown) => void) => {
@@ -385,6 +385,7 @@ describe("renderLaunchMcp: pi-mcp-extension", () => {
     expect(notice).toContain("daintree (refused by Pi)");
     expect(notice).toContain("daintree-other (no credential in the environment)");
     expect(notice).not.toContain(LEDGER.key + " (");
+    expect(notice).not.toContain("raw-pi-error-text");
   });
 
   it("tells a session with no UI on stderr", async () => {
@@ -400,6 +401,8 @@ describe("renderLaunchMcp: pi-mcp-extension", () => {
     const write = vi.spyOn(process.stderr, "write").mockImplementation(() => true);
     try {
       for (const handler of sessionStart) handler({ type: "session_start" }, { hasUI: false });
+      for (const handler of sessionStart) handler({ type: "session_start" }, { hasUI: false });
+      expect(write).toHaveBeenCalledTimes(1);
       expect(write).toHaveBeenCalledWith(
         "Daintree MCP servers not added: daintree (no credential in the environment)\n"
       );

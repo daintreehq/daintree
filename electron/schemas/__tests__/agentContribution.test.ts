@@ -176,6 +176,10 @@ describe("AgentContributionSchema (issue #9560)", () => {
       expect(parses({ format })).toBe(true);
     });
 
+    it("accepts Pi's extension format, which only a plugin declares", () => {
+      expect(parses({ format: "pi-mcp-extension" })).toBe(true);
+    });
+
     it("rejects an unknown format, a missing format and extra keys", () => {
       expect(parses({ format: "replace-user-servers" })).toBe(false);
       expect(parses({})).toBe(false);

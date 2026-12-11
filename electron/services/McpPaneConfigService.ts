@@ -478,23 +478,10 @@ export class McpPaneConfigService {
     // ownership they earned (#12487).
     if (record.principal !== null) this.notifyOwnershipPrincipalRevoked(record.principal);
 
-    if (record.configPath === null) {
-      // A launch without a file still clears the pane's paths, in case an
-      // earlier launch of this pane left one behind.
-      await this.unlinkPaneFiles(paneId);
-      return;
-    }
-    try {
-      await resilientUnlink(record.configPath);
-    } catch (err) {
-      const code =
-        err != null && typeof err === "object" && "code" in err
-          ? (err as NodeJS.ErrnoException).code
-          : undefined;
-      if (code !== "ENOENT") {
-        console.error("[MCP] Failed to delete pane config:", err);
-      }
-    }
+    // Every extension, not just the recorded file: a launch without a file, or
+    // one that switched formats, still clears what an earlier launch of this
+    // pane left behind.
+    await this.unlinkPaneFiles(paneId);
   }
 
   /** Best effort: the pane's file under every extension a format writes. */
@@ -505,7 +492,17 @@ export class McpPaneConfigService {
     } catch {
       return;
     }
-    await Promise.all(paths.map((file) => resilientUnlink(file).catch(() => {})));
+    await Promise.all(
+      paths.map((file) =>
+        resilientUnlink(file).catch((err: unknown) => {
+          const code =
+            err != null && typeof err === "object" && "code" in err
+              ? (err as NodeJS.ErrnoException).code
+              : undefined;
+          if (code !== "ENOENT") console.error("[MCP] Failed to delete pane config:", err);
+        })
+      )
+    );
   }
 
   async revokeAll(): Promise<void> {
