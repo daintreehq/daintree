@@ -70,8 +70,12 @@ import {
   declaresActiveAssistantTier,
   getAssistantWiredAgentIds,
   getEffectiveAgentConfig,
+  getUserRegistry,
 } from "../../../../shared/config/agentRegistry.js";
-import { getPluginIdForAgent } from "../../../../shared/config/pluginAgentRegistry.js";
+import {
+  getPluginAgentLaunchEnv,
+  getPluginIdForAgent,
+} from "../../../../shared/config/pluginAgentRegistry.js";
 import {
   SettingTemplateError,
   substituteSettingsTemplates,
@@ -900,6 +904,35 @@ export function registerTerminalLifecycleHandlers(deps: HandlerDependencies): ()
       }
     }
 
+    // A plugin agent's manifest `env` (#18449), the way a secret setting
+    // reaches the CLI without riding its command line, which on zsh and bash
+    // also sits in the `-lic` wrapper's argv for the whole session. Resolved
+    // here in main, by the same rules as the args above, and handed to the
+    // pty-host apart from `spawnEnv`, which it lands under: nothing built from
+    // `spawnEnv` below (a Windows launch script, the MCP wiring) ever carries
+    // it. An agent the user's own registry redefines isn't the plugin's.
+    const pluginAgentEnv =
+      launchAgentId && safeCommand && !Object.hasOwn(getUserRegistry(), launchAgentId)
+        ? getPluginAgentLaunchEnv(launchAgentId)
+        : undefined;
+    let pluginLaunchEnv: Record<string, string> | undefined;
+    if (pluginAgentEnv) {
+      const { pluginId, env } = pluginAgentEnv;
+      const pluginService = await getPluginService();
+      const resolveSetting = async (settingId: string) => {
+        const value = await pluginService.resolveSettingTemplate(pluginId, settingId);
+        if (!value) throw new SettingTemplateError(pluginId, settingId);
+        return value;
+      };
+      const entries = await Promise.all(
+        Object.entries(env).map(
+          async ([name, value]) =>
+            [name, await substituteSettingsTemplates(value, resolveSetting)] as const
+        )
+      );
+      pluginLaunchEnv = Object.fromEntries(entries);
+    }
+
     const launchMcp =
       typeof launchAgentId === "string"
         ? getEffectiveAgentConfig(launchAgentId)?.capabilities?.launchMcp
@@ -1641,6 +1674,7 @@ export function registerTerminalLifecycleHandlers(deps: HandlerDependencies): ()
         rows,
         command: safeCommand || undefined,
         env: removalArgv ? relayRemovalEnv(spawnEnv, windowsSystemTool("cmd.exe")) : spawnEnv,
+        ...(pluginLaunchEnv ? { pluginLaunchEnv } : {}),
         kind,
         launchAgentId,
         pluginPanelKindId: validatedOptions.pluginPanelKindId,

@@ -22,6 +22,14 @@ import type { PluginAgentContribution } from "../types/plugin.js";
  */
 const byPlugin = new Map<string, Map<string, AgentConfig>>();
 
+/**
+ * Each plugin agent's manifest `env` (#18449), its `${settings:…}` templates
+ * unresolved. Kept off {@link AgentConfig}, which is broadcast to every
+ * renderer: only main's spawn handler reads it, resolving the templates there,
+ * so a launch env never needs to leave main. Main-process only.
+ */
+const launchEnvByPlugin = new Map<string, Map<string, Readonly<Record<string, string>>>>();
+
 let snapshot: Record<string, AgentConfig> = {};
 
 /**
@@ -223,21 +231,28 @@ export function registerPluginAgents(
   pluginDir?: string
 ): void {
   if (typeof pluginId !== "string" || pluginId.length === 0) return;
+  launchEnvByPlugin.delete(pluginId);
   if (!Array.isArray(contributions) || contributions.length === 0) {
     if (byPlugin.delete(pluginId)) rebuildSnapshot();
     return;
   }
   const agents = new Map<string, AgentConfig>();
+  const launchEnvs = new Map<string, Readonly<Record<string, string>>>();
   for (const contribution of contributions) {
     agents.set(contribution.id, Object.freeze(contributionToAgentConfig(contribution, pluginDir)));
+    if (contribution.env && Object.keys(contribution.env).length > 0) {
+      launchEnvs.set(contribution.id, Object.freeze({ ...contribution.env }));
+    }
   }
   byPlugin.set(pluginId, agents);
+  if (launchEnvs.size > 0) launchEnvByPlugin.set(pluginId, launchEnvs);
   rebuildSnapshot();
 }
 
 /** Remove every agent contributed by `pluginId`. Idempotent. Main-process only. */
 export function unregisterPluginAgents(pluginId: string): void {
   if (typeof pluginId !== "string" || pluginId.length === 0) return;
+  launchEnvByPlugin.delete(pluginId);
   if (byPlugin.delete(pluginId)) rebuildSnapshot();
 }
 
@@ -281,9 +296,26 @@ export function getPluginIdForAgent(agentId: string): string | undefined {
   return undefined;
 }
 
+/**
+ * The manifest `env` of the plugin agent that won `agentId` (#18449), with the
+ * plugin that declared it, its `${settings:…}` templates unresolved; `undefined`
+ * for a built-in or unknown agent, or one that declares none. Follows the same
+ * first-registered-wins resolution as {@link getPluginIdForAgent}, so a losing
+ * plugin's env never rides the winner's launch. Main-process only.
+ */
+export function getPluginAgentLaunchEnv(
+  agentId: string
+): { pluginId: string; env: Readonly<Record<string, string>> } | undefined {
+  const pluginId = getPluginIdForAgent(agentId);
+  if (pluginId === undefined) return undefined;
+  const env = launchEnvByPlugin.get(pluginId)?.get(agentId);
+  return env ? { pluginId, env } : undefined;
+}
+
 /** Test-isolation helper: clear the per-plugin map, snapshot, and subscribers. */
 export function clearPluginAgentRegistryForTests(): void {
   byPlugin.clear();
+  launchEnvByPlugin.clear();
   snapshot = {};
   registryListeners.clear();
 }

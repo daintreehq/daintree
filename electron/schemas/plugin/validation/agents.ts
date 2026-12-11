@@ -366,28 +366,35 @@ export function validateProcessTools(manifest: ParsedPluginManifest, ctx: z.Refi
   });
 }
 
-// Every `${settings:<id>}` token in an MCP server's command/args/env must
-// name a declared setting — the supervisor substitutes only declared ids
-// (`SETTINGS_TEMPLATE_RE` in PluginMcpSupervisor.ts) and an unknown id
-// resolves to the empty string, silently dropping the value. Agent
-// command/args also resolve `${settings:*}` at spawn (via
-// `resolveSettingTemplate` in terminal/lifecycle.ts), but are deliberately
-// NOT validated here — that path throws `SettingTemplateError` for an
-// unset or empty value at launch, so this parse-time check stays scoped
-// to MCP contributions. The
-// scan matches any `${settings:...}` shape (broad inner pattern), then
-// classifies: a key outside the `${SAFE_ID_PATTERN}` grammar is malformed
-// (the supervisor's stricter regex would skip it, passing the literal
-// token to exec); a well-formed key naming no setting is unknown.
-export function validateMcpServerSettingsTokens(
+// Every `${settings:<id>}` token a manifest resolves at spawn must name a
+// declared setting: an MCP server's command/args/env, and a plugin agent's
+// command/args/env (#18449). The MCP supervisor substitutes only declared ids
+// (`SETTINGS_TEMPLATE_RE` in PluginMcpSupervisor.ts), so an unknown id there
+// resolves to the empty string and silently drops the value; an agent's
+// unknown id would refuse every launch with `SettingTemplateError`. Either way
+// the author learns at load rather than from a user's failed launch. The scan
+// matches any `${settings:...}` shape (broad inner pattern), then classifies:
+// a key outside the `${SAFE_ID_PATTERN}` grammar is malformed (the
+// supervisor's stricter regex would skip it, passing the literal token to
+// exec); a well-formed key naming no setting is unknown. The agent spawn path
+// leaves an escaped `\${settings:…}` as literal text, so the agent scan
+// skips one too; the MCP supervisor has no escape.
+export function validateSettingsTokens(
   manifest: ParsedPluginManifest,
   ctx: z.RefinementCtx,
   context: ManifestValidationContext
 ): void {
   const { settingIds } = context;
-  const settingsTokenRe = /\$\{settings:([^}]*)\}/g;
-  const reportUnknownSettingsTokens = (text: string, path: (string | number)[]) => {
-    for (const match of text.matchAll(settingsTokenRe)) {
+  const tokenRe = {
+    mcpServers: /\$\{settings:([^}]*)\}/g,
+    agents: /(?<!\\)\$\{settings:([^}]*)\}/g,
+  };
+  const reportUnknownSettingsTokens = (
+    text: string,
+    kind: keyof typeof tokenRe,
+    path: (string | number)[]
+  ) => {
+    for (const match of text.matchAll(tokenRe[kind])) {
       const key = match[1]!;
       if (!SAFE_ID_PATTERN.test(key)) {
         ctx.addIssue({
@@ -408,13 +415,19 @@ export function validateMcpServerSettingsTokens(
       }
     }
   };
-  manifest.contributes.mcpServers.forEach((server, index) => {
-    reportUnknownSettingsTokens(server.command, ["contributes", "mcpServers", index, "command"]);
-    server.args?.forEach((arg, argIndex) =>
-      reportUnknownSettingsTokens(arg, ["contributes", "mcpServers", index, "args", argIndex])
+  const scan = (
+    kind: keyof typeof tokenRe,
+    index: number,
+    entry: { command: string; args?: readonly string[]; env?: Readonly<Record<string, string>> }
+  ) => {
+    reportUnknownSettingsTokens(entry.command, kind, ["contributes", kind, index, "command"]);
+    entry.args?.forEach((arg, argIndex) =>
+      reportUnknownSettingsTokens(arg, kind, ["contributes", kind, index, "args", argIndex])
     );
-    for (const [envKey, envValue] of Object.entries(server.env ?? {})) {
-      reportUnknownSettingsTokens(envValue, ["contributes", "mcpServers", index, "env", envKey]);
+    for (const [envKey, envValue] of Object.entries(entry.env ?? {})) {
+      reportUnknownSettingsTokens(envValue, kind, ["contributes", kind, index, "env", envKey]);
     }
-  });
+  };
+  manifest.contributes.mcpServers.forEach((server, index) => scan("mcpServers", index, server));
+  manifest.contributes.agents.forEach((agent, index) => scan("agents", index, agent));
 }

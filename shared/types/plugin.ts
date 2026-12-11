@@ -2977,6 +2977,15 @@ export interface PluginAgentContribution {
    * Two enabled plugins claiming one name both lose it.
    */
   executableNames?: string[];
+  /**
+   * Environment variables the agent's PTY starts with (#18449), each value
+   * literal text or `${settings:…}` templates naming the plugin's declared
+   * settings, resolved in main at spawn against user scope. The bottom layer of
+   * a launch's env: the agent's own env, a preset, the caller and Daintree's
+   * launch wiring all win over it. The way a secret reaches the CLI without
+   * riding its command line.
+   */
+  env?: Record<string, string>;
 }
 
 /**

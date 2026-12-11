@@ -64,6 +64,14 @@ export interface PtyHostSpawnOptions {
   shell?: string;
   args?: string[];
   env?: Record<string, string>;
+  /**
+   * A plugin agent's manifest `env`, resolved in Main (#18449). The bottom of
+   * the launch's own env: merged over the inherited environment and under
+   * `env`, so every layer the user or Daintree set wins. Kept apart from `env`
+   * so it never feeds a launch carrier built from `env` (a Windows launch
+   * script, the MCP wiring) or the PTY pool's key and warm shells.
+   */
+  pluginLaunchEnv?: Record<string, string>;
   cols: number;
   rows: number;
   /**

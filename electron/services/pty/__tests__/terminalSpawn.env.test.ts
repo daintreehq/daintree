@@ -402,3 +402,63 @@ describe("terminalSpawn agent startup CPU profiling injection (Issue #7616)", ()
     expect(context.env.NODE_OPTIONS).toBeUndefined();
   });
 });
+
+describe("buildTerminalEnv plugin agent env (#18449)", () => {
+  const saved: Record<string, string | undefined> = {};
+  const names = ["ACME_INHERITED", "ACME_API_TOKEN", "ACME_MODE"];
+
+  beforeEach(() => {
+    for (const name of names) saved[name] = process.env[name];
+    process.env.ACME_INHERITED = "from-shell";
+    delete process.env.ACME_API_TOKEN;
+    delete process.env.ACME_MODE;
+  });
+
+  afterEach(() => {
+    for (const name of names) {
+      if (saved[name] === undefined) delete process.env[name];
+      else process.env[name] = saved[name];
+    }
+  });
+
+  it("lands over the inherited env and under every intentional layer", () => {
+    const env = buildTerminalEnv(
+      {
+        ...baseOptions,
+        env: { ACME_MODE: "from-preset" },
+        pluginLaunchEnv: {
+          ACME_INHERITED: "from-manifest",
+          ACME_API_TOKEN: "secret",
+          ACME_MODE: "from-manifest",
+        },
+      },
+      "t1",
+      "/bin/zsh"
+    );
+
+    expect(env.ACME_INHERITED).toBe("from-manifest");
+    expect(env.ACME_API_TOKEN).toBe("secret");
+    expect(env.ACME_MODE).toBe("from-preset");
+  });
+
+  it("yields to an intentional layer spelled with different case, keeping one entry", () => {
+    const platform = Object.getOwnPropertyDescriptor(process, "platform")!;
+    Object.defineProperty(process, "platform", { value: "win32" });
+    try {
+      const env = buildTerminalEnv(
+        {
+          ...baseOptions,
+          env: { acme_mode: "from-preset" },
+          pluginLaunchEnv: { ACME_MODE: "from-manifest" },
+        },
+        "t1",
+        "powershell.exe"
+      );
+      const spellings = Object.keys(env).filter((key) => key.toUpperCase() === "ACME_MODE");
+      expect(spellings).toHaveLength(1);
+      expect(env[spellings[0]!]).toBe("from-preset");
+    } finally {
+      Object.defineProperty(process, "platform", platform);
+    }
+  });
+});

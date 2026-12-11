@@ -7,6 +7,7 @@ import {
   clearPluginAgentRegistryForTests,
   subscribeToPluginAgentRegistry,
   getPluginAgentRegistrySnapshot,
+  getPluginAgentLaunchEnv,
 } from "../pluginAgentRegistry.js";
 import {
   getAgentPromptForm,
@@ -651,5 +652,44 @@ describe("pluginAgentRegistry subscription (issue #9879)", () => {
     expect(healthy).toHaveBeenCalledTimes(1);
     expect(errorSpy).toHaveBeenCalled();
     errorSpy.mockRestore();
+  });
+});
+
+describe("a plugin agent's launch env (#18449)", () => {
+  const env = { ACME_API_TOKEN: "${settings:apiToken}" };
+
+  beforeEach(() => clearPluginAgentRegistryForTests());
+  afterEach(() => clearPluginAgentRegistryForTests());
+
+  it("is kept for main with its declaring plugin, and never on the broadcast config", () => {
+    registerPluginAgents("acme.plugin", [{ ...ACME_AGENT, env }]);
+    expect(getPluginAgentLaunchEnv("acme-agent")).toEqual({ pluginId: "acme.plugin", env });
+    expect(JSON.stringify(getPluginAgentRegistry())).not.toContain("ACME_API_TOKEN");
+  });
+
+  it("is absent for an agent that declares none, or no env at all", () => {
+    registerPluginAgents("acme.plugin", [ACME_AGENT, { ...ACME_AGENT, id: "empty", env: {} }]);
+    expect(getPluginAgentLaunchEnv("acme-agent")).toBeUndefined();
+    expect(getPluginAgentLaunchEnv("empty")).toBeUndefined();
+    expect(getPluginAgentLaunchEnv("claude")).toBeUndefined();
+  });
+
+  it("follows the plugin that won the id, even when the winner declares none", () => {
+    registerPluginAgents("first.plugin", [ACME_AGENT]);
+    registerPluginAgents("second.plugin", [{ ...ACME_AGENT, env }]);
+    expect(getPluginAgentLaunchEnv("acme-agent")).toBeUndefined();
+
+    unregisterPluginAgents("first.plugin");
+    expect(getPluginAgentLaunchEnv("acme-agent")).toEqual({ pluginId: "second.plugin", env });
+  });
+
+  it("goes with an unload, and a reload replaces it", () => {
+    registerPluginAgents("acme.plugin", [{ ...ACME_AGENT, env }]);
+    registerPluginAgents("acme.plugin", [ACME_AGENT]);
+    expect(getPluginAgentLaunchEnv("acme-agent")).toBeUndefined();
+
+    registerPluginAgents("acme.plugin", [{ ...ACME_AGENT, env }]);
+    unregisterPluginAgents("acme.plugin");
+    expect(getPluginAgentLaunchEnv("acme-agent")).toBeUndefined();
   });
 });

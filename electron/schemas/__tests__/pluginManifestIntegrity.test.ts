@@ -465,6 +465,71 @@ describe("MCP server ${settings:*} token references (#10620)", () => {
   });
 });
 
+describe("plugin agent ${settings:*} token references (#18449)", () => {
+  const tokenIssues = (result: ReturnType<typeof schema.safeParse>) =>
+    result.error?.issues
+      .filter((issue) => {
+        const code = (issue as { params?: { errorCode?: string } }).params?.errorCode;
+        return code === "settings_token_unknown" || code === "settings_token_malformed";
+      })
+      .map((issue) => issue.path) ?? [];
+
+  it("accepts tokens that name declared settings across command, args and env", () => {
+    const result = manifestWith({
+      settings: [setting("apiToken"), setting("binary"), setting("region")],
+      agents: [
+        {
+          ...agent("acme"),
+          command: "./bin/${settings:binary}",
+          args: ["--region", "${settings:region}"],
+          env: { ACME_API_TOKEN: "${settings:apiToken}", ACME_MODE: "fast" },
+        },
+      ],
+    });
+    expect(tokenIssues(result)).toEqual([]);
+  });
+
+  it("rejects an undeclared token at the command, the arg index and the env name", () => {
+    const result = manifestWith({
+      settings: [setting("known")],
+      agents: [
+        agent("first"),
+        {
+          ...agent("acme"),
+          command: "./bin/${settings:binary}",
+          args: ["--a", "${settings:known}", "${settings:missingArg}"],
+          env: { ACME_API_TOKEN: "${settings:apiToken}" },
+        },
+      ],
+    });
+    expect(tokenIssues(result)).toEqual([
+      ["contributes", "agents", 1, "command"],
+      ["contributes", "agents", 1, "args", 2],
+      ["contributes", "agents", 1, "env", "ACME_API_TOKEN"],
+    ]);
+  });
+
+  it("flags a token whose id breaks the safe-id grammar as malformed", () => {
+    const result = manifestWith({
+      agents: [{ ...agent("acme"), env: { ACME: "${settings:foo/bar}" } }],
+    });
+    expect(issueWithCode(result, "settings_token_malformed")?.path).toEqual([
+      "contributes",
+      "agents",
+      0,
+      "env",
+      "ACME",
+    ]);
+  });
+
+  it("leaves an escaped token alone, as the spawn path does", () => {
+    const result = manifestWith({
+      agents: [{ ...agent("acme"), args: ["--literal=\\${settings:notASetting}"] }],
+    });
+    expect(tokenIssues(result)).toEqual([]);
+  });
+});
+
 describe("contributes.fileEditors (#12323, #13809)", () => {
   const builtinSchema = getPluginManifestSchema("builtin");
   const projectSchema = getPluginManifestSchema("project");

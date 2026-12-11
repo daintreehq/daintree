@@ -2,6 +2,7 @@ import { describe, it, expect } from "vitest";
 import { PROMPT_FORM_PLACEHOLDER } from "../../../shared/config/agentRegistry.js";
 import {
   LAUNCH_MCP_ENV_ONLY_FORMATS,
+  LAUNCH_MCP_ENV_VARS,
   LAUNCH_MCP_FORMATS,
 } from "../../../shared/config/launchMcp.js";
 import {
@@ -1157,5 +1158,58 @@ describe("executableNames (#16469)", () => {
         expect(resolveAgentExecutableNames({ command }), command).toEqual([]);
       }
     });
+  });
+});
+
+describe("an agent contribution's env (#18449)", () => {
+  const parse = (env: unknown) => AgentContributionSchema.safeParse({ ...VALID_AGENT, env });
+
+  it("accepts literal values and ${settings:…} templates", () => {
+    const result = parse({ ACME_API_TOKEN: "${settings:apiToken}", ACME_MODE: "fast", _X: "" });
+    expect(result.success).toBe(true);
+  });
+
+  it.each([
+    "PATH",
+    "Path",
+    "PATHEXT",
+    "HOME",
+    "USERPROFILE",
+    "NODE_OPTIONS",
+    "LD_PRELOAD",
+    "DYLD_INSERT_LIBRARIES",
+    "DAINTREE_MCP_TOKEN",
+    "daintree_pane_id",
+    "VIBE_MCP_SERVERS",
+    ...Object.values(LAUNCH_MCP_ENV_VARS),
+  ])("refuses the reserved name %s", (name) => {
+    expect(parse({ [name]: "x" }).success).toBe(false);
+  });
+
+  it.each(["1ACME", "ACME-TOKEN", "ACME TOKEN", "ACME=1", ""])(
+    "refuses %j, which isn't a POSIX name",
+    (name) => {
+      expect(parse({ [name]: "x" }).success).toBe(false);
+    }
+  );
+
+  it("refuses two spellings of one name, which Windows would collapse", () => {
+    expect(parse({ ACME_TOKEN: "a", acme_token: "b" }).success).toBe(false);
+  });
+
+  it.each(["line\nbreak", "carriage\rreturn", "nul\0byte"])(
+    "refuses a value with a line break or NUL: %j",
+    (value) => {
+      expect(parse({ ACME: value }).success).toBe(false);
+    }
+  );
+
+  it("bounds the value length and the number of variables", () => {
+    expect(parse({ ACME: "x".repeat(4096) }).success).toBe(true);
+    expect(parse({ ACME: "x".repeat(4097) }).success).toBe(false);
+    const many = (count: number) =>
+      Object.fromEntries(Array.from({ length: count }, (_, index) => [`ACME_${index}`, "x"]));
+    expect(parse(many(32)).success).toBe(true);
+    expect(parse(many(33)).success).toBe(false);
   });
 });

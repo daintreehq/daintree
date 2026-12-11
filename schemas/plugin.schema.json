@@ -2717,6 +2717,18 @@
                   "maxLength": 64,
                   "pattern": "^[a-z0-9][a-z0-9._-]*$"
                 }
+              },
+              "env": {
+                "type": "object",
+                "propertyNames": {
+                  "type": "string",
+                  "maxLength": 128,
+                  "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"
+                },
+                "additionalProperties": {
+                  "type": "string",
+                  "maxLength": 4096
+                }
               }
             },
             "required": [
