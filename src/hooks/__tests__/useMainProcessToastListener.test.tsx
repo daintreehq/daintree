@@ -58,7 +58,6 @@ type ToastCallback = (payload: {
   };
   pluginActions?: Array<{ label: string; actionId: string; args?: Record<string, unknown> }>;
   replaceKey?: string;
-  inboxMessage?: string;
   historyId?: string;
   context?: {
     projectId?: string;
