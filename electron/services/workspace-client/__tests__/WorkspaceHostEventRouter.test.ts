@@ -348,7 +348,10 @@ describe("WorkspaceHostEventRouter", () => {
   });
 
   describe("worktree-prune-retained (#12790, #18440)", () => {
-    const kept = (name: string, loss = "1 submodule commit that exists nowhere else (abc subj)") => ({
+    const kept = (
+      name: string,
+      loss = "1 submodule commit that exists nowhere else (abc subj)"
+    ) => ({
       adminDir: `/project/test/.git/worktrees/${name}`,
       worktreePath: `/project/${name}`,
       loss,
@@ -433,7 +436,10 @@ describe("WorkspaceHostEventRouter", () => {
       const { entry, sends } = viewEntry();
 
       router.routeHostEvent(entry, retained(kept("a")));
-      router.routeHostEvent(entry, retained(kept("a", "2 submodule commits that exist nowhere else")));
+      router.routeHostEvent(
+        entry,
+        retained(kept("a", "2 submodule commits that exist nowhere else"))
+      );
 
       expect(toasts(sends[0])).toHaveLength(2);
     });

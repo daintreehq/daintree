@@ -550,7 +550,9 @@ describe("WorkspaceHostProcess", () => {
 
     const event = {
       type: "worktree-prune-retained",
-      entries: [{ adminDir: "/tmp/project/.git/worktrees/wt", worktreePath: "/tmp/wt", loss: "kept" }],
+      entries: [
+        { adminDir: "/tmp/project/.git/worktrees/wt", worktreePath: "/tmp/wt", loss: "kept" },
+      ],
     };
     const child = mockChildren[0] as MockUtilityChild;
     child.emit("message", event);
