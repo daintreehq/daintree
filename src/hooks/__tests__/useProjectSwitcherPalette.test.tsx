@@ -2671,7 +2671,12 @@ describe("useProjectSwitcherPalette", () => {
         ["blockedProj", "attention"],
         ["waitProj", "attention"],
       ]);
-      expect(new Set(sections.slice(2).map(([, section]) => section))).toEqual(new Set(["other"]));
+      expect(
+        sections
+          .slice(2)
+          .map(([id, section]) => `${section}:${id}`)
+          .sort()
+      ).toEqual(["other:newDone", "other:oldDone"]);
     });
 
     it("orders Running by agent count, then the freshest working transition", async () => {
@@ -4682,10 +4687,80 @@ describe("useProjectSwitcherPalette project groups and archive", () => {
         base("current", { status: "active", lastOpened: 1_000 }),
         base("gone", { status: "missing", lastOpened: 990 }),
         base("folded", { pinned: true, lastOpened: 980 }),
-        base("older", { lastOpened: 200 }),
+        // Drawn first (most used), so a first-row pick would land here.
+        base("older", { lastOpened: 200, frecencyScore: 9 }),
         base("newer", { lastOpened: 300 }),
       ]);
+      expect(result.current.results.map((r) => r.id).indexOf("older")).toBeLessThan(
+        result.current.results.map((r) => r.id).indexOf("newer")
+      );
       expect(selectedId(result)).toBe("newer");
+    });
+
+    it("preselects a sibling when it is the project opened last", async () => {
+      seedGroups([group("site", 0)]);
+      const { result } = await openWith([
+        base("current", { status: "active", groupId: "site", lastOpened: 900 }),
+        base("a-sib", { groupId: "site", lastOpened: 100 }),
+        base("b-sib", { groupId: "site", lastOpened: 800 }),
+        base("loose", { lastOpened: 500 }),
+      ]);
+      expect(result.current.results.map((r) => r.id)).toEqual([
+        "current",
+        "a-sib",
+        "b-sib",
+        "loose",
+      ]);
+      expect(selectedId(result)).toBe("b-sib");
+    });
+
+    it("keeps the current group open even when its fold was saved", async () => {
+      seedGroups([group("site", 0)]);
+      usePreferencesStore.setState({ projectSwitcherCollapsedBands: { "group:site": true } });
+      projectStatsState.stats = {
+        "sib-waiting": { activeAgentCount: 0, waitingAgentCount: 1, processCount: 0 },
+      };
+      const { result } = await openWith([
+        base("current", { status: "active", groupId: "site", lastOpened: 900 }),
+        base("sib-waiting", { groupId: "site", lastOpened: 800 }),
+        base("loose", { lastOpened: 100 }),
+      ]);
+      const band = result.current.browseBands.find((b) => b.key === "group:site")!;
+      expect(band.collapsed).toBe(false);
+      expect(result.current.results.map((r) => r.id)).toEqual(["current", "sib-waiting", "loose"]);
+      expect(selectedId(result)).toBe("sib-waiting");
+      // The saved preference survives for when another group is current.
+      expect(usePreferencesStore.getState().projectSwitcherCollapsedBands["group:site"]).toBe(true);
+    });
+
+    it("moves both groups' members when the current project is refiled while open", async () => {
+      seedGroups([group("old", 0), group("new", 1)]);
+      projectStatsState.stats = {
+        "old-waiting": { activeAgentCount: 0, waitingAgentCount: 1, processCount: 0 },
+      };
+      const current = base("current", { status: "active", groupId: "old", lastOpened: 900 });
+      const rest = [
+        base("old-waiting", { groupId: "old", lastOpened: 100 }),
+        base("new-pinned", { groupId: "new", pinned: true, lastOpened: 100 }),
+        base("loose", { lastOpened: 100 }),
+      ];
+      const { result, rerender } = await openWith([current, ...rest]);
+      expect(sectionOf(result, "old-waiting")).toBe("group:old");
+      expect(sectionOf(result, "new-pinned")).toBe("pinned");
+
+      act(() => {
+        projectState.projects = [{ ...current, groupId: "new" }, ...rest];
+        rerender();
+      });
+      await waitFor(() => {
+        expect(sectionOf(result, "current")).toBe("group:new");
+      });
+      expect(result.current.results.map((r) => [r.id, asProject(r).section])).toEqual([
+        ["current", "group:new"],
+        ["new-pinned", "group:new"],
+        ["old-waiting", "attention"],
+        ["loose", "other"],
+      ]);
     });
 
     it("falls back to the first switchable row when nothing has been opened", async () => {
@@ -4696,6 +4771,16 @@ describe("useProjectSwitcherPalette project groups and archive", () => {
       ]);
       expect(result.current.results[0]!.id).toBe("current");
       expect(selectedId(result)).toBe(result.current.results[1]!.id);
+      // The same fallback once a query is cleared.
+      act(() => {
+        result.current.setQuery("never");
+      });
+      act(() => {
+        result.current.setQuery("");
+      });
+      await waitFor(() => {
+        expect(selectedId(result)).toBe(result.current.results[1]!.id);
+      });
     });
 
     it("lands on the previous project again once a query is cleared", async () => {

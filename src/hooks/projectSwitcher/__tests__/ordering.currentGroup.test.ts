@@ -10,8 +10,14 @@ import {
   resolveCurrentGroupId,
   sortBrowseOrder,
 } from "../ordering";
-import { bandTopAfterResort, captureLayout, filingOf, isStatsSensitive } from "../frozenLayout";
-import { liftScratches } from "../scratchLift";
+import {
+  bandTopAfterResort,
+  captureLayout,
+  filingOf,
+  isStatsSensitive,
+  resortBand,
+} from "../frozenLayout";
+import { liftScratches, scratchLiftBand } from "../scratchLift";
 import type { SearchableScratch } from "../types";
 
 const group = (id: string, position: number): ProjectGroup => ({
@@ -245,18 +251,59 @@ describe("freeze and scratch lift with a current group", () => {
     expect(filingOf(sib)).not.toBe(filingOf({ ...sib, isInCurrentGroup: false }));
   });
 
-  it("restarts a re-sorted current group on a sibling, never on the current project", () => {
+  it("keeps a sibling's filing when only its folder goes missing", () => {
     const { ordered } = browse(projects, {}, groups, "current");
+    const sib = ordered.find((row) => row.id === "b-sib")!;
+    const missing = browse(
+      projects.map((p) => (p.id === "b-sib" ? { ...p, status: "missing" as const } : p)),
+      {},
+      groups,
+      "current"
+    ).ordered.find((row) => row.id === "b-sib")!;
+    expect(missing.section).toBe("unavailable");
+    expect(filingOf(missing)).toBe(filingOf(sib));
+  });
+
+  it("re-sorts a current group with the current project first and restarts on a sibling", () => {
+    const resortable = [
+      project("z-current", { groupId: "site", status: "active", lastOpened: 1 }),
+      project("a-sib", { groupId: "site", lastOpened: 900 }),
+      project("b-sib", { groupId: "site", lastOpened: 100 }),
+    ];
+    const { ordered } = browse(resortable, {}, groups, "z-current");
+    expect(ordered.map((row) => row.id)).toEqual(["z-current", "a-sib", "b-sib"]);
     const live = new Map(ordered.map((row) => [row.id, row]));
     const frozen = captureLayout(ordered);
-    const next = bandTopAfterResort(
-      frozen,
-      live,
+    const modes = new Map([["group:site" as const, "recent" as const]]);
+
+    expect(resortBand(frozen, live, "group:site", "recent")?.ids).toEqual([
+      "z-current",
+      "a-sib",
       "b-sib",
-      ["group:site"],
-      new Map([["group:site", "alphabetical"]])
-    );
-    expect(next).toBe("b-sib");
+    ]);
+    // Parked on the last sibling, the reset goes to the top sibling — not to
+    // the current project, which heads the band.
+    expect(bandTopAfterResort(frozen, live, "b-sib", ["group:site"], modes)).toBe("a-sib");
+  });
+
+  it("leaves a scratch with only unread completions in the Scratch section", () => {
+    expect(
+      scratchLiftBand({
+        id: "s-done",
+        name: "Done",
+        path: "/scratch/done",
+        createdAt: 0,
+        lastOpened: 0,
+        isActive: false,
+        activeAgentCount: 0,
+        waitingAgentCount: 0,
+        blockedAgentCount: 0,
+        completedAgentCount: 2,
+        unacknowledgedCompletedAgentCount: 2,
+        snoozedAgentCount: 0,
+        processCount: 0,
+      })
+    ).toBeNull();
   });
 
   it("declares a scratch-only Needs attention band below the current group", () => {

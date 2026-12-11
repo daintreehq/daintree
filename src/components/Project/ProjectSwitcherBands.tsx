@@ -775,7 +775,8 @@ export function deriveBrowseSections(
         items: rendered?.items ?? [],
         itemCount: band.itemCount,
         collapsed: band.collapsed,
-        collapsible: true,
+        // The current project's group stays open while it is current (#18437).
+        collapsible: band.isCurrentGroup !== true,
         group: band.group,
         liftedCount: band.liftedCount,
         activeAgentCount: band.activeAgentCount,

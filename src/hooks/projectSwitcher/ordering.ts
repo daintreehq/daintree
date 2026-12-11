@@ -176,8 +176,20 @@ export function toProjectRow(project: SearchableProject): ProjectSwitcherProject
  *   website out of "Crisp Vector" the moment an agent started would break the
  *   one promise a group makes — that its projects are found in it.
  */
+/**
+ * Whether a member of the current project's group is drawn in its band: the
+ * current project always, a sibling unless it is missing or archived.
+ */
+export function bandsWithCurrentGroup(
+  project: Pick<SearchableProject, "isActive" | "isMissing" | "isArchived">
+): boolean {
+  return project.isActive || (!project.isMissing && project.isArchived !== true);
+}
+
 function sectionForProject(project: SearchableProject): ProjectBandKey {
-  if (project.isInCurrentGroup && project.groupId) return groupBandKey(project.groupId);
+  if (project.isInCurrentGroup && project.groupId && bandsWithCurrentGroup(project)) {
+    return groupBandKey(project.groupId);
+  }
   if (project.isActive) return "current";
   if (project.isMissing) return "unavailable";
   const assistant = classifyAssistantActivity(project);
@@ -458,10 +470,7 @@ export function toSearchableProject(
     p.status === "background" || isStaleActive || (!isActive && !isMissing && hasProcesses);
   const group = p.groupId ? context.groupsById.get(p.groupId) : undefined;
   const isArchived = p.archivedAt !== undefined;
-  const isInCurrentGroup =
-    group !== undefined &&
-    group.id === context.currentGroupId &&
-    (isActive || (!isMissing && !isArchived));
+  const isInCurrentGroup = group !== undefined && group.id === context.currentGroupId;
 
   const project: SearchableProject = {
     id: p.id,

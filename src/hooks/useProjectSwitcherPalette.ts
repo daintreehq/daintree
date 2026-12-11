@@ -15,6 +15,7 @@ import { notify } from "@/lib/notify";
 import { useCopyWithFeedback } from "@/hooks/useCopyWithFeedback";
 import { classifyAssistantActivity } from "@/lib/projectAssistantActivity";
 import { formatErrorMessage } from "@shared/utils/errorMessage";
+import { groupBandKey } from "@/lib/projectGroupBands";
 import type { Project } from "@shared/types";
 import {
   buildBandRanks,
@@ -234,7 +235,17 @@ export function useProjectSwitcherPalette({
   }, [searchableProjects]);
 
   const otherProjectsSortMode = usePreferencesStore((state) => state.projectSwitcherOtherSortMode);
-  const collapsedBands = usePreferencesStore((state) => state.projectSwitcherCollapsedBands);
+  const savedCollapsedBands = usePreferencesStore((state) => state.projectSwitcherCollapsedBands);
+  // The current project's group never folds while it is current (#18437): a
+  // fold saved while working elsewhere would hide the current row and every
+  // sibling's ask. The saved fold is kept for when another group is current.
+  const collapsedBands = useMemo(() => {
+    if (currentGroupId === undefined) return savedCollapsedBands;
+    const key = groupBandKey(currentGroupId);
+    return savedCollapsedBands[key]
+      ? { ...savedCollapsedBands, [key]: false }
+      : savedCollapsedBands;
+  }, [savedCollapsedBands, currentGroupId]);
 
   const sortModeFor = useMemo(
     () => makeSortModeFor(otherProjectsSortMode, groupsById),

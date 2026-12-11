@@ -183,9 +183,9 @@ export interface SearchableProject extends WorkspaceRowStatusFields {
   /** Name of {@link groupId}'s group, for search matching and the result label. */
   groupName?: string;
   /**
-   * Banded in the current project's group, ahead of every activity band
-   * (#18437): the current project itself, or an available, unarchived sibling.
-   * Absent reads as false.
+   * Filed under the current project's group (#18437), the current project
+   * included. Membership only: a missing or archived member keeps its usual
+   * band (`bandsWithCurrentGroup`). Absent reads as false.
    */
   isInCurrentGroup?: boolean;
   /**

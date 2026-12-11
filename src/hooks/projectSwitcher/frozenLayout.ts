@@ -2,7 +2,13 @@ import { computeSearchActivityKey, type SearchActivityKey } from "@/lib/projectS
 import type { OtherProjectsSortMode } from "@/lib/projectSort";
 import type { ProjectGroupBandKey } from "@/lib/projectGroupBands";
 import type { ProjectStatusMap } from "@shared/types/ipc/project";
-import { bandRank, compareInSortableBand, compareWithinSection, isSortableBand } from "./ordering";
+import {
+  bandRank,
+  bandsWithCurrentGroup,
+  compareInSortableBand,
+  compareWithinSection,
+  isSortableBand,
+} from "./ordering";
 import type { ProjectBandKey, SearchableProject, SearchableScratch } from "./types";
 
 /**
@@ -17,7 +23,8 @@ import type { ProjectBandKey, SearchableProject, SearchableScratch } from "./typ
  * other's, so it asks a wider question — see {@link countSearchRowsAwaitingStats}.
  */
 export function isStatsSensitive(project: SearchableProject): boolean {
-  return !project.isActive && !project.isMissing && project.isInCurrentGroup !== true;
+  if (project.isActive || project.isMissing) return false;
+  return !(project.isInCurrentGroup === true && bandsWithCurrentGroup(project));
 }
 
 /**
@@ -92,7 +99,8 @@ export interface FrozenSearchActivity {
  * A row's filing as one comparable value — see {@link FrozenLayout.filing}.
  * Membership of the current project's group counts: filing the current project
  * into another group moves which group comes first, and every member of both
- * groups has to follow it rather than wait for the next open.
+ * groups has to follow it rather than wait for the next open. Membership, not
+ * availability: a sibling whose folder goes missing mid-session is not refiled.
  */
 export function filingOf(project: SearchableProject): string {
   return `${project.groupId ?? ""}|${project.isArchived === true ? 1 : 0}|${
@@ -388,9 +396,14 @@ export function foldIntoLayout(
   const filing = new Map(previous.filing);
   for (const project of arrivals) {
     if (sections.has(project.id)) continue;
-    order.push(project.id);
     sections.set(project.id, project.section);
     filing.set(project.id, filingOf(project));
+    // The current project heads its group's band (#18437). Arriving late — the
+    // list refreshed after the palette opened — it still has to, or its
+    // siblings sit above it for the rest of the session.
+    order = project.isActive
+      ? insertIntoBand(order, sections, live, project, sortModeFor)
+      : [...order, project.id];
   }
   for (const project of refiled) {
     if (filing.get(project.id) === filingOf(project)) continue;

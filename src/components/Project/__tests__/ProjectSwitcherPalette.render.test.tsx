@@ -2715,3 +2715,69 @@ describe("ProjectSwitcherPalette with the current project in a group (#18437)", 
     });
   });
 });
+
+describe("ProjectSwitcherPalette initial pick past a lifted scratch (#18437)", () => {
+  it("opens on the hook's pick when a waiting scratch is the first row elsewhere", async () => {
+    const onSelect = vi.fn();
+    const rows = [
+      makeProject({
+        id: "solo",
+        name: "Solo Project",
+        section: "group:site",
+        groupId: "site",
+        isActive: true,
+        isInCurrentGroup: true,
+      }),
+      makeProject({ id: "prev", name: "Previous Project", section: "other", lastOpened: 800 }),
+    ];
+    render(
+      <ProjectSwitcherPalette
+        {...modalProps}
+        onSelect={onSelect}
+        results={rows}
+        browseBands={[
+          {
+            key: "group:site",
+            label: "SITE",
+            itemCount: 1,
+            collapsed: false,
+            isCurrentGroup: true,
+          },
+          { key: "other", label: "Other projects", itemCount: 1, collapsed: false },
+        ]}
+        scratchResults={[
+          {
+            id: "s-wait",
+            name: "Waiting Scratch",
+            path: "/userData/scratch/s-wait",
+            createdAt: 0,
+            lastOpened: 900,
+            isActive: false,
+            activeAgentCount: 0,
+            waitingAgentCount: 1,
+            blockedAgentCount: 0,
+            completedAgentCount: 0,
+            unacknowledgedCompletedAgentCount: 0,
+            snoozedAgentCount: 0,
+            processCount: 0,
+          },
+        ]}
+        selectedIndex={1}
+      />
+    );
+
+    const options = screen.getAllByRole("option").map((option) => option.textContent ?? "");
+    expect(options.findIndex((o) => o.includes("Waiting Scratch"))).toBeLessThan(
+      options.findIndex((o) => o.includes("Previous Project"))
+    );
+    // The current group has no fold control while it is current.
+    expect(screen.queryByTestId("band-collapse-toggle-group-site")).toBeNull();
+
+    const input = screen.getByTestId("palette-input");
+    await waitFor(() => {
+      expect(input.getAttribute("aria-activedescendant")).toBe("project-option-prev");
+    });
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(onSelect).toHaveBeenCalledWith(expect.objectContaining({ id: "prev" }), "keyboard");
+  });
+});
