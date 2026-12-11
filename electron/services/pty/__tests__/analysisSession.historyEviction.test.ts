@@ -56,6 +56,9 @@ describe("mirror history extent (#18452)", () => {
   it("keeps reporting a trim's eviction after the cap grows back", async () => {
     const session = makeSession(1000);
     session.feedChunk(lines(300), { agentLive: false });
+    // An idle mirror is trimmed: everything fed has parsed.
+    const before = await session.serialize();
+    expect(before?.historyEvicted).toBeUndefined();
     session.setScrollback(100);
     session.setScrollback(1000);
     session.feedChunk(lines(20), { agentLive: false });
