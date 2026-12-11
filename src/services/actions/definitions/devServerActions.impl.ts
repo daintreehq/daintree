@@ -102,7 +102,8 @@ async function toggleBrowserTool(
   tool: DevPreviewToolDefinition,
   panelId: string,
   ctx: ActionContext,
-  source: NonNullable<ActionContext["dispatchSource"]>
+  source: NonNullable<ActionContext["dispatchSource"]>,
+  mayFocus: boolean
 ): Promise<{ panelId: string; active: boolean }> {
   const store = useDevPreviewToolStore.getState();
   if (store.activeByPanel[panelId] !== tool.id) {
@@ -122,7 +123,7 @@ async function toggleBrowserTool(
   }
   useDevPreviewToolStore.getState().toggle(panelId, tool.id);
   const active = useDevPreviewToolStore.getState().activeByPanel[panelId] === tool.id;
-  if (active) void actionService.dispatch("panel.focus", { panelId }, { source });
+  if (active && mayFocus) void actionService.dispatch("panel.focus", { panelId }, { source });
   return { panelId, active };
 }
 
@@ -168,7 +169,7 @@ export async function toggleDevPreviewTool(
   // Nested dispatches keep the caller's source, so an agent's call isn't
   // recorded as the user's last action.
   const source = ctx.dispatchSource ?? "user";
-  // An agent's call that picked a preview itself never focuses one outside
+  // An agent's call that picked a panel itself never focuses one outside
   // its context's worktree: focusing it would select that worktree. With a
   // deleted row selected the context has none, so the pick can land in the
   // live worktree its launches were redirected to (#18436).
@@ -177,7 +178,7 @@ export async function toggleDevPreviewTool(
     requestedPanelId !== undefined ||
     (usePanelStore.getState().panelsById[id]?.worktreeId ?? undefined) === ctx.activeWorktreeId;
   if (requestedPanelId !== undefined && isLiveBrowser(requestedPanelId)) {
-    return toggleBrowserTool(tool, requestedPanelId, ctx, source);
+    return toggleBrowserTool(tool, requestedPanelId, ctx, source, true);
   }
   if (requestedPanelId !== undefined && !isLivePreview(requestedPanelId)) {
     throw new Error(
@@ -201,7 +202,7 @@ export async function toggleDevPreviewTool(
         focusedBrowser.location === "dock" ? "dock" : "grid"
       ))
   ) {
-    return toggleBrowserTool(tool, focusedId, ctx, source);
+    return toggleBrowserTool(tool, focusedId, ctx, source, mayFocus(focusedId));
   }
   let panelId =
     requestedPanelId ??
