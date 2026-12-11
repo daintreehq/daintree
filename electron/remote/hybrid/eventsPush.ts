@@ -89,10 +89,7 @@ function agentCliCopiesToast(args: readonly unknown[]): "fits" | "misfit" | null
  * because a Shell from before it refuses the whole duplicate-install toast for
  * the unknown field; without it the toast shows on its own, as it always did.
  */
-export function pushForShellOnAnotherBuild(
-  channel: string,
-  args: readonly unknown[]
-): readonly unknown[] {
+export function pushForShellOnAnotherBuild(channel: string, args: unknown[]): unknown[] {
   if (channel !== CHANNELS.NOTIFICATION_SHOW_TOAST) return args;
   const payload = args[0];
   if (!payload || typeof payload !== "object" || !Object.hasOwn(payload, "group")) return args;

@@ -9,9 +9,12 @@ import { useNotificationSettingsStore } from "@/store/notificationSettingsStore"
 import { useUIStore } from "@/store/uiStore";
 import type { MainProcessToastPayload } from "@shared/types/ipc/maps";
 
-vi.mock("@/services/ActionService", () => ({
-  actionService: { dispatch: vi.fn(() => Promise.resolve({ ok: true })) },
-}));
+const dispatchMock = vi.hoisted(() =>
+  vi.fn<(id: string, args?: unknown, options?: unknown) => Promise<{ ok: boolean }>>(() =>
+    Promise.resolve({ ok: true })
+  )
+);
+vi.mock("@/services/ActionService", () => ({ actionService: { dispatch: dispatchMock } }));
 
 const group = {
   key: "agent-cli-copies",
@@ -74,10 +77,13 @@ describe("grouped main-process toasts (#18441)", () => {
   const live = () => useNotificationStore.getState().notifications.filter((n) => !n.dismissed);
 
   it("shows a burst as one counted toast leading to the Notification Center", () => {
-    emit(copiesToast("claude"));
-    emit(copiesToast("gemini"));
-    emit(copiesToast("codex"));
+    emit(copiesToast("Claude"));
+    emit(copiesToast("Gemini"));
 
+    expect(live()).toHaveLength(1);
+    expect(live()[0]!.message).toBe("2 agents have more than one copy installed");
+
+    emit(copiesToast("Codex"));
     const toasts = live();
     expect(toasts).toHaveLength(1);
     expect(toasts[0]!.title).toBe(group.title);
@@ -88,44 +94,68 @@ describe("grouped main-process toasts (#18441)", () => {
 
     // Every toast keeps its own inbox row and its own button there.
     const rows = useNotificationHistoryStore.getState().entries;
-    expect(rows.map((r) => r.actions?.[0]?.actionArgs)).toEqual(
-      ["codex", "gemini", "claude"].map((subtab) => ({
-        tab: "agents",
-        subtab,
-        sectionId: "agents-cli-copies",
-      }))
+    expect(rows.map((r) => [r.actions?.[0]?.actionId, r.actions?.[0]?.actionArgs])).toEqual(
+      ["Codex", "Gemini", "Claude"].map((subtab) => [
+        "app.settings.openTab",
+        { tab: "agents", subtab, sectionId: "agents-cli-copies" },
+      ])
     );
   });
 
-  it("leaves a lone grouped toast as it was sent", () => {
-    emit(copiesToast("claude"));
+  it("leaves a lone grouped toast as it was sent, with its own agent's button", async () => {
+    emit(copiesToast("Claude"));
 
     const toasts = live();
     expect(toasts).toHaveLength(1);
-    expect(toasts[0]!.title).toBe("Multiple claude installations found");
-    expect(toasts[0]!.action?.label).toBe("View copies");
+    expect(toasts[0]!.title).toBe("Multiple Claude installations found");
+    await toasts[0]!.action!.onClick();
+    expect(dispatchMock).toHaveBeenCalledWith(
+      "app.settings.openTab",
+      { tab: "agents", subtab: "Claude", sectionId: "agents-cli-copies" },
+      { source: "user" }
+    );
   });
 
-  it("keeps different groups apart", () => {
-    emit(copiesToast("claude"));
-    emit(copiesToast("gemini", { group: { ...group, key: "other" } }));
+  it("counts each group apart", () => {
+    const other = { ...group, key: "other", title: "Other copies found" };
+    emit(copiesToast("Claude"));
+    emit(copiesToast("Gemini", { group: other }));
+    emit(copiesToast("Codex"));
+    emit(copiesToast("Qwen", { group: other }));
 
-    expect(live()).toHaveLength(2);
+    expect(live().map((t) => [t.title, t.message])).toEqual([
+      [group.title, "2 agents have more than one copy installed"],
+      [other.title, "2 agents have more than one copy installed"],
+    ]);
   });
 
-  it("starts a new toast for a burst after the window", () => {
+  it("joins a toast inside the window and starts a new one after it", () => {
     vi.useFakeTimers({ toFake: ["Date"] });
     vi.setSystemTime(1_000_000);
-    emit(copiesToast("claude"));
-    vi.setSystemTime(1_000_000 + 5_000);
-    emit(copiesToast("gemini"));
+    emit(copiesToast("Claude"));
+    vi.setSystemTime(1_000_000 + 1_500);
+    emit(copiesToast("Gemini"));
+    expect(live()).toHaveLength(1);
 
-    expect(live()).toHaveLength(2);
+    vi.setSystemTime(1_000_000 + 1_500 + 5_000);
+    emit(copiesToast("Codex"));
+    expect(live().map((t) => t.title)).toEqual([group.title, "Multiple Codex installations found"]);
+  });
+
+  it("lets a replacement win over a group", () => {
+    emit(copiesToast("Claude", { replaceKey: "k1" }));
+    emit(copiesToast("Gemini", { replaceKey: "k2" }));
+
+    expect(live().map((t) => t.title)).toEqual([
+      "Multiple Claude installations found",
+      "Multiple Gemini installations found",
+    ]);
   });
 
   it("leaves toasts that don't opt in as separate cards", () => {
-    emit(copiesToast("claude", { group: undefined }));
-    emit(copiesToast("gemini", { group: undefined }));
+    const { group: _group, ...ungrouped } = copiesToast("Claude");
+    emit(ungrouped);
+    emit(ungrouped);
 
     expect(live()).toHaveLength(2);
     expect(live().every((t) => t.action?.label === "View copies")).toBe(true);
