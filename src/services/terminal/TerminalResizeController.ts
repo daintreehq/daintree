@@ -788,7 +788,17 @@ export class TerminalResizeController {
         // target at the truth, and supersede the stale job.
         managed.latestCols = cols;
         managed.latestRows = rows;
-        if (this.hasPendingResize(id) || managed.reassertPtyGrid) {
+        // The same holds for a grid parked while a restore window is open: a
+        // resize reversed inside it lands here, and the window's close would
+        // otherwise apply the abandoned grid to xterm, which the PTY was
+        // already told (#18452).
+        const parked = managed.isSerializedRestoreInProgress
+          ? managed.pendingRestoreGeometry
+          : undefined;
+        const parkedElsewhere =
+          parked !== undefined && (parked.cols !== cols || parked.rows !== rows);
+        if (parkedElsewhere) managed.pendingRestoreGeometry = { cols, rows };
+        if (this.hasPendingResize(id) || managed.reassertPtyGrid || parkedElsewhere) {
           this.clearResizeJob(managed);
           this.sendPtyResize(id, cols, rows);
         }

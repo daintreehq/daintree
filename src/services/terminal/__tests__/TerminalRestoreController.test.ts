@@ -2994,7 +2994,10 @@ describe("TerminalRestoreController replay fidelity (real xterm)", () => {
       }
     );
 
-    it("checks for a parked resize again as the write goes out", async () => {
+    it.each([
+      ["narrower", { latestCols: 30 }],
+      ["shorter", { latestRows: 4 }],
+    ])("checks for a %s parked resize again as the write goes out", async (_label, parked) => {
       const chunks = [HISTORY, "\x1b[?1049h\x1b[H\x1b[2Jtop bar"];
       const { terminal, pane } = await garbledPane(chunks, "\x1b[3;1HGARBLED");
       const before = { history: history(terminal), shown: shown(terminal) };
@@ -3002,9 +3005,9 @@ describe("TerminalRestoreController replay fidelity (real xterm)", () => {
       getSerializedState.mockResolvedValueOnce(await hostScreen(chunks));
       await expect(
         pane.restorer.repaintScreenKeepingHistory("t1", {
-          // The pane is narrowed while the caller looks the snapshot over.
+          // The pane is resized while the caller looks the snapshot over.
           beforeWrite: async () => {
-            pane.managed.latestCols = terminal.cols - 10;
+            Object.assign(pane.managed, parked);
             return true;
           },
         })
