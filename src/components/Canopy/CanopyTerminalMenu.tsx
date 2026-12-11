@@ -74,19 +74,30 @@ export function CanopyTerminalMenu({
   // What an item opens waits for the menu to close and the terminal to have
   // the keyboard again: a dialog opened sooner records the vanishing item as
   // where to hand focus back, and the menu's own restore takes it from the dialog.
-  const pendingRef = useRef<(() => void) | null>(null);
+  // Kept by the opening it was chosen in, so another opening can't replace it;
+  // one whose close never reaches the hook (reopened as it closed) is dropped.
+  const pendingRef = useRef(new Map<number, () => void>());
+  const nextOpeningRef = useRef(0);
+  const [openingId, setOpeningId] = useState(0);
   return (
     <ContextMenu open={open} onOpenChange={setOpen}>
-      <ContextMenuTrigger asChild onContextMenu={() => setState(handle.current?.read() ?? null)}>
+      <ContextMenuTrigger
+        asChild
+        onContextMenu={() => {
+          nextOpeningRef.current += 1;
+          setOpeningId(nextOpeningRef.current);
+          setState(handle.current?.read() ?? null);
+        }}
+      >
         {children}
       </ContextMenuTrigger>
       <ContextMenuContent
         data-canopy-terminal-menu=""
         // After the menu's own restore, so it settles what that left.
         onCloseAutoFocus={() => {
-          // Taken now, so an opening after this close can't inherit it.
-          const run = pendingRef.current;
-          pendingRef.current = null;
+          const pending = pendingRef.current;
+          const run = pending.get(openingId);
+          for (const id of [...pending.keys()]) if (id <= openingId) pending.delete(id);
           setTimeout(() => {
             handle.current?.refocus();
             run?.();
@@ -98,7 +109,7 @@ export function CanopyTerminalMenu({
           handle={handle}
           extras={extras}
           defer={(run) => {
-            pendingRef.current = run;
+            pendingRef.current.set(openingId, run);
           }}
         />
       </ContextMenuContent>

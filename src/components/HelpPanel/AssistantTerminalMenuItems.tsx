@@ -33,6 +33,16 @@ export interface AssistantTerminalMenuOpening {
   homeDir: string | undefined;
 }
 
+export interface AssistantTerminalMenuItemsProps {
+  openedOn: AssistantTerminalMenuOpening;
+  cwd: string;
+  ended: boolean;
+  pasteLocked: boolean;
+  canClearConversation: boolean;
+  defer: (run: () => void) => void;
+  onClearConversation: (slot: number, terminalId: string) => void;
+}
+
 /** The project assistant terminal menu's rows, for the opening it was handed. */
 export function AssistantTerminalMenuItems({
   openedOn,
@@ -42,15 +52,7 @@ export function AssistantTerminalMenuItems({
   canClearConversation,
   defer,
   onClearConversation,
-}: {
-  openedOn: AssistantTerminalMenuOpening;
-  cwd: string;
-  ended: boolean;
-  pasteLocked: boolean;
-  canClearConversation: boolean;
-  defer: (run: () => void) => void;
-  onClearConversation: (slot: number, terminalId: string) => void;
-}) {
+}: AssistantTerminalMenuItemsProps) {
   const source: MenuActionSourceValue = useMenuActionSource();
   // Only while open: the file browser row needs to know which worktree a path is in.
   const worktrees = useSidebarWorktreeOrder({ enabled: true });

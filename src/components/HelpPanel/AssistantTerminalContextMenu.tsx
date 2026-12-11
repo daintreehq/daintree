@@ -1,15 +1,18 @@
-import { lazy, Suspense, useRef, useState, type ReactNode } from "react";
+import { lazy, Suspense, useRef, useState, type ComponentType, type ReactNode } from "react";
 import { ContextMenu, ContextMenuContent, ContextMenuTrigger } from "@/components/ui/context-menu";
 import { useEscapeStack } from "@/hooks/useEscapeStack";
 import { systemClient } from "@/clients/systemClient";
 import { peek as peekTerminalService } from "@/services/terminal/terminalInstanceServiceAccessor";
 import { logWarn } from "@/utils/logger";
-import type { AssistantTerminalMenuOpening } from "./AssistantTerminalMenuItems";
+import type {
+  AssistantTerminalMenuItemsProps,
+  AssistantTerminalMenuOpening,
+} from "./AssistantTerminalMenuItems";
 
 // Loaded on first open: the rows reach the action, worktree and file-routing
 // modules, which the panel needn't carry until someone right-clicks.
 const loadMenuItems = () => import("./AssistantTerminalMenuItems");
-type MenuItems = typeof import("./AssistantTerminalMenuItems").AssistantTerminalMenuItems;
+type MenuItems = ComponentType<AssistantTerminalMenuItemsProps>;
 const NoMenuItems: MenuItems = () => null;
 // A chunk that won't load leaves the menu empty rather than failing the panel around it.
 const LazyAssistantTerminalMenuItems = lazy((): Promise<{ default: MenuItems }> =>
@@ -27,14 +30,16 @@ const preloadMenuItems = () => {
   void loadMenuItems().catch(() => {});
 };
 
-type OpenedOn = AssistantTerminalMenuOpening;
+/** One opening of the menu: what it read, and which opening it is. */
+type OpenedOn = AssistantTerminalMenuOpening & { id: number };
 
-function readOpening(terminalId: string, slot: number): OpenedOn {
+function readOpening(id: number, terminalId: string, slot: number): OpenedOn {
   const service = peekTerminalService();
   const managed = service?.get(terminalId) ?? null;
   // Read now: xterm clears the selection on the next forwarded key, and the
   // hover ends as the pointer reaches the menu.
   return {
+    id,
     terminalId,
     slot,
     selection: managed?.terminal?.getSelection() ?? "",
@@ -95,11 +100,12 @@ export function AssistantTerminalContextMenu({
   }
   const isOpen = openedOn !== null;
   useEscapeStack(isOpen, () => setOpenedOn(null));
-  // Runs once the menu has closed and handed focus back, so a dialog it opens
-  // records the terminal, not the vanishing item, as where focus returns. A
-  // reopening drops it, as the grid's menu does: that close never reaches the
-  // hook, and the action mustn't land on some later, unrelated close.
-  const pendingRef = useRef<(() => void) | null>(null);
+  // What an item chose, by the opening it was chosen in. It runs once that
+  // opening's menu has closed and handed focus back, so a dialog it opens
+  // records the terminal, not the vanishing item, as where focus returns; no
+  // other opening can drop it, run it, or replace it.
+  const pendingRef = useRef(new Map<number, () => void>());
+  const nextOpeningRef = useRef(0);
 
   return (
     // Bubbles after the trigger: claiming the event first would keep the menu shut too.
@@ -115,8 +121,8 @@ export function AssistantTerminalContextMenu({
             setOpenedOn(null);
             return;
           }
-          pendingRef.current = null;
-          setOpenedOn(readOpening(terminalId, slot));
+          nextOpeningRef.current += 1;
+          setOpenedOn(readOpening(nextOpeningRef.current, terminalId, slot));
         }}
       >
         <ContextMenuTrigger asChild disabled={!live}>
@@ -126,9 +132,9 @@ export function AssistantTerminalContextMenu({
           <ContextMenuContent
             data-testid="assistant-terminal-menu"
             onCloseAutoFocus={() => {
-              // Taken now: an opening after this close can't drop or inherit it.
-              const run = pendingRef.current;
-              pendingRef.current = null;
+              const pending = pendingRef.current;
+              const run = pending.get(openedOn.id);
+              pending.delete(openedOn.id);
               if (run) setTimeout(run, 0);
             }}
           >
@@ -140,7 +146,7 @@ export function AssistantTerminalContextMenu({
                 canClearConversation={canClearConversation}
                 cwd={cwd}
                 defer={(run) => {
-                  pendingRef.current = run;
+                  pendingRef.current.set(openedOn.id, run);
                 }}
                 onClearConversation={onClearConversation}
               />
