@@ -31,6 +31,11 @@ export interface WorkspaceHostEventRouterDeps {
   emit: EmitFn;
   worktreePathToProject: Map<string, string>;
   copyTreeProgressCallbacks: Map<string, CopyTreeProgressCallback>;
+  /**
+   * The project's id as the registry has it now. A warm host keeps the id it
+   * was spawned with, which a remove and re-add of the same folder replaces.
+   */
+  currentProjectId?: (projectPath: string) => string | null;
 }
 
 export class WorkspaceHostEventRouter {
@@ -61,6 +66,7 @@ export class WorkspaceHostEventRouter {
   private cloudTeardownFailureToastKeys = new Set<string>();
   /** Resource teardowns already announced, by worktree and start: a settled status repeats on every update. */
   private resourceTeardownSuccessKeys = new Set<string>();
+  private readonly currentProjectId?: (projectPath: string) => string | null;
   private pruneRetainedToastKeys = new Set<string>();
   /**
    * A project's latest kept entries no view was attached to hear, retried
@@ -86,6 +92,7 @@ export class WorkspaceHostEventRouter {
     this.emit = deps.emit;
     this.worktreePathToProject = deps.worktreePathToProject;
     this.copyTreeProgressCallbacks = deps.copyTreeProgressCallbacks;
+    this.currentProjectId = deps.currentProjectId;
   }
 
   updateForgeCredentials(
@@ -592,7 +599,11 @@ export class WorkspaceHostEventRouter {
       this.pendingPruneRetained.delete(entry);
       return;
     }
-    const delivered = sendToastToEntryWindows(entry, buildPruneRetainedToast(fresh));
+    const delivered = sendToastToEntryWindows(
+      entry,
+      buildPruneRetainedToast(fresh),
+      this.currentProjectId?.(entry.projectPath) ?? entry.projectId
+    );
     if (delivered === 0) {
       this.pendingPruneRetained.set(entry, kept);
       return;

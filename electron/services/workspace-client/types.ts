@@ -67,17 +67,17 @@ export function sendToEntryWindows(entry: ProcessEntry, channel: string, ...args
 }
 
 /**
- * Whether the view shows this entry's project, as far as its window's view
+ * Whether the view shows the entry's project, as far as its window's view
  * manager knows. Views join an entry by window, and a window's mapping moves
  * to a new project only once that project's host is ready, so during a switch
  * an entry can hold another project's view (#18440).
  */
-function viewShowsEntryProject(entry: ProcessEntry, wc: WebContents): boolean {
-  if (!entry.projectId) return true;
+function viewShowsProject(projectId: string, wc: WebContents): boolean {
+  if (!projectId) return true;
   const viewProjectId = getWindowRegistry()
     ?.getByWebContentsId(wc.id)
     ?.services?.projectViewManager?.getProjectIdForWebContents(wc.id);
-  return !viewProjectId || viewProjectId === entry.projectId;
+  return !viewProjectId || viewProjectId === projectId;
 }
 
 /**
@@ -88,7 +88,8 @@ function viewShowsEntryProject(entry: ProcessEntry, wc: WebContents): boolean {
  */
 export function sendToastToEntryWindows(
   entry: ProcessEntry,
-  payload: MainProcessToastPayload
+  payload: MainProcessToastPayload,
+  projectId: string = entry.projectId
 ): number {
   let delivered = 0;
   for (const [wcId, wc] of entry.directPortViews) {
@@ -99,7 +100,7 @@ export function sendToastToEntryWindows(
     // A dead renderer or the crash-recovery page would drop it; the app
     // document that replaces either attaches afresh.
     if (wc.isCrashed() || !isMainAppRoute(wc.getURL())) continue;
-    if (!viewShowsEntryProject(entry, wc)) continue;
+    if (!viewShowsProject(projectId, wc)) continue;
     try {
       wc.send(CHANNELS.NOTIFICATION_SHOW_TOAST, payload);
       delivered += 1;

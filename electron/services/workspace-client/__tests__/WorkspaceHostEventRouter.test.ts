@@ -652,29 +652,67 @@ describe("WorkspaceHostEventRouter", () => {
       }
     });
 
-    it("holds the warning while the only attached view shows another project", () => {
-      const send = vi.fn();
+    /** Places each view in a project, as its window's view manager would. */
+    function placeViews(viewProjects: Map<number, string>): void {
       setWindowRegistry({
         getByWebContentsId: () => ({
           services: {
-            projectViewManager: { getProjectIdForWebContents: () => "other-project-id" },
+            projectViewManager: {
+              getProjectIdForWebContents: (id: number) => viewProjects.get(id) ?? null,
+            },
           },
         }),
       } as unknown as WindowRegistry);
-      const entry = makeEntry({
-        directPortViews: new Map([[8, view(8, send)]]) as never,
-      });
+    }
+
+    it("holds the warning while the only attached view shows another project", () => {
+      placeViews(
+        new Map([
+          [7, "test-project-id"],
+          [8, "other-project-id"],
+        ])
+      );
       try {
+        const incoming = vi.fn();
+        const entry = makeEntry({
+          directPortViews: new Map([[8, view(8, incoming)]]) as never,
+        });
         router.routeHostEvent(entry, retained(kept("a")));
-        expect(toasts(send)).toHaveLength(0);
+        expect(toasts(incoming)).toHaveLength(0);
+
+        // The project's own view attaches; the other project's view still
+        // gets nothing.
+        const own = vi.fn();
+        attach(entry, 7, own);
+        expect(toasts(own)).toHaveLength(1);
+        expect(toasts(incoming)).toHaveLength(0);
       } finally {
         setWindowRegistry(null as unknown as WindowRegistry);
       }
+    });
 
-      // The project's own view attaches.
-      const own = vi.fn();
-      attach(entry, 7, own);
-      expect(toasts(own)).toHaveLength(1);
+    it("matches views against the project's id as registered now, not the warm host's", () => {
+      placeViews(new Map([[7, "re-added-id"]]));
+      try {
+        const send = vi.fn();
+        const current = new WorkspaceHostEventRouter({
+          emit: vi.fn(),
+          worktreePathToProject: new Map(),
+          copyTreeProgressCallbacks: new Map(),
+          currentProjectId: () => "re-added-id",
+        });
+        // The entry still carries the id it was spawned with.
+        const entry = makeEntry({
+          directPortViews: new Map([[7, view(7, send)]]) as never,
+        });
+
+        current.routeHostEvent(entry, retained(kept("a")));
+
+        expect(toasts(send)).toHaveLength(1);
+        current.dispose();
+      } finally {
+        setWindowRegistry(null as unknown as WindowRegistry);
+      }
     });
 
     it("keeps a held entry a later sweep couldn't settle, alongside what that sweep kept", () => {

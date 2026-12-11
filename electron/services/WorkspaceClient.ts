@@ -202,6 +202,7 @@ export class WorkspaceClient extends EventEmitter {
       emit: this.emit.bind(this),
       worktreePathToProject: this.pool.worktreePathToProject,
       copyTreeProgressCallbacks: this.copyTree.copyTreeProgressCallbacks,
+      currentProjectId: (projectPath) => this.pool.currentProjectId(projectPath),
     });
 
     this.pool.setRouteHostEvent((entry, event) => {

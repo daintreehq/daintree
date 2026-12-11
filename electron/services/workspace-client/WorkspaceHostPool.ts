@@ -781,6 +781,15 @@ export class WorkspaceHostPool {
 
   // ── Direct port management ──
 
+  /** The project's id as the registry has it now, or null when it can't be read. */
+  currentProjectId(projectPath: string): string | null {
+    try {
+      return projectStore.resolveProjectIdForPath(projectPath);
+    } catch {
+      return null;
+    }
+  }
+
   /** Returns the entry the view joined, or null when it joined none. */
   attachDirectPort(windowId: number, webContents: WebContents): ProcessEntry | null {
     const entry = this.resolveEntryForWindow(windowId);
