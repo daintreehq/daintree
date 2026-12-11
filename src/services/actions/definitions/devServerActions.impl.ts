@@ -262,10 +262,9 @@ export async function runDevServerStart(args: DevServerStartArgs, ctx: ActionCon
 
   // A deleted worktree's row is no place for a new preview (#18436).
   const foreground = isForegroundDispatch(ctx.dispatchSource);
-  // Only when the context names no live worktree: it reports a live one only,
-  // and a captured target must win over whatever is selected by now.
-  const redirect =
-    ctx.activeWorktreeId === undefined ? redirectLaunchFromDeletedWorktree(foreground) : null;
+  // The context's own target when it names one, which wins over whatever is
+  // selected by now, but is redirected too if it was deleted since.
+  const redirect = redirectLaunchFromDeletedWorktree(foreground, ctx.activeWorktreeId);
   const cwd = firstAbsolutePath(
     redirect?.path,
     ctx.activeWorktreePath,

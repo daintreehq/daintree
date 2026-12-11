@@ -568,7 +568,12 @@ export const worktreeContextActionRuns: {
   },
 
   "worktree.openFileBrowser": async (args, ctx) => {
-    const { worktreeId, title } = resolveFileBrowserTarget(args, ctx);
+    const { worktreeId, title, redirectedFrom } = resolveFileBrowserTarget(args, ctx);
+    // The dialog is modal: an agent's redirected request would take over the
+    // view with another worktree's files, so it is refused as before (#18436).
+    if (redirectedFrom !== undefined && !isForegroundDispatch(ctx.dispatchSource)) {
+      throw new Error(`${FILE_BROWSER_WORKTREE_NOT_FOUND_PREFIX}${redirectedFrom}`);
+    }
     const reveal = await resolveFileBrowserReveal(args);
 
     // Lazily imported for the same reason as the review hub above: a static

@@ -1,5 +1,10 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import {
+  resetStoreAccessorsForTesting,
+  setLaunchRedirectAccessor,
+  setWorktreeSelectionAccessor,
+} from "@/store/storeAccessors";
+import {
   registerPanelKind,
   unregisterPanelKind,
   panelKindIsDockable,
@@ -1102,6 +1107,100 @@ describe("activateDockLaunchItem", () => {
         worktreeId: "wt-1",
       })
     );
+  });
+
+  describe("a recipe from a deleted worktree's row (#18436)", () => {
+    const redirect = vi.fn();
+    const follow = vi.fn();
+    let selected: string | null = "wt-gone";
+
+    beforeEach(() => {
+      selected = "wt-gone";
+      redirect
+        .mockReset()
+        .mockImplementation((_follow: boolean, id?: string | null) =>
+          id === "wt-gone" ? { worktreeId: "wt-main", path: "/repo/main" } : null
+        );
+      follow.mockReset();
+      setLaunchRedirectAccessor({ redirect, follow });
+      setWorktreeSelectionAccessor(() => ({
+        activeWorktreeId: selected,
+        restoreWorktreeId: null,
+        deletedWorktrees: new Map(),
+      }));
+    });
+    afterEach(() => resetStoreAccessorsForTesting());
+
+    const ghostCtx = { ...ctx, activeWorktreeId: "wt-gone" };
+
+    it("runs in the live worktree and takes the person there once panels open", async () => {
+      runRecipeWithResultsMock.mockResolvedValue({
+        spawned: [{ index: 0, terminalId: "t1" }],
+        failed: [],
+      });
+      const model = build({ recipes: [recipe({ id: "r1", name: "Deploy" })] });
+
+      activateDockLaunchItem(model.recipes[0]!, ghostCtx);
+
+      expect(runRecipeWithResultsMock).toHaveBeenCalledWith(
+        "r1",
+        "/repo/main",
+        "wt-main",
+        undefined,
+        undefined
+      );
+      // Never on the way in: a confirm inside the run could still cancel it.
+      expect(redirect).not.toHaveBeenCalledWith(true, expect.anything());
+      expect(follow).not.toHaveBeenCalled();
+      await vi.waitFor(() =>
+        expect(follow).toHaveBeenCalledWith("wt-gone", "wt-main", { addsPanel: false })
+      );
+    });
+
+    it("stays on the row when nothing opened", async () => {
+      runRecipeWithResultsMock.mockResolvedValue({ spawned: [], failed: [] });
+      const model = build({ recipes: [recipe({ id: "r1", name: "Deploy" })] });
+
+      activateDockLaunchItem(model.recipes[0]!, ghostCtx);
+
+      await vi.waitFor(() => expect(notifySpawnFailuresMock).toHaveBeenCalled());
+      expect(follow).not.toHaveBeenCalled();
+    });
+
+    it("still runs in the live worktree when cleanup pruned the row during a confirm", async () => {
+      runRecipeWithResultsMock.mockResolvedValue({ spawned: [], failed: [] });
+      const fixIssue = recipe({
+        id: "r1",
+        name: "Fix issue",
+        terminals: [{ type: "claude", env: {}, initialPrompt: "Fix {{issue_number}}" }],
+      });
+      const model = build({ recipes: [fixIssue] });
+      activateDockLaunchItem(model.recipes[0]!, ghostCtx);
+
+      redirect.mockReturnValue(null);
+      resolveRecipeRunConfirmation(useRecipeRunConfirmStore.getState().current!.requestId, true);
+
+      await vi.waitFor(() => expect(runRecipeWithResultsMock).toHaveBeenCalledTimes(1));
+      expect(runRecipeWithResultsMock.mock.calls[0]?.slice(0, 3)).toEqual([
+        "r1",
+        "/repo/main",
+        "wt-main",
+      ]);
+    });
+
+    it("leaves a person who moved on where they went", async () => {
+      runRecipeWithResultsMock.mockResolvedValue({
+        spawned: [{ index: 0, terminalId: "t1" }],
+        failed: [],
+      });
+      const model = build({ recipes: [recipe({ id: "r1", name: "Deploy" })] });
+
+      activateDockLaunchItem(model.recipes[0]!, ghostCtx);
+      selected = "wt-other";
+
+      await vi.waitFor(() => expect(notifySpawnFailuresMock).toHaveBeenCalled());
+      expect(follow).not.toHaveBeenCalled();
+    });
   });
 
   it("logs a rejected recipe launch without notifying", async () => {

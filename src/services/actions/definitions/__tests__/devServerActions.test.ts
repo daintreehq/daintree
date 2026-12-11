@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ActionContext } from "@shared/types/actions";
 import type { ActionCallbacks, ActionRegistry, AnyActionDefinition } from "../../actionTypes";
 
@@ -16,6 +16,7 @@ vi.mock("@/store/projectStore", () => ({ useProjectStore: projectStoreMock }));
 vi.mock("@/store/createWorktreeStore", () => ({ getCurrentViewStore: getCurrentViewStoreMock }));
 
 import { registerDevServerActions } from "../devServerActions";
+import { resetStoreAccessorsForTesting, setLaunchRedirectAccessor } from "@/store/storeAccessors";
 
 function setupActions() {
   const actions: ActionRegistry = new Map();
@@ -87,6 +88,52 @@ describe("devServerActions", () => {
         worktreeId: "wt-1",
       })
     );
+  });
+
+  describe("from a deleted worktree (#18436)", () => {
+    const redirect = vi.fn((_follow: boolean, id?: string | null) =>
+      id === "wt-gone" ? { worktreeId: "wt-main", path: "/repo/main" } : null
+    );
+    beforeEach(() => {
+      redirect.mockClear();
+      setLaunchRedirectAccessor({ redirect, follow: vi.fn() });
+    });
+    afterEach(() => resetStoreAccessorsForTesting());
+
+    it("opens an agent's preview in the live worktree without taking focus", async () => {
+      const run = setupActions();
+
+      await run("devServer.start", {
+        projectId: "project-1",
+        activeWorktreeId: "wt-gone",
+        dispatchSource: "agent",
+      });
+
+      expect(redirect).toHaveBeenCalledWith(false, "wt-gone");
+      expect(panelStoreMock.getState().addPanel).toHaveBeenCalledWith(
+        expect.objectContaining({
+          cwd: "/repo/main",
+          worktreeId: "wt-main",
+          focusPolicy: "preserve",
+        })
+      );
+    });
+
+    it("keeps a captured live worktree over the selection", async () => {
+      getCurrentViewStoreMock.mockReturnValue({
+        getState: () => ({
+          worktrees: new Map([["wt-1", { id: "wt-1", path: "/repo/worktrees/feature" }]]),
+        }),
+      });
+      const run = setupActions();
+
+      await run("devServer.start", { projectId: "project-1", activeWorktreeId: "wt-1" });
+
+      expect(redirect).toHaveBeenCalledWith(false, "wt-1");
+      expect(panelStoreMock.getState().addPanel).toHaveBeenCalledWith(
+        expect.objectContaining({ cwd: "/repo/worktrees/feature", worktreeId: "wt-1" })
+      );
+    });
   });
 
   it("falls back to the scratch path when no project is open", async () => {

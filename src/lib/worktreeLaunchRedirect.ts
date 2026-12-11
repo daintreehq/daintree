@@ -79,7 +79,10 @@ export function redirectFromDeletedWorktree(
   return { worktreeId: toId, path: target.path };
 }
 
-setLaunchRedirectAccessor(redirectFromDeletedWorktree);
+setLaunchRedirectAccessor({
+  redirect: redirectFromDeletedWorktree,
+  follow: followLaunchRedirect,
+});
 
 /** What the selected deleted worktree's row tells the user before they launch anything. */
 export function launchRedirectNotice(

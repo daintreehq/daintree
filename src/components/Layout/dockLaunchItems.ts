@@ -20,7 +20,11 @@ import { recipeApprovalDigest } from "@/utils/recipeApprovalDigest";
 import { useActionMruStore } from "@/store/actionMruStore";
 import { actionService } from "@/services/ActionService";
 import { launchPanelKind } from "@/registry/panelKindLaunch";
-import { redirectLaunchFromDeletedWorktree } from "@/store/storeAccessors";
+import {
+  followLaunchRedirectThroughAccessor,
+  getWorktreeSelectionSnapshot,
+  redirectLaunchFromDeletedWorktree,
+} from "@/store/storeAccessors";
 import { isPanelLimitError } from "@/services/actions/definitions/panelLimitError";
 import { notify } from "@/lib/notify";
 import { notifyRecipeSpawnFailures } from "@/utils/recipeNotify";
@@ -1532,27 +1536,39 @@ function activateDockRecipe(
   launchCtx: ActivateDockLaunchItemContext
 ): void {
   // A deleted worktree's row is no place for a recipe's panels (#18436). The
-  // person who picked it goes along, but only once it really launches, not
-  // while a confirm below can still cancel it.
-  const redirectTo = (follow: boolean) =>
-    redirectLaunchFromDeletedWorktree(follow, launchCtx.activeWorktreeId);
-  const atTarget = (redirect: ReturnType<typeof redirectTo>): ActivateDockLaunchItemContext =>
+  // person who picked it goes along once panels have opened, not while a
+  // confirm (blank variables, the panel count) can still cancel the run.
+  const fromWorktreeId = launchCtx.activeWorktreeId;
+  const atTarget = (redirect: { worktreeId: string; path: string } | null) =>
     redirect
       ? { ...launchCtx, activeWorktreeId: redirect.worktreeId, cwd: redirect.path }
       : launchCtx;
-  const ctx = atTarget(redirectTo(false));
+  const initialRedirect = redirectLaunchFromDeletedWorktree(false, fromWorktreeId);
+  const ctx = atTarget(initialRedirect);
   // Fire-and-forget, but surface spawn failures — the menu closes on select, so
   // a toast/inbox entry is the only signal the user gets when terminals are
   // dropped (e.g. panel limit).
   const launch = (options?: RecipeRunOptions) => {
-    const target = atTarget(redirectTo(true));
+    // Asked again after a confirm, but cleanup may have pruned the row by then.
+    const redirect = redirectLaunchFromDeletedWorktree(false, fromWorktreeId) ?? initialRedirect;
+    const target = atTarget(redirect);
     const worktreeId = target.activeWorktreeId ?? undefined;
     void useRecipeStore
       .getState()
       .runRecipeWithResults(item.recipe.id, target.cwd, worktreeId, target.recipeContext, options)
-      .then((results) =>
-        notifyRecipeSpawnFailures(results, { recipeName: item.recipe.name, worktreeId })
-      )
+      .then((results) => {
+        if (
+          redirect &&
+          fromWorktreeId &&
+          results.spawned.length > 0 &&
+          getWorktreeSelectionSnapshot()?.activeWorktreeId === fromWorktreeId
+        ) {
+          followLaunchRedirectThroughAccessor(fromWorktreeId, redirect.worktreeId, {
+            addsPanel: false,
+          });
+        }
+        notifyRecipeSpawnFailures(results, { recipeName: item.recipe.name, worktreeId });
+      })
       .catch((error) => logError("Recipe launch from dock failed", error));
   };
 
