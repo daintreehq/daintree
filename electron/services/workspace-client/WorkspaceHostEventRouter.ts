@@ -33,7 +33,8 @@ export interface WorkspaceHostEventRouterDeps {
   copyTreeProgressCallbacks: Map<string, CopyTreeProgressCallback>;
   /**
    * The project's id as the registry has it now. A warm host keeps the id it
-   * was spawned with, which a remove and re-add of the same folder replaces.
+   * was spawned with, which a remove and re-add of the same folder replaces;
+   * a path with no row gets a generated hash.
    */
   currentProjectId?: (projectPath: string) => string | null;
 }
@@ -602,7 +603,7 @@ export class WorkspaceHostEventRouter {
     const delivered = sendToastToEntryWindows(
       entry,
       buildPruneRetainedToast(fresh),
-      this.currentProjectId?.(entry.projectPath) ?? entry.projectId
+      this.entryProjectIds(entry)
     );
     if (delivered === 0) {
       this.pendingPruneRetained.set(entry, kept);
@@ -610,6 +611,17 @@ export class WorkspaceHostEventRouter {
     }
     this.pendingPruneRetained.delete(entry);
     for (const item of fresh) this.pruneRetainedToastKeys.add(keyOf(item));
+  }
+
+  /**
+   * The ids a view of this entry's project may carry: the one its host was
+   * spawned with, and the registry's now, which a remove and re-add of the
+   * same folder replaces. Either alone misses a case: the registry's lookup
+   * answers a removed project with a path hash no view carries.
+   */
+  private entryProjectIds(entry: ProcessEntry): string[] {
+    const current = this.currentProjectId?.(entry.projectPath);
+    return [entry.projectId, current].filter((id): id is string => Boolean(id));
   }
 
   /**

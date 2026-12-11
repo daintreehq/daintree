@@ -168,6 +168,8 @@ import { resolve as pathResolve } from "path";
 import { WorkspaceClient } from "../WorkspaceClient.js";
 import { projectStore } from "../ProjectStore.js";
 import { CHANNELS } from "../../ipc/channels.js";
+import { setWindowRegistry } from "../../window/windowRef.js";
+import type { WindowRegistry } from "../../window/WindowRegistry.js";
 
 type MockHost = InstanceType<typeof MockWorkspaceHostProcess>;
 
@@ -2101,6 +2103,31 @@ describe("WorkspaceClient multi-process manager", () => {
       h(0).emit("host-event", retained);
 
       expect(toastCalls(wc)).toHaveLength(1);
+    });
+
+    it("reaches a view of the project re-added under a new id while its host stayed warm", async () => {
+      const wc = createMockWebContents();
+      const load = client.loadProject("/project-a", 1);
+      await readyAndResolveLoad(0);
+      await load;
+      client.attachDirectPort(1, wc as any);
+
+      // Removed and added back: the registry and the view carry a new id, the
+      // warm host the one it was spawned with.
+      const resolveId = vi.mocked(projectStore.resolveProjectIdForPath);
+      resolveId.mockImplementation(() => "re-added-id");
+      setWindowRegistry({
+        getByWebContentsId: () => ({
+          services: { projectViewManager: { getProjectIdForWebContents: () => "re-added-id" } },
+        }),
+      } as unknown as WindowRegistry);
+      try {
+        h(0).emit("host-event", retained);
+        expect(toastCalls(wc)).toHaveLength(1);
+      } finally {
+        resolveId.mockImplementation((p: string) => `id-for-${p}`);
+        setWindowRegistry(null as unknown as WindowRegistry);
+      }
     });
   });
 

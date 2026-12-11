@@ -691,17 +691,41 @@ describe("WorkspaceHostEventRouter", () => {
       }
     });
 
-    it("matches views against the project's id as registered now, not the warm host's", () => {
+    function routerWithRegistryId(id: string): WorkspaceHostEventRouter {
+      return new WorkspaceHostEventRouter({
+        emit: vi.fn(),
+        worktreePathToProject: new Map(),
+        copyTreeProgressCallbacks: new Map(),
+        currentProjectId: () => id,
+      });
+    }
+
+    it("reaches a view of a project re-added under a new id while its host stayed warm", () => {
       placeViews(new Map([[7, "re-added-id"]]));
+      const current = routerWithRegistryId("re-added-id");
+      try {
+        // The entry still carries the id it was spawned with, and the view
+        // attaches only after the sweep.
+        const entry = makeEntry({ directPortViews: new Map() as never });
+        current.routeHostEvent(entry, retained(kept("a")));
+
+        const send = vi.fn();
+        (entry.directPortViews as Map<number, unknown>).set(7, view(7, send));
+        current.retryPruneRetained(entry);
+
+        expect(toasts(send)).toHaveLength(1);
+      } finally {
+        current.dispose();
+        setWindowRegistry(null as unknown as WindowRegistry);
+      }
+    });
+
+    it("still reaches the project's view once its registry row is gone", () => {
+      // A removed project's lookup answers with a path hash no view carries.
+      placeViews(new Map([[7, "test-project-id"]]));
+      const current = routerWithRegistryId("hash-of-path");
       try {
         const send = vi.fn();
-        const current = new WorkspaceHostEventRouter({
-          emit: vi.fn(),
-          worktreePathToProject: new Map(),
-          copyTreeProgressCallbacks: new Map(),
-          currentProjectId: () => "re-added-id",
-        });
-        // The entry still carries the id it was spawned with.
         const entry = makeEntry({
           directPortViews: new Map([[7, view(7, send)]]) as never,
         });
@@ -709,8 +733,8 @@ describe("WorkspaceHostEventRouter", () => {
         current.routeHostEvent(entry, retained(kept("a")));
 
         expect(toasts(send)).toHaveLength(1);
-        current.dispose();
       } finally {
+        current.dispose();
         setWindowRegistry(null as unknown as WindowRegistry);
       }
     });

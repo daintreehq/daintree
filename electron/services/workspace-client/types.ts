@@ -72,12 +72,12 @@ export function sendToEntryWindows(entry: ProcessEntry, channel: string, ...args
  * to a new project only once that project's host is ready, so during a switch
  * an entry can hold another project's view (#18440).
  */
-function viewShowsProject(projectId: string, wc: WebContents): boolean {
-  if (!projectId) return true;
+function viewShowsProject(projectIds: readonly string[], wc: WebContents): boolean {
+  if (projectIds.length === 0) return true;
   const viewProjectId = getWindowRegistry()
     ?.getByWebContentsId(wc.id)
     ?.services?.projectViewManager?.getProjectIdForWebContents(wc.id);
-  return !viewProjectId || viewProjectId === projectId;
+  return !viewProjectId || projectIds.includes(viewProjectId);
 }
 
 /**
@@ -89,7 +89,7 @@ function viewShowsProject(projectId: string, wc: WebContents): boolean {
 export function sendToastToEntryWindows(
   entry: ProcessEntry,
   payload: MainProcessToastPayload,
-  projectId: string = entry.projectId
+  projectIds: readonly string[] = [entry.projectId]
 ): number {
   let delivered = 0;
   for (const [wcId, wc] of entry.directPortViews) {
@@ -100,7 +100,7 @@ export function sendToastToEntryWindows(
     // A dead renderer or the crash-recovery page would drop it; the app
     // document that replaces either attaches afresh.
     if (wc.isCrashed() || !isMainAppRoute(wc.getURL())) continue;
-    if (!viewShowsProject(projectId, wc)) continue;
+    if (!viewShowsProject(projectIds, wc)) continue;
     try {
       wc.send(CHANNELS.NOTIFICATION_SHOW_TOAST, payload);
       delivered += 1;
