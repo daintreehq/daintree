@@ -118,6 +118,7 @@ function makeManaged(
       cols: 80,
       rows: 24,
       buffer: { normal: { length: rows.length, getLine: (index: number) => rows[index] } },
+      options: { scrollback: 5000 },
       // Every write the pane accepted has parsed by the time the callback runs.
       write: vi.fn((_data: unknown, callback?: () => void) => callback?.()),
     } as unknown as ManagedTerminal["terminal"],
@@ -219,9 +220,29 @@ describe("TerminalInstanceService hardRedraw (#18452)", () => {
     expect(managed.isInputLocked).toBeFalsy();
   });
 
-  it("takes the host's history, as a released pane does when shown again", async () => {
+  it("keeps the pane's longer history when the host trimmed its own", async () => {
     hostSnapshot = snapshot(100);
+    const managed = makeManaged({}, { lines: 500 });
+    service.instances.set("t1", managed);
+
+    await service.hardRedraw("t1");
+
+    expect(order).toEqual(["renderer"]);
+    expect(managed.isInputLocked).toBeFalsy();
+  });
+
+  it("rebuilds from a host whose history matches the pane's", async () => {
+    hostSnapshot = snapshot(500);
     service.instances.set("t1", makeManaged({}, { lines: 500, wrapped: 300 }));
+
+    await service.hardRedraw("t1");
+
+    expect(order).toEqual(["renderer", "restore"]);
+  });
+
+  it("takes a fence at offset zero as a fence", async () => {
+    hostSnapshot = snapshot(24, { continuation: { streamOffset: 0 } });
+    service.instances.set("t1", makeManaged());
 
     await service.hardRedraw("t1");
 
@@ -236,6 +257,15 @@ describe("TerminalInstanceService hardRedraw (#18452)", () => {
 
     expect(managed.historyRefillPending).toBe(false);
     expect(fetchAndRestore).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps a refill owed by a pane whose replay was capped", async () => {
+    const managed = makeManaged({ historyRefillPending: true, scrollbackPressureCapped: true });
+    service.instances.set("t1", managed);
+
+    await service.hardRedraw("t1");
+
+    expect(managed.historyRefillPending).toBe(true);
   });
 
   it("drops history backfill only once the reset is certain", async () => {

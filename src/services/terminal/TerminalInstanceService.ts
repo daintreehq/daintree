@@ -2,6 +2,7 @@ import type { Terminal } from "@xterm/xterm";
 import { loadXtermCore } from "./xtermCore";
 import { isMac } from "@/lib/platform";
 import { isHostWindows, isRemoteWindow } from "@/hooks/useHostPlatform";
+import { snapshotCoversPaneHistory } from "./snapshotHistoryCoverage";
 import {
   isProjectViewCached,
   isProjectViewObservable,
@@ -3689,11 +3690,11 @@ class TerminalInstanceService {
    * nothing is typed against a half-replayed buffer. The refill also writes an
    * exit marker that lands meanwhile after the replay, not under it.
    *
-   * The pane takes the host's history with it, as a pane whose history was
-   * released does when it is shown again: the host mirror is the record. A
-   * snapshot without a stream fence (an older host, a rebuilt worker mirror)
-   * can't say which live chunks it already holds, and a partial one is missing
-   * rows, so either is declined before anything is reset.
+   * Declined before anything is reset when the snapshot can't stand in for the
+   * pane: one without a stream fence (an older host, a rebuilt worker mirror)
+   * can't say which live chunks it already holds, a partial one is missing
+   * rows, and one with less history than the pane (a host that trimmed an
+   * idle mirror) would cost the reader their scrollback.
    */
   private async rebuildFromHost(id: string, managed: ManagedTerminal): Promise<boolean> {
     const controller = new AbortController();
@@ -3712,17 +3713,36 @@ class TerminalInstanceService {
               if (snapshot.partial || snapshot.continuation?.streamOffset === undefined) {
                 return false;
               }
+              const covered = await snapshotCoversPaneHistory(
+                {
+                  buffer: managed.terminal.buffer.normal,
+                  rows: managed.terminal.rows,
+                  scrollback: managed.terminal.options.scrollback ?? 0,
+                },
+                snapshot
+              );
+              if (!covered) {
+                logDebug(`[TerminalInstanceService] ${id}: Redraw kept the pane's longer history`);
+                return false;
+              }
               if (!(await ready())) return false;
               // Only once the reset is certain, so a declined or failed read
               // leaves the history the pane already has.
               this.historyBackfill.release(managed);
-              this.historyRelease.reclaimCapacity(managed);
+              if (managed.historyReleased) {
+                // As the release refill does: the obligation stands until a
+                // replay at full capacity has landed.
+                managed.historyRefillPending = true;
+                this.historyRelease.reclaimCapacity(managed);
+              }
               return true;
             },
           });
-          // The whole buffer just came back, so a refill still owed from an
-          // earlier failure has nothing left to bring.
-          if (restored && !managed.historyReleased) managed.historyRefillPending = false;
+          // The whole buffer came back at full capacity, so a refill still owed
+          // has nothing left to bring. A capped pane still owes the rest.
+          if (restored && !managed.historyReleased && !managed.scrollbackPressureCapped) {
+            managed.historyRefillPending = false;
+          }
           return restored;
         },
         true
