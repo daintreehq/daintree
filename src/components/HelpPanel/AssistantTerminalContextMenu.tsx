@@ -3,14 +3,25 @@ import { ContextMenu, ContextMenuContent, ContextMenuTrigger } from "@/component
 import { useEscapeStack } from "@/hooks/useEscapeStack";
 import { systemClient } from "@/clients/systemClient";
 import { peek as peekTerminalService } from "@/services/terminal/terminalInstanceServiceAccessor";
+import { logWarn } from "@/utils/logger";
 import type { AssistantTerminalMenuOpening } from "./AssistantTerminalMenuItems";
 
 // Loaded on first open: the rows reach the action, worktree and file-routing
 // modules, which the panel needn't carry until someone right-clicks.
 const loadMenuItems = () => import("./AssistantTerminalMenuItems");
+// A chunk that won't load leaves the menu empty rather than failing the panel around it.
 const LazyAssistantTerminalMenuItems = lazy(() =>
-  loadMenuItems().then((m) => ({ default: m.AssistantTerminalMenuItems }))
+  loadMenuItems().then(
+    (m) => ({ default: m.AssistantTerminalMenuItems }),
+    (error: unknown) => {
+      logWarn("[Assistant] couldn't load the terminal menu", { error });
+      return { default: NoMenuItems };
+    }
+  )
 );
+function NoMenuItems() {
+  return null;
+}
 // Started as the pointer reaches the terminal, as the menu primitive's own chunk
 // is, so a right-click finds the rows ready rather than opening an empty menu.
 const preloadMenuItems = () => {
@@ -85,9 +96,11 @@ export function AssistantTerminalContextMenu({
   }
   const isOpen = openedOn !== null;
   useEscapeStack(isOpen, () => setOpenedOn(null));
-  // Runs once the menu has closed and handed focus back, so a dialog it opens
-  // records the terminal, not the vanishing item, as where focus returns.
-  const pendingRef = useRef<(() => void) | null>(null);
+  // Run once the menu has closed and handed focus back, so a dialog one opens
+  // records the terminal, not the vanishing item, as where focus returns. Never
+  // dropped on a reopening: one that comes before the close hook leaves them to
+  // the next close.
+  const pendingRef = useRef<Array<() => void>>([]);
 
   return (
     // Bubbles after the trigger: claiming the event first would keep the menu shut too.
@@ -103,7 +116,6 @@ export function AssistantTerminalContextMenu({
             setOpenedOn(null);
             return;
           }
-          pendingRef.current = null;
           setOpenedOn(readOpening(terminalId, slot));
         }}
       >
@@ -114,10 +126,9 @@ export function AssistantTerminalContextMenu({
           <ContextMenuContent
             data-testid="assistant-terminal-menu"
             onCloseAutoFocus={() => {
-              // Taken now, so the next opening can't drop or inherit it.
-              const run = pendingRef.current;
-              pendingRef.current = null;
-              if (run) setTimeout(run, 0);
+              const runs = pendingRef.current;
+              pendingRef.current = [];
+              if (runs.length > 0) setTimeout(() => runs.forEach((run) => run()), 0);
             }}
           >
             <Suspense fallback={null}>
@@ -128,7 +139,7 @@ export function AssistantTerminalContextMenu({
                 canClearConversation={canClearConversation}
                 cwd={cwd}
                 defer={(run) => {
-                  pendingRef.current = run;
+                  pendingRef.current.push(run);
                 }}
                 onClearConversation={onClearConversation}
               />
