@@ -3,6 +3,7 @@ import type { WorkspaceHostProcess } from "../WorkspaceHostProcess.js";
 import type { CopyTreeProgress } from "../../../shared/types/ipc.js";
 import type { MainProcessToastPayload } from "../../../shared/types/ipc/maps.js";
 import { CHANNELS } from "../../ipc/channels.js";
+import { isMainAppRoute } from "../../../shared/utils/trustedRenderer.js";
 
 export type CopyTreeProgressCallback = (progress: CopyTreeProgress) => void;
 
@@ -80,8 +81,9 @@ export function sendToastToEntryWindows(
       entry.directPortViews.delete(wcId);
       continue;
     }
-    // A dead renderer would drop it; its replacement attaches afresh.
-    if (wc.isCrashed()) continue;
+    // A dead renderer or the crash-recovery page would drop it; the app
+    // document that replaces either attaches afresh.
+    if (wc.isCrashed() || !isMainAppRoute(wc.getURL())) continue;
     try {
       wc.send(CHANNELS.NOTIFICATION_SHOW_TOAST, payload);
       delivered += 1;

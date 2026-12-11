@@ -362,12 +362,13 @@ describe("WorkspaceHostEventRouter", () => {
     function view(
       id: number,
       send: (...args: unknown[]) => void,
-      state: { destroyed?: boolean; crashed?: boolean } = {}
+      state: { destroyed?: boolean; crashed?: boolean; url?: string } = {}
     ) {
       return {
         id,
         isDestroyed: () => state.destroyed ?? false,
         isCrashed: () => state.crashed ?? false,
+        getURL: () => state.url ?? "app://daintree/index.html",
         send,
       };
     }
@@ -411,6 +412,8 @@ describe("WorkspaceHostEventRouter", () => {
       expect(shown).toHaveLength(1);
       const [toast] = shown;
       expect(toast.type).toBe("warning");
+      // Not held behind the startup quiet period or quiet hours.
+      expect(toast.urgent).toBe(true);
       expect(toast.title).toContain("10 deleted worktrees");
       // The toast names no folder and no commit; the inbox row names them all.
       expect(toast.message).not.toContain("/project");
@@ -594,6 +597,22 @@ describe("WorkspaceHostEventRouter", () => {
 
       // The replacement renderer attaches its port again.
       state.crashed = false;
+      router.retryPruneRetained(entry);
+      expect(toasts(send)).toHaveLength(1);
+    });
+
+    it("holds the warning while the only view shows the crash-recovery page", () => {
+      const send = vi.fn();
+      const state = { url: "app://daintree/recovery.html" };
+      const entry = makeEntry({
+        directPortViews: new Map([[7, view(7, send, state)]]) as never,
+      });
+
+      router.routeHostEvent(entry, retained(kept("a")));
+      expect(toasts(send)).toHaveLength(0);
+
+      // Recovered: the app document attaches its port again.
+      state.url = "app://daintree/index.html";
       router.retryPruneRetained(entry);
       expect(toasts(send)).toHaveLength(1);
     });

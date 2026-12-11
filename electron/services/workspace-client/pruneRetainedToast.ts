@@ -44,6 +44,10 @@ export function buildPruneRetainedToast(
     inboxMessage: [instruction, ...details].join("\n\n"),
     historyId,
     rateLimitKey: historyId,
+    // Commits that exist nowhere else are one Daintree delete from gone, so the
+    // warning doesn't wait out the startup quiet period or quiet hours, the way
+    // a database-damage notice doesn't.
+    urgent: true,
     action: {
       label: many ? "Copy folder paths" : "Copy folder path",
       ipcChannel: CHANNELS.CLIPBOARD_WRITE_TEXT,

@@ -781,14 +781,29 @@ export class WorkspaceHostPool {
 
   // ── Direct port management ──
 
-  /** Returns the entry the view joined, or null when it joined none. */
-  attachDirectPort(windowId: number, webContents: WebContents): ProcessEntry | null {
-    const entry = this.resolveEntryForWindow(windowId);
+  /**
+   * Returns the entry the view joined, or null when it joined none. The view's
+   * own `projectPath`, when the caller knows it, wins over the window's
+   * mapping, which a cold switch moves only once the new host is ready. A view
+   * shows one project, so it leaves any other entry it was in.
+   */
+  attachDirectPort(
+    windowId: number,
+    webContents: WebContents,
+    projectPath?: string
+  ): ProcessEntry | null {
+    const entry =
+      projectPath !== undefined
+        ? this.entries.get(this.normalizeProjectPath(projectPath))
+        : this.resolveEntryForWindow(windowId);
     if (!entry) {
       console.warn("[WorkspaceClient] No entry for window, cannot attach direct port");
       return null;
     }
     if (webContents.isDestroyed()) return null;
+    for (const other of this.entries.values()) {
+      if (other !== entry) other.directPortViews.delete(webContents.id);
+    }
     entry.directPortViews.set(webContents.id, webContents);
     return entry;
   }
