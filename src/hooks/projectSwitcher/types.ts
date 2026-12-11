@@ -141,7 +141,8 @@ export type ProjectSectionKey = (typeof PROJECT_SECTION_ORDER)[number];
 /**
  * Every band a project row can render under: the built-in sections plus one
  * per user-made group. Groups sit between Snoozed and Other projects, in the
- * user's order — see {@link buildBandRanks}.
+ * user's order, except the current project's group, which comes first — see
+ * {@link buildBandRanks}.
  */
 export type ProjectBandKey = ProjectSectionKey | ProjectGroupBandKey;
 
@@ -181,6 +182,12 @@ export interface SearchableProject extends WorkspaceRowStatusFields {
   groupId?: string;
   /** Name of {@link groupId}'s group, for search matching and the result label. */
   groupName?: string;
+  /**
+   * Banded in the current project's group, ahead of every activity band
+   * (#18437): the current project itself, or an available, unarchived sibling.
+   * Absent reads as false.
+   */
+  isInCurrentGroup?: boolean;
   /**
    * Another window owns this project, so picking it goes to that window rather
    * than opening it here (#12597). Absent when no other window holds it, and
@@ -266,6 +273,11 @@ export interface ProjectSwitcherBrowseBand {
    * Absent reads as none.
    */
   liftedCount?: number;
+  /**
+   * The group holding the current project, drawn first (#18437). Read by the
+   * scratch lift, which declares its own bands and has to place them below it.
+   */
+  isCurrentGroup?: boolean;
   /**
    * Agents running across the band's projects. A folded group keeps its
    * running members in place rather than lifting them out, so its header has

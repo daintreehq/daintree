@@ -34,18 +34,29 @@ import {
  * sit below every band that reports what is happening (attention, running,
  * snoozed) and above the residual Other band, which stays the catch-all for
  * whatever the user hasn't filed.
+ *
+ * The current project's group is the exception (#18437): it takes the place of
+ * the Current project band, ahead of Needs attention, because the switch made
+ * most often is to a sibling of the project you are in. The other groups keep
+ * their relative order.
  */
 export function buildBandRanks(
-  groups: readonly ProjectGroup[]
+  groups: readonly ProjectGroup[],
+  currentGroupId?: string
 ): ReadonlyMap<ProjectBandKey, number> {
   const ranks = new Map<ProjectBandKey, number>();
+  let rank = 0;
   const otherIndex = PROJECT_SECTION_ORDER.indexOf("other");
-  PROJECT_SECTION_ORDER.slice(0, otherIndex).forEach((key, index) => ranks.set(key, index));
-  sortProjectGroups(groups).forEach((group, index) =>
-    ranks.set(groupBandKey(group.id), otherIndex + index)
-  );
-  const offset = otherIndex + groups.length;
-  PROJECT_SECTION_ORDER.slice(otherIndex).forEach((key, index) => ranks.set(key, offset + index));
+  for (const key of PROJECT_SECTION_ORDER.slice(0, otherIndex)) {
+    ranks.set(key, rank++);
+    if (key === "current" && currentGroupId !== undefined) {
+      ranks.set(groupBandKey(currentGroupId), rank++);
+    }
+  }
+  for (const group of sortProjectGroups(groups)) {
+    if (group.id !== currentGroupId) ranks.set(groupBandKey(group.id), rank++);
+  }
+  for (const key of PROJECT_SECTION_ORDER.slice(otherIndex)) ranks.set(key, rank++);
   return ranks;
 }
 
@@ -126,12 +137,19 @@ export function toProjectRow(project: SearchableProject): ProjectSwitcherProject
 }
 
 /**
- * Assign a project to its browse band. Actionable work first, then explicit
- * user intent, then non-actionable system activity, then habit:
+ * Assign a project to its browse band. The current project's group first, then
+ * actionable work, then explicit user intent, then non-actionable system
+ * activity, then habit:
  *
- * - `attention` is the action queue — agents blocked, waiting on input, or
- *   finished-and-unreviewed. A completed agent has handed responsibility back
- *   to the user, which outranks agents that are merely running.
+ * - The current project and its siblings share their group's band, which ranks
+ *   first (#18437). A sibling stays there whatever it is doing — the group is
+ *   where the next switch is most likely to go, and a sibling lifted into
+ *   Needs attention or Pinned would be one the user has to hunt for. Its row
+ *   still reports its state. Missing and archived siblings are the exception:
+ *   neither is a place to switch to, so they keep their usual bands.
+ * - `attention` is the action queue — agents blocked or waiting on input. A
+ *   finished agent is not an ask: its row says how many are unread, but it
+ *   sits wherever its other state puts it rather than outranking real asks.
  * - `pinned` sits above `running`: an explicit pin is a stronger signal than
  *   the operational fact that something is executing. A pinned running project
  *   stays in Pinned; its row still prints its running count.
@@ -159,13 +177,13 @@ export function toProjectRow(project: SearchableProject): ProjectSwitcherProject
  *   one promise a group makes — that its projects are found in it.
  */
 function sectionForProject(project: SearchableProject): ProjectBandKey {
+  if (project.isInCurrentGroup && project.groupId) return groupBandKey(project.groupId);
   if (project.isActive) return "current";
   if (project.isMissing) return "unavailable";
   const assistant = classifyAssistantActivity(project);
   if (
     project.waitingAgentCount > 0 ||
     project.blockedAgentCount > 0 ||
-    project.unacknowledgedCompletedAgentCount > 0 ||
     assistantNeedsAttention(assistant)
   ) {
     return "attention";
@@ -185,14 +203,14 @@ function sectionForProject(project: SearchableProject): ProjectBandKey {
 }
 
 /**
- * Severity tier inside the attention band: blocked outranks waiting outranks
- * ready-for-review. Blocked agents may not restart on input; waiting agents
- * are stalled on the user; completed agents are done and can wait their turn.
+ * Severity tier inside the attention band: blocked outranks waiting. Blocked
+ * agents may not restart on input; waiting agents are stalled on the user.
+ * Anything else — a row that asks for nothing — is tier 2, which only a row
+ * held in the band by the freeze after its ask cleared can reach.
  *
  * An escalated assistant is tiered by the same rule rather than given one of
  * its own: a blocked assistant is a blocked thing and an unseen wait is a
- * wait. Without this a project escalated purely by its assistant would fall to
- * the review tier and sort below completions it has nothing to do with.
+ * wait.
  *
  * Consulted only once no worker is asking, because the status line resolves
  * the same contest that way. A row tiered as blocked by its assistant while
@@ -256,15 +274,14 @@ function runningOrderingSince(project: SearchableProject): number {
 /**
  * Order within a band.
  *
- * - Attention: severity tier, then oldest-first within it — the agent stuck or
- *   finished longest is the one Enter lands on, and oldest-first review means
- *   a completion can't starve below a stream of newer ones.
+ * - Attention: severity tier, then oldest-first within it — the agent stuck
+ *   longest comes first.
  * - Pinned/Unavailable: alphabetical. Pinning is user-curated — reordering a
  *   curated set by a hidden score reads as rows moving on their own.
  * - Running: most work first, then freshest working transition.
  * - Other and every group: whichever order the user picked for that band
  *   (#11455); effective frecency by default, which is what Other has always
- *   done.
+ *   done. The current project heads its own group's band, whatever the order.
  * - Archived: alphabetical, like Pinned — it is a filing cabinet, and a
  *   cabinet ordered by a hidden score is one nobody can find anything in.
  * - Current: effective frecency, though it is a single row either way.
@@ -283,23 +300,14 @@ export function compareWithinSection(
     const aClass = attentionClass(a);
     const bClass = attentionClass(b);
     if (aClass !== bClass) return aClass - bClass;
-    if (aClass === 2) {
-      const aOldest = a.oldestUnacknowledgedCompletionAt ?? Number.POSITIVE_INFINITY;
-      const bOldest = b.oldestUnacknowledgedCompletionAt ?? Number.POSITIVE_INFINITY;
-      if (aOldest !== bOldest) return aOldest - bOldest;
-      if (a.unacknowledgedCompletedAgentCount !== b.unacknowledgedCompletedAgentCount) {
-        return b.unacknowledgedCompletedAgentCount - a.unacknowledgedCompletedAgentCount;
-      }
-    } else {
-      if (a.blockedAgentCount !== b.blockedAgentCount) {
-        return b.blockedAgentCount - a.blockedAgentCount;
-      }
-      const aSince = waitOrderingSince(a);
-      const bSince = waitOrderingSince(b);
-      if (aSince !== bSince) return aSince - bSince;
-      if (a.waitingAgentCount !== b.waitingAgentCount) {
-        return b.waitingAgentCount - a.waitingAgentCount;
-      }
+    if (a.blockedAgentCount !== b.blockedAgentCount) {
+      return b.blockedAgentCount - a.blockedAgentCount;
+    }
+    const aSince = waitOrderingSince(a);
+    const bSince = waitOrderingSince(b);
+    if (aSince !== bSince) return aSince - bSince;
+    if (a.waitingAgentCount !== b.waitingAgentCount) {
+      return b.waitingAgentCount - a.waitingAgentCount;
     }
   } else if (section === "pinned" || section === "unavailable" || section === "archived") {
     // Alphabetical primary AND the only tie-breaks: falling through to
@@ -316,14 +324,28 @@ export function compareWithinSection(
     const bWorking = runningOrderingSince(b);
     if (aWorking !== bWorking) return bWorking - aWorking;
   } else if (isSortableBand(section)) {
-    // `frecencyScore` is already read-time decayed here (see `searchableProjects`),
-    // so it is safe to hand straight to the shared comparator.
-    return compareProjectsByMode(a, b, sortModeFor(section));
+    return compareInSortableBand(a, b, sortModeFor(section));
   } else if (a.frecencyScore !== b.frecencyScore) {
     return b.frecencyScore - a.frecencyScore;
   }
   if (a.lastOpened !== b.lastOpened) return b.lastOpened - a.lastOpened;
   return compareProjectStrict(a.name, b.name);
+}
+
+/**
+ * Order inside Other or a group band: the active row first, then the band's
+ * own mode. Shared with the freeze's in-place re-sort so a sort change never
+ * pushes the current project down its group.
+ */
+export function compareInSortableBand(
+  a: SearchableProject,
+  b: SearchableProject,
+  mode: OtherProjectsSortMode
+): number {
+  if (a.isActive !== b.isActive) return a.isActive ? -1 : 1;
+  // `frecencyScore` is already read-time decayed here (see `searchableProjects`),
+  // so it is safe to hand straight to the shared comparator.
+  return compareProjectsByMode(a, b, mode);
 }
 
 /**
@@ -397,6 +419,24 @@ export interface SearchableProjectContext {
   frecencyNow: number;
   /** Live groups by id, so a row can only claim a group that still exists. */
   groupsById: ReadonlyMap<string, ProjectGroup>;
+  /** The current project's group, when it has one that still exists (#18437). */
+  currentGroupId?: string;
+}
+
+/**
+ * The group of the project `currentProjectId` names, read from the project list
+ * rather than a separately held current-project record, so it agrees with the
+ * rows built from the same list. Undefined for an ungrouped current project, a
+ * group that no longer exists, or no current project at all.
+ */
+export function resolveCurrentGroupId(
+  projects: readonly Pick<Project, "id" | "groupId">[],
+  currentProjectId: string | undefined,
+  groupsById: ReadonlyMap<string, ProjectGroup>
+): string | undefined {
+  if (currentProjectId === undefined) return undefined;
+  const groupId = projects.find((project) => project.id === currentProjectId)?.groupId;
+  return groupId !== undefined && groupsById.has(groupId) ? groupId : undefined;
 }
 
 export function toSearchableProject(
@@ -417,6 +457,11 @@ export function toSearchableProject(
   const isBackground =
     p.status === "background" || isStaleActive || (!isActive && !isMissing && hasProcesses);
   const group = p.groupId ? context.groupsById.get(p.groupId) : undefined;
+  const isArchived = p.archivedAt !== undefined;
+  const isInCurrentGroup =
+    group !== undefined &&
+    group.id === context.currentGroupId &&
+    (isActive || (!isMissing && !isArchived));
 
   const project: SearchableProject = {
     id: p.id,
@@ -437,8 +482,9 @@ export function toSearchableProject(
     isMissing,
     ...(p.cloneState ? { cloneState: p.cloneState } : {}),
     isPinned: p.pinned ?? false,
-    isArchived: p.archivedAt !== undefined,
+    isArchived,
     groupId: group?.id,
+    isInCurrentGroup,
     groupName: group?.name,
     openInOtherWindow: isActive ? undefined : context.presenceByProjectId.otherWindows.get(p.id),
     isOpenInThisWindow: context.presenceByProjectId.thisWindow.has(p.id),
@@ -591,6 +637,7 @@ export function buildBrowseBands(
       bands.push(band);
     }
     band.itemCount += 1;
+    if (project.isActive && isGroupBandKey(band.key)) band.isCurrentGroup = true;
     band.activeAgentCount = (band.activeAgentCount ?? 0) + project.activeAgentCount;
     if (classifyAssistantActivity(project) === "working") {
       band.workingAssistantCount = (band.workingAssistantCount ?? 0) + 1;

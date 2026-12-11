@@ -3,7 +3,6 @@ import { isGroupBandKey } from "@/lib/projectGroupBands";
 import { attentionClass, isBandCollapsed, PROJECT_SECTION_LABELS } from "./ordering";
 import {
   PROJECT_SECTION_ORDER,
-  type ProjectBandKey,
   type ProjectSwitcherBrowseBand,
   type ProjectSwitcherRow,
   type SearchableScratch,
@@ -26,7 +25,6 @@ export function scratchLiftBand(scratch: SearchableScratch): ScratchLiftBand | n
   if (
     scratch.waitingAgentCount > 0 ||
     scratch.blockedAgentCount > 0 ||
-    scratch.unacknowledgedCompletedAgentCount > 0 ||
     assistantNeedsAttention(assistant)
   ) {
     return "attention";
@@ -38,7 +36,7 @@ export function scratchLiftBand(scratch: SearchableScratch): ScratchLiftBand | n
 /**
  * Where a lifted scratch sits: its band, and — in Needs attention — the
  * severity tier it was admitted with (`attentionClass`, the projects' own:
- * blocked, then waiting, then finished-unread, assistant escalation included).
+ * blocked, then waiting, assistant escalation included).
  * Held for the open session with the band, so a scratch whose state moves
  * between tiers doesn't move under the pointer while its text stays live.
  */
@@ -56,10 +54,12 @@ function workingAssistants(scratches: readonly SearchableScratch[]): number {
   return scratches.filter((scratch) => classifyAssistantActivity(scratch) === "working").length;
 }
 
-function rankOf(key: ProjectBandKey): number {
-  // User groups sit just above Other, as `buildBandRanks` orders them.
-  if (isGroupBandKey(key)) return PROJECT_SECTION_ORDER.indexOf("other") - 0.5;
-  return PROJECT_SECTION_ORDER.indexOf(key);
+function rankOf(band: Pick<ProjectSwitcherBrowseBand, "key" | "isCurrentGroup">): number {
+  // The current project's group takes Current's slot; every other group sits
+  // just above Other — both as `buildBandRanks` orders them.
+  if (band.isCurrentGroup) return PROJECT_SECTION_ORDER.indexOf("current") + 0.5;
+  if (isGroupBandKey(band.key)) return PROJECT_SECTION_ORDER.indexOf("other") - 0.5;
+  return PROJECT_SECTION_ORDER.indexOf(band.key);
 }
 
 export interface LiftedBrowse {
@@ -115,7 +115,7 @@ export function liftScratches(
   for (const key of ["current", "attention", "running"] as const) {
     const extra = lifted.get(key);
     if (!extra || nextBands.some((band) => band.key === key)) continue;
-    const at = nextBands.findIndex((band) => rankOf(band.key) > rankOf(key));
+    const at = nextBands.findIndex((band) => rankOf(band) > rankOf({ key }));
     nextBands.splice(at === -1 ? nextBands.length : at, 0, {
       key,
       // "Current project" would misname a scratch; this band holds only one.
@@ -139,7 +139,11 @@ export function liftScratches(
       }
     }
     for (const scratch of lifted.get(band.key as ScratchLiftBand) ?? []) {
-      const row: ProjectSwitcherRow = { kind: "scratch", ...scratch, section: band.key };
+      const row: ProjectSwitcherRow = {
+        kind: "scratch",
+        ...scratch,
+        section: band.key,
+      };
       // Needs attention keeps its severity order across both kinds: a scratch
       // goes in before the first project of a lower tier, and the projects
       // keep the order the hook gave them. Every other band takes it last.
