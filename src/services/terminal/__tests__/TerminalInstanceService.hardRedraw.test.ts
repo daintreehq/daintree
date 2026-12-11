@@ -284,7 +284,8 @@ describe("TerminalInstanceService hardRedraw (#18452)", () => {
     vi.useFakeTimers();
     try {
       const run = service.hardRedraw("t1");
-      await vi.runAllTimersAsync();
+      // Past both echo deadlines and the dwell.
+      await vi.advanceTimersByTimeAsync(5000);
       await run;
     } finally {
       vi.useRealTimers();
