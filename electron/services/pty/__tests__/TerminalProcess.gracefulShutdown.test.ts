@@ -2212,6 +2212,18 @@ describe("TerminalProcess.gracefulShutdown — outcome logging", () => {
       expect(warnings()).toHaveLength(0);
     });
 
+    it("stays quiet when the timeout hits a match still waiting for its boundary", async () => {
+      registerPi("pi --session (\\S+)");
+      const handles = createMockPty();
+      const terminal = createAgentTerminal(handles, "pi");
+      const promise = terminal.gracefulShutdown();
+      await vi.advanceTimersByTimeAsync(GRACEFUL_SHUTDOWN_CLEAR_DELAY_MS + SUBMIT_ENTER_DELAY_MS);
+      handles.emitData("pi --session abc-123");
+      await vi.advanceTimersByTimeAsync(GRACEFUL_SHUTDOWN_TIMEOUT_MS + 1);
+      await expect(promise).resolves.toBeNull();
+      expect(warnings()).toHaveLength(0);
+    });
+
     it("never warns for a built-in agent that misses", async () => {
       const handles = createMockPty();
       const terminal = createAgentTerminal(handles, "claude");

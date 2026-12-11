@@ -102,7 +102,7 @@ function warnPluginPatternNeverMatched(
   const declared = getPluginAgentRegistry()[agentId]?.resumeTemplate;
   if (!declared || getEffectiveAgentConfig(agentId)?.resumeTemplate !== declared) return;
   logger.warn(
-    "Plugin agent's resume.sessionIdPattern matched nothing in the output after its quit signal; restore falls back to resumeLatestArgs or a fresh session. The pattern is searched unanchored, without the multiline flag, so ^ only matches the first character.",
+    "Plugin agent's resume.sessionIdPattern matched nothing in the output during graceful shutdown, so no session id was captured. The pattern is searched unanchored, without the multiline flag, so ^ only matches the first character.",
     { terminalId, agentId, outcome }
   );
 }
@@ -329,6 +329,8 @@ export async function gracefulShutdown(host: TerminalGracefulShutdownHost): Prom
         arm.resolve(matched);
       };
 
+      let provisionalMatchSeen = false;
+
       const finish = (sessionId: string | null, outcome: GracefulShutdownOutcome) => {
         if (resolved) return;
         resolved = true;
@@ -352,7 +354,13 @@ export async function gracefulShutdown(host: TerminalGracefulShutdownHost): Prom
         // Logged before kill() so a throwing kill can't erase the diagnostic, and
         // after the `resolved` guard so a losing racer never double-logs.
         logOutcome(outcome, sessionId !== null);
-        if (matcher && (outcome === "exited-no-match" || outcome === "timeout")) {
+        // A provisional match means the pattern did find an id and was only
+        // waiting for a trailing character, so it is not the author's miss.
+        if (
+          matcher &&
+          !provisionalMatchSeen &&
+          (outcome === "exited-no-match" || outcome === "timeout")
+        ) {
           warnPluginPatternNeverMatched(liveAgentId, terminal.id, outcome);
         }
 
@@ -418,6 +426,7 @@ export async function gracefulShutdown(host: TerminalGracefulShutdownHost): Prom
           shutdownBuffer = shutdownBuffer.slice(-GRACEFUL_SHUTDOWN_BUFFER_SIZE);
         }
         if (match.kind !== "none") {
+          if (match.kind === "needs-boundary") provisionalMatchSeen = true;
           // A session id in this chunk means the agent is already on its way
           // out, so this chunk must never also read as permission to press
           // again — including when the capture below turns out to be
