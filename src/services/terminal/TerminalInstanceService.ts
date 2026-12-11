@@ -3678,7 +3678,9 @@ class TerminalInstanceService {
     // mirror paints its own snapshots, which a host restore would race.
     if (managed.ptyExited || this.workerIngestController.getIngest(id)?.shouldDivert()) return;
 
-    await this.rebuildFromHost(id, managed);
+    // A pane following another view's PTY grid adopts each resize it echoes,
+    // which a restore window would park and replay at the wrong grid.
+    if (!this.followsPty(id)) await this.rebuildFromHost(id, managed);
     if (this.instances.get(id) !== managed) return;
     // Whether or not the rebuild ran: corruption the host shares, or a host
     // that couldn't answer, still leaves the app's own frame to fix it.
@@ -3697,7 +3699,8 @@ class TerminalInstanceService {
    * than applying it, defers output the PTY then writes for the new grid, and
    * a replay leaving the alternate screen would apply a resize parked for its
    * exit, so a resize inside the window could reflow the pane's history. Held,
-   * the pane closes on the grid it opened with and is measured afresh after.
+   * the pane closes on the grid it opened with, and is then measured the way
+   * an observer tick would, with its debounce and resize strategy.
    */
   private async rebuildFromHost(id: string, managed: ManagedTerminal): Promise<boolean> {
     this.resizeController.holdGeometry(id);
@@ -3706,11 +3709,7 @@ class TerminalInstanceService {
     } finally {
       if (this.resizeController.releaseGeometry(id) && this.instances.get(id) === managed) {
         // A box that changed while held was refused; measure it now.
-        try {
-          this.resizeController.fit(id);
-        } catch (error) {
-          logWarn(`[TerminalInstanceService] ${id}: fit after redraw rebuild failed`, { error });
-        }
+        this.runResizePass([id]);
       }
     }
   }
@@ -3831,11 +3830,7 @@ class TerminalInstanceService {
       if (!returned) this.resizeController.invalidatePtyGrid(id);
       if (this.resizeController.releaseGeometry(id) && this.instances.get(id) === managed) {
         // A box that changed while held was refused; measure it now.
-        try {
-          this.resizeController.fit(id);
-        } catch (error) {
-          logWarn(`[TerminalInstanceService] ${id}: fit after redraw nudge failed`, { error });
-        }
+        this.runResizePass([id]);
       }
     }
   }

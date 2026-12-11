@@ -82,6 +82,8 @@ type HardRedrawService = {
     invalidatePtyGrid: (id: string) => void;
     fit: (id: string) => unknown;
   };
+  runResizePass: (ids: string[], options?: { immediate?: boolean }) => void;
+  followsPty: (id: string) => boolean;
   historyBackfill: { release: (managed: ManagedTerminal) => void };
   workerIngestController: {
     getIngest: (id: string) => { shouldDivert: () => boolean } | undefined;
@@ -184,9 +186,9 @@ describe("TerminalInstanceService hardRedraw (#18452)", () => {
 
   it("holds the pane's grid while it repaints, and measures it afresh after", async () => {
     service.instances.set("t1", makeManaged());
-    const fit = vi.spyOn(service.resizeController, "fit").mockImplementation(() => {
-      order.push(`fit held=${service.resizeController.isResizeLocked("t1")}`);
-      return null;
+    const fit = vi.spyOn(service.resizeController, "fit");
+    const pass = vi.spyOn(service, "runResizePass").mockImplementation(() => {
+      order.push(`measure held=${service.resizeController.isResizeLocked("t1")}`);
     });
 
     await service.hardRedraw("t1");
@@ -194,9 +196,21 @@ describe("TerminalInstanceService hardRedraw (#18452)", () => {
     // A resize inside the restore window would be parked, or applied by the
     // replay's exit from the alternate screen, and could reflow history.
     expect(heldAtRepaint).toEqual([true]);
-    expect(order).toEqual(["renderer", "restore", "fit held=false"]);
-    expect(fit).toHaveBeenCalledWith("t1");
+    expect(order).toEqual(["renderer", "restore", "measure held=false"]);
+    // As an observer tick would, debounced: an immediate fit would commit a
+    // resize the person was about to reverse, and reflow history.
+    expect(pass).toHaveBeenCalledWith(["t1"]);
+    expect(fit).not.toHaveBeenCalled();
     expect(service.resizeController.isResizeLocked("t1")).toBe(false);
+  });
+
+  it("leaves a pane that follows another view's grid to that view", async () => {
+    service.instances.set("t1", makeManaged());
+    vi.spyOn(service, "followsPty").mockReturnValue(true);
+
+    await service.hardRedraw("t1");
+
+    expect(order).toEqual(["renderer"]);
   });
 
   it("gives the grid back when the repaint throws", async () => {
