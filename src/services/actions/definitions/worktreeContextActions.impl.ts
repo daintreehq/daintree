@@ -617,11 +617,11 @@ export const worktreeContextActionRuns: {
     // and keeps today's silent-background behavior. Run only once nothing is
     // left to refuse, so a reveal cancelled at the unsaved-changes prompt
     // leaves the user where they were.
-    const followToWorktree = async () => {
+    const followToWorktree = async (addsPanel: boolean) => {
       if (!foreground || worktreeId === undefined) return;
       if (redirectedFrom !== undefined) {
         const { followLaunchRedirect } = await import("@/lib/worktreeLaunchRedirect");
-        followLaunchRedirect(redirectedFrom, worktreeId);
+        followLaunchRedirect(redirectedFrom, worktreeId, { addsPanel });
         return;
       }
       const { useWorktreeSelectionStore } = await import("@/store/worktreeStore");
@@ -691,7 +691,11 @@ export const worktreeContextActionRuns: {
       // "preserve" from. Those two are the whole difference for this kind:
       // `file-browser` keeps the registry's default
       // `defaultFocusOnCreate: true`, the third term of that resolution.
-      const takeFocus = foreground || !(isMcpSpawnFocusSuppressed() || isAssistantFocused());
+      // A browser an agent's redirected dispatch finds in another worktree
+      // stays unfocused: focusing it would select that worktree (#18436).
+      const takeFocus =
+        foreground ||
+        (redirectedFrom === undefined && !(isMcpSpawnFocusSuppressed() || isAssistantFocused()));
       if (reveal) {
         const { navigateFileBrowserView, unsavedDraftLeftBy } =
           await import("@/panels/file-browser/guardedFileBrowserView");
@@ -755,7 +759,7 @@ export const worktreeContextActionRuns: {
         // expansions the user has are left as they are.
         store.setFileBrowserView(existing.id, { browserRootPath: rootPath });
       }
-      await followToWorktree();
+      await followToWorktree(false);
       if (takeFocus) {
         // Activation focuses the panel but leaves a tab group showing
         // whatever tab it had; the group's stored active tab wins over
@@ -768,7 +772,7 @@ export const worktreeContextActionRuns: {
       return { panelId: existing.id };
     }
 
-    await followToWorktree();
+    await followToWorktree(true);
     // A person asking to browse expects to see it, so a foreground dispatch
     // takes focus outright — that policy is also the one that leaves
     // fullscreen, so the panel can't land buried behind a maximized cell.
@@ -788,6 +792,9 @@ export const worktreeContextActionRuns: {
       // opening the chip afterwards.
       ...(location === "dock" && { activateDockOnCreate: args?.activateDockOnCreate === true }),
       ...(foreground && { focusPolicy: "take" as const }),
+      // An agent's redirected panel lands without focus, which would select
+      // its worktree and move the view after all (#18436).
+      ...(!foreground && redirectedFrom !== undefined && { focusPolicy: "preserve" as const }),
     });
     if (!panelId) {
       throw new Error(`Could not open file browser panel: ${PANEL_LIMIT_ERROR_SUFFIX}`);

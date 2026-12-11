@@ -218,7 +218,9 @@ describe("worktree.openFileBrowserPanel", () => {
       } as ActionContext);
 
       expect(addPanelOptions()).toMatchObject({ worktreeId: "wt-main" });
-      expect(followLaunchRedirectMock).toHaveBeenCalledWith("wt-gone", "wt-main");
+      expect(followLaunchRedirectMock).toHaveBeenCalledWith("wt-gone", "wt-main", {
+        addsPanel: true,
+      });
       // Moved before the panel lands: the grid backgrounds a panel outside the
       // active worktree.
       expect(followLaunchRedirectMock.mock.invocationCallOrder[0]).toBeLessThan(
@@ -233,9 +235,37 @@ describe("worktree.openFileBrowserPanel", () => {
         dispatchSource: "agent",
       } as ActionContext);
 
-      expect(addPanelOptions()).toMatchObject({ worktreeId: "wt-main" });
+      // Unfocused: focusing a panel selects its worktree, moving the view.
+      expect(addPanelOptions()).toMatchObject({ worktreeId: "wt-main", focusPolicy: "preserve" });
       expect(followLaunchRedirectMock).not.toHaveBeenCalled();
       expect(selectWorktreeMock).not.toHaveBeenCalled();
+    });
+
+    it("follows to a browser main already has, which adds no panel", async () => {
+      seedWorktree("wt-main", { isMainWorktree: true });
+      panelsMock.byId = [browserPanel("fb-main", { worktreeId: "wt-main" })];
+      await getAction().run(undefined, {
+        focusedWorktreeId: "wt-gone",
+        dispatchSource: "user",
+      } as ActionContext);
+
+      expect(addPanelMock).not.toHaveBeenCalled();
+      expect(followLaunchRedirectMock).toHaveBeenCalledWith("wt-gone", "wt-main", {
+        addsPanel: false,
+      });
+      expect(activateTerminalMock).toHaveBeenCalledWith("fb-main");
+    });
+
+    it("leaves a browser an agent's redirect finds unfocused", async () => {
+      seedWorktree("wt-main", { isMainWorktree: true });
+      panelsMock.byId = [browserPanel("fb-main", { worktreeId: "wt-main" })];
+      await getAction().run(undefined, {
+        focusedWorktreeId: "wt-gone",
+        dispatchSource: "agent",
+      } as ActionContext);
+
+      expect(addPanelMock).not.toHaveBeenCalled();
+      expect(activateTerminalMock).not.toHaveBeenCalled();
     });
 
     it("keeps a live active worktree when only the focus is stale", async () => {
