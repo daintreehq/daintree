@@ -1531,24 +1531,30 @@ function activateDockRecipe(
   item: DockLaunchRecipeItem,
   launchCtx: ActivateDockLaunchItemContext
 ): void {
-  // A deleted worktree's row is no place for a recipe's panels (#18436); the
-  // person who picked it goes along.
-  const redirect = redirectLaunchFromDeletedWorktree(true, launchCtx.activeWorktreeId);
-  const ctx = redirect
-    ? { ...launchCtx, activeWorktreeId: redirect.worktreeId, cwd: redirect.path }
-    : launchCtx;
-  const worktreeId = ctx.activeWorktreeId ?? undefined;
+  // A deleted worktree's row is no place for a recipe's panels (#18436). The
+  // person who picked it goes along, but only once it really launches, not
+  // while a confirm below can still cancel it.
+  const redirectTo = (follow: boolean) =>
+    redirectLaunchFromDeletedWorktree(follow, launchCtx.activeWorktreeId);
+  const atTarget = (redirect: ReturnType<typeof redirectTo>): ActivateDockLaunchItemContext =>
+    redirect
+      ? { ...launchCtx, activeWorktreeId: redirect.worktreeId, cwd: redirect.path }
+      : launchCtx;
+  const ctx = atTarget(redirectTo(false));
   // Fire-and-forget, but surface spawn failures — the menu closes on select, so
   // a toast/inbox entry is the only signal the user gets when terminals are
   // dropped (e.g. panel limit).
-  const launch = (options?: RecipeRunOptions) =>
+  const launch = (options?: RecipeRunOptions) => {
+    const target = atTarget(redirectTo(true));
+    const worktreeId = target.activeWorktreeId ?? undefined;
     void useRecipeStore
       .getState()
-      .runRecipeWithResults(item.recipe.id, ctx.cwd, worktreeId, ctx.recipeContext, options)
+      .runRecipeWithResults(item.recipe.id, target.cwd, worktreeId, target.recipeContext, options)
       .then((results) =>
         notifyRecipeSpawnFailures(results, { recipeName: item.recipe.name, worktreeId })
       )
       .catch((error) => logError("Recipe launch from dock failed", error));
+  };
 
   // A shadowed row runs the team recipe it defers to, so that is what to read.
   const recipe = useRecipeStore.getState().getRecipeById(item.recipe.id) ?? item.recipe;

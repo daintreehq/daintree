@@ -156,12 +156,16 @@ export function resolveLaunchTarget<T>(
   }
 
   const worktree = inheritedWorktreeId ? (worktreeMap.get(inheritedWorktreeId) ?? null) : null;
-  if (inheritedWorktreeId && !worktree && isInitialized) {
-    if (!deletedWorktreeIds?.has(inheritedWorktreeId)) return { worktreeId: null, worktree: null };
-    const fallbackId = pickFallback?.() ?? null;
-    const fallback = fallbackId !== null ? (worktreeMap.get(fallbackId) ?? null) : null;
-    if (fallbackId !== null && fallback !== null) {
-      return { worktreeId: fallbackId, worktree: fallback, redirectedFrom: inheritedWorktreeId };
+  if (inheritedWorktreeId && !worktree) {
+    if (deletedWorktreeIds?.has(inheritedWorktreeId)) {
+      // `pickFallback` answers null while the list is still loading.
+      const fallbackId = pickFallback?.() ?? null;
+      const fallback = fallbackId !== null ? (worktreeMap.get(fallbackId) ?? null) : null;
+      if (fallbackId !== null && fallback !== null) {
+        return { worktreeId: fallbackId, worktree: fallback, redirectedFrom: inheritedWorktreeId };
+      }
+    } else if (isInitialized) {
+      return { worktreeId: null, worktree: null };
     }
   }
   return { worktreeId: inheritedWorktreeId, worktree };
@@ -529,16 +533,19 @@ export function useAgentLauncher(): UseAgentLauncherReturn {
           launchOptions?.worktreeId,
           activeWorktreeId,
           getNormalizedWorktreeMap(worktreeSnapshots),
+          isInitialized,
+          deletedWorktrees,
           // Settled, not merely initialized: a service that stopped for good
           // keeps its last map but clears `isInitialized`, and a launch from a
           // deleted row must still leave it then.
-          !isWorktreeListPending({ isInitialized, isLoading: isWorktreeListLoading }),
-          deletedWorktrees,
-          () => pickFallbackWorktreeId(worktreeSnapshots)
+          () =>
+            isWorktreeListPending({ isInitialized, isLoading: isWorktreeListLoading })
+              ? null
+              : pickFallbackWorktreeId(worktreeSnapshots)
         );
         // An agent's or plugin's launch lands in the live worktree without
-        // taking focus there: focusing a panel selects its worktree, which
-        // would move the view after all.
+        // taking focus there, whatever focus policy it asked for: focusing a
+        // panel selects its worktree, which would move the view after all.
         const redirectedInBackground =
           redirectedFrom !== undefined && launchOptions?.followRedirect !== true;
         if (
@@ -553,7 +560,8 @@ export function useAgentLauncher(): UseAgentLauncherReturn {
         // is the project root; a redirected launch runs in its new worktree.
         const ambientCwdLeftBehind =
           redirectedFrom !== undefined &&
-          launchOptions?.cwd !== undefined &&
+          launchOptions?.followRedirect === true &&
+          launchOptions.cwd !== undefined &&
           launchOptions.cwd === currentProject?.path;
         const cwd =
           (ambientCwdLeftBehind ? undefined : launchOptions?.cwd) ??
@@ -578,9 +586,10 @@ export function useAgentLauncher(): UseAgentLauncherReturn {
         // pane on restart, and these panels have no agent to hold.
         const panelLaunchOptions = () => {
           const name = launchOptions?.name ? sanitizeTerminalName(launchOptions.name) : "";
-          const focusPolicy: AddPanelFocusPolicy | undefined =
-            launchOptions?.focusPolicy ??
-            (redirectedInBackground || isMcpSpawnFocusSuppressed() ? "preserve" : undefined);
+          const focusPolicy: AddPanelFocusPolicy | undefined = redirectedInBackground
+            ? "preserve"
+            : (launchOptions?.focusPolicy ??
+              (isMcpSpawnFocusSuppressed() ? "preserve" : undefined));
           return {
             cwd,
             worktreeId: effectiveWorktreeId || undefined,
@@ -754,9 +763,9 @@ export function useAgentLauncher(): UseAgentLauncherReturn {
           launchOptions?.spawnedBy,
           launchOptions?.scheduledRun
         );
-        const focusPolicy =
-          launchOptions?.focusPolicy ??
-          (redirectedInBackground || isMcpSpawnFocusSuppressed() ? "preserve" : undefined);
+        const focusPolicy = redirectedInBackground
+          ? "preserve"
+          : (launchOptions?.focusPolicy ?? (isMcpSpawnFocusSuppressed() ? "preserve" : undefined));
 
         const options: AddPanelOptions = isAgent
           ? {

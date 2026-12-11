@@ -961,13 +961,16 @@ describe("agentActions adversarial", () => {
 
     expect(terminal.ok).toBe(true);
     expect(browser.ok).toBe(true);
+    // A keybinding is a person's launch, so it follows a redirect (#18436).
     expect(callbacks.onLaunchAgent).toHaveBeenNthCalledWith(1, "terminal", {
       location: undefined,
       spawnedBy: undefined,
+      followRedirect: true,
     });
     expect(callbacks.onLaunchAgent).toHaveBeenNthCalledWith(2, "browser", {
       location: undefined,
       spawnedBy: undefined,
+      followRedirect: true,
     });
   });
 

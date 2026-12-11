@@ -223,7 +223,13 @@ export async function toggleDevPreviewTool(
     seedDevPreviewToolContext(devPreviewToolContext(panelId, ctx));
     store.setActive(panelId, toolId);
     const activated = useDevPreviewToolStore.getState().activeByPanel[panelId] === toolId;
-    if (activated) void actionService.dispatch("panel.focus", { panelId }, { source });
+    // An agent's preview redirected out of a deleted worktree isn't focused:
+    // focusing it would select its worktree and move the view (#18436).
+    const redirectedInBackground =
+      !isForegroundDispatch(source) && (live.worktreeId ?? undefined) !== ctx.activeWorktreeId;
+    if (activated && !redirectedInBackground) {
+      void actionService.dispatch("panel.focus", { panelId }, { source });
+    }
     return { panelId, active: activated };
   }
   // Switching a tool off is always allowed: a preview that stopped applying
@@ -256,7 +262,10 @@ export async function runDevServerStart(args: DevServerStartArgs, ctx: ActionCon
 
   // A deleted worktree's row is no place for a new preview (#18436).
   const foreground = isForegroundDispatch(ctx.dispatchSource);
-  const redirect = redirectLaunchFromDeletedWorktree(foreground);
+  // Only when the context names no live worktree: it reports a live one only,
+  // and a captured target must win over whatever is selected by now.
+  const redirect =
+    ctx.activeWorktreeId === undefined ? redirectLaunchFromDeletedWorktree(foreground) : null;
   const cwd = firstAbsolutePath(
     redirect?.path,
     ctx.activeWorktreePath,

@@ -74,15 +74,21 @@ export function registerTerminalSpawnActions(
       const { spawnedBy, focusPolicy, cwd, command } = args ?? {};
       const addPanel = usePanelStore.getState().addPanel;
       // A deleted worktree's row is no place for a new shell (#18436).
+      // Only when there's no live target: the callback reports a live one only.
       const foreground = isForegroundDispatch(ctx?.dispatchSource);
-      const redirect = redirectLaunchFromDeletedWorktree(foreground);
+      const redirect =
+        callbacks.getActiveWorktreeId() === undefined
+          ? redirectLaunchFromDeletedWorktree(foreground)
+          : null;
       const terminalId = await addPanel({
         kind: "terminal",
         cwd: cwd ?? redirect?.path ?? callbacks.getDefaultCwd(),
         location: "grid",
         worktreeId: redirect?.worktreeId ?? callbacks.getActiveWorktreeId(),
         spawnedBy,
-        focusPolicy: focusPolicy ?? (redirect && !foreground ? "preserve" : undefined),
+        // An agent's redirected shell never takes focus, which would select
+        // its worktree and move the view.
+        focusPolicy: redirect && !foreground ? "preserve" : focusPolicy,
         ...(command !== undefined && { command }),
       });
       if (!terminalId) return;
