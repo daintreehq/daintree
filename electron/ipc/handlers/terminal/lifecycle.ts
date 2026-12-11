@@ -939,30 +939,28 @@ export function registerTerminalLifecycleHandlers(deps: HandlerDependencies): ()
         }
         return value;
       };
-      const entries = await Promise.all(
-        Object.entries(env).map(
-          async ([name, value]) =>
-            [name, await substituteSettingsTemplates(value, resolveSetting)] as const
-        )
-      );
       // The manifest bounds its own text, not what a setting expands to. A
       // value past these would be cut short or stop the shell from starting,
-      // and a NUL would end it early.
+      // and a NUL would end it early. One entry at a time, each checked as it
+      // expands, so a launch never holds more than one oversized string.
+      const resolved: Record<string, string> = {};
       let totalLength = 0;
-      for (const [name, value] of entries) {
-        totalLength += Buffer.byteLength(name) + Buffer.byteLength(value) + 2;
+      for (const [name, template] of Object.entries(env)) {
+        const value = await substituteSettingsTemplates(template, resolveSetting);
         if (value.length > MAX_PLUGIN_ENV_VALUE_LENGTH || value.includes("\0")) {
           throw new Error(
             `Plugin "${pluginId}" sets ${name} for this agent to a value over ${MAX_PLUGIN_ENV_VALUE_LENGTH} characters or holding a NUL character; check the settings it names.`
           );
         }
+        totalLength += Buffer.byteLength(name) + Buffer.byteLength(value) + 2;
+        if (totalLength > MAX_PLUGIN_ENV_TOTAL_LENGTH) {
+          throw new Error(
+            `Plugin "${pluginId}" sets more than ${MAX_PLUGIN_ENV_TOTAL_LENGTH / 1024} KiB of environment for this agent; check the settings it names.`
+          );
+        }
+        resolved[name] = value;
       }
-      if (totalLength > MAX_PLUGIN_ENV_TOTAL_LENGTH) {
-        throw new Error(
-          `Plugin "${pluginId}" sets more than ${MAX_PLUGIN_ENV_TOTAL_LENGTH / 1024} KiB of environment for this agent; check the settings it names.`
-        );
-      }
-      pluginLaunchEnv = Object.fromEntries(entries);
+      pluginLaunchEnv = resolved;
     }
 
     const launchMcp =
