@@ -4018,22 +4018,52 @@ describe("terminal spawn handler - plugin agent env (#18449)", () => {
     expect(ptyClient.spawn).not.toHaveBeenCalled();
   });
 
-  it.each([
-    ["over the per-value bound", "x".repeat(8192)],
-    ["holding a NUL", "sk-live\0tail-secret"],
-  ])(
-    "refuses a resolved value %s, naming the variable and not the value",
-    async (_label, value) => {
-      mockResolveSettingTemplate.mockImplementation(async (_pluginId, settingId) =>
-        settingId === "apiToken" ? value : "api.acme.test"
-      );
+  it("refuses a resolved value holding a NUL, naming the variable and not the value", async () => {
+    mockResolveSettingTemplate.mockImplementation(async (_pluginId, settingId) =>
+      settingId === "apiToken" ? "sk-head\0tail-secret" : "api.acme.test"
+    );
 
-      const spawning = spawnAgent();
-      await expect(spawning).rejects.toThrow(/ACME_API_TOKEN/);
-      await expect(spawning).rejects.not.toThrow("tail-secret");
-      expect(ptyClient.spawn).not.toHaveBeenCalled();
-    }
-  );
+    const error = await spawnAgent().then(
+      () => null,
+      (err: unknown) => err as Error
+    );
+    expect(error?.message).toMatch(/ACME_API_TOKEN/);
+    expect(error?.message).not.toMatch(/sk-head|tail-secret/);
+    expect(ptyClient.spawn).not.toHaveBeenCalled();
+  });
+
+  it("refuses a setting over the per-value bound before substituting it", async () => {
+    mockResolveSettingTemplate.mockImplementation(async (_pluginId, settingId) =>
+      settingId === "apiToken" ? `sk-${"x".repeat(8189)}` : "api.acme.test"
+    );
+
+    const error = await spawnAgent().then(
+      () => null,
+      (err: unknown) => err as Error
+    );
+    expect(error?.message).toMatch(/"apiToken" is over 8191 characters/);
+    expect(error?.message).not.toMatch(/sk-x/);
+    expect(ptyClient.spawn).not.toHaveBeenCalled();
+  });
+
+  it("counts the total in bytes, not characters", async () => {
+    registerPluginAgents("acme.plugin", [
+      {
+        id: "acme.myagent",
+        name: "My Agent",
+        command: "acme-cli",
+        color: "#3366ff",
+        iconId: "terminal",
+        env: Object.fromEntries(
+          Array.from({ length: 3 }, (_, index) => [`ACME_${index}`, "${settings:apiToken}"])
+        ),
+      },
+    ]);
+    mockResolveSettingTemplate.mockResolvedValue("€".repeat(8000));
+
+    await expect(spawnAgent()).rejects.toThrow(/KiB of environment/);
+    expect(ptyClient.spawn).not.toHaveBeenCalled();
+  });
 
   it("accepts a value at the per-value bound but refuses a set past the total bound", async () => {
     registerPluginAgents("acme.plugin", [

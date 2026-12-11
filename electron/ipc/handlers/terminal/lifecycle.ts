@@ -346,8 +346,9 @@ import {
 const WINDOWS_SHELL_WAIT_MS = 2_000;
 /**
  * Bounds on a plugin agent's resolved env. One value stays within the 8191
- * characters Windows' cmd.exe keeps of a variable, and the whole set well
- * inside what exec takes for argv and env together on macOS and Linux.
+ * characters Windows' cmd.exe keeps of a variable, and the whole set, in
+ * bytes, well inside what exec takes for argv and env together on macOS and
+ * Linux.
  */
 const MAX_PLUGIN_ENV_VALUE_LENGTH = 8191;
 const MAX_PLUGIN_ENV_TOTAL_LENGTH = 64 * 1024;
@@ -926,9 +927,16 @@ export function registerTerminalLifecycleHandlers(deps: HandlerDependencies): ()
     if (pluginAgentEnv) {
       const { pluginId, env } = pluginAgentEnv;
       const pluginService = await getPluginService();
+      // Each setting is bounded before it is substituted, so a template that
+      // repeats it can't build strings far past the bounds checked below.
       const resolveSetting = async (settingId: string) => {
         const value = await pluginService.resolveSettingTemplate(pluginId, settingId);
         if (!value) throw new SettingTemplateError(pluginId, settingId);
+        if (value.length > MAX_PLUGIN_ENV_VALUE_LENGTH) {
+          throw new Error(
+            `Plugin "${pluginId}" setting "${settingId}" is over ${MAX_PLUGIN_ENV_VALUE_LENGTH} characters, too long for an agent's environment.`
+          );
+        }
         return value;
       };
       const entries = await Promise.all(
@@ -942,7 +950,7 @@ export function registerTerminalLifecycleHandlers(deps: HandlerDependencies): ()
       // and a NUL would end it early.
       let totalLength = 0;
       for (const [name, value] of entries) {
-        totalLength += name.length + value.length;
+        totalLength += Buffer.byteLength(name) + Buffer.byteLength(value) + 2;
         if (value.length > MAX_PLUGIN_ENV_VALUE_LENGTH || value.includes("\0")) {
           throw new Error(
             `Plugin "${pluginId}" sets ${name} for this agent to a value over ${MAX_PLUGIN_ENV_VALUE_LENGTH} characters or holding a NUL character; check the settings it names.`
