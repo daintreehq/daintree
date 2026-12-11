@@ -19,9 +19,11 @@ export function buildPruneRetainedToast(
   entries: readonly WorktreePruneRetainedEntry[]
 ): MainProcessToastPayload {
   const many = entries.length > 1;
+  // Some stores couldn't be inspected at all, so the instruction says to check
+  // rather than claiming there are commits to push.
   const instruction = many
-    ? "Their commits may exist nowhere else. Push them from each recovery folder, then delete the worktrees in Daintree."
-    : "Their commits may exist nowhere else. Push them from the recovery folder, then delete the worktree in Daintree.";
+    ? "They may hold commits that exist nowhere else. Check each recovery folder and push what you need, then delete the worktrees in Daintree."
+    : "They may hold commits that exist nowhere else. Check the recovery folder and push what you need, then delete the worktree in Daintree.";
   const folders = entries.map(pruneRetainedRecoveryFolder);
 
   const details = entries.map((entry, index) => {

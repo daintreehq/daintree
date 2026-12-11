@@ -115,9 +115,20 @@ describe("WorkspaceService worktree cleanup keeps stranded submodule commits (#1
 
     const warnings = retainedEvents();
     expect(warnings).toHaveLength(1);
-    expect(warnings[0].entries.map((entry) => entry.adminDir).sort()).toEqual([
-      path.join(registry, "wt-a"),
-      path.join(registry, "wt-b"),
+    const byAdminDir = [...warnings[0].entries].sort((a, b) =>
+      a.adminDir.localeCompare(b.adminDir)
+    );
+    expect(byAdminDir).toEqual([
+      {
+        adminDir: path.join(registry, "wt-a"),
+        worktreePath: path.join(tmp, "wt-a"),
+        loss: expect.stringContaining("first stranded commit"),
+      },
+      {
+        adminDir: path.join(registry, "wt-b"),
+        worktreePath: path.join(tmp, "wt-b"),
+        loss: expect.stringContaining("second stranded commit"),
+      },
     ]);
   });
 

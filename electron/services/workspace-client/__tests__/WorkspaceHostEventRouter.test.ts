@@ -380,7 +380,9 @@ describe("WorkspaceHostEventRouter", () => {
 
     it("shows one short warning for a whole sweep, with the detail in the inbox row", () => {
       const { entry, sends } = viewEntry();
-      const entries = Array.from({ length: 10 }, (_, i) => kept(`wt-${i}`));
+      const entries = Array.from({ length: 10 }, (_, i) =>
+        kept(`wt-${i}`, `1 submodule commit that exists nowhere else (abc subj-${i})`)
+      );
 
       router.routeHostEvent(entry, retained(...entries));
 
@@ -395,8 +397,8 @@ describe("WorkspaceHostEventRouter", () => {
       for (const item of entries) {
         expect(toast.inboxMessage).toContain(item.worktreePath);
         expect(toast.inboxMessage).toContain(path.join(item.adminDir, "modules"));
+        expect(toast.inboxMessage).toContain(item.loss);
       }
-      expect(toast.inboxMessage).toContain("abc subj");
       // The shared instruction is stated once, not per worktree.
       expect(toast.inboxMessage!.split(toast.message)).toHaveLength(2);
       expect(toast.action).toMatchObject({
@@ -416,6 +418,7 @@ describe("WorkspaceHostEventRouter", () => {
       expect(toast.title).toContain("1 deleted worktree");
       expect(toast.title).not.toContain("worktrees");
       expect(toast.action?.data).toBe(path.join("/project/test/.git/worktrees/wt", "modules"));
+      expect(toast.historyId).toBeTruthy();
     });
 
     it("stays quiet when a sweep keeps nothing new, and names only the new entries otherwise", () => {
@@ -432,16 +435,17 @@ describe("WorkspaceHostEventRouter", () => {
       expect(shown[1].action?.data).toBe(path.join("/project/test/.git/worktrees/b", "modules"));
     });
 
-    it("shows an entry again when what its stores hold changes", () => {
+    it("shows an entry again when what its stores hold or where it pointed changes", () => {
       const { entry, sends } = viewEntry();
 
-      router.routeHostEvent(entry, retained(kept("a")));
+      router.routeHostEvent(entry, retained(kept("a", "1 submodule commit (abc first)")));
+      router.routeHostEvent(entry, retained(kept("a", "1 submodule commit (def second)")));
       router.routeHostEvent(
         entry,
-        retained(kept("a", "2 submodule commits that exist nowhere else"))
+        retained({ ...kept("a", "1 submodule commit (def second)"), worktreePath: "/elsewhere/a" })
       );
 
-      expect(toasts(sends[0])).toHaveLength(2);
+      expect(toasts(sends[0])).toHaveLength(3);
     });
 
     it("holds a warning raised before any view attached until one can show it", () => {
@@ -486,6 +490,24 @@ describe("WorkspaceHostEventRouter", () => {
       expect(toasts(send)).toHaveLength(1);
     });
 
+    it("still reaches a healthy view when a sibling's send throws, and counts that as shown", () => {
+      const throwing = vi.fn(() => {
+        throw new Error("Render frame was disposed");
+      });
+      const send = vi.fn();
+      const entry = makeEntry({
+        directPortViews: new Map([
+          [7, { isDestroyed: () => false, send: throwing }],
+          [8, { isDestroyed: () => false, send }],
+        ]) as never,
+      });
+
+      router.routeHostEvent(entry, retained(kept("a")));
+      router.routeHostEvent(entry, retained(kept("a")));
+
+      expect(toasts(send)).toHaveLength(1);
+    });
+
     it("lists an entry whose stores couldn't be checked with the reason", () => {
       const { entry, sends } = viewEntry();
 
@@ -498,6 +520,8 @@ describe("WorkspaceHostEventRouter", () => {
       );
 
       const [toast] = toasts(sends[0]);
+      // No checkout path: the entry is named after its admin directory.
+      expect(toast.inboxMessage).toMatch(/^b$/m);
       expect(toast.inboxMessage).toContain("submodule contents that could not be inspected");
       expect(toast.inboxMessage).toContain(path.join("/project/test/.git/worktrees/b", "modules"));
     });
