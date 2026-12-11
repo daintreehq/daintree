@@ -317,6 +317,19 @@ export const config: AgentConfig = {
     ],
   },
   account: { kind: "api-key", keyVars: ["GEMINI_API_KEY"] },
+  // agy reads GEMINI_API_KEY only beside "modelProvider": "gemini" in its own
+  // settings (see `authCheck`), which Daintree never writes.
+  inferenceEndpoints: {
+    routes: [
+      {
+        kind: "env",
+        family: "gemini",
+        env: { GOOGLE_GEMINI_BASE_URL: { baseUrl: "full" } },
+        keyEnv: "GEMINI_API_KEY",
+        note: 'Used only with "modelProvider": "gemini" in agy\'s own settings',
+      },
+    ],
+  },
   envSuggestions: [
     {
       key: "GEMINI_API_KEY",

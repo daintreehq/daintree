@@ -1528,6 +1528,13 @@ export const CHANNELS = {
   AGENT_TOOLBAR_PINS_SET: "agent-toolbar-pins:set",
   AGENT_TOOLBAR_PINS_CHANGED: "agent-toolbar-pins:changed",
 
+  // Inference endpoints and their linked presets (#18446)
+  INFERENCE_ENDPOINTS_LIST: "inference-endpoints:list",
+  INFERENCE_ENDPOINTS_CREATE: "inference-endpoints:create",
+  INFERENCE_ENDPOINTS_UPDATE: "inference-endpoints:update",
+  INFERENCE_ENDPOINTS_REMOVE: "inference-endpoints:remove",
+  INFERENCE_ENDPOINTS_CHANGED: "inference-endpoints:changed",
+
   // The sidebar's agent usage readout (#17318)
   AGENT_USAGE_SET_FOLLOWING: "agent-usage:set-following",
   AGENT_USAGE_CHANGED: "agent-usage:changed",

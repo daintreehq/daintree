@@ -141,6 +141,7 @@ export const config: AgentConfig = {
   // not one launch. An access token in AMP_API_KEY takes precedence over the
   // saved login, so a preset carrying one runs on that token's account.
   account: { kind: "api-key", keyVars: ["AMP_API_KEY"] },
+  inferenceEndpoints: { unsupported: "Amp runs only on Amp's own service" },
   prerequisites: [
     {
       tool: "amp",

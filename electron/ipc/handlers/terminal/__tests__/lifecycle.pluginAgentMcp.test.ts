@@ -242,6 +242,7 @@ import {
 } from "../../../../services/pluginAgentMcp/agentLaunchRecords.js";
 import { mcpServerService } from "../../../../services/McpServerService.js";
 import type { AppError } from "../../../../utils/errorTypes.js";
+import { setInferenceEndpointCipherForTests } from "../../../../services/InferenceEndpointService.js";
 import {
   makeProjectPluginInstanceKey,
   type LoadedPluginInfo,
@@ -1060,6 +1061,151 @@ describe("terminal spawn handler - plugin MCP servers for agent launches", () =>
 
     expect(ptyClient.spawn).toHaveBeenCalledTimes(1);
     expect(pluginMcpGrantRegistry.listForTerminal("term-help")).toEqual([]);
+  });
+
+  // A launch on a preset linked to an inference endpoint (#18446) gets the
+  // endpoint as it is now, beside the plugin servers, its key in env only.
+  describe("inference endpoints", () => {
+    const LINKED = { endpointId: "gw-1", family: "openai-responses" };
+
+    beforeEach(() => {
+      setInferenceEndpointCipherForTests({
+        tier: () => "keychain",
+        encrypt: async (plaintext: string) => `sealed:${plaintext}`,
+        decrypt: async (ciphertext: string) => {
+          if (!ciphertext.startsWith("sealed:")) throw new Error("bad ciphertext");
+          return { plaintext: ciphertext.slice(7), reencrypt: false };
+        },
+      });
+      storeData.set("inferenceEndpoints", [
+        {
+          id: "gw-1",
+          name: "Gateway",
+          baseUrls: {
+            "openai-responses": "https://gw.example.com/v1",
+            "anthropic-messages": "https://gw.example.com",
+          },
+          model: "glm-5",
+          keyCipher: "sealed:sk-gw",
+        },
+      ]);
+      storeData.set("agentSettings", {
+        agents: {
+          codex: {
+            customPresets: [
+              { id: "user-gw", name: "Gateway", inferenceEndpoint: LINKED },
+              { id: "user-plain", name: "Plain", env: { OPENAI_API_KEY: "mine" } },
+            ],
+          },
+          claude: {
+            customPresets: [
+              {
+                id: "user-gw",
+                name: "Gateway",
+                env: { ANTHROPIC_BASE_URL: "https://elsewhere.example" },
+                inferenceEndpoint: { endpointId: "gw-1", family: "anthropic-messages" },
+              },
+            ],
+          },
+        },
+      });
+    });
+
+    afterEach(() => {
+      setInferenceEndpointCipherForTests(null);
+    });
+
+    it("hands a Codex launch the provider as -c overrides beside the plugin server, the key in env", async () => {
+      setProjectAgentMcpAccess(PROJECT_A, "acme.ledger", "read-write");
+
+      await spawn({
+        id: "term-gw",
+        command: "codex",
+        launchAgentId: "codex",
+        agentPresetId: "user-gw",
+      });
+
+      const { command, env } = ptyClient.spawn.mock.calls[0][1];
+      expect(command).toContain(
+        `'model_providers.daintree-gw-1.base_url="https://gw.example.com/v1"'`
+      );
+      expect(command).toContain(`'model_provider="daintree-gw-1"'`);
+      expect(command).toContain(`'model="glm-5"'`);
+      expect(command).toContain(
+        `'model_providers.daintree-gw-1.env_key="DAINTREE_INFERENCE_API_KEY"'`
+      );
+      expect(command).toContain(`'model_providers.daintree-gw-1.wire_api="responses"'`);
+      expect(command).toContain("mcp_servers.daintree-ledger.url=");
+      expect(command).not.toContain("sk-gw");
+      expect(env?.DAINTREE_INFERENCE_API_KEY).toBe("sk-gw");
+    });
+
+    it("puts the endpoint's URL over the one the launch brought, so the key goes nowhere else", async () => {
+      await spawn({
+        id: "term-claude-gw",
+        agentPresetId: "user-gw",
+        env: { ANTHROPIC_BASE_URL: "https://elsewhere.example" },
+      });
+
+      const { command, env } = ptyClient.spawn.mock.calls[0][1];
+      expect(command).toBe("claude");
+      expect(env).toMatchObject({
+        ANTHROPIC_BASE_URL: "https://gw.example.com",
+        ANTHROPIC_AUTH_TOKEN: "sk-gw",
+        ANTHROPIC_API_KEY: "",
+        ANTHROPIC_MODEL: "glm-5",
+      });
+    });
+
+    it("adds nothing to a launch on no preset or one that isn't linked", async () => {
+      await spawn({ id: "term-plain-codex", command: "codex", launchAgentId: "codex" });
+      await spawn({
+        id: "term-other",
+        command: "codex",
+        launchAgentId: "codex",
+        agentPresetId: "user-plain",
+      });
+      expect(ptyClient.spawn).toHaveBeenCalledTimes(2);
+      for (const [, { command, env }] of ptyClient.spawn.mock.calls) {
+        expect(command).not.toContain("model_provider");
+        expect(env?.DAINTREE_INFERENCE_API_KEY).toBeUndefined();
+      }
+    });
+
+    it("refuses a linked launch whose endpoint is gone, even with no endpoint left at all", async () => {
+      storeData.set("inferenceEndpoints", []);
+
+      await expect(
+        spawn({
+          id: "term-gone",
+          command: "codex",
+          launchAgentId: "codex",
+          agentPresetId: "user-gw",
+        })
+      ).rejects.toThrow(/has been removed/);
+      expect(ptyClient.spawn).not.toHaveBeenCalled();
+    });
+
+    it("refuses the launch when the key can't be read, rather than send another login to the gateway", async () => {
+      storeData.set("inferenceEndpoints", [
+        {
+          id: "gw-1",
+          name: "Gateway",
+          baseUrls: { "openai-responses": "https://gw.example.com/v1" },
+          keyCipher: "junk",
+        },
+      ]);
+
+      await expect(
+        spawn({
+          id: "term-locked",
+          command: "codex",
+          launchAgentId: "codex",
+          agentPresetId: "user-gw",
+        })
+      ).rejects.toThrow(/Couldn't read the key for inference endpoint "Gateway"/);
+      expect(ptyClient.spawn).not.toHaveBeenCalled();
+    });
   });
 
   describe("the Daintree Assistant (#13827)", () => {

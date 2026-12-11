@@ -60,7 +60,17 @@ export function projectAgentEntry(entry: unknown): Entry | undefined {
   if (!isRecord(entry)) return undefined;
   const out = pick(entry, AGENT_SETTINGS_PORTABLE_FIELDS);
   if (out.customPresets !== undefined) {
-    out.customPresets = presetList(out.customPresets).filter(presetId).map(projectPreset);
+    // A preset linked to an inference endpoint (#18446) is this host's: on
+    // another, without its link, it would launch on the CLI's own provider
+    // under the gateway's name. It stays behind, and so does a default on it.
+    const presets = presetList(out.customPresets).filter(presetId);
+    const linked = new Set(
+      presets.filter((preset) => preset.inferenceEndpoint !== undefined).map(presetId)
+    );
+    out.customPresets = presets
+      .filter((preset) => !linked.has(presetId(preset)))
+      .map(projectPreset);
+    if (typeof out.presetId === "string" && linked.has(out.presetId)) delete out.presetId;
   }
   return Object.keys(out).length > 0 ? out : undefined;
 }

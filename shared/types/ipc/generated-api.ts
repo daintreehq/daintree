@@ -1226,6 +1226,20 @@ export interface GeneratedElectronAPI {
       ...args: IpcInvokeMap["host-switch:suggest-clone-destination"]["args"]
     ): Promise<IpcInvokeMap["host-switch:suggest-clone-destination"]["result"]>;
   };
+  inferenceEndpoints: {
+    create(
+      ...args: IpcInvokeMap["inference-endpoints:create"]["args"]
+    ): Promise<IpcInvokeMap["inference-endpoints:create"]["result"]>;
+    list(
+      ...args: IpcInvokeMap["inference-endpoints:list"]["args"]
+    ): Promise<IpcInvokeMap["inference-endpoints:list"]["result"]>;
+    remove(
+      ...args: IpcInvokeMap["inference-endpoints:remove"]["args"]
+    ): Promise<IpcInvokeMap["inference-endpoints:remove"]["result"]>;
+    update(
+      ...args: IpcInvokeMap["inference-endpoints:update"]["args"]
+    ): Promise<IpcInvokeMap["inference-endpoints:update"]["result"]>;
+  };
   keepAwake: {
     getState(
       ...args: IpcInvokeMap["keep-awake:get-state"]["args"]

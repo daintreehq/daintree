@@ -166,6 +166,7 @@ import { buildAgentDefaultsPreloadBindings } from "./ipc/handlers/agentDefaults.
 import { buildAgentToolbarPinsPreloadBindings } from "./ipc/handlers/agentToolbarPins.preload.js";
 import { buildProjectClonePreloadBindings } from "./ipc/handlers/projectClone.preload.js";
 import { buildAgentAccountsPreloadBindings } from "./ipc/handlers/agentAccounts.preload.js";
+import { buildInferenceEndpointsPreloadBindings } from "./ipc/handlers/inferenceEndpoints.preload.js";
 import { buildAgentCliCopiesPreloadBindings } from "./ipc/handlers/agentCliCopies.preload.js";
 import { buildEditorConfigPreloadBindings } from "./ipc/handlers/editorConfig.preload.js";
 import { buildWindowChromePreloadBindings } from "./ipc/handlers/windowChrome.preload.js";
@@ -220,6 +221,7 @@ import type {
   AgentDefaultsSnapshot,
   TerminalConfigChange,
   AgentToolbarPinsSnapshot,
+  InferenceEndpointsSnapshot,
   GitStatus,
   KeyAction,
   TerminalRecipe,
@@ -2062,6 +2064,14 @@ function buildElectronApi(): ElectronAPI {
 
     // An agent's accounts (#16040)
     agentAccounts: buildAgentAccountsPreloadBindings(_unwrappingInvoke),
+
+    // Inference endpoints and their linked presets (#18446)
+    inferenceEndpoints: {
+      ...buildInferenceEndpointsPreloadBindings(_unwrappingInvoke),
+
+      onChanged: (callback: (snapshot: InferenceEndpointsSnapshot) => void) =>
+        _typedOn(CHANNELS.INFERENCE_ENDPOINTS_CHANGED, callback),
+    },
     agentCliCopies: {
       ...buildAgentCliCopiesPreloadBindings(_unwrappingInvoke),
 

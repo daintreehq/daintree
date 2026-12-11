@@ -255,6 +255,28 @@ export const config: AgentConfig = {
   // CLAUDE_CONFIG_DIR gives each folder its own settings, history and login,
   // and keys the macOS Keychain entry to the folder too.
   account: { kind: "config-folder", envVar: "CLAUDE_CONFIG_DIR", defaultDir: ".claude" },
+  // Claude Code appends /v1/messages to ANTHROPIC_BASE_URL and sends
+  // ANTHROPIC_AUTH_TOKEN as a Bearer token. An inherited ANTHROPIC_API_KEY or
+  // ANTHROPIC_CUSTOM_HEADERS would go to the gateway too, so both are cleared
+  // (code.claude.com/docs/en/env-vars, /docs/en/llm-gateway-connect).
+  inferenceEndpoints: {
+    routes: [
+      {
+        kind: "env",
+        family: "anthropic-messages",
+        env: {
+          ANTHROPIC_BASE_URL: { baseUrl: "full" },
+          ANTHROPIC_API_KEY: "",
+          ANTHROPIC_CUSTOM_HEADERS: "",
+          ANTHROPIC_MODEL: { model: "default" },
+          ANTHROPIC_DEFAULT_OPUS_MODEL: { model: "opus" },
+          ANTHROPIC_DEFAULT_SONNET_MODEL: { model: "sonnet" },
+          ANTHROPIC_DEFAULT_HAIKU_MODEL: { model: "haiku" },
+        },
+        keyEnv: "ANTHROPIC_AUTH_TOKEN",
+      },
+    ],
+  },
   prerequisites: [
     {
       tool: "claude",

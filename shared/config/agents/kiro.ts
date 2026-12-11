@@ -138,6 +138,7 @@ export const config: AgentConfig = {
     configPathsAll: [".aws/sso/cache/kiro-auth-token.json"],
   },
   account: { kind: "fixed" },
+  inferenceEndpoints: { unsupported: "Kiro CLI runs only on Kiro's own service" },
   prerequisites: [
     {
       tool: "kiro-cli",

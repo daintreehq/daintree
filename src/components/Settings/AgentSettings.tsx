@@ -30,6 +30,7 @@ import { AgentUsageTrackingSection } from "./AgentUsageTrackingSection";
 import { SettingsGroup, SettingsRow } from "./SettingsGroup";
 import { SettingsSelect } from "./SettingsSelect";
 import { AddPresetDialog } from "./AddPresetDialog";
+import { InferenceEndpointsSection } from "./InferenceEndpointsSection";
 import { AgentScopeEditor, resolveSkipPermissions, type EditPick } from "./AgentScopeEditor";
 import { SettingsLoadErrorBanner } from "./SettingsLoadErrorBanner";
 import { actionService } from "@/services/ActionService";
@@ -483,6 +484,8 @@ export function AgentSettings({
           }}
         />
       )}
+
+      {isGeneralActive && <InferenceEndpointsSection />}
 
       {isGeneralActive && (
         <SettingsSection

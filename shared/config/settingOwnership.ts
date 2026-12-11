@@ -136,6 +136,8 @@ export const SETTING_CATALOG = {
       agentSettings: hostGlobalOrProject,
       // The toolbar is this screen's, so which agents it pins is too (#14702).
       agentToolbarPins: device,
+      // Gateways whose keys this host's keychain seals, for its own presets (#18446).
+      inferenceEndpoints: host,
       // Whether this screen shows agent usage, and asks its hosts for it (#17981).
       // A host's own switch decides whether that host reads it at all.
       agentUsageTrackingEnabled: device,

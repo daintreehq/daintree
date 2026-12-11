@@ -1,6 +1,7 @@
 import type { PrerequisiteSpec } from "../types/ipc/system.js";
 import type { CompletionSourceConfig } from "../types/completionSources.js";
 import type { LaunchMcpInjection } from "./launchMcp.js";
+import type { AgentInferenceSupport, InferenceEndpointLink } from "./inferenceEndpoints.js";
 import type { DangerousMode } from "../types/dangerousMode.js";
 
 export interface AgentHelpConfig {
@@ -332,6 +333,14 @@ export interface AgentPreset {
    * can't name.
    */
   accountId?: string;
+  /**
+   * The inference endpoint (#18446) this preset launches through. Its URL,
+   * model and key are applied by main at every spawn, never stored here, so
+   * an edit to the endpoint reaches every preset linked to it. Only the
+   * endpoint's own operations set it, and only the user's own presets keep
+   * it: a link from a project file or any other bucket is dropped on read.
+   */
+  inferenceEndpoint?: InferenceEndpointLink;
 }
 
 /**
@@ -1307,6 +1316,11 @@ export interface AgentConfig {
    * (base URL, model aliases, timeout) but leaves API-key fields blank.
    */
   providerTemplates?: AgentProviderTemplate[];
+  /**
+   * How the CLI reaches a user's own inference gateway at launch (#18446),
+   * from the CLI's own documentation, or why it can't. Built-in agents only.
+   */
+  inferenceEndpoints?: AgentInferenceSupport;
   /**
    * Declarative input-bar completion sources. The Main-process discovery engine
    * (`electron/services/completions/`) resolves these path templates, scans them

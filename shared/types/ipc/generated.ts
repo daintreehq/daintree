@@ -2940,6 +2940,22 @@ export interface GeneratedIpcInvokeMap {
     args: [config: Partial<import("./idleTerminals.js").IdleTerminalNotifyConfig>];
     result: import("./idleTerminals.js").IdleTerminalNotifyConfig;
   };
+  "inference-endpoints:create": {
+    args: [payload: import("./inferenceEndpoints.js").CreateInferenceEndpointPayload];
+    result: import("./inferenceEndpoints.js").InferenceEndpointsSnapshot;
+  };
+  "inference-endpoints:list": {
+    args: [];
+    result: import("./inferenceEndpoints.js").InferenceEndpointsSnapshot;
+  };
+  "inference-endpoints:remove": {
+    args: [payload: import("./inferenceEndpoints.js").RemoveInferenceEndpointPayload];
+    result: import("./inferenceEndpoints.js").InferenceEndpointsSnapshot;
+  };
+  "inference-endpoints:update": {
+    args: [payload: import("./inferenceEndpoints.js").UpdateInferenceEndpointPayload];
+    result: import("./inferenceEndpoints.js").InferenceEndpointsSnapshot;
+  };
   "keep-awake:get-state": {
     args: [];
     result: import("./keepAwake.js").KeepAwakeState;
