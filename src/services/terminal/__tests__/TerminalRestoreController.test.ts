@@ -2861,20 +2861,26 @@ describe("TerminalRestoreController replay fidelity (real xterm)", () => {
 
     const SHELL_THEN_APP = [HISTORY, "shell one\r\nshell two", "\x1b[?1049h\x1b[H\x1b[2Jframe"];
 
-    it("leaves the screen of a pane that keeps a full-screen app on its main screen", async () => {
-      const terminal = makeGrid();
-      const pane = makePane(terminal);
-      blockAltScreen(terminal, pane.managed);
-      for (const chunk of SHELL_THEN_APP) pane.deliver(chunk);
-      await flush(terminal);
-      const before = { history: history(terminal), shown: shown(terminal) };
+    it.each([
+      ["below shell text", SHELL_THEN_APP],
+      ["over a blank main screen", ["\x1b[?1049h\x1b[H\x1b[2Jframe"]],
+    ])(
+      "leaves the screen of a pane that keeps a full-screen app %s on its main screen",
+      async (_label, chunks) => {
+        const terminal = makeGrid();
+        const pane = makePane(terminal);
+        blockAltScreen(terminal, pane.managed);
+        for (const chunk of chunks) pane.deliver(chunk);
+        await flush(terminal);
+        const before = { history: history(terminal), shown: shown(terminal) };
 
-      getSerializedState.mockResolvedValueOnce(await hostScreen(SHELL_THEN_APP));
-      await expect(pane.restorer.repaintScreenKeepingHistory("t1")).resolves.toBe("declined");
-      await settle(terminal);
+        getSerializedState.mockResolvedValueOnce(await hostScreen(chunks));
+        await expect(pane.restorer.repaintScreenKeepingHistory("t1")).resolves.toBe("declined");
+        await settle(terminal);
 
-      expect({ history: history(terminal), shown: shown(terminal) }).toEqual(before);
-    });
+        expect({ history: history(terminal), shown: shown(terminal) }).toEqual(before);
+      }
+    );
 
     it("leaves the screen of a pane that came to block the alternate screen inside it", async () => {
       const terminal = makeGrid();
@@ -2892,19 +2898,26 @@ describe("TerminalRestoreController replay fidelity (real xterm)", () => {
       expect({ history: history(terminal), shown: shown(terminal) }).toEqual(before);
     });
 
-    it("reads again when the host's alternate screen is still on its way", async () => {
-      const terminal = makeGrid();
-      const pane = makePane(terminal);
-      for (const chunk of SHELL_THEN_APP.slice(0, 2)) pane.deliver(chunk);
-      await flush(terminal);
-      const snapshot = await hostScreen(SHELL_THEN_APP);
-      getSerializedState.mockImplementationOnce(async () => {
-        pane.deliver(SHELL_THEN_APP[2]!);
-        return snapshot;
-      });
+    it.each([
+      ["that allows it", false],
+      ["that refuses it", true],
+    ])(
+      "reads again when the host's alternate screen is still on its way to a pane %s",
+      async (_label, refuses) => {
+        const terminal = makeGrid();
+        const pane = makePane(terminal);
+        if (refuses) blockAltScreen(terminal, pane.managed);
+        for (const chunk of SHELL_THEN_APP.slice(0, 2)) pane.deliver(chunk);
+        await flush(terminal);
+        const snapshot = await hostScreen(SHELL_THEN_APP);
+        getSerializedState.mockImplementationOnce(async () => {
+          pane.deliver(SHELL_THEN_APP[2]!);
+          return snapshot;
+        });
 
-      await expect(pane.restorer.repaintScreenKeepingHistory("t1")).resolves.toBe("moved");
-    });
+        await expect(pane.restorer.repaintScreenKeepingHistory("t1")).resolves.toBe("moved");
+      }
+    );
 
     it("leaves an alternate screen the host has already left", async () => {
       const chunks = [HISTORY, "prompt$ "];

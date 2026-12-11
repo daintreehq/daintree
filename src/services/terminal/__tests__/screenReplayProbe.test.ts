@@ -34,6 +34,24 @@ describe("screenReplayStaysOnScreen (#18452)", () => {
     expect(await screenReplayStaysOnScreen(await hostScreen(data), pane())).toBe(false);
   });
 
+  it("catches a single row that would scroll", async () => {
+    const data = "\x1b[?7l\x1b[24;79H界e";
+    expect(await screenReplayStaysOnScreen(await hostScreen(data), pane())).toBe(false);
+  });
+
+  it("catches an alternate frame that would scroll on a pane refusing the switch", async () => {
+    // Overflows only the alternate screen, which has no history of its own,
+    // until the switch is refused and it lands on the main screen.
+    const data = await hostScreen("shell one\r\n\x1b[?1049h\x1b[?7l\x1b[24;79H界e");
+    expect(data).toContain("\x1b[?1049h");
+    expect(await screenReplayStaysOnScreen(data, pane())).toBe(false);
+  });
+
+  it("passes an alternate frame that fits either way", async () => {
+    const data = await hostScreen("shell\r\n\x1b[?1049h\x1b[H\x1b[2Jframe");
+    expect(await screenReplayStaysOnScreen(data, pane())).toBe(true);
+  });
+
   it("measures rows with the pane's width table", async () => {
     // 45 emoji fit 80 columns at Unicode 6 widths and wrap at Unicode 11's.
     const screen = Array.from({ length: 24 }, () => "😀".repeat(45)).join("\r\n");
