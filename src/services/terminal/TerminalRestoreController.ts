@@ -849,7 +849,8 @@ export class TerminalRestoreController {
         "screen"
       );
       if (result.kind === "unfenced" || scrolledBack) return "history-owed";
-      if (result.kind === "failed") return "failed";
+      // "moved" comes only from a read that keeps the pane's history.
+      if (result.kind !== "restored") return "failed";
       if (managed && this.deps.getInstance(id) === managed) await this.parsed(managed);
       return result.partial ? "history-owed" : "complete";
     } finally {
