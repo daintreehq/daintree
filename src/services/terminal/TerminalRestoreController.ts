@@ -152,7 +152,11 @@ const SCREEN_RESET_KEEPING_HISTORY =
 // refuse the snapshot's attempt to turn one back on.
 const MOUSE_RESET =
   "\x1b[?9l\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1005l\x1b[?1006l\x1b[?1015l\x1b[?1016l";
-const SETS_MOUSE_MODE = /\x1b\[\?(?:9|100[0-6]|1015|1016)h/;
+const MOUSE_MODES = ["9", "1000", "1002", "1003", "1005", "1006", "1015", "1016"];
+
+function setsMouseMode(data: string): boolean {
+  return MOUSE_MODES.some((mode) => data.includes(`\x1b[?${mode}h`));
+}
 
 /**
  * Leaves the pane's history and clears its active screen for a repaint
@@ -164,7 +168,7 @@ const SETS_MOUSE_MODE = /\x1b\[\?(?:9|100[0-6]|1015|1016)h/;
  * when it next reflows, and the screen-only snapshot can't say it was.
  */
 function screenClearKeepingHistory(terminal: ManagedTerminal["terminal"], data: string): string {
-  let clear = SCREEN_RESET_KEEPING_HISTORY + (SETS_MOUSE_MODE.test(data) ? "" : MOUSE_RESET);
+  let clear = SCREEN_RESET_KEEPING_HISTORY + (setsMouseMode(data) ? "" : MOUSE_RESET);
   const keepsTopWrap = terminal.buffer.active.type === "normal";
   for (let row = 1; row <= terminal.rows; row++) {
     clear += `\x1b[${row};1H` + (row === 1 && keepsTopWrap ? `\x1b[${terminal.cols}X` : "\x1b[2K");
