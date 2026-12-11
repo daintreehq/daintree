@@ -817,8 +817,27 @@ function ProjectPaletteInner({
   const hookIndex = hookRow
     ? stops.findIndex((stop) => stop.kind === "row" && stop.row.id === hookRow.id)
     : -1;
-  const cursorIndex =
-    claimedIndex >= 0 ? claimedIndex : defaultIndex >= 0 ? defaultIndex : hookIndex;
+  // The create row steps aside for its name field, and a claim on it waits for
+  // it to come back rather than falling through to the hook's row: revealing
+  // that, anywhere in the list, is what jumped the list away from the field
+  // (#18420). Closing the field puts the row back in the same slot.
+  // Only while the field is on screen: folded or searched away, the claim has
+  // nothing to wait beside. A query that doesn't rank (a space) leaves the
+  // field open, so the wait doesn't belong to the query the way a claim does.
+  const claimAwaitsCreateRow =
+    claim !== null &&
+    claim.key === "scratch-create" &&
+    !(claim.auto && results.length > 0) &&
+    scratchCreating &&
+    scratchInBrowse &&
+    !scratchCollapsed;
+  const cursorIndex = claimAwaitsCreateRow
+    ? -1
+    : claimedIndex >= 0
+      ? claimedIndex
+      : defaultIndex >= 0
+        ? defaultIndex
+        : hookIndex;
   const cursor: CursorStop | undefined = cursorIndex >= 0 ? stops[cursorIndex] : undefined;
 
   // Opening lands on the first workspace that isn't where you are — the hook
@@ -877,8 +896,10 @@ function ProjectPaletteInner({
   // does — whatever kind of stop it is on and whatever kind comes next.
   const [cycleSeen, setCycleSeen] = useState(cycleRequest);
   const cyclePending = cycleRequest !== cycleSeen;
+  // Consumed without a step while the claim waits on the name field: there is
+  // no cursor on screen to step from, and the field still has the keyboard.
   const cycleNextKey =
-    cyclePending && stops.length > 0
+    cyclePending && stops.length > 0 && !claimAwaitsCreateRow
       ? stops[cursorIndex < 0 ? 0 : (cursorIndex + 1) % stops.length]!.key
       : null;
   useEffect(() => {
@@ -889,10 +910,21 @@ function ProjectPaletteInner({
 
   // The automatic pick is held by key like a chosen one, so a host answering
   // later, with rows drawn above it, can't move what Enter opens.
-  const defaultKey = claimedIndex < 0 && defaultIndex >= 0 ? stops[defaultIndex]!.key : null;
+  const defaultKey =
+    claimedIndex < 0 && defaultIndex >= 0 && !claimAwaitsCreateRow
+      ? stops[defaultIndex]!.key
+      : null;
   useEffect(() => {
-    setClaim((prev) => (prev !== null && prev.query !== query ? null : prev));
-  }, [query]);
+    setClaim((prev) =>
+      prev === null || prev.query === query
+        ? prev
+        : // Carried to the new query rather than kept under the old one, so
+          // clearing a search can't bring it back after the field has closed.
+          claimAwaitsCreateRow
+          ? { ...prev, query }
+          : null
+    );
+  }, [query, claimAwaitsCreateRow]);
   useEffect(() => {
     if (defaultKey !== null) setClaim({ query, key: defaultKey, auto: true });
   }, [defaultKey, query]);
@@ -988,7 +1020,9 @@ function ProjectPaletteInner({
     }
     if (
       cursor?.section === bandKey ||
-      (cursor?.kind === "host" && bandKey === OTHER_HOSTS_BAND_KEY)
+      (cursor?.kind === "host" && bandKey === OTHER_HOSTS_BAND_KEY) ||
+      // The cursor is off the list only because it waits beside the open field.
+      (claimAwaitsCreateRow && bandKey === PROJECT_SWITCHER_SCRATCH_BAND_KEY)
     ) {
       fold(bandKey);
     } else {
@@ -1443,7 +1477,7 @@ function ProjectPaletteInner({
           onRenameScratch={onRenameScratch}
           cursorBandKey={cursor?.kind === "band" ? cursor.bandKey : null}
           onHoverBand={(bandKey) => setClaim({ query, key: `band:${bandKey}` })}
-          onReturnFocus={() => inputRef.current?.focus()}
+          onReturnFocus={() => inputRef.current?.focus({ preventScroll: true })}
         />
         {showScratchSection && (
           <>
@@ -1477,7 +1511,7 @@ function ProjectPaletteInner({
               onDeleteAll={onRequestDeleteAllScratches}
               onRename={onRenameScratch}
               onSaveAsProject={onSaveAsProject}
-              onReturnFocus={() => inputRef.current?.focus()}
+              onReturnFocus={() => inputRef.current?.focus({ preventScroll: true })}
               cursorScratchId={cursor?.kind === "scratch" ? cursor.scratch.id : null}
               cursorOnBand={
                 cursor?.kind === "band" && cursor.bandKey === PROJECT_SWITCHER_SCRATCH_BAND_KEY

@@ -116,7 +116,10 @@ export function ScratchNameEditor({
   useEffect(() => {
     const input = inputRef.current;
     if (!input) return;
-    input.focus();
+    // A plain focus() centres a field it has to scroll to; the field stands in
+    // the slot of the row that opened it, so the nearest edge is enough.
+    input.focus({ preventScroll: true });
+    input.scrollIntoView?.({ block: "nearest" });
     input.select();
   }, []);
 
@@ -217,6 +220,7 @@ interface ScratchSectionProps {
   onHoverBand?: () => void;
   /** True while the cursor is on the "New scratch workspace…" row. */
   cursorOnCreate?: boolean;
+  /** Moves the palette's cursor onto the create row: on hover, and on a click. */
   onHoverCreate?: () => void;
   /** Bumped by the palette when Enter lands on the create row. */
   createRequest?: number;
@@ -326,6 +330,14 @@ export function ScratchSection({
     if (isSearching) setEditor(null);
   }, [isSearching]);
 
+  // Folding unmounts the field, and so it closes the edit: kept, it would come
+  // back on the unfold with focus and a reveal of its own while the palette's
+  // cursor had moved on to the band's first row, and the list would jump
+  // between the two.
+  useEffect(() => {
+    if (collapsed) setEditor(null);
+  }, [collapsed]);
+
   const closeEditor = useCallback(() => setEditor(null), []);
 
   const handleCreateCommit = useCallback(
@@ -351,10 +363,25 @@ export function ScratchSection({
     onCreatingChange?.(isCreating);
   }, [isCreating, onCreatingChange]);
 
-  const toggleCollapsed = () =>
-    onToggleCollapsed
-      ? onToggleCollapsed(!collapsed)
-      : setBandCollapsed(PROJECT_SWITCHER_SCRATCH_BAND_KEY, !collapsed);
+  const toggleCollapsed = () => {
+    // A fold takes an open field, and focus with it when the field held it.
+    // The next frame, once it is gone, hands focus to the palette's input the
+    // way Enter and Escape do, unless something else has taken it since.
+    const active = document.activeElement;
+    if (
+      !collapsed &&
+      onReturnFocus &&
+      active instanceof HTMLElement &&
+      active.hasAttribute("data-scratch-name-input")
+    ) {
+      requestAnimationFrame(() => {
+        const now = document.activeElement;
+        if (now === null || now === document.body) onReturnFocus();
+      });
+    }
+    if (onToggleCollapsed) onToggleCollapsed(!collapsed);
+    else setBandCollapsed(PROJECT_SWITCHER_SCRATCH_BAND_KEY, !collapsed);
+  };
 
   // Enter on the create row, from the palette's cursor: the same draft a click opens.
   useEffect(() => {
@@ -672,7 +699,13 @@ export function ScratchSection({
               role="option"
               id={SCRATCH_CREATE_OPTION_ID}
               aria-selected={cursorOnCreate}
-              onClick={() => setEditor({ kind: "create" })}
+              onClick={() => {
+                // A click under a pointer that hasn't moved since the list
+                // scrolled claims the row too, so the cursor waits on it while
+                // the field is open and comes back to it when it closes.
+                if (!cursorOnCreate) onHoverCreate?.();
+                setEditor({ kind: "create" });
+              }}
               onPointerMove={onHoverCreate && !cursorOnCreate ? onHoverCreate : undefined}
               className={cn(
                 PALETTE_ROW_CLASS,
