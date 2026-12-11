@@ -23,6 +23,8 @@ import {
 import { resolveDevPreviewTool } from "@/services/devPreviewTools/builtInTools";
 import { actionService } from "@/services/ActionService";
 import type { DevServerStartArgs } from "./devServerActions";
+import { isForegroundDispatch } from "./dispatchSource";
+import { redirectFromDeletedWorktree } from "@/lib/worktreeLaunchRedirect";
 
 function readActiveWorktreePath(activeWorktreeId: string | undefined): string | undefined {
   if (!activeWorktreeId) return undefined;
@@ -252,7 +254,11 @@ export async function runDevServerStart(args: DevServerStartArgs, ctx: ActionCon
     ? await readDevServerCommand(projectId).catch(() => undefined)
     : undefined;
 
+  // A deleted worktree's row is no place for a new preview (#18436).
+  const foreground = isForegroundDispatch(ctx.dispatchSource);
+  const redirect = redirectFromDeletedWorktree(foreground);
   const cwd = firstAbsolutePath(
+    redirect?.path,
     ctx.activeWorktreePath,
     readActiveWorktreePath(ctx.activeWorktreeId),
     ctx.projectPath,
@@ -269,11 +275,14 @@ export async function runDevServerStart(args: DevServerStartArgs, ctx: ActionCon
     kind: "dev-preview",
     title: "Dev server",
     cwd,
-    worktreeId: ctx.activeWorktreeId,
+    worktreeId: redirect?.worktreeId ?? ctx.activeWorktreeId,
     location,
     // Folded into the same set() that commits the panel, so the offscreen
     // container's watchdog can't close the popover in the render gap (#6590).
     ...(location === "dock" && { activateDockOnCreate: args?.activateDockOnCreate === true }),
+    // An agent's redirected preview lands without focus, which would select
+    // its worktree and move the view after all.
+    ...(redirect && !foreground && { focusPolicy: "preserve" as const }),
     devCommand: devServerCommand,
   });
   return { panelId };

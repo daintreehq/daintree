@@ -1,6 +1,23 @@
 import { getCurrentViewStoreOrNull } from "@/store/createWorktreeStore";
 import { useWorktreeSelectionStore } from "@/store/worktreeStore";
+import { usePanelStore } from "@/store/panelStore";
+import { buildPanelLimitSnapshot, usePanelLimitStore } from "@/store/panelLimitStore";
+import { countPanelLimitUsage } from "@/store/slices/panelRegistry/panelCount";
 import { notify } from "@/lib/notify";
+import { pickFallbackWorktreeId } from "@/lib/pickFallbackWorktree";
+import { isWorktreeListPending } from "@/lib/fileBrowserTarget";
+
+/** `addPanel` would refuse a new panel outright, with its own toast. */
+function isAtHardPanelLimit(): boolean {
+  const { softWarningLimit, confirmationLimit, hardLimit } = usePanelLimitStore.getState();
+  return (
+    buildPanelLimitSnapshot(countPanelLimitUsage(usePanelStore.getState()), {
+      softWarningLimit,
+      confirmationLimit,
+      hardLimit,
+    }).tier === "hard"
+  );
+}
 
 /**
  * Take the user along when a launch they started left a deleted worktree for
@@ -8,9 +25,15 @@ import { notify } from "@/lib/notify";
  * without the switch the new panel would open out of sight. Call it before the
  * panel is added: `addPanel` backgrounds a grid panel outside the active
  * worktree. Launches an agent or plugin started never call it, so they never
- * move the user's view.
+ * move the user's view. A launch the hard panel limit will refuse moves no one:
+ * the user stays with the terminals they were rescuing.
  */
-export function followLaunchRedirect(fromWorktreeId: string, toWorktreeId: string): void {
+export function followLaunchRedirect(
+  fromWorktreeId: string,
+  toWorktreeId: string,
+  { addsPanel = true }: { addsPanel?: boolean } = {}
+): void {
+  if (addsPanel && isAtHardPanelLimit()) return;
   const selection = useWorktreeSelectionStore.getState();
   if (selection.activeWorktreeId !== toWorktreeId) {
     selection.selectWorktree(toWorktreeId, { source: "user" });
@@ -31,6 +54,28 @@ export function followLaunchRedirect(fromWorktreeId: string, toWorktreeId: strin
       ? `${deletedName} was deleted, so new panels open here.`
       : "That worktree was deleted, so new panels open here.",
   });
+}
+
+/**
+ * For launches that place a panel themselves rather than through the agent
+ * launcher: the live worktree to use when `worktreeId` (by default the current
+ * selection) is a deleted worktree's row, following it when `follow`, or null
+ * when there's nothing to redirect (#18436).
+ */
+export function redirectFromDeletedWorktree(
+  follow: boolean,
+  worktreeId: string | null | undefined = useWorktreeSelectionStore.getState().activeWorktreeId
+): { worktreeId: string; path: string } | null {
+  if (!worktreeId || !useWorktreeSelectionStore.getState().deletedWorktrees.has(worktreeId)) {
+    return null;
+  }
+  const view = getCurrentViewStoreOrNull()?.getState();
+  if (!view || view.worktrees.has(worktreeId) || isWorktreeListPending(view)) return null;
+  const toId = pickFallbackWorktreeId(view.worktrees);
+  const target = toId === null ? undefined : view.worktrees.get(toId);
+  if (toId === null || !target) return null;
+  if (follow) followLaunchRedirect(worktreeId, toId);
+  return { worktreeId: toId, path: target.path };
 }
 
 /** What the selected deleted worktree's row tells the user before they launch anything. */

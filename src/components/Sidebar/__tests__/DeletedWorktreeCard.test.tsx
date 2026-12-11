@@ -848,6 +848,12 @@ describe("DeletedWorktreeCard", () => {
         { id: "wt-main", isMainWorktree: true },
       ]);
       expect(notice(container)).toBe("New panels open in the main worktree");
+      // Read with the row's own control, so a keyboard user selecting it hears it.
+      const select = screen.getByRole("button", { name: /Select deleted worktree/ });
+      const describedBy = select.getAttribute("aria-describedby");
+      expect(describedBy && document.getElementById(describedBy)?.textContent).toBe(
+        "New panels open in the main worktree"
+      );
     });
 
     it("names the live worktree when there's no main", () => {

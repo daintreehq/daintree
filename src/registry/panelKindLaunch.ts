@@ -6,6 +6,7 @@ import { actionService } from "@/services/ActionService";
 import { usePanelStore } from "@/store/panelStore";
 import type { ActionSource, ActionDispatchResult } from "@shared/types";
 import type { AddPanelOptions } from "@shared/types/addPanelOptions";
+import { isForegroundDispatch } from "@/services/actions/definitions/dispatchSource";
 
 export interface LaunchPanelKindOptions {
   kindId: string;
@@ -88,12 +89,23 @@ export async function launchPanelKind({
     return { route: "action", actionId, result };
   }
 
+  // A deleted worktree's row is no place for a new panel (#18436); the launch
+  // actions above redirect for themselves. Loaded here: it reaches the
+  // worktree stores, which the launcher model modules otherwise never load.
+  const foreground = isForegroundDispatch(source);
+  const redirect = projectScoped
+    ? null
+    : (await import("@/lib/worktreeLaunchRedirect")).redirectFromDeletedWorktree(
+        foreground,
+        worktreeId
+      );
   const panelId = await usePanelStore.getState().addPanel({
     kind: kindId,
-    cwd,
+    cwd: redirect?.path ?? cwd,
     // An empty id would place the panel in a bucket nothing renders, so it
     // means the same as an absent one.
-    worktreeId: projectScoped ? undefined : worktreeId || undefined,
+    worktreeId: projectScoped ? undefined : redirect?.worktreeId || worktreeId || undefined,
+    ...(redirect && !foreground && { focusPolicy: "preserve" as const }),
     location: placement,
     // Folds dock activation into the same set() that commits the panel, so the
     // offscreen-container watchdog can't close it in the render gap (#6590).

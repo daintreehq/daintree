@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useState, type MouseEvent } from "react";
+import { useCallback, useId, useMemo, useState, type MouseEvent } from "react";
 import { formatPath } from "@/utils/textParsing";
 import { FolderX, Trash2 } from "lucide-react";
 import { cn } from "@/lib/utils";
@@ -79,6 +79,7 @@ export function DeletedWorktreeCard({
       isActive ? launchRedirectNotice(s.worktrees, pickFallbackWorktreeId(s.worktrees)) : null,
     null
   );
+  const redirectNoticeId = useId();
   const selectWorktree = useWorktreeSelectionStore((s) => s.selectWorktree);
   const trackTerminalFocus = useWorktreeSelectionStore((s) => s.trackTerminalFocus);
   // Open by default, and local rather than the live card's persisted
@@ -205,6 +206,7 @@ export function DeletedWorktreeCard({
         // own inset focus ring.
         className="row-select-target absolute inset-0 z-0 outline-hidden focus-visible:outline-solid focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent-primary"
         aria-label={`Select deleted worktree: ${worktree.title}`}
+        aria-describedby={redirectNotice !== null ? redirectNoticeId : undefined}
       />
       {/* Left padding is the live card's drag-grip gutter (w-4), so FolderX
           sits on the live branch-icon column. No fade: what marks the row as
@@ -284,6 +286,7 @@ export function DeletedWorktreeCard({
         </div>
         {redirectNotice !== null && (
           <p
+            id={redirectNoticeId}
             className="mt-1 text-2xs text-text-secondary"
             data-testid="deleted-worktree-redirect-notice"
           >

@@ -12,6 +12,7 @@ import { useCliAvailabilityStore } from "@/store/cliAvailabilityStore";
 import { getNormalizedWorktreeMap } from "./useWorktrees";
 import { pickFallbackWorktreeId } from "@/lib/pickFallbackWorktree";
 import { followLaunchRedirect } from "@/lib/worktreeLaunchRedirect";
+import { isWorktreeListPending } from "@/lib/fileBrowserTarget";
 import { useWorktreeStoreApi } from "./useWorktreeStore";
 import { isElectronAvailable } from "./useElectron";
 
@@ -515,7 +516,11 @@ export function useAgentLauncher(): UseAgentLauncherReturn {
         // Inside the try: a throw between the add above and the `finally` would
         // strand the entry and leave this agentId unlaunchable for the session.
         markRendererPerformance("agentlaunch.begin", { agentId });
-        const { worktrees: worktreeSnapshots, isInitialized } = worktreeStore.getState();
+        const {
+          worktrees: worktreeSnapshots,
+          isInitialized,
+          isLoading: isWorktreeListLoading,
+        } = worktreeStore.getState();
         const {
           worktreeId: effectiveWorktreeId,
           worktree: targetWorktree,
@@ -524,10 +529,18 @@ export function useAgentLauncher(): UseAgentLauncherReturn {
           launchOptions?.worktreeId,
           activeWorktreeId,
           getNormalizedWorktreeMap(worktreeSnapshots),
-          isInitialized,
+          // Settled, not merely initialized: a service that stopped for good
+          // keeps its last map but clears `isInitialized`, and a launch from a
+          // deleted row must still leave it then.
+          !isWorktreeListPending({ isInitialized, isLoading: isWorktreeListLoading }),
           deletedWorktrees,
           () => pickFallbackWorktreeId(worktreeSnapshots)
         );
+        // An agent's or plugin's launch lands in the live worktree without
+        // taking focus there: focusing a panel selects its worktree, which
+        // would move the view after all.
+        const redirectedInBackground =
+          redirectedFrom !== undefined && launchOptions?.followRedirect !== true;
         if (
           redirectedFrom !== undefined &&
           effectiveWorktreeId !== null &&
@@ -536,8 +549,14 @@ export function useAgentLauncher(): UseAgentLauncherReturn {
           followLaunchRedirect(redirectedFrom, effectiveWorktreeId);
         }
 
+        // A launcher hands over the folder it showed for the deleted row, which
+        // is the project root; a redirected launch runs in its new worktree.
+        const ambientCwdLeftBehind =
+          redirectedFrom !== undefined &&
+          launchOptions?.cwd !== undefined &&
+          launchOptions.cwd === currentProject?.path;
         const cwd =
-          launchOptions?.cwd ??
+          (ambientCwdLeftBehind ? undefined : launchOptions?.cwd) ??
           resolveWorkspaceCwd({
             worktreePath: targetWorktree?.path,
             projectPath: currentProject?.path,
@@ -560,7 +579,8 @@ export function useAgentLauncher(): UseAgentLauncherReturn {
         const panelLaunchOptions = () => {
           const name = launchOptions?.name ? sanitizeTerminalName(launchOptions.name) : "";
           const focusPolicy: AddPanelFocusPolicy | undefined =
-            launchOptions?.focusPolicy ?? (isMcpSpawnFocusSuppressed() ? "preserve" : undefined);
+            launchOptions?.focusPolicy ??
+            (redirectedInBackground || isMcpSpawnFocusSuppressed() ? "preserve" : undefined);
           return {
             cwd,
             worktreeId: effectiveWorktreeId || undefined,
@@ -735,7 +755,8 @@ export function useAgentLauncher(): UseAgentLauncherReturn {
           launchOptions?.scheduledRun
         );
         const focusPolicy =
-          launchOptions?.focusPolicy ?? (isMcpSpawnFocusSuppressed() ? "preserve" : undefined);
+          launchOptions?.focusPolicy ??
+          (redirectedInBackground || isMcpSpawnFocusSuppressed() ? "preserve" : undefined);
 
         const options: AddPanelOptions = isAgent
           ? {

@@ -1527,6 +1527,19 @@ export function activateDockLaunchItem(
  * goes to the app's dialog host rather than anything the menu owns.
  */
 function activateDockRecipe(item: DockLaunchRecipeItem, ctx: ActivateDockLaunchItemContext): void {
+  // A deleted worktree's row is no place for a recipe's panels (#18436); the
+  // person who picked it goes along. Loaded on use: it reaches the worktree
+  // stores, which this pure model module otherwise never loads.
+  void import("@/lib/worktreeLaunchRedirect").then(({ redirectFromDeletedWorktree }) => {
+    const redirect = redirectFromDeletedWorktree(true, ctx.activeWorktreeId);
+    runDockRecipe(
+      item,
+      redirect ? { ...ctx, activeWorktreeId: redirect.worktreeId, cwd: redirect.path } : ctx
+    );
+  });
+}
+
+function runDockRecipe(item: DockLaunchRecipeItem, ctx: ActivateDockLaunchItemContext): void {
   const worktreeId = ctx.activeWorktreeId ?? undefined;
   // Fire-and-forget, but surface spawn failures — the menu closes on select, so
   // a toast/inbox entry is the only signal the user gets when terminals are

@@ -18,6 +18,8 @@ import { useWorktreeSelectionStore } from "@/store/worktreeStore";
 import { getDefaultTitle } from "@/store/slices/panelRegistry/helpers";
 import { getNarrowPanel } from "@/store/slices/panelRegistry/selectors";
 import { TerminalSpawnSourceSchema, AddPanelFocusPolicySchema } from "./schemas";
+import { redirectFromDeletedWorktree } from "@/lib/worktreeLaunchRedirect";
+import { isForegroundDispatch } from "./dispatchSource";
 import { requireExplicitTerminalIdForAgentDispatch } from "./terminalTargetBinding";
 import { getCurrentViewStoreOrNull } from "@/store/createWorktreeStore";
 import { isForegroundDispatch } from "./dispatchSource";
@@ -69,16 +71,19 @@ export function registerTerminalSpawnActions(
           ),
       })
       .optional(),
-    run: async (args) => {
+    run: async (args, ctx) => {
       const { spawnedBy, focusPolicy, cwd, command } = args ?? {};
       const addPanel = usePanelStore.getState().addPanel;
+      // A deleted worktree's row is no place for a new shell (#18436).
+      const foreground = isForegroundDispatch(ctx?.dispatchSource);
+      const redirect = redirectFromDeletedWorktree(foreground);
       const terminalId = await addPanel({
         kind: "terminal",
-        cwd: cwd ?? callbacks.getDefaultCwd(),
+        cwd: cwd ?? redirect?.path ?? callbacks.getDefaultCwd(),
         location: "grid",
-        worktreeId: callbacks.getActiveWorktreeId(),
+        worktreeId: redirect?.worktreeId ?? callbacks.getActiveWorktreeId(),
         spawnedBy,
-        focusPolicy,
+        focusPolicy: focusPolicy ?? (redirect && !foreground ? "preserve" : undefined),
         ...(command !== undefined && { command }),
       });
       if (!terminalId) return;
