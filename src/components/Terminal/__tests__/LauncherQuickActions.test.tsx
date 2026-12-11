@@ -222,11 +222,14 @@ describe("LauncherQuickActions", () => {
       action?: { label: string; onClick: () => void };
     };
     expect(toast.type).toBe("error");
-    // The recovery action re-runs the same dispatch, so a transient refusal is
-    // recoverable without hunting for the chip again.
+    // No folder isn't transient, so the recovery opens a workspace rather than
+    // repeating the refusal with a Retry (#18436).
+    expect(toast.action?.label).not.toBe("Retry");
     h.dispatch.mockResolvedValue({ ok: true });
     toast.action?.onClick();
-    expect(h.dispatch).toHaveBeenCalledTimes(2);
+    expect(h.dispatch).toHaveBeenLastCalledWith("project.switcherPalette", undefined, {
+      source: "user",
+    });
   });
 
   it("stays quiet when the file browser opens", async () => {

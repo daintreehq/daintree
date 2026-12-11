@@ -257,6 +257,30 @@ describe("agentActions adversarial", () => {
     expect(parseAgainstSchema(actions, "agent.launch", result).success).toBe(true);
   });
 
+  // A person's launch follows a redirect out of a deleted worktree; an agent's
+  // or a plugin's never moves the view (#18436).
+  it.each([
+    ["agent.launch", { agentId: "claude" }],
+    ["agent.terminal", undefined],
+    ["agent.browser", undefined],
+    ["agent.claude", undefined],
+  ])("%s follows a redirect only for a person's dispatch", async (id, args) => {
+    for (const [source, follows] of [
+      ["user", true],
+      ["keybinding", true],
+      ["agent", false],
+      ["plugin", false],
+      [undefined, false],
+    ] as const) {
+      const callbacks = makeCallbacks();
+      await callAction(setupActions(callbacks), id, args, { dispatchSource: source });
+      const options = vi.mocked(callbacks.onLaunchAgent).mock.calls[0]![1] as {
+        followRedirect?: boolean;
+      };
+      expect(options.followRedirect === true, `${id} from ${String(source)}`).toBe(follows);
+    }
+  });
+
   // Only the host's dispatch options make a launch a scheduled run's (#15977):
   // neither an argument an MCP or plugin caller writes nor a forged source can.
   it("agent.launch hands the launcher the host's scheduled run and no argument's", async () => {
@@ -937,13 +961,16 @@ describe("agentActions adversarial", () => {
 
     expect(terminal.ok).toBe(true);
     expect(browser.ok).toBe(true);
+    // A keybinding is a person's launch, so it follows a redirect (#18436).
     expect(callbacks.onLaunchAgent).toHaveBeenNthCalledWith(1, "terminal", {
       location: undefined,
       spawnedBy: undefined,
+      followRedirect: true,
     });
     expect(callbacks.onLaunchAgent).toHaveBeenNthCalledWith(2, "browser", {
       location: undefined,
       spawnedBy: undefined,
+      followRedirect: true,
     });
   });
 

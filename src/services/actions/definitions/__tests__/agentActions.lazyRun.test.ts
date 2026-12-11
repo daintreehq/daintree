@@ -120,8 +120,9 @@ describe("agent action run bodies (#14268)", () => {
     await actions.get("agent.codex")!().run(args, ctx);
 
     expect(m.shortcutLookups).toBe(2);
-    expect(m.shortcut).toHaveBeenNthCalledWith(1, "claude", args, callbacks);
-    expect(m.shortcut).toHaveBeenNthCalledWith(2, "codex", args, callbacks);
+    // With the dispatch context, which says whether a person started it (#18436).
+    expect(m.shortcut).toHaveBeenNthCalledWith(1, "claude", args, callbacks, ctx);
+    expect(m.shortcut).toHaveBeenNthCalledWith(2, "codex", args, callbacks, ctx);
     expect(m.shortcut.mock.calls[0]?.[2]).toBe(callbacks);
   });
 

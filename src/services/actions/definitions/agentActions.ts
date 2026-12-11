@@ -187,10 +187,11 @@ async function runAgentAction(
 async function runAgentShortcut(
   agentId: string,
   args: unknown,
+  ctx: ActionContext,
   callbacks: ActionCallbacks
 ): Promise<unknown> {
   const { launchAgentShortcut } = await import("./agentActions.impl");
-  return launchAgentShortcut(agentId, args, callbacks);
+  return launchAgentShortcut(agentId, args, callbacks, ctx);
 }
 
 export function registerAgentActions(actions: ActionRegistry, callbacks: ActionCallbacks): void {
@@ -342,7 +343,7 @@ export function registerAgentActions(actions: ActionRegistry, callbacks: ActionC
       scope: "renderer",
       argsSchema: shortcutLaunchSchema,
       resultSchema: shortcutResultSchema,
-      run: (args: unknown) => runAgentShortcut(id, args, callbacks),
+      run: (args: unknown, ctx: ActionContext) => runAgentShortcut(id, args, ctx, callbacks),
     }));
   }
 

@@ -103,14 +103,13 @@ import { useWorktreeStore } from "@/hooks/useWorktreeStore";
 import { usePanelStore } from "@/store/panelStore";
 import { useShallow } from "zustand/react/shallow";
 import { useNotificationHistoryStore } from "@/store/slices/notificationHistorySlice";
-import { notify } from "@/lib/notify";
 import type { CliAvailability } from "@shared/types";
 import { agentToolbarPin } from "@shared/types/ipc/agentToolbarPins";
 import { isAgentToolbarVisible } from "../../../shared/utils/agentPinned";
 import { isAgentLaunchable } from "../../../shared/utils/agentAvailability";
 import { projectClient } from "@/clients";
 import { actionService } from "@/services/ActionService";
-import { isPanelLimitError } from "@/services/actions/definitions/panelLimitError";
+import { openFileBrowserFromUi } from "@/lib/fileBrowserRefusal";
 import { LazyProjectIdentityEditor, LazyProjectSwitcherPalette } from "@/lazyPanels";
 import { VoiceRecordingToolbarSlot } from "./VoiceRecordingToolbarSlot";
 import { ToolbarProjectPillTooltipBody } from "./ToolbarProjectPill";
@@ -177,36 +176,6 @@ function DevServerPlaceholder() {
       aria-hidden="true"
     />
   );
-}
-
-// The one launcher button whose action can legitimately refuse: it resolves
-// its own target (focused worktree, else the project or scratch root), and a
-// workspace with nothing to browse makes it throw. `dispatch` turns that into
-// `ok: false` rather than a rejection, so without this the press would do
-// nothing at all. Mirrors `LauncherQuickActions`, which offers the same action.
-// At module scope so the Retry can name it: React Compiler can't hoist a named
-// function expression inside a component, and gives up on the whole toolbar.
-function openFileBrowser() {
-  void actionService
-    .dispatch("worktree.openFileBrowserPanel", undefined, { source: "user" })
-    .then((result) => {
-      if (result.ok) return;
-      // A full grid is the one refusal `addPanel` has already reported, with
-      // an accurate message and the actual recovery. Saying "no folder
-      // resolved" on top of it would name the wrong cause (#11666).
-      if (isPanelLimitError(result.error.message)) return;
-      notify({
-        type: "error",
-        title: "Couldn't open the file browser",
-        message: "No folder resolved for this workspace. Select a worktree and try again.",
-        // `uiFeedback` is a passive kind that resolves to `priority: "low"`
-        // (inbox only), which would leave this refusal — and its Retry — with
-        // no visible signal at all.
-        priority: "high",
-        context: { eventKind: "uiFeedback" },
-        action: { label: "Retry", onClick: openFileBrowser },
-      });
-    });
 }
 
 interface ToolbarProps {
@@ -991,7 +960,7 @@ export function Toolbar({
                       variant="ghost"
                       size="icon"
                       data-toolbar-item=""
-                      onClick={hasWorkspace ? openFileBrowser : undefined}
+                      onClick={hasWorkspace ? openFileBrowserFromUi : undefined}
                       aria-disabled={!hasWorkspace || undefined}
                       className={cn(
                         toolbarIconButtonClass,
@@ -1607,7 +1576,7 @@ export function Toolbar({
       ...Object.fromEntries(BUILT_IN_AGENT_IDS.map((id) => [id, () => onLaunchAgent(id)])),
       terminal: () => onLaunchAgent("terminal"),
       browser: () => onLaunchAgent("browser"),
-      "file-browser": openFileBrowser,
+      "file-browser": openFileBrowserFromUi,
       "dev-server": () => {
         void actionService.dispatch("devServer.start", undefined, { source: "user" });
       },

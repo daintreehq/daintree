@@ -61,6 +61,12 @@ import {
   type ReviewReadinessItem,
 } from "@/components/Worktree/ReviewHub/reviewReadiness";
 import type { FileBrowserArgs, FileBrowserPanelArgs } from "./worktreeContextActionArgs";
+import {
+  FILE_BROWSER_NO_FOLDER_ERROR,
+  FILE_BROWSER_WORKTREE_NOT_FOUND_PREFIX,
+  resolveAmbientWorktree,
+} from "@/lib/fileBrowserTarget";
+import { pickFallbackWorktreeId } from "@/lib/pickFallbackWorktree";
 
 type WorktreeIdArgs = { worktreeId?: string } | undefined;
 type OpenReviewHubArgs = { worktreeId?: string; mode?: "since-review" } | undefined;
@@ -151,20 +157,29 @@ function toReadinessResultItem(
 function resolveFileBrowserTarget(
   args: FileBrowserArgs,
   ctx: ActionContext
-): { worktreeId: string | undefined; title: string | undefined } {
-  const targetWorktreeId = args?.worktreeId ?? ctx.focusedWorktreeId ?? ctx.activeWorktreeId;
-  const worktree = targetWorktreeId
-    ? getCurrentViewStore().getState().worktrees.get(targetWorktreeId)
-    : undefined;
+): { worktreeId: string | undefined; title: string | undefined; redirectedFrom?: string } {
+  const view = getCurrentViewStore().getState();
+  let targetWorktreeId = args?.worktreeId;
+  let redirectedFrom: string | undefined;
+  if (targetWorktreeId === undefined) {
+    // An ambient selection that's gone (a deleted worktree's row, still
+    // selected for its leftover terminals) browses a live worktree instead
+    // (#18436). One still loading, or with nothing live left, stays as it is
+    // and is refused below.
+    const ambient = resolveAmbientWorktree(ctx.focusedWorktreeId, ctx.activeWorktreeId, view, () =>
+      pickFallbackWorktreeId(view.worktrees)
+    );
+    if (ambient.kind !== "none") targetWorktreeId = ambient.worktreeId;
+    if (ambient.kind === "live") redirectedFrom = ambient.redirectedFrom;
+  }
+  const worktree = targetWorktreeId ? view.worktrees.get(targetWorktreeId) : undefined;
 
-  // One rule for every source of the id, explicit arg or ambient context:
-  // a named worktree that doesn't resolve is an error, never a cue to
-  // browse something else. Falling through to the workspace root would
-  // open the folder *above* the one named — the wrong folder, not a
-  // degraded one — and a stale `focusedWorktreeId` outliving its deleted
-  // worktree is exactly how that would happen unnoticed.
+  // An unresolved id is an error, never a cue to browse the workspace root:
+  // that is the folder *above* the one meant — the wrong folder, not a
+  // degraded one. An explicit id names its target, and an ambient one is
+  // only redirected to a worktree that exists, above.
   if (targetWorktreeId !== undefined && !worktree) {
-    throw new Error(`Worktree not found: ${targetWorktreeId}`);
+    throw new Error(`${FILE_BROWSER_WORKTREE_NOT_FOUND_PREFIX}${targetWorktreeId}`);
   }
 
   // No worktree id at all is the normal state in a scratch or a
@@ -179,13 +194,14 @@ function resolveFileBrowserTarget(
     // Thrown, not a bare return: a silent no-op still reports ok from
     // dispatch, so the palette and quick action would look like they
     // worked.
-    throw new Error("No folder to browse");
+    throw new Error(FILE_BROWSER_NO_FOLDER_ERROR);
   }
 
   if (worktree) {
     return {
       worktreeId: targetWorktreeId,
       title: composeFileBrowserTitle(worktree.branch ?? worktree.name),
+      ...(redirectedFrom !== undefined && { redirectedFrom }),
     };
   }
   return {
@@ -553,6 +569,17 @@ export const worktreeContextActionRuns: {
 
   "worktree.openFileBrowser": async (args, ctx) => {
     const { worktreeId, title } = resolveFileBrowserTarget(args, ctx);
+    // The dialog is modal: an agent's request that resolved anywhere but the
+    // worktree it named, or the one in focus, would take over the view with
+    // another worktree's files, so it is refused as before (#18436).
+    const requested = args?.worktreeId ?? ctx.focusedWorktreeId ?? ctx.activeWorktreeId;
+    if (
+      !isForegroundDispatch(ctx.dispatchSource) &&
+      requested !== undefined &&
+      worktreeId !== requested
+    ) {
+      throw new Error(`${FILE_BROWSER_WORKTREE_NOT_FOUND_PREFIX}${requested}`);
+    }
     const reveal = await resolveFileBrowserReveal(args);
 
     // Lazily imported for the same reason as the review hub above: a static
@@ -570,7 +597,7 @@ export const worktreeContextActionRuns: {
   },
 
   "worktree.openFileBrowserPanel": async (args, ctx) => {
-    const { worktreeId, title } = resolveFileBrowserTarget(args, ctx);
+    const { worktreeId, title, redirectedFrom } = resolveFileBrowserTarget(args, ctx);
     const reveal = await resolveFileBrowserReveal(args);
     const rootPath = resolveFileBrowserRoot(args);
     // Settled before anything is selected or focused: a request that can't
@@ -601,8 +628,13 @@ export const worktreeContextActionRuns: {
     // and keeps today's silent-background behavior. Run only once nothing is
     // left to refuse, so a reveal cancelled at the unsaved-changes prompt
     // leaves the user where they were.
-    const followToWorktree = async () => {
+    const followToWorktree = async (addsPanel: boolean) => {
       if (!foreground || worktreeId === undefined) return;
+      if (redirectedFrom !== undefined) {
+        const { followLaunchRedirect } = await import("@/lib/worktreeLaunchRedirect");
+        followLaunchRedirect(redirectedFrom, worktreeId, { addsPanel });
+        return;
+      }
       const { useWorktreeSelectionStore } = await import("@/store/worktreeStore");
       const selection = useWorktreeSelectionStore.getState();
       // Guarded rather than unconditional: `selectWorktree` is a no-op for
@@ -670,7 +702,11 @@ export const worktreeContextActionRuns: {
       // "preserve" from. Those two are the whole difference for this kind:
       // `file-browser` keeps the registry's default
       // `defaultFocusOnCreate: true`, the third term of that resolution.
-      const takeFocus = foreground || !(isMcpSpawnFocusSuppressed() || isAssistantFocused());
+      // A browser an agent's redirected dispatch finds in another worktree
+      // stays unfocused: focusing it would select that worktree (#18436).
+      const takeFocus =
+        foreground ||
+        (redirectedFrom === undefined && !(isMcpSpawnFocusSuppressed() || isAssistantFocused()));
       if (reveal) {
         const { navigateFileBrowserView, unsavedDraftLeftBy } =
           await import("@/panels/file-browser/guardedFileBrowserView");
@@ -734,7 +770,7 @@ export const worktreeContextActionRuns: {
         // expansions the user has are left as they are.
         store.setFileBrowserView(existing.id, { browserRootPath: rootPath });
       }
-      await followToWorktree();
+      await followToWorktree(false);
       if (takeFocus) {
         // Activation focuses the panel but leaves a tab group showing
         // whatever tab it had; the group's stored active tab wins over
@@ -747,7 +783,7 @@ export const worktreeContextActionRuns: {
       return { panelId: existing.id };
     }
 
-    await followToWorktree();
+    await followToWorktree(true);
     // A person asking to browse expects to see it, so a foreground dispatch
     // takes focus outright — that policy is also the one that leaves
     // fullscreen, so the panel can't land buried behind a maximized cell.
@@ -767,6 +803,9 @@ export const worktreeContextActionRuns: {
       // opening the chip afterwards.
       ...(location === "dock" && { activateDockOnCreate: args?.activateDockOnCreate === true }),
       ...(foreground && { focusPolicy: "take" as const }),
+      // An agent's redirected panel lands without focus, which would select
+      // its worktree and move the view after all (#18436).
+      ...(!foreground && redirectedFrom !== undefined && { focusPolicy: "preserve" as const }),
     });
     if (!panelId) {
       throw new Error(`Could not open file browser panel: ${PANEL_LIMIT_ERROR_SUFFIX}`);
@@ -855,7 +894,7 @@ export const worktreeContextActionRuns: {
     }
     const worktree = getCurrentViewStore().getState().worktrees.get(targetWorktreeId);
     if (!worktree) {
-      throw new Error(`Worktree not found: ${targetWorktreeId}`);
+      throw new Error(`${FILE_BROWSER_WORKTREE_NOT_FOUND_PREFIX}${targetWorktreeId}`);
     }
 
     const status = await window.electron.git.getStagingStatus(worktree.path);

@@ -14,6 +14,7 @@ import { usePaletteStore, type PaletteId } from "@/store/paletteStore";
 import { launchPanelKind } from "@/registry/panelKindLaunch";
 import { isPanelLimitError } from "@/services/actions/definitions/panelLimitError";
 import { notify } from "@/lib/notify";
+import { reportFileBrowserRefusal } from "@/lib/fileBrowserRefusal";
 import { logError } from "@/utils/logger";
 import {
   LazyQuickSwitcher,
@@ -212,6 +213,15 @@ export function PanelPaletteHost({
     })
       .then((outcome) => {
         if (outcome.route !== "action" || outcome.result.ok) return;
+        // Its refusals have causes and recoveries of their own, full grid
+        // included (#18436).
+        if (kindId === "file-browser") {
+          logError("File browser launch from palette refused", outcome.result.error);
+          reportFileBrowserRefusal(outcome.result.error, () =>
+            launchPanelFromPalette(kindId, name)
+          );
+          return;
+        }
         // A full grid is already reported by `addPanel` with the real recovery.
         if (isPanelLimitError(outcome.result.error.message)) return;
         logError("Panel launch from palette refused", outcome.result.error);

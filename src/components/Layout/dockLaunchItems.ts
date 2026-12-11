@@ -20,6 +20,7 @@ import { recipeApprovalDigest } from "@/utils/recipeApprovalDigest";
 import { useActionMruStore } from "@/store/actionMruStore";
 import { actionService } from "@/services/ActionService";
 import { launchPanelKind } from "@/registry/panelKindLaunch";
+import { getWorktreeIdSet, redirectLaunchFromDeletedWorktree } from "@/store/storeAccessors";
 import { isPanelLimitError } from "@/services/actions/definitions/panelLimitError";
 import { notify } from "@/lib/notify";
 import { notifyRecipeSpawnFailures } from "@/utils/recipeNotify";
@@ -1482,6 +1483,17 @@ export function activateDockLaunchItem(
     })
       .then((outcome) => {
         if (outcome.route !== "action" || outcome.result.ok) return;
+        // Its refusals have causes and recoveries of their own, full grid
+        // included (#18436). Loaded on refusal: the helper reaches the
+        // worktree stores, which this pure model module otherwise never loads.
+        if (item.kindId === "file-browser") {
+          const error = outcome.result.error;
+          logError("File browser launch from dock refused", error);
+          void import("@/lib/fileBrowserRefusal").then(({ reportFileBrowserRefusal }) =>
+            reportFileBrowserRefusal(error, () => activateDockLaunchItem(item, ctx))
+          );
+          return;
+        }
         // A full grid is already reported by `addPanel`, with an accurate
         // message and the actual recovery (#11666).
         if (isPanelLimitError(outcome.result.error.message)) return;
@@ -1515,19 +1527,42 @@ export function activateDockLaunchItem(
  * variables blank (#15022). The launcher has closed by then, so the question
  * goes to the app's dialog host rather than anything the menu owns.
  */
-function activateDockRecipe(item: DockLaunchRecipeItem, ctx: ActivateDockLaunchItemContext): void {
-  const worktreeId = ctx.activeWorktreeId ?? undefined;
+function activateDockRecipe(
+  item: DockLaunchRecipeItem,
+  launchCtx: ActivateDockLaunchItemContext
+): void {
+  // A deleted worktree's row is no place for a recipe's panels (#18436). They
+  // open in a live worktree, as the selected row says, and the recipe's own
+  // focus on its last panel takes the person there; a confirm the run can
+  // still back out of moves no one.
+  const fromWorktreeId = launchCtx.activeWorktreeId;
+  const atTarget = (redirect: { worktreeId: string; path: string } | null) =>
+    redirect
+      ? { ...launchCtx, activeWorktreeId: redirect.worktreeId, cwd: redirect.path }
+      : launchCtx;
+  const initialRedirect = redirectLaunchFromDeletedWorktree(false, fromWorktreeId);
+  const ctx = atTarget(initialRedirect);
   // Fire-and-forget, but surface spawn failures — the menu closes on select, so
   // a toast/inbox entry is the only signal the user gets when terminals are
   // dropped (e.g. panel limit).
-  const launch = (options?: RecipeRunOptions) =>
+  const launch = (options?: RecipeRunOptions) => {
+    // Asked again after a confirm, but cleanup may have pruned the row by then,
+    // and the first answer holds only while its worktree is still there.
+    const redirect =
+      redirectLaunchFromDeletedWorktree(false, fromWorktreeId) ??
+      (initialRedirect && getWorktreeIdSet()?.has(initialRedirect.worktreeId) !== false
+        ? initialRedirect
+        : null);
+    const target = atTarget(redirect);
+    const worktreeId = target.activeWorktreeId ?? undefined;
     void useRecipeStore
       .getState()
-      .runRecipeWithResults(item.recipe.id, ctx.cwd, worktreeId, ctx.recipeContext, options)
+      .runRecipeWithResults(item.recipe.id, target.cwd, worktreeId, target.recipeContext, options)
       .then((results) =>
         notifyRecipeSpawnFailures(results, { recipeName: item.recipe.name, worktreeId })
       )
       .catch((error) => logError("Recipe launch from dock failed", error));
+  };
 
   // A shadowed row runs the team recipe it defers to, so that is what to read.
   const recipe = useRecipeStore.getState().getRecipeById(item.recipe.id) ?? item.recipe;

@@ -5,7 +5,10 @@ import type { WorktreeState } from "@/types";
 const openPanelDialogMock = vi.hoisted(() =>
   vi.fn<(o: AddPanelOptions) => Promise<string | null>>()
 );
-const worktreesMock = vi.hoisted(() => ({ current: new Map<string, Partial<WorktreeState>>() }));
+const worktreesMock = vi.hoisted(() => ({
+  current: new Map<string, Partial<WorktreeState>>(),
+  listFlags: {} as { isInitialized?: boolean; isLoading?: boolean },
+}));
 
 vi.mock("@/store/panelDialogStore", () => ({
   usePanelDialogStore: { getState: () => ({ openPanelDialog: openPanelDialogMock }) },
@@ -13,12 +16,12 @@ vi.mock("@/store/panelDialogStore", () => ({
 
 vi.mock("@/store/createWorktreeStore", () => ({
   getCurrentViewStore: () => ({
-    getState: () => ({ worktrees: worktreesMock.current }),
+    getState: () => ({ worktrees: worktreesMock.current, ...worktreesMock.listFlags }),
   }),
   // The palette gate uses the OrNull variant, which answers before the worktree
   // provider mounts; an explicit factory must export it or every test throws.
   getCurrentViewStoreOrNull: () => ({
-    getState: () => ({ worktrees: worktreesMock.current }),
+    getState: () => ({ worktrees: worktreesMock.current, ...worktreesMock.listFlags }),
   }),
 }));
 
@@ -60,6 +63,7 @@ function dialogOptions() {
 beforeEach(() => {
   vi.clearAllMocks();
   worktreesMock.current = new Map();
+  worktreesMock.listFlags = {};
   openPanelDialogMock.mockResolvedValue("fb-1");
 });
 
@@ -84,6 +88,52 @@ describe("worktree.openFileBrowser", () => {
     } as ActionContext);
 
     expect(dialogOptions()).toMatchObject({ worktreeId: "wt-focus" });
+  });
+
+  describe("from a deleted worktree's row (#18436)", () => {
+    beforeEach(() => {
+      worktreesMock.listFlags = { isInitialized: true, isLoading: false };
+      seedWorktree("wt-main", { isMainWorktree: true, branch: "main" });
+    });
+
+    it("shows a person the live worktree's files", async () => {
+      await getAction().run(undefined, {
+        focusedWorktreeId: "wt-gone",
+        dispatchSource: "user",
+      } as ActionContext);
+
+      expect(dialogOptions()).toMatchObject({ worktreeId: "wt-main" });
+    });
+
+    it("refuses an agent, whose modal would take over the view", async () => {
+      await expect(
+        getAction().run(undefined, {
+          focusedWorktreeId: "wt-gone",
+          dispatchSource: "agent",
+        } as ActionContext)
+      ).rejects.toThrow("Worktree not found: wt-gone");
+      expect(openPanelDialogMock).not.toHaveBeenCalled();
+    });
+
+    it("refuses an agent while focus is on the row and the active id is still live", async () => {
+      await expect(
+        getAction().run(undefined, {
+          focusedWorktreeId: "wt-gone",
+          activeWorktreeId: "wt-main",
+          dispatchSource: "agent",
+        } as ActionContext)
+      ).rejects.toThrow("Worktree not found: wt-gone");
+      expect(openPanelDialogMock).not.toHaveBeenCalled();
+    });
+
+    it("still opens a live worktree an agent names", async () => {
+      await getAction().run({ worktreeId: "wt-main" }, {
+        focusedWorktreeId: "wt-gone",
+        dispatchSource: "agent",
+      } as ActionContext);
+
+      expect(dialogOptions()).toMatchObject({ worktreeId: "wt-main" });
+    });
   });
 
   describe("workspace roots (#11482)", () => {

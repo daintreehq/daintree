@@ -61,6 +61,8 @@ import { useTerminalPendingDestructiveActionStore } from "@/store/terminalPendin
 import { useWorktreeSelectionStore, type DeletedWorktree } from "@/store/worktreeStore";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { DeletedWorktreeCard } from "../DeletedWorktreeCard";
+import { WorktreeStoreContext } from "@/contexts/WorktreeStoreContext";
+import { createWorktreeStore } from "@/store/createWorktreeStore";
 
 function setPanels(
   entries: Array<{ id: string; worktreeId: string; location?: string; title?: string }>
@@ -814,6 +816,64 @@ describe("DeletedWorktreeCard", () => {
     expect(
       container.querySelector("[data-deleted-worktree-id='wt-1']")?.getAttribute("data-active")
     ).toBe("true");
+  });
+
+  describe("where new panels open (#18436)", () => {
+    function renderInView(worktrees: Array<{ id: string; isMainWorktree?: boolean }>) {
+      const view = createWorktreeStore();
+      view.setState({
+        // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- only the fields the notice reads
+        worktrees: new Map(
+          worktrees.map((w) => [w.id, { ...w, name: w.id, branch: w.id }])
+        ) as never,
+        isInitialized: true,
+      });
+      return render(
+        <WorktreeStoreContext.Provider value={view}>
+          <TooltipProvider>
+            <DeletedWorktreeCard worktree={worktree} />
+          </TooltipProvider>
+        </WorktreeStoreContext.Provider>
+      );
+    }
+    const notice = (container: HTMLElement) =>
+      container.querySelector("[data-testid='deleted-worktree-redirect-notice']")?.textContent ??
+      null;
+
+    it("says new panels open in main while the row is selected", () => {
+      setPanels([{ id: "t1", worktreeId: "wt-1" }]);
+      useWorktreeSelectionStore.setState({ activeWorktreeId: "wt-1" });
+      const { container } = renderInView([
+        { id: "wt-feature" },
+        { id: "wt-main", isMainWorktree: true },
+      ]);
+      expect(notice(container)).toBe("New panels open in the main worktree");
+      // Read with the row's own control, so a keyboard user selecting it hears it.
+      const select = screen.getByRole("button", { name: /Select deleted worktree/ });
+      const describedBy = select.getAttribute("aria-describedby");
+      expect(describedBy && document.getElementById(describedBy)?.textContent).toBe(
+        "New panels open in the main worktree"
+      );
+    });
+
+    it("names the live worktree when there's no main", () => {
+      setPanels([{ id: "t1", worktreeId: "wt-1" }]);
+      useWorktreeSelectionStore.setState({ activeWorktreeId: "wt-1" });
+      const { container } = renderInView([{ id: "wt-other" }]);
+      expect(notice(container)).toBe("New panels open in wt-other");
+    });
+
+    it("stays quiet when the row isn't selected, or nothing live is left", () => {
+      setPanels([{ id: "t1", worktreeId: "wt-1" }]);
+      useWorktreeSelectionStore.setState({ activeWorktreeId: "wt-main" });
+      const unselected = renderInView([{ id: "wt-main", isMainWorktree: true }]);
+      expect(notice(unselected.container)).toBeNull();
+      cleanup();
+
+      useWorktreeSelectionStore.setState({ activeWorktreeId: "wt-1" });
+      const empty = renderInView([]);
+      expect(notice(empty.container)).toBeNull();
+    });
   });
 
   it("omits trashed and overlay panels, matching what dismissing would close", () => {

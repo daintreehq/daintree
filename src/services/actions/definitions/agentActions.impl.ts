@@ -362,7 +362,8 @@ async function runPresetWrite(
 export async function launchAgentShortcut(
   id: string,
   args: unknown,
-  callbacks: ActionCallbacks
+  callbacks: ActionCallbacks,
+  ctx?: ActionContext
 ): Promise<unknown> {
   const { location, spawnedBy, focusPolicy } = (args ?? {}) as {
     location?: "grid" | "dock" | "overlay";
@@ -373,6 +374,7 @@ export async function launchAgentShortcut(
     location,
     spawnedBy,
     focusPolicy,
+    ...(isForegroundDispatch(ctx?.dispatchSource) && { followRedirect: true }),
   });
   if (!result) return null;
   return { terminalId: result.terminalId, location: result.location };
@@ -521,6 +523,9 @@ export const agentActionRuns = {
     let decline: LaunchDecline | null = null;
     const result = await callbacks.onLaunchAgent(agentId, {
       location,
+      // A person's launch follows a redirect out of a deleted worktree; an
+      // agent's or plugin's never moves the view (#18436).
+      ...(isForegroundDispatch(ctx?.dispatchSource) && { followRedirect: true }),
       cwd,
       worktreeId,
       prompt:
@@ -603,7 +608,7 @@ export const agentActionRuns = {
   "agent.palette": async (_args: unknown, _ctx: ActionContext, callbacks: ActionCallbacks) => {
     callbacks.onOpenQuickSwitcher();
   },
-  "agent.terminal": async (args: unknown, _ctx: ActionContext, callbacks: ActionCallbacks) => {
+  "agent.terminal": async (args: unknown, ctx: ActionContext, callbacks: ActionCallbacks) => {
     const { location, spawnedBy, focusPolicy } = (args ?? {}) as {
       location?: "grid" | "dock" | "overlay";
       spawnedBy?: TerminalSpawnSource;
@@ -613,11 +618,12 @@ export const agentActionRuns = {
       location,
       spawnedBy,
       focusPolicy,
+      ...(isForegroundDispatch(ctx?.dispatchSource) && { followRedirect: true }),
     });
     if (!result) return null;
     return { terminalId: result.terminalId, location: result.location };
   },
-  "agent.browser": async (args: unknown, _ctx: ActionContext, callbacks: ActionCallbacks) => {
+  "agent.browser": async (args: unknown, ctx: ActionContext, callbacks: ActionCallbacks) => {
     const { location, spawnedBy, focusPolicy } = (args ?? {}) as {
       location?: "grid" | "dock" | "overlay";
       spawnedBy?: TerminalSpawnSource;
@@ -627,6 +633,7 @@ export const agentActionRuns = {
       location,
       spawnedBy,
       focusPolicy,
+      ...(isForegroundDispatch(ctx?.dispatchSource) && { followRedirect: true }),
     });
     if (!result) return null;
     return { terminalId: result.terminalId, location: result.location };
