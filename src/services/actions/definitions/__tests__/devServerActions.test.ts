@@ -96,7 +96,7 @@ describe("devServerActions", () => {
     );
     beforeEach(() => {
       redirect.mockClear();
-      setLaunchRedirectAccessor({ redirect, follow: vi.fn() });
+      setLaunchRedirectAccessor(redirect);
     });
     afterEach(() => resetStoreAccessorsForTesting());
 

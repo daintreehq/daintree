@@ -343,20 +343,17 @@ export function resetStoreAccessorsForTesting(): void {
   _exitProjectHome = null;
   _isProjectHomePresented = null;
   _panelMaximize = null;
-  _launchRedirector = null;
+  _launchRedirect = null;
 }
 
-interface LaunchRedirector {
-  redirect: (
-    follow: boolean,
-    worktreeId?: string | null
-  ) => { worktreeId: string; path: string } | null;
-  follow: (fromWorktreeId: string, toWorktreeId: string, options?: { addsPanel?: boolean }) => void;
-}
-let _launchRedirector: LaunchRedirector | null = null;
+type LaunchRedirect = (
+  follow: boolean,
+  worktreeId?: string | null
+) => { worktreeId: string; path: string } | null;
+let _launchRedirect: LaunchRedirect | null = null;
 
-export function setLaunchRedirectAccessor(redirector: LaunchRedirector): void {
-  _launchRedirector = redirector;
+export function setLaunchRedirectAccessor(redirect: LaunchRedirect): void {
+  _launchRedirect = redirect;
 }
 
 /**
@@ -370,14 +367,5 @@ export function redirectLaunchFromDeletedWorktree(
   follow: boolean,
   worktreeId?: string | null
 ): { worktreeId: string; path: string } | null {
-  return _launchRedirector?.redirect(follow, worktreeId) ?? null;
-}
-
-/** Take the user from a deleted worktree's row to where their launch went (#18436). */
-export function followLaunchRedirectThroughAccessor(
-  fromWorktreeId: string,
-  toWorktreeId: string,
-  options?: { addsPanel?: boolean }
-): void {
-  _launchRedirector?.follow(fromWorktreeId, toWorktreeId, options);
+  return _launchRedirect?.(follow, worktreeId) ?? null;
 }

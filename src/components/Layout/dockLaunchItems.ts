@@ -20,12 +20,7 @@ import { recipeApprovalDigest } from "@/utils/recipeApprovalDigest";
 import { useActionMruStore } from "@/store/actionMruStore";
 import { actionService } from "@/services/ActionService";
 import { launchPanelKind } from "@/registry/panelKindLaunch";
-import {
-  followLaunchRedirectThroughAccessor,
-  getWorktreeIdSet,
-  getWorktreeSelectionSnapshot,
-  redirectLaunchFromDeletedWorktree,
-} from "@/store/storeAccessors";
+import { getWorktreeIdSet, redirectLaunchFromDeletedWorktree } from "@/store/storeAccessors";
 import { isPanelLimitError } from "@/services/actions/definitions/panelLimitError";
 import { notify } from "@/lib/notify";
 import { notifyRecipeSpawnFailures } from "@/utils/recipeNotify";
@@ -1536,9 +1531,10 @@ function activateDockRecipe(
   item: DockLaunchRecipeItem,
   launchCtx: ActivateDockLaunchItemContext
 ): void {
-  // A deleted worktree's row is no place for a recipe's panels (#18436). The
-  // person who picked it goes along once panels have opened, not while a
-  // confirm (blank variables, the panel count) can still cancel the run.
+  // A deleted worktree's row is no place for a recipe's panels (#18436). They
+  // open in a live worktree, as the selected row says, and the recipe's own
+  // focus on its last panel takes the person there; a confirm the run can
+  // still back out of moves no one.
   const fromWorktreeId = launchCtx.activeWorktreeId;
   const atTarget = (redirect: { worktreeId: string; path: string } | null) =>
     redirect
@@ -1562,22 +1558,9 @@ function activateDockRecipe(
     void useRecipeStore
       .getState()
       .runRecipeWithResults(item.recipe.id, target.cwd, worktreeId, target.recipeContext, options)
-      .then((results) => {
-        // Focusing the recipe's last panel may already have promoted its
-        // worktree; anyone who went elsewhere meanwhile stays there.
-        const selected = getWorktreeSelectionSnapshot()?.activeWorktreeId;
-        if (
-          redirect &&
-          fromWorktreeId &&
-          results.spawned.length > 0 &&
-          (selected === fromWorktreeId || selected === redirect.worktreeId)
-        ) {
-          followLaunchRedirectThroughAccessor(fromWorktreeId, redirect.worktreeId, {
-            addsPanel: false,
-          });
-        }
-        notifyRecipeSpawnFailures(results, { recipeName: item.recipe.name, worktreeId });
-      })
+      .then((results) =>
+        notifyRecipeSpawnFailures(results, { recipeName: item.recipe.name, worktreeId })
+      )
       .catch((error) => logError("Recipe launch from dock failed", error));
   };
 

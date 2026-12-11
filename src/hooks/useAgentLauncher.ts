@@ -537,8 +537,10 @@ export function useAgentLauncher(): UseAgentLauncherReturn {
           deletedWorktrees,
           // Settled, not merely initialized: a service that stopped for good
           // keeps its last map but clears `isInitialized`, and a launch from a
-          // deleted row must still leave it then.
+          // deleted row must still leave it then. The assistant's overlay
+          // isn't on the grid and runs in its own folder, so it stays put.
           () =>
+            launchOptions?.location === "overlay" ||
             isWorktreeListPending({ isInitialized, isLoading: isWorktreeListLoading })
               ? null
               : pickFallbackWorktreeId(worktreeSnapshots)
@@ -548,13 +550,10 @@ export function useAgentLauncher(): UseAgentLauncherReturn {
         // panel selects its worktree, which would move the view after all.
         const redirectedInBackground =
           redirectedFrom !== undefined && launchOptions?.followRedirect !== true;
-        // The assistant's overlay isn't on the grid, so it opens over the
-        // deleted row without moving anyone.
         if (
           redirectedFrom !== undefined &&
           effectiveWorktreeId !== null &&
-          launchOptions?.followRedirect === true &&
-          launchOptions.location !== "overlay"
+          launchOptions?.followRedirect === true
         ) {
           followLaunchRedirect(redirectedFrom, effectiveWorktreeId);
         }
