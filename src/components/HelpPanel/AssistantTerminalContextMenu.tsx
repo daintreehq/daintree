@@ -1,43 +1,17 @@
-import { useRef, useState, type ReactNode } from "react";
-import { Copy, Eraser, RefreshCw, RotateCcw } from "lucide-react";
-import {
-  ContextMenu,
-  ContextMenuContent,
-  ContextMenuItem,
-  ContextMenuMeta,
-  ContextMenuSeparator,
-  ContextMenuTrigger,
-} from "@/components/ui/context-menu";
-import { useMenuActionSource, type MenuActionSourceValue } from "@/components/ui/menu-source";
-import { TerminalSelectionMenuItems } from "@/components/Terminal/contextMenu/TerminalMenuItems";
-import { ICON_CLASS } from "@/components/Terminal/contextMenu/menuShared";
-import {
-  activateCapturedLink,
-  openTerminalPathInFileBrowser,
-  runTerminalOutputMenuAction,
-} from "@/components/Terminal/contextMenu/terminalOutputMenuActions";
+import { lazy, Suspense, useRef, useState, type ReactNode } from "react";
+import { ContextMenu, ContextMenuContent, ContextMenuTrigger } from "@/components/ui/context-menu";
 import { useEscapeStack } from "@/hooks/useEscapeStack";
-import { useSidebarWorktreeOrder } from "@/hooks/useSidebarWorktreeOrder";
 import { systemClient } from "@/clients/systemClient";
-import { actionService } from "@/services/ActionService";
-import { resolveSelectedFilePath } from "@/services/terminal/filePathDetection";
 import { peek as peekTerminalService } from "@/services/terminal/terminalInstanceServiceAccessor";
-import type { TerminalLink } from "@/services/terminal/types";
-import { copyTerminalId, terminalIdTail } from "@/lib/terminalIdCopy";
-import { resolveWorktreePathScope } from "@shared/utils/path";
+import type { AssistantTerminalMenuOpening } from "./AssistantTerminalMenuItems";
 
-/** What the pointer and the selection held when the menu opened, and the run it opened on. */
-interface OpenedOn {
-  terminalId: string;
-  slot: number;
-  selection: string;
-  hoveredLink: TerminalLink | null;
-  hoveredUrl: string | null;
-  hoveredUrlPluginName: string | null;
-  hoveredFilePath: string | null;
-  hoveredFileKind: "file" | "directory" | null;
-  homeDir: string | undefined;
-}
+// Loaded on first open: the rows reach the action, worktree and file-routing
+// modules, which the panel needn't carry until someone right-clicks.
+const LazyAssistantTerminalMenuItems = lazy(() =>
+  import("./AssistantTerminalMenuItems").then((m) => ({ default: m.AssistantTerminalMenuItems }))
+);
+
+type OpenedOn = AssistantTerminalMenuOpening;
 
 function readOpening(terminalId: string, slot: number): OpenedOn {
   const service = peekTerminalService();
@@ -67,8 +41,8 @@ function readOpening(terminalId: string, slot: number): OpenedOn {
  * that lane's run being replaced, closes the menu, and Clear conversation
  * asks about that run only: a successor in its slot is left alone.
  *
- * `live` is false while the session is launching: there is then no menu at
- * all. `ended` keeps only what still reads the screen, and the way to start
+ * `live` is false while the session is launching, or the panel is hidden:
+ * there is then no menu at all, and an open one closes. `ended` keeps only what still reads the screen, and the way to start
  * over. The trigger stays mounted either way, so the terminal under it never
  * remounts, and the native edit menu (whose Cut and Select all would act on
  * xterm's helper textarea) never opens over it.
@@ -129,152 +103,29 @@ export function AssistantTerminalContextMenu({
         {openedOn && (
           <ContextMenuContent
             data-testid="assistant-terminal-menu"
-            onCloseAutoFocus={() =>
-              setTimeout(() => {
-                const run = pendingRef.current;
-                pendingRef.current = null;
-                run?.();
-              }, 0)
-            }
+            onCloseAutoFocus={() => {
+              // Taken now, so the next opening can't drop or inherit it.
+              const run = pendingRef.current;
+              pendingRef.current = null;
+              if (run) setTimeout(run, 0);
+            }}
           >
-            <AssistantTerminalMenuItems
-              openedOn={openedOn}
-              ended={ended}
-              pasteLocked={pasteLocked || ended}
-              canClearConversation={canClearConversation}
-              cwd={cwd}
-              defer={(run) => {
-                pendingRef.current = run;
-              }}
-              onClearConversation={onClearConversation}
-            />
+            <Suspense fallback={null}>
+              <LazyAssistantTerminalMenuItems
+                openedOn={openedOn}
+                ended={ended}
+                pasteLocked={pasteLocked || ended}
+                canClearConversation={canClearConversation}
+                cwd={cwd}
+                defer={(run) => {
+                  pendingRef.current = run;
+                }}
+                onClearConversation={onClearConversation}
+              />
+            </Suspense>
           </ContextMenuContent>
         )}
       </ContextMenu>
     </div>
-  );
-}
-
-function AssistantTerminalMenuItems({
-  openedOn,
-  cwd,
-  ended,
-  pasteLocked,
-  canClearConversation,
-  defer,
-  onClearConversation,
-}: {
-  openedOn: OpenedOn;
-  cwd: string;
-  ended: boolean;
-  pasteLocked: boolean;
-  canClearConversation: boolean;
-  defer: (run: () => void) => void;
-  onClearConversation: (slot: number, terminalId: string) => void;
-}) {
-  const source: MenuActionSourceValue = useMenuActionSource();
-  // Only while open: the file browser row needs to know which worktree a path is in.
-  const worktrees = useSidebarWorktreeOrder({ enabled: true });
-  const { terminalId, slot } = openedOn;
-  const selectionFilePath = openedOn.selection
-    ? (resolveSelectedFilePath(openedOn.selection, cwd, openedOn.homeDir)?.absolutePath ?? null)
-    : null;
-  const hoveredFileScope = openedOn.hoveredFilePath
-    ? resolveWorktreePathScope(openedOn.hoveredFilePath, worktrees)
-    : null;
-
-  const onAction = (actionId: string) => {
-    if (
-      runTerminalOutputMenuAction(
-        actionId,
-        {
-          openHoveredLink: () => {
-            if (openedOn.hoveredLink) activateCapturedLink(openedOn.hoveredLink);
-          },
-          openLink: (...args) => peekTerminalService()?.openLink(terminalId, ...args),
-        },
-        source
-      )
-    ) {
-      return;
-    }
-    if (actionId === "copy" || actionId === "copy-clean" || actionId === "paste") {
-      const id =
-        actionId === "copy"
-          ? "terminal.copy"
-          : actionId === "copy-clean"
-            ? "terminal.copyClean"
-            : "terminal.paste";
-      void actionService.dispatch(id, { terminalId }, { source });
-    }
-  };
-
-  return (
-    <>
-      <TerminalSelectionMenuItems
-        hasSelection={openedOn.selection !== ""}
-        pasteLocked={pasteLocked}
-        hoveredUrl={openedOn.hoveredUrl}
-        hoveredUrlPluginName={openedOn.hoveredUrlPluginName}
-        hoveredFilePath={openedOn.hoveredFilePath}
-        hoveredFileKind={openedOn.hoveredFileKind}
-        hoveredFileScope={hoveredFileScope}
-        selectionFilePath={selectionFilePath}
-        copyCleanKeybinding="terminal.copyClean"
-        onOpenInFileBrowser={(scope, path, kind) =>
-          openTerminalPathInFileBrowser(scope, path, kind, source)
-        }
-        onAction={onAction}
-        separatorAfter={!ended || canClearConversation}
-      />
-      {!ended && (
-        <>
-          <ContextMenuItem
-            onSelect={() =>
-              void actionService.dispatch("terminal.redraw", { terminalId }, { source })
-            }
-          >
-            <RefreshCw className={ICON_CLASS} aria-hidden="true" />
-            Redraw
-          </ContextMenuItem>
-          <ContextMenuItem
-            // With an agent running the action asks first, and its confirm
-            // records the terminal as where focus goes back.
-            onSelect={() =>
-              defer(
-                () => void actionService.dispatch("terminal.resetModes", { terminalId }, { source })
-              )
-            }
-          >
-            <RotateCcw className={ICON_CLASS} aria-hidden="true" />
-            Reset terminal modes
-          </ContextMenuItem>
-          <ContextMenuSeparator />
-        </>
-      )}
-      {canClearConversation && (
-        <ContextMenuItem
-          destructive
-          onSelect={() => defer(() => onClearConversation(slot, terminalId))}
-        >
-          <Eraser className={ICON_CLASS} aria-hidden="true" />
-          Clear conversation
-        </ContextMenuItem>
-      )}
-      {/* Only a running session's terminal is one MCP can address (#18308). */}
-      {!ended && (
-        <>
-          {canClearConversation && <ContextMenuSeparator />}
-          <ContextMenuItem
-            onSelect={() => copyTerminalId(terminalId)}
-            data-testid="assistant-terminal-copy-id"
-          >
-            <Copy className={ICON_CLASS} aria-hidden="true" />
-            Copy terminal ID
-            <ContextMenuMeta className="font-mono">…{terminalIdTail(terminalId)}</ContextMenuMeta>
-          </ContextMenuItem>
-        </>
-      )}
-    </>
   );
 }

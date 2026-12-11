@@ -61,14 +61,22 @@ function ui(props: Props = {}) {
 }
 
 const body = () => screen.getByTestId("assistant-body");
-/** Each row's name without the shortcut drawn beside it. */
+/** Each row's own words, without the shortcut or the id drawn beside them. */
 const rows = (menu: HTMLElement) =>
   Array.from(menu.querySelectorAll('[role="menuitem"], [role="separator"]')).map((el) =>
-    el.getAttribute("role") === "separator" ? "—" : el.textContent!.replace(/(Ctrl|⌘).*$/, "")
+    el.getAttribute("role") === "separator"
+      ? "—"
+      : Array.from(el.childNodes)
+          .filter((node) => node.nodeType === Node.TEXT_NODE)
+          .map((node) => node.textContent)
+          .join("")
   );
+/** Opens the menu and waits for its rows, which load on first open. */
 const openMenu = async () => {
   fireEvent.contextMenu(body());
-  return screen.findByTestId("assistant-terminal-menu");
+  const menu = await screen.findByTestId("assistant-terminal-menu");
+  await within(menu).findAllByRole("menuitem");
+  return menu;
 };
 
 beforeEach(() => {
@@ -97,7 +105,7 @@ describe("AssistantTerminalContextMenu (#18451)", () => {
       "—",
       "Clear conversation",
       "—",
-      "Copy terminal ID…123456",
+      "Copy terminal ID",
     ]);
     for (const gridOnly of [
       /Fleet/,

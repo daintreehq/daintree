@@ -6,6 +6,7 @@ import {
   ContextMenuTrigger,
 } from "@/components/ui/context-menu";
 import { useMenuActionSource } from "@/components/ui/menu-source";
+import { useEscapeStack } from "@/hooks/useEscapeStack";
 import { TerminalSelectionMenuItems } from "@/components/Terminal/contextMenu/TerminalMenuItems";
 import {
   runTerminalOutputMenuAction,
@@ -66,26 +67,31 @@ export function CanopyTerminalMenu({
   children: ReactNode;
 }) {
   const [state, setState] = useState<CanopyTerminalMenuState | null>(null);
+  // Held here so Escape closes the menu, not the panel around it: a panel's own
+  // Escape is taken at window capture, before Radix would see the key.
+  const [open, setOpen] = useState(false);
+  useEscapeStack(open, () => setOpen(false));
   // What an item opens waits for the menu to close and the terminal to have
   // the keyboard again: a dialog opened sooner records the vanishing item as
   // where to hand focus back, and the menu's own restore takes it from the dialog.
   const pendingRef = useRef<(() => void) | null>(null);
   return (
-    <ContextMenu>
+    <ContextMenu open={open} onOpenChange={setOpen}>
       <ContextMenuTrigger asChild onContextMenu={() => setState(handle.current?.read() ?? null)}>
         {children}
       </ContextMenuTrigger>
       <ContextMenuContent
         data-canopy-terminal-menu=""
         // After the menu's own restore, so it settles what that left.
-        onCloseAutoFocus={() =>
+        onCloseAutoFocus={() => {
+          // Taken now, so a reopening can't inherit it.
+          const run = pendingRef.current;
+          pendingRef.current = null;
           setTimeout(() => {
             handle.current?.refocus();
-            const run = pendingRef.current;
-            pendingRef.current = null;
             run?.();
-          }, 0)
-        }
+          }, 0);
+        }}
       >
         <CanopyTerminalMenuItems
           state={state}

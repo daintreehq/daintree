@@ -1370,10 +1370,15 @@ describe("GlobalAssistantPane (#14454)", () => {
       fireEvent.contextMenu(screen.getByTestId("global-terminal"));
       return screen.findByRole("menu");
     };
-    /** Each row's name without the shortcut drawn beside it. */
+    /** Each row's own words, without the shortcut or the id drawn beside them. */
     const rows = (menu: HTMLElement) =>
       Array.from(menu.querySelectorAll('[role="menuitem"], [role="separator"]')).map((el) =>
-        el.getAttribute("role") === "separator" ? "—" : el.textContent!.replace(/(Ctrl|⌘).*$/, "")
+        el.getAttribute("role") === "separator"
+          ? "—"
+          : Array.from(el.childNodes)
+              .filter((node) => node.nodeType === Node.TEXT_NODE)
+              .map((node) => node.textContent)
+              .join("")
       );
 
     beforeEach(() => {
@@ -1395,7 +1400,7 @@ describe("GlobalAssistantPane (#14454)", () => {
         "—",
         "Clear conversation",
         "—",
-        "Copy terminal ID…g1",
+        "Copy terminal ID",
       ]);
       // No grid-only rows, and no reset this window can't do on the run.
       expect(within(menu).queryByText("Reset terminal modes")).toBeNull();
@@ -1517,7 +1522,7 @@ describe("GlobalAssistantPane (#14454)", () => {
         "Clear conversation",
         "—",
         "Resume an earlier conversation…",
-        "Copy terminal ID…g1",
+        "Copy terminal ID",
         "Open docs",
         "—",
         "Hand this run on…",

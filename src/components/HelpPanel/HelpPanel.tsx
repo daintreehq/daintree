@@ -1549,7 +1549,11 @@ export function HelpPanel({
                 terminalId={terminalId}
                 slot={activeSlot}
                 cwd={terminalPty?.cwd ?? ""}
-                live={terminalPty !== undefined && (terminalPty.spawnStatus ?? "ready") === "ready"}
+                live={
+                  isVisible &&
+                  terminalPty !== undefined &&
+                  (terminalPty.spawnStatus ?? "ready") === "ready"
+                }
                 ended={terminalScreenEnded(terminal)}
                 pasteLocked={terminalPty?.isInputLocked === true}
                 canClearConversation={Boolean(agentId)}
