@@ -141,25 +141,34 @@ const WRITE_BARRIER = new Uint8Array(0);
  * the image addon takes DECSTR and RIS as a reason to drop every image,
  * history's included. SGR, the scroll margins, insert and origin modes,
  * autowrap, the cursor, cursor-key and keypad modes, reverse wrap, bracketed
- * paste, focus reports, the charsets, the kitty keyboard flags, an open
- * hyperlink and the mouse modes. The snapshot that follows turns back on what
- * the host has on.
+ * paste, focus reports, the charsets, the kitty keyboard flags and an open
+ * hyperlink. The snapshot that follows turns back on what the host has on.
  */
 const SCREEN_RESET_KEEPING_HISTORY =
   "\x1b[0m\x1b[r\x1b[4l\x1b[?6l\x1b[?7h\x1b[?25h\x1b[?1l\x1b>\x1b[?45l\x1b[?2004l\x1b[?1004l" +
-  "\x1b(B\x1b)B\x1b*B\x1b+B\x0f\x1b[=0;1u\x1b]8;;\x1b\\" +
+  "\x1b(B\x1b)B\x1b*B\x1b+B\x0f\x1b[=0;1u\x1b]8;;\x1b\\";
+
+// Only when the host reports no mouse mode: an agent's parser handler can
+// refuse the snapshot's attempt to turn one back on.
+const MOUSE_RESET =
   "\x1b[?9l\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1005l\x1b[?1006l\x1b[?1015l\x1b[?1016l";
+const SETS_MOUSE_MODE = /\x1b\[\?(?:9|100[0-6]|1015|1016)h/;
 
 /**
  * Leaves the pane's history and clears its active screen for a repaint
  * (#18452). Row by row: ED 2 disposes the marker an image keeps on its last
  * row, and with it the whole bitmap, the rows in history included; EL leaves
  * markers alone. Neither scrolls, since Daintree never sets
- * `scrollOnEraseInDisplay`.
+ * `scrollOnEraseInDisplay`. The main screen's top row is erased with ECH,
+ * which keeps its wrap flag: a line wrapping up into history stays one line
+ * when it next reflows, and the screen-only snapshot can't say it was.
  */
-function screenClearKeepingHistory(terminal: ManagedTerminal["terminal"]): string {
-  let clear = SCREEN_RESET_KEEPING_HISTORY;
-  for (let row = 1; row <= terminal.rows; row++) clear += `\x1b[${row};1H\x1b[2K`;
+function screenClearKeepingHistory(terminal: ManagedTerminal["terminal"], data: string): string {
+  let clear = SCREEN_RESET_KEEPING_HISTORY + (SETS_MOUSE_MODE.test(data) ? "" : MOUSE_RESET);
+  const keepsTopWrap = terminal.buffer.active.type === "normal";
+  for (let row = 1; row <= terminal.rows; row++) {
+    clear += `\x1b[${row};1H` + (row === 1 && keepsTopWrap ? `\x1b[${terminal.cols}X` : "\x1b[2K");
+  }
   return clear + "\x1b[H";
 }
 
@@ -522,7 +531,7 @@ export class TerminalRestoreController {
       if (!keepHistory) this.alignToCaptureGeometry(managed, captureGeometry);
       const payload =
         PARSER_GROUND +
-        (keepHistory ? screenClearKeepingHistory(managed.terminal) : "") +
+        (keepHistory ? screenClearKeepingHistory(managed.terminal, serializedState) : "") +
         leadingInputModes(serializedState) +
         (keepHistory ? screenToPaint(managed.terminal, serializedState) : serializedState) +
         this.restoreTail(continuation);

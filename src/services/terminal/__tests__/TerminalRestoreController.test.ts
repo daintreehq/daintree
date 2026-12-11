@@ -2980,6 +2980,37 @@ describe("TerminalRestoreController replay fidelity (real xterm)", () => {
       expect(exits).not.toHaveBeenCalled();
     });
 
+    it("keeps a line wrapping from history into the screen one line", async () => {
+      // One logical line from history into the screen's top row.
+      const chunks = [HISTORY, "w".repeat(80 * 30 + 5)];
+      const { terminal, pane } = await garbledPane(chunks, "\x1b[3;1HGARBLED");
+      const topRow = terminal.buffer.normal.baseY;
+      expect(terminal.buffer.normal.getLine(topRow)?.isWrapped).toBe(true);
+
+      getSerializedState.mockResolvedValueOnce(await hostScreen(chunks));
+      await expect(pane.restorer.repaintScreenKeepingHistory("t1")).resolves.toBe("painted");
+      await settle(terminal);
+
+      expect(terminal.buffer.normal.getLine(topRow)?.isWrapped).toBe(true);
+      expect(shown(terminal)).toEqual(await uninterruptedShown(chunks));
+    });
+
+    it("leaves mouse reporting on when the host has it on and the pane would refuse it again", async () => {
+      const chunks = [HISTORY, "\x1b[?1049h\x1b[?1000h\x1b[H\x1b[2Jframe"];
+      const { terminal, pane } = await garbledPane(chunks, "\x1b[3;1HGARBLED");
+      // As an agent's parser handler that refuses mouse modes once it knows the agent.
+      terminal.parser.registerCsiHandler({ prefix: "?", final: "h" }, (params) =>
+        params.some((param) => param === 1000)
+      );
+      expect(terminal.modes.mouseTrackingMode).toBe("vt200");
+
+      getSerializedState.mockResolvedValueOnce(await hostScreen(chunks));
+      await expect(pane.restorer.repaintScreenKeepingHistory("t1")).resolves.toBe("painted");
+      await settle(terminal);
+
+      expect(terminal.modes.mouseTrackingMode).toBe("vt200");
+    });
+
     it("keeps the markers on the rows it clears", async () => {
       const chunks = [HISTORY, "prompt$ "];
       const { terminal, pane } = await garbledPane(chunks, "\x1b[2;1HGARBLED");
