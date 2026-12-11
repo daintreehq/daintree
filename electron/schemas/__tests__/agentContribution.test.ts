@@ -1164,9 +1164,14 @@ describe("executableNames (#16469)", () => {
 describe("an agent contribution's env (#18449)", () => {
   const parse = (env: unknown) => AgentContributionSchema.safeParse({ ...VALID_AGENT, env });
 
-  it("accepts literal values and ${settings:…} templates", () => {
-    const result = parse({ ACME_API_TOKEN: "${settings:apiToken}", ACME_MODE: "fast", _X: "" });
-    expect(result.success).toBe(true);
+  it("keeps literal values and ${settings:…} templates as declared", () => {
+    const env = { ACME_API_TOKEN: "${settings:apiToken}", ACME_MODE: "fast", _X: "" };
+    expect(parse(env).data?.env).toEqual(env);
+  });
+
+  it("bounds a name's length", () => {
+    expect(parse({ [`A${"B".repeat(127)}`]: "x" }).success).toBe(true);
+    expect(parse({ [`A${"B".repeat(128)}`]: "x" }).success).toBe(false);
   });
 
   it.each([
@@ -1180,6 +1185,15 @@ describe("an agent contribution's env (#18449)", () => {
     "DYLD_INSERT_LIBRARIES",
     "DAINTREE_MCP_TOKEN",
     "daintree_pane_id",
+    "NODE_PATH",
+    "ZDOTDIR",
+    "BASH_ENV",
+    "ENV",
+    "CLAUDE_CONFIG_DIR",
+    "codex_home",
+    "GEMINI_CLI_SYSTEM_SETTINGS_PATH",
+    "GEMINI_CLI_SYSTEM_DEFAULTS_PATH",
+    "OPENCODE_CONFIG_CONTENT",
     "VIBE_MCP_SERVERS",
     ...Object.values(LAUNCH_MCP_ENV_VARS),
   ])("refuses the reserved name %s", (name) => {

@@ -344,6 +344,8 @@ import {
 // Longest a Windows command launch waits for the default shell's PATH search,
 // matching the pty host's wait before it reports ready.
 const WINDOWS_SHELL_WAIT_MS = 2_000;
+/** Bounds one resolved plugin-agent env value, well under Linux's 128 KiB per string. */
+const MAX_PLUGIN_ENV_VALUE_LENGTH = 32 * 1024;
 
 function toPanePluginServers(plugins: readonly LaunchPlugin[]): PanePluginServer[] {
   return plugins.map(({ plugin, serverKey, scope }) => ({
@@ -930,6 +932,16 @@ export function registerTerminalLifecycleHandlers(deps: HandlerDependencies): ()
             [name, await substituteSettingsTemplates(value, resolveSetting)] as const
         )
       );
+      // The manifest bounds its own text, not what a setting expands to. A
+      // value past this would stop the shell from starting (Linux refuses one
+      // environment string over 128 KiB), and a NUL would cut it short.
+      for (const [name, value] of entries) {
+        if (value.length > MAX_PLUGIN_ENV_VALUE_LENGTH || value.includes("\0")) {
+          throw new Error(
+            `Plugin "${pluginId}" sets ${name} for this agent to a value that is too long or holds a NUL character; check the settings it names.`
+          );
+        }
+      }
       pluginLaunchEnv = Object.fromEntries(entries);
     }
 
@@ -1538,6 +1550,18 @@ export function registerTerminalLifecycleHandlers(deps: HandlerDependencies): ()
         if (refused === "driven-elsewhere") {
           throw new Error("another window took control of this project before it started");
         }
+      }
+      // The plugin whose env was resolved above must still own the agent: one
+      // disabled or reloaded since must not have its credential reach a new
+      // process. Thrown inside the try, so the catch releases what was bound.
+      if (
+        pluginAgentEnv &&
+        launchAgentId &&
+        getPluginAgentLaunchEnv(launchAgentId)?.env !== pluginAgentEnv.env
+      ) {
+        throw new Error(
+          `Plugin "${pluginAgentEnv.pluginId}" changed while this agent was starting; launch it again.`
+        );
       }
       // Inside the try: a failed resolution throws here, and the catch below is
       // what releases the pane config and help binding made above.

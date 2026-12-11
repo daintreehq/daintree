@@ -376,9 +376,10 @@ export function validateProcessTools(manifest: ParsedPluginManifest, ctx: z.Refi
 // matches any `${settings:...}` shape (broad inner pattern), then classifies:
 // a key outside the `${SAFE_ID_PATTERN}` grammar is malformed (the
 // supervisor's stricter regex would skip it, passing the literal token to
-// exec); a well-formed key naming no setting is unknown. The agent spawn path
-// leaves an escaped `\${settings:…}` as literal text, so the agent scan
-// skips one too; the MCP supervisor has no escape.
+// exec); a well-formed key naming no setting is unknown. The agent scan
+// matches what the agent spawn path substitutes, which leaves an escaped
+// `\${settings:…}` and an empty `${settings:}` as literal text; a resume's
+// args reach that same substitution. The MCP supervisor has no escape.
 export function validateSettingsTokens(
   manifest: ParsedPluginManifest,
   ctx: z.RefinementCtx,
@@ -387,7 +388,7 @@ export function validateSettingsTokens(
   const { settingIds } = context;
   const tokenRe = {
     mcpServers: /\$\{settings:([^}]*)\}/g,
-    agents: /(?<!\\)\$\{settings:([^}]*)\}/g,
+    agents: /(?<!\\)\$\{settings:([^}]+)\}/g,
   };
   const reportUnknownSettingsTokens = (
     text: string,
@@ -429,5 +430,25 @@ export function validateSettingsTokens(
     }
   };
   manifest.contributes.mcpServers.forEach((server, index) => scan("mcpServers", index, server));
-  manifest.contributes.agents.forEach((agent, index) => scan("agents", index, agent));
+  manifest.contributes.agents.forEach((agent, index) => {
+    scan("agents", index, agent);
+    const resume = agent.resume;
+    if (!resume) return;
+    const resumeArgs: [string, readonly string[] | undefined][] = [
+      ["args", resume.args],
+      ["resumeLatestArgs", resume.kind === "session-id" ? resume.resumeLatestArgs : undefined],
+    ];
+    for (const [field, args] of resumeArgs) {
+      args?.forEach((arg, argIndex) =>
+        reportUnknownSettingsTokens(arg, "agents", [
+          "contributes",
+          "agents",
+          index,
+          "resume",
+          field,
+          argIndex,
+        ])
+      );
+    }
+  });
 }

@@ -392,6 +392,7 @@ vi.mock("../../../../services/PluginService.js", () => ({
 import { ipcMain } from "electron";
 import {
   registerPluginAgents,
+  unregisterPluginAgents,
   clearPluginAgentRegistryForTests,
 } from "../../../../../shared/config/pluginAgentRegistry.js";
 import { AGENT_REGISTRY, setUserRegistry } from "../../../../../shared/config/agentRegistry.js";
@@ -4008,11 +4009,40 @@ describe("terminal spawn handler - plugin agent env (#18449)", () => {
   });
 
   it("refuses even when a higher layer sets the same variable", async () => {
-    mockResolveSettingTemplate.mockResolvedValue("");
+    mockResolveSettingTemplate.mockImplementation(async (_pluginId, settingId) =>
+      settingId === "apiToken" ? "" : "api.acme.test"
+    );
 
     await expect(spawnAgent({ ACME_API_TOKEN: "from-preset" })).rejects.toThrow(
-      /Unmatched setting template/
+      /Unmatched setting template "apiToken"/
     );
+    expect(ptyClient.spawn).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["too long", "x".repeat(32 * 1024 + 1)],
+    ["holding a NUL", "sk-\0tail"],
+  ])(
+    "refuses a resolved value %s, naming the variable and not the value",
+    async (_label, value) => {
+      mockResolveSettingTemplate.mockImplementation(async (_pluginId, settingId) =>
+        settingId === "apiToken" ? value : "api.acme.test"
+      );
+
+      const spawning = spawnAgent();
+      await expect(spawning).rejects.toThrow(/ACME_API_TOKEN/);
+      await expect(spawning).rejects.not.toThrow(value.slice(0, 8));
+      expect(ptyClient.spawn).not.toHaveBeenCalled();
+    }
+  );
+
+  it("refuses the launch when the plugin unloads while its env resolves", async () => {
+    mockResolveSettingTemplate.mockImplementation(async () => {
+      unregisterPluginAgents("acme.plugin");
+      return SECRET;
+    });
+
+    await expect(spawnAgent()).rejects.toThrow(/changed while this agent was starting/);
     expect(ptyClient.spawn).not.toHaveBeenCalled();
   });
 

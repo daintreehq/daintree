@@ -526,6 +526,9 @@ describe("acquirePtyProcess pool handling", () => {
       expect(acquireByKey).not.toHaveBeenCalled();
       expect(warmForKey).not.toHaveBeenCalled();
       expect(spawnMock).toHaveBeenCalledTimes(1);
+      expect(spawnMock.mock.calls[0]?.[2]).toMatchObject({
+        env: { ACME_SETTING: "resolved-secret" },
+      });
     });
 
     it("keeps pooling when only the built (inherited) env holds secrets", () => {

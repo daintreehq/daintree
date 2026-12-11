@@ -679,12 +679,14 @@ const AgentPromptFormSchema = z
 
 /**
  * Variables a plugin agent's `env` can't name (#18449), compared ignoring case
- * since Windows does. The loader and search paths would change which program
- * runs rather than configure it; `DAINTREE_*` is the pane's own identity and
- * its MCP bearer; the launchMcp variables are written by Daintree for the
- * launch and merged with what the inherited env holds, so a manifest value
- * there would be clobbered or merged out of sight; and the home folders are
- * read back from the launch env to say which store a pane uses.
+ * since Windows does. The search, loader and shell-startup variables would
+ * change what runs rather than configure it (the zsh/bash launch wrapper reads
+ * its startup files from `ZDOTDIR`, `BASH_ENV` and `ENV`); `NODE_PATH` is
+ * rebuilt for a Windows npm shim from the env the manifest layer isn't in;
+ * `DAINTREE_*` is the pane's own identity and its MCP bearer; the launchMcp
+ * variables are written for the launch and merged with what is inherited; and
+ * the home and config folders are read back off the PTY's env to say which
+ * store a pane uses, where a templated path would be recorded.
  */
 const RESERVED_AGENT_ENV_NAMES: ReadonlySet<string> = new Set([
   "PATH",
@@ -692,6 +694,13 @@ const RESERVED_AGENT_ENV_NAMES: ReadonlySet<string> = new Set([
   "HOME",
   "USERPROFILE",
   "NODE_OPTIONS",
+  "NODE_PATH",
+  "ZDOTDIR",
+  "BASH_ENV",
+  "ENV",
+  "CLAUDE_CONFIG_DIR",
+  "CODEX_HOME",
+  "GEMINI_CLI_SYSTEM_SETTINGS_PATH",
   "VIBE_MCP_SERVERS",
   ...Object.values(LAUNCH_MCP_ENV_VARS),
 ]);
@@ -724,7 +733,7 @@ const AgentEnvSchema = z
       })
       .refine((name) => !isReservedAgentEnvName(name), {
         message:
-          "An env name can't be PATH, PATHEXT, HOME, USERPROFILE, NODE_OPTIONS, a loader variable (LD_*, DYLD_*), DAINTREE_*, or a variable Daintree's MCP wiring writes",
+          "An env name can't be one Daintree reserves: PATH, PATHEXT, HOME, USERPROFILE, NODE_OPTIONS, NODE_PATH, ZDOTDIR, BASH_ENV, ENV, CLAUDE_CONFIG_DIR, CODEX_HOME, LD_*, DYLD_*, DAINTREE_*, or a variable Daintree's MCP wiring uses",
       }),
     z
       .string()

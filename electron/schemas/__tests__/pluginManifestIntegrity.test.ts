@@ -466,33 +466,42 @@ describe("MCP server ${settings:*} token references (#10620)", () => {
 });
 
 describe("plugin agent ${settings:*} token references (#18449)", () => {
+  const parseAgents = (agents: unknown[], settings: string[] = []) =>
+    schema.safeParse({
+      name: "acme.my-plugin",
+      version: "1.0.0",
+      capabilities: ["agent:register"],
+      contributes: { agents, settings: settings.map(setting) },
+    });
   const tokenIssues = (result: ReturnType<typeof schema.safeParse>) =>
     result.error?.issues
-      .filter((issue) => {
-        const code = (issue as { params?: { errorCode?: string } }).params?.errorCode;
-        return code === "settings_token_unknown" || code === "settings_token_malformed";
-      })
-      .map((issue) => issue.path) ?? [];
+      .map((issue) => ({
+        code: (issue as { params?: { errorCode?: string } }).params?.errorCode,
+        path: issue.path,
+      }))
+      .filter(
+        ({ code }) => code === "settings_token_unknown" || code === "settings_token_malformed"
+      ) ?? [];
 
-  it("accepts tokens that name declared settings across command, args and env", () => {
-    const result = manifestWith({
-      settings: [setting("apiToken"), setting("binary"), setting("region")],
-      agents: [
+  it("accepts tokens that name declared settings across command, args, env and resume", () => {
+    const result = parseAgents(
+      [
         {
           ...agent("acme"),
           command: "./bin/${settings:binary}",
           args: ["--region", "${settings:region}"],
           env: { ACME_API_TOKEN: "${settings:apiToken}", ACME_MODE: "fast" },
+          resume: { kind: "project-scoped", args: ["--continue", "--profile=${settings:region}"] },
         },
       ],
-    });
-    expect(tokenIssues(result)).toEqual([]);
+      ["apiToken", "binary", "region"]
+    );
+    expect(result.success).toBe(true);
   });
 
   it("rejects an undeclared token at the command, the arg index and the env name", () => {
-    const result = manifestWith({
-      settings: [setting("known")],
-      agents: [
+    const result = parseAgents(
+      [
         agent("first"),
         {
           ...agent("acme"),
@@ -501,32 +510,56 @@ describe("plugin agent ${settings:*} token references (#18449)", () => {
           env: { ACME_API_TOKEN: "${settings:apiToken}" },
         },
       ],
-    });
+      ["known"]
+    );
     expect(tokenIssues(result)).toEqual([
-      ["contributes", "agents", 1, "command"],
-      ["contributes", "agents", 1, "args", 2],
-      ["contributes", "agents", 1, "env", "ACME_API_TOKEN"],
+      { code: "settings_token_unknown", path: ["contributes", "agents", 1, "command"] },
+      { code: "settings_token_unknown", path: ["contributes", "agents", 1, "args", 2] },
+      {
+        code: "settings_token_unknown",
+        path: ["contributes", "agents", 1, "env", "ACME_API_TOKEN"],
+      },
     ]);
   });
 
-  it("flags a token whose id breaks the safe-id grammar as malformed", () => {
-    const result = manifestWith({
-      agents: [{ ...agent("acme"), env: { ACME: "${settings:foo/bar}" } }],
-    });
-    expect(issueWithCode(result, "settings_token_malformed")?.path).toEqual([
-      "contributes",
-      "agents",
-      0,
-      "env",
-      "ACME",
+  it("rejects an undeclared token in a resume's args and resumeLatestArgs", () => {
+    const result = parseAgents([
+      {
+        ...agent("acme"),
+        resume: {
+          kind: "session-id",
+          args: ["--resume", "{sessionId}", "--profile=${settings:typo}"],
+          resumeLatestArgs: ["--continue", "${settings:other}"],
+        },
+      },
+    ]);
+    expect(tokenIssues(result)).toEqual([
+      {
+        code: "settings_token_unknown",
+        path: ["contributes", "agents", 0, "resume", "args", 2],
+      },
+      {
+        code: "settings_token_unknown",
+        path: ["contributes", "agents", 0, "resume", "resumeLatestArgs", 1],
+      },
     ]);
   });
 
-  it("leaves an escaped token alone, as the spawn path does", () => {
-    const result = manifestWith({
-      agents: [{ ...agent("acme"), args: ["--literal=\\${settings:notASetting}"] }],
-    });
-    expect(tokenIssues(result)).toEqual([]);
+  it("flags only a malformed issue for a token whose id breaks the safe-id grammar", () => {
+    const result = parseAgents([{ ...agent("acme"), env: { ACME: "${settings:foo/bar}" } }]);
+    expect(tokenIssues(result)).toEqual([
+      { code: "settings_token_malformed", path: ["contributes", "agents", 0, "env", "ACME"] },
+    ]);
+  });
+
+  it("loads an escaped token and an empty one, which the spawn path leaves literal", () => {
+    const result = parseAgents([
+      {
+        ...agent("acme"),
+        args: ["--literal=\\${settings:notASetting}", "${settings:}"],
+      },
+    ]);
+    expect(result.success).toBe(true);
   });
 });
 
