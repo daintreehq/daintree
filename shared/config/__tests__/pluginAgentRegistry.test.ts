@@ -7,6 +7,7 @@ import {
   clearPluginAgentRegistryForTests,
   subscribeToPluginAgentRegistry,
   getPluginAgentRegistrySnapshot,
+  getPluginAgentLaunchEnv,
 } from "../pluginAgentRegistry.js";
 import {
   getAgentPromptForm,
@@ -651,5 +652,66 @@ describe("pluginAgentRegistry subscription (issue #9879)", () => {
     expect(healthy).toHaveBeenCalledTimes(1);
     expect(errorSpy).toHaveBeenCalled();
     errorSpy.mockRestore();
+  });
+});
+
+describe("a plugin agent's launch env (#18449)", () => {
+  const env = { ACME_API_TOKEN: "${settings:apiToken}" };
+
+  beforeEach(() => clearPluginAgentRegistryForTests());
+  afterEach(() => clearPluginAgentRegistryForTests());
+
+  it("is kept for main with its declaring plugin, and never on the broadcast config", () => {
+    registerPluginAgents("acme.plugin", [{ ...ACME_AGENT, env }]);
+    expect(getPluginAgentLaunchEnv("acme-agent")).toEqual({ pluginId: "acme.plugin", env });
+    expect(JSON.stringify(getPluginAgentRegistry())).not.toContain("ACME_API_TOKEN");
+  });
+
+  it("is absent for an agent that declares none, or no env at all", () => {
+    registerPluginAgents("acme.plugin", [ACME_AGENT, { ...ACME_AGENT, id: "empty", env: {} }]);
+    expect(getPluginAgentLaunchEnv("acme-agent")).toBeUndefined();
+    expect(getPluginAgentLaunchEnv("empty")).toBeUndefined();
+    expect(getPluginAgentLaunchEnv("claude")).toBeUndefined();
+  });
+
+  it("never hands one agent's env to another agent of the same plugin", () => {
+    registerPluginAgents("acme.plugin", [
+      { ...ACME_AGENT, env },
+      { ...ACME_AGENT, id: "other" },
+    ]);
+    expect(getPluginAgentLaunchEnv("other")).toBeUndefined();
+  });
+
+  it("gives an id two plugins declared neither env, even after one unloads", () => {
+    registerPluginAgents("first.plugin", [{ ...ACME_AGENT, env }]);
+    registerPluginAgents("second.plugin", [{ ...ACME_AGENT, env }]);
+    expect(getPluginAgentLaunchEnv("acme-agent")).toBeUndefined();
+
+    unregisterPluginAgents("first.plugin");
+    expect(getPluginAgentLaunchEnv("acme-agent")).toBeUndefined();
+  });
+
+  it("gives an id another plugin claims after the first unloads neither env", () => {
+    registerPluginAgents("first.plugin", [{ ...ACME_AGENT, env }]);
+    unregisterPluginAgents("first.plugin");
+    registerPluginAgents("second.plugin", [{ ...ACME_AGENT, env }]);
+    expect(getPluginAgentLaunchEnv("acme-agent")).toBeUndefined();
+  });
+
+  it("keeps the env across the same plugin's unload and reload", () => {
+    registerPluginAgents("acme.plugin", [{ ...ACME_AGENT, env }]);
+    unregisterPluginAgents("acme.plugin");
+    registerPluginAgents("acme.plugin", [{ ...ACME_AGENT, env }]);
+    expect(getPluginAgentLaunchEnv("acme-agent")).toEqual({ pluginId: "acme.plugin", env });
+  });
+
+  it("goes with an unload, and a reload replaces it", () => {
+    registerPluginAgents("acme.plugin", [{ ...ACME_AGENT, env }]);
+    registerPluginAgents("acme.plugin", [ACME_AGENT]);
+    expect(getPluginAgentLaunchEnv("acme-agent")).toBeUndefined();
+
+    registerPluginAgents("acme.plugin", [{ ...ACME_AGENT, env }]);
+    unregisterPluginAgents("acme.plugin");
+    expect(getPluginAgentLaunchEnv("acme-agent")).toBeUndefined();
   });
 });

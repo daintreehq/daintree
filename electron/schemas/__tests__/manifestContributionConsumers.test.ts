@@ -2271,6 +2271,15 @@ const MANIFEST_CONTRIBUTION_FIELD_CONSUMERS = {
       ],
       note: "Resolved in main (a bare command claims its own name when the list is omitted), stripped of any name two plugin agents claim, then keyed into the pty-host detector's name → agent map, which promotes a plain terminal running that executable (#16469).",
     },
+    env: {
+      mode: "derived-input",
+      consumers: [
+        { file: AGENT_REGISTRY, symbol: "getPluginAgentLaunchEnv" },
+        { file: "electron/ipc/handlers/terminal/lifecycle.ts", symbol: "pluginLaunchEnv" },
+        { file: "electron/services/pty/terminalSpawn.ts", symbol: "buildTerminalEnv" },
+      ],
+      note: "Kept main-only off the broadcast agent config; its `${settings:…}` templates resolve at spawn and the result lands in the PTY env under every intentional layer, never in argv or a launch carrier (#18449).",
+    },
   },
   processTools: {
     command: {

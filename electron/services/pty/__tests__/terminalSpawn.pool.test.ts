@@ -509,6 +509,28 @@ describe("acquirePtyProcess pool handling", () => {
       expect(spawnMock).toHaveBeenCalledTimes(1);
     });
 
+    it("never pools or warms a launch carrying a plugin agent's env, however it's named (#18449)", () => {
+      const { pool, acquireByKey, warmForKey } = createHittingPool();
+      spawnMock.mockReturnValue(createFakeSpawnedPty());
+
+      acquirePtyProcess(
+        "plugin-env",
+        { ...baseOptions, pluginLaunchEnv: { ACME_SETTING: "resolved-secret" } },
+        { ACME_SETTING: "resolved-secret" },
+        "/bin/bash",
+        [],
+        pool,
+        () => {}
+      );
+
+      expect(acquireByKey).not.toHaveBeenCalled();
+      expect(warmForKey).not.toHaveBeenCalled();
+      expect(spawnMock).toHaveBeenCalledTimes(1);
+      expect(spawnMock.mock.calls[0]?.[2]).toMatchObject({
+        env: { ACME_SETTING: "resolved-secret" },
+      });
+    });
+
     it("keeps pooling when only the built (inherited) env holds secrets", () => {
       const { pool, acquireByKey } = createHittingPool();
 

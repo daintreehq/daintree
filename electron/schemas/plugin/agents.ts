@@ -9,7 +9,7 @@ import {
   AGENT_MCP_SERVER_TOOL_NAME_PATTERN,
   AGENT_MCP_TOOL_NAME_PATTERN,
 } from "../../../shared/types/plugin.js";
-import { LAUNCH_MCP_FORMATS } from "../../../shared/config/launchMcp.js";
+import { LAUNCH_MCP_ENV_VARS, LAUNCH_MCP_FORMATS } from "../../../shared/config/launchMcp.js";
 import {
   BINARY_EXEC_SUBCOMMANDS,
   isLauncherCommandName,
@@ -67,7 +67,9 @@ export const AgentMcpServerSourceToolSchema = z
     group: z.string().min(1).max(64).regex(SAFE_ID_PATTERN).optional(),
     description: z
       .string()
-      .refine((value) => value.trim().length > 0, { message: "description must not be blank" })
+      .refine((value) => value.trim().length > 0, {
+        message: "description must not be blank",
+      })
       .refine((value) => utf8Length(value) <= AGENT_MCP_MAX_DESCRIPTION_BYTES, {
         message: `description must be at most ${AGENT_MCP_MAX_DESCRIPTION_BYTES} UTF-8 bytes`,
       })
@@ -463,7 +465,9 @@ const PluginAgentAssignSessionIdArgsSchema = PluginAgentArgArraySchema.min(1)
  * no template a launch would expand.
  */
 const PluginAgentBypassArgSchema = PluginAgentArgSchema.min(1)
-  .refine((arg) => !/\s/.test(arg), { message: "A permission-bypass arg can't contain whitespace" })
+  .refine((arg) => !/\s/.test(arg), {
+    message: "A permission-bypass arg can't contain whitespace",
+  })
   .refine((arg) => !arg.includes(SESSION_ID_TOKEN) && !arg.includes("${"), {
     message: `A permission-bypass arg can't carry ${SESSION_ID_TOKEN} or a \${settings:…} template`,
   });
@@ -673,6 +677,82 @@ const AgentPromptFormSchema = z
   })
   .strict();
 
+/**
+ * Variables a plugin agent's `env` can't name (#18449), compared ignoring case
+ * since Windows does. The search, loader and shell-startup variables would
+ * change what runs rather than configure it (the zsh/bash launch wrapper reads
+ * its startup files from `ZDOTDIR`, `BASH_ENV` and `ENV`); `NODE_PATH` is
+ * rebuilt for a Windows npm shim from the env the manifest layer isn't in;
+ * `DAINTREE_*` is the pane's own identity and its MCP bearer; the launchMcp
+ * variables are written for the launch and merged with what is inherited; and
+ * the home and config folders are read back off the PTY's env to say which
+ * store a pane uses, where a templated path would be recorded.
+ */
+const RESERVED_AGENT_ENV_NAMES: ReadonlySet<string> = new Set([
+  "PATH",
+  "PATHEXT",
+  "HOME",
+  "USERPROFILE",
+  "NODE_OPTIONS",
+  "NODE_PATH",
+  "ZDOTDIR",
+  "BASH_ENV",
+  "ENV",
+  "CLAUDE_CONFIG_DIR",
+  "CODEX_HOME",
+  "GEMINI_CLI_SYSTEM_SETTINGS_PATH",
+  "VIBE_MCP_SERVERS",
+  ...Object.values(LAUNCH_MCP_ENV_VARS),
+]);
+const RESERVED_AGENT_ENV_PREFIXES = ["DAINTREE_", "LD_", "DYLD_"] as const;
+
+function isReservedAgentEnvName(name: string): boolean {
+  const upper = name.toUpperCase();
+  return (
+    RESERVED_AGENT_ENV_NAMES.has(upper) ||
+    RESERVED_AGENT_ENV_PREFIXES.some((prefix) => upper.startsWith(prefix))
+  );
+}
+
+const MAX_AGENT_ENV_ENTRIES = 32;
+
+/**
+ * A plugin agent's launch environment (#18449): what reaches the CLI through
+ * its PTY rather than its command line, so a secret setting stays off `ps`.
+ * Values are literal text or `${settings:…}` templates, resolved in main at
+ * spawn. Names are POSIX identifiers, unique ignoring case, since Windows would
+ * otherwise keep one of two spellings at random.
+ */
+const AgentEnvSchema = z
+  .record(
+    z
+      .string()
+      .max(128)
+      .regex(/^[A-Za-z_][A-Za-z0-9_]*$/, {
+        message: "An env name must be letters, digits and '_', not starting with a digit",
+      })
+      .refine((name) => !isReservedAgentEnvName(name), {
+        message:
+          "An env name can't be one Daintree reserves: PATH, PATHEXT, HOME, USERPROFILE, NODE_OPTIONS, NODE_PATH, ZDOTDIR, BASH_ENV, ENV, CLAUDE_CONFIG_DIR, CODEX_HOME, LD_*, DYLD_*, DAINTREE_*, or a variable Daintree's MCP wiring uses",
+      }),
+    z
+      .string()
+      .max(4096)
+      .refine((value) => !/[\r\n\0]/.test(value), {
+        message: "An env value can't contain \\r, \\n or NUL",
+      })
+  )
+  .refine((env) => Object.keys(env).length <= MAX_AGENT_ENV_ENTRIES, {
+    message: `env can declare at most ${MAX_AGENT_ENV_ENTRIES} variables`,
+  })
+  .refine(
+    (env) => {
+      const names = Object.keys(env).map((name) => name.toUpperCase());
+      return new Set(names).size === names.length;
+    },
+    { message: "env names must be unique ignoring case" }
+  );
+
 export const AgentContributionSchema = z
   .object({
     id: z
@@ -726,5 +806,6 @@ export const AgentContributionSchema = z
         message: "executableNames must not repeat a name",
       })
       .optional(),
+    env: AgentEnvSchema.optional(),
   })
   .strict();

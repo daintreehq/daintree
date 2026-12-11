@@ -108,7 +108,11 @@ export function buildTerminalEnv(
   // (`PATH`). A plain spread keeps both, node-pty writes both into the child's
   // environment block, and the base one wins — which would silently defeat the
   // refreshed PATH main stamps onto every spawn (#11773).
-  const mergedEnv = injectDaintreeMetadata(mergeEnvVars(filteredBaseEnv, intentionalEnv), {
+  // A plugin agent's manifest env sits under every intentional layer (#18449).
+  const baseWithPluginEnv = options.pluginLaunchEnv
+    ? mergeEnvVars(filteredBaseEnv, options.pluginLaunchEnv)
+    : filteredBaseEnv;
+  const mergedEnv = injectDaintreeMetadata(mergeEnvVars(baseWithPluginEnv, intentionalEnv), {
     paneId: id,
     cwd: options.cwd,
     projectId: options.projectId,
@@ -166,6 +170,15 @@ function attachFreshSpawnDataHandoff(ptyProcess: pty.IPty): PooledPtyDataHandoff
   return dataHandoff;
 }
 
+/**
+ * A launch carrying a plugin agent's manifest env (#18449) stays off the pool:
+ * the pool keys and warms on `env` alone, so a hit would hand back a shell
+ * without it, and a warm would park an idle shell holding a resolved secret.
+ */
+function hasPluginLaunchEnv(options: PtySpawnOptions): boolean {
+  return options.pluginLaunchEnv !== undefined && Object.keys(options.pluginLaunchEnv).length > 0;
+}
+
 export function acquirePtyProcess(
   id: string,
   options: PtySpawnOptions,
@@ -195,7 +208,8 @@ export function acquirePtyProcess(
     !options.shell &&
     !options.args &&
     !isDevPreview &&
-    !carriesPoolStrippedEnv(options.env);
+    !carriesPoolStrippedEnv(options.env) &&
+    !hasPluginLaunchEnv(options);
   const envHash = computePoolEnvHash(options.env);
   let pooled = canUsePool ? ptyPool!.acquireByKey(options.cwd, envHash, id) : null;
   // Suppress unused-parameter lint for the write-error callback; kept in the

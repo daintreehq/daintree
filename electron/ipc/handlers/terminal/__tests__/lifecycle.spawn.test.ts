@@ -3924,6 +3924,250 @@ describe("terminal spawn handler - plugin agent ${settings:*} resolution (#10619
   });
 });
 
+describe("terminal spawn handler - plugin agent env (#18449)", () => {
+  let ptyClient: {
+    spawn: ReturnType<typeof vi.fn>;
+    hasTerminal: ReturnType<typeof vi.fn>;
+    write: ReturnType<typeof vi.fn>;
+  };
+  let tmpDir: string;
+  const SECRET = "sk-live-sentinel-18449";
+
+  beforeEach(async () => {
+    vi.clearAllMocks();
+    const os = await import("os");
+    tmpDir = os.tmpdir();
+    ptyClient = { spawn: vi.fn(), hasTerminal: vi.fn(() => false), write: vi.fn() };
+    mockGetCurrentProject.mockReturnValue({ id: "p1", path: tmpDir, name: "p" });
+    mockGetProjectById.mockReturnValue(null);
+    mockGetProjectSettings.mockResolvedValue({});
+    mockValidateToken.mockReturnValue(false);
+    mockResolveSettingTemplate.mockReset();
+    mockRevokePaneConfig.mockResolvedValue(undefined);
+    clearPluginAgentRegistryForTests();
+    setUserRegistry({});
+    registerPluginAgents("acme.plugin", [
+      {
+        id: "acme.myagent",
+        name: "My Agent",
+        command: "acme-cli",
+        color: "#3366ff",
+        iconId: "terminal",
+        env: { ACME_API_TOKEN: "${settings:apiToken}", ACME_URL: "https://${settings:host}/v1" },
+      },
+    ]);
+  });
+
+  afterEach(() => {
+    clearPluginAgentRegistryForTests();
+    setUserRegistry({});
+  });
+
+  async function spawnAgent(env?: Record<string, string>) {
+    registerTerminalLifecycleHandlers({ ptyClient } as unknown as HandlerDependencies);
+    const handler = getSpawnHandler();
+    return handler(
+      {} as Electron.IpcMainInvokeEvent,
+      {
+        cols: 80,
+        rows: 24,
+        cwd: tmpDir,
+        command: "acme-cli --interactive",
+        launchAgentId: "acme.myagent",
+        ...(env ? { env } : {}),
+      } as unknown as Parameters<typeof handler>[1]
+    );
+  }
+
+  it("hands the resolved env to the PTY apart from the command and the launch env", async () => {
+    mockResolveSettingTemplate.mockImplementation(async (_pluginId, settingId) =>
+      settingId === "apiToken" ? SECRET : "api.acme.test"
+    );
+
+    const result = await spawnAgent({ PROJECT_VAR: "1" });
+
+    expect(mockResolveSettingTemplate).toHaveBeenCalledWith("acme.plugin", "apiToken");
+    const spawnArgs = ptyClient.spawn.mock.calls[0][1];
+    expect(spawnArgs.pluginLaunchEnv).toEqual({
+      ACME_API_TOKEN: SECRET,
+      ACME_URL: "https://api.acme.test/v1",
+    });
+    expect(spawnArgs.env).toEqual({ PROJECT_VAR: "1" });
+    expect(JSON.stringify({ ...spawnArgs, pluginLaunchEnv: undefined })).not.toContain(SECRET);
+    expect(JSON.stringify(ptyClient.write.mock.calls)).not.toContain(SECRET);
+    expect(JSON.stringify(result ?? null)).not.toContain(SECRET);
+  });
+
+  it("refuses the launch when a referenced setting is unset", async () => {
+    mockResolveSettingTemplate.mockImplementation(async (_pluginId, settingId) =>
+      settingId === "apiToken" ? "" : "api.acme.test"
+    );
+
+    await expect(spawnAgent()).rejects.toThrow(/Unmatched setting template "apiToken"/);
+    expect(ptyClient.spawn).not.toHaveBeenCalled();
+  });
+
+  it("refuses even when a higher layer sets the same variable", async () => {
+    mockResolveSettingTemplate.mockImplementation(async (_pluginId, settingId) =>
+      settingId === "apiToken" ? "" : "api.acme.test"
+    );
+
+    await expect(spawnAgent({ ACME_API_TOKEN: "from-preset" })).rejects.toThrow(
+      /Unmatched setting template "apiToken"/
+    );
+    expect(ptyClient.spawn).not.toHaveBeenCalled();
+  });
+
+  it("refuses a resolved value holding a NUL, naming the variable and not the value", async () => {
+    mockResolveSettingTemplate.mockImplementation(async (_pluginId, settingId) =>
+      settingId === "apiToken" ? "sk-head\0tail-secret" : "api.acme.test"
+    );
+
+    const error = await spawnAgent().then(
+      () => null,
+      (err: unknown) => err as Error
+    );
+    expect(error?.message).toMatch(/ACME_API_TOKEN/);
+    expect(error?.message).not.toMatch(/sk-head|tail-secret/);
+    expect(ptyClient.spawn).not.toHaveBeenCalled();
+  });
+
+  it("refuses a setting over the per-value bound before substituting it", async () => {
+    mockResolveSettingTemplate.mockImplementation(async (_pluginId, settingId) =>
+      settingId === "apiToken" ? `sk-${"x".repeat(8189)}` : "api.acme.test"
+    );
+
+    const error = await spawnAgent().then(
+      () => null,
+      (err: unknown) => err as Error
+    );
+    expect(error?.message).toMatch(/"apiToken" is over 8191 characters/);
+    expect(error?.message).not.toMatch(/sk-x/);
+    expect(ptyClient.spawn).not.toHaveBeenCalled();
+  });
+
+  it("reads each setting once per launch, and stops at the first entry out of bounds", async () => {
+    registerPluginAgents("acme.plugin", [
+      {
+        id: "acme.myagent",
+        name: "My Agent",
+        command: "acme-cli",
+        color: "#3366ff",
+        iconId: "terminal",
+        env: {
+          ACME_CLIENT: "${settings:apiToken}",
+          ACME_BROKER: "${settings:apiToken}",
+          ACME_BIG: "${settings:big}${settings:big}",
+          ACME_LATER: "${settings:later}",
+        },
+      },
+    ]);
+    let reads = 0;
+    mockResolveSettingTemplate.mockImplementation(async (_pluginId, settingId) => {
+      if (settingId === "apiToken") return `token-${++reads}`;
+      return settingId === "big" ? "x".repeat(5000) : "later-value";
+    });
+
+    await expect(spawnAgent()).rejects.toThrow(/ACME_BIG/);
+    expect(reads).toBe(1);
+    expect(mockResolveSettingTemplate).not.toHaveBeenCalledWith("acme.plugin", "later");
+    expect(ptyClient.spawn).not.toHaveBeenCalled();
+  });
+
+  it("counts the total in bytes, not characters", async () => {
+    registerPluginAgents("acme.plugin", [
+      {
+        id: "acme.myagent",
+        name: "My Agent",
+        command: "acme-cli",
+        color: "#3366ff",
+        iconId: "terminal",
+        env: Object.fromEntries(
+          Array.from({ length: 3 }, (_, index) => [`ACME_${index}`, "${settings:apiToken}"])
+        ),
+      },
+    ]);
+    mockResolveSettingTemplate.mockResolvedValue("€".repeat(8000));
+
+    await expect(spawnAgent()).rejects.toThrow(/KiB of environment/);
+    expect(ptyClient.spawn).not.toHaveBeenCalled();
+  });
+
+  it("accepts a value at the per-value bound but refuses a set past the total bound", async () => {
+    registerPluginAgents("acme.plugin", [
+      {
+        id: "acme.myagent",
+        name: "My Agent",
+        command: "acme-cli",
+        color: "#3366ff",
+        iconId: "terminal",
+        env: Object.fromEntries(
+          Array.from({ length: 9 }, (_, index) => [`ACME_${index}`, "${settings:apiToken}"])
+        ),
+      },
+    ]);
+    mockResolveSettingTemplate.mockResolvedValue("x".repeat(8191));
+
+    await expect(spawnAgent()).rejects.toThrow(/KiB of environment/);
+    expect(ptyClient.spawn).not.toHaveBeenCalled();
+
+    registerPluginAgents("acme.plugin", [
+      {
+        id: "acme.myagent",
+        name: "My Agent",
+        command: "acme-cli",
+        color: "#3366ff",
+        iconId: "terminal",
+        env: { ACME_0: "${settings:apiToken}" },
+      },
+    ]);
+    await spawnAgent();
+    expect(ptyClient.spawn.mock.calls[0][1].pluginLaunchEnv.ACME_0).toHaveLength(8191);
+  });
+
+  it("gives an agent the user's own registry redefines none of the plugin's env", async () => {
+    setUserRegistry({
+      "acme.myagent": {
+        id: "acme.myagent",
+        name: "Mine",
+        command: "acme-cli",
+        color: "#000000",
+        iconId: "terminal",
+        supportsContextInjection: false,
+      },
+    });
+
+    await spawnAgent();
+
+    expect(mockResolveSettingTemplate).not.toHaveBeenCalled();
+    expect(ptyClient.spawn.mock.calls[0][1]).not.toHaveProperty("pluginLaunchEnv");
+  });
+
+  it("leaves a plain terminal and an agent without env off the plugin path", async () => {
+    registerTerminalLifecycleHandlers({ ptyClient } as unknown as HandlerDependencies);
+    const handler = getSpawnHandler();
+    await handler(
+      {} as Electron.IpcMainInvokeEvent,
+      { cols: 80, rows: 24, cwd: tmpDir } as unknown as Parameters<typeof handler>[1]
+    );
+    registerPluginAgents("acme.plugin", [
+      {
+        id: "acme.myagent",
+        name: "My Agent",
+        command: "acme-cli",
+        color: "#3366ff",
+        iconId: "terminal",
+      },
+    ]);
+    await spawnAgent();
+
+    expect(mockResolveSettingTemplate).not.toHaveBeenCalled();
+    for (const call of ptyClient.spawn.mock.calls) {
+      expect(call[1]).not.toHaveProperty("pluginLaunchEnv");
+    }
+  });
+});
+
 describe("terminal close handlers - resume journaling", () => {
   function getKillHandler() {
     const calls = (ipcMain.handle as unknown as { mock: { calls: Array<[string, unknown]> } }).mock

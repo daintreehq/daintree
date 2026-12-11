@@ -70,8 +70,12 @@ import {
   declaresActiveAssistantTier,
   getAssistantWiredAgentIds,
   getEffectiveAgentConfig,
+  getUserRegistry,
 } from "../../../../shared/config/agentRegistry.js";
-import { getPluginIdForAgent } from "../../../../shared/config/pluginAgentRegistry.js";
+import {
+  getPluginAgentLaunchEnv,
+  getPluginIdForAgent,
+} from "../../../../shared/config/pluginAgentRegistry.js";
 import {
   SettingTemplateError,
   substituteSettingsTemplates,
@@ -340,6 +344,14 @@ import {
 // Longest a Windows command launch waits for the default shell's PATH search,
 // matching the pty host's wait before it reports ready.
 const WINDOWS_SHELL_WAIT_MS = 2_000;
+/**
+ * Bounds on a plugin agent's resolved env. One value stays within the 8191
+ * characters Windows' cmd.exe keeps of a variable, and the whole set, in
+ * bytes, well inside what exec takes for argv and env together on macOS and
+ * Linux.
+ */
+const MAX_PLUGIN_ENV_VALUE_LENGTH = 8191;
+const MAX_PLUGIN_ENV_TOTAL_LENGTH = 64 * 1024;
 
 function toPanePluginServers(plugins: readonly LaunchPlugin[]): PanePluginServer[] {
   return plugins.map(({ plugin, serverKey, scope }) => ({
@@ -898,6 +910,67 @@ export function registerTerminalLifecycleHandlers(deps: HandlerDependencies): ()
           return value;
         });
       }
+    }
+
+    // A plugin agent's manifest `env` (#18449), the way a secret setting
+    // reaches the CLI without riding its command line, which on zsh and bash
+    // also sits in the `-lic` wrapper's argv for the whole session. Resolved
+    // here in main, by the same rules as the args above, and handed to the
+    // pty-host apart from `spawnEnv`, which it lands under: nothing built from
+    // `spawnEnv` below (a Windows launch script, the MCP wiring) ever carries
+    // it. An agent the user's own registry redefines isn't the plugin's.
+    const pluginAgentEnv =
+      launchAgentId && safeCommand && !Object.hasOwn(getUserRegistry(), launchAgentId)
+        ? getPluginAgentLaunchEnv(launchAgentId)
+        : undefined;
+    let pluginLaunchEnv: Record<string, string> | undefined;
+    if (pluginAgentEnv) {
+      const { pluginId, env } = pluginAgentEnv;
+      const pluginService = await getPluginService();
+      // Each setting is read once per launch, so entries naming it agree even
+      // if it changes meanwhile, and bounded before it is substituted, so a
+      // template that repeats it can't build strings far past the bounds below.
+      const settingReads = new Map<string, Promise<string>>();
+      const readSetting = async (settingId: string) => {
+        const value = await pluginService.resolveSettingTemplate(pluginId, settingId);
+        if (!value) throw new SettingTemplateError(pluginId, settingId);
+        if (value.length > MAX_PLUGIN_ENV_VALUE_LENGTH) {
+          throw new Error(
+            `Plugin "${pluginId}" setting "${settingId}" is over ${MAX_PLUGIN_ENV_VALUE_LENGTH} characters, too long for an agent's environment.`
+          );
+        }
+        return value;
+      };
+      const resolveSetting = (settingId: string) => {
+        let read = settingReads.get(settingId);
+        if (!read) {
+          read = readSetting(settingId);
+          settingReads.set(settingId, read);
+        }
+        return read;
+      };
+      // The manifest bounds its own text, not what a setting expands to. A
+      // value past these would be cut short or stop the shell from starting,
+      // and a NUL would end it early. One entry at a time, each checked as it
+      // expands, so a launch never holds more than one oversized string.
+      const resolved: Record<string, string> = {};
+      let totalLength = 0;
+      for (const [name, template] of Object.entries(env)) {
+        const value = await substituteSettingsTemplates(template, resolveSetting);
+        if (value.length > MAX_PLUGIN_ENV_VALUE_LENGTH || value.includes("\0")) {
+          throw new Error(
+            `Plugin "${pluginId}" sets ${name} for this agent to a value over ${MAX_PLUGIN_ENV_VALUE_LENGTH} characters or holding a NUL character; check the settings it names.`
+          );
+        }
+        totalLength += Buffer.byteLength(name) + Buffer.byteLength(value) + 2;
+        if (totalLength > MAX_PLUGIN_ENV_TOTAL_LENGTH) {
+          throw new Error(
+            `Plugin "${pluginId}" sets more than ${MAX_PLUGIN_ENV_TOTAL_LENGTH / 1024} KiB of environment for this agent; check the settings it names.`
+          );
+        }
+        resolved[name] = value;
+      }
+      pluginLaunchEnv = resolved;
     }
 
     const launchMcp =
@@ -1641,6 +1714,7 @@ export function registerTerminalLifecycleHandlers(deps: HandlerDependencies): ()
         rows,
         command: safeCommand || undefined,
         env: removalArgv ? relayRemovalEnv(spawnEnv, windowsSystemTool("cmd.exe")) : spawnEnv,
+        ...(pluginLaunchEnv ? { pluginLaunchEnv } : {}),
         kind,
         launchAgentId,
         pluginPanelKindId: validatedOptions.pluginPanelKindId,
