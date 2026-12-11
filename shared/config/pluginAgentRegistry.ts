@@ -31,11 +31,14 @@ const byPlugin = new Map<string, Map<string, AgentConfig>>();
 const launchEnvByPlugin = new Map<string, Map<string, Readonly<Record<string, string>>>>();
 
 /**
- * Agent ids two plugins have declared this session. A launch's command is
- * built in the renderer against whichever plugin won the id then, so after
- * the winner unloads mid-launch the other plugin's env would ride the first
- * one's executable. Neither plugin's env applies to such an id until restart.
+ * The first plugin to declare each agent id this session, and the ids another
+ * plugin has declared since. A launch's command is built in the renderer
+ * against whichever plugin owned the id then, so once a second plugin has
+ * claimed it, at the same time or after the first unloaded, a queued or saved
+ * launch could carry one plugin's executable and the other's env. Neither
+ * plugin's env applies to such an id until restart.
  */
+const firstAgentClaimant = new Map<string, string>();
 const envContestedAgentIds = new Set<string>();
 
 let snapshot: Record<string, AgentConfig> = {};
@@ -247,11 +250,9 @@ export function registerPluginAgents(
   const agents = new Map<string, AgentConfig>();
   const launchEnvs = new Map<string, Readonly<Record<string, string>>>();
   for (const contribution of contributions) {
-    for (const [otherPluginId, otherAgents] of byPlugin) {
-      if (otherPluginId !== pluginId && otherAgents.has(contribution.id)) {
-        envContestedAgentIds.add(contribution.id);
-      }
-    }
+    const claimant = firstAgentClaimant.get(contribution.id);
+    if (claimant === undefined) firstAgentClaimant.set(contribution.id, pluginId);
+    else if (claimant !== pluginId) envContestedAgentIds.add(contribution.id);
     agents.set(contribution.id, Object.freeze(contributionToAgentConfig(contribution, pluginDir)));
     if (contribution.env && Object.keys(contribution.env).length > 0) {
       launchEnvs.set(contribution.id, Object.freeze({ ...contribution.env }));
@@ -315,7 +316,8 @@ export function getPluginIdForAgent(agentId: string): string | undefined {
  * for a built-in or unknown agent, or one that declares none. Follows the same
  * first-registered-wins resolution as {@link getPluginIdForAgent}, so a losing
  * plugin's env never rides the winner's launch, and an id two plugins have
- * declared this session gets none. Main-process only.
+ * declared this session, together or one after the other, gets none.
+ * Main-process only.
  */
 export function getPluginAgentLaunchEnv(
   agentId: string
@@ -331,6 +333,7 @@ export function getPluginAgentLaunchEnv(
 export function clearPluginAgentRegistryForTests(): void {
   byPlugin.clear();
   launchEnvByPlugin.clear();
+  firstAgentClaimant.clear();
   envContestedAgentIds.clear();
   snapshot = {};
   registryListeners.clear();

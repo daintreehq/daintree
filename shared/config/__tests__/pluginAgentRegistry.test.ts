@@ -691,6 +691,20 @@ describe("a plugin agent's launch env (#18449)", () => {
     expect(getPluginAgentLaunchEnv("acme-agent")).toBeUndefined();
   });
 
+  it("gives an id another plugin claims after the first unloads neither env", () => {
+    registerPluginAgents("first.plugin", [{ ...ACME_AGENT, env }]);
+    unregisterPluginAgents("first.plugin");
+    registerPluginAgents("second.plugin", [{ ...ACME_AGENT, env }]);
+    expect(getPluginAgentLaunchEnv("acme-agent")).toBeUndefined();
+  });
+
+  it("keeps the env across the same plugin's unload and reload", () => {
+    registerPluginAgents("acme.plugin", [{ ...ACME_AGENT, env }]);
+    unregisterPluginAgents("acme.plugin");
+    registerPluginAgents("acme.plugin", [{ ...ACME_AGENT, env }]);
+    expect(getPluginAgentLaunchEnv("acme-agent")).toEqual({ pluginId: "acme.plugin", env });
+  });
+
   it("goes with an unload, and a reload replaces it", () => {
     registerPluginAgents("acme.plugin", [{ ...ACME_AGENT, env }]);
     registerPluginAgents("acme.plugin", [ACME_AGENT]);

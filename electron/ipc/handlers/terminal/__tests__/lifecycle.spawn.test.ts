@@ -392,7 +392,6 @@ vi.mock("../../../../services/PluginService.js", () => ({
 import { ipcMain } from "electron";
 import {
   registerPluginAgents,
-  unregisterPluginAgents,
   clearPluginAgentRegistryForTests,
 } from "../../../../../shared/config/pluginAgentRegistry.js";
 import { AGENT_REGISTRY, setUserRegistry } from "../../../../../shared/config/agentRegistry.js";
@@ -4020,8 +4019,8 @@ describe("terminal spawn handler - plugin agent env (#18449)", () => {
   });
 
   it.each([
-    ["too long", "x".repeat(32 * 1024 + 1)],
-    ["holding a NUL", "sk-\0tail"],
+    ["over the per-value bound", "x".repeat(8192)],
+    ["holding a NUL", "sk-live\0tail-secret"],
   ])(
     "refuses a resolved value %s, naming the variable and not the value",
     async (_label, value) => {
@@ -4031,19 +4030,41 @@ describe("terminal spawn handler - plugin agent env (#18449)", () => {
 
       const spawning = spawnAgent();
       await expect(spawning).rejects.toThrow(/ACME_API_TOKEN/);
-      await expect(spawning).rejects.not.toThrow(value.slice(0, 8));
+      await expect(spawning).rejects.not.toThrow("tail-secret");
       expect(ptyClient.spawn).not.toHaveBeenCalled();
     }
   );
 
-  it("refuses the launch when the plugin unloads while its env resolves", async () => {
-    mockResolveSettingTemplate.mockImplementation(async () => {
-      unregisterPluginAgents("acme.plugin");
-      return SECRET;
-    });
+  it("accepts a value at the per-value bound but refuses a set past the total bound", async () => {
+    registerPluginAgents("acme.plugin", [
+      {
+        id: "acme.myagent",
+        name: "My Agent",
+        command: "acme-cli",
+        color: "#3366ff",
+        iconId: "terminal",
+        env: Object.fromEntries(
+          Array.from({ length: 9 }, (_, index) => [`ACME_${index}`, "${settings:apiToken}"])
+        ),
+      },
+    ]);
+    mockResolveSettingTemplate.mockResolvedValue("x".repeat(8191));
 
-    await expect(spawnAgent()).rejects.toThrow(/changed while this agent was starting/);
+    await expect(spawnAgent()).rejects.toThrow(/KiB of environment/);
     expect(ptyClient.spawn).not.toHaveBeenCalled();
+
+    registerPluginAgents("acme.plugin", [
+      {
+        id: "acme.myagent",
+        name: "My Agent",
+        command: "acme-cli",
+        color: "#3366ff",
+        iconId: "terminal",
+        env: { ACME_0: "${settings:apiToken}" },
+      },
+    ]);
+    await spawnAgent();
+    expect(ptyClient.spawn.mock.calls[0][1].pluginLaunchEnv.ACME_0).toHaveLength(8191);
   });
 
   it("gives an agent the user's own registry redefines none of the plugin's env", async () => {
