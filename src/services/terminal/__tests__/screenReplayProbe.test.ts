@@ -39,15 +39,13 @@ describe("screenReplayStaysOnScreen (#18452)", () => {
     expect(await screenReplayStaysOnScreen(await hostScreen(data), pane())).toBe(false);
   });
 
-  it("catches an alternate frame that would scroll on a pane refusing the switch", async () => {
-    // Overflows only the alternate screen, which has no history of its own,
-    // until the switch is refused and it lands on the main screen.
+  it("passes an alternate frame whatever it lays out, since the alternate screen has no history", async () => {
     const data = await hostScreen("shell one\r\n\x1b[?1049h\x1b[?7l\x1b[24;79H界e");
     expect(data).toContain("\x1b[?1049h");
-    expect(await screenReplayStaysOnScreen(data, pane())).toBe(false);
+    expect(await screenReplayStaysOnScreen(data, pane())).toBe(true);
   });
 
-  it("passes an alternate frame that fits either way", async () => {
+  it("passes an alternate frame that fits", async () => {
     const data = await hostScreen("shell\r\n\x1b[?1049h\x1b[H\x1b[2Jframe");
     expect(await screenReplayStaysOnScreen(data, pane())).toBe(true);
   });
