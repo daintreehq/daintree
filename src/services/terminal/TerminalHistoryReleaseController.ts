@@ -307,10 +307,14 @@ export class TerminalHistoryReleaseController {
    * until the replay is done. Typing stays live, as it always has on the
    * repaint path; the screen was painted for it, and the replay leads with the
    * snapshot's input modes.
+   *
+   * `holdInput` holds typing through the replay as a release refill does, for
+   * a rebuild over a screen the person is already typing into (#18452).
    */
   async refillBehindScreen(
     id: string,
-    restore: (ready: () => Promise<boolean>) => Promise<boolean>
+    restore: (ready: () => Promise<boolean>) => Promise<boolean>,
+    holdInput = false
   ): Promise<boolean> {
     const managed = this.deps.getInstance(id);
     if (!managed) return false;
@@ -322,7 +326,7 @@ export class TerminalHistoryReleaseController {
     let restored = false;
     const run = this.replayUnderHold(id, managed, {
       paintHold: SKIP_HISTORY_PAINT_HOLD,
-      holdInput: false,
+      holdInput,
       frameCapMs: REFILL_FRAME_CAP_MS,
       restore,
     }).then((result) => {

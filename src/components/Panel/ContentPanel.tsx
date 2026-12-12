@@ -42,6 +42,7 @@ import { isFailedExitCode } from "@/store/panelFailureStore";
 import { usePanelFailureEdge } from "./usePanelFailureEdge";
 import { useGridGroupAttention } from "./gridGroupAttention";
 import { useGridGroupTabReorder } from "./gridGroupTabReorder";
+import { TerminalRedrawFlash } from "./TerminalRedrawFlash";
 
 /**
  * Base props for all panel types.
@@ -865,6 +866,7 @@ const ContentPanelInner = forwardRef<HTMLDivElement, ContentPanelProps>(function
       </div>
 
       {showExitPulse ? <span className="fleet-exit-pulse-overlay" aria-hidden="true" /> : null}
+      <TerminalRedrawFlash panelId={id} />
     </div>
   );
 
