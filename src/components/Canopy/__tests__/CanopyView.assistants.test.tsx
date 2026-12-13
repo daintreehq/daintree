@@ -1717,12 +1717,18 @@ describe("CanopyView's docked global assistant (#16214)", () => {
       // Shown only because it heads the list: the coordinator is on screen, with the switcher.
       expect(attachedSlots()).toEqual([1]);
       expect(sessionTab(2)!.getAttribute("aria-selected")).toBe("true");
+      // No row reads as the one shown while none is.
+      expect(assistantRows().map((row) => row.getAttribute("aria-selected"))).toEqual([
+        "false",
+        "false",
+      ]);
 
-      // Chosen, a row shows its own run.
+      // Chosen, even by the keyboard landing on it, a row shows its own run.
       const first = assistantRows().find((row) => row.textContent?.includes("First session"))!;
-      await act(async () => fireEvent.click(first));
+      await act(async () => first.focus());
       await settle();
       expect(attachedSlots()).toEqual([1, 0]);
+      expect(first.getAttribute("aria-selected")).toBe("true");
       expect(dock()!.querySelector("[data-testid=help-global-session-tabs]")).toBeNull();
     });
 
