@@ -1,18 +1,19 @@
 import type { ReactNode } from "react";
-import ReactMarkdown, {
-  type Components,
-  type UrlTransform,
-} from "react-markdown";
+import ReactMarkdown, { type Components, type UrlTransform } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { cn } from "@/lib/utils";
-import {
-  MarkdownBlockquote,
-  rehypeMarkdownAlerts,
-} from "@/components/Markdown/markdownAlerts";
+import { MarkdownBlockquote, rehypeMarkdownAlerts } from "@/components/Markdown/markdownAlerts";
 import "@/components/Markdown/MarkdownDocument.css";
 
 const REMARK_PLUGINS = [remarkGfm];
 const REHYPE_PLUGINS = [rehypeMarkdownAlerts];
+
+// Markdown percent-encodes the brackets of an IPv6 host, which no URL parser takes. Anchored,
+// with no overlapping repeats, so a hostile destination still costs one pass.
+const ENCODED_IPV6 = /^(https?:\/\/(?:[^/?#@]*@)*)%5B([^/?#@%]*)%5D/i;
+
+// Every use of a reference link writes the address again, so one address has a ceiling.
+const MAX_ADDRESS_CHARS = 2_000;
 
 /**
  * A web link's destination as the browser would read it, so a look-alike host
@@ -20,17 +21,14 @@ const REHYPE_PLUGINS = [rehypeMarkdownAlerts];
  * reads as the wrong host.
  */
 function webAddress(url: string): string {
-  // Markdown percent-encodes the brackets of an IPv6 host, which no URL parser takes.
-  const written = url.replace(
-    /^(https?:\/\/[^/?#]*?)%5B([^/?#]*?)%5D/i,
-    "$1[$2]",
-  );
+  const written = url.replace(ENCODED_IPV6, "$1[$2]");
   if (!URL.canParse(written)) return "";
   const parsed = new URL(written);
   if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return "";
   parsed.username = "";
   parsed.password = "";
-  return parsed.href;
+  const { href } = parsed;
+  return href.length > MAX_ADDRESS_CHARS ? `${href.slice(0, MAX_ADDRESS_CHARS)}…` : href;
 }
 
 // Only a link's `href` is read, to be written out; nothing else keeps a URL.
@@ -43,8 +41,7 @@ function isAddress(words: ReactNode, address: string): boolean {
   const written = words.startsWith("www.") ? `http://${words}` : words;
   // Only a bare origin may gain the slash: anywhere else it is a different address.
   return (
-    written === address ||
-    (`${written}/` === address && `${new URL(address).origin}/` === address)
+    written === address || (`${written}/` === address && `${new URL(address).origin}/` === address)
   );
 }
 
@@ -54,32 +51,25 @@ function isAddress(words: ReactNode, address: string): boolean {
  * so nothing in it may reach out or act when clicked.
  */
 const COMPONENTS: Components = {
-  a: ({ children, href }) => {
-    const bare = !!href && isAddress(children, href);
-    return (
-      <>
-        {/* `dir` isolates: a bidi override around or inside the words can't
-            reorder an address into reading as another one. */}
-        <span
-          dir={bare ? "ltr" : "auto"}
-          className="underline decoration-dotted"
-        >
-          {children}
-        </span>
-        {href && !bare && (
-          <>
-            {" ("}
-            <span dir="ltr" className="[overflow-wrap:anywhere]">
-              {href}
-            </span>
-            {")"}
-          </>
-        )}
-      </>
-    );
-  },
-  img: ({ alt }) =>
-    alt ? <span className="text-text-secondary">[{alt}]</span> : null,
+  // `dir` isolates each link whole: a bidi override around several can reorder
+  // them, but can't move an address away from its words or rewrite it.
+  a: ({ children, href }) => (
+    <span dir="ltr">
+      <span dir="auto" className="underline decoration-dotted">
+        {children}
+      </span>
+      {href && !isAddress(children, href) && (
+        <>
+          {" ("}
+          <span dir="ltr" className="[overflow-wrap:anywhere]">
+            {href}
+          </span>
+          {")"}
+        </>
+      )}
+    </span>
+  ),
+  img: ({ alt }) => (alt ? <span className="text-text-secondary">[{alt}]</span> : null),
   blockquote: MarkdownBlockquote,
 };
 
@@ -114,7 +104,7 @@ export function DecisionMarkdown({
       className={cn(
         "decision-markdown markdown-document markdown-message prose min-w-0",
         SIZE[size],
-        className,
+        className
       )}
       data-tone={tone === "secondary" ? "secondary" : undefined}
       data-testid="decision-markdown"

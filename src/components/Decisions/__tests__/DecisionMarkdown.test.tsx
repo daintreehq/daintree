@@ -20,7 +20,7 @@ describe("DecisionMarkdown", () => {
 
   it("drops raw HTML before it reaches the DOM", () => {
     const root = rendered(
-      'Before <img src="https://example.com/x.png" onerror="alert(1)"> <script>alert(1)</script><iframe src="https://example.com"></iframe> after',
+      'Before <img src="https://example.com/x.png" onerror="alert(1)"> <script>alert(1)</script><iframe src="https://example.com"></iframe> after'
     );
     expect(root.querySelector("img, script, iframe")).toBeNull();
     expect(root.innerHTML).not.toContain("onerror");
@@ -28,7 +28,7 @@ describe("DecisionMarkdown", () => {
 
   it("never loads an image, local or remote, and shows its alt text instead", () => {
     const root = rendered(
-      "![remote](https://example.com/a.png) ![local](file:///etc/passwd) ![data](data:image/png;base64,AAAA)\n\n![ref][r]\n\n[r]: https://example.com/b.png",
+      "![remote](https://example.com/a.png) ![local](file:///etc/passwd) ![data](data:image/png;base64,AAAA)\n\n![ref][r]\n\n[r]: https://example.com/b.png"
     );
     expect(root.querySelector("img, picture, video, audio, source")).toBeNull();
     expect(root.textContent).toContain("[remote]");
@@ -37,7 +37,7 @@ describe("DecisionMarkdown", () => {
 
   it("shows a link's words without anything to follow", () => {
     const root = rendered(
-      "[click](https://example.com) [js](javascript:alert(1)) <https://example.com/auto>",
+      "[click](https://example.com) [js](javascript:alert(1)) <https://example.com/auto>"
     );
     expect(root.querySelector("a, [href]")).toBeNull();
     expect(root.textContent).toContain("click");
@@ -46,17 +46,17 @@ describe("DecisionMarkdown", () => {
 
   it("shows a web link's address after its words, with nothing to follow", () => {
     const root = rendered(
-      "Review [this run](https://github.com/example/project/actions/runs/123) in the browser",
+      "Review [this run](https://github.com/example/project/actions/runs/123) in the browser"
     );
     expect(root.textContent).toContain(
-      "this run (https://github.com/example/project/actions/runs/123) in the browser",
+      "this run (https://github.com/example/project/actions/runs/123) in the browser"
     );
     expect(root.querySelector("a, [href]")).toBeNull();
   });
 
   it("shows the address of reference and footnote links too", () => {
     const root = rendered(
-      "[docs][d] and a claim.[^1]\n\n[d]: http://example.com/docs\n[^1]: See [the note](https://example.com/note).",
+      "[docs][d] and a claim.[^1]\n\n[d]: http://example.com/docs\n[^1]: See [the note](https://example.com/note)."
     );
     expect(root.textContent).toContain("docs (http://example.com/docs)");
     expect(root.textContent).toContain("the note (https://example.com/note)");
@@ -65,11 +65,9 @@ describe("DecisionMarkdown", () => {
 
   it("shows where a link really goes, whatever its words claim", () => {
     const root = rendered(
-      "[https://github.com/a](https://evil.example/a) [safe](https://gіthub.com/a)",
+      "[https://github.com/a](https://evil.example/a) [safe](https://gіthub.com/a)"
     );
-    expect(root.textContent).toContain(
-      "https://github.com/a (https://evil.example/a)",
-    );
+    expect(root.textContent).toContain("https://github.com/a (https://evil.example/a)");
     expect(root.textContent).toContain("safe (https://xn--gthub-n2e.com/a)");
   });
 
@@ -79,10 +77,7 @@ describe("DecisionMarkdown", () => {
       ["<https://example.com>", "https://example.com"],
       ["www.example.com", "www.example.com"],
       ["www.example.com/x", "www.example.com/x"],
-      [
-        "[https://example.com/a](https://example.com/a)",
-        "https://example.com/a",
-      ],
+      ["[https://example.com/a](https://example.com/a)", "https://example.com/a"],
     ] as const) {
       expect(rendered(text).textContent).toBe(shown);
       cleanup();
@@ -90,18 +85,14 @@ describe("DecisionMarkdown", () => {
   });
 
   it("keeps the address when it differs from the words by a slash past the host", () => {
-    const root = rendered(
-      "[https://example.com/run?ref=main](https://example.com/run?ref=main/)",
-    );
+    const root = rendered("[https://example.com/run?ref=main](https://example.com/run?ref=main/)");
     expect(root.textContent).toBe(
-      "https://example.com/run?ref=main (https://example.com/run?ref=main/)",
+      "https://example.com/run?ref=main (https://example.com/run?ref=main/)"
     );
   });
 
   it("shows the address after formatted words and a linked image", () => {
-    const root = rendered(
-      "[**see** ![shot](https://example.com/s.png)](https://example.com/run)",
-    );
+    const root = rendered("[**see** ![shot](https://example.com/s.png)](https://example.com/run)");
     expect(root.textContent).toBe("see [shot] (https://example.com/run)");
     expect(root.querySelector("strong")?.textContent).toBe("see");
     expect(root.querySelector("a, img, [href], [src]")).toBeNull();
@@ -109,10 +100,10 @@ describe("DecisionMarkdown", () => {
 
   it("leaves userinfo out, so the host shown is the one the link reaches", () => {
     const root = rendered(
-      "[run](https://github.com:secret@evil.example:8443/a) https://github.com@evil.example/b",
+      "[run](https://github.com:secret@evil.example:8443/a) https://github.com@evil.example/b"
     );
     expect(root.textContent).toBe(
-      "run (https://evil.example:8443/a) https://github.com@evil.example/b (https://evil.example/b)",
+      "run (https://evil.example:8443/a) https://github.com@evil.example/b (https://evil.example/b)"
     );
   });
 
@@ -121,29 +112,34 @@ describe("DecisionMarkdown", () => {
     expect(root.textContent).toBe("run (https://[2001:db8::1]/run)");
   });
 
-  it("isolates an address from a bidi override around it", () => {
+  it("keeps each link's words and address together inside a bidi override", () => {
     const root = rendered(
-      "&#x202E;[https://example.com/a](https://example.com/a)&#x202C; [b](https://example.com/b)",
+      "&#x202E;[https://example.com/a](https://example.com/a) [b](https://example.com/b)&#x202C;"
     );
-    const isolated = [...root.querySelectorAll('[dir="ltr"]')].map(
-      (el) => el.textContent,
-    );
-    expect(isolated).toEqual([
-      "https://example.com/a",
-      "https://example.com/b",
-    ]);
+    const links = [...root.querySelectorAll('p > [dir="ltr"]')].map((el) => el.textContent);
+    expect(links).toEqual(["https://example.com/a", "b (https://example.com/b)"]);
+  });
+
+  it("finds an IPv6 host behind userinfo with encoded brackets of its own", () => {
+    const root = rendered("[run](https://name%5Btag%5D@[2001:db8::1]:8443/run)");
+    expect(root.textContent).toBe("run (https://[2001:db8::1]:8443/run)");
+  });
+
+  it("cuts an address too long to write out at every use", () => {
+    const root = rendered(`[run](https://example.com/${"a".repeat(5_000)})`);
+    expect(root.textContent?.startsWith("run (https://example.com/aaa")).toBe(true);
+    expect(root.textContent?.endsWith("a…)")).toBe(true);
+    expect(root.textContent?.length).toBeLessThan(2_100);
   });
 
   it("keeps the address when the words differ only in case", () => {
     const root = rendered("[https://example.com/Run](https://example.com/run)");
-    expect(root.textContent).toBe(
-      "https://example.com/Run (https://example.com/run)",
-    );
+    expect(root.textContent).toBe("https://example.com/Run (https://example.com/run)");
   });
 
   it("adds no address for anything but http and https", () => {
     const root = rendered(
-      "[js](javascript:alert(1)) [file](file:///etc/passwd) [mail](mailto:a@example.com) [rel](docs/a.md) [proto](//example.com) [hash](#a) [bad](https://) [ftp](ftp://example.com)",
+      "[js](javascript:alert(1)) [file](file:///etc/passwd) [mail](mailto:a@example.com) [rel](docs/a.md) [proto](//example.com) [hash](#a) [bad](https://) [ftp](ftp://example.com)"
     );
     expect(root.textContent).toBe("js file mail rel proto hash bad ftp");
   });
@@ -156,7 +152,7 @@ describe("DecisionMarkdown", () => {
 
   it("shows a link's label and an image's alt text whatever the URL", () => {
     const root = rendered(
-      "[js](javascript:alert(1)) ![local](file:///etc/passwd) ![data](data:image/png;base64,AAAA)",
+      "[js](javascript:alert(1)) ![local](file:///etc/passwd) ![data](data:image/png;base64,AAAA)"
     );
     expect(root.textContent).toContain("js");
     expect(root.textContent).toContain("[local]");
@@ -172,7 +168,7 @@ describe("DecisionMarkdown", () => {
         "",
         "[d]: https://example.com/docs",
         "[^1]: The note, with ![pic](https://example.com/c.png) and [a](https://example.com).",
-      ].join("\n"),
+      ].join("\n")
     );
     expect(root.querySelector("a, img, [href], [src]")).toBeNull();
     expect(root.textContent).toContain("the docs");
@@ -191,14 +187,10 @@ describe("DecisionMarkdown", () => {
 
 describe("DecisionMarkdown GitHub alerts (#17333)", () => {
   it("draws an agent's alert as GitHub's titled box, without the marker", () => {
-    const root = rendered(
-      "> [!WARNING]\n> This drops the **old** table.\n\nProceed?",
-    );
+    const root = rendered("> [!WARNING]\n> This drops the **old** table.\n\nProceed?");
     const box = root.querySelector(".markdown-alert");
     expect(box?.getAttribute("data-markdown-alert")).toBe("warning");
-    expect(box?.querySelector(".markdown-alert-title")?.textContent).toBe(
-      "Warning",
-    );
+    expect(box?.querySelector(".markdown-alert-title")?.textContent).toBe("Warning");
     expect(box?.querySelector("strong")?.textContent).toBe("old");
     expect(root.textContent).not.toContain("[!WARNING]");
   });
