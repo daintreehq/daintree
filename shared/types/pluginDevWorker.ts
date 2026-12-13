@@ -74,6 +74,7 @@ export type PluginHostCallMethod =
   | "sendToActiveAgent"
   | "agents.list"
   | "agents.listAll"
+  | "agents.snapshot"
   | "agents.interrupt"
   | "agents.sendKeys"
   | "agents.submit"

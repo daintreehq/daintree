@@ -59,6 +59,8 @@ import type {
   PluginTerminalLifecycleEvent,
   PluginAgentPane,
   PluginAllAgentsSnapshot,
+  PluginProjectAgentRun,
+  PluginProjectAgentsSnapshot,
   PluginRemoteHost,
   PluginFocusedPanel,
   PluginProjectPresence,
@@ -668,6 +670,17 @@ export interface MockHostState {
    */
   simulateAllAgentsChange(snapshot: PluginAllAgentsSnapshot): void;
   /**
+   * Replace what a project plugin's `agents.snapshot()` reports. Each run's
+   * `launchedByThisPlugin` is the mock's own, as for `agents.list()`, and an
+   * `unavailable` answer lists nothing whatever runs it is given. Independent
+   * of the panes {@link simulateAgentsChange} sets, as production's two reads
+   * are.
+   */
+  simulateProjectAgentsChange(snapshot: {
+    coverage: PluginProjectAgentsSnapshot["coverage"];
+    agents: Omit<PluginProjectAgentRun, "launchedByThisPlugin">[];
+  }): void;
+  /**
    * Move focus and push it, reduced to the allowlist and frozen like
    * production, to every `onDidChangeFocusedPanel` subscriber. A value equal to
    * the one a subscriber last received is not repeated, as in production. The
@@ -866,6 +879,15 @@ export interface CreateMockHostOptions {
    * on a run is kept only when the manifest declares `terminal:read`.
    */
   allAgents?: PluginAllAgentsSnapshot;
+  /**
+   * What a project plugin's `agents.snapshot()` reports. Defaults to a
+   * complete read of an empty project (`{ coverage: "complete", agents: [] }`).
+   * Each run's `launchedByThisPlugin` is the mock's own, as for `agents`.
+   */
+  projectAgents?: {
+    coverage: PluginProjectAgentsSnapshot["coverage"];
+    agents: Omit<PluginProjectAgentRun, "launchedByThisPlugin">[];
+  };
   /**
    * What `remoteHosts.list()` reports for an installed plugin that declares
    * `host:dispatch` (#16767). Defaults to none.

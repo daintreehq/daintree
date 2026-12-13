@@ -42,6 +42,7 @@ const HOST_CALL_METHODS = {
   sendToActiveAgent: true,
   "agents.list": true,
   "agents.listAll": true,
+  "agents.snapshot": true,
   "agents.interrupt": true,
   "agents.sendKeys": true,
   "agents.submit": true,

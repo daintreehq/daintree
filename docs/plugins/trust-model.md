@@ -79,7 +79,7 @@ These are the host APIs a capability gates. Each throws an error prefixed `PERMI
 
 | Capability | Gates | JIT |
 | --- | --- | --- |
-| `agent:read` | `host.getAgentState`, `host.onDidChangeAgentState`, `host.onDidChangeTerminalLifecycle` (metadata only — never a command, cwd, title or output), `host.agents.list`, `host.agents.listAll` and `host.onDidChangeAllAgents` (installed and built-in plugins only) | no |
+| `agent:read` | `host.getAgentState`, `host.onDidChangeAgentState`, `host.onDidChangeTerminalLifecycle` (metadata only — never a command, cwd, title or output), `host.agents.list`, `host.agents.snapshot` (project plugins only), `host.agents.listAll` and `host.onDidChangeAllAgents` (installed and built-in plugins only) | no |
 | `agent:input` | `host.sendToAgent`, `host.sendToActiveAgent` | yes |
 | `terminal:read` | `host.terminals.readScreen` | yes |
 | `mcp:expose` | `host.mcp.registerTools` (and the `contributes.agentMcp` manifest entry) | no |

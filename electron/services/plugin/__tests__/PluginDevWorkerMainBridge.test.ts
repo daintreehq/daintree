@@ -108,6 +108,10 @@ function makeHost() {
     agents: {
       list: vi.fn(async () => [{ terminalId: "t-1", canDraft: true }]),
       listAll: vi.fn(async () => ({ agents: [], degraded: false, lastSuccessfulAt: 1 })),
+      snapshot: vi.fn(async () => ({
+        coverage: "partial",
+        agents: [{ terminalId: "t-1", launchedByThisPlugin: true }],
+      })),
       interrupt: vi.fn(async () => ({ status: "sent", cancelKey: "advertised" })),
       sendKeys: vi.fn(async () => ({ status: "sent", keys: ["Enter"] })),
       submit: vi.fn(async () => ({ status: "not-found" })),
@@ -3235,6 +3239,59 @@ describe("PluginDevWorkerMainBridge app-wide agent list (#13154)", () => {
     expect(workerHost.sent.find((m) => m.requestId === "la1")).toMatchObject({
       ok: true,
       result: { agents: [], degraded: false, lastSuccessfulAt: 1 },
+    });
+  });
+
+  it("routes agents.snapshot to the real host and returns its coverage", async () => {
+    const { host, workerHost } = makeBridge();
+    workerHost.emit("worker-message", {
+      type: "host-call",
+      requestId: "ps1",
+      method: "agents.snapshot",
+      params: undefined,
+    });
+    await flush();
+
+    expect(host.agents.snapshot).toHaveBeenCalledTimes(1);
+    expect(workerHost.sent.find((m) => m.requestId === "ps1")).toMatchObject({
+      ok: true,
+      result: { coverage: "partial", agents: [{ terminalId: "t-1", launchedByThisPlugin: true }] },
+    });
+  });
+
+  it("passes on the real host's refusal of agents.snapshot", async () => {
+    const { host, workerHost } = makeBridge();
+    (host.agents.snapshot as ReturnType<typeof vi.fn>).mockRejectedValueOnce(
+      new Error('PERMISSION_REQUIRED: plugin "acme" agents.snapshot requires "agent:read"')
+    );
+    workerHost.emit("worker-message", {
+      type: "host-call",
+      requestId: "ps2",
+      method: "agents.snapshot",
+      params: undefined,
+    });
+    await flush();
+
+    expect(workerHost.sent.find((m) => m.requestId === "ps2")).toMatchObject({
+      ok: false,
+      error: expect.stringMatching(/^PERMISSION_REQUIRED:/),
+    });
+  });
+
+  it("answers agents.snapshot unavailable for a host without the method", async () => {
+    const { host, workerHost } = makeBridge();
+    delete (host.agents as { snapshot?: unknown }).snapshot;
+    workerHost.emit("worker-message", {
+      type: "host-call",
+      requestId: "ps3",
+      method: "agents.snapshot",
+      params: undefined,
+    });
+    await flush();
+
+    expect(workerHost.sent.find((m) => m.requestId === "ps3")).toMatchObject({
+      ok: true,
+      result: { coverage: "unavailable", agents: [] },
     });
   });
 

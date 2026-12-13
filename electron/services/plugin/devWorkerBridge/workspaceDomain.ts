@@ -3,6 +3,7 @@
 // event subscriptions, and the plugin's logger.
 
 import type { PluginHostApi } from "../../../../shared/types/plugin.js";
+import { UNAVAILABLE_PLUGIN_PROJECT_AGENTS_SNAPSHOT } from "../../../../shared/utils/pluginProjectAgentsSnapshot.js";
 import type {
   ActionsGetParams,
   AgentsInterruptParams,
@@ -141,6 +142,12 @@ export class WorkspaceDomain {
     },
     "agents.listAll": async () => {
       return this.ctx.host.agents.listAll();
+    },
+    "agents.snapshot": async () => {
+      const snapshot = this.ctx.host.agents.snapshot;
+      return snapshot === undefined
+        ? UNAVAILABLE_PLUGIN_PROJECT_AGENTS_SNAPSHOT
+        : snapshot.call(this.ctx.host.agents);
     },
     "agents.interrupt": async (params) => {
       const p = params as AgentsInterruptParams;
