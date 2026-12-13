@@ -580,6 +580,29 @@ describe("ResourceOwnershipLedger", () => {
       expect(ledger.closedRecord(principal, "t3", 0)).toBeUndefined();
     });
 
+    it("answers with the ids it kept, which a revoked principal and the bound leave out (#18471)", () => {
+      const ledger = new ResourceOwnershipLedger();
+      const many = Array.from({ length: 257 }, (_, i) => ({
+        terminalId: `t${i}`,
+        launchGeneration: 1,
+      }));
+
+      const noted = ledger.noteClosed("session-a", many, undefined, 0);
+
+      // The oldest of one close past the bound is dropped, and not reported.
+      expect(noted.size).toBe(256);
+      expect(noted.has("t0")).toBe(false);
+      expect(noted.has("t256")).toBe(true);
+      expect(ledger.noteClosed("session-a", [], undefined, 0).size).toBe(0);
+
+      ledger.bindPrincipal("pane-session", "principal-p");
+      const principal = ledger.ownerOf("pane-session");
+      ledger.revokePrincipal("principal-p");
+      expect(
+        ledger.noteClosed(principal, [{ terminalId: "t1", launchGeneration: 1 }], undefined, 0).size
+      ).toBe(0);
+    });
+
     it("clears one session's closes and leaves another's", () => {
       const ledger = new ResourceOwnershipLedger();
       ledger.noteClosed("session-a", [{ terminalId: "t1", launchGeneration: 1 }], undefined, 0);
