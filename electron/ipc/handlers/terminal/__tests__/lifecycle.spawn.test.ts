@@ -5552,26 +5552,30 @@ describe("terminal spawn handler - OpenCode major gate (#18472)", () => {
     expect(versions.readLaunchExecutableVersion).not.toHaveBeenCalled();
   });
 
-  it("asks from the pane's own PATH when its launch env sets one", async () => {
-    registerTerminalLifecycleHandlers({ ptyClient } as unknown as HandlerDependencies);
-    const handler = getSpawnHandler();
-    await handler(
-      {} as Electron.IpcMainInvokeEvent,
-      {
-        cols: 80,
-        rows: 24,
-        cwd: tmpDir,
-        command: `${BREW} --mini`,
-        launchAgentId: "opencode",
-        env: { PATH: "/pane/bin:/usr/bin" },
-      } as unknown as Parameters<typeof handler>[1]
-    );
+  it.runIf(process.platform !== "win32")(
+    "asks from the PATH the pane's shell reads when its launch env sets one",
+    async () => {
+      registerTerminalLifecycleHandlers({ ptyClient } as unknown as HandlerDependencies);
+      const handler = getSpawnHandler();
+      await handler(
+        {} as Electron.IpcMainInvokeEvent,
+        {
+          cols: 80,
+          rows: 24,
+          cwd: tmpDir,
+          command: `${BREW} --mini`,
+          launchAgentId: "opencode",
+          // POSIX reads `PATH` alone; `Path` is just another variable there.
+          env: { Path: "/v2/bin", PATH: "/pane/bin:/usr/bin" },
+        } as unknown as Parameters<typeof handler>[1]
+      );
 
-    expect(versions.readLaunchExecutableVersion).toHaveBeenCalledWith("opencode", BREW, {
-      cwd: tmpDir,
-      path: "/pane/bin:/usr/bin",
-    });
-  });
+      expect(versions.readLaunchExecutableVersion).toHaveBeenCalledWith("opencode", BREW, {
+        cwd: tmpDir,
+        lookupEnv: { PATH: "/pane/bin:/usr/bin" },
+      });
+    }
+  );
 
   it("settles a scheduled run as refused with the reason, at once", async () => {
     onDisk[BREW] = "2.5.1";

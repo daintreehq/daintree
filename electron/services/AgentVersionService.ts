@@ -33,26 +33,32 @@ const MAX_CONCURRENT_COPY_PROBES = 2;
  */
 const LAUNCH_PROBE_BUDGET_MS = 5000;
 
-/** Where a launch looks its executable up: the pane's directory and PATH. */
+/**
+ * Where a launch looks its executable up: the pane's directory, and the
+ * variables that decide which file a command name finds there (PATH, and on
+ * Windows PATHEXT and NODE_PATH), as the pane's own environment holds them.
+ */
 export interface VersionProbeContext {
   cwd?: string;
-  path?: string;
+  lookupEnv?: Readonly<Record<string, string>>;
 }
 
 const LAUNCH_VERSION_LINE =
-  /^(?:[\w.-]+\s+)?v?(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?)$/;
+  /^(?:(\S+)\s+)?v?(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?)$/;
 
 /**
  * The version a launch's executable printed on a line of its own (`2.5.1`,
- * `v2.5.1`, `opencode v2.5.1`), so a version inside a notice (`Update
- * available: 2.5.1`) is never taken for it. Null unless exactly one version
- * reads that way.
+ * `v2.5.1`, or after the CLI's own name, `opencode v2.5.1`), so a version in a
+ * notice (`Update available: 2.5.1`, `Previous 1.19.4`) is never taken for it.
+ * Null unless exactly one version reads that way.
  */
-export function launchReportedVersion(output: string): string | null {
+export function launchReportedVersion(output: string, programName: string): string | null {
   const found = new Set<string>();
   for (const line of stripAnsiAndOscCodes(output).split(/\r?\n/)) {
     const match = LAUNCH_VERSION_LINE.exec(line.trim());
-    if (match?.[1] && semver.valid(match[1])) found.add(match[1]);
+    if (!match?.[2] || !semver.valid(match[2])) continue;
+    if (match[1] !== undefined && match[1].toLowerCase() !== programName.toLowerCase()) continue;
+    found.add(match[2]);
   }
   return found.size === 1 ? [...found][0]! : null;
 }
@@ -244,11 +250,17 @@ export class AgentVersionService {
     executable: string,
     context: VersionProbeContext = {}
   ): Promise<string | null> {
-    const args = getEffectiveAgentConfig(agentId)?.version?.args;
-    if (!args) return null;
+    const config = getEffectiveAgentConfig(agentId);
+    const args = config?.version?.args;
+    if (!config || !args) return null;
+    const programName = (config.command.split(/[\\/]/).pop() ?? config.command).replace(
+      /\.(?:cmd|exe|bat|com|ps1)$/i,
+      ""
+    );
     try {
       return launchReportedVersion(
-        await this.withProbeDeadline(executable, args, LAUNCH_PROBE_BUDGET_MS, context)
+        await this.withProbeDeadline(executable, args, LAUNCH_PROBE_BUDGET_MS, context),
+        programName
       );
     } catch {
       return null;
@@ -486,9 +498,11 @@ export class AgentVersionService {
   ): Promise<string> {
     // An npm-installed agent is a `.cmd` shim on Windows (see windowsCliSpawn).
     const env = buildProbeEnv();
-    if (context?.path !== undefined) {
-      for (const key of Object.keys(env)) if (key.toUpperCase() === "PATH") delete env[key];
-      env[process.platform === "win32" ? "Path" : "PATH"] = context.path;
+    for (const [name, value] of Object.entries(context?.lookupEnv ?? {})) {
+      for (const key of Object.keys(env)) {
+        if (key.toUpperCase() === name.toUpperCase()) delete env[key];
+      }
+      env[name] = value;
     }
     const target = await cliSpawnTarget(command, args, process.platform, {
       env,

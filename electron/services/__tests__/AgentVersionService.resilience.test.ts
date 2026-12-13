@@ -1487,7 +1487,10 @@ describe("AgentVersionService resilience", () => {
       const versions = service();
       setSpawnSuccess("1.19.4\n");
       await expect(
-        versions.readLaunchExecutableVersion("opencode", BREW, { cwd: "/work", path: "/pane/bin" })
+        versions.readLaunchExecutableVersion("opencode", BREW, {
+          cwd: "/work",
+          lookupEnv: { Path: "/pane/bin" },
+        })
       ).resolves.toBe("1.19.4");
       const [command, args, options] = spawnMock.mock.calls[0]!;
       expect([command, args]).toEqual([BREW, ["--version"]]);
@@ -1496,7 +1499,7 @@ describe("AgentVersionService resilience", () => {
         Object.entries(options.env as Record<string, string>).filter(
           ([key]) => key.toUpperCase() === "PATH"
         )
-      ).toEqual([[process.platform === "win32" ? "Path" : "PATH", "/pane/bin"]]);
+      ).toEqual([["Path", "/pane/bin"]]);
 
       setSpawnSuccess("2.5.1\n");
       await expect(versions.readLaunchExecutableVersion("opencode", BREW)).resolves.toBe("2.5.1");
@@ -1539,14 +1542,17 @@ describe("AgentVersionService resilience", () => {
       ["a bare version", "2.5.1\n", "2.5.1"],
       ["a v-prefixed version", "v1.19.4\n", "1.19.4"],
       ["the program's name and version", "opencode v2.5.1\n", "2.5.1"],
+      ["a prerelease", "OpenCode 2.0.0-beta.3\n", "2.0.0-beta.3"],
       ["a version beside a notice", "Update available: 2.5.1\n1.19.4\n", "1.19.4"],
       ["a version after a migration note", "Migrating from 1.19.4\nopencode v2.5.1\n", "2.5.1"],
+      ["a version before another word's version", "2.5.1\nPrevious 1.19.4\n", "2.5.1"],
+      ["another word's version alone", "Downloading 2.5.1\n", null],
       ["two versions on lines of their own", "1.19.4\n2.5.1\n", null],
       ["a lone number", "error 2\n", null],
       ["a partial version", "2.5\n", null],
       ["nothing", "", null],
     ])("reads %s", (_name, output, expected) => {
-      expect(launchReportedVersion(output)).toBe(expected);
+      expect(launchReportedVersion(output, "opencode")).toBe(expected);
     });
   });
 });

@@ -336,11 +336,22 @@ describe("refuseScheduledSpawn (#18472)", () => {
     ["another agent", { launchAgentId: "codex" }],
     ["another schedule", { scheduledRun: { scheduleId: "schedule-2", runId: "run-1" } }],
     ["no scheduled run", { scheduledRun: undefined }],
+    ["an Assistant's spawn", { assistant: true }],
   ])("leaves a reservation alone for %s", (_name, overrides) => {
     const reserved = reserveScheduledLaunch(reservation());
 
     refuseScheduledSpawn(spawn(overrides as Partial<ScheduledSpawn>), new Error("refused"));
 
     expect(reserved.state()).toEqual({ kind: "pending" });
+  });
+
+  it("settles an Assistant's run only for an Assistant's spawn", () => {
+    const reserved = reserveScheduledLaunch({ ...reservation(), assistant: true });
+
+    refuseScheduledSpawn(spawn({ assistant: false }), new Error("refused"));
+    expect(reserved.state()).toEqual({ kind: "pending" });
+
+    refuseScheduledSpawn(spawn({ assistant: true, launchAgentId: "codex" }), new Error("refused"));
+    expect(reserved.state()).toEqual({ kind: "refused", message: "refused" });
   });
 });

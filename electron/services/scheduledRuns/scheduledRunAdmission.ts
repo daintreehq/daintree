@@ -250,7 +250,10 @@ export function admitScheduledSpawn(spawn: ScheduledSpawn): boolean {
  * very terminal, schedule, project and agent; anything else passes untouched.
  */
 export function refuseScheduledSpawn(
-  spawn: Pick<ScheduledSpawn, "terminalId" | "projectId" | "scheduledRun" | "launchAgentId">,
+  spawn: Pick<
+    ScheduledSpawn,
+    "terminalId" | "projectId" | "scheduledRun" | "launchAgentId" | "assistant"
+  >,
   reason: unknown
 ): void {
   const ref = spawn.scheduledRun;
@@ -262,7 +265,8 @@ export function refuseScheduledSpawn(
     reservation.terminalId !== spawn.terminalId ||
     reservation.scheduleId !== ref.scheduleId ||
     reservation.projectId !== spawn.projectId ||
-    (reservation.assistant !== true && reservation.agentId !== spawn.launchAgentId)
+    (reservation.assistant === true) !== spawn.assistant ||
+    (!spawn.assistant && reservation.agentId !== spawn.launchAgentId)
   ) {
     return;
   }

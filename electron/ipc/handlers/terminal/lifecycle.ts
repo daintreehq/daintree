@@ -353,6 +353,8 @@ import {
 // Longest a Windows command launch waits for the default shell's PATH search,
 // matching the pty host's wait before it reports ready.
 const WINDOWS_SHELL_WAIT_MS = 2_000;
+/** What decides which file a Windows command name finds, as `resolveWindowsCli` reads it. */
+const WINDOWS_LOOKUP_ENV = new Set(["PATH", "PATHEXT", "NODE_PATH"]);
 /**
  * Bounds on a plugin agent's resolved env. One value stays within the 8191
  * characters Windows' cmd.exe keeps of a variable, and the whole set, in
@@ -840,20 +842,35 @@ export function registerTerminalLifecycleHandlers(deps: HandlerDependencies): ()
     // below is bound to the pane.
     const versions = getAgentVersionService();
     if (typeof launchAgentId === "string" && safeCommand && versions) {
-      const launchPath = Object.entries(spawnEnv ?? {}).find(
-        ([key]) => key.toUpperCase() === "PATH"
-      )?.[1];
+      // The pane's own spelling wins: POSIX reads `PATH` alone, and Windows
+      // reads the env the PTY's is built from, with its names case-folded.
+      const lookupEnv: Record<string, string> = {};
+      if (process.platform === "win32") {
+        for (const [key, value] of Object.entries(windowsAgentEnv())) {
+          if (value !== undefined && WINDOWS_LOOKUP_ENV.has(key.toUpperCase())) {
+            lookupEnv[key] = value;
+          }
+        }
+      } else if (spawnEnv?.PATH !== undefined) {
+        lookupEnv.PATH = spawnEnv.PATH;
+      }
       try {
         await refuseUnsupportedLaunchVersion(launchAgentId, safeCommand, (agentId, executable) =>
           versions.readLaunchExecutableVersion(agentId, executable, {
             cwd,
-            ...(launchPath !== undefined ? { path: launchPath } : {}),
+            lookupEnv,
           })
         );
       } catch (error) {
         // A scheduled run hears the refusal now, not as a launch that never came.
         refuseScheduledSpawn(
-          { terminalId: id, projectId, scheduledRun: validatedOptions.scheduledRun, launchAgentId },
+          {
+            terminalId: id,
+            projectId,
+            scheduledRun: validatedOptions.scheduledRun,
+            launchAgentId,
+            assistant: isHelpLaunch,
+          },
           error
         );
         throw error;
