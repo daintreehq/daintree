@@ -358,9 +358,9 @@ describe.skipIf(process.platform === "win32")("installPlugin — bundled launche
     const src = await makeSourceDir(manifest, { "bin/other": "x" });
 
     expect((await packAndInstall(src, manifest)).status).toBe("installed");
-    expect(
-      await isExecutable(path.join(pluginsRoot, "acme.path-agent", "bin", "other"))
-    ).toBe(false);
+    expect(await isExecutable(path.join(pluginsRoot, "acme.path-agent", "bin", "other"))).toBe(
+      false
+    );
   });
 
   it("never changes the mode of a file a directory install's launcher links to outside the plugin", async () => {
