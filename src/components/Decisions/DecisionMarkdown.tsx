@@ -1,5 +1,8 @@
 import type { ReactNode } from "react";
-import ReactMarkdown, { type Components } from "react-markdown";
+import ReactMarkdown, {
+  type Components,
+  type UrlTransform,
+} from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { cn } from "@/lib/utils";
 import {
@@ -11,18 +14,28 @@ import "@/components/Markdown/MarkdownDocument.css";
 const REMARK_PLUGINS = [remarkGfm];
 const REHYPE_PLUGINS = [rehypeMarkdownAlerts];
 
-/** A web link's destination as the browser would read it, so a look-alike host shows as punycode. */
+/**
+ * A web link's destination as the browser would read it, so a look-alike host
+ * shows as punycode. Userinfo is left out: `https://github.com@evil.example`
+ * reads as the wrong host.
+ */
 function webAddress(url: string): string {
-  if (!URL.canParse(url)) return "";
-  const parsed = new URL(url);
-  return parsed.protocol === "http:" || parsed.protocol === "https:"
-    ? parsed.href
-    : "";
+  // Markdown percent-encodes the brackets of an IPv6 host, which no URL parser takes.
+  const written = url.replace(
+    /^(https?:\/\/[^/?#]*?)%5B([^/?#]*?)%5D/i,
+    "$1[$2]",
+  );
+  if (!URL.canParse(written)) return "";
+  const parsed = new URL(written);
+  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return "";
+  parsed.username = "";
+  parsed.password = "";
+  return parsed.href;
 }
 
 // Only a link's `href` is read, to be written out; nothing else keeps a URL.
-const TEXT_URLS_ONLY = (url: string, key: string) =>
-  key === "href" ? webAddress(url) : "";
+const TEXT_URLS_ONLY: UrlTransform = (url, key, node) =>
+  key === "href" && node.tagName === "a" ? webAddress(url) : "";
 
 /** Whether a link's words already are its address, as with a bare URL or `www.` one. */
 function isAddress(words: ReactNode, address: string): boolean {
@@ -41,20 +54,30 @@ function isAddress(words: ReactNode, address: string): boolean {
  * so nothing in it may reach out or act when clicked.
  */
 const COMPONENTS: Components = {
-  a: ({ children, href }) => (
-    <>
-      <span className="underline decoration-dotted">{children}</span>
-      {href && !isAddress(children, href) && (
-        <>
-          {" ("}
-          <span dir="ltr" className="[overflow-wrap:anywhere]">
-            {href}
-          </span>
-          {")"}
-        </>
-      )}
-    </>
-  ),
+  a: ({ children, href }) => {
+    const bare = !!href && isAddress(children, href);
+    return (
+      <>
+        {/* `dir` isolates: a bidi override around or inside the words can't
+            reorder an address into reading as another one. */}
+        <span
+          dir={bare ? "ltr" : "auto"}
+          className="underline decoration-dotted"
+        >
+          {children}
+        </span>
+        {href && !bare && (
+          <>
+            {" ("}
+            <span dir="ltr" className="[overflow-wrap:anywhere]">
+              {href}
+            </span>
+            {")"}
+          </>
+        )}
+      </>
+    );
+  },
   img: ({ alt }) =>
     alt ? <span className="text-text-secondary">[{alt}]</span> : null,
   blockquote: MarkdownBlockquote,

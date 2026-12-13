@@ -107,11 +107,45 @@ describe("DecisionMarkdown", () => {
     expect(root.querySelector("a, img, [href], [src]")).toBeNull();
   });
 
+  it("leaves userinfo out, so the host shown is the one the link reaches", () => {
+    const root = rendered(
+      "[run](https://github.com:secret@evil.example:8443/a) https://github.com@evil.example/b",
+    );
+    expect(root.textContent).toBe(
+      "run (https://evil.example:8443/a) https://github.com@evil.example/b (https://evil.example/b)",
+    );
+  });
+
+  it("shows the address of an IPv6 host", () => {
+    const root = rendered("[run](https://[2001:db8::1]/run)");
+    expect(root.textContent).toBe("run (https://[2001:db8::1]/run)");
+  });
+
+  it("isolates an address from a bidi override around it", () => {
+    const root = rendered(
+      "&#x202E;[https://example.com/a](https://example.com/a)&#x202C; [b](https://example.com/b)",
+    );
+    const isolated = [...root.querySelectorAll('[dir="ltr"]')].map(
+      (el) => el.textContent,
+    );
+    expect(isolated).toEqual([
+      "https://example.com/a",
+      "https://example.com/b",
+    ]);
+  });
+
+  it("keeps the address when the words differ only in case", () => {
+    const root = rendered("[https://example.com/Run](https://example.com/run)");
+    expect(root.textContent).toBe(
+      "https://example.com/Run (https://example.com/run)",
+    );
+  });
+
   it("adds no address for anything but http and https", () => {
     const root = rendered(
-      "[js](javascript:alert(1)) [file](file:///etc/passwd) [mail](mailto:a@example.com) [rel](docs/a.md) [proto](//example.com) [hash](#a) [bad](https://)",
+      "[js](javascript:alert(1)) [file](file:///etc/passwd) [mail](mailto:a@example.com) [rel](docs/a.md) [proto](//example.com) [hash](#a) [bad](https://) [ftp](ftp://example.com)",
     );
-    expect(root.textContent).toBe("js file mail rel proto hash bad");
+    expect(root.textContent).toBe("js file mail rel proto hash bad ftp");
   });
 
   it("keeps a mermaid fence as plain text", () => {
