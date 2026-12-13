@@ -81,6 +81,19 @@ function getGateCopy(agentName: string, detail: AgentCliDetail, hostName: string
         ),
       };
     case "installed":
+      if (detail.incompatibleVersion !== undefined) {
+        return {
+          icon: severityIcon("warning"),
+          title: `${agentName} copy reports version ${detail.incompatibleVersion}`,
+          description: (
+            <span className="wrap-anywhere">
+              {detail.message ??
+                `This copy isn't the ${agentName} CLI Daintree launches. Choose another copy in Agent settings, or install the current CLI.`}
+              {lastPath}
+            </span>
+          ),
+        };
+      }
       if (detail.via === "wsl") {
         return {
           icon: severityIcon("warning"),
@@ -245,9 +258,10 @@ export function MissingCliGate({
   const copy = getGateCopy(agentName, detail, hostName);
   const launchable = isAgentLaunchable(state);
   const isWsl = state === "installed" && detail.via === "wsl";
-  // WSL needs the same native install as a missing CLI; a wrapper or a denied
-  // exec is not fixed by installing again.
-  const showInstall = (state === "missing" || isWsl) && !!installBlocks?.length;
+  const isIncompatible = state === "installed" && detail.incompatibleVersion !== undefined;
+  // WSL and a different program under the same command need the same install as
+  // a missing CLI; a wrapper or a denied exec is not fixed by installing again.
+  const showInstall = (state === "missing" || isWsl || isIncompatible) && !!installBlocks?.length;
   const showTroubleshooting = state === "missing" && !!troubleshooting?.length;
   // Install docs answer a CLI that isn't usable yet; once it is, they're noise.
   const showDocs = !!docsUrl && !launchable;

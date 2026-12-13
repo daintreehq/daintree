@@ -1976,7 +1976,10 @@ function TerminalPaneComponent({
               onOpenAgentSettings={() =>
                 void actionService.dispatch(
                   "app.settings.openTab",
-                  { tab: "agents", subtab: agentId },
+                  // A different program under the same command is fixed by choosing a copy.
+                  getPanelCliDetail()?.incompatibleVersion !== undefined
+                    ? { tab: "agents", subtab: agentId, sectionId: "agents-cli-copies" }
+                    : { tab: "agents", subtab: agentId },
                   { source: "user" }
                 )
               }

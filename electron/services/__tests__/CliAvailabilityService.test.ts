@@ -76,6 +76,19 @@ vi.mock("child_process", () => ({
   execFile: vi.fn(defaultExecFileImpl),
 }));
 
+// What each path prints for `--version`, by path; absent is no output at all.
+const versionReports = vi.hoisted(() => new Map<string, string | "hang">());
+const versionProbeImpl = vi.hoisted(() => async (path: string): Promise<string> => {
+  const report = versionReports.get(path);
+  if (report === "hang") return new Promise<string>(() => {});
+  return report ?? "";
+});
+
+vi.mock("../../utils/cliVersionProbe.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../utils/cliVersionProbe.js")>()),
+  runCliVersionProbe: vi.fn(versionProbeImpl),
+}));
+
 vi.mock("../../utils/findOnPath.js", () => ({
   findAllOnPath: vi.fn(pathFixtureLookup),
 }));
@@ -1371,6 +1384,173 @@ describe("CliAvailabilityService", () => {
       expect(result.interpreter).not.toBe("missing");
       expect(service.getDetails()!.interpreter?.via).toBe("native");
       expect(service.getDetails()!.interpreter?.resolvedPath).toBe(installed);
+    });
+  });
+
+  // The legacy Python package installs the same `interpreter` command, often at
+  // the standalone installer's own path, and rejects the standalone launch flags.
+  describe("Open Interpreter's legacy Python CLI under the same command (#18467)", () => {
+    const nativeCopy = join(homedir(), ".local", "bin", "interpreter");
+    const legacyReport =
+      "UserWarning: pkg_resources is deprecated as an API.\nOpen Interpreter 0.4.3 Developer Preview\n";
+    const incompatible = () => getAgentConfig("interpreter")!.version!.incompatible!;
+
+    async function arrange(options: { onPath?: string[]; files?: string[] }): Promise<void> {
+      mockedExecFileSync.mockImplementation((_file, args) => {
+        if (cmdOf(args) === "interpreter" && options.onPath) {
+          return Buffer.from(`${options.onPath.join("\n")}\n`);
+        }
+        throw new Error("not found");
+      });
+      const { access } = await import("fs/promises");
+      vi.mocked(access).mockImplementation(async (path) => {
+        if (options.files?.includes(String(path))) return;
+        throw new Error("ENOENT");
+      });
+    }
+
+    beforeEach(async () => {
+      versionReports.clear();
+      const { runCliVersionProbe } = await import("../../utils/cliVersionProbe.js");
+      vi.mocked(runCliVersionProbe).mockImplementation(versionProbeImpl);
+    });
+
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    it("keeps the legacy shim at the standalone path from launching, and says why", async () => {
+      await arrange({ files: [nativeCopy] });
+      versionReports.set(nativeCopy, legacyReport);
+
+      const result = await service.checkAvailability();
+      const detail = service.getDetails()!.interpreter!;
+
+      expect(result.interpreter).toBe("installed");
+      expect(isAgentLaunchable(result.interpreter)).toBe(false);
+      expect(detail).toMatchObject({
+        state: "installed",
+        resolvedPath: nativeCopy,
+        via: "native",
+        incompatibleVersion: "0.4.3",
+        message: incompatible().message,
+      });
+    });
+
+    it.each([
+      ["a plain version line", "interpreter 0.0.71\n"],
+      ["the product name at a standalone version", "Open Interpreter 0.0.71\n"],
+    ])("launches the standalone binary reporting %s, signed out", async (_label, report) => {
+      await arrange({ files: [nativeCopy] });
+      versionReports.set(nativeCopy, report);
+
+      const result = await service.checkAvailability();
+
+      expect(result.interpreter).toBe("unauthenticated");
+      expect(isAgentLaunchable(result.interpreter)).toBe(true);
+      expect(service.getDetails()!.interpreter?.incompatibleVersion).toBeUndefined();
+    });
+
+    it("leaves a signed-in standalone binary ready", async () => {
+      const credential = join(homedir(), ".openinterpreter", "auth.json");
+      await arrange({ files: [nativeCopy, credential] });
+      versionReports.set(nativeCopy, "interpreter 0.0.71\n");
+
+      await expect(service.checkAvailability()).resolves.toMatchObject({ interpreter: "ready" });
+    });
+
+    it.each([
+      ["no output", undefined],
+      ["its own banner", "oi-wrapper 2.4.0\n"],
+      ["a usage line", "usage: interpreter [options]\n"],
+      ["the name with no version", "Open Interpreter\n"],
+    ])("launches an unknown wrapper that prints %s", async (_label, report) => {
+      await arrange({ onPath: ["/opt/wrappers/interpreter"] });
+      if (report !== undefined) versionReports.set("/opt/wrappers/interpreter", report);
+
+      const result = await service.checkAvailability();
+
+      expect(result.interpreter).toBe("unauthenticated");
+    });
+
+    it("launches when the copy never answers, once the version check gives up", async () => {
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      await arrange({ files: [nativeCopy] });
+      versionReports.set(nativeCopy, "hang");
+
+      const checked = service.checkAvailability();
+      await vi.advanceTimersByTimeAsync(5_000);
+
+      await expect(checked).resolves.toMatchObject({ interpreter: "unauthenticated" });
+      // Within the batch budget, so the verdict is this check's and not a carried one.
+      expect(service.getDetails()!.interpreter?.message).toBeUndefined();
+    });
+
+    it("asks only the chosen executable, which launches though the legacy shim is on PATH", async () => {
+      const chosen = "/opt/oi/bin/interpreter";
+      await arrange({ onPath: [nativeCopy], files: [chosen] });
+      versionReports.set(nativeCopy, legacyReport);
+      versionReports.set(chosen, "interpreter 0.0.71\n");
+      service.setChosenCopy("interpreter", chosen);
+
+      const result = await service.checkAvailability();
+      const { runCliVersionProbe } = await import("../../utils/cliVersionProbe.js");
+
+      expect(result.interpreter).toBe("unauthenticated");
+      expect(service.getDetails()!.interpreter).toMatchObject({
+        resolvedPath: chosen,
+        chosenPath: chosen,
+      });
+      expect(vi.mocked(runCliVersionProbe).mock.calls.map((call) => call[0])).toEqual([chosen]);
+    });
+
+    it("keeps a chosen legacy executable from launching, still naming the choice", async () => {
+      const chosen = "/opt/legacy/bin/interpreter";
+      await arrange({ files: [chosen] });
+      versionReports.set(chosen, legacyReport);
+      service.setChosenCopy("interpreter", chosen);
+
+      const result = await service.checkAvailability();
+
+      expect(result.interpreter).toBe("installed");
+      expect(service.getDetails()!.interpreter).toMatchObject({
+        chosenPath: chosen,
+        incompatibleVersion: "0.4.3",
+      });
+    });
+
+    it("lists the legacy copy and the others, so another can be chosen", async () => {
+      await arrange({ onPath: ["/usr/local/bin/interpreter"], files: [nativeCopy] });
+      versionReports.set("/usr/local/bin/interpreter", legacyReport);
+      versionReports.set(nativeCopy, "interpreter 0.0.71\n");
+      await service.checkAvailability();
+
+      await expect(
+        service.findCopies("interpreter", getAgentConfig("interpreter")!)
+      ).resolves.toEqual(["/usr/local/bin/interpreter", nativeCopy]);
+    });
+
+    it("asks an unchanged file once, and again after something replaces it at the same path", async () => {
+      const fs = await import("fs/promises");
+      let mtimeMs = 1;
+      vi.mocked(fs.stat).mockImplementation((async () => ({
+        dev: 1,
+        ino: 2,
+        size: 3,
+        mtimeMs,
+      })) as never);
+      await arrange({ files: [nativeCopy] });
+      versionReports.set(nativeCopy, legacyReport);
+      const { runCliVersionProbe } = await import("../../utils/cliVersionProbe.js");
+
+      await service.refresh();
+      await service.refresh();
+      expect(vi.mocked(runCliVersionProbe)).toHaveBeenCalledTimes(1);
+
+      mtimeMs = 2;
+      versionReports.set(nativeCopy, "interpreter 0.0.71\n");
+      await expect(service.refresh()).resolves.toMatchObject({ interpreter: "unauthenticated" });
+      expect(vi.mocked(runCliVersionProbe)).toHaveBeenCalledTimes(2);
     });
   });
 

@@ -230,6 +230,26 @@ describe("MissingCliGate", () => {
     expect(screen.getByText("Check again")).toBeTruthy();
   });
 
+  // #18467: a different program answers to the same command.
+  it("names the version an incompatible copy reported and offers the current install", () => {
+    const { container } = renderGate({
+      detail: detail({
+        state: "installed",
+        via: "native",
+        resolvedPath: "/Users/test/.local/bin/claude",
+        incompatibleVersion: "0.4.3",
+        message: "This copy is a different program. Choose another copy.",
+      }),
+    });
+    expect(container.textContent).toMatch(/reports version 0\.4\.3/);
+    expect(container.textContent).toMatch(
+      /This copy is a different program\. Choose another copy\./
+    );
+    expect(container.textContent).not.toMatch(/wrapper/i);
+    expect(screen.getByText("Install on macOS")).toBeTruthy();
+    expect(screen.getByText("/Users/test/.local/bin/claude")).toBeTruthy();
+  });
+
   it("does not show install commands for blocked state", () => {
     renderGate({ detail: detail({ state: "blocked" }) });
     expect(screen.queryByText("Install on macOS")).toBeNull();

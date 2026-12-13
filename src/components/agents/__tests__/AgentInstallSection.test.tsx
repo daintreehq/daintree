@@ -155,6 +155,29 @@ describe("AgentInstallSection tri-state rendering", () => {
     }
   );
 
+  // #18467: the found copy is a different program under the same command, so the
+  // fix is choosing another copy or installing the current CLI beside it.
+  it("names an incompatible copy's version without calling it WSL, and offers the install", () => {
+    installBlocks.current = [{ label: "Install script", commands: ["curl -fsSL example | sh"] }];
+    try {
+      const detail: AgentCliDetail = {
+        state: "installed",
+        resolvedPath: "/Users/test/.local/bin/claude",
+        via: "native",
+        incompatibleVersion: "0.4.3",
+        message: "This copy is a different program. Choose another copy.",
+      };
+      const { container } = renderSection({ availability: "installed", detail });
+      expect(container.textContent).toContain("Needs setup");
+      expect(container.textContent).toContain("reports version 0.4.3");
+      expect(container.textContent).not.toContain("WSL");
+      expect(container.textContent).toContain("This copy is a different program.");
+      expect(container.textContent).toContain("curl -fsSL example | sh");
+    } finally {
+      installBlocks.current = null;
+    }
+  });
+
   it("renders the Blocked header when availability is blocked", () => {
     const detail: AgentCliDetail = {
       state: "blocked",

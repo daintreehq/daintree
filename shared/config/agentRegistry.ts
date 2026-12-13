@@ -1186,6 +1186,21 @@ export interface AgentConfig {
     unsupportedInteractiveMajors?: readonly number[];
     /** What the person can do about a refused major, ending in a full stop. */
     unsupportedMajorFix?: string;
+    /**
+     * A different program that answers to the same command, told apart by what
+     * it prints for {@link args}. Discovery asks the copy it would launch, and a
+     * line starting with `name` and a version at or above `fromVersion` keeps
+     * that copy from launching, with `message` as the reason. Output that says
+     * neither, or no answer in time, leaves the copy launchable.
+     */
+    incompatible?: {
+      /** The product name the other program prints before its version. */
+      name: string;
+      /** The other program's lowest version; this agent's own CLI reports below it. */
+      fromVersion: string;
+      /** Why the copy can't launch and what to do instead. */
+      message: string;
+    };
   };
   /**
    * Update command configuration. Each key names the install method whose
