@@ -1,5 +1,9 @@
 import { describe, expect, it, vi } from "vitest";
-import { readClosedPanelProcess, withClosedPanelProcesses } from "../closedPanelProcesses.js";
+import {
+  readClosedPanelProcess,
+  withClosedPanelProcesses,
+  withWaitableProcesses,
+} from "../closedPanelProcesses.js";
 
 describe("readClosedPanelProcess (#14474)", () => {
   it("reports a trashed process still running with the host's own deadline", async () => {
@@ -78,5 +82,40 @@ describe("withClosedPanelProcesses (#14474)", () => {
       expect(await withClosedPanelProcesses(odd, read)).toBe(odd);
     }
     expect(read).not.toHaveBeenCalled();
+  });
+});
+
+describe("withWaitableProcesses (#18471)", () => {
+  it("marks each process by whether this close noted its id", () => {
+    const answered = withWaitableProcesses(
+      {
+        ok: true,
+        result: {
+          closedIds: ["t1", "t2"],
+          processes: [
+            { terminalId: "t1", exited: false, trashExpiresAt: 1 },
+            { terminalId: "t2", exited: null, trashExpiresAt: null },
+          ],
+        },
+      },
+      new Set(["t1"])
+    );
+    expect(answered).toEqual({
+      ok: true,
+      result: {
+        closedIds: ["t1", "t2"],
+        processes: [
+          { terminalId: "t1", exited: false, trashExpiresAt: 1, waitable: true },
+          { terminalId: "t2", exited: null, trashExpiresAt: null, waitable: false },
+        ],
+      },
+    });
+  });
+
+  it("passes a failure, or an answer with no processes, through untouched", () => {
+    const failed = { ok: false as const, error: { code: "X", message: "no" } };
+    const bare = { ok: true as const, result: { closedIds: ["t1"] } };
+    expect(withWaitableProcesses(failed as never, new Set(["t1"]))).toBe(failed);
+    expect(withWaitableProcesses(bare, new Set(["t1"]))).toBe(bare);
   });
 });

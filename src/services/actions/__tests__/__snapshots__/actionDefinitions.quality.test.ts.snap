@@ -5439,7 +5439,7 @@ exports[`ActionService.list() snapshot > produces a stable, sorted manifest snap
     "category": "terminal",
     "danger": "safe",
     "dangerRationale": undefined,
-    "description": "Close several panels in one call, each as a single close (owned for an agent panel), to the trash; results, in order, say if each process still runs.",
+    "description": "Close several panels, each as a single close (owned for an agent panel), to the trash; results, in order, say if each process still runs and is waitable.",
     "examples": undefined,
     "id": "terminal.closeMany",
     "keywords": [
@@ -5457,7 +5457,7 @@ exports[`ActionService.list() snapshot > produces a stable, sorted manifest snap
     "category": "terminal",
     "danger": "safe",
     "dangerRationale": undefined,
-    "description": "Close a panel this session created, usually to the trash, where it stays briefly recoverable. Panels opened by the user, another client or a plugin are refused, as are unknown ids. The result names what closed.",
+    "description": "Close a panel this session created, usually to the trash, where it stays briefly recoverable. Others' panels and unknown ids are refused. The result names what closed; one it didn't launch isn't waitable.",
     "examples": undefined,
     "id": "terminal.closeOwned",
     "keywords": [
@@ -6876,7 +6876,7 @@ exports[`ActionService.list() snapshot > produces a stable, sorted manifest snap
     "category": "terminal",
     "danger": "safe",
     "dangerRationale": undefined,
-    "description": "Wait, up to a deadline, for the processes of panels this session closed to exit. Each reports exited with its code, running at the deadline, or unknown. Can end their trash grace early instead of sitting it out. Use it before deleting their worktree.",
+    "description": "Wait, up to a deadline, for closed processes marked waitable to exit; any other id refuses the call. Each reports exited with its code, running at the deadline, or unknown. Can end their trash grace early. Use it before deleting their worktree.",
     "examples": [
       {
         "args": {

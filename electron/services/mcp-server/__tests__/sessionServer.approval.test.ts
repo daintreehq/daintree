@@ -602,7 +602,8 @@ describe("assistant close approval (#12881)", () => {
     expect(readClosedPanelProcess).toHaveBeenCalledWith("t-own");
     expect(JSON.parse((result.content as Array<{ text: string }>)[0]!.text)).toEqual({
       closedIds: ["t-own"],
-      processes: [{ terminalId: "t-own", exited: false, trashExpiresAt: 20_000 }],
+      // This harness registers no transport for the session, so nothing is noted for a wait.
+      processes: [{ terminalId: "t-own", exited: false, trashExpiresAt: 20_000, waitable: false }],
     });
   });
 

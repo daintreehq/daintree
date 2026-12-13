@@ -210,7 +210,7 @@ export function registerTerminalQueryActions(
     id: "terminal.closeMany",
     title: "Close several panels",
     description:
-      "Close several panels in one call, each as a single close (owned for an agent panel), to the trash; results, in order, say if each process still runs.",
+      "Close several panels, each as a single close (owned for an agent panel), to the trash; results, in order, say if each process still runs and is waitable.",
     category: "terminal",
     kind: "command",
     danger: "safe",
@@ -234,7 +234,7 @@ export function registerTerminalQueryActions(
     id: "terminal.waitForExit",
     title: "Wait for closed terminals to exit",
     description:
-      "Wait, up to a deadline, for the processes of panels this session closed to exit. Each reports exited with its code, running at the deadline, or unknown. Can end their trash grace early instead of sitting it out. Use it before deleting their worktree.",
+      "Wait, up to a deadline, for closed processes marked waitable to exit; any other id refuses the call. Each reports exited with its code, running at the deadline, or unknown. Can end their trash grace early. Use it before deleting their worktree.",
     category: "terminal",
     kind: "command",
     danger: "safe",

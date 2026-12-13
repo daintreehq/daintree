@@ -238,7 +238,7 @@ export function registerTerminalLifecycleActions(
     id: "terminal.closeOwned",
     title: "Close owned panel",
     description:
-      "Close a panel this session created, usually to the trash, where it stays briefly recoverable. Panels opened by the user, another client or a plugin are refused, as are unknown ids. The result names what closed.",
+      "Close a panel this session created, usually to the trash, where it stays briefly recoverable. Others' panels and unknown ids are refused. The result names what closed; one it didn't launch isn't waitable.",
     category: "terminal",
     kind: "command",
     danger: "safe",
