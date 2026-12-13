@@ -39,7 +39,12 @@ import {
   ListBookmarksPayloadSchema,
 } from "../../../schemas/ipc.js";
 import { store } from "../../../store.js";
-import { decisionsHostServes, loadDecisionsModule } from "../../../window/serviceRefs.js";
+import {
+  decisionsHostServes,
+  getAgentVersionService,
+  loadDecisionsModule,
+} from "../../../window/serviceRefs.js";
+import { refuseUnsupportedLaunchVersion } from "../../../services/agentLaunchVersionGate.js";
 import { AppError } from "../../../utils/errorTypes.js";
 import { armSpawnConfirmation, settleSpawnConfirmation } from "./spawnConfirmation.js";
 import { peekComposerSendHold } from "../../../services/composerHold/composerSendHoldLive.js";
@@ -329,7 +334,10 @@ import {
 } from "./commandLaunch.js";
 import { scheduledRunForRecord } from "../../../../shared/utils/scheduledRunProvenance.js";
 import { launchChoiceForRecord } from "../../../../shared/utils/sessionLaunchChoice.js";
-import { admitScheduledSpawn } from "../../../services/scheduledRuns/scheduledRunAdmission.js";
+import {
+  admitScheduledSpawn,
+  refuseScheduledSpawn,
+} from "../../../services/scheduledRuns/scheduledRunAdmission.js";
 import { isHostThrowawayWorkspaceId } from "../../../../shared/config/hostThrowaway.js";
 import {
   isDecisionsRemoveTerminalId,
@@ -345,6 +353,8 @@ import {
 // Longest a Windows command launch waits for the default shell's PATH search,
 // matching the pty host's wait before it reports ready.
 const WINDOWS_SHELL_WAIT_MS = 2_000;
+/** What decides which file a Windows command name finds, as `resolveWindowsCli` reads it. */
+const WINDOWS_LOOKUP_ENV = new Set(["PATH", "PATHEXT", "NODE_PATH"]);
 /**
  * Bounds on a plugin agent's resolved env. One value stays within the 8191
  * characters Windows' cmd.exe keeps of a variable, and the whole set, in
@@ -823,6 +833,48 @@ export function registerTerminalLifecycleHandlers(deps: HandlerDependencies): ()
         env: windowsAgentEnv(),
         cwd,
       });
+    }
+
+    // A CLI major whose parser rejects this launch would print its help and
+    // exit in the pane (#18472). Asked of the executable this command starts,
+    // fresh, since a relink outdates any reading taken before it, looked up
+    // from the pane's directory and PATH, and refused here, before anything
+    // below is bound to the pane.
+    const versions = getAgentVersionService();
+    if (typeof launchAgentId === "string" && safeCommand && versions) {
+      // The pane's own spelling wins: POSIX reads `PATH` alone, and Windows
+      // reads the env the PTY's is built from, with its names case-folded.
+      const lookupEnv: Record<string, string> = {};
+      if (process.platform === "win32") {
+        for (const [key, value] of Object.entries(windowsAgentEnv())) {
+          if (value !== undefined && WINDOWS_LOOKUP_ENV.has(key.toUpperCase())) {
+            lookupEnv[key] = value;
+          }
+        }
+      } else if (spawnEnv?.PATH !== undefined) {
+        lookupEnv.PATH = spawnEnv.PATH;
+      }
+      try {
+        await refuseUnsupportedLaunchVersion(launchAgentId, safeCommand, (agentId, executable) =>
+          versions.readLaunchExecutableVersion(agentId, executable, {
+            cwd,
+            lookupEnv,
+          })
+        );
+      } catch (error) {
+        // A scheduled run hears the refusal now, not as a launch that never came.
+        refuseScheduledSpawn(
+          {
+            terminalId: id,
+            projectId,
+            scheduledRun: validatedOptions.scheduledRun,
+            launchAgentId,
+            assistant: isHelpLaunch,
+          },
+          error
+        );
+        throw error;
+      }
     }
 
     // Which Claude store this pane will read, decided from what it launches with

@@ -26,6 +26,42 @@ interface CachedVersionInfo {
 const REPORTED_LINE_MAX_LENGTH = 80;
 /** Version probes running at once for copies, across every agent. */
 const MAX_CONCURRENT_COPY_PROBES = 2;
+
+/**
+ * How long a launch waits on its executable's version, resolution included,
+ * before going ahead without it. A healthy CLI answers in well under a second.
+ */
+const LAUNCH_PROBE_BUDGET_MS = 5000;
+
+/**
+ * Where a launch looks its executable up: the pane's directory, and the
+ * variables that decide which file a command name finds there (PATH, and on
+ * Windows PATHEXT and NODE_PATH), as the pane's own environment holds them.
+ */
+export interface VersionProbeContext {
+  cwd?: string;
+  lookupEnv?: Readonly<Record<string, string>>;
+}
+
+const LAUNCH_VERSION_LINE =
+  /^(?:(\S+)\s+)?v?(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?)$/;
+
+/**
+ * The version a launch's executable printed on a line of its own (`2.5.1`,
+ * `v2.5.1`, or after the CLI's own name, `opencode v2.5.1`), so a version in a
+ * notice (`Update available: 2.5.1`, `Previous 1.19.4`) is never taken for it.
+ * Null unless exactly one version reads that way.
+ */
+export function launchReportedVersion(output: string, programName: string): string | null {
+  const found = new Set<string>();
+  for (const line of stripAnsiAndOscCodes(output).split(/\r?\n/)) {
+    const match = LAUNCH_VERSION_LINE.exec(line.trim());
+    if (!match?.[2] || !semver.valid(match[2])) continue;
+    if (match[1] !== undefined && match[1].toLowerCase() !== programName.toLowerCase()) continue;
+    found.add(match[2]);
+  }
+  return found.size === 1 ? [...found][0]! : null;
+}
 /**
  * Agents checked at once by {@link AgentVersionService.getVersions}. Each check
  * forks its CLI through a shell and PATH lookup, so asking every registered
@@ -201,6 +237,36 @@ export class AgentVersionService {
     }
   }
 
+  /**
+   * The version the executable a launch starts says it is, asked now, as it
+   * names it (a path, or a bare command its PATH finds), from the launch's own
+   * directory and PATH. Never a cached reading, which can predate a relink.
+   * Outside the copy probes' slots and within {@link LAUNCH_PROBE_BUDGET_MS} all
+   * told, so a launch never queues behind Settings or a hung shim. Null when it
+   * names no single version or doesn't answer in time.
+   */
+  async readLaunchExecutableVersion(
+    agentId: string,
+    executable: string,
+    context: VersionProbeContext = {}
+  ): Promise<string | null> {
+    const config = getEffectiveAgentConfig(agentId);
+    const args = config?.version?.args;
+    if (!config || !args) return null;
+    const programName = (config.command.split(/[\\/]/).pop() ?? config.command).replace(
+      /\.(?:cmd|exe|bat|com|ps1)$/i,
+      ""
+    );
+    try {
+      return launchReportedVersion(
+        await this.withProbeDeadline(executable, args, LAUNCH_PROBE_BUDGET_MS, context),
+        programName
+      );
+    } catch {
+      return null;
+    }
+  }
+
   private async readCopyVersion(path: string, args: string[]): Promise<string | null> {
     try {
       return this.reportedVersion(
@@ -232,18 +298,30 @@ export class AgentVersionService {
    * was found must not hold a slot for good, leaving every other agent's copies
    * waiting behind it.
    */
-  private async withCopyProbeDeadline(path: string, args: string[]): Promise<string> {
+  private withCopyProbeDeadline(path: string, args: string[]): Promise<string> {
+    return this.withProbeDeadline(path, args, this.TIMEOUT_MS + this.COPY_PROBE_START_GRACE_MS);
+  }
+
+  private async withProbeDeadline(
+    path: string,
+    args: string[],
+    deadlineMs: number,
+    context?: VersionProbeContext
+  ): Promise<string> {
     const abandoned = new AbortController();
     let timer: ReturnType<typeof setTimeout> | undefined;
     const deadline = new Promise<string>((resolve) => {
       timer = setTimeout(() => {
         abandoned.abort();
         resolve("");
-      }, this.TIMEOUT_MS + this.COPY_PROBE_START_GRACE_MS);
+      }, deadlineMs);
       timer.unref?.();
     });
     try {
-      return await Promise.race([this.runVersionProbe(path, args, abandoned.signal), deadline]);
+      return await Promise.race([
+        this.runVersionProbe(path, args, abandoned.signal, context),
+        deadline,
+      ]);
     } finally {
       clearTimeout(timer);
     }
@@ -415,11 +493,21 @@ export class AgentVersionService {
   private async runVersionProbe(
     command: string,
     args: string[],
-    abandoned?: AbortSignal
+    abandoned?: AbortSignal,
+    context?: VersionProbeContext
   ): Promise<string> {
     // An npm-installed agent is a `.cmd` shim on Windows (see windowsCliSpawn).
     const env = buildProbeEnv();
-    const target = await cliSpawnTarget(command, args, process.platform, { env });
+    for (const [name, value] of Object.entries(context?.lookupEnv ?? {})) {
+      for (const key of Object.keys(env)) {
+        if (key.toUpperCase() === name.toUpperCase()) delete env[key];
+      }
+      env[name] = value;
+    }
+    const target = await cliSpawnTarget(command, args, process.platform, {
+      env,
+      ...(context?.cwd !== undefined ? { cwd: context.cwd } : {}),
+    });
     if (abandoned?.aborted) return "";
     return new Promise<string>((resolve, reject) => {
       // `detached` puts the child in its own process group (POSIX) so the
@@ -433,6 +521,7 @@ export class AgentVersionService {
           windowsVerbatimArguments: target.windowsVerbatimArguments,
           windowsHide: true,
           env: { ...env, ...target.env },
+          ...(context?.cwd !== undefined ? { cwd: context.cwd } : {}),
           detached: useGroup,
           stdio: ["ignore", "pipe", "pipe"],
         });

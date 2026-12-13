@@ -138,6 +138,9 @@ export type AppErrorCode =
   // An exact Claude resume whose conversation the store its launch reads
   // provably lacks; the message names that store (#18190).
   | "CLAUDE_CONVERSATION_NOT_FOUND"
+  // An agent launch refused before it spawned: the executable it would start
+  // reports a major the registry says rejects its interactive launch (#18472).
+  | "AGENT_VERSION_UNSUPPORTED"
   // Remote Hosts. A plugin is missing on, or can't run on, the window's host;
   // the details travel as `AppErrorDetails`.
   | "PLUGIN_NOT_ON_HOST"
