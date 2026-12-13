@@ -49,7 +49,11 @@ export interface AgentExternalLink {
  * agent from a captured screen: grey is a legitimate colour for typed text in
  * some themes, so no generic rule applies.
  */
-export interface AgentInputSuggestionConfig {
+/** How a CLI draws its input box, so a screen read can say what the box holds. */
+export type AgentInputSuggestionConfig = AgentPromptBoxConfig | AgentEditorBoxConfig;
+
+/** A box whose first row opens with a prompt glyph. */
+export interface AgentPromptBoxConfig {
   /** The CLI as a plain-text read's mark names it: `[suggested by Claude Code: …]`. */
   label: string;
   /**
@@ -89,6 +93,24 @@ export interface AgentInputSuggestionConfig {
    * with nothing visible in it holds something not drawn and reads `unknown`.
    */
   emptyShowsPlaceholder?: boolean;
+}
+
+/**
+ * A box with no prompt glyph (#18476): every row between two rules the CLI
+ * draws in a colour or dim, which typed text never is, with the CLI's own
+ * cursor drawn as the one inverse cell inside. Anything else inside that is
+ * styled means the rules frame something other than the editor (a selector
+ * drawn in its place), which reads `unknown`. It reads `empty` only as one row
+ * holding nothing but that cursor in its first column, which typed spaces
+ * with the cursor moved back to the start also draw; blanks before the cursor
+ * are typed spaces or padding, so they read `unknown`. The CLI draws no
+ * suggestion or placeholder.
+ */
+export interface AgentEditorBoxConfig {
+  label: string;
+  frame: "editor";
+  /** A rule above or below the box, as plain text. */
+  borderPattern: string;
 }
 
 /**

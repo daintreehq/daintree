@@ -12,10 +12,7 @@ import {
 } from "@daintreehq/decisions-client";
 import { PTY_MIRROR_SCROLLBACK } from "../../../shared/config/scrollback.js";
 import { tailCapturedOutput } from "../../../shared/utils/artifactParser.js";
-import {
-  inputSuggestionRuleFor,
-  observeInputLine,
-} from "../../../shared/utils/terminalInputLine.js";
+import { promptBoxRuleFor, observeInputLine } from "../../../shared/utils/terminalInputLine.js";
 import {
   ENTER_HELD,
   paneNotifyKey,
@@ -428,8 +425,8 @@ export class DaintreeTerminalSink implements TerminalSink {
     const snapshot = await this.readSnapshot(target, askerKinds, 0);
     if (snapshot === null || snapshot === undefined) return "unknown";
     if (snapshot.data.includes(ALT_SCREEN_ENTER)) return "unknown";
-    const input = observeInputLine(snapshot.data, inputSuggestionRuleFor(snapshot.agentId))
-      .inputLine.state;
+    const input = observeInputLine(snapshot.data, promptBoxRuleFor(snapshot.agentId)).inputLine
+      .state;
     return input === "empty" || input === "suggestion" ? "empty" : input;
   }
 

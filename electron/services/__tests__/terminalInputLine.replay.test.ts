@@ -1,11 +1,16 @@
 import { fileURLToPath } from "node:url";
-import { describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
   captureTerminalTail,
   dropInputSuggestion,
   inputSuggestionRuleFor,
+  observeInputLine,
 } from "../../../shared/utils/terminalInputLine.js";
 import { expandCursorForward, stripAnsiCodes } from "../../../shared/utils/artifactParser.js";
+import {
+  registerPluginAgents,
+  unregisterPluginAgents,
+} from "../../../shared/config/pluginAgentRegistry.js";
 import { serializeCastAt, serializeOutput } from "./replay/serializedScreen.js";
 
 /**
@@ -262,4 +267,128 @@ describe("input line on captured Codex screens", () => {
     const typed = plain(dropInputSuggestion(await serializeCastAt(CODEX_COMPOSER, "typed"), codex));
     expect(typed).toContain("› add a test");
   });
+});
+
+/**
+ * Real Pi 1.10.0 screens (#18476), the editor of an agent a plugin contributes
+ * with `inputLine: { reader: "pi-editor" }`. Pi draws no prompt glyph: its
+ * editor is the rows between two rules in a theme colour, its cursor an
+ * inverse cell. Captured in a 100x30 PTY against a stub model endpoint, the
+ * terminal's colour and DA1 queries answered as Daintree answers them.
+ */
+const PI_EDITOR = `${FIXTURES}pi-editor.cast`;
+
+describe("input line on captured Pi editor screens", () => {
+  beforeAll(() => {
+    registerPluginAgents("acme.pi", [
+      {
+        id: "pi",
+        name: "Pi",
+        command: "pi",
+        color: "#3366ff",
+        iconId: "claude",
+        inputLine: { reader: "pi-editor" },
+      },
+    ]);
+  });
+  afterAll(() => unregisterPluginAgents("acme.pi"));
+
+  it.each([
+    ["at startup", "blank"],
+    ["after Ctrl+C clears a draft", "cleared"],
+    ["after a finished turn", "finished"],
+    ["after a draft typed over a finished turn is cleared", "finished-cleared"],
+    ["once the /model selector closes", "after-selector"],
+  ])("reads the blank editor %s as empty", async (_, at) => {
+    const screen = await serializeCastAt(PI_EDITOR, at);
+    expect(captureTerminalTail(screen, 20, true, "pi").inputLine).toEqual({
+      state: "empty",
+      text: "",
+    });
+  });
+
+  it.each([
+    ["a draft", "draft", "add a test"],
+    [
+      "a draft wrapped over two rows",
+      "wrapped",
+      "Refactor the parser so that every caller of parseConfig gets the retry behaviour, then add tests\nfor the empty list, the null input and the oversized file",
+    ],
+    ["a two-line draft", "multiline", "first line\nsecond line"],
+    ["a draft after a finished turn", "finished-draft", "next, open the PR"],
+    ["a slash command with its list drawn under the editor", "slash", "/"],
+    ["a bash-mode command in its own rule colour", "bash-mode", "!ls"],
+    // A rule typed into the editor is drawn plain, so it never closes the box.
+    ["a typed rule over an empty line", "typed-rule", "──────"],
+  ])("reads %s as typed", async (_, at, text) => {
+    const screen = await serializeCastAt(PI_EDITOR, at);
+    expect(captureTerminalTail(screen, 20, true, "pi").inputLine).toEqual({
+      state: "typed",
+      text,
+    });
+  });
+
+  it.each([
+    // Blanks before the cursor: typed spaces draw like an empty editor.
+    ["three typed spaces", "spaces"],
+    // The top rule carries "↑ 4 more": lines hidden above blank rows on view.
+    ["a draft scrolled to its blank lines", "scrolled"],
+    // A selector in the editor's place, between rules of its own.
+    ["the /model selector", "selector"],
+  ])("reads %s as unknown", async (_, at) => {
+    const screen = await serializeCastAt(PI_EDITOR, at);
+    expect(captureTerminalTail(screen, 20, true, "pi").inputLine).toEqual({
+      state: "unknown",
+      text: "",
+    });
+  });
+
+  describe("on frames drawn around the editor's own shape", () => {
+    const EDGE = "\x1b[38;5;8m────────────\x1b[39m";
+    const CURSOR = "\x1b[7m \x1b[27m";
+    const read = async (rows: readonly string[], top = EDGE, bottom = EDGE) =>
+      captureTerminalTail(
+        await serializeOutput(["Done.", top, ...rows, bottom, "~/proj"].join("\r\n")),
+        20,
+        true,
+        "pi"
+      ).inputLine;
+
+    it("reads one row holding only the cursor at its start as empty", async () => {
+      expect(await read([CURSOR])).toEqual({ state: "empty", text: "" });
+    });
+
+    it.each([
+      ["a cursorless row of text", ["add a test"]],
+      ["two cursors", [`${CURSOR} ${CURSOR}`]],
+      ["two blank rows under a cursor at the start", [CURSOR, ""]],
+      ["a cursor painted in a tint", [`\x1b[48;5;236m${CURSOR}\x1b[49m`]],
+      ["a tinted cursor before untinted blanks", [`\x1b[48;5;236m${CURSOR}\x1b[49m      `]],
+      ["a tinted row", [`\x1b[48;5;236m${CURSOR}\x1b[11X\x1b[49m`]],
+      ["a plain cursor before a tinted erase", [`${CURSOR}\x1b[48;5;236m\x1b[11X\x1b[49m`]],
+      ["a coloured word", [`\x1b[33mPick a model\x1b[39m ${CURSOR}`]],
+    ])("reads %s as unknown", async (_, rows) => {
+      expect(await read(rows)).toEqual({ state: "unknown", text: "" });
+    });
+
+    it("never closes the box on a rule drawn only partly in colour", async () => {
+      const partly = "\x1b[38;5;8m──────\x1b[39m──────";
+      expect((await read([CURSOR], partly)).state).toBe("unknown");
+    });
+  });
+
+  it("passes Pi's screen through the ghost drop untouched", async () => {
+    const pi = inputSuggestionRuleFor("pi");
+    const screen = await serializeOutput("> \x1b[2mdim words\x1b[22m\r\n");
+    expect(dropInputSuggestion(screen, pi)).toBe(screen);
+    expect(dropInputSuggestion(screen)).not.toContain("dim words");
+  });
+
+  it.each(["finished", "finished-draft"])(
+    "leaves the %s screen unmarked, since Pi draws no suggestion",
+    async (at) => {
+      const screen = await serializeCastAt(PI_EDITOR, at);
+      expect(observeInputLine(screen, inputSuggestionRuleFor("pi")).marked).toBe(screen);
+    }
+  );
 });

@@ -47,6 +47,7 @@ import type {
   AgentResumeTemplate,
 } from "../config/agentRegistry.js";
 import type { LaunchMcpFormat } from "../config/launchMcp.js";
+import type { InputLineReader } from "../config/inputLineReaders.js";
 import type {
   ContextProviderContribution,
   ContextProviderDescriptor,
@@ -2960,6 +2961,12 @@ export interface PluginAgentContribution {
    * settings. Only the format is declared; Daintree owns any env var name.
    */
   launchMcp?: { format: LaunchMcpFormat };
+  /**
+   * A host-owned reader for the CLI's input box (#18476), so a status read can
+   * say whether it is empty. Daintree ships and tests the reader; the manifest
+   * only names it. Unset, the box reads as `unknown`.
+   */
+  inputLine?: { reader: InputLineReader };
   /**
    * The arguments the CLI takes to skip its permission prompts (#16374).
    * Declaring them turns nothing on: they ride only a launch whose resolved

@@ -17,6 +17,7 @@ import {
   setUserRegistry,
 } from "../agentRegistry.js";
 import { LAUNCH_MCP_ENV_VARS, LAUNCH_MCP_FORMATS } from "../launchMcp.js";
+import { buildInputLineReader } from "../inputLineReaders.js";
 import { isBuiltInAgentId } from "../agentIds.js";
 import type { PluginAgentContribution } from "../../types/plugin.js";
 
@@ -123,6 +124,47 @@ describe("pluginAgentRegistry (issue #9560)", () => {
         format: "gemini-system-defaults",
         envVar: LAUNCH_MCP_ENV_VARS["gemini-system-defaults"],
       });
+    });
+  });
+
+  describe("declared inputLine (#18476)", () => {
+    it("maps the named reader onto Daintree's own rule, labelled with the agent's name", () => {
+      registerPluginAgents("acme.plugin", [{ ...ACME_AGENT, inputLine: { reader: "pi-editor" } }]);
+      const rule = getEffectiveAgentConfig("acme-agent")?.inputSuggestion;
+      expect(rule).toEqual(buildInputLineReader("pi-editor", "Acme Agent"));
+      expect(rule).toMatchObject({ label: ACME_AGENT.name, frame: "editor" });
+    });
+
+    it("takes nothing but the reader's name from the manifest", () => {
+      registerPluginAgents("acme.plugin", [
+        {
+          ...ACME_AGENT,
+          inputLine: { reader: "pi-editor", borderPattern: ".*" },
+        } as PluginAgentContribution,
+      ]);
+      expect(getEffectiveAgentConfig("acme-agent")?.inputSuggestion).toEqual(
+        buildInputLineReader("pi-editor", "Acme Agent")
+      );
+    });
+
+    it("drops the reader for an id a second plugin has claimed, until restart", () => {
+      const pi = { ...ACME_AGENT, inputLine: { reader: "pi-editor" as const } };
+      registerPluginAgents("acme.plugin", [pi]);
+      expect(getEffectiveAgentConfig("acme-agent")?.inputSuggestion).toBeDefined();
+      registerPluginAgents("other.plugin", [pi]);
+      unregisterPluginAgents("acme.plugin");
+      expect(getEffectiveAgentConfig("acme-agent")?.command).toBe("acme");
+      expect(getEffectiveAgentConfig("acme-agent")?.inputSuggestion).toBeUndefined();
+    });
+
+    it("leaves the rule absent when no reader is named, and survives the broadcast clone", () => {
+      registerPluginAgents("acme.plugin", [ACME_AGENT]);
+      expect(getEffectiveAgentConfig("acme-agent")?.inputSuggestion).toBeUndefined();
+      registerPluginAgents("acme.plugin", [{ ...ACME_AGENT, inputLine: { reader: "pi-editor" } }]);
+      const cloned = structuredClone(getPluginAgentRegistry());
+      expect(cloned["acme-agent"]?.inputSuggestion).toEqual(
+        buildInputLineReader("pi-editor", "Acme Agent")
+      );
     });
   });
 

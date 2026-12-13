@@ -55,7 +55,7 @@ export function inputRowShapeFor(agentId: string | undefined): InputRowShape {
       launchLine,
     };
   }
-  const box = config?.inputSuggestion;
+  const box = config?.inputSuggestion?.frame === "editor" ? undefined : config?.inputSuggestion;
   return {
     promptPatterns,
     framedPromptPatterns:
@@ -64,7 +64,7 @@ export function inputRowShapeFor(agentId: string | undefined): InputRowShape {
         : compilePatterns([box.promptRowPattern], agentId, "input box"),
     hintPatterns: compilePatterns(detection?.promptHintPatterns ?? [], agentId, "prompt hint"),
     placeholderPatterns: compilePatterns(
-      config?.inputSuggestion?.placeholderPatterns ?? [],
+      box?.placeholderPatterns ?? [],
       agentId,
       "input placeholder"
     ),

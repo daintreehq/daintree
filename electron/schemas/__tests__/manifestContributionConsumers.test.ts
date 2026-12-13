@@ -2230,6 +2230,14 @@ const MANIFEST_CONTRIBUTION_FIELD_CONSUMERS = {
       ],
       note: "Only the format is declared; the registry builds capabilities.launchMcp, pinning any env var name, and lifecycle hands the agent the endpoints its project allows.",
     },
+    inputLine: {
+      mode: "derived-input",
+      consumers: [
+        { file: AGENT_REGISTRY, symbol: "contributionToAgentConfig" },
+        { file: "shared/config/inputLineReaders.ts", symbol: "buildInputLineReader" },
+      ],
+      note: "Only the reader's name is declared; the registry builds inputSuggestion from Daintree's own rule, which the terminal and plugin screen reads both take.",
+    },
     resume: {
       mode: "derived-input",
       consumers: [

@@ -9,10 +9,7 @@ import { isBuiltInAgentId } from "../../../shared/config/agentIds.js";
 import { classifyWorkerSteerCommand } from "../../../shared/config/workerSteerCommands.js";
 import { readTailSnapshot, tailCapturedOutput } from "../../../shared/utils/artifactParser.js";
 import { isHandBackStop } from "../../../shared/utils/runHandBack.js";
-import {
-  inputSuggestionRuleFor,
-  observeInputLine,
-} from "../../../shared/utils/terminalInputLine.js";
+import { promptBoxRuleFor, observeInputLine } from "../../../shared/utils/terminalInputLine.js";
 import { stampAssistantPrompt } from "../../../shared/utils/assistantProvenance.js";
 import { appendHandbackInstruction, mintHandbackCode } from "../../../shared/utils/handback.js";
 import { planChoice } from "../../../shared/utils/terminalChoice.js";
@@ -659,8 +656,8 @@ export class GlobalWorkerSteer {
     ) {
       return null;
     }
-    const inputLine = observeInputLine(snapshot.data, inputSuggestionRuleFor(after.agentId))
-      .inputLine.state;
+    const inputLine = observeInputLine(snapshot.data, promptBoxRuleFor(after.agentId)).inputLine
+      .state;
     return inputLine === "empty" || inputLine === "suggestion" ? after : null;
   }
 

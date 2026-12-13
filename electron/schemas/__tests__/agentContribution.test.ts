@@ -5,6 +5,7 @@ import {
   LAUNCH_MCP_ENV_VARS,
   LAUNCH_MCP_FORMATS,
 } from "../../../shared/config/launchMcp.js";
+import { INPUT_LINE_READERS } from "../../../shared/config/inputLineReaders.js";
 import {
   AgentContributionSchema,
   getPluginManifestSchema,
@@ -189,6 +190,28 @@ describe("AgentContributionSchema (issue #9560)", () => {
 
     it("rejects a manifest-chosen env var", () => {
       expect(parses({ format: "opencode-config-content", envVar: "NODE_OPTIONS" })).toBe(false);
+    });
+  });
+
+  describe("inputLine (#18476)", () => {
+    const parses = (inputLine: unknown) =>
+      AgentContributionSchema.safeParse({ ...VALID_AGENT, inputLine }).success;
+
+    it.each(INPUT_LINE_READERS)("accepts the %s reader and keeps it", (reader) => {
+      expect(parses({ reader })).toBe(true);
+      const parsed = getPluginManifestSchema("user").parse(
+        manifestWith({
+          capabilities: ["agent:register"],
+          contributes: { agents: [{ ...VALID_AGENT, inputLine: { reader } }] },
+        })
+      );
+      expect(parsed.contributes?.agents?.[0]?.inputLine).toEqual({ reader });
+    });
+
+    it("rejects an unknown reader, a missing reader and a rule of the plugin's own", () => {
+      expect(parses({ reader: "claude" })).toBe(false);
+      expect(parses({})).toBe(false);
+      expect(parses({ reader: "pi-editor", borderPattern: ".*" })).toBe(false);
     });
   });
 
