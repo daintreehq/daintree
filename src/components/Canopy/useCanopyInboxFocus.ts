@@ -14,6 +14,7 @@ import type { CanopyAssistantItem, CanopyRoleFilter } from "./canopyAssistants";
 import { canopyAssistantDomId } from "./openAssistantItem";
 import { CANOPY_SURFACE, useCanopyFrame } from "./canopyFrame";
 import { placeOf } from "./canopyInboxPlace";
+import { isOwnGlobalAssistant } from "./useCanopyInboxFilters";
 import { useCanopyStore } from "@/store/canopyStore";
 import { useAnnouncerStore } from "@/store/accessibilityAnnouncerStore";
 import { formatTypingLocatorMessage, useTypingLocatorStore } from "@/store/typingLocatorStore";
@@ -121,11 +122,24 @@ export function useCanopyInboxFocus({
     items.some((item) => item.runId === focusedId && inWork(item));
   // Nothing of the inbox is in the pane while a plugin view is: no run counts
   // as looked at, and no row reads as the one shown.
+  // A global session's row landed on, not chosen, stays the one shown while it
+  // is still listed and a global row still leads (#18462): the directory
+  // reordering this machine's sessions never moves the pane to another.
+  const [landedGlobalId, setLandedGlobalId] = useState<string | null>(null);
+  const leadsGlobal = firstAssistant !== null && isOwnGlobalAssistant(firstAssistant);
+  const landedGlobal = leadsGlobal
+    ? (shownAssistants.find((item) => item.id === landedGlobalId && isOwnGlobalAssistant(item)) ??
+      null)
+    : null;
+  const landedAssistant = landedGlobal ?? firstAssistant;
   const selectedAssistant: CanopyAssistantItem | null =
     shownPluginViewId !== null
       ? null
       : (shownAssistants.find((item) => item.id === assistantId) ??
-        (!workerChosen && (visible.length === 0 || focusedIndex === -1) ? firstAssistant : null));
+        (!workerChosen && (visible.length === 0 || focusedIndex === -1) ? landedAssistant : null));
+  // Held from the first landing on a global row until another leads or it goes.
+  const nextLandedGlobalId = leadsGlobal ? (landedGlobal ?? firstAssistant).id : null;
+  if (nextLandedGlobalId !== landedGlobalId) setLandedGlobalId(nextLandedGlobalId);
   const focusedItem =
     shownPluginViewId !== null || selectedAssistant !== null || !workersShown
       ? null

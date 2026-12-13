@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, fireEvent, render as rtlRender } from "@testing-library/react";
+import { AGENT_DIRECTORY_POLL_MS } from "@/hooks/useAgentDirectory";
 import type { ReactElement } from "react";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import type { FleetSnapshot } from "@shared/types/ipc/fleet";
@@ -1702,6 +1703,41 @@ describe("CanopyView's docked global assistant (#16214)", () => {
       expect(attachedSlots()).toEqual([1, 2]);
       await change({ ...views[2]!, coordinating: false });
       expect(attachedSlots()).toEqual([1, 2, 1]);
+    });
+
+    it("keeps the global row it landed on when the directory reorders the sessions", async () => {
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      try {
+        const first = assistant(0, { subject: GLOBAL_SUBJECT, label: "First session" });
+        const second = assistant(0, {
+          subject: SECOND_SUBJECT,
+          agentId: "codex",
+          label: "Second session",
+        });
+        directory.entries = [first, second];
+        useCanopyStore.setState({ globalDocked: false });
+        act(() => useCanopyStore.getState().setRoleFilter("assistants"));
+        render(<CanopyView frame={frame} />);
+        await settle();
+        const labels = () => assistantRows().map((row) => row.textContent ?? "");
+        const marked = () =>
+          assistantRows().find((row) => row.getAttribute("aria-selected") === "true")
+            ?.textContent ?? "";
+        expect(labels()[0]).toContain("First session");
+        expect(marked()).toContain("First session");
+        expect(attachedSlots()).toEqual([0]);
+
+        directory.entries = [second, first];
+        await act(async () => {
+          vi.advanceTimersByTime(AGENT_DIRECTORY_POLL_MS);
+        });
+        await settle();
+        expect(labels()[0]).toContain("Second session");
+        expect(marked()).toContain("First session");
+        expect(attachedSlots()).toEqual([0]);
+      } finally {
+        vi.useRealTimers();
+      }
     });
 
     it("lets a later docked session that stops fall back to the coordinator", async () => {
