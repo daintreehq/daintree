@@ -78,6 +78,7 @@ vi.mock("../../../services/SystemHealthCheck.js", () => ({
 import { registerAgentCliHandlers } from "../agentCli.js";
 import { CHANNELS } from "../../channels.js";
 import type { HandlerDependencies } from "../../types.js";
+import type { CliAvailabilitySnapshot } from "../../../../shared/types/ipc/system.js";
 
 type Handler = (event: Electron.IpcMainInvokeEvent, ...args: unknown[]) => Promise<unknown>;
 
@@ -94,7 +95,7 @@ function fakeEvent(): Electron.IpcMainInvokeEvent {
 describe("agentCli IPC adversarial", () => {
   let cleanup: () => void;
 
-  function register(overrides: Partial<HandlerDependencies> = {}) {
+  function register(overrides: { [K in keyof HandlerDependencies]?: unknown } = {}) {
     ipcHandlers.clear();
     const deps = {
       cliAvailabilityService: {
@@ -159,6 +160,81 @@ describe("agentCli IPC adversarial", () => {
       await expect(
         getHandler(CHANNELS.AGENT_CLI_COPIES_LIST)(fakeEvent(), "claude")
       ).resolves.toEqual([]);
+    });
+  });
+
+  // One published check, versioned against the pushes a view also hears (#18466).
+  describe("cli-availability:snapshot", () => {
+    const snapshot: CliAvailabilitySnapshot = {
+      availability: { claude: "ready" },
+      details: { claude: { state: "ready", resolvedPath: "/bin/claude", via: "which" } },
+      checkedAt: 5_000,
+      revision: 3,
+      hostRunId: "host-1",
+    };
+
+    function registerSnapshot(published: CliAvailabilitySnapshot | null) {
+      let current = published;
+      const service = {
+        refresh: vi.fn(async () => {
+          current = snapshot;
+          return snapshot.availability;
+        }),
+        checkAvailability: vi.fn(async () => {
+          current = snapshot;
+          return snapshot.availability;
+        }),
+        getSnapshot: vi.fn(() => current),
+        getSettledSnapshot: vi.fn(async () => current),
+      };
+      register({ cliAvailabilityService: service });
+      return service;
+    }
+
+    it("answers a refresh with the check that started after it", async () => {
+      const service = registerSnapshot({ ...snapshot, revision: 1 });
+
+      await expect(
+        getHandler(CHANNELS.CLI_AVAILABILITY_SNAPSHOT)(fakeEvent(), "refresh")
+      ).resolves.toEqual(snapshot);
+      expect(service.refresh).toHaveBeenCalledTimes(1);
+    });
+
+    it("answers a read with the published check, settled, without probing", async () => {
+      const service = registerSnapshot(snapshot);
+
+      await expect(
+        getHandler(CHANNELS.CLI_AVAILABILITY_SNAPSHOT)(fakeEvent(), "read")
+      ).resolves.toEqual(snapshot);
+      expect(service.getSettledSnapshot).toHaveBeenCalledTimes(1);
+      expect(service.refresh).not.toHaveBeenCalled();
+      expect(service.checkAvailability).not.toHaveBeenCalled();
+    });
+
+    it("runs a first check for a read when none has published", async () => {
+      const service = registerSnapshot(null);
+
+      await expect(
+        getHandler(CHANNELS.CLI_AVAILABILITY_SNAPSHOT)(fakeEvent(), "read")
+      ).resolves.toEqual(snapshot);
+      expect(service.checkAvailability).toHaveBeenCalledTimes(1);
+    });
+
+    it.each([["probe"], [undefined], [{ mode: "refresh" }]])("refuses mode %j", async (mode) => {
+      const service = registerSnapshot(snapshot);
+
+      await expect(
+        getHandler(CHANNELS.CLI_AVAILABILITY_SNAPSHOT)(fakeEvent(), mode)
+      ).rejects.toThrow("Invalid mode");
+      expect(service.refresh).not.toHaveBeenCalled();
+    });
+
+    it("refuses rather than inventing a check when detection isn't running", async () => {
+      register({ cliAvailabilityService: undefined });
+
+      await expect(
+        getHandler(CHANNELS.CLI_AVAILABILITY_SNAPSHOT)(fakeEvent(), "read")
+      ).rejects.toThrow("CLI detection isn't available");
     });
   });
 

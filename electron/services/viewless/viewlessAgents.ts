@@ -37,7 +37,11 @@ import {
   resolveAgentLaunchKind,
   unknownAgentIdMessage,
 } from "../../../shared/utils/agentLaunchValidation.js";
-import { buildAvailableAgentListing, listedAgentIds } from "../../../shared/utils/agentListing.js";
+import {
+  buildAvailableAgentListing,
+  listedAgentIds,
+  runAvailabilityRecheck,
+} from "../../../shared/utils/agentListing.js";
 import {
   getMergedPresetIdentities,
   settleLaunchPreset,
@@ -72,6 +76,7 @@ import { usesOwnCodexHome } from "../codex/codexLaunchHome.js";
 import {
   AgentLaunchArgsSchema,
   AgentListAccountsArgsSchema,
+  AgentListAvailableArgsSchema,
   AgentListModelsArgsSchema,
   AgentListPresetsArgsSchema,
 } from "./viewlessArgsSchemas.js";
@@ -718,14 +723,21 @@ export async function spawnHostAssistant(
 }
 
 export async function runAgentListAvailable(
-  _request: ViewlessActionRequest,
+  request: ViewlessActionRequest,
   _project: Project,
   deps: ViewlessDeps
 ): Promise<ActionDispatchResult> {
+  const parsed = AgentListAvailableArgsSchema.safeParse(request.args ?? {});
+  if (!parsed.success) return validationFailure(request.actionId, parsed.error);
   try {
-    const [pins, { availability, live }] = await Promise.all([
+    const recheck =
+      parsed.data?.recheck === true
+        ? await runAvailabilityRecheck(() => deps.agents.recheckAvailability())
+        : undefined;
+    // After a failed recheck a first check would be the one it gave up on.
+    const [pins, { availability, details, checkedAt }] = await Promise.all([
       deps.agents.getToolbarPins(),
-      deps.agents.getAvailability(),
+      deps.agents.getAvailability({ wait: recheck?.status !== "failed" }),
     ]);
     return success(
       buildAvailableAgentListing({
@@ -733,7 +745,9 @@ export async function runAgentListAvailable(
         userRegistry: getUserRegistry(),
         pins,
         availability,
-        availabilityLive: live,
+        checkedAt,
+        details,
+        recheck,
       })
     );
   } catch (err) {

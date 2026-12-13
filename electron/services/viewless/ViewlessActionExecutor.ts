@@ -13,7 +13,11 @@ import type { PanelSnapshot, Project, ProjectState } from "../../../shared/types
 import type { AgentPreset } from "../../../shared/config/agentRegistry.js";
 import type { AgentSettings } from "../../../shared/types/agentSettings.js";
 import type { AgentToolbarPins } from "../../../shared/types/ipc/agentToolbarPins.js";
-import type { AgentAvailabilityState, AgentCliDetail } from "../../../shared/types/ipc/system.js";
+import type {
+  AgentAvailabilityState,
+  AgentCliDetail,
+  AgentCliDetails,
+} from "../../../shared/types/ipc/system.js";
 import type { AgentState, WaitingReason } from "../../../shared/types/agent.js";
 import type { TerminalStatusResult } from "../../../shared/types/terminalStatus.js";
 import { resolveEffectiveActionDanger } from "../../../shared/utils/effectiveActionDanger.js";
@@ -197,11 +201,18 @@ export interface ViewlessAgentSources {
     options?: { onUnreadable?: (agentId: string) => void }
   ): Promise<Record<string, AgentPreset[]>>;
   getCliDetail(agentId: string): Promise<AgentCliDetail | undefined>;
-  /** The probe's per-agent states, and whether a live probe has completed. */
-  getAvailability(): Promise<{
+  /**
+   * The host's published CLI check: per-agent states and detail, and when it
+   * published (`null` before any has). With `wait: false` it doesn't wait for a
+   * first check when none has published.
+   */
+  getAvailability(options?: { wait?: boolean }): Promise<{
     availability: Record<string, AgentAvailabilityState | undefined>;
-    live: boolean;
+    details?: AgentCliDetails;
+    checkedAt: number | null;
   }>;
+  /** Runs a check that starts now, resolving once it answers (#18466). */
+  recheckAvailability(): Promise<void>;
 }
 
 /** The host machine a viewless launch runs on. */

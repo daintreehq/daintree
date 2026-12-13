@@ -342,6 +342,11 @@ export interface GeneratedElectronAPI {
       ...args: IpcInvokeMap["cli:install"]["args"]
     ): Promise<IpcInvokeMap["cli:install"]["result"]>;
   };
+  cliAvailability: {
+    snapshot(
+      ...args: IpcInvokeMap["cli-availability:snapshot"]["args"]
+    ): Promise<IpcInvokeMap["cli-availability:snapshot"]["result"]>;
+  };
   clipboard: {
     pickAttachments(
       ...args: IpcInvokeMap["clipboard:pick-attachments"]["args"]

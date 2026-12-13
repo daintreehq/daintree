@@ -661,7 +661,14 @@ describe("MCP wire budget — aggregate ratchets (§9)", () => {
   // `setFingerprint`, so a caller can page a project whose worktrees overflow
   // one response and prove a branch has none in one call. Its description was
   // cut by 4 B while gaining how to continue.
-  const MAX_EXTERNAL_PAYLOAD_BYTES = 65_900;
+  // 65_900 → 66_200 for #18466, measured at 66_103 B (+288 over develop's
+  // 65_815): `agent.listAvailable` says when the CLI check it reports ran
+  // (`checkedAt`) and takes `recheck`, which waits for a new check after an
+  // install, with `recheckError` when that fails. Two views of one host could
+  // otherwise report opposite results, both complete, with nothing to tell which
+  // was current. The result schema is closed, so both fields are advertised; a
+  // `done`/`failed` enum was dropped and the descriptions cut first.
+  const MAX_EXTERNAL_PAYLOAD_BYTES = 66_200;
   // 190_000 → 192_700 for the same 2_048 B the external half above pays for.
   // Every byte #11909 spends sits on an externally advertised tool, so both
   // totals moved by the identical amount. Only this one needed the ratchet
@@ -1195,7 +1202,10 @@ describe("MCP wire budget — aggregate ratchets (§9)", () => {
   // bounded reading of this machine when nothing is sampling it, and the `load`
   // description saying a local null means exactly that. Expected near 213_590;
   // the ceiling leaves slack for the two not being exactly additive.
-  const MAX_COHORT_PAYLOAD_BYTES = 213_700;
+  // 213_700 → 214_000 for #18466: `agent.listAvailable` recheck fields, +288 B
+  // measured on its own base (213_433 → 213_721); added to this ceiling's
+  // expected ~213_590 that is ~213_880.
+  const MAX_COHORT_PAYLOAD_BYTES = 214_000;
 
   const wireBytes = (t: WireTool) => t.descriptionBytes + t.paramsBytes + t.outputBytes;
 

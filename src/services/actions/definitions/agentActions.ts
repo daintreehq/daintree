@@ -35,6 +35,7 @@ import {
   AgentCreatePresetArgsSchema,
   AgentDeletePresetArgsSchema,
   AgentListAccountsArgsSchema,
+  AgentListAvailableArgsSchema,
   AgentListModelsArgsSchema,
   AgentListPresetsArgsSchema,
   AgentUpdatePresetArgsSchema,
@@ -710,9 +711,12 @@ export function registerAgentActions(actions: ActionRegistry, callbacks: ActionC
     kind: "query",
     danger: "safe",
     scope: "renderer",
+    argsSchema: AgentListAvailableArgsSchema,
     resultSchema: z.object({
       complete: z.literal(true),
       availabilityComplete: z.boolean(),
+      checkedAt: z.number().nullable().describe("Epoch ms of the CLI check reported"),
+      recheckError: z.string().optional(),
       agents: z.array(
         z.object({
           id: z.string(),

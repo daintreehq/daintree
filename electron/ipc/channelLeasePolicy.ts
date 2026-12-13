@@ -43,6 +43,8 @@ export const CHANNEL_LEASE_POLICY = {
   "agent-cli-copies:choose": "free",
   "agent-cli-copies:list": "free",
   "agent-cli-copies:reset": "free",
+  "cli-availability:changed": "free",
+  "cli-availability:snapshot": "free",
   "agent-capabilities:get-agent-ids": "free",
   "agent-capabilities:get-agent-metadata": "free",
   "agent-capabilities:get-ccr-presets": "free",

@@ -1,17 +1,32 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { AgentCliDetails, CliAvailability, CliAvailabilitySnapshot } from "@shared/types";
 
-const { refreshMock, getMock, getDetailsMock, isElectronAvailableMock } = vi.hoisted(() => ({
+const { refreshMock, getMock, getDetailsMock, isElectronAvailableMock, host } = vi.hoisted(() => ({
   refreshMock: vi.fn(),
   getMock: vi.fn(),
   getDetailsMock: vi.fn().mockResolvedValue({}),
   isElectronAvailableMock: vi.fn(() => true),
+  // `unversioned` is a host on an older build, which has no snapshot to give.
+  host: { revision: 0, unversioned: false },
 }));
 
 vi.mock("@/clients", () => ({
   cliAvailabilityClient: {
-    get: getMock,
-    refresh: refreshMock,
-    getDetails: getDetailsMock,
+    // Numbers each answer when it is asked, as a host publishing in that order would.
+    snapshot: async (mode: "read" | "refresh") => {
+      const revision = ++host.revision;
+      const availability: unknown = await (mode === "refresh" ? refreshMock() : getMock());
+      if (host.unversioned) {
+        const details: unknown = await Promise.resolve()
+          .then(() => getDetailsMock())
+          .catch(() => null);
+        // As the client stamps it: a check that just ran is now; a read's is unknown.
+        const checkedAt = mode === "refresh" ? Date.now() : null;
+        return { availability, details, checkedAt, revision: null };
+      }
+      const details: unknown = await getDetailsMock();
+      return { availability, details, checkedAt: revision * 1_000, revision, hostRunId: "run-1" };
+    },
   },
 }));
 
@@ -47,6 +62,8 @@ describe("cliAvailabilityStore", () => {
     // getDetails defaults to an empty map; tests that care about details
     // override this with mockResolvedValueOnce.
     getDetailsMock.mockResolvedValue({});
+    host.revision = 0;
+    host.unversioned = false;
     cleanupCliAvailabilityStore();
   });
 
@@ -98,6 +115,8 @@ describe("cliAvailabilityStore", () => {
       const state = useCliAvailabilityStore.getState();
       expect(state.lastCheckedAt).toBeGreaterThanOrEqual(before);
       expect(state.lastCheckedAt).toBeLessThanOrEqual(Date.now());
+      // The check's own time is the host's, from its answer.
+      expect(state.checkedAt).toBe(host.revision * 1_000);
     });
 
     it("sets error state when refresh fails", async () => {
@@ -442,7 +461,8 @@ describe("cliAvailabilityStore", () => {
       expect(state.details.cursor?.authConfirmed).toBe(false);
     });
 
-    it("leaves details as an empty map when getDetails IPC rejects on first init", async () => {
+    it("leaves details empty when an older host's details read fails on first init", async () => {
+      host.unversioned = true;
       refreshMock.mockResolvedValueOnce(installedAvail);
       getDetailsMock.mockRejectedValueOnce(new Error("ipc failed"));
 
@@ -455,7 +475,8 @@ describe("cliAvailabilityStore", () => {
       expect(state.error).toBeNull();
     });
 
-    it("preserves previous details when a subsequent getDetails IPC fails", async () => {
+    it("preserves previous details when an older host's later details read fails", async () => {
+      host.unversioned = true;
       // First refresh populates details.
       refreshMock.mockResolvedValueOnce(installedAvail);
       getDetailsMock.mockResolvedValueOnce({
@@ -677,6 +698,203 @@ describe("cliAvailabilityStore", () => {
       await expect(useCliAvailabilityStore.getState().syncFromHost()).resolves.toBeUndefined();
 
       expect(useCliAvailabilityStore.getState().availability).toEqual(installedAvail);
+    });
+  });
+
+  // A check another view asked for, published to every view (#18466).
+  describe("applyHostSnapshot", () => {
+    const published: CliAvailability = {
+      claude: "ready",
+      gemini: "unauthenticated",
+      codex: "ready",
+      opencode: "missing",
+      cursor: "installed",
+    };
+    const publishedDetails: AgentCliDetails = {
+      gemini: { state: "unauthenticated", resolvedPath: "/usr/local/bin/gemini", via: "which" },
+    };
+    const push = (revision: number, hostRunId = "run-1"): CliAvailabilitySnapshot => ({
+      availability: published,
+      details: publishedDetails,
+      checkedAt: 77_000,
+      revision,
+      hostRunId,
+    });
+
+    function deferProbe() {
+      let resolve!: (value: typeof installedAvail) => void;
+      refreshMock.mockReturnValueOnce(
+        new Promise<typeof installedAvail>((r) => {
+          resolve = r;
+        })
+      );
+      return (value: typeof installedAvail) => resolve(value);
+    }
+
+    it("takes a newer published check, with the host's time for it", async () => {
+      refreshMock.mockResolvedValueOnce(installedAvail);
+      await useCliAvailabilityStore.getState().initialize();
+      const ownRead = useCliAvailabilityStore.getState().lastCheckedAt;
+
+      useCliAvailabilityStore.getState().applyHostSnapshot(push(host.revision + 1));
+
+      const state = useCliAvailabilityStore.getState();
+      expect(state.availability).toEqual(published);
+      expect(state.details).toEqual(publishedDetails);
+      expect(state.checkedAt).toBe(77_000);
+      // Only this view's own reads move its refresh throttle.
+      expect(state.lastCheckedAt).toBe(ownRead);
+      expect(refreshMock).toHaveBeenCalledTimes(1);
+    });
+
+    it("keeps a newer push over this view's own answer that lands after it", async () => {
+      refreshMock.mockResolvedValueOnce(installedAvail);
+      await useCliAvailabilityStore.getState().initialize();
+      const answer = deferProbe();
+      const refreshing = useCliAvailabilityStore.getState().refresh(true);
+      await vi.waitFor(() => expect(refreshMock).toHaveBeenCalledTimes(2));
+
+      useCliAvailabilityStore.getState().applyHostSnapshot(push(host.revision + 1));
+      answer(installedAvail);
+      await refreshing;
+
+      const state = useCliAvailabilityStore.getState();
+      expect(state.availability).toEqual(published);
+      expect(state.details).toEqual(publishedDetails);
+      expect(state.isRefreshing).toBe(false);
+    });
+
+    // A remote link sends answers ahead of pushes, so a push can land after an
+    // answer that is newer than it.
+    it("keeps this view's newer answer over an older push that lands after it", async () => {
+      refreshMock.mockResolvedValueOnce(defaultAvail);
+      await useCliAvailabilityStore.getState().initialize();
+      const pushed = push(++host.revision);
+      refreshMock.mockResolvedValueOnce(installedAvail);
+      await useCliAvailabilityStore.getState().refresh(true);
+
+      useCliAvailabilityStore.getState().applyHostSnapshot(pushed);
+
+      expect(useCliAvailabilityStore.getState().availability).toEqual(installedAvail);
+      expect(useCliAvailabilityStore.getState().checkedAt).toBe(host.revision * 1_000);
+    });
+
+    it("takes a restarted host's check, whose revisions count again", async () => {
+      host.revision = 40;
+      refreshMock.mockResolvedValueOnce(installedAvail);
+      await useCliAvailabilityStore.getState().initialize();
+
+      useCliAvailabilityStore.getState().applyHostSnapshot(push(1, "run-2"));
+
+      expect(useCliAvailabilityStore.getState().availability).toEqual(published);
+    });
+
+    it("finishes initializing on a newer published check that landed first", async () => {
+      const answer = deferProbe();
+      const init = useCliAvailabilityStore.getState().initialize();
+      await vi.waitFor(() => expect(refreshMock).toHaveBeenCalledTimes(1));
+
+      useCliAvailabilityStore.getState().applyHostSnapshot(push(host.revision + 1));
+      answer(defaultAvail);
+      await init;
+
+      const state = useCliAvailabilityStore.getState();
+      expect(state.availability).toEqual(published);
+      expect(state.isInitialized).toBe(true);
+      expect(state.isLoading).toBe(false);
+    });
+
+    it("never lets a host read older than a published check put it back", async () => {
+      refreshMock.mockResolvedValueOnce(installedAvail);
+      await useCliAvailabilityStore.getState().initialize();
+      let answer!: (value: typeof installedAvail) => void;
+      getMock.mockReturnValueOnce(
+        new Promise<typeof installedAvail>((resolve) => {
+          answer = resolve;
+        })
+      );
+      const syncing = useCliAvailabilityStore.getState().syncFromHost();
+      await vi.waitFor(() => expect(getMock).toHaveBeenCalledTimes(1));
+
+      useCliAvailabilityStore.getState().applyHostSnapshot(push(host.revision + 1));
+      answer(installedAvail);
+      await syncing;
+
+      expect(useCliAvailabilityStore.getState().availability).toEqual(published);
+      getMock.mockReset();
+    });
+
+    // The cache is this machine's, whichever host wrote it; the push is this host's.
+    it("doesn't put the machine's cache over a check the host already pushed", async () => {
+      const getItem = vi
+        .fn()
+        .mockReturnValue(
+          JSON.stringify({ availability: installedAvail, lastCheckedAt: Date.now() - 1_000 })
+        );
+      vi.stubGlobal("window", { localStorage: { getItem, setItem: vi.fn() } });
+      try {
+        useCliAvailabilityStore.getState().applyHostSnapshot(push(1));
+        refreshMock.mockRejectedValueOnce(new Error("transient"));
+
+        await useCliAvailabilityStore.getState().initialize();
+
+        expect(getItem).toHaveBeenCalled();
+        expect(useCliAvailabilityStore.getState().availability).toEqual(published);
+        expect(useCliAvailabilityStore.getState().checkedAt).toBe(77_000);
+      } finally {
+        vi.unstubAllGlobals();
+      }
+    });
+
+    it("keeps the time it had for an older host's read, which can't say when its check ran", async () => {
+      host.unversioned = true;
+      refreshMock.mockResolvedValueOnce(defaultAvail);
+      await useCliAvailabilityStore.getState().initialize();
+      useCliAvailabilityStore.setState({ checkedAt: 4_000 });
+
+      getMock.mockResolvedValueOnce(installedAvail);
+      await useCliAvailabilityStore.getState().syncFromHost();
+
+      expect(useCliAvailabilityStore.getState().availability).toEqual(installedAvail);
+      expect(useCliAvailabilityStore.getState().checkedAt).toBe(4_000);
+    });
+
+    // Its availability and details come from two calls, with the host free to
+    // publish between them.
+    it("drops an older host's read that a refresh's answer overtook", async () => {
+      host.unversioned = true;
+      refreshMock.mockResolvedValueOnce(defaultAvail);
+      await useCliAvailabilityStore.getState().initialize();
+      let releaseDetails!: () => void;
+      getMock.mockResolvedValueOnce(defaultAvail);
+      getDetailsMock.mockReturnValueOnce(
+        new Promise((resolve) => {
+          releaseDetails = () => resolve({});
+        })
+      );
+      const syncing = useCliAvailabilityStore.getState().syncFromHost();
+      await vi.waitFor(() => expect(getDetailsMock).toHaveBeenCalledTimes(2));
+
+      refreshMock.mockResolvedValueOnce(installedAvail);
+      await useCliAvailabilityStore.getState().refresh(true);
+      releaseDetails();
+      await syncing;
+
+      expect(useCliAvailabilityStore.getState().availability).toEqual(installedAvail);
+    });
+
+    it("lands an older host's answer as it did before versions", async () => {
+      host.unversioned = true;
+      refreshMock.mockResolvedValueOnce(installedAvail);
+      await useCliAvailabilityStore.getState().initialize();
+      useCliAvailabilityStore.getState().applyHostSnapshot(push(5));
+
+      refreshMock.mockResolvedValueOnce(defaultAvail);
+      await useCliAvailabilityStore.getState().refresh(true);
+
+      const state = useCliAvailabilityStore.getState();
+      expect(state.availability).toEqual(defaultAvail);
+      expect(state.checkedAt).not.toBeNull();
     });
   });
 });

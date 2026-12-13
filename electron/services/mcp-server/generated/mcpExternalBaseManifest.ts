@@ -598,6 +598,17 @@ export const MCP_EXTERNAL_BASE_MANIFEST: readonly ActionManifestEntry[] = [
       "List every registered agent (built-in, user-defined, plugin) from the authoritative registry, launchable or not. Use before launching, and read each entry's launchability rather than assuming it. Launchability appears once each CLI's live probe finishes; the result says while that is incomplete.",
     enabled: true,
     id: "agent.listAvailable",
+    inputSchema: {
+      $schema: "https://json-schema.org/draft/2020-12/schema",
+      type: "object",
+      properties: {
+        recheck: {
+          description:
+            "Wait up to 22s for a new CLI check, as after an install. If it fails, recheckError says why.",
+          type: "boolean",
+        },
+      },
+    },
     kind: "query",
     name: "agent.listAvailable",
     outputSchema: {
@@ -610,6 +621,13 @@ export const MCP_EXTERNAL_BASE_MANIFEST: readonly ActionManifestEntry[] = [
         },
         availabilityComplete: {
           type: "boolean",
+        },
+        checkedAt: {
+          description: "Epoch ms of the CLI check reported",
+          type: ["number", "null"],
+        },
+        recheckError: {
+          type: "string",
         },
         agents: {
           type: "array",
@@ -648,7 +666,7 @@ export const MCP_EXTERNAL_BASE_MANIFEST: readonly ActionManifestEntry[] = [
           },
         },
       },
-      required: ["complete", "availabilityComplete", "agents"],
+      required: ["complete", "availabilityComplete", "checkedAt", "agents"],
       additionalProperties: false,
     },
     requiresArgs: false,

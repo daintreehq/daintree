@@ -673,6 +673,10 @@ export interface GeneratedIpcInvokeMap {
     args: [];
     result: import("./agentQuota.js").ClaudeUsageAccount[];
   };
+  "cli-availability:snapshot": {
+    args: [mode: import("./system.js").CliAvailabilitySnapshotMode];
+    result: import("./system.js").CliAvailabilitySnapshot;
+  };
   "cli:get-status": {
     args: [];
     result: import("./system.js").CliInstallStatus;
