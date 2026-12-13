@@ -584,6 +584,16 @@ describe("buildAgentLaunchPlan", () => {
     expect(plan.command).toBe("kiro-cli chat --trust-all-tools");
     expect(plan.callerLaunchFlags).toEqual(["--trust-all-tools"]);
     expect(plan.launchFlags).toEqual(["--trust-all-tools"]);
+
+    const bare = await buildAgentLaunchPlan(
+      input({
+        agentId: "kiro",
+        agentConfig: getEffectiveAgentConfig("kiro"),
+        options: { agentLaunchFlags: ["chat"] },
+      })
+    );
+    expect(bare.command).toBe("kiro-cli chat");
+    expect(bare.callerLaunchFlags).toBeUndefined();
   });
 
   it("launches a multi-word preset element as one argument, as its resume flags replay it (#15638)", async () => {
