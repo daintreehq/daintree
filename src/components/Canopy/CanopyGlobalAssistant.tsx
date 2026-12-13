@@ -186,14 +186,17 @@ export function CanopyGlobalAssistant({
     ) ?? null;
 
   // Taking input remounts the terminal under it, which drops the pressed
-  // button; the keyboard follows to the composer.
+  // button; the keyboard follows to the composer, once: a later remount (a
+  // handover moving the dock) never takes the keyboard back to it.
   const [focusAsk, setFocusAsk] = useState(0);
+  const focusedAskRef = useRef(0);
   useEffect(() => {
-    if (focusAsk === 0) return;
+    if (focusAsk === 0 || focusAsk === focusedAskRef.current) return;
     let frame = 0;
     const attempt = (tries: number) => {
       const editor = rootRef.current?.querySelector<HTMLElement>(".cm-content");
       if (editor) {
+        focusedAskRef.current = focusAsk;
         editor.focus({ preventScroll: true });
         return;
       }
@@ -287,11 +290,7 @@ export function CanopyGlobalAssistant({
           // Only open sessions: a vacant first one is started from the Assistant panel.
           sessions={openSessions}
           shownSlot={slot}
-          onSelect={(next) => {
-            // A composer focus asked for under the last session isn't this one's.
-            setFocusAsk(0);
-            setPicked(next);
-          }}
+          onSelect={setPicked}
         />
       )}
       <CanopyAssistantPaneFrame

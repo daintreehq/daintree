@@ -319,19 +319,16 @@ export function useCanopyInboxFilters({
   const firstAssistant = useMemo(() => {
     const first = projection.navigation[0];
     if (first?.role !== "assistant") return null;
-    if (
-      heldGlobal === null ||
-      heldGlobal.key !== holdKey ||
-      first.item.ask !== null ||
-      !isOwnGlobalAssistant(first.item)
-    ) {
+    if (heldGlobal === null || heldGlobal.key !== holdKey || !isOwnGlobalAssistant(first.item)) {
       return first.item;
     }
+    // Only an ask the held row doesn't share is news; asks trading places are a reorder.
+    const asking = first.item.ask !== null;
     const held = projection.navigation.find(
       (entry) =>
         entry.role === "assistant" &&
         entry.item.id === heldGlobal.id &&
-        entry.item.ask === null &&
+        (entry.item.ask !== null) === asking &&
         isOwnGlobalAssistant(entry.item)
     );
     return held?.role === "assistant" ? held.item : first.item;

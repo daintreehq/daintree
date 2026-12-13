@@ -1754,6 +1754,22 @@ describe("CanopyView's docked global assistant (#16214)", () => {
         await settle();
         expect(marked()).toContain("Second session");
         expect(attachedSlots()).toEqual([0, 1]);
+
+        // Two asks trading places are a reorder again: the pane stays.
+        directory = {
+          ...directory,
+          entries: [
+            { ...first, waitingReason: "approval" },
+            { ...second, waitingReason: "approval" },
+          ],
+        };
+        await act(async () => {
+          vi.advanceTimersByTime(AGENT_DIRECTORY_POLL_MS);
+        });
+        await settle();
+        expect(labels()[0]).toContain("First session");
+        expect(marked()).toContain("Second session");
+        expect(attachedSlots()).toEqual([0, 1]);
       } finally {
         vi.useRealTimers();
       }
