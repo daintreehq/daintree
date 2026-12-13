@@ -297,7 +297,7 @@ export class CliAvailabilityService {
   /** End to end, and never past {@link VERSION_IDENTITY_BATCH_MARGIN_MS} before the batch deadline. */
   private static readonly VERSION_IDENTITY_TIMEOUT_MS = 5_000;
   /** Left to the batch after an identity check gives up, so the check's own verdict still publishes. */
-  private static readonly VERSION_IDENTITY_BATCH_MARGIN_MS = 1_000;
+  private static readonly VERSION_IDENTITY_BATCH_MARGIN_MS = 250;
   private static readonly VERSION_REPORT_TTL_MS = 10 * 60_000;
   private static readonly VALID_COMMAND_RE = /^[a-zA-Z0-9._-]+$/;
 
@@ -819,6 +819,8 @@ export class CliAvailabilityService {
     );
     if (budget <= 0) return null;
 
+    // An earlier answer from the same file, past its age limit, for when this one says nothing.
+    const earlier: { output?: string } = {};
     const abandoned = new AbortController();
     let timer: NodeJS.Timeout | undefined;
     const gaveUp = new Promise<string>((resolve) => {
@@ -830,10 +832,10 @@ export class CliAvailabilityService {
     });
     try {
       const output = await Promise.race([
-        this.versionOutput(path, args, budget, abandoned.signal, pass),
+        this.versionOutput(path, args, budget, abandoned.signal, pass, earlier),
         gaveUp,
       ]);
-      return reportedIncompatibleVersion(output, rule);
+      return reportedIncompatibleVersion(output.trim() ? output : (earlier.output ?? ""), rule);
     } finally {
       clearTimeout(timer);
     }
@@ -844,17 +846,16 @@ export class CliAvailabilityService {
     args: string[],
     budget: number,
     abandoned: AbortSignal,
-    pass: CheckPass
+    pass: CheckPass,
+    earlier: { output?: string }
   ): Promise<string> {
     const fingerprint = await fileFingerprint(path);
     const cached = this.versionReports.get(path);
-    if (
-      fingerprint !== null &&
-      cached?.fingerprint === fingerprint &&
-      Date.now() - cached.at < CliAvailabilityService.VERSION_REPORT_TTL_MS
-    ) {
+    const sameFile = fingerprint !== null && cached?.fingerprint === fingerprint;
+    if (sameFile && Date.now() - cached.at < CliAvailabilityService.VERSION_REPORT_TTL_MS) {
       return cached.output;
     }
+    if (sameFile) earlier.output = cached.output;
     // The probe's own deadline starts at spawn; working out a Windows spawn reads the disk first.
     const output = await runCliVersionProbe(path, args, {
       timeoutMs: budget,
@@ -866,7 +867,7 @@ export class CliAvailabilityService {
     if (abandoned.aborted || pass.checkId !== this.checkId) return output;
     if (fingerprint !== null && output.trim()) {
       this.versionReports.set(path, { fingerprint, output, at: Date.now() });
-    } else {
+    } else if (!sameFile) {
       this.versionReports.delete(path);
     }
     return output;

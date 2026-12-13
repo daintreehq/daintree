@@ -1496,7 +1496,7 @@ describe("CliAvailabilityService", () => {
 
     it("gives up in time for the batch to publish when the lookup used most of it", async () => {
       vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
-      // A PATH lookup that takes 6.5s leaves 3.5s, of which the identity check takes 2.5s.
+      // A PATH lookup that takes 6.5s leaves 3.5s, and the identity check stops 250ms short of it.
       mockedFindAllOnPath.mockImplementation(
         (command: string) =>
           new Promise<string[]>((resolve) =>
@@ -1506,7 +1506,7 @@ describe("CliAvailabilityService", () => {
       versionReports.set(nativeCopy, "hang");
 
       const checked = service.checkAvailability();
-      await vi.advanceTimersByTimeAsync(9_000);
+      await vi.advanceTimersByTimeAsync(10_000);
 
       await expect(checked).resolves.toMatchObject({ interpreter: "unauthenticated" });
       expect(service.getDetails()!.interpreter?.message).toBeUndefined();
@@ -1554,6 +1554,36 @@ describe("CliAvailabilityService", () => {
       await expect(
         service.findCopies("interpreter", getAgentConfig("interpreter")!)
       ).resolves.toEqual(["/usr/local/bin/interpreter", nativeCopy]);
+    });
+
+    it("asks an unchanged file again after ten minutes, keeping the earlier answer when the new one says nothing", async () => {
+      vi.useFakeTimers({ toFake: ["Date"] });
+      const fs = await import("fs/promises");
+      vi.mocked(fs.stat).mockImplementation((async () => ({
+        dev: 1,
+        ino: 2,
+        size: 3,
+        mtimeMs: 4,
+      })) as never);
+      await arrange({ files: [nativeCopy] });
+      versionReports.set(nativeCopy, legacyReport);
+      const { runCliVersionProbe } = await import("../../utils/cliVersionProbe.js");
+
+      await expect(service.refresh()).resolves.toMatchObject({ interpreter: "installed" });
+      vi.setSystemTime(Date.now() + 9 * 60_000);
+      await expect(service.refresh()).resolves.toMatchObject({ interpreter: "installed" });
+      expect(vi.mocked(runCliVersionProbe)).toHaveBeenCalledTimes(1);
+
+      // A wrapper whose own file stays put: past the limit it is asked again, and a
+      // probe that prints nothing doesn't undo what the same file said before.
+      vi.setSystemTime(Date.now() + 2 * 60_000);
+      versionReports.delete(nativeCopy);
+      await expect(service.refresh()).resolves.toMatchObject({ interpreter: "installed" });
+      expect(vi.mocked(runCliVersionProbe)).toHaveBeenCalledTimes(2);
+
+      versionReports.set(nativeCopy, "interpreter 0.0.71\n");
+      await expect(service.refresh()).resolves.toMatchObject({ interpreter: "unauthenticated" });
+      expect(vi.mocked(runCliVersionProbe)).toHaveBeenCalledTimes(3);
     });
 
     it("asks an unchanged file once, and again after something replaces it at the same path", async () => {
