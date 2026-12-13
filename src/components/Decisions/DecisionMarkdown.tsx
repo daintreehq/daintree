@@ -1,23 +1,62 @@
+import type { ReactNode } from "react";
 import ReactMarkdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { cn } from "@/lib/utils";
-import { MarkdownBlockquote, rehypeMarkdownAlerts } from "@/components/Markdown/markdownAlerts";
+import {
+  MarkdownBlockquote,
+  rehypeMarkdownAlerts,
+} from "@/components/Markdown/markdownAlerts";
 import "@/components/Markdown/MarkdownDocument.css";
 
 const REMARK_PLUGINS = [remarkGfm];
 const REHYPE_PLUGINS = [rehypeMarkdownAlerts];
 
-/** No URL survives: nothing an agent wrote can fetch, navigate or point at a file. */
-const NO_URLS = () => "";
+/** A web link's destination as the browser would read it, so a look-alike host shows as punycode. */
+function webAddress(url: string): string {
+  if (!URL.canParse(url)) return "";
+  const parsed = new URL(url);
+  return parsed.protocol === "http:" || parsed.protocol === "https:"
+    ? parsed.href
+    : "";
+}
+
+// Only a link's `href` is read, to be written out; nothing else keeps a URL.
+const TEXT_URLS_ONLY = (url: string, key: string) =>
+  key === "href" ? webAddress(url) : "";
+
+/** Whether a link's words already are its address, as with a bare URL or `www.` one. */
+function isAddress(words: ReactNode, address: string): boolean {
+  if (typeof words !== "string") return false;
+  const written = words.startsWith("www.") ? `http://${words}` : words;
+  // Only a bare origin may gain the slash: anywhere else it is a different address.
+  return (
+    written === address ||
+    (`${written}/` === address && `${new URL(address).origin}/` === address)
+  );
+}
 
 /**
- * Links show their words and images their alt text, and nothing else of
- * either: a question is an agent's words, read on the machine that owns the
- * pane, so nothing in it may reach out or act when clicked.
+ * Links show their words, then a web address as plain text, and images their alt
+ * text: a question is an agent's words, read on the machine that owns the pane,
+ * so nothing in it may reach out or act when clicked.
  */
 const COMPONENTS: Components = {
-  a: ({ children }) => <span className="underline decoration-dotted">{children}</span>,
-  img: ({ alt }) => (alt ? <span className="text-text-secondary">[{alt}]</span> : null),
+  a: ({ children, href }) => (
+    <>
+      <span className="underline decoration-dotted">{children}</span>
+      {href && !isAddress(children, href) && (
+        <>
+          {" ("}
+          <span dir="ltr" className="[overflow-wrap:anywhere]">
+            {href}
+          </span>
+          {")"}
+        </>
+      )}
+    </>
+  ),
+  img: ({ alt }) =>
+    alt ? <span className="text-text-secondary">[{alt}]</span> : null,
   blockquote: MarkdownBlockquote,
 };
 
@@ -52,7 +91,7 @@ export function DecisionMarkdown({
       className={cn(
         "decision-markdown markdown-document markdown-message prose min-w-0",
         SIZE[size],
-        className
+        className,
       )}
       data-tone={tone === "secondary" ? "secondary" : undefined}
       data-testid="decision-markdown"
@@ -60,7 +99,7 @@ export function DecisionMarkdown({
       <ReactMarkdown
         remarkPlugins={REMARK_PLUGINS}
         rehypePlugins={REHYPE_PLUGINS}
-        urlTransform={NO_URLS}
+        urlTransform={TEXT_URLS_ONLY}
         components={COMPONENTS}
         skipHtml
       >
