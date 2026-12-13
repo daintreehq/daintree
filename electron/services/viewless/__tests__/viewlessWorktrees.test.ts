@@ -97,10 +97,8 @@ describe("worktree.list with no frontend", () => {
   });
 
   it("fails a filtered or continued read the host could not answer, rather than claim none", async () => {
-    const { deps } = makeDeps({
-      getWorkspaceHosts: () => makeHosts(false),
-      invoke: () => Promise.reject(new Error("workspace host down")),
-    });
+    const { deps, invoke } = makeDeps({ getWorkspaceHosts: () => makeHosts(false) });
+    invoke.mockRejectedValue(new Error("workspace host down"));
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
 
     try {
@@ -125,10 +123,8 @@ describe("worktree.list with no frontend", () => {
   });
 
   it("reads a host that never became ready as unknown, not as no worktrees", async () => {
-    const { deps } = makeDeps({
-      getWorkspaceHosts: () => makeHosts(false),
-      invoke: () => Promise.resolve({ worktrees: [], gitBacked: null }),
-    });
+    const { deps, invoke } = makeDeps({ getWorkspaceHosts: () => makeHosts(false) });
+    invoke.mockResolvedValue({ worktrees: [], gitBacked: null });
 
     const filtered = await executeViewlessAction(
       request("worktree.list", { branch: "feature" }),
