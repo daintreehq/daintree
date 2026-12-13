@@ -105,7 +105,7 @@ import {
   runLaunchInNewWorktree,
 } from "./launchInNewWorktree.js";
 import { parseLastMessageReadArgs } from "./lastMessageArgs.js";
-import { withClosedPanelProcesses } from "./closedPanelProcesses.js";
+import { withClosedPanelProcesses, withWaitableProcesses } from "./closedPanelProcesses.js";
 import {
   closedPaneOf,
   readClosedPaneWorktrees,
@@ -1852,18 +1852,20 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
       return { envelope: { result: { ok: true, result } }, raised: true };
     };
 
+    /** The ids noted for `terminal.waitForExit`: none, save that narrow case. */
     const settleGlobalCloseLedger = (
       envelope: DispatchEnvelope,
       dispatchedGeneration: number | undefined
-    ): void => {
+    ): ReadonlySet<string> => {
+      const none: ReadonlySet<string> = new Set();
       const terminalId = ownedResourceId;
       const generation = globalCloseGeneration;
-      if (terminalId === undefined || generation === undefined || !envelope.result.ok) return;
+      if (terminalId === undefined || generation === undefined || !envelope.result.ok) return none;
       // The run under the id when the close went out, as the owned close reads it.
-      if (dispatchedGeneration !== generation) return;
-      if (!closedIdsInclude(envelope.result.result, terminalId)) return;
+      if (dispatchedGeneration !== generation) return none;
+      if (!closedIdsInclude(envelope.result.result, terminalId)) return none;
       const record = ownedRecordFor("terminal", terminalId);
-      if (record === undefined) return;
+      if (record === undefined) return none;
       if (
         !isCreationOf(
           sessionStore.workerCreations.get(terminalId, generation),
@@ -1871,9 +1873,13 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
           record
         )
       )
-        return;
+        return none;
       sessionStore.resourceOwnership.release(ownershipOwner, "terminal", terminalId, record);
-      noteClosedTerminals({ sessionId, sessionStore, ownershipOwner }, envelope, () => generation);
+      return noteClosedTerminals(
+        { sessionId, sessionStore, ownershipOwner },
+        envelope,
+        () => generation
+      );
     };
     const askedAt = Date.now();
     const recordDispatchOwnership = (envelope: DispatchEnvelope): void =>
@@ -4924,13 +4930,21 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
           // while its question was out by this caller's own launch of the
           // very run it closed: that run was the caller's after all.
           if (!globalCloseAdmitted) recordDispatchOwnership(envelope);
-          else settleGlobalCloseLedger(envelope, closeGenerations.get(ownedResourceId!));
           // What it closed, so it can wait for those processes to exit after
           // `terminal.closeOwned` released them (#15728).
-          if (CLOSE_TOOLS.has(actionId) && !globalCloseAdmitted) {
-            noteClosedTerminals({ sessionId, sessionStore, ownershipOwner }, envelope, (id) =>
-              closeGenerations.get(id)
-            );
+          const notedForWait = globalCloseAdmitted
+            ? settleGlobalCloseLedger(envelope, closeGenerations.get(ownedResourceId!))
+            : CLOSE_TOOLS.has(actionId)
+              ? noteClosedTerminals({ sessionId, sessionStore, ownershipOwner }, envelope, (id) =>
+                  closeGenerations.get(id)
+                )
+              : undefined;
+          // Each process says whether that wait will take it (#18471).
+          if (notedForWait !== undefined) {
+            outcome = {
+              kind: "result",
+              value: withWaitableProcesses(outcome.value, notedForWait),
+            };
           }
           settleRestartHold?.(envelope.result.ok);
           settleRestartHold = undefined;

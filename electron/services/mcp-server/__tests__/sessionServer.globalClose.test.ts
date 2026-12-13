@@ -113,6 +113,8 @@ function harness(
     readClosedPaneWorktrees?: SessionServerDeps["readClosedPaneWorktrees"];
     /** The pty-host is there to ask, so a held pane with no process can be read (#18406). */
     ptyAvailable?: boolean;
+    /** The host reads each closed process, and `terminal.waitForExit` is offered (#18471). */
+    exits?: Pick<SessionServerDeps, "readClosedPanelProcess" | "waitForClosedPanelExits">;
   } = {}
 ) {
   const records = new Map<string, WorkerSteerRecord>([
@@ -204,7 +206,14 @@ function harness(
   });
   const deps = fakeDeps({
     sessionStore: store,
-    requestManifest: vi.fn().mockResolvedValue(TOOLS.map(makeManifestEntry)),
+    requestManifest: vi
+      .fn()
+      .mockResolvedValue([
+        ...TOOLS.map(makeManifestEntry),
+        ...(options.exits !== undefined
+          ? [{ ...makeManifestEntry("terminal.waitForExit"), kind: "command", danger: "safe" }]
+          : []),
+      ]),
     dispatchAction: dispatchAction as unknown as SessionServerDeps["dispatchAction"],
     relay: {
       shellName: "studio-01",
@@ -223,6 +232,7 @@ function harness(
     ...(options.readClosedPaneWorktrees !== undefined
       ? { readClosedPaneWorktrees: options.readClosedPaneWorktrees }
       : {}),
+    ...options.exits,
   });
   return {
     deps,
@@ -265,6 +275,22 @@ function batchAnswer(result: { content: unknown }): {
 } {
   const [first] = result.content as Array<{ text: string }>;
   return JSON.parse(first!.text);
+}
+
+/** A host that sees every closed process still in the trash, and whose waits find it running. */
+function exitsOf() {
+  return {
+    readClosedPanelProcess: vi.fn(async (terminalId: string) => ({
+      terminalId,
+      exited: false,
+      trashExpiresAt: 90_000,
+    })),
+    waitForClosedPanelExits: vi.fn<NonNullable<SessionServerDeps["waitForClosedPanelExits"]>>(
+      async (targets) => ({
+        processes: targets.map(({ terminalId }) => ({ terminalId, outcome: "running" as const })),
+      })
+    ),
+  };
 }
 
 describe("the global Assistant closing an agent it didn't launch (#16750)", () => {
@@ -385,7 +411,7 @@ describe("the global Assistant closing an agent it didn't launch (#16750)", () =
   });
 
   it("settles a record its own launch of the very run made while it asked", async () => {
-    const h = harness();
+    const h = harness({ exits: exitsOf() });
     h.askClose.mockImplementationOnce(async () => {
       h.store.resourceOwnership.record(h.owner, [{ kind: "terminal", id: WORKER }]);
       h.store.workerCreations.note(h.owner, [WORKER]);
@@ -398,6 +424,10 @@ describe("the global Assistant closing an agent it didn't launch (#16750)", () =
     expect(result.isError).toBeFalsy();
     expect(h.store.resourceOwnership.get(h.owner, "terminal", WORKER)).toBeUndefined();
     expect(h.store.resourceOwnership.closedRecord(h.owner, WORKER)?.launchGeneration).toBe(4);
+    // That run was the caller's, so its process can be waited on.
+    expect(JSON.parse((result.content as Array<{ text: string }>)[0]!.text)).toMatchObject({
+      processes: [{ terminalId: WORKER, waitable: true }],
+    });
   });
 
   it("leaves a record it can't tie to the run it closed", async () => {
@@ -592,6 +622,47 @@ describe("the global Assistant closing an agent it didn't launch (#16750)", () =
       [MINE, true, undefined],
       [OTHER, true, undefined],
     ]);
+  });
+
+  it("says which closed processes it can wait on, and waits on only those (#18471)", async () => {
+    const exits = exitsOf();
+    const { deps } = harness({ exits });
+    const server = await serve(deps);
+
+    const closed = await callTool(
+      server,
+      relayed("terminal.closeMany", { terminalIds: [MINE, WORKER] })
+    );
+
+    expect(closed.isError).toBeFalsy();
+    const processesOf = (results: Array<{ result?: unknown }>) =>
+      results.map(({ result }) => (result as { processes?: unknown }).processes);
+    const expected = [
+      [{ terminalId: MINE, exited: false, trashExpiresAt: 90_000, waitable: true }],
+      [{ terminalId: WORKER, exited: false, trashExpiresAt: 90_000, waitable: false }],
+    ];
+    expect(processesOf(batchAnswer(closed).results)).toEqual(expected);
+    expect(
+      processesOf((closed.structuredContent as { results: Array<{ result?: unknown }> }).results)
+    ).toEqual(expected);
+
+    // The handed-back worker refuses the whole wait, as any id it didn't close does.
+    const both = await callTool(
+      server,
+      relayed("terminal.waitForExit", { terminalIds: [MINE, WORKER], endGrace: true })
+    );
+    expect(toolErrorPayload(both).code).toBe(RESOURCE_NOT_OWNED_CODE);
+    expect(exits.waitForClosedPanelExits).not.toHaveBeenCalled();
+
+    const mine = await callTool(
+      server,
+      relayed("terminal.waitForExit", { terminalIds: [MINE], timeoutMs: 0 })
+    );
+    expect(mine.isError).toBeFalsy();
+    expect(exits.waitForClosedPanelExits).toHaveBeenCalledExactlyOnceWith(
+      [{ terminalId: MINE, launchGeneration: 1 }],
+      expect.objectContaining({ timeoutMs: 0, endGrace: false })
+    );
   });
 
   it("keeps a batch item on the admission its question read, whatever the ledger says later", async () => {

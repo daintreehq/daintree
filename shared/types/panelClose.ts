@@ -14,6 +14,7 @@ export const ClosedPanelProcessSchema = z.object({
     .number()
     .nullable()
     .describe("Unix ms the host starts stopping it unless restored; null: unknown."),
+  waitable: z.boolean().optional().describe("terminal.waitForExit takes this id from this caller."),
 });
 
 export type ClosedPanelProcess = z.infer<typeof ClosedPanelProcessSchema>;

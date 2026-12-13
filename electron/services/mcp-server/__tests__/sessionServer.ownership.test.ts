@@ -801,7 +801,12 @@ describe("session-scoped resource ownership (#11909)", () => {
             result: {
               closedIds: ["terminal-1"],
               processes: [
-                { terminalId: "terminal-1", exited: false, trashExpiresAt: 1_700_000_020_000 },
+                {
+                  terminalId: "terminal-1",
+                  exited: false,
+                  trashExpiresAt: 1_700_000_020_000,
+                  waitable: true,
+                },
               ],
             },
           },
@@ -811,7 +816,12 @@ describe("session-scoped resource ownership (#11909)", () => {
             result: {
               closedIds: ["terminal-2"],
               processes: [
-                { terminalId: "terminal-2", exited: false, trashExpiresAt: 1_700_000_020_000 },
+                {
+                  terminalId: "terminal-2",
+                  exited: false,
+                  trashExpiresAt: 1_700_000_020_000,
+                  waitable: true,
+                },
               ],
             },
           },
@@ -913,7 +923,12 @@ describe("session-scoped resource ownership (#11909)", () => {
         expect(payloadOf(result)).toEqual({
           closedIds: ["terminal-1"],
           processes: [
-            { terminalId: "terminal-1", exited: false, trashExpiresAt: 1_700_000_020_000 },
+            {
+              terminalId: "terminal-1",
+              exited: false,
+              trashExpiresAt: 1_700_000_020_000,
+              waitable: true,
+            },
           ],
           worktree: observed(1, 0, 2),
         });
