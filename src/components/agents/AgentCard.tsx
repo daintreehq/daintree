@@ -219,7 +219,11 @@ export function AgentInstallSection({
   // WSL-capped `installed` is a distinct case from `ready + authConfirmed:
   // false` — the binary exists in WSL but direct launch from the PTY host
   // isn't wired yet, so sign-in copy would mislead. Keep them separate.
-  const showWslNotice = availability === "installed";
+  const showWslNotice = availability === "installed" && detail?.via === "wsl";
+  // A copy that is a different program under the same command: choosing another
+  // copy or installing the current CLI fixes it, and the found copy stays as it is.
+  const incompatibleVersion =
+    availability === "installed" ? detail?.incompatibleVersion : undefined;
   const showAuthNudge = authMissing;
 
   // The title states what the probe found, so the section reads as a status line
@@ -228,7 +232,7 @@ export function AgentInstallSection({
     ? "Blocked"
     : chosenMissing
       ? "Chosen copy not found"
-      : showWslNotice
+      : availability === "installed"
         ? "Needs setup"
         : showAuthNudge
           ? "No credentials detected"
@@ -243,15 +247,19 @@ export function AgentInstallSection({
       ? `${agentName} launches only the copy chosen for it. Choose another copy below or use the default.`
       : showWslNotice
         ? `${agentName} CLI was detected in WSL, but WSL binaries can't be launched directly yet — install a native Windows binary if available`
-        : showAuthNudge
-          ? // Two claims the probe cannot support: that the user is not signed in, and that
-            // launching will prompt. `unauthenticated` only means no credentials were found
-            // where we looked, and the state is launchable — the CLI resolves auth at run
-            // time and may well just work.
-            `${agentName} CLI found, but no credentials were detected — it may still launch, or ask you to sign in`
-          : installCommandCount > 0
-            ? `Install the ${agentName} CLI with ${installCommandCount === 1 ? "the command" : "one of the commands"} below, then re-check`
-            : `The ${agentName} CLI isn't on your PATH. Install it, then re-check.`;
+        : incompatibleVersion !== undefined
+          ? `The copy found reports version ${incompatibleVersion}, which isn't the ${agentName} CLI Daintree launches`
+          : availability === "installed"
+            ? `${agentName} CLI was found but can't be launched directly`
+            : showAuthNudge
+              ? // Two claims the probe cannot support: that the user is not signed in, and that
+                // launching will prompt. `unauthenticated` only means no credentials were found
+                // where we looked, and the state is launchable — the CLI resolves auth at run
+                // time and may well just work.
+                `${agentName} CLI found, but no credentials were detected — it may still launch, or ask you to sign in`
+              : installCommandCount > 0
+                ? `Install the ${agentName} CLI with ${installCommandCount === 1 ? "the command" : "one of the commands"} below, then re-check`
+                : `The ${agentName} CLI isn't on your PATH. Install it, then re-check.`;
 
   const openDocs = () => {
     const url = agentConfig?.install?.docsUrl;
@@ -274,7 +282,11 @@ export function AgentInstallSection({
   // commands stay for a missing CLI only; everything else keeps the diagnosis, the
   // troubleshooting and the docs.
   const binaryFound = isAgentInstalled(availability);
-  const hasBlocks = !binaryFound && !chosenMissing && !!installBlocks && installBlocks.length > 0;
+  const hasBlocks =
+    (!binaryFound || incompatibleVersion !== undefined) &&
+    !chosenMissing &&
+    !!installBlocks &&
+    installBlocks.length > 0;
   const troubleshooting = agentConfig?.install?.troubleshooting ?? [];
   // A launchable agent's path is on the page already, in its Detected CLI section.
   const location =

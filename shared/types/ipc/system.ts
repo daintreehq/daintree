@@ -235,6 +235,12 @@ export interface AgentCliDetail {
    *   show a nudge.
    */
   authConfirmed?: boolean;
+  /**
+   * The version a found copy reported when its `--version` output named the
+   * different program the registry's `version.incompatible` describes. Set only
+   * with `state: "installed"`, and with `message` saying what to do instead.
+   */
+  incompatibleVersion?: string;
 }
 
 /** Map of agent ID → detailed detection result. */
