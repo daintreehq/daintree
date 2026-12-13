@@ -2,6 +2,7 @@ import type { z } from "zod";
 import { isFullAgentDirectory, type AgentDirectory } from "../../../shared/types/agentDirectory.js";
 import { TerminalStatusResultSchema } from "../../../shared/types/terminalStatusSchemas.js";
 import { redactSecrets } from "../../services/redactSecrets.js";
+import { DISPATCH_NOT_SENT_CODE } from "../../services/mcp-server/shared.js";
 import type {
   McpCallAnswer,
   ProjectStatusAnswer,
@@ -111,6 +112,24 @@ export function redactStatusEntry<T extends StatusEntry>(entry: T): T {
   return redacted;
 }
 
+/**
+ * A tool error saying the read's time ran out before it reached any view
+ * (#18468): the clock, not the project, refused it. Only its code is read.
+ */
+function neverSent(text: string | null): boolean {
+  if (text === null) return false;
+  try {
+    const parsed: unknown = JSON.parse(text);
+    return (
+      typeof parsed === "object" &&
+      parsed !== null &&
+      (parsed as { code?: unknown }).code === DISPATCH_NOT_SENT_CODE
+    );
+  } catch {
+    return false;
+  }
+}
+
 function redactStatus(result: StatusResult): StatusResult {
   return { ...result, terminals: result.terminals.map(redactStatusEntry) };
 }
@@ -177,7 +196,9 @@ async function readProject(
       return failed(projectId, "unreadable");
     case "done": {
       // An error, or a status cut to text to fit, is nothing to show as one.
-      if (answer.result.isError) return failed(projectId, "tool-error");
+      if (answer.result.isError) {
+        return failed(projectId, neverSent(answer.result.text) ? "timeout" : "tool-error");
+      }
       const parsed = TerminalStatusResultSchema.safeParse(answer.result.structured);
       if (!parsed.success) return failed(projectId, "unreadable");
       return {

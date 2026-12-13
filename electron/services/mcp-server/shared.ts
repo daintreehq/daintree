@@ -439,6 +439,13 @@ export const SESSION_GONE = "SESSION_GONE";
  * Daintree, or ask for something the host can do alone" from a lost route.
  */
 export const NO_FRONTEND_ATTACHED_CODE = "NO_FRONTEND_ATTACHED";
+/**
+ * A dispatch refused before it reached any view because the call's own
+ * deadline left no room to run it (#18468): nothing ran, so a retry with more
+ * time is safe. Distinct from {@link EXECUTION_ERROR_CODE} so a reader such as
+ * `host.status` can say the read ran out of time rather than that it failed.
+ */
+export const DISPATCH_NOT_SENT_CODE = "DISPATCH_NOT_SENT";
 export const MCP_DEDUP_KEY_COLLISION_CODE = "MCP_DEDUP_KEY_COLLISION";
 export const PRE_AUTH_FAILED_CODE = "PRE_AUTH_FAILED";
 export const INVALID_URL_CODE = "INVALID_URL";

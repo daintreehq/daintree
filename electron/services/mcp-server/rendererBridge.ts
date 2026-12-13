@@ -67,6 +67,7 @@ import type {
 } from "./shared.js";
 import {
   CONFIRMATION_TIMEOUT_CODE,
+  DISPATCH_NOT_SENT_CODE,
   MCP_MANIFEST_REQUEST_TIMEOUT_MS,
   MCP_DISPATCH_TIMEOUT_MS,
 } from "./shared.js";
@@ -224,6 +225,19 @@ export class DriveHolderUnavailableError extends McpRouteBindingError {
     );
     this.name = "DriveHolderUnavailableError";
     this.workspaceId = workspaceId;
+  }
+}
+
+/**
+ * A dispatch its deadline refused before it was sent (#18468): nothing ran in
+ * any view. The message keeps the wording callers already match on.
+ */
+export class DispatchNotSentError extends Error {
+  readonly code = DISPATCH_NOT_SENT_CODE;
+
+  constructor(message: string) {
+    super(message);
+    this.name = "DispatchNotSentError";
   }
 }
 
@@ -1087,7 +1101,7 @@ export function createRendererBridge(
       if (deadlineAt <= startedAt) {
         // Whoever times it has already given up: sent now, it could run unseen.
         reject(
-          new Error(
+          new DispatchNotSentError(
             `Action dispatch timed out: ${actionId} — its deadline passed before it was sent`
           )
         );
@@ -1736,7 +1750,7 @@ export function createRendererBridge(
     // A Shell too old to read the budget holds the plain deadline whatever it
     // is told, so a shorter wait here could give up on a dialog it still runs.
     if (holdBudgetMs < MCP_DISPATCH_TIMEOUT_MS + MCP_REMOTE_CONFIRM_MARGIN_MS) {
-      throw new Error(
+      throw new DispatchNotSentError(
         `Action dispatch timed out: ${actionId} — too little of the call's deadline was left to send it`
       );
     }
