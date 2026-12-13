@@ -4,11 +4,12 @@ export const config: AgentConfig = {
   id: "kiro",
   name: "Kiro",
   command: "kiro-cli",
-  // A bare positional seeds the implicit chat TUI; headless needs the
-  // explicit `chat --no-interactive` form.
+  // Kiro 3.x takes its options (`--trust-all-tools`, `--model`) and the input
+  // only on `chat`; its root parser rejects them (#18473).
+  launchSubcommand: "chat",
   initialPromptForm: {
     interactive: { args: ["{prompt}"] },
-    headless: { args: ["chat", "--no-interactive", "{prompt}"] },
+    headless: { args: ["--no-interactive", "{prompt}"] },
   },
   color: "#7C3AED",
   iconId: "kiro",
@@ -115,12 +116,11 @@ export const config: AgentConfig = {
   // Kiro uses directory-based sessions: no session ID is emitted on quit
   // and `--resume` takes no argument. `project-scoped` skips the PTY host's
   // session-ID capture loop while still firing the graceful `/quit`.
-  // `--resume` is documented on the `chat` subcommand, not as a global flag,
-  // so use the explicit `chat --resume` form rather than the implicit-chat
-  // default.
+  // `--resume` is documented on the `chat` subcommand, which
+  // `launchSubcommand` puts ahead of the replayed flags.
   resume: {
     kind: "project-scoped",
-    args: () => ["chat", "--resume"],
+    args: () => ["--resume"],
     quitCommand: "/quit",
   },
   help: {
