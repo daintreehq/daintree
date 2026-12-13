@@ -9,22 +9,26 @@ interface LauncherManifest {
   };
 }
 
-/** Matches the token the agent validator and the MCP supervisor substitute. */
-const SETTINGS_TOKEN = /\$\{settings:[^}]*\}/;
+/**
+ * The tokens each spawn path substitutes, as the manifest validator reads them:
+ * an agent command keeps an empty `${settings:}` as literal text, and the MCP
+ * supervisor has no such exception.
+ */
+const SETTINGS_TOKEN = {
+  agents: /(?<!\\)\$\{settings:[^}]+\}/,
+  mcpServers: /\$\{settings:[^}]*\}/,
+};
 
 /**
- * The plugin-relative file a `./` command names, or null when the command is
- * a PATH name, carries a `${settings:*}` token resolved only at spawn, or
- * isn't a plain POSIX path inside the plugin.
+ * The plugin-relative file a `./` command names, or null when the command is a
+ * PATH name or carries a settings token resolved only at spawn. Empty and `.`
+ * segments collapse here as they do when the spawn resolves the path; `..` is
+ * refused because that collapse would be lexical while the spawn's is physical.
  */
-function launcherPath(command: string): string | null {
-  if (!command.startsWith("./") || SETTINGS_TOKEN.test(command)) return null;
-  if (command.includes("\\") || command.includes("\0")) return null;
-  const segments = command.slice(2).split("/");
-  if (segments.some((segment) => segment === "" || segment === "." || segment === "..")) {
-    return null;
-  }
-  return segments.join(path.sep);
+function launcherPath(command: string, token: RegExp): string | null {
+  if (!command.startsWith("./") || token.test(command) || command.includes("\0")) return null;
+  if (command.split("/").includes("..")) return null;
+  return command;
 }
 
 /**
@@ -41,14 +45,17 @@ export async function grantDeclaredLauncherExecute(
   manifest: LauncherManifest
 ): Promise<void> {
   if (process.platform === "win32") return;
-  const commands = [
-    ...(manifest.contributes?.agents ?? []),
-    ...(manifest.contributes?.mcpServers ?? []),
-  ].map((entry) => entry.command);
+  const relatives = [
+    ...(manifest.contributes?.agents ?? []).map((agent) =>
+      launcherPath(agent.command, SETTINGS_TOKEN.agents)
+    ),
+    ...(manifest.contributes?.mcpServers ?? []).map((server) =>
+      launcherPath(server.command, SETTINGS_TOKEN.mcpServers)
+    ),
+  ];
   const realDir = await fs.realpath(dir);
   const done = new Set<string>();
-  for (const command of commands) {
-    const relative = launcherPath(command);
+  for (const relative of relatives) {
     if (relative === null) continue;
     let real: string;
     try {
