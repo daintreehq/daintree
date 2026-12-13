@@ -9,6 +9,10 @@ import {
   normalizePluginAgentPlacement,
   normalizePluginAllAgentsSnapshot,
 } from "../../utils/pluginAllAgentsSnapshot.js";
+import {
+  normalizePluginProjectAgentsSnapshot,
+  UNAVAILABLE_PLUGIN_PROJECT_AGENTS_SNAPSHOT,
+} from "../../utils/pluginProjectAgentsSnapshot.js";
 import { pluginFocusedPanelEquals, toPluginFocusedPanel } from "../../utils/pluginFocusedPanel.js";
 import { toPluginProjectPresence } from "../../utils/pluginProjectPresence.js";
 import { toPluginTerminalLifecycleEvent } from "../../utils/pluginTerminalLifecycle.js";
@@ -29,6 +33,8 @@ import type {
   PluginAgentPane,
   PluginAgentPaneObservation,
   PluginAllAgentsSnapshot,
+  PluginProjectAgentRun,
+  PluginProjectAgentsSnapshot,
   PluginFocusedPanel,
   PluginProjectPresence,
   PluginProjectPresenceState,
@@ -92,6 +98,7 @@ export type WorkspaceMembers = Pick<
   | "simulateAgentsChange"
   | "simulateAgentLaunched"
   | "simulateAllAgentsChange"
+  | "simulateProjectAgentsChange"
   | "simulateFocusedPanelChange"
   | "simulateProjectPresenceChange"
   | "simulateSendToAgentPick"
@@ -226,6 +233,10 @@ export function createWorkspaceFacet(
     placementOptions
   );
   const allAgentsSubs = new Set<(snapshot: PluginAllAgentsSnapshot) => void>();
+  let projectAgents: {
+    coverage: PluginProjectAgentsSnapshot["coverage"];
+    agents: Omit<PluginProjectAgentRun, "launchedByThisPlugin">[];
+  } = options.projectAgents ?? { coverage: "complete", agents: [] };
   let focusedPanel: PluginFocusedPanel = toPluginFocusedPanel(options.focusedPanel);
   const focusedPanelSubs = new Set<(focus: PluginFocusedPanel) => void>();
   let sendToAgentPick: string | null = null;
@@ -441,6 +452,29 @@ export function createWorkspaceFacet(
       async listAll() {
         assertMockCanReadAllAgents("agents.listAll");
         return allAgentsSnapshot;
+      },
+      // Production's gates in its order: `agent:read`, then a project plugin.
+      async snapshot() {
+        if (!capabilities.has("agent:read")) {
+          throw new Error(
+            'PERMISSION_REQUIRED: agents.snapshot requires "agent:read", which is not declared in manifest.capabilities'
+          );
+        }
+        if (mockProjectId === null) {
+          throw new Error(
+            "PERMISSION_REQUIRED: agents.snapshot reads a project plugin's own project; an installed plugin reads every project with agents.listAll"
+          );
+        }
+        if (projectAgents.coverage === "unavailable") {
+          return UNAVAILABLE_PLUGIN_PROJECT_AGENTS_SNAPSHOT;
+        }
+        return normalizePluginProjectAgentsSnapshot({
+          coverage: projectAgents.coverage,
+          agents: projectAgents.agents.map((run) => ({
+            ...run,
+            launchedByThisPlugin: launchedAgents.has(launchKey(run.terminalId, null)),
+          })),
+        });
       },
       // Same order as production: capability, then argument validation, then
       // whether this plugin launched the agent. No consent prompt and no PTY —
@@ -867,6 +901,9 @@ export function createWorkspaceFacet(
     simulateAllAgentsChange(snapshot) {
       allAgentsSnapshot = normalizePluginAllAgentsSnapshot(snapshot, placementOptions);
       for (const cb of [...allAgentsSubs]) cb(allAgentsSnapshot);
+    },
+    simulateProjectAgentsChange(snapshot) {
+      projectAgents = snapshot;
     },
     simulateFocusedPanelChange(focus) {
       focusedPanel = toPluginFocusedPanel(focus);

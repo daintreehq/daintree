@@ -15,6 +15,12 @@ const ptyMock = vi.hoisted(() => ({
     getTerminalProjectId: (id: string) => string | null;
     getTerminalAsync: (id: string) => Promise<unknown>;
     getSerializedStateAsync: (id: string, options?: unknown) => Promise<unknown>;
+    getAllTerminalsWithCompletenessAsync?: (options?: { readyOnly?: boolean }) => Promise<{
+      terminals: Record<string, unknown>[];
+      degraded: boolean;
+      shardsTotal: number;
+      shardsFailed: number;
+    }>;
   },
 }));
 
@@ -75,6 +81,7 @@ import {
 } from "../../../../shared/types/plugin.js";
 import type { FleetRunRow, FleetSnapshot } from "../../../../shared/types/ipc/fleet.js";
 import type { LoadedPlugin } from "../PluginServiceTypes.js";
+import { _resetPluginLaunchesForTests, recordPluginLaunch } from "../pluginLaunchedAgents.js";
 
 // One module graph serves every suite below, so the shared doubles start each
 // test from their defaults.
@@ -2037,5 +2044,297 @@ describe("plugin databases", () => {
       plugins.delete(INSTANCE);
       await expect(host.db.open("cache")).rejects.toThrow(/PLUGIN_UNLOADED/);
     });
+  });
+});
+
+describe("project agent snapshot", () => {
+  const PLUGIN_ID = "acme";
+  const PROJECT_A = "project-a";
+  const BOUND: PluginHostBinding = { projectId: PROJECT_A, projectRoot: "/repos/alpha" };
+
+  interface Read {
+    terminals: Record<string, unknown>[];
+    degraded: boolean;
+    shardsTotal: number;
+    shardsFailed: number;
+  }
+
+  function agent(overrides: Record<string, unknown> = {}): Record<string, unknown> {
+    return {
+      id: "t-1",
+      projectId: PROJECT_A,
+      kind: "terminal",
+      cwd: "/secret/path",
+      title: "Claude: auth",
+      spawnedAt: 1,
+      hasPty: true,
+      detectedAgentId: "claude",
+      launchAgentId: "claude",
+      agentState: "working",
+      worktreeId: "wt-1",
+      agentSessionId: "session-secret",
+      ...overrides,
+    };
+  }
+
+  function healthy(terminals: Record<string, unknown>[]): Read {
+    return { terminals, degraded: false, shardsTotal: 1, shardsFailed: 0 };
+  }
+
+  function makeHarness(
+    options: {
+      capabilities?: string[];
+      binding?: PluginHostBinding;
+      reads?: Array<Read | Error>;
+    } = {}
+  ) {
+    const capabilities = options.capabilities ?? ["agent:read"];
+    const binding = options.binding ?? BOUND;
+    const plugins = new Map<string, LoadedPlugin>([
+      [
+        PLUGIN_ID,
+        {
+          isBuiltin: false,
+          binding,
+          manifest: { name: PLUGIN_ID, capabilities },
+        } as unknown as LoadedPlugin,
+      ],
+    ]);
+    const reads = [...(options.reads ?? [healthy([])])];
+    const projectOf = new Map<string, string>();
+    const read = vi.fn(async (_options?: { readyOnly?: boolean }): Promise<Read> => {
+      const next = reads.length > 1 ? reads.shift()! : reads[0];
+      if (next instanceof Error) throw next;
+      for (const terminal of next.terminals) {
+        if (typeof terminal.projectId === "string") {
+          projectOf.set(terminal.id as string, terminal.projectId);
+        }
+      }
+      return next;
+    });
+    ptyMock.client = {
+      getTerminalProjectId: (id) => projectOf.get(id) ?? null,
+      getTerminalAsync: vi.fn(),
+      getSerializedStateAsync: vi.fn(),
+      getAllTerminalsWithCompletenessAsync: read,
+    };
+    const sendAgentsListWithHost = vi.fn();
+    const getLastBroadcast = vi.fn(() => null);
+    const deps = {
+      plugins,
+      pluginEventCleanups: new Map(),
+      pluginActions: new Map(),
+      pluginActionHandlers: new Map(),
+      pluginActionOwners: new Map(),
+      actionValidators: new Map(),
+      pluginBadges: new Map(),
+      pluginToolbarBadges: new Map(),
+      emitToolbarBadges: () => {},
+      pluginToolbarStates: new Map(),
+      emitToolbarStates: () => {},
+      pluginWorktreeCardStatuses: new Map(),
+      emitWorktreeCardStatuses: () => {},
+      worktreeCardStatusGeneration: () => 0,
+      pluginWorktreeReviewChecks: new Map(),
+      emitWorktreeReviewChecks: () => {},
+      worktreeReviewChecksGeneration: () => 0,
+      worktreeCardTargetRevision: () => 0,
+      isWorktreeCardTargetRetired: () => false,
+      pluginPanelMenus: new Map(),
+      pluginFsWatchers: new Map(),
+      broadcaster: { schedulePluginActionsBroadcast: vi.fn() },
+      panelLifecycleBroker: { subscribe: vi.fn(() => () => {}) },
+      dispatcher: { sendAgentsListWithHost },
+      promptDispatcher: { requestPrompt: vi.fn() },
+      settings: {},
+      storage: {},
+      getHostGitFactory: () => undefined,
+      getProcessManager: vi.fn(),
+      declaredCapabilities: () => new Set(capabilities),
+      getFleetSnapshotService: () => ({ getLastBroadcast }),
+      fetchWorktreeSnapshotsResult: vi.fn(),
+      fetchWorktreeSnapshotsForProjectResult: vi.fn(),
+      recordPluginLog: vi.fn(),
+      serializePluginBadges: () => ({}),
+      serializePluginPanelMenus: () => ({}),
+      pluginDisplayName: (id: string) => id,
+      pluginDataDir: () => "/tmp/data",
+      isPathUnder: () => false,
+      expandAllowedPathEntries: async () => [],
+      subscribeWorktreeEvent: vi.fn(() => () => {}),
+      getWorktreeCustomTitles: vi.fn(() => ({})),
+      subscribeWorktreeCustomTitles: vi.fn(() => () => {}),
+      registerHandler: vi.fn(),
+      validateAndBuildActionDescriptor: vi.fn(),
+      safeAppendAudit: vi.fn(),
+      safeArgsHash: () => "",
+    } as unknown as PluginHostFactoryDeps;
+    const { host } = createHost(deps, PLUGIN_ID, binding);
+    return { host, plugins, read, sendAgentsListWithHost, getLastBroadcast };
+  }
+
+  function launched(terminalId: string, pluginId = PLUGIN_ID): void {
+    recordPluginLaunch(
+      pluginId,
+      "agent.launch",
+      {},
+      { ok: true, result: { launched: true, terminalId } },
+      PROJECT_A
+    );
+  }
+
+  const UNAVAILABLE = { coverage: "unavailable", agents: [] };
+
+  beforeEach(() => {
+    _resetPluginLaunchesForTests();
+  });
+
+  it("answers a truly empty project as complete and empty", async () => {
+    const h = makeHarness({ reads: [healthy([])] });
+    await expect(h.host.agents.snapshot!()).resolves.toEqual({ coverage: "complete", agents: [] });
+    expect(h.read).toHaveBeenCalledWith({ readyOnly: true });
+  });
+
+  it("lists the project's runs from main's own read, with no view and no fleet", async () => {
+    const h = makeHarness({ reads: [healthy([agent()])] });
+    const result = await h.host.agents.snapshot!();
+    expect(result).toEqual({
+      coverage: "complete",
+      agents: [
+        {
+          terminalId: "t-1",
+          worktreeId: "wt-1",
+          agentId: "claude",
+          observedState: "working",
+          launchedByThisPlugin: false,
+        },
+      ],
+    });
+    expect(Object.isFrozen(result)).toBe(true);
+    expect(Object.isFrozen(result.agents)).toBe(true);
+    expect(Object.isFrozen(result.agents[0])).toBe(true);
+    expect(h.sendAgentsListWithHost).not.toHaveBeenCalled();
+    expect(h.getLastBroadcast).not.toHaveBeenCalled();
+  });
+
+  it("keeps every run, past the view's 256-pane cap", async () => {
+    const many = Array.from({ length: 300 }, (_, i) => agent({ id: `t-${i}` }));
+    const h = makeHarness({ reads: [healthy(many)] });
+    const result = await h.host.agents.snapshot!();
+    expect(result.coverage).toBe("complete");
+    expect(result.agents.map((run) => run.terminalId)).toEqual(many.map((t) => t.id));
+  });
+
+  it("lists a run still starting, before detection has named its agent", async () => {
+    const h = makeHarness({
+      reads: [healthy([agent({ detectedAgentId: undefined, agentState: undefined })])],
+    });
+    const result = await h.host.agents.snapshot!();
+    expect(result.agents).toEqual([
+      { terminalId: "t-1", worktreeId: "wt-1", launchedByThisPlugin: false },
+    ]);
+  });
+
+  it("leaves out other projects, shells, the assistant, trashed and exited runs", async () => {
+    const h = makeHarness({
+      reads: [
+        healthy([
+          agent({ id: "other", projectId: "project-b" }),
+          agent({ id: "unowned", projectId: undefined }),
+          agent({ id: "shell", detectedAgentId: undefined, launchAgentId: undefined }),
+          agent({ id: "assistant", isAssistantTerminal: true }),
+          agent({ id: "trashed", isTrashed: true }),
+          agent({ id: "no-pty", hasPty: false }),
+          agent({ id: "exited", agentState: "exited" }),
+          agent({ id: "gone", isExited: true }),
+          agent({ id: "kept" }),
+        ]),
+      ],
+    });
+    const result = await h.host.agents.snapshot!();
+    expect(result.coverage).toBe("complete");
+    expect(result.agents.map((run) => run.terminalId)).toEqual(["kept"]);
+  });
+
+  it("answers partial with the runs the answering hosts hold when one fails", async () => {
+    const h = makeHarness({
+      reads: [{ terminals: [agent()], degraded: true, shardsTotal: 2, shardsFailed: 1 }],
+    });
+    const result = await h.host.agents.snapshot!();
+    expect(result.coverage).toBe("partial");
+    expect(result.agents.map((run) => run.terminalId)).toEqual(["t-1"]);
+  });
+
+  it("answers partial, never complete, when the hosts that answered hold nothing", async () => {
+    const h = makeHarness({
+      reads: [{ terminals: [], degraded: true, shardsTotal: 2, shardsFailed: 1 }],
+    });
+    await expect(h.host.agents.snapshot!()).resolves.toEqual({ coverage: "partial", agents: [] });
+  });
+
+  it("answers unavailable when no host answered", async () => {
+    const h = makeHarness({
+      reads: [{ terminals: [], degraded: true, shardsTotal: 1, shardsFailed: 1 }],
+    });
+    await expect(h.host.agents.snapshot!()).resolves.toEqual(UNAVAILABLE);
+  });
+
+  it("answers unavailable when the read itself fails", async () => {
+    const h = makeHarness({ reads: [new Error("broker gone")] });
+    await expect(h.host.agents.snapshot!()).resolves.toEqual(UNAVAILABLE);
+  });
+
+  it("answers unavailable with no terminal host", async () => {
+    const h = makeHarness();
+    ptyMock.client = null;
+    await expect(h.host.agents.snapshot!()).resolves.toEqual(UNAVAILABLE);
+  });
+
+  it("sees a run started after a clean, empty read on the next call", async () => {
+    const h = makeHarness({ reads: [healthy([]), healthy([agent({ id: "t-new" })])] });
+    await expect(h.host.agents.snapshot!()).resolves.toEqual({ coverage: "complete", agents: [] });
+    const next = await h.host.agents.snapshot!();
+    expect(next.agents.map((run) => run.terminalId)).toEqual(["t-new"]);
+    expect(h.read).toHaveBeenCalledTimes(2);
+  });
+
+  it("marks only this plugin's own launches as launched by it", async () => {
+    launched("mine");
+    launched("theirs", "other-plugin");
+    const h = makeHarness({
+      reads: [healthy([agent({ id: "mine" }), agent({ id: "theirs" }), agent({ id: "user" })])],
+    });
+    const result = await h.host.agents.snapshot!();
+    expect(
+      Object.fromEntries(result.agents.map((run) => [run.terminalId, run.launchedByThisPlugin]))
+    ).toEqual({ mine: true, theirs: false, user: false });
+  });
+
+  it("requires agent:read, before reading anything", async () => {
+    const h = makeHarness({ capabilities: ["agent:input"] });
+    await expect(h.host.agents.snapshot!()).rejects.toThrow(/PERMISSION_REQUIRED:.*agent:read/);
+    expect(h.read).not.toHaveBeenCalled();
+  });
+
+  it("refuses an installed plugin, before reading anything", async () => {
+    const h = makeHarness({ binding: UNBOUND_PLUGIN_HOST_BINDING });
+    await expect(h.host.agents.snapshot!()).rejects.toThrow(/PERMISSION_REQUIRED:.*project plugin/);
+    expect(h.read).not.toHaveBeenCalled();
+  });
+
+  it("answers unavailable once the plugin is unloaded", async () => {
+    const h = makeHarness({ reads: [healthy([agent()])] });
+    h.plugins.delete(PLUGIN_ID);
+    await expect(h.host.agents.snapshot!()).resolves.toEqual(UNAVAILABLE);
+    expect(h.read).not.toHaveBeenCalled();
+  });
+
+  it("answers unavailable when the plugin unloads while the read is out", async () => {
+    const h = makeHarness({ reads: [healthy([agent()])] });
+    h.read.mockImplementationOnce(async () => {
+      h.plugins.delete(PLUGIN_ID);
+      return healthy([agent()]);
+    });
+    await expect(h.host.agents.snapshot!()).resolves.toEqual(UNAVAILABLE);
   });
 });

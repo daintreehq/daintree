@@ -2173,6 +2173,56 @@ describe("createMockHost production-parity validation (#10617)", () => {
       expect(twice).toHaveBeenCalledTimes(1);
     });
 
+    it("agents.snapshot mirrors production's gates, coverage and launch record", async () => {
+      const PROJECT_PLUGIN = `project__${"a".repeat(64)}__acme.board`;
+      await expect(
+        createMockHost({ pluginId: PROJECT_PLUGIN, capabilities: ["agent:input"] }).agents
+          .snapshot!()
+      ).rejects.toThrow(/PERMISSION_REQUIRED:.*agent:read/);
+      await expect(createMockHost().agents.snapshot!()).rejects.toThrow(
+        /PERMISSION_REQUIRED:.*project plugin/
+      );
+
+      const host = createMockHost({ pluginId: PROJECT_PLUGIN, agents: panes });
+      await expect(host.agents.snapshot!()).resolves.toEqual({ coverage: "complete", agents: [] });
+
+      host.simulateAgentLaunched("t-2");
+      host.simulateProjectAgentsChange({
+        coverage: "partial",
+        agents: [
+          { terminalId: "t-1", agentId: "claude", cwd: "/leak" } as never,
+          { terminalId: "t-2", worktreeId: "wt-1", observedState: "waiting" },
+        ],
+      });
+      const partial = await host.agents.snapshot!();
+      expect(partial).toEqual({
+        coverage: "partial",
+        agents: [
+          { terminalId: "t-1", agentId: "claude", launchedByThisPlugin: false },
+          {
+            terminalId: "t-2",
+            worktreeId: "wt-1",
+            observedState: "waiting",
+            launchedByThisPlugin: true,
+          },
+        ],
+      });
+      expect(Object.isFrozen(partial)).toBe(true);
+      expect(Object.isFrozen(partial.agents[0])).toBe(true);
+      // Its own inventory: the panes `agents.list()` reports don't move it.
+      host.simulateAgentsChange([]);
+      expect((await host.agents.snapshot!()).agents).toHaveLength(2);
+
+      host.simulateProjectAgentsChange({
+        coverage: "unavailable",
+        agents: [{ terminalId: "t-1" }],
+      });
+      await expect(host.agents.snapshot!()).resolves.toEqual({
+        coverage: "unavailable",
+        agents: [],
+      });
+    });
+
     it("reports a seeded band and Canopy note, quoting Canopy only with terminal:read", async () => {
       const canopy = { readAt: 5, ask: "question" as const, quote: "Which branch?" };
       const placed = { ...panes[0]!, band: "needs-you" as const, canopy };

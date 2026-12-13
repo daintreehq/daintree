@@ -591,6 +591,60 @@ describe("PluginDevWorkerHostProxy agent handoff", () => {
     expect(sent.some((m) => m.type === "host-call" && m.method === "agents.interrupt")).toBe(false);
   });
 
+  it("relays agents.snapshot and rebuilds the frozen answer after the clone", async () => {
+    const { proxy, sent } = makeProxy();
+    const promise = proxy.host.agents.snapshot!();
+    expect(
+      sent.find((m) => m.type === "host-call" && m.method === "agents.snapshot")
+    ).toBeDefined();
+    resolveCall(proxy, sent, "agents.snapshot", {
+      coverage: "complete",
+      agents: [
+        {
+          terminalId: "t-1",
+          agentId: "claude",
+          observedState: "working",
+          launchedByThisPlugin: true,
+          cwd: "/leaked",
+        },
+      ],
+    });
+    const result = await promise;
+    expect(result).toEqual({
+      coverage: "complete",
+      agents: [
+        {
+          terminalId: "t-1",
+          agentId: "claude",
+          observedState: "working",
+          launchedByThisPlugin: true,
+        },
+      ],
+    });
+    expect(Object.isFrozen(result)).toBe(true);
+    expect(Object.isFrozen(result.agents[0])).toBe(true);
+  });
+
+  it("never passes a row it can't rebuild off as a complete project", async () => {
+    const { proxy, sent } = makeProxy();
+    const promise = proxy.host.agents.snapshot!();
+    resolveCall(proxy, sent, "agents.snapshot", {
+      coverage: "complete",
+      agents: [{ terminalId: "t-1" }, { agentId: "claude" }, null],
+    });
+    await expect(promise).resolves.toEqual({
+      coverage: "partial",
+      agents: [{ terminalId: "t-1", launchedByThisPlugin: false }],
+    });
+  });
+
+  it("answers an unavailable project snapshot when disposed mid-call", async () => {
+    const { proxy } = makeProxy();
+    const snapshot = proxy.host.agents.snapshot!();
+    proxy.dispose();
+    await expect(snapshot).resolves.toEqual({ coverage: "unavailable", agents: [] });
+  });
+
   it("answers an unavailable app-wide list when disposed mid-call", async () => {
     const { proxy } = makeProxy();
     const listAll = proxy.host.agents.listAll();

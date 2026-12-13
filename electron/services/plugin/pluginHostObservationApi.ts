@@ -53,6 +53,13 @@ import {
 } from "../../../shared/utils/pluginAllAgentsSnapshot.js";
 import type { FleetRunRow, FleetSnapshot } from "../../../shared/types/ipc/fleet.js";
 import {
+  buildPluginProjectAgentRun,
+  freezePluginProjectAgentsSnapshot,
+  UNAVAILABLE_PLUGIN_PROJECT_AGENTS_SNAPSHOT,
+} from "../../../shared/utils/pluginProjectAgentsSnapshot.js";
+import { classifyRun } from "../projectAgentCounts.js";
+import { getAgentAvailabilityStore } from "../AgentAvailabilityStore.js";
+import {
   NO_FOCUSED_PANEL,
   pluginFocusedPanelEquals,
 } from "../../../shared/utils/pluginFocusedPanel.js";
@@ -78,6 +85,8 @@ import type {
   PluginAgentKeysResult,
   PluginAgentSnapshot,
   PluginFocusedPanel,
+  PluginProjectAgentRun,
+  PluginProjectAgentsSnapshot,
   PluginProjectPresence,
   PluginProjectPresenceState,
   PluginSendToAgentRefusalReason,
@@ -641,6 +650,58 @@ export function buildObservationHostApi(
           if (isProjectViewUnavailable(err)) return [];
           throw err;
         }
+      },
+      // Main's own read of the terminal host, never the project's view: a view
+      // can be evicted while its agents run, and its list is capped and
+      // filtered with nothing to say so (#18470). Read afresh, not through the
+      // shared snapshot, so a run started since the last call is in this one.
+      snapshot: async (): Promise<PluginProjectAgentsSnapshot> => {
+        if (!isBound()) return UNAVAILABLE_PLUGIN_PROJECT_AGENTS_SNAPSHOT;
+        if (!deps.declaredCapabilities(pluginId).has("agent:read")) {
+          throw new Error(
+            `PERMISSION_REQUIRED: plugin "${pluginId}" agents.snapshot requires "agent:read", which is not declared in manifest.capabilities`
+          );
+        }
+        if (boundProjectId === null) {
+          throw new Error(
+            `PERMISSION_REQUIRED: plugin "${pluginId}" agents.snapshot reads a project plugin's own project; an installed plugin reads every project with agents.listAll`
+          );
+        }
+        const pty = getPtyClient();
+        if (!pty) return UNAVAILABLE_PLUGIN_PROJECT_AGENTS_SNAPSHOT;
+        let read: Awaited<ReturnType<typeof pty.getAllTerminalsWithCompletenessAsync>>;
+        try {
+          read = await pty.getAllTerminalsWithCompletenessAsync({ readyOnly: true });
+        } catch {
+          return UNAVAILABLE_PLUGIN_PROJECT_AGENTS_SNAPSHOT;
+        }
+        if (!isBound()) return UNAVAILABLE_PLUGIN_PROJECT_AGENTS_SNAPSHOT;
+        if (read.shardsFailed >= read.shardsTotal)
+          return UNAVAILABLE_PLUGIN_PROJECT_AGENTS_SNAPSHOT;
+        const availability = getAgentAvailabilityStore();
+        const agents: PluginProjectAgentRun[] = [];
+        let dropped = false;
+        for (const terminal of read.terminals) {
+          if (terminal.projectId !== boundProjectId) continue;
+          if (classifyRun(terminal, (id) => availability.isHelpTerminal(id)) !== null) continue;
+          // `classifyRun` keeps a run that died at launch, for the fleet to show
+          // it failed; this list is of what is running.
+          if (terminal.isExited === true || terminal.agentState === "exited") continue;
+          const run = buildPluginProjectAgentRun({
+            terminalId: terminal.id,
+            worktreeId: terminal.worktreeId,
+            agentId: terminal.detectedAgentId,
+            observedState: terminal.agentState,
+            launchedByThisPlugin:
+              launchedAgentProject(pty, pluginId, terminal.id, boundProjectId) !== null,
+          });
+          if (run === null) dropped = true;
+          else agents.push(run);
+        }
+        return freezePluginProjectAgentsSnapshot(
+          read.shardsFailed === 0 && !dropped ? "complete" : "partial",
+          agents
+        );
       },
       // Answered by main from the fleet snapshot, never a renderer: per-project
       // views are LRU-evicted, and an evicted project's agents keep running.

@@ -3038,18 +3038,30 @@ export class PtyClient extends EventEmitter {
    *
    * `degraded` is true when at least one shard failed, so callers can retain
    * their last known-good view instead of publishing a false zero.
+   *
+   * `readyOnly` asks only hosts that have announced ready. With none ready,
+   * `fanOutShards` still hands back the default host, which can answer before
+   * its terminals are replayed: a read that vouches for completeness counts
+   * that host as failed instead of taking its answer.
    */
-  async getAllTerminalsWithCompletenessAsync(): Promise<{
+  async getAllTerminalsWithCompletenessAsync(options: { readyOnly?: boolean } = {}): Promise<{
     terminals: TerminalInfoResponse[];
     degraded: boolean;
     shardsTotal: number;
     shardsFailed: number;
   }> {
-    const shards = this.fanOutShards();
+    const fanOut = this.fanOutShards();
+    const shards =
+      options.readyOnly === true
+        ? fanOut.filter(
+            (shard) =>
+              !shard.retired && shard.lifecycle.isInitialized && shard.lifecycle.child !== null
+          )
+        : fanOut;
     // A host mid-restart is not fanned out to, but its terminals are still
     // missing from the answer — it counts as a failure, not as nothing.
     const unreachable = Math.max(
-      0,
+      shards.length === 0 ? 1 : 0,
       [...this.shards.values()].filter((shard) => !shard.retired).length - shards.length
     );
     const results = await Promise.all(

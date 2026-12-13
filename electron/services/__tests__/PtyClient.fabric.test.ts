@@ -2410,6 +2410,39 @@ describe("PtyClient fabric", () => {
       client.dispose();
     });
 
+    it("asks no host that hasn't announced ready when the read must vouch for itself", async () => {
+      // Flag off: the lone host is the fallback target even before it is ready,
+      // and an answer from it may predate its terminals' replay.
+      const client = new PtyClientClass({ fabric: false });
+
+      const snapshot = await client.getAllTerminalsWithCompletenessAsync({ readyOnly: true });
+
+      expect(messagesOfType(defaultShard().child, "get-all-terminals")).toHaveLength(0);
+      expect(snapshot).toEqual({ terminals: [], degraded: true, shardsTotal: 1, shardsFailed: 1 });
+      client.dispose();
+    });
+
+    it("keeps a ready host's terminals and counts a booting one as failed in a ready-only read", async () => {
+      const client = createFabricClient();
+      client.spawn("t1", { cwd: "/a", cols: 80, rows: 24, projectId: "project-a" });
+      const shardA = projectShard("project-a");
+      // Deliberately never ready.
+
+      const promise = client.getAllTerminalsWithCompletenessAsync({ readyOnly: true });
+      const defaultReq = messagesOfType(defaultShard().child, "get-all-terminals")[0];
+      defaultShard().child.emit("message", {
+        type: "all-terminals",
+        requestId: defaultReq.requestId,
+        terminals: [{ id: "t0", cwd: "/", spawnedAt: 1 }],
+      });
+
+      expect(messagesOfType(shardA.child, "get-all-terminals")).toHaveLength(0);
+      const snapshot = await promise;
+      expect(snapshot.terminals.map((t) => t.id)).toEqual(["t0"]);
+      expect(snapshot).toMatchObject({ degraded: true, shardsTotal: 2, shardsFailed: 1 });
+      client.dispose();
+    });
+
     describe("semantic buffer search (#17517)", () => {
       const match = (terminalId: string) => ({
         terminalId,

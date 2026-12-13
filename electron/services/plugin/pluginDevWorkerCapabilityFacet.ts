@@ -50,6 +50,10 @@ import {
   normalizePluginAllAgentsSnapshot,
   UNAVAILABLE_PLUGIN_ALL_AGENTS_SNAPSHOT,
 } from "../../../shared/utils/pluginAllAgentsSnapshot.js";
+import {
+  normalizePluginProjectAgentsSnapshot,
+  UNAVAILABLE_PLUGIN_PROJECT_AGENTS_SNAPSHOT,
+} from "../../../shared/utils/pluginProjectAgentsSnapshot.js";
 import type {
   PanelReloadResult,
   WorkerRestartResult,
@@ -674,6 +678,14 @@ export class PluginDevWorkerCapabilityFacet {
               UNAVAILABLE_PLUGIN_ALL_AGENTS_SNAPSHOT
             )
             .then(normalizePluginAllAgentsSnapshot),
+        snapshot: () =>
+          this.rpc
+            .callWithGrace<unknown>(
+              "agents.snapshot",
+              undefined,
+              UNAVAILABLE_PLUGIN_PROJECT_AGENTS_SNAPSHOT
+            )
+            .then(normalizePluginProjectAgentsSnapshot),
         // Ownership, capability, consent and the write all run on the real host
         // in main.
         interrupt: (terminalId, options) =>
