@@ -248,6 +248,9 @@ describe("MissingCliGate", () => {
     expect(container.textContent).not.toMatch(/wrapper/i);
     expect(screen.getByText("Install on macOS")).toBeTruthy();
     expect(screen.getByText("/Users/test/.local/bin/claude")).toBeTruthy();
+    // Running it would hand it this agent's arguments, which it rejects.
+    expect(screen.queryByText("Run anyway")).toBeNull();
+    expect(screen.getByText("Check again")).toBeTruthy();
   });
 
   it("does not show install commands for blocked state", () => {

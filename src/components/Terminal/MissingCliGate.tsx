@@ -344,7 +344,8 @@ export function MissingCliGate({
         )}
 
         <PaneStateActions>
-          {!launchable && (
+          {/* A copy that named itself a different program would only fail the same way. */}
+          {!launchable && !isIncompatible && (
             <Button size="sm" variant="ghost" onClick={onRunAnyway}>
               Run anyway
             </Button>

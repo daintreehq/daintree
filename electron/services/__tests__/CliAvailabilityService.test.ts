@@ -1478,11 +1478,37 @@ describe("CliAvailabilityService", () => {
       await arrange({ files: [nativeCopy] });
       versionReports.set(nativeCopy, "hang");
 
-      const checked = service.checkAvailability();
-      await vi.advanceTimersByTimeAsync(5_000);
+      let settled = false;
+      const checked = service.checkAvailability().finally(() => {
+        settled = true;
+      });
+      await vi.advanceTimersByTimeAsync(4_900);
+      expect(settled).toBe(false);
+      await vi.advanceTimersByTimeAsync(100);
 
       await expect(checked).resolves.toMatchObject({ interpreter: "unauthenticated" });
+      const { runCliVersionProbe } = await import("../../utils/cliVersionProbe.js");
+      // The probe is told to stop rather than left to its own deadline.
+      expect(vi.mocked(runCliVersionProbe).mock.calls[0]![2].abandoned?.aborted).toBe(true);
       // Within the batch budget, so the verdict is this check's and not a carried one.
+      expect(service.getDetails()!.interpreter?.message).toBeUndefined();
+    });
+
+    it("gives up in time for the batch to publish when the lookup used most of it", async () => {
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+      // A PATH lookup that takes 6.5s leaves 3.5s, of which the identity check takes 2.5s.
+      mockedFindAllOnPath.mockImplementation(
+        (command: string) =>
+          new Promise<string[]>((resolve) =>
+            setTimeout(() => resolve(command === "interpreter" ? [nativeCopy] : []), 6_500)
+          )
+      );
+      versionReports.set(nativeCopy, "hang");
+
+      const checked = service.checkAvailability();
+      await vi.advanceTimersByTimeAsync(9_000);
+
+      await expect(checked).resolves.toMatchObject({ interpreter: "unauthenticated" });
       expect(service.getDetails()!.interpreter?.message).toBeUndefined();
     });
 
@@ -1543,9 +1569,13 @@ describe("CliAvailabilityService", () => {
       versionReports.set(nativeCopy, legacyReport);
       const { runCliVersionProbe } = await import("../../utils/cliVersionProbe.js");
 
-      await service.refresh();
-      await service.refresh();
+      await expect(service.refresh()).resolves.toMatchObject({ interpreter: "installed" });
+      await expect(service.refresh()).resolves.toMatchObject({ interpreter: "installed" });
       expect(vi.mocked(runCliVersionProbe)).toHaveBeenCalledTimes(1);
+      expect(vi.mocked(runCliVersionProbe).mock.calls[0]!.slice(0, 2)).toEqual([
+        nativeCopy,
+        ["--version"],
+      ]);
 
       mtimeMs = 2;
       versionReports.set(nativeCopy, "interpreter 0.0.71\n");
