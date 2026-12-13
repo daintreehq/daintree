@@ -204,7 +204,8 @@ export function registerListToolsHandler(
  * a name it has not handed out yet (a call before any listing, or a tool added
  * since) is looked up once against the surface the session would be listed
  * now. Anything else, a canonical dotted id included, passes through as sent,
- * and the dispatch path answers for it as for any other name.
+ * and the dispatch path answers for it as for any other name. A lookup whose
+ * manifest read fails with an MCP error throws that error, as a listing would.
  */
 export async function resolveCalledToolName(
   name: string,
@@ -223,7 +224,10 @@ export async function resolveCalledToolName(
   let manifest: ActionManifestEntry[];
   try {
     manifest = await resolveManifest("tools/call");
-  } catch {
+  } catch (err) {
+    // A route that is gone, or no manifest at all, is the answer itself: a
+    // name passed on unresolved would be refused as an unknown tool instead.
+    if (err instanceof McpError) throw err;
     return name;
   }
   // Re-read after the await: a session that ended meanwhile names nothing new.

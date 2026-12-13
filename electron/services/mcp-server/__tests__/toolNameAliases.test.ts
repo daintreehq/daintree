@@ -30,6 +30,27 @@ describe("ToolNameAliases", () => {
     expect(names.idOf(alias)).toBe(PROJECT_PLUGIN_ACTION);
   });
 
+  it("keeps an id at the budget as it is and shortens one a character past it", () => {
+    const atBudget = `acme.${"x".repeat(UNDERSCORE_TOOL_NAME_MAX_LENGTH - 5)}`;
+    const pastBudget = `acme.${"y".repeat(UNDERSCORE_TOOL_NAME_MAX_LENGTH - 4)}`;
+    const names = new ToolNameAliases();
+    names.assign([atBudget, pastBudget]);
+    expect(names.aliasOf(atBudget)).toBe(atBudget.replace(".", "_"));
+    expect(names.aliasOf(pastBudget).length).toBe(UNDERSCORE_TOOL_NAME_MAX_LENGTH);
+    expect(names.aliasOf(pastBudget)).not.toBe(pastBudget.replace(".", "_"));
+    expect(agyName(names.aliasOf(pastBudget))).toMatch(AGY_TOOL_NAME);
+  });
+
+  it("gives the same names to two rewritten ids that want one spelling, whatever their order", () => {
+    const ids = ["acme.ops.run", "acme.ops_run"];
+    const forward = new ToolNameAliases();
+    forward.assign(ids);
+    const backward = new ToolNameAliases();
+    backward.assign([...ids].reverse());
+    for (const id of ids) expect(forward.aliasOf(id)).toBe(backward.aliasOf(id));
+    expect(new Set(ids.map((id) => forward.aliasOf(id))).size).toBe(2);
+  });
+
   it("gives the same names whatever order the ids come in", () => {
     const ids = ["acme.ops.stage.run", "acme.ops.stage_run", "acme_ops_stage_run", "host.list"];
     const forward = new ToolNameAliases();

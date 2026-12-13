@@ -155,17 +155,71 @@ describe("sessionServer tool names for a client that refuses dots (#18461)", () 
     );
   });
 
-  it("reports the surface under the names it lists", async () => {
+  it.each([
+    ["after a listing", true],
+    ["before any listing", false],
+  ])("reports the surface under the names it lists, %s", async (_label, listFirst) => {
     const server = await connected("agy-surface", underscoreDeps());
-    const listed = (await listTools(server)).tools.map((tool) => tool.name);
+    const early = listFirst ? (await listTools(server)).tools.map((tool) => tool.name) : null;
 
-    const result = await callTool(server, { name: "mcp_surface", arguments: {} });
+    // The canonical id, so the report's names come from the report itself.
+    const result = await callTool(server, { name: "mcp.surface", arguments: {} });
 
     expect(result.isError).not.toBe(true);
     const reported = (result.structuredContent as { tools: Array<{ id: string }> }).tools.map(
       (tool) => tool.id
     );
+    const listed = early ?? (await listTools(server)).tools.map((tool) => tool.name);
+    expect(reported).toContain("worktree_list");
     expect(new Set(reported)).toEqual(new Set(listed));
+  });
+
+  it("answers a lookup whose manifest read fails with that failure, not an unknown tool", async () => {
+    const deps = underscoreDeps({
+      requestManifest: vi.fn().mockRejectedValue(new Error("bridge down")),
+      getCachedManifest: vi.fn(() => null),
+    });
+    const server = await connected("agy-no-manifest", deps);
+
+    await expect(callTool(server, { name: "worktree_list", arguments: {} })).rejects.toThrow(
+      /manifest unavailable/i
+    );
+    expect(deps.dispatchAction).not.toHaveBeenCalled();
+  });
+
+  it("does nothing for a call cancelled while its name was looked up", async () => {
+    let release!: (manifest: typeof MANIFEST) => void;
+    const deps = underscoreDeps({
+      requestManifest: vi.fn(
+        () =>
+          new Promise<typeof MANIFEST>((resolve) => {
+            release = resolve;
+          })
+      ),
+    });
+    const server = await connected("agy-cancelled", deps);
+    const handler = (
+      server as unknown as {
+        _requestHandlers: Map<string, (req: unknown, extra: unknown) => Promise<unknown>>;
+      }
+    )._requestHandlers.get("tools/call")!;
+    const controller = new AbortController();
+
+    const pending = handler(
+      {
+        method: "tools/call",
+        params: { name: "worktree_list", arguments: {} },
+        jsonrpc: "2.0",
+        id: 1,
+      },
+      { signal: controller.signal, _meta: {}, sendNotification: vi.fn(), requestId: 1 }
+    ) as Promise<{ isError?: boolean }>;
+    await vi.waitFor(() => expect(deps.requestManifest).toHaveBeenCalled());
+    controller.abort();
+    release(MANIFEST);
+
+    expect((await pending).isError).toBe(true);
+    expect(deps.dispatchAction).not.toHaveBeenCalled();
   });
 
   it("leaves a session that did not ask on the dotted ids", async () => {
@@ -185,5 +239,25 @@ describe("sessionServer tool names for a client that refuses dots (#18461)", () 
       expect.anything(),
       expect.anything()
     );
+    await callTool(server, { name: "worktree.list", arguments: {} });
+    expect(deps.dispatchAction).toHaveBeenCalledWith("worktree.list", expect.any(Object), false);
+  });
+
+  it("keeps one session's names apart from another's", async () => {
+    const reach = new Set(["acme.ops.stage.run", "acme.ops.stage_run"]);
+    const first = await connected(
+      ASSISTANT_SESSION,
+      assistantDeps(reach, vi.fn().mockResolvedValue([makeManifestEntry("acme.ops.stage.run")]))
+    );
+    await listTools(first);
+    const deps = assistantDeps(
+      reach,
+      vi.fn().mockResolvedValue([makeManifestEntry("acme.ops.stage_run")])
+    );
+    const second = await connected(ASSISTANT_SESSION, deps);
+
+    expect((await listTools(second)).tools.map((tool) => tool.name)).toEqual([
+      "acme_ops_stage_run",
+    ]);
   });
 });

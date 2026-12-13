@@ -5244,6 +5244,14 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
       deps,
       resolveManifest
     );
+    // A lookup can wait on a manifest read; a caller that gave up meanwhile
+    // gets nothing done on its behalf.
+    if (extra.signal.aborted) {
+      return buildToolError({
+        code: EXECUTION_ERROR_CODE,
+        message: `The call to '${request.params.name}' was cancelled before it ran, so nothing was done.`,
+      });
+    }
     return handleCallTool({ ...request, params: { ...request.params, name } }, extra);
   });
 
