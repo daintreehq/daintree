@@ -32,6 +32,7 @@ import { getPluginCapabilityConsentService } from "../plugin-capability/instance
 import { clearProjectPluginVisibilityForPlugin } from "./projectPluginVisibility.js";
 import { forgetPluginCloudProviderConsent } from "./pluginCloudProviders.js";
 import { findUnusablePluginAssets } from "./pluginManifestAssetFiles.js";
+import { grantDeclaredLauncherExecute } from "./pluginLauncherModes.js";
 import { parseInstallExpectation } from "./installExpectation.js";
 import { installedCatalogOf, replacedCatalogOf } from "./pluginCatalogSourceUrl.js";
 import {
@@ -606,6 +607,17 @@ export class PluginInstaller {
           status: "failed",
           errors: unusable.map((message) => ({ code: "archive_invalid", message })),
         };
+      }
+
+      // Extraction writes every entry at 0644, so a bundled agent or MCP server
+      // launcher would otherwise install unrunnable (#18474).
+      try {
+        await grantDeclaredLauncherExecute(tmpDir, manifest);
+      } catch (err) {
+        return fail(
+          "archive_invalid",
+          `Couldn't make a declared launcher executable: ${(err as Error).message}`
+        );
       }
 
       // A matching digest already proves these are the reviewed bytes; this

@@ -264,6 +264,114 @@ describe("installPlugin — happy path", () => {
   });
 });
 
+describe.skipIf(process.platform === "win32")("installPlugin — bundled launchers (#18474)", () => {
+  const agent = { id: "bundled", name: "Bundled", color: "#3366ff", iconId: "claude" };
+
+  function launcherManifest(name: string, contributes: Record<string, unknown>): ManifestShape {
+    return { name, version: "1.0.0", capabilities: ["agent:register"], contributes };
+  }
+
+  async function isExecutable(file: string): Promise<boolean> {
+    try {
+      await fs.access(file, fs.constants.X_OK);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  async function installArchive(manifest: ManifestShape, files: Record<string, string>) {
+    const src = await makeSourceDir(manifest, files);
+    return { src, install: () => packAndInstall(src, manifest) };
+  }
+
+  async function packAndInstall(src: string, manifest: ManifestShape) {
+    const out = path.join(tmpDir, `${manifest.name}-${manifest.version}.dntr`);
+    await packPluginArchive(src, out);
+    const service = new PluginService(pluginsRoot, "0.0.0");
+    try {
+      return await service.installPlugin(out);
+    } finally {
+      service.dispose();
+    }
+  }
+
+  it("keeps a declared agent launcher executable through a .dntr install", async () => {
+    const manifest = launcherManifest("acme.bundled-agent", {
+      agents: [{ ...agent, command: "./bin/example-agent" }],
+    });
+    const { src, install } = await installArchive(manifest, {
+      "bin/example-agent": "#!/bin/sh\necho hi\n",
+    });
+    await fs.chmod(path.join(src, "bin/example-agent"), 0o755);
+
+    expect((await install()).status).toBe("installed");
+
+    const installed = path.join(pluginsRoot, "acme.bundled-agent", "bin", "example-agent");
+    expect(await isExecutable(installed)).toBe(true);
+  });
+
+  it("makes a declared launcher executable even when the archive recorded no execute bit", async () => {
+    const manifest = launcherManifest("acme.windows-packed", {
+      agents: [{ ...agent, command: "./bin/agent.mjs" }],
+      mcpServers: [{ id: "srv", name: "Server", command: "./bin/server" }],
+    });
+    const { src, install } = await installArchive(manifest, {
+      "bin/agent.mjs": "#!/usr/bin/env node\n",
+      "bin/server": "#!/bin/sh\n",
+      "bin/helper": "#!/bin/sh\n",
+      "dist/index.js": "module.exports = {};",
+    });
+    for (const rel of ["bin/agent.mjs", "bin/server", "bin/helper"]) {
+      await fs.chmod(path.join(src, rel), 0o644);
+    }
+
+    expect((await install()).status).toBe("installed");
+
+    const root = path.join(pluginsRoot, "acme.windows-packed");
+    expect(await isExecutable(path.join(root, "bin", "agent.mjs"))).toBe(true);
+    expect(await isExecutable(path.join(root, "bin", "server"))).toBe(true);
+    expect(await isExecutable(path.join(root, "bin", "helper"))).toBe(false);
+    expect(await isExecutable(path.join(root, "dist", "index.js"))).toBe(false);
+    expect(await isExecutable(path.join(root, "plugin.json"))).toBe(false);
+  });
+
+  it("leaves PATH commands and an absent launcher alone and still installs", async () => {
+    const manifest = launcherManifest("acme.path-agent", {
+      agents: [
+        { ...agent, command: "node" },
+        { ...agent, id: "absent", name: "Absent", command: "./bin/absent" },
+      ],
+    });
+    const { install } = await installArchive(manifest, { "bin/other": "x" });
+
+    expect((await install()).status).toBe("installed");
+    expect(
+      await isExecutable(path.join(pluginsRoot, "acme.path-agent", "bin", "other"))
+    ).toBe(false);
+  });
+
+  it("never changes the mode of a file a directory install's launcher links to outside the plugin", async () => {
+    const outside = path.join(tmpDir, "outside-target");
+    await fs.writeFile(outside, "#!/bin/sh\n", { mode: 0o644 });
+    const manifest = launcherManifest("acme.linked-launcher", {
+      agents: [{ ...agent, command: "./bin/agent" }],
+    });
+    const src = await makeSourceDir(manifest);
+    await fs.mkdir(path.join(src, "bin"));
+    await fs.symlink(outside, path.join(src, "bin", "agent"));
+    const service = new PluginService(pluginsRoot, "0.0.0");
+
+    try {
+      await service.installPlugin(src);
+    } finally {
+      service.dispose();
+    }
+
+    expect((await fs.stat(outside)).mode & 0o777).toBe(0o644);
+  });
+});
+
 // #11302: an install can now be given up on. The guarantee that matters is not
 // just that it stops — it's that stopping leaves the plugins root exactly as it
 // was and, critically, releases `install.lock` so the very next install works.
