@@ -2,10 +2,25 @@ import type { ActionCallbacks, ActionRegistry } from "../actionTypes";
 import { defineAction } from "../defineAction";
 import type { ActionContext } from "@shared/types/actions";
 import { z } from "zod";
-import { WorktreeSummarySchema, WorktreeSetupStateSchema } from "./schemas";
+import {
+  WorktreeSummarySchema,
+  WorktreeSetupStateSchema,
+  WorktreeListResultSchema,
+} from "./schemas";
+import {
+  buildWorktreeListPage,
+  WorktreeListArgsSchema,
+} from "@shared/utils/worktreeListPage";
 import { paginate } from "@shared/utils/boundedOutput";
-import { GIT_PAGE_LIMIT_DEFAULT, GIT_PAGE_LIMIT_MAX } from "@shared/config/gitReadLimits";
-import { withWorktreeLocation, requireWorktreePath, requireWorktreeId } from "./locationArgs";
+import {
+  GIT_PAGE_LIMIT_DEFAULT,
+  GIT_PAGE_LIMIT_MAX,
+} from "@shared/config/gitReadLimits";
+import {
+  withWorktreeLocation,
+  requireWorktreePath,
+  requireWorktreeId,
+} from "./locationArgs";
 import { getCurrentViewStore } from "@/store/createWorktreeStore";
 import { worktreeClient } from "@/clients";
 import type { WorktreeSnapshot } from "@shared/types/workspace-host";
@@ -33,7 +48,7 @@ import {
  * "nothing will ever arrive" and settles the wait.
  */
 async function fetchSetupStatus(
-  worktreeId: string
+  worktreeId: string,
 ): Promise<WorktreeSnapshot["setupStatus"] | undefined | null> {
   const { worktrees } = await worktreeClient.getAllWithStatus();
   const match = worktrees.find((w) => w.id === worktreeId);
@@ -50,23 +65,27 @@ const WAIT_FOR_PR_POLL_INTERVAL_MS = 250;
 
 export function registerWorktreeQueryActions(
   actions: ActionRegistry,
-  callbacks: ActionCallbacks
+  callbacks: ActionCallbacks,
 ): void {
   actions.set("worktree.list", () => ({
     id: "worktree.list",
     title: "List worktrees",
     description:
-      "List every worktree in the active project with its branch, status and linked issue or pull request, to discover worktree ids. Never fails; empty means the project has none.",
+      "List the active project's worktrees with branch, status and linked issue or PR, to find worktree ids. Paged: while `nextOffset` is set, call again with it and `setFingerprint`; `restarted` means the set changed, so start over. Never fails.",
     category: "worktree",
     kind: "query",
     danger: "safe",
     scope: "renderer",
-    resultSchema: z.object({ worktrees: z.array(WorktreeSummarySchema) }),
-    run: async () => {
+    argsSchema: WorktreeListArgsSchema,
+    resultSchema: WorktreeListResultSchema,
+    run: async (args) => {
       const activeWorktreeId = callbacks.getActiveWorktreeId();
-      return {
-        worktrees: callbacks.getWorktrees().map((w) => toWorktreeSummary(w, activeWorktreeId)),
-      };
+      return buildWorktreeListPage(
+        callbacks
+          .getWorktrees()
+          .map((w) => toWorktreeSummary(w, activeWorktreeId)),
+        args,
+      );
     },
   }));
 
@@ -85,12 +104,15 @@ export function registerWorktreeQueryActions(
       // was launched with means the worktree it runs in, not whichever one the
       // user has since selected (#8317, #12486). For any live dispatch the two
       // are the same selection.
-      const activeWorktreeId = ctx.activeWorktreeId ?? callbacks.getActiveWorktreeId();
+      const activeWorktreeId =
+        ctx.activeWorktreeId ?? callbacks.getActiveWorktreeId();
       if (!activeWorktreeId) {
         return { worktree: null };
       }
 
-      const worktree = getCurrentViewStore().getState().worktrees.get(activeWorktreeId);
+      const worktree = getCurrentViewStore()
+        .getState()
+        .worktrees.get(activeWorktreeId);
       if (!worktree) {
         return { worktree: null };
       }
@@ -135,7 +157,9 @@ export function registerWorktreeQueryActions(
             .int()
             .nonnegative()
             .optional()
-            .describe("Index to start from — pass a previous `nextOffset` (default 0)."),
+            .describe(
+              "Index to start from — pass a previous `nextOffset` (default 0).",
+            ),
           limit: z
             .number()
             .int()
@@ -143,15 +167,16 @@ export function registerWorktreeQueryActions(
             .max(GIT_PAGE_LIMIT_MAX)
             .optional()
             .describe(
-              `Branches per page (default ${GIT_PAGE_LIMIT_DEFAULT}, max ${GIT_PAGE_LIMIT_MAX}).`
+              `Branches per page (default ${GIT_PAGE_LIMIT_DEFAULT}, max ${GIT_PAGE_LIMIT_MAX}).`,
             ),
         },
-        { legacy: ["rootPath"] }
+        { legacy: ["rootPath"] },
       ).optional(),
       examples: [
         {
           args: { worktreePath: "/Users/me/Projects/app" },
-          description: "List the first 100 branches for the repository at that path",
+          description:
+            "List the first 100 branches for the repository at that path",
         },
       ],
       resultSchema: z.object({
@@ -161,7 +186,7 @@ export function registerWorktreeQueryActions(
             current: z.boolean(),
             commit: z.string(),
             remote: z.string().optional(),
-          })
+          }),
         ),
         total: z.number(),
         hasMore: z.boolean(),
@@ -172,13 +197,15 @@ export function registerWorktreeQueryActions(
       mcpOutputSchema: true,
       run: async (args, ctx) => {
         const { offset, limit, ...location } = args ?? {};
-        const result = await worktreeClient.listBranches(requireWorktreePath(location, ctx));
+        const result = await worktreeClient.listBranches(
+          requireWorktreePath(location, ctx),
+        );
         // Clamped here as well as in argsSchema: dispatch paths that bypass
         // schema validation must not be able to request an unbounded page.
         const start = Math.max(Math.trunc(offset ?? 0) || 0, 0);
         const size = Math.min(
           Math.max(Math.trunc(limit ?? GIT_PAGE_LIMIT_DEFAULT) || 1, 1),
-          GIT_PAGE_LIMIT_MAX
+          GIT_PAGE_LIMIT_MAX,
         );
         const page = paginate(result, start, size);
         return {
@@ -195,7 +222,7 @@ export function registerWorktreeQueryActions(
           nextOffset: page.nextOffset,
         };
       },
-    })
+    }),
   );
 
   actions.set("worktree.getDefaultPath", () =>
@@ -209,24 +236,32 @@ export function registerWorktreeQueryActions(
       danger: "safe",
       scope: "renderer",
       argsSchema: withWorktreeLocation(
-        { branchName: z.string().describe("Branch name the new worktree will track.") },
-        { legacy: ["rootPath"], requireSelector: true }
+        {
+          branchName: z
+            .string()
+            .describe("Branch name the new worktree will track."),
+        },
+        { legacy: ["rootPath"], requireSelector: true },
       ),
       examples: [
         {
-          args: { worktreePath: "/Users/me/Projects/app", branchName: "feature/login" },
-          description: "Resolve where a worktree for 'feature/login' would be created",
+          args: {
+            worktreePath: "/Users/me/Projects/app",
+            branchName: "feature/login",
+          },
+          description:
+            "Resolve where a worktree for 'feature/login' would be created",
         },
       ],
       resultSchema: z.object({ path: z.string() }),
       run: async ({ branchName, ...location }, ctx) => {
         const result = await worktreeClient.getDefaultPath(
           requireWorktreePath(location, ctx),
-          branchName
+          branchName,
         );
         return { path: result };
       },
-    })
+    }),
   );
 
   actions.set("worktree.getAvailableBranch", () =>
@@ -240,24 +275,32 @@ export function registerWorktreeQueryActions(
       danger: "safe",
       scope: "renderer",
       argsSchema: withWorktreeLocation(
-        { branchName: z.string().describe("Desired branch name to check for collisions.") },
-        { legacy: ["rootPath"] }
+        {
+          branchName: z
+            .string()
+            .describe("Desired branch name to check for collisions."),
+        },
+        { legacy: ["rootPath"] },
       ),
       examples: [
         {
-          args: { worktreePath: "/Users/me/Projects/app", branchName: "feature/login" },
-          description: "Get a non-colliding branch name based on 'feature/login'",
+          args: {
+            worktreePath: "/Users/me/Projects/app",
+            branchName: "feature/login",
+          },
+          description:
+            "Get a non-colliding branch name based on 'feature/login'",
         },
       ],
       resultSchema: z.object({ branch: z.string() }),
       run: async ({ branchName, ...location }, ctx) => {
         const result = await worktreeClient.getAvailableBranch(
           requireWorktreePath(location, ctx),
-          branchName
+          branchName,
         );
         return { branch: result };
       },
-    })
+    }),
   );
 
   actions.set("worktree.waitUntilReady", () =>
@@ -281,7 +324,7 @@ export function registerWorktreeQueryActions(
           .max(MAX_WAIT_UNTIL_READY_TIMEOUT_MS)
           .optional()
           .describe(
-            `Ms to wait; 0 reads now. Default and max ${MAX_WAIT_UNTIL_READY_TIMEOUT_MS}. Setup often runs longer: call again.`
+            `Ms to wait; 0 reads now. Default and max ${MAX_WAIT_UNTIL_READY_TIMEOUT_MS}. Setup often runs longer: call again.`,
           ),
       }).optional(),
       resultSchema: z.object({
@@ -290,15 +333,19 @@ export function registerWorktreeQueryActions(
         stage: z
           .enum(["copy-config", "submodules", "setup-script", "plugin-steps"])
           .nullable()
-          .describe("Stage running or failed; null before setup starts and once ready or unknown."),
+          .describe(
+            "Stage running or failed; null before setup starts and once ready or unknown.",
+          ),
         error: z
           .string()
           .nullable()
-          .describe("One-line failure summary when the state is failed or timed-out."),
+          .describe(
+            "One-line failure summary when the state is failed or timed-out.",
+          ),
         timedOut: z
           .boolean()
           .describe(
-            "The wait ran out before setup settled. The state is live; call again to keep waiting."
+            "The wait ran out before setup settled. The state is live; call again to keep waiting.",
           ),
       }),
       mcpOutputSchema: true,
@@ -315,7 +362,7 @@ export function registerWorktreeQueryActions(
         const worktreeId = requireWorktreeId(location, ctx);
         return waitForWorktreeSetup(worktreeId, timeoutMs, fetchSetupStatus);
       },
-    })
+    }),
   );
 
   actions.set("worktree.waitForPullRequest", () =>
@@ -341,7 +388,7 @@ export function registerWorktreeQueryActions(
           .max(MAX_WAIT_FOR_PR_TIMEOUT_MS)
           .optional()
           .describe(
-            `Milliseconds to wait; 0 reads now. Default and max ${MAX_WAIT_FOR_PR_TIMEOUT_MS}.`
+            `Milliseconds to wait; 0 reads now. Default and max ${MAX_WAIT_FOR_PR_TIMEOUT_MS}.`,
           ),
       }),
       resultSchema: z.object({
@@ -351,14 +398,18 @@ export function registerWorktreeQueryActions(
               worktreeId: z.string(),
               prNumber: z.number().nullable(),
               prUrl: z.string().nullable(),
-              prState: z.enum(["open", "merged", "closed", "declined"]).nullable(),
-            })
+              prState: z
+                .enum(["open", "merged", "closed", "declined"])
+                .nullable(),
+            }),
           )
-          .describe("One per requested worktree, in order; PR fields null until detected."),
+          .describe(
+            "One per requested worktree, in order; PR fields null until detected.",
+          ),
         timedOut: z
           .boolean()
           .describe(
-            "True if no PR was detected in time. Detection pauses while the project is backgrounded."
+            "True if no PR was detected in time. Detection pauses while the project is backgrounded.",
           ),
       }),
       mcpOutputSchema: true,
@@ -373,7 +424,7 @@ export function registerWorktreeQueryActions(
         const store = getCurrentViewStore();
         const budgetMs = Math.min(
           timeoutMs ?? MAX_WAIT_FOR_PR_TIMEOUT_MS,
-          MAX_WAIT_FOR_PR_TIMEOUT_MS
+          MAX_WAIT_FOR_PR_TIMEOUT_MS,
         );
         const deadline = Date.now() + budgetMs;
 
@@ -394,15 +445,19 @@ export function registerWorktreeQueryActions(
           const detected = rows.some((row) => row.prNumber !== null);
           const remaining = deadline - Date.now();
           if (detected || remaining <= 0) {
-            if (!detected) await refuseIdsTheHostLacks(worktreeIds, seen, store);
+            if (!detected)
+              await refuseIdsTheHostLacks(worktreeIds, seen, store);
             return { worktrees: rows, timedOut: !detected };
           }
           await new Promise((resolve) =>
-            setTimeout(resolve, Math.min(WAIT_FOR_PR_POLL_INTERVAL_MS, remaining))
+            setTimeout(
+              resolve,
+              Math.min(WAIT_FOR_PR_POLL_INTERVAL_MS, remaining),
+            ),
           );
         }
       },
-    })
+    }),
   );
 }
 
@@ -415,15 +470,20 @@ export function registerWorktreeQueryActions(
 async function refuseIdsTheHostLacks(
   worktreeIds: readonly string[],
   seen: ReadonlySet<string>,
-  store: ReturnType<typeof getCurrentViewStore>
+  store: ReturnType<typeof getCurrentViewStore>,
 ): Promise<void> {
   if (worktreeIds.every((id) => seen.has(id))) return;
-  const { worktrees: hostRows, gitBacked } = await worktreeClient.getAllWithStatus();
+  const { worktrees: hostRows, gitBacked } =
+    await worktreeClient.getAllWithStatus();
   if (gitBacked === null) return;
   const hostIds = new Set(hostRows.map((w) => w.id));
   // Re-read the store: a row can arrive while the host read is in flight.
   const current = store.getState().worktrees;
-  if (worktreeIds.some((id) => !seen.has(id) && !current.has(id) && !hostIds.has(id))) {
+  if (
+    worktreeIds.some(
+      (id) => !seen.has(id) && !current.has(id) && !hostIds.has(id),
+    )
+  ) {
     throw new Error(UNKNOWN_WORKTREE_MESSAGE);
   }
 }

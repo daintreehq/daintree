@@ -17,7 +17,17 @@ vi.mock("electron", () => ({
   },
 }));
 
-import type { ActionId, ActionManifestEntry } from "../../../../shared/types/actions.js";
+import type {
+  ActionId,
+  ActionManifestEntry,
+} from "../../../../shared/types/actions.js";
+import { MCP_RESPONSE_TEXT_MAX_BYTES } from "../../../../shared/config/mcpLimits.js";
+import {
+  buildWorktreeListPage,
+  WorktreeListArgsSchema,
+  type WorktreeSummary,
+} from "../../../../shared/utils/worktreeListPage.js";
+import { buildToolCallResult } from "../../../services/mcp-server/toolCallResult.js";
 import {
   principalOwnerKey,
   relayOwnershipPrincipal,
@@ -40,16 +50,27 @@ import {
 } from "../../../services/AssistantRunCheckpointService.js";
 import { AppError } from "../../../utils/errorTypes.js";
 import type { LinkSession } from "../../link/session.js";
-import { makeTempDir, openSessionPair, removeTempDir } from "../../link/__tests__/linkTestUtils.js";
+import {
+  makeTempDir,
+  openSessionPair,
+  removeTempDir,
+} from "../../link/__tests__/linkTestUtils.js";
 import type { MetricsSessionContext } from "../../metrics/hostMetricsHost.js";
-import { HostCallRuntime, type ObservedHost, type OpenRun } from "../HostCallRuntime.js";
+import {
+  HostCallRuntime,
+  type ObservedHost,
+  type OpenRun,
+} from "../HostCallRuntime.js";
 import { HostControlLinkClient } from "../HostControlLinkClient.js";
 import {
   installHostMcpRelay,
   type RelayMcpSession,
   type RelayMcpSessionSpec,
 } from "../hostMcpRelay.js";
-import { installAssistantSenderHostWith, senderIdForCredential } from "../hostSenders.js";
+import {
+  installAssistantSenderHostWith,
+  senderIdForCredential,
+} from "../hostSenders.js";
 import { AssistantLinkMethod } from "../linkMethods.js";
 import { SenderSessions } from "../senderSessions.js";
 import type {
@@ -81,7 +102,9 @@ const PROJECT = "proj-2";
 const CREDENTIAL = "C".repeat(43);
 /** The owner the host keeps what a Shell's assistant made under: its sender and help session. */
 const principal = (helpSessionId: string) =>
-  principalOwnerKey(relayOwnershipPrincipal(senderIdForCredential(CREDENTIAL), helpSessionId));
+  principalOwnerKey(
+    relayOwnershipPrincipal(senderIdForCredential(CREDENTIAL), helpSessionId),
+  );
 
 const HOST: ObservedHost = {
   hostId: HOST_ID,
@@ -104,7 +127,7 @@ const HOST: ObservedHost = {
 function entry(
   id: string,
   kind: "query" | "command" = "command",
-  danger: "safe" | "confirm" = "safe"
+  danger: "safe" | "confirm" = "safe",
 ): ActionManifestEntry {
   return {
     id: id as ActionId,
@@ -130,11 +153,15 @@ const MANIFEST: ActionManifestEntry[] = [
     ...entry("terminal.sendCommandOwned"),
     outputSchema: {
       type: "object",
-      properties: { sent: { type: "boolean" }, submissionToken: { type: "string" } },
+      properties: {
+        sent: { type: "boolean" },
+        submissionToken: { type: "string" },
+      },
     },
   },
   entry("worktree.deleteOwned", "command", "confirm"),
   entry("worktree.retireOwned", "command", "confirm"),
+  entry("worktree.list", "query"),
 ];
 
 function deferred<T = void>() {
@@ -158,6 +185,8 @@ class Destination {
   readonly terminals = new Set<string>(["user-shell"]);
   readonly worktrees = new Set<string>();
   readonly dirty = new Set<string>();
+  /** The rows `worktree.list` pages through, as a view's store would summarise them. */
+  listed: WorktreeSummary[] = [];
   /** What this host's pty host reports running; nothing unless a test says so. */
   processes: TerminalProcessRecord[] = [];
   /** What git reports of a worktree here: clean and pushed unless a test says otherwise. */
@@ -174,10 +203,15 @@ class Destination {
   };
   readonly submissions = new Map<string, string[]>();
   /** Status reads as they reach the project's tools, after the host's own admission. */
-  readonly statusReads: Array<{ projectId: string; global: boolean; args: unknown }> = [];
+  readonly statusReads: Array<{
+    projectId: string;
+    global: boolean;
+    args: unknown;
+  }> = [];
   accepts = true;
   /** Set to hold the next change until released, as a slow host would. */
-  gate: { reached: (callId: string) => void; release: Promise<void> } | null = null;
+  gate: { reached: (callId: string) => void; release: Promise<void> } | null =
+    null;
   private next = 0;
   private readonly sessions: Client[] = [];
 
@@ -192,7 +226,7 @@ class Destination {
     store.sessionOriginMap.set(sessionId, "external");
     store.resourceOwnership.bindPrincipal(
       sessionId,
-      relayOwnershipPrincipal(spec.senderId, spec.helpSessionId)
+      relayOwnershipPrincipal(spec.senderId, spec.helpSessionId),
     );
     store.sessionWorkspaceMap.set(sessionId, spec.projectId);
     let callId = "";
@@ -201,7 +235,12 @@ class Destination {
       workspaceBinding: { workspaceId: spec.projectId },
       requestManifest: vi.fn().mockResolvedValue(MANIFEST),
       dispatchAction: (actionId: string, args: unknown) =>
-        this.dispatch(spec, callId, actionId, (args ?? {}) as Record<string, unknown>),
+        this.dispatch(
+          spec,
+          callId,
+          actionId,
+          (args ?? {}) as Record<string, unknown>,
+        ),
       handleWaitUntilIdle: vi.fn(),
       handleWaitUntilIdleBatch: vi.fn(),
       handleSkillsSearch: vi.fn(() => ({ skills: [] })),
@@ -215,10 +254,12 @@ class Destination {
       readTerminalProcesses: async () => this.processes,
       readWorktreeGit: async () => this.git,
       // A closed pane's process exits once its grace is ended, as the pty host reports it.
-      waitForClosedPanelExits: async (targets: Array<{ terminalId: string }>) => {
+      waitForClosedPanelExits: async (
+        targets: Array<{ terminalId: string }>,
+      ) => {
         const ids = new Set(targets.map((target) => target.terminalId));
         this.processes = this.processes.map((record) =>
-          ids.has(record.id) ? { ...record, isExited: true } : record
+          ids.has(record.id) ? { ...record, isExited: true } : record,
         );
         return {
           processes: targets.map(({ terminalId }) => ({
@@ -235,10 +276,14 @@ class Destination {
       relay: { shellName: spec.shellName, refuseWrite: () => null },
     } as unknown as SessionServerDeps;
     const server = createSessionServer(sessionId, deps);
-    const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+    const [clientTransport, serverTransport] =
+      InMemoryTransport.createLinkedPair();
     store.relaySessions.set(sessionId, { transport: serverTransport, server });
     serverTransport.onclose = () => store.revokeSession(sessionId);
-    const client = new Client({ name: "daintree-host-call", version: "0.0.0-test" });
+    const client = new Client({
+      name: "daintree-host-call",
+      version: "0.0.0-test",
+    });
     await server.connect(serverTransport);
     await client.connect(clientTransport);
     this.sessions.push(client);
@@ -247,9 +292,16 @@ class Destination {
       callTool: async (tool, args, options) => {
         callId = options.callId;
         return (await client.callTool(
-          { name: tool, arguments: args, _meta: { [RELAY_CALL_ID_META_KEY]: options.callId } },
+          {
+            name: tool,
+            arguments: args,
+            _meta: { [RELAY_CALL_ID_META_KEY]: options.callId },
+          },
           undefined,
-          { timeout: options.timeoutMs, ...(options.signal ? { signal: options.signal } : {}) }
+          {
+            timeout: options.timeoutMs,
+            ...(options.signal ? { signal: options.signal } : {}),
+          },
         )) as never;
       },
       close: () => {
@@ -264,16 +316,26 @@ class Destination {
     spec: RelayMcpSessionSpec,
     callId: string,
     actionId: string,
-    args: Record<string, unknown>
+    args: Record<string, unknown>,
   ): Promise<DispatchEnvelope> {
-    const ok = (result: unknown): DispatchEnvelope => ({ result: { ok: true, result } }) as never;
+    const ok = (result: unknown): DispatchEnvelope =>
+      ({ result: { ok: true, result } }) as never;
     const failed = (code: string, message: string): DispatchEnvelope =>
       ({ result: { ok: false, error: { code, message } } }) as never;
     if (actionId === "terminal.list") {
       return ok({ terminals: [...this.terminals].map((id) => ({ id })) });
     }
+    if (actionId === "worktree.list") {
+      return ok(
+        buildWorktreeListPage(this.listed, WorktreeListArgsSchema.parse(args)),
+      );
+    }
     if (actionId === "terminal.getStatus") {
-      this.statusReads.push({ projectId: spec.projectId, global: spec.global === true, args });
+      this.statusReads.push({
+        projectId: spec.projectId,
+        global: spec.global === true,
+        args,
+      });
       return ok({
         terminals: (args.terminalIds as string[]).map((terminalId) =>
           this.terminals.has(terminalId)
@@ -290,7 +352,7 @@ class Destination {
                 agentId: null,
                 agentState: null,
                 error: "Terminal not found or status unavailable",
-              }
+              },
         ),
         source: "renderer",
         unavailableFields: [],
@@ -305,10 +367,15 @@ class Destination {
         callId,
       } as never);
       // As the viewless executor reads the answer: a Shell's refusal is nobody approving.
-      if (asked.decision === "rejected") return failed("USER_REJECTED", "Rejected");
-      if (asked.decision === "timeout") return failed("CONFIRMATION_TIMEOUT", "Timed out");
+      if (asked.decision === "rejected")
+        return failed("USER_REJECTED", "Rejected");
+      if (asked.decision === "timeout")
+        return failed("CONFIRMATION_TIMEOUT", "Timed out");
       if (asked.decision !== "approved") {
-        return failed("CONFIRMATION_REQUIRED", "No one could approve this here");
+        return failed(
+          "CONFIRMATION_REQUIRED",
+          "No one could approve this here",
+        );
       }
     }
     if (this.gate) {
@@ -321,14 +388,18 @@ class Destination {
     switch (actionId) {
       case "agent.launch": {
         const terminalId =
-          (args.requestedId as string | undefined) ?? `agent-${this.effects.length}`;
+          (args.requestedId as string | undefined) ??
+          `agent-${this.effects.length}`;
         this.terminals.add(terminalId);
         return ok({ launched: true, terminalId });
       }
       case "terminal.sendCommand": {
         const terminalId = args.terminalId as string;
         const token = `token-${this.effects.length}`;
-        this.submissions.set(terminalId, [...(this.submissions.get(terminalId) ?? []), token]);
+        this.submissions.set(terminalId, [
+          ...(this.submissions.get(terminalId) ?? []),
+          token,
+        ]);
         return ok({
           sent: true,
           terminalId,
@@ -358,7 +429,8 @@ class Destination {
   }
 
   async dispose(): Promise<void> {
-    for (const client of this.sessions.splice(0)) await client.close().catch(() => {});
+    for (const client of this.sessions.splice(0))
+      await client.close().catch(() => {});
     this.store.drain();
     this.store.grantCache.dispose();
   }
@@ -385,10 +457,15 @@ class ThrowawayRuns implements HostThrowawayExecutor {
     return this.runs.size;
   }
 
-  readonly ended: Array<{ owner: { senderId: string; helpSessionId?: string }; reason: string }> =
-    [];
+  readonly ended: Array<{
+    owner: { senderId: string; helpSessionId?: string };
+    reason: string;
+  }> = [];
 
-  endOwner(owner: { senderId: string; helpSessionId?: string }, reason: string): void {
+  endOwner(
+    owner: { senderId: string; helpSessionId?: string },
+    reason: string,
+  ): void {
     this.ended.push({ owner, reason });
     const prefix =
       owner.helpSessionId === undefined
@@ -396,12 +473,17 @@ class ThrowawayRuns implements HostThrowawayExecutor {
         : `${owner.senderId}\0${owner.helpSessionId}`;
     for (const [runId, held] of [...this.runs]) {
       const matches =
-        owner.helpSessionId === undefined ? held.owner.startsWith(prefix) : held.owner === prefix;
+        owner.helpSessionId === undefined
+          ? held.owner.startsWith(prefix)
+          : held.owner === prefix;
       if (matches) this.runs.delete(runId);
     }
   }
 
-  async run(owner: HostThrowawayOwner, call: HostThrowawayCall): Promise<HostThrowawayExecution> {
+  async run(
+    owner: HostThrowawayOwner,
+    call: HostThrowawayCall,
+  ): Promise<HostThrowawayExecution> {
     const key = `${owner.senderId}\0${owner.helpSessionId}`;
     if (call.tool === "throwaway.launch") {
       const runId = `run-${++this.next}`;
@@ -421,7 +503,8 @@ class ThrowawayRuns implements HostThrowawayExecutor {
       return { status: "done", result: { tool: call.tool, run } };
     }
     const held = this.runs.get(call.args.runId);
-    if (held === undefined || held.owner !== key) return { status: "failed", reason: "not-found" };
+    if (held === undefined || held.owner !== key)
+      return { status: "failed", reason: "not-found" };
     const { run, screen } = held;
     switch (call.tool) {
       case "throwaway.status":
@@ -440,10 +523,16 @@ class ThrowawayRuns implements HostThrowawayExecutor {
       case "throwaway.sendCommand":
         this.effects.push({ tool: call.tool, runId: run.runId });
         screen.push(`> ${call.args.command}`, "Weekly usage: 42%");
-        return { status: "done", result: { tool: call.tool, run, accepted: true } };
+        return {
+          status: "done",
+          result: { tool: call.tool, run, accepted: true },
+        };
       case "throwaway.sendKeys":
         this.effects.push({ tool: call.tool, runId: run.runId });
-        return { status: "done", result: { tool: call.tool, run, accepted: true } };
+        return {
+          status: "done",
+          result: { tool: call.tool, run, accepted: true },
+        };
       case "throwaway.close": {
         this.effects.push({ tool: call.tool, runId: run.runId });
         this.runs.delete(run.runId);
@@ -453,7 +542,10 @@ class ThrowawayRuns implements HostThrowawayExecutor {
           endedAt: 2_000,
           endReason: "close",
         };
-        return { status: "done", result: { tool: call.tool, run: closed, closed: true } };
+        return {
+          status: "done",
+          result: { tool: call.tool, run: closed, closed: true },
+        };
       }
     }
   }
@@ -469,7 +561,7 @@ function startShell(
     /** Loses the next MCP_CALL answer after the host has answered it. */
     loseNextAnswer: { value: boolean };
     asked: string[];
-  }
+  },
 ) {
   let ids = 0;
   const shellId = `${Math.random().toString(36).slice(2, 8)}`;
@@ -479,10 +571,19 @@ function startShell(
       return link.isOpen;
     },
     registerCallHandler: link.registerCallHandler.bind(link),
-    call: async (method: string, payload: unknown, callOptions?: { timeoutMs?: number }) => {
-      const answer = await link.call(method as never, payload as never, callOptions as never);
+    call: async (
+      method: string,
+      payload: unknown,
+      callOptions?: { timeoutMs?: number },
+    ) => {
+      const answer = await link.call(
+        method as never,
+        payload as never,
+        callOptions as never,
+      );
       const relayed =
-        method === AssistantLinkMethod.MCP_CALL || method === AssistantLinkMethod.THROWAWAY_CALL;
+        method === AssistantLinkMethod.MCP_CALL ||
+        method === AssistantLinkMethod.THROWAWAY_CALL;
       if (relayed && options.loseNextAnswer.value) {
         options.loseNextAnswer.value = false;
         throw new AppError({ code: "OUTCOME_UNKNOWN", message: "No reply" });
@@ -517,7 +618,8 @@ function startShell(
       options.asked.push(question.actionId);
       return { decision: options.decision() };
     },
-    newId: () => `00000000-0000-4000-8000-${shellId}${String(++ids).padStart(6, "0")}`,
+    newId: () =>
+      `00000000-0000-4000-8000-${shellId}${String(++ids).padStart(6, "0")}`,
   });
   client.start();
   return {
@@ -581,22 +683,33 @@ const agentReads: Array<{ projectId?: string }> = [];
 const agentReadFails = { value: false };
 
 /** Relayed calls as they arrive on the host, before its ledger or anything else sees them. */
-const arrivals = { mcpCalls: 0, mcpCancels: 0, statusCalls: 0, projectReads: 0, sessionsOpened: 0 };
+const arrivals = {
+  mcpCalls: 0,
+  mcpCancels: 0,
+  statusCalls: 0,
+  projectReads: 0,
+  sessionsOpened: 0,
+};
 
 function hostSource(link: LinkSession) {
   const session = new Proxy(link, {
     get(target, property) {
       if (property === "registerCallHandler") {
-        return (method: string, schema: unknown, handler: (payload: unknown) => unknown) =>
+        return (
+          method: string,
+          schema: unknown,
+          handler: (payload: unknown) => unknown,
+        ) =>
           target.registerCallHandler(
             method as never,
             schema as never,
             ((payload: unknown) => {
               if (method === AssistantLinkMethod.MCP_CALL) arrivals.mcpCalls++;
-              if (method === AssistantLinkMethod.MCP_CANCEL) arrivals.mcpCancels++;
+              if (method === AssistantLinkMethod.MCP_CANCEL)
+                arrivals.mcpCancels++;
               if (method === AssistantLinkMethod.STATUS) arrivals.statusCalls++;
               return handler(payload);
-            }) as never
+            }) as never,
           );
       }
       const value = Reflect.get(target, property, target) as unknown;
@@ -649,7 +762,7 @@ function call(
     helpSessionId?: string;
     runtime?: HostCallRuntime;
     signal?: AbortSignal;
-  } = {}
+  } = {},
 ) {
   return (extra.runtime ?? shell.runtime).call(
     extra.helpSessionId ?? "help-a",
@@ -661,7 +774,7 @@ function call(
       ...(extra.callId !== undefined ? { callId: extra.callId } : {}),
       ...(extra.newCallId !== undefined ? { newCallId: extra.newCallId } : {}),
     },
-    { tier: "full", ...(extra.signal ? { signal: extra.signal } : {}) }
+    { tier: "full", ...(extra.signal ? { signal: extra.signal } : {}) },
   );
 }
 
@@ -737,6 +850,132 @@ async function restartHost(): Promise<void> {
   });
 }
 
+describe("paging a large worktree list through host.call (#18463)", () => {
+  /** Long, non-ASCII and escape-heavy paths, as the issue's projects had. */
+  function syntheticWorktrees(count: number): WorktreeSummary[] {
+    return Array.from({ length: count }, (_, i) => {
+      const id = `/Users/开发者/Projects/"app"\\worktrees/${"長い名前".repeat(12)}-${String(i).padStart(4, "0")}`;
+      return {
+        id,
+        path: id,
+        branch:
+          i === count - 1
+            ? "feature/the-one-we-want"
+            : `feature/issue-${i}-修正`,
+        isActive: false,
+        isMain: i === 0,
+        issueNumber: i,
+        issueTitle: `Fix “${"ünïcödé ".repeat(4)}” for row ${i}`,
+        prNumber: i,
+        prTitle: `PR ${i}: tab\there, emoji 🌲`,
+        prUrl: `https://github.com/acme/app/pull/${i}`,
+        status: null,
+        lastCommit: `commit ${i}`,
+        setupState: "unknown",
+      };
+    });
+  }
+
+  /** The Shell's own response to the Global Assistant, built as `sessionServer` builds it. */
+  function shellResponse(value: unknown) {
+    const response = buildToolCallResult(value, {
+      structuredContent: value as Record<string, unknown>,
+    });
+    const [block] = response.content as Array<{ type: string; text: string }>;
+    return { response, textBytes: Buffer.byteLength(block!.text, "utf8") };
+  }
+
+  it("walks to a branch on the last page, every page whole and every id seen once", async () => {
+    destination.listed = syntheticWorktrees(400);
+    const unpaged = Buffer.byteLength(
+      JSON.stringify({ worktrees: destination.listed }),
+      "utf8",
+    );
+    expect(unpaged).toBeGreaterThan(MCP_RESPONSE_TEXT_MAX_BYTES * 3);
+
+    const seen: string[] = [];
+    let found: WorktreeSummary | undefined;
+    let args: Record<string, unknown> = {};
+    for (let page = 0; ; page++) {
+      expect(page).toBeLessThan(50);
+      // A worst-case caller id, escaping to six bytes a character, on every page.
+      const newCallId = "\u0001".repeat(250) + String(page).padStart(6, "0");
+      const value = await settled(call("worktree.list", args, { newCallId }));
+      expect(value.result).toMatchObject({ isError: false, text: null });
+      const listed = value.result!.structured as {
+        worktrees: WorktreeSummary[];
+        nextOffset: number | null;
+        setFingerprint: string;
+        restarted: boolean;
+      };
+      expect(listed.restarted).toBe(false);
+
+      const { response, textBytes } = shellResponse(value);
+      expect(response.isError).toBeUndefined();
+      expect(response.structuredContent).toEqual(value);
+      expect(textBytes).toBeLessThanOrEqual(MCP_RESPONSE_TEXT_MAX_BYTES);
+
+      seen.push(...listed.worktrees.map((w) => w.id));
+      found ??= listed.worktrees.find(
+        (w) => w.branch === "feature/the-one-we-want",
+      );
+      if (listed.nextOffset === null) break;
+      args = {
+        offset: listed.nextOffset,
+        setFingerprint: listed.setFingerprint,
+      };
+    }
+
+    expect(seen.length).toBeGreaterThanOrEqual(400);
+    expect(new Set(seen).size).toBe(seen.length);
+    expect(new Set(seen)).toEqual(new Set(destination.listed.map((w) => w.id)));
+    expect(found?.id).toBe(destination.listed.at(-1)!.id);
+  });
+
+  it("finds or rules out a branch in one call with the exact filter", async () => {
+    destination.listed = syntheticWorktrees(400);
+
+    const hit = await settled(
+      call("worktree.list", { branch: "feature/the-one-we-want" }),
+    );
+    expect(hit.result!.structured).toMatchObject({
+      worktrees: [{ id: destination.listed.at(-1)!.id }],
+      total: 1,
+      nextOffset: null,
+    });
+
+    const miss = await settled(
+      call("worktree.list", { branch: "feature/nowhere" }),
+    );
+    expect(miss.result!.structured).toMatchObject({
+      worktrees: [],
+      total: 0,
+      nextOffset: null,
+    });
+  });
+
+  it("says to start over when the set changes between pages", async () => {
+    destination.listed = syntheticWorktrees(400);
+    const first = await settled(call("worktree.list", {}));
+    const page = first.result!.structured as {
+      nextOffset: number;
+      setFingerprint: string;
+    };
+
+    destination.listed = destination.listed.filter((_, i) => i !== 1);
+    const next = await settled(
+      call("worktree.list", {
+        offset: page.nextOffset,
+        setFingerprint: page.setFingerprint,
+      }),
+    );
+    expect(next.result!.structured).toMatchObject({
+      restarted: true,
+      offset: 0,
+    });
+  });
+});
+
 describe("host.call when an answer is lost (#14169)", () => {
   it("runs a launch once when its answer is lost and the call is resent by its callId", async () => {
     loseNextAnswer.value = true;
@@ -747,7 +986,9 @@ describe("host.call when an answer is lost (#14169)", () => {
     expect(lost.callId).toEqual(expect.any(String));
     expect(destination.count("agent.launch")).toBe(1);
 
-    const resent = await settled(call("agent.launch", LAUNCH, { callId: lost.callId! }));
+    const resent = await settled(
+      call("agent.launch", LAUNCH, { callId: lost.callId! }),
+    );
     expect(resent).toMatchObject({ outcome: "ok", callId: lost.callId });
     expect(resent.result).toMatchObject({ isError: false });
     expect(destination.count("agent.launch")).toBe(1);
@@ -756,9 +997,13 @@ describe("host.call when an answer is lost (#14169)", () => {
   it("never starts a callId the host holds no record of, and never reads it as done or gone", async () => {
     await launchWorker();
     const forgotten = await settled(
-      call("terminal.sendCommandOwned", SEND, { callId: "never-sent" })
+      call("terminal.sendCommandOwned", SEND, { callId: "never-sent" }),
     );
-    expect(forgotten).toMatchObject({ outcome: "expired", callId: "never-sent", result: null });
+    expect(forgotten).toMatchObject({
+      outcome: "expired",
+      callId: "never-sent",
+      result: null,
+    });
     expect(destination.count("terminal.sendCommand")).toBe(0);
   });
 
@@ -769,8 +1014,8 @@ describe("host.call when an answer is lost (#14169)", () => {
       call(
         "terminal.sendCommandOwned",
         { ...SEND, command: "npm run lint" },
-        { callId: first.callId! }
-      )
+        { callId: first.callId! },
+      ),
     );
     expect(reused).toMatchObject({ outcome: "conflict", result: null });
     expect(destination.submissions.get("w-1")).toHaveLength(1);
@@ -784,7 +1029,9 @@ describe("host.call when an answer is lost (#14169)", () => {
 
     await restartHost();
 
-    const resent = await settled(call("terminal.sendCommandOwned", SEND, { callId: lost.callId! }));
+    const resent = await settled(
+      call("terminal.sendCommandOwned", SEND, { callId: lost.callId! }),
+    );
     expect(resent).toMatchObject({ outcome: "expired", result: null });
     expect(destination.submissions.get("w-1")).toHaveLength(1);
   });
@@ -822,7 +1069,7 @@ describe("host.call when an answer is lost (#14169)", () => {
 
       // A callId the caller makes up is a resend the host never starts.
       const guessed = await settled(
-        call("terminal.sendCommandOwned", SEND, { callId: "caller-made-up" })
+        call("terminal.sendCommandOwned", SEND, { callId: "caller-made-up" }),
       );
       expect(guessed).toMatchObject({ outcome: "expired", result: null });
       expect(destination.submissions.get("w-1")).toHaveLength(1);
@@ -846,24 +1093,36 @@ describe("a send under the caller's own newCallId, its whole answer lost (#14240
     await call("terminal.sendCommandOwned", SEND, { newCallId: "send-1" });
     expect(destination.submissions.get("w-1")).toHaveLength(1);
 
-    const resent = await settled(call("terminal.sendCommandOwned", SEND, { callId: "send-1" }));
+    const resent = await settled(
+      call("terminal.sendCommandOwned", SEND, { callId: "send-1" }),
+    );
     expect(resent).toMatchObject({ outcome: "ok", callId: "send-1" });
-    expect(JSON.stringify(resent.result)).toContain(destination.submissions.get("w-1")![0]);
+    expect(JSON.stringify(resent.result)).toContain(
+      destination.submissions.get("w-1")![0],
+    );
     expect(destination.submissions.get("w-1")).toHaveLength(1);
 
     // The same id sent as new again is still that send: this Shell resends it.
     const repeated = await settled(
-      call("terminal.sendCommandOwned", SEND, { newCallId: "send-1" })
+      call("terminal.sendCommandOwned", SEND, { newCallId: "send-1" }),
     );
     expect(repeated).toEqual(resent);
     expect(destination.submissions.get("w-1")).toHaveLength(1);
 
     await restartHost();
-    const forgotten = await settled(call("terminal.sendCommandOwned", SEND, { callId: "send-1" }));
-    expect(forgotten).toMatchObject({ outcome: "expired", callId: "send-1", result: null });
+    const forgotten = await settled(
+      call("terminal.sendCommandOwned", SEND, { callId: "send-1" }),
+    );
+    expect(forgotten).toMatchObject({
+      outcome: "expired",
+      callId: "send-1",
+      result: null,
+    });
     expect(destination.submissions.get("w-1")).toHaveLength(1);
 
-    const another = await settled(call("terminal.sendCommandOwned", SEND, { newCallId: "send-2" }));
+    const another = await settled(
+      call("terminal.sendCommandOwned", SEND, { newCallId: "send-2" }),
+    );
     expect(another).toMatchObject({ outcome: "ok", callId: "send-2" });
     expect(destination.submissions.get("w-1")).toHaveLength(2);
   });
@@ -877,7 +1136,11 @@ describe("consent between a read and an effect (#14169)", () => {
 
     control.delete(HOST_ID);
     const write = await settled(call("terminal.sendCommandOwned", SEND));
-    expect(write).toMatchObject({ outcome: "opted_out", callId: null, result: null });
+    expect(write).toMatchObject({
+      outcome: "opted_out",
+      callId: null,
+      result: null,
+    });
     expect(destination.count("terminal.sendCommand")).toBe(0);
   });
 
@@ -899,20 +1162,24 @@ describe("an assistant run replaced while its write is pending (#14169)", () => 
     destination.store.resourceOwnership.record(
       principal("help-a"),
       [{ kind: "worktree", id: "/wt/feature" }],
-      PROJECT
+      PROJECT,
     );
     // The person approves, but only once the run that asked has been replaced.
     const asking = shell.runtime;
     const originalAsk = asking.receiveApproval.bind(asking);
     const answers: unknown[] = [];
-    vi.spyOn(asking, "receiveApproval").mockImplementation(async (hostId, payload) => {
-      const pending = originalAsk(hostId, payload);
-      runs.set("help-a", { ...RUN_A, launchGeneration: 2 });
-      answers.push(await pending);
-      return answers.at(-1) as never;
-    });
+    vi.spyOn(asking, "receiveApproval").mockImplementation(
+      async (hostId, payload) => {
+        const pending = originalAsk(hostId, payload);
+        runs.set("help-a", { ...RUN_A, launchGeneration: 2 });
+        answers.push(await pending);
+        return answers.at(-1) as never;
+      },
+    );
 
-    const deleted = await settled(call("worktree.deleteOwned", { worktreeId: "/wt/feature" }));
+    const deleted = await settled(
+      call("worktree.deleteOwned", { worktreeId: "/wt/feature" }),
+    );
 
     expect(asked).toEqual(["worktree.delete"]);
     expect(answers).toEqual([expect.objectContaining({ decision: "refused" })]);
@@ -938,7 +1205,10 @@ describe("an assistant run replaced while its write is pending (#14169)", () => 
     await vi.waitFor(() => expect(arrivals.mcpCalls).toBe(before + 1));
     gate.resolve();
 
-    const [answered, joined] = await Promise.all([settled(first), settled(resent)]);
+    const [answered, joined] = await Promise.all([
+      settled(first),
+      settled(resent),
+    ]);
     expect(answered).toMatchObject({ outcome: "ok", callId });
     expect(joined).toMatchObject({ outcome: "ok", callId });
     expect(joined.result).toEqual(answered.result);
@@ -953,22 +1223,28 @@ describe("a call its Shell cancelled, over a real link (#17985)", () => {
     destination.store.resourceOwnership.record(
       principal("help-a"),
       [{ kind: "worktree", id: "/wt/feature" }],
-      PROJECT
+      PROJECT,
     );
     // The assistant's request is cancelled while the person is still being asked.
     const controller = new AbortController();
     const asking = shell.runtime;
     const originalAsk = asking.receiveApproval.bind(asking);
     const answers: unknown[] = [];
-    vi.spyOn(asking, "receiveApproval").mockImplementation(async (hostId, payload) => {
-      const pending = originalAsk(hostId, payload);
-      controller.abort();
-      answers.push(await pending);
-      return answers.at(-1) as never;
-    });
+    vi.spyOn(asking, "receiveApproval").mockImplementation(
+      async (hostId, payload) => {
+        const pending = originalAsk(hostId, payload);
+        controller.abort();
+        answers.push(await pending);
+        return answers.at(-1) as never;
+      },
+    );
 
     const deleted = await settled(
-      call("worktree.deleteOwned", { worktreeId: "/wt/feature" }, { signal: controller.signal })
+      call(
+        "worktree.deleteOwned",
+        { worktreeId: "/wt/feature" },
+        { signal: controller.signal },
+      ),
     );
 
     expect(arrivals.mcpCancels).toBe(1);
@@ -981,9 +1257,16 @@ describe("a call its Shell cancelled, over a real link (#17985)", () => {
 
     // The host keeps that answer for a resend, which runs nothing again.
     const resent = await settled(
-      call("worktree.deleteOwned", { worktreeId: "/wt/feature" }, { callId: deleted.callId! })
+      call(
+        "worktree.deleteOwned",
+        { worktreeId: "/wt/feature" },
+        { callId: deleted.callId! },
+      ),
     );
-    expect(resent).toMatchObject({ outcome: "ambiguous", callId: deleted.callId });
+    expect(resent).toMatchObject({
+      outcome: "ambiguous",
+      callId: deleted.callId,
+    });
     expect(asked).toEqual(["worktree.delete"]);
     expect(destination.count("worktree.delete")).toBe(0);
   });
@@ -993,12 +1276,17 @@ describe("a call its Shell cancelled, over a real link (#17985)", () => {
     controller.abort();
     const before = arrivals.mcpCalls;
 
-    const cancelled = await settled(call("agent.launch", LAUNCH, { signal: controller.signal }));
+    const cancelled = await settled(
+      call("agent.launch", LAUNCH, { signal: controller.signal }),
+    );
 
     expect(cancelled).toMatchObject({
       outcome: "ok",
       callId: null,
-      result: { isError: true, structured: { code: "CANCELLED", dispatched: false } },
+      result: {
+        isError: true,
+        structured: { code: "CANCELLED", dispatched: false },
+      },
     });
     expect(arrivals.mcpCalls).toBe(before);
     expect(destination.count("agent.launch")).toBe(0);
@@ -1013,12 +1301,18 @@ describe("cleanup that keeps what it may not remove (#14169)", () => {
     destination.store.resourceOwnership.record(
       principal("help-a"),
       [{ kind: "worktree", id: "/wt/dirty" }],
-      PROJECT
+      PROJECT,
     );
 
-    const own = await settled(call("terminal.closeOwned", { terminalId: "w-1" }));
-    const foreign = await settled(call("terminal.closeOwned", { terminalId: "user-shell" }));
-    const dirty = await settled(call("worktree.deleteOwned", { worktreeId: "/wt/dirty" }));
+    const own = await settled(
+      call("terminal.closeOwned", { terminalId: "w-1" }),
+    );
+    const foreign = await settled(
+      call("terminal.closeOwned", { terminalId: "user-shell" }),
+    );
+    const dirty = await settled(
+      call("worktree.deleteOwned", { worktreeId: "/wt/dirty" }),
+    );
 
     expect(own.result).toMatchObject({ isError: false });
     expect(foreign.result).toMatchObject({ isError: true });
@@ -1031,7 +1325,11 @@ describe("cleanup that keeps what it may not remove (#14169)", () => {
     expect(destination.count("terminal.close")).toBe(1);
     // A refused delete keeps the caller's hold, so it can retry once the work is committed.
     expect(
-      destination.store.resourceOwnership.owns(principal("help-a"), "worktree", "/wt/dirty")
+      destination.store.resourceOwnership.owns(
+        principal("help-a"),
+        "worktree",
+        "/wt/dirty",
+      ),
     ).toBe(true);
   });
 
@@ -1041,17 +1339,23 @@ describe("cleanup that keeps what it may not remove (#14169)", () => {
     destination.store.resourceOwnership.record(
       principal("help-a"),
       [{ kind: "worktree", id: "/wt/busy" }],
-      PROJECT
+      PROJECT,
     );
-    destination.processes = [{ id: "user-shell", cwd: "/wt/busy", isExited: false }];
+    destination.processes = [
+      { id: "user-shell", cwd: "/wt/busy", isExited: false },
+    ];
 
-    const busy = await settled(call("worktree.deleteOwned", { worktreeId: "/wt/busy" }));
+    const busy = await settled(
+      call("worktree.deleteOwned", { worktreeId: "/wt/busy" }),
+    );
 
     expect(busy.result).toMatchObject({ isError: true });
     // The Shell's caller gets the host's whole refusal, details included.
     expect(JSON.parse((busy.result as { text: string }).text)).toMatchObject({
       code: "DISABLED",
-      message: expect.stringContaining("'user-shell' (not recorded as created by this session)"),
+      message: expect.stringContaining(
+        "'user-shell' (not recorded as created by this session)",
+      ),
       retriable: false,
       details: {
         reason: "worktree-has-running-terminals",
@@ -1072,7 +1376,11 @@ describe("cleanup that keeps what it may not remove (#14169)", () => {
     expect(destination.terminals.has("user-shell")).toBe(true);
     expect(destination.worktrees.has("/wt/busy")).toBe(true);
     expect(
-      destination.store.resourceOwnership.owns(principal("help-a"), "worktree", "/wt/busy")
+      destination.store.resourceOwnership.owns(
+        principal("help-a"),
+        "worktree",
+        "/wt/busy",
+      ),
     ).toBe(true);
   });
 });
@@ -1084,7 +1392,7 @@ describe("retiring a worktree through host.call with no window open there (#1573
     destination.store.resourceOwnership.record(
       principal("help-a"),
       [{ kind: "worktree", id: worktreeId }],
-      PROJECT
+      PROJECT,
     );
     destination.processes = [{ id: "w-1", cwd: worktreeId, isExited: false }];
   }
@@ -1092,7 +1400,9 @@ describe("retiring a worktree through host.call with no window open there (#1573
   it("closes its worker, waits for it, and deletes after the one question at the Shell", async () => {
     await ownedWorktreeWithWorker("/wt/done");
 
-    const retired = await settled(call("worktree.retireOwned", { worktreeId: "/wt/done" }));
+    const retired = await settled(
+      call("worktree.retireOwned", { worktreeId: "/wt/done" }),
+    );
 
     expect(retired.result).toMatchObject({
       isError: false,
@@ -1113,7 +1423,9 @@ describe("retiring a worktree through host.call with no window open there (#1573
     await ownedWorktreeWithWorker("/wt/kept");
     decision = "rejected";
 
-    const kept = await settled(call("worktree.retireOwned", { worktreeId: "/wt/kept" }));
+    const kept = await settled(
+      call("worktree.retireOwned", { worktreeId: "/wt/kept" }),
+    );
 
     expect(kept.result).toMatchObject({ isError: true });
     expect(JSON.parse((kept.result as { text: string }).text)).toMatchObject({
@@ -1127,7 +1439,11 @@ describe("retiring a worktree through host.call with no window open there (#1573
     expect(destination.terminals.has("w-1")).toBe(false);
     expect(destination.worktrees.has("/wt/kept")).toBe(true);
     expect(
-      destination.store.resourceOwnership.owns(principal("help-a"), "worktree", "/wt/kept")
+      destination.store.resourceOwnership.owns(
+        principal("help-a"),
+        "worktree",
+        "/wt/kept",
+      ),
     ).toBe(true);
   });
 });
@@ -1140,19 +1456,28 @@ describe("restarting the coordinating Shell mid-workload (#14169)", () => {
     await fs.mkdir(runDir, { recursive: true });
 
     // A capped workload of two: the first unit launched and submitted, the second not yet.
-    const launched = await settled(call("agent.launch", { agentId: "claude", requestedId: "w-1" }));
+    const launched = await settled(
+      call("agent.launch", { agentId: "claude", requestedId: "w-1" }),
+    );
     const sent = await settled(
-      call("terminal.sendCommandOwned", { terminalId: "w-1", command: "npm test" })
+      call("terminal.sendCommandOwned", {
+        terminalId: "w-1",
+        command: "npm test",
+      }),
     );
     await fs.writeFile(
       path.join(runDir, "checkpoint.json"),
       JSON.stringify({
         schemaVersion: 1,
         units: [
-          { requestedId: "w-1", launchCallId: launched.callId, sendCallId: sent.callId },
+          {
+            requestedId: "w-1",
+            launchCallId: launched.callId,
+            sendCallId: sent.callId,
+          },
           { requestedId: "w-2" },
         ],
-      })
+      }),
     );
 
     // The Shell quits; a new one starts its assistant under a new help session.
@@ -1168,21 +1493,28 @@ describe("restarting the coordinating Shell mid-workload (#14169)", () => {
     });
 
     const found = await discoverRuns(projectKey);
-    expect(found).toEqual([{ runId: "run-1", state: "unfinished", settledAt: null }]);
+    expect(found).toEqual([
+      { runId: "run-1", state: "unfinished", settledAt: null },
+    ]);
     expect(path.dirname(path.dirname(path.dirname(runDir)))).toBe(
-      getRunCheckpointBucket(projectKey)
+      getRunCheckpointBucket(projectKey),
     );
-    const checkpoint = JSON.parse(await fs.readFile(path.join(runDir, "checkpoint.json"), "utf8"));
+    const checkpoint = JSON.parse(
+      await fs.readFile(path.join(runDir, "checkpoint.json"), "utf8"),
+    );
 
     // Reconcile before any effect: the recorded units are found, not re-made.
-    for (const unit of checkpoint.units as Array<{ requestedId: string; launchCallId?: string }>) {
+    for (const unit of checkpoint.units as Array<{
+      requestedId: string;
+      launchCallId?: string;
+    }>) {
       if (unit.launchCallId) {
         const resent = await settled(
           call(
             "agent.launch",
             { agentId: "claude", requestedId: unit.requestedId },
-            { callId: unit.launchCallId, helpSessionId: "help-b" }
-          )
+            { callId: unit.launchCallId, helpSessionId: "help-b" },
+          ),
         );
         // The old help session's call isn't the new one's to read back, and isn't run again.
         expect(resent).toMatchObject({
@@ -1194,8 +1526,8 @@ describe("restarting the coordinating Shell mid-workload (#14169)", () => {
           call(
             "agent.launch",
             { agentId: "claude", requestedId: unit.requestedId },
-            { helpSessionId: "help-b" }
-          )
+            { helpSessionId: "help-b" },
+          ),
         );
         expect(JSON.stringify(fresh.result)).toContain("VALIDATION_ERROR");
       } else {
@@ -1203,8 +1535,8 @@ describe("restarting the coordinating Shell mid-workload (#14169)", () => {
           call(
             "agent.launch",
             { agentId: "claude", requestedId: unit.requestedId },
-            { helpSessionId: "help-b" }
-          )
+            { helpSessionId: "help-b" },
+          ),
         );
         expect(fresh.result).toMatchObject({ isError: false });
       }
@@ -1215,13 +1547,17 @@ describe("restarting the coordinating Shell mid-workload (#14169)", () => {
       call(
         "terminal.sendCommandOwned",
         { terminalId: "w-1", command: "npm test" },
-        { helpSessionId: "help-b" }
-      )
+        { helpSessionId: "help-b" },
+      ),
     );
     expect(JSON.stringify(adopt.result)).toContain("RESOURCE_NOT_OWNED");
 
     expect(destination.count("agent.launch")).toBe(2);
-    expect([...destination.terminals].sort()).toEqual(["user-shell", "w-1", "w-2"]);
+    expect([...destination.terminals].sort()).toEqual([
+      "user-shell",
+      "w-1",
+      "w-2",
+    ]);
     expect(destination.submissions.get("w-1")).toHaveLength(1);
   });
 });
@@ -1230,7 +1566,11 @@ describe("host.call to a host's throwaway agents, with no window open there (#14
   function throwaway(
     tool: string,
     args: Record<string, unknown>,
-    extra: { callId?: string; helpSessionId?: string; runtime?: HostCallRuntime } = {}
+    extra: {
+      callId?: string;
+      helpSessionId?: string;
+      runtime?: HostCallRuntime;
+    } = {},
   ) {
     return (extra.runtime ?? shell.runtime).call(
       extra.helpSessionId ?? "help-a",
@@ -1241,31 +1581,41 @@ describe("host.call to a host's throwaway agents, with no window open there (#14
         args,
         ...(extra.callId !== undefined ? { callId: extra.callId } : {}),
       },
-      { tier: "core" }
+      { tier: "core" },
     );
   }
 
   async function ran(promise: ReturnType<typeof throwaway>) {
     const result = await settled(promise);
     expect(result).toMatchObject({ outcome: "ok", result: { isError: false } });
-    return result.result!.structured as Record<string, unknown> & { run: HostThrowawayRun };
+    return result.result!.structured as Record<string, unknown> & {
+      run: HostThrowawayRun;
+    };
   }
 
   it("launches, reads, sends to and closes a run, never touching a project or session", async () => {
-    const launched = await ran(throwaway("throwaway.launch", { agentId: "claude" }));
+    const launched = await ran(
+      throwaway("throwaway.launch", { agentId: "claude" }),
+    );
     const { runId } = launched.run;
     expect(launched.run).toMatchObject({ agentId: "claude", state: "running" });
 
-    await expect(ran(throwaway("throwaway.status", { runId }))).resolves.toMatchObject({
+    await expect(
+      ran(throwaway("throwaway.status", { runId })),
+    ).resolves.toMatchObject({
       run: { runId, state: "running" },
     });
     await ran(throwaway("throwaway.sendCommand", { runId, command: "/usage" }));
     await ran(throwaway("throwaway.sendKeys", { runId, keys: ["Escape"] }));
-    await expect(ran(throwaway("throwaway.output", { runId }))).resolves.toMatchObject({
+    await expect(
+      ran(throwaway("throwaway.output", { runId })),
+    ).resolves.toMatchObject({
       content: expect.stringContaining("Weekly usage: 42%"),
       truncated: false,
     });
-    await expect(ran(throwaway("throwaway.close", { runId }))).resolves.toMatchObject({
+    await expect(
+      ran(throwaway("throwaway.close", { runId })),
+    ).resolves.toMatchObject({
       run: { state: "closed", endReason: "close" },
       closed: true,
     });
@@ -1278,11 +1628,17 @@ describe("host.call to a host's throwaway agents, with no window open there (#14
     ]);
     expect(throwaways.live).toBe(0);
     // The project path never ran: no project read, no MCP session, no view's dispatch.
-    expect(arrivals).toMatchObject({ mcpCalls: 0, projectReads: 0, sessionsOpened: 0 });
+    expect(arrivals).toMatchObject({
+      mcpCalls: 0,
+      projectReads: 0,
+      sessionsOpened: 0,
+    });
     expect(destination.effects).toEqual([]);
 
     // Closed is gone: a fresh close finds nothing.
-    await expect(settled(throwaway("throwaway.close", { runId }))).resolves.toMatchObject({
+    await expect(
+      settled(throwaway("throwaway.close", { runId })),
+    ).resolves.toMatchObject({
       outcome: "ok",
       result: { isError: true, structured: { code: "not-found" } },
     });
@@ -1291,7 +1647,13 @@ describe("host.call to a host's throwaway agents, with no window open there (#14
   it("closes a help session's runs on the host when it ends here, leaving another's (#14447)", async () => {
     runs.set("help-b", { ...RUN_A, sessionId: "help-b", slot: 1 });
     await ran(throwaway("throwaway.launch", { agentId: "claude" }));
-    await ran(throwaway("throwaway.launch", { agentId: "claude" }, { helpSessionId: "help-b" }));
+    await ran(
+      throwaway(
+        "throwaway.launch",
+        { agentId: "claude" },
+        { helpSessionId: "help-b" },
+      ),
+    );
     expect(throwaways.live).toBe(2);
 
     shell.runtime.endHelpSession("help-a");
@@ -1311,12 +1673,18 @@ describe("host.call to a host's throwaway agents, with no window open there (#14
 
   it("launches once when the launch's answer is lost and it is resent by its callId", async () => {
     loseNextAnswer.value = true;
-    const lost = await settled(throwaway("throwaway.launch", { agentId: "claude" }));
+    const lost = await settled(
+      throwaway("throwaway.launch", { agentId: "claude" }),
+    );
     expect(lost).toMatchObject({ outcome: "ambiguous", result: null });
     expect(throwaways.count("throwaway.launch")).toBe(1);
 
     const resent = await ran(
-      throwaway("throwaway.launch", { agentId: "claude" }, { callId: lost.callId! })
+      throwaway(
+        "throwaway.launch",
+        { agentId: "claude" },
+        { callId: lost.callId! },
+      ),
     );
     expect(throwaways.count("throwaway.launch")).toBe(1);
     expect(throwaways.live).toBe(1);
@@ -1325,7 +1693,9 @@ describe("host.call to a host's throwaway agents, with no window open there (#14
 
   it("releases a launch whose answer was lost when its session ends (#14447)", async () => {
     loseNextAnswer.value = true;
-    const lost = await settled(throwaway("throwaway.launch", { agentId: "claude" }));
+    const lost = await settled(
+      throwaway("throwaway.launch", { agentId: "claude" }),
+    );
     expect(lost).toMatchObject({ outcome: "ambiguous", result: null });
     expect(throwaways.live).toBe(1);
     shell.runtime.endHelpSession("help-a");
@@ -1334,11 +1704,17 @@ describe("host.call to a host's throwaway agents, with no window open there (#14
 
   it("answers another help session's call on a run as not found", async () => {
     runs.set("help-b", { ...RUN_A, sessionId: "help-b", slot: 1 });
-    const { run } = await ran(throwaway("throwaway.launch", { agentId: "claude" }));
+    const { run } = await ran(
+      throwaway("throwaway.launch", { agentId: "claude" }),
+    );
     for (const tool of ["throwaway.output", "throwaway.close"]) {
       await expect(
-        settled(throwaway(tool, { runId: run.runId }, { helpSessionId: "help-b" }))
-      ).resolves.toMatchObject({ result: { isError: true, structured: { code: "not-found" } } });
+        settled(
+          throwaway(tool, { runId: run.runId }, { helpSessionId: "help-b" }),
+        ),
+      ).resolves.toMatchObject({
+        result: { isError: true, structured: { code: "not-found" } },
+      });
     }
     expect(throwaways.live).toBe(1);
     expect(throwaways.count("throwaway.close")).toBe(0);
@@ -1347,12 +1723,12 @@ describe("host.call to a host's throwaway agents, with no window open there (#14
   it("answers the host's own refusal as a project call's, and runs nothing", async () => {
     destination.accepts = false;
     await expect(
-      settled(throwaway("throwaway.launch", { agentId: "claude" }))
+      settled(throwaway("throwaway.launch", { agentId: "claude" })),
     ).resolves.toMatchObject({ outcome: "policy_rejected", result: null });
     destination.accepts = true;
     control.clear();
     await expect(
-      settled(throwaway("throwaway.launch", { agentId: "claude" }))
+      settled(throwaway("throwaway.launch", { agentId: "claude" })),
     ).resolves.toMatchObject({ outcome: "opted_out", callId: null });
     expect(throwaways.effects).toEqual([]);
   });
@@ -1360,7 +1736,10 @@ describe("host.call to a host's throwaway agents, with no window open there (#14
 
 describe("host.list reading a host's agents over the link (#14455)", () => {
   const list = async (projectId?: string) => {
-    const listed = await shell.runtime.list("help-a", { includeAgents: true, projectId });
+    const listed = await shell.runtime.list("help-a", {
+      includeAgents: true,
+      projectId,
+    });
     if (!listed.ok) throw new Error("refused");
     return listed.value.hosts[0]?.agents;
   };
@@ -1368,7 +1747,12 @@ describe("host.list reading a host's agents over the link (#14455)", () => {
   it("lists the host's assistants under this Shell's id for it, opening nothing there", async () => {
     const agents = await list(PROJECT);
     expect(agentReads).toEqual([{ projectId: PROJECT }]);
-    expect(agents).toMatchObject({ coverage: "ok", observedAt: 77, complete: true, omitted: 0 });
+    expect(agents).toMatchObject({
+      coverage: "ok",
+      observedAt: 77,
+      complete: true,
+      omitted: 0,
+    });
     expect(agents?.entries).toEqual([
       {
         ...HOST_AGENTS.entries[0],
@@ -1382,28 +1766,44 @@ describe("host.list reading a host's agents over the link (#14455)", () => {
   it("answers a read the host couldn't make with the last one, marked stale", async () => {
     await list();
     agentReadFails.value = true;
-    expect(await list()).toMatchObject({ coverage: "stale", observedAt: 77, complete: false });
+    expect(await list()).toMatchObject({
+      coverage: "stale",
+      observedAt: 77,
+      complete: false,
+    });
   });
 
   it("reads nothing past the host's consent, and keeps nothing it read before", async () => {
     await list();
     destination.accepts = false;
-    expect(await list()).toMatchObject({ coverage: "unreachable", entries: [] });
+    expect(await list()).toMatchObject({
+      coverage: "unreachable",
+      entries: [],
+    });
     // The host refuses before reading.
     expect(agentReads).toHaveLength(1);
     destination.accepts = true;
     agentReadFails.value = true;
-    expect(await list()).toMatchObject({ coverage: "unreachable", entries: [] });
+    expect(await list()).toMatchObject({
+      coverage: "unreachable",
+      entries: [],
+    });
   });
 
   it("asks nothing past the Shell's control switch, and keeps nothing it read before", async () => {
     await list();
     control.delete(HOST_ID);
-    expect(await list()).toMatchObject({ coverage: "unreachable", entries: [] });
+    expect(await list()).toMatchObject({
+      coverage: "unreachable",
+      entries: [],
+    });
     expect(agentReads).toHaveLength(1);
     control.add(HOST_ID);
     agentReadFails.value = true;
-    expect(await list()).toMatchObject({ coverage: "unreachable", entries: [] });
+    expect(await list()).toMatchObject({
+      coverage: "unreachable",
+      entries: [],
+    });
   });
 });
 
@@ -1415,12 +1815,16 @@ describe("host.status over a real link (#16191)", () => {
       "help-a",
       {
         targets: [
-          { hostId: HOST_ID, projectId: PROJECT, terminalIds: ["w-1", "w-unknown"] },
+          {
+            hostId: HOST_ID,
+            projectId: PROJECT,
+            terminalIds: ["w-1", "w-unknown"],
+          },
           { hostId: HOST_ID, projectId: "proj-gone", terminalIds: ["w-2"] },
         ],
         includeOutput: true,
       },
-      { tier: "core" }
+      { tier: "core" },
     );
     expect(outcome.ok).toBe(true);
     if (!outcome.ok) return;
@@ -1437,7 +1841,9 @@ describe("host.status over a real link (#16191)", () => {
         },
       },
     ]);
-    expect(outcome.value.targets.map((target) => [target.projectId, target.outcome])).toEqual([
+    expect(
+      outcome.value.targets.map((target) => [target.projectId, target.outcome]),
+    ).toEqual([
       [PROJECT, "ok"],
       ["proj-gone", "not_found"],
     ]);
@@ -1465,8 +1871,12 @@ describe("host.status over a real link (#16191)", () => {
     control.delete(HOST_ID);
     const outcome = await shell.runtime.status(
       "help-a",
-      { targets: [{ hostId: HOST_ID, projectId: PROJECT, terminalIds: ["w-1"] }] },
-      { tier: "core" }
+      {
+        targets: [
+          { hostId: HOST_ID, projectId: PROJECT, terminalIds: ["w-1"] },
+        ],
+      },
+      { tier: "core" },
     );
     expect(outcome.ok && outcome.value.targets[0]!.outcome).toBe("opted_out");
     expect(arrivals.statusCalls).toBe(0);

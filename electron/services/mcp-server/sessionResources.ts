@@ -10,7 +10,10 @@ import {
 } from "@modelcontextprotocol/sdk/types.js";
 import { getAgentAvailabilityStore } from "../AgentAvailabilityStore.js";
 import { events } from "../events.js";
-import { onWorkspaceResidencyChanged, readWorkspaceBindingState } from "../workspaceResidency.js";
+import {
+  onWorkspaceResidencyChanged,
+  readWorkspaceBindingState,
+} from "../workspaceResidency.js";
 import type { McpTier, ParsedResourceUri } from "./shared.js";
 import {
   RESOURCE_SCROLLBACK_TAIL_LINES,
@@ -30,7 +33,10 @@ import { fitJsonResource, type JsonArrayTrim } from "./resourceJsonBudget.js";
 import { safeSerializeToolResultCompact } from "../../utils/safeSerializeToolResult.js";
 import type { SessionStore } from "./sessionStore.js";
 import type { SessionContext } from "./sessionContext.js";
-import { routeBindingMcpError, sessionGoneError } from "./sessionRouteErrors.js";
+import {
+  routeBindingMcpError,
+  sessionGoneError,
+} from "./sessionRouteErrors.js";
 import type { SessionServerDeps } from "./sessionServerDepsContract.js";
 
 // Addressed by agent type, so several terminals can answer it. Says how the
@@ -44,8 +50,11 @@ export function registerResourceHandlers(
   session: SessionContext,
   deps: Pick<
     SessionServerDeps,
-    "sessionStore" | "dispatchAction" | "workspaceBinding" | "preferredWebContentsId"
-  >
+    | "sessionStore"
+    | "dispatchAction"
+    | "workspaceBinding"
+    | "preferredWebContentsId"
+  >,
 ): void {
   const { sessionId, mayNameTerminal } = session;
   const { sessionStore, dispatchAction, workspaceBinding } = deps;
@@ -72,18 +81,24 @@ export function registerResourceHandlers(
     const uri = request.params.uri;
     const parsed = parseResourceUri(uri);
     if (!parsed) {
-      throw new McpError(ErrorCode.InvalidRequest, `Unknown resource URI: ${uri}`);
+      throw new McpError(
+        ErrorCode.InvalidRequest,
+        `Unknown resource URI: ${uri}`,
+      );
     }
     if (!isResourcePermitted(tier, parsed.kind)) {
       const message = `Resource '${uri}' is not permitted for the '${tier}' tier.`;
       throw new McpError(
         ErrorCode.InvalidRequest,
         message,
-        buildMcpErrorPayload({ code: TIER_NOT_PERMITTED_CODE, message })
+        buildMcpErrorPayload({ code: TIER_NOT_PERMITTED_CODE, message }),
       );
     }
     if (parsed.kind === "scrollback" && !mayNameTerminal(tier, parsed.id)) {
-      throw new McpError(ErrorCode.InvalidRequest, `Unknown resource URI: ${uri}`);
+      throw new McpError(
+        ErrorCode.InvalidRequest,
+        `Unknown resource URI: ${uri}`,
+      );
     }
     // `agentState` deliberately has no view-residency probe (#12316). It answers
     // from the process-global `AgentAvailabilityStore` with no renderer
@@ -106,7 +121,7 @@ export function registerResourceHandlers(
             parsed,
             dispatchAction,
             workspaceBinding?.workspaceId,
-            deps.preferredWebContentsId
+            deps.preferredWebContentsId,
           ),
         ],
       };
@@ -126,17 +141,27 @@ export function registerResourceHandlers(
     const uri = request.params.uri;
     const parsed = parseResourceUri(uri);
     if (!parsed) {
-      throw new McpError(ErrorCode.InvalidRequest, `Unknown resource URI: ${uri}`);
+      throw new McpError(
+        ErrorCode.InvalidRequest,
+        `Unknown resource URI: ${uri}`,
+      );
     }
     if (!isResourcePermitted(tier, parsed.kind)) {
       const message = `Resource '${uri}' is not permitted for the '${tier}' tier.`;
       throw new McpError(
         ErrorCode.InvalidRequest,
         message,
-        buildMcpErrorPayload({ code: TIER_NOT_PERMITTED_CODE, message })
+        buildMcpErrorPayload({ code: TIER_NOT_PERMITTED_CODE, message }),
       );
     }
-    subscribeResource(sessionId, server, uri, parsed, sessionStore, workspaceBinding?.workspaceId);
+    subscribeResource(
+      sessionId,
+      server,
+      uri,
+      parsed,
+      sessionStore,
+      workspaceBinding?.workspaceId,
+    );
     return {};
   });
 
@@ -148,10 +173,16 @@ export function registerResourceHandlers(
 
 async function listConcreteResources(
   tier: McpTier,
-  deps: Pick<SessionServerDeps, "dispatchAction">
-): Promise<Array<{ uri: string; name: string; mimeType: string; description?: string }>> {
-  const resources: Array<{ uri: string; name: string; mimeType: string; description?: string }> =
-    [];
+  deps: Pick<SessionServerDeps, "dispatchAction">,
+): Promise<
+  Array<{ uri: string; name: string; mimeType: string; description?: string }>
+> {
+  const resources: Array<{
+    uri: string;
+    name: string;
+    mimeType: string;
+    description?: string;
+  }> = [];
   // First, and before anything that dispatches. A workspace-bound session whose
   // view is gone cannot reach a renderer, so this is the only entry it is
   // guaranteed to get — and it is what makes the degraded listing below honest
@@ -188,7 +219,8 @@ async function listConcreteResources(
     ? tryDispatchList("worktree.list", deps.dispatchAction, bindingListed)
     : null;
   const terminalsRead =
-    isResourcePermitted(tier, "scrollback") || isResourcePermitted(tier, "agentState")
+    isResourcePermitted(tier, "scrollback") ||
+    isResourcePermitted(tier, "agentState")
       ? tryDispatchList("terminal.list", deps.dispatchAction, bindingListed)
       : null;
   // A worktree refusal ends the request before this read is awaited, and its
@@ -204,7 +236,8 @@ async function listConcreteResources(
         uri: `daintree://worktree/${encodeURIComponent(id)}/pulse`,
         name: `Worktree pulse — ${label ?? id}`,
         mimeType: "application/json",
-        description: "Git status summary, recent commits, and pull-request signal.",
+        description:
+          "Git status summary, recent commits, and pull-request signal.",
       });
     }
   }
@@ -227,7 +260,11 @@ async function listConcreteResources(
         });
       }
       const agentId = readStringField(term, ["agentId"]);
-      if (agentId && !listedAgentIds.has(agentId) && isResourcePermitted(tier, "agentState")) {
+      if (
+        agentId &&
+        !listedAgentIds.has(agentId) &&
+        isResourcePermitted(tier, "agentState")
+      ) {
         listedAgentIds.add(agentId);
         resources.push({
           uri: `daintree://agent/${encodeURIComponent(agentId)}/state`,
@@ -241,9 +278,12 @@ async function listConcreteResources(
   return resources;
 }
 
-function listResourceTemplates(
-  tier: McpTier
-): Array<{ uriTemplate: string; name: string; mimeType: string; description?: string }> {
+function listResourceTemplates(tier: McpTier): Array<{
+  uriTemplate: string;
+  name: string;
+  mimeType: string;
+  description?: string;
+}> {
   const templates: Array<{
     uriTemplate: string;
     name: string;
@@ -255,7 +295,8 @@ function listResourceTemplates(
       uriTemplate: "daintree://worktree/{id}/pulse",
       name: "Worktree pulse",
       mimeType: "application/json",
-      description: "Git status summary, recent commits, and pull-request signal.",
+      description:
+        "Git status summary, recent commits, and pull-request signal.",
     });
   }
   if (isResourcePermitted(tier, "scrollback")) {
@@ -297,13 +338,16 @@ async function readResourceContents(
   parsed: ParsedResourceUri,
   dispatchAction: SessionServerDeps["dispatchAction"],
   boundWorkspaceId: string | undefined,
-  preferredWebContentsId: number | undefined
+  preferredWebContentsId: number | undefined,
 ): Promise<{ uri: string; mimeType: string; text: string }> {
   if (parsed.kind === "binding") {
     // Resolved fresh on every read, from the same registry routing consults, so
     // "this says available" and "a call would route" cannot drift (#7003 — never
     // a cache, and never another session's or window's state).
-    const state = readWorkspaceBindingState(boundWorkspaceId ?? null, preferredWebContentsId);
+    const state = readWorkspaceBindingState(
+      boundWorkspaceId ?? null,
+      preferredWebContentsId,
+    );
     return { uri, mimeType: "application/json", text: JSON.stringify(state) };
   }
   if (parsed.kind === "pulse") {
@@ -311,7 +355,10 @@ async function readResourceContents(
       worktreeId: parsed.id,
       rangeDays: 60,
     });
-    const text = fitJsonResource(unwrapDispatchResult(envelope), PULSE_RESOURCE_TRIMS);
+    const text = fitJsonResource(
+      unwrapDispatchResult(envelope),
+      PULSE_RESOURCE_TRIMS,
+    );
     return { uri, mimeType: "application/json", text };
   }
   if (parsed.kind === "scrollback") {
@@ -328,7 +375,9 @@ async function readResourceContents(
     // measured compact (#12450): indenting a full tail would push it back over
     // and into the head-preserving cut, which leaves JSON that will not parse.
     const text =
-      value === undefined || value === null ? "null" : safeSerializeToolResultCompact(value);
+      value === undefined || value === null
+        ? "null"
+        : safeSerializeToolResultCompact(value);
     return { uri, mimeType: "text/plain", text: truncateText(text) };
   }
   if (parsed.kind === "agentState") {
@@ -336,9 +385,12 @@ async function readResourceContents(
     // terminal of that type we heard from most recently — all of its fields
     // from that one terminal, and naming it, so a sibling's state is never
     // passed off as this one's (#12494).
-    const snapshot = getAgentAvailabilityStore().getLatestSnapshotForAgent(parsed.id);
+    const snapshot = getAgentAvailabilityStore().getLatestSnapshotForAgent(
+      parsed.id,
+    );
     const state = snapshot?.state;
-    const waitingReason = state === "waiting" ? snapshot?.waitingReason : undefined;
+    const waitingReason =
+      state === "waiting" ? snapshot?.waitingReason : undefined;
     // Exit metadata only after the agent has finished. exitCode may be null
     // (signal kill), so gate on the agent being in a terminal state rather than
     // on the value being truthy.
@@ -362,29 +414,83 @@ async function readResourceContents(
   if (parsed.kind === "issues") {
     // Explicit rather than riding the action's default: this resource is read
     // whole and then truncated, so the compact projection is the point.
-    const envelope = await dispatchAction("forge.listIssues", { view: "summary" });
-    const text = fitJsonResource(unwrapDispatchResult(envelope), ISSUES_RESOURCE_TRIMS);
+    const envelope = await dispatchAction("forge.listIssues", {
+      view: "summary",
+    });
+    const text = fitJsonResource(
+      unwrapDispatchResult(envelope),
+      ISSUES_RESOURCE_TRIMS,
+    );
     return { uri, mimeType: "application/json", text };
   }
   throw new McpError(ErrorCode.InvalidRequest, `Unknown resource URI: ${uri}`);
 }
 
+function listedItems(value: unknown): unknown[] {
+  if (Array.isArray(value)) return value;
+  if (value && typeof value === "object") {
+    for (const key of ["items", "results", "list", "terminals", "worktrees"]) {
+      const inner = (value as Record<string, unknown>)[key];
+      if (Array.isArray(inner)) return inner;
+    }
+  }
+  return [];
+}
+
+/** Where a paged listing says to continue, or null when it is complete. */
+function continuationOf(
+  value: unknown,
+): { offset: number; setFingerprint: string } | null {
+  if (!value || typeof value !== "object") return null;
+  const { nextOffset, setFingerprint } = value as Record<string, unknown>;
+  if (typeof nextOffset !== "number" || typeof setFingerprint !== "string")
+    return null;
+  return { offset: nextOffset, setFingerprint };
+}
+
+/** Pages one listing can take, far past any real project, so a bad continuation can't spin. */
+const MAX_LISTING_PAGES = 1_000;
+
+/**
+ * Every item of a listing, following its continuation when it pages
+ * (`worktree.list`, #18463). A set that changes mid-walk restarts it, once;
+ * one that keeps changing is an enumeration failure rather than a listing that
+ * quietly missed rows.
+ */
+async function readAllPages(
+  actionId: string,
+  dispatchAction: SessionServerDeps["dispatchAction"],
+): Promise<unknown[]> {
+  let value = unwrapDispatchResult(await dispatchAction(actionId, {}));
+  let items = listedItems(value);
+  let restarts = 0;
+  for (let pages = 1; ; pages++) {
+    const next = continuationOf(value);
+    if (!next) return items;
+    if (pages >= MAX_LISTING_PAGES)
+      throw new Error(`${actionId} did not finish paging`);
+    value = unwrapDispatchResult(await dispatchAction(actionId, next));
+    const page = listedItems(value);
+    if ((value as { restarted?: unknown } | null)?.restarted === true) {
+      if (++restarts > 1)
+        throw new Error(`${actionId} kept changing while it was listed`);
+      items = page;
+      continue;
+    }
+    if (page.length === 0 && continuationOf(value)) {
+      throw new Error(`${actionId} returned an empty page with more to come`);
+    }
+    items = items.concat(page);
+  }
+}
+
 async function tryDispatchList(
   actionId: string,
   dispatchAction: SessionServerDeps["dispatchAction"],
-  bindingResourceListed: boolean
+  bindingResourceListed: boolean,
 ): Promise<unknown[]> {
   try {
-    const envelope = await dispatchAction(actionId, {});
-    const value = unwrapDispatchResult(envelope);
-    if (Array.isArray(value)) return value;
-    if (value && typeof value === "object") {
-      for (const key of ["items", "results", "list", "terminals", "worktrees"]) {
-        const inner = (value as Record<string, unknown>)[key];
-        if (Array.isArray(inner)) return inner;
-      }
-    }
-    return [];
+    return await readAllPages(actionId, dispatchAction);
   } catch (err) {
     // An unreachable route is not an empty workspace (#12082). Swallowing it
     // here would answer `resources/list` with an authoritative-looking "you
@@ -404,7 +510,8 @@ async function tryDispatchList(
     // can never re-resolve, so there is no later state in which the listing
     // fills back in, and degrading it would promise a recovery that cannot
     // happen. That one still refuses.
-    if (bindingResourceListed && err instanceof WorkspaceBindingError) return [];
+    if (bindingResourceListed && err instanceof WorkspaceBindingError)
+      return [];
     const routed = routeBindingMcpError(err);
     if (routed) throw routed;
     console.error(`[MCP] Failed to enumerate resources via ${actionId}:`, err);
@@ -420,7 +527,10 @@ async function tryDispatchList(
  * instead of racing the store twelve separate times.
  */
 function isResourcePermitted(tier: McpTier, kind: string): boolean {
-  return isTierPermitted(tier, (RESOURCE_BACKING_ACTIONS as Record<string, string>)[kind]);
+  return isTierPermitted(
+    tier,
+    (RESOURCE_BACKING_ACTIONS as Record<string, string>)[kind],
+  );
 }
 
 function subscribeResource(
@@ -429,12 +539,16 @@ function subscribeResource(
   uri: string,
   parsed: ParsedResourceUri,
   sessionStore: SessionStore,
-  boundWorkspaceId: string | undefined
+  boundWorkspaceId: string | undefined,
 ): void {
-  if (parsed.kind !== "pulse" && parsed.kind !== "agentState" && parsed.kind !== "binding") {
+  if (
+    parsed.kind !== "pulse" &&
+    parsed.kind !== "agentState" &&
+    parsed.kind !== "binding"
+  ) {
     throw new McpError(
       ErrorCode.InvalidRequest,
-      `Subscriptions are not supported for resource '${uri}'.`
+      `Subscriptions are not supported for resource '${uri}'.`,
     );
   }
   let bucket = sessionStore.resourceSubscriptions.get(sessionId);
@@ -483,7 +597,11 @@ function subscribeResource(
         if (payload.agentId === parsed.id) fire();
       }),
       events.on("agent:exited", (payload) => {
-        if (payload.exitKind === "subcommand" && payload.agentType === parsed.id) fire();
+        if (
+          payload.exitKind === "subcommand" &&
+          payload.agentType === parsed.id
+        )
+          fire();
       }),
     ];
     unsub = () => {
@@ -497,7 +615,11 @@ function subscribeResource(
   bucket.set(uri, unsub);
 }
 
-function unsubscribeResource(sessionId: string, uri: string, sessionStore: SessionStore): void {
+function unsubscribeResource(
+  sessionId: string,
+  uri: string,
+  sessionStore: SessionStore,
+): void {
   const bucket = sessionStore.resourceSubscriptions.get(sessionId);
   if (!bucket) return;
   const unsub = bucket.get(uri);
@@ -513,7 +635,10 @@ function unsubscribeResource(sessionId: string, uri: string, sessionStore: Sessi
   }
 }
 
-export function cleanupResourceSubscriptions(sessionId: string, sessionStore: SessionStore): void {
+export function cleanupResourceSubscriptions(
+  sessionId: string,
+  sessionStore: SessionStore,
+): void {
   const bucket = sessionStore.resourceSubscriptions.get(sessionId);
   if (!bucket) return;
   for (const unsub of bucket.values()) {

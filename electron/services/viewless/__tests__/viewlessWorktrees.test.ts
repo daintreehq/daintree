@@ -3,7 +3,13 @@ import { CHANNELS } from "../../../ipc/channels.js";
 import { DEV_PREVIEW_METHOD_CHANNELS } from "../../../ipc/handlers/devPreview.preload.js";
 import { WORKTREE_BRANCH_KEPT_MARKER } from "../../../../shared/utils/worktreeSummary.js";
 import { executeViewlessAction } from "../ViewlessActionExecutor.js";
-import { makeDeps, makeHosts, makeWorktree, PROJECT, request } from "./viewlessTestDeps.js";
+import {
+  makeDeps,
+  makeHosts,
+  makeWorktree,
+  PROJECT,
+  request,
+} from "./viewlessTestDeps.js";
 
 const FEATURE = makeWorktree({
   id: "/repo-wt/feature",
@@ -28,10 +34,13 @@ describe("worktree.list with no frontend", () => {
           terminals: [],
           activeWorktreeId: FEATURE.id,
         },
-      }
+      },
     );
 
-    const result = await executeViewlessAction(request("worktree.list", undefined), deps);
+    const result = await executeViewlessAction(
+      request("worktree.list", undefined),
+      deps,
+    );
 
     expect(hosts.prewarmProject).toHaveBeenCalledWith(PROJECT.path);
     expect(result).toMatchObject({
@@ -39,7 +48,12 @@ describe("worktree.list with no frontend", () => {
       result: {
         worktrees: [
           { id: "/repo", isMain: true, isActive: false, setupState: "unknown" },
-          { id: "/repo-wt/feature", branch: "feature", isActive: true, setupState: "ready" },
+          {
+            id: "/repo-wt/feature",
+            branch: "feature",
+            isActive: true,
+            setupState: "ready",
+          },
         ],
       },
     });
@@ -48,36 +62,122 @@ describe("worktree.list with no frontend", () => {
   it("answers with no worktrees when there is no workspace service", async () => {
     const { deps } = makeDeps();
 
-    const result = await executeViewlessAction(request("worktree.list", undefined), deps);
+    const result = await executeViewlessAction(
+      request("worktree.list", undefined),
+      deps,
+    );
 
-    expect(result).toEqual({ ok: true, result: { worktrees: [] } });
+    expect(result).toMatchObject({
+      ok: true,
+      result: {
+        worktrees: [],
+        total: 0,
+        hasMore: false,
+        nextOffset: null,
+        restarted: false,
+      },
+    });
+  });
+
+  it("pages and filters the host's worktrees as a view does (#18463)", async () => {
+    const worktrees = [FEATURE, makeWorktree()];
+    const { deps } = makeDeps(
+      { getWorkspaceHosts: () => makeHosts(false) },
+      { worktrees },
+    );
+
+    const first = await executeViewlessAction(
+      request("worktree.list", { limit: 1 }),
+      deps,
+    );
+    expect(first).toMatchObject({
+      ok: true,
+      // Main first whatever order the host listed them in, so offsets match a view's.
+      result: { worktrees: [{ id: "/repo" }], total: 2, nextOffset: 1 },
+    });
+    const { setFingerprint } = (first as { result: { setFingerprint: string } })
+      .result;
+    const second = await executeViewlessAction(
+      request("worktree.list", { limit: 1, offset: 1, setFingerprint }),
+      deps,
+    );
+    expect(second).toMatchObject({
+      ok: true,
+      result: {
+        worktrees: [{ id: "/repo-wt/feature" }],
+        nextOffset: null,
+        restarted: false,
+      },
+    });
+
+    const filtered = await executeViewlessAction(
+      request("worktree.list", { branch: "feature" }),
+      deps,
+    );
+    expect(filtered).toMatchObject({
+      ok: true,
+      result: { worktrees: [{ id: "/repo-wt/feature" }], total: 1 },
+    });
+  });
+
+  it("refuses a continuation without its fingerprint", async () => {
+    const { deps } = makeDeps({ getWorkspaceHosts: () => makeHosts(false) });
+
+    const result = await executeViewlessAction(
+      request("worktree.list", { offset: 3 }),
+      deps,
+    );
+
+    expect(result).toMatchObject({
+      ok: false,
+      error: { code: "VALIDATION_ERROR" },
+    });
   });
 });
 
 describe("worktree.waitUntilReady with no frontend", () => {
   it("reads the host's setup status for a worktree named by path", async () => {
-    const { deps } = makeDeps({ getWorkspaceHosts: () => makeHosts() }, { worktrees: [FEATURE] });
+    const { deps } = makeDeps(
+      { getWorkspaceHosts: () => makeHosts() },
+      { worktrees: [FEATURE] },
+    );
 
     const result = await executeViewlessAction(
-      request("worktree.waitUntilReady", { worktreePath: FEATURE.path, timeoutMs: 0 }),
-      deps
+      request("worktree.waitUntilReady", {
+        worktreePath: FEATURE.path,
+        timeoutMs: 0,
+      }),
+      deps,
     );
 
     expect(result).toMatchObject({
       ok: true,
-      result: { worktreeId: FEATURE.path, setupState: "ready", timedOut: false },
+      result: {
+        worktreeId: FEATURE.path,
+        setupState: "ready",
+        timedOut: false,
+      },
     });
   });
 
   it("fails for a worktree the host does not have", async () => {
-    const { deps } = makeDeps({ getWorkspaceHosts: () => makeHosts() }, { worktrees: [] });
-
-    const result = await executeViewlessAction(
-      request("worktree.waitUntilReady", { worktreeId: "/repo-wt/gone", timeoutMs: 0 }),
-      deps
+    const { deps } = makeDeps(
+      { getWorkspaceHosts: () => makeHosts() },
+      { worktrees: [] },
     );
 
-    expect(result).toMatchObject({ ok: false, error: { code: "EXECUTION_ERROR" } });
+    const result = await executeViewlessAction(
+      request("worktree.waitUntilReady", {
+        worktreeId: "/repo-wt/gone",
+        timeoutMs: 0,
+      }),
+      deps,
+    );
+
+    expect(result).toMatchObject({
+      ok: false,
+      error: { code: "EXECUTION_ERROR" },
+    });
   });
 });
 
@@ -87,12 +187,15 @@ describe("worktree.delete with no frontend", () => {
 
     const result = await executeViewlessAction(
       request("worktree.delete", { worktreeId: FEATURE.id }),
-      deps
+      deps,
     );
 
     expect(result).toMatchObject({
       ok: false,
-      error: { code: "CONFIRMATION_REQUIRED", details: { confirmationChannel: "unavailable" } },
+      error: {
+        code: "CONFIRMATION_REQUIRED",
+        details: { confirmationChannel: "unavailable" },
+      },
     });
     expect(invoke).not.toHaveBeenCalled();
   });
@@ -101,8 +204,12 @@ describe("worktree.delete with no frontend", () => {
     const { deps, invoke } = makeDeps({ getWorkspaceHosts: () => makeHosts() });
 
     const result = await executeViewlessAction(
-      request("worktree.delete", { worktreeId: FEATURE.id }, { confirmed: true }),
-      deps
+      request(
+        "worktree.delete",
+        { worktreeId: FEATURE.id },
+        { confirmed: true },
+      ),
+      deps,
     );
 
     expect(result).toEqual({ ok: true, result: undefined });
@@ -121,15 +228,22 @@ describe("worktree.delete with no frontend", () => {
 
     const result = await executeViewlessAction(
       {
-        ...request("worktree.delete", { worktreeId: FEATURE.id, force: true }, { confirmed: true }),
+        ...request(
+          "worktree.delete",
+          { worktreeId: FEATURE.id, force: true },
+          { confirmed: true },
+        ),
         authorization: "native-grant" as const,
       },
-      deps
+      deps,
     );
 
     expect(result).toMatchObject({
       ok: false,
-      error: { code: "CONFIRMATION_REQUIRED", details: { confirmationChannel: "unavailable" } },
+      error: {
+        code: "CONFIRMATION_REQUIRED",
+        details: { confirmationChannel: "unavailable" },
+      },
     });
     expect(invoke).not.toHaveBeenCalled();
   });
@@ -139,10 +253,14 @@ describe("worktree.delete with no frontend", () => {
 
     const result = await executeViewlessAction(
       {
-        ...request("worktree.delete", { worktreeId: FEATURE.id, force: true }, { confirmed: true }),
+        ...request(
+          "worktree.delete",
+          { worktreeId: FEATURE.id, force: true },
+          { confirmed: true },
+        ),
         authorization: "skip-preference" as const,
       },
-      deps
+      deps,
     );
 
     expect(result).toEqual({ ok: true, result: undefined });
@@ -157,11 +275,18 @@ describe("worktree.delete with no frontend", () => {
     const { deps, invoke } = makeDeps({ getWorkspaceHosts: () => hosts });
 
     const result = await executeViewlessAction(
-      request("worktree.delete", { worktreeId: "/other/repo-wt" }, { confirmed: true }),
-      deps
+      request(
+        "worktree.delete",
+        { worktreeId: "/other/repo-wt" },
+        { confirmed: true },
+      ),
+      deps,
     );
 
-    expect(result).toMatchObject({ ok: false, error: { code: "VALIDATION_ERROR" } });
+    expect(result).toMatchObject({
+      ok: false,
+      error: { code: "VALIDATION_ERROR" },
+    });
     expect(invoke).not.toHaveBeenCalled();
   });
 
@@ -172,12 +297,15 @@ describe("worktree.delete with no frontend", () => {
       request(
         "worktree.delete",
         { worktreeId: FEATURE.id, closeTerminals: true },
-        { confirmed: true }
+        { confirmed: true },
       ),
-      deps
+      deps,
     );
 
-    expect(result).toMatchObject({ ok: false, error: { code: "VALIDATION_ERROR" } });
+    expect(result).toMatchObject({
+      ok: false,
+      error: { code: "VALIDATION_ERROR" },
+    });
     expect(invoke).not.toHaveBeenCalled();
   });
 
@@ -185,16 +313,25 @@ describe("worktree.delete with no frontend", () => {
     const { deps, invoke } = makeDeps({ getWorkspaceHosts: () => makeHosts() });
     invoke.mockImplementation(async (_projectId, channel) => {
       if (channel === CHANNELS.WORKTREE_DELETE) {
-        throw new Error(`Worktree removed. Branch 'feature' ${WORKTREE_BRANCH_KEPT_MARKER}.`);
+        throw new Error(
+          `Worktree removed. Branch 'feature' ${WORKTREE_BRANCH_KEPT_MARKER}.`,
+        );
       }
       return undefined;
     });
 
     const result = await executeViewlessAction(
-      request("worktree.delete", { worktreeId: FEATURE.id }, { confirmed: true }),
-      deps
+      request(
+        "worktree.delete",
+        { worktreeId: FEATURE.id },
+        { confirmed: true },
+      ),
+      deps,
     );
 
-    expect(result).toMatchObject({ ok: false, error: { code: "PARTIAL_SUCCESS" } });
+    expect(result).toMatchObject({
+      ok: false,
+      error: { code: "PARTIAL_SUCCESS" },
+    });
   });
 });

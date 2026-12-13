@@ -3,7 +3,10 @@ import { CHANNELS } from "../../ipc/channels.js";
 import { DEV_PREVIEW_METHOD_CHANNELS } from "../../ipc/handlers/devPreview.preload.js";
 import type { ActionDispatchResult } from "../../../shared/types/actions.js";
 import type { Project } from "../../../shared/types/project.js";
-import type { WorktreeListResult, WorktreeState } from "../../../shared/types/worktree.js";
+import type {
+  WorktreeListResult,
+  WorktreeState,
+} from "../../../shared/types/worktree.js";
 import { formatErrorMessage } from "../../../shared/utils/errorMessage.js";
 import { PartialSuccessError } from "../../../shared/utils/partialSuccess.js";
 import { pluralize } from "../../../shared/utils/pluralize.js";
@@ -36,6 +39,10 @@ import type {
 } from "./ViewlessActionExecutor.js";
 import { WorktreeWaitForPullRequestArgsSchema } from "./viewlessArgsSchemas.js";
 import {
+  buildWorktreeListPage,
+  WorktreeListArgsSchema,
+} from "../../../shared/utils/worktreeListPage.js";
+import {
   viewlessFailure as failure,
   viewlessSuccess as success,
   viewlessValidationFailure as validationFailure,
@@ -45,7 +52,12 @@ const WorktreeWaitArgsSchema = z
   .object({
     worktreeId: z.string().min(1).optional(),
     worktreePath: z.string().min(1).optional(),
-    timeoutMs: z.number().int().min(0).max(MAX_WAIT_UNTIL_READY_TIMEOUT_MS).optional(),
+    timeoutMs: z
+      .number()
+      .int()
+      .min(0)
+      .max(MAX_WAIT_UNTIL_READY_TIMEOUT_MS)
+      .optional(),
   })
   .optional();
 
@@ -64,7 +76,7 @@ const WorktreeDeleteArgsSchema = z.object({
  */
 export async function ensureWorkspaceHost(
   project: Project,
-  deps: ViewlessDeps
+  deps: ViewlessDeps,
 ): Promise<ViewlessWorkspaceHosts | null> {
   const hosts = deps.getWorkspaceHosts();
   if (!hosts) return null;
@@ -78,16 +90,20 @@ export async function ensureWorkspaceHost(
 /** The workspace host's whole worktree listing for the project, or null with no host. */
 export async function readProjectWorktreeListing(
   project: Project,
-  deps: ViewlessDeps
+  deps: ViewlessDeps,
 ): Promise<WorktreeListResult | null> {
   if (!(await ensureWorkspaceHost(project, deps))) return null;
-  return deps.invoke<WorktreeListResult>(project.id, CHANNELS.WORKTREE_GET_ALL_WITH_STATUS, []);
+  return deps.invoke<WorktreeListResult>(
+    project.id,
+    CHANNELS.WORKTREE_GET_ALL_WITH_STATUS,
+    [],
+  );
 }
 
 /** The project's worktrees as the workspace host reports them, or null with no host. */
 export async function readProjectWorktrees(
   project: Project,
-  deps: ViewlessDeps
+  deps: ViewlessDeps,
 ): Promise<WorktreeState[] | null> {
   const listed = await readProjectWorktreeListing(project, deps);
   return listed === null ? null : (listed?.worktrees ?? []);
@@ -98,46 +114,65 @@ export async function readProjectWorktrees(
  * selected. With no view attached, that is the last selection a view made.
  */
 async function savedActiveWorktreeId(project: Project, deps: ViewlessDeps) {
-  return (await deps.getProjectState(project.id).catch(() => null))?.activeWorktreeId;
+  return (await deps.getProjectState(project.id).catch(() => null))
+    ?.activeWorktreeId;
 }
 
 export async function runWorktreeList(
-  _request: ViewlessActionRequest,
+  request: ViewlessActionRequest,
   project: Project,
-  deps: ViewlessDeps
+  deps: ViewlessDeps,
 ): Promise<ActionDispatchResult> {
+  const parsed = WorktreeListArgsSchema.safeParse(request.args);
+  if (!parsed.success) return validationFailure(request.actionId, parsed.error);
   const [worktrees, activeWorktreeId] = await Promise.all([
     readProjectWorktrees(project, deps).catch((err: unknown) => {
-      console.warn("[Viewless] Could not list worktrees:", formatErrorMessage(err, "unknown"));
+      console.warn(
+        "[Viewless] Could not list worktrees:",
+        formatErrorMessage(err, "unknown"),
+      );
       return null;
     }),
     savedActiveWorktreeId(project, deps),
   ]);
   // Never fails, as the view's listing never does: no host is no worktrees.
-  return success({
-    worktrees: (worktrees ?? []).map((worktree) => toWorktreeSummary(worktree, activeWorktreeId)),
-  });
+  return success(
+    buildWorktreeListPage(
+      (worktrees ?? []).map((worktree) =>
+        toWorktreeSummary(worktree, activeWorktreeId),
+      ),
+      parsed.data,
+    ),
+  );
 }
 
 export async function runWorktreeWaitUntilReady(
   request: ViewlessActionRequest,
   project: Project,
-  deps: ViewlessDeps
+  deps: ViewlessDeps,
 ): Promise<ActionDispatchResult> {
   const parsed = WorktreeWaitArgsSchema.safeParse(request.args);
   if (!parsed.success) return validationFailure(request.actionId, parsed.error);
-  const { worktreeId: requestedId, worktreePath, timeoutMs } = parsed.data ?? {};
+  const {
+    worktreeId: requestedId,
+    worktreePath,
+    timeoutMs,
+  } = parsed.data ?? {};
 
   const fallbackId =
-    request.context?.projectId === undefined || request.context.projectId === project.id
+    request.context?.projectId === undefined ||
+    request.context.projectId === project.id
       ? request.context?.activeWorktreeId
       : undefined;
   const target =
-    requestedId ?? worktreePath ?? fallbackId ?? (await savedActiveWorktreeId(project, deps));
+    requestedId ??
+    worktreePath ??
+    fallbackId ??
+    (await savedActiveWorktreeId(project, deps));
   if (target === undefined) {
     return failure(
       "EXECUTION_ERROR",
-      "No active worktree — supply `worktreeId` or `worktreePath`."
+      "No active worktree — supply `worktreeId` or `worktreePath`.",
     );
   }
 
@@ -148,14 +183,19 @@ export async function runWorktreeWaitUntilReady(
       async (id) => {
         const worktrees = await readProjectWorktrees(project, deps);
         // A path names the worktree rooted there, as an id does.
-        const match = worktrees?.find((worktree) => worktree.id === id || worktree.path === id);
+        const match = worktrees?.find(
+          (worktree) => worktree.id === id || worktree.path === id,
+        );
         return match ? match.setupStatus : null;
       },
-      { now: () => Date.now(), sleep: (ms) => deps.sleep(ms) }
+      { now: () => Date.now(), sleep: (ms) => deps.sleep(ms) },
     );
     return success(result);
   } catch (err) {
-    return failure("EXECUTION_ERROR", formatErrorMessage(err, "Failed to read worktree setup"));
+    return failure(
+      "EXECUTION_ERROR",
+      formatErrorMessage(err, "Failed to read worktree setup"),
+    );
   }
 }
 
@@ -179,11 +219,15 @@ type CheckedWorktreeDelete =
 async function checkWorktreeDelete(
   request: ViewlessActionRequest,
   project: Project,
-  deps: ViewlessDeps
+  deps: ViewlessDeps,
 ): Promise<CheckedWorktreeDelete> {
-  const refuse = (result: ActionDispatchResult): CheckedWorktreeDelete => ({ ok: false, result });
+  const refuse = (result: ActionDispatchResult): CheckedWorktreeDelete => ({
+    ok: false,
+    result,
+  });
   const parsed = WorktreeDeleteArgsSchema.safeParse(request.args);
-  if (!parsed.success) return refuse(validationFailure(request.actionId, parsed.error));
+  if (!parsed.success)
+    return refuse(validationFailure(request.actionId, parsed.error));
   const { worktreeId, force, deleteBranch, closeTerminals } = parsed.data;
   // A force delete can discard tracked work, which a view guards with a typed
   // name on top of the ordinary approval. Only the assistant's skip preference
@@ -194,8 +238,8 @@ async function checkWorktreeDelete(
       failure(
         "CONFIRMATION_REQUIRED",
         `${request.actionId} with force can discard uncommitted work, which needs a typed confirmation, but no Daintree frontend is attached to this project to take it. The worktree was not deleted.`,
-        { confirmationChannel: "unavailable" }
-      )
+        { confirmationChannel: "unavailable" },
+      ),
     );
   }
   // A view closes the worktree's panels from its own store, and restores them
@@ -204,32 +248,44 @@ async function checkWorktreeDelete(
     return refuse(
       failure(
         "VALIDATION_ERROR",
-        `${request.actionId} cannot close a worktree's terminals when no frontend is attached to this project. Close them first, then delete without closeTerminals.`
-      )
+        `${request.actionId} cannot close a worktree's terminals when no frontend is attached to this project. Close them first, then delete without closeTerminals.`,
+      ),
     );
   }
   try {
     const hosts = await ensureWorkspaceHost(project, deps);
-    if (!hosts) return refuse(failure("EXECUTION_ERROR", "Workspace service is not available"));
-    const owned = await hosts.isWorktreeOwnedByProject(worktreeId, project.path, project.id);
+    if (!hosts)
+      return refuse(
+        failure("EXECUTION_ERROR", "Workspace service is not available"),
+      );
+    const owned = await hosts.isWorktreeOwnedByProject(
+      worktreeId,
+      project.path,
+      project.id,
+    );
     if (owned !== true) {
       return refuse(
         failure(
           "VALIDATION_ERROR",
-          `'${worktreeId}' could not be confirmed as a worktree of this project, so ${request.actionId} will not delete it.`
-        )
+          `'${worktreeId}' could not be confirmed as a worktree of this project, so ${request.actionId} will not delete it.`,
+        ),
       );
     }
     return { ok: true, worktreeId, force, deleteBranch, hosts };
   } catch (err) {
-    return refuse(failure("EXECUTION_ERROR", formatErrorMessage(err, "Worktree delete failed")));
+    return refuse(
+      failure(
+        "EXECUTION_ERROR",
+        formatErrorMessage(err, "Worktree delete failed"),
+      ),
+    );
   }
 }
 
 /** Why a delete was refused before anyone was asked, and what clears it. */
 function refusalMessage(
   block: WorktreeSubmoduleDeleteBlock,
-  submodules: WorktreeSubmoduleRiskState
+  submodules: WorktreeSubmoduleRiskState,
 ): string {
   if (block === "unverified") {
     return "Delete refused: this worktree's submodules couldn't be fully checked, and deleting it could destroy nested commits nothing has listed. Call again once the check can complete. Nothing was deleted.";
@@ -254,7 +310,7 @@ function refusalMessage(
 export async function previewWorktreeDelete(
   request: ViewlessActionRequest,
   project: Project,
-  deps: ViewlessDeps
+  deps: ViewlessDeps,
 ): Promise<ViewlessApprovalPreview> {
   const checked = await checkWorktreeDelete(request, project, deps);
   if (!checked.ok) return checked;
@@ -263,7 +319,9 @@ export async function previewWorktreeDelete(
   // project's, and in parallel with the host's own reads: this confirmation is
   // put to the person complete, so they cost at most the notes deadline.
   const [read, worktrees, notes] = await Promise.all([
-    hosts.getDeletePreview(project.path, project.id, worktreeId).catch(() => null),
+    hosts
+      .getDeletePreview(project.path, project.id, worktreeId)
+      .catch(() => null),
     readProjectWorktrees(project, deps).catch(() => null),
     deps.collectWorktreeDeleteNotes(project.id, worktreeId).catch(() => []),
   ]);
@@ -279,7 +337,10 @@ export async function previewWorktreeDelete(
     changes === null || changes === "unreadable"
       ? null
       : {
-          ...summarizeWorktreeChanges(changes.changes ?? [], changes.omittedUntrackedCount),
+          ...summarizeWorktreeChanges(
+            changes.changes ?? [],
+            changes.omittedUntrackedCount,
+          ),
           changes: changes.changes ?? [],
           rootPath: changes.rootPath,
           ...(changes.omittedUntrackedCount
@@ -300,7 +361,10 @@ export async function previewWorktreeDelete(
         : { state: "verified", preview };
   const refusal = worktreeDeleteRefusedBy(outcome);
   if (refusal !== null) {
-    return { ok: false, result: failure("EXECUTION_ERROR", refusalMessage(refusal, submodules)) };
+    return {
+      ok: false,
+      result: failure("EXECUTION_ERROR", refusalMessage(refusal, submodules)),
+    };
   }
   const lines =
     changes === null
@@ -323,16 +387,18 @@ export async function previewWorktreeDelete(
 export async function runWorktreeDelete(
   request: ViewlessActionRequest,
   project: Project,
-  deps: ViewlessDeps
+  deps: ViewlessDeps,
 ): Promise<ActionDispatchResult> {
   const checked = await checkWorktreeDelete(request, project, deps);
   if (!checked.ok) return checked.result;
   const { worktreeId, force, deleteBranch } = checked;
 
   try {
-    await deps.invoke<void>(project.id, DEV_PREVIEW_METHOD_CHANNELS.stopByWorktree, [
-      { worktreeId },
-    ]);
+    await deps.invoke<void>(
+      project.id,
+      DEV_PREVIEW_METHOD_CHANNELS.stopByWorktree,
+      [{ worktreeId }],
+    );
     await deps.invoke<void>(project.id, CHANNELS.WORKTREE_DELETE, [
       { worktreeId, force, deleteBranch },
     ]);
@@ -369,12 +435,15 @@ const WAIT_FOR_PR_POLL_INTERVAL_MS = 1_000;
 export async function runWorktreeWaitForPullRequest(
   request: ViewlessActionRequest,
   project: Project,
-  deps: ViewlessDeps
+  deps: ViewlessDeps,
 ): Promise<ActionDispatchResult> {
   const parsed = WorktreeWaitForPullRequestArgsSchema.safeParse(request.args);
   if (!parsed.success) return validationFailure(request.actionId, parsed.error);
   const { worktreeIds, timeoutMs } = parsed.data;
-  const budgetMs = Math.min(timeoutMs ?? MAX_WAIT_FOR_PR_TIMEOUT_MS, MAX_WAIT_FOR_PR_TIMEOUT_MS);
+  const budgetMs = Math.min(
+    timeoutMs ?? MAX_WAIT_FOR_PR_TIMEOUT_MS,
+    MAX_WAIT_FOR_PR_TIMEOUT_MS,
+  );
   const deadline = Date.now() + budgetMs;
   // Ids the host listed at any point in the wait: one deleted mid-wait is no
   // unknown id, it just has no PR to report.
@@ -383,7 +452,9 @@ export async function runWorktreeWaitForPullRequest(
   try {
     for (;;) {
       const listed = await readProjectWorktreeListing(project, deps);
-      const byId = new Map((listed?.worktrees ?? []).map((worktree) => [worktree.id, worktree]));
+      const byId = new Map(
+        (listed?.worktrees ?? []).map((worktree) => [worktree.id, worktree]),
+      );
       const rows = worktreeIds.map((worktreeId) => {
         const worktree = byId.get(worktreeId);
         if (worktree) seen.add(worktreeId);
@@ -407,6 +478,9 @@ export async function runWorktreeWaitForPullRequest(
       await deps.sleep(Math.min(WAIT_FOR_PR_POLL_INTERVAL_MS, remaining));
     }
   } catch (err) {
-    return failure("EXECUTION_ERROR", formatErrorMessage(err, "Failed to read worktrees"));
+    return failure(
+      "EXECUTION_ERROR",
+      formatErrorMessage(err, "Failed to read worktrees"),
+    );
   }
 }
