@@ -25,6 +25,14 @@ export const MCP_SERVER_KEY = "daintree";
  */
 export const MCP_WORKSPACE_ID_HEADER = "Daintree-Workspace-Id";
 
+/**
+ * Opt-in header asking for tool names a client that rejects dots can accept
+ * (#18461), with {@link MCP_TOOL_NAME_STYLE_UNDERSCORE} as its one value. Sent
+ * by Daintree's own Antigravity lanes; every other client keeps the dotted ids.
+ */
+export const MCP_TOOL_NAME_STYLE_HEADER = "Daintree-Tool-Name-Style";
+export const MCP_TOOL_NAME_STYLE_UNDERSCORE = "underscore";
+
 export type McpClientConfigId = "claude-code" | "codex" | "streamable-http";
 
 export type McpClientConfigLanguage = "json" | "toml" | "text";

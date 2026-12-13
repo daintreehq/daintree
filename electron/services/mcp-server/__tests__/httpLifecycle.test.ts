@@ -4749,7 +4749,12 @@ describe("HttpLifecycle — an assistant's binding at the handshake (#16765)", (
   }
 
   const transports = {
-    sse: async (lc: HttpLifecycle, auth: string, res: ReturnType<typeof streamRes>) =>
+    sse: async (
+      lc: HttpLifecycle,
+      auth: string,
+      res: ReturnType<typeof streamRes>,
+      extra: Record<string, string> = {}
+    ) =>
       (
         lc as unknown as {
           handleRequest: (req: http.IncomingMessage, res: http.ServerResponse) => Promise<void>;
@@ -4758,11 +4763,16 @@ describe("HttpLifecycle — an assistant's binding at the handshake (#16765)", (
         {
           method: "GET",
           url: "/sse",
-          headers: { host: "127.0.0.1:45454", authorization: auth },
+          headers: { host: "127.0.0.1:45454", authorization: auth, ...extra },
         } as unknown as http.IncomingMessage,
         res as unknown as http.ServerResponse
       ),
-    mcp: async (lc: HttpLifecycle, auth: string, res: ReturnType<typeof streamRes>) =>
+    mcp: async (
+      lc: HttpLifecycle,
+      auth: string,
+      res: ReturnType<typeof streamRes>,
+      extra: Record<string, string> = {}
+    ) =>
       (
         lc as unknown as {
           handleStreamableHttpRequest: (
@@ -4772,7 +4782,10 @@ describe("HttpLifecycle — an assistant's binding at the handshake (#16765)", (
           ) => Promise<void>;
         }
       ).handleStreamableHttpRequest(
-        { method: "POST", headers: { authorization: auth } } as unknown as http.IncomingMessage,
+        {
+          method: "POST",
+          headers: { authorization: auth, ...extra },
+        } as unknown as http.IncomingMessage,
         res as unknown as http.ServerResponse,
         new URL("http://127.0.0.1:45454/mcp")
       ),
@@ -4799,6 +4812,27 @@ describe("HttpLifecycle — an assistant's binding at the handshake (#16765)", (
   };
 
   describe.each(["sse", "mcp"] as const)("over /%s", (transport) => {
+    it.each<[string, Record<string, string>, string | undefined]>([
+      ["asks for underscore names", { "daintree-tool-name-style": "underscore" }, "underscore"],
+      ["asks in another case", { "daintree-tool-name-style": " Underscore " }, "underscore"],
+      ["asks for a style it doesn't know", { "daintree-tool-name-style": "dotted" }, undefined],
+      ["asks for nothing", {}, undefined],
+    ])(
+      "keeps the tool names a handshake that %s settled (#18461)",
+      async (_label, extra, style) => {
+        const deps = fakeDeps();
+        const { lc, built } = assistantLifecycle(deps, { pin: 42, helpId: "help-1" });
+
+        await transports[transport](lc, AUTH, streamRes(), extra);
+
+        expect(built).toHaveBeenCalledTimes(1);
+        expect(built.mock.calls[0]?.[6]).toBe(style);
+        expect((built.mock.results[0]?.value as { toolNameStyle?: unknown }).toolNameStyle).toBe(
+          style
+        );
+      }
+    );
+
     it.each<[string, Binding]>([
       ["no view and no help session", {}],
       ["a view but no help session", { pin: 42 }],

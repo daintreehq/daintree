@@ -36,7 +36,10 @@ import {
   toNonRendererOwnedTools,
 } from "../../../shared/config/helpAssistantTierAllowlists.js";
 import { MCP_EXTERNAL_TIER_TOOLS } from "../../../shared/config/mcpExternalTierAllowlist.js";
-import { MCP_WORKSPACE_ID_HEADER as MCP_WORKSPACE_ID_HEADER_CANONICAL } from "../../../shared/config/mcpClientConfigs.js";
+import {
+  MCP_TOOL_NAME_STYLE_HEADER as MCP_TOOL_NAME_STYLE_HEADER_CANONICAL,
+  MCP_WORKSPACE_ID_HEADER as MCP_WORKSPACE_ID_HEADER_CANONICAL,
+} from "../../../shared/config/mcpClientConfigs.js";
 import { MCP_RESPONSE_TEXT_MAX_BYTES } from "../../../shared/config/mcpLimits.js";
 import { safeSerializeToolResult } from "../../utils/safeSerializeToolResult.js";
 import { buildToolCallTextResult } from "./toolCallResult.js";
@@ -481,6 +484,9 @@ export const MCP_WORKSPACE_ID_HEADER = MCP_WORKSPACE_ID_HEADER_CANONICAL.toLower
 
 /** Query-param spelling of {@link MCP_WORKSPACE_ID_HEADER}, for clients that cannot set headers. */
 export const MCP_WORKSPACE_ID_QUERY_PARAM = "workspaceId";
+
+/** Lookup key for the tool-name-style header (#18461), lower-cased as Node delivers it. */
+export const MCP_TOOL_NAME_STYLE_HEADER = MCP_TOOL_NAME_STYLE_HEADER_CANONICAL.toLowerCase();
 
 /**
  * `capabilities.experimental` key carrying the workspace a session resolved to,

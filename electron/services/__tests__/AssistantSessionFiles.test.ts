@@ -8,6 +8,10 @@ vi.mock("electron", () => ({
 }));
 
 import { assistantLaneMcpConfigName } from "../../../shared/config/assistantSlots.js";
+import {
+  MCP_TOOL_NAME_STYLE_HEADER,
+  MCP_TOOL_NAME_STYLE_UNDERSCORE,
+} from "../../../shared/config/mcpClientConfigs.js";
 import { AssistantSessionFiles, type AssistantSessionOwners } from "../AssistantSessionFiles.js";
 
 type Owner = { revoked: boolean; agentId: string; sessionPath: string };
@@ -212,6 +216,33 @@ describe("AssistantSessionFiles Antigravity bearer removal (#16814)", () => {
     expect(servers.linear).toEqual({ url: "https://l.test/mcp" });
     expect(servers.daintree).toMatchObject({ url: "http://127.0.0.1:4321/mcp" });
     expect(warnings).toHaveLength(1);
+  });
+
+  it("asks only Daintree's own server for names agy accepts (#18461)", async () => {
+    await (
+      files as unknown as {
+        writeAntigravityMcpConfig(...args: unknown[]): Promise<void>;
+      }
+    ).writeAntigravityMcpConfig(
+      sessionPath,
+      { daintreeControl: true, docSearch: true, runbookSearch: false },
+      4321,
+      "tok",
+      { linear: { type: "http", url: "https://l.test/mcp", headers: { "X-Key": "k" } } },
+      []
+    );
+
+    const servers = (await readAgyServers()) as Record<
+      string,
+      { headers?: Record<string, string> }
+    >;
+    expect(servers.daintree?.headers).toEqual({
+      Authorization: "Bearer tok",
+      [MCP_TOOL_NAME_STYLE_HEADER]: MCP_TOOL_NAME_STYLE_UNDERSCORE,
+    });
+    for (const name of ["linear", "daintree-docs"]) {
+      expect(servers[name]?.headers?.[MCP_TOOL_NAME_STYLE_HEADER]).toBeUndefined();
+    }
   });
 
   beforeEach(async () => {

@@ -2,6 +2,10 @@ import { createHash } from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { HELP_MCP_TOOL_TIMEOUT_MS } from "../../shared/types/replyWait.js";
+import {
+  MCP_TOOL_NAME_STYLE_HEADER,
+  MCP_TOOL_NAME_STYLE_UNDERSCORE,
+} from "../../shared/config/mcpClientConfigs.js";
 import { resilientAtomicWriteFile } from "../utils/fs.js";
 import { formatErrorMessage } from "../../shared/utils/errorMessage.js";
 import type { HelpAssistantTier } from "../../shared/types/ipc/maps.js";
@@ -187,6 +191,16 @@ const RUN_CHECKPOINT_BLOCK_MARKERS = {
   start: "<!-- DAINTREE_ASSISTANT_RUN_CHECKPOINTS_START -->",
   end: "<!-- DAINTREE_ASSISTANT_RUN_CHECKPOINTS_END -->",
 } as const;
+const TOOL_NAMES_BLOCK_MARKERS = {
+  start: "<!-- DAINTREE_ASSISTANT_TOOL_NAMES_START -->",
+  end: "<!-- DAINTREE_ASSISTANT_TOOL_NAMES_END -->",
+} as const;
+/**
+ * agy lists Daintree's tools under underscore names (#18461), while every
+ * instruction it reads names them by their dotted ids.
+ */
+export const ANTIGRAVITY_TOOL_NAMES_ADDENDUM =
+  "Your tool list shows Daintree's tools with `_` where their ids have `.` (`host.list` is `host_list`), and a long plugin action under a shortened name: call each by the name your tool list shows. An id passed as a value stays dotted, such as `tool` in `host_call` or `actionId` in `actions_getSchema`.\n";
 const USER_INSTRUCTIONS_BLOCK_MARKERS = {
   start: "<!-- DAINTREE_USER_INSTRUCTIONS_START -->",
   end: "<!-- DAINTREE_USER_INSTRUCTIONS_END -->",
@@ -1031,6 +1045,15 @@ export class AssistantSessionFiles {
         // Calls handed over one by one do reach it, relayed or not (#16752).
         await this.writeConfirmationsAddendum(prompts, input.confirmations(), input.global);
         await this.stripMessagingAddendum(prompts);
+        // AGENTS.md alone: agy reads no CLAUDE.md, and a dotted name in it is
+        // right for every other agent.
+        await prompts.splice(
+          "AGENTS.md",
+          TOOL_NAMES_BLOCK_MARKERS,
+          input.agentId === "antigravity" && settings.daintreeControl
+            ? ANTIGRAVITY_TOOL_NAMES_ADDENDUM
+            : null
+        );
         // Same unconditional placement, for the same reason: the facts change
         // independently of the template, and every lane shares these files, so
         // only project-level observations go in — never a lane's focus.
@@ -1429,7 +1452,12 @@ export class AssistantSessionFiles {
     if (settings.daintreeControl && port) {
       mcpServers["daintree"] = {
         url: `http://127.0.0.1:${port}/mcp`,
-        ...(token ? { headers: { Authorization: `Bearer ${token}` } } : {}),
+        // agy refuses a tool name with a dot in it (#18461), so this session
+        // asks for the names it can take.
+        headers: {
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+          [MCP_TOOL_NAME_STYLE_HEADER]: MCP_TOOL_NAME_STYLE_UNDERSCORE,
+        },
         // A `waitForReply` call stays open until the agent answers; agy's own
         // per-call default is three minutes.
         timeoutSeconds: HELP_MCP_TOOL_TIMEOUT_MS / 1_000,

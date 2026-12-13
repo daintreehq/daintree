@@ -71,6 +71,7 @@ import {
 } from "../../../shared/config/mcpConfirmWindow.js";
 import { createLogger } from "../../utils/logger.js";
 import { isPluginAssistantReachAction } from "../plugin/pluginAssistantReach.js";
+import type { McpToolNameStyle } from "./toolNameAliases.js";
 
 const pinnedViewLogger = createLogger("main:McpPinnedView");
 
@@ -344,6 +345,8 @@ export interface SessionHandshakeCapture {
   readonly paneBinding?: PaneWorkspaceBinding;
   readonly ownPane?: import("./terminalNotify.js").OwnPane | null;
   readonly relay?: McpRelayCaller;
+  /** Names a client that refuses dotted ones asked for at handshake (#18461). */
+  readonly toolNameStyle?: McpToolNameStyle;
 }
 
 /**
@@ -621,7 +624,7 @@ export function createSessionServerDeps(
   host: SessionServerDepsHost,
   capture: SessionHandshakeCapture
 ): import("./sessionServer.js").SessionServerDeps {
-  const { sessionId, role, workspaceBinding, paneBinding, ownPane, relay } = capture;
+  const { sessionId, role, workspaceBinding, paneBinding, ownPane, relay, toolNameStyle } = capture;
   const pinnedDispatch = deps.dispatchActionForWebContents;
   const pinnedManifest = deps.requestManifestForWebContents;
   const workspaceDispatch = deps.dispatchActionForWorkspace;
@@ -1269,6 +1272,7 @@ export function createSessionServerDeps(
     // (#11789) — a client must be able to verify where its calls will land
     // before it issues the first mutation.
     ...(workspaceBinding ? { workspaceBinding } : {}),
+    ...(toolNameStyle !== undefined ? { toolNameStyle } : {}),
     ...(preferredWebContentsId !== undefined ? { preferredWebContentsId } : {}),
     requestManifest,
     dispatchAction,
