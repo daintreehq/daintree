@@ -121,6 +121,7 @@ import { packPluginArchive } from "../PluginArchive.js";
 // reproducing a real 120s trickle in a unit test isn't practical.
 import * as PluginArchive from "../PluginArchive.js";
 import { pluginInstallJobs } from "../plugin/PluginInstallJobRegistry.js";
+import { getPluginAgentRegistrySnapshot } from "../../../shared/config/pluginAgentRegistry.js";
 import { resilientRename } from "../../utils/fs.js";
 import { PluginBlocklistService } from "../plugin/PluginBlocklistService.js";
 import { broadcastToRenderer } from "../../ipc/utils.js";
@@ -280,56 +281,67 @@ describe.skipIf(process.platform === "win32")("installPlugin — bundled launche
     }
   }
 
-  async function installArchive(manifest: ManifestShape, files: Record<string, string>) {
-    const src = await makeSourceDir(manifest, files);
-    return { src, install: () => packAndInstall(src, manifest) };
-  }
-
-  async function packAndInstall(src: string, manifest: ManifestShape) {
+  async function packAndInstall(
+    src: string,
+    manifest: ManifestShape,
+    whileInstalled?: () => Promise<void>
+  ) {
     const out = path.join(tmpDir, `${manifest.name}-${manifest.version}.dntr`);
     await packPluginArchive(src, out);
     const service = new PluginService(pluginsRoot, "0.0.0");
     try {
-      return await service.installPlugin(out);
+      const result = await service.installPlugin(out);
+      await whileInstalled?.();
+      return result;
     } finally {
       service.dispose();
     }
   }
 
-  it("keeps a declared agent launcher executable through a .dntr install", async () => {
+  it("registers a bundled agent launcher that discovery can execute", async () => {
     const manifest = launcherManifest("acme.bundled-agent", {
       agents: [{ ...agent, command: "./bin/example-agent" }],
     });
-    const { src, install } = await installArchive(manifest, {
-      "bin/example-agent": "#!/bin/sh\necho hi\n",
-    });
+    const src = await makeSourceDir(manifest, { "bin/example-agent": "#!/bin/sh\necho hi\n" });
     await fs.chmod(path.join(src, "bin/example-agent"), 0o755);
-
-    expect((await install()).status).toBe("installed");
-
     const installed = path.join(pluginsRoot, "acme.bundled-agent", "bin", "example-agent");
-    expect(await isExecutable(installed)).toBe(true);
+    let registered: string | undefined;
+
+    const result = await packAndInstall(src, manifest, async () => {
+      registered = Object.values(getPluginAgentRegistrySnapshot()).find(
+        (config) => config.name === agent.name
+      )?.command;
+    });
+
+    expect(result.status).toBe("installed");
+    expect([installed, await fs.realpath(installed)]).toContain(registered);
+    expect(await isExecutable(registered!)).toBe(true);
   });
 
   it("makes a declared launcher executable even when the archive recorded no execute bit", async () => {
     const manifest = launcherManifest("acme.windows-packed", {
-      agents: [{ ...agent, command: "./bin/agent.mjs" }],
+      agents: [
+        { ...agent, command: "./bin/agent.mjs" },
+        { ...agent, id: "literal", name: "Literal", command: "./bin/agent-${variant}" },
+      ],
       mcpServers: [{ id: "srv", name: "Server", command: "./bin/server" }],
     });
-    const { src, install } = await installArchive(manifest, {
+    const src = await makeSourceDir(manifest, {
       "bin/agent.mjs": "#!/usr/bin/env node\n",
+      "bin/agent-${variant}": "#!/bin/sh\n",
       "bin/server": "#!/bin/sh\n",
       "bin/helper": "#!/bin/sh\n",
       "dist/index.js": "module.exports = {};",
     });
-    for (const rel of ["bin/agent.mjs", "bin/server", "bin/helper"]) {
+    for (const rel of ["bin/agent.mjs", "bin/agent-${variant}", "bin/server", "bin/helper"]) {
       await fs.chmod(path.join(src, rel), 0o644);
     }
 
-    expect((await install()).status).toBe("installed");
+    expect((await packAndInstall(src, manifest)).status).toBe("installed");
 
     const root = path.join(pluginsRoot, "acme.windows-packed");
     expect(await isExecutable(path.join(root, "bin", "agent.mjs"))).toBe(true);
+    expect(await isExecutable(path.join(root, "bin", "agent-${variant}"))).toBe(true);
     expect(await isExecutable(path.join(root, "bin", "server"))).toBe(true);
     expect(await isExecutable(path.join(root, "bin", "helper"))).toBe(false);
     expect(await isExecutable(path.join(root, "dist", "index.js"))).toBe(false);
@@ -343,9 +355,9 @@ describe.skipIf(process.platform === "win32")("installPlugin — bundled launche
         { ...agent, id: "absent", name: "Absent", command: "./bin/absent" },
       ],
     });
-    const { install } = await installArchive(manifest, { "bin/other": "x" });
+    const src = await makeSourceDir(manifest, { "bin/other": "x" });
 
-    expect((await install()).status).toBe("installed");
+    expect((await packAndInstall(src, manifest)).status).toBe("installed");
     expect(
       await isExecutable(path.join(pluginsRoot, "acme.path-agent", "bin", "other"))
     ).toBe(false);

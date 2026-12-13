@@ -9,13 +9,16 @@ interface LauncherManifest {
   };
 }
 
+/** Matches the token the agent validator and the MCP supervisor substitute. */
+const SETTINGS_TOKEN = /\$\{settings:[^}]*\}/;
+
 /**
  * The plugin-relative file a `./` command names, or null when the command is
- * a PATH name, carries a `${settings:*}` placeholder resolved only at spawn,
- * or isn't a plain POSIX path inside the plugin.
+ * a PATH name, carries a `${settings:*}` token resolved only at spawn, or
+ * isn't a plain POSIX path inside the plugin.
  */
 function launcherPath(command: string): string | null {
-  if (!command.startsWith("./") || command.includes("${")) return null;
+  if (!command.startsWith("./") || SETTINGS_TOKEN.test(command)) return null;
   if (command.includes("\\") || command.includes("\0")) return null;
   const segments = command.slice(2).split("/");
   if (segments.some((segment) => segment === "" || segment === "." || segment === "..")) {
@@ -50,8 +53,10 @@ export async function grantDeclaredLauncherExecute(
     let real: string;
     try {
       real = await fs.realpath(path.join(dir, relative));
-    } catch {
-      continue;
+    } catch (err) {
+      const code = (err as NodeJS.ErrnoException).code;
+      if (code === "ENOENT" || code === "ENOTDIR") continue;
+      throw err;
     }
     if (done.has(real) || isOutsidePluginDir(path.relative(realDir, real))) continue;
     const stat = await fs.stat(real);
