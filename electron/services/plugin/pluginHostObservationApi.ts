@@ -690,15 +690,16 @@ export function buildObservationHostApi(
             continue;
           }
           const terminal = row as (typeof read.terminals)[number];
-          if (classifyRun(terminal, (id) => availability.isHelpTerminal(id)) !== null) continue;
+          const owned = typeof terminal.projectId === "string" && terminal.projectId.length > 0;
+          if (owned && terminal.projectId !== boundProjectId) continue;
           // `classifyRun` keeps a run that died at launch, for the fleet to show
           // it failed; this list is of what is running.
           if (terminal.isExited === true || terminal.agentState === "exited") continue;
-          if (typeof terminal.projectId !== "string" || terminal.projectId.length === 0) {
+          if (classifyRun(terminal, (id) => availability.isHelpTerminal(id)) !== null) continue;
+          if (!owned) {
             if (terminal.unplaced !== true) dropped = true;
             continue;
           }
-          if (terminal.projectId !== boundProjectId) continue;
           const run = buildPluginProjectAgentRun({
             terminalId: terminal.id,
             worktreeId: terminal.worktreeId,

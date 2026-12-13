@@ -1821,7 +1821,7 @@ const snapshot = await host.agents.snapshot?.();
 // { coverage: "complete" | "partial" | "unavailable",
 //   agents: [{ terminalId, worktreeId?, agentId?, observedState?, launchedByThisPlugin }] }
 if (snapshot?.coverage === "complete" && snapshot.agents.length === 0) {
-  // Nothing was running in the project when the host read it.
+  // No agent was running in the project when the host read it, Trash aside.
 }
 ```
 
