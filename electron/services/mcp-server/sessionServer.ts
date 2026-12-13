@@ -1852,7 +1852,7 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
       return { envelope: { result: { ok: true, result } }, raised: true };
     };
 
-    /** The ids noted for `terminal.waitForExit`: none, save that narrow case. */
+    /** The ids `terminal.waitForExit` takes for this run: none, save the narrow cases. */
     const settleGlobalCloseLedger = (
       envelope: DispatchEnvelope,
       dispatchedGeneration: number | undefined
@@ -1865,15 +1865,19 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
       if (dispatchedGeneration !== generation) return none;
       if (!closedIdsInclude(envelope.result.result, terminalId)) return none;
       const record = ownedRecordFor("terminal", terminalId);
-      if (record === undefined) return none;
       if (
+        record === undefined ||
         !isCreationOf(
           sessionStore.workerCreations.get(terminalId, generation),
           ownershipOwner,
           record
         )
-      )
-        return none;
+      ) {
+        // This caller's own earlier close of this very run, restored since,
+        // left a receipt the wait still takes; one for another run doesn't count.
+        const held = sessionStore.resourceOwnership.closedRecord(ownershipOwner, terminalId);
+        return held?.launchGeneration === generation ? new Set([terminalId]) : none;
+      }
       sessionStore.resourceOwnership.release(ownershipOwner, "terminal", terminalId, record);
       return noteClosedTerminals(
         { sessionId, sessionStore, ownershipOwner },

@@ -430,6 +430,28 @@ describe("the global Assistant closing an agent it didn't launch (#16750)", () =
     });
   });
 
+  it.each([
+    ["this very run, restored since, as waitable", 4, true],
+    ["an earlier run under the id as not waitable", 3, false],
+  ])("reports a receipt it already held for %s (#18471)", async (_what, generation, waitable) => {
+    const h = harness({ exits: exitsOf() });
+    // What its own close of the id left before the run was handed back.
+    h.store.resourceOwnership.noteClosed(h.owner, [
+      { terminalId: WORKER, launchGeneration: generation },
+    ]);
+    const server = await serve(h.deps);
+
+    const result = await callTool(server, relayed("terminal.closeOwned", { terminalId: WORKER }));
+
+    expect(JSON.parse((result.content as Array<{ text: string }>)[0]!.text)).toMatchObject({
+      processes: [{ terminalId: WORKER, waitable }],
+    });
+    // A global close writes nothing over it.
+    expect(h.store.resourceOwnership.closedRecord(h.owner, WORKER)?.launchGeneration).toBe(
+      generation
+    );
+  });
+
   it("leaves a record it can't tie to the run it closed", async () => {
     const h = harness();
     h.askClose.mockImplementationOnce(async () => {
