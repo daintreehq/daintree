@@ -130,7 +130,8 @@ describe("readProjectStatuses of a read that never ran (#18468)", () => {
     const unsent = projectRelayResult(
       buildToolError({
         code: DISPATCH_NOT_SENT_CODE,
-        message: "Action dispatch timed out: terminal.getStatus — its deadline passed before it was sent",
+        message:
+          "Action dispatch timed out: terminal.getStatus — its deadline passed before it was sent",
         retriable: true,
       })
     );

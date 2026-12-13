@@ -3614,9 +3614,17 @@ describe("rendererBridge — holding a confirm-gated dispatch open (#14989)", ()
       ).rejects.toThrow(/timed out/);
       // Typed as never sent (#18468), so a reader can tell the clock refused it.
       await expect(
-        bridge.dispatchActionForWebContents(818, "worktree.delete", {}, false, undefined, "external", {
-          holdUntil: Date.now(),
-        })
+        bridge.dispatchActionForWebContents(
+          818,
+          "worktree.delete",
+          {},
+          false,
+          undefined,
+          "external",
+          {
+            holdUntil: Date.now(),
+          }
+        )
       ).rejects.toMatchObject({ name: "DispatchNotSentError", code: DISPATCH_NOT_SENT_CODE });
       expect(wc.send).not.toHaveBeenCalledWith(
         CHANNELS.MCP_SERVER_DISPATCH_ACTION_REQUEST,
