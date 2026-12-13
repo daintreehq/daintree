@@ -106,14 +106,27 @@ function fingerprintOf(branch: string | null, rows: readonly WorktreeSummary[]):
 const bytesOf = (value: unknown): number => utf8ByteLength(JSON.stringify(value));
 
 /**
- * A row too large for a page of its own, with its free text dropped until it
- * fits. Null when even its identity does not fit.
+ * A worktree whose id, path and branch alone outgrow a page. Permanent for that
+ * worktree, so callers report it as one rather than as a read worth retrying.
+ */
+export class WorktreeListRowTooLargeError extends Error {
+  constructor(offset: number) {
+    super(`The worktree at offset ${offset} is too large to list.`);
+    this.name = "WorktreeListRowTooLargeError";
+  }
+}
+
+/**
+ * A row too large for a page of its own, with its free text dropped, longest
+ * first, until it fits. Null when even its identity does not fit.
  */
 function shrinkRow(row: WorktreeSummary, budget: number): WorktreeListRow | null {
   const omittedFields: DroppableField[] = [];
   let shrunk: WorktreeListRow = { ...row };
-  for (const field of DROPPABLE_FIELDS) {
-    if (shrunk[field] === null) continue;
+  const longestFirst = DROPPABLE_FIELDS.filter((field) => row[field] !== null).sort(
+    (a, b) => bytesOf(row[b]) - bytesOf(row[a])
+  );
+  for (const field of longestFirst) {
     omittedFields.push(field);
     shrunk = { ...shrunk, [field]: null, omittedFields: [...omittedFields] };
     if (bytesOf(shrunk) <= budget) return shrunk;
@@ -178,7 +191,7 @@ export function buildWorktreeListPage(
     if (worktrees.length > 0) break;
     const shrunk = shrinkRow(row, maxBytes - envelopeBytes);
     if (!shrunk) {
-      throw new Error(`The worktree at offset ${index} is too large to list.`);
+      throw new WorktreeListRowTooLargeError(index);
     }
     worktrees.push(shrunk);
     used += bytesOf(shrunk);

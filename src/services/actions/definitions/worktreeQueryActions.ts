@@ -7,7 +7,12 @@ import {
   WorktreeSetupStateSchema,
   WorktreeListResultSchema,
 } from "./schemas";
-import { buildWorktreeListPage, WorktreeListArgsSchema } from "@shared/utils/worktreeListPage";
+import {
+  buildWorktreeListPage,
+  WorktreeListArgsSchema,
+  WorktreeListRowTooLargeError,
+} from "@shared/utils/worktreeListPage";
+import { UnactionableTargetError } from "../unactionableTarget";
 import { paginate } from "@shared/utils/boundedOutput";
 import { GIT_PAGE_LIMIT_DEFAULT, GIT_PAGE_LIMIT_MAX } from "@shared/config/gitReadLimits";
 import { withWorktreeLocation, requireWorktreePath, requireWorktreeId } from "./locationArgs";
@@ -70,10 +75,17 @@ export function registerWorktreeQueryActions(
     resultSchema: WorktreeListResultSchema,
     run: async (args) => {
       const activeWorktreeId = callbacks.getActiveWorktreeId();
-      return buildWorktreeListPage(
-        callbacks.getWorktrees().map((w) => toWorktreeSummary(w, activeWorktreeId)),
-        args
-      );
+      try {
+        return buildWorktreeListPage(
+          callbacks.getWorktrees().map((w) => toWorktreeSummary(w, activeWorktreeId)),
+          args
+        );
+      } catch (err) {
+        if (err instanceof WorktreeListRowTooLargeError) {
+          throw new UnactionableTargetError(err.message);
+        }
+        throw err;
+      }
     },
   }));
 

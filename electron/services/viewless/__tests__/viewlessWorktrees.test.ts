@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { CHANNELS } from "../../../ipc/channels.js";
 import { DEV_PREVIEW_METHOD_CHANNELS } from "../../../ipc/handlers/devPreview.preload.js";
 import { WORKTREE_BRANCH_KEPT_MARKER } from "../../../../shared/utils/worktreeSummary.js";
@@ -94,6 +94,32 @@ describe("worktree.list with no frontend", () => {
       ok: true,
       result: { worktrees: [{ id: "/repo-wt/feature" }], total: 1 },
     });
+  });
+
+  it("fails a filtered or continued read the host could not answer, rather than claim none", async () => {
+    const { deps } = makeDeps({
+      getWorkspaceHosts: () => makeHosts(false),
+      invoke: () => Promise.reject(new Error("workspace host down")),
+    });
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+
+    try {
+      const filtered = await executeViewlessAction(
+        request("worktree.list", { branch: "feature" }),
+        deps
+      );
+      expect(filtered).toMatchObject({ ok: false, error: { code: "EXECUTION_ERROR" } });
+      const continued = await executeViewlessAction(
+        request("worktree.list", { offset: 2, setFingerprint: "f" }),
+        deps
+      );
+      expect(continued).toMatchObject({ ok: false, error: { code: "EXECUTION_ERROR" } });
+      // A plain listing keeps answering, as it always has.
+      const plain = await executeViewlessAction(request("worktree.list", undefined), deps);
+      expect(plain).toMatchObject({ ok: true, result: { worktrees: [], total: 0 } });
+    } finally {
+      warn.mockRestore();
+    }
   });
 
   it("refuses a continuation without its fingerprint", async () => {

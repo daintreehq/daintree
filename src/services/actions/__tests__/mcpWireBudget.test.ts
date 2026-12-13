@@ -660,7 +660,7 @@ describe("MCP wire budget — aggregate ratchets (§9)", () => {
   // 65_445): `worktree.list`'s `branch`, `offset`, `limit` and
   // `setFingerprint`, so a caller can page a project whose worktrees overflow
   // one response and prove a branch has none in one call. Its description was
-  // cut by 8 B to pay for saying how to continue.
+  // cut by 4 B while gaining how to continue.
   const MAX_EXTERNAL_PAYLOAD_BYTES = 65_900;
   // 190_000 → 192_700 for the same 2_048 B the external half above pays for.
   // Every byte #11909 spends sits on an externally advertised tool, so both

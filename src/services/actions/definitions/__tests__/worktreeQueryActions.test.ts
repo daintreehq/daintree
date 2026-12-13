@@ -17,6 +17,7 @@ vi.mock("@/store/createWorktreeStore", () => ({
 
 import { registerWorktreeQueryActions } from "../worktreeQueryActions";
 import { WorktreeListResultSchema } from "../schemas";
+import { UnactionableTargetError } from "../../unactionableTarget";
 import type { ActionContext } from "@shared/types/actions";
 
 const NO_CONTEXT: ActionContext = {};
@@ -95,7 +96,7 @@ describe("worktree.list result shape", () => {
     });
   });
 
-  it("continues from a page it handed back, keeping an oversized row's omissions", async () => {
+  it("continues from a page it handed back", async () => {
     const worktrees = Array.from({ length: 3 }, (_, i) => ({
       id: `wt-${i}`,
       path: `/repo-wt/${i}`,
@@ -114,13 +115,34 @@ describe("worktree.list result shape", () => {
     });
     const second = WorktreeListResultSchema.parse(await definition.run(args, NO_CONTEXT));
     expect(second).toMatchObject({ worktrees: [{ id: "wt-2" }], nextOffset: null });
+  });
 
-    // The result schema must keep a field the page builder adds, or dispatch strips it.
-    const withOmission = WorktreeListResultSchema.parse({
-      ...second,
-      worktrees: [{ ...second.worktrees[0], omittedFields: ["prTitle"] }],
-    });
-    expect(withOmission.worktrees[0]!.omittedFields).toEqual(["prTitle"]);
+  it("keeps an oversized row's omissions through its result schema", async () => {
+    const definition = getDefinition("worktree.list", [
+      {
+        id: "wt-big",
+        path: "/repo-wt/big",
+        branch: "big",
+        isMainWorktree: false,
+        linked: { pr: { ref: { number: 7 }, title: "t".repeat(60_000), url: "https://pr/7" } },
+      },
+    ]);
+
+    // Parsed as dispatch parses it, which strips any key the schema does not declare.
+    const page = WorktreeListResultSchema.parse(await definition.run(undefined, NO_CONTEXT));
+
+    expect(page.worktrees[0]).toMatchObject({ id: "wt-big", prTitle: null, prNumber: 7 });
+    expect(page.worktrees[0]!.omittedFields).toEqual(["prTitle"]);
+  });
+
+  it("refuses a worktree too large to list as unactionable, not as worth retrying", async () => {
+    const definition = getDefinition("worktree.list", [
+      { id: "wt-huge", path: "/p".repeat(30_000), branch: "huge", isMainWorktree: false },
+    ]);
+
+    await expect(definition.run(undefined, NO_CONTEXT)).rejects.toBeInstanceOf(
+      UnactionableTargetError
+    );
   });
 });
 

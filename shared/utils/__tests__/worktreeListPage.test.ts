@@ -6,8 +6,9 @@ import {
   type WorktreeListArgs,
   type WorktreeListPage,
   type WorktreeSummary,
-} from "../worktreeListPage";
-import { MCP_RESPONSE_TEXT_MAX_BYTES } from "../../config/mcpLimits";
+  WorktreeListRowTooLargeError,
+} from "../worktreeListPage.js";
+import { MCP_RESPONSE_TEXT_MAX_BYTES } from "../../config/mcpLimits.js";
 
 const bytes = (value: unknown) => Buffer.byteLength(JSON.stringify(value), "utf8");
 
@@ -177,7 +178,7 @@ describe("buildWorktreeListPage", () => {
     const retitled = current.map((w) => ({
       ...w,
       prTitle: "new",
-      status: "busy",
+      status: "active",
       isActive: true,
     }));
     const next = buildWorktreeListPage(retitled, {
@@ -187,6 +188,7 @@ describe("buildWorktreeListPage", () => {
     });
     expect(next.restarted).toBe(false);
     expect(next.offset).toBe(5);
+    expect(next.worktrees.map((w) => w.id)).toEqual(current.slice(5, 10).map((w) => w.id));
   });
 
   it("restarts on a fingerprint from another set", () => {
@@ -225,12 +227,21 @@ describe("buildWorktreeListPage", () => {
     });
     expect(only!.lastCommit).toBeNull();
     expect(only!.prTitle).toBeNull();
-    expect(only!.omittedFields).toEqual(["lastCommit", "issueTitle", "prTitle"]);
+    expect(only!.omittedFields).toEqual(["lastCommit", "prTitle"]);
+    expect(only!.issueTitle).toBe(big.issueTitle);
+  });
+
+  it("drops the longest free text first, so a short field never costs more than it saves", () => {
+    const big = row(1, { lastCommit: "a", prTitle: "p".repeat(3_000) });
+    const page = buildWorktreeListPage([big], {}, 2_000);
+    expect(bytes(page)).toBeLessThanOrEqual(2_000);
+    expect(page.worktrees[0]).toMatchObject({ lastCommit: "a", prTitle: null });
+    expect(page.worktrees[0]!.omittedFields).toEqual(["prTitle"]);
   });
 
   it("fails rather than overflow when even a row's identity does not fit", () => {
     expect(() => buildWorktreeListPage([row(1, { path: "/p".repeat(2_000) })], {}, 1_000)).toThrow(
-      /offset 0 is too large/
+      WorktreeListRowTooLargeError
     );
   });
 

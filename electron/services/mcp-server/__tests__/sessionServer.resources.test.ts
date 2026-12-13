@@ -585,18 +585,23 @@ describe("resources/list reads its independent categories together (#17492)", ()
         "daintree://worktree/new-1/pulse",
         "daintree://worktree/new-2/pulse",
       ]);
+      // The walk after a restart continues the new set, not the one it started on.
+      expect(
+        dispatchAction.mock.calls.filter(([id]) => id === "worktree.list").map(([, a]) => a)
+      ).toEqual([{}, { offset: 1, setFingerprint: "f1" }, { offset: 1, setFingerprint: "f2" }]);
     });
 
     it("drops the worktree entries rather than list a set that keeps changing", async () => {
-      const dispatchAction = vi.fn<Dispatch>((actionId, args) => {
+      let reads = 0;
+      const dispatchAction = vi.fn<Dispatch>((actionId) => {
         if (actionId !== "worktree.list") return Promise.resolve(ok([]));
-        const restarted = (args as { offset?: number } | undefined)?.offset !== undefined;
+        reads++;
         return Promise.resolve(
           ok({
-            worktrees: [{ id: "wt-1" }],
+            worktrees: [{ id: `wt-${reads}` }],
             nextOffset: 1,
-            setFingerprint: "f",
-            restarted,
+            setFingerprint: `f${reads}`,
+            restarted: reads > 1,
           })
         );
       });
@@ -612,6 +617,41 @@ describe("resources/list reads its independent categories together (#17492)", ()
       } finally {
         errorSpy.mockRestore();
       }
+    });
+
+    it("drops the worktree entries rather than follow a continuation that does not advance", async () => {
+      const dispatchAction = vi.fn<Dispatch>((actionId) => {
+        if (actionId !== "worktree.list") return Promise.resolve(ok([]));
+        return Promise.resolve(
+          ok({ worktrees: [{ id: "wt-1" }], nextOffset: 1, setFingerprint: "f", restarted: false })
+        );
+      });
+      const server = await listingServer(dispatchAction);
+      const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+
+      try {
+        const { resources } = (await callHandler(server, "resources/list", {})) as {
+          resources: Array<{ uri: string }>;
+        };
+        expect(pulseUris(resources)).toEqual([]);
+        expect(dispatchAction.mock.calls.filter(([id]) => id === "worktree.list")).toHaveLength(2);
+      } finally {
+        errorSpy.mockRestore();
+      }
+    });
+
+    it("takes a listing with no continuation as complete in one read", async () => {
+      const dispatchAction = vi.fn<Dispatch>((actionId) =>
+        Promise.resolve(ok(actionId === "worktree.list" ? { worktrees: [{ id: "wt-1" }] } : []))
+      );
+      const server = await listingServer(dispatchAction);
+
+      const { resources } = (await callHandler(server, "resources/list", {})) as {
+        resources: Array<{ uri: string }>;
+      };
+
+      expect(pulseUris(resources)).toEqual(["daintree://worktree/wt-1/pulse"]);
+      expect(dispatchAction.mock.calls.filter(([id]) => id === "worktree.list")).toHaveLength(1);
     });
   });
 });

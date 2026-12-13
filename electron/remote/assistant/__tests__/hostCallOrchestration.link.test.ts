@@ -787,14 +787,23 @@ describe("paging a large worktree list through host.call (#18463)", () => {
     const unpaged = Buffer.byteLength(JSON.stringify({ worktrees: destination.listed }), "utf8");
     expect(unpaged).toBeGreaterThan(MCP_RESPONSE_TEXT_MAX_BYTES * 3);
 
+    // Control characters JSON escapes to six bytes each, for a unique worst-case id per page.
+    const sixByte = [1, 2, 3, 4, 5, 6, 7, 11, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25].map(
+      (code) => String.fromCharCode(code)
+    );
     const seen: string[] = [];
-    let found: WorktreeSummary | undefined;
+    let foundOnPage = -1;
+    let pageCount = 0;
     let args: Record<string, unknown> = {};
     for (let page = 0; ; page++) {
-      expect(page).toBeLessThan(50);
-      // A worst-case caller id, escaping to six bytes a character, on every page.
-      const newCallId = "\u0001".repeat(250) + String(page).padStart(6, "0");
+      expect(page).toBeLessThan(sixByte.length ** 2);
+      const newCallId =
+        "\u0001".repeat(254) +
+        sixByte[Math.floor(page / sixByte.length)]! +
+        sixByte[page % sixByte.length]!;
+      expect(Buffer.byteLength(JSON.stringify(newCallId), "utf8")).toBe(256 * 6 + 2);
       const value = await settled(call("worktree.list", args, { newCallId }));
+      expect(value.callId).toBe(newCallId);
       expect(value.result).toMatchObject({ isError: false, text: null });
       const listed = value.result!.structured as {
         worktrees: WorktreeSummary[];
@@ -810,7 +819,8 @@ describe("paging a large worktree list through host.call (#18463)", () => {
       expect(textBytes).toBeLessThanOrEqual(MCP_RESPONSE_TEXT_MAX_BYTES);
 
       seen.push(...listed.worktrees.map((w) => w.id));
-      found ??= listed.worktrees.find((w) => w.branch === "feature/the-one-we-want");
+      if (listed.worktrees.some((w) => w.branch === "feature/the-one-we-want")) foundOnPage = page;
+      pageCount++;
       if (listed.nextOffset === null) break;
       args = {
         offset: listed.nextOffset,
@@ -821,7 +831,8 @@ describe("paging a large worktree list through host.call (#18463)", () => {
     expect(seen.length).toBeGreaterThanOrEqual(400);
     expect(new Set(seen).size).toBe(seen.length);
     expect(new Set(seen)).toEqual(new Set(destination.listed.map((w) => w.id)));
-    expect(found?.id).toBe(destination.listed.at(-1)!.id);
+    expect(pageCount).toBeGreaterThanOrEqual(3);
+    expect(foundOnPage).toBe(pageCount - 1);
   });
 
   it("finds or rules out a branch in one call with the exact filter", async () => {
@@ -850,7 +861,10 @@ describe("paging a large worktree list through host.call (#18463)", () => {
       setFingerprint: string;
     };
 
-    destination.listed = destination.listed.filter((_, i) => i !== 1);
+    // One worktree replaced by another at the same count and position.
+    destination.listed = destination.listed.map((w, i) =>
+      i === 1 ? { ...w, id: `${w.id}-new`, path: `${w.path}-new` } : w
+    );
     const next = await settled(
       call("worktree.list", {
         offset: page.nextOffset,

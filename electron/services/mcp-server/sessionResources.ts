@@ -395,30 +395,35 @@ const MAX_LISTING_PAGES = 1_000;
  * Every item of a listing, following its continuation when it pages
  * (`worktree.list`, #18463). A set that changes mid-walk restarts it, once;
  * one that keeps changing is an enumeration failure rather than a listing that
- * quietly missed rows.
+ * quietly missed rows. So is a continuation that doesn't resume exactly where
+ * its page ended, which would repeat or skip rows.
  */
 async function readAllPages(
   actionId: string,
   dispatchAction: SessionServerDeps["dispatchAction"]
 ): Promise<unknown[]> {
   let value = unwrapDispatchResult(await dispatchAction(actionId, {}));
-  let items = listedItems(value);
+  let page = listedItems(value);
+  let items = page;
+  let start = 0;
   let restarts = 0;
   for (let pages = 1; ; pages++) {
     const next = continuationOf(value);
     if (!next) return items;
+    if (next.offset !== start + page.length || page.length === 0) {
+      throw new Error(`${actionId} handed back a continuation that does not advance`);
+    }
     if (pages >= MAX_LISTING_PAGES) throw new Error(`${actionId} did not finish paging`);
     value = unwrapDispatchResult(await dispatchAction(actionId, next));
-    const page = listedItems(value);
+    page = listedItems(value);
     if ((value as { restarted?: unknown } | null)?.restarted === true) {
       if (++restarts > 1) throw new Error(`${actionId} kept changing while it was listed`);
       items = page;
+      start = 0;
       continue;
     }
-    if (page.length === 0 && continuationOf(value)) {
-      throw new Error(`${actionId} returned an empty page with more to come`);
-    }
     items = items.concat(page);
+    start = next.offset;
   }
 }
 

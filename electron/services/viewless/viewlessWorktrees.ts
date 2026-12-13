@@ -38,6 +38,7 @@ import { WorktreeWaitForPullRequestArgsSchema } from "./viewlessArgsSchemas.js";
 import {
   buildWorktreeListPage,
   WorktreeListArgsSchema,
+  WorktreeListRowTooLargeError,
 } from "../../../shared/utils/worktreeListPage.js";
 import {
   viewlessFailure as failure,
@@ -112,20 +113,33 @@ export async function runWorktreeList(
 ): Promise<ActionDispatchResult> {
   const parsed = WorktreeListArgsSchema.safeParse(request.args);
   if (!parsed.success) return validationFailure(request.actionId, parsed.error);
+  let readError: unknown;
   const [worktrees, activeWorktreeId] = await Promise.all([
     readProjectWorktrees(project, deps).catch((err: unknown) => {
       console.warn("[Viewless] Could not list worktrees:", formatErrorMessage(err, "unknown"));
+      readError = err;
       return null;
     }),
     savedActiveWorktreeId(project, deps),
   ]);
-  // Never fails, as the view's listing never does: no host is no worktrees.
-  return success(
-    buildWorktreeListPage(
-      (worktrees ?? []).map((worktree) => toWorktreeSummary(worktree, activeWorktreeId)),
-      parsed.data
-    )
-  );
+  // A failed read answers a filter or a continuation as a failure: an empty page
+  // there would claim no worktree has the branch, or end the walk early (#18463).
+  if (readError !== undefined && (parsed.data?.branch !== undefined || parsed.data?.offset)) {
+    return failure("EXECUTION_ERROR", formatErrorMessage(readError, "Failed to list worktrees"));
+  }
+  // A plain listing never fails, as the view's never does: no host is no worktrees.
+  try {
+    return success(
+      buildWorktreeListPage(
+        (worktrees ?? []).map((worktree) => toWorktreeSummary(worktree, activeWorktreeId)),
+        parsed.data
+      )
+    );
+  } catch (err) {
+    if (err instanceof WorktreeListRowTooLargeError)
+      return failure("VALIDATION_ERROR", err.message);
+    throw err;
+  }
 }
 
 export async function runWorktreeWaitUntilReady(
