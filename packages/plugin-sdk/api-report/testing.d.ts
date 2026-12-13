@@ -4164,6 +4164,54 @@ interface PluginAllAgentsSnapshot {
     readonly lastSuccessfulAt: number | null;
 }
 /**
+ * One agent run in a project plugin's own project, as
+ * {@link PluginAgentsApi.snapshot} reports it, read from the terminal host's
+ * own records rather than the project's grid.
+ *
+ * `observedState` is what the host last read off the agent's own terminal
+ * output — a heuristic that is often wrong, never a guarantee the agent is
+ * doing (or done doing) anything.
+ */
+interface PluginProjectAgentRun {
+    /**
+     * The run's terminal id, the one {@link PluginAgentPane.terminalId} and the
+     * input methods use. Not a lasting identity: a restarted pane can come back
+     * under the same id.
+     */
+    readonly terminalId: string;
+    /** The worktree the run belongs to, when it has one. An id only — no name or branch. */
+    readonly worktreeId?: string;
+    /**
+     * The agent detected in the run (`claude`, `codex`, …), once detection has
+     * named it. Absent for a run that is still starting.
+     */
+    readonly agentId?: string;
+    /** Last observed agent state, when there is one. An observation, not a fact. */
+    readonly observedState?: AgentState;
+    /** As {@link PluginAgentPane.launchedByThisPlugin}, from the same launch record. */
+    readonly launchedByThisPlugin: boolean;
+}
+/**
+ * What {@link PluginAgentsApi.snapshot} observed, and how much of the
+ * terminal host it observed it in.
+ *
+ * - `complete`: every part of the terminal host answered. `agents` holds every
+ *   agent run in the project at the moment it was read, and an empty list
+ *   means none was running.
+ * - `partial`: some part of the terminal host did not answer. `agents` holds
+ *   the runs from the parts that did, and may be missing others, so an empty
+ *   list proves nothing.
+ * - `unavailable`: no read could be taken — the terminal host is not running
+ *   or not ready, or the plugin is unloaded. `agents` is always empty.
+ */
+type PluginProjectAgentsSnapshot = {
+    readonly coverage: "complete" | "partial";
+    readonly agents: readonly PluginProjectAgentRun[];
+} | {
+    readonly coverage: "unavailable";
+    readonly agents: readonly [];
+};
+/**
  * The kind of surface that has focus, as
  * {@link PluginActivationApi.onDidChangeFocusedPanel} reports it. A built-in
  * panel kind passes through as-is; every plugin-contributed panel, this
@@ -4290,6 +4338,35 @@ interface PluginAgentsApi {
      *   `agent:read`, or is a project plugin.
      */
     listAll(): Promise<PluginAllAgentsSnapshot>;
+    /**
+     * The agent runs in a project plugin's own project, with how much of the
+     * terminal host the read covered, so an empty project can be told apart
+     * from one the host could not see. Answered by the host's main process from
+     * the terminal host's own records, read afresh on every call: a project
+     * whose view is not loaded is listed too, every run is returned with no cap,
+     * and a run started after one call is in the next. Exited and demoted agents,
+     * shells and the Daintree Assistant are left out. Rows come in no particular
+     * order. Gated on `agent:read`, and only for project plugins: an installed
+     * or built-in plugin reads every project with {@link listAll}.
+     *
+     * Rows come from terminal records, not the grid's panes, so they need not
+     * match {@link list} row for row: a run can be listed before detection has
+     * named its agent, and a pane the grid shows can be gone from the host. Even
+     * a `complete` answer is only what was running when it was read. It reserves
+     * nothing and authorizes nothing, so read again before acting on it.
+     *
+     * Resolves `{ coverage: "unavailable", agents: [] }` once the plugin is
+     * unloaded.
+     *
+     * Optional in the type so hand-written {@link PluginAgentsApi} fakes keep
+     * compiling; Daintree's host, the worker host and `createMockHost` always
+     * provide it. A plugin that must run on a host older than the one that
+     * added it checks for it before calling.
+     *
+     * @throws {Error} `PERMISSION_REQUIRED:` if the plugin did not declare
+     *   `agent:read`, or is not a project plugin.
+     */
+    snapshot?(): Promise<PluginProjectAgentsSnapshot>;
     /**
      * Stop the turn an agent this plugin launched is running, keeping its pane
      * and conversation. Sends the agent's cancel keystrokes, not text. An idle
@@ -7686,6 +7763,17 @@ interface MockHostState {
      */
     simulateAllAgentsChange(snapshot: PluginAllAgentsSnapshot): void;
     /**
+     * Replace what a project plugin's `agents.snapshot()` reports. Each run's
+     * `launchedByThisPlugin` is the mock's own, as for `agents.list()`, and an
+     * `unavailable` answer lists nothing whatever runs it is given. Independent
+     * of the panes {@link simulateAgentsChange} sets, as production's two reads
+     * are.
+     */
+    simulateProjectAgentsChange(snapshot: {
+        coverage: PluginProjectAgentsSnapshot["coverage"];
+        agents: Omit<PluginProjectAgentRun, "launchedByThisPlugin">[];
+    }): void;
+    /**
      * Move focus and push it, reduced to the allowlist and frozen like
      * production, to every `onDidChangeFocusedPanel` subscriber. A value equal to
      * the one a subscriber last received is not repeated, as in production. The
@@ -7879,6 +7967,15 @@ interface CreateMockHostOptions {
      * on a run is kept only when the manifest declares `terminal:read`.
      */
     allAgents?: PluginAllAgentsSnapshot;
+    /**
+     * What a project plugin's `agents.snapshot()` reports. Defaults to a
+     * complete read of an empty project (`{ coverage: "complete", agents: [] }`).
+     * Each run's `launchedByThisPlugin` is the mock's own, as for `agents`.
+     */
+    projectAgents?: {
+        coverage: PluginProjectAgentsSnapshot["coverage"];
+        agents: Omit<PluginProjectAgentRun, "launchedByThisPlugin">[];
+    };
     /**
      * What `remoteHosts.list()` reports for an installed plugin that declares
      * `host:dispatch` (#16767). Defaults to none.
