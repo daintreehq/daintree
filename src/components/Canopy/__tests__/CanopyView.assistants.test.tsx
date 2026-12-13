@@ -1574,6 +1574,148 @@ describe("CanopyView's docked global assistant (#16214)", () => {
     expect(resolveCanopyReplyDictation().ok).toBe(true);
   });
 
+  describe("with several sessions open (#18462)", () => {
+    const SECOND_SUBJECT = {
+      ...GLOBAL_SUBJECT,
+      terminalId: "g-2",
+      incarnation: 1,
+    };
+    let views: Record<number, GlobalAssistantView>;
+    let tell: (state: GlobalAssistantView) => void;
+    const attachedSlots = () =>
+      electronHelp().attachGlobalAssistant.mock.calls.map((call) => (call as unknown[])[1]);
+    const sessionTab = (number: number) =>
+      [...dock()!.querySelectorAll<HTMLElement>('[role="tab"]')].find((tab) =>
+        tab.textContent?.startsWith(`Session ${number}`)
+      );
+    const change = async (state: GlobalAssistantView) => {
+      views[state.slot] = state;
+      await act(async () => tell(state));
+      await settle();
+    };
+
+    beforeEach(() => {
+      views = {
+        0: globalRunning(),
+        1: globalRunning({
+          slot: 1,
+          coordinating: true,
+          agentId: "codex",
+          terminalId: "g-2",
+          subject: SECOND_SUBJECT,
+        }),
+      };
+      const listeners = new Set<(state: GlobalAssistantView) => void>();
+      tell = (state) => listeners.forEach((listener) => listener(state));
+      help.onGlobalAssistantChanged.mockImplementation((listener) => {
+        listeners.add(listener);
+        return () => listeners.delete(listener);
+      });
+      help.listGlobalAssistantSessions.mockImplementation(async () => Object.values(views));
+      help.attachGlobalAssistant.mockImplementation((async (_asked: boolean, slot = 0) => ({
+        attachmentId: `attachment-${++attachments}`,
+        state: views[slot],
+      })) as unknown as typeof help.attachGlobalAssistant);
+      directory.entries = [
+        assistant(0),
+        assistant(0, { subject: GLOBAL_SUBJECT }),
+        assistant(0, {
+          subject: SECOND_SUBJECT,
+          agentId: "codex",
+          label: "Second session",
+        }),
+      ];
+      useCanopyStore.setState({ globalDocked: true });
+    });
+
+    it("shows the coordinating session, never opening the first one's on the way", async () => {
+      render(<CanopyView frame={frame} />);
+      await settle();
+      expect(attachedSlots()).toEqual([1]);
+      expect(assistantApiMock.mock.calls.map(([subject]) => subject.terminalId)).not.toContain(
+        "g-1"
+      );
+      expect(sessionTab(2)!.getAttribute("aria-selected")).toBe("true");
+      expect(dock()!.querySelector("[data-testid=help-global-coordinating-1]")).not.toBeNull();
+      expect(dock()!.querySelector('[role="tabpanel"]')!.getAttribute("aria-labelledby")).toBe(
+        sessionTab(2)!.id
+      );
+    });
+
+    it("holds a picked session while it stays open, then falls back to the coordinator", async () => {
+      render(<CanopyView frame={frame} />);
+      await settle();
+      await act(async () => fireEvent.click(sessionTab(1)!));
+      await settle();
+      expect(attachedSlots()).toEqual([1, 0]);
+      expect(sessionTab(1)!.getAttribute("aria-selected")).toBe("true");
+
+      // Coordination moving elsewhere doesn't take the dock off the session picked.
+      await change({ ...views[1]!, coordinating: false });
+      await change({ ...views[0]!, coordinating: true });
+      expect(attachedSlots()).toEqual([1, 0]);
+
+      // The picked session stopping hands the dock to the coordinator, not to "ended".
+      await change({ ...views[0]!, coordinating: false });
+      await change({ ...views[1]!, coordinating: true });
+      await change({
+        ...views[0]!,
+        phase: "absent",
+        occupied: false,
+        subject: null,
+        terminalId: null,
+      });
+      expect(attachedSlots()).toEqual([1, 0, 1]);
+      expect(dock()!.textContent).not.toContain("This global assistant session has ended");
+      // One session left open: nothing to switch between.
+      expect(dock()!.querySelector("[data-testid=help-global-session-tabs]")).toBeNull();
+
+      // Opened again, the first session doesn't take the dock back.
+      await change({
+        ...views[0]!,
+        phase: "running",
+        occupied: true,
+        subject: GLOBAL_SUBJECT,
+      });
+      expect(attachedSlots()).toEqual([1, 0, 1]);
+    });
+
+    it("moves with a handover straight to the new coordinator, told one session at a time", async () => {
+      views[2] = globalRunning({
+        slot: 2,
+        agentId: "antigravity",
+        terminalId: "g-3",
+        subject: { ...GLOBAL_SUBJECT, terminalId: "g-3", incarnation: 1 },
+      });
+      render(<CanopyView frame={frame} />);
+      await settle();
+      expect(attachedSlots()).toEqual([1]);
+      // Between the two halves of a handover none says it coordinates.
+      await change({ ...views[1]!, coordinating: false });
+      expect(attachedSlots()).toEqual([1]);
+      await change({ ...views[2]!, coordinating: true });
+      expect(attachedSlots()).toEqual([1, 2]);
+    });
+
+    it("lets a later docked session that stops fall back to the coordinator", async () => {
+      views[0] = { ...views[0]!, coordinating: true };
+      views[1] = { ...views[1]!, coordinating: false };
+      render(<CanopyView frame={frame} />);
+      await settle();
+      expect(attachedSlots()).toEqual([0]);
+      await act(async () => fireEvent.click(sessionTab(2)!));
+      await settle();
+      await change({
+        ...views[1]!,
+        phase: "absent",
+        occupied: false,
+        subject: null,
+      });
+      expect(attachedSlots()).toEqual([0, 1, 0]);
+      expect(dock()!.textContent).not.toContain("This global assistant session has ended");
+    });
+  });
+
   it("keeps Escape in its terminal for the agent, with Canopy left open", async () => {
     useCanopyStore.setState({ globalDocked: true });
     render(<CanopyView frame={frame} />);

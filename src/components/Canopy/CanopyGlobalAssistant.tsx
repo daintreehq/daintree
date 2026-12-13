@@ -1,4 +1,11 @@
-import { useEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent } from "react";
+import {
+  useEffect,
+  useId,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type KeyboardEvent,
+} from "react";
 import { Globe } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Callout } from "@/components/ui/Callout";
@@ -10,12 +17,20 @@ import { refocusStartAfterCancel } from "@/components/HelpPanel/refocusStartAfte
 import { useAssistantSendFailure } from "@/components/HelpPanel/useAssistantSendFailure";
 import { useGlobalAssistant } from "@/components/HelpPanel/useGlobalAssistant";
 import { useGlobalAssistantSessions } from "@/components/HelpPanel/useGlobalAssistantSessions";
-import { GLOBAL_ASSISTANT_SLOT } from "@shared/config/globalAssistantSessions";
+import {
+  GlobalSessionTabs,
+  globalSessionPanelId,
+  globalSessionTabId,
+} from "@/components/HelpPanel/GlobalSessionTabs";
+import {
+  GLOBAL_ASSISTANT_SLOT,
+  type GlobalAssistantSlot,
+} from "@shared/config/globalAssistantSessions";
 import { useGlobalAssistantIdentity } from "@/store/assistantIdentityStore";
 import { displayIdentityLabel } from "@shared/utils/displayIdentity";
 import { isBuiltInAgentId } from "@shared/config/agentIds";
 import { isSameAssistantRun } from "@shared/types/agentDirectory";
-import type { GlobalAssistantInputStamp } from "@shared/types/ipc/help";
+import type { GlobalAssistantInputStamp, GlobalAssistantView } from "@shared/types/ipc/help";
 import { CanopyAssistantPaneFrame, CanopyAssistantPaneHead } from "./CanopyAssistantList";
 import type { CanopyAssistantItem } from "./canopyAssistants";
 
@@ -29,13 +44,37 @@ function keepEscape(event: KeyboardEvent<HTMLDivElement>): void {
 }
 
 /**
+ * The session the dock shows (#18462): the one the person picked while it
+ * stays open, else the one coordinating, else the first. Never the directory's
+ * order, so a reorder doesn't move it. A handover is told one session at a
+ * time, so while none or two say they coordinate, the session already shown
+ * keeps the dock if it is still open.
+ */
+export function dockedGlobalSlot(
+  sessions: readonly GlobalAssistantView[],
+  picked: GlobalAssistantSlot | null,
+  shown: GlobalAssistantSlot
+): GlobalAssistantSlot {
+  const open = sessions.filter((session) => session.occupied);
+  const isOpen = (slot: GlobalAssistantSlot) => open.some((session) => session.slot === slot);
+  if (picked !== null && isOpen(picked)) return picked;
+  const coordinators = open.filter((session) => session.coordinating);
+  if (coordinators.length === 1) return coordinators[0]!.slot;
+  if (isOpen(shown) && (coordinators.length === 0 || coordinators.some((c) => c.slot === shown))) {
+    return shown;
+  }
+  return coordinators[0]?.slot ?? open[0]?.slot ?? GLOBAL_ASSISTANT_SLOT;
+}
+
+/**
  * This machine's global Daintree Assistant in Canopy (#16214): docked beside
  * the selected agent, or in the pane when its own row is selected. The view
  * attaches while it is shown and types under the input it holds, as the
  * Assistant panel does; input the panel behind Canopy holds comes here and
  * goes back to it, and input another window holds is only taken by asking.
- * Nothing starts it but the person pressing Start. Of a machine's two
- * sessions (#18142) the dock shows the first; a selected row shows its own.
+ * Nothing starts it but the person pressing Start. Of a machine's
+ * sessions (#18142) the dock follows the coordinating one unless the person
+ * picks another (#18462); a selected row shows its own.
  */
 export function CanopyGlobalAssistant({
   item,
@@ -50,7 +89,7 @@ export function CanopyGlobalAssistant({
   item: CanopyAssistantItem | null;
   /**
    * The row was selected, so the session it names is the one shown. Docked,
-   * the first session stays put whatever order the directory lists them in.
+   * the session shown stays put whatever order the directory lists them in.
    */
   followsRow?: boolean;
   /** Docked, every row of this machine's global sessions: the one on screen heads the dock. */
@@ -82,8 +121,24 @@ export function CanopyGlobalAssistant({
             session.subject?.terminalId === row.terminalId &&
             session.subject.incarnation === row.incarnation
         )?.slot;
-  const slot = rowSlot ?? GLOBAL_ASSISTANT_SLOT;
-  const resolved = row === null || rowSlot !== undefined;
+  // Docked, a pick holds only while its session stays open: one that closes
+  // is let go, so the dock doesn't jump back to it if it opens again.
+  const [picked, setPicked] = useState<GlobalAssistantSlot | null>(null);
+  if (
+    picked !== null &&
+    sessions !== null &&
+    !sessions.some((session) => session.slot === picked && session.occupied)
+  ) {
+    setPicked(null);
+  }
+  // The session the dock last settled on, held through a handover's gap.
+  const [docked, setDocked] = useState<GlobalAssistantSlot>(GLOBAL_ASSISTANT_SLOT);
+  const dockedNow = sessions !== null ? dockedGlobalSlot(sessions, picked, docked) : docked;
+  if (row === null && dockedNow !== docked) setDocked(dockedNow);
+  const slot = row !== null ? (rowSlot ?? GLOBAL_ASSISTANT_SLOT) : dockedNow;
+  // Docked, nothing attaches until the sessions are known, so it never opens
+  // the first session's stream only to move to the coordinator's.
+  const resolved = row === null ? sessions !== null : rowSlot !== undefined;
   const { view, attachmentId, error, start, claimInput, cancelLaunch } = useGlobalAssistant(
     shown && resolved,
     undefined,
@@ -92,13 +147,20 @@ export function CanopyGlobalAssistant({
   );
   // Its run is no session's, or a second session stopped under it: over, and
   // nothing restarts it from here.
-  const rowGone = !resolved && sessions !== null;
-  const vacated = rowGone || (slot !== GLOBAL_ASSISTANT_SLOT && view !== null && !view.occupied);
+  // Docked, a session that stops hands the dock back to the coordinator instead.
+  const rowGone = row !== null && !resolved && sessions !== null;
+  const vacated =
+    rowGone || (row !== null && slot !== GLOBAL_ASSISTANT_SLOT && view !== null && !view.occupied);
+  // Docked, the person can switch between the sessions once more than one is open.
+  const tabsId = useId();
+  const openSessions = sessions?.filter((session) => session.occupied) ?? [];
+  const tabsShown = row === null && !boundElsewhere && openSessions.length > 1;
   // The generation a Start was pressed at. A Cancel moves the generation on,
   // so Start is offered again at once, before the stopped launch has wound down.
-  const [startedAt, setStartedAt] = useState<number | null>(null);
+  // Kept per session, so switching sessions mid-start never disables another's Start.
+  const [startedAt, setStartedAt] = useState<{ slot: number; generation: number } | null>(null);
   const generation = view?.generation ?? 0;
-  const starting = startedAt === generation;
+  const starting = startedAt?.slot === slot && startedAt.generation === generation;
   const rootRef = useRef<HTMLDivElement>(null);
   const startRef = useRef<HTMLButtonElement>(null);
 
@@ -143,7 +205,7 @@ export function CanopyGlobalAssistant({
 
   const handleStart = async () => {
     if (starting) return;
-    const at = generation;
+    const at = { slot, generation };
     setStartedAt(at);
     try {
       await start();
@@ -219,7 +281,24 @@ export function CanopyGlobalAssistant({
           <span className="min-w-0 flex-1 truncate text-text-secondary">Global</span>
         </div>
       )}
-      <CanopyAssistantPaneFrame>
+      {tabsShown && (
+        <GlobalSessionTabs
+          idBase={tabsId}
+          // Only open sessions: a vacant first one is started from the Assistant panel.
+          sessions={openSessions}
+          shownSlot={slot}
+          onSelect={(next) => {
+            // A composer focus asked for under the last session isn't this one's.
+            setFocusAsk(0);
+            setPicked(next);
+          }}
+        />
+      )}
+      <CanopyAssistantPaneFrame
+        id={tabsShown ? globalSessionPanelId(tabsId) : undefined}
+        role={tabsShown ? "tabpanel" : undefined}
+        aria-labelledby={tabsShown ? globalSessionTabId(tabsId, slot) : undefined}
+      >
         {boundElsewhere ? (
           <p className="px-6 py-8 text-center text-xs text-text-secondary">
             This window runs on another host. Open the global assistant from a window on this

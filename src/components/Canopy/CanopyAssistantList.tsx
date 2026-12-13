@@ -253,9 +253,21 @@ export function CanopyAssistantPaneHead({
 }
 
 /** The frame an assistant's session sits in. */
-export function CanopyAssistantPaneFrame({ children }: { children: ReactNode }) {
+export function CanopyAssistantPaneFrame({
+  children,
+  ...panel
+}: {
+  children: ReactNode;
+  /** A pane whose sessions are tabbed above it names itself as their panel. */
+  id?: string;
+  role?: "tabpanel";
+  "aria-labelledby"?: string;
+}) {
   return (
-    <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-[var(--radius-md)] border border-border-default bg-surface-panel">
+    <div
+      {...panel}
+      className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-[var(--radius-md)] border border-border-default bg-surface-panel"
+    >
       {children}
     </div>
   );
