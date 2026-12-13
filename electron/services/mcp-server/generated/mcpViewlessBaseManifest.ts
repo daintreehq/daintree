@@ -2790,7 +2790,7 @@ export const MCP_VIEWLESS_BASE_MANIFEST: readonly ActionManifestEntry[] = [
             "Panels closed. Empty means nothing closed (none to act on, already in the trash, or teardown failed): treat it as a failed close.",
         },
         processes: {
-          description: "Each closed panel's process after the close: closed is not stopped.",
+          description: "Each closed process: closed is not stopped.",
           type: "array",
           items: {
             type: "object",
@@ -2805,6 +2805,9 @@ export const MCP_VIEWLESS_BASE_MANIFEST: readonly ActionManifestEntry[] = [
               trashExpiresAt: {
                 description: "Unix ms the host starts stopping it unless restored; null: unknown.",
                 type: ["number", "null"],
+              },
+              waitable: {
+                type: "boolean",
               },
             },
             required: ["terminalId", "exited", "trashExpiresAt"],
@@ -3197,7 +3200,7 @@ export const MCP_VIEWLESS_BASE_MANIFEST: readonly ActionManifestEntry[] = [
     category: "terminal",
     danger: "safe",
     description:
-      "Wait, up to a deadline, for the processes of panels this session closed to exit. Each reports exited with its code, running at the deadline, or unknown. Can end their trash grace early instead of sitting it out. Use it before deleting their worktree.",
+      "Wait, up to a deadline, for closed processes marked waitable to exit; any other id refuses the call. Each reports exited with its code, running at the deadline, or unknown. Can end their trash grace early. Use it before deleting their worktree.",
     enabled: true,
     examples: [
       {
@@ -3221,7 +3224,7 @@ export const MCP_VIEWLESS_BASE_MANIFEST: readonly ActionManifestEntry[] = [
             type: "string",
             minLength: 1,
           },
-          description: "1-16 panels this session closed.",
+          description: "1-16 closed panels marked waitable.",
         },
         timeoutMs: {
           description: "Shared deadline, 0 to 60000; default 30000. 0 reads once.",

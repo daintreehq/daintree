@@ -1454,7 +1454,7 @@ export const MCP_EXTERNAL_BASE_MANIFEST: readonly ActionManifestEntry[] = [
     category: "terminal",
     danger: "safe",
     description:
-      "Close a panel this session created, usually to the trash, where it stays briefly recoverable. Panels opened by the user, another client or a plugin are refused, as are unknown ids. The result names what closed.",
+      "Close a panel this session created, usually to the trash, where it stays briefly recoverable. Others' panels and unknown ids are refused. The result names what closed; one it didn't launch isn't waitable.",
     enabled: true,
     id: "terminal.closeOwned",
     inputSchema: {
@@ -1487,7 +1487,7 @@ export const MCP_EXTERNAL_BASE_MANIFEST: readonly ActionManifestEntry[] = [
             "Panels closed. Empty means nothing closed (none to act on, already in the trash, or teardown failed): treat it as a failed close.",
         },
         processes: {
-          description: "Each closed panel's process after the close: closed is not stopped.",
+          description: "Each closed process: closed is not stopped.",
           type: "array",
           items: {
             type: "object",
@@ -1502,6 +1502,9 @@ export const MCP_EXTERNAL_BASE_MANIFEST: readonly ActionManifestEntry[] = [
               trashExpiresAt: {
                 description: "Unix ms the host starts stopping it unless restored; null: unknown.",
                 type: ["number", "null"],
+              },
+              waitable: {
+                type: "boolean",
               },
             },
             required: ["terminalId", "exited", "trashExpiresAt"],

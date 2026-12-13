@@ -14,7 +14,9 @@ export const ClosedPanelProcessSchema = z.object({
     .number()
     .nullable()
     .describe("Unix ms the host starts stopping it unless restored; null: unknown."),
-  waitable: z.boolean().optional().describe("terminal.waitForExit takes this id from this caller."),
+  // Whether this close noted the id for the caller's exit wait (#18471). The
+  // close and wait descriptions say what it means, so it spends no bytes here.
+  waitable: z.boolean().optional(),
 });
 
 export type ClosedPanelProcess = z.infer<typeof ClosedPanelProcessSchema>;
@@ -28,7 +30,7 @@ export const PanelCloseResultSchema = z.object({
   processes: z
     .array(ClosedPanelProcessSchema)
     .optional()
-    .describe("Each closed panel's process after the close: closed is not stopped."),
+    .describe("Each closed process: closed is not stopped."),
   worktree: WorktreeLocalWorkWireSchema.optional().describe(
     "A closed agent pane's worktree. unpushedCommits: on no remote at last fetch (null: none yet); changedEntries: changed or untracked paths."
   ),
