@@ -137,7 +137,7 @@ export function buildWorktreeListPage(
   maxBytes: number = WORKTREE_LIST_PAGE_MAX_BYTES
 ): WorktreeListPage {
   const branch = args?.branch ?? null;
-  const matched = (branch === null ? [...summaries] : summaries.filter((s) => s.branch === branch))
+  const matched = (branch === null ? summaries : summaries.filter((s) => s.branch === branch))
     .slice()
     .sort(compareRows);
   const total = matched.length;
