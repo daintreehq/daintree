@@ -175,7 +175,7 @@ describe("buildWorktreeListPage", () => {
   it("carries on when only display fields change between pages", () => {
     const current = rows(20);
     const first = buildWorktreeListPage(current, { limit: 5 });
-    const retitled = current.map((w) => ({
+    const retitled = current.map((w): WorktreeSummary => ({
       ...w,
       prTitle: "new",
       status: "active",
