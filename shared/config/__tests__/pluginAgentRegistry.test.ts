@@ -130,9 +130,9 @@ describe("pluginAgentRegistry (issue #9560)", () => {
   describe("declared inputLine (#18476)", () => {
     it("maps the named reader onto Daintree's own rule, labelled with the agent's name", () => {
       registerPluginAgents("acme.plugin", [{ ...ACME_AGENT, inputLine: { reader: "pi-editor" } }]);
-      expect(getEffectiveAgentConfig("acme-agent")?.inputSuggestion).toEqual(
-        buildInputLineReader("pi-editor", "Acme Agent")
-      );
+      const rule = getEffectiveAgentConfig("acme-agent")?.inputSuggestion;
+      expect(rule).toEqual(buildInputLineReader("pi-editor", "Acme Agent"));
+      expect(rule).toMatchObject({ label: ACME_AGENT.name, frame: "editor" });
     });
 
     it("takes nothing but the reader's name from the manifest", () => {

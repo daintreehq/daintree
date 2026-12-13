@@ -311,18 +311,42 @@ describe("a plugin agent's editor reader (#18476)", () => {
   });
   afterAll(() => unregisterPluginAgents("acme.pi"));
 
-  it("is read for status but never releases or clears a held Enter", async () => {
-    const blank = await serializeCastAt(PI_EDITOR, "finished");
+  // Pi 1.10.0 runs on the alternate screen, which every guarded read already
+  // refuses, so these read its frames as a regular-mode Pi draws them.
+  const mainBuffer = (screen: string) =>
+    screen.slice(screen.lastIndexOf("\x1b[?1049h") + "\x1b[?1049h".length);
+  const EDGE = "\x1b[38;5;8m" + "─".repeat(40) + "\x1b[39m";
+
+  it("is read for status but never shows a guarded Enter an empty box", async () => {
+    const blank = mainBuffer(await serializeCastAt(PI_EDITOR, "finished"));
     expect(captureTerminalTail(blank, 20, true, "pi").inputLine.state).toBe("empty");
     expect(composerShowsEmpty(blank, "pi")).toBe(false);
-    const draft = await serializeCastAt(PI_EDITOR, "finished-draft");
-    expect(captureTerminalTail(draft, 20, true, "pi").inputLine.state).toBe("typed");
-    expect(composerHoldsExactly(draft, "pi", "next, open the PR")).toBe(false);
+  });
+
+  it("never proves a held line from the editor", async () => {
+    const screen = await serializeOutput(
+      `Done.\r\n${EDGE}\r\nnext, open the PR\x1b[7m \x1b[27m\r\n${EDGE}\r\n~/proj`,
+      80,
+      24
+    );
+    expect(captureTerminalTail(screen, 20, true, "pi").inputLine).toEqual({
+      state: "typed",
+      text: "next, open the PR",
+    });
+    expect(composerHoldsExactly(screen, "pi", "next, open the PR")).toBe(false);
+  });
+
+  it("finds the editor under a selector left in the transcript", async () => {
+    const screen = await serializeOutput(
+      `Pick one:\r\n❯ 1. Yes\r\n  2. No\r\n${EDGE}\r\n\x1b[7m \x1b[27m\r\n${EDGE}\r\n~/proj`,
+      80,
+      24
+    );
+    expect(readInputBoxScreen(screen, inputSuggestionRuleFor("pi")).belowBox).toBe(6);
   });
 
   it("never takes a selector's rules for the editor", async () => {
     const screen = await serializeCastAt(PI_EDITOR, "selector");
     expect(readInputBoxScreen(screen, inputSuggestionRuleFor("pi")).belowBox).toBeNull();
-    expect(showsSelectorAtEnter(screen, "pi")).toBe(showsSelectorAtEnter(screen, undefined));
   });
 });

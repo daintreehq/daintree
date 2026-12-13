@@ -8,8 +8,8 @@ import type { AgentInputSuggestionConfig } from "./agentRegistry.js";
  *
  * - `pi-editor`: Pi's editor, the rows between two rules drawn in a theme
  *   colour, with no prompt glyph. Checked against Pi 1.10.0 at its default
- *   `editorPaddingX` 0 and drawn cursor; any other padding, or
- *   `showHardwareCursor`, reads `unknown`.
+ *   `editorPaddingX` 0 and drawn cursor; a blank editor at any other padding,
+ *   and any editor under `showHardwareCursor`, reads `unknown`.
  */
 export const INPUT_LINE_READERS = ["pi-editor"] as const;
 

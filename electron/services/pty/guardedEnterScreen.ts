@@ -1,21 +1,11 @@
 import {
-  inputSuggestionRuleFor,
+  promptBoxRuleFor,
   readInputBoxScreen,
   observeInputLine,
   readTypedComposer,
 } from "../../../shared/utils/terminalInputLine.js";
 import { endsOnChoiceSelector } from "./WaitingReasonClassifier.js";
 import { inputRowShapeFor } from "./inputRowEvidence.js";
-
-/**
- * The rule a guarded Enter reads the box by: a prompt box's only. An `editor`
- * frame (#18476) is read for status, never for the proof that releases or
- * holds an Enter, which stays as it was for a CLI without a rule.
- */
-function guardRuleFor(agentId: string | undefined) {
-  const rule = inputSuggestionRuleFor(agentId);
-  return rule?.frame === "editor" ? undefined : rule;
-}
 
 /**
  * Whether a screen read just before a guarded line's Enter shows a choice
@@ -31,7 +21,7 @@ function guardRuleFor(agentId: string | undefined) {
  * is seen, and a layout the box rule doesn't know holds nothing by itself.
  */
 export function showsSelectorAtEnter(serialized: string, agentId: string | undefined): boolean {
-  const { rows, belowBox } = readInputBoxScreen(serialized, guardRuleFor(agentId));
+  const { rows, belowBox } = readInputBoxScreen(serialized, promptBoxRuleFor(agentId));
   // Down to the last row drawn: the reader narrows to the bottom of what it is
   // given, and a screen drawn only part way down would leave it blank rows.
   const from = belowBox ?? 0;
@@ -81,7 +71,7 @@ function collapsedAs(shown: string, agentId: string | undefined, body: string): 
 /** Whether the agent's input box on `serialized` is drawn empty, a suggestion at most. */
 export function composerShowsEmpty(serialized: string, agentId: string | undefined): boolean {
   if (serialized.includes(ALT_SCREEN_ENTER)) return false;
-  const state = observeInputLine(serialized, guardRuleFor(agentId)).inputLine.state;
+  const state = observeInputLine(serialized, promptBoxRuleFor(agentId)).inputLine.state;
   return state === "empty" || state === "suggestion";
 }
 
@@ -103,10 +93,10 @@ export function composerHoldsExactly(
 ): boolean {
   if (serialized.includes(ALT_SCREEN_ENTER)) return false;
   if (showsSelectorAtEnter(serialized, agentId)) return false;
-  const typed = readTypedComposer(serialized, guardRuleFor(agentId));
+  const typed = readTypedComposer(serialized, promptBoxRuleFor(agentId));
   if (typed === null) return false;
   // A run that ended leaves its frame above the shell that relaunched it (#18018).
-  const { rows, belowBox } = readInputBoxScreen(serialized, guardRuleFor(agentId));
+  const { rows, belowBox } = readInputBoxScreen(serialized, promptBoxRuleFor(agentId));
   const launchLine = inputRowShapeFor(agentId).launchLine;
   if (launchLine !== null && rows.slice(belowBox ?? 0).some((row) => launchLine.test(row))) {
     return false;

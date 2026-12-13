@@ -143,6 +143,8 @@ interface RowRead {
    * state it carries.
    */
   bg: string;
+  /** Whether any cell or erase in the row is painted in a background other than the default. */
+  tinted: boolean;
 }
 
 /** A row's cells and background, with the SGR state it starts in carried in. */
@@ -150,6 +152,7 @@ function rowCells(row: string, state: SgrState): RowRead {
   const cells: Cell[] = [];
   let current = state;
   let bg = "";
+  let tinted = false;
   for (const match of row.matchAll(TOKEN)) {
     const token = match[0];
     const index = match.index;
@@ -157,6 +160,7 @@ function rowCells(row: string, state: SgrState): RowRead {
       current = applySgr(current, match[1]);
     } else if (match[3] !== undefined) {
       bg = current.bg;
+      if (bg !== "") tinted = true;
     } else if (match[2] !== undefined) {
       const parsed = match[2] === "" ? 1 : Number.parseInt(match[2], 10);
       const count = Math.min(
@@ -175,6 +179,7 @@ function rowCells(row: string, state: SgrState): RowRead {
       }
     } else if (token.codePointAt(0)! >= 0x20) {
       bg = current.bg;
+      if (bg !== "") tinted = true;
       cells.push({
         char: token,
         dim: current.dim,
@@ -185,7 +190,7 @@ function rowCells(row: string, state: SgrState): RowRead {
       });
     }
   }
-  return { cells, bg };
+  return { cells, bg, tinted };
 }
 
 function plainOf(cells: readonly Cell[]): string {
@@ -363,8 +368,8 @@ function editorBox(screen: ScreenRows, rule: CompiledEditorRule): BoxRow[] | nul
       if (top === bottom - 1) return null;
       const out: BoxRow[] = [];
       for (let r = top + 1; r < bottom; r++) {
-        const { cells, bg } = screen.read(r);
-        if (bg !== "") return null;
+        const { cells, tinted } = screen.read(r);
+        if (tinted) return null;
         out.push({ row: r, cells });
       }
       const cells = out.flatMap((row) => row.cells);
@@ -693,6 +698,20 @@ export function inputSuggestionRuleFor(
 ): AgentInputSuggestionConfig | undefined {
   if (agentId === null || agentId === undefined) return undefined;
   return getEffectiveAgentConfig(agentId)?.inputSuggestion;
+}
+
+/**
+ * The rule a reading that acts on the box is taken by: a prompt box's only.
+ * An `editor` frame (#18476) is placed by its rules and its drawn cursor, which
+ * an extension's own editor drawn under the CLI's also has, so it is published
+ * for status but never releases a held Enter, delivers an answer or admits a
+ * close: those read such a box as a CLI without a rule.
+ */
+export function promptBoxRuleFor(
+  agentId: string | null | undefined
+): AgentPromptBoxConfig | undefined {
+  const rule = inputSuggestionRuleFor(agentId);
+  return rule?.frame === "editor" ? undefined : rule;
 }
 
 /**

@@ -6,6 +6,12 @@ import {
 } from "../../../../shared/utils/terminalInputProvenance.js";
 import { AssistantTargetError } from "../AssistantTerminalControl.js";
 import {
+  registerPluginAgents,
+  unregisterPluginAgents,
+} from "../../../../shared/config/pluginAgentRegistry.js";
+import { captureTerminalTail } from "../../../../shared/utils/terminalInputLine.js";
+import { serializeOutput } from "../../__tests__/replay/serializedScreen.js";
+import {
   HoldRefusedError,
   type HoldSteerRequest,
   type HoldSteerResult,
@@ -898,6 +904,29 @@ describe("GlobalWorkerSteer (#14551)", () => {
     it("reads a screen whose scrollback was left out as the whole screen it is", async () => {
       const read = steerWithScreen({ data: box("❯ "), partial: true });
       await expect(read.closeTarget(PROJECT, WORKER)).resolves.not.toBeNull();
+    });
+
+    it("never admits a close on a plugin agent's editor reading (#18476)", async () => {
+      registerPluginAgents("acme.pi", [
+        {
+          id: "pi",
+          name: "Pi",
+          command: "pi",
+          color: "#3366ff",
+          iconId: "claude",
+          inputLine: { reader: "pi-editor" },
+        },
+      ]);
+      try {
+        const edge = "\x1b[38;5;8m────────\x1b[39m";
+        fake.screen = `Done.\r\n${edge}\r\n\x1b[7m \x1b[27m\r\n${edge}\r\n~/proj`;
+        fake.record = atPrompt({ detectedAgentId: "pi" });
+        const serialized = await serializeOutput(fake.screen);
+        expect(captureTerminalTail(serialized, 20, true, "pi").inputLine.state).toBe("empty");
+        await expect(steer.closeTarget(PROJECT, WORKER)).resolves.toBeNull();
+      } finally {
+        unregisterPluginAgents("acme.pi");
+      }
     });
 
     it("takes one whose input box holds only the CLI's own suggestion", async () => {

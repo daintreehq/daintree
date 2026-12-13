@@ -197,8 +197,15 @@ describe("AgentContributionSchema (issue #9560)", () => {
     const parses = (inputLine: unknown) =>
       AgentContributionSchema.safeParse({ ...VALID_AGENT, inputLine }).success;
 
-    it.each(INPUT_LINE_READERS)("accepts the %s reader", (reader) => {
+    it.each(INPUT_LINE_READERS)("accepts the %s reader and keeps it", (reader) => {
       expect(parses({ reader })).toBe(true);
+      const parsed = getPluginManifestSchema("user").parse(
+        manifestWith({
+          capabilities: ["agent:register"],
+          contributes: { agents: [{ ...VALID_AGENT, inputLine: { reader } }] },
+        })
+      );
+      expect(parsed.contributes?.agents?.[0]?.inputLine).toEqual({ reader });
     });
 
     it("rejects an unknown reader, a missing reader and a rule of the plugin's own", () => {

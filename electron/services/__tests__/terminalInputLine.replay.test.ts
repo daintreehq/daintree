@@ -4,6 +4,7 @@ import {
   captureTerminalTail,
   dropInputSuggestion,
   inputSuggestionRuleFor,
+  observeInputLine,
 } from "../../../shared/utils/terminalInputLine.js";
 import { expandCursorForward, stripAnsiCodes } from "../../../shared/utils/artifactParser.js";
 import {
@@ -342,14 +343,37 @@ describe("input line on captured Pi editor screens", () => {
     });
   });
 
-  it("reads a blank editor painted in a background tint of its own as unknown", async () => {
-    const edge = "\x1b[38;5;8m────────────\x1b[39m";
-    const draw = (row: string) =>
-      serializeOutput(`Done.\r\n${edge}\r\n${row}\r\n${edge}\r\n~/proj`);
-    const plainRow = await draw("\x1b[7m \x1b[27m");
-    expect(captureTerminalTail(plainRow, 20, true, "pi").inputLine.state).toBe("empty");
-    const tinted = await draw("\x1b[48;5;236m\x1b[7m \x1b[27m\x1b[11X\x1b[49m");
-    expect(captureTerminalTail(tinted, 20, true, "pi").inputLine.state).toBe("unknown");
+  describe("on frames drawn around the editor's own shape", () => {
+    const EDGE = "\x1b[38;5;8m────────────\x1b[39m";
+    const CURSOR = "\x1b[7m \x1b[27m";
+    const read = async (rows: readonly string[], top = EDGE, bottom = EDGE) =>
+      captureTerminalTail(
+        await serializeOutput(["Done.", top, ...rows, bottom, "~/proj"].join("\r\n")),
+        20,
+        true,
+        "pi"
+      ).inputLine;
+
+    it("reads one row holding only the cursor at its start as empty", async () => {
+      expect(await read([CURSOR])).toEqual({ state: "empty", text: "" });
+    });
+
+    it.each([
+      ["a cursorless row of text", ["add a test"]],
+      ["two cursors", [`${CURSOR} ${CURSOR}`]],
+      ["two blank rows under a cursor at the start", [CURSOR, ""]],
+      ["a cursor painted in a tint", [`\x1b[48;5;236m${CURSOR}\x1b[49m`]],
+      ["a tinted cursor before untinted blanks", [`\x1b[48;5;236m${CURSOR}\x1b[49m      `]],
+      ["a tinted row", [`\x1b[48;5;236m${CURSOR}\x1b[11X\x1b[49m`]],
+      ["a coloured word", [`\x1b[33mPick a model\x1b[39m ${CURSOR}`]],
+    ])("reads %s as unknown", async (_, rows) => {
+      expect(await read(rows)).toEqual({ state: "unknown", text: "" });
+    });
+
+    it("never closes the box on a rule drawn only partly in colour", async () => {
+      const partly = "\x1b[38;5;8m──────\x1b[39m──────";
+      expect((await read([CURSOR], partly)).state).toBe("unknown");
+    });
   });
 
   it("passes Pi's screen through the ghost drop untouched", async () => {
@@ -359,10 +383,11 @@ describe("input line on captured Pi editor screens", () => {
     expect(dropInputSuggestion(screen)).not.toContain("dim words");
   });
 
-  it("leaves the screen unmarked, since Pi draws no suggestion", async () => {
-    const screen = await serializeCastAt(PI_EDITOR, "finished");
-    const tail = captureTerminalTail(screen, 20, true, "pi");
-    expect(tail.content).not.toContain("suggested by");
-    expect(tail.content).toContain("Done. I added the test for the empty list case");
-  });
+  it.each(["finished", "finished-draft"])(
+    "leaves the %s screen unmarked, since Pi draws no suggestion",
+    async (at) => {
+      const screen = await serializeCastAt(PI_EDITOR, at);
+      expect(observeInputLine(screen, inputSuggestionRuleFor("pi")).marked).toBe(screen);
+    }
+  );
 });
