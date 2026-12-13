@@ -190,6 +190,8 @@ export function CanopyGlobalAssistant({
   // handover moving the dock) never takes the keyboard back to it.
   const [focusAsk, setFocusAsk] = useState(0);
   const focusedAskRef = useRef(0);
+  // Each Take input, so one answered after the person moved to another session focuses nothing.
+  const claimRef = useRef(0);
   useEffect(() => {
     if (focusAsk === 0 || focusAsk === focusedAskRef.current) return;
     let frame = 0;
@@ -237,8 +239,9 @@ export function CanopyGlobalAssistant({
           startSend={startSend}
           canClaimInput={attachmentId !== null}
           onClaimInput={() => {
+            const asked = ++claimRef.current;
             void claimInput().then((claimed) => {
-              if (claimed) setFocusAsk((ask) => ask + 1);
+              if (claimed && claimRef.current === asked) setFocusAsk((ask) => ask + 1);
             });
           }}
         />
@@ -291,8 +294,9 @@ export function CanopyGlobalAssistant({
           sessions={openSessions}
           shownSlot={slot}
           onSelect={(next) => {
-            // A composer focus still pending was asked for under the last session.
+            // A composer focus pending or still being claimed was asked for under the last session.
             focusedAskRef.current = focusAsk;
+            claimRef.current += 1;
             setPicked(next);
           }}
         />
