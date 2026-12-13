@@ -494,7 +494,7 @@ describe("agent.launch with no frontend", () => {
     );
 
     expect(result).toMatchObject({ ok: true });
-    expect(spawned(invoke).command).toBe("hermes --query READY --thinking high");
+    expect(spawned(invoke).command).toMatch(/ --query 'READY' --thinking high$/);
   });
 
   it("records a headless Vibe run's model where its command selects it (#15569)", async () => {

@@ -31,17 +31,20 @@ describe("launchPromptFormRefusal (#18469)", () => {
   describe("with a form that ends options before the prompt", () => {
     beforeEach(() => register(TERMINATED));
 
-    it.each([
-      ["an interactive launch", { prompt: "READY" }],
-      ["a launch that leaves the mode unset", { prompt: "READY", interactive: undefined }],
-      ["a headless launch", { prompt: "READY", interactive: false }],
-      ["a prompt that starts with a hyphen", { prompt: "-v is the flag to check" }],
-      ["flags mixed with empty ones", { prompt: "READY", flagsOverride: ["", "--no-tools"] }],
-    ])("refuses caller flags on %s", (_label, { flagsOverride, ...launch }) => {
-      const refusal = launchPromptFormRefusal("hermes", {
-        ...launch,
-        agentLaunchFlags: flagsOverride ?? FLAGS,
-      });
+    it.each<[string, Parameters<typeof launchPromptFormRefusal>[1]]>([
+      ["an interactive launch", { prompt: "READY", agentLaunchFlags: FLAGS }],
+      [
+        "a launch that leaves the mode unset",
+        { prompt: "READY", interactive: undefined, agentLaunchFlags: FLAGS },
+      ],
+      ["a headless launch", { prompt: "READY", interactive: false, agentLaunchFlags: FLAGS }],
+      [
+        "a prompt that starts with a hyphen",
+        { prompt: "-v is the flag to check", agentLaunchFlags: FLAGS },
+      ],
+      ["flags mixed with empty ones", { prompt: "READY", agentLaunchFlags: ["", "--no-tools"] }],
+    ])("refuses caller flags on %s", (_label, launch) => {
+      const refusal = launchPromptFormRefusal("hermes", launch);
       expect(refusal).toMatch(/^Hermes's \w+ prompt form holds "--"/);
       expect(refusal).toMatch(/terminal\.sendCommand/);
     });
@@ -49,14 +52,14 @@ describe("launchPromptFormRefusal (#18469)", () => {
     it("names the mode whose form holds the terminator", () => {
       expect(
         launchPromptFormRefusal("hermes", { prompt: "READY", agentLaunchFlags: FLAGS })
-      ).toMatch(/in interactive mode/);
+      ).toMatch(/interactive prompt form/);
       expect(
         launchPromptFormRefusal("hermes", {
           prompt: "READY",
           interactive: false,
           agentLaunchFlags: FLAGS,
         })
-      ).toMatch(/in headless mode/);
+      ).toMatch(/headless prompt form/);
     });
 
     it("names neither the prompt nor the flags", () => {
