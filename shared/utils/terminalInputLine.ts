@@ -345,10 +345,12 @@ function findBox(screen: ScreenRows, rule: CompiledRule): BoxRow[] | null {
  * a band: a frame it doesn't close is no box.
  *
  * The rows count as the editor only when they hold what it draws: plain cells
- * and exactly one inverse cell, the CLI's cursor. A styled cell means the rules
- * frame something else in the editor's place (a selector, a dialog), and no
- * cursor or two means the editor can't be placed, so a reader of the rows
- * under the box never mistakes a selector's frame for it.
+ * on the default background and exactly one inverse cell, the CLI's cursor. A
+ * styled cell or a tinted row means the rules frame something else in the
+ * editor's place (a selector, a dialog), and no cursor or two means the editor
+ * can't be placed, so a reader of the rows under the box never mistakes a
+ * selector's frame for it. An extension that draws a plain editor of its own
+ * in that place can't be told from it.
  */
 function editorBox(screen: ScreenRows, rule: CompiledEditorRule): BoxRow[] | null {
   const isEdge = (i: number): boolean =>
@@ -360,7 +362,11 @@ function editorBox(screen: ScreenRows, rule: CompiledEditorRule): BoxRow[] | nul
       if (!isEdge(top)) continue;
       if (top === bottom - 1) return null;
       const out: BoxRow[] = [];
-      for (let r = top + 1; r < bottom; r++) out.push({ row: r, cells: screen.read(r).cells });
+      for (let r = top + 1; r < bottom; r++) {
+        const { cells, bg } = screen.read(r);
+        if (bg !== "") return null;
+        out.push({ row: r, cells });
+      }
       const cells = out.flatMap((row) => row.cells);
       if (cells.filter((cell) => cell.inverse).length !== 1) return null;
       if (cells.some((cell) => !isBlank(cell) && (cell.fg !== "" || cell.dim))) return null;
@@ -649,6 +655,8 @@ export function readInputBoxScreen(
  * generic drop every other agent keeps.
  */
 export function dropInputSuggestion(serialized: string, rule?: AgentInputSuggestionConfig): string {
+  // An editor draws no suggestion, so nothing on its screen is one to drop.
+  if (rule?.frame === "editor") return serialized;
   const reading = read(serialized, rule);
   if (reading.box !== null && reading.screen !== null) {
     const rows = [...reading.screen.rows];

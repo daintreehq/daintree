@@ -342,6 +342,23 @@ describe("input line on captured Pi editor screens", () => {
     });
   });
 
+  it("reads a blank editor painted in a background tint of its own as unknown", async () => {
+    const edge = "\x1b[38;5;8m────────────\x1b[39m";
+    const draw = (row: string) =>
+      serializeOutput(`Done.\r\n${edge}\r\n${row}\r\n${edge}\r\n~/proj`);
+    const plainRow = await draw("\x1b[7m \x1b[27m");
+    expect(captureTerminalTail(plainRow, 20, true, "pi").inputLine.state).toBe("empty");
+    const tinted = await draw("\x1b[48;5;236m\x1b[7m \x1b[27m\x1b[11X\x1b[49m");
+    expect(captureTerminalTail(tinted, 20, true, "pi").inputLine.state).toBe("unknown");
+  });
+
+  it("passes Pi's screen through the ghost drop untouched", async () => {
+    const pi = inputSuggestionRuleFor("pi");
+    const screen = await serializeOutput("> \x1b[2mdim words\x1b[22m\r\n");
+    expect(dropInputSuggestion(screen, pi)).toBe(screen);
+    expect(dropInputSuggestion(screen)).not.toContain("dim words");
+  });
+
   it("leaves the screen unmarked, since Pi draws no suggestion", async () => {
     const screen = await serializeCastAt(PI_EDITOR, "finished");
     const tail = captureTerminalTail(screen, 20, true, "pi");
