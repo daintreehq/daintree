@@ -1736,6 +1736,24 @@ describe("CanopyView's docked global assistant (#16214)", () => {
         expect(labels()[0]).toContain("Second session");
         expect(marked()).toContain("First session");
         expect(attachedSlots()).toEqual([0]);
+        // The row on screen keeps the list's Tab stop.
+        expect(
+          assistantRows()
+            .filter((row) => row.tabIndex === 0)
+            .map((row) => row.textContent)
+        ).toEqual([marked()]);
+
+        // An ask is news, not a reorder: the session asking takes the pane.
+        directory = {
+          ...directory,
+          entries: [{ ...second, waitingReason: "approval" }, first],
+        };
+        await act(async () => {
+          vi.advanceTimersByTime(AGENT_DIRECTORY_POLL_MS);
+        });
+        await settle();
+        expect(marked()).toContain("Second session");
+        expect(attachedSlots()).toEqual([0, 1]);
       } finally {
         vi.useRealTimers();
       }

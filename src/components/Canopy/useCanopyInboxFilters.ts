@@ -310,10 +310,43 @@ export function useCanopyInboxFilters({
     ]
   );
   // Moving on, after an archive or ⌘↩ from a reply, lands on a worker: the cursor handlers act on a worker's run.
+  // Landed on with nothing chosen, a quiet global session's row keeps the lead
+  // while it is still drawn and another quiet global row tops the list (#18462):
+  // the directory reordering this machine's sessions never moves the pane. An
+  // ask, a search, a role, a work filter or a fresh opening lands afresh.
+  const [heldGlobal, setHeldGlobal] = useState<{ id: string; key: string } | null>(null);
+  const holdKey = `${roleFilter}|${appliedQuery}|${workOf?.assistantId ?? ""}`;
   const firstAssistant = useMemo(() => {
     const first = projection.navigation[0];
-    return first?.role === "assistant" ? first.item : null;
-  }, [projection]);
+    if (first?.role !== "assistant") return null;
+    if (
+      heldGlobal === null ||
+      heldGlobal.key !== holdKey ||
+      first.item.ask !== null ||
+      !isOwnGlobalAssistant(first.item)
+    ) {
+      return first.item;
+    }
+    const held = projection.navigation.find(
+      (entry) =>
+        entry.role === "assistant" &&
+        entry.item.id === heldGlobal.id &&
+        entry.item.ask === null &&
+        isOwnGlobalAssistant(entry.item)
+    );
+    return held?.role === "assistant" ? held.item : first.item;
+  }, [projection, heldGlobal, holdKey]);
+  const nextHeld =
+    isOpen && firstAssistant !== null && isOwnGlobalAssistant(firstAssistant)
+      ? firstAssistant.id
+      : null;
+  if (
+    nextHeld === null
+      ? heldGlobal !== null
+      : heldGlobal?.id !== nextHeld || heldGlobal.key !== holdKey
+  ) {
+    setHeldGlobal(nextHeld === null ? null : { id: nextHeld, key: holdKey });
+  }
   const workerNavigation = useMemo(() => projection.navigation.filter(isWorkerEntry), [projection]);
   // Main holds a native page back only for an ask the panel shows: told the
   // rows as listed, filters included, whenever they change — and told again
