@@ -25,16 +25,10 @@ import {
 import { SessionBindingError } from "../rendererBridge.js";
 
 describe("Resource error envelope (integration through sessionServer)", () => {
-  async function readResource(
-    server: ReturnType<typeof createSessionServer>,
-    uri: string,
-  ) {
+  async function readResource(server: ReturnType<typeof createSessionServer>, uri: string) {
     const handlers = (
       server as unknown as {
-        _requestHandlers: Map<
-          string,
-          (req: unknown, extra: unknown) => Promise<unknown>
-        >;
+        _requestHandlers: Map<string, (req: unknown, extra: unknown) => Promise<unknown>>;
       }
     )._requestHandlers;
     const handler = handlers.get("resources/read");
@@ -46,7 +40,7 @@ describe("Resource error envelope (integration through sessionServer)", () => {
         _meta: {},
         sendNotification: vi.fn(),
         requestId: 1,
-      },
+      }
     );
   }
 
@@ -131,18 +125,12 @@ describe("Resource error envelope (integration through sessionServer)", () => {
     const server = createSessionServer("s-res-ok", deps);
     await server.connect(makeMockTransport());
 
-    const result = (await readResource(
-      server,
-      "daintree://worktree/wt-1/pulse",
-    )) as {
+    const result = (await readResource(server, "daintree://worktree/wt-1/pulse")) as {
       contents: { uri: string; mimeType: string; text: string }[];
     };
     expect(result.contents).toHaveLength(1);
     expect(result.contents[0].mimeType).toBe("application/json");
-    expect(JSON.parse(result.contents[0].text)).toEqual({
-      commits: [],
-      status: "clean",
-    });
+    expect(JSON.parse(result.contents[0].text)).toEqual({ commits: [], status: "clean" });
   });
 
   it("throws InvalidRequest McpError on unknown URI (no structured data)", async () => {
@@ -183,10 +171,7 @@ describe("Resource error envelope (integration through sessionServer)", () => {
     const server = createSessionServer("s-res-agentstate", deps);
     await server.connect(makeMockTransport());
 
-    const result = (await readResource(
-      server,
-      "daintree://agent/claude/state",
-    )) as {
+    const result = (await readResource(server, "daintree://agent/claude/state")) as {
       contents: { uri: string; mimeType: string; text: string }[];
     };
     const parsed = JSON.parse(result.contents[0].text);
@@ -219,10 +204,7 @@ describe("Resource error envelope (integration through sessionServer)", () => {
     const server = createSessionServer("s-res-agentstate-working", deps);
     await server.connect(makeMockTransport());
 
-    const result = (await readResource(
-      server,
-      "daintree://agent/codex/state",
-    )) as {
+    const result = (await readResource(server, "daintree://agent/codex/state")) as {
       contents: { uri: string; mimeType: string; text: string }[];
     };
     const parsed = JSON.parse(result.contents[0].text);
@@ -235,9 +217,7 @@ describe("Resource error envelope (integration through sessionServer)", () => {
     async function readText(uri: string, result: unknown): Promise<string> {
       const deps = fakeDeps({
         sessionStore: fakeSessionStore("full"),
-        dispatchAction: vi
-          .fn()
-          .mockResolvedValue({ result: { ok: true, result } }),
+        dispatchAction: vi.fn().mockResolvedValue({ result: { ok: true, result } }),
       });
       const server = createSessionServer(`s-res-oversized-${uri}`, deps);
       await server.connect(makeMockTransport());
@@ -264,21 +244,14 @@ describe("Resource error envelope (integration through sessionServer)", () => {
 
     it("keeps an over-budget issue page parseable, in budget, and marked partial", async () => {
       const items = Array.from({ length: 400 }, (_, i) => issueRow(i + 1));
-      const page = {
-        items,
-        nextCursor: "cursor-2",
-        hasMore: true,
-        totalCount: 900,
-      };
+      const page = { items, nextCursor: "cursor-2", hasMore: true, totalCount: 900 };
       expect(Buffer.byteLength(JSON.stringify(page), "utf8")).toBeGreaterThan(
-        RESOURCE_TEXT_MAX_BYTES,
+        RESOURCE_TEXT_MAX_BYTES
       );
 
       const text = await readText("daintree://project/current/issues", page);
 
-      expect(Buffer.byteLength(text, "utf8")).toBeLessThanOrEqual(
-        RESOURCE_TEXT_MAX_BYTES,
-      );
+      expect(Buffer.byteLength(text, "utf8")).toBeLessThanOrEqual(RESOURCE_TEXT_MAX_BYTES);
       const parsed = JSON.parse(text);
       expect(parsed.items.length).toBeGreaterThan(0);
       expect(parsed.items.length).toBeLessThan(items.length);
@@ -321,14 +294,12 @@ describe("Resource error envelope (integration through sessionServer)", () => {
         recentCommits,
       };
       expect(Buffer.byteLength(JSON.stringify(pulse), "utf8")).toBeGreaterThan(
-        RESOURCE_TEXT_MAX_BYTES,
+        RESOURCE_TEXT_MAX_BYTES
       );
 
       const text = await readText("daintree://worktree/wt-1/pulse", pulse);
 
-      expect(Buffer.byteLength(text, "utf8")).toBeLessThanOrEqual(
-        RESOURCE_TEXT_MAX_BYTES,
-      );
+      expect(Buffer.byteLength(text, "utf8")).toBeLessThanOrEqual(RESOURCE_TEXT_MAX_BYTES);
       const parsed = JSON.parse(text);
       expect(parsed.worktreeId).toBe("wt-1");
       expect(parsed.commitsInRange).toBe(321);
@@ -372,9 +343,7 @@ describe("Resource error envelope (integration through sessionServer)", () => {
 
       const text = await readText("daintree://worktree/wt-1/pulse", pulse);
 
-      expect(Buffer.byteLength(text, "utf8")).toBeLessThanOrEqual(
-        RESOURCE_TEXT_MAX_BYTES,
-      );
+      expect(Buffer.byteLength(text, "utf8")).toBeLessThanOrEqual(RESOURCE_TEXT_MAX_BYTES);
       const parsed = JSON.parse(text);
       const keptCommits = parsed.recentCommits.length;
       const keptDays = parsed.heatmap.length;
@@ -384,9 +353,7 @@ describe("Resource error envelope (integration through sessionServer)", () => {
       expect(parsed.heatmap).toEqual(heatmap.slice(heatmap.length - keptDays));
       expect(parsed.truncated.omitted).toEqual({
         recentCommits: recentCommits.length - keptCommits,
-        ...(keptDays < heatmap.length
-          ? { heatmap: heatmap.length - keptDays }
-          : {}),
+        ...(keptDays < heatmap.length ? { heatmap: heatmap.length - keptDays } : {}),
       });
       // Commits were placed against an empty heatmap, and no further one fits there.
       const oneMoreCommit = JSON.stringify({
@@ -401,21 +368,14 @@ describe("Resource error envelope (integration through sessionServer)", () => {
         heatmap: [],
         recentCommits: recentCommits.slice(0, keptCommits + 1),
       });
-      expect(Buffer.byteLength(oneMoreCommit, "utf8")).toBeGreaterThan(
-        RESOURCE_TEXT_MAX_BYTES,
-      );
+      expect(Buffer.byteLength(oneMoreCommit, "utf8")).toBeGreaterThan(RESOURCE_TEXT_MAX_BYTES);
     });
   });
 });
 
 describe("resources/list reads its independent categories together (#17492)", () => {
-  type Dispatch = (
-    actionId: string,
-    args?: unknown,
-  ) => Promise<DispatchEnvelope>;
-  const ok = (result: unknown): DispatchEnvelope => ({
-    result: { ok: true, result },
-  });
+  type Dispatch = (actionId: string, args?: unknown) => Promise<DispatchEnvelope>;
+  const ok = (result: unknown): DispatchEnvelope => ({ result: { ok: true, result } });
   function deferred<T>() {
     let resolve!: (value: T) => void;
     let reject!: (reason: unknown) => void;
@@ -430,10 +390,7 @@ describe("resources/list reads its independent categories together (#17492)", ()
   const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
 
   async function listingServer(dispatchAction: Dispatch) {
-    const deps = fakeDeps({
-      sessionStore: fakeSessionStore("full"),
-      dispatchAction,
-    });
+    const deps = fakeDeps({ sessionStore: fakeSessionStore("full"), dispatchAction });
     const server = createSessionServer("s_list_concurrent", deps);
     await server.connect(makeMockTransport());
     return server;
@@ -454,10 +411,7 @@ describe("resources/list reads its independent categories together (#17492)", ()
     }>;
     await settle();
 
-    expect(dispatchAction.mock.calls.map(([id]) => id)).toEqual([
-      "worktree.list",
-      "terminal.list",
-    ]);
+    expect(dispatchAction.mock.calls.map(([id]) => id)).toEqual(["worktree.list", "terminal.list"]);
 
     // Settled in the reverse of listing order, so an order that followed
     // arrival would put the terminal entries first.
@@ -494,9 +448,7 @@ describe("resources/list reads its independent categories together (#17492)", ()
       worktrees.reject(new Error("renderer hiccup"));
 
       const uris = (await listing).resources.map((r) => r.uri);
-      expect(uris.some((uri) => uri.startsWith("daintree://worktree/"))).toBe(
-        false,
-      );
+      expect(uris.some((uri) => uri.startsWith("daintree://worktree/"))).toBe(false);
       expect(uris).toContain("daintree://terminal/t-1/scrollback");
     } finally {
       errorSpy.mockRestore();
@@ -506,16 +458,13 @@ describe("resources/list reads its independent categories together (#17492)", ()
   it("refuses for a dead pin on worktree.list without waiting on a slow terminal.list", async () => {
     const terminals = deferred<DispatchEnvelope>();
     const dispatchAction = vi.fn<Dispatch>((actionId) => {
-      if (actionId === "worktree.list")
-        return Promise.reject(new SessionBindingError(1234));
+      if (actionId === "worktree.list") return Promise.reject(new SessionBindingError(1234));
       if (actionId === "terminal.list") return terminals.promise;
       return Promise.resolve(ok(null));
     });
     const server = await listingServer(dispatchAction);
 
-    await expect(
-      callHandler(server, "resources/list", {}),
-    ).rejects.toMatchObject({
+    await expect(callHandler(server, "resources/list", {})).rejects.toMatchObject({
       data: { code: SESSION_BINDING_GONE },
     });
 
@@ -530,8 +479,7 @@ describe("resources/list reads its independent categories together (#17492)", ()
     const worktrees = deferred<DispatchEnvelope>();
     const dispatchAction = vi.fn<Dispatch>((actionId) => {
       if (actionId === "worktree.list") return worktrees.promise;
-      if (actionId === "terminal.list")
-        return Promise.reject(new SessionBindingError(2));
+      if (actionId === "terminal.list") return Promise.reject(new SessionBindingError(2));
       return Promise.resolve(ok(null));
     });
     const server = await listingServer(dispatchAction);
@@ -539,17 +487,14 @@ describe("resources/list reads its independent categories together (#17492)", ()
     const listing = callHandler(server, "resources/list", {});
     const outcome = listing.then(
       () => null,
-      (err: unknown) => err,
+      (err: unknown) => err
     );
     await settle();
     // Both refusals have to exist for the precedence to mean anything.
     expect(dispatchAction).toHaveBeenCalledWith("terminal.list", {});
     worktrees.reject(new SessionBindingError(1));
 
-    const err = (await outcome) as {
-      message?: string;
-      data?: { code?: string };
-    } | null;
+    const err = (await outcome) as { message?: string; data?: { code?: string } } | null;
     expect(err?.data?.code).toBe(SESSION_BINDING_GONE);
     // McpError prefixes its own code; the dead pin's id is what tells them apart.
     expect(err?.message).toContain(new SessionBindingError(1).message);
@@ -557,26 +502,20 @@ describe("resources/list reads its independent categories together (#17492)", ()
 
   it("still refuses for a dead pin on terminal.list after worktree.list succeeds", async () => {
     const dispatchAction = vi.fn<Dispatch>((actionId) => {
-      if (actionId === "worktree.list")
-        return Promise.resolve(ok([{ id: "wt-1" }]));
-      if (actionId === "terminal.list")
-        return Promise.reject(new SessionBindingError(7));
+      if (actionId === "worktree.list") return Promise.resolve(ok([{ id: "wt-1" }]));
+      if (actionId === "terminal.list") return Promise.reject(new SessionBindingError(7));
       return Promise.resolve(ok(null));
     });
     const server = await listingServer(dispatchAction);
 
-    await expect(
-      callHandler(server, "resources/list", {}),
-    ).rejects.toMatchObject({
+    await expect(callHandler(server, "resources/list", {})).rejects.toMatchObject({
       data: { code: SESSION_BINDING_GONE },
     });
   });
 
   describe("a paged worktree listing (#18463)", () => {
     const pulseUris = (resources: Array<{ uri: string }>) =>
-      resources
-        .map((r) => r.uri)
-        .filter((uri) => uri.startsWith("daintree://worktree/"));
+      resources.map((r) => r.uri).filter((uri) => uri.startsWith("daintree://worktree/"));
 
     it("lists every page's worktrees, following the continuation it is handed", async () => {
       const dispatchAction = vi.fn<Dispatch>((actionId, args) => {
@@ -590,16 +529,12 @@ describe("resources/list reads its independent categories together (#17492)", ()
             nextOffset: offset === 0 ? 2 : null,
             setFingerprint: "f1",
             restarted: false,
-          }),
+          })
         );
       });
       const server = await listingServer(dispatchAction);
 
-      const { resources } = (await callHandler(
-        server,
-        "resources/list",
-        {},
-      )) as {
+      const { resources } = (await callHandler(server, "resources/list", {})) as {
         resources: Array<{ uri: string }>;
       };
 
@@ -609,9 +544,7 @@ describe("resources/list reads its independent categories together (#17492)", ()
         "daintree://worktree/wt-3/pulse",
       ]);
       expect(
-        dispatchAction.mock.calls
-          .filter(([id]) => id === "worktree.list")
-          .map(([, a]) => a),
+        dispatchAction.mock.calls.filter(([id]) => id === "worktree.list").map(([, a]) => a)
       ).toEqual([{}, { offset: 2, setFingerprint: "f1" }]);
     });
 
@@ -644,11 +577,7 @@ describe("resources/list reads its independent categories together (#17492)", ()
       });
       const server = await listingServer(dispatchAction);
 
-      const { resources } = (await callHandler(
-        server,
-        "resources/list",
-        {},
-      )) as {
+      const { resources } = (await callHandler(server, "resources/list", {})) as {
         resources: Array<{ uri: string }>;
       };
 
@@ -661,32 +590,25 @@ describe("resources/list reads its independent categories together (#17492)", ()
     it("drops the worktree entries rather than list a set that keeps changing", async () => {
       const dispatchAction = vi.fn<Dispatch>((actionId, args) => {
         if (actionId !== "worktree.list") return Promise.resolve(ok([]));
-        const restarted =
-          (args as { offset?: number } | undefined)?.offset !== undefined;
+        const restarted = (args as { offset?: number } | undefined)?.offset !== undefined;
         return Promise.resolve(
           ok({
             worktrees: [{ id: "wt-1" }],
             nextOffset: 1,
             setFingerprint: "f",
             restarted,
-          }),
+          })
         );
       });
       const server = await listingServer(dispatchAction);
       const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
 
       try {
-        const { resources } = (await callHandler(
-          server,
-          "resources/list",
-          {},
-        )) as {
+        const { resources } = (await callHandler(server, "resources/list", {})) as {
           resources: Array<{ uri: string }>;
         };
         expect(pulseUris(resources)).toEqual([]);
-        expect(
-          dispatchAction.mock.calls.filter(([id]) => id === "worktree.list"),
-        ).toHaveLength(3);
+        expect(dispatchAction.mock.calls.filter(([id]) => id === "worktree.list")).toHaveLength(3);
       } finally {
         errorSpy.mockRestore();
       }

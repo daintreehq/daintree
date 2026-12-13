@@ -10,23 +10,23 @@ vi.mock("@/clients", () => ({
     getAvailableBranch: vi.fn(),
   },
 }));
-const viewWorktrees = vi.hoisted(
-  () => new Map<string, Record<string, unknown>>(),
-);
+const viewWorktrees = vi.hoisted(() => new Map<string, Record<string, unknown>>());
 vi.mock("@/store/createWorktreeStore", () => ({
-  getCurrentViewStore: () => ({
-    getState: () => ({ worktrees: viewWorktrees }),
-  }),
+  getCurrentViewStore: () => ({ getState: () => ({ worktrees: viewWorktrees }) }),
 }));
 
 import { registerWorktreeQueryActions } from "../worktreeQueryActions";
+import { WorktreeListResultSchema } from "../schemas";
+import type { ActionContext } from "@shared/types/actions";
+
+const NO_CONTEXT: ActionContext = {};
 
 type ActionFactory = () => AnyActionDefinition;
 
 function getDefinition(
   id: string,
   worktrees: unknown[] = [],
-  activeWorktreeId: string | null = null,
+  activeWorktreeId: string | null = null
 ): AnyActionDefinition {
   const registry = new Map<string, ActionFactory>();
   registerWorktreeQueryActions(
@@ -34,7 +34,7 @@ function getDefinition(
     {
       getWorktrees: () => worktrees,
       getActiveWorktreeId: () => activeWorktreeId,
-    } as never,
+    } as never
   );
   return registry.get(id)!();
 }
@@ -77,12 +77,11 @@ describe("worktree.list result shape", () => {
         { id: "wt-2", path: "/repo-wt/b", branch: "b", isMainWorktree: false },
         { id: "wt-1", path: "/repo", branch: "main", isMainWorktree: true },
       ],
-      "wt-2",
+      "wt-2"
     );
 
     expect(definition.argsSchema?.safeParse(undefined).success).toBe(true);
-    const result = await definition.run(undefined as never, {} as never);
-    const parsed = definition.resultSchema!.parse(result);
+    const parsed = WorktreeListResultSchema.parse(await definition.run(undefined, NO_CONTEXT));
 
     expect(parsed).toMatchObject({
       worktrees: [
@@ -104,38 +103,23 @@ describe("worktree.list result shape", () => {
       isMainWorktree: false,
     }));
     const definition = getDefinition("worktree.list", worktrees);
+    expect(definition.resultSchema).toBe(WorktreeListResultSchema);
 
-    const first = definition.resultSchema!.parse(
-      await definition.run({ limit: 2 } as never, {} as never),
-    ) as {
-      worktrees: Array<{ id: string }>;
-      nextOffset: number;
-      setFingerprint: string;
-    };
+    const first = WorktreeListResultSchema.parse(await definition.run({ limit: 2 }, NO_CONTEXT));
     expect(first.worktrees.map((w) => w.id)).toEqual(["wt-0", "wt-1"]);
 
-    const args = definition.argsSchema!.parse({
+    const args: unknown = definition.argsSchema!.parse({
       offset: first.nextOffset,
       setFingerprint: first.setFingerprint,
     });
-    const second = definition.resultSchema!.parse(
-      await definition.run(args as never, {} as never),
-    );
-    expect(second).toMatchObject({
-      worktrees: [{ id: "wt-2" }],
-      nextOffset: null,
-    });
+    const second = WorktreeListResultSchema.parse(await definition.run(args, NO_CONTEXT));
+    expect(second).toMatchObject({ worktrees: [{ id: "wt-2" }], nextOffset: null });
 
     // The result schema must keep a field the page builder adds, or dispatch strips it.
-    const withOmission = definition.resultSchema!.parse({
+    const withOmission = WorktreeListResultSchema.parse({
       ...second,
-      worktrees: [
-        {
-          ...(second as { worktrees: object[] }).worktrees[0],
-          omittedFields: ["prTitle"],
-        },
-      ],
-    }) as { worktrees: Array<{ omittedFields?: string[] }> };
+      worktrees: [{ ...second.worktrees[0], omittedFields: ["prTitle"] }],
+    });
     expect(withOmission.worktrees[0]!.omittedFields).toEqual(["prTitle"]);
   });
 });
@@ -189,7 +173,7 @@ describe("worktree.listBranches bounded reads", () => {
       const current: number = offset;
       const page = (await run(
         { rootPath: "/repo", offset: current, limit: 200 } as never,
-        {} as never,
+        {} as never
       )) as { branches: { name: string }[]; nextOffset: number | null };
       seen.push(...page.branches.map((b) => b.name));
       offset = page.nextOffset;
@@ -205,10 +189,7 @@ describe("worktree.listBranches bounded reads", () => {
     mockListBranches.mockResolvedValue(branches(2000));
     const run = getRun("worktree.listBranches");
 
-    const result = (await run(
-      { rootPath: "/repo", limit: 100000 } as never,
-      {} as never,
-    )) as {
+    const result = (await run({ rootPath: "/repo", limit: 100000 } as never, {} as never)) as {
       branches: unknown[];
       limit: number;
     };
@@ -219,13 +200,7 @@ describe("worktree.listBranches bounded reads", () => {
 
   it("drops fields the schema does not advertise", async () => {
     mockListBranches.mockResolvedValue([
-      {
-        name: "main",
-        current: true,
-        commit: "abc",
-        label: "internal",
-        blob: "z".repeat(5000),
-      },
+      { name: "main", current: true, commit: "abc", label: "internal", blob: "z".repeat(5000) },
     ]);
     const run = getRun("worktree.listBranches");
 
@@ -248,10 +223,7 @@ describe("worktree.listBranches bounded reads", () => {
     mockListBranches.mockResolvedValue(branches(5));
     const run = getRun("worktree.listBranches");
 
-    const result = (await run(
-      { rootPath: "/repo", offset: 999 } as never,
-      {} as never,
-    )) as {
+    const result = (await run({ rootPath: "/repo", offset: 999 } as never, {} as never)) as {
       branches: unknown[];
       total: number;
       hasMore: boolean;
@@ -266,11 +238,7 @@ describe("worktree.listBranches bounded reads", () => {
 describe("worktree.getCurrent follows the dispatch context (#12486)", () => {
   beforeEach(() => {
     viewWorktrees.clear();
-    viewWorktrees.set("wt-launch", {
-      id: "wt-launch",
-      path: "/repo/launch",
-      branch: "launch",
-    });
+    viewWorktrees.set("wt-launch", { id: "wt-launch", path: "/repo/launch", branch: "launch" });
     viewWorktrees.set("wt-selected", {
       id: "wt-selected",
       path: "/repo/selected",
@@ -283,13 +251,9 @@ describe("worktree.getCurrent follows the dispatch context (#12486)", () => {
     // user selects another; "current" is the pane's own (#8317).
     const definition = getDefinition("worktree.getCurrent", [], "wt-selected");
 
-    const result: unknown = await definition.run(undefined, {
-      activeWorktreeId: "wt-launch",
-    });
+    const result: unknown = await definition.run(undefined, { activeWorktreeId: "wt-launch" });
 
-    expect(result).toMatchObject({
-      worktree: { id: "wt-launch", path: "/repo/launch" },
-    });
+    expect(result).toMatchObject({ worktree: { id: "wt-launch", path: "/repo/launch" } });
   });
 
   it("falls back to the live selection when the context names no worktree", async () => {
@@ -303,9 +267,7 @@ describe("worktree.getCurrent follows the dispatch context (#12486)", () => {
   it("reports no worktree when the replayed one is gone, rather than borrowing the selection", async () => {
     const definition = getDefinition("worktree.getCurrent", [], "wt-selected");
 
-    const result: unknown = await definition.run(undefined, {
-      activeWorktreeId: "wt-deleted",
-    });
+    const result: unknown = await definition.run(undefined, { activeWorktreeId: "wt-deleted" });
 
     expect(result).toEqual({ worktree: null });
   });

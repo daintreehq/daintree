@@ -9,13 +9,9 @@ import {
 } from "../worktreeListPage";
 import { MCP_RESPONSE_TEXT_MAX_BYTES } from "../../config/mcpLimits";
 
-const bytes = (value: unknown) =>
-  Buffer.byteLength(JSON.stringify(value), "utf8");
+const bytes = (value: unknown) => Buffer.byteLength(JSON.stringify(value), "utf8");
 
-function row(
-  index: number,
-  overrides: Partial<WorktreeSummary> = {},
-): WorktreeSummary {
+function row(index: number, overrides: Partial<WorktreeSummary> = {}): WorktreeSummary {
   const id = `wt-${String(index).padStart(5, "0")}`;
   return {
     id,
@@ -43,7 +39,7 @@ function rows(count: number): WorktreeSummary[] {
 function drain(
   summaries: () => readonly WorktreeSummary[],
   base: WorktreeListArgs = {},
-  maxBytes?: number,
+  maxBytes?: number
 ): WorktreeListPage[] {
   const pages: WorktreeListPage[] = [];
   let args: WorktreeListArgs = base;
@@ -63,11 +59,7 @@ function drain(
 describe("buildWorktreeListPage", () => {
   it("answers a small project in one page with every row", () => {
     const page = buildWorktreeListPage(rows(3), undefined);
-    expect(page.worktrees.map((w) => w.id)).toEqual([
-      "wt-00000",
-      "wt-00001",
-      "wt-00002",
-    ]);
+    expect(page.worktrees.map((w) => w.id)).toEqual(["wt-00000", "wt-00001", "wt-00002"]);
     expect(page).toMatchObject({
       total: 3,
       hasMore: false,
@@ -79,9 +71,7 @@ describe("buildWorktreeListPage", () => {
 
   it("pages a list past the response cap, every page within budget and every id once", () => {
     const all = rows(600);
-    expect(bytes({ worktrees: all })).toBeGreaterThan(
-      MCP_RESPONSE_TEXT_MAX_BYTES * 3,
-    );
+    expect(bytes({ worktrees: all })).toBeGreaterThan(MCP_RESPONSE_TEXT_MAX_BYTES * 3);
 
     const pages = drain(() => all);
     expect(pages.length).toBeGreaterThanOrEqual(3);
@@ -106,13 +96,9 @@ describe("buildWorktreeListPage", () => {
   it("puts the main worktree first and the rest in id order, whatever order it was given", () => {
     const given = [row(2), row(0, { isMain: true, id: "zz-main" }), row(1)];
     const page = buildWorktreeListPage(given, {});
-    expect(page.worktrees.map((w) => w.id)).toEqual([
-      "zz-main",
-      "wt-00001",
-      "wt-00002",
-    ]);
+    expect(page.worktrees.map((w) => w.id)).toEqual(["zz-main", "wt-00001", "wt-00002"]);
     expect(buildWorktreeListPage([...given].reverse(), {}).setFingerprint).toBe(
-      page.setFingerprint,
+      page.setFingerprint
     );
   });
 
@@ -134,10 +120,7 @@ describe("buildWorktreeListPage", () => {
   });
 
   it("filters by exact branch, and answers a miss in one call", () => {
-    const all = [
-      ...rows(50),
-      row(99, { id: "wt-dup", branch: "feature/issue-7-分支" }),
-    ];
+    const all = [...rows(50), row(99, { id: "wt-dup", branch: "feature/issue-7-分支" })];
     const hit = buildWorktreeListPage(all, { branch: "feature/issue-7-分支" });
     expect(hit.worktrees.map((w) => w.id)).toEqual(["wt-00007", "wt-dup"]);
     expect(hit.total).toBe(2);
@@ -149,9 +132,7 @@ describe("buildWorktreeListPage", () => {
       hasMore: false,
       nextOffset: null,
     });
-    expect(
-      buildWorktreeListPage(all, { branch: "FEATURE/issue-7-分支" }).total,
-    ).toBe(0);
+    expect(buildWorktreeListPage(all, { branch: "FEATURE/issue-7-分支" }).total).toBe(0);
   });
 
   it("keeps detached worktrees out of a branch filter", () => {
@@ -180,9 +161,7 @@ describe("buildWorktreeListPage", () => {
   it("restarts when a worktree switches branch under a branch filter's walk", () => {
     const current = rows(5).map((w) => ({ ...w, branch: "same" }));
     const first = buildWorktreeListPage(current, { branch: "same", limit: 2 });
-    const changed = current.map((w, i) =>
-      i === 0 ? { ...w, branch: "other" } : w,
-    );
+    const changed = current.map((w, i) => (i === 0 ? { ...w, branch: "other" } : w));
     const next = buildWorktreeListPage(changed, {
       branch: "same",
       limit: 2,
@@ -246,17 +225,13 @@ describe("buildWorktreeListPage", () => {
     });
     expect(only!.lastCommit).toBeNull();
     expect(only!.prTitle).toBeNull();
-    expect(only!.omittedFields).toEqual([
-      "lastCommit",
-      "issueTitle",
-      "prTitle",
-    ]);
+    expect(only!.omittedFields).toEqual(["lastCommit", "issueTitle", "prTitle"]);
   });
 
   it("fails rather than overflow when even a row's identity does not fit", () => {
-    expect(() =>
-      buildWorktreeListPage([row(1, { path: "/p".repeat(2_000) })], {}, 1_000),
-    ).toThrow(/offset 0 is too large/);
+    expect(() => buildWorktreeListPage([row(1, { path: "/p".repeat(2_000) })], {}, 1_000)).toThrow(
+      /offset 0 is too large/
+    );
   });
 
   it("returns an empty final page for an offset past the end of an unchanged set", () => {
@@ -283,15 +258,10 @@ describe("WorktreeListArgsSchema", () => {
   it("refuses an offset without the fingerprint it continues", () => {
     expect(WorktreeListArgsSchema.safeParse({ offset: 5 }).success).toBe(false);
     expect(WorktreeListArgsSchema.safeParse({ offset: 0 }).success).toBe(true);
-    expect(
-      WorktreeListArgsSchema.safeParse({ offset: 5, setFingerprint: "f" })
-        .success,
-    ).toBe(true);
+    expect(WorktreeListArgsSchema.safeParse({ offset: 5, setFingerprint: "f" }).success).toBe(true);
   });
 
   it("refuses an empty branch", () => {
-    expect(WorktreeListArgsSchema.safeParse({ branch: "" }).success).toBe(
-      false,
-    );
+    expect(WorktreeListArgsSchema.safeParse({ branch: "" }).success).toBe(false);
   });
 });

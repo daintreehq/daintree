@@ -14,18 +14,12 @@ export type WorktreeSummary = ReturnType<typeof toWorktreeSummary>;
  * would pass the destination and be cut by the Shell, losing its structured
  * half there instead.
  */
-export const WORKTREE_LIST_PAGE_MAX_BYTES =
-  MCP_RESPONSE_TEXT_MAX_BYTES - 2 * 1024;
+export const WORKTREE_LIST_PAGE_MAX_BYTES = MCP_RESPONSE_TEXT_MAX_BYTES - 2 * 1024;
 
 export const WORKTREE_LIST_LIMIT_MAX = 500;
 
 /** Free-text fields an oversized row gives up, least useful first. */
-const DROPPABLE_FIELDS = [
-  "lastCommit",
-  "issueTitle",
-  "prTitle",
-  "prUrl",
-] as const;
+const DROPPABLE_FIELDS = ["lastCommit", "issueTitle", "prTitle", "prUrl"] as const;
 type DroppableField = (typeof DROPPABLE_FIELDS)[number];
 
 export const WorktreeListArgsSchema = z
@@ -48,11 +42,7 @@ export const WorktreeListArgsSchema = z
       .max(WORKTREE_LIST_LIMIT_MAX)
       .optional()
       .describe(`Most rows per page (max ${WORKTREE_LIST_LIMIT_MAX}).`),
-    setFingerprint: z
-      .string()
-      .min(1)
-      .optional()
-      .describe("From the page `nextOffset` came from."),
+    setFingerprint: z.string().min(1).optional().describe("From the page `nextOffset` came from."),
   })
   .refine((args) => !args.offset || args.setFingerprint !== undefined, {
     path: ["setFingerprint"],
@@ -102,10 +92,7 @@ function hash53(text: string, seed: number): number {
  * Identity of the ordered set a continuation walks. Only what decides which row
  * sits at which offset: a title or status changing between pages moves nothing.
  */
-function fingerprintOf(
-  branch: string | null,
-  rows: readonly WorktreeSummary[],
-): string {
+function fingerprintOf(branch: string | null, rows: readonly WorktreeSummary[]): string {
   const text = JSON.stringify([
     1,
     branch,
@@ -116,17 +103,13 @@ function fingerprintOf(
     .join("");
 }
 
-const bytesOf = (value: unknown): number =>
-  utf8ByteLength(JSON.stringify(value));
+const bytesOf = (value: unknown): number => utf8ByteLength(JSON.stringify(value));
 
 /**
  * A row too large for a page of its own, with its free text dropped until it
  * fits. Null when even its identity does not fit.
  */
-function shrinkRow(
-  row: WorktreeSummary,
-  budget: number,
-): WorktreeListRow | null {
+function shrinkRow(row: WorktreeSummary, budget: number): WorktreeListRow | null {
   const omittedFields: DroppableField[] = [];
   let shrunk: WorktreeListRow = { ...row };
   for (const field of DROPPABLE_FIELDS) {
@@ -151,14 +134,10 @@ function shrinkRow(
 export function buildWorktreeListPage(
   summaries: readonly WorktreeSummary[],
   args: WorktreeListArgs,
-  maxBytes: number = WORKTREE_LIST_PAGE_MAX_BYTES,
+  maxBytes: number = WORKTREE_LIST_PAGE_MAX_BYTES
 ): WorktreeListPage {
   const branch = args?.branch ?? null;
-  const matched = (
-    branch === null
-      ? [...summaries]
-      : summaries.filter((s) => s.branch === branch)
-  )
+  const matched = (branch === null ? [...summaries] : summaries.filter((s) => s.branch === branch))
     .slice()
     .sort(compareRows);
   const total = matched.length;
@@ -168,7 +147,7 @@ export function buildWorktreeListPage(
   const offset = restarted ? 0 : Math.min(requested, total);
   const rowCap = Math.min(
     Math.max(Math.trunc(args?.limit ?? WORKTREE_LIST_LIMIT_MAX) || 1, 1),
-    WORKTREE_LIST_LIMIT_MAX,
+    WORKTREE_LIST_LIMIT_MAX
   );
 
   // The envelope at its longest: `false` outspells `true`, and `nextOffset` is
@@ -182,18 +161,11 @@ export function buildWorktreeListPage(
     setFingerprint,
     restarted: false,
   });
-  const envelopeBytes = Math.max(
-    bytesOf(envelope(null)),
-    bytesOf(envelope(total)),
-  );
+  const envelopeBytes = Math.max(bytesOf(envelope(null)), bytesOf(envelope(total)));
 
   const worktrees: WorktreeListRow[] = [];
   let used = envelopeBytes;
-  for (
-    let index = offset;
-    index < total && worktrees.length < rowCap;
-    index++
-  ) {
+  for (let index = offset; index < total && worktrees.length < rowCap; index++) {
     const row = matched[index]!;
     const separator = worktrees.length > 0 ? 1 : 0;
     const cost = bytesOf(row) + separator;

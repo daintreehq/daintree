@@ -4,10 +4,7 @@ import {
   TerminalRestoredSchema,
 } from "@shared/types/terminalStatusSchemas";
 import { AwaitedReplySchema } from "@shared/types/replyWait";
-import {
-  BUILT_IN_AGENT_IDS,
-  BUILT_IN_TERMINAL_TYPES,
-} from "@shared/config/agentIds";
+import { BUILT_IN_AGENT_IDS, BUILT_IN_TERMINAL_TYPES } from "@shared/config/agentIds";
 import { DANGEROUS_MODES } from "@shared/types/dangerousMode";
 import {
   AGENT_LAST_MESSAGE_UNAVAILABLE_REASONS,
@@ -23,19 +20,14 @@ import {
 // system (`agent.launch`). Plugin ids are validated at registration time in
 // `pluginAgentRegistry`; this schema is not the authoritative boundary for them.
 export const AgentIdSchema = z
-  .union([
-    z.enum([...BUILT_IN_AGENT_IDS, "terminal", "browser", "dev-preview"]),
-    z.string().min(1),
-  ])
+  .union([z.enum([...BUILT_IN_AGENT_IDS, "terminal", "browser", "dev-preview"]), z.string().min(1)])
   .describe(
-    "Agent CLI id from the agent listing. Other strings are accepted, so a bad id fails at launch, not validation.",
+    "Agent CLI id from the agent listing. Other strings are accepted, so a bad id fails at launch, not validation."
   );
 
 export const LaunchLocationSchema = z
   .enum(["grid", "dock", "overlay"])
-  .describe(
-    '"grid" main grid (default), "dock" sidebar dock, "overlay" floating overlay.',
-  );
+  .describe('"grid" main grid (default), "dock" sidebar dock, "overlay" floating overlay.');
 
 // `agent.launch` alone can park a new agent: the shortcut actions open a pane
 // the user asked to see, so they keep the visible locations.
@@ -63,7 +55,7 @@ export const TerminalSpawnSourceSchema = z
 export const AddPanelFocusPolicySchema = z
   .enum(["auto", "preserve", "take"])
   .describe(
-    'Focus the new panel: "auto" (default) unless the assistant owns input, "preserve" never, "take" always. Use preserve for background spawns.',
+    'Focus the new panel: "auto" (default) unless the assistant owns input, "preserve" never, "take" always. Use preserve for background spawns.'
   );
 
 // Derived from the settingsTabIds tuples so the action schema can't drift from
@@ -121,30 +113,26 @@ export const PulseRangeDaysSchema = z
   .union([z.literal(60), z.literal(120), z.literal(180)])
   .optional()
   .default(60)
-  .describe(
-    "Days of commit activity to aggregate. Wider windows walk more history.",
-  );
+  .describe("Days of commit activity to aggregate. Wider windows walk more history.");
 
 export const FileSearchPayloadSchema = z.object({
   cwd: z
     .string()
     .optional()
     .describe(
-      "Absolute root path to search under. Defaults to the active worktree; the call fails when it is omitted and no worktree is active.",
+      "Absolute root path to search under. Defaults to the active worktree; the call fails when it is omitted and no worktree is active."
     ),
   query: z
     .string()
     .describe(
-      "Matched as a plain substring against file names and paths — not as a glob, and not file contents. Use a source-reading capability to search inside files.",
+      "Matched as a plain substring against file names and paths — not as a glob, and not file contents. Use a source-reading capability to search inside files."
     ),
   limit: z
     .number()
     .int()
     .positive()
     .optional()
-    .describe(
-      "Caps how many matches come back; results are truncated silently rather than paged.",
-    ),
+    .describe("Caps how many matches come back; results are truncated silently rather than paged."),
 });
 
 /**
@@ -172,9 +160,7 @@ export interface PaginationOptions {
  * longer be `.extend()`ed, so a tool that paginates *and* takes a location has
  * to assemble one flat shape rather than chaining two builders.
  */
-export function paginationShape(
-  options: PaginationOptions = {},
-): Record<string, z.ZodTypeAny> {
+export function paginationShape(options: PaginationOptions = {}): Record<string, z.ZodTypeAny> {
   const { legacy = [], cursor = false, offset = true, maxLimit } = options;
 
   const limitField = maxLimit
@@ -192,7 +178,7 @@ export function paginationShape(
       .describe(
         maxLimit
           ? `Maximum number of items to return (max ${maxLimit}).`
-          : "Maximum number of items to return.",
+          : "Maximum number of items to return."
       ),
   };
   if (offset) {
@@ -208,7 +194,7 @@ export function paginationShape(
       .string()
       .optional()
       .describe(
-        "Opaque cursor — pass the previous response's `nextCursor` to fetch the next page.",
+        "Opaque cursor — pass the previous response's `nextCursor` to fetch the next page."
       );
   }
   for (const alias of legacy) {
@@ -230,22 +216,18 @@ export function paginationShape(
 export function foldPagination(
   value: Record<string, unknown>,
   ctx: z.RefinementCtx,
-  legacy: readonly LegacyPaginationAlias[] = [],
+  legacy: readonly LegacyPaginationAlias[] = []
 ): Record<string, unknown> | typeof z.NEVER {
   if (!legacy.includes("skip")) return value;
 
-  const { skip, ...rest } = value as {
-    skip?: number;
-    offset?: number;
-  } & Record<string, unknown>;
+  const { skip, ...rest } = value as { skip?: number; offset?: number } & Record<string, unknown>;
   const supplied = [rest.offset, skip].filter(
-    (candidate): candidate is number => candidate !== undefined,
+    (candidate): candidate is number => candidate !== undefined
   );
   if (new Set(supplied).size > 1) {
     ctx.addIssue({
       code: "custom",
-      message:
-        "`offset` and `skip` are aliases for the same value — supply only one.",
+      message: "`offset` and `skip` are aliases for the same value — supply only one.",
     });
     return z.NEVER;
   }
@@ -262,43 +244,27 @@ export function foldPagination(
  * negative one would reach `git log --skip`. Throws a static message — the
  * rejected value is never echoed back.
  */
-export function decodeIndexCursor(
-  cursor: string | undefined,
-): number | undefined {
+export function decodeIndexCursor(cursor: string | undefined): number | undefined {
   if (cursor === undefined) return undefined;
   // `Number("")` and `Number(" ")` are 0, so an empty cursor would read as a
   // valid "start from the top" rather than the caller error it is.
   const parsed = cursor.trim() === "" ? Number.NaN : Number(cursor);
   if (!Number.isSafeInteger(parsed) || parsed < 0) {
-    throw new Error(
-      "Invalid cursor — pass back the `nextCursor` from the previous response.",
-    );
+    throw new Error("Invalid cursor — pass back the `nextCursor` from the previous response.");
   }
   return parsed;
 }
 
-export function withPagination<T extends z.ZodRawShape>(
-  extra: T,
-  options: PaginationOptions = {},
-) {
-  return z
-    .object({ ...paginationShape(options), ...extra })
-    .transform((value, ctx) => {
-      const folded = foldPagination(
-        value as Record<string, unknown>,
-        ctx,
-        options.legacy ?? [],
-      );
-      if (folded === z.NEVER) return z.NEVER;
-      return folded as Omit<
-        z.core.output<z.ZodObject<T>>,
-        "offset" | "skip"
-      > & {
-        limit?: number;
-        offset?: number;
-        cursor?: string;
-      };
-    });
+export function withPagination<T extends z.ZodRawShape>(extra: T, options: PaginationOptions = {}) {
+  return z.object({ ...paginationShape(options), ...extra }).transform((value, ctx) => {
+    const folded = foldPagination(value as Record<string, unknown>, ctx, options.legacy ?? []);
+    if (folded === z.NEVER) return z.NEVER;
+    return folded as Omit<z.core.output<z.ZodObject<T>>, "offset" | "skip"> & {
+      limit?: number;
+      offset?: number;
+      cursor?: string;
+    };
+  });
 }
 
 /**
@@ -318,9 +284,7 @@ export function PaginatedResultSchema<T extends z.ZodTypeAny>(item: T) {
 
 export const CopyTreeOptionsSchema = z
   .object({
-    format: z
-      .enum(["xml", "json", "markdown", "tree", "ndjson", "sarif"])
-      .optional(),
+    format: z.enum(["xml", "json", "markdown", "tree", "ndjson", "sarif"]).optional(),
     // `filter` and `includePaths` are two spellings of one selection set, and both
     // feed the SDK's single `filter`. They used to collapse with `||`, so a caller
     // that put literal files in one and globs in the other silently lost the
@@ -336,7 +300,7 @@ export const CopyTreeOptionsSchema = z
       .union([z.string().min(1), z.array(z.string().min(1)).min(1)])
       .optional()
       .describe(
-        "Worktree-relative file paths or globs to include. Patterns match file paths, so a folder needs a glob: pass 'src/panels/**', not 'src/panels'; prefer `scopePaths` for a folder. Combined with `includePaths`; omit both for the whole worktree. An empty list or blank entry is rejected.",
+        "Worktree-relative file paths or globs to include. Patterns match file paths, so a folder needs a glob: pass 'src/panels/**', not 'src/panels'; prefer `scopePaths` for a folder. Combined with `includePaths`; omit both for the whole worktree. An empty list or blank entry is rejected."
       ),
     exclude: z.union([z.string(), z.array(z.string())]).optional(),
     // Undocumented on the wire until #11750, which is how a caller ended up
@@ -347,14 +311,14 @@ export const CopyTreeOptionsSchema = z
       .array(z.string())
       .optional()
       .describe(
-        "Force-include matches past ignore files, project and config exclusions, your `exclude`, the `modified`/`changed` filters and `maxFileSize`. Blunt: a broad pattern can pull in `node_modules`, and `../` reaches outside the worktree. It does not override `.git`, the 10MB memory ceiling, or the `maxFileCount`/`maxTotalSize`/`charLimit` budgets. To pass one ignore rule, use `scopePaths` with `scopeIgnoresIgnoreFiles`.",
+        "Force-include matches past ignore files, project and config exclusions, your `exclude`, the `modified`/`changed` filters and `maxFileSize`. Blunt: a broad pattern can pull in `node_modules`, and `../` reaches outside the worktree. It does not override `.git`, the 10MB memory ceiling, or the `maxFileCount`/`maxTotalSize`/`charLimit` budgets. To pass one ignore rule, use `scopePaths` with `scopeIgnoresIgnoreFiles`."
       ),
     includePaths: z
       .array(z.string().min(1))
       .min(1)
       .optional()
       .describe(
-        "Worktree-relative file paths or globs, for a curated bundle of scattered files (sources, supporting code, tests). Patterns match file paths, so a folder needs a glob: pass 'src/panels/**', not 'src/panels'; prefer `scopePaths` for a folder. Combined with `filter` when both are given. Unlike `scopePaths` it does not restrict traversal.",
+        "Worktree-relative file paths or globs, for a curated bundle of scattered files (sources, supporting code, tests). Patterns match file paths, so a folder needs a glob: pass 'src/panels/**', not 'src/panels'; prefer `scopePaths` for a folder. Combined with `filter` when both are given. Unlike `scopePaths` it does not restrict traversal."
       ),
     // An empty list or blank entry would resolve to the worktree root — a folder
     // copy that silently became a whole-worktree copy. Absent means no scoping.
@@ -363,13 +327,13 @@ export const CopyTreeOptionsSchema = z
       .min(1)
       .optional()
       .describe(
-        "Subtrees to restrict the copy to, as worktree-relative literal file or directory paths, not glob patterns: pass 'src/panels', not 'src/panels/**'. Prefer this over `filter` or `includePaths` for a folder. An empty list is rejected rather than copying everything. Restricts traversal, so `filter` and `includePaths` can only narrow within it.",
+        "Subtrees to restrict the copy to, as worktree-relative literal file or directory paths, not glob patterns: pass 'src/panels', not 'src/panels/**'. Prefer this over `filter` or `includePaths` for a folder. An empty list is rejected rather than copying everything. Restricts traversal, so `filter` and `includePaths` can only narrow within it."
       ),
     scopeIgnoresIgnoreFiles: z
       .boolean()
       .optional()
       .describe(
-        "Let `scopePaths` into subtrees a `.copytreeignore` or `.gitignore` rule would prune (default false). Requires `scopePaths`. Only the rules blocking entry into each scoped path are lifted; other rules, negations and nested ignore files all still apply, as do node_modules and config exclusions, `exclude`, `.git`, the git filters, `maxFileSize` and budgets. For a rule inside a selected folder, scope the exact file instead: a scoped folder subsumes its listed children.",
+        "Let `scopePaths` into subtrees a `.copytreeignore` or `.gitignore` rule would prune (default false). Requires `scopePaths`. Only the rules blocking entry into each scoped path are lifted; other rules, negations and nested ignore files all still apply, as do node_modules and config exclusions, `exclude`, `.git`, the git filters, `maxFileSize` and budgets. For a rule inside a selected folder, scope the exact file instead: a scoped folder subsumes its listed children."
       ),
     modified: z.boolean().optional(),
     changed: z.string().optional(),
@@ -400,17 +364,13 @@ export const CopyTreeOptionsSchema = z
       .int()
       .positive()
       .optional()
-      .describe(
-        "Character cap on the rendered bundle, positive. Omit for none.",
-      ),
+      .describe("Character cap on the rendered bundle, positive. Omit for none."),
     // These actions validate against their own copy of the options schema, so a
     // field only the IPC schema knows about is stripped before the request ever
     // leaves the renderer. `sort` was missing here while `CopyTreeOptions` and the
     // IPC schema both accepted it, so an MCP caller asking for a sort order
     // silently got the default one.
-    sort: z
-      .enum(["path", "size", "modified", "name", "extension", "depth"])
-      .optional(),
+    sort: z.enum(["path", "size", "modified", "name", "extension", "depth"]).optional(),
   })
   // Scope-bound, so `scopeIgnoresIgnoreFiles` alone does nothing at all: the SDK
   // only consults it while walking `scope` entries. Accepting it silently is the
@@ -419,10 +379,7 @@ export const CopyTreeOptionsSchema = z
   // missing field costs one round trip instead. Pinned on the IPC schema too;
   // neither derives from the other.
   .superRefine((options, ctx) => {
-    if (
-      options.scopeIgnoresIgnoreFiles === true &&
-      !options.scopePaths?.length
-    ) {
+    if (options.scopeIgnoresIgnoreFiles === true && !options.scopePaths?.length) {
       ctx.addIssue({
         code: "custom",
         path: ["scopeIgnoresIgnoreFiles"],
@@ -467,17 +424,9 @@ export const AgentSettingsEntrySchema = z
  * ambiguity `setupStatus` exists to remove.
  */
 export const WorktreeSetupStateSchema = z
-  .enum([
-    "pending",
-    "running",
-    "ready",
-    "failed",
-    "timed-out",
-    "needs-approval",
-    "unknown",
-  ])
+  .enum(["pending", "running", "ready", "failed", "timed-out", "needs-approval", "unknown"])
   .describe(
-    "pending, running (config copy, submodules, setup script, provisioning, plugin steps), ready, failed, timed-out, needs-approval (awaits the user's approval; you can't give it), or unknown (not created by this host, or it restarted since).",
+    "pending, running (config copy, submodules, setup script, provisioning, plugin steps), ready, failed, timed-out, needs-approval (awaits the user's approval; you can't give it), or unknown (not created by this host, or it restarted since)."
   );
 
 export const WorktreeSummarySchema = z.object({
@@ -510,10 +459,8 @@ export const WorktreeSummarySchema = z.object({
 export const WorktreeListResultSchema = z.object({
   worktrees: z.array(
     WorktreeSummarySchema.extend({
-      omittedFields: z
-        .array(z.enum(["lastCommit", "issueTitle", "prTitle", "prUrl"]))
-        .optional(),
-    }),
+      omittedFields: z.array(z.enum(["lastCommit", "issueTitle", "prTitle", "prUrl"])).optional(),
+    })
   ),
   total: z.number(),
   hasMore: z.boolean(),
@@ -522,7 +469,6 @@ export const WorktreeListResultSchema = z.object({
   setFingerprint: z.string(),
   restarted: z.boolean(),
 });
-
 // The count is every panel holding a limit slot in this project view (trash,
 // dialog and non-persisted panels excluded), the number `addPanel` enforces —
 // not the length of a filtered listing.
@@ -550,14 +496,7 @@ export const TerminalSummarySchema = z.object({
   // site happens to set `excludeFromPersistence`. One that doesn't would fail
   // the enum and, since dispatch parses results (#11539), take down the whole
   // listing instead of dropping a row.
-  location: z.enum([
-    "grid",
-    "dock",
-    "overlay",
-    "trash",
-    "background",
-    "dialog",
-  ]),
+  location: z.enum(["grid", "dock", "overlay", "trash", "background", "dialog"]),
   agentId: z.string().nullable(),
   agentState: z.string().nullable(),
   isInputLocked: z.boolean(),
@@ -585,19 +524,15 @@ export {
 } from "@shared/types/terminalStatusSchemas";
 
 export const TerminalSendCommandResultSchema = z.object({
-  sent: z
-    .boolean()
-    .describe("Accepted onto the terminal's lane; not evidence of delivery."),
+  sent: z.boolean().describe("Accepted onto the terminal's lane; not evidence of delivery."),
   terminalId: z.string(),
   command: z
     .string()
-    .describe(
-      "The submitted text, cut past 1024 characters: an echo, not a receipt.",
-    ),
+    .describe("The submitted text, cut past 1024 characters: an echo, not a receipt."),
   submissionToken: z
     .string()
     .describe(
-      "Pass with `terminalId` to a status read to see how far it got. Kept for the last 32 per terminal; lost on restart.",
+      "Pass with `terminalId` to a status read to see how far it got. Kept for the last 32 per terminal; lost on restart."
     ),
   message: z.string(),
   reply: AwaitedReplySchema.optional(),
@@ -608,47 +543,34 @@ export const TerminalSendCommandResultSchema = z.object({
  * the global Assistant neither launched nor was handed and asked to hold the
  * text for, a held message with no submission yet.
  */
-export const TerminalSendCommandOwnedResultSchema =
-  TerminalSendCommandResultSchema.extend({
-    submissionToken: z
-      .string()
-      .optional()
-      .describe(
-        "Pass with `terminalId` to a status read to see how far it got. Kept for the last 32 per terminal; lost on restart. Absent when held.",
-      ),
-    queued: z.boolean().optional(),
-    queuedSendToken: z
-      .string()
-      .optional()
-      .describe("Set when held: read it by this."),
-    expiresAt: z.number().optional(),
-    supersededToken: z
-      .string()
-      .optional()
-      .describe("Your held text this replaces, now unsent."),
-  });
+export const TerminalSendCommandOwnedResultSchema = TerminalSendCommandResultSchema.extend({
+  submissionToken: z
+    .string()
+    .optional()
+    .describe(
+      "Pass with `terminalId` to a status read to see how far it got. Kept for the last 32 per terminal; lost on restart. Absent when held."
+    ),
+  queued: z.boolean().optional(),
+  queuedSendToken: z.string().optional().describe("Set when held: read it by this."),
+  expiresAt: z.number().optional(),
+  supersededToken: z.string().optional().describe("Your held text this replaces, now unsent."),
+});
 
 const AgentLastMessageSchema = z.object({
   id: z.string().nullable(),
   text: z
     .string()
-    .describe(
-      "Its text blocks in order, cut to `maxBytes` once escaped, keeping the end.",
-    ),
+    .describe("Its text blocks in order, cut to `maxBytes` once escaped, keeping the end."),
   truncated: z.boolean().describe("The start of the message was cut to fit."),
   recordedAt: z.number().nullable(),
   stopReason: z
     .string()
     .nullable()
-    .describe(
-      "Raw from the transcript, not a verdict on whether the turn ended.",
-    ),
+    .describe("Raw from the transcript, not a verdict on whether the turn ended."),
   nextCursor: z
     .string()
     .nullable()
-    .describe(
-      "Pass as `cursor` for the text before this. Null once nothing earlier is in reach.",
-    ),
+    .describe("Pass as `cursor` for the text before this. Null once nothing earlier is in reach."),
 });
 
 /**
@@ -666,7 +588,7 @@ export const TerminalLastMessageResultSchema = z
       status: z.literal("ok"),
       provider: z.enum(["claude", "codex"]),
       message: AgentLastMessageSchema.nullable().describe(
-        "The selected reply with text. Null when only an unanswered tool call is on record.",
+        "The selected reply with text. Null when only an unanswered tool call is on record."
       ),
       unansweredToolUses: z
         .array(
@@ -676,18 +598,16 @@ export const TerminalLastMessageResultSchema = z
             input: z
               .record(z.string(), z.unknown())
               .optional()
-              .describe(
-                "Only on a question to the user; omitted whole when too large or deep.",
-              ),
-          }),
+              .describe("Only on a question to the user; omitted whole when too large or deep."),
+          })
         )
         .describe(
-          "Calls in or after the message with no later result, oldest first, at most 8. Not proof the agent is waiting on one.",
+          "Calls in or after the message with no later result, oldest first, at most 8. Not proof the agent is waiting on one."
         ),
       newerRecordsFollow: z
         .boolean()
         .describe(
-          "A prompt, tool result or later message follows the text, or a line is still being written.",
+          "A prompt, tool result or later message follows the text, or a line is still being written."
         ),
       fileUpdatedAt: z.number(),
     }),
@@ -696,7 +616,7 @@ export const TerminalLastMessageResultSchema = z
       reason: z
         .enum(AGENT_LAST_MESSAGE_UNAVAILABLE_REASONS)
         .describe(
-          "'provider-mismatch': an agent this cannot read. 'store-unknown': the panel's store is uncertain; nothing read. 'search-cap-reached': no reply within the bounded read; no older one substituted. 'message-not-found': no reply at that index, or the cursor's message changed.",
+          "'provider-mismatch': an agent this cannot read. 'store-unknown': the panel's store is uncertain; nothing read. 'search-cap-reached': no reply within the bounded read; no older one substituted. 'message-not-found': no reply at that index, or the cursor's message changed."
         ),
     }),
     z.object({
