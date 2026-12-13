@@ -7763,7 +7763,7 @@ exports[`ActionService.list() snapshot > produces a stable, sorted manifest snap
     "category": "worktree",
     "danger": "safe",
     "dangerRationale": undefined,
-    "description": "List every worktree in the active project with its branch, status and linked issue or pull request, to discover worktree ids. Never fails; empty means the project has none.",
+    "description": "List the active project's worktrees with branch, status and linked issue or PR, to find their ids. Paged: go on from \`nextOffset\` while set; on \`restarted\`, start over.",
     "examples": undefined,
     "id": "worktree.list",
     "keywords": undefined,

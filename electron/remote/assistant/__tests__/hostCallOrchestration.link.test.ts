@@ -18,6 +18,13 @@ vi.mock("electron", () => ({
 }));
 
 import type { ActionId, ActionManifestEntry } from "../../../../shared/types/actions.js";
+import { MCP_RESPONSE_TEXT_MAX_BYTES } from "../../../../shared/config/mcpLimits.js";
+import {
+  buildWorktreeListPage,
+  WorktreeListArgsSchema,
+  type WorktreeSummary,
+} from "../../../../shared/utils/worktreeListPage.js";
+import { buildToolCallResult } from "../../../services/mcp-server/toolCallResult.js";
 import {
   principalOwnerKey,
   relayOwnershipPrincipal,
@@ -135,6 +142,7 @@ const MANIFEST: ActionManifestEntry[] = [
   },
   entry("worktree.deleteOwned", "command", "confirm"),
   entry("worktree.retireOwned", "command", "confirm"),
+  entry("worktree.list", "query"),
 ];
 
 function deferred<T = void>() {
@@ -158,6 +166,8 @@ class Destination {
   readonly terminals = new Set<string>(["user-shell"]);
   readonly worktrees = new Set<string>();
   readonly dirty = new Set<string>();
+  /** The rows `worktree.list` pages through, as a view's store would summarise them. */
+  listed: WorktreeSummary[] = [];
   /** What this host's pty host reports running; nothing unless a test says so. */
   processes: TerminalProcessRecord[] = [];
   /** What git reports of a worktree here: clean and pushed unless a test says otherwise. */
@@ -271,6 +281,9 @@ class Destination {
       ({ result: { ok: false, error: { code, message } } }) as never;
     if (actionId === "terminal.list") {
       return ok({ terminals: [...this.terminals].map((id) => ({ id })) });
+    }
+    if (actionId === "worktree.list") {
+      return ok(buildWorktreeListPage(this.listed, WorktreeListArgsSchema.parse(args)));
     }
     if (actionId === "terminal.getStatus") {
       this.statusReads.push({ projectId: spec.projectId, global: spec.global === true, args });
@@ -736,6 +749,134 @@ async function restartHost(): Promise<void> {
     asked,
   });
 }
+
+describe("paging a large worktree list through host.call (#18463)", () => {
+  /** Long, non-ASCII and escape-heavy paths, as the issue's projects had. */
+  function syntheticWorktrees(count: number): WorktreeSummary[] {
+    return Array.from({ length: count }, (_, i) => {
+      const id = `/Users/开发者/Projects/"app"\\worktrees/${"長い名前".repeat(12)}-${String(i).padStart(4, "0")}`;
+      return {
+        id,
+        path: id,
+        branch: i === count - 1 ? "feature/the-one-we-want" : `feature/issue-${i}-修正`,
+        isActive: false,
+        isMain: i === 0,
+        issueNumber: i,
+        issueTitle: `Fix “${"ünïcödé ".repeat(4)}” for row ${i}`,
+        prNumber: i,
+        prTitle: `PR ${i}: tab\there, emoji 🌲`,
+        prUrl: `https://github.com/acme/app/pull/${i}`,
+        status: null,
+        lastCommit: `commit ${i}`,
+        setupState: "unknown",
+      };
+    });
+  }
+
+  /** The Shell's own response to the Global Assistant, built as `sessionServer` builds it. */
+  function shellResponse(value: unknown) {
+    const response = buildToolCallResult(value, {
+      structuredContent: value as Record<string, unknown>,
+    });
+    const [block] = response.content as Array<{ type: string; text: string }>;
+    return { response, textBytes: Buffer.byteLength(block!.text, "utf8") };
+  }
+
+  it("walks to a branch on the last page, every page whole and every id seen once", async () => {
+    destination.listed = syntheticWorktrees(400);
+    const unpaged = Buffer.byteLength(JSON.stringify({ worktrees: destination.listed }), "utf8");
+    expect(unpaged).toBeGreaterThan(MCP_RESPONSE_TEXT_MAX_BYTES * 3);
+
+    // Control characters JSON escapes to six bytes each, for a unique worst-case id per page.
+    const sixByte = [1, 2, 3, 4, 5, 6, 7, 11, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25].map(
+      (code) => String.fromCharCode(code)
+    );
+    const seen: string[] = [];
+    let foundOnPage = -1;
+    let pageCount = 0;
+    let args: Record<string, unknown> = {};
+    for (let page = 0; ; page++) {
+      expect(page).toBeLessThan(sixByte.length ** 2);
+      const newCallId =
+        "\u0001".repeat(254) +
+        sixByte[Math.floor(page / sixByte.length)]! +
+        sixByte[page % sixByte.length]!;
+      expect(Buffer.byteLength(JSON.stringify(newCallId), "utf8")).toBe(256 * 6 + 2);
+      const value = await settled(call("worktree.list", args, { newCallId }));
+      expect(value.callId).toBe(newCallId);
+      expect(value.result).toMatchObject({ isError: false, text: null });
+      const listed = value.result!.structured as {
+        worktrees: WorktreeSummary[];
+        nextOffset: number | null;
+        setFingerprint: string;
+        restarted: boolean;
+      };
+      expect(listed.restarted).toBe(false);
+
+      const { response, textBytes } = shellResponse(value);
+      expect(response.isError).toBeUndefined();
+      expect(response.structuredContent).toEqual(value);
+      expect(textBytes).toBeLessThanOrEqual(MCP_RESPONSE_TEXT_MAX_BYTES);
+
+      seen.push(...listed.worktrees.map((w) => w.id));
+      if (listed.worktrees.some((w) => w.branch === "feature/the-one-we-want")) foundOnPage = page;
+      pageCount++;
+      if (listed.nextOffset === null) break;
+      args = {
+        offset: listed.nextOffset,
+        setFingerprint: listed.setFingerprint,
+      };
+    }
+
+    expect(seen.length).toBeGreaterThanOrEqual(400);
+    expect(new Set(seen).size).toBe(seen.length);
+    expect(new Set(seen)).toEqual(new Set(destination.listed.map((w) => w.id)));
+    expect(pageCount).toBeGreaterThanOrEqual(3);
+    expect(foundOnPage).toBe(pageCount - 1);
+  });
+
+  it("finds or rules out a branch in one call with the exact filter", async () => {
+    destination.listed = syntheticWorktrees(400);
+
+    const hit = await settled(call("worktree.list", { branch: "feature/the-one-we-want" }));
+    expect(hit.result!.structured).toMatchObject({
+      worktrees: [{ id: destination.listed.at(-1)!.id }],
+      total: 1,
+      nextOffset: null,
+    });
+
+    const miss = await settled(call("worktree.list", { branch: "feature/nowhere" }));
+    expect(miss.result!.structured).toMatchObject({
+      worktrees: [],
+      total: 0,
+      nextOffset: null,
+    });
+  });
+
+  it("says to start over when the set changes between pages", async () => {
+    destination.listed = syntheticWorktrees(400);
+    const first = await settled(call("worktree.list", {}));
+    const page = first.result!.structured as {
+      nextOffset: number;
+      setFingerprint: string;
+    };
+
+    // One worktree replaced by another at the same count and position.
+    destination.listed = destination.listed.map((w, i) =>
+      i === 1 ? { ...w, id: `${w.id}-new`, path: `${w.path}-new` } : w
+    );
+    const next = await settled(
+      call("worktree.list", {
+        offset: page.nextOffset,
+        setFingerprint: page.setFingerprint,
+      })
+    );
+    expect(next.result!.structured).toMatchObject({
+      restarted: true,
+      offset: 0,
+    });
+  });
+});
 
 describe("host.call when an answer is lost (#14169)", () => {
   it("runs a launch once when its answer is lost and the call is resent by its callId", async () => {

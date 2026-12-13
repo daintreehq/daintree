@@ -455,6 +455,20 @@ export const WorktreeSummarySchema = z.object({
   setupState: WorktreeSetupStateSchema,
 });
 
+/** One `worktree.list` page (#18463); see `buildWorktreeListPage`. */
+export const WorktreeListResultSchema = z.object({
+  worktrees: z.array(
+    WorktreeSummarySchema.extend({
+      omittedFields: z.array(z.enum(["lastCommit", "issueTitle", "prTitle", "prUrl"])).optional(),
+    })
+  ),
+  total: z.number(),
+  hasMore: z.boolean(),
+  offset: z.number(),
+  nextOffset: z.number().nullable(),
+  setFingerprint: z.string(),
+  restarted: z.boolean(),
+});
 // The count is every panel holding a limit slot in this project view (trash,
 // dialog and non-persisted panels excluded), the number `addPanel` enforces —
 // not the length of a filtered listing.

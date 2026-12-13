@@ -369,22 +369,71 @@ async function readResourceContents(
   throw new McpError(ErrorCode.InvalidRequest, `Unknown resource URI: ${uri}`);
 }
 
+function listedItems(value: unknown): unknown[] {
+  if (Array.isArray(value)) return value;
+  if (value && typeof value === "object") {
+    for (const key of ["items", "results", "list", "terminals", "worktrees"]) {
+      const inner = (value as Record<string, unknown>)[key];
+      if (Array.isArray(inner)) return inner;
+    }
+  }
+  return [];
+}
+
+/** Where a paged listing says to continue, or null when it is complete. */
+function continuationOf(value: unknown): { offset: number; setFingerprint: string } | null {
+  if (!value || typeof value !== "object") return null;
+  const { nextOffset, setFingerprint } = value as Record<string, unknown>;
+  if (typeof nextOffset !== "number" || typeof setFingerprint !== "string") return null;
+  return { offset: nextOffset, setFingerprint };
+}
+
+/** Pages one listing can take, far past any real project, so a bad continuation can't spin. */
+const MAX_LISTING_PAGES = 1_000;
+
+/**
+ * Every item of a listing, following its continuation when it pages
+ * (`worktree.list`, #18463). A set that changes mid-walk restarts it, once;
+ * one that keeps changing is an enumeration failure rather than a listing that
+ * quietly missed rows. So is a continuation that doesn't resume exactly where
+ * its page ended, which would repeat or skip rows.
+ */
+async function readAllPages(
+  actionId: string,
+  dispatchAction: SessionServerDeps["dispatchAction"]
+): Promise<unknown[]> {
+  let value = unwrapDispatchResult(await dispatchAction(actionId, {}));
+  let page = listedItems(value);
+  let items = page;
+  let start = 0;
+  let restarts = 0;
+  for (let pages = 1; ; pages++) {
+    const next = continuationOf(value);
+    if (!next) return items;
+    if (next.offset !== start + page.length || page.length === 0) {
+      throw new Error(`${actionId} handed back a continuation that does not advance`);
+    }
+    if (pages >= MAX_LISTING_PAGES) throw new Error(`${actionId} did not finish paging`);
+    value = unwrapDispatchResult(await dispatchAction(actionId, next));
+    page = listedItems(value);
+    if ((value as { restarted?: unknown } | null)?.restarted === true) {
+      if (++restarts > 1) throw new Error(`${actionId} kept changing while it was listed`);
+      items = page;
+      start = 0;
+      continue;
+    }
+    items = items.concat(page);
+    start = next.offset;
+  }
+}
+
 async function tryDispatchList(
   actionId: string,
   dispatchAction: SessionServerDeps["dispatchAction"],
   bindingResourceListed: boolean
 ): Promise<unknown[]> {
   try {
-    const envelope = await dispatchAction(actionId, {});
-    const value = unwrapDispatchResult(envelope);
-    if (Array.isArray(value)) return value;
-    if (value && typeof value === "object") {
-      for (const key of ["items", "results", "list", "terminals", "worktrees"]) {
-        const inner = (value as Record<string, unknown>)[key];
-        if (Array.isArray(inner)) return inner;
-      }
-    }
-    return [];
+    return await readAllPages(actionId, dispatchAction);
   } catch (err) {
     // An unreachable route is not an empty workspace (#12082). Swallowing it
     // here would answer `resources/list` with an authoritative-looking "you
