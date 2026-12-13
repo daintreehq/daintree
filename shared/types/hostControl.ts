@@ -177,6 +177,10 @@ export const HostListArgsSchema = z.object({
     .max(HOST_LIST_PROJECT_CURSOR_MAX)
     .optional()
     .describe("A projectInventory.nextCursor: that host's next page, same query."),
+  sampleLocalLoad: z
+    .boolean()
+    .optional()
+    .describe('With hostId "local": read its load now if none fresh is held. Up to 3 s.'),
 });
 export type HostListArgs = z.infer<typeof HostListArgsSchema>;
 
@@ -300,7 +304,9 @@ export const HostListEntrySchema = z.object({
       temperatureZone: z.string().nullable().optional(),
     })
     .nullable()
-    .describe("Null: no sample. Any null field inside is unknown, never zero or unlimited."),
+    .describe(
+      "Null: no sample. Local null: nothing samples it; ask sampleLocalLoad. Null fields are unknown, never zero or unlimited."
+    ),
   agentsObserved: z
     .object({ working: z.number(), waiting: z.number(), idle: z.number() })
     .nullable(),

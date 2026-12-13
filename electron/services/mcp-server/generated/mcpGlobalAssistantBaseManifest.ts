@@ -540,6 +540,10 @@ export const MCP_GLOBAL_ASSISTANT_BASE_MANIFEST: readonly ActionManifestEntry[] 
           minLength: 1,
           maxLength: 1024,
         },
+        sampleLocalLoad: {
+          description: 'With hostId "local": read its load now if none fresh is held. Up to 3 s.',
+          type: "boolean",
+        },
       },
     },
     keywords: ["host", "remote", "assistant", "control", "load"],
@@ -861,7 +865,7 @@ export const MCP_GLOBAL_ASSISTANT_BASE_MANIFEST: readonly ActionManifestEntry[] 
                   },
                 ],
                 description:
-                  "Null: no sample. Any null field inside is unknown, never zero or unlimited.",
+                  "Null: no sample. Local null: nothing samples it; ask sampleLocalLoad. Null fields are unknown, never zero or unlimited.",
               },
               agentsObserved: {
                 anyOf: [
