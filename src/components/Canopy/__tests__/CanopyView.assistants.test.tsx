@@ -1704,6 +1704,28 @@ describe("CanopyView's docked global assistant (#16214)", () => {
       expect(attachedSlots()).toEqual([1, 2, 1]);
     });
 
+    it("follows the coordinator, not the row heading the list, until a global row is chosen", async () => {
+      directory.entries = [
+        assistant(0, { subject: GLOBAL_SUBJECT, label: "First session" }),
+        assistant(0, { subject: SECOND_SUBJECT, agentId: "codex", label: "Second session" }),
+      ];
+      useCanopyStore.setState({ globalDocked: false });
+      act(() => useCanopyStore.getState().setRoleFilter("assistants"));
+      render(<CanopyView frame={frame} />);
+      await settle();
+      expect(assistantRows()[0]!.textContent).toContain("First session");
+      // Shown only because it heads the list: the coordinator is on screen, with the switcher.
+      expect(attachedSlots()).toEqual([1]);
+      expect(sessionTab(2)!.getAttribute("aria-selected")).toBe("true");
+
+      // Chosen, a row shows its own run.
+      const first = assistantRows().find((row) => row.textContent?.includes("First session"))!;
+      await act(async () => fireEvent.click(first));
+      await settle();
+      expect(attachedSlots()).toEqual([1, 0]);
+      expect(dock()!.querySelector("[data-testid=help-global-session-tabs]")).toBeNull();
+    });
+
     it("lets a later docked session that stops fall back to the coordinator", async () => {
       views[0] = { ...views[0]!, coordinating: true };
       views[1] = { ...views[1]!, coordinating: false };

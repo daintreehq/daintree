@@ -733,6 +733,7 @@ function CanopyInbox({
     settleReplyFocus,
     assistantRefusal,
     selectedAssistant,
+    chosenAssistantId,
     selectNow,
     focusCardNow,
     openPaneNow,
@@ -1420,6 +1421,10 @@ function CanopyInbox({
   // The relationship filter keeps the list, and its banner, up even with nothing in it.
   // The global assistant's own row in the pane, or the assistant docked beside the agent.
   const selectedGlobal = selectedAssistant !== null && isOwnGlobalAssistant(selectedAssistant);
+  // Only a global row the person chose shows its own run (#18462): one shown
+  // because it heads the list would move with the directory's order, so the
+  // pane follows the coordinating session as the dock does.
+  const followsGlobalRow = selectedGlobal && chosenAssistantId === selectedAssistant.id;
   const globalPaneShown = globalDocked || selectedGlobal;
   const listsAssistants =
     (assistantsShown && (assistantItems.length > 0 || !workersShown)) || workOf !== null;
@@ -2320,7 +2325,7 @@ function CanopyInbox({
                 globalPaneShown ? (
                   <CanopyGlobalAssistant
                     item={selectedGlobal ? selectedAssistant : globalItem}
-                    followsRow={selectedGlobal}
+                    followsRow={followsGlobalRow}
                     candidates={globalItems}
                     refusal={assistantRefusal}
                     workOf={workOf?.assistantId ?? null}
