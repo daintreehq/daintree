@@ -171,6 +171,7 @@ vi.mock("@/components/icons/DaintreeIcon", () => ({ DaintreeIcon: () => null }))
 // The assistant's xterm lives inside the aside, so its helper textarea is a real
 // descendant of `panelRef` — that containment is what makes `isAssistantFocused()`
 // true after the xterm fallback fires.
+vi.mock("@/components/Panel/TerminalRedrawFlash", () => ({ TerminalRedrawFlash: () => null }));
 vi.mock("@/components/Terminal/XtermAdapter", () => ({
   XtermAdapter: () => (
     <div data-testid="xterm-adapter">

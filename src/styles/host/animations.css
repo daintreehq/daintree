@@ -673,6 +673,34 @@
   z-index: 2;
 }
 
+/* Redraw flash — a person's Redraw rebuilds the pane, often with nothing
+ * visibly different, so the pane flashes every time to show it ran (#18452).
+ * A brief tint wash with a ring, on its own overlay like the fleet pulse.
+ */
+@keyframes terminal-redraw-flash {
+  0% {
+    opacity: 0;
+  }
+  25% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+
+.terminal-redraw-flash-overlay {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  border-radius: inherit;
+  background: color-mix(in srgb, var(--theme-tint) 8%, transparent);
+  box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--theme-tint) 45%, transparent);
+  animation: terminal-redraw-flash var(--duration-300) var(--ease-out-expo) 1 both;
+  will-change: opacity;
+  z-index: 2;
+}
+
 /* Fleet preview enter cue — a one-shot tint flash on the title bar that
  * fires when a pane enters the preview set. Distinguishes the transient
  * hover-preview state from the durable multi-select state, which share

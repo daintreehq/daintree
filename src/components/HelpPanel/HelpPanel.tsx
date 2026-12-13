@@ -104,6 +104,7 @@ import { isPtyPanel } from "@shared/types/panel";
 import type { PinnedActionContextSnapshot } from "@shared/types/ipc/help";
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 import { hidePaneTerminal } from "@/services/terminal/visiblePaneTerminals";
+import { TerminalRedrawFlash } from "@/components/Panel/TerminalRedrawFlash";
 import {
   useGlobalAssistantIdentity,
   useProjectAssistantIdentity,
@@ -1575,6 +1576,7 @@ export function HelpPanel({
                       hasBottomBar={showHybridInputBar}
                     />
                   </Suspense>
+                  <TerminalRedrawFlash panelId={terminalId} />
                 </div>
               </AssistantTerminalContextMenu>
               {showHybridInputBar && (

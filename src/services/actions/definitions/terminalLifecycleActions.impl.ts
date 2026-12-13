@@ -38,6 +38,8 @@ import {
   throwTerminalMiss,
 } from "./terminalPlacement";
 import { isForegroundDispatch } from "./dispatchSource";
+import { emitTerminalRedrawFlash } from "@/services/terminal/redrawFlash";
+import { panelKindHasPty } from "@shared/config/panelKindRegistry";
 import { readTerminalPaneInfo } from "@/services/terminal/readTerminalPaneInfo";
 import {
   isRestoreRecoveryLaunching,
@@ -477,19 +479,23 @@ export const terminalLifecycleActionRuns = {
     const { terminalId } = (args as { terminalId?: string } | undefined) ?? {};
     requireExplicitTerminalIdForAgentDispatch("terminal.redraw", terminalId, ctx);
     const targetId = terminalId ?? focusedAtDispatch;
-    if (targetId) {
-      // Only a PERSON gets the bypass (#11638). #10863's write-quiescence
-      // deferral exists to stop an automatic out-of-band re-wrap landing
-      // under a live cursor-relative repaint, and a busy agent never opens
-      // the 300ms gap it waits for — so a human staring at a garbled pane
-      // needs to skip it, but a plugin or agent driving this action on a
-      // timer IS the automatic writer the guard was written for. Non-
-      // foreground dispatch still gets the renderer repair, just with the
-      // deferral intact.
-      peekTerminalService()?.resetRenderer(targetId, {
-        force: isForegroundDispatch(ctx?.dispatchSource),
-      });
+    if (!targetId) return;
+    if (isForegroundDispatch(ctx?.dispatchSource)) {
+      // A person's Redraw is a hard redraw (#18452): the pane is rebuilt from
+      // the host's copy, not repainted from the cells it already holds. The
+      // flash shows it ran even when the result looks the same. The shortcut
+      // targets whatever panel has focus, and a file or browser panel has no
+      // terminal to rebuild or flash.
+      const panel = usePanelStore.getState().panelsById[targetId];
+      if (!panel || !panelKindHasPty(panel.kind ?? "terminal")) return;
+      emitTerminalRedrawFlash(targetId);
+      void peekTerminalService()?.hardRedraw(targetId);
+      return;
     }
+    // A plugin or agent driving this on a timer is the automatic writer
+    // #10863's write-quiescence deferral was written for, so it keeps the
+    // renderer repair with the deferral intact (#11638).
+    peekTerminalService()?.resetRenderer(targetId, { force: false });
   },
   "terminal.resetModes": async (
     args: unknown,

@@ -509,7 +509,7 @@ export async function resolveInferenceLaunch(
     );
   }
   const route = findInferenceRoute(agentId, link.family);
-  let projection: ReturnType<typeof projectInferenceRoute> = null;
+  let projection: ReturnType<typeof projectInferenceRoute>;
   try {
     projection = route ? projectInferenceRoute(route, endpoint, inheritedEnv) : null;
   } catch (error) {
