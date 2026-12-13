@@ -907,6 +907,13 @@ export interface AgentConfig {
   id: string;
   name: string;
   command: string;
+  /**
+   * The subcommand every launch option belongs to, named right after the
+   * command on every launch, restart and resume (Kiro's `chat`, #18473). It is
+   * part of the command's shape, not a launch flag, so it is never captured
+   * with the flags a restart replays.
+   */
+  launchSubcommand?: string;
   /** Default CLI arguments to pass at spawn (before user flags) */
   args?: string[];
   color: string;

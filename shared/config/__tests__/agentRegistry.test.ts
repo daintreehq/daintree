@@ -1376,11 +1376,11 @@ describe("resume configuration", () => {
     }
   });
 
-  it("kiro is project-scoped and produces chat --resume args without an ID", () => {
+  it("kiro is project-scoped and produces --resume args without an ID", () => {
     const resume = getAgentConfig("kiro")?.resume;
     expect(resume?.kind).toBe("project-scoped");
     if (resume?.kind === "project-scoped") {
-      expect(resume.args()).toEqual(["chat", "--resume"]);
+      expect(resume.args()).toEqual(["--resume"]);
       expect(resume.quitCommand).toBe("/quit");
     }
   });
