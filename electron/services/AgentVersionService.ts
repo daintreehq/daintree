@@ -201,6 +201,17 @@ export class AgentVersionService {
     }
   }
 
+  /**
+   * The version the executable a launch starts says it is, asked now, as it
+   * names it: a path, or a bare command PATH finds. Never a cached reading, which
+   * can predate a relink, and never coerced from a stray number. Null when it
+   * prints no version or doesn't answer in time.
+   */
+  async readLaunchExecutableVersion(agentId: string, executable: string): Promise<string | null> {
+    const args = getEffectiveAgentConfig(agentId)?.version?.args;
+    return args ? this.readCopyVersion(executable, args) : null;
+  }
+
   private async readCopyVersion(path: string, args: string[]): Promise<string | null> {
     try {
       return this.reportedVersion(

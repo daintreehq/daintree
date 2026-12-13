@@ -1169,6 +1169,16 @@ export interface AgentConfig {
     githubRepo?: string;
     /** Release notes URL template (use {version} placeholder) */
     releaseNotesUrl?: string;
+    /**
+     * Majors of the CLI that reject this entry's interactive launch form. A pane
+     * launch is refused before it spawns when the executable it starts reports
+     * one, asked fresh at every launch, with {@link unsupportedMajorFix} as the
+     * way out. A launch is interactive when it carries the inline flag, as every
+     * interactive launch does (#16356); a headless one-shot isn't checked.
+     */
+    unsupportedInteractiveMajors?: readonly number[];
+    /** What the person can do about a refused major, ending in a full stop. */
+    unsupportedMajorFix?: string;
   };
   /**
    * Update command configuration. Each key names the install method whose

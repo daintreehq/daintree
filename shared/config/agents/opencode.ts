@@ -32,6 +32,11 @@ export const config: AgentConfig = {
     githubRepo: "anomalyco/opencode",
     npmPackage: "opencode-ai",
     releaseNotesUrl: "https://github.com/anomalyco/opencode/releases",
+    // OpenCode 2 moved `--mini` and `-m` under its `mini` subcommand, so this
+    // entry's launch prints root help and exits there (#18472).
+    unsupportedInteractiveMajors: [2],
+    unsupportedMajorFix:
+      "Daintree runs OpenCode 1 for now. Put a 1.x copy first on this host with 'npm install -g opencode-ai@latest', or, for Homebrew's 'opencode' formula, 'brew uninstall opencode' and then 'brew install anomalyco/tap/opencode'.",
   },
   update: {
     npm: "npm install -g opencode-ai@latest",

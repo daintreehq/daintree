@@ -137,3 +137,57 @@ export function rebaseAgentLaunchCommand(
   if (!split || !namesAgentExecutable(split.executable, registryCommand)) return command;
   return base + split.rest;
 }
+
+/**
+ * The words of a launch command's arguments, for matching whole options: a
+ * quoted span is one word, and outside quotes `\x` is `x`. POSIX `'\''` and
+ * PowerShell `''` both read back as the quote they stand for, so a prompt
+ * holding an option's text stays one word and never matches it.
+ */
+function launchArgWords(rest: string): string[] {
+  const words: string[] = [];
+  let word = "";
+  let inWord = false;
+  let quote: '"' | "'" | null = null;
+  for (let i = 0; i < rest.length; i++) {
+    const char = rest[i]!;
+    if (quote) {
+      if (char !== quote) word += char;
+      else if (quote === "'" && rest[i + 1] === "'") {
+        word += "'";
+        i++;
+      } else quote = null;
+    } else if (char === '"' || char === "'") {
+      quote = char;
+      inWord = true;
+    } else if (char === "\\" && i + 1 < rest.length) {
+      word += rest[i + 1];
+      i++;
+      inWord = true;
+    } else if (/\s/.test(char)) {
+      if (inWord) words.push(word);
+      word = "";
+      inWord = false;
+    } else {
+      word += char;
+      inWord = true;
+    }
+  }
+  if (inWord) words.push(word);
+  return words;
+}
+
+/**
+ * The executable a launch command of this agent starts and the words of its
+ * arguments, read back from the forms {@link resolveAgentLaunchBaseCommandFor}
+ * writes. Null when the command doesn't start with a copy of this agent, so a
+ * wrapper or anything Daintree didn't write is never guessed at.
+ */
+export function readAgentLaunchCommand(
+  command: string,
+  registryCommand: string
+): { executable: string; args: string[] } | null {
+  const split = splitLeadingExecutable(command);
+  if (!split || !namesAgentExecutable(split.executable, registryCommand)) return null;
+  return { executable: split.executable, args: launchArgWords(split.rest) };
+}

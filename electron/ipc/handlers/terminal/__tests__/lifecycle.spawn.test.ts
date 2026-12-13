@@ -399,6 +399,7 @@ import { CHANNELS } from "../../../channels.js";
 import { TRASH_TTL_MS } from "../../../../../shared/config/trash.js";
 import { registerTerminalLifecycleHandlers } from "../lifecycle.js";
 import { registerRemoteService } from "../../../../remote/runtime.js";
+import { setAgentVersionService } from "../../../../window/serviceRefs.js";
 import {
   _resetRelayRemovalLaunchesForTesting,
   noteRelayRemovalLaunch,
@@ -5456,5 +5457,93 @@ describe("graceful kill of an Assistant's PTY (#17919)", () => {
     await kill({}, "term-help");
 
     expect(mockNoteQuitCapture).not.toHaveBeenCalled();
+  });
+});
+
+describe("terminal spawn handler - OpenCode major gate (#18472)", () => {
+  const BREW = "/opt/homebrew/bin/opencode";
+  let ptyClient: {
+    spawn: ReturnType<typeof vi.fn>;
+    hasTerminal: ReturnType<typeof vi.fn>;
+    write: ReturnType<typeof vi.fn>;
+  };
+  let tmpDir: string;
+  // What the executable says now; discovery's cached reading stays at 1.19.4.
+  const onDisk: Record<string, string> = {};
+  const versions = {
+    getInstalledVersionForLaunch: vi.fn(async () => "1.19.4"),
+    readLaunchExecutableVersion: vi.fn(
+      async (_agentId: string, executable: string) => onDisk[executable] ?? null
+    ),
+  };
+
+  beforeEach(async () => {
+    vi.clearAllMocks();
+    const os = await import("os");
+    tmpDir = os.tmpdir();
+    ptyClient = {
+      spawn: vi.fn(),
+      hasTerminal: vi.fn(() => false),
+      write: vi.fn(),
+    };
+    mockGetCurrentProject.mockReturnValue({
+      id: "p1",
+      path: tmpDir,
+      name: "p",
+    });
+    mockGetProjectById.mockReturnValue(null);
+    mockGetProjectSettings.mockResolvedValue({});
+    mockValidateToken.mockReturnValue(false);
+    mockRevokePaneConfig.mockResolvedValue(undefined);
+    onDisk[BREW] = "1.19.4";
+    setAgentVersionService(versions as unknown as Parameters<typeof setAgentVersionService>[0]);
+  });
+
+  afterEach(() => {
+    setAgentVersionService(null);
+  });
+
+  async function spawnOpenCode(command: string) {
+    registerTerminalLifecycleHandlers({
+      ptyClient,
+    } as unknown as HandlerDependencies);
+    const handler = getSpawnHandler();
+    return handler(
+      {} as Electron.IpcMainInvokeEvent,
+      {
+        cols: 80,
+        rows: 24,
+        cwd: tmpDir,
+        command,
+        launchAgentId: "opencode",
+      } as unknown as Parameters<typeof handler>[1]
+    );
+  }
+
+  it("refuses a relinked 2.x before anything is spawned, written or minted", async () => {
+    await spawnOpenCode(`${BREW} --mini -m anthropic/claude-sonnet-4`);
+    expect(ptyClient.spawn).toHaveBeenCalledTimes(1);
+    vi.clearAllMocks();
+
+    onDisk[BREW] = "2.5.1";
+    await expect(
+      spawnOpenCode(`${BREW} --mini -m anthropic/claude-sonnet-4`)
+    ).rejects.toMatchObject({
+      code: "AGENT_VERSION_UNSUPPORTED",
+      userMessage: expect.stringContaining("2.5.1"),
+    });
+
+    expect(versions.readLaunchExecutableVersion).toHaveBeenCalledWith("opencode", BREW);
+    expect(ptyClient.spawn).not.toHaveBeenCalled();
+    expect(ptyClient.write).not.toHaveBeenCalled();
+    expect(mockPreparePaneConfig).not.toHaveBeenCalled();
+  });
+
+  it("starts a headless one-shot on 2.x as before", async () => {
+    onDisk[BREW] = "2.5.1";
+
+    await spawnOpenCode(`${BREW} -m anthropic/claude-sonnet-4 run 'Fix it'`);
+
+    expect(ptyClient.spawn).toHaveBeenCalledTimes(1);
   });
 });

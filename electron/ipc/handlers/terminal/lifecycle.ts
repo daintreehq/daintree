@@ -39,7 +39,12 @@ import {
   ListBookmarksPayloadSchema,
 } from "../../../schemas/ipc.js";
 import { store } from "../../../store.js";
-import { decisionsHostServes, loadDecisionsModule } from "../../../window/serviceRefs.js";
+import {
+  decisionsHostServes,
+  getAgentVersionService,
+  loadDecisionsModule,
+} from "../../../window/serviceRefs.js";
+import { refuseUnsupportedLaunchVersion } from "../../../services/agentLaunchVersionGate.js";
 import { AppError } from "../../../utils/errorTypes.js";
 import { armSpawnConfirmation, settleSpawnConfirmation } from "./spawnConfirmation.js";
 import { peekComposerSendHold } from "../../../services/composerHold/composerSendHoldLive.js";
@@ -823,6 +828,17 @@ export function registerTerminalLifecycleHandlers(deps: HandlerDependencies): ()
         env: windowsAgentEnv(),
         cwd,
       });
+    }
+
+    // A CLI major whose parser rejects this launch would print its help and
+    // exit in the pane (#18472). Asked of the executable this command starts,
+    // fresh, since a relink outdates any reading taken before it, and refused
+    // here, before anything below is bound to the pane.
+    const versions = getAgentVersionService();
+    if (typeof launchAgentId === "string" && safeCommand && versions) {
+      await refuseUnsupportedLaunchVersion(launchAgentId, safeCommand, (agentId, executable) =>
+        versions.readLaunchExecutableVersion(agentId, executable)
+      );
     }
 
     // Which Claude store this pane will read, decided from what it launches with
