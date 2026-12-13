@@ -610,7 +610,7 @@ describe("agentActions adversarial", () => {
           color: "#3366ff",
           iconId: "claude",
           initialPromptForm: {
-            interactive: { args: ["--", "{prompt}"] },
+            interactive: { args: ["--query", "{prompt}"] },
             headless: { args: ["--print", "--", "{prompt}"] },
           },
         },
@@ -618,33 +618,41 @@ describe("agentActions adversarial", () => {
     );
     afterEach(() => clearPluginAgentRegistryForTests());
 
-    it.each([{ interactive: true }, { interactive: false }])(
-      "agent.launch refuses a prompt with caller flags, before launching (%o)",
-      async (mode) => {
-        const callbacks = makeCallbacks();
-        const actions = setupActions(callbacks);
+    const FLAGS = ["--thinking", "high", "--no-tools"];
 
-        const launch = callAction(actions, "agent.launch", {
-          agentId: "hermes",
-          prompt: "READY",
-          agentLaunchFlags: ["--thinking", "high", "--no-tools"],
-          ...mode,
-        });
-        await expect(launch).rejects.toBeInstanceOf(UnactionableTargetError);
-        await expect(launch).rejects.toThrow(/terminal\.sendCommand/);
-        expect(callbacks.onLaunchAgent).not.toHaveBeenCalled();
-      }
-    );
+    it("agent.launch refuses a headless prompt with caller flags, before launching", async () => {
+      const callbacks = makeCallbacks();
+      const actions = setupActions(callbacks);
 
-    it("agent.launch takes the same flags with no prompt", async () => {
+      const launch = callAction(actions, "agent.launch", {
+        agentId: "hermes",
+        prompt: "READY",
+        interactive: false,
+        agentLaunchFlags: FLAGS,
+      });
+      await expect(launch).rejects.toBeInstanceOf(UnactionableTargetError);
+      await expect(launch).rejects.toThrow(
+        /headless prompt form holds "--".*terminal\.sendCommand/
+      );
+      expect(callbacks.onLaunchAgent).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ["an interactive prompt, whose form has no --", { prompt: "READY" }],
+      ["no prompt", { interactive: false }],
+    ])("agent.launch passes the flags through with %s", async (_label, args) => {
       const callbacks = makeCallbacks();
       const actions = setupActions(callbacks);
 
       await callAction(actions, "agent.launch", {
         agentId: "hermes",
-        agentLaunchFlags: ["--thinking", "high", "--no-tools"],
+        agentLaunchFlags: FLAGS,
+        ...args,
       });
-      expect(callbacks.onLaunchAgent).toHaveBeenCalled();
+      expect(callbacks.onLaunchAgent).toHaveBeenCalledWith(
+        "hermes",
+        expect.objectContaining({ agentLaunchFlags: FLAGS })
+      );
     });
   });
 

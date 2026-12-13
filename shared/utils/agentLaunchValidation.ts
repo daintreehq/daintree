@@ -133,5 +133,5 @@ export function launchPromptFormRefusal(
   const mode = (launch.interactive ?? true) ? "interactive" : "headless";
   if (!getAgentPromptForm(agentId, mode).args.includes("--")) return undefined;
   const name = getEffectiveAgentConfig(agentId)?.name ?? agentId;
-  return `${name} takes a launch prompt after "--" in ${mode} mode, so agentLaunchFlags would follow it and reach the agent as prompt text. Launch without the prompt, then send it with terminal.sendCommand.`;
+  return `${name}'s ${mode} prompt form holds "--", and agentLaunchFlags follow the form, so the agent would read them as prompt text. Launch without the prompt, then send it with terminal.sendCommand.`;
 }

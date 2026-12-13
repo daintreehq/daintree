@@ -52,7 +52,7 @@ describe("agent.launch with no frontend", () => {
         color: "#3366ff",
         iconId: "claude",
         initialPromptForm: {
-          interactive: { args: ["--", "{prompt}"] },
+          interactive: { args: ["--query", "{prompt}"] },
           headless: { args: ["--print", "--", "{prompt}"] },
         },
       },
@@ -445,19 +445,6 @@ describe("agent.launch with no frontend", () => {
     ["a handback with no prompt", { agentId: "claude", handback: true }],
     ["a notice from an unregistered agent", { agentId: "anti-gravity", notify: true }],
     ["an interactive Vibe launch with a model", { agentId: "mistral", model: "devstral-small" }],
-    [
-      "caller flags behind a prompt form's -- (#18469)",
-      { agentId: "hermes", prompt: "READY", agentLaunchFlags: ["--thinking", "high"] },
-    ],
-    [
-      "caller flags behind a headless prompt form's -- (#18469)",
-      {
-        agentId: "hermes",
-        prompt: "READY",
-        interactive: false,
-        agentLaunchFlags: ["--thinking", "high"],
-      },
-    ],
   ])("refuses %s before anything launches", async (_label, args) => {
     const { deps, invoke } = launchDeps();
 
@@ -467,6 +454,47 @@ describe("agent.launch with no frontend", () => {
     expect(invoke.mock.calls.some(([, channel]) => channel === CHANNELS.TERMINAL_SPAWN)).toBe(
       false
     );
+  });
+
+  it("refuses caller flags behind a headless prompt form's -- before anything launches (#18469)", async () => {
+    const { deps, invoke } = launchDeps();
+
+    const result = await executeViewlessAction(
+      request("agent.launch", {
+        agentId: "hermes",
+        prompt: "READY",
+        interactive: false,
+        agentLaunchFlags: ["--thinking", "high"],
+      }),
+      deps
+    );
+
+    expect(result).toMatchObject({
+      ok: false,
+      error: {
+        code: "VALIDATION_ERROR",
+        message: expect.stringMatching(/headless prompt form holds "--".*terminal\.sendCommand/),
+      },
+    });
+    expect(invoke.mock.calls.some(([, channel]) => channel === CHANNELS.TERMINAL_SPAWN)).toBe(
+      false
+    );
+  });
+
+  it("launches caller flags with an interactive prompt whose form has no -- (#18469)", async () => {
+    const { deps, invoke } = launchDeps();
+
+    const result = await executeViewlessAction(
+      request("agent.launch", {
+        agentId: "hermes",
+        prompt: "READY",
+        agentLaunchFlags: ["--thinking", "high"],
+      }),
+      deps
+    );
+
+    expect(result).toMatchObject({ ok: true });
+    expect(spawned(invoke).command).toBe("hermes --query READY --thinking high");
   });
 
   it("records a headless Vibe run's model where its command selects it (#15569)", async () => {

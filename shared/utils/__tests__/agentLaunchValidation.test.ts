@@ -36,9 +36,13 @@ describe("launchPromptFormRefusal (#18469)", () => {
       ["a launch that leaves the mode unset", { prompt: "READY", interactive: undefined }],
       ["a headless launch", { prompt: "READY", interactive: false }],
       ["a prompt that starts with a hyphen", { prompt: "-v is the flag to check" }],
-    ])("refuses caller flags on %s", (_label, launch) => {
-      const refusal = launchPromptFormRefusal("hermes", { ...launch, agentLaunchFlags: FLAGS });
-      expect(refusal).toMatch(/^Hermes takes a launch prompt after "--"/);
+      ["flags mixed with empty ones", { prompt: "READY", flagsOverride: ["", "--no-tools"] }],
+    ])("refuses caller flags on %s", (_label, { flagsOverride, ...launch }) => {
+      const refusal = launchPromptFormRefusal("hermes", {
+        ...launch,
+        agentLaunchFlags: flagsOverride ?? FLAGS,
+      });
+      expect(refusal).toMatch(/^Hermes's \w+ prompt form holds "--"/);
       expect(refusal).toMatch(/terminal\.sendCommand/);
     });
 
@@ -69,10 +73,20 @@ describe("launchPromptFormRefusal (#18469)", () => {
       ["an empty flag list", { prompt: "READY", agentLaunchFlags: [] }],
       ["only empty flags, which the launch drops", { prompt: "READY", agentLaunchFlags: [""] }],
       ["no prompt", { agentLaunchFlags: FLAGS }],
-      ["a blank prompt, which the launch drops", { prompt: "  \n", agentLaunchFlags: FLAGS }],
+      ["a blank prompt, which the launch drops", { prompt: " \t\n", agentLaunchFlags: FLAGS }],
     ])("allows %s", (_label, launch) => {
       expect(launchPromptFormRefusal("hermes", launch)).toBeUndefined();
     });
+  });
+
+  it("refuses a form that ends with the terminator after the prompt", () => {
+    register({
+      interactive: { args: ["{prompt}", "--"] },
+      headless: { args: ["{prompt}", "--"] },
+    });
+    expect(
+      launchPromptFormRefusal("hermes", { prompt: "READY", agentLaunchFlags: FLAGS })
+    ).toBeDefined();
   });
 
   it("refuses only in the mode whose form holds the terminator", () => {
@@ -86,10 +100,17 @@ describe("launchPromptFormRefusal (#18469)", () => {
     expect(
       launchPromptFormRefusal("hermes", {
         prompt: "READY",
+        interactive: true,
+        agentLaunchFlags: FLAGS,
+      })
+    ).toBeUndefined();
+    expect(
+      launchPromptFormRefusal("hermes", {
+        prompt: "READY",
         interactive: false,
         agentLaunchFlags: FLAGS,
       })
-    ).toBeDefined();
+    ).toMatch(/headless prompt form/);
   });
 
   it("allows caller flags behind a positional prompt with no terminator", () => {
