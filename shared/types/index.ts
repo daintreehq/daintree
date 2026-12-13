@@ -178,6 +178,7 @@ export type {
   AppMetricsSummary,
   AgentAvailabilityState,
   CliAvailability,
+  CliAvailabilitySnapshot,
   AgentCliDetail,
   AgentCliDetails,
   AgentCliProbeSource,

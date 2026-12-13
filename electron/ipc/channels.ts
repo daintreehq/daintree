@@ -1561,6 +1561,11 @@ export const CHANNELS = {
   AGENT_CLI_COPIES_RESET: "agent-cli-copies:reset",
   AGENT_CLI_COPIES_CHANGED: "agent-cli-copies:changed",
 
+  // The host's last published CLI check, versioned so every view keeps the newest (#18466)
+  CLI_AVAILABILITY_SNAPSHOT: "cli-availability:snapshot",
+  // A check published a different result, for every view of the host (#18466)
+  CLI_AVAILABILITY_CHANGED: "cli-availability:changed",
+
   // Per-project presentation profile (#13771)
   PROJECT_PRESENTATION_GET: "project-presentation:get",
   PROJECT_PRESENTATION_SET_LEVEL: "project-presentation:set-level",

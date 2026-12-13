@@ -2,12 +2,15 @@
 import { CHANNELS } from "../channels.js";
 import { defineIpcNamespace, op } from "../define.js";
 import { AGENT_CLI_COPIES_METHOD_CHANNELS } from "./agentCliCopies.preload.js";
+import { CLI_AVAILABILITY_METHOD_CHANNELS } from "./cliAvailability.preload.js";
 import { getAgentIds, getEffectiveAgentConfig } from "../../../shared/config/agentRegistry.js";
 import type {
   AgentAvailabilityState,
   AgentCliCopy,
   AgentCliDetails,
   AgentInstallPayload,
+  CliAvailabilitySnapshot,
+  CliAvailabilitySnapshotMode,
 } from "../../../shared/types/ipc/system.js";
 import {
   broadcastToRenderer,
@@ -176,6 +179,29 @@ export function registerAgentCliHandlers(deps: HandlerDependencies): () => void 
     },
   });
   handlers.push(agentCliCopiesNamespace.register());
+
+  // Availability and details from one published check, with the revision that
+  // lets a view keep the newest of this and the pushes it hears (#18466).
+  const cliAvailabilityNamespace = defineIpcNamespace({
+    name: "cliAvailability",
+    ops: {
+      snapshot: op(
+        CLI_AVAILABILITY_METHOD_CHANNELS.snapshot,
+        async (mode: CliAvailabilitySnapshotMode): Promise<CliAvailabilitySnapshot> => {
+          if (mode !== "read" && mode !== "refresh") throw new Error("Invalid mode");
+          if (!cliAvailabilityService) throw new Error("CLI detection isn't available");
+          if (mode === "refresh") await cliAvailabilityService.refresh();
+          else if (!cliAvailabilityService.getSnapshot()) {
+            await cliAvailabilityService.checkAvailability();
+          }
+          const snapshot = await cliAvailabilityService.getSettledSnapshot();
+          if (!snapshot) throw new Error("No CLI check has finished");
+          return snapshot;
+        }
+      ),
+    },
+  });
+  handlers.push(cliAvailabilityNamespace.register());
 
   const handleSystemGetAgentUpdateSettings = async () => {
     const { store } = await import("../../store.js");

@@ -1,9 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { CHANNELS } from "../../../ipc/channels.js";
 import type { AgentSettings } from "../../../../shared/types/agentSettings.js";
+import type { AgentAvailabilityState } from "../../../../shared/types/ipc/system.js";
 import { executeViewlessAction } from "../ViewlessActionExecutor.js";
 import { runAgentLaunch, spawnHostAssistant } from "../viewlessAgents.js";
 import { buildHandbackInstruction } from "../../../../shared/utils/handback.js";
+import { listedAgentIds } from "../../../../shared/utils/agentListing.js";
+import { getEffectiveRegistry } from "../../../../shared/config/agentRegistry.js";
 import { resolveLaunchCodexHome } from "../../codex/codexLaunchHome.js";
 import {
   clearPluginAgentRegistryForTests,
@@ -872,25 +875,113 @@ describe("an Assistant reopening one exact conversation with no frontend (#16753
 });
 
 describe("agent.listAvailable with no frontend", () => {
+  /** A host check that observed every registered agent, as one does. */
+  const everyAgent = (states: Record<string, AgentAvailabilityState>) => ({
+    ...Object.fromEntries(
+      listedAgentIds(getEffectiveRegistry()).map((id): [string, AgentAvailabilityState] => [
+        id,
+        "missing",
+      ])
+    ),
+    ...states,
+  });
+
   it("reports the registry with the host's own probe", async () => {
     const { deps } = makeDeps();
-    deps.agents.getAvailability = async () => ({ availability: { claude: "ready" }, live: true });
+    const getAvailability = vi.fn(async (_options?: { wait?: boolean }) => ({
+      availability: { claude: "ready" as const },
+      checkedAt: 5_000,
+    }));
+    deps.agents.getAvailability = getAvailability;
 
     const result = await executeViewlessAction(request("agent.listAvailable", undefined), deps);
 
-    const listing = (result as { result: { agents: Array<{ id: string; launchable?: boolean }> } })
-      .result;
+    // An ordinary listing waits for a first check when none has published.
+    expect(getAvailability).toHaveBeenCalledWith({ wait: true });
+
+    const listing = (
+      result as {
+        result: { checkedAt: number | null; agents: Array<{ id: string; launchable?: boolean }> };
+      }
+    ).result;
+    expect(listing.checkedAt).toBe(5_000);
+    expect(listing).not.toHaveProperty("recheckError");
     expect(listing.agents.find((agent) => agent.id === "claude")).toMatchObject({
       launchable: true,
       source: "built-in",
     });
   });
 
+  // #18466: the host's own check, started after the call.
+  it("waits for a recheck and reports what it found", async () => {
+    const { deps } = makeDeps();
+    let found: Awaited<ReturnType<typeof deps.agents.getAvailability>> = {
+      availability: everyAgent({}),
+      checkedAt: 5_000,
+    };
+    deps.agents.getAvailability = async () => found;
+    deps.agents.recheckAvailability = vi.fn(async () => {
+      await Promise.resolve();
+      found = { availability: everyAgent({ claude: "unauthenticated" }), checkedAt: 9_000 };
+    });
+
+    const result = await executeViewlessAction(
+      request("agent.listAvailable", { recheck: true }),
+      deps
+    );
+
+    expect(deps.agents.recheckAvailability).toHaveBeenCalledTimes(1);
+    expect((result as { result: unknown }).result).not.toHaveProperty("recheckError");
+    expect((result as { result: unknown }).result).toMatchObject({
+      checkedAt: 9_000,
+      agents: expect.arrayContaining([
+        expect.objectContaining({ id: "claude", installed: true, launchable: true }),
+      ]),
+    });
+  });
+
+  it("keeps the earlier result and its time when the recheck fails", async () => {
+    const { deps } = makeDeps();
+    const getAvailability = vi.fn(async (_options?: { wait?: boolean }) => ({
+      availability: { claude: "missing" as const },
+      checkedAt: 5_000,
+    }));
+    deps.agents.getAvailability = getAvailability;
+    deps.agents.recheckAvailability = async () => {
+      throw new Error("CLI detection isn't available");
+    };
+
+    const result = await executeViewlessAction(
+      request("agent.listAvailable", { recheck: true }),
+      deps
+    );
+
+    expect((result as { result: unknown }).result).toMatchObject({
+      recheckError: "CLI detection isn't available",
+      checkedAt: 5_000,
+    });
+    // A first check would be the one the recheck gave up on.
+    expect(getAvailability).toHaveBeenCalledWith({ wait: false });
+  });
+
+  it("refuses a recheck that isn't a boolean", async () => {
+    const { deps } = makeDeps();
+    deps.agents.recheckAvailability = vi.fn(async () => {});
+
+    const result = await executeViewlessAction(
+      request("agent.listAvailable", { recheck: "yes" }),
+      deps
+    );
+
+    expect(result).toMatchObject({ ok: false, error: { code: "VALIDATION_ERROR" } });
+    expect(deps.agents.recheckAvailability).not.toHaveBeenCalled();
+  });
+
   it("reports this machine's toolbar pins, not the agent settings (#14702)", async () => {
     const { deps } = makeDeps();
     deps.agents.getAvailability = async () => ({
       availability: { claude: "ready", gemini: "missing", codex: "ready" },
-      live: true,
+      checkedAt: 5_000,
     });
     deps.agents.getToolbarPins = async () => ({ gemini: true, codex: false });
 

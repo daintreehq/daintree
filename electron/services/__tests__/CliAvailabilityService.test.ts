@@ -17,6 +17,7 @@ import { refreshPath } from "../../setup/environment.js";
 import { broadcastToRenderer, hasBroadcastAudience } from "../../ipc/utils.js";
 import { CHANNELS } from "../../ipc/channels.js";
 import { acceptHostPush } from "../../remote/hybrid/eventsPush.js";
+import type { CliAvailabilitySnapshot } from "../../../shared/types/ipc/system.js";
 import { logBuffer } from "../LogBuffer.js";
 import { getLogLevelOverrides, setLogLevelOverrides } from "../../utils/logger.js";
 import { findAllOnPath } from "../../utils/findOnPath.js";
@@ -730,13 +731,14 @@ describe("CliAvailabilityService", () => {
       expect(mockedExecFileSync).toHaveBeenCalledTimes(17);
     });
 
-    it("concurrent refresh calls each trigger a new check", async () => {
+    // #18466: one check, begun after both calls, answers both.
+    it("concurrent refresh calls share one check that starts after them", async () => {
       mockedExecFileSync.mockImplementation(() => Buffer.from(""));
 
       const [result1, result2] = await Promise.all([service.refresh(), service.refresh()]);
 
-      expect(result1).toEqual(result2);
-      expect(mockedExecFileSync).toHaveBeenCalledTimes(34);
+      expect(result1).toBe(result2);
+      expect(mockedExecFileSync).toHaveBeenCalledTimes(17);
     });
   });
 
@@ -3419,6 +3421,43 @@ describe("CliAvailabilityService", () => {
       expect(settled!.gemini).toEqual(service.getDetails()!.gemini);
     });
 
+    // A view reading the host after a choice must not hear the copy it replaced (#18466).
+    // A view already holding the check before the choice must take it too.
+    it("publishes the unconfirmed copy under a revision of its own while no check that saw the choice could", async () => {
+      await arrange({
+        onPath: ["/opt/homebrew/bin/claude", "/usr/local/bin/claude"],
+        files: ["/usr/local/bin/claude"],
+      });
+      await service.checkAvailability();
+      const published = service.getSnapshot()!;
+      service.setChosenCopy("claude", "/usr/local/bin/claude");
+      vi.spyOn(service, "checkAvailability").mockResolvedValue({});
+      vi.mocked(broadcastToRenderer).mockClear();
+
+      const snapshot = await service.getSettledSnapshot();
+
+      expect(snapshot!.revision).toBe(published.revision + 1);
+      expect(snapshot!.details.claude).toMatchObject({
+        state: "missing",
+        chosenPath: "/usr/local/bin/claude",
+        unconfirmed: "timeout",
+      });
+      expect(vi.mocked(broadcastToRenderer)).toHaveBeenCalledWith(
+        CHANNELS.CLI_AVAILABILITY_CHANGED,
+        snapshot
+      );
+      // Asked again before anything changed, it is the same publication.
+      expect((await service.getSettledSnapshot())!.revision).toBe(snapshot!.revision);
+    });
+
+    it("hands views the published check itself once settled", async () => {
+      await arrange({ onPath: ["/opt/homebrew/bin/claude"] });
+      await service.checkAvailability();
+
+      expect(await service.getSettledSnapshot()).toEqual(service.getSnapshot());
+      expect((await service.getSettledSnapshot())!.details).toBe(service.getDetails());
+    });
+
     it("settles at once when no choice is waiting on a check", async () => {
       await arrange({ onPath: ["/opt/homebrew/bin/claude"] });
       await service.checkAvailability();
@@ -4158,7 +4197,9 @@ describe("CliAvailabilityService", () => {
       expect(service.getDetails()!.goose).toEqual({
         ...previousGoose,
         message: expect.any(String),
+        unconfirmed: "timeout",
       });
+      expect(service.getDetails()!.claude).not.toHaveProperty("unconfirmed");
       expect(result.goose).toBe(previousGoose?.state);
       expect(service.getDetails()!.claude?.resolvedPath).toBe("/opt/homebrew/bin/claude");
       expect(timedOutAgentIds()).toEqual([["goose"]]);
@@ -4192,7 +4233,7 @@ describe("CliAvailabilityService", () => {
       // A fresh re-check would rebuild the same blocked detail, so pin that
       // claude really was carried rather than re-probed.
       expect(timedOutAgentIds()).toEqual([["claude"]]);
-      expect(service.getDetails()!.claude).toEqual(blockedClaude);
+      expect(service.getDetails()!.claude).toEqual({ ...blockedClaude, unconfirmed: "timeout" });
     });
 
     it("never offers a timed-out check for reuse", async () => {
@@ -4225,6 +4266,294 @@ describe("CliAvailabilityService", () => {
         .filter((entry) => entry.level === "error")
         .map((entry) => (entry.context as { agentId?: unknown } | undefined)?.agentId);
       expect(failedAgentIds).toEqual(["goose"]);
+    });
+  });
+
+  // Every view keeps its own copy of the check (#18466).
+  describe("published checks", () => {
+    const mockedBroadcast = vi.mocked(broadcastToRenderer);
+    const published = () =>
+      mockedBroadcast.mock.calls
+        .filter((call) => call[0] === CHANNELS.CLI_AVAILABILITY_CHANGED)
+        .map((call) => call[1] as CliAvailabilitySnapshot);
+
+    const nothingOnPath = () =>
+      mockedExecFileSync.mockImplementation(() => {
+        throw Object.assign(new Error("not found"), { code: "ENOENT" });
+      });
+
+    it("tells every view when a check publishes a different result, and only then", async () => {
+      nothingOnPath();
+      await service.checkAvailability();
+      expect(published()).toHaveLength(1);
+
+      await service.refresh();
+      expect(published()).toHaveLength(1);
+
+      mockedExecFileSync.mockImplementation((_file, args) => {
+        if (cmdOf(args) === "claude") return Buffer.from("/usr/local/bin/claude\n");
+        throw Object.assign(new Error("not found"), { code: "ENOENT" });
+      });
+      const result = await service.refresh();
+
+      expect(result.claude).not.toBe("missing");
+      expect(published()).toHaveLength(2);
+      expect(published()[1]).toEqual(service.getSnapshot());
+      expect(published()[1]!.availability).toEqual(result);
+      // The unchanged check between them still counts, so a view that asked for
+      // it can tell the push is newer.
+      expect(published().map((snapshot) => snapshot.revision)).toEqual([1, 3]);
+      expect(acceptHostPush(CHANNELS.CLI_AVAILABILITY_CHANGED, [published()[1]])).toBe(true);
+    });
+
+    it("versions each published check, on the host's clock", async () => {
+      nothingOnPath();
+      vi.useFakeTimers({ toFake: ["Date"] });
+      try {
+        expect(service.getSnapshot()).toBeNull();
+        vi.setSystemTime(10_000);
+        await service.checkAvailability();
+        const first = service.getSnapshot()!;
+        expect(first).toMatchObject({ checkedAt: 10_000, details: service.getDetails() });
+
+        vi.setSystemTime(20_000);
+        await service.refresh();
+        const second = service.getSnapshot()!;
+        expect(second.checkedAt).toBe(20_000);
+        expect(second.revision).toBe(first.revision + 1);
+        expect(second.hostRunId).toBe(first.hostRunId);
+
+        // A restarted host counts again, under a run of its own.
+        const restarted = new CliAvailabilityService();
+        await restarted.checkAvailability();
+        expect(restarted.getSnapshot()!.hostRunId).not.toBe(first.hostRunId);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    // Otherwise a listing reports a probe that threw as a CLI that isn't there.
+    it("marks an agent whose probe threw as unconfirmed", async () => {
+      nothingOnPath();
+      mockedFindAllOnPath.mockImplementation(async (command) => {
+        if (command === "claude") throw new Error("lookup failed");
+        return pathFixtureLookup(command);
+      });
+
+      await service.checkAvailability();
+
+      expect(service.getDetails()!.claude).toMatchObject({
+        state: "missing",
+        unconfirmed: "error",
+      });
+      expect(service.getDetails()!.gemini).not.toHaveProperty("unconfirmed");
+    });
+
+    /** Holds claude's PATH lookup, which then finds nothing, until released. */
+    const holdClaude = () => {
+      let release!: () => void;
+      const held = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      mockedFindAllOnPath.mockClear();
+      mockedFindAllOnPath.mockImplementation(async (command) => {
+        if (command !== "claude") return pathFixtureLookup(command);
+        await held;
+        return [];
+      });
+      const reached = () =>
+        vi.waitFor(() =>
+          expect(mockedFindAllOnPath.mock.calls.some(([command]) => command === "claude")).toBe(
+            true
+          )
+        );
+      return { release, reached };
+    };
+    const installClaude = () =>
+      mockedFindAllOnPath.mockImplementation(async (command) =>
+        command === "claude" ? ["/usr/local/bin/claude"] : pathFixtureLookup(command)
+      );
+
+    // A poller asking faster than a check finishes kept every check from publishing.
+    it("lets a running check publish before a refresh starts its own", async () => {
+      nothingOnPath();
+      await service.checkAvailability();
+      const running = holdClaude();
+      const first = service.refresh();
+      await running.reached();
+
+      installClaude();
+      const second = service.refresh();
+      running.release();
+
+      expect((await first).claude).toBe("missing");
+      const result = await second;
+      expect(result.claude).not.toBe("missing");
+      expect(service.getAvailability()).toEqual(result);
+      expect(published().at(-1)?.availability).toEqual(result);
+    });
+
+    it("reads PATH while the running check drains, so a recheck waits no longer for it", async () => {
+      nothingOnPath();
+      await service.checkAvailability();
+      const running = holdClaude();
+      void service.checkAvailability();
+      await running.reached();
+      vi.mocked(refreshPath).mockClear();
+
+      const refreshing = service.refresh();
+      await vi.waitFor(() => expect(refreshPath).toHaveBeenCalledTimes(1));
+      running.release();
+
+      await refreshing;
+    });
+
+    // An install that adds a directory to PATH lands between the two calls.
+    it("reads PATH again for a call that joins once the queued refresh's read has finished", async () => {
+      nothingOnPath();
+      await service.checkAvailability();
+      const running = holdClaude();
+      const draining = service.checkAvailability();
+      await running.reached();
+      const first = service.refresh();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      vi.mocked(refreshPath).mockClear();
+      let releaseRead!: () => void;
+      vi.mocked(refreshPath).mockImplementationOnce(
+        () =>
+          new Promise<void>((resolve) => {
+            releaseRead = resolve;
+          })
+      );
+
+      const second = service.refresh();
+      // Joined while that read runs, a third call shares it.
+      const third = service.refresh();
+
+      expect(second).toBe(first);
+      expect(third).toBe(first);
+      expect(refreshPath).toHaveBeenCalledTimes(1);
+      const checks = vi.spyOn(service, "checkAvailability");
+      running.release();
+      await draining;
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(checks).not.toHaveBeenCalled();
+
+      releaseRead();
+      await first;
+      expect(checks).toHaveBeenCalledTimes(1);
+    });
+
+    // A recheck must never take the check from before its call as its answer.
+    it("answers a refresh whose check a copy choice replaced with the choice's own", async () => {
+      nothingOnPath();
+      await service.checkAvailability();
+      const before = service.getAvailability()!;
+      const checks: Array<Promise<unknown>> = [];
+      const check = service.checkAvailability.bind(service);
+      vi.spyOn(service, "checkAvailability").mockImplementation(() => {
+        const started = check();
+        checks.push(started);
+        return started;
+      });
+      const running = holdClaude();
+      const refreshing = service.refresh();
+      await running.reached();
+      let settled = false;
+      void refreshing.then(() => {
+        settled = true;
+      });
+
+      installClaude();
+      let releasePath!: () => void;
+      vi.mocked(refreshPath).mockImplementationOnce(
+        () =>
+          new Promise<void>((resolve) => {
+            releasePath = resolve;
+          })
+      );
+      service.setChosenCopy("gemini", "/opt/gemini/bin/gemini");
+      const choiceRefresh = service.refresh();
+      running.release();
+      await checks[0];
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(settled).toBe(false);
+
+      releasePath();
+      const result = await refreshing;
+
+      expect(before.claude).toBe("missing");
+      expect(result.claude).not.toBe("missing");
+      expect(result).toEqual(await choiceRefresh);
+    });
+
+    // Each check it follows may itself be replaced before it publishes.
+    it("follows each check a copy choice replaced until one publishes", async () => {
+      nothingOnPath();
+      await service.checkAvailability();
+      let installed = false;
+      const gates: Array<() => void> = [];
+      mockedFindAllOnPath.mockImplementation(async (command) => {
+        if (command !== "claude") return pathFixtureLookup(command);
+        await new Promise<void>((resolve) => gates.push(resolve));
+        return installed ? ["/usr/local/bin/claude"] : [];
+      });
+      const check = service.checkAvailability.bind(service);
+      let onAnswer: (() => void) | undefined;
+      vi.spyOn(service, "checkAvailability").mockImplementation(() => {
+        const started = check();
+        // Attached first, so it runs before the refresh that asked resumes.
+        if (onAnswer) void started.then(onAnswer);
+        onAnswer = undefined;
+        return started;
+      });
+      // A check no refresh queued, as a launch's read starts, begins the moment
+      // the replaced one answers.
+      onAnswer = () => void check();
+
+      const refreshing = service.refresh();
+      await vi.waitFor(() => expect(gates).toHaveLength(1));
+      installed = true;
+      service.setChosenCopy("gemini", "/opt/a/gemini");
+      gates[0]!();
+      await vi.waitFor(() => expect(gates).toHaveLength(2));
+
+      let releasePath!: () => void;
+      vi.mocked(refreshPath).mockImplementationOnce(
+        () =>
+          new Promise<void>((resolve) => {
+            releasePath = resolve;
+          })
+      );
+      service.setChosenCopy("gemini", "/opt/b/gemini");
+      const choiceRefresh = service.refresh();
+      gates[1]!();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      releasePath();
+      await vi.waitFor(() => expect(gates).toHaveLength(3));
+      gates[2]!();
+
+      const result = await refreshing;
+      expect(result.claude).not.toBe("missing");
+      expect(result).toEqual(await choiceRefresh);
+    });
+
+    // Otherwise the view that asked holds a result no other view ever hears.
+    it("answers a check a copy choice replaced with the check after the choice", async () => {
+      nothingOnPath();
+      await service.checkAvailability();
+      const running = holdClaude();
+      const before = service.checkAvailability();
+      await running.reached();
+
+      installClaude();
+      service.setChosenCopy("gemini", "/opt/gemini/bin/gemini");
+      const after = await service.refresh();
+      running.release();
+
+      expect(after.claude).not.toBe("missing");
+      expect(await before).toEqual(after);
+      expect(service.getAvailability()).toEqual(after);
     });
   });
 

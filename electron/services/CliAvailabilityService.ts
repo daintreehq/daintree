@@ -3,12 +3,14 @@ import { execFile } from "child_process";
 import { access, constants, readFile, realpath, stat } from "fs/promises";
 import { delimiter, dirname, isAbsolute, join, win32 as pathWin32 } from "path";
 import { homedir } from "os";
+import { randomUUID } from "crypto";
 import type {
   CliAvailability,
   AgentAvailabilityState,
   AgentCliDetail,
   AgentCliDetails,
   AgentCliProbeSource,
+  CliAvailabilitySnapshot,
 } from "../../shared/types/ipc.js";
 import {
   getEffectiveRegistry,
@@ -306,9 +308,20 @@ export class CliAvailabilityService {
   private availability: CliAvailability | null = null;
   private details: AgentCliDetails | null = null;
   private availabilityCheckedAt: number | null = null;
+  /** When the published result was published, complete or not; see {@link getSnapshot}. */
+  private publishedAt: number | null = null;
+  /** Counts publications; see {@link CliAvailabilitySnapshot}. */
+  private revision = 0;
+  /** Counts publications of a check, so a refresh can tell its check published. */
+  private checkPublications = 0;
+  private readonly hostRunId = randomUUID();
   private availabilityRegistry: Record<string, AgentConfig> | null = null;
   private pendingRefreshes = 0;
   private inFlightCheck: Promise<CliAvailability> | null = null;
+  /** A {@link refresh} waiting for its check to start; calls meanwhile share it. */
+  private queuedRefresh: Promise<CliAvailability> | null = null;
+  /** The queued refresh's PATH read, until it finishes. */
+  private queuedPathRead: Promise<void> | null = null;
   private npmPrefixCache: { promise: Promise<string | null>; checkId: number } | null = null;
   private checkId = 0;
   /** Counts choices of which copy launches; see {@link getSettledDetails}. */
@@ -378,7 +391,13 @@ export class CliAvailabilityService {
               logger.error("Agent CLI check failed", error, { agentId: id });
               settled.set(id, {
                 state: "missing",
-                detail: { state: "missing", resolvedPath: null, via: null, ...chosen(id) },
+                detail: {
+                  state: "missing",
+                  resolvedPath: null,
+                  via: null,
+                  unconfirmed: "error",
+                  ...chosen(id),
+                },
               });
             }
           })
@@ -414,7 +433,11 @@ export class CliAvailabilityService {
               id,
               {
                 state: previous.state,
-                detail: { ...previous, message: previous.message ?? CHECK_TIMED_OUT_MESSAGE },
+                detail: {
+                  ...previous,
+                  message: previous.message ?? CHECK_TIMED_OUT_MESSAGE,
+                  unconfirmed: "timeout",
+                },
               },
             ];
           }
@@ -427,6 +450,7 @@ export class CliAvailabilityService {
                 resolvedPath: null,
                 via: null,
                 message: CHECK_TIMED_OUT_MESSAGE,
+                unconfirmed: "timeout",
                 ...chosen(id),
               },
             },
@@ -441,8 +465,14 @@ export class CliAvailabilityService {
         );
 
         if (this.checkId === currentCheckId) {
+          const changed =
+            JSON.stringify(this.availability) !== JSON.stringify(availability) ||
+            JSON.stringify(this.details) !== JSON.stringify(details);
           this.availability = availability;
           this.details = details;
+          this.publishedAt = Date.now();
+          this.revision++;
+          this.checkPublications++;
           // A check that ran out of time only partly answered, so it must not
           // stand in for a later one.
           this.availabilityCheckedAt = pendingAgentIds.length === 0 ? Date.now() : null;
@@ -458,9 +488,15 @@ export class CliAvailabilityService {
           }
           this.notifyDuplicateInstalls(outcomeEntries, entries);
           if (pendingAgentIds.length === 0) this.seedToolbarPins(availability);
+          // Every view keeps its own copy, so one view's check has to reach the
+          // others, or a view nobody focuses keeps what it read before (#18466).
+          if (changed) this.broadcastPublished();
+          return availability;
         }
 
-        return availability;
+        // A copy choice replaced this check before it could publish. Answer with
+        // the check that replaced it, so no caller holds a result no view hears.
+        return this.inFlightCheck ?? this.availability ?? availability;
       } finally {
         if (this.checkId === currentCheckId) {
           this.inFlightCheck = null;
@@ -473,6 +509,40 @@ export class CliAvailabilityService {
 
   getAvailability(): CliAvailability | null {
     return this.availability;
+  }
+
+  /**
+   * The published check, or `null` before any has published. An agent the
+   * check didn't observe says so in its detail.
+   */
+  getSnapshot(): CliAvailabilitySnapshot | null {
+    if (this.availability === null || this.publishedAt === null) return null;
+    return {
+      availability: this.availability,
+      details: this.details ?? {},
+      checkedAt: this.publishedAt,
+      revision: this.revision,
+      hostRunId: this.hostRunId,
+    };
+  }
+
+  /**
+   * {@link getSnapshot} once the published details have seen every choice of
+   * which copy launches, as {@link getSettledDetails} waits for them.
+   */
+  async getSettledSnapshot(): Promise<CliAvailabilitySnapshot | null> {
+    await this.getSettledDetails();
+    return this.getSnapshot();
+  }
+
+  private broadcastPublished(): void {
+    const snapshot = this.getSnapshot();
+    if (!snapshot) return;
+    try {
+      broadcastToRenderer(CHANNELS.CLI_AVAILABILITY_CHANGED, snapshot);
+    } catch (error) {
+      logger.warn("Couldn't tell views about a changed CLI check", { error: String(error) });
+    }
   }
 
   /**
@@ -519,8 +589,16 @@ export class CliAvailabilityService {
         resolvedPath: null,
         via: null,
         message: CHECK_TIMED_OUT_MESSAGE,
+        unconfirmed: "timeout",
         ...(chosenPath !== undefined ? { chosenPath } : {}),
       };
+    }
+    // Published under a revision of its own, so a view already holding the
+    // check before the choice takes it and stops launching the replaced copy.
+    if (JSON.stringify(settled) !== JSON.stringify(this.details)) {
+      this.details = settled;
+      this.revision++;
+      this.broadcastPublished();
     }
     return settled;
   }
@@ -549,19 +627,68 @@ export class CliAvailabilityService {
     this.availabilityCheckedAt = null;
   }
 
-  async refresh(): Promise<CliAvailability> {
-    // Counted across the PATH refresh: an older check can still publish during
-    // it, and must not read as reusable while this one is about to replace it.
-    // From `checkId++` on, the new check's `inFlightCheck` covers the rest.
-    this.pendingRefreshes++;
+  /**
+   * Check again with a check that starts after this call. One already running
+   * finishes and publishes first: replacing it would hand its caller a result
+   * no view hears, and let a poller faster than a check (the setup wizard asks
+   * every 3s) keep any check from publishing (#18466). Calls made while this
+   * one waits share its check.
+   */
+  refresh(): Promise<CliAvailability> {
+    if (this.queuedRefresh) {
+      // A PATH read that finished before this call can't have seen an install
+      // that changed PATH just before it.
+      if (!this.queuedPathRead) this.readQueuedPath();
+      return this.queuedRefresh;
+    }
+    this.readQueuedPath();
+    this.queuedRefresh = this.runQueuedRefresh();
+    return this.queuedRefresh;
+  }
+
+  /** PATH is read while the running check drains, so the wait adds nothing to a recheck. */
+  private readQueuedPath(): void {
+    const read: Promise<void> = refreshPath().finally(() => {
+      if (this.queuedPathRead === read) this.queuedPathRead = null;
+    });
+    this.queuedPathRead = read;
+    // Awaited once the running check drains; a failure meanwhile isn't unhandled.
+    read.catch(() => {});
+  }
+
+  private async runQueuedRefresh(): Promise<CliAvailability> {
     try {
-      await refreshPath();
+      // Counted across the wait and the PATH refresh: the running check still
+      // publishes, and must not read as reusable while this one will replace it.
+      // From `checkId++` on, the new check's `inFlightCheck` covers the rest.
+      this.pendingRefreshes++;
+      try {
+        await this.inFlightCheck?.catch(() => {});
+        // Including a read a later call started while the check drained.
+        while (this.queuedPathRead) await this.queuedPathRead;
+      } finally {
+        this.pendingRefreshes--;
+      }
     } finally {
-      this.pendingRefreshes--;
+      // Its check starts now, so a later call needs one of its own. Only one
+      // waits at a time, and it yields before this runs.
+      this.queuedRefresh = null;
     }
     this.checkId++;
     this.inFlightCheck = null;
-    return this.checkAvailability();
+    // Every check that publishes from here started after this call: the one it
+    // waited for has finished, and this replaced any begun meanwhile.
+    const published = this.checkPublications;
+    let result = await this.checkAvailability();
+    // Until one publishes, a copy choice replaced each check, and what it
+    // answered with may be the check before this call. What replaced it starts
+    // after, and a queued refresh waits on a check, never on this.
+    while (this.checkPublications === published) {
+      const successor = this.queuedRefresh ?? this.inFlightCheck;
+      if (!successor) throw new Error("A copy choice replaced the check before it finished");
+      result = await successor;
+    }
+    return this.availability ?? result;
   }
 
   /**

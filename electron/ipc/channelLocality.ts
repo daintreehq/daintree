@@ -50,6 +50,8 @@ export const CHANNEL_LOCALITY = {
   "agent-cli-copies:choose": "host",
   "agent-cli-copies:list": "host",
   "agent-cli-copies:reset": "host",
+  "cli-availability:changed": "host",
+  "cli-availability:snapshot": "host",
   "agent-help:get": "host",
   "agent-defaults:changed": "host",
   "agent-defaults:get": "host",

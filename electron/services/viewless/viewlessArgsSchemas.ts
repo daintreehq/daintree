@@ -183,6 +183,11 @@ export const SlashCommandsListArgsSchema = z
 /** `recipe.list`'s arguments. */
 export const RecipeListArgsSchema = z.object({ worktreeId: z.string().optional() }).optional();
 
+/** `agent.listAvailable`'s arguments (#18466). */
+export const AgentListAvailableArgsSchema = z
+  .object({ recheck: z.boolean().optional() })
+  .optional();
+
 /**
  * `agent.listPresets`'s arguments. The id is any non-empty string, as the
  * renderer's is: a plugin agent's id is not known here.

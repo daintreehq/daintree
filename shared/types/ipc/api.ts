@@ -136,6 +136,7 @@ import type {
   SystemOpenInEditorPayload,
   SystemOpenInEditorFallback,
   CliAvailability,
+  CliAvailabilitySnapshot,
   AgentCliDetails,
   AgentVersionInfo,
   AgentUpdateSettings,
@@ -1161,6 +1162,10 @@ export interface ElectronAPI extends GeneratedElectronAPI {
   // list / choose / reset come from GeneratedElectronAPI; onChanged is a renderer-only subscription.
   agentCliCopies: GeneratedElectronAPI["agentCliCopies"] & {
     onChanged(callback: (change: { agentId: string }) => void): () => void;
+  };
+  // snapshot comes from GeneratedElectronAPI; onChanged hears every changed check (#18466).
+  cliAvailability: GeneratedElectronAPI["cliAvailability"] & {
+    onChanged(callback: (snapshot: CliAvailabilitySnapshot) => void): () => void;
   };
   // preview / setEnabled / takeReceipts / ackReceipts come from GeneratedElectronAPI.
   mergedWorktreeCleanup: GeneratedElectronAPI["mergedWorktreeCleanup"] & {

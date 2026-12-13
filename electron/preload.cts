@@ -21,7 +21,10 @@ import type {
   TerminalExitContext,
   TerminalKillOptions,
 } from "../shared/types/terminal.js";
-import type { RendererInputBlockingSnapshot } from "../shared/types/ipc/system.js";
+import type {
+  CliAvailabilitySnapshot,
+  RendererInputBlockingSnapshot,
+} from "../shared/types/ipc/system.js";
 import type { DeploymentTarget } from "../shared/types/forge.js";
 import type {
   McpRuntimeSnapshot,
@@ -168,6 +171,7 @@ import { buildProjectClonePreloadBindings } from "./ipc/handlers/projectClone.pr
 import { buildAgentAccountsPreloadBindings } from "./ipc/handlers/agentAccounts.preload.js";
 import { buildInferenceEndpointsPreloadBindings } from "./ipc/handlers/inferenceEndpoints.preload.js";
 import { buildAgentCliCopiesPreloadBindings } from "./ipc/handlers/agentCliCopies.preload.js";
+import { buildCliAvailabilityPreloadBindings } from "./ipc/handlers/cliAvailability.preload.js";
 import { buildEditorConfigPreloadBindings } from "./ipc/handlers/editorConfig.preload.js";
 import { buildWindowChromePreloadBindings } from "./ipc/handlers/windowChrome.preload.js";
 import { buildFleetPreloadBindings } from "./ipc/handlers/fleet.preload.js";
@@ -2077,6 +2081,12 @@ function buildElectronApi(): ElectronAPI {
 
       onChanged: (callback: (change: { agentId: string }) => void) =>
         _typedOn(CHANNELS.AGENT_CLI_COPIES_CHANGED, callback),
+    },
+    cliAvailability: {
+      ...buildCliAvailabilityPreloadBindings(_unwrappingInvoke),
+
+      onChanged: (callback: (snapshot: CliAvailabilitySnapshot) => void) =>
+        _typedOn(CHANNELS.CLI_AVAILABILITY_CHANGED, callback),
     },
 
     // A clone that runs in the background as its own project (#16352)

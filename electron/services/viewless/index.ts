@@ -75,11 +75,19 @@ async function loadLiveDeps(): Promise<ViewlessDeps> {
       }
       return (await service.getSettledDetails())?.[agentId];
     },
-    getAvailability: async () => {
+    getAvailability: async ({ wait = true } = {}) => {
       const service = getCliAvailabilityServiceRef();
-      if (!service) return { availability: {}, live: false };
-      const availability = service.getAvailability() ?? (await service.checkAvailability());
-      return { availability, live: true };
+      if (!service) return { availability: {}, checkedAt: null };
+      if (wait && !service.getSnapshot()) await service.checkAvailability();
+      const snapshot = service.getSnapshot();
+      if (!snapshot) return { availability: {}, checkedAt: null };
+      const { availability, details, checkedAt } = snapshot;
+      return { availability, details, checkedAt };
+    },
+    recheckAvailability: async () => {
+      const service = getCliAvailabilityServiceRef();
+      if (!service) throw new Error("CLI detection isn't available");
+      await service.refresh();
     },
   };
 

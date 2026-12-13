@@ -241,10 +241,34 @@ export interface AgentCliDetail {
    * with `state: "installed"`, and with `message` saying what to do instead.
    */
   incompatibleVersion?: string;
+  /**
+   * The most recent check didn't observe this agent: it ran out of time before
+   * the agent answered (`timeout`), or its probe threw (`error`). `state` is
+   * then carried over from an earlier check, or `missing` when there was none.
+   */
+  unconfirmed?: "timeout" | "error";
 }
 
 /** Map of agent ID → detailed detection result. */
 export type AgentCliDetails = Partial<Record<AgentId, AgentCliDetail>>;
+
+/** A CLI check the machine the agents run on published. */
+export interface CliAvailabilitySnapshot {
+  availability: CliAvailability;
+  details: AgentCliDetails;
+  /** When the check published, on that machine's clock (epoch ms). */
+  checkedAt: number;
+  /**
+   * Counts the checks this run of the host has published, so a view keeps the
+   * newest whatever order a push and an answer reach it in.
+   */
+  revision: number;
+  /** Names this run of the host; `revision` counts from 1 again in the next. */
+  hostRunId: string;
+}
+
+/** `refresh` waits for a check that starts after the call; `read` takes the last. */
+export type CliAvailabilitySnapshotMode = "read" | "refresh";
 
 /** One copy of an agent's CLI found on the machine the agent runs on. */
 export interface AgentCliCopy {

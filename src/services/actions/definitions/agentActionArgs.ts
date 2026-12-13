@@ -63,6 +63,17 @@ export const AgentListModelsArgsSchema = z.object({
     .describe("One agent's models; omit for every listed agent."),
 });
 
+export const AgentListAvailableArgsSchema = z
+  .object({
+    recheck: z
+      .boolean()
+      .optional()
+      .describe(
+        "Wait up to 22s for a new CLI check, as after an install. If it fails, recheckError says why."
+      ),
+  })
+  .optional();
+
 export const AgentListPresetsArgsSchema = z.object({
   agentId: AgentIdSchema,
   projectId: z
