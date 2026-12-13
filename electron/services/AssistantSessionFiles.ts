@@ -1203,8 +1203,6 @@ export class AssistantSessionFiles {
     if (settings.daintreeControl && port) {
       args.push(
         "-c",
-        `mcp_servers.daintree.transport="http"`,
-        "-c",
         `mcp_servers.daintree.url="http://127.0.0.1:${port}/mcp"`,
         "-c",
         `mcp_servers.daintree.bearer_token_env_var="DAINTREE_MCP_TOKEN"`,
@@ -1217,16 +1215,12 @@ export class AssistantSessionFiles {
     if (settings.docSearch) {
       args.push(
         "-c",
-        `mcp_servers.daintree-docs.transport="http"`,
-        "-c",
         `mcp_servers.daintree-docs.url="${DAINTREE_DOCS_MCP_URL}"`,
         ...approve("daintree-docs")
       );
     }
     if (runbooksEnabled(settings)) {
       args.push(
-        "-c",
-        `mcp_servers.${RUNBOOKS_MCP_SERVER_NAME}.transport="http"`,
         "-c",
         `mcp_servers.${RUNBOOKS_MCP_SERVER_NAME}.url="${resolveRunbooksMcpUrl()}"`,
         ...approve(RUNBOOKS_MCP_SERVER_NAME)

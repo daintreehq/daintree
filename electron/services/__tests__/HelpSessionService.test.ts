@@ -6958,8 +6958,6 @@ describe("HelpSessionService", () => {
       expect(args![1]).toContain(`'${result.sessionPath}' = { trust_level = "trusted" }`);
       expect(args!.slice(2)).toEqual([
         "-c",
-        'mcp_servers.daintree.transport="http"',
-        "-c",
         'mcp_servers.daintree.url="http://127.0.0.1:45454/mcp"',
         "-c",
         'mcp_servers.daintree.bearer_token_env_var="DAINTREE_MCP_TOKEN"',
@@ -6968,13 +6966,9 @@ describe("HelpSessionService", () => {
         "-c",
         'mcp_servers.daintree.default_tools_approval_mode="approve"',
         "-c",
-        'mcp_servers.daintree-docs.transport="http"',
-        "-c",
         'mcp_servers.daintree-docs.url="https://daintree.org/api/mcp"',
         "-c",
         'mcp_servers.daintree-docs.default_tools_approval_mode="approve"',
-        "-c",
-        'mcp_servers.daintree-runbooks.transport="http"',
         "-c",
         'mcp_servers.daintree-runbooks.url="https://assistant.daintree.org/v1/daintree/mcp"',
         "-c",
