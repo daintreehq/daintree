@@ -2419,6 +2419,32 @@ describe("PtyClient fabric", () => {
 
       expect(messagesOfType(defaultShard().child, "get-all-terminals")).toHaveLength(0);
       expect(snapshot).toEqual({ terminals: [], degraded: true, shardsTotal: 1, shardsFailed: 1 });
+
+      // Without the option the same host is still asked, as every other caller expects.
+      const legacy = client.getAllTerminalsWithCompletenessAsync();
+      const req = messagesOfType(defaultShard().child, "get-all-terminals")[0];
+      defaultShard().child.emit("message", {
+        type: "all-terminals",
+        requestId: req.requestId,
+        terminals: [],
+      });
+      await expect(legacy).resolves.toMatchObject({ degraded: false, shardsFailed: 0 });
+      client.dispose();
+    });
+
+    it("counts a host that replies without a terminal list as failed, not empty", async () => {
+      const client = createFabricClient();
+
+      const promise = client.getAllTerminalsWithCompletenessAsync({ readyOnly: true });
+      const req = messagesOfType(defaultShard().child, "get-all-terminals")[0];
+      defaultShard().child.emit("message", { type: "all-terminals", requestId: req.requestId });
+
+      await expect(promise).resolves.toEqual({
+        terminals: [],
+        degraded: true,
+        shardsTotal: 1,
+        shardsFailed: 1,
+      });
       client.dispose();
     });
 

@@ -2173,13 +2173,13 @@ describe("project agent snapshot", () => {
     return { host, plugins, read, sendAgentsListWithHost, getLastBroadcast };
   }
 
-  function launched(terminalId: string, pluginId = PLUGIN_ID): void {
+  function launched(terminalId: string, pluginId = PLUGIN_ID, projectId = PROJECT_A): void {
     recordPluginLaunch(
       pluginId,
       "agent.launch",
       {},
       { ok: true, result: { launched: true, terminalId } },
-      PROJECT_A
+      projectId
     );
   }
 
@@ -2196,7 +2196,7 @@ describe("project agent snapshot", () => {
   });
 
   it("lists the project's runs from main's own read, with no view and no fleet", async () => {
-    const h = makeHarness({ reads: [healthy([agent()])] });
+    const h = makeHarness({ reads: [healthy([agent({ launchAgentId: "codex" })])] });
     const result = await h.host.agents.snapshot!();
     expect(result).toEqual({
       coverage: "complete",
@@ -2229,10 +2229,10 @@ describe("project agent snapshot", () => {
     const h = makeHarness({
       reads: [healthy([agent({ detectedAgentId: undefined, agentState: undefined })])],
     });
-    const result = await h.host.agents.snapshot!();
-    expect(result.agents).toEqual([
-      { terminalId: "t-1", worktreeId: "wt-1", launchedByThisPlugin: false },
-    ]);
+    await expect(h.host.agents.snapshot!()).resolves.toEqual({
+      coverage: "complete",
+      agents: [{ terminalId: "t-1", worktreeId: "wt-1", launchedByThisPlugin: false }],
+    });
   });
 
   it("leaves out other projects, shells, the assistant, trashed and exited runs", async () => {
@@ -2240,8 +2240,9 @@ describe("project agent snapshot", () => {
       reads: [
         healthy([
           agent({ id: "other", projectId: "project-b" }),
-          agent({ id: "unowned", projectId: undefined }),
+          agent({ id: "unplaced", projectId: undefined, unplaced: true }),
           agent({ id: "shell", detectedAgentId: undefined, launchAgentId: undefined }),
+          agent({ id: "demoted", detectedAgentId: undefined, everDetectedAgent: true }),
           agent({ id: "assistant", isAssistantTerminal: true }),
           agent({ id: "trashed", isTrashed: true }),
           agent({ id: "no-pty", hasPty: false }),
@@ -2279,6 +2280,36 @@ describe("project agent snapshot", () => {
     await expect(h.host.agents.snapshot!()).resolves.toEqual(UNAVAILABLE);
   });
 
+  it("answers unavailable when every host failed", async () => {
+    const h = makeHarness({
+      reads: [{ terminals: [], degraded: true, shardsTotal: 2, shardsFailed: 2 }],
+    });
+    await expect(h.host.agents.snapshot!()).resolves.toEqual(UNAVAILABLE);
+  });
+
+  it("answers partial when an agent's project isn't recorded yet, since it may be this one", async () => {
+    const h = makeHarness({
+      reads: [healthy([agent({ id: "unowned", projectId: undefined }), agent({ id: "kept" })])],
+    });
+    const result = await h.host.agents.snapshot!();
+    expect(result.coverage).toBe("partial");
+    expect(result.agents.map((run) => run.terminalId)).toEqual(["kept"]);
+  });
+
+  it("answers partial, keeping the rest, when a record can't be read", async () => {
+    const h = makeHarness({
+      reads: [
+        healthy([null as unknown as Record<string, unknown>, agent({ id: "kept" })]),
+        healthy([agent({ id: "bad-state", agentState: "bogus" }), agent({ id: "kept" })]),
+      ],
+    });
+    for (let call = 0; call < 2; call++) {
+      const result = await h.host.agents.snapshot!();
+      expect(result.coverage).toBe("partial");
+      expect(result.agents.map((run) => run.terminalId)).toEqual(["kept"]);
+    }
+  });
+
   it("answers unavailable when the read itself fails", async () => {
     const h = makeHarness({ reads: [new Error("broker gone")] });
     await expect(h.host.agents.snapshot!()).resolves.toEqual(UNAVAILABLE);
@@ -2291,23 +2322,46 @@ describe("project agent snapshot", () => {
   });
 
   it("sees a run started after a clean, empty read on the next call", async () => {
-    const h = makeHarness({ reads: [healthy([]), healthy([agent({ id: "t-new" })])] });
+    const h = makeHarness({
+      reads: [
+        healthy([]),
+        { terminals: [agent({ id: "t-new" })], degraded: true, shardsTotal: 2, shardsFailed: 1 },
+      ],
+    });
     await expect(h.host.agents.snapshot!()).resolves.toEqual({ coverage: "complete", agents: [] });
-    const next = await h.host.agents.snapshot!();
-    expect(next.agents.map((run) => run.terminalId)).toEqual(["t-new"]);
+    await expect(h.host.agents.snapshot!()).resolves.toEqual({
+      coverage: "partial",
+      agents: [
+        {
+          terminalId: "t-new",
+          worktreeId: "wt-1",
+          agentId: "claude",
+          observedState: "working",
+          launchedByThisPlugin: false,
+        },
+      ],
+    });
     expect(h.read).toHaveBeenCalledTimes(2);
   });
 
   it("marks only this plugin's own launches as launched by it", async () => {
     launched("mine");
     launched("theirs", "other-plugin");
+    launched("moved", PLUGIN_ID, "project-b");
     const h = makeHarness({
-      reads: [healthy([agent({ id: "mine" }), agent({ id: "theirs" }), agent({ id: "user" })])],
+      reads: [
+        healthy([
+          agent({ id: "mine" }),
+          agent({ id: "theirs" }),
+          agent({ id: "user" }),
+          agent({ id: "moved" }),
+        ]),
+      ],
     });
     const result = await h.host.agents.snapshot!();
     expect(
       Object.fromEntries(result.agents.map((run) => [run.terminalId, run.launchedByThisPlugin]))
-    ).toEqual({ mine: true, theirs: false, user: false });
+    ).toEqual({ mine: true, theirs: false, user: false, moved: false });
   });
 
   it("requires agent:read, before reading anything", async () => {
@@ -2322,6 +2376,11 @@ describe("project agent snapshot", () => {
     expect(h.read).not.toHaveBeenCalled();
   });
 
+  it("checks agent:read before the binding", async () => {
+    const h = makeHarness({ capabilities: [], binding: UNBOUND_PLUGIN_HOST_BINDING });
+    await expect(h.host.agents.snapshot!()).rejects.toThrow(/PERMISSION_REQUIRED:.*agent:read/);
+  });
+
   it("answers unavailable once the plugin is unloaded", async () => {
     const h = makeHarness({ reads: [healthy([agent()])] });
     h.plugins.delete(PLUGIN_ID);
@@ -2331,10 +2390,13 @@ describe("project agent snapshot", () => {
 
   it("answers unavailable when the plugin unloads while the read is out", async () => {
     const h = makeHarness({ reads: [healthy([agent()])] });
-    h.read.mockImplementationOnce(async () => {
-      h.plugins.delete(PLUGIN_ID);
-      return healthy([agent()]);
-    });
-    await expect(h.host.agents.snapshot!()).resolves.toEqual(UNAVAILABLE);
+    let answer: (read: Read) => void = () => {};
+    h.read.mockImplementationOnce(() => new Promise<Read>((resolve) => (answer = resolve)));
+    const pending = h.host.agents.snapshot!();
+    await Promise.resolve();
+    expect(h.read).toHaveBeenCalledTimes(1);
+    h.plugins.delete(PLUGIN_ID);
+    answer(healthy([agent()]));
+    await expect(pending).resolves.toEqual(UNAVAILABLE);
   });
 });

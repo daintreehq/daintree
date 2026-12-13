@@ -3072,7 +3072,10 @@ export class PtyClient extends EventEmitter {
           (requestId) => ({ type: "get-all-terminals", requestId })
         );
         return promise.then(
-          (terminals) => ({ terminals, ok: true }),
+          (terminals) =>
+            Array.isArray(terminals)
+              ? { terminals, ok: true }
+              : { terminals: [] as TerminalInfoResponse[], ok: false },
           () => ({ terminals: [] as TerminalInfoResponse[], ok: false })
         );
       })

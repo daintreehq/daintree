@@ -680,13 +680,25 @@ export function buildObservationHostApi(
           return UNAVAILABLE_PLUGIN_PROJECT_AGENTS_SNAPSHOT;
         const availability = getAgentAvailabilityStore();
         const agents: PluginProjectAgentRun[] = [];
+        // A row that can't be read, or an agent whose project the host hasn't
+        // recorded yet, could be one of this project's: never complete then.
         let dropped = false;
-        for (const terminal of read.terminals) {
-          if (terminal.projectId !== boundProjectId) continue;
+        const rows: readonly unknown[] = read.terminals;
+        for (const row of rows) {
+          if (typeof row !== "object" || row === null) {
+            dropped = true;
+            continue;
+          }
+          const terminal = row as (typeof read.terminals)[number];
           if (classifyRun(terminal, (id) => availability.isHelpTerminal(id)) !== null) continue;
           // `classifyRun` keeps a run that died at launch, for the fleet to show
           // it failed; this list is of what is running.
           if (terminal.isExited === true || terminal.agentState === "exited") continue;
+          if (typeof terminal.projectId !== "string" || terminal.projectId.length === 0) {
+            if (terminal.unplaced !== true) dropped = true;
+            continue;
+          }
+          if (terminal.projectId !== boundProjectId) continue;
           const run = buildPluginProjectAgentRun({
             terminalId: terminal.id,
             worktreeId: terminal.worktreeId,

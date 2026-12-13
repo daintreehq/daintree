@@ -5804,12 +5804,13 @@ export interface PluginProjectAgentRun {
  * What {@link PluginAgentsApi.snapshot} observed, and how much of the
  * terminal host it observed it in.
  *
- * - `complete`: every part of the terminal host answered. `agents` holds every
- *   agent run in the project at the moment it was read, and an empty list
- *   means none was running.
- * - `partial`: some part of the terminal host did not answer. `agents` holds
- *   the runs from the parts that did, and may be missing others, so an empty
- *   list proves nothing.
+ * - `complete`: every part of the terminal host answered and every run in it
+ *   could be read. `agents` holds every agent run in the project, Trash aside,
+ *   at the moment it was read, and an empty list means none was running.
+ * - `partial`: the read is missing something — part of the terminal host did
+ *   not answer, a record could not be read, or an agent was running whose
+ *   project the host had not recorded yet. `agents` holds the runs that could
+ *   be placed, and may be missing others, so an empty list proves nothing.
  * - `unavailable`: no read could be taken — the terminal host is not running
  *   or not ready, or the plugin is unloaded. `agents` is always empty.
  */
@@ -6022,9 +6023,10 @@ export interface PluginAgentsApi {
    * from one the host could not see. Answered by the host's main process from
    * the terminal host's own records, read afresh on every call: a project
    * whose view is not loaded is listed too, every run is returned with no cap,
-   * and a run started after one call is in the next. Exited and demoted agents,
-   * shells and the Daintree Assistant are left out. Rows come in no particular
-   * order. Gated on `agent:read`, and only for project plugins: an installed
+   * and a run the host has registered since one call is in the next. Exited and
+   * demoted agents, shells, the Daintree Assistant and agents in Trash (whose
+   * process runs on until the Trash empties) are left out. Rows come in no
+   * particular order. Gated on `agent:read`, and only for project plugins: an installed
    * or built-in plugin reads every project with {@link listAll}.
    *
    * Rows come from terminal records, not the grid's panes, so they need not

@@ -365,7 +365,9 @@ export function routeHostEvent(event: PtyHostEvent, deps: PtyEventRouterDeps): b
       return true;
 
     case "all-terminals":
-      broker.resolve(event.requestId, event.terminals ?? []);
+      // Passed on as sent: the completeness read counts a reply with no list as
+      // a host that failed, never as one that holds nothing.
+      broker.resolve(event.requestId, event.terminals);
       return true;
 
     case "semantic-search-result":

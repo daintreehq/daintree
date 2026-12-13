@@ -8,6 +8,16 @@ export const UNAVAILABLE_PLUGIN_PROJECT_AGENTS_SNAPSHOT: PluginProjectAgentsSnap
     agents: Object.freeze([]) as readonly [],
   });
 
+// Keyed by the union so a state added to `AgentState` fails typecheck until listed.
+const AGENT_STATES: Record<AgentState, true> = {
+  idle: true,
+  working: true,
+  waiting: true,
+  directing: true,
+  completed: true,
+  exited: true,
+};
+
 export type PluginProjectAgentRunFields = {
   terminalId?: unknown;
   worktreeId?: unknown;
@@ -16,15 +26,27 @@ export type PluginProjectAgentRunFields = {
   launchedByThisPlugin?: unknown;
 };
 
+const optionalString = (value: unknown): boolean =>
+  value === undefined || typeof value === "string";
+
 /**
  * Build one frozen run by explicit assignment, never a spread: a terminal
  * record also carries its cwd, titles, launch flags and session ids, none of
- * which `agent:read` exposes here. Null for a row with no usable id.
+ * which `agent:read` exposes here. Null for a row that doesn't fit the shape,
+ * so the caller can say the answer is missing it rather than repair it.
  */
 export function buildPluginProjectAgentRun(
   fields: PluginProjectAgentRunFields
 ): PluginProjectAgentRun | null {
   if (typeof fields.terminalId !== "string" || fields.terminalId.length === 0) return null;
+  if (typeof fields.launchedByThisPlugin !== "boolean") return null;
+  if (!optionalString(fields.worktreeId) || !optionalString(fields.agentId)) return null;
+  if (
+    fields.observedState !== undefined &&
+    !(typeof fields.observedState === "string" && Object.hasOwn(AGENT_STATES, fields.observedState))
+  ) {
+    return null;
+  }
   const run: {
     terminalId: string;
     worktreeId?: string;
@@ -33,13 +55,11 @@ export function buildPluginProjectAgentRun(
     launchedByThisPlugin: boolean;
   } = {
     terminalId: fields.terminalId,
-    launchedByThisPlugin: fields.launchedByThisPlugin === true,
+    launchedByThisPlugin: fields.launchedByThisPlugin,
   };
   if (typeof fields.worktreeId === "string") run.worktreeId = fields.worktreeId;
   if (typeof fields.agentId === "string") run.agentId = fields.agentId;
-  if (typeof fields.observedState === "string") {
-    run.observedState = fields.observedState as AgentState;
-  }
+  if (fields.observedState !== undefined) run.observedState = fields.observedState as AgentState;
   return Object.freeze(run);
 }
 

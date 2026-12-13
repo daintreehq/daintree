@@ -3272,9 +3272,27 @@ describe("PluginDevWorkerMainBridge app-wide agent list (#13154)", () => {
     });
     await flush();
 
-    const reply = workerHost.sent.find((m) => m.requestId === "ps2");
-    expect(reply).toMatchObject({ ok: false });
-    expect(JSON.stringify(reply)).toMatch(/PERMISSION_REQUIRED/);
+    expect(workerHost.sent.find((m) => m.requestId === "ps2")).toMatchObject({
+      ok: false,
+      error: expect.stringMatching(/^PERMISSION_REQUIRED:/),
+    });
+  });
+
+  it("answers agents.snapshot unavailable for a host without the method", async () => {
+    const { host, workerHost } = makeBridge();
+    delete (host.agents as { snapshot?: unknown }).snapshot;
+    workerHost.emit("worker-message", {
+      type: "host-call",
+      requestId: "ps3",
+      method: "agents.snapshot",
+      params: undefined,
+    });
+    await flush();
+
+    expect(workerHost.sent.find((m) => m.requestId === "ps3")).toMatchObject({
+      ok: true,
+      result: { coverage: "unavailable", agents: [] },
+    });
   });
 
   it("subscribes all-agents through the real host and pushes each snapshot", async () => {

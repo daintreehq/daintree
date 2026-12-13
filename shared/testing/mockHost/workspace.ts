@@ -236,7 +236,10 @@ export function createWorkspaceFacet(
   let projectAgents: {
     coverage: PluginProjectAgentsSnapshot["coverage"];
     agents: Omit<PluginProjectAgentRun, "launchedByThisPlugin">[];
-  } = options.projectAgents ?? { coverage: "complete", agents: [] };
+  } =
+    options.projectAgents === undefined
+      ? { coverage: "complete", agents: [] }
+      : options.projectAgents;
   let focusedPanel: PluginFocusedPanel = toPluginFocusedPanel(options.focusedPanel);
   const focusedPanelSubs = new Set<(focus: PluginFocusedPanel) => void>();
   let sendToAgentPick: string | null = null;
@@ -465,15 +468,24 @@ export function createWorkspaceFacet(
             "PERMISSION_REQUIRED: agents.snapshot reads a project plugin's own project; an installed plugin reads every project with agents.listAll"
           );
         }
-        if (projectAgents.coverage === "unavailable") {
-          return UNAVAILABLE_PLUGIN_PROJECT_AGENTS_SNAPSHOT;
-        }
+        // A seed is checked the way main's answer is in a worker: a malformed
+        // one reads as unavailable, a malformed run as a partial answer.
+        const seed = projectAgents as { coverage?: unknown; agents?: unknown } | null;
+        if (seed?.coverage === "unavailable") return UNAVAILABLE_PLUGIN_PROJECT_AGENTS_SNAPSHOT;
         return normalizePluginProjectAgentsSnapshot({
-          coverage: projectAgents.coverage,
-          agents: projectAgents.agents.map((run) => ({
-            ...run,
-            launchedByThisPlugin: launchedAgents.has(launchKey(run.terminalId, null)),
-          })),
+          coverage: seed?.coverage,
+          agents: Array.isArray(seed?.agents)
+            ? (seed.agents as unknown[]).map((run) =>
+                typeof run === "object" && run !== null
+                  ? {
+                      ...run,
+                      launchedByThisPlugin: launchedAgents.has(
+                        launchKey((run as { terminalId?: unknown }).terminalId as string, null)
+                      ),
+                    }
+                  : run
+              )
+            : null,
         });
       },
       // Same order as production: capability, then argument validation, then

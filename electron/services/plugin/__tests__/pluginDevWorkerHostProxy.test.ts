@@ -625,17 +625,65 @@ describe("PluginDevWorkerHostProxy agent handoff", () => {
     expect(Object.isFrozen(result.agents[0])).toBe(true);
   });
 
-  it("never passes a row it can't rebuild off as a complete project", async () => {
+  it("keeps a partial answer partial, frozen all the way down", async () => {
+    const { proxy, sent } = makeProxy();
+    const promise = proxy.host.agents.snapshot!();
+    resolveCall(proxy, sent, "agents.snapshot", {
+      coverage: "partial",
+      agents: [{ terminalId: "t-1", launchedByThisPlugin: false }],
+    });
+    const result = await promise;
+    expect(result).toEqual({
+      coverage: "partial",
+      agents: [{ terminalId: "t-1", launchedByThisPlugin: false }],
+    });
+    expect(Object.isFrozen(result.agents)).toBe(true);
+  });
+
+  it.each([
+    ["no terminal id", { agentId: "claude", launchedByThisPlugin: false }],
+    ["no launch flag", { terminalId: "t-2" }],
+    [
+      "a state that isn't one",
+      { terminalId: "t-2", observedState: "bogus", launchedByThisPlugin: false },
+    ],
+    [
+      "a worktree that isn't an id",
+      { terminalId: "t-2", worktreeId: 7, launchedByThisPlugin: false },
+    ],
+    ["not a row at all", null],
+  ])("never passes a row with %s off as a complete project", async (_name, bad) => {
     const { proxy, sent } = makeProxy();
     const promise = proxy.host.agents.snapshot!();
     resolveCall(proxy, sent, "agents.snapshot", {
       coverage: "complete",
-      agents: [{ terminalId: "t-1" }, { agentId: "claude" }, null],
+      agents: [{ terminalId: "t-1", launchedByThisPlugin: true }, bad],
     });
     await expect(promise).resolves.toEqual({
       coverage: "partial",
-      agents: [{ terminalId: "t-1", launchedByThisPlugin: false }],
+      agents: [{ terminalId: "t-1", launchedByThisPlugin: true }],
     });
+  });
+
+  it.each([
+    ["no list", { coverage: "complete" }],
+    ["a list that isn't one", { coverage: "complete", agents: {} }],
+    ["an unknown coverage", { coverage: "total", agents: [] }],
+  ])("reads an answer with %s as unavailable", async (_name, reply) => {
+    const { proxy, sent } = makeProxy();
+    const promise = proxy.host.agents.snapshot!();
+    resolveCall(proxy, sent, "agents.snapshot", reply);
+    await expect(promise).resolves.toEqual({ coverage: "unavailable", agents: [] });
+  });
+
+  it("answers a project snapshot asked for after disposal as unavailable, sending nothing", async () => {
+    const { proxy, sent } = makeProxy();
+    proxy.dispose();
+    await expect(proxy.host.agents.snapshot!()).resolves.toEqual({
+      coverage: "unavailable",
+      agents: [],
+    });
+    expect(sent.some((m) => m.type === "host-call" && m.method === "agents.snapshot")).toBe(false);
   });
 
   it("answers an unavailable project snapshot when disposed mid-call", async () => {

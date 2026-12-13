@@ -2182,6 +2182,25 @@ describe("createMockHost production-parity validation (#10617)", () => {
       await expect(createMockHost().agents.snapshot!()).rejects.toThrow(
         /PERMISSION_REQUIRED:.*project plugin/
       );
+      await expect(createMockHost({ capabilities: [] }).agents.snapshot!()).rejects.toThrow(
+        /PERMISSION_REQUIRED:.*agent:read/
+      );
+
+      const seeded = createMockHost({
+        pluginId: PROJECT_PLUGIN,
+        projectAgents: { coverage: "complete", agents: [{ terminalId: "t-9", agentId: "codex" }] },
+      });
+      await expect(seeded.agents.snapshot!()).resolves.toEqual({
+        coverage: "complete",
+        agents: [{ terminalId: "t-9", agentId: "codex", launchedByThisPlugin: false }],
+      });
+      seeded.simulateProjectAgentsChange({ coverage: "complete", agents: null as never });
+      await expect(seeded.agents.snapshot!()).resolves.toEqual({
+        coverage: "unavailable",
+        agents: [],
+      });
+      seeded.simulateProjectAgentsChange({ coverage: "complete", agents: [null as never] });
+      await expect(seeded.agents.snapshot!()).resolves.toEqual({ coverage: "partial", agents: [] });
 
       const host = createMockHost({ pluginId: PROJECT_PLUGIN, agents: panes });
       await expect(host.agents.snapshot!()).resolves.toEqual({ coverage: "complete", agents: [] });
