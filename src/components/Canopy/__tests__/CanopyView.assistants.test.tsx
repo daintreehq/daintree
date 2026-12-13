@@ -1632,9 +1632,9 @@ describe("CanopyView's docked global assistant (#16214)", () => {
       render(<CanopyView frame={frame} />);
       await settle();
       expect(attachedSlots()).toEqual([1]);
-      expect(assistantApiMock.mock.calls.map(([subject]) => subject.terminalId)).not.toContain(
-        "g-1"
-      );
+      const streamed = assistantApiMock.mock.calls.map(([subject]) => subject.terminalId);
+      expect(streamed).toContain("g-2");
+      expect(streamed).not.toContain("g-1");
       expect(sessionTab(2)!.getAttribute("aria-selected")).toBe("true");
       expect(dock()!.querySelector("[data-testid=help-global-coordinating-1]")).not.toBeNull();
       expect(dock()!.querySelector('[role="tabpanel"]')!.getAttribute("aria-labelledby")).toBe(
@@ -1648,16 +1648,18 @@ describe("CanopyView's docked global assistant (#16214)", () => {
       await act(async () => fireEvent.click(sessionTab(1)!));
       await settle();
       expect(attachedSlots()).toEqual([1, 0]);
+      // The session left is let go of, not leaked.
+      expect(electronHelp().detachGlobalAssistant).toHaveBeenCalledWith("attachment-1", 1);
       expect(sessionTab(1)!.getAttribute("aria-selected")).toBe("true");
 
-      // Coordination moving elsewhere doesn't take the dock off the session picked.
+      // Coordination handed to the picked session and back away from it never moves the dock.
       await change({ ...views[1]!, coordinating: false });
       await change({ ...views[0]!, coordinating: true });
+      await change({ ...views[0]!, coordinating: false });
+      await change({ ...views[1]!, coordinating: true });
       expect(attachedSlots()).toEqual([1, 0]);
 
       // The picked session stopping hands the dock to the coordinator, not to "ended".
-      await change({ ...views[0]!, coordinating: false });
-      await change({ ...views[1]!, coordinating: true });
       await change({
         ...views[0]!,
         phase: "absent",
@@ -1695,6 +1697,11 @@ describe("CanopyView's docked global assistant (#16214)", () => {
       expect(attachedSlots()).toEqual([1]);
       await change({ ...views[2]!, coordinating: true });
       expect(attachedSlots()).toEqual([1, 2]);
+      // Handed to a lower session, the new coordinator can be told before the old one lets go.
+      await change({ ...views[1]!, coordinating: true });
+      expect(attachedSlots()).toEqual([1, 2]);
+      await change({ ...views[2]!, coordinating: false });
+      expect(attachedSlots()).toEqual([1, 2, 1]);
     });
 
     it("lets a later docked session that stops fall back to the coordinator", async () => {

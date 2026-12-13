@@ -329,9 +329,9 @@ export function CanopyGlobalAssistant({
             </Button>
           </div>
         ) : view.phase === "launching" ? (
-          // Keyed by the launch, so a new one counts its wait afresh.
+          // Keyed by the session's launch, so a new one counts its wait afresh.
           <HelpLaunchingState
-            key={view.generation}
+            key={`${slot}:${view.generation}`}
             phase="launching"
             isLoading
             onCancel={handleCancelLaunch}
