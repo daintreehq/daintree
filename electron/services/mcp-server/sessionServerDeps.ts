@@ -51,6 +51,7 @@ import type {
   McpRequester,
 } from "../../../shared/types/ipc/mcpServer.js";
 import { buildAnnotations } from "./tierAuth.js";
+import { resolveEffectiveActionDanger } from "../../../shared/utils/effectiveActionDanger.js";
 import { bindHostControl } from "./hostControlTools.js";
 import {
   AssistantTargetError,
@@ -993,6 +994,20 @@ export function createSessionServerDeps(
       // counts as a read another machine's driving view could answer, and the
       // Shell is never asked in its place.
       const relayPluginAction = relay !== undefined && isPluginAssistantReachAction(actionId);
+      const relayReadOnly =
+        !relayPluginAction &&
+        relayEntry !== undefined &&
+        buildAnnotations(relayEntry).readOnlyHint === true;
+      // A read nobody is asked about has no answer to wait for, so it runs to
+      // the call's own deadline (#18468): `host.status` gives one 5 seconds,
+      // all of which the dialog's margin would otherwise take before it is sent.
+      const dispatchHoldUntil =
+        relayReadOnly &&
+        relayEntry !== undefined &&
+        callDeadline !== undefined &&
+        resolveEffectiveActionDanger(actionId, relayEntry.danger, "agent", args) === "safe"
+          ? callDeadline
+          : holdUntil;
       // No relayed caller reaches a plugin's action but through its opt-in, so
       // one dropped since the call was admitted (#18255) runs nothing, rather
       // than whatever its replacement now counts as.
@@ -1003,16 +1018,13 @@ export function createSessionServerDeps(
       }
       const relayOptions: WorkspaceDispatchOptions | undefined = relay
         ? {
-            ...(holdUntil !== undefined ? { holdUntil } : {}),
+            ...(dispatchHoldUntil !== undefined ? { holdUntil: dispatchHoldUntil } : {}),
             ...(relay.global === true && (relay.local === true || relayPluginAction)
               ? { callerOrigin: "global-assistant" as const }
               : {}),
             relay: {
               linkSessionId: relay.linkSessionId,
-              readOnly:
-                !relayPluginAction &&
-                relayEntry !== undefined &&
-                buildAnnotations(relayEntry).readOnlyHint === true,
+              readOnly: relayReadOnly,
               ...(relay.local === true ? { local: true as const } : {}),
               ...(relayPluginAction ? { pluginAction: true as const } : {}),
               ...(relayPluginAction && relay.stillAccepted

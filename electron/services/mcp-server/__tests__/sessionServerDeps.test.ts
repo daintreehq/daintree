@@ -742,6 +742,61 @@ describe("createSessionServerDeps", () => {
     }
   });
 
+  // #18468: `host.status` gives a read 5 seconds; holding back the dialog's
+  // margin from it left the dispatch's deadline already past when it was sent.
+  it("runs a relayed read nobody is asked about to its call's own deadline", async () => {
+    const deadline = 100_000;
+    const deps = fakeSource();
+    (deps as { getCachedManifest?: unknown }).getCachedManifest = vi.fn(() => [
+      { id: "terminal.getStatus", kind: "query", danger: "safe" },
+      { id: "recipe.peek", kind: "query", danger: "safe" },
+      { id: "worktree.delete", kind: "command", danger: "confirm" },
+      { id: "terminal.focus", kind: "command", danger: "safe" },
+    ]);
+    const dispatchActionForWorkspace = vi.fn(async () => ({ result: { ok: true, result: null } }));
+    (deps as { dispatchActionForWorkspace?: unknown }).dispatchActionForWorkspace =
+      dispatchActionForWorkspace;
+    const askShell = vi.fn(async () => ({ decision: "approved" as const, deadline: 1 }));
+    const sessionDeps = createSessionServerDeps(deps, mutableHost().host, {
+      sessionId: "s",
+      role: ROLE,
+      workspaceBinding: { workspaceId: WS_A },
+      relay: {
+        linkSessionId: "local",
+        senderId: "local",
+        helpSessionId: "help-1",
+        shellName: "Mac",
+        local: true,
+        global: true,
+        requestApproval: askShell,
+        callDeadline: () => deadline,
+      } as never,
+    });
+    type Options = {
+      holdUntil?: number;
+      relay?: { requestApproval?: (ask: Record<string, unknown>) => Promise<unknown> };
+    };
+    const holdOf = async (actionId: string, args: Record<string, unknown>) => {
+      dispatchActionForWorkspace.mockClear();
+      await sessionDeps.dispatchAction(actionId, args, false, undefined, "call-1");
+      return ((dispatchActionForWorkspace.mock.calls[0] as unknown[])[5] as Options).holdUntil;
+    };
+
+    expect(await holdOf("terminal.getStatus", { terminalIds: ["w"] })).toBe(deadline);
+    // Anything that may still ask keeps the room for its answer.
+    const asking = deadline - MCP_REMOTE_CONFIRM_MARGIN_MS;
+    expect(await holdOf("recipe.peek", { recipeId: "r" })).toBe(asking);
+    expect(await holdOf("worktree.delete", { worktreeId: "w" })).toBe(asking);
+    expect(await holdOf("terminal.focus", { terminalId: "w" })).toBe(asking);
+    expect(await holdOf("not.in.the.catalog", {})).toBe(asking);
+
+    // A dialog the read raised after all is still held inside the margin.
+    await holdOf("terminal.getStatus", {});
+    const options = (dispatchActionForWorkspace.mock.calls[0] as unknown[])[5] as Options;
+    await options.relay!.requestApproval!({ actionId: "terminal.getStatus" });
+    expect(askShell).toHaveBeenCalledWith(expect.objectContaining({ holdUntil: asking }));
+  });
+
   // #14551: only a relay caller its Shell's runtime named global is handed the
   // steer, from this machine's global Assistant or another's.
   const RELAY = {

@@ -66,6 +66,7 @@ import {
 } from "../../../shared/types/terminalWaitUntilIdle.js";
 import { isMcpHostRoutingEnabled } from "./driveTarget.js";
 import {
+  DispatchNotSentError,
   McpRouteBindingError,
   NoFrontendAttachedError,
   RelayDrivenElsewhereError,
@@ -4731,6 +4732,13 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
           }
           if (err instanceof RelayDrivenElsewhereError) {
             return { error: { code: err.code, message: err.message }, confirmationPending: false };
+          }
+          // Never sent, so nothing ran: retrying with more time is safe (#18468).
+          if (err instanceof DispatchNotSentError) {
+            return {
+              error: { code: err.code, message: err.message, retriable: true },
+              confirmationPending: false,
+            };
           }
           if (err instanceof McpRouteBindingError) {
             return {

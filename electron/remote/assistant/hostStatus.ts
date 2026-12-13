@@ -115,7 +115,8 @@ const FAILURE_READS: Record<
   },
   timeout: {
     outcome: "expired",
-    detail: "It didn't answer in time, so nothing was read. Read it again.",
+    detail:
+      "Nothing was read within the time a status read allows. Read it again; host.call terminal.getStatus there has longer.",
   },
   unreachable: { outcome: "disconnected", detail: DISCONNECTED_DETAIL },
   unsupported: {

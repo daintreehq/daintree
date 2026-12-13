@@ -599,6 +599,10 @@ describe("rendererBridge — drive target and no-frontend dispatch", () => {
         const leastSent = MCP_DISPATCH_TIMEOUT_MS + MCP_REMOTE_CONFIRM_MARGIN_MS;
 
         await expect(dispatch(relayed(Date.now() + leastSent - 1))).rejects.toThrow(/timed out/);
+        // Typed as never sent (#18468), so a status read reports the clock, not a refusal.
+        await expect(dispatch(relayed(Date.now() + leastSent - 1))).rejects.toMatchObject({
+          code: "DISPATCH_NOT_SENT",
+        });
         expect(endpoint.request).not.toHaveBeenCalled();
 
         await dispatch(relayed(Date.now() + leastSent));

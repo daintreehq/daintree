@@ -80,7 +80,12 @@ import { isWebContentsFrozen, unfreezeWebContents } from "../../../utils/webCont
 import { WorkspaceViewLeaseRegistry } from "../workspaceViewLease.js";
 import type { RoutedViewWorktreePort } from "../worktreeViewPort.js";
 import type { PendingRequest, DispatchEnvelope } from "../shared.js";
-import { buildMcpErrorPayload, MCP_DISPATCH_TIMEOUT_MS, RETRIABLE_ERROR_CODES } from "../shared.js";
+import {
+  buildMcpErrorPayload,
+  DISPATCH_NOT_SENT_CODE,
+  MCP_DISPATCH_TIMEOUT_MS,
+  RETRIABLE_ERROR_CODES,
+} from "../shared.js";
 import {
   MCP_CONFIRM_DECISION_MS,
   MCP_CONFIRM_HOLD_GRACE_MS,
@@ -3607,6 +3612,12 @@ describe("rendererBridge — holding a confirm-gated dispatch open (#14989)", ()
           }
         )
       ).rejects.toThrow(/timed out/);
+      // Typed as never sent (#18468), so a reader can tell the clock refused it.
+      await expect(
+        bridge.dispatchActionForWebContents(818, "worktree.delete", {}, false, undefined, "external", {
+          holdUntil: Date.now(),
+        })
+      ).rejects.toMatchObject({ name: "DispatchNotSentError", code: DISPATCH_NOT_SENT_CODE });
       expect(wc.send).not.toHaveBeenCalledWith(
         CHANNELS.MCP_SERVER_DISPATCH_ACTION_REQUEST,
         expect.anything()

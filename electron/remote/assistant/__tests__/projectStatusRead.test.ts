@@ -1,6 +1,12 @@
 import { describe, expect, it } from "vitest";
 import { createLocalMcpRelay } from "../localMcpRelay.js";
 import { readProjectStatuses, redactStatusEntry } from "../projectStatusRead.js";
+import { projectRelayResult } from "../mcpRelayExecutor.js";
+import {
+  buildToolError,
+  DISPATCH_NOT_SENT_CODE,
+  EXECUTION_ERROR_CODE,
+} from "../../../services/mcp-server/shared.js";
 
 const TOKEN = "ghp_" + "A1b2C3d4E5f6G7h8I9j0K1l2";
 
@@ -104,6 +110,48 @@ describe("readProjectStatuses (#16191)", () => {
     ).resolves.toEqual([
       { status: "failed", projectId: "gone", reason: "agents-unread" },
       { status: "failed", projectId: "empty", reason: "agents-unread" },
+    ]);
+  });
+});
+
+describe("readProjectStatuses of a read that never ran (#18468)", () => {
+  const answerTo = (result: ReturnType<typeof projectRelayResult>) =>
+    readProjectStatuses(
+      {
+        getStatus: async () => ({ status: "done", result }),
+        hasProject: async () => true,
+      },
+      [{ projectId: "p1", terminalIds: ["w"] }],
+      { lines: 10, stripAnsi: true },
+      5_000
+    );
+
+  it("answers a dispatch its deadline refused unsent as out of time, not as the project's error", async () => {
+    const unsent = projectRelayResult(
+      buildToolError({
+        code: DISPATCH_NOT_SENT_CODE,
+        message: "Action dispatch timed out: terminal.getStatus — its deadline passed before it was sent",
+        retriable: true,
+      })
+    );
+    await expect(answerTo(unsent)).resolves.toEqual([
+      { status: "failed", projectId: "p1", reason: "timeout" },
+    ]);
+  });
+
+  it.each([
+    [
+      "an error the tool answered",
+      projectRelayResult(buildToolError({ code: EXECUTION_ERROR_CODE, message: "boom" })),
+    ],
+    [
+      "an error that only names the code in its words",
+      { isError: true, structured: null, text: `failed: ${DISPATCH_NOT_SENT_CODE}` },
+    ],
+    ["an error with no text", { isError: true, structured: null, text: null }],
+  ])("keeps %s the project's own error", async (_label, result) => {
+    await expect(answerTo(result)).resolves.toEqual([
+      { status: "failed", projectId: "p1", reason: "tool-error" },
     ]);
   });
 });
