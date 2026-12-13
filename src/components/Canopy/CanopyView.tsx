@@ -733,7 +733,6 @@ function CanopyInbox({
     settleReplyFocus,
     assistantRefusal,
     selectedAssistant,
-    chosenAssistantId,
     selectNow,
     focusCardNow,
     openPaneNow,
@@ -774,23 +773,6 @@ function CanopyInbox({
     assistantsBarRef,
   });
   const shownPluginView = pluginViews.find((view) => view.id === shownPluginViewId) ?? null;
-  const selectedGlobal = selectedAssistant !== null && isOwnGlobalAssistant(selectedAssistant);
-  // A global row shows its own run only when the person chose it, or the inbox
-  // is narrowed to its work (#18462). One there only because it heads the list
-  // would move with the directory's order, so the pane follows the
-  // coordinating session as the dock does.
-  const followsGlobalRow =
-    selectedGlobal &&
-    (chosenAssistantId === selectedAssistant.id || workOf?.assistantId === selectedAssistant.id);
-  // The global row the pane reports it shows, while it follows no row.
-  const [globalShownRowId, setGlobalShownRowId] = useState<string | null>(null);
-  // The assistant the pane shows, which the list marks and the search's keys
-  // start from: the global session on screen while no global row is followed.
-  const shownAssistant =
-    selectedGlobal && !followsGlobalRow
-      ? (globalItems.find((item) => item.id === globalShownRowId) ?? null)
-      : selectedAssistant;
-  const shownAssistantId = shownAssistant?.id ?? null;
 
   useLayoutEffect(() => placeOrder(), [placeOrder, orderWake]);
   const { reserveUndo, clearUndo, undoReads, undoLine } = useCanopyInboxUndo({ hostId, api });
@@ -1139,7 +1121,7 @@ function CanopyInbox({
     focusedIndex,
     activeIndex,
     focusedItem,
-    selectedAssistant: shownAssistant,
+    selectedAssistant,
     searchRef,
     detailRef,
     selectNow,
@@ -1437,6 +1419,7 @@ function CanopyInbox({
   // even when no worker runs.
   // The relationship filter keeps the list, and its banner, up even with nothing in it.
   // The global assistant's own row in the pane, or the assistant docked beside the agent.
+  const selectedGlobal = selectedAssistant !== null && isOwnGlobalAssistant(selectedAssistant);
   const globalPaneShown = globalDocked || selectedGlobal;
   const listsAssistants =
     (assistantsShown && (assistantItems.length > 0 || !workersShown)) || workOf !== null;
@@ -1869,9 +1852,8 @@ function CanopyInbox({
                   aria-autocomplete="list"
                   aria-activedescendant={
                     selectedAssistant !== null
-                      ? shownAssistantId !== null &&
-                        projection.navigation.some((entry) => entry.key === shownAssistantId)
-                        ? canopyAssistantDomId(shownAssistantId)
+                      ? projection.navigation.some((entry) => entry.key === selectedAssistant.id)
+                        ? canopyAssistantDomId(selectedAssistant.id)
                         : undefined
                       : focusedItem && visible.includes(focusedItem)
                         ? canopyCardDomId(focusedItem.runId)
@@ -2141,10 +2123,10 @@ function CanopyInbox({
                                 <CanopyAssistantRow
                                   key={item.id}
                                   item={item}
-                                  isSelected={shownAssistantId === item.id}
+                                  isSelected={selectedAssistant?.id === item.id}
                                   tabbable={
                                     assistantHoldsStop
-                                      ? shownAssistantId === item.id
+                                      ? selectedAssistant?.id === item.id
                                       : listed.length === 0 && index === 0
                                   }
                                   nowMs={nowMs}
@@ -2202,10 +2184,10 @@ function CanopyInbox({
                             <CanopyAssistantRow
                               key={item.id}
                               item={item}
-                              isSelected={shownAssistantId === item.id}
+                              isSelected={selectedAssistant?.id === item.id}
                               tabbable={
-                                shownAssistantId !== null
-                                  ? shownAssistantId === item.id
+                                selectedAssistant !== null
+                                  ? selectedAssistant.id === item.id
                                   : index === 0
                               }
                               nowMs={nowMs}
@@ -2338,14 +2320,12 @@ function CanopyInbox({
                 globalPaneShown ? (
                   <CanopyGlobalAssistant
                     item={selectedGlobal ? selectedAssistant : globalItem}
-                    followsRow={followsGlobalRow}
-                    onShownRow={setGlobalShownRowId}
+                    followsRow={selectedGlobal}
                     candidates={globalItems}
                     refusal={assistantRefusal}
                     workOf={workOf?.assistantId ?? null}
-                    // Docked, the agent beside it stays selected; an unchosen
-                    // global row heading the list isn't chosen by it either.
-                    onOpen={(item) => openAssistant(item, !followsGlobalRow)}
+                    // Docked, the agent beside it stays selected.
+                    onOpen={(item) => openAssistant(item, !selectedGlobal)}
                     onShowWork={showWork}
                   />
                 ) : null

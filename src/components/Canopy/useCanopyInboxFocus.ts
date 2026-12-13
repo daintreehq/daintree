@@ -618,7 +618,6 @@ export function useCanopyInboxFocus({
     settleReplyFocus,
     assistantRefusal,
     selectedAssistant,
-    chosenAssistantId,
     selectNow,
     focusCardNow,
     openPaneNow,

@@ -84,7 +84,6 @@ export function CanopyGlobalAssistant({
   workOf,
   onOpen,
   onShowWork,
-  onShownRow,
 }: {
   /** The directory's row for this machine's global assistant, while it lists one. */
   item: CanopyAssistantItem | null;
@@ -101,8 +100,6 @@ export function CanopyGlobalAssistant({
   workOf: string | null;
   onOpen: (item: CanopyAssistantItem) => void;
   onShowWork: (item: CanopyAssistantItem) => void;
-  /** Told the directory's row for the run on screen, so the list can mark it. */
-  onShownRow?: (id: string | null) => void;
 }) {
   const viewCached = useSyncExternalStore(subscribeViewCache, isProjectViewCached);
   // A window bound to another host reaches that host's assistants, not this one's.
@@ -187,8 +184,6 @@ export function CanopyGlobalAssistant({
     (followsRow || !candidates ? (item ? [item] : []) : candidates).find((each) =>
       isSameAssistantRun(each.subject, subject)
     ) ?? null;
-  const shownRowId = shownItem?.id ?? null;
-  useEffect(() => onShownRow?.(shownRowId), [onShownRow, shownRowId]);
 
   // Taking input remounts the terminal under it, which drops the pressed
   // button; the keyboard follows to the composer.
