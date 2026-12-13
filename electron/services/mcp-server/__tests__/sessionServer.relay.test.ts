@@ -10,7 +10,7 @@ vi.mock("electron", () => ({
 import { globalAssistantMayRelay } from "../../../../shared/config/globalAssistant.js";
 import { createSessionServer, type SessionServerDeps } from "../sessionServer.js";
 import { SessionStore } from "../sessionStore.js";
-import { RelayDrivenElsewhereError } from "../rendererBridge.js";
+import { DispatchNotSentError, RelayDrivenElsewhereError } from "../rendererBridge.js";
 import { RELAY_CALL_ID_META_KEY } from "../shared.js";
 import { relayNoticePane, type OwnPane, type TerminalNotifyHandlers } from "../terminalNotify.js";
 import { relayOwnershipPrincipal } from "../resourceOwnership.js";
@@ -452,6 +452,24 @@ describe("a relayed session (#13493)", () => {
     expect(result.isError).toBe(true);
     expect(errorCode(result as { content: unknown })).toBe("DRIVEN_ELSEWHERE");
     expect(JSON.stringify(result.content)).toContain("studio-02");
+  });
+
+  // #18468: a status read the clock refused unsent reads as that, not as the action failing.
+  it("reports a dispatch its deadline refused unsent as DISPATCH_NOT_SENT, safe to retry", async () => {
+    const relay = await relayed("core", {
+      dispatchAction: vi
+        .fn()
+        .mockRejectedValue(
+          new DispatchNotSentError(
+            "Action dispatch timed out: terminal.list — its deadline passed before it was sent"
+          )
+        ),
+    });
+    const result = await relay.client.callTool({ name: "terminal.list", arguments: {} });
+
+    expect(result.isError).toBe(true);
+    const [first] = result.content as Array<{ text: string }>;
+    expect(JSON.parse(first!.text)).toMatchObject({ code: "DISPATCH_NOT_SENT", retriable: true });
   });
 
   it("runs a check only where it is bound, and only while its Shell drives there", async () => {
