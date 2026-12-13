@@ -200,6 +200,14 @@ import { EventEmitter } from "node:events";
 import { pluginMcpGrantRegistry } from "../pluginAgentMcp/grantRegistry.js";
 import { parse as parseToml } from "smol-toml";
 import { HELP_MCP_TOOL_TIMEOUT_MS } from "../../../shared/types/replyWait.js";
+import {
+  MCP_TOOL_NAME_STYLE_HEADER,
+  MCP_TOOL_NAME_STYLE_UNDERSCORE,
+} from "../../../shared/config/mcpClientConfigs.js";
+import { ANTIGRAVITY_TOOL_NAMES_ADDENDUM } from "../AssistantSessionFiles.js";
+
+// What an Antigravity lane asks Daintree's server for besides its bearer (#18461).
+const AGY_TOOL_NAME_STYLE = { [MCP_TOOL_NAME_STYLE_HEADER]: MCP_TOOL_NAME_STYLE_UNDERSCORE };
 
 async function makeBundledHelpFolder(root: string): Promise<string> {
   const helpDir = path.join(root, "assistant");
@@ -7394,9 +7402,11 @@ describe("HelpSessionService", () => {
       expect(service.validateToken(lane1.token)).not.toBe(false);
       expect((await readAgyConfig(lane0.sessionPath)).mcpServers.daintree?.headers).toEqual({
         Authorization: `Bearer ${lane0.token}`,
+        ...AGY_TOOL_NAME_STYLE,
       });
       expect((await readAgyConfig(lane1.sessionPath)).mcpServers.daintree?.headers).toEqual({
         Authorization: `Bearer ${lane1.token}`,
+        ...AGY_TOOL_NAME_STYLE,
       });
       // The Claude lane's folder has no `.agents/` for agy to find.
       expect(await exists(path.join(claude.sessionPath, ".agents"))).toBe(false);
@@ -7446,7 +7456,7 @@ describe("HelpSessionService", () => {
       const { mcpServers } = await readAgyConfig(result.sessionPath);
       expect(mcpServers.daintree).toEqual({
         url: "http://127.0.0.1:45454/mcp",
-        headers: { Authorization: `Bearer ${result.token}` },
+        headers: { Authorization: `Bearer ${result.token}`, ...AGY_TOOL_NAME_STYLE },
         timeoutSeconds: HELP_MCP_TOOL_TIMEOUT_MS / 1_000,
       });
       expect(mcpServers["daintree-docs"]).toEqual({ url: "https://daintree.org/api/mcp" });
@@ -7463,6 +7473,11 @@ describe("HelpSessionService", () => {
       // The template's `.mcp.json` is Claude's and Copilot's; agy's bearer never lands there.
       const shared = await fs.readFile(path.join(result.sessionPath, ".mcp.json"), "utf-8");
       expect(shared).not.toContain(result.token);
+      // The names agy lists are not the dotted ones its instructions use (#18461).
+      const agentsMd = await fs.readFile(path.join(result.sessionPath, "AGENTS.md"), "utf-8");
+      expect(agentsMd).toContain(ANTIGRAVITY_TOOL_NAMES_ADDENDUM);
+      const claudeMd = await fs.readFile(path.join(result.sessionPath, "CLAUDE.md"), "utf-8");
+      expect(claudeMd).not.toContain(ANTIGRAVITY_TOOL_NAMES_ADDENDUM);
     });
 
     it("hands agy a --settings file trusting the lane folder and allowing Daintree's servers", async () => {
@@ -7502,7 +7517,7 @@ describe("HelpSessionService", () => {
       expect(Object.keys(mcpServers)).toEqual(["daintree"]);
       expect(mcpServers.daintree).toEqual({
         url: "http://127.0.0.1:45454/mcp",
-        headers: { Authorization: `Bearer ${result.token}` },
+        headers: { Authorization: `Bearer ${result.token}`, ...AGY_TOOL_NAME_STYLE },
         timeoutSeconds: HELP_MCP_TOOL_TIMEOUT_MS / 1_000,
       });
       expect((await readAgySettings(result.token)).permissions?.allow).toEqual([
@@ -7667,6 +7682,7 @@ describe("HelpSessionService", () => {
       expect(service.validateToken(first.token)).toBe(false);
       expect((await readAgyConfig(second.sessionPath)).mcpServers.daintree?.headers).toEqual({
         Authorization: `Bearer ${second.token}`,
+        ...AGY_TOOL_NAME_STYLE,
       });
     });
 
@@ -7712,6 +7728,7 @@ describe("HelpSessionService", () => {
       expect((await readAgyConfig(staleDir)).mcpServers.daintree).toBeUndefined();
       expect((await readAgyConfig(live.sessionPath)).mcpServers.daintree?.headers).toEqual({
         Authorization: `Bearer ${live.token}`,
+        ...AGY_TOOL_NAME_STYLE,
       });
     });
 

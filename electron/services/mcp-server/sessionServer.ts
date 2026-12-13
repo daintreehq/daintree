@@ -229,7 +229,10 @@ import {
   createManifestResolver,
   lookupManifestEntry,
   registerListToolsHandler,
+  resolveCalledToolName,
+  selectListedEntries,
 } from "./sessionToolDiscovery.js";
+import { ToolNameAliases } from "./toolNameAliases.js";
 import { registerResourceHandlers } from "./sessionResources.js";
 import { registerPromptHandlers } from "./sessionPrompts.js";
 import { SESSION_GONE_MESSAGE, bindingGoneCode, sessionGoneError } from "./sessionRouteErrors.js";
@@ -996,7 +999,10 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
   );
 
   const resolveManifest = createManifestResolver(deps);
-  registerListToolsHandler(server, session, deps, resolveManifest);
+  // One table for the session's life, so a name it handed out keeps naming
+  // the same tool (#18461).
+  const toolNames = deps.toolNameStyle === "underscore" ? new ToolNameAliases() : null;
+  registerListToolsHandler(server, session, deps, resolveManifest, toolNames);
 
   // Named so a batch tool can run each item through this same gate.
   const handleCallTool = async (
@@ -3889,6 +3895,9 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
                   globalAssistantListsTool(entry.id, assistantCaller !== null)
                 )
               : resolved;
+            toolNames?.assign(
+              selectListedEntries(resolved, tier, session, deps).map((entry) => entry.id)
+            );
             // Build against the tier captured at dispatch start — the one the
             // permission gate above actually authorized this call at — rather
             // than re-reading after the await. Authorization has one lifetime
@@ -3913,7 +3922,9 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
                 rendererOwnedOrigin,
                 hostCall: hostCallOffered(),
                 assistantCaller: assistantCaller !== null,
-              }
+              },
+              // The report names tools as this session's listing does (#18461).
+              toolNames ? (id) => toolNames.aliasOf(id) : undefined
             );
             outcome = { kind: "result", value: { ok: true, result } };
             return buildToolCallResult(result, {
@@ -5230,7 +5241,27 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
 
     return (await answerPromise) as CallToolResult;
   };
-  server.setRequestHandler(CallToolRequestSchema, handleCallTool);
+  // Only a client's own call is translated (#18461); a batch's items and a
+  // composite tool's steps are dispatched by canonical id from inside.
+  server.setRequestHandler(CallToolRequestSchema, async (request, extra) => {
+    if (toolNames === null) return handleCallTool(request, extra);
+    const name = await resolveCalledToolName(
+      request.params.name,
+      toolNames,
+      session,
+      deps,
+      resolveManifest
+    );
+    // A lookup can wait on a manifest read; a caller that gave up meanwhile
+    // gets nothing done on its behalf.
+    if (extra.signal.aborted) {
+      return buildToolError({
+        code: EXECUTION_ERROR_CODE,
+        message: `The call to '${request.params.name}' was cancelled before it ran, so nothing was done.`,
+      });
+    }
+    return handleCallTool({ ...request, params: { ...request.params, name } }, extra);
+  });
 
   registerResourceHandlers(server, session, deps);
   registerPromptHandlers(server, session, deps);

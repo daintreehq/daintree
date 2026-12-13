@@ -21,6 +21,7 @@ import type {
   AssistantTerminalControl,
 } from "../assistants/AssistantTerminalControl.js";
 import type { SessionStore } from "./sessionStore.js";
+import type { McpToolNameStyle } from "./toolNameAliases.js";
 import type { McpSessionRole } from "../../../shared/types/mcpSurface.js";
 
 /**
@@ -75,6 +76,11 @@ export interface SessionServerDeps extends OwnedMainExecutors {
    * before issuing a mutation. Absent for unbound sessions.
    */
   workspaceBinding?: McpWorkspaceBinding;
+  /**
+   * Tool names for a client that refuses dotted ones (#18461), asked for at
+   * handshake and fixed for the session's life. Absent: canonical ids.
+   */
+  toolNameStyle?: McpToolNameStyle;
   /**
    * An agent pane's launch view (#12486), which its route prefers while the
    * view still shows the bound workspace. Read by the binding resource so it
