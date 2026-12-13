@@ -623,7 +623,7 @@ An argument shown as `name?` is optional. Argument names come from each action's
 | `worktree.home` | Worktree home | safe | — |
 | `worktree.inject` | Inject worktree context into focused terminal | safe | `worktreeId?` |
 | `worktree.lifecycle.retrySetup` | Retry setup | safe | `worktreeId?` |
-| `worktree.list` | List worktrees | safe | — |
+| `worktree.list` | List worktrees | safe | `branch?`, `limit?`, `offset?`, `setFingerprint?` |
 | `worktree.listBranches` | List branches | safe | `limit?`, `offset?`, `rootPath?`, `worktreeId?`, `worktreePath?` |
 | `worktree.markReviewed` | Mark reviewed | safe | `worktreeId?` |
 | `worktree.next` | Next worktree | safe | — |

@@ -656,7 +656,12 @@ describe("MCP wire budget — aggregate ratchets (§9)", () => {
   // it only for Assistant callers, but the result schemas are closed and shared
   // across tiers, so it is advertised on both; it is one flat object rather than
   // a union, its kinds were shortened and its description cut to a sentence.
-  const MAX_EXTERNAL_PAYLOAD_BYTES = 65_500;
+  // 65_500 → 65_900 for #18463, measured at 65_815 B (+370 over develop's
+  // 65_445): `worktree.list`'s `branch`, `offset`, `limit` and
+  // `setFingerprint`, so a caller can page a project whose worktrees overflow
+  // one response and prove a branch has none in one call. Its description was
+  // cut by 8 B to pay for saying how to continue.
+  const MAX_EXTERNAL_PAYLOAD_BYTES = 65_900;
   // 190_000 → 192_700 for the same 2_048 B the external half above pays for.
   // Every byte #11909 spends sits on an externally advertised tool, so both
   // totals moved by the identical amount. Only this one needed the ratchet
@@ -1184,7 +1189,9 @@ describe("MCP wire budget — aggregate ratchets (§9)", () => {
   // result schemas, so an Assistant can keep what the person asked it to
   // remember for its later sessions. In-app only; its description and field
   // descriptions were trimmed first.
-  const MAX_COHORT_PAYLOAD_BYTES = 213_100;
+  // 213_100 → 213_500 for #18463, measured at 213_433 B (+370 over develop's
+  // 213_063): the same `worktree.list` paging arguments as the external half.
+  const MAX_COHORT_PAYLOAD_BYTES = 213_500;
 
   const wireBytes = (t: WireTool) => t.descriptionBytes + t.paramsBytes + t.outputBytes;
 

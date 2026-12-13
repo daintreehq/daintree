@@ -34,31 +34,25 @@ export const WorktreeListArgsSchema = z
       .string()
       .min(1)
       .optional()
-      .describe(
-        "Only worktrees on exactly this branch. An empty list means none has it.",
-      ),
+      .describe("Exact branch name; none back means no worktree has it."),
     offset: z
       .number()
       .int()
       .nonnegative()
       .optional()
-      .describe(
-        "A previous `nextOffset`, sent with that page's `setFingerprint` (default 0).",
-      ),
+      .describe("A page's `nextOffset`, sent with its `setFingerprint`."),
     limit: z
       .number()
       .int()
       .positive()
       .max(WORKTREE_LIST_LIMIT_MAX)
       .optional()
-      .describe(
-        `Most rows per page (max ${WORKTREE_LIST_LIMIT_MAX}); pages also stop at a size.`,
-      ),
+      .describe(`Most rows per page (max ${WORKTREE_LIST_LIMIT_MAX}).`),
     setFingerprint: z
       .string()
       .min(1)
       .optional()
-      .describe("The previous page's `setFingerprint`."),
+      .describe("From the page `nextOffset` came from."),
   })
   .refine((args) => !args.offset || args.setFingerprint !== undefined, {
     path: ["setFingerprint"],

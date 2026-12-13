@@ -71,7 +71,7 @@ export function registerWorktreeQueryActions(
     id: "worktree.list",
     title: "List worktrees",
     description:
-      "List the active project's worktrees with branch, status and linked issue or PR, to find worktree ids. Paged: while `nextOffset` is set, call again with it and `setFingerprint`; `restarted` means the set changed, so start over. Never fails.",
+      "List the active project's worktrees with branch, status and linked issue or PR, to find their ids. Paged: go on from `nextOffset` while set; on `restarted`, start over.",
     category: "worktree",
     kind: "query",
     danger: "safe",

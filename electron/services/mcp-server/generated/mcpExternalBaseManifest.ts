@@ -3577,9 +3577,37 @@ export const MCP_EXTERNAL_BASE_MANIFEST: readonly ActionManifestEntry[] = [
     category: "worktree",
     danger: "safe",
     description:
-      "List every worktree in the active project with its branch, status and linked issue or pull request, to discover worktree ids. Never fails; empty means the project has none.",
+      "List the active project's worktrees with branch, status and linked issue or PR, to find their ids. Paged: go on from `nextOffset` while set; on `restarted`, start over.",
     enabled: true,
     id: "worktree.list",
+    inputSchema: {
+      $schema: "https://json-schema.org/draft/2020-12/schema",
+      type: "object",
+      properties: {
+        branch: {
+          description: "Exact branch name; none back means no worktree has it.",
+          type: "string",
+          minLength: 1,
+        },
+        offset: {
+          description: "A page's `nextOffset`, sent with its `setFingerprint`.",
+          type: "integer",
+          minimum: 0,
+          maximum: 9007199254740991,
+        },
+        limit: {
+          description: "Most rows per page (max 500).",
+          type: "integer",
+          exclusiveMinimum: 0,
+          maximum: 500,
+        },
+        setFingerprint: {
+          description: "From the page `nextOffset` came from.",
+          type: "string",
+          minLength: 1,
+        },
+      },
+    },
     kind: "query",
     name: "worktree.list",
     requiresArgs: false,
