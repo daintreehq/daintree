@@ -244,6 +244,40 @@ export function admitScheduledSpawn(spawn: ScheduledSpawn): boolean {
 }
 
 /**
+ * Settles the run a spawn was reserved for as refused, when the spawn handler
+ * refuses it before admission, so its launcher records why at once instead of
+ * waiting out a terminal that will never start. Only the reservation for this
+ * very terminal, schedule, project and agent; anything else passes untouched.
+ */
+export function refuseScheduledSpawn(
+  spawn: Pick<ScheduledSpawn, "terminalId" | "projectId" | "scheduledRun" | "launchAgentId">,
+  reason: unknown
+): void {
+  const ref = spawn.scheduledRun;
+  if (!ref) return;
+  const entry = pending.get(ref.runId);
+  if (!entry) return;
+  const { reservation } = entry;
+  if (
+    reservation.terminalId !== spawn.terminalId ||
+    reservation.scheduleId !== ref.scheduleId ||
+    reservation.projectId !== spawn.projectId ||
+    (reservation.assistant !== true && reservation.agentId !== spawn.launchAgentId)
+  ) {
+    return;
+  }
+  pending.delete(ref.runId);
+  const message =
+    reason instanceof Error
+      ? ((reason as { userMessage?: unknown }).userMessage ?? reason.message)
+      : String(reason);
+  entry.settle({
+    kind: "refused",
+    message: typeof message === "string" ? message : String(message),
+  });
+}
+
+/**
  * Cancels the launches reserved for a schedule or a project being removed,
  * synchronously with the removal, so none registers a run whose history was
  * just deleted. Their first spawn is refused. `automaticOnly` cancels just the

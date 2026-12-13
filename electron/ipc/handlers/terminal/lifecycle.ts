@@ -334,7 +334,10 @@ import {
 } from "./commandLaunch.js";
 import { scheduledRunForRecord } from "../../../../shared/utils/scheduledRunProvenance.js";
 import { launchChoiceForRecord } from "../../../../shared/utils/sessionLaunchChoice.js";
-import { admitScheduledSpawn } from "../../../services/scheduledRuns/scheduledRunAdmission.js";
+import {
+  admitScheduledSpawn,
+  refuseScheduledSpawn,
+} from "../../../services/scheduledRuns/scheduledRunAdmission.js";
 import { isHostThrowawayWorkspaceId } from "../../../../shared/config/hostThrowaway.js";
 import {
   isDecisionsRemoveTerminalId,
@@ -832,13 +835,29 @@ export function registerTerminalLifecycleHandlers(deps: HandlerDependencies): ()
 
     // A CLI major whose parser rejects this launch would print its help and
     // exit in the pane (#18472). Asked of the executable this command starts,
-    // fresh, since a relink outdates any reading taken before it, and refused
-    // here, before anything below is bound to the pane.
+    // fresh, since a relink outdates any reading taken before it, looked up
+    // from the pane's directory and PATH, and refused here, before anything
+    // below is bound to the pane.
     const versions = getAgentVersionService();
     if (typeof launchAgentId === "string" && safeCommand && versions) {
-      await refuseUnsupportedLaunchVersion(launchAgentId, safeCommand, (agentId, executable) =>
-        versions.readLaunchExecutableVersion(agentId, executable)
-      );
+      const launchPath = Object.entries(spawnEnv ?? {}).find(
+        ([key]) => key.toUpperCase() === "PATH"
+      )?.[1];
+      try {
+        await refuseUnsupportedLaunchVersion(launchAgentId, safeCommand, (agentId, executable) =>
+          versions.readLaunchExecutableVersion(agentId, executable, {
+            cwd,
+            ...(launchPath !== undefined ? { path: launchPath } : {}),
+          })
+        );
+      } catch (error) {
+        // A scheduled run hears the refusal now, not as a launch that never came.
+        refuseScheduledSpawn(
+          { terminalId: id, projectId, scheduledRun: validatedOptions.scheduledRun, launchAgentId },
+          error
+        );
+        throw error;
+      }
     }
 
     // Which Claude store this pane will read, decided from what it launches with

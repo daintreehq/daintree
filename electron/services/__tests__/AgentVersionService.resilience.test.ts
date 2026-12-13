@@ -38,7 +38,7 @@ vi.mock("../../utils/windowsTreeKill.js", async (importOriginal) => ({
 
 vi.mock("../../../shared/config/agentRegistry.js", () => registryMock);
 
-import { AgentVersionService } from "../AgentVersionService.js";
+import { AgentVersionService, launchReportedVersion } from "../AgentVersionService.js";
 import type { CliAvailabilityService } from "../CliAvailabilityService.js";
 
 // Build a minimal fake ChildProcess: stdout/stderr as EventEmitters (with the
@@ -1461,6 +1461,92 @@ describe("AgentVersionService resilience", () => {
       await expect(service.getCopies("claude")).resolves.toEqual([
         { path: "/a/claude", version: "1.0.0", launches: false },
       ]);
+    });
+  });
+
+  describe("readLaunchExecutableVersion (#18472)", () => {
+    const BREW = "/opt/homebrew/bin/opencode";
+
+    beforeEach(() => {
+      spawnMock.mockReset();
+      (registryMock.getEffectiveAgentConfig as Mock).mockReturnValue({
+        id: "opencode",
+        command: "opencode",
+        version: { args: ["--version"] },
+      });
+    });
+
+    function service() {
+      return new AgentVersionService({
+        checkAvailability: vi.fn(async () => ({})),
+        getSettledDetails: vi.fn(async () => null),
+      } as unknown as CliAvailabilityService);
+    }
+
+    it("asks the executable every time, from the launch's directory and PATH", async () => {
+      const versions = service();
+      setSpawnSuccess("1.19.4\n");
+      await expect(
+        versions.readLaunchExecutableVersion("opencode", BREW, { cwd: "/work", path: "/pane/bin" })
+      ).resolves.toBe("1.19.4");
+      const [command, args, options] = spawnMock.mock.calls[0]!;
+      expect([command, args]).toEqual([BREW, ["--version"]]);
+      expect(options.cwd).toBe("/work");
+      expect(
+        Object.entries(options.env as Record<string, string>).filter(
+          ([key]) => key.toUpperCase() === "PATH"
+        )
+      ).toEqual([[process.platform === "win32" ? "Path" : "PATH", "/pane/bin"]]);
+
+      setSpawnSuccess("2.5.1\n");
+      await expect(versions.readLaunchExecutableVersion("opencode", BREW)).resolves.toBe("2.5.1");
+      expect(spawnMock).toHaveBeenCalledTimes(2);
+    });
+
+    it("goes ahead without a version once its budget runs out, queue and resolution included", async () => {
+      const versions = service();
+      spawnTargetGate.wait = new Promise<void>(() => {});
+      vi.useFakeTimers();
+      try {
+        const read = versions.readLaunchExecutableVersion("opencode", BREW);
+        await vi.advanceTimersByTimeAsync(5_000);
+        await expect(read).resolves.toBeNull();
+      } finally {
+        spawnTargetGate.wait = null;
+        vi.useRealTimers();
+      }
+    });
+
+    it("isn't held behind copy probes that occupy every slot", async () => {
+      const versions = service();
+      const realProbe = (
+        versions as unknown as { runVersionProbe: (...args: unknown[]) => Promise<string> }
+      ).runVersionProbe.bind(versions);
+      (
+        versions as unknown as { runVersionProbe: (...args: unknown[]) => Promise<string> }
+      ).runVersionProbe = (path, ...rest) =>
+        String(path).startsWith("/hung") ? new Promise(() => {}) : realProbe(path, ...rest);
+      setSpawnSuccess("1.19.4\n");
+
+      void versions.readVersionAt("opencode", "/hung/a");
+      void versions.readVersionAt("opencode", "/hung/b");
+      await expect(versions.readLaunchExecutableVersion("opencode", BREW)).resolves.toBe("1.19.4");
+    });
+  });
+
+  describe("launchReportedVersion (#18472)", () => {
+    it.each([
+      ["a bare version", "2.5.1\n", "2.5.1"],
+      ["a v-prefixed version", "v1.19.4\n", "1.19.4"],
+      ["the program's name and version", "opencode v2.5.1\n", "2.5.1"],
+      ["a version beside a notice", "Update available: 2.5.1\n1.19.4\n", "1.19.4"],
+      ["a version after a migration note", "Migrating from 1.19.4\nopencode v2.5.1\n", "2.5.1"],
+      ["two versions on lines of their own", "1.19.4\n2.5.1\n", null],
+      ["a lone number", "error 2\n", null],
+      ["a partial version", "2.5\n", null],
+      ["nothing", "", null],
+    ])("reads %s", (_name, output, expected) => {
+      expect(launchReportedVersion(output)).toBe(expected);
     });
   });
 });

@@ -1,6 +1,9 @@
 import os from "node:os";
 import * as semver from "semver";
-import { getEffectiveAgentConfig } from "../../shared/config/agentRegistry.js";
+import {
+  getEffectiveAgentConfig,
+  PROMPT_FORM_PLACEHOLDER,
+} from "../../shared/config/agentRegistry.js";
 import { readAgentLaunchCommand } from "../../shared/utils/agentLaunchCommand.js";
 import { AppError } from "../utils/errorTypes.js";
 
@@ -29,7 +32,16 @@ export async function refuseUnsupportedLaunchVersion(
   const launch = readAgentLaunchCommand(command, config.command);
   if (!launch) return;
   const inlineFlag = config.capabilities?.inlineModeFlag;
-  if (inlineFlag && !launch.args.includes(inlineFlag)) return;
+  if (inlineFlag) {
+    const flagAt = launch.args.indexOf(inlineFlag);
+    if (flagAt === -1) return;
+    // A one-shot (`run <prompt>`) carries no inline flag, so one after its
+    // subcommand is the prompt's own text.
+    const oneShot = config.initialPromptForm?.headless.args.find(
+      (arg) => arg !== PROMPT_FORM_PLACEHOLDER && !arg.startsWith("-")
+    );
+    if (oneShot !== undefined && launch.args.slice(0, flagAt).includes(oneShot)) return;
+  }
 
   const executable =
     launch.executable === "~" || launch.executable.startsWith("~/")

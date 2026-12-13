@@ -5,6 +5,7 @@ import {
   admitScheduledSpawn,
   cancelScheduledLaunches,
   hasPendingScheduledLaunch,
+  refuseScheduledSpawn,
   reserveScheduledLaunch,
   type ScheduledLaunchReservation,
   type ScheduledSpawn,
@@ -310,5 +311,36 @@ describe("scheduled run admission", () => {
       )
     ).toThrow(/reserved/);
     await expect(workerRun.admitted).rejects.toThrow(/reserved/);
+  });
+});
+
+describe("refuseScheduledSpawn (#18472)", () => {
+  it("settles the run as refused with the user-facing reason, and a later spawn passes untouched", () => {
+    const reserved = reserveScheduledLaunch(reservation());
+    const refusal = Object.assign(new Error("internal detail"), {
+      userMessage: "This pane would start OpenCode 2.5.1.",
+    });
+
+    refuseScheduledSpawn(spawn(), refusal);
+
+    expect(reserved.state()).toEqual({
+      kind: "refused",
+      message: "This pane would start OpenCode 2.5.1.",
+    });
+    expect(admitScheduledSpawn(spawn())).toBe(false);
+  });
+
+  it.each([
+    ["another terminal", { terminalId: "terminal-2" }],
+    ["another project", { projectId: "project-2" }],
+    ["another agent", { launchAgentId: "codex" }],
+    ["another schedule", { scheduledRun: { scheduleId: "schedule-2", runId: "run-1" } }],
+    ["no scheduled run", { scheduledRun: undefined }],
+  ])("leaves a reservation alone for %s", (_name, overrides) => {
+    const reserved = reserveScheduledLaunch(reservation());
+
+    refuseScheduledSpawn(spawn(overrides as Partial<ScheduledSpawn>), new Error("refused"));
+
+    expect(reserved.state()).toEqual({ kind: "pending" });
   });
 });

@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 import { refuseUnsupportedLaunchVersion } from "../agentLaunchVersionGate.js";
 import { generateAgentCommand } from "../../../shared/types/agentSettings.js";
 import { resolveAgentLaunchBaseCommandFor } from "../../../shared/utils/agentLaunchCommand.js";
+import { getEffectiveAgentConfig } from "../../../shared/config/agentRegistry.js";
 
 const BREW = "/opt/homebrew/bin/opencode";
 const NPM = "/usr/local/lib/node_modules/.bin/opencode";
@@ -45,10 +46,13 @@ describe("refuseUnsupportedLaunchVersion (#18472)", () => {
       code: "AGENT_VERSION_UNSUPPORTED",
       userMessage: expect.stringContaining("OpenCode 2.5.1"),
     });
+    // The registry's own fix, whole, so the person reads every way back.
     await expect(
       refuseUnsupportedLaunchVersion("opencode", launch(brewBase), read)
     ).rejects.toMatchObject({
-      userMessage: expect.stringContaining("brew install anomalyco/tap/opencode"),
+      userMessage: expect.stringContaining(
+        getEffectiveAgentConfig("opencode")!.version!.unsupportedMajorFix!
+      ),
     });
   });
 
@@ -135,14 +139,40 @@ describe("refuseUnsupportedLaunchVersion (#18472)", () => {
   });
 
   it.each([
-    ["a headless one-shot", launch(brewBase, { interactive: false, initialPrompt: "run --mini" })],
-    ["a prompt that only mentions the flag", `'${BREW}' run 'try --mini'`],
+    ["a headless one-shot", launch(brewBase, { interactive: false, initialPrompt: "Fix it" })],
+    [
+      "a headless one-shot whose prompt is the flag",
+      launch(brewBase, { interactive: false, initialPrompt: "--mini" }),
+    ],
+    [
+      "a headless one-shot with a preset's model",
+      launch(brewBase, {
+        interactive: false,
+        initialPrompt: "a --mini b",
+        presetArgs: ["-m", "x/y"],
+      }),
+    ],
     ["a command Daintree didn't write", `env FOO=1 ${BREW} --mini`],
-  ])("leaves %s alone", async (_name, command) => {
+  ])("leaves %s alone without asking", async (_name, command) => {
     const machine = host({ [BREW]: "2.5.1" });
 
     await expect(
       refuseUnsupportedLaunchVersion("opencode", command, machine.read)
+    ).resolves.toBeUndefined();
+    expect(machine.read).not.toHaveBeenCalled();
+  });
+
+  it("refuses an interactive prompt that happens to be the one-shot's word", async () => {
+    const command = launch(brewBase, { initialPrompt: "run" });
+
+    await expect(
+      refuseUnsupportedLaunchVersion("opencode", command, host({ [BREW]: "2.5.1" }).read)
+    ).rejects.toMatchObject({ code: "AGENT_VERSION_UNSUPPORTED" });
+  });
+
+  it("starts a major the registry doesn't name", async () => {
+    await expect(
+      refuseUnsupportedLaunchVersion("opencode", launch(brewBase), host({ [BREW]: "3.0.0" }).read)
     ).resolves.toBeUndefined();
   });
 
@@ -159,6 +189,7 @@ describe("refuseUnsupportedLaunchVersion (#18472)", () => {
     await expect(
       refuseUnsupportedLaunchVersion("opencode", launch(brewBase), read)
     ).resolves.toBeUndefined();
+    expect(read).toHaveBeenCalledWith("opencode", BREW);
   });
 
   it("never asks for an agent that declares no unsupported major", async () => {

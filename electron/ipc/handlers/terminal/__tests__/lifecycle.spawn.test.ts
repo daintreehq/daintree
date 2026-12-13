@@ -5533,17 +5533,85 @@ describe("terminal spawn handler - OpenCode major gate (#18472)", () => {
       userMessage: expect.stringContaining("2.5.1"),
     });
 
-    expect(versions.readLaunchExecutableVersion).toHaveBeenCalledWith("opencode", BREW);
+    expect(versions.readLaunchExecutableVersion).toHaveBeenCalledWith(
+      "opencode",
+      BREW,
+      expect.objectContaining({ cwd: tmpDir })
+    );
     expect(ptyClient.spawn).not.toHaveBeenCalled();
     expect(ptyClient.write).not.toHaveBeenCalled();
     expect(mockPreparePaneConfig).not.toHaveBeenCalled();
   });
 
-  it("starts a headless one-shot on 2.x as before", async () => {
+  it("starts a headless one-shot on 2.x as before, without asking", async () => {
     onDisk[BREW] = "2.5.1";
 
-    await spawnOpenCode(`${BREW} -m anthropic/claude-sonnet-4 run 'Fix it'`);
+    await spawnOpenCode(`${BREW} run 'Fix it'`);
 
     expect(ptyClient.spawn).toHaveBeenCalledTimes(1);
+    expect(versions.readLaunchExecutableVersion).not.toHaveBeenCalled();
+  });
+
+  it("asks from the pane's own PATH when its launch env sets one", async () => {
+    registerTerminalLifecycleHandlers({ ptyClient } as unknown as HandlerDependencies);
+    const handler = getSpawnHandler();
+    await handler(
+      {} as Electron.IpcMainInvokeEvent,
+      {
+        cols: 80,
+        rows: 24,
+        cwd: tmpDir,
+        command: `${BREW} --mini`,
+        launchAgentId: "opencode",
+        env: { PATH: "/pane/bin:/usr/bin" },
+      } as unknown as Parameters<typeof handler>[1]
+    );
+
+    expect(versions.readLaunchExecutableVersion).toHaveBeenCalledWith("opencode", BREW, {
+      cwd: tmpDir,
+      path: "/pane/bin:/usr/bin",
+    });
+  });
+
+  it("settles a scheduled run as refused with the reason, at once", async () => {
+    onDisk[BREW] = "2.5.1";
+    mockGetProjectById.mockReturnValue({ id: "project-1", path: tmpDir, name: "p" });
+    const admit = vi.fn();
+    const reserved = reserveScheduledLaunch({
+      runId: "run-1",
+      scheduleId: "schedule-1",
+      projectId: "project-1",
+      terminalId: "terminal-run-1",
+      agentId: "opencode",
+      admit,
+    });
+    registerTerminalLifecycleHandlers({ ptyClient } as unknown as HandlerDependencies);
+    const handler = getSpawnHandler();
+
+    try {
+      await expect(
+        handler(
+          {} as Electron.IpcMainInvokeEvent,
+          {
+            id: "terminal-run-1",
+            projectId: "project-1",
+            cols: 80,
+            rows: 24,
+            cwd: tmpDir,
+            command: `${BREW} --mini --prompt 'Check the build'`,
+            launchAgentId: "opencode",
+            scheduledRun: { scheduleId: "schedule-1", runId: "run-1" },
+          } as unknown as Parameters<typeof handler>[1]
+        )
+      ).rejects.toMatchObject({ code: "AGENT_VERSION_UNSUPPORTED" });
+
+      const state = reserved.state();
+      expect(state.kind).toBe("refused");
+      expect(state.kind === "refused" ? state.message : "").toContain("OpenCode 2.5.1");
+      expect(admit).not.toHaveBeenCalled();
+      expect(ptyClient.spawn).not.toHaveBeenCalled();
+    } finally {
+      _resetScheduledRunAdmissionForTest();
+    }
   });
 });
