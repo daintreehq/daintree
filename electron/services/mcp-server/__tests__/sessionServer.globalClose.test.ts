@@ -271,7 +271,7 @@ function relayed(name: string, args: Record<string, unknown>) {
 
 /** A batch's per-item answers, as its text carries them. */
 function batchAnswer(result: { content: unknown }): {
-  results: Array<{ target: string; ok: boolean; error?: { code?: string } }>;
+  results: Array<{ target: string; ok: boolean; error?: { code?: string }; result?: unknown }>;
 } {
   const [first] = result.content as Array<{ text: string }>;
   return JSON.parse(first!.text);
