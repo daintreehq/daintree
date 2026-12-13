@@ -70,6 +70,7 @@ vi.mock("../../../utils/webContentsLifecycle.js", () => ({
 
 import {
   createRendererBridge,
+  DispatchNotSentError,
   SessionBindingError,
   WorkspaceBindingError,
   McpRouteBindingError,
@@ -3622,10 +3623,12 @@ describe("rendererBridge — holding a confirm-gated dispatch open (#14989)", ()
           undefined,
           "external",
           {
-            holdUntil: Date.now(),
+            holdUntil: Date.now() - 1,
           }
         )
-      ).rejects.toMatchObject({ name: "DispatchNotSentError", code: DISPATCH_NOT_SENT_CODE });
+      ).rejects.toSatisfy(
+        (err) => err instanceof DispatchNotSentError && err.code === DISPATCH_NOT_SENT_CODE
+      );
       expect(wc.send).not.toHaveBeenCalledWith(
         CHANNELS.MCP_SERVER_DISPATCH_ACTION_REQUEST,
         expect.anything()

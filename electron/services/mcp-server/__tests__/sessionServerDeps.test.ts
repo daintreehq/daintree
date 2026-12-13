@@ -749,6 +749,7 @@ describe("createSessionServerDeps", () => {
     const deps = fakeSource();
     (deps as { getCachedManifest?: unknown }).getCachedManifest = vi.fn(() => [
       { id: "terminal.getStatus", kind: "query", danger: "safe" },
+      { id: "terminal.list", kind: "query", danger: "safe" },
       { id: "recipe.peek", kind: "query", danger: "safe" },
       { id: "worktree.delete", kind: "command", danger: "confirm" },
       { id: "terminal.focus", kind: "command", danger: "safe" },
@@ -783,6 +784,7 @@ describe("createSessionServerDeps", () => {
     };
 
     expect(await holdOf("terminal.getStatus", { terminalIds: ["w"] })).toBe(deadline);
+    expect(await holdOf("terminal.list", {})).toBe(deadline);
     // Anything that may still ask keeps the room for its answer.
     const asking = deadline - MCP_REMOTE_CONFIRM_MARGIN_MS;
     expect(await holdOf("recipe.peek", { recipeId: "r" })).toBe(asking);

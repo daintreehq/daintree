@@ -126,19 +126,20 @@ describe("readProjectStatuses of a read that never ran (#18468)", () => {
       5_000
     );
 
-  it("answers a dispatch its deadline refused unsent as out of time, not as the project's error", async () => {
-    const unsent = projectRelayResult(
-      buildToolError({
-        code: DISPATCH_NOT_SENT_CODE,
-        message:
-          "Action dispatch timed out: terminal.getStatus — its deadline passed before it was sent",
-        retriable: true,
-      })
-    );
-    await expect(answerTo(unsent)).resolves.toEqual([
-      { status: "failed", projectId: "p1", reason: "timeout" },
-    ]);
-  });
+  it.each([
+    "Action dispatch timed out: terminal.getStatus — its deadline passed before it was sent",
+    "Action dispatch timed out: terminal.getStatus — too little of the call's deadline was left to send it",
+  ])(
+    "answers a dispatch refused unsent as out of time, not as the project's error: %s",
+    async (message) => {
+      const unsent = projectRelayResult(
+        buildToolError({ code: DISPATCH_NOT_SENT_CODE, message, retriable: true })
+      );
+      await expect(answerTo(unsent)).resolves.toEqual([
+        { status: "failed", projectId: "p1", reason: "timeout" },
+      ]);
+    }
+  );
 
   it.each([
     [

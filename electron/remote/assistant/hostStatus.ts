@@ -87,6 +87,7 @@ const RATE_LIMITED_DETAIL = "Too many calls in a short time. Retry after retryAf
 const HOST_REFUSED_DETAIL =
   "The host refuses reads for other machines' assistants: its own setting is off. Nothing was read.";
 const NO_AGENTS_DETAIL = "It lists no agents.";
+const HOST_TIMEOUT_DETAIL = "It didn't answer in time, so nothing was read. Read it again.";
 
 /** What one project's read came to, in fixed words: never anything a host said. */
 const FAILURE_READS: Record<
@@ -328,7 +329,7 @@ async function readRemoteHost(
         HOST_STATUS_READ_MS,
         TIMED_OUT
       );
-      if (read === TIMED_OUT) return unreached(settled("expired", FAILURE_READS.timeout.detail));
+      if (read === TIMED_OUT) return unreached(settled("expired", HOST_TIMEOUT_DETAIL));
       if ("error" in read) {
         if (codeOf(read.error) !== "UNSUPPORTED") return unreached(linkFailureRead(read.error));
         unsupported = true;

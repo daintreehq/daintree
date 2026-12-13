@@ -70,6 +70,7 @@ vi.mock("../../viewless/index.js", () => viewless);
 
 import {
   createRendererBridge,
+  DispatchNotSentError,
   DriveHolderUnavailableError,
   NoFrontendAttachedError,
   RelayDrivenElsewhereError,
@@ -600,9 +601,9 @@ describe("rendererBridge — drive target and no-frontend dispatch", () => {
 
         await expect(dispatch(relayed(Date.now() + leastSent - 1))).rejects.toThrow(/timed out/);
         // Typed as never sent (#18468), so a status read reports the clock, not a refusal.
-        await expect(dispatch(relayed(Date.now() + leastSent - 1))).rejects.toMatchObject({
-          code: "DISPATCH_NOT_SENT",
-        });
+        await expect(dispatch(relayed(Date.now() + leastSent - 1))).rejects.toBeInstanceOf(
+          DispatchNotSentError
+        );
         expect(endpoint.request).not.toHaveBeenCalled();
 
         await dispatch(relayed(Date.now() + leastSent));

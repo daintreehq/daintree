@@ -423,7 +423,7 @@ describe.each([
   ["on another machine", onAnotherMachine],
 ])("host.status reading a project's workers alone %s (#18468)", (_label, connect) => {
   it.each([[["w-1"]], [["w-2"]], [["w-1", "w-2"]]])(
-    "reads %j from the window that shows the project, as it would with its Assistant named",
+    "reads %j from the window that shows the project",
     async (terminalIds) => {
       const hostId = await connect();
       const args: HostStatusArgs = {
