@@ -380,6 +380,7 @@ describe.skipIf(process.platform === "win32")("installPlugin — bundled launche
   it("makes a directory install's launcher executable but not a file it links to outside the plugin", async () => {
     const outside = path.join(tmpDir, "outside-target");
     await fs.writeFile(outside, "#!/bin/sh\n", { mode: 0o644 });
+    const outsideMode = await mode(outside);
     const manifest = launcherManifest("acme.linked-launcher", {
       agents: [
         { ...agent, command: "./bin/agent" },
@@ -397,7 +398,7 @@ describe.skipIf(process.platform === "win32")("installPlugin — bundled launche
       service.dispose();
     }
 
-    expect(await mode(outside)).toBe(0o644);
+    expect(await mode(outside)).toBe(outsideMode);
     expect(
       await isExecutable(path.join(pluginsRoot, "acme.linked-launcher", "bin", "inside"))
     ).toBe(true);

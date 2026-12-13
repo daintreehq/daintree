@@ -27,7 +27,9 @@ const SETTINGS_TOKEN = {
  */
 function launcherPath(command: string, token: RegExp): string | null {
   if (!command.startsWith("./") || token.test(command) || command.includes("\0")) return null;
-  if (command.split("/").includes("..")) return null;
+  const segments = command.split("/");
+  // A trailing `/` or `/.` names a directory at spawn, which a file can't be.
+  if (segments.includes("..") || segments.at(-1) === "" || segments.at(-1) === ".") return null;
   return command;
 }
 
