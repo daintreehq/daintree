@@ -290,7 +290,11 @@ export function CanopyGlobalAssistant({
           // Only open sessions: a vacant first one is started from the Assistant panel.
           sessions={openSessions}
           shownSlot={slot}
-          onSelect={setPicked}
+          onSelect={(next) => {
+            // A composer focus still pending was asked for under the last session.
+            focusedAskRef.current = focusAsk;
+            setPicked(next);
+          }}
         />
       )}
       <CanopyAssistantPaneFrame
