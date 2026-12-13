@@ -1579,11 +1579,12 @@ describe("CliAvailabilityService", () => {
       vi.setSystemTime(Date.now() + 2 * 60_000);
       versionReports.delete(nativeCopy);
       await expect(service.refresh()).resolves.toMatchObject({ interpreter: "installed" });
-      expect(vi.mocked(runCliVersionProbe)).toHaveBeenCalledTimes(2);
+      await expect(service.refresh()).resolves.toMatchObject({ interpreter: "installed" });
+      expect(vi.mocked(runCliVersionProbe)).toHaveBeenCalledTimes(3);
 
       versionReports.set(nativeCopy, "interpreter 0.0.71\n");
       await expect(service.refresh()).resolves.toMatchObject({ interpreter: "unauthenticated" });
-      expect(vi.mocked(runCliVersionProbe)).toHaveBeenCalledTimes(3);
+      expect(vi.mocked(runCliVersionProbe)).toHaveBeenCalledTimes(4);
     });
 
     it("asks an unchanged file once, and again after something replaces it at the same path", async () => {

@@ -97,7 +97,9 @@ const CHOSEN_COPY_MISSING_MESSAGE =
 /** Changes when the file a path reaches is replaced, so a remembered answer from it isn't reused. */
 async function fileFingerprint(path: string): Promise<string | null> {
   try {
-    const [target, info] = await Promise.all([realpath(path), stat(path)]);
+    // One after the other: on a stalled share each read holds a filesystem worker.
+    const info = await stat(path);
+    const target = await realpath(path);
     return `${target}\0${info.dev}\0${info.ino}\0${info.size}\0${info.mtimeMs}`;
   } catch {
     return null;
