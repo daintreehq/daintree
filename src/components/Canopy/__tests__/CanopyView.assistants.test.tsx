@@ -1717,10 +1717,10 @@ describe("CanopyView's docked global assistant (#16214)", () => {
       // Shown only because it heads the list: the coordinator is on screen, with the switcher.
       expect(attachedSlots()).toEqual([1]);
       expect(sessionTab(2)!.getAttribute("aria-selected")).toBe("true");
-      // No row reads as the one shown while none is.
+      // The list marks the session on screen, not the row heading it.
       expect(assistantRows().map((row) => row.getAttribute("aria-selected"))).toEqual([
         "false",
-        "false",
+        "true",
       ]);
 
       // Chosen, even by the keyboard landing on it, a row shows its own run.
@@ -1729,6 +1729,14 @@ describe("CanopyView's docked global assistant (#16214)", () => {
       await settle();
       expect(attachedSlots()).toEqual([1, 0]);
       expect(first.getAttribute("aria-selected")).toBe("true");
+
+      // Narrowing the inbox to its work keeps its run on screen.
+      const showWork = [...dock()!.querySelectorAll("button")].find((button) =>
+        button.textContent?.includes("Show its work")
+      )!;
+      await act(async () => fireEvent.click(showWork));
+      await settle();
+      expect(attachedSlots()).toEqual([1, 0]);
       expect(dock()!.querySelector("[data-testid=help-global-session-tabs]")).toBeNull();
     });
 
