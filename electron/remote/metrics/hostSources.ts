@@ -264,12 +264,61 @@ function membershipKey(projects: ReadonlyArray<{ id: string; path: string }>): s
 }
 
 /** The sources a real host samples from. Slow reads are cached so the 5 s tick stays cheap. */
+type MachineReaders = Pick<
+  HostSampleSources,
+  | "platform"
+  | "cpus"
+  | "totalmem"
+  | "systemMemorySnapshot"
+  | "loadavg"
+  | "readText"
+  | "run"
+  | "listDir"
+  | "thermalState"
+  | "now"
+>;
+
+/** What the operating system says of this machine, and nothing a service of Daintree's holds. */
+function machineReaders(now: () => number): MachineReaders {
+  const platform: HostSampleSources["platform"] =
+    process.platform === "darwin" ? "darwin" : process.platform === "win32" ? "win32" : "linux";
+  return {
+    platform,
+    cpus: () => os.cpus().map((cpu) => cpu.times),
+    totalmem: () => os.totalmem(),
+    systemMemorySnapshot: () => readSystemMemorySnapshot(),
+    loadavg: () => os.loadavg(),
+    readText,
+    run: runCommand,
+    listDir,
+    thermalState() {
+      if (platform !== "darwin") return null;
+      const state = getResourceProfileService()?.getSnapshot().thermalState;
+      return state && state !== "unknown" ? state : null;
+    },
+    now,
+  };
+}
+
+/**
+ * This machine's capacity alone, for a reading an assistant asked for
+ * (#18475): its agents, projects, CLIs and forges are unknown rather than
+ * read, so the reading asks no service, git, network or agent CLI.
+ */
+export function createCapacitySampleSources(now: () => number = Date.now): HostSampleSources {
+  return {
+    ...machineReaders(now),
+    agents: async () => null,
+    projects: async () => ({ projectCount: null, worktreeCount: null }),
+    driver: () => null,
+    agentClis: async () => [],
+  };
+}
+
 export function createHostSampleSources(now: () => number = Date.now): HostSampleSources {
   let worktrees: { key: string; count: number; at: number } | null = null;
   let clis: { list: Array<{ agentId: string; version: string | null }>; at: number } | null = null;
   const forges = createForgeObserver(now);
-  const platform: HostSampleSources["platform"] =
-    process.platform === "darwin" ? "darwin" : process.platform === "win32" ? "win32" : "linux";
 
   async function projectsSample(open: ProjectInventory) {
     if (open.length === 0) return { projectCount: 0, worktreeCount: 0 };
@@ -286,19 +335,7 @@ export function createHostSampleSources(now: () => number = Date.now): HostSampl
   }
 
   return {
-    platform,
-    cpus: () => os.cpus().map((cpu) => cpu.times),
-    totalmem: () => os.totalmem(),
-    systemMemorySnapshot: () => readSystemMemorySnapshot(),
-    loadavg: () => os.loadavg(),
-    readText,
-    run: runCommand,
-    listDir,
-    thermalState() {
-      if (platform !== "darwin") return null;
-      const state = getResourceProfileService()?.getSnapshot().thermalState;
-      return state && state !== "unknown" ? state : null;
-    },
+    ...machineReaders(now),
     agents: () => observeAgents({ readTerminals: getSharedTerminalSnapshot }),
     projects: () => projectsSample(openProjects()),
     driver: () => currentDriver(),
@@ -373,6 +410,5 @@ export function createHostSampleSources(now: () => number = Date.now): HostSampl
       }
       return { ...observation, stopsWhenIdle: true };
     },
-    now,
   };
 }

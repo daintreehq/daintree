@@ -199,7 +199,8 @@ export class HostMetricsSampler {
 
   constructor(private readonly sources: HostSampleSources) {}
 
-  async sample(): Promise<HostMetricsSummary> {
+  /** `budgetMs` bounds the slow reads; what doesn't come within it is unknown. */
+  async sample(budgetMs: number = HOST_SAMPLE_BUDGET_MS): Promise<HostMetricsSummary> {
     const s = this.sources;
     const cpusAt = s.now();
     const cpus = s.cpus();
@@ -215,7 +216,7 @@ export class HostMetricsSampler {
 
     let budgetTimer: ReturnType<typeof setTimeout> | undefined;
     const budget = new Promise<void>((resolve) => {
-      budgetTimer = setTimeout(resolve, HOST_SAMPLE_BUDGET_MS);
+      budgetTimer = setTimeout(resolve, budgetMs);
       budgetTimer.unref?.();
     });
     const [clusters, resources, agents, projects, agentClis, forges] = await Promise.all([

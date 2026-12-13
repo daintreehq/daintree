@@ -44,7 +44,7 @@ import {
   getWindowForWebContents,
 } from "../../window/webContentsRegistry.js";
 import type { LinkSession } from "../link/session.js";
-import { getLocalSummaryLoop } from "../metrics/localLoop.js";
+import { getLocalSummaryLoop, takeLocalSample } from "../metrics/localLoop.js";
 import {
   agentTurnEndOf,
   agentWaitingOf,
@@ -654,6 +654,7 @@ export function installHostControl(deps: HostControlInstallDeps): () => void {
       // machine has no summary to offer in it.
       latestSummary: () => (process.platform === "win32" ? null : getLocalSummaryLoop().latest()),
       summaryReceipt: (summary) => getLocalSummaryLoop().receiptOf(summary),
+      ...(process.platform === "win32" ? {} : { sampleLoad: () => takeLocalSample() }),
       relayCall: (payload) => local.relayCall(payload),
       cancelCall: (helpSessionId, callId) => local.cancelCall(helpSessionId, callId),
       throwawayCall: (payload) => local.throwawayCall(payload),

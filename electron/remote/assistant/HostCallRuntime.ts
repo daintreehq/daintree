@@ -182,6 +182,29 @@ interface Sampled {
   earlier?: boolean;
 }
 
+/** A reading of this machine taken for one `host.list` call (#18475). */
+export interface LocalReading {
+  summary: HostMetricsSummary;
+  receipt: SummaryReceipt;
+}
+
+/** How long a held sample must stay fresh to answer a call asking for this machine's load. */
+const HELD_LOAD_MARGIN_MS = 3_000;
+
+function aheadBy(stamp: ElapsedStamp, ms: number): ElapsedStamp {
+  return { wall: stamp.wall + ms, mono: stamp.mono + ms };
+}
+
+/** A held sample that already answers a call asking for this machine's load: fresh, with CPU measured. */
+function answersLoad(
+  summary: HostMetricsSummary | null,
+  receipt: SummaryReceipt | null,
+  now: ElapsedStamp
+): boolean {
+  if (!summary || typeof summary.cpuPercent !== "number") return false;
+  return !sampleFreshness(summary, receipt, now).stale;
+}
+
 /** One host as this Shell observes it: its registry entry, its link, its last summary. */
 export interface ObservedHost {
   hostId: HostId;
@@ -219,6 +242,12 @@ export interface LocalHostReach {
   latestSummary?(): HostMetricsSummary | null;
   /** When this machine took that sample, on its own clocks. */
   summaryReceipt?(summary: HostMetricsSummary): SummaryReceipt | null;
+  /**
+   * One reading of this machine taken for the asking (#18475), within a fixed
+   * budget and leaving nothing sampling; null when none came. Absent where
+   * the contract has no platform for this machine.
+   */
+  sampleLoad?(): Promise<LocalReading | null>;
   relayCall(request: RelayCallRequest): Promise<McpCallAnswer>;
   /** Stops one of its relayed calls (#17985); false when it couldn't. Absent, nothing stops one. */
   cancelCall?(helpSessionId: string, callId: string): boolean;
@@ -985,9 +1014,15 @@ const REFUSAL_MESSAGES = {
     "That projectCursor isn't one host.list gave, or names another host or query than the call does.",
 } as const;
 
+const SAMPLE_SCOPE_MESSAGE =
+  'sampleLocalLoad reads this machine alone: call host.list with hostId "local" for it.';
+
 class RefusalError extends Error {
-  constructor(readonly code: keyof typeof REFUSAL_MESSAGES) {
-    super(REFUSAL_MESSAGES[code]);
+  constructor(
+    readonly code: keyof typeof REFUSAL_MESSAGES,
+    message: string = REFUSAL_MESSAGES[code]
+  ) {
+    super(message);
   }
 }
 
@@ -2886,6 +2921,10 @@ export class HostCallRuntime implements HostControlRuntimeHandle {
     const agentsOf = args.includeAgents === true ? { projectId: args.projectId } : null;
     return this.settle(helpSessionId, async (caller) => {
       const scope = projectScope(args);
+      // Scoped to this machine, so asking for a reading never dials a host.
+      if (args.sampleLocalLoad === true && scope.hostId !== LOCAL_HOST_ID) {
+        throw new RefusalError("INVALID_ARGS", SAMPLE_SCOPE_MESSAGE);
+      }
       const wanted = (hostId: string) => scope.hostId === null || scope.hostId === hostId;
       const local = wanted(LOCAL_HOST_ID) ? this.deps.local : undefined;
       // Each load is projected after every read below settles, against one clock
@@ -2895,7 +2934,14 @@ export class HostCallRuntime implements HostControlRuntimeHandle {
       // Pages are cut to fit once every host has answered, so one host's long
       // names can't take the whole answer's room.
       const paged = new Map<HostListEntry, ProjectPage>();
-      const here = local ? this.localEntry(local, caller, agentsOf, sampled, scope, paged) : null;
+      // A reading taken for this call: its load, never its CLIs, which it doesn't read.
+      const probed = new Map<HostListEntry, LocalReading>();
+      const here = local
+        ? this.localEntry(local, caller, agentsOf, sampled, scope, paged, {
+            wanted: args.sampleLocalLoad === true,
+            into: probed,
+          })
+        : null;
       const observed = this.deps.hosts();
       this.forgetUnreadableHosts(observed);
       // Cached reads are pruned against every host, not only the one listed.
@@ -2954,6 +3000,21 @@ export class HostCallRuntime implements HostControlRuntimeHandle {
           : measured;
         entry.load = projectHostLoad(held.summary, freshness);
         entry.agentClis = projectHostAgentClis(held.summary, live, !freshness.stale);
+      }
+      for (const [entry, reading] of probed) {
+        const held = sampled.get(entry);
+        // A reading that couldn't measure CPU doesn't displace a held sample that still has it fresh.
+        if (
+          typeof reading.summary.cpuPercent !== "number" &&
+          held &&
+          answersLoad(held.summary, held.receipt, now)
+        ) {
+          continue;
+        }
+        entry.load = projectHostLoad(
+          reading.summary,
+          sampleFreshness(reading.summary, reading.receipt, now)
+        );
       }
       fitProjectPages([...paged.values()], projectBudget(entries, paged));
       for (const [entry, page] of paged) {
@@ -3040,7 +3101,9 @@ export class HostCallRuntime implements HostControlRuntimeHandle {
   /**
    * This machine, first (#14024): the projects of its own a call under
    * `local` reaches, which are all but the caller's own, or null when they
-   * couldn't be read in time. Nothing about it is sampled or tallied here; its load is the sample already held.
+   * couldn't be read in time. Nothing about it is sampled or tallied here; its
+   * load is the sample already held, unless the caller asked for a reading
+   * (#18475) and none held is fresh with a CPU figure.
    */
   private async localEntry(
     local: LocalHostReach,
@@ -3048,10 +3111,23 @@ export class HostCallRuntime implements HostControlRuntimeHandle {
     agentsOf: { projectId?: string } | null,
     sampled: Map<HostListEntry, Sampled>,
     scope: ProjectScope,
-    paged: Map<HostListEntry, ProjectPage>
+    paged: Map<HostListEntry, ProjectPage>,
+    reading: { wanted: boolean; into: Map<HostListEntry, LocalReading> }
   ): Promise<HostListEntry> {
     const summary = local.latestSummary?.() ?? null;
     const receipt = summary ? (local.summaryReceipt?.(summary) ?? null) : null;
+    const sampleLoad = local.sampleLoad;
+    // Judged ahead by how long the reads below may take, so a held sample this
+    // answer would give out stale doesn't stand in for a reading.
+    const needsReading = (marginMs: number) =>
+      reading.wanted &&
+      sampleLoad !== undefined &&
+      !answersLoad(summary, receipt, aheadBy(this.clock(), marginMs));
+    const takeReading = () =>
+      Promise.resolve()
+        .then(() => sampleLoad!.call(local))
+        .catch(() => null);
+    let probe = needsReading(HELD_LOAD_MARGIN_MS) ? takeReading() : null;
     const projects = await withinMs(
       Promise.resolve()
         .then(() => local.projects())
@@ -3077,6 +3153,10 @@ export class HostCallRuntime implements HostControlRuntimeHandle {
       ...(agentsOf ? { agents: await this.localAgents(local, agentsOf) } : {}),
     };
     if (summary) sampled.set(entry, { summary, receipt });
+    // The reads above can outlast the margin; the answer goes out as soon as they're done.
+    probe ??= needsReading(0) ? takeReading() : null;
+    const taken = probe ? await probe : null;
+    if (taken) reading.into.set(entry, taken);
     if (projects !== null) {
       // The caller's own project is left out before paging, so its cursor's
       // revision is of the list this caller sees.
