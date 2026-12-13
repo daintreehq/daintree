@@ -1,0 +1,107 @@
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import {
+  clearPluginAgentRegistryForTests,
+  registerPluginAgents,
+} from "../../config/pluginAgentRegistry.js";
+import type { PluginAgentContribution } from "../../types/plugin.js";
+import { launchPromptFormRefusal } from "../agentLaunchValidation.js";
+
+function register(initialPromptForm?: PluginAgentContribution["initialPromptForm"]) {
+  registerPluginAgents("acme.agents", [
+    {
+      id: "hermes",
+      name: "Hermes",
+      command: "hermes",
+      color: "#3366ff",
+      iconId: "claude",
+      ...(initialPromptForm ? { initialPromptForm } : {}),
+    },
+  ]);
+}
+
+const TERMINATED = {
+  interactive: { args: ["--", "{prompt}"] },
+  headless: { args: ["--print", "--", "{prompt}"] },
+};
+const FLAGS = ["--thinking", "high", "--no-tools"];
+
+describe("launchPromptFormRefusal (#18469)", () => {
+  afterEach(() => clearPluginAgentRegistryForTests());
+
+  describe("with a form that ends options before the prompt", () => {
+    beforeEach(() => register(TERMINATED));
+
+    it.each([
+      ["an interactive launch", { prompt: "READY" }],
+      ["a launch that leaves the mode unset", { prompt: "READY", interactive: undefined }],
+      ["a headless launch", { prompt: "READY", interactive: false }],
+      ["a prompt that starts with a hyphen", { prompt: "-v is the flag to check" }],
+    ])("refuses caller flags on %s", (_label, launch) => {
+      const refusal = launchPromptFormRefusal("hermes", { ...launch, agentLaunchFlags: FLAGS });
+      expect(refusal).toMatch(/^Hermes takes a launch prompt after "--"/);
+      expect(refusal).toMatch(/terminal\.sendCommand/);
+    });
+
+    it("names the mode whose form holds the terminator", () => {
+      expect(
+        launchPromptFormRefusal("hermes", { prompt: "READY", agentLaunchFlags: FLAGS })
+      ).toMatch(/in interactive mode/);
+      expect(
+        launchPromptFormRefusal("hermes", {
+          prompt: "READY",
+          interactive: false,
+          agentLaunchFlags: FLAGS,
+        })
+      ).toMatch(/in headless mode/);
+    });
+
+    it("names neither the prompt nor the flags", () => {
+      const refusal = launchPromptFormRefusal("hermes", {
+        prompt: "secret-prompt-text",
+        agentLaunchFlags: ["--token", "secret-flag-value"],
+      });
+      expect(refusal).toBeDefined();
+      expect(refusal).not.toMatch(/secret-prompt-text|secret-flag-value|--token/);
+    });
+
+    it.each([
+      ["no caller flags", { prompt: "READY" }],
+      ["an empty flag list", { prompt: "READY", agentLaunchFlags: [] }],
+      ["only empty flags, which the launch drops", { prompt: "READY", agentLaunchFlags: [""] }],
+      ["no prompt", { agentLaunchFlags: FLAGS }],
+      ["a blank prompt, which the launch drops", { prompt: "  \n", agentLaunchFlags: FLAGS }],
+    ])("allows %s", (_label, launch) => {
+      expect(launchPromptFormRefusal("hermes", launch)).toBeUndefined();
+    });
+  });
+
+  it("refuses only in the mode whose form holds the terminator", () => {
+    register({
+      interactive: { args: ["--query", "{prompt}"] },
+      headless: { args: ["--print", "--", "{prompt}"] },
+    });
+    expect(
+      launchPromptFormRefusal("hermes", { prompt: "READY", agentLaunchFlags: FLAGS })
+    ).toBeUndefined();
+    expect(
+      launchPromptFormRefusal("hermes", {
+        prompt: "READY",
+        interactive: false,
+        agentLaunchFlags: FLAGS,
+      })
+    ).toBeDefined();
+  });
+
+  it("allows caller flags behind a positional prompt with no terminator", () => {
+    register();
+    expect(
+      launchPromptFormRefusal("hermes", { prompt: "READY", agentLaunchFlags: FLAGS })
+    ).toBeUndefined();
+  });
+
+  it("allows caller flags on a built-in agent", () => {
+    expect(
+      launchPromptFormRefusal("claude", { prompt: "READY", agentLaunchFlags: FLAGS })
+    ).toBeUndefined();
+  });
+});

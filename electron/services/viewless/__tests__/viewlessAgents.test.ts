@@ -1,10 +1,14 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { CHANNELS } from "../../../ipc/channels.js";
 import type { AgentSettings } from "../../../../shared/types/agentSettings.js";
 import { executeViewlessAction } from "../ViewlessActionExecutor.js";
 import { runAgentLaunch, spawnHostAssistant } from "../viewlessAgents.js";
 import { buildHandbackInstruction } from "../../../../shared/utils/handback.js";
 import { resolveLaunchCodexHome } from "../../codex/codexLaunchHome.js";
+import {
+  clearPluginAgentRegistryForTests,
+  registerPluginAgents,
+} from "../../../../shared/config/pluginAgentRegistry.js";
 import {
   makeDeps,
   makeHosts,
@@ -39,6 +43,23 @@ function spawned(invoke: ReturnType<typeof makeDeps>["invoke"]): SpawnPayload {
 }
 
 describe("agent.launch with no frontend", () => {
+  beforeEach(() =>
+    registerPluginAgents("acme.agents", [
+      {
+        id: "hermes",
+        name: "Hermes",
+        command: "hermes",
+        color: "#3366ff",
+        iconId: "claude",
+        initialPromptForm: {
+          interactive: { args: ["--", "{prompt}"] },
+          headless: { args: ["--print", "--", "{prompt}"] },
+        },
+      },
+    ])
+  );
+  afterEach(() => clearPluginAgentRegistryForTests());
+
   it("spawns the agent in the named worktree and records it as a view would", async () => {
     const { deps, invoke, store } = launchDeps();
 
@@ -424,6 +445,19 @@ describe("agent.launch with no frontend", () => {
     ["a handback with no prompt", { agentId: "claude", handback: true }],
     ["a notice from an unregistered agent", { agentId: "anti-gravity", notify: true }],
     ["an interactive Vibe launch with a model", { agentId: "mistral", model: "devstral-small" }],
+    [
+      "caller flags behind a prompt form's -- (#18469)",
+      { agentId: "hermes", prompt: "READY", agentLaunchFlags: ["--thinking", "high"] },
+    ],
+    [
+      "caller flags behind a headless prompt form's -- (#18469)",
+      {
+        agentId: "hermes",
+        prompt: "READY",
+        interactive: false,
+        agentLaunchFlags: ["--thinking", "high"],
+      },
+    ],
   ])("refuses %s before anything launches", async (_label, args) => {
     const { deps, invoke } = launchDeps();
 

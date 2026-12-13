@@ -8,7 +8,11 @@
  * the wrong dependency direction for action registration (#11547).
  */
 
-import { canSelectAgentModel, getEffectiveAgentConfig } from "../config/agentRegistry.js";
+import {
+  canSelectAgentModel,
+  getAgentPromptForm,
+  getEffectiveAgentConfig,
+} from "../config/agentRegistry.js";
 
 /**
  * Sanitize an assistant-supplied string for use as a panel title or an echoed
@@ -106,4 +110,28 @@ export function launchModelRefusal(
   }
   const name = getEffectiveAgentConfig(agentId)?.name ?? agentId;
   return `${name} applies a model only to a new headless run (interactive false, with a prompt) on versions that support it, and an interactive session ignores or rejects it. Launch headless, or without a model.`;
+}
+
+/**
+ * Why a launch's verbatim flags would reach the agent as prompt text, or
+ * `undefined` when they wouldn't (#18469). Caller flags join the command after
+ * the prompt form, so behind a form's `--` the CLI reads them as positional
+ * arguments: the first turn runs without them while the saved flags, which a
+ * resume replays with no prompt, carry them. Names neither the prompt nor the
+ * flags, which are the caller's own.
+ */
+export function launchPromptFormRefusal(
+  agentId: string,
+  launch: {
+    interactive?: boolean;
+    prompt?: string;
+    agentLaunchFlags?: readonly string[];
+  }
+): string | undefined {
+  if (!launch.prompt?.trim()) return undefined;
+  if (!launch.agentLaunchFlags?.some(Boolean)) return undefined;
+  const mode = (launch.interactive ?? true) ? "interactive" : "headless";
+  if (!getAgentPromptForm(agentId, mode).args.includes("--")) return undefined;
+  const name = getEffectiveAgentConfig(agentId)?.name ?? agentId;
+  return `${name} takes a launch prompt after "--" in ${mode} mode, so agentLaunchFlags would follow it and reach the agent as prompt text. Launch without the prompt, then send it with terminal.sendCommand.`;
 }
