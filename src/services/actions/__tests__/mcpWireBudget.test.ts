@@ -1189,9 +1189,13 @@ describe("MCP wire budget — aggregate ratchets (§9)", () => {
   // result schemas, so an Assistant can keep what the person asked it to
   // remember for its later sessions. In-app only; its description and field
   // descriptions were trimmed first.
-  // 213_100 → 213_500 for #18463, measured at 213_433 B (+370 over develop's
-  // 213_063): the same `worktree.list` paging arguments as the external half.
-  const MAX_COHORT_PAYLOAD_BYTES = 213_500;
+  // 213_100 → 213_700 for #18463 and #18475: #18463's `worktree.list` paging
+  // arguments (+370 over 213_063, measured 213_433) plus #18475's `host.list`
+  // `sampleLocalLoad` (+157 on its own base), so an Assistant can ask for one
+  // bounded reading of this machine when nothing is sampling it, and the `load`
+  // description saying a local null means exactly that. Expected near 213_590;
+  // the ceiling leaves slack for the two not being exactly additive.
+  const MAX_COHORT_PAYLOAD_BYTES = 213_700;
 
   const wireBytes = (t: WireTool) => t.descriptionBytes + t.paramsBytes + t.outputBytes;
 
