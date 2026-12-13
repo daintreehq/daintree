@@ -2946,6 +2946,20 @@ interface TerminalInputLine {
 }
 
 /**
+ * Host-owned readers for a plugin-contributed agent's input box (#18476). A
+ * manifest names one (`contributes.agents[].inputLine.reader`) and Daintree
+ * supplies the rule, so what reads as `empty` is decided by captures Daintree
+ * ships and tests, never by patterns a plugin writes.
+ *
+ * - `pi-editor`: Pi's editor, the rows between two rules drawn in a theme
+ *   colour, with no prompt glyph. Checked against Pi 1.10.0 at its default
+ *   `editorPaddingX` 0 and drawn cursor; any other padding, or
+ *   `showHardwareCursor`, reads `unknown`.
+ */
+declare const INPUT_LINE_READERS: readonly ["pi-editor"];
+type InputLineReader = (typeof INPUT_LINE_READERS)[number];
+
+/**
  * `contributes.contextProviders` (#13795): a plugin claims a short `@` prefix
  * in the agent composer. Typing `@{prefix}:` lists the provider's matches;
  * picking one leaves an `@{prefix}:{id}` chip that the host resolves when the
@@ -5461,6 +5475,14 @@ interface PluginAgentContribution {
      */
     launchMcp?: {
         format: LaunchMcpFormat;
+    };
+    /**
+     * A host-owned reader for the CLI's input box (#18476), so a status read can
+     * say whether it is empty. Daintree ships and tests the reader; the manifest
+     * only names it. Unset, the box reads as `unknown`.
+     */
+    inputLine?: {
+        reader: InputLineReader;
     };
     /**
      * The arguments the CLI takes to skip its permission prompts (#16374).

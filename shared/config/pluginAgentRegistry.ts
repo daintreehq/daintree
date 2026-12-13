@@ -1,5 +1,6 @@
 import type { AgentConfig } from "./agentRegistry.js";
 import { buildLaunchMcpInjection } from "./launchMcp.js";
+import { buildInputLineReader } from "./inputLineReaders.js";
 import type { PluginAgentContribution } from "../types/plugin.js";
 
 /**
@@ -135,6 +136,9 @@ function contributionToAgentConfig(
       : {}),
     ...(contribution.launchMcp
       ? { capabilities: { launchMcp: buildLaunchMcpInjection(contribution.launchMcp.format) } }
+      : {}),
+    ...(contribution.inputLine
+      ? { inputSuggestion: buildInputLineReader(contribution.inputLine.reader, contribution.name) }
       : {}),
     ...(contribution.permissionBypassArgs?.length
       ? { permissionBypassArgs: [...contribution.permissionBypassArgs] }

@@ -10,6 +10,7 @@ import {
   AGENT_MCP_TOOL_NAME_PATTERN,
 } from "../../../shared/types/plugin.js";
 import { LAUNCH_MCP_ENV_VARS, LAUNCH_MCP_FORMATS } from "../../../shared/config/launchMcp.js";
+import { INPUT_LINE_READERS } from "../../../shared/config/inputLineReaders.js";
 import {
   BINARY_EXEC_SUBCOMMANDS,
   isLauncherCommandName,
@@ -783,6 +784,10 @@ export const AgentContributionSchema = z
       .optional(),
     launchMcp: z
       .object({ format: z.enum(LAUNCH_MCP_FORMATS) })
+      .strict()
+      .optional(),
+    inputLine: z
+      .object({ reader: z.enum(INPUT_LINE_READERS) })
       .strict()
       .optional(),
     // Options only, each with at most one value after it: a bare token can't be

@@ -1,11 +1,15 @@
 import { fileURLToPath } from "node:url";
-import { describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
   captureTerminalTail,
   dropInputSuggestion,
   inputSuggestionRuleFor,
 } from "../../../shared/utils/terminalInputLine.js";
 import { expandCursorForward, stripAnsiCodes } from "../../../shared/utils/artifactParser.js";
+import {
+  registerPluginAgents,
+  unregisterPluginAgents,
+} from "../../../shared/config/pluginAgentRegistry.js";
 import { serializeCastAt, serializeOutput } from "./replay/serializedScreen.js";
 
 /**
@@ -261,5 +265,87 @@ describe("input line on captured Codex screens", () => {
     expect(empty).toMatch(/\n› *\r?\n/);
     const typed = plain(dropInputSuggestion(await serializeCastAt(CODEX_COMPOSER, "typed"), codex));
     expect(typed).toContain("› add a test");
+  });
+});
+
+/**
+ * Real Pi 1.10.0 screens (#18476), the editor of an agent a plugin contributes
+ * with `inputLine: { reader: "pi-editor" }`. Pi draws no prompt glyph: its
+ * editor is the rows between two rules in a theme colour, its cursor an
+ * inverse cell. Captured in a 100x30 PTY against a stub model endpoint, the
+ * terminal's colour and DA1 queries answered as Daintree answers them.
+ */
+const PI_EDITOR = `${FIXTURES}pi-editor.cast`;
+
+describe("input line on captured Pi editor screens", () => {
+  beforeAll(() => {
+    registerPluginAgents("acme.pi", [
+      {
+        id: "pi",
+        name: "Pi",
+        command: "pi",
+        color: "#3366ff",
+        iconId: "claude",
+        inputLine: { reader: "pi-editor" },
+      },
+    ]);
+  });
+  afterAll(() => unregisterPluginAgents("acme.pi"));
+
+  it.each([
+    ["at startup", "blank"],
+    ["after Ctrl+C clears a draft", "cleared"],
+    ["after a finished turn", "finished"],
+    ["after a draft typed over a finished turn is cleared", "finished-cleared"],
+    ["once the /model selector closes", "after-selector"],
+  ])("reads the blank editor %s as empty", async (_, at) => {
+    const screen = await serializeCastAt(PI_EDITOR, at);
+    expect(captureTerminalTail(screen, 20, true, "pi").inputLine).toEqual({
+      state: "empty",
+      text: "",
+    });
+  });
+
+  it.each([
+    ["a draft", "draft", "add a test"],
+    [
+      "a draft wrapped over two rows",
+      "wrapped",
+      "Refactor the parser so that every caller of parseConfig gets the retry behaviour, then add tests\nfor the empty list, the null input and the oversized file",
+    ],
+    ["a two-line draft", "multiline", "first line\nsecond line"],
+    ["a draft after a finished turn", "finished-draft", "next, open the PR"],
+    ["a slash command with its list drawn under the editor", "slash", "/"],
+    ["a bash-mode command in its own rule colour", "bash-mode", "!ls"],
+    // A rule typed into the editor is drawn plain, so it never closes the box.
+    ["a typed rule over an empty line", "typed-rule", "──────"],
+  ])("reads %s as typed", async (_, at, text) => {
+    const screen = await serializeCastAt(PI_EDITOR, at);
+    expect(captureTerminalTail(screen, 20, true, "pi").inputLine).toEqual({
+      state: "typed",
+      text,
+    });
+  });
+
+  it.each([
+    // Blanks before the cursor: typed spaces draw like an empty editor.
+    ["three typed spaces", "spaces"],
+    // The top rule carries "↑ 4 more": lines hidden above blank rows on view.
+    ["a draft scrolled to its blank lines", "scrolled"],
+    // A selector in the editor's place, between rules of its own.
+    ["the /model selector", "selector"],
+  ])("reads %s as unknown", async (_, at) => {
+    const screen = await serializeCastAt(PI_EDITOR, at);
+    expect(captureTerminalTail(screen, 20, true, "pi").inputLine).toEqual({
+      state: "unknown",
+      text: "",
+    });
+  });
+
+  it("leaves the screen unmarked, since Pi draws no suggestion", async () => {
+    const screen = await serializeCastAt(PI_EDITOR, "finished");
+    const tail = captureTerminalTail(screen, 20, true, "pi");
+    expect(tail.content).not.toContain("suggested by");
+    expect(tail.content).toContain("Done. I added the test for the empty list case");
   });
 });

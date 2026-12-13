@@ -1,8 +1,17 @@
 import { fileURLToPath } from "node:url";
-import { describe, expect, it } from "vitest";
-import { composerHoldsExactly, showsSelectorAtEnter } from "../guardedEnterScreen.js";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import {
+  composerHoldsExactly,
+  composerShowsEmpty,
+  showsSelectorAtEnter,
+} from "../guardedEnterScreen.js";
+import {
+  registerPluginAgents,
+  unregisterPluginAgents,
+} from "../../../../shared/config/pluginAgentRegistry.js";
 import { endsOnChoiceSelector } from "../WaitingReasonClassifier.js";
 import {
+  captureTerminalTail,
   inputSuggestionRuleFor,
   readInputBoxScreen,
 } from "../../../../shared/utils/terminalInputLine.js";
@@ -17,6 +26,8 @@ const FIXTURES = fileURLToPath(new URL("../../__tests__/fixtures/input-line/", i
 const CLAUDE_SLASH = `${FIXTURES}claude-slash-command.cast`;
 const CODEX_APPROVAL = `${FIXTURES}codex-approval.cast`;
 const CODEX_COMPOSER = `${FIXTURES}codex-composer.cast`;
+/** Pi 1.10.0, a plugin-contributed agent whose editor has no prompt glyph (#18476). */
+const PI_EDITOR = `${FIXTURES}pi-editor.cast`;
 
 const RULE = "─".repeat(60);
 
@@ -282,5 +293,36 @@ describe("composerHoldsExactly (#18300)", () => {
     expect(
       composerHoldsExactly(await claudePrompt("[Pasted Content 1439 chars]"), "claude", body)
     ).toBe(false);
+  });
+});
+
+describe("a plugin agent's editor reader (#18476)", () => {
+  beforeAll(() => {
+    registerPluginAgents("acme.pi", [
+      {
+        id: "pi",
+        name: "Pi",
+        command: "pi",
+        color: "#3366ff",
+        iconId: "claude",
+        inputLine: { reader: "pi-editor" },
+      },
+    ]);
+  });
+  afterAll(() => unregisterPluginAgents("acme.pi"));
+
+  it("is read for status but never releases or clears a held Enter", async () => {
+    const blank = await serializeCastAt(PI_EDITOR, "finished");
+    expect(captureTerminalTail(blank, 20, true, "pi").inputLine.state).toBe("empty");
+    expect(composerShowsEmpty(blank, "pi")).toBe(false);
+    const draft = await serializeCastAt(PI_EDITOR, "finished-draft");
+    expect(captureTerminalTail(draft, 20, true, "pi").inputLine.state).toBe("typed");
+    expect(composerHoldsExactly(draft, "pi", "next, open the PR")).toBe(false);
+  });
+
+  it("never takes a selector's rules for the editor", async () => {
+    const screen = await serializeCastAt(PI_EDITOR, "selector");
+    expect(readInputBoxScreen(screen, inputSuggestionRuleFor("pi")).belowBox).toBeNull();
+    expect(showsSelectorAtEnter(screen, "pi")).toBe(showsSelectorAtEnter(screen, undefined));
   });
 });

@@ -1,6 +1,7 @@
 import {
   getEffectiveAgentConfig,
   type AgentInputSuggestionConfig,
+  type AgentPromptBoxConfig,
 } from "../config/agentRegistry.js";
 import type { TerminalInputLine } from "../types/terminalStatus.js";
 import { expandCursorForward, stripAnsiCodes, tailCapturedOutput } from "./artifactParser.js";
@@ -253,7 +254,15 @@ function readRows(serialized: string): ScreenRows {
   };
 }
 
-interface CompiledRule {
+type CompiledRule = CompiledPromptRule | CompiledEditorRule;
+
+interface CompiledEditorRule {
+  kind: "editor";
+  border: RegExp;
+}
+
+interface CompiledPromptRule {
+  kind: "prompt";
   promptRow: RegExp;
   border: RegExp;
   band: boolean;
@@ -270,20 +279,27 @@ const compiled = new WeakMap<AgentInputSuggestionConfig, CompiledRule>();
 function compile(rule: AgentInputSuggestionConfig): CompiledRule {
   let entry = compiled.get(rule);
   if (entry === undefined) {
-    entry = {
-      promptRow: new RegExp(rule.promptRowPattern, "u"),
-      border: new RegExp(rule.borderPattern, "u"),
-      band: rule.frame === "band",
-      echoGlyphDim: rule.echoGlyphStyle === "dim",
-      brightBlack: rule.style === "bright-black",
-      glyphColor:
-        rule.promptGlyphColor === undefined ? undefined : paletteFg(rule.promptGlyphColor),
-      placeholders: (rule.placeholderPatterns ?? []).map((pattern) => new RegExp(pattern, "u")),
-      emptyShowsPlaceholder: rule.emptyShowsPlaceholder === true,
-    };
+    entry =
+      rule.frame === "editor"
+        ? { kind: "editor", border: new RegExp(rule.borderPattern, "u") }
+        : compilePrompt(rule);
     compiled.set(rule, entry);
   }
   return entry;
+}
+
+function compilePrompt(rule: AgentPromptBoxConfig): CompiledPromptRule {
+  return {
+    kind: "prompt",
+    promptRow: new RegExp(rule.promptRowPattern, "u"),
+    border: new RegExp(rule.borderPattern, "u"),
+    band: rule.frame === "band",
+    echoGlyphDim: rule.echoGlyphStyle === "dim",
+    brightBlack: rule.style === "bright-black",
+    glyphColor: rule.promptGlyphColor === undefined ? undefined : paletteFg(rule.promptGlyphColor),
+    placeholders: (rule.placeholderPatterns ?? []).map((pattern) => new RegExp(pattern, "u")),
+    emptyShowsPlaceholder: rule.emptyShowsPlaceholder === true,
+  };
 }
 
 /** One box row's content cells: past the prompt glyph on the first row, past the indent on the rest. */
@@ -302,6 +318,7 @@ interface BoxRow {
  * A `band` box has no rules; see {@link bandBox}.
  */
 function findBox(screen: ScreenRows, rule: CompiledRule): BoxRow[] | null {
+  if (rule.kind === "editor") return editorBox(screen, rule);
   candidates: for (let i = screen.rows.length - 1; i > 0; i--) {
     const match = rule.promptRow.exec(screen.plain(i));
     if (match === null) continue;
@@ -321,6 +338,40 @@ function findBox(screen: ScreenRows, rule: CompiledRule): BoxRow[] | null {
 }
 
 /**
+ * The box an `editor` frame draws: every row between the lowest edge on screen
+ * and the nearest edge above it. An edge matches the border and is drawn in a
+ * colour or dim throughout, so a rule typed into the editor, which is drawn
+ * plain, is content and never closes the box. The lowest edge decides, as with
+ * a band: a frame it doesn't close is no box.
+ *
+ * The rows count as the editor only when they hold what it draws: plain cells
+ * and exactly one inverse cell, the CLI's cursor. A styled cell means the rules
+ * frame something else in the editor's place (a selector, a dialog), and no
+ * cursor or two means the editor can't be placed, so a reader of the rows
+ * under the box never mistakes a selector's frame for it.
+ */
+function editorBox(screen: ScreenRows, rule: CompiledEditorRule): BoxRow[] | null {
+  const isEdge = (i: number): boolean =>
+    rule.border.test(screen.plain(i)) &&
+    screen.read(i).cells.every((cell) => isBlank(cell) || cell.fg !== "" || cell.dim);
+  for (let bottom = screen.rows.length - 1; bottom > 0; bottom--) {
+    if (!isEdge(bottom)) continue;
+    for (let top = bottom - 1; top >= 0 && bottom - top - 1 <= MAX_BOX_ROWS; top--) {
+      if (!isEdge(top)) continue;
+      if (top === bottom - 1) return null;
+      const out: BoxRow[] = [];
+      for (let r = top + 1; r < bottom; r++) out.push({ row: r, cells: screen.read(r).cells });
+      const cells = out.flatMap((row) => row.cells);
+      if (cells.filter((cell) => cell.inverse).length !== 1) return null;
+      if (cells.some((cell) => !isBlank(cell) && (cell.fg !== "" || cell.dim))) return null;
+      return out;
+    }
+    return null;
+  }
+  return null;
+}
+
+/**
  * The box a prompt row at `i` opens in a tint of its own: from the blank row
  * of that tint above it to the blank row of that tint that closes the band,
  * so a blank line inside a draft stays inside the box. A selected option drawn
@@ -328,7 +379,12 @@ function findBox(screen: ScreenRows, rule: CompiledRule): BoxRow[] | null {
  * isn't an echo decides: a frame it doesn't close is no box, never an older
  * band further up, such as a composer frame left in scrollback.
  */
-function bandBox(screen: ScreenRows, rule: CompiledRule, i: number, skip: number): BoxRow[] | null {
+function bandBox(
+  screen: ScreenRows,
+  rule: CompiledPromptRule,
+  i: number,
+  skip: number
+): BoxRow[] | null {
   const tint = screen.read(i).bg;
   if (!rule.border.test(screen.plain(i - 1))) return null;
   if (tint === "" || screen.read(i - 1).bg !== tint) return null;
@@ -417,6 +473,7 @@ function read(serialized: string, rule: AgentInputSuggestionConfig | undefined):
   const screen = readRows(serialized);
   const box = findBox(screen, compiledRule);
   if (box === null) return { ...unknown, screen };
+  if (compiledRule.kind === "editor") return readEditorBox(screen, box);
   if (compiledRule.brightBlack) return readPlaceholderBox(screen, box, compiledRule);
   const styled = suggestionCells(box);
   const visible = box.flatMap((row) => row.cells.filter((cell) => !isBlank(cell)));
@@ -445,11 +502,36 @@ function read(serialized: string, rule: AgentInputSuggestionConfig | undefined):
 }
 
 /**
+ * What the editor `editorBox` found holds. Empty is one row holding nothing
+ * but the cursor in its first column. Typed spaces with the cursor moved back
+ * to the start draw exactly so, and read empty too: no text is lost by it, as
+ * a prompt box whose typed spaces draw blank reads empty. A blank row with
+ * the cursor further in holds typed spaces or padding, and blank rows above
+ * or below it are typed lines, so those read `unknown`.
+ */
+function readEditorBox(screen: ScreenRows, box: BoxRow[]): Reading {
+  const base = { screen, box, styled: new Set<Cell>() };
+  if (box.some((row) => row.cells.some((cell) => !isBlank(cell)))) {
+    return {
+      ...base,
+      inputLine: bounded(
+        "typed",
+        boxText(box, () => true)
+      ),
+    };
+  }
+  if (box.length === 1 && box[0]!.cells[0]?.inverse === true) {
+    return { ...base, inputLine: { state: "empty", text: "" } };
+  }
+  return { inputLine: { state: "unknown", text: "" }, screen, box: null, styled: new Set() };
+}
+
+/**
  * A box whose CLI draws no suggestion: empty, or holding nothing but one of
  * its placeholders drawn in SGR 90 (palette 8), and typed otherwise. Words
  * that only read like a placeholder, in any other colour, are typed.
  */
-function readPlaceholderBox(screen: ScreenRows, box: BoxRow[], rule: CompiledRule): Reading {
+function readPlaceholderBox(screen: ScreenRows, box: BoxRow[], rule: CompiledPromptRule): Reading {
   const visible = box.flatMap((row) => row.cells.filter((cell) => !isBlank(cell)));
   if (visible.length === 0) {
     // As the dim reading has it: a box that always shows a placeholder holds something undrawn.

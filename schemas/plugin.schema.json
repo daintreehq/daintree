@@ -2699,6 +2699,21 @@
                 ],
                 "additionalProperties": false
               },
+              "inputLine": {
+                "type": "object",
+                "properties": {
+                  "reader": {
+                    "type": "string",
+                    "enum": [
+                      "pi-editor"
+                    ]
+                  }
+                },
+                "required": [
+                  "reader"
+                ],
+                "additionalProperties": false
+              },
               "permissionBypassArgs": {
                 "minItems": 1,
                 "maxItems": 20,
