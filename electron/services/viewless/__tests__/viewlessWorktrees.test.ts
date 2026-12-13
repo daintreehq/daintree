@@ -109,6 +109,8 @@ describe("worktree.list with no frontend", () => {
         deps
       );
       expect(filtered).toMatchObject({ ok: false, error: { code: "EXECUTION_ERROR" } });
+      // The host's own error text can name another project's path.
+      expect(JSON.stringify(filtered)).not.toContain("workspace host down");
       const continued = await executeViewlessAction(
         request("worktree.list", { offset: 2, setFingerprint: "f" }),
         deps
@@ -120,6 +122,21 @@ describe("worktree.list with no frontend", () => {
     } finally {
       warn.mockRestore();
     }
+  });
+
+  it("reads a host that never became ready as unknown, not as no worktrees", async () => {
+    const { deps } = makeDeps({
+      getWorkspaceHosts: () => makeHosts(false),
+      invoke: () => Promise.resolve({ worktrees: [], gitBacked: null }),
+    });
+
+    const filtered = await executeViewlessAction(
+      request("worktree.list", { branch: "feature" }),
+      deps
+    );
+    expect(filtered).toMatchObject({ ok: false, error: { code: "EXECUTION_ERROR" } });
+    const plain = await executeViewlessAction(request("worktree.list", undefined), deps);
+    expect(plain).toMatchObject({ ok: true, result: { worktrees: [], total: 0 } });
   });
 
   it("refuses a continuation without its fingerprint", async () => {

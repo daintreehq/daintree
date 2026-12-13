@@ -113,25 +113,31 @@ export async function runWorktreeList(
 ): Promise<ActionDispatchResult> {
   const parsed = WorktreeListArgsSchema.safeParse(request.args);
   if (!parsed.success) return validationFailure(request.actionId, parsed.error);
-  let readError: unknown;
-  const [worktrees, activeWorktreeId] = await Promise.all([
-    readProjectWorktrees(project, deps).catch((err: unknown) => {
+  const [listing, activeWorktreeId] = await Promise.all([
+    readProjectWorktreeListing(project, deps).catch((err: unknown) => {
       console.warn("[Viewless] Could not list worktrees:", formatErrorMessage(err, "unknown"));
-      readError = err;
       return null;
     }),
     savedActiveWorktreeId(project, deps),
   ]);
-  // A failed read answers a filter or a continuation as a failure: an empty page
-  // there would claim no worktree has the branch, or end the walk early (#18463).
-  if (readError !== undefined && (parsed.data?.branch !== undefined || parsed.data?.offset)) {
-    return failure("EXECUTION_ERROR", formatErrorMessage(readError, "Failed to list worktrees"));
+  const worktrees = listing?.worktrees ?? [];
+  // No host, a failed read, and a host that never became ready (empty with
+  // `gitBacked: null`) all mean the listing is unknown. A filter or continuation
+  // answers that as a failure: an empty page there would claim no worktree has
+  // the branch, or end the walk early (#18463). Fixed text, since the host's
+  // error can name another project's path.
+  const unknown = !listing || (worktrees.length === 0 && listing.gitBacked === null);
+  if (unknown && (parsed.data?.branch !== undefined || parsed.data?.offset)) {
+    return failure(
+      "EXECUTION_ERROR",
+      "The project's worktrees couldn't be read from its workspace host. Try again."
+    );
   }
   // A plain listing never fails, as the view's never does: no host is no worktrees.
   try {
     return success(
       buildWorktreeListPage(
-        (worktrees ?? []).map((worktree) => toWorktreeSummary(worktree, activeWorktreeId)),
+        worktrees.map((worktree) => toWorktreeSummary(worktree, activeWorktreeId)),
         parsed.data
       )
     );
