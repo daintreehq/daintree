@@ -2106,7 +2106,7 @@ describe("project agent snapshot", () => {
       const next = reads.length > 1 ? reads.shift()! : reads[0];
       if (next instanceof Error) throw next;
       for (const terminal of next.terminals) {
-        if (typeof terminal.projectId === "string") {
+        if (terminal !== null && typeof terminal.projectId === "string") {
           projectOf.set(terminal.id as string, terminal.projectId);
         }
       }
