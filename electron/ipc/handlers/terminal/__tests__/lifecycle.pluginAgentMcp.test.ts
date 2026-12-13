@@ -1256,12 +1256,15 @@ describe("terminal spawn handler - plugin MCP servers for agent launches", () =>
     it("hands a Codex session the plugin's server as -c overrides, its bearer in the env", async () => {
       setProjectAgentMcpAccess(PROJECT_A, "acme.ledger", "read-write");
       setProjectAssistantAgentMcpAccess(PROJECT_A, "acme.ledger", "read-write");
-      mockCodexLaunchArgs.mockReturnValue(["-c", 'mcp_servers.daintree-docs.transport="http"']);
+      mockCodexLaunchArgs.mockReturnValue([
+        "-c",
+        'mcp_servers.daintree-docs.url="https://daintree.org/api/mcp"',
+      ]);
 
       await helpSpawn({ command: "codex", launchAgentId: "codex" });
 
       const { command, env } = ptyClient.spawn.mock.calls[0][1];
-      expect(command).toContain("mcp_servers.daintree-docs.transport");
+      expect(command).toContain("mcp_servers.daintree-docs.url");
       expect(command).toContain(
         'mcp_servers.daintree-ledger.url="http://127.0.0.1:45454/mcp/plugin/acme.ledger"'
       );

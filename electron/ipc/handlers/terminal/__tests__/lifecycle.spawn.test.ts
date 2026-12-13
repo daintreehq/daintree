@@ -2846,8 +2846,6 @@ describe("terminal spawn handler - help session detection (#6524)", () => {
       token === "help-token"
         ? [
             "-c",
-            'mcp_servers.daintree.transport="http"',
-            "-c",
             'mcp_servers.daintree.url="http://127.0.0.1:45454/mcp"',
             "-c",
             'mcp_servers.daintree.bearer_token_env_var="DAINTREE_MCP_TOKEN"',
@@ -2875,7 +2873,6 @@ describe("terminal spawn handler - help session detection (#6524)", () => {
     // Args are shell-quoted with single quotes; the inner double quotes
     // (from TOML literals) are preserved as-is inside the single-quote
     // wrapping.
-    expect(spawnArgs.command).toContain(`'mcp_servers.daintree.transport="http"'`);
     expect(spawnArgs.command).toContain(`'mcp_servers.daintree.url="http://127.0.0.1:45454/mcp"'`);
     expect(spawnArgs.command).toContain(
       `'mcp_servers.daintree.bearer_token_env_var="DAINTREE_MCP_TOKEN"'`
