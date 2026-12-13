@@ -1,10 +1,14 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { CHANNELS } from "../../../ipc/channels.js";
 import type { AgentSettings } from "../../../../shared/types/agentSettings.js";
 import { executeViewlessAction } from "../ViewlessActionExecutor.js";
 import { runAgentLaunch, spawnHostAssistant } from "../viewlessAgents.js";
 import { buildHandbackInstruction } from "../../../../shared/utils/handback.js";
 import { resolveLaunchCodexHome } from "../../codex/codexLaunchHome.js";
+import {
+  clearPluginAgentRegistryForTests,
+  registerPluginAgents,
+} from "../../../../shared/config/pluginAgentRegistry.js";
 import {
   makeDeps,
   makeHosts,
@@ -39,6 +43,23 @@ function spawned(invoke: ReturnType<typeof makeDeps>["invoke"]): SpawnPayload {
 }
 
 describe("agent.launch with no frontend", () => {
+  beforeEach(() =>
+    registerPluginAgents("acme.agents", [
+      {
+        id: "hermes",
+        name: "Hermes",
+        command: "hermes",
+        color: "#3366ff",
+        iconId: "claude",
+        initialPromptForm: {
+          interactive: { args: ["--query", "{prompt}"] },
+          headless: { args: ["--print", "--", "{prompt}"] },
+        },
+      },
+    ])
+  );
+  afterEach(() => clearPluginAgentRegistryForTests());
+
   it("spawns the agent in the named worktree and records it as a view would", async () => {
     const { deps, invoke, store } = launchDeps();
 
@@ -433,6 +454,47 @@ describe("agent.launch with no frontend", () => {
     expect(invoke.mock.calls.some(([, channel]) => channel === CHANNELS.TERMINAL_SPAWN)).toBe(
       false
     );
+  });
+
+  it("refuses caller flags behind a headless prompt form's -- before anything launches (#18469)", async () => {
+    const { deps, invoke } = launchDeps();
+
+    const result = await executeViewlessAction(
+      request("agent.launch", {
+        agentId: "hermes",
+        prompt: "READY",
+        interactive: false,
+        agentLaunchFlags: ["--thinking", "high"],
+      }),
+      deps
+    );
+
+    expect(result).toMatchObject({
+      ok: false,
+      error: {
+        code: "VALIDATION_ERROR",
+        message: expect.stringMatching(/headless prompt form holds "--".*terminal\.sendCommand/),
+      },
+    });
+    expect(invoke.mock.calls.some(([, channel]) => channel === CHANNELS.TERMINAL_SPAWN)).toBe(
+      false
+    );
+  });
+
+  it("launches caller flags with an interactive prompt whose form has no -- (#18469)", async () => {
+    const { deps, invoke } = launchDeps();
+
+    const result = await executeViewlessAction(
+      request("agent.launch", {
+        agentId: "hermes",
+        prompt: "READY",
+        agentLaunchFlags: ["--thinking", "high"],
+      }),
+      deps
+    );
+
+    expect(result).toMatchObject({ ok: true });
+    expect(spawned(invoke).command).toMatch(/ --query 'READY' --thinking high$/);
   });
 
   it("records a headless Vibe run's model where its command selects it (#15569)", async () => {

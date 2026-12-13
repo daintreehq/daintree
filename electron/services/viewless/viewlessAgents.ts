@@ -33,6 +33,7 @@ import {
 } from "../../../shared/utils/agentAccounts.js";
 import {
   launchModelRefusal,
+  launchPromptFormRefusal,
   resolveAgentLaunchKind,
   unknownAgentIdMessage,
 } from "../../../shared/utils/agentLaunchValidation.js";
@@ -291,6 +292,12 @@ export async function runAgentLaunch(
     agentLaunchFlags: args.agentLaunchFlags,
   });
   if (modelRefusal) return failure("VALIDATION_ERROR", modelRefusal);
+  const promptFormRefusal = launchPromptFormRefusal(agentId, {
+    interactive: args.interactive,
+    prompt: args.prompt,
+    agentLaunchFlags: args.agentLaunchFlags,
+  });
+  if (promptFormRefusal) return failure("VALIDATION_ERROR", promptFormRefusal);
   if (args.handback === true && (args.prompt === undefined || args.prompt.trim() === "")) {
     return failure(
       "VALIDATION_ERROR",

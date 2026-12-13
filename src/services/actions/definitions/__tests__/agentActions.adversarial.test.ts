@@ -1,6 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { buildHandbackInstruction } from "@shared/utils/handback";
 import { unknownAgentIdMessage } from "@shared/utils/agentLaunchValidation";
+import {
+  clearPluginAgentRegistryForTests,
+  registerPluginAgents,
+} from "@shared/config/pluginAgentRegistry";
 import { isRegisteredAgent } from "@/config/agents";
 import { z } from "zod";
 import type { ActionCallbacks, ActionRegistry, AnyActionDefinition } from "../../actionTypes";
@@ -595,6 +599,62 @@ describe("agentActions adversarial", () => {
       expect(callbacks.onLaunchAgent).not.toHaveBeenCalled();
     }
   );
+
+  describe("a plugin agent whose prompt form ends options with -- (#18469)", () => {
+    beforeEach(() =>
+      registerPluginAgents("acme.agents", [
+        {
+          id: "hermes",
+          name: "Hermes",
+          command: "hermes",
+          color: "#3366ff",
+          iconId: "claude",
+          initialPromptForm: {
+            interactive: { args: ["--query", "{prompt}"] },
+            headless: { args: ["--print", "--", "{prompt}"] },
+          },
+        },
+      ])
+    );
+    afterEach(() => clearPluginAgentRegistryForTests());
+
+    const FLAGS = ["--thinking", "high", "--no-tools"];
+
+    it("agent.launch refuses a headless prompt with caller flags, before launching", async () => {
+      const callbacks = makeCallbacks();
+      const actions = setupActions(callbacks);
+
+      const launch = callAction(actions, "agent.launch", {
+        agentId: "hermes",
+        prompt: "READY",
+        interactive: false,
+        agentLaunchFlags: FLAGS,
+      });
+      await expect(launch).rejects.toBeInstanceOf(UnactionableTargetError);
+      await expect(launch).rejects.toThrow(
+        /headless prompt form holds "--".*terminal\.sendCommand/
+      );
+      expect(callbacks.onLaunchAgent).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ["an interactive prompt, whose form has no --", { prompt: "READY" }],
+      ["no prompt", { interactive: false }],
+    ])("agent.launch passes the flags through with %s", async (_label, args) => {
+      const callbacks = makeCallbacks();
+      const actions = setupActions(callbacks);
+
+      await callAction(actions, "agent.launch", {
+        agentId: "hermes",
+        agentLaunchFlags: FLAGS,
+        ...args,
+      });
+      expect(callbacks.onLaunchAgent).toHaveBeenCalledWith(
+        "hermes",
+        expect.objectContaining({ agentLaunchFlags: FLAGS })
+      );
+    });
+  });
 
   it("agent.launch passes a Vibe model through for a headless run with a prompt", async () => {
     const callbacks = makeCallbacks();
