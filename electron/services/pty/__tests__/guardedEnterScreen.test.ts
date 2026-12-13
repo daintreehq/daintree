@@ -345,6 +345,16 @@ describe("a plugin agent's editor reader (#18476)", () => {
     expect(readInputBoxScreen(screen, inputSuggestionRuleFor("pi")).belowBox).toBe(6);
   });
 
+  it("reads options drawn right under the editor as a CLI without a rule does", async () => {
+    const screen = await serializeOutput(
+      `Done.\r\n${EDGE}\r\n\x1b[7m \x1b[27m\r\n${EDGE}\r\n❯ 1. Yes\r\n  2. No`,
+      80,
+      24
+    );
+    expect(readInputBoxScreen(screen, inputSuggestionRuleFor("pi")).belowBox).toBe(4);
+    expect(showsSelectorAtEnter(screen, "pi")).toBe(false);
+  });
+
   it("never takes a selector's rules for the editor", async () => {
     const screen = await serializeCastAt(PI_EDITOR, "selector");
     expect(readInputBoxScreen(screen, inputSuggestionRuleFor("pi")).belowBox).toBeNull();

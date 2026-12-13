@@ -365,6 +365,7 @@ describe("input line on captured Pi editor screens", () => {
       ["a cursor painted in a tint", [`\x1b[48;5;236m${CURSOR}\x1b[49m`]],
       ["a tinted cursor before untinted blanks", [`\x1b[48;5;236m${CURSOR}\x1b[49m      `]],
       ["a tinted row", [`\x1b[48;5;236m${CURSOR}\x1b[11X\x1b[49m`]],
+      ["a plain cursor before a tinted erase", [`${CURSOR}\x1b[48;5;236m\x1b[11X\x1b[49m`]],
       ["a coloured word", [`\x1b[33mPick a model\x1b[39m ${CURSOR}`]],
     ])("reads %s as unknown", async (_, rows) => {
       expect(await read(rows)).toEqual({ state: "unknown", text: "" });

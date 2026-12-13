@@ -147,6 +147,16 @@ describe("pluginAgentRegistry (issue #9560)", () => {
       );
     });
 
+    it("drops the reader for an id a second plugin has claimed, until restart", () => {
+      const pi = { ...ACME_AGENT, inputLine: { reader: "pi-editor" as const } };
+      registerPluginAgents("acme.plugin", [pi]);
+      expect(getEffectiveAgentConfig("acme-agent")?.inputSuggestion).toBeDefined();
+      registerPluginAgents("other.plugin", [pi]);
+      unregisterPluginAgents("acme.plugin");
+      expect(getEffectiveAgentConfig("acme-agent")?.command).toBe("acme");
+      expect(getEffectiveAgentConfig("acme-agent")?.inputSuggestion).toBeUndefined();
+    });
+
     it("leaves the rule absent when no reader is named, and survives the broadcast clone", () => {
       registerPluginAgents("acme.plugin", [ACME_AGENT]);
       expect(getEffectiveAgentConfig("acme-agent")?.inputSuggestion).toBeUndefined();
