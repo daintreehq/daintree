@@ -3002,6 +3002,15 @@ export class HostCallRuntime implements HostControlRuntimeHandle {
         entry.agentClis = projectHostAgentClis(held.summary, live, !freshness.stale);
       }
       for (const [entry, reading] of probed) {
+        const held = sampled.get(entry);
+        // A reading that couldn't measure CPU doesn't displace a held sample that still has it fresh.
+        if (
+          typeof reading.summary.cpuPercent !== "number" &&
+          held &&
+          answersLoad(held.summary, held.receipt, now)
+        ) {
+          continue;
+        }
         entry.load = projectHostLoad(
           reading.summary,
           sampleFreshness(reading.summary, reading.receipt, now)
@@ -3108,16 +3117,17 @@ export class HostCallRuntime implements HostControlRuntimeHandle {
     const summary = local.latestSummary?.() ?? null;
     const receipt = summary ? (local.summaryReceipt?.(summary) ?? null) : null;
     const sampleLoad = local.sampleLoad;
-    // Judged ahead of time, so a held sample this answer would give out stale doesn't stand in for a reading.
-    const needsReading = () =>
+    // Judged ahead by how long the reads below may take, so a held sample this
+    // answer would give out stale doesn't stand in for a reading.
+    const needsReading = (marginMs: number) =>
       reading.wanted &&
       sampleLoad !== undefined &&
-      !answersLoad(summary, receipt, aheadBy(this.clock(), HELD_LOAD_MARGIN_MS));
+      !answersLoad(summary, receipt, aheadBy(this.clock(), marginMs));
     const takeReading = () =>
       Promise.resolve()
         .then(() => sampleLoad!.call(local))
         .catch(() => null);
-    let probe = needsReading() ? takeReading() : null;
+    let probe = needsReading(HELD_LOAD_MARGIN_MS) ? takeReading() : null;
     const projects = await withinMs(
       Promise.resolve()
         .then(() => local.projects())
@@ -3143,8 +3153,8 @@ export class HostCallRuntime implements HostControlRuntimeHandle {
       ...(agentsOf ? { agents: await this.localAgents(local, agentsOf) } : {}),
     };
     if (summary) sampled.set(entry, { summary, receipt });
-    // The reads above can outlast the margin: a held sample that has aged past it since is no answer.
-    probe ??= needsReading() ? takeReading() : null;
+    // The reads above can outlast the margin; the answer goes out as soon as they're done.
+    probe ??= needsReading(0) ? takeReading() : null;
     const taken = probe ? await probe : null;
     if (taken) reading.into.set(entry, taken);
     if (projects !== null) {

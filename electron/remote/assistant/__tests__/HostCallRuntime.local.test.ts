@@ -82,12 +82,17 @@ describe("HostCallRuntime reaching this machine's other projects (#14024)", () =
   let latestSummary: (() => HostMetricsSummary | null) | undefined;
   let summaryReceipt: ((summary: HostMetricsSummary) => SummaryReceipt | null) | undefined;
   let sampleLoad: ReturnType<typeof vi.fn<() => Promise<LocalReading | null>>>;
+  let wallNow: number;
+  /** Runs as this machine's projects are read, before they answer. */
+  let readingProjects: (() => void) | undefined;
   let runtime: HostCallRuntime;
 
   beforeEach(() => {
     latestSummary = undefined;
     summaryReceipt = undefined;
     sampleLoad = vi.fn(async () => null);
+    wallNow = 1000;
+    readingProjects = undefined;
     runs = new Map([["a", { ...RUN_A }]]);
     projects = [
       { id: "proj-1", name: "daintree", path: "/repos/daintree" },
@@ -147,14 +152,17 @@ describe("HostCallRuntime reaching this machine's other projects (#14024)", () =
       },
       local: {
         name: () => "greg-mbp",
-        projects: async () => projects,
+        projects: async () => {
+          readingProjects?.();
+          return projects;
+        },
         latestSummary: () => latestSummary?.() ?? null,
         summaryReceipt: (summary) => summaryReceipt?.(summary) ?? null,
         sampleLoad: () => sampleLoad(),
         relayCall: (payload) => local.relayCall(payload),
         cancelCall: (helpSessionId, callId) => local.cancelCall(helpSessionId, callId),
       },
-      now: () => 1000,
+      now: () => wallNow,
       newId: () => `00000000-0000-4000-8000-00000000000${++ids}`,
     });
   });
@@ -522,6 +530,40 @@ describe("HostCallRuntime reaching this machine's other projects (#14024)", () =
         if (!listed.ok) throw new Error("refused");
         expect(sampleLoad).toHaveBeenCalledTimes(3);
         expect(listed.value.hosts[0]?.load).toMatchObject({ stale: false, cpuPercent: 50 });
+      });
+
+      it("takes one when the held sample ages out while the projects are read, and not before", async () => {
+        sampleLoad.mockImplementation(async () => taken());
+        // Fresh by the margin as the call starts.
+        latestSummary = () => ({ ...TAKEN, sampledAt: 1000 - 11_000, cpuPercent: 25 });
+        readingProjects = () => {
+          wallNow += 2_000;
+        };
+        let listed = await runtime.list("a", { hostId: "local", sampleLocalLoad: true });
+        if (!listed.ok) throw new Error("refused");
+        expect(sampleLoad).not.toHaveBeenCalled();
+        expect(listed.value.hosts[0]?.load).toMatchObject({ stale: false, cpuPercent: 25 });
+
+        wallNow = 1000;
+        readingProjects = () => {
+          wallNow += 5_000;
+        };
+        listed = await runtime.list("a", { hostId: "local", sampleLocalLoad: true });
+        if (!listed.ok) throw new Error("refused");
+        expect(sampleLoad).toHaveBeenCalledTimes(1);
+        expect(listed.value.hosts[0]?.load).toMatchObject({ stale: false, cpuPercent: 50 });
+      });
+
+      it("keeps a held sample's fresh CPU over a reading that couldn't measure it", async () => {
+        sampleLoad.mockImplementation(async () => ({
+          ...taken(),
+          summary: { ...TAKEN, cpuPercent: null },
+        }));
+        latestSummary = () => ({ ...TAKEN, sampledAt: 1000 - 13_000, cpuPercent: 25 });
+        const listed = await runtime.list("a", { hostId: "local", sampleLocalLoad: true });
+        if (!listed.ok) throw new Error("refused");
+        expect(sampleLoad).toHaveBeenCalledTimes(1);
+        expect(listed.value.hosts[0]?.load).toMatchObject({ stale: false, cpuPercent: 25 });
       });
 
       it("keeps what it held when no reading came in time", async () => {
