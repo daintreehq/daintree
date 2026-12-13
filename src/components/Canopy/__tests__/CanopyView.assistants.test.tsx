@@ -1727,7 +1727,8 @@ describe("CanopyView's docked global assistant (#16214)", () => {
         expect(marked()).toContain("First session");
         expect(attachedSlots()).toEqual([0]);
 
-        directory.entries = [second, first];
+        // A fresh read: the one held is compared against what comes back.
+        directory = { ...directory, entries: [second, first] };
         await act(async () => {
           vi.advanceTimersByTime(AGENT_DIRECTORY_POLL_MS);
         });
