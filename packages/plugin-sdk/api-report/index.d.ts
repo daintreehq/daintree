@@ -2953,8 +2953,8 @@ interface TerminalInputLine {
  *
  * - `pi-editor`: Pi's editor, the rows between two rules drawn in a theme
  *   colour, with no prompt glyph. Checked against Pi 1.10.0 at its default
- *   `editorPaddingX` 0 and drawn cursor; any other padding, or
- *   `showHardwareCursor`, reads `unknown`.
+ *   `editorPaddingX` 0 and drawn cursor; a blank editor at any other padding,
+ *   and any editor under `showHardwareCursor`, reads `unknown`.
  */
 declare const INPUT_LINE_READERS: readonly ["pi-editor"];
 type InputLineReader = (typeof INPUT_LINE_READERS)[number];
