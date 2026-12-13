@@ -125,11 +125,19 @@ describe("DecisionMarkdown", () => {
     expect(root.textContent).toBe("run (https://[2001:db8::1]:8443/run)");
   });
 
-  it("cuts an address too long to write out at every use", () => {
-    const root = rendered(`[run](https://example.com/${"a".repeat(5_000)})`);
-    expect(root.textContent?.startsWith("run (https://example.com/aaa")).toBe(true);
-    expect(root.textContent?.endsWith("a…)")).toBe(true);
-    expect(root.textContent?.length).toBeLessThan(2_100);
+  it("stops rewriting an address a reference link repeats, but still shows a new one", () => {
+    const long = `https://example.com/${"a".repeat(3_000)}`;
+    const root = rendered(
+      `${"[x][d] ".repeat(200)}[last](https://example.com/last)\n\n[d]: ${long}`
+    );
+    const shown = root.textContent ?? "";
+    expect(shown.split(long)).toHaveLength(3);
+    expect(shown).toContain("last (https://example.com/last)");
+  });
+
+  it("writes a long address whole, once, when it is already the words", () => {
+    const long = `https://example.com/${"a".repeat(9_000)}`;
+    expect(rendered(long).textContent).toBe(long);
   });
 
   it("keeps the address when the words differ only in case", () => {

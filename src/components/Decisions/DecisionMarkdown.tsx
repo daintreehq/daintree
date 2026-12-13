@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import type { Root, RootContent } from "hast";
 import ReactMarkdown, { type Components, type UrlTransform } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { cn } from "@/lib/utils";
@@ -6,14 +7,14 @@ import { MarkdownBlockquote, rehypeMarkdownAlerts } from "@/components/Markdown/
 import "@/components/Markdown/MarkdownDocument.css";
 
 const REMARK_PLUGINS = [remarkGfm];
-const REHYPE_PLUGINS = [rehypeMarkdownAlerts];
 
 // Markdown percent-encodes the brackets of an IPv6 host, which no URL parser takes. Anchored,
 // with no overlapping repeats, so a hostile destination still costs one pass.
 const ENCODED_IPV6 = /^(https?:\/\/(?:[^/?#@]*@)*)%5B([^/?#@%]*)%5D/i;
 
-// Every use of a reference link writes the address again, so one address has a ceiling.
-const MAX_ADDRESS_CHARS = 2_000;
+// A reference link takes a few characters to write and repeats its whole address, so past this
+// many characters of addresses, one already shown isn't written again.
+const REPEAT_CHARS = 8_000;
 
 /**
  * A web link's destination as the browser would read it, so a look-alike host
@@ -27,9 +28,32 @@ function webAddress(url: string): string {
   if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return "";
   parsed.username = "";
   parsed.password = "";
-  const { href } = parsed;
-  return href.length > MAX_ADDRESS_CHARS ? `${href.slice(0, MAX_ADDRESS_CHARS)}…` : href;
+  return parsed.href;
 }
+
+/** Reads each distinct destination once, and bounds what repeating one can add. */
+function rehypeLinkAddresses() {
+  return (tree: Root) => {
+    const addresses = new Map<string, string>();
+    let written = 0;
+    const walk = (node: Root | RootContent) => {
+      if (node.type !== "root" && node.type !== "element") return;
+      if (node.type === "element" && node.tagName === "a") {
+        const url = String(node.properties.href ?? "");
+        const seen = addresses.get(url);
+        const address = seen ?? webAddress(url);
+        addresses.set(url, address);
+        const omit = seen !== undefined && written + address.length > REPEAT_CHARS;
+        node.properties.href = omit ? "" : address;
+        if (!omit) written += address.length;
+      }
+      node.children.forEach(walk);
+    };
+    walk(tree);
+  };
+}
+
+const REHYPE_PLUGINS = [rehypeMarkdownAlerts, rehypeLinkAddresses];
 
 // Only a link's `href` is read, to be written out; nothing else keeps a URL.
 const TEXT_URLS_ONLY: UrlTransform = (url, key, node) =>
