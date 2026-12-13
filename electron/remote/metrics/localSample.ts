@@ -5,7 +5,7 @@ import type { SummaryReceipt } from "./summaryReceipt.js";
 
 /** Between the two readings: CPU is the change in core times across it. */
 export const LOCAL_SAMPLE_GAP_MS = 1_000;
-/** Both readings and the gap between them; nothing the read starts begins after it. */
+/** Both readings and the gap between them. */
 export const LOCAL_SAMPLE_BUDGET_MS = 3_000;
 
 export interface LocalSample {
@@ -36,9 +36,12 @@ export async function sampleLocalOnce(
   const budgetMs = options.budgetMs ?? LOCAL_SAMPLE_BUDGET_MS;
   const startedAt = clock();
   const spent = () => elapsedSince(startedAt, clock());
-  // A read that stalls past the budget must not let the sampler start more
-  // after the answer has gone: what it would read is unknown either way.
-  const open = () => spent() < budgetMs;
+  // A read that stalls past the answer must not let the sampler start more:
+  // nothing could take what they read. Closed on answering rather than at a
+  // clock time, so no read a reading still waits on is ever refused, which the
+  // sampler would take as absent (no cgroup limit) rather than unknown.
+  let answered = false;
+  const open = () => !answered;
   const gated: HostSampleSources = {
     ...sources,
     readText: (path) => (open() ? sources.readText(path) : Promise.resolve(null)),
@@ -60,6 +63,8 @@ export async function sampleLocalOnce(
     };
   } catch {
     return null;
+  } finally {
+    answered = true;
   }
 }
 

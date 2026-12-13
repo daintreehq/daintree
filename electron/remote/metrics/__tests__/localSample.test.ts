@@ -9,10 +9,11 @@ function sources(overrides: Partial<HostSampleSources> = {}): HostSampleSources 
   let tick = 0;
   return {
     platform: "darwin",
-    // Each reading adds as much busy time as idle time: half the core.
+    // Busy three parts in four between readings, though not since boot: only
+    // the change between two readings says 75.
     cpus: () => {
       tick += 1;
-      return [{ user: tick * 100, nice: 0, sys: 0, idle: tick * 100, irq: 0 }];
+      return [{ user: 300 * tick - 200, nice: 0, sys: 0, idle: 100 * tick + 800, irq: 0 }];
     },
     totalmem: () => 8 * 1024 ** 3,
     systemMemorySnapshot: () => null,
@@ -56,7 +57,7 @@ describe("sampleLocalOnce (#18475)", () => {
     const sample = await read;
 
     expect(readAt).toEqual([10_000, 10_000 + LOCAL_SAMPLE_GAP_MS]);
-    expect(sample?.summary.cpuPercent).toBe(50);
+    expect(sample?.summary.cpuPercent).toBe(75);
     expect(sample?.receipt).toMatchObject({
       receivedAt: 10_000 + LOCAL_SAMPLE_GAP_MS,
       at: { wall: 10_000 + LOCAL_SAMPLE_GAP_MS },
@@ -79,11 +80,12 @@ describe("sampleLocalOnce (#18475)", () => {
     });
     await vi.advanceTimersByTimeAsync(LOCAL_SAMPLE_BUDGET_MS);
     expect(settled).toBe(true);
-    expect((await read)?.summary).toMatchObject({ cpuPercent: 50, memoryPressure: null });
+    expect((await read)?.summary).toMatchObject({ cpuPercent: 75, memoryPressure: null });
   });
 
-  it("starts no read once its budget has passed, however long one before it stalled", async () => {
+  it("starts no read once it has answered, however long one before it stalled", async () => {
     const startedAt: number[] = [];
+    let answeredAt = Number.POSITIVE_INFINITY;
     const slow = <T>(answer: T) =>
       new Promise<T>((resolve) => setTimeout(() => resolve(answer), 2_500));
     const read = sampleLocalOnce(
@@ -103,18 +105,32 @@ describe("sampleLocalOnce (#18475)", () => {
         },
       }),
       { clock }
-    );
+    ).then((sample) => {
+      answeredAt = Date.now();
+      return sample;
+    });
     await vi.advanceTimersByTimeAsync(30_000);
     await read;
 
+    expect(answeredAt).toBeLessThanOrEqual(10_000 + LOCAL_SAMPLE_BUDGET_MS);
     expect(startedAt.length).toBeGreaterThan(0);
-    expect(Math.max(...startedAt)).toBeLessThan(10_000 + LOCAL_SAMPLE_BUDGET_MS);
+    expect(Math.max(...startedAt)).toBeLessThanOrEqual(answeredAt);
   });
 
-  it("answers null when this machine can't be read at all", async () => {
-    const cpus = () => {
-      throw new Error("no cores");
+  it("answers null when this machine can't be read, on either reading", async () => {
+    const failing = (failOn: number) => {
+      let calls = 0;
+      const base = sources();
+      return () => {
+        calls += 1;
+        if (calls === failOn) throw new Error("no cores");
+        return base.cpus();
+      };
     };
-    await expect(sampleLocalOnce(sources({ cpus }), { clock })).resolves.toBeNull();
+    for (const failOn of [1, 2]) {
+      const read = sampleLocalOnce(sources({ cpus: failing(failOn) }), { clock });
+      await vi.advanceTimersByTimeAsync(LOCAL_SAMPLE_GAP_MS);
+      await expect(read).resolves.toBeNull();
+    }
   });
 });

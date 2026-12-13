@@ -460,6 +460,9 @@ describe("HostCallRuntime reaching this machine's other projects (#14024)", () =
         const passive = await runtime.list("a", { hostId: "local" });
         if (!passive.ok) throw new Error("refused");
         expect(passive.value.hosts[0]?.load).toBeNull();
+        const declined = await runtime.list("a", { hostId: "local", sampleLocalLoad: false });
+        if (!declined.ok) throw new Error("refused");
+        expect(declined.value.hosts[0]?.load).toBeNull();
         expect(sampleLoad).not.toHaveBeenCalled();
 
         const asked = await runtime.list("a", { hostId: "local", sampleLocalLoad: true });
@@ -511,6 +514,13 @@ describe("HostCallRuntime reaching this machine's other projects (#14024)", () =
         listed = await runtime.list("a", { hostId: "local", sampleLocalLoad: true });
         if (!listed.ok) throw new Error("refused");
         expect(sampleLoad).toHaveBeenCalledTimes(2);
+        expect(listed.value.hosts[0]?.load).toMatchObject({ stale: false, cpuPercent: 50 });
+
+        // Fresh now, but close enough to the limit that the answer could go out stale.
+        latestSummary = () => ({ ...TAKEN, sampledAt: 1000 - 13_000, cpuPercent: 25 });
+        listed = await runtime.list("a", { hostId: "local", sampleLocalLoad: true });
+        if (!listed.ok) throw new Error("refused");
+        expect(sampleLoad).toHaveBeenCalledTimes(3);
         expect(listed.value.hosts[0]?.load).toMatchObject({ stale: false, cpuPercent: 50 });
       });
 

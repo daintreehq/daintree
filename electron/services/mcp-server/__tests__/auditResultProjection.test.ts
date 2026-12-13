@@ -292,7 +292,11 @@ describe("host.list audit projection (#13493)", () => {
       hostId: "studio",
       projectQuery: true,
       projectCursor: true,
+      sampleLocalLoad: false,
     });
+    expect(projectAuditArgs("host.list", { hostId: "local", sampleLocalLoad: true })).toMatchObject(
+      { hostId: "local", sampleLocalLoad: true }
+    );
   });
 });
 

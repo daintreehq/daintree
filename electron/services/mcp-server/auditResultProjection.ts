@@ -601,6 +601,8 @@ const AUDIT_ARGS_PROJECTIONS: ReadonlyMap<string, (args: unknown) => unknown> = 
         hostId: auditHostId(record?.hostId),
         projectQuery: typeof record?.projectQuery === "string",
         projectCursor: typeof record?.projectCursor === "string",
+        // A call that took a reading of this machine (#18475), not a passive listing.
+        sampleLocalLoad: record?.sampleLocalLoad === true,
       };
     },
   ],

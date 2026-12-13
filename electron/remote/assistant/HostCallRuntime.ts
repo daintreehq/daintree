@@ -188,6 +188,13 @@ export interface LocalReading {
   receipt: SummaryReceipt;
 }
 
+/** How long a held sample must stay fresh to answer a call asking for this machine's load. */
+const HELD_LOAD_MARGIN_MS = 3_000;
+
+function aheadBy(stamp: ElapsedStamp, ms: number): ElapsedStamp {
+  return { wall: stamp.wall + ms, mono: stamp.mono + ms };
+}
+
 /** A held sample that already answers a call asking for this machine's load: fresh, with CPU measured. */
 function answersLoad(
   summary: HostMetricsSummary | null,
@@ -3101,12 +3108,16 @@ export class HostCallRuntime implements HostControlRuntimeHandle {
     const summary = local.latestSummary?.() ?? null;
     const receipt = summary ? (local.summaryReceipt?.(summary) ?? null) : null;
     const sampleLoad = local.sampleLoad;
-    const probe =
-      reading.wanted && sampleLoad && !answersLoad(summary, receipt, this.clock())
-        ? Promise.resolve()
-            .then(() => sampleLoad.call(local))
-            .catch(() => null)
-        : null;
+    // Judged ahead of time, so a held sample this answer would give out stale doesn't stand in for a reading.
+    const needsReading = () =>
+      reading.wanted &&
+      sampleLoad !== undefined &&
+      !answersLoad(summary, receipt, aheadBy(this.clock(), HELD_LOAD_MARGIN_MS));
+    const takeReading = () =>
+      Promise.resolve()
+        .then(() => sampleLoad!.call(local))
+        .catch(() => null);
+    let probe = needsReading() ? takeReading() : null;
     const projects = await withinMs(
       Promise.resolve()
         .then(() => local.projects())
@@ -3132,6 +3143,8 @@ export class HostCallRuntime implements HostControlRuntimeHandle {
       ...(agentsOf ? { agents: await this.localAgents(local, agentsOf) } : {}),
     };
     if (summary) sampled.set(entry, { summary, receipt });
+    // The reads above can outlast the margin: a held sample that has aged past it since is no answer.
+    probe ??= needsReading() ? takeReading() : null;
     const taken = probe ? await probe : null;
     if (taken) reading.into.set(entry, taken);
     if (projects !== null) {
