@@ -36,8 +36,10 @@ function rehypeLinkAddresses() {
   return (tree: Root) => {
     const addresses = new Map<string, string>();
     let written = 0;
-    const walk = (node: Root | RootContent) => {
-      if (node.type !== "root" && node.type !== "element") return;
+    // A stack rather than recursion: a few thousand nested quotes would overflow it.
+    const pending: (Root | RootContent)[] = [tree];
+    for (let node = pending.pop(); node; node = pending.pop()) {
+      if (node.type !== "root" && node.type !== "element") continue;
       if (node.type === "element" && node.tagName === "a") {
         const url = String(node.properties.href ?? "");
         const seen = addresses.get(url);
@@ -47,9 +49,9 @@ function rehypeLinkAddresses() {
         node.properties.href = omit ? "" : address;
         if (!omit) written += address.length;
       }
-      node.children.forEach(walk);
-    };
-    walk(tree);
+      // Backwards, so links are met in reading order.
+      for (let i = node.children.length - 1; i >= 0; i--) pending.push(node.children[i]!);
+    }
   };
 }
 
