@@ -73,7 +73,8 @@ interface Review {
 function reviewNote(
   review: Review | null,
   runId: string,
-  drop: BulkTrashDrop | undefined
+  drop: BulkTrashDrop | undefined,
+  handed: boolean
 ): string | null {
   if (drop !== undefined) return BULK_TRASH_DROP_LABEL[drop];
   if (review === null) return null;
@@ -82,7 +83,7 @@ function reviewNote(
   const terminal =
     hold !== undefined && !isWorktreeHold(hold)
       ? BULK_TRASH_HOLD_LABEL[hold]
-      : review.unchecked.has(runId)
+      : review.unchecked.has(runId) || (handed && review.readings.get(runId)?.state === "unknown")
         ? "Its input couldn't be checked"
         : null;
   const parts = [
@@ -381,7 +382,7 @@ export function CanopyBulkTrashDialog({
                     : drop !== undefined
                       ? BULK_TRASH_DROP_LABEL[drop]
                       : "Left out"
-                : reviewNote(review, item.runId, drop);
+                : reviewNote(review, item.runId, drop, handed !== undefined);
             return (
               <li
                 key={item.runId}

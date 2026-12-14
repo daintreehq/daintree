@@ -53,6 +53,7 @@ function fakeRuntime() {
     ),
     status: vi.fn(() => ok({ hosts: [], targets: [], terminals: [] })),
     startAgentSignIn: vi.fn(() => ok({ outcome: "ok" as const, detail: null, retryAfterMs: null })),
+    reviewTrash: vi.fn(() => ok({ outcome: "ok" as const, detail: null, retryAfterMs: null })),
     sshHostKeys: vi.fn(() =>
       ok({ outcome: "ok" as const, detail: null, retryAfterMs: null, trust: null, reading: null })
     ),
@@ -601,6 +602,29 @@ describe("runHostControlTool (#13493)", () => {
       });
     }
     expect(runtime.sshHostKeys).toHaveBeenCalledTimes(1);
+    uninstall();
+  });
+
+  it("hands host.reviewTrash the runs it names, and refuses a set it can't take (#18494)", async () => {
+    const runtime = fakeRuntime();
+    const uninstall = setHostControlRuntime(runtime);
+    const access = bindHostControl(() => "hub");
+    const named = { projectId: "p1", terminalId: "t1", spawnedAt: 5 };
+    expect(
+      await runHostControlTool("host.reviewTrash", { hostId: "local", runs: [named] }, access)
+    ).toMatchObject({ ok: true, value: { outcome: "ok" } });
+    expect(runtime.reviewTrash).toHaveBeenCalledWith("hub", { hostId: "local", runs: [named] });
+    for (const args of [
+      { hostId: "local", runs: [] },
+      { hostId: "local", runs: [{ projectId: "p1", terminalId: "t1" }] },
+      { hostId: "local", runs: Array.from({ length: 51 }, () => named) },
+    ]) {
+      expect(await runHostControlTool("host.reviewTrash", args, access)).toMatchObject({
+        ok: false,
+        code: "INVALID_ARGS",
+      });
+    }
+    expect(runtime.reviewTrash).toHaveBeenCalledTimes(1);
     uninstall();
   });
 

@@ -686,7 +686,7 @@ describe("CanopyView Trash review handed over by the global Assistant (#18494)",
     expect(disabled(row("done-1"))).toBe(false);
     expect(row("done-1").textContent).toContain("Its input couldn't be checked");
     // Nothing goes until the person ticks it.
-    expect(dialogButton("Trash 0 agents").hasAttribute("disabled")).toBe(true);
+    expect(dialogButton("Trash 0 agents").getAttribute("aria-disabled")).toBe("true");
     await act(async () => {
       fireEvent.click(row("done-1").querySelector("[data-bulk-trash-go-to]")!);
     });
@@ -795,6 +795,6 @@ describe("CanopyView Trash review handed over by the global Assistant (#18494)",
     await frames();
     expect(canopy.trashBatch).not.toHaveBeenCalled();
     expect(row("done-1").getAttribute("data-drop")).toBe("typed");
-    expect(dialogButton("Trash 0 agents").hasAttribute("disabled")).toBe(true);
+    expect(dialogButton("Trash 0 agents").getAttribute("aria-disabled")).toBe("true");
   });
 });
