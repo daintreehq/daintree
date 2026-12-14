@@ -1750,6 +1750,10 @@ describe("plugin-dispatch injection guard (#10558)", () => {
       "host.status": { targets: [{ hostId: "h-placeholder", projectId: "p-placeholder" }] },
       "host.startAgentSignIn": { hostId: "h-placeholder", agentId: "claude" },
       "host.sshHostKeys": { hostId: "h-placeholder" },
+      "host.reviewTrash": {
+        hostId: "local",
+        runs: [{ projectId: "p-placeholder", terminalId: "t-placeholder", spawnedAt: 1 }],
+      },
       "agent.createPreset": { agentId: "claude", name: "p-placeholder" },
       "agent.updatePreset": { agentId: "claude", presetId: "p-placeholder", name: "p" },
       "agent.deletePreset": { agentId: "claude", presetId: "p-placeholder" },

@@ -35,6 +35,9 @@ const WITHHELD_FROM_HOSTS: Record<string, string> = {
     "opens sign-ins on hosts in this machine's windows for its own assistants, never one a Shell's window runs on a host",
   "host.sshHostKeys":
     "reads hosts' SSH keys over this machine's links for its own assistants, never one a Shell's window runs on a host",
+  // #18494: the review opens in this machine's Canopy window, for its own runs.
+  "host.reviewTrash":
+    "shows this machine's runs in its own Canopy window for its global Assistant, never one a Shell's window runs on a host",
   // #18358: its approval is asked in the window the session is pinned to, which
   // a Shell-driven host session has none of, so it would only ever be refused.
   "assistant.forget": "asks the person in a window on the machine the assistant runs on",

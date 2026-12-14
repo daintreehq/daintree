@@ -13,6 +13,7 @@ interface Terminal {
   screen: string;
   agent?: string;
   isExited?: boolean;
+  typedAt?: number;
 }
 
 function client(terminals: Record<string, Terminal>) {
@@ -27,6 +28,7 @@ function client(terminals: Record<string, Terminal>) {
           spawnedAt: terminal.spawnedAt,
           isExited: terminal.isExited,
           detectedAgentId: terminal.agent,
+          lastTypedInputAt: terminal.typedAt,
         }
       : null;
   });
@@ -41,6 +43,24 @@ function states(readings: Array<{ runId: string; state: string }>): Record<strin
 }
 
 describe("readInputLines", () => {
+  it("carries when input last went in, so a paste its screen can't show still counts (#18494)", async () => {
+    const { ptyClient } = client({
+      pasted: { spawnedAt: 1, agent: "pi", screen: "nothing a rule can read", typedAt: 42 },
+      untouched: { spawnedAt: 1, agent: "claude", screen: screen("❯ ") },
+      respawned: { spawnedAt: 2, agent: "claude", screen: screen("❯ "), typedAt: 7 },
+    });
+    const readings = await readInputLines(ptyClient, [
+      { runId: "pasted", spawnedAt: 1 },
+      { runId: "untouched", spawnedAt: 1 },
+      { runId: "respawned", spawnedAt: 1 },
+    ]);
+    const byId = new Map(readings.map((reading) => [reading.runId, reading]));
+    expect(byId.get("pasted")).toEqual({ runId: "pasted", state: "unknown", typedAt: 42 });
+    expect(byId.get("untouched")).toEqual({ runId: "untouched", state: "empty" });
+    // Another incarnation's input is none of this one's.
+    expect(byId.get("respawned")).toEqual({ runId: "respawned", state: "unknown" });
+  });
+
   it("tells typed text from the agent's own suggestion and an empty box, by the agent's rule", async () => {
     const { ptyClient, getSerializedStateAsync } = client({
       typed: { spawnedAt: 1, agent: "claude", screen: screen("❯ fix the login bug") },

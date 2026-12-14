@@ -4,7 +4,14 @@ import type { AgentState } from "@shared/types/agent";
 import { isolatedComposerScope, makeDraftKey } from "@/lib/draftKey";
 import { ALL_HOSTS_ID } from "@/store/canopyStore";
 import { allHostsKey } from "../canopyAllHosts";
-import { bulkTrashHold, bulkTrashWorktree, hasReplyDraft } from "../canopyBulkTrash";
+import {
+  bulkTrashHold,
+  bulkTrashWorktree,
+  handedRunBlocked,
+  handedRunChange,
+  handedRunTyped,
+  hasReplyDraft,
+} from "../canopyBulkTrash";
 import { hostRefusal, refusedOutcomes } from "../canopyHostSource";
 import type { CanopyItem } from "../canopyModel";
 
@@ -167,5 +174,56 @@ describe("hostRefusal", () => {
       { runId: "a", error: "offline" },
       { runId: "b", error: "offline" },
     ]);
+  });
+});
+
+describe("a handed run's review (#18494)", () => {
+  const stopped = (overrides: Record<string, unknown> = {}) =>
+    ({
+      runId: "r",
+      workspaceId: "p1",
+      row: { run: { agentState: "waiting", spawnedAt: 10, since: 100, ...overrides } },
+    }) as unknown as CanopyItem;
+
+  it("leaves a run out on new work, an ask, a restart, any transition, or leaving the list", () => {
+    const opened = stopped();
+    expect(handedRunChange(opened, stopped())).toBeNull();
+    expect(handedRunChange(opened, undefined)).toBe("gone");
+    expect(handedRunChange(opened, stopped({ spawnedAt: 11 }))).toBe("respawned");
+    expect(handedRunChange(opened, stopped({ agentState: "working", since: 200 }))).toBe("working");
+    expect(handedRunChange(opened, stopped({ agentState: "directing" }))).toBe("working");
+    expect(handedRunChange(opened, stopped({ waitingReason: "approval" }))).toBe("asking");
+    expect(handedRunChange(opened, stopped({ questionAttention: 1 }))).toBe("asking");
+    expect(handedRunChange(opened, stopped({ answerAttention: 1 }))).toBe("asking");
+    expect(handedRunChange(opened, stopped({ since: 300 }))).toBe("moved");
+    expect(handedRunChange(opened, stopped({ agentState: "completed" }))).toBe("moved");
+    // An approval it was already waiting on when handed over is no change.
+    const approving = stopped({ waitingReason: "approval" });
+    expect(handedRunChange(approving, stopped({ waitingReason: "approval" }))).toBeNull();
+  });
+
+  it("keeps out a run seen typed into, by its screen or by input its host recorded since", () => {
+    const opened = { runId: "r", state: "unknown" as const, typedAt: 50 };
+    expect(handedRunTyped(opened, { ...opened }, 0)).toBeNull();
+    expect(handedRunTyped(opened, { ...opened, typedAt: 60 }, 0)).toBe("typed");
+    expect(handedRunTyped(opened, { ...opened, state: "typed" }, 0)).toBe("typed");
+    expect(handedRunTyped(opened, undefined, 0)).toBe("recheck");
+    expect(handedRunTyped(opened, { runId: "r", state: "unknown" }, 0)).toBe("recheck");
+    // Never read when the review opened: judged by input after it opened.
+    expect(handedRunTyped(undefined, undefined, 55)).toBeNull();
+    expect(handedRunTyped(undefined, { runId: "r", state: "empty", typedAt: 50 }, 55)).toBeNull();
+    expect(handedRunTyped(undefined, { runId: "r", state: "empty", typedAt: 60 }, 55)).toBe(
+      "typed"
+    );
+  });
+
+  it("keeps a run seen working, asking or typed into out of reach, but not one only unread", () => {
+    expect(handedRunBlocked("working")).toBe(true);
+    expect(handedRunBlocked("question")).toBe(true);
+    expect(handedRunBlocked("typed")).toBe(true);
+    expect(handedRunBlocked(undefined)).toBe(false);
+    expect(handedRunBlocked("unreadable")).toBe(false);
+    expect(handedRunBlocked("uncommitted")).toBe(false);
+    expect(handedRunBlocked("reply")).toBe(false);
   });
 });

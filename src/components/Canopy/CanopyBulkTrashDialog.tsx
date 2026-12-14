@@ -1,4 +1,4 @@
-import { useEffect, useEffectEvent, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
 import { AppDialog } from "@/components/ui/AppDialog";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -140,7 +140,10 @@ export function CanopyBulkTrashDialog({
     picked: handed !== undefined,
   }));
   // Each run as listed now, read after an await: what changed meanwhile counts too.
-  const liveDrops = useEffectEvent(() => dropsOf(typedDrops));
+  const liveRef = useRef<ReadonlyMap<string, CanopyItem> | undefined>(undefined);
+  useLayoutEffect(() => {
+    liveRef.current = handed?.live;
+  });
 
   useEffect(() => {
     if (!isOpen) return;
@@ -276,8 +279,10 @@ export function CanopyBulkTrashDialog({
         if (drop !== null) typed.set(item.runId, drop);
       }
       setTypedDrops(typed);
-      const live = liveDrops();
-      const going = chosen.filter((item) => !typed.has(item.runId) && !live.has(item.runId));
+      const going = chosen.filter(
+        (item) =>
+          !typed.has(item.runId) && handedRunChange(item, liveRef.current?.get(item.runId)) === null
+      );
       if (going.length === 0) {
         setPhase("review");
         return;

@@ -1312,6 +1312,99 @@ export const MCP_GLOBAL_ASSISTANT_BASE_MANIFEST: readonly ActionManifestEntry[] 
     category: "help",
     danger: "safe",
     description:
+      "Show the person these runs in Canopy's Trash review, none ticked, each with a link to its terminal. They decide what goes; you close nothing. ok means Canopy took it, never what is listed or trashed.",
+    enabled: true,
+    id: "host.reviewTrash",
+    inputSchema: {
+      $schema: "https://json-schema.org/draft/2020-12/schema",
+      type: "object",
+      properties: {
+        hostId: {
+          type: "string",
+          minLength: 1,
+          maxLength: 64,
+          description: 'Where the runs are. Only "local" (this machine) for now.',
+        },
+        runs: {
+          minItems: 1,
+          maxItems: 50,
+          type: "array",
+          items: {
+            type: "object",
+            properties: {
+              projectId: {
+                type: "string",
+                minLength: 1,
+                maxLength: 256,
+                description: "The run's projectId, as host.status names it.",
+              },
+              terminalId: {
+                type: "string",
+                minLength: 1,
+                maxLength: 256,
+              },
+              spawnedAt: {
+                type: "integer",
+                minimum: 0,
+                maximum: 9007199254740991,
+                description:
+                  "Its spawnedAt from terminal.getStatus: a respawned terminal isn't listed.",
+              },
+            },
+            required: ["projectId", "terminalId", "spawnedAt"],
+          },
+        },
+      },
+      required: ["hostId", "runs"],
+    },
+    keywords: ["host", "canopy", "trash", "close", "clean up", "review"],
+    kind: "command",
+    mcpAnnotations: {
+      readOnlyHint: false,
+      idempotentHint: false,
+      destructiveHint: false,
+      openWorldHint: false,
+    },
+    name: "host.reviewTrash",
+    outputSchema: {
+      $schema: "https://json-schema.org/draft/2020-12/schema",
+      type: "object",
+      properties: {
+        outcome: {
+          type: "string",
+          enum: [
+            "ok",
+            "ambiguous",
+            "opted_out",
+            "disconnected",
+            "unsupported",
+            "policy_rejected",
+            "expired",
+            "not_found",
+            "rate_limited",
+            "too_large",
+            "conflict",
+            "confirmation_timeout",
+          ],
+        },
+        detail: {
+          type: ["string", "null"],
+        },
+        retryAfterMs: {
+          type: ["number", "null"],
+        },
+      },
+      required: ["outcome", "detail", "retryAfterMs"],
+      additionalProperties: false,
+    },
+    requiresArgs: true,
+    title: "Hand runs to the person's Trash review",
+  },
+  {
+    band: "reversible",
+    category: "help",
+    danger: "safe",
+    description:
       "Read or change named settings on hosts, such as turning Canopy on across several. preview returns a ticket and changes nothing; apply asks the person to approve exactly that preview, then writes it. Never this machine's own settings.",
     enabled: true,
     id: "host.settings",
