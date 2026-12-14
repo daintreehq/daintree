@@ -626,6 +626,17 @@ export function installHostControl(deps: HostControlInstallDeps): () => void {
         ...(signal ? { signal } : {}),
       });
     },
+    // The person's own Trash review in the Canopy window, nothing ticked (#18494).
+    offerTrashReview: async (runs) => {
+      const { offerCanopyTrashReview } = await import("../../ipc/handlers/canopyWindow.js");
+      return offerCanopyTrashReview(
+        runs.map(({ projectId, terminalId, spawnedAt }) => ({
+          workspaceId: projectId,
+          runId: terminalId,
+          spawnedAt,
+        }))
+      );
+    },
     // A host's notice rides its run's own notice line (#13500).
     queueNotice: queueOnNoticeLine,
     // Through the Shell's switch service, with no window (#14140).

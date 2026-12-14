@@ -6,6 +6,7 @@ export const CANOPY_WINDOW_METHOD_CHANNELS = {
   focusLastProjectWindow: "canopy-window:focus-last-project-window",
   goToRun: "canopy-window:go-to-run",
   openAssistant: "canopy-window:open-assistant",
+  takeTrashReview: "canopy-window:take-trash-review",
 } as const satisfies Record<string, keyof IpcInvokeMap>;
 
 type Methods = typeof CANOPY_WINDOW_METHOD_CHANNELS;

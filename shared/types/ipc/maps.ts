@@ -1636,6 +1636,8 @@ export interface IpcEventMap {
   "file-transfer:event": import("./fileTransfer.js").FileTransferEvent;
   "host-metrics:event": import("./hostMetrics.js").HostMetricsEvent;
   "canopy-host:event": import("./canopyHost.js").CanopyHostEvent;
+  /** The global Assistant handed runs to the Canopy window's Trash review (#18494): take it. */
+  "canopy-window:trash-review-offered": void;
   "port-forwards:event": import("./portForwards.js").PortForwardsEvent;
 
   // Worktree events

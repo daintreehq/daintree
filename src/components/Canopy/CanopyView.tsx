@@ -90,6 +90,7 @@ import { CanopyBulkEnableDialog } from "./CanopyBulkEnableDialog";
 import { CanopyBulkTrashDialog, type BulkTrashEntry } from "./CanopyBulkTrashDialog";
 import { hasReplyDraft } from "./canopyBulkTrash";
 import { useTerminalInputStore } from "@/store/terminalInputStore";
+import { useCanopyTrashReviewStore } from "@/store/canopyTrashReviewStore";
 import { CANOPY_TRASH_LIMIT } from "@shared/config/trash";
 import type { BulkTarget } from "@shared/utils/canopyBulkEnable";
 import { canopyBulkTransport, unlessHostDisconnected } from "./canopyHostSource";
@@ -902,6 +903,8 @@ function CanopyInbox({
     query: string;
     entries: readonly BulkTrashEntry[];
     more: number;
+    /** The global Assistant's picks (#18494): how many it named that aren't listed. */
+    handed?: { missing: number };
   } | null>(null);
   const bulkTrashable = searching && visible.length > 0;
   const openBulkTrash = () => {
@@ -922,6 +925,44 @@ function CanopyInbox({
   useEffect(() => {
     setBulkTrash(null);
   }, [hostId, isOpen]);
+  // The runs the global Assistant handed over (#18494), as listed here when
+  // the review opens: this machine's, in the incarnation it named, so a panel
+  // showing one other host comes back to this one first. One already open is
+  // the person's, so a newer set waits for it to close.
+  const handedRequest = useCanopyTrashReviewStore((s) => s.request);
+  useEffect(() => {
+    if (handedRequest === null || bulkTrash !== null || !isOpen) return;
+    if (hostId !== null && !everyHost) {
+      useCanopyStore.getState().setHostId(null);
+      return;
+    }
+    if (fleet === null) return;
+    const named = new Map(
+      handedRequest.runs.map((run) => [`${run.workspaceId}\u0000${run.runId}`, run.spawnedAt])
+    );
+    const drafts = useTerminalInputStore.getState().draftInputs;
+    const listedHere = baseItems.filter((item) => {
+      const place = placeOf(item, hostId, ownHostId);
+      return (
+        place.hostId === null &&
+        named.get(`${place.workspaceId}\u0000${place.runId}`) === item.row.run.spawnedAt
+      );
+    });
+    const shown = listedHere.slice(0, CANOPY_TRASH_LIMIT);
+    useCanopyTrashReviewStore.getState().settle(handedRequest.id);
+    setBulkTrash({
+      query: "",
+      more: 0,
+      handed: { missing: handedRequest.runs.length - shown.length },
+      entries: shown.map((item) => ({
+        item,
+        host: item.workspace.host || null,
+        replyDraft: hasReplyDraft(drafts, item, hostId, ownHostId),
+      })),
+    });
+  }, [handedRequest, bulkTrash, isOpen, hostId, everyHost, fleet, baseItems, ownHostId]);
+  // Each handed run as listed now, so the review sees what changes while it is open.
+  const liveById = new Map(baseItems.map((item) => [item.runId, item]));
 
   const unreadCount = inbox.inbox.filter((item) => item.unread).length;
   // The section bar speaks for what the search shows; the header keeps the whole inbox.
@@ -2517,6 +2558,15 @@ function CanopyInbox({
         readInputLines={api.readInputLines}
         readWorktrees={api.readWorktrees}
         onTrash={trashMany}
+        handed={
+          bulkTrash?.handed
+            ? {
+                missing: bulkTrash.handed.missing,
+                live: liveById,
+                ...(frame.goToRun ? { goTo: (item: CanopyItem) => handlers.onOpen(item) } : {}),
+              }
+            : undefined
+        }
         // The selected row, where Z takes the trash back; once it leaves with
         // the trash, the panel moves the keyboard on as for any row that goes.
         // Never the search: Z there is a letter.

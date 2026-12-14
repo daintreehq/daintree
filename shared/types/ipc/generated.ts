@@ -368,6 +368,10 @@ export interface GeneratedIpcInvokeMap {
     ];
     result: import("./canopy.js").CanopyAssistantOpenRefusal | null;
   };
+  "canopy-window:take-trash-review": {
+    args: [];
+    result: import("./canopy.js").CanopyTrashReviewRequest | null;
+  };
   "canopy:answer": {
     args: [runId: string, target: import("./canopy.js").CanopyTarget, label: string];
     result: void;

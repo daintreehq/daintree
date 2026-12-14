@@ -1,5 +1,4 @@
 import type { CanopyInputLineReading, CanopyRunTarget } from "../../../shared/types/ipc/canopy.js";
-import type { TerminalInputLineState } from "../../../shared/types/terminalStatus.js";
 import {
   inputSuggestionRuleFor,
   observeInputLine,
@@ -18,21 +17,25 @@ export type InputLinePtyClient = Pick<PtyClient, "getTerminalAsync" | "getSerial
 async function readInputLine(
   ptyClient: InputLinePtyClient,
   target: CanopyRunTarget
-): Promise<TerminalInputLineState> {
+): Promise<CanopyInputLineReading> {
+  const unknown: CanopyInputLineReading = { runId: target.runId, state: "unknown" };
   const record = await ptyClient.getTerminalAsync(target.runId).catch(() => null);
   if (!record || record.spawnedAt !== target.spawnedAt || record.isExited === true) {
-    return "unknown";
+    return unknown;
   }
+  // Taken before the screen, so input landing during the read moves it on the next one.
+  const typedAt = record.lastTypedInputAt;
+  const seen = typedAt !== undefined ? { ...unknown, typedAt } : unknown;
   const snapshot = await ptyClient
     .getSerializedStateAsync(target.runId, { tailRows: 0 })
     .catch(() => null);
-  if (!snapshot) return "unknown";
+  if (!snapshot) return seen;
   // The two RPCs resolve the id separately: a respawn between them would hand
   // back another terminal's screen.
   const after = await ptyClient.getTerminalAsync(target.runId).catch(() => null);
-  if (!after || after.spawnedAt !== target.spawnedAt || after.isExited === true) return "unknown";
+  if (!after || after.spawnedAt !== target.spawnedAt || after.isExited === true) return unknown;
   const rule = inputSuggestionRuleFor(after.detectedAgentId ?? after.launchAgentId);
-  return observeInputLine(snapshot.data, rule).inputLine.state;
+  return { ...seen, state: observeInputLine(snapshot.data, rule).inputLine.state };
 }
 
 /**
@@ -53,7 +56,7 @@ export async function readInputLines(
   const readings: CanopyInputLineReading[] = [];
   const worker = async () => {
     for (let target = queue.shift(); target !== undefined; target = queue.shift()) {
-      readings.push({ runId: target.runId, state: await readInputLine(ptyClient, target) });
+      readings.push(await readInputLine(ptyClient, target));
     }
   };
   await Promise.all(Array.from({ length: Math.min(READ_CONCURRENCY, queue.length) }, worker));

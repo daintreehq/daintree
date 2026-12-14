@@ -126,3 +126,91 @@ export function worktreesByRun(
 ): Map<string, WorktreeLocalWork> {
   return new Map(readings.map((reading) => [reading.runId, reading.work]));
 }
+
+/**
+ * Why a run the global Assistant handed over left the review while it was
+ * open (#18494): something seen since, never a guess. It stays out of that
+ * review, ticked or not, and its pane is left as it is.
+ */
+export type BulkTrashDrop =
+  | "gone"
+  | "respawned"
+  | "working"
+  | "asking"
+  | "moved"
+  | "typed"
+  | "recheck";
+
+export const BULK_TRASH_DROP_LABEL: Record<BulkTrashDrop, string> = {
+  gone: "Left out: it's no longer listed",
+  respawned: "Left out: its terminal restarted",
+  working: "Left out: it started working",
+  asking: "Left out: it's waiting on an approval or a question",
+  moved: "Left out: its state changed",
+  typed: "Left out: something went into its terminal",
+  recheck: "Left out: its input couldn't be checked again",
+};
+
+/**
+ * The holds that keep a handed run out of the review from the start: it was
+ * seen working, asking, or with text in its input box. A worktree's facts, a
+ * reply drafted here, or input that couldn't be read are for the person to
+ * weigh, so those rows stay theirs to tick.
+ */
+export function handedRunBlocked(hold: BulkTrashHold | undefined): boolean {
+  return hold === "working" || hold === "answer" || hold === "question" || hold === "typed";
+}
+
+/**
+ * What changed in a handed run since its review opened: a new incarnation, new
+ * work, a new approval or question, any state transition, or the run leaving
+ * the list. Any transition counts, so a run that worked and stopped again
+ * stays out.
+ */
+export function handedRunChange(
+  opened: CanopyItem,
+  live: CanopyItem | undefined
+): BulkTrashDrop | null {
+  if (live === undefined) return "gone";
+  const was = opened.row.run;
+  const now = live.row.run;
+  if (now.spawnedAt !== was.spawnedAt) return "respawned";
+  if (now.agentState === "working" || now.agentState === "directing") return "working";
+  if (
+    (now.waitingReason === "approval" && was.waitingReason !== "approval") ||
+    (now.waitingReason === "question" && was.waitingReason !== "question") ||
+    itemAnswerAttention(live) > itemAnswerAttention(opened) ||
+    itemQuestionAttention(live) > itemQuestionAttention(opened)
+  ) {
+    return "asking";
+  }
+  if (now.since !== was.since || now.agentState !== was.agentState) return "moved";
+  return null;
+}
+
+/**
+ * Whether anything went into a handed run's terminal since the review read it,
+ * checked again as the person presses Trash: text on its screen, or input its
+ * host recorded later, a paste a blank screen can't show included. A run read
+ * at the start and not answered for now couldn't be checked, so it stays out;
+ * one never read is judged by input after the review opened.
+ */
+export function handedRunTyped(
+  opened: CanopyInputLineReading | undefined,
+  now: CanopyInputLineReading | undefined,
+  openedAt: number
+): BulkTrashDrop | null {
+  if (now === undefined) return opened === undefined ? null : "recheck";
+  if (now.state === "typed") return "typed";
+  if (opened === undefined)
+    return now.typedAt !== undefined && now.typedAt > openedAt ? "typed" : null;
+  if (now.typedAt !== opened.typedAt) return now.typedAt === undefined ? "recheck" : "typed";
+  return null;
+}
+
+/** The readings as a lookup, whole, so a later one can be held against them. */
+export function inputReadingsByRun(
+  readings: readonly CanopyInputLineReading[]
+): Map<string, CanopyInputLineReading> {
+  return new Map(readings.map((reading) => [reading.runId, reading]));
+}

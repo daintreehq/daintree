@@ -667,6 +667,30 @@ export interface CanopyRunTarget extends CanopyTarget {
 export interface CanopyInputLineReading {
   runId: string;
   state: TerminalInputLineState;
+  /**
+   * When anything last went into the terminal that could have put text in its
+   * input box, as its host recorded it (#18494): a review compares two
+   * readings, so a paste its screen can't show still counts. Absent when none
+   * was recorded or the run wasn't read.
+   */
+  typedAt?: number;
+}
+
+/** One run a Trash review names: an agent terminal on this machine, in one incarnation. */
+export interface CanopyTrashReviewRun {
+  workspaceId: string;
+  runId: string;
+  spawnedAt: number;
+}
+
+/**
+ * Runs the global Assistant handed to the person's Trash review (#18494),
+ * shown with nothing ticked. A later request replaces one not yet shown.
+ */
+export interface CanopyTrashReviewRequest {
+  /** Unique for the app's run, so a request is shown once. */
+  id: number;
+  runs: CanopyTrashReviewRun[];
 }
 
 /**

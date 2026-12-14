@@ -1,4 +1,7 @@
-import { globalAssistantListsTool } from "../../../shared/config/globalAssistant.js";
+import {
+  globalAssistantListsTool,
+  sessionListsGlobalOnlyTool,
+} from "../../../shared/config/globalAssistant.js";
 import type { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import { ListToolsRequestSchema, McpError, ErrorCode } from "@modelcontextprotocol/sdk/types.js";
 import { MCP_EXTERNAL_OMITTED_ARGS } from "../../../shared/config/mcpExternalTierAllowlist.js";
@@ -130,6 +133,7 @@ export function selectListedEntries(
   return manifest.filter(
     (entry) =>
       shouldExposeTool(entry, tier, listSurface) &&
+      sessionListsGlobalOnlyTool(entry.id, globalSession) &&
       (!globalSession || globalAssistantListsTool(entry.id, listSurface.assistantCaller === true))
   );
 }

@@ -155,6 +155,8 @@ export const CHANNEL_LOCALITY = {
   "canopy-window:go-to-run": "shell",
   "canopy-window:open": "shell",
   "canopy-window:open-assistant": "shell",
+  "canopy-window:take-trash-review": "shell",
+  "canopy-window:trash-review-offered": "shell",
   // Canopy reads the agents of the machine it runs on, which for a remote
   // window is the host.
   "canopy:answer": "host",

@@ -19,6 +19,7 @@ import { useTerminalConfig } from "@/hooks/useTerminalConfig";
 import { keybindingService } from "@/services/KeybindingService";
 import { initKeybindingOverridesSync } from "@/services/keybindingOverridesSync";
 import { initTerminalConfigSync } from "@/services/terminalConfigSync";
+import { startCanopyTrashReviewListener } from "@/store/canopyTrashReviewStore";
 import { setupFleetSnapshotListeners } from "@/store/fleetSnapshotStore";
 import { useNotificationSettingsStore } from "@/store/notificationSettingsStore";
 import { usePluginHostedViewsStore } from "@/store/pluginHostedViewsStore";
@@ -62,6 +63,8 @@ export function CanopyWindowRoot() {
       setupFleetSnapshotListeners(),
       installHostProjectsLoader(),
       startCanopyWindowKeys(),
+      // The global Assistant's Trash reviews are shown here, in the inbox (#18494).
+      startCanopyTrashReviewListener(),
     ];
     // Project and scratch names label the rows; both stores follow their own pushes.
     safeFireAndForget(useProjectStore.getState().loadProjects(), {
