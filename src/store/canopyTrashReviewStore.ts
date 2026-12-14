@@ -1,9 +1,16 @@
 import { create } from "zustand";
 import type { CanopyTrashReviewRequest } from "@shared/types/ipc/canopy";
+import type { BulkTrashDrop } from "@/components/Canopy/canopyBulkTrash";
 import { safeFireAndForget } from "@/utils/safeFireAndForget";
 
-/** A hand-over as the panel holds it: when the person first saw it, once they have. */
-export type HeldCanopyTrashReview = CanopyTrashReviewRequest & { openedAt?: number };
+/**
+ * A hand-over as the panel holds it: when the person first saw it, and the
+ * runs its review left out, so a review opened again starts from both.
+ */
+export type HeldCanopyTrashReview = CanopyTrashReviewRequest & {
+  openedAt?: number;
+  held?: ReadonlyMap<string, BulkTrashDrop>;
+};
 
 interface CanopyTrashReviewState {
   /** The review the global Assistant handed over, until the person closes it (#18494). */
@@ -11,6 +18,8 @@ interface CanopyTrashReviewState {
   offer: (request: CanopyTrashReviewRequest) => void;
   /** The panel showed it: the first time only, so a review opened again keeps it. */
   noteOpened: (id: number, at: number) => void;
+  /** What its review has left out so far, only ever growing. */
+  noteHeld: (id: number, held: ReadonlyMap<string, BulkTrashDrop>) => void;
   /** The person closed its review: only that one goes, never a newer one. */
   settle: (id: number) => void;
 }
@@ -27,6 +36,12 @@ export const useCanopyTrashReviewStore = create<CanopyTrashReviewState>((set) =>
     set((state) =>
       state.request?.id === id && state.request.openedAt === undefined
         ? { request: { ...state.request, openedAt: at } }
+        : state
+    ),
+  noteHeld: (id, held) =>
+    set((state) =>
+      state.request?.id === id
+        ? { request: { ...state.request, held: new Map([...(state.request.held ?? []), ...held]) } }
         : state
     ),
   settle: (id) => set((state) => (state.request?.id === id ? { request: null } : state)),

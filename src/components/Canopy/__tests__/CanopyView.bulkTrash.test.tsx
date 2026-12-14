@@ -898,6 +898,36 @@ describe("CanopyView Trash review handed over by the global Assistant (#18494)",
     expect(disabled(row("done-1"))).toBe(false);
   });
 
+  it("keeps a run left out over a Decisions ask out when the review opens again, and not in the next hand-over", async () => {
+    await open(mixedFleet());
+    await hand([{ runId: "done-1" }, { runId: "done-2" }]);
+    await publish(
+      mixedFleet().map((candidate) =>
+        candidate.runId === "done-2" ? { ...candidate, questionAttention: 1 } : candidate
+      ),
+      NOW + 1
+    );
+    // Answered elsewhere: nothing in its terminal or its state says it was ever asked.
+    await publish(mixedFleet(), NOW + 2);
+    await act(async () => {
+      useCanopyStore.setState({ isOpen: false });
+    });
+    await act(async () => {
+      useCanopyStore.setState({ isOpen: true });
+    });
+    await frames();
+    expect(row("done-2").getAttribute("data-drop")).toBe("asking");
+    expect(disabled(row("done-2"))).toBe(true);
+    // Closed by the person: the next hand-over starts from nothing held.
+    await act(async () => {
+      fireEvent.click(dialogButton("Cancel"));
+    });
+    await frames();
+    await hand([{ runId: "done-2" }], 2);
+    expect(row("done-2").getAttribute("data-drop")).toBeNull();
+    expect(disabled(row("done-2"))).toBe(false);
+  });
+
   it("goes back to the review, sending nothing, when every ticked run took input", async () => {
     const canopy = await open(mixedFleet());
     let typed = false;

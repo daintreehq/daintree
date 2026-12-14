@@ -60,6 +60,10 @@ export interface BulkTrashHanded {
    * hosts as the host list arrives, say).
    */
   openedAt?: number;
+  /** What a review of this hand-over had already left out, should it open again. */
+  held?: ReadonlyMap<string, BulkTrashDrop>;
+  /** Told what's left out each time that grows, to keep across a reopen. */
+  onHeld?: (held: ReadonlyMap<string, BulkTrashDrop>) => void;
 }
 
 type Phase = "checking" | "review" | "running" | "done";
@@ -152,6 +156,7 @@ export function CanopyBulkTrashDialog({
     readWorktrees,
     picked: handed !== undefined,
     handedAt: handed?.openedAt,
+    handedHeld: handed?.held,
   }));
   // Each run as listed now, read after an await: what changed meanwhile counts too.
   const liveRef = useRef<ReadonlyMap<string, CanopyItem> | undefined>(undefined);
@@ -170,6 +175,7 @@ export function CanopyBulkTrashDialog({
       readWorktrees: readTrees,
       picked,
       handedAt,
+      handedHeld,
     } = readEntries();
     const openedAt = handedAt ?? Date.now();
     setPhase("checking");
@@ -177,7 +183,11 @@ export function CanopyBulkTrashDialog({
     setTicked(new Set());
     setFailures(new Map());
     setSentIds(new Set());
-    setHeldDrops(new Map());
+    // Onto what this review already holds: the fold may have recorded a drop
+    // as this opening committed, and a hand-over opened again brings its own.
+    if (handedHeld !== undefined && handedHeld.size > 0) {
+      setHeldDrops((current) => new Map([...handedHeld, ...current]));
+    }
     let timer: ReturnType<typeof setTimeout> | null = null;
     const timedOut = new Promise<null>((resolve) => {
       timer = setTimeout(() => resolve(null), BULK_TRASH_CHECK_MS);
@@ -229,6 +239,9 @@ export function CanopyBulkTrashDialog({
     return () => {
       if (timer !== null) clearTimeout(timer);
       generationRef.current += 1;
+      // Cleared as a review closes, never as one opens.
+      heldRef.current = new Map();
+      setHeldDrops(new Map());
     };
   }, [isOpen]);
 
@@ -249,11 +262,16 @@ export function CanopyBulkTrashDialog({
     if (fresh.length === 0) return;
     // Seen by a Trash-time read now, before React commits it.
     heldRef.current = new Map([...fresh, ...heldRef.current]);
-    // Onto what's held now: a review that just opened has cleared it.
     setHeldDrops((current) => new Map([...fresh, ...current]));
   });
   // As the render showing the change commits, so a read resolving next sees it.
   useLayoutEffect(() => holdDrops(), [handed?.live, phase]);
+  const reportHeld = useEffectEvent((held: ReadonlyMap<string, BulkTrashDrop>) => {
+    handed?.onHeld?.(held);
+  });
+  useEffect(() => {
+    if (heldDrops.size > 0) reportHeld(heldDrops);
+  }, [heldDrops]);
   // A handed run seen working, asking or typed into, or changed since, can't be ticked.
   const blocked = (runId: string) => {
     if (handed === undefined) return false;
