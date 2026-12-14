@@ -261,7 +261,7 @@ export function registerHostControlActions(actions: ActionRegistry): void {
 
   actions.set("host.reviewTrash", () => ({
     id: "host.reviewTrash",
-    title: "Hand runs to the person's Trash review",
+    title: "Hand agents to the person's Trash review",
     description:
       "Show the person these agents in Canopy's Trash review, none ticked. They pick what goes; you close nothing. ok means Canopy took it, never what was trashed.",
     category: "help",

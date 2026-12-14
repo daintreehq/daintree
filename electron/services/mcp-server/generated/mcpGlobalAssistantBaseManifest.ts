@@ -1398,7 +1398,7 @@ export const MCP_GLOBAL_ASSISTANT_BASE_MANIFEST: readonly ActionManifestEntry[] 
       additionalProperties: false,
     },
     requiresArgs: true,
-    title: "Hand runs to the person's Trash review",
+    title: "Hand agents to the person's Trash review",
   },
   {
     band: "reversible",

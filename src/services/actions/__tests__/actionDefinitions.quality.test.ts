@@ -648,7 +648,12 @@ describe("LLM-facing tool descriptions (#11542)", () => {
   // so an Assistant keeps what the person asked it to remember for its later
   // sessions. It has to say it grants no permission and that the reply names
   // what was kept. Trimmed once; in-app only, off the external surface.
-  const MAX_COHORT_TOTAL_BYTES = 28_500;
+  // 28_500 → 28_700 for #18494, measured at 28_639 B: `host.reviewTrash`, so
+  // the global Assistant can hand agents whose close it was refused to the
+  // person's Trash review in Canopy. It has to say nothing starts ticked, that
+  // the person picks, and that ok never says what was trashed. Trimmed once;
+  // in-app only, off the external surface.
+  const MAX_COHORT_TOTAL_BYTES = 28_700;
 
   const ARG_SECTION = /\b(?:args?|arguments?|parameters?)\s*(?:\([^)]*\))?\s*:|\btakes no args\b/i;
 

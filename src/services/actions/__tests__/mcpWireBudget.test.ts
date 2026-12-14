@@ -1205,7 +1205,12 @@ describe("MCP wire budget — aggregate ratchets (§9)", () => {
   // 213_700 → 214_000 for #18466: `agent.listAvailable` recheck fields, +288 B
   // measured on its own base (213_433 → 213_721); added to this ceiling's
   // expected ~213_590 that is ~213_880.
-  const MAX_COHORT_PAYLOAD_BYTES = 214_000;
+  // 214_000 → 215_100 for #18494, measured at 215_029: `host.reviewTrash`, a
+  // global-only tool with closed args (each run's project, terminal and
+  // incarnation, bounded) and the shared outcome result, so the global
+  // Assistant can hand agents to the person's Trash review. In-app only; its
+  // description and field descriptions were trimmed first.
+  const MAX_COHORT_PAYLOAD_BYTES = 215_100;
 
   const wireBytes = (t: WireTool) => t.descriptionBytes + t.paramsBytes + t.outputBytes;
 
