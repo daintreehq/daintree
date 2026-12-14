@@ -316,6 +316,9 @@ export interface GeneratedElectronAPI {
     openAssistant(
       ...args: IpcInvokeMap["canopy-window:open-assistant"]["args"]
     ): Promise<IpcInvokeMap["canopy-window:open-assistant"]["result"]>;
+    takeTrashReview(
+      ...args: IpcInvokeMap["canopy-window:take-trash-review"]["args"]
+    ): Promise<IpcInvokeMap["canopy-window:take-trash-review"]["result"]>;
   };
   claude: {
     findReplySpan(

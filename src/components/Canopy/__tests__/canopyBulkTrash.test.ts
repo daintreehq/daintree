@@ -4,9 +4,18 @@ import type { AgentState } from "@shared/types/agent";
 import { isolatedComposerScope, makeDraftKey } from "@/lib/draftKey";
 import { ALL_HOSTS_ID } from "@/store/canopyStore";
 import { allHostsKey } from "../canopyAllHosts";
-import { bulkTrashHold, bulkTrashWorktree, hasReplyDraft } from "../canopyBulkTrash";
+import {
+  bulkTrashHold,
+  bulkTrashWorktree,
+  handedRunBlocked,
+  handedRunChange,
+  handedRunTyped,
+  rekeyHeld,
+  hasReplyDraft,
+} from "../canopyBulkTrash";
 import { hostRefusal, refusedOutcomes } from "../canopyHostSource";
 import type { CanopyItem } from "../canopyModel";
+import type { CanopyInputMark } from "@shared/types/ipc/canopy";
 
 function item(
   runId: string,
@@ -166,6 +175,96 @@ describe("hostRefusal", () => {
     ).toEqual([
       { runId: "a", error: "offline" },
       { runId: "b", error: "offline" },
+    ]);
+  });
+});
+
+describe("a handed run's review (#18494)", () => {
+  const stopped = (overrides: Record<string, unknown> = {}) =>
+    // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- a run's row alone stands in for the item
+    ({
+      runId: "r",
+      workspaceId: "p1",
+      row: { run: { agentState: "waiting", spawnedAt: 10, since: 100, ...overrides } },
+    }) as unknown as CanopyItem;
+
+  it("leaves a run out on new work, an ask, a restart, any transition, or leaving the list", () => {
+    const opened = stopped();
+    expect(handedRunChange(opened, stopped())).toBeNull();
+    expect(handedRunChange(opened, undefined)).toBe("gone");
+    expect(handedRunChange(opened, stopped({ spawnedAt: 11 }))).toBe("respawned");
+    expect(handedRunChange(opened, stopped({ agentState: "working", since: 200 }))).toBe("working");
+    expect(handedRunChange(opened, stopped({ agentState: "directing" }))).toBe("working");
+    expect(handedRunChange(opened, stopped({ waitingReason: "approval" }))).toBe("asking");
+    expect(handedRunChange(opened, stopped({ waitingReason: "question" }))).toBe("asking");
+    expect(handedRunChange(opened, stopped({ questionAttention: 1 }))).toBe("asking");
+    expect(handedRunChange(opened, stopped({ answerAttention: 1 }))).toBe("asking");
+    expect(handedRunChange(opened, stopped({ since: 300 }))).toBe("moved");
+    expect(handedRunChange(opened, stopped({ agentState: "completed" }))).toBe("moved");
+    // An approval it was already waiting on when handed over is no change.
+    const approving = stopped({ waitingReason: "approval" });
+    expect(handedRunChange(approving, stopped({ waitingReason: "approval" }))).toBeNull();
+  });
+
+  it("keeps out a run typed into since the review opened, by its screen or its host's record", () => {
+    const openedAt = 55;
+    const read = (mark: CanopyInputMark, state = "unknown" as const) => ({
+      runId: "r",
+      state,
+      mark,
+    });
+    // Input before the review opened is the run as handed over.
+    expect(handedRunTyped(read({ typedAt: 50, promptAt: 40 }), openedAt)).toBeNull();
+    expect(handedRunTyped(read({}), openedAt)).toBeNull();
+    // A paste or keys its screen can't show, and a prompt sent to it, after it opened.
+    expect(handedRunTyped(read({ typedAt: 60 }), openedAt)).toBe("typed");
+    expect(handedRunTyped(read({ typedAt: 50, promptAt: 56 }), openedAt)).toBe("typed");
+    // At the very instant it opened is still before anything the person did in it.
+    expect(handedRunTyped(read({ typedAt: openedAt, promptAt: openedAt }), openedAt)).toBeNull();
+    // A transition since it opened, its input untouched: it worked and settled again.
+    expect(handedRunTyped(read({ typedAt: 50, stateAt: 56 }), openedAt)).toBe("moved");
+    expect(handedRunTyped(read({ stateAt: openedAt }), openedAt)).toBeNull();
+    expect(handedRunTyped({ runId: "r", state: "typed", mark: {} }, openedAt)).toBe("typed");
+    // Not read now, or read with no record behind it: it couldn't be checked, so it stays.
+    expect(handedRunTyped(undefined, openedAt)).toBe("recheck");
+    expect(handedRunTyped({ runId: "r", state: "unknown" }, openedAt)).toBe("recheck");
+  });
+
+  it("keeps a run seen working, asking or typed into out of reach, but not one only unread", () => {
+    const waiting = stopped();
+    for (const hold of ["working", "answer", "question", "typed"] as const) {
+      expect(handedRunBlocked(hold, waiting)).toBe(true);
+    }
+    expect(handedRunBlocked(undefined, waiting)).toBe(false);
+    expect(handedRunBlocked("unreadable", waiting)).toBe(false);
+    expect(handedRunBlocked("uncommitted", waiting)).toBe(false);
+    expect(handedRunBlocked("reply", waiting)).toBe(false);
+    // At its own approval or question when handed over, with nothing in Decisions.
+    expect(handedRunBlocked(undefined, stopped({ waitingReason: "approval" }))).toBe(true);
+    expect(handedRunBlocked(undefined, stopped({ waitingReason: "question" }))).toBe(true);
+    expect(handedRunBlocked(undefined, stopped({ waitingReason: "prompt" }))).toBe(false);
+  });
+});
+
+describe("rekeyHeld (#18494)", () => {
+  it("carries a review's drops between a run's row here and where it is, All hosts' keys included", () => {
+    const local = item("r1");
+    const listedAll = item("local\u0000r2");
+    const where = (candidate: CanopyItem) => `p1\u0000${candidate.runId.split("\u0000").pop()}`;
+    const byPlace = rekeyHeld(
+      [local, listedAll],
+      new Map([
+        ["r1", "asking" as const],
+        ["stray", "typed" as const],
+      ]),
+      (candidate) => candidate.runId,
+      where
+    );
+    expect([...byPlace]).toEqual([["p1\u0000r1", "asking"]]);
+    // The same runs listed again under All hosts find what they left out.
+    const reopened = [item("local\u0000r1"), listedAll];
+    expect([...rekeyHeld(reopened, byPlace, where, (candidate) => candidate.runId)]).toEqual([
+      ["local\u0000r1", "asking"],
     ]);
   });
 });

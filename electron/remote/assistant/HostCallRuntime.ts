@@ -44,6 +44,8 @@ import {
   type HostSettingsResult,
   type HostSshHostKeysArgs,
   type HostSshHostKeysResult,
+  type HostReviewTrashArgs,
+  type HostReviewTrashResult,
   type HostStartAgentSignInArgs,
   type HostStartAgentSignInResult,
   type HostStatusArgs,
@@ -376,6 +378,12 @@ export interface HostCallRuntimeDeps {
     agentId: string;
     signal?: AbortSignal;
   }): Promise<SignInOfferAnswer>;
+  /**
+   * Hands runs on this machine to the person's Trash review in the Canopy
+   * window, nothing ticked (#18494), answered once that window has it to show.
+   * Absent, `host.reviewTrash` is unsupported.
+   */
+  offerTrashReview?(runs: HostReviewTrashArgs["runs"]): Promise<"ok" | "canopy_off" | "no_window">;
   /**
    * The Shell's reader of a connected host's SSH host keys (#18258), the one
    * Settings → Hosts reads through; null or absent, `host.sshHostKeys` is unsupported.
@@ -830,6 +838,24 @@ function notCoordinatingSignInDetail(slot: number): string {
     : "This global assistant session";
   return `${name} isn't coordinating, so it starts nothing on hosts and no sign-in was started. The person can hand coordination to it from the Assistant panel.`;
 }
+function notCoordinatingReviewDetail(slot: number): string {
+  const name = isGlobalAssistantSlot(slot)
+    ? `Global assistant session ${globalAssistantSessionNumber(slot)}`
+    : "This global assistant session";
+  return `${name} isn't coordinating, so nothing was handed to the person. The person can hand coordination to it from the Assistant panel.`;
+}
+const REVIEW_TRASH_GLOBAL_ONLY_DETAIL =
+  "Only the global Assistant hands runs to the person's Trash review. Close what you launched with terminal.closeOwned.";
+const REVIEW_TRASH_LOCAL_ONLY_DETAIL =
+  "Only this machine's runs (hostId \"local\") go to a Trash review for now. Ask the person to trash a host's runs from Canopy themselves.";
+const REVIEW_TRASH_UNSUPPORTED_DETAIL =
+  "This Daintree can't show a Trash review. Ask the person to trash the runs from Canopy themselves.";
+const REVIEW_TRASH_CANOPY_OFF_DETAIL =
+  "Canopy isn't on on this computer, so there's nowhere to show the review. Ask the person to turn it on in Settings > Canopy, or to trash the runs themselves.";
+const REVIEW_TRASH_NO_WINDOW_DETAIL =
+  "Canopy's window didn't open, so nothing was shown. Try again, or ask the person to open Canopy.";
+const REVIEW_TRASH_OK_DETAIL =
+  "Canopy shows the person the runs it lists, none ticked; any it doesn't list are left out there. They choose what goes to the Trash, and you aren't told what they chose: read terminal.list or host.status later.";
 const CALL_AMBIGUOUS_DETAIL =
   "No answer came back, so the call may have reached the host and run. Resend it under this callId, which never runs it twice.";
 const CALL_NOT_SENT_DETAIL =
@@ -2843,6 +2869,38 @@ export class HostCallRuntime implements HostControlRuntimeHandle {
         args,
         withdrawn
       );
+    });
+  }
+
+  /**
+   * Hands the runs the global Assistant names to the person's Trash review in
+   * Canopy (#18494). Its answer is the same whichever runs it names, listed
+   * there or not, so it tells nothing a refused close didn't (#12980).
+   */
+  reviewTrash(
+    helpSessionId: string,
+    args: HostReviewTrashArgs
+  ): Promise<HostControlOutcome<HostReviewTrashResult>> {
+    return this.settle(helpSessionId, async (caller) => {
+      if (!isGlobalAssistantId(caller.projectId)) {
+        return this.outcomeWith("policy_rejected", REVIEW_TRASH_GLOBAL_ONLY_DETAIL);
+      }
+      if (caller.standby === true) {
+        return this.outcomeWith("policy_rejected", notCoordinatingReviewDetail(caller.slot));
+      }
+      if (args.hostId !== LOCAL_HOST_ID) {
+        return this.outcomeWith("unsupported", REVIEW_TRASH_LOCAL_ONLY_DETAIL);
+      }
+      const offer = this.deps.offerTrashReview;
+      if (!offer) return this.outcomeWith("unsupported", REVIEW_TRASH_UNSUPPORTED_DETAIL);
+      const answer = await offer(args.runs);
+      if (answer === "canopy_off") {
+        return this.outcomeWith("unsupported", REVIEW_TRASH_CANOPY_OFF_DETAIL);
+      }
+      if (answer === "no_window") {
+        return this.outcomeWith("unsupported", REVIEW_TRASH_NO_WINDOW_DETAIL);
+      }
+      return { outcome: "ok", detail: REVIEW_TRASH_OK_DETAIL, retryAfterMs: null };
     });
   }
 

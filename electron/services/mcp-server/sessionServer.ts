@@ -1,6 +1,7 @@
 import {
   GLOBAL_ASSISTANT_TOOL_IDS,
   globalAssistantListsTool,
+  sessionListsGlobalOnlyTool,
 } from "../../../shared/config/globalAssistant.js";
 import { randomBytes, randomUUID } from "node:crypto";
 import { app } from "electron";
@@ -1470,6 +1471,7 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
             confirmationPolicy,
             searchLimit,
             listPaging,
+            globalSession: isGlobalSession(),
           }
         )
       : null;
@@ -3904,7 +3906,7 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
               ? resolved.filter((entry) =>
                   globalAssistantListsTool(entry.id, assistantCaller !== null)
                 )
-              : resolved;
+              : resolved.filter((entry) => sessionListsGlobalOnlyTool(entry.id, false));
             toolNames?.assign(
               selectListedEntries(resolved, tier, session, deps).map((entry) => entry.id)
             );

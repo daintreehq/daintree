@@ -3078,7 +3078,11 @@ function buildElectronApi(): ElectronAPI {
       onEvent: (callback: (event: IpcEventMap["canopy-host:event"]) => void) =>
         _typedOn("canopy-host:event", callback),
     },
-    canopyWindow: buildCanopyWindowPreloadBindings(_unwrappingInvoke),
+    canopyWindow: {
+      ...buildCanopyWindowPreloadBindings(_unwrappingInvoke),
+      onTrashReviewOffered: (callback: () => void) =>
+        _typedOn(CHANNELS.CANOPY_WINDOW_TRASH_REVIEW_OFFERED, () => callback()),
+    },
     portForwards: {
       ...buildPortForwardsPreloadBindings(_unwrappingInvoke),
       onEvent: (callback: (event: IpcEventMap["port-forwards:event"]) => void) =>

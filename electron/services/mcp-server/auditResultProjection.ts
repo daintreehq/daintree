@@ -438,6 +438,15 @@ const AUDIT_RESULT_PROJECTIONS: ReadonlyMap<string, (result: unknown) => unknown
     },
   ],
   [
+    "host.reviewTrash",
+    // Whether Canopy took it; the answer carries nothing else (#18494).
+    (result) => {
+      const record = asRecord(result);
+      if (record === null) return { status: "unrecognized" };
+      return { outcome: fromSet(record.outcome, HOST_OUTCOMES) };
+    },
+  ],
+  [
     "host.startAgentSignIn",
     // What became of it, never anything its terminal showed (#18197).
     (result) => {
@@ -553,6 +562,17 @@ const AUDIT_ARGS_PROJECTIONS: ReadonlyMap<string, (args: unknown) => unknown> = 
   ],
   ["host.bringBack", (args) => ({ hostId: auditHostId(asRecord(args)?.hostId) })],
   ["host.sshHostKeys", (args) => ({ hostId: auditHostId(asRecord(args)?.hostId) })],
+  [
+    "host.reviewTrash",
+    // How many runs it named, never which (#18494).
+    (args) => {
+      const record = asRecord(args);
+      return {
+        hostId: auditHostId(record?.hostId),
+        runs: Array.isArray(record?.runs) ? record.runs.length : null,
+      };
+    },
+  ],
   [
     "host.startAgentSignIn",
     // The host when it is id-shaped, and the agent only by an id the registry

@@ -2,6 +2,7 @@ import {
   HOST_BRING_BACK_TOOL,
   HOST_CALL_TOOL,
   HOST_LIST_TOOL,
+  HOST_REVIEW_TRASH_TOOL,
   HOST_SETTINGS_TOOL,
   HOST_SSH_HOST_KEYS_TOOL,
   HOST_START_AGENT_SIGN_IN_TOOL,
@@ -54,7 +55,9 @@ export function isGlobalAssistantId(projectId: string): boolean {
  * host, never a project, and opens an agent CLI's own sign-in there in the
  * window showing it, for the person to finish (#18197). `host.sshHostKeys`
  * reads one connected host's SSH host public keys over the link, with the
- * trust that link rests on (#18258). `mcp.surface` reports its own
+ * trust that link rests on (#18258). `host.reviewTrash` hands runs it names to
+ * the person's own Trash review in Canopy, nothing ticked (#18494): the
+ * person closes them, never it. `mcp.surface` reports its own
  * session, `role` included, so it can tell when the `daintree` server it
  * reached took it for something other than the global assistant (#16765).
  * `assistant.list` and `terminal.sendCommand` are the one channel between
@@ -74,6 +77,7 @@ export const GLOBAL_ASSISTANT_TOOL_IDS: ReadonlySet<string> = new Set([
   HOST_STATUS_TOOL,
   HOST_START_AGENT_SIGN_IN_TOOL,
   HOST_SSH_HOST_KEYS_TOOL,
+  HOST_REVIEW_TRASH_TOOL,
   "mcp.surface",
   "assistant.list",
   // Kept for every project, from the global Assistant's own session (#18415).
@@ -88,6 +92,18 @@ export const GLOBAL_ASSISTANT_TOOL_IDS: ReadonlySet<string> = new Set([
  */
 export function globalAssistantListsTool(id: string, assistantCaller: boolean): boolean {
   return GLOBAL_ASSISTANT_TOOL_IDS.has(id) && (id !== GLOBAL_PEER_SEND_TOOL || assistantCaller);
+}
+
+/**
+ * Host tools only the global Assistant is offered (#18494): a project's
+ * assistant closes what it launched itself, and hands nothing to the person's
+ * Trash review in Canopy, which spans every project.
+ */
+export const GLOBAL_ONLY_HOST_TOOLS: ReadonlySet<string> = new Set([HOST_REVIEW_TRASH_TOOL]);
+
+/** Whether a session is shown `id`: a global-only host tool to a global session alone. */
+export function sessionListsGlobalOnlyTool(id: string, globalSession: boolean): boolean {
+  return globalSession || !GLOBAL_ONLY_HOST_TOOLS.has(id);
 }
 
 /**

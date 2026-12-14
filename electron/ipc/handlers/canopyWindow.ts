@@ -7,7 +7,14 @@ import type { CanopyAssistantOpenRefusal } from "../../../shared/types/ipc/canop
 import { isLocalHostId } from "../../../shared/types/remoteHosts.js";
 import { readCanopyMode } from "../../services/canopy/canopyMode.js";
 import { AppError } from "../../utils/errorTypes.js";
+import type {
+  CanopyTrashReviewRequest,
+  CanopyTrashReviewRun,
+} from "../../../shared/types/ipc/canopy.js";
+import { CHANNELS } from "../channels.js";
+import { holdCanopyTrashReview, takeCanopyTrashReview } from "../../window/canopyTrashReview.js";
 import {
+  canopyWindowWebContents,
   focusCanopyWindow,
   focusLastProjectWindow,
   hasCanopyWindowOpenedThisSession,
@@ -74,6 +81,36 @@ export function restoreCanopyWindow({ afterKeepAgentsRunning = false } = {}): bo
   return true;
 }
 
+/**
+ * Show the person the runs the global Assistant handed over, in the Canopy
+ * window's Trash review (#18494): the window opens or comes forward, and takes
+ * the review when it loads or, already loaded, when told. Only while Canopy is
+ * on, as the window itself; held for no later window otherwise.
+ */
+export function offerCanopyTrashReview(
+  runs: readonly CanopyTrashReviewRun[]
+): "ok" | "canopy_off" | "no_window" {
+  if (readCanopyMode() !== "on") return "canopy_off";
+  try {
+    openCanopyWindow(closeWhenCanopyIsOff);
+  } catch (error) {
+    console.warn("[CanopyWindow] Opening the window for a Trash review failed:", error);
+    return "no_window";
+  }
+  holdCanopyTrashReview(runs);
+  const webContents = canopyWindowWebContents();
+  if (webContents === null) return "no_window";
+  // A window still loading takes it on its first read instead.
+  if (!webContents.isLoading()) {
+    try {
+      webContents.send(CHANNELS.CANOPY_WINDOW_TRASH_REVIEW_OFFERED);
+    } catch {
+      // Torn down mid-send: a window opened later takes it on load, while it holds.
+    }
+  }
+  return "ok";
+}
+
 export const canopyWindowNamespace = defineIpcNamespace({
   name: "canopyWindow",
   ops: {
@@ -112,6 +149,19 @@ export const canopyWindowNamespace = defineIpcNamespace({
       ): Promise<void> => {
         refuseUnlessCanopyWindow(ctx, "Only the Canopy window goes to a run this way");
         await goToCanopyRun({ workspaceId, runId });
+      },
+      { withContext: true }
+    ),
+    /**
+     * The Trash review the global Assistant handed over (#18494), once: the
+     * Canopy window asks on load and when told one is waiting. Only that
+     * window takes it.
+     */
+    takeTrashReview: op(
+      CANOPY_WINDOW_METHOD_CHANNELS.takeTrashReview,
+      async (ctx: IpcContext): Promise<CanopyTrashReviewRequest | null> => {
+        refuseUnlessCanopyWindow(ctx, "Only the Canopy window takes a Trash review");
+        return takeCanopyTrashReview();
       },
       { withContext: true }
     ),

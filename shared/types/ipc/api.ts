@@ -296,6 +296,10 @@ export interface ElectronAPI extends GeneratedElectronAPI {
   canopyHost: GeneratedElectronAPI["canopyHost"] & {
     onEvent(callback: (event: import("./canopyHost.js").CanopyHostEvent) => void): () => void;
   };
+  canopyWindow: GeneratedElectronAPI["canopyWindow"] & {
+    /** A Trash review the global Assistant handed over is waiting (#18494): take it. */
+    onTrashReviewOffered(callback: () => void): () => void;
+  };
   portForwards: GeneratedElectronAPI["portForwards"] & {
     onEvent(callback: (event: import("./portForwards.js").PortForwardsEvent) => void): () => void;
   };

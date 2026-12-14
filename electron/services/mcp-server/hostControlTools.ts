@@ -9,6 +9,7 @@ import {
   HOST_CALL_TOOL,
   HOST_ENSURE_PROJECT_TOOL,
   HOST_LIST_TOOL,
+  HOST_REVIEW_TRASH_TOOL,
   HOST_SETTINGS_TOOL,
   HOST_SSH_HOST_KEYS_TOOL,
   HOST_START_AGENT_SIGN_IN_TOOL,
@@ -18,6 +19,7 @@ import {
   HostCallArgsSchema,
   HostEnsureProjectArgsSchema,
   HostListArgsSchema,
+  HostReviewTrashArgsSchema,
   HostSettingsArgsSchema,
   HostSshHostKeysArgsSchema,
   HostStartAgentSignInArgsSchema,
@@ -34,6 +36,8 @@ import {
   type HostEnsureProjectResult,
   type HostListArgs,
   type HostListResult,
+  type HostReviewTrashArgs,
+  type HostReviewTrashResult,
   type HostSettingsArgs,
   type HostSettingsResult,
   type HostSshHostKeysArgs,
@@ -101,6 +105,14 @@ export interface HostControlRuntimeHandle {
     args: HostStartAgentSignInArgs,
     signal?: AbortSignal
   ): Promise<HostControlOutcome<HostStartAgentSignInResult>>;
+  /**
+   * Hands this machine's runs the global Assistant names to the person's Trash
+   * review in Canopy, nothing ticked (#18494), answered once Canopy took it.
+   */
+  reviewTrash(
+    helpSessionId: string,
+    args: HostReviewTrashArgs
+  ): Promise<HostControlOutcome<HostReviewTrashResult>>;
   /** A connected host's SSH host public keys, read there over the link (#18258); never dials. */
   sshHostKeys(
     helpSessionId: string,
@@ -403,6 +415,12 @@ async function dispatch(
       return parsed.success
         ? runtime.startAgentSignIn(helpSessionId, parsed.data, context?.signal)
         : invalidArgs();
+    }
+    case HOST_REVIEW_TRASH_TOOL: {
+      const parsed = HostReviewTrashArgsSchema.safeParse(raw);
+      return parsed.success
+        ? runtime.reviewTrash(helpSessionId, parsed.data)
+        : parseRefusal(HostReviewTrashArgsSchema, raw, parsed.error);
     }
     case HOST_SSH_HOST_KEYS_TOOL: {
       const parsed = HostSshHostKeysArgsSchema.safeParse(raw);

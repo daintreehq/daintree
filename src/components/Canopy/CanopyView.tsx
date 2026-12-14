@@ -88,8 +88,10 @@ import { CANOPY_ROLE_FILTERS, type CanopyRoleFilter } from "./canopyAssistants";
 import { isFullAgentDirectory } from "@shared/types/agentDirectory";
 import { CanopyBulkEnableDialog } from "./CanopyBulkEnableDialog";
 import { CanopyBulkTrashDialog, type BulkTrashEntry } from "./CanopyBulkTrashDialog";
-import { hasReplyDraft } from "./canopyBulkTrash";
+import { hasReplyDraft, rekeyHeld, type BulkTrashDrop } from "./canopyBulkTrash";
 import { useTerminalInputStore } from "@/store/terminalInputStore";
+import { useCanopyTrashReviewStore } from "@/store/canopyTrashReviewStore";
+import { useFleetSnapshotStore } from "@/store/fleetSnapshotStore";
 import { CANOPY_TRASH_LIMIT } from "@shared/config/trash";
 import type { BulkTarget } from "@shared/utils/canopyBulkEnable";
 import { canopyBulkTransport, unlessHostDisconnected } from "./canopyHostSource";
@@ -902,6 +904,8 @@ function CanopyInbox({
     query: string;
     entries: readonly BulkTrashEntry[];
     more: number;
+    /** The global Assistant's picks (#18494): how many it named that aren't listed. */
+    handed?: { id: number; missing: number; openedAt: number };
   } | null>(null);
   const bulkTrashable = searching && visible.length > 0;
   const openBulkTrash = () => {
@@ -919,9 +923,70 @@ function CanopyInbox({
     });
   };
   // A review is of runs on the host it was opened on, while the panel is open.
+  // A handed one reset here (the panel moving to All hosts as the host list
+  // arrives, say) opens again below: its request goes only as it closes.
   useEffect(() => {
     setBulkTrash(null);
   }, [hostId, isOpen]);
+  // The runs the global Assistant handed over (#18494), as listed here when
+  // the review opens: this machine's, in the incarnation it named, so a panel
+  // showing one other host comes back to this one first. One already open is
+  // the person's, so a newer set waits for it to close; the request stays
+  // until its review closes.
+  const handedRequest = useCanopyTrashReviewStore((s) => s.request);
+  const handedHeld = handedRequest?.held;
+  const ownFleet = useFleetSnapshotStore((s) => s.snapshot);
+  useEffect(() => {
+    if (handedRequest === null || bulkTrash !== null || !isOpen) return;
+    if (hostId !== null && !everyHost) {
+      useCanopyStore.getState().setHostId(null);
+      return;
+    }
+    // This machine's list, whole: All hosts can list others' before it.
+    if (fleet === null || ownFleet === null || ownFleet.degraded) return;
+    const named = new Set(
+      handedRequest.runs.map((run) => `${run.workspaceId}\u0000${run.runId}\u0000${run.spawnedAt}`)
+    );
+    const drafts = useTerminalInputStore.getState().draftInputs;
+    const listedHere = baseItems.filter((item) => {
+      const place = placeOf(item, hostId, ownHostId);
+      return (
+        place.hostId === null &&
+        named.has(`${place.workspaceId}\u0000${place.runId}\u0000${item.row.run.spawnedAt}`)
+      );
+    });
+    const shown = listedHere.slice(0, CANOPY_TRASH_LIMIT);
+    const openedAt = handedRequest.openedAt ?? Date.now();
+    useCanopyTrashReviewStore.getState().noteOpened(handedRequest.id, openedAt);
+    setBulkTrash({
+      query: "",
+      more: 0,
+      handed: {
+        id: handedRequest.id,
+        missing: handedRequest.runs.length - shown.length,
+        openedAt,
+      },
+      entries: shown.map((item) => ({
+        item,
+        host: item.workspace.host || null,
+        replyDraft: hasReplyDraft(drafts, item, hostId, ownHostId),
+      })),
+    });
+  }, [handedRequest, bulkTrash, isOpen, hostId, everyHost, fleet, ownFleet, baseItems, ownHostId]);
+  // Each handed run as listed now, so the review sees what changes while it is open.
+  const liveById = new Map(baseItems.map((item) => [item.runId, item]));
+  const handedReview = bulkTrash?.handed;
+  // What a hand-over's review left out, kept by where each run is, not by its
+  // row here: All hosts names the same run with its host in front.
+  const placeKey = (item: CanopyItem) => {
+    const place = placeOf(item, hostId, ownHostId);
+    return `${place.workspaceId}\u0000${place.runId}`;
+  };
+  const handedItems = (bulkTrash?.entries ?? []).map(({ item }) => item);
+  const heldByPlace = (held: ReadonlyMap<string, BulkTrashDrop>) =>
+    rekeyHeld(handedItems, held, (item) => item.runId, placeKey);
+  const heldByRow = (held: ReadonlyMap<string, BulkTrashDrop>) =>
+    rekeyHeld(handedItems, held, placeKey, (item) => item.runId);
 
   const unreadCount = inbox.inbox.filter((item) => item.unread).length;
   // The section bar speaks for what the search shows; the header keeps the whole inbox.
@@ -2510,13 +2575,31 @@ function CanopyInbox({
       )}
       <CanopyBulkTrashDialog
         isOpen={bulkTrash !== null}
-        onClose={() => setBulkTrash(null)}
+        onClose={() => {
+          if (bulkTrash?.handed) useCanopyTrashReviewStore.getState().settle(bulkTrash.handed.id);
+          setBulkTrash(null);
+        }}
         query={bulkTrash?.query ?? ""}
         entries={bulkTrash?.entries ?? NO_BULK_TRASH}
         more={bulkTrash?.more ?? 0}
         readInputLines={api.readInputLines}
         readWorktrees={api.readWorktrees}
         onTrash={trashMany}
+        handed={
+          handedReview
+            ? {
+                missing: handedReview.missing,
+                openedAt: handedReview.openedAt,
+                ...(handedRequest?.id === handedReview.id && handedHeld !== undefined
+                  ? { held: heldByRow(handedHeld) }
+                  : {}),
+                onHeld: (held: ReadonlyMap<string, BulkTrashDrop>) =>
+                  useCanopyTrashReviewStore.getState().noteHeld(handedReview.id, heldByPlace(held)),
+                live: liveById,
+                ...(frame.goToRun ? { goTo: (item: CanopyItem) => handlers.onOpen(item) } : {}),
+              }
+            : undefined
+        }
         // The selected row, where Z takes the trash back; once it leaves with
         // the trash, the panel moves the keyboard on as for any row that goes.
         // Never the search: Z there is a letter.

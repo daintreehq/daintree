@@ -126,3 +126,122 @@ export function worktreesByRun(
 ): Map<string, WorktreeLocalWork> {
   return new Map(readings.map((reading) => [reading.runId, reading.work]));
 }
+
+/**
+ * Why a run the global Assistant handed over left the review while it was
+ * open (#18494): something seen since, never a guess. It stays out of that
+ * review, ticked or not, and its pane is left as it is.
+ */
+export type BulkTrashDrop =
+  | "gone"
+  | "respawned"
+  | "working"
+  | "asking"
+  | "moved"
+  | "typed"
+  | "recheck";
+
+export const BULK_TRASH_DROP_LABEL: Record<BulkTrashDrop, string> = {
+  gone: "Left out: it's no longer listed",
+  respawned: "Left out: its terminal restarted",
+  working: "Left out: it started working",
+  asking: "Left out: it's waiting on an approval or a question",
+  moved: "Left out: its state changed",
+  typed: "Left out: something went into its terminal",
+  recheck: "Left out: its input couldn't be checked again",
+};
+
+/**
+ * The holds that keep a handed run out of the review from the start: it was
+ * seen working, at an approval or question, or with text in its input box. A
+ * worktree's facts, a reply drafted here, or input that couldn't be read are
+ * for the person to weigh, so those rows stay theirs to tick.
+ */
+export function handedRunBlocked(hold: BulkTrashHold | undefined, item: CanopyItem): boolean {
+  const waiting = item.row.run.waitingReason;
+  return (
+    hold === "working" ||
+    hold === "answer" ||
+    hold === "question" ||
+    hold === "typed" ||
+    waiting === "approval" ||
+    waiting === "question"
+  );
+}
+
+/**
+ * What changed in a handed run since its review opened: a new incarnation, new
+ * work, a new approval or question, any state transition, or the run leaving
+ * the list. Any transition counts, so a run that worked and stopped again
+ * stays out.
+ */
+export function handedRunChange(
+  opened: CanopyItem,
+  live: CanopyItem | undefined
+): BulkTrashDrop | null {
+  if (live === undefined) return "gone";
+  const was = opened.row.run;
+  const now = live.row.run;
+  if (now.spawnedAt !== was.spawnedAt) return "respawned";
+  if (now.agentState === "working" || now.agentState === "directing") return "working";
+  if (
+    (now.waitingReason === "approval" && was.waitingReason !== "approval") ||
+    (now.waitingReason === "question" && was.waitingReason !== "question") ||
+    itemAnswerAttention(live) > itemAnswerAttention(opened) ||
+    itemQuestionAttention(live) > itemQuestionAttention(opened)
+  ) {
+    return "asking";
+  }
+  if (now.since !== was.since || now.agentState !== was.agentState) return "moved";
+  return null;
+}
+
+/**
+ * Whether anything went into a handed run's terminal, or its state moved, since
+ * its review opened, read again as the person presses Trash: text on its
+ * screen, or input, a prompt or a transition its host recorded since, a paste a
+ * blank screen can't show included.
+ * A run that couldn't be read now stays out. Main holds the run to this same
+ * reading as it trashes, so nothing landing after it slips through either.
+ */
+export function handedRunTyped(
+  now: CanopyInputLineReading | undefined,
+  openedAt: number
+): BulkTrashDrop | null {
+  if (now?.mark === undefined) return "recheck";
+  if (now.state === "typed") return "typed";
+  const { typedAt, promptAt, stateAt } = now.mark;
+  if (
+    (typedAt !== undefined && typedAt > openedAt) ||
+    (promptAt !== undefined && promptAt > openedAt)
+  ) {
+    return "typed";
+  }
+  return stateAt !== undefined && stateAt > openedAt ? "moved" : null;
+}
+
+/** The readings as a lookup, whole, so a later one can be held against them. */
+export function inputReadingsByRun(
+  readings: readonly CanopyInputLineReading[]
+): Map<string, CanopyInputLineReading> {
+  return new Map(readings.map((reading) => [reading.runId, reading]));
+}
+
+/**
+ * Drops held for a review's runs, moved from one way of naming each run to
+ * another: a hand-over's review keeps them by where each run is, since All
+ * hosts names the same run with its host in front (#18494).
+ */
+export function rekeyHeld(
+  items: readonly CanopyItem[],
+  held: ReadonlyMap<string, BulkTrashDrop>,
+  from: (item: CanopyItem) => string,
+  to: (item: CanopyItem) => string
+): Map<string, BulkTrashDrop> {
+  return new Map(
+    items.flatMap((item) => {
+      const drop = held.get(from(item));
+      return drop === undefined ? [] : [[to(item), drop] as const];
+    })
+  );
+}

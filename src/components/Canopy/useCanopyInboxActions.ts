@@ -1,6 +1,11 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import type { RefObject } from "react";
-import type { CanopyReadMark, CanopyTrashOutcome } from "@shared/types/ipc/canopy";
+import type {
+  CanopyInputMark,
+  CanopyReadMark,
+  CanopyRunTarget,
+  CanopyTrashOutcome,
+} from "@shared/types/ipc/canopy";
 import type { HostId } from "@shared/types/remoteHosts";
 import { formatErrorMessage } from "@shared/utils/errorMessage";
 import { notify } from "@/lib/notify";
@@ -432,9 +437,15 @@ export function useCanopyInboxActions({
    * became of each. One Undo, Z or the line, takes back every run it trashed,
    * on the host that trashed it, whichever host the panel shows by then.
    */
-  const trashMany = (items: readonly CanopyItem[]): Promise<CanopyTrashOutcome[]> => {
+  const trashMany = (
+    items: readonly CanopyItem[],
+    unchanged?: ReadonlyMap<string, CanopyInputMark>
+  ): Promise<CanopyTrashOutcome[]> => {
     const trashedOn = api;
-    const targets = items.map(bulkTrashTarget);
+    const targets = items.map((item): CanopyRunTarget => {
+      const mark = unchanged?.get(item.runId);
+      return { ...bulkTrashTarget(item), ...(mark !== undefined ? { unchanged: mark } : {}) };
+    });
     const undo = reserveUndo();
     return trashedOn
       .trashBatch(targets)
