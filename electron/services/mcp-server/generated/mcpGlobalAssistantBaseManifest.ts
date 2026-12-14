@@ -1312,7 +1312,7 @@ export const MCP_GLOBAL_ASSISTANT_BASE_MANIFEST: readonly ActionManifestEntry[] 
     category: "help",
     danger: "safe",
     description:
-      "Show the person these runs in Canopy's Trash review, none ticked, each with a link to its terminal. They decide what goes; you close nothing. ok means Canopy took it, never what is listed or trashed.",
+      "Show the person these agents in Canopy's Trash review, none ticked. They pick what goes; you close nothing. ok means Canopy took it, never what was trashed.",
     enabled: true,
     id: "host.reviewTrash",
     inputSchema: {
@@ -1336,7 +1336,7 @@ export const MCP_GLOBAL_ASSISTANT_BASE_MANIFEST: readonly ActionManifestEntry[] 
                 type: "string",
                 minLength: 1,
                 maxLength: 256,
-                description: "The run's projectId, as host.status names it.",
+                description: "The run's projectId.",
               },
               terminalId: {
                 type: "string",
@@ -1347,12 +1347,12 @@ export const MCP_GLOBAL_ASSISTANT_BASE_MANIFEST: readonly ActionManifestEntry[] 
                 type: "integer",
                 minimum: 0,
                 maximum: 9007199254740991,
-                description:
-                  "Its spawnedAt from terminal.getStatus: a respawned terminal isn't listed.",
+                description: "As its status gave it: a respawned terminal isn't listed.",
               },
             },
             required: ["projectId", "terminalId", "spawnedAt"],
           },
+          description: "Up to 50 agents.",
         },
       },
       required: ["hostId", "runs"],

@@ -11,6 +11,7 @@ const windowMock = vi.hoisted(() => ({
   focusLastProjectWindow: vi.fn(() => false),
   hasCanopyWindowOpenedThisSession: vi.fn(() => false),
   isCanopyWindowView: vi.fn((id: number) => id === CANOPY_VIEW_ID),
+  canopyWindowWebContents: vi.fn((): unknown => null),
 }));
 const goToCanopyRun = vi.hoisted(() => vi.fn(async () => {}));
 const openCanopyAssistantLane = vi.hoisted(() => vi.fn(async () => {}));
@@ -59,7 +60,12 @@ vi.mock("../canopy.js", () => ({
 }));
 
 import { AppError } from "../../../utils/errorTypes.js";
-import { registerCanopyWindowHandlers, restoreCanopyWindow } from "../canopyWindow.js";
+import { _resetCanopyTrashReviewForTesting } from "../../../window/canopyTrashReview.js";
+import {
+  offerCanopyTrashReview,
+  registerCanopyWindowHandlers,
+  restoreCanopyWindow,
+} from "../canopyWindow.js";
 import { CANOPY_WINDOW_METHOD_CHANNELS } from "../canopyWindow.preload.js";
 
 registerCanopyWindowHandlers();
@@ -91,6 +97,9 @@ beforeEach(() => {
   windowMock.hasCanopyWindowOpenedThisSession.mockReturnValue(false);
   goToCanopyRun.mockReset();
   goToCanopyRun.mockResolvedValue(undefined);
+  windowMock.canopyWindowWebContents.mockReset();
+  windowMock.canopyWindowWebContents.mockReturnValue(null);
+  _resetCanopyTrashReviewForTesting();
 });
 
 describe("the Canopy window's IPC", () => {
@@ -408,5 +417,64 @@ describe("restoring the Canopy window at launch (#16336)", () => {
     windowMock.hasCanopyWindowOpenedThisSession.mockReturnValue(true);
     expect(restoreCanopyWindow({ afterKeepAgentsRunning: true })).toBe(false);
     expect(windowMock.openCanopyWindow).not.toHaveBeenCalled();
+  });
+
+  describe("a Trash review the global Assistant handed over (#18494)", () => {
+    const runs = [{ workspaceId: "p1", runId: "t1", spawnedAt: 5 }];
+
+    function loadedView(loading = false) {
+      const view = { isLoading: vi.fn(() => loading), send: vi.fn() };
+      windowMock.canopyWindowWebContents.mockReturnValue(view);
+      return view;
+    }
+
+    it("opens the window, tells a loaded one, and hands it over to that window alone, once", async () => {
+      const view = loadedView();
+      expect(offerCanopyTrashReview(runs)).toBe("ok");
+      expect(windowMock.openCanopyWindow).toHaveBeenCalledTimes(1);
+      expect(view.send).toHaveBeenCalledWith("canopy-window:trash-review-offered");
+      expect(await refused(invoke(CANOPY_WINDOW_METHOD_CHANNELS.takeTrashReview))).toBe(true);
+      const taken = (await invokeFrom(
+        CANOPY_VIEW_ID,
+        CANOPY_WINDOW_METHOD_CHANNELS.takeTrashReview
+      )) as { ok: boolean; data: { runs: unknown } | null };
+      expect(taken.data?.runs).toEqual(runs);
+      const again = (await invokeFrom(
+        CANOPY_VIEW_ID,
+        CANOPY_WINDOW_METHOD_CHANNELS.takeTrashReview
+      )) as { data: unknown };
+      expect(again.data).toBeNull();
+    });
+
+    it("leaves a loading window to take it on its first read", async () => {
+      const view = loadedView(true);
+      expect(offerCanopyTrashReview(runs)).toBe("ok");
+      expect(view.send).not.toHaveBeenCalled();
+      const taken = (await invokeFrom(
+        CANOPY_VIEW_ID,
+        CANOPY_WINDOW_METHOD_CHANNELS.takeTrashReview
+      )) as { data: { runs: unknown } | null };
+      expect(taken.data?.runs).toEqual(runs);
+    });
+
+    it.each(["unset", "hidden"])("holds nothing with Canopy %s", async (mode) => {
+      state.mode = mode;
+      loadedView();
+      expect(offerCanopyTrashReview(runs)).toBe("canopy_off");
+      expect(windowMock.openCanopyWindow).not.toHaveBeenCalled();
+      state.mode = "on";
+      const taken = (await invokeFrom(
+        CANOPY_VIEW_ID,
+        CANOPY_WINDOW_METHOD_CHANNELS.takeTrashReview
+      )) as { data: unknown };
+      expect(taken.data).toBeNull();
+    });
+
+    it("says so when no window could open", () => {
+      windowMock.openCanopyWindow.mockImplementationOnce(() => {
+        throw new Error("no display");
+      });
+      expect(offerCanopyTrashReview(runs)).toBe("no_window");
+    });
   });
 });

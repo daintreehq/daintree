@@ -893,17 +893,18 @@ export const HostReviewTrashArgsSchema = z.object({
   runs: z
     .array(
       z.object({
-        projectId: idSchema.describe("The run's projectId, as host.status names it."),
+        projectId: idSchema.describe("The run's projectId."),
         terminalId: idSchema,
         spawnedAt: z
           .number()
           .int()
           .nonnegative()
-          .describe("Its spawnedAt from terminal.getStatus: a respawned terminal isn't listed."),
+          .describe("As its status gave it: a respawned terminal isn't listed."),
       })
     )
     .min(1)
-    .max(CANOPY_TRASH_LIMIT),
+    .max(CANOPY_TRASH_LIMIT)
+    .describe(`Up to ${CANOPY_TRASH_LIMIT} agents.`),
 });
 export type HostReviewTrashArgs = z.infer<typeof HostReviewTrashArgsSchema>;
 

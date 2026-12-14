@@ -263,7 +263,7 @@ export function registerHostControlActions(actions: ActionRegistry): void {
     id: "host.reviewTrash",
     title: "Hand runs to the person's Trash review",
     description:
-      "Show the person these runs in Canopy's Trash review, none ticked, each with a link to its terminal. They decide what goes; you close nothing. ok means Canopy took it, never what is listed or trashed.",
+      "Show the person these agents in Canopy's Trash review, none ticked. They pick what goes; you close nothing. ok means Canopy took it, never what was trashed.",
     category: "help",
     kind: "command",
     danger: "safe",
