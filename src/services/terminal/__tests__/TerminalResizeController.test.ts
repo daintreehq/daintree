@@ -2732,6 +2732,7 @@ describe("TerminalResizeController", () => {
       }
       const state = { queuedBytes: opts.queuedBytes ?? 0, synchronized: false };
       Object.assign(managed.terminal, {
+        _core: { _renderService: { dimensions: { css: { cell: CELL } } } },
         modes: {
           get synchronizedOutputMode() {
             return state.synchronized;
@@ -2829,6 +2830,38 @@ describe("TerminalResizeController", () => {
       vi.advanceTimersByTime(SETTLED_RESIZE_DELAY_MS);
       expect(managed.terminal.resize).toHaveBeenCalledWith(120, 40);
       expect(resizeMock).toHaveBeenCalledWith("term-1", 120, 40);
+    });
+
+    it("gives a settled-strategy agent its coalescing delay even when output holds it back", () => {
+      const { managed, controller, state } = setup({ settled: true, queuedBytes: 512 });
+
+      controller.applyResize("term-1", 120, 40, { automatic: true });
+      state.queuedBytes = 0;
+      vi.advanceTimersByTime(SETTLED_RESIZE_DELAY_MS - 1);
+      expect(managed.terminal.resize).not.toHaveBeenCalled();
+
+      vi.advanceTimersByTime(1);
+      expect(managed.terminal.resize).toHaveBeenCalledWith(120, 40);
+    });
+
+    it("keeps waiting when an automatic request runs a queued job for the same box early", () => {
+      // The box's debounce job is already queued; an immediate automatic fit
+      // for that same box must not turn it into an unconditional commit.
+      const { managed, controller, state } = setup({ queuedBytes: 512 });
+      managed.lastWidth = 1210;
+      managed.lastHeight = 800;
+      managed.latestCols = colsFor(1210);
+      managed.latestRows = 40;
+      managed.resizeDebounceTimer = setTimeout(() => {}, 10_000) as unknown as number;
+
+      expect(
+        controller.resize("term-1", 1210, 800, { immediate: true, automatic: true })
+      ).toBeNull();
+      expect(managed.terminal.resize).not.toHaveBeenCalled();
+
+      state.queuedBytes = 0;
+      vi.advanceTimersByTime(AUTOMATIC_RESIZE_RETRY_MS);
+      expect(managed.terminal.resize).toHaveBeenCalledWith(colsFor(1210), 40);
     });
 
     it("keeps a person's settled commit unconditional", () => {
@@ -3012,6 +3045,9 @@ describe("TerminalResizeController", () => {
         expect(managed.revealPendingRepair).toBe(true);
         expect(managed.revealPendingGeneration).toBe(9);
         expect(controller.hasPendingResize("term-1")).toBe(false);
+        // Nothing left for a wake resync to replay onto the TUI.
+        expect(managed.latestCols).toBe(managed.terminal.cols);
+        expect(managed.latestRows).toBe(managed.terminal.rows);
       });
 
       it("doesn't hold a parsed pane to the quiet window", () => {

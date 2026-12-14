@@ -734,13 +734,24 @@ export class TerminalResizeController {
       // behind the large-buffer debounce. An immediate request for the box is
       // the final word on it, so run that queued job now rather than letting
       // the dedup swallow the request — a settled-strategy timer included.
+      // An automatic request keeps its wait when it runs that job early.
       if (options.immediate) {
         if (managed.resizeJob !== undefined || managed.resizeDebounceTimer !== undefined) {
           this.clearResizeJob(managed);
-          this.applyResize(id, managed.latestCols, managed.latestRows, { commitNow: true });
+          this.applyResize(id, managed.latestCols, managed.latestRows, {
+            commitNow: true,
+            automatic: options.automatic,
+          });
         } else {
           const settled = this.takeSettledResize(id);
-          if (settled) this.commitSettledResize(id, settled);
+          if (settled) {
+            this.commitSettledResize(
+              id,
+              options.automatic
+                ? { ...settled, automaticAttempt: settled.automaticAttempt ?? 0 }
+                : settled
+            );
+          }
         }
       }
       return null;
@@ -1448,7 +1459,12 @@ export class TerminalResizeController {
     if (options.automatic && this.automaticCommitDeferred(id, managed, cols, rows)) {
       managed.latestCols = cols;
       managed.latestRows = rows;
-      this.retryAutomaticResize(id, cols, rows, 0);
+      // A settled-strategy agent still gets its coalescing delay first.
+      if (this.getResizeStrategy(managed) === "settled" && !options.commitNow) {
+        this.scheduleSettledResize(id, cols, rows, 0);
+      } else {
+        this.retryAutomaticResize(id, cols, rows, 0);
+      }
       return;
     }
 
@@ -1635,6 +1651,10 @@ export class TerminalResizeController {
     // The output it waited out entered the alternate screen: the estimate no
     // longer applies, and the reveal repair measures the real box.
     if (pending.estimate && managed?.isAltBuffer) {
+      // The target goes back to the grid xterm holds, or a wake resync would
+      // replay the estimate onto the TUI.
+      managed.latestCols = managed.terminal.cols;
+      managed.latestRows = managed.terminal.rows;
       this.deferAutomaticGridChange(managed);
       return;
     }
