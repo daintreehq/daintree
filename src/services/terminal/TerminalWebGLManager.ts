@@ -140,6 +140,12 @@ interface WebGLEntry {
 
 type Mode = "webgl" | "dom";
 
+/**
+ * How long a want-count mode flip must hold before grids are counted for it:
+ * past the 500ms hide dwell and the paced release drain that follows it.
+ */
+export const GRID_MODE_SETTLE_MS = 1500;
+
 export class TerminalWebGLManager {
   // Circuit breaker: if N genuine context-loss events occur within W ms,
   // disable WebGL for the rest of the session to avoid strobing reacquisition
@@ -245,6 +251,24 @@ export class TerminalWebGLManager {
   // all (see setHardwareAvailable).
   private altBufferPinnedIds = new Set<string>();
 
+  // Told which panes now render with the other renderer once shown (null:
+  // every pane), so their grids are measured again in its cell width
+  // (terminalGridMetrics). Fired on the changes that move that answer — mode
+  // flips, hardware loss, and pins while in DOM mode — never on an attach or
+  // release, which only swap the live renderer.
+  private gridRendererListeners = new Set<(ids: string[] | null) => void>();
+  // The mode grids are counted for. A flip driven by the want count follows
+  // `mode` only once it has held for GRID_MODE_SETTLE_MS: a worktree switch
+  // briefly holds both worktrees' wants (the outgoing panes keep theirs
+  // through the hide dwell), and a fleet near the threshold would otherwise
+  // flip to DOM and back inside one switch, resizing every pane twice.
+  private gridMode: Mode = "webgl";
+  private gridModeTimer: ReturnType<typeof setTimeout> | null = null;
+  // Panes whose attach threw, and whether the addon module failed to load:
+  // both render on DOM until something changes, so their grids count DOM cells.
+  private attachFailures = new Set<string>();
+  private addonLoadFailed = false;
+
   // Scroll holds: a pane the user is scrolling keeps the WebGL context it
   // already has through a DOM-mode flip until the gesture ends, so a threshold
   // drop landing mid-scroll (a genuine profile downgrade, another pane becoming
@@ -304,6 +328,7 @@ export class TerminalWebGLManager {
   setHardwareAvailable(available: boolean): void {
     const wasAvailable = this.hardwareAvailable;
     this.hardwareAvailable = available;
+    if (wasAvailable !== available) this.notifyGridRenderer(null);
     if (wasAvailable && !available) {
       // Hardware degraded — force DOM mode regardless of count and stay
       // there. The focus pin offers no exemption here: clear it (and drop its
@@ -336,6 +361,13 @@ export class TerminalWebGLManager {
         }
       }
       this.flipToDom();
+      // No grid counts WebGL cells without hardware, so there's nothing for a
+      // pending settle to change.
+      if (this.gridModeTimer !== null) {
+        clearTimeout(this.gridModeTimer);
+        this.gridModeTimer = null;
+      }
+      this.gridMode = this.mode;
     }
   }
 
@@ -369,6 +401,9 @@ export class TerminalWebGLManager {
       // The consumer no longer wants WebGL here (hidden/demoted); the pin is
       // re-established by the next focus event.
       this.pinnedId = null;
+      if (this.gridMode === "dom" && !this.altBufferPinnedIds.has(id)) {
+        this.notifyGridRenderer([id]);
+      }
     }
     // Deliberately NOT clearing altBufferPinnedIds here: a hidden alt-buffer
     // pane stays "should be on WebGL" even though its context is dropped below.
@@ -399,6 +434,9 @@ export class TerminalWebGLManager {
     }
     const previous = this.pinnedId;
     this.pinnedId = id;
+    if (this.gridMode === "dom") {
+      this.notifyGridRenderer(previous !== null ? [previous, id] : [id]);
+    }
     if (this.mode !== "dom") return;
     if (previous !== null) {
       this.pendingEnsures.delete(previous);
@@ -446,6 +484,7 @@ export class TerminalWebGLManager {
       return;
     }
     this.altBufferPinnedIds.add(id);
+    if (this.gridMode === "dom" && id !== this.pinnedId) this.notifyGridRenderer([id]);
     if (this.mode !== "dom") return;
     // Cancel any in-flight release of this id (it may have been queued by a
     // mode flip before the alt-buffer transition landed) and attach.
@@ -459,13 +498,53 @@ export class TerminalWebGLManager {
   // pin keeps it attached.
   unpinAltBuffer(id: string): void {
     if (!this.altBufferPinnedIds.delete(id)) return;
-    if (this.mode !== "dom") return;
     if (id === this.pinnedId) return;
+    if (this.gridMode === "dom") this.notifyGridRenderer([id]);
+    if (this.mode !== "dom") return;
     this.pendingEnsures.delete(id);
     const entry = this.pool.get(id);
     if (entry) {
       this.pendingReleases.set(id, entry.managed);
       this.scheduleReleaseDrain();
+    }
+  }
+
+  /**
+   * Whether this pane renders with WebGL once it's on screen, whichever
+   * renderer it has now: a hidden pane has released its context, and a
+   * revealed one waits a frame or more for it. Its grid is counted in that
+   * renderer's cell. A context lost or a scroll hold outliving a DOM flip
+   * leaves a pane on the other renderer for a while; its grid stays put.
+   */
+  rendersWithWebGLWhenShown(id: string): boolean {
+    if (!this.hardwareAvailable || this.addonLoadFailed || this.attachFailures.has(id)) {
+      return false;
+    }
+    return this.gridMode === "webgl" || this.isPinned(id);
+  }
+
+  private scheduleGridModeSettle(): void {
+    if (this.gridModeTimer !== null) clearTimeout(this.gridModeTimer);
+    this.gridModeTimer = setTimeout(() => {
+      this.gridModeTimer = null;
+      if (this.gridMode === this.mode) return;
+      this.gridMode = this.mode;
+      this.notifyGridRenderer(null);
+    }, GRID_MODE_SETTLE_MS);
+  }
+
+  onGridRendererChange(listener: (ids: string[] | null) => void): () => void {
+    this.gridRendererListeners.add(listener);
+    return () => this.gridRendererListeners.delete(listener);
+  }
+
+  private notifyGridRenderer(ids: string[] | null): void {
+    for (const listener of this.gridRendererListeners) {
+      try {
+        listener(ids);
+      } catch {
+        // A listener's failure must not stop a mode flip half-way.
+      }
     }
   }
 
@@ -596,6 +675,7 @@ export class TerminalWebGLManager {
     if (this.pinnedId === id) {
       this.pinnedId = null;
     }
+    this.attachFailures.delete(id);
     this.altBufferPinnedIds.delete(id);
     this.scrollHolds.delete(id);
     const wasWanted = this.wants.delete(id);
@@ -631,6 +711,11 @@ export class TerminalWebGLManager {
   }
 
   dispose(): void {
+    if (this.gridModeTimer !== null) {
+      clearTimeout(this.gridModeTimer);
+      this.gridModeTimer = null;
+    }
+    this.gridRendererListeners.clear();
     if (this.pendingEnsureRafId !== null) {
       try {
         cancelAnimationFrame(this.pendingEnsureRafId);
@@ -695,6 +780,7 @@ export class TerminalWebGLManager {
   private flipToDom(): void {
     if (this.mode === "dom") return;
     this.mode = "dom";
+    this.scheduleGridModeSettle();
     if (!this.hasLoggedModeFlip) {
       console.warn(
         `[TerminalWebGLManager] Switching to DOM renderer (wants=${this.wants.size}, upper=${getWebglUpperThreshold()})`
@@ -734,6 +820,7 @@ export class TerminalWebGLManager {
   private flipToWebgl(): void {
     if (this.mode === "webgl") return;
     this.mode = "webgl";
+    this.scheduleGridModeSettle();
     this.cancelReleaseDrain();
     // Reset the mode-flip warning so a future downgrade is logged again
     // (per-session, but recoverable across the cycle).
@@ -755,9 +842,19 @@ export class TerminalWebGLManager {
       return;
     }
     void loadWebglAddon().then(
-      () => this.scheduleDrain(),
+      () => {
+        if (this.addonLoadFailed) {
+          this.addonLoadFailed = false;
+          this.notifyGridRenderer(null);
+        }
+        this.scheduleDrain();
+      },
       () => {
         // Retain pending; a subsequent ensureContext call will retry the load.
+        if (!this.addonLoadFailed) {
+          this.addonLoadFailed = true;
+          this.notifyGridRenderer(null);
+        }
       }
     );
   }
@@ -1088,7 +1185,18 @@ export class TerminalWebGLManager {
           // ignore — a later user-driven paint will catch up regardless
         }
       }
+      if (this.attachFailures.delete(id)) this.notifyGridRenderer([id]);
+      if (this.addonLoadFailed) {
+        this.addonLoadFailed = false;
+        this.notifyGridRenderer(null);
+      }
     } catch {
+      // The pane stays on DOM until a later attach succeeds, so its grid
+      // counts DOM cells meanwhile rather than overflowing its box.
+      if (!this.attachFailures.has(id)) {
+        this.attachFailures.add(id);
+        this.notifyGridRenderer([id]);
+      }
       try {
         clDisposable?.dispose();
       } catch {

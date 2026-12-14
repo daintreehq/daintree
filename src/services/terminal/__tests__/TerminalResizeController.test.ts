@@ -3486,6 +3486,25 @@ describe("TerminalResizeController", () => {
       });
     }
 
+    it("records a restore target when the fresh measurement equals the replay grid", () => {
+      // xterm holds the snapshot's capture grid while it replays. A measurement
+      // that equals it must still become the restore's target: skipped, the PTY
+      // takes this grid while the restore closes on the older one, and the two
+      // stay split once the replay ends.
+      const managed = createManagedTerminal();
+      managed.terminal.cols = 100;
+      managed.terminal.rows = 30;
+      managed.isSerializedRestoreInProgress = true;
+      managed.pendingRestoreGeometry = { cols: 70, rows: 20 };
+      managed.fitAddon.proposeDimensions = vi.fn(() => ({ cols: 100, rows: 30 }));
+
+      expect(makeController(managed).reconcileGeometryFresh("term-1")).toBe(true);
+
+      expect(managed.pendingRestoreGeometry).toEqual({ cols: 100, rows: 30 });
+      expect(managed.terminal.resize).not.toHaveBeenCalled();
+      expect(resizeMock).toHaveBeenCalledWith("term-1", 100, 30);
+    });
+
     it("reflows xterm AND the PTY atomically from a fresh DOM measurement", () => {
       const managed = createManagedTerminal();
       // DOM box proposes 100x30; xterm grid is stale at 80x24.
@@ -4320,6 +4339,205 @@ describe("TerminalResizeController", () => {
 
       expect(() => shrinkOneRow(controller)).not.toThrow();
       expect(managed.terminal.scrollToBottom).toHaveBeenCalledOnce();
+    });
+  });
+});
+
+describe("TerminalResizeController grid cell (renderer swaps)", () => {
+  // A 7.7px advance on a 2x display: 7.7 on the DOM renderer, 7.5 on WebGL.
+  const DOM_CELL = { width: 7.7, height: 17 };
+  const WEBGL_CELL = { width: 7.5, height: 17 };
+  const BOX = { width: 2280, height: 17 * 90 };
+  interface CoreFixture {
+    _renderService: { dimensions: { css: { cell: { width: number; height: number } } } };
+    _charSizeService: { width: number; height: number };
+    _coreBrowserService: { dpr: number };
+  }
+
+  function paneOn(cell: { width: number; height: number }, shownWithWebGL?: boolean) {
+    const managed = createManagedTerminal();
+    managed.lastWidth = 0;
+    managed.lastHeight = 0;
+    (managed.terminal as unknown as { _core: CoreFixture })._core = {
+      _renderService: { dimensions: { css: { cell } } },
+      _charSizeService: { width: DOM_CELL.width, height: DOM_CELL.height },
+      _coreBrowserService: { dpr: 2 },
+    };
+    (managed.terminal.options as { lineHeight?: number }).lineHeight = 1;
+    if (shownWithWebGL !== undefined) managed.rendersWithWebGLWhenShown = () => shownWithWebGL;
+    const controller = new TerminalResizeController({
+      getInstance: vi.fn(() => managed),
+      dataBuffer: {
+        flushForTerminal: vi.fn(),
+        resetForTerminal: vi.fn(),
+        getQueuedBytes: vi.fn(() => 0),
+        resumeFlush: vi.fn(),
+      } as unknown as ConstructorParameters<typeof TerminalResizeController>[0]["dataBuffer"],
+    });
+    return { managed, controller };
+  }
+
+  beforeEach(() => {
+    resizeMock.mockClear();
+  });
+
+  it("sizes a pane revealed before its WebGL context attaches for WebGL", () => {
+    const { managed, controller } = paneOn(DOM_CELL, true);
+
+    controller.resize("term-1", BOX.width, BOX.height, { immediate: true });
+
+    expect(managed.terminal.resize).toHaveBeenLastCalledWith(302, 90);
+    expect(resizeMock).toHaveBeenLastCalledWith("term-1", 302, 90);
+  });
+
+  it("keeps the grid when the context attaches, so the agent gets no SIGWINCH", () => {
+    const { managed, controller } = paneOn(DOM_CELL, true);
+    controller.resize("term-1", BOX.width, BOX.height, { immediate: true });
+    expect(managed.terminal.resize).toHaveBeenLastCalledWith(302, 90);
+    expect(resizeMock).toHaveBeenLastCalledWith("term-1", 302, 90);
+    (
+      managed.terminal as unknown as { _core: CoreFixture }
+    )._core._renderService.dimensions.css.cell = WEBGL_CELL;
+    managed.terminal.resize.mockClear();
+    resizeMock.mockClear();
+
+    // A box one pixel off, so the pixel dedup can't be what keeps it still.
+    controller.resize("term-1", BOX.width + 1, BOX.height, { immediate: true });
+
+    expect(managed.terminal.resize).not.toHaveBeenCalled();
+    expect(resizeMock).not.toHaveBeenCalledWith("term-1", expect.anything(), expect.anything());
+  });
+
+  it.each([
+    [DOM_CELL, 294],
+    [WEBGL_CELL, 302],
+  ])(
+    "follows the live renderer, as before, when nothing says which one the pane is shown with (%o)",
+    (cell, cols) => {
+      const { managed, controller } = paneOn(cell);
+
+      controller.resize("term-1", BOX.width, BOX.height, { immediate: true });
+
+      expect(managed.terminal.resize).toHaveBeenLastCalledWith(cols, 90);
+      expect(resizeMock).toHaveBeenLastCalledWith("term-1", cols, 90);
+    }
+  );
+
+  it("re-measures an unchanged box once it's told the cell it divides into has changed", () => {
+    const { managed, controller } = paneOn(DOM_CELL);
+    controller.resize("term-1", BOX.width, BOX.height, { immediate: true });
+    expect(managed.terminal.resize).toHaveBeenLastCalledWith(294, 90);
+
+    (
+      managed.terminal as unknown as { _core: CoreFixture }
+    )._core._renderService.dimensions.css.cell = WEBGL_CELL;
+    controller.resize("term-1", BOX.width, BOX.height, { immediate: true });
+    expect(managed.terminal.resize).toHaveBeenLastCalledWith(294, 90);
+
+    managed.gridCellDirty = true;
+    controller.resize("term-1", BOX.width, BOX.height, { immediate: true });
+    expect(managed.terminal.resize).toHaveBeenLastCalledWith(302, 90);
+    expect(managed.gridCellDirty).toBeUndefined();
+  });
+
+  it("sizes a pane shown on the DOM renderer for DOM cells while it still holds a context", () => {
+    const { managed, controller } = paneOn(WEBGL_CELL, false);
+
+    controller.resize("term-1", BOX.width, BOX.height, { immediate: true });
+
+    expect(managed.terminal.resize).toHaveBeenLastCalledWith(294, 90);
+  });
+
+  it("re-measures an unchanged box when the pane's renderer changed with no one saying so", () => {
+    // A finished agent's pane drops to DOM with no notification.
+    let webgl = true;
+    const { managed, controller } = paneOn(DOM_CELL);
+    managed.rendersWithWebGLWhenShown = () => webgl;
+    controller.resize("term-1", BOX.width, BOX.height, { immediate: true });
+    expect(managed.terminal.resize).toHaveBeenLastCalledWith(302, 90);
+
+    webgl = false;
+    controller.resize("term-1", BOX.width, BOX.height, { immediate: true });
+
+    expect(managed.terminal.resize).toHaveBeenLastCalledWith(294, 90);
+    expect(managed.measuredForWebGL).toBe(false);
+  });
+
+  it("won't replay a cached grid counted in a cell the pane no longer shows", () => {
+    const { managed, controller } = paneOn(DOM_CELL, true);
+    managed.terminal.cols = 294;
+    managed.latestCols = 302;
+    managed.latestRows = 90;
+    managed.gridCellDirty = true;
+
+    expect(controller.applyDeferredResize("term-1")).toBe(false);
+
+    expect(managed.terminal.resize).not.toHaveBeenCalled();
+    expect(resizeMock).not.toHaveBeenCalled();
+
+    managed.gridCellDirty = undefined;
+    expect(controller.applyDeferredResize("term-1")).toBe(true);
+    expect(managed.terminal.resize).toHaveBeenCalledWith(302, 90);
+  });
+
+  describe("repairGridSplit", () => {
+    function splitPane(xterm: { cols: number; rows: number }) {
+      const { managed, controller } = paneOn(WEBGL_CELL, true);
+      managed.terminal.cols = xterm.cols;
+      managed.terminal.rows = xterm.rows;
+      managed.latestCols = 294;
+      managed.latestRows = 90;
+      return { managed, controller };
+    }
+
+    it("tells a PTY left on another grid the one xterm already parses at, and moves xterm not at all", () => {
+      const { managed, controller } = splitPane({ cols: 302, rows: 90 });
+
+      expect(controller.repairGridSplit("term-1", 302, 90)).toBe(true);
+
+      expect(managed.terminal.resize).not.toHaveBeenCalled();
+      expect(resizeMock).toHaveBeenCalledTimes(1);
+      expect(resizeMock).toHaveBeenCalledWith("term-1", 302, 90);
+      expect(managed.ptyCols).toBe(302);
+      expect(managed.ptyReplyCurrent).toBe(false);
+      expect([managed.latestCols, managed.latestRows]).toEqual([302, 90]);
+    });
+
+    it("moves xterm to the grid the PTY already holds", () => {
+      const { managed, controller } = splitPane({ cols: 294, rows: 90 });
+
+      expect(controller.repairGridSplit("term-1", 302, 90)).toBe(true);
+
+      expect(managed.terminal.resize).toHaveBeenCalledWith(302, 90);
+      expect([managed.terminal.cols, managed.terminal.rows]).toEqual([302, 90]);
+      expect([managed.latestCols, managed.latestRows]).toEqual([302, 90]);
+    });
+
+    it.each([
+      ["a resize lock", (c: TerminalResizeController) => c.lockResize("term-1", true)],
+      [
+        "a serialized restore",
+        (_c: TerminalResizeController, m: { isSerializedRestoreInProgress?: boolean }) => {
+          m.isSerializedRestoreInProgress = true;
+        },
+      ],
+    ])("refuses during %s", (_why, arrange) => {
+      const { managed, controller } = splitPane({ cols: 294, rows: 90 });
+      arrange(controller, managed);
+
+      expect(controller.repairGridSplit("term-1", 302, 90)).toBe(false);
+
+      expect(managed.terminal.resize).not.toHaveBeenCalled();
+      expect(resizeMock).not.toHaveBeenCalled();
+    });
+
+    it("refuses a collapsed grid", () => {
+      const { managed, controller } = splitPane({ cols: 294, rows: 90 });
+
+      expect(controller.repairGridSplit("term-1", 2, 90)).toBe(false);
+
+      expect(managed.terminal.resize).not.toHaveBeenCalled();
+      expect(resizeMock).not.toHaveBeenCalled();
     });
   });
 });
