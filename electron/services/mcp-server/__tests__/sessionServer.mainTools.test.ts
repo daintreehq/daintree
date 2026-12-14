@@ -601,6 +601,23 @@ describe("host control tools (#13493)", () => {
     expect(names).not.toContain("host.call");
   });
 
+  it("keeps host.reviewTrash to the global Assistant: a project's own lists and reports none (#18494)", async () => {
+    const { deps } = hubDeps({ reachable: true, tier: "full" });
+    vi.mocked(deps.requestManifest).mockResolvedValue(
+      ["host.list", "host.reviewTrash", "terminal.list", "mcp.surface"].map(makeManifestEntry)
+    );
+    const server = createSessionServer("sess", deps);
+    await server.connect(makeMockTransport());
+
+    const names = (await listTools(server)).tools.map((t) => t.name);
+    expect(names).toContain("host.list");
+    expect(names).not.toContain("host.reviewTrash");
+    const surface = await callTool(server, { name: "mcp.surface" });
+    const reported = (surface.structuredContent as { tools: Array<{ id: string }> }).tools;
+    expect(reported.map((tool) => tool.id)).toContain("host.list");
+    expect(reported.map((tool) => tool.id)).not.toContain("host.reviewTrash");
+  });
+
   it("runs host.list in main", async () => {
     const { deps, access } = hubDeps({ reachable: true });
     const server = createSessionServer("sess", deps);
