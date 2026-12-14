@@ -341,14 +341,26 @@ export function altFrameInFlight(managed: ManagedTerminal, queuedBytes: number):
   return (
     (managed.pendingWrites ?? 0) > 0 ||
     queuedBytes > 0 ||
+    holdsRestoreOutput(managed) ||
     managed.terminal.modes?.synchronizedOutputMode === true
   );
 }
 
 /**
+ * Live output a serialized restore is holding back until its replay lands.
+ * It bypasses the ingest queue and the parse count, and it was written for the
+ * grid the pane holds, so it is as unparsed as either.
+ */
+function holdsRestoreOutput(managed: ManagedTerminal): boolean {
+  return (
+    managed.isSerializedRestoreInProgress === true || (managed.deferredOutput?.length ?? 0) > 0
+  );
+}
+
+/**
  * True while an AUTOMATIC grid change on a main-buffer pane must wait: output
- * not yet parsed (held ingest bytes or a batch still parsing) or an open DEC
- * 2026 frame. Those bytes were written for the grid the pane holds now. Flushing
+ * not yet parsed (held ingest bytes, a batch still parsing, or live output a
+ * serialized restore holds) or an open DEC 2026 frame. Those bytes were written for the grid the pane holds now. Flushing
  * them ahead of the resize, as a person's resize does, isn't enough here:
  * xterm's resize() parses them and moves the grid in the same task, so a frame
  * they open is finished at the new grid and its cursor moves and erases land on
@@ -367,6 +379,7 @@ export function mainGridChangeDeferred(
     managed.terminal.modes?.synchronizedOutputMode === true ||
     queuedBytes > 0 ||
     (managed.pendingWrites ?? 0) > 0 ||
+    holdsRestoreOutput(managed) ||
     (requireQuiet && hasStreamingWrites(managed, now))
   );
 }
@@ -1685,7 +1698,10 @@ export class TerminalResizeController {
     cols: number,
     rows: number
   ): boolean {
+    // A restore parks xterm at its capture grid, so matching it isn't
+    // convergence (#11552).
     const gridChanges =
+      managed.isSerializedRestoreInProgress ||
       managed.terminal.cols !== normalizeTerminalGridDimension(cols) ||
       managed.terminal.rows !== normalizeTerminalGridDimension(rows);
     return gridChanges && this.automaticGridChangeDeferred(id, managed, false);
