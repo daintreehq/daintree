@@ -410,6 +410,10 @@ describe("worktreeStore", () => {
       useWorktreeSelectionStore.getState().selectWorktree("wt-b");
       expect(getRecentViewSwitch(10_000)?.kind).toBe("worktree");
 
+      resetSwitchTraceForTesting();
+      useWorktreeSelectionStore.getState().setActiveWorktree("wt-a");
+      expect(getRecentViewSwitch(10_000)?.kind).toBe("worktree");
+
       // A fleet scope keeps its grid across selections.
       resetSwitchTraceForTesting();
       useWorktreeSelectionStore.getState().enterFleetScope();

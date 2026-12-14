@@ -380,14 +380,26 @@ interface SettledResizeRequest {
    * already found the pane's output unparsed and waited again.
    */
   automaticAttempt?: number;
+  /**
+   * The grid came from a hidden pane's window-ratio estimate, which an
+   * alt-screen pane is never sized to (#16359).
+   */
+  estimate?: boolean;
 }
 
 /**
- * How many times an automatic resize waits, a settled delay each time, for a
- * pane's output to parse before it commits anyway the way a person's resize
- * does (flush first). Output that never stops arriving still gets its grid.
+ * How many times an automatic resize waits for a pane's output to parse before
+ * it commits anyway the way a person's resize does (flush first). Output that
+ * never stops arriving still gets its grid.
  */
-export const AUTOMATIC_RESIZE_MAX_WAITS = 6;
+export const AUTOMATIC_RESIZE_MAX_WAITS = 60;
+
+/**
+ * How long an automatic resize waits between checks. Held output drains in
+ * milliseconds, so a settled delay each time would leave a layout change
+ * visibly late; sixty of these bound the wait to about three seconds.
+ */
+export const AUTOMATIC_RESIZE_RETRY_MS = 50;
 
 /**
  * A grid derived from cached cell metrics, plus what the caller needs to decide
@@ -483,10 +495,17 @@ export class TerminalResizeController {
     if (locked) {
       const ttl = customTtlMs ?? RESIZE_LOCK_TTL_MS;
       this.resizeLocks.set(id, Date.now() + ttl);
-      this.clearSettledTimer(id);
+      const dropped = this.takeSettledResize(id);
       const managed = this.deps.getInstance(id);
       if (managed) {
         this.clearResizeJob(managed);
+        // An automatic resize still waiting on output stamped its box as
+        // handled; forgetting it lets the pass after the lock measure the box
+        // again rather than dedup it with neither grid moved.
+        if (dropped?.automaticAttempt !== undefined) {
+          managed.lastWidth = 0;
+          managed.lastHeight = 0;
+        }
       }
     } else {
       this.resizeLocks.delete(id);
@@ -672,7 +691,7 @@ export class TerminalResizeController {
     id: string,
     width: number,
     height: number,
-    options: { immediate?: boolean } = {}
+    options: { immediate?: boolean; automatic?: boolean } = {}
   ): { cols: number; rows: number } | null {
     const managed = this.deps.getInstance(id);
     if (!managed) return null;
@@ -765,7 +784,7 @@ export class TerminalResizeController {
         }
         return null;
       }
-      this.applyResize(id, grid.cols, grid.rows);
+      this.applyResize(id, grid.cols, grid.rows, { automatic: options.automatic });
       return { cols: grid.cols, rows: grid.rows };
     }
 
@@ -798,7 +817,10 @@ export class TerminalResizeController {
         managed.latestWasAtBottom = wasAtBottom;
         this.clearResizeJob(managed);
         this.clearSettledTimer(id);
-        this.applyResize(id, cols, rows, { commitNow: options.immediate });
+        this.applyResize(id, cols, rows, {
+          commitNow: options.immediate,
+          automatic: options.automatic,
+        });
         return { cols, rows };
       }
 
@@ -852,7 +874,10 @@ export class TerminalResizeController {
 
       if (options.immediate || managed.isFocused || bufferLineCount < START_DEBOUNCING_THRESHOLD) {
         this.clearResizeJob(managed);
-        this.applyResize(id, cols, rows, { commitNow: options.immediate });
+        this.applyResize(id, cols, rows, {
+          commitNow: options.immediate,
+          automatic: options.automatic,
+        });
         return { cols, rows };
       }
 
@@ -952,7 +977,7 @@ export class TerminalResizeController {
         managed.latestRows > 0
       ) {
         if (this.automaticCommitDeferred(id, managed, managed.latestCols, managed.latestRows)) {
-          this.scheduleSettledResize(id, managed.latestCols, managed.latestRows, 0);
+          this.retryAutomaticResize(id, managed.latestCols, managed.latestRows, 0, true);
           return null;
         }
         this.commitResize(id, managed.latestCols, managed.latestRows);
@@ -982,7 +1007,7 @@ export class TerminalResizeController {
       // the parser holds, and the move waits on the settled timer until that
       // output has parsed. Nothing here waits for quiet: a hidden pane follows
       // its box as soon as its parser has caught up.
-      this.scheduleSettledResize(id, grid.cols, grid.rows, 0);
+      this.retryAutomaticResize(id, grid.cols, grid.rows, 0, true);
       return null;
     }
     this.clearSettledTimer(id);
@@ -1423,7 +1448,7 @@ export class TerminalResizeController {
     if (options.automatic && this.automaticCommitDeferred(id, managed, cols, rows)) {
       managed.latestCols = cols;
       managed.latestRows = rows;
-      this.scheduleSettledResize(id, cols, rows, 0);
+      this.retryAutomaticResize(id, cols, rows, 0);
       return;
     }
 
@@ -1584,15 +1609,17 @@ export class TerminalResizeController {
     id: string,
     cols: number,
     rows: number,
-    automaticAttempt?: number
+    automaticAttempt?: number,
+    delayMs = SETTLED_RESIZE_DELAY_MS,
+    estimate = false
   ): void {
     this.clearSettledTimer(id);
-    const pending: SettledResizeRequest = { timer: 0, cols, rows, automaticAttempt };
+    const pending: SettledResizeRequest = { timer: 0, cols, rows, automaticAttempt, estimate };
     const timer = globalThis.setTimeout(() => {
       if (this.settledResizeRequests.get(id) !== pending) return;
       this.settledResizeRequests.delete(id);
       this.commitSettledResize(id, pending);
-    }, SETTLED_RESIZE_DELAY_MS) as unknown as number;
+    }, delayMs) as unknown as number;
     pending.timer = timer;
     this.settledResizeRequests.set(id, pending);
   }
@@ -1604,14 +1631,31 @@ export class TerminalResizeController {
   private commitSettledResize(id: string, pending: SettledResizeRequest): void {
     if (this.isResizeLocked(id)) return;
     const attempt = pending.automaticAttempt;
+    const managed = this.deps.getInstance(id);
+    // The output it waited out entered the alternate screen: the estimate no
+    // longer applies, and the reveal repair measures the real box.
+    if (pending.estimate && managed?.isAltBuffer) {
+      this.deferAutomaticGridChange(managed);
+      return;
+    }
     if (attempt !== undefined && attempt < AUTOMATIC_RESIZE_MAX_WAITS) {
-      const managed = this.deps.getInstance(id);
       if (managed && this.automaticCommitDeferred(id, managed, pending.cols, pending.rows)) {
-        this.scheduleSettledResize(id, pending.cols, pending.rows, attempt + 1);
+        this.retryAutomaticResize(id, pending.cols, pending.rows, attempt + 1, pending.estimate);
         return;
       }
     }
     this.commitResize(id, pending.cols, pending.rows);
+  }
+
+  /** Check again shortly whether the pane's output has parsed, then move both grids. */
+  private retryAutomaticResize(
+    id: string,
+    cols: number,
+    rows: number,
+    attempt: number,
+    estimate = false
+  ): void {
+    this.scheduleSettledResize(id, cols, rows, attempt, AUTOMATIC_RESIZE_RETRY_MS, estimate);
   }
 
   /** Whether moving to this grid is a change the pane's unparsed output must wait out. */

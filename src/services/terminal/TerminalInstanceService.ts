@@ -3036,7 +3036,7 @@ class TerminalInstanceService {
     id: string,
     width: number,
     height: number,
-    options: { immediate?: boolean } = {}
+    options: { immediate?: boolean; automatic?: boolean } = {}
   ): { cols: number; rows: number } | null {
     return this.resizeController.resize(id, width, height, options);
   }

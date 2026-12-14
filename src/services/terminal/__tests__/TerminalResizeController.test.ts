@@ -34,6 +34,7 @@ import {
   MIN_VIABLE_RESIZE_PX,
   SETTLED_RESIZE_DELAY_MS,
   AUTOMATIC_RESIZE_MAX_WAITS,
+  AUTOMATIC_RESIZE_RETRY_MS,
   type ResizeControllerDeps,
 } from "../TerminalResizeController";
 import { TERMINAL_SCROLLBAR_WIDTH } from "@/config/xtermConfig";
@@ -2767,6 +2768,42 @@ describe("TerminalResizeController", () => {
       expect(resizeMock).toHaveBeenCalledWith("term-1", 120, 40);
     });
 
+    it("treats a row-only change as a grid change", () => {
+      const { managed, controller } = setup({ queuedBytes: 512 });
+
+      controller.applyResize("term-1", 80, 30, { automatic: true });
+
+      expect(managed.terminal.resize).not.toHaveBeenCalled();
+      expect(resizeMock).not.toHaveBeenCalled();
+    });
+
+    it("carries the flag from an observer-style resize, as a mount or reveal fit sends it", () => {
+      const { managed, controller, state } = setup({ queuedBytes: 512 });
+
+      expect(controller.resize("term-1", 1210, 800, { immediate: true, automatic: true })).toEqual({
+        cols: colsFor(1210),
+        rows: 40,
+      });
+      expect(managed.terminal.resize).not.toHaveBeenCalled();
+
+      state.queuedBytes = 0;
+      vi.advanceTimersByTime(AUTOMATIC_RESIZE_RETRY_MS);
+      expect(managed.terminal.resize).toHaveBeenCalledWith(colsFor(1210), 40);
+      expect(resizeMock).toHaveBeenCalledWith("term-1", colsFor(1210), 40);
+    });
+
+    it("forgets the stamped box when a lock drops a waiting retry, so the pass after it re-measures", () => {
+      const { managed, controller } = setup({ queuedBytes: 512 });
+
+      controller.resize("term-1", 1210, 800, { immediate: true, automatic: true });
+      expect(managed.lastWidth).toBe(1210);
+      controller.lockResize("term-1", true);
+
+      expect(controller.hasPendingResize("term-1")).toBe(false);
+      expect(managed.lastWidth).toBe(0);
+      expect(managed.lastHeight).toBe(0);
+    });
+
     it("leaves a person's resize to go ahead, flushing first", () => {
       const { managed, controller, dataBuffer } = setup({ queuedBytes: 512 });
 
@@ -2950,13 +2987,31 @@ describe("TerminalResizeController", () => {
         const { managed, controller, dataBuffer } = setup({ queuedBytes: 512 });
 
         controller.applyBackgroundResize("term-1", 1600, 800);
-        vi.advanceTimersByTime(SETTLED_RESIZE_DELAY_MS * AUTOMATIC_RESIZE_MAX_WAITS);
+        vi.advanceTimersByTime(AUTOMATIC_RESIZE_RETRY_MS * AUTOMATIC_RESIZE_MAX_WAITS);
         expect(managed.terminal.resize).not.toHaveBeenCalled();
 
-        vi.advanceTimersByTime(SETTLED_RESIZE_DELAY_MS);
+        vi.advanceTimersByTime(AUTOMATIC_RESIZE_RETRY_MS);
         expect(dataBuffer.flushForTerminal).toHaveBeenCalledWith("term-1");
         expect(managed.terminal.resize).toHaveBeenCalledWith(colsFor(1600), 40);
         expect(resizeMock).toHaveBeenCalledWith("term-1", colsFor(1600), 40);
+      });
+
+      it("drops the estimate if the output it waited out entered the alternate screen", () => {
+        // A full-screen TUI is never sized to the window-ratio estimate; the
+        // reveal repair measures its real box instead (#16359).
+        const { managed, controller, parsed } = setup({ queuedBytes: 512 });
+        managed.attachGeneration = 9;
+
+        controller.applyBackgroundResize("term-1", 1600, 800);
+        parsed();
+        managed.isAltBuffer = true;
+        vi.advanceTimersByTime(AUTOMATIC_RESIZE_RETRY_MS);
+
+        expect(managed.terminal.resize).not.toHaveBeenCalled();
+        expect(resizeMock).not.toHaveBeenCalled();
+        expect(managed.revealPendingRepair).toBe(true);
+        expect(managed.revealPendingGeneration).toBe(9);
+        expect(controller.hasPendingResize("term-1")).toBe(false);
       });
 
       it("doesn't hold a parsed pane to the quiet window", () => {
