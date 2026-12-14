@@ -226,3 +226,22 @@ export function inputReadingsByRun(
 ): Map<string, CanopyInputLineReading> {
   return new Map(readings.map((reading) => [reading.runId, reading]));
 }
+
+/**
+ * Drops held for a review's runs, moved from one way of naming each run to
+ * another: a hand-over's review keeps them by where each run is, since All
+ * hosts names the same run with its host in front (#18494).
+ */
+export function rekeyHeld(
+  items: readonly CanopyItem[],
+  held: ReadonlyMap<string, BulkTrashDrop>,
+  from: (item: CanopyItem) => string,
+  to: (item: CanopyItem) => string
+): Map<string, BulkTrashDrop> {
+  return new Map(
+    items.flatMap((item) => {
+      const drop = held.get(from(item));
+      return drop === undefined ? [] : [[to(item), drop] as const];
+    })
+  );
+}

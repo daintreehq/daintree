@@ -928,6 +928,27 @@ describe("CanopyView Trash review handed over by the global Assistant (#18494)",
     expect(disabled(row("done-2"))).toBe(false);
   });
 
+  it("keeps a review's drops off a newer hand-over queued behind it", async () => {
+    await open(mixedFleet());
+    await hand([{ runId: "done-1" }, { runId: "done-2" }]);
+    await hand([{ runId: "done-2" }], 2);
+    await publish(
+      mixedFleet().map((candidate) =>
+        candidate.runId === "done-2" ? { ...candidate, questionAttention: 1 } : candidate
+      ),
+      NOW + 1
+    );
+    expect(row("done-2").getAttribute("data-drop")).toBe("asking");
+    await publish(mixedFleet(), NOW + 2);
+    await act(async () => {
+      fireEvent.click(dialogButton("Cancel"));
+    });
+    await frames();
+    expect(useCanopyTrashReviewStore.getState().request?.id).toBe(2);
+    expect(reviewRows()).toHaveLength(1);
+    expect(row("done-2").getAttribute("data-drop")).toBeNull();
+  });
+
   it("goes back to the review, sending nothing, when every ticked run took input", async () => {
     const canopy = await open(mixedFleet());
     let typed = false;

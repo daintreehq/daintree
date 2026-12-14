@@ -18,7 +18,7 @@ interface CanopyTrashReviewState {
   offer: (request: CanopyTrashReviewRequest) => void;
   /** The panel showed it: the first time only, so a review opened again keeps it. */
   noteOpened: (id: number, at: number) => void;
-  /** What its review has left out so far, only ever growing. */
+  /** What its review has left out so far, by where each run is, only ever growing. */
   noteHeld: (id: number, held: ReadonlyMap<string, BulkTrashDrop>) => void;
   /** The person closed its review: only that one goes, never a newer one. */
   settle: (id: number) => void;

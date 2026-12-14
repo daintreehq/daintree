@@ -88,7 +88,7 @@ import { CANOPY_ROLE_FILTERS, type CanopyRoleFilter } from "./canopyAssistants";
 import { isFullAgentDirectory } from "@shared/types/agentDirectory";
 import { CanopyBulkEnableDialog } from "./CanopyBulkEnableDialog";
 import { CanopyBulkTrashDialog, type BulkTrashEntry } from "./CanopyBulkTrashDialog";
-import { hasReplyDraft, type BulkTrashDrop } from "./canopyBulkTrash";
+import { hasReplyDraft, rekeyHeld, type BulkTrashDrop } from "./canopyBulkTrash";
 import { useTerminalInputStore } from "@/store/terminalInputStore";
 import { useCanopyTrashReviewStore } from "@/store/canopyTrashReviewStore";
 import { useFleetSnapshotStore } from "@/store/fleetSnapshotStore";
@@ -976,6 +976,17 @@ function CanopyInbox({
   // Each handed run as listed now, so the review sees what changes while it is open.
   const liveById = new Map(baseItems.map((item) => [item.runId, item]));
   const handedReview = bulkTrash?.handed;
+  // What a hand-over's review left out, kept by where each run is, not by its
+  // row here: All hosts names the same run with its host in front.
+  const placeKey = (item: CanopyItem) => {
+    const place = placeOf(item, hostId, ownHostId);
+    return `${place.workspaceId}\u0000${place.runId}`;
+  };
+  const handedItems = (bulkTrash?.entries ?? []).map(({ item }) => item);
+  const heldByPlace = (held: ReadonlyMap<string, BulkTrashDrop>) =>
+    rekeyHeld(handedItems, held, (item) => item.runId, placeKey);
+  const heldByRow = (held: ReadonlyMap<string, BulkTrashDrop>) =>
+    rekeyHeld(handedItems, held, placeKey, (item) => item.runId);
 
   const unreadCount = inbox.inbox.filter((item) => item.unread).length;
   // The section bar speaks for what the search shows; the header keeps the whole inbox.
@@ -2580,10 +2591,10 @@ function CanopyInbox({
                 missing: handedReview.missing,
                 openedAt: handedReview.openedAt,
                 ...(handedRequest?.id === handedReview.id && handedHeld !== undefined
-                  ? { held: handedHeld }
+                  ? { held: heldByRow(handedHeld) }
                   : {}),
                 onHeld: (held: ReadonlyMap<string, BulkTrashDrop>) =>
-                  useCanopyTrashReviewStore.getState().noteHeld(handedReview.id, held),
+                  useCanopyTrashReviewStore.getState().noteHeld(handedReview.id, heldByPlace(held)),
                 live: liveById,
                 ...(frame.goToRun ? { goTo: (item: CanopyItem) => handlers.onOpen(item) } : {}),
               }

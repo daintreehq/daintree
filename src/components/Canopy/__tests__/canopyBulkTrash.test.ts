@@ -10,6 +10,7 @@ import {
   handedRunBlocked,
   handedRunChange,
   handedRunTyped,
+  rekeyHeld,
   hasReplyDraft,
 } from "../canopyBulkTrash";
 import { hostRefusal, refusedOutcomes } from "../canopyHostSource";
@@ -242,5 +243,28 @@ describe("a handed run's review (#18494)", () => {
     expect(handedRunBlocked(undefined, stopped({ waitingReason: "approval" }))).toBe(true);
     expect(handedRunBlocked(undefined, stopped({ waitingReason: "question" }))).toBe(true);
     expect(handedRunBlocked(undefined, stopped({ waitingReason: "prompt" }))).toBe(false);
+  });
+});
+
+describe("rekeyHeld (#18494)", () => {
+  it("carries a review's drops between a run's row here and where it is, All hosts' keys included", () => {
+    const local = item("r1");
+    const listedAll = item("local\u0000r2");
+    const where = (candidate: CanopyItem) => `p1\u0000${candidate.runId.split("\u0000").pop()}`;
+    const byPlace = rekeyHeld(
+      [local, listedAll],
+      new Map([
+        ["r1", "asking" as const],
+        ["stray", "typed" as const],
+      ]),
+      (candidate) => candidate.runId,
+      where
+    );
+    expect([...byPlace]).toEqual([["p1\u0000r1", "asking"]]);
+    // The same runs listed again under All hosts find what they left out.
+    const reopened = [item("local\u0000r1"), listedAll];
+    expect([...rekeyHeld(reopened, byPlace, where, (candidate) => candidate.runId)]).toEqual([
+      ["local\u0000r1", "asking"],
+    ]);
   });
 });
