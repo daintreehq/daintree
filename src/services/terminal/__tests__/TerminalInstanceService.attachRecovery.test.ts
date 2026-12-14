@@ -456,7 +456,7 @@ describe("TerminalInstanceService attach failure recovery (#11776)", () => {
       await service.recoverPoisonedTerminal("g2", { manual: true });
 
       const fitSpy = vi.mocked(service.resizeController.fit);
-      expect(fitSpy).toHaveBeenCalledWith("g2");
+      expect(fitSpy).toHaveBeenCalledWith("g2", { automatic: true });
       const replacement = rebuiltTerminals.at(-1);
       // After the open (a fit against an unopened terminal measures nothing) and
       // before the replay (the restore seeds its target from the live grid).

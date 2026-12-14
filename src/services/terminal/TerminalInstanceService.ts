@@ -40,7 +40,7 @@ import {
   sharedTerminalOptions,
   type TerminalLinkTarget,
 } from "./terminalLinkSurface";
-import { TerminalResizeController, hasStreamingWrites } from "./TerminalResizeController";
+import { TerminalResizeController, mainGridChangeDeferred } from "./TerminalResizeController";
 import { TerminalRendererPolicy } from "./TerminalRendererPolicy";
 import { TerminalWebGLManager } from "./TerminalWebGLManager";
 import { TerminalWebGLPolicy } from "./TerminalWebGLPolicy";
@@ -565,7 +565,7 @@ class TerminalInstanceService {
       reseedMirrorGeometry: (id, managed) =>
         this.workerIngestController.reseedMirrorGeometry(id, managed),
       applyRendererPolicy: (id, tier) => this.rendererPolicy.applyRendererPolicy(id, tier),
-      fit: (id) => this.resizeController.fit(id),
+      fit: (id) => this.resizeController.fit(id, { automatic: true }),
       fetchAndRestore: (id) => this.restoreController.fetchAndRestore(id),
       notifyAttachSettled: (id) => this.settleWaiters.notifyAttachSettledWaiters(id),
     });
@@ -1135,7 +1135,7 @@ class TerminalInstanceService {
     const slot = this.offscreenManager.getOrCreateOffscreenSlot(id, widthPx, heightPx);
     this.attach(id, slot);
 
-    this.resizeController.fit(id);
+    this.resizeController.fit(id, { automatic: true });
     return managed;
   }
 
@@ -2760,7 +2760,9 @@ class TerminalInstanceService {
         this.resizeController.lockResize(id, false);
       }
       try {
-        this.resizeController.applyResize(id, managed.targetCols, managed.targetRows);
+        this.resizeController.applyResize(id, managed.targetCols, managed.targetRows, {
+          automatic: true,
+        });
         managed.targetCols = undefined;
         managed.targetRows = undefined;
         earlyResizeApplied = true;
@@ -2892,11 +2894,13 @@ class TerminalInstanceService {
 
               try {
                 if (managed.targetCols && managed.targetRows) {
-                  this.resizeController.applyResize(id, managed.targetCols, managed.targetRows);
+                  this.resizeController.applyResize(id, managed.targetCols, managed.targetRows, {
+                    automatic: true,
+                  });
                   managed.targetCols = undefined;
                   managed.targetRows = undefined;
                 } else {
-                  this.resizeController.fit(id);
+                  this.resizeController.fit(id, { automatic: true });
                 }
               } finally {
                 if (needsLockBypass) {
@@ -3032,7 +3036,7 @@ class TerminalInstanceService {
     id: string,
     width: number,
     height: number,
-    options: { immediate?: boolean } = {}
+    options: { immediate?: boolean; automatic?: boolean } = {}
   ): { cols: number; rows: number } | null {
     return this.resizeController.resize(id, width, height, options);
   }
@@ -3293,12 +3297,24 @@ class TerminalInstanceService {
     if (this.deferGridChangeForStream(managed, this.proposalDivergesFromGrid(managed))) {
       // Deferred to the watchdog — skip the fit.
     } else {
-      const fitResult = this.resizeController.fit(id);
+      const fitResult = this.resizeController.fit(id, { automatic: true });
       if (!fitResult) {
         // Fallback: fit() returned null (terminal offscreen, too small, or
         // resize-locked). PTY-only and lock-aware — it never re-wraps xterm or
-        // bypasses an in-flight layout transition.
-        this.resizeController.forceImmediateResize(id);
+        // bypasses an in-flight layout transition. So it only re-asserts the
+        // grid xterm holds: a target xterm never adopted (a deferred wake
+        // resync leaves one) would split the two grids, and the app would
+        // write for a width the parser doesn't have. That pane goes to the
+        // reveal repair, which moves both together.
+        if (
+          managed.latestCols === managed.terminal.cols &&
+          managed.latestRows === managed.terminal.rows
+        ) {
+          this.resizeController.forceImmediateResize(id);
+        } else {
+          managed.revealPendingRepair = true;
+          managed.revealPendingGeneration = managed.attachGeneration;
+        }
       }
     }
 
@@ -3586,7 +3602,9 @@ class TerminalInstanceService {
    * geometry writer (fullWakeForVisibilityRestore, handlePostWake,
    * resetRenderer): a fit/deferred-resize that would CHANGE the grid of a
    * still-streaming main-buffer pane re-wraps committed scrollback under the
-   * CLI's cursor-relative repaint — the assistant boot corruption. When that
+   * CLI's cursor-relative repaint — the assistant boot corruption — and one
+   * over output not yet parsed, or inside an open DEC 2026 frame, lands that
+   * output on the wrong rows ({@link mainGridChangeDeferred}). When that
    * hazard is live this arms the reveal-pending obligation (the watchdog's
    * reveal branch runs the fresh atomic reconcile once the stream quiesces)
    * and returns true so the caller skips its geometry step. The
@@ -3599,7 +3617,11 @@ class TerminalInstanceService {
    * decided the pane is broken.
    */
   private deferGridChangeForStream(managed: ManagedTerminal, gridWouldChange: boolean): boolean {
-    if (!gridWouldChange || managed.isAltBuffer || !hasStreamingWrites(managed, Date.now())) {
+    if (
+      !gridWouldChange ||
+      managed.isAltBuffer ||
+      !mainGridChangeDeferred(managed, this.dataBuffer.getQueuedBytes(managed.id), Date.now())
+    ) {
       return false;
     }
     managed.revealPendingRepair = true;
@@ -3943,7 +3965,7 @@ class TerminalInstanceService {
         }
       } else if (!this.deferGridChangeForStream(managed, this.proposalDivergesFromGrid(managed))) {
         try {
-          this.resizeController.fit(id);
+          this.resizeController.fit(id, { automatic: true });
         } catch (error) {
           logError(`resetRenderer fit failed for ${id}`, error);
         }
@@ -4039,7 +4061,7 @@ class TerminalInstanceService {
     if (textMetricsChanged) {
       managed.lastWidth = 0;
       managed.lastHeight = 0;
-      this.resizeController.fit(id);
+      this.resizeController.fit(id, { automatic: true });
     }
     if ("theme" in options) {
       managed.terminal.refresh(0, managed.terminal.rows - 1);
@@ -4073,7 +4095,7 @@ class TerminalInstanceService {
       if (changedKeys.some(([key]) => textMetricKeys.includes(key))) {
         managed.lastWidth = 0;
         managed.lastHeight = 0;
-        this.resizeController.fit(id);
+        this.resizeController.fit(id, { automatic: true });
       }
       if (changedKeys.some(([key]) => key === "theme")) {
         managed.terminal.refresh(0, managed.terminal.rows - 1);
@@ -4106,7 +4128,7 @@ class TerminalInstanceService {
         // dedups by pixel size — reset so the next observation isn't suppressed.
         managed.lastWidth = 0;
         managed.lastHeight = 0;
-        this.resizeController.fit(id);
+        this.resizeController.fit(id, { automatic: true });
       } catch (error) {
         logError("Failed to repair terminal font grid", error, { id });
       }

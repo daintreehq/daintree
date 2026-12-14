@@ -16,6 +16,7 @@ import { usePanelStore } from "@/store/panelStore";
 import { useDiffViewedStore } from "@/store/diffViewedStore";
 import { logErrorWithContext } from "@/utils/errorContext";
 import { logDebug } from "@/utils/logger";
+import { noteViewSwitch } from "@/utils/switchTrace";
 import { PERF_MARKS } from "@shared/perf/marks";
 import { isRendererPerfCaptureEnabled, markRendererPerformance } from "@/utils/performance";
 import { getFleetArmedIds, getFleetLastArmedId } from "./storeAccessors";
@@ -878,6 +879,9 @@ const createWorktreeSelectionStore: StateCreator<WorktreeSelectionState> = (set,
     const generation = get()._policyGeneration + 1;
     const switchStartedAt = Date.now();
     logDebug("[WorktreeStore] setActiveWorktree", { from: previousId, to: id, persist });
+    // Hydration starts from no worktree, and a fleet scope keeps its grid:
+    // neither shows the person different panes.
+    if (previousId && previousId !== id && !get().isFleetScopeActive) noteViewSwitch("worktree");
     markRendererPerformance(PERF_MARKS.WORKTREE_SWITCH_START, {
       fromWorktreeId: previousId ?? null,
       toWorktreeId: id ?? null,
@@ -1002,6 +1006,7 @@ const createWorktreeSelectionStore: StateCreator<WorktreeSelectionState> = (set,
       fromWorktreeId: previousId ?? null,
       toWorktreeId: id,
     });
+    if (previousId && !get().isFleetScopeActive) noteViewSwitch("worktree");
     const maximizeSwap = get().isFleetScopeActive
       ? null
       : prepareWorktreeMaximizeSwap(get(), previousId, id, source);

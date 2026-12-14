@@ -345,8 +345,11 @@ export function XtermAdapter({
 
     if (width < MIN_CONTAINER_SIZE || height < MIN_CONTAINER_SIZE) return;
 
+    // A mount or a return to view, not a person resizing: the controller
+    // holds the grid while output written for the old one is unparsed.
     const dims = peekTerminalService()?.resize(terminalId, width, height, {
       immediate: true,
+      automatic: true,
     });
     if (dims) {
       prevDimensionsRef.current = dims;
@@ -1022,6 +1025,7 @@ export function XtermAdapter({
           if (rect.width >= MIN_CONTAINER_SIZE && rect.height >= MIN_CONTAINER_SIZE) {
             const dims = peekTerminalService()?.resize(terminalId, rect.width, rect.height, {
               immediate: true,
+              automatic: true,
             });
             if (dims) {
               prevDimensionsRef.current = dims;

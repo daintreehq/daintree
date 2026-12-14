@@ -229,6 +229,33 @@ describe("TerminalInstanceService post-wake handling", () => {
     expect(mockTerminalClient.resize).toHaveBeenCalledWith(id, 80, 24);
   });
 
+  it("hands an offscreen pane to the reveal repair rather than send the PTY a grid xterm never adopted", () => {
+    // A deferred wake resync leaves the target ahead of xterm's grid. Sending
+    // it to the PTY alone would have the app write for a width the parser
+    // doesn't hold, which is the garble a switch used to leave behind.
+    const id = "term-post-wake-offscreen-ahead";
+    if (!service) throw new Error("Service not initialized");
+
+    // Only the width is ahead: either axis alone splits the grids.
+    const instance = makeInstance({
+      latestCols: 120,
+      latestRows: 24,
+      hostElement: {
+        getBoundingClientRect: () =>
+          ({ left: 0, top: 0, width: 0, height: 0, right: 0, bottom: 0 }) as DOMRect,
+        isConnected: true,
+        checkVisibility: vi.fn(() => false),
+      },
+    });
+    service.instances.set(id, instance);
+
+    service.handlePostWake(id);
+
+    expect(mockTerminalClient.resize).not.toHaveBeenCalled();
+    expect(instance.terminal.resize).not.toHaveBeenCalled();
+    expect((instance as { revealPendingRepair?: boolean }).revealPendingRepair).toBe(true);
+  });
+
   it("skips post-wake resize path when latest dimensions are invalid", () => {
     const id = "term-post-wake-invalid";
     if (!service) throw new Error("Service not initialized");

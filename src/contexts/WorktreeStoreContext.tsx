@@ -31,7 +31,7 @@ import {
 import { worktreeClient } from "@/clients/worktreeClient";
 import { PERF_MARKS } from "@shared/perf/marks";
 import { flushPendingPerfMarks } from "@/utils/performance";
-import { markSwitch, setActiveSwitchTrace } from "@/utils/switchTrace";
+import { markSwitch, noteViewSwitch, setActiveSwitchTrace } from "@/utils/switchTrace";
 import { scheduleRevealTextReraster } from "@/utils/revealTextReraster";
 import { notify } from "@/lib/notify";
 import { actionService } from "@/services/ActionService";
@@ -1394,6 +1394,7 @@ export function WorktreeStoreProvider({ children }: { children: ReactNode }) {
         ...(payload?.switchId ? { switchId: payload.switchId } : {}),
       });
       if (document.visibilityState !== "visible") return;
+      noteViewSwitch("project");
       // Main has just focused this webContents; put DOM focus back on the
       // working terminal if the round trip left it on a button or the body.
       restoreTerminalFocusOnReveal();

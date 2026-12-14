@@ -874,7 +874,7 @@ export class PaintFabricCompositor implements TerminalPaintPlane {
     id: string,
     width: number,
     height: number,
-    options?: { immediate?: boolean }
+    options?: { immediate?: boolean; automatic?: boolean }
   ): { cols: number; rows: number } | null {
     if (this.isViewOwned(id)) return null;
     return this.plane(id).resize(id, width, height, options);

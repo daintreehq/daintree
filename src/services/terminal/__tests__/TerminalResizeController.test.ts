@@ -32,6 +32,9 @@ import {
   REVEAL_REWRAP_QUIESCENT_MS,
   RESIZE_FLUSH_SYNC_BUDGET_BYTES,
   MIN_VIABLE_RESIZE_PX,
+  SETTLED_RESIZE_DELAY_MS,
+  AUTOMATIC_RESIZE_MAX_WAITS,
+  AUTOMATIC_RESIZE_RETRY_MS,
   type ResizeControllerDeps,
 } from "../TerminalResizeController";
 import { TERMINAL_SCROLLBAR_WIDTH } from "@/config/xtermConfig";
@@ -985,11 +988,11 @@ describe("TerminalResizeController", () => {
     expect(managed.terminal.scrollToBottom).not.toHaveBeenCalled();
   });
 
-  it("applyDeferredResize still applies a grid change on a streaming ALT-buffer pane (alt exempt from the re-wrap hazard)", () => {
+  it("applyDeferredResize applies a grid change on an alt-buffer pane that wrote a moment ago (alt exempt from the quiet window)", () => {
     const managed = createManagedTerminal();
     managed.latestCols = 120;
     managed.latestRows = 40;
-    managed.pendingWrites = 2;
+    (managed as { lastWriteAt?: number }).lastWriteAt = Date.now();
     managed.isAltBuffer = true;
 
     const controller = new TerminalResizeController({
@@ -1012,6 +1015,77 @@ describe("TerminalResizeController", () => {
     // scrollback, so scrollToBottom is a no-op). reconcileGeometryFresh differs:
     // it exits above the pin for alt. Locking the asymmetry (#11316).
     expect(managed.terminal.scrollToBottom).toHaveBeenCalledOnce();
+  });
+
+  describe("applyDeferredResize over output not yet parsed", () => {
+    function setup(
+      opts: {
+        isAltBuffer?: boolean;
+        pendingWrites?: number;
+        queuedBytes?: number;
+        synchronized?: boolean;
+        recentWrite?: boolean;
+      } = {}
+    ) {
+      const managed = createManagedTerminal();
+      managed.latestCols = 120;
+      managed.latestRows = 40;
+      managed.attachGeneration = 3;
+      managed.isAltBuffer = opts.isAltBuffer ?? false;
+      (managed as { pendingWrites?: number }).pendingWrites = opts.pendingWrites ?? 0;
+      // Quiet for longer than the #10863 window unless the case says
+      // otherwise: only the condition under test can hold the resize back.
+      (managed as { lastWriteAt?: number }).lastWriteAt = opts.recentWrite
+        ? Date.now()
+        : Date.now() - REVEAL_REWRAP_QUIESCENT_MS - 1;
+      if (opts.synchronized) {
+        Object.assign(managed.terminal, { modes: { synchronizedOutputMode: true } });
+      }
+      const dataBuffer = {
+        flushForTerminal: vi.fn(),
+        resetForTerminal: vi.fn(),
+        getQueuedBytes: vi.fn(() => opts.queuedBytes ?? 0),
+        resumeFlush: vi.fn(),
+      };
+      const controller = new TerminalResizeController({
+        getInstance: vi.fn(() => managed),
+        dataBuffer: dataBuffer as any,
+      });
+      return { managed, controller, dataBuffer };
+    }
+
+    it.each([
+      ["main buffer, ingest bytes held", { queuedBytes: 512 }],
+      ["main buffer, DEC 2026 frame open", { synchronized: true }],
+      ["main buffer, parsed but inside the quiet window", { recentWrite: true }],
+      ["alt buffer, ingest bytes held", { isAltBuffer: true, queuedBytes: 512 }],
+      ["alt buffer, a batch still parsing", { isAltBuffer: true, pendingWrites: 1 }],
+      ["alt buffer, DEC 2026 frame open", { isAltBuffer: true, synchronized: true }],
+    ])("keeps both grids and owes a reveal repair: %s", (_label, opts) => {
+      // The held bytes were written for the grid the pane holds. Moving it
+      // first parses them at the new one, landing their cursor moves and
+      // erases on the wrong rows — the garble left after a switch.
+      const { managed, controller, dataBuffer } = setup(opts);
+
+      expect(controller.applyDeferredResize("term-1")).toBe(true);
+
+      expect(managed.terminal.resize).not.toHaveBeenCalled();
+      expect(resizeMock).not.toHaveBeenCalled();
+      expect(dataBuffer.flushForTerminal).not.toHaveBeenCalled();
+      expect(managed.revealPendingRepair).toBe(true);
+      expect(managed.revealPendingGeneration).toBe(3);
+      expect(managed.terminal.scrollToBottom).not.toHaveBeenCalled();
+    });
+
+    it("moves both grids once the output has parsed", () => {
+      const { managed, controller } = setup();
+
+      controller.applyDeferredResize("term-1");
+
+      expect(managed.terminal.resize).toHaveBeenCalledWith(120, 40);
+      expect(resizeMock).toHaveBeenCalledWith("term-1", 120, 40);
+      expect(managed.revealPendingRepair).toBeUndefined();
+    });
   });
 
   it("applyDeferredResize is a no-op when xterm dims already match latest", () => {
@@ -2647,6 +2721,171 @@ describe("TerminalResizeController", () => {
     }
   });
 
+  describe("automatic applyResize", () => {
+    function setup(opts: { settled?: boolean; queuedBytes?: number } = {}) {
+      const managed = createManagedTerminal();
+      if (opts.settled) {
+        managed.runtimeAgentId = "codex";
+        getEffectiveAgentConfigMock.mockReturnValue({
+          capabilities: { resizeStrategy: "settled" },
+        });
+      }
+      const state = { queuedBytes: opts.queuedBytes ?? 0, synchronized: false };
+      Object.assign(managed.terminal, {
+        _core: { _renderService: { dimensions: { css: { cell: CELL } } } },
+        modes: {
+          get synchronizedOutputMode() {
+            return state.synchronized;
+          },
+        },
+      });
+      const dataBuffer = {
+        flushForTerminal: vi.fn(),
+        resetForTerminal: vi.fn(),
+        getQueuedBytes: vi.fn(() => state.queuedBytes),
+        resumeFlush: vi.fn(),
+      };
+      const controller = new TerminalResizeController({
+        getInstance: vi.fn(() => managed),
+        dataBuffer: dataBuffer as any,
+      });
+      return { managed, controller, dataBuffer, state };
+    }
+
+    it("waits for held output to parse before moving either grid", () => {
+      // An attach or wake resize nobody asked for: the held bytes were written
+      // for the grid the pane holds and must parse there first.
+      const { managed, controller, dataBuffer, state } = setup({ queuedBytes: 512 });
+
+      controller.applyResize("term-1", 120, 40, { automatic: true });
+      expect(managed.terminal.resize).not.toHaveBeenCalled();
+      expect(resizeMock).not.toHaveBeenCalled();
+      expect(dataBuffer.flushForTerminal).not.toHaveBeenCalled();
+      expect(controller.hasPendingResize("term-1")).toBe(true);
+
+      state.queuedBytes = 0;
+      vi.advanceTimersByTime(SETTLED_RESIZE_DELAY_MS);
+      expect(managed.terminal.resize).toHaveBeenCalledWith(120, 40);
+      expect(resizeMock).toHaveBeenCalledWith("term-1", 120, 40);
+    });
+
+    it("treats a row-only change as a grid change", () => {
+      const { managed, controller } = setup({ queuedBytes: 512 });
+
+      controller.applyResize("term-1", 80, 30, { automatic: true });
+
+      expect(managed.terminal.resize).not.toHaveBeenCalled();
+      expect(resizeMock).not.toHaveBeenCalled();
+    });
+
+    it("carries the flag from an observer-style resize, as a mount or reveal fit sends it", () => {
+      const { managed, controller, state } = setup({ queuedBytes: 512 });
+
+      expect(controller.resize("term-1", 1210, 800, { immediate: true, automatic: true })).toEqual({
+        cols: colsFor(1210),
+        rows: 40,
+      });
+      expect(managed.terminal.resize).not.toHaveBeenCalled();
+
+      state.queuedBytes = 0;
+      vi.advanceTimersByTime(AUTOMATIC_RESIZE_RETRY_MS);
+      expect(managed.terminal.resize).toHaveBeenCalledWith(colsFor(1210), 40);
+      expect(resizeMock).toHaveBeenCalledWith("term-1", colsFor(1210), 40);
+    });
+
+    it("forgets the stamped box when a lock drops a waiting retry, so the pass after it re-measures", () => {
+      const { managed, controller } = setup({ queuedBytes: 512 });
+
+      controller.resize("term-1", 1210, 800, { immediate: true, automatic: true });
+      expect(managed.lastWidth).toBe(1210);
+      controller.lockResize("term-1", true);
+
+      expect(controller.hasPendingResize("term-1")).toBe(false);
+      expect(managed.lastWidth).toBe(0);
+      expect(managed.lastHeight).toBe(0);
+    });
+
+    it("leaves a person's resize to go ahead, flushing first", () => {
+      const { managed, controller, dataBuffer } = setup({ queuedBytes: 512 });
+
+      controller.applyResize("term-1", 120, 40);
+
+      expect(dataBuffer.flushForTerminal).toHaveBeenCalledWith("term-1");
+      expect(managed.terminal.resize).toHaveBeenCalledWith(120, 40);
+      expect(resizeMock).toHaveBeenCalledWith("term-1", 120, 40);
+    });
+
+    it("re-checks a settled commit it scheduled, so a frame opened during the wait holds it", () => {
+      // Quiet when the fit ran, so the settled timer was scheduled; a DEC 2026
+      // frame opened in the 500ms since must not be cropped mid-paint.
+      const { managed, controller, state } = setup({ settled: true });
+
+      controller.applyResize("term-1", 120, 40, { automatic: true });
+      state.synchronized = true;
+      vi.advanceTimersByTime(SETTLED_RESIZE_DELAY_MS);
+      expect(managed.terminal.resize).not.toHaveBeenCalled();
+      expect(resizeMock).not.toHaveBeenCalled();
+
+      state.synchronized = false;
+      vi.advanceTimersByTime(SETTLED_RESIZE_DELAY_MS);
+      expect(managed.terminal.resize).toHaveBeenCalledWith(120, 40);
+      expect(resizeMock).toHaveBeenCalledWith("term-1", 120, 40);
+    });
+
+    it("gives a settled-strategy agent its coalescing delay even when output holds it back", () => {
+      const { managed, controller, state } = setup({ settled: true, queuedBytes: 512 });
+
+      controller.applyResize("term-1", 120, 40, { automatic: true });
+      state.queuedBytes = 0;
+      vi.advanceTimersByTime(SETTLED_RESIZE_DELAY_MS - 1);
+      expect(managed.terminal.resize).not.toHaveBeenCalled();
+
+      vi.advanceTimersByTime(1);
+      expect(managed.terminal.resize).toHaveBeenCalledWith(120, 40);
+    });
+
+    it("keeps waiting when an automatic request runs a queued job for the same box early", () => {
+      // The box's debounce job is already queued; an immediate automatic fit
+      // for that same box must not turn it into an unconditional commit.
+      const { managed, controller, state } = setup({ queuedBytes: 512 });
+      managed.lastWidth = 1210;
+      managed.lastHeight = 800;
+      managed.latestCols = colsFor(1210);
+      managed.latestRows = 40;
+      managed.resizeDebounceTimer = setTimeout(() => {}, 10_000) as unknown as number;
+
+      expect(
+        controller.resize("term-1", 1210, 800, { immediate: true, automatic: true })
+      ).toBeNull();
+      expect(managed.terminal.resize).not.toHaveBeenCalled();
+
+      state.queuedBytes = 0;
+      vi.advanceTimersByTime(AUTOMATIC_RESIZE_RETRY_MS);
+      expect(managed.terminal.resize).toHaveBeenCalledWith(colsFor(1210), 40);
+    });
+
+    it("keeps a person's settled commit unconditional", () => {
+      const { managed, controller, state } = setup({ settled: true });
+
+      controller.applyResize("term-1", 120, 40);
+      state.synchronized = true;
+      vi.advanceTimersByTime(SETTLED_RESIZE_DELAY_MS);
+
+      expect(managed.terminal.resize).toHaveBeenCalledWith(120, 40);
+    });
+
+    it("carries the flag from fit", () => {
+      const { managed, controller } = setup({ queuedBytes: 512 });
+      managed.fitAddon.proposeDimensions = vi.fn(() => ({ cols: 120, rows: 40 }));
+
+      controller.fit("term-1", { automatic: true });
+
+      expect(managed.terminal.resize).not.toHaveBeenCalled();
+      expect(managed.latestCols).toBe(120);
+      expect(controller.hasPendingResize("term-1")).toBe(true);
+    });
+  });
+
   describe("applyBackgroundResize", () => {
     function makeController(managed: ReturnType<typeof createManagedTerminal> | undefined) {
       return new TerminalResizeController({
@@ -2694,6 +2933,157 @@ describe("TerminalResizeController", () => {
       expect(managed.latestRows).toBe(40);
       expect(managed.lastWidth).toBe(1600);
       expect(managed.lastHeight).toBe(800);
+    });
+
+    describe("over output not yet parsed", () => {
+      function setup(opts: {
+        pendingWrites?: number;
+        queuedBytes?: number;
+        synchronized?: boolean;
+      }) {
+        const managed = createManagedTerminal();
+        managed.isFocused = true;
+        managed.isVisible = true;
+        managed.lastAppliedTier = TerminalRefreshTier.FOCUSED;
+        managed.lastWidth = 800;
+        managed.lastHeight = 480;
+        managed.latestCols = 80;
+        managed.latestRows = 24;
+        const state = {
+          pendingWrites: opts.pendingWrites ?? 0,
+          queuedBytes: opts.queuedBytes ?? 0,
+          synchronized: opts.synchronized ?? false,
+        };
+        Object.defineProperty(managed, "pendingWrites", { get: () => state.pendingWrites });
+        Object.assign(managed.terminal, {
+          _core: { _renderService: { dimensions: { css: { cell: { width: 10, height: 20 } } } } },
+          modes: {
+            get synchronizedOutputMode() {
+              return state.synchronized;
+            },
+          },
+        });
+        const dataBuffer = {
+          flushForTerminal: vi.fn(),
+          resetForTerminal: vi.fn(),
+          getQueuedBytes: vi.fn(() => state.queuedBytes),
+          resumeFlush: vi.fn(),
+        };
+        const controller = new TerminalResizeController({
+          getInstance: vi.fn(() => managed),
+          dataBuffer: dataBuffer as any,
+        });
+        const parsed = () => {
+          state.pendingWrites = 0;
+          state.queuedBytes = 0;
+          state.synchronized = false;
+        };
+        return { managed, controller, dataBuffer, parsed };
+      }
+
+      it.each([
+        ["ingest bytes held", { queuedBytes: 512 }],
+        ["a batch still parsing", { pendingWrites: 1 }],
+        ["a DEC 2026 frame open", { synchronized: true }],
+      ])(
+        "keeps both grids until the output has parsed, then moves them together: %s",
+        (_label, opts) => {
+          // A cached view's panes keep receiving output. Bytes written for the
+          // old grid would parse at the estimate's and land their cursor moves
+          // and erases on the wrong rows.
+          const { managed, controller, dataBuffer, parsed } = setup(opts);
+
+          expect(controller.applyBackgroundResize("term-1", 1600, 800)).toBeNull();
+          expect(managed.terminal.resize).not.toHaveBeenCalled();
+          expect(resizeMock).not.toHaveBeenCalled();
+          expect(dataBuffer.flushForTerminal).not.toHaveBeenCalled();
+
+          // Still unparsed at the first settled tick: it waits again.
+          vi.advanceTimersByTime(SETTLED_RESIZE_DELAY_MS);
+          expect(managed.terminal.resize).not.toHaveBeenCalled();
+          expect(resizeMock).not.toHaveBeenCalled();
+
+          parsed();
+          const order: string[] = [];
+          managed.terminal.resize.mockImplementation(() => order.push("xterm"));
+          resizeMock.mockImplementation(() => order.push("pty"));
+          vi.advanceTimersByTime(SETTLED_RESIZE_DELAY_MS);
+          expect(managed.terminal.resize).toHaveBeenCalledWith(colsFor(1600), 40);
+          expect(resizeMock).toHaveBeenCalledWith("term-1", colsFor(1600), 40);
+          expect(order).toEqual(["xterm", "pty"]);
+        }
+      );
+
+      it("commits the way a person's resize does once output has kept arriving past its waits", () => {
+        // A pane whose output never stops still gets its grid; it just gets it
+        // flush-first, like a window drag, rather than never.
+        const { managed, controller, dataBuffer } = setup({ queuedBytes: 512 });
+
+        controller.applyBackgroundResize("term-1", 1600, 800);
+        vi.advanceTimersByTime(AUTOMATIC_RESIZE_RETRY_MS * AUTOMATIC_RESIZE_MAX_WAITS);
+        expect(managed.terminal.resize).not.toHaveBeenCalled();
+
+        vi.advanceTimersByTime(AUTOMATIC_RESIZE_RETRY_MS);
+        expect(dataBuffer.flushForTerminal).toHaveBeenCalledWith("term-1");
+        expect(managed.terminal.resize).toHaveBeenCalledWith(colsFor(1600), 40);
+        expect(resizeMock).toHaveBeenCalledWith("term-1", colsFor(1600), 40);
+      });
+
+      it("drops the estimate if the output it waited out entered the alternate screen", () => {
+        // A full-screen TUI is never sized to the window-ratio estimate; the
+        // reveal repair measures its real box instead (#16359).
+        const { managed, controller, parsed } = setup({ queuedBytes: 512 });
+        managed.attachGeneration = 9;
+
+        controller.applyBackgroundResize("term-1", 1600, 800);
+        parsed();
+        managed.isAltBuffer = true;
+        vi.advanceTimersByTime(AUTOMATIC_RESIZE_RETRY_MS);
+
+        expect(managed.terminal.resize).not.toHaveBeenCalled();
+        expect(resizeMock).not.toHaveBeenCalled();
+        expect(managed.revealPendingRepair).toBe(true);
+        expect(managed.revealPendingGeneration).toBe(9);
+        expect(controller.hasPendingResize("term-1")).toBe(false);
+        // Nothing left for a wake resync to replay onto the TUI.
+        expect(managed.latestCols).toBe(managed.terminal.cols);
+        expect(managed.latestRows).toBe(managed.terminal.rows);
+      });
+
+      it("doesn't hold a parsed pane to the quiet window", () => {
+        // A hidden pane follows its box as soon as its output has parsed; only
+        // the out-of-band wake and reveal writers wait for quiet.
+        const { managed, controller } = setup({});
+        (managed as { lastWriteAt?: number }).lastWriteAt = Date.now();
+
+        expect(controller.applyBackgroundResize("term-1", 1600, 800)).toEqual({
+          cols: colsFor(1600),
+          rows: 40,
+        });
+        expect(managed.terminal.resize).toHaveBeenCalledWith(colsFor(1600), 40);
+        expect(resizeMock).toHaveBeenCalledWith("term-1", colsFor(1600), 40);
+      });
+
+      it("holds the cancelled job's target back too, and commits it once parsed", () => {
+        // The redundant-box branch commits the target a cancelled foreground
+        // job held; that is a grid change like any other, and dropping it
+        // would leave the box stamped as handled with the grid never moved.
+        const { managed, controller, parsed } = setup({ queuedBytes: 512 });
+        managed.lastWidth = 1600;
+        managed.lastHeight = 800;
+        managed.latestCols = colsFor(1600);
+        managed.latestRows = 40;
+        managed.resizeDebounceTimer = setTimeout(() => {}, 10_000) as unknown as number;
+
+        expect(controller.applyBackgroundResize("term-1", 1600, 800)).toBeNull();
+        expect(managed.terminal.resize).not.toHaveBeenCalled();
+        expect(resizeMock).not.toHaveBeenCalled();
+
+        parsed();
+        vi.advanceTimersByTime(SETTLED_RESIZE_DELAY_MS);
+        expect(managed.terminal.resize).toHaveBeenCalledWith(colsFor(1600), 40);
+        expect(resizeMock).toHaveBeenCalledWith("term-1", colsFor(1600), 40);
+      });
     });
 
     it("leaves an alt-screen pane's grids untouched and owes it a reveal repair (#16359)", () => {
@@ -3411,19 +3801,53 @@ describe("TerminalResizeController", () => {
       }
     );
 
-    it("still reflows a main-buffer pane while a synchronized block is open", () => {
-      // The block wait is an alt-screen rule. The main buffer's callers gate
-      // on the block themselves, and an explicit Redraw must still land.
+    it("waits out an open synchronized block on a main-buffer pane, except under force", () => {
+      // The frame was sized for the grid the pane holds; an automatic reveal
+      // that moves it mid-frame lands the rest of the frame on the wrong rows.
+      // An explicit Redraw still lands.
       const managed = createManagedTerminal();
       managed.fitAddon.proposeDimensions = vi.fn(() => ({ cols: 100, rows: 30 }));
       Object.assign(managed.terminal, { modes: { synchronizedOutputMode: true } });
 
       const controller = makeController(managed);
 
-      expect(controller.reconcileGeometryFresh("term-1")).toBe(true);
+      expect(controller.reconcileGeometryFresh("term-1")).toBe(false);
+      expect(managed.terminal.resize).not.toHaveBeenCalled();
+      expect(managed.latestCols).toBe(80);
+
+      expect(controller.reconcileGeometryFresh("term-1", { force: true })).toBe(true);
       expect(managed.terminal.resize).toHaveBeenCalledWith(100, 30);
       expect(resizeMock).toHaveBeenCalledWith("term-1", 100, 30);
       expect(managed.terminal.scrollToBottom).toHaveBeenCalledOnce();
+    });
+
+    it("waits for a quiet main-buffer pane's held ingest bytes before moving its grid", () => {
+      // Quiet by #10863's window, but a hidden pane's batch is still held:
+      // it was written for the old grid, so it must parse there first.
+      const managed = createManagedTerminal();
+      managed.fitAddon.proposeDimensions = vi.fn(() => ({ cols: 100, rows: 30 }));
+      (managed as { lastWriteAt?: number }).lastWriteAt =
+        Date.now() - REVEAL_REWRAP_QUIESCENT_MS - 1;
+      const dataBuffer = {
+        flushForTerminal: vi.fn(),
+        resetForTerminal: vi.fn(),
+        getQueuedBytes: vi.fn(() => 2048),
+        resumeFlush: vi.fn(),
+      };
+      const controller = new TerminalResizeController({
+        getInstance: vi.fn(() => managed),
+        dataBuffer: dataBuffer as any,
+      });
+
+      expect(controller.reconcileGeometryFresh("term-1")).toBe(false);
+      expect(managed.terminal.resize).not.toHaveBeenCalled();
+      expect(resizeMock).not.toHaveBeenCalled();
+      expect(managed.latestCols).toBe(80);
+
+      // A Redraw flushes them at the old grid, then moves both.
+      expect(controller.reconcileGeometryFresh("term-1", { force: true })).toBe(true);
+      expect(dataBuffer.flushForTerminal).toHaveBeenCalledWith("term-1");
+      expect(managed.terminal.resize).toHaveBeenCalledWith(100, 30);
     });
 
     it("waits out an open synchronized block on an alt-screen pane, even under force", () => {

@@ -4,7 +4,9 @@ import {
   beginSwitchTrace,
   consumeSwitchTrace,
   getActiveSwitchTrace,
+  getRecentViewSwitch,
   markSwitch,
+  noteViewSwitch,
   resetSwitchTraceForTesting,
   setActiveSwitchTrace,
 } from "../switchTrace";
@@ -75,5 +77,25 @@ describe("switchTrace", () => {
   it("markSwitch without any trace still records the mark", () => {
     markSwitch("project_switch.intent");
     expect(window.__DAINTREE_PERF_MARKS__![0]!.meta).toEqual({});
+  });
+
+  it("getRecentViewSwitch reports the latest switch only inside its window", () => {
+    vi.useFakeTimers();
+    expect(getRecentViewSwitch(10_000)).toBeNull();
+
+    noteViewSwitch("worktree");
+    vi.advanceTimersByTime(2_000);
+    noteViewSwitch("project");
+    vi.advanceTimersByTime(1_500);
+    expect(getRecentViewSwitch(10_000)).toEqual({ kind: "project", msSinceSwitch: 1_500 });
+
+    vi.advanceTimersByTime(8_501);
+    expect(getRecentViewSwitch(10_000)).toBeNull();
+  });
+
+  it("resetSwitchTraceForTesting forgets the last view switch", () => {
+    noteViewSwitch("worktree");
+    resetSwitchTraceForTesting();
+    expect(getRecentViewSwitch(10_000)).toBeNull();
   });
 });
