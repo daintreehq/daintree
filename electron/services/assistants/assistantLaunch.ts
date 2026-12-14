@@ -155,8 +155,9 @@ export type AssistantLaunchResult =
       status: "refused";
       reason: AssistantLaunchRefusal;
       /**
-       * A launch-failed start whose lane keeps a pointer afterwards (#18497):
-       * the attempt may have left it, and only someone who looks can tell.
+       * A launch-failed start whose lane keeps a pointer afterwards, with no
+       * run in it (#18497): the attempt may have left it, and only someone
+       * who looks can tell.
        */
       keptSlot?: number;
     };
@@ -382,10 +383,15 @@ export async function startAssistantWithoutView(
         : {}),
     })
     .catch((): SpawnOutcome => ({ started: false }));
-  // A pointer this attempt left in the lane is named, so it can be found and let go.
+  // A pointer this attempt may have left in the lane is named, so it can be
+  // found and let go; a lane another run took is that run's.
   const laneSlot = slot;
   const launchFailed = (): AssistantLaunchResult => {
-    const keptSlot = deps.keptSlots?.(project.id).includes(laneSlot) ? laneSlot : undefined;
+    const keptSlot =
+      deps.keptSlots?.(project.id).includes(laneSlot) &&
+      !deps.occupiedSlots(project.id).includes(laneSlot)
+        ? laneSlot
+        : undefined;
     return keptSlot !== undefined
       ? { status: "refused", reason: "launch-failed", keptSlot }
       : refused("launch-failed");

@@ -518,12 +518,6 @@ interface HelpSessionRecord {
    */
   resumeUnconfirmed?: true;
   /**
-   * The pointer its launch wrote into a lane that kept nothing, and the lane's
-   * revision after that write (#18497). A spawn proven never to have run gives
-   * the lane back only while both are still this launch's.
-   */
-  launchIntoVacantLane?: { entry: PendingHelpHibernation; revision: number };
-  /**
    * Renderer `ActionContext` snapshot bound at provision time. Returned by
    * `getActionContextForToken` so the MCP handshake can pin every tool call
    * to the worktree/terminal the user had focused when they launched the
@@ -705,6 +699,19 @@ export class HelpSessionService {
   // relaunch and discard (#13205). Shutdown's late captures compare it, so one
   // can't land on a conversation that replaced the one it was captured from.
   private readonly laneRevisionBySlotKey = new Map<string, number>();
+  // The latest launch into each lane that kept nothing, with the pointer it
+  // wrote and the revision after it (#18497). Held apart from the session, so
+  // a spawn proven never to have run can give the lane back after a view's
+  // probe revoked its session. Any later launch in the lane replaces it.
+  private readonly vacantLaneLaunches = new Map<
+    string,
+    {
+      sessionId: string;
+      terminalId: string | undefined;
+      entry: PendingHelpHibernation;
+      revision: number;
+    }
+  >();
   // #10815: per-project assistant-panel visibility, reported by the renderer
   // whenever its `isOpen` changes. Read at capture time to stamp
   // `panelWasOpen` onto the eviction hibernation entry so cold switch-back can
@@ -2436,12 +2443,14 @@ export class HelpSessionService {
       ? store.set(slotKey, entry, this.laneRuns.get(slotKey)?.confirmed === true)
       : store.set(slotKey, entry);
     if (options?.intoVacantLane === true) {
-      record.launchIntoVacantLane = {
+      this.vacantLaneLaunches.set(slotKey, {
+        sessionId: record.sessionId,
+        terminalId: this.terminalBySessionId.get(record.sessionId),
         entry,
         revision: this.laneRevisionBySlotKey.get(slotKey) ?? 0,
-      };
+      });
     } else {
-      delete record.launchIntoVacantLane;
+      this.vacantLaneLaunches.delete(slotKey);
     }
     if (conversationOwnershipId !== undefined) {
       try {
@@ -2457,24 +2466,25 @@ export class HelpSessionService {
    * Give back the lane a launch took while it kept nothing, once its spawn is
    * proven never to have run (#18497): an id-less pointer would otherwise
    * strand the slot as kept, though no conversation or work came of it. Only
-   * while the session still holds the lane alone and the pointer is still the
-   * one its launch wrote, so a takeover, a capture or a resume claim keeps it.
-   * Called before the session's revoke; resolves whether the lane was freed.
+   * while the pointer is still the one its launch wrote and no other session
+   * runs in the lane, so a takeover, a capture or a resume claim keeps it. The
+   * session itself may already be revoked. Resolves whether the lane was freed.
    */
   releaseUnstartedLane(sessionId: string): Promise<boolean> {
-    const record = this.sessionsById.get(sessionId);
     const store = this.pendingHibernationStore;
-    if (!record || record.revoked || !record.launchIntoVacantLane || !store) {
-      return Promise.resolve(false);
-    }
-    const slotKey = assistantSlotKey(record.projectId, record.slot);
+    const slotKey = [...this.vacantLaneLaunches].find(
+      ([, launch]) => launch.sessionId === sessionId
+    )?.[0];
+    if (!store || slotKey === undefined) return Promise.resolve(false);
     return this.withLaneLock(slotKey, async () => {
-      const launch = record.launchIntoVacantLane;
-      const occupant = this.laneOccupant(record.projectId, record.slot);
+      const launch = this.vacantLaneLaunches.get(slotKey);
+      const record = this.sessionsById.get(sessionId);
+      const occupant = [...this.sessionsByToken.values()].find(
+        (other) => !other.revoked && assistantSlotKey(other.projectId, other.slot) === slotKey
+      );
       if (
-        !launch ||
-        record.revoked ||
-        (occupant !== undefined && occupant !== record) ||
+        launch?.sessionId !== sessionId ||
+        (occupant !== undefined && occupant.sessionId !== sessionId) ||
         store.get(slotKey) !== launch.entry ||
         (this.laneRevisionBySlotKey.get(slotKey) ?? 0) !== launch.revision ||
         this.claimsBySlotKey.has(slotKey) ||
@@ -2483,14 +2493,18 @@ export class HelpSessionService {
       ) {
         return false;
       }
-      delete record.launchIntoVacantLane;
+      this.vacantLaneLaunches.delete(slotKey);
       this.bumpLaneRevision(slotKey);
-      const terminalId = this.terminalBySessionId.get(sessionId);
-      if (terminalId !== undefined && this.laneRuns.get(slotKey)?.terminalId === terminalId) {
+      if (
+        launch.terminalId !== undefined &&
+        this.laneRuns.get(slotKey)?.terminalId === launch.terminalId
+      ) {
         this.laneRuns.delete(slotKey);
       }
-      record.agentSessionId = undefined;
-      record.conversationOwnershipId = undefined;
+      if (record) {
+        record.agentSessionId = undefined;
+        record.conversationOwnershipId = undefined;
+      }
       if (launch.entry.conversationOwnershipId !== undefined) {
         this.forgetConversationOwnership(launch.entry.conversationOwnershipId);
       }

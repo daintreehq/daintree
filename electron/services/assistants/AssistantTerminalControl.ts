@@ -338,7 +338,7 @@ function startRefusalMessage(
 ): string {
   // The attempt may have left the lane's pointer (#18497): say where, and how to let it go.
   if (reason === "launch-failed" && keptSlot !== undefined) {
-    return `The assistant couldn't be confirmed as started in slot ${keptSlot}, and nothing is running for it. The attempt may have left slot ${keptSlot} kept: 'assistant.list' shows it under keptSlots. If that entry holds nothing worth keeping, free the slot with 'assistant.forget' {"slot":${keptSlot}} and confirm.`;
+    return `The start in slot ${keptSlot} couldn't be confirmed, and it may have left the slot kept. If 'assistant.list' shows slot ${keptSlot} under keptSlots and that entry holds nothing worth keeping, 'assistant.forget' {"slot":${keptSlot}} frees it once the person confirms; they can also close it from the Assistant panel.`;
   }
   switch (reason) {
     case "no-project":

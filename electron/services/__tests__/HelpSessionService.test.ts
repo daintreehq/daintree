@@ -4840,6 +4840,8 @@ describe("HelpSessionService", () => {
           await service.revokeSession(attempt.sessionId);
 
           expect(backing.has(lane)).toBe(false);
+          // The person's choice to keep the lane running outlives the attempt.
+          expect(hibernationStore.clear).toHaveBeenCalledWith(lane, { keepRunningChoice: true });
           expect(service.listPendingHibernationSlots("proj-1")).toEqual([]);
           expect(mockMcpServerService.forgetAssistantConversation).toHaveBeenCalledWith(ownership);
           // The slot is vacant again for a start that never replaces a kept one.
@@ -4848,37 +4850,68 @@ describe("HelpSessionService", () => {
           ).resolves.toBeTruthy();
         });
 
+        it("still gives the lane back once a view's probe revoked the attempt", async () => {
+          const attempt = await refusedFreshLaunch("term-refused");
+          await service.revokeSession(attempt.sessionId);
+
+          await expect(service.releaseUnstartedLane(attempt.sessionId)).resolves.toBe(true);
+          expect(backing.has(lane)).toBe(false);
+        });
+
         it("keeps a lane that already kept an id-less pointer before the launch", async () => {
           backing.set(lane, { agentId: "claude", agentSessionId: "", cwd: "/x", capturedAt: 1 });
           const attempt = await refusedFreshLaunch("term-refused");
+          const written = backing.get(lane);
+          hibernationStore.clear.mockClear();
 
           await expect(service.releaseUnstartedLane(attempt.sessionId)).resolves.toBe(false);
           await service.revokeSession(attempt.sessionId);
 
-          expect(backing.has(lane)).toBe(true);
+          expect(backing.get(lane)).toBe(written);
+          expect(hibernationStore.clear).not.toHaveBeenCalled();
           expect(service.listPendingHibernationSlots("proj-1")).toEqual([0]);
         });
 
-        it("leaves the lane to a launch that took it over meanwhile", async () => {
+        it("leaves the lane to a session that took it over and hasn't written its own pointer", async () => {
           const attempt = await refusedFreshLaunch("term-refused");
+          const written = backing.get(lane);
           // A provision that doesn't wait for a vacancy displaces the attempt.
+          const taker = await service.provisionSession(provisionInput());
+          if (!taker) throw new Error("expected provision");
+          expect(service.markTerminalForToken(taker.token, "term-taker")).toBe(true);
+
+          await expect(service.releaseUnstartedLane(attempt.sessionId)).resolves.toBe(false);
+
+          expect(backing.get(lane)).toBe(written);
+          expect(service.getRunningLaneSession("proj-1", 0)?.sessionId).toBe(taker.sessionId);
+        });
+
+        it("leaves the pointer a takeover wrote", async () => {
+          const attempt = await refusedFreshLaunch("term-refused");
           const taker = await service.provisionSession(provisionInput());
           if (!taker) throw new Error("expected provision");
           expect(service.markTerminalForToken(taker.token, "term-taker")).toBe(true);
           await service.recordLaneLaunchForToken(taker.token, undefined, {
             freshConversation: true,
           });
+          await service.revokeSession(taker.sessionId);
           const taken = backing.get(lane);
 
           await expect(service.releaseUnstartedLane(attempt.sessionId)).resolves.toBe(false);
-
           expect(backing.get(lane)).toBe(taken);
-          expect(service.getRunningLaneSession("proj-1", 0)?.sessionId).toBe(taker.sessionId);
         });
 
-        it("keeps a pointer rewritten since the launch wrote it", async () => {
+        it("keeps a pointer something else replaced since the launch wrote it", async () => {
           const attempt = await refusedFreshLaunch("term-refused");
-          // The same session relaunched over its own pointer: no longer the vacant lane's first.
+          const replaced = { ...backing.get(lane)! };
+          backing.set(lane, replaced);
+
+          await expect(service.releaseUnstartedLane(attempt.sessionId)).resolves.toBe(false);
+          expect(backing.get(lane)).toBe(replaced);
+        });
+
+        it("keeps a pointer the same session relaunched over", async () => {
+          const attempt = await refusedFreshLaunch("term-refused");
           await service.recordLaneLaunchForToken(attempt.token, "conv-later");
 
           await expect(service.releaseUnstartedLane(attempt.sessionId)).resolves.toBe(false);
@@ -4887,16 +4920,31 @@ describe("HelpSessionService", () => {
 
         it("keeps a pointer while a capture holds the lane", async () => {
           const attempt = await refusedFreshLaunch("term-refused");
+          const written = backing.get(lane);
           let finishKill: (id: string | null) => void = () => {};
           mockPtyGracefulKill.mockImplementationOnce(
             () => new Promise<string | null>((resolve) => (finishKill = resolve))
           );
+          // The capture's placeholder isn't written, so only the capture itself holds the lane.
+          hibernationStore.set.mockImplementationOnce(() => Promise.resolve());
           const capture = service.revokeSession(attempt.sessionId, { captureHibernation: true });
 
           await expect(service.releaseUnstartedLane(attempt.sessionId)).resolves.toBe(false);
+          expect(backing.get(lane)).toBe(written);
           finishKill(null);
           await capture;
-          expect(backing.has(lane)).toBe(true);
+        });
+
+        it("keeps a pointer a resume has claimed", async () => {
+          const attempt = await refusedFreshLaunch("term-refused");
+          const written = backing.get(lane);
+          await service.revokeSession(attempt.sessionId);
+          await expect(service.claimLaneResume("proj-1", 0)).resolves.toMatchObject({
+            status: "claimed",
+          });
+
+          await expect(service.releaseUnstartedLane(attempt.sessionId)).resolves.toBe(false);
+          expect(backing.get(lane)).toBe(written);
         });
       });
 
