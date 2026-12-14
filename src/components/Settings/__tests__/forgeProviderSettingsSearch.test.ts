@@ -58,6 +58,7 @@ function fullIndex(): SettingsSearchEntry[] {
           instanceId: manifest.name,
           origin: "global",
           projectId: null,
+          isBuiltin: true,
           manifest,
         } as unknown as LoadedPluginInfo,
         name: manifest.displayName ?? manifest.name,
@@ -85,6 +86,18 @@ describe("buildForgeProviderSearchEntries", () => {
     expect(pages.every((e) => e.id.startsWith(FORGE_PROVIDER_RESULT_PREFIX))).toBe(true);
   });
 
+  it("lands every declared heading on an anchor, under its own provider's tab", () => {
+    const sections = buildForgeProviderSearchEntries(providersOf(MANIFESTS), resolveAll).filter(
+      (e) => e.kind === "section"
+    );
+    const declared = [GITHUB_SETTINGS_SEARCH, GITLAB_SETTINGS_SEARCH, JIRA_SETTINGS_SEARCH]
+      .flatMap((search) => search.sections ?? [])
+      .filter((section) => section.anchor !== undefined).length;
+    expect(sections.filter((e) => e.anchor !== undefined)).toHaveLength(declared);
+    // Each heading names the provider its tab belongs to, not another's.
+    for (const entry of sections) expect(entry.keywords?.[0]).toBe(entry.subtabLabel);
+  });
+
   it("files every declared heading under the provider's tab, landing on its anchor", () => {
     const github = buildForgeProviderSearchEntries(providersOf(MANIFESTS), resolveAll).filter(
       (e) => e.kind === "section" && e.subtab === GITHUB_ID
@@ -100,19 +113,25 @@ describe("buildForgeProviderSearchEntries", () => {
 
   it("leaves out a provider whose tab wouldn't show", () => {
     const [github, gitlab, jira] = providersOf(MANIFESTS);
+    const asked: string[] = [];
     const entries = buildForgeProviderSearchEntries(
       [
-        // Can't run: its tab is only a warning.
+        // Can't run: its tab is only a warning, whatever its view declares.
         { ...github!, unavailableReason: "Needs a newer Daintree" },
         // Its plugin is disabled, or its enablement isn't known yet: the slot is null.
         gitlab!,
         jira!,
-        // Linear ships no settings tab of its own.
+        // Linear ships no settings tab of its own, so there is no slot to ask about.
         ...providersOf([linearManifest as unknown as PluginManifest]),
       ],
-      (slotId) => (slotId === "jira.forgeSettingsTab" ? JIRA_SETTINGS_SEARCH : null)
+      (slotId) => {
+        asked.push(slotId);
+        if (slotId === "gitlab.forgeSettingsTab") return null;
+        return VIEW_SEARCH[slotId] ?? {};
+      }
     );
     expect(new Set(entries.map((e) => e.subtab))).toEqual(new Set([JIRA_ID]));
+    expect(asked).toEqual(["gitlab.forgeSettingsTab", "jira.forgeSettingsTab"]);
   });
 
   it("still lists the page of a tab that declares nothing for search", () => {
@@ -175,12 +194,10 @@ describe("searching settings for a forge provider", () => {
   });
 
   it("finds each provider's headings by the words on the tab", () => {
-    expect(
-      search("get a token")
-        .filter((e) => e.tab === "code-forge")
-        .map((e) => e.subtab)
-    ).toEqual(expect.arrayContaining([GITHUB_ID, GITLAB_ID, JIRA_ID]));
-    expect(search("stored token")[0]).toMatchObject({ tab: "code-forge" });
+    expect(new Set(search("get a token").map((e) => e.id))).toEqual(
+      new Set([GITHUB_ID, GITLAB_ID, JIRA_ID].map((id) => `forge-provider:${id}:get-token`))
+    );
+    expect(search("stored token")[0]?.id).toMatch(/^forge-provider:.*:stored-token$/);
     expect(search("github enterprise server")[0]).toMatchObject({
       anchor: "github-enterprise",
     });

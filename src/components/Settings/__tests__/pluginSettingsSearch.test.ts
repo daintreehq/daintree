@@ -238,30 +238,34 @@ describe("buildPluginSettingsSearchEntries", () => {
     expect(entries.some((e) => e.id === "plugin:acme.gitlab:host")).toBe(true);
   });
 
-  it("leaves out the secret fields of a forge plugin whose Code forge tab takes its credentials", () => {
+  it("leaves out the secret fields of a builtin forge plugin whose Code forge tab takes its credentials", () => {
     const fields = [
       { id: "host", type: "string", label: "Host" },
       { id: "token", type: "secret", label: "Token" },
     ] as SettingDefinition[];
-    const withTab = buildPluginSettingsSearchEntries([
-      {
-        name: "Forge",
-        plugin: plugin("acme.forge", fields, "global", {
-          forgeProviders: [{ id: "forge", name: "Forge", slots: { settingsTab: "forge.tab" } }],
+    const forge = (isBuiltin: boolean, settingsTab?: string) => ({
+      name: "Forge",
+      plugin: {
+        ...plugin("acme.forge", fields, "global", {
+          forgeProviders: [
+            { id: "forge", name: "Forge", ...(settingsTab ? { slots: { settingsTab } } : {}) },
+          ],
         }),
+        isBuiltin,
       },
+    });
+    const ids = (entries: ReturnType<typeof buildPluginSettingsSearchEntries>) =>
+      fieldRows(entries).map((e) => e.id);
+    expect(ids(buildPluginSettingsSearchEntries([forge(true, "forge.tab")]))).toEqual([
+      "plugin:acme.forge:host",
     ]);
-    expect(fieldRows(withTab).map((e) => e.id)).toEqual(["plugin:acme.forge:host"]);
     // Without a tab of its own, the form is where its secret is set.
-    const withoutTab = buildPluginSettingsSearchEntries([
-      {
-        name: "Forge",
-        plugin: plugin("acme.forge", fields, "global", {
-          forgeProviders: [{ id: "forge", name: "Forge" }],
-        }),
-      },
+    expect(ids(buildPluginSettingsSearchEntries([forge(true)]))).toEqual([
+      "plugin:acme.forge:host",
+      "plugin:acme.forge:token",
     ]);
-    expect(fieldRows(withoutTab).map((e) => e.id)).toEqual([
+    // Another plugin's slot can never render, so its form keeps the secret.
+    expect(ids(buildPluginSettingsSearchEntries([forge(false, "forge.tab")]))).toEqual([
       "plugin:acme.forge:host",
       "plugin:acme.forge:token",
     ]);

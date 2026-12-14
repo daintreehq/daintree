@@ -94,14 +94,21 @@ const REGISTRY = new Map<string, SlotEntry>();
 // entry), so slot and panel resolution both subscribe to registration rather
 // than reading it once.
 const registryListeners = new Set<() => void>();
-let registryVersion = 0;
+
+// An immutable copy of the registry for consumers that resolve many slots at once,
+// rebuilt on the first read after a change: its identity is what tells them a
+// registration happened.
+let registrySnapshot: ReadonlyMap<string, SlotEntry> | null = null;
 
 function notifyRegistryChanged(): void {
-  registryVersion++;
+  registrySnapshot = null;
   for (const listener of registryListeners) listener();
 }
 
-const readRegistryVersion = (): number => registryVersion;
+function readRegistrySnapshot(): ReadonlyMap<string, SlotEntry> {
+  registrySnapshot ??= new Map(REGISTRY);
+  return registrySnapshot;
+}
 
 function subscribeRegistry(listener: () => void): () => void {
   registryListeners.add(listener);
@@ -266,18 +273,22 @@ export function useBuiltinView<P>(slotId: string): ComponentType<P> | null {
  * registration and on the owner's enable state, like {@link useBuiltinView}.
  */
 export function useBuiltinViewSearch(): (slotId: string) => BuiltinViewSearch | null {
-  const version = useSyncExternalStore(subscribeRegistry, readRegistryVersion, readRegistryVersion);
+  const registry = useSyncExternalStore(
+    subscribeRegistry,
+    readRegistrySnapshot,
+    readRegistrySnapshot
+  );
   const knownPluginIds = usePluginRuntimeStore((s) => s.pluginMetaById);
   const disabledPluginIds = usePluginRuntimeStore((s) => s.disabledPluginIds);
   const init = usePluginRuntimeStore((s) => s.init);
   useEffect(() => init(), [init]);
-  return useMemo(() => {
-    void version;
-    return (slotId: string) => {
-      const entry = resolveEntry(slotId, REGISTRY.get(slotId), knownPluginIds, disabledPluginIds);
+  return useMemo(
+    () => (slotId: string) => {
+      const entry = resolveEntry(slotId, registry.get(slotId), knownPluginIds, disabledPluginIds);
       return entry ? (entry.search ?? {}) : null;
-    };
-  }, [version, knownPluginIds, disabledPluginIds]);
+    },
+    [registry, knownPluginIds, disabledPluginIds]
+  );
 }
 
 export type BuiltinPanelViewResolution =
@@ -326,6 +337,7 @@ export function useBuiltinPanelView(
 
 export function __resetBuiltinRendererRegistryForTests(): void {
   REGISTRY.clear();
+  registrySnapshot = null;
   warnedMissingSlots.clear();
   guarded.clear();
 }

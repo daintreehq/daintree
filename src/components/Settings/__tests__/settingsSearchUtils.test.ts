@@ -6,7 +6,7 @@ import {
   HighlightText,
   parseQuery,
 } from "../settingsSearchUtils";
-import { SETTINGS_SEARCH_INDEX } from "../settingsSearchIndex";
+import { SETTINGS_SEARCH_INDEX, type SettingsSearchEntry } from "../settingsSearchIndex";
 import type { SettingsTab } from "../SettingsDialog";
 
 // Golden query regression test dataset
@@ -497,6 +497,77 @@ describe("voice tab coverage", () => {
   it("returns results for 'transcription' query", () => {
     const results = filterSettings(SETTINGS_SEARCH_INDEX, "transcription");
     expect(results.some((r) => r.tab === "voice")).toBe(true);
+  });
+});
+
+function entry(overrides: Partial<SettingsSearchEntry> & { id: string }): SettingsSearchEntry {
+  return {
+    tab: "code-forge",
+    tabLabel: "Code forge",
+    scope: "global",
+    kind: "section",
+    section: "Forge",
+    title: overrides.id,
+    description: "",
+    ...overrides,
+  };
+}
+
+describe("subtab pages", () => {
+  // The same row twice, once as a page of its own and once as a section, the section
+  // listed first so nothing but the page bonus can put the page ahead.
+  const fields = { title: "Acme", keywords: ["Acme"], subtab: "acme", subtabLabel: "Acme" };
+  const index = [
+    entry({ id: "acme-section", ...fields }),
+    entry({ id: "acme-page", kind: "tab-nav", ...fields }),
+  ];
+
+  it("ranks a subtab shown as a page first for its exact name", () => {
+    expect(filterSettings(index, "acme")[0]?.id).toBe("acme-page");
+  });
+
+  it("gives the parent page's name to the parent page, not to its subtab pages", () => {
+    const withParent = [
+      ...index,
+      entry({ id: "parent-page", kind: "tab-nav", title: "Code forge" }),
+    ];
+    expect(filterSettings(withParent, "code forge")[0]?.id).toBe("parent-page");
+  });
+
+  it("leaves a row that only shares the subtab's label without the page bonus", () => {
+    const rows = [
+      entry({ id: "under-acme", title: "Token", subtab: "acme", subtabLabel: "Acme" }),
+      entry({ id: "named-acme", title: "Acme sync" }),
+    ];
+    expect(filterSettings(rows, "acme")[0]?.id).toBe("named-acme");
+  });
+});
+
+describe("one-letter words beside longer ones", () => {
+  const index = [
+    entry({ id: "generic", title: "Code forge access token", keywords: ["token"] }),
+    entry({ id: "x-token", title: "X token" }),
+    entry({ id: "get-token", title: "Get a token" }),
+  ];
+
+  it("no longer fail every row", () => {
+    expect(filterSettings(index, "get a token").map((e) => e.id)).toEqual(["get-token"]);
+  });
+
+  it("still pick out the row they name as a word", () => {
+    expect(filterSettings(index, "x token")[0]?.id).toBe("x-token");
+  });
+
+  it("count only as a whole word, not as a letter inside one", () => {
+    // "a" is inside "access" but is no word of the generic row's.
+    expect(filterSettings(index, "a token").map((e) => e.id)).toEqual(["get-token"]);
+  });
+
+  it("are marked only where they stand as a word", () => {
+    const html = renderToStaticMarkup(HighlightText({ text: "Get a token", query: "get a token" }));
+    expect(html.match(/bg-overlay-medium/g)).toHaveLength(3);
+    const other = renderToStaticMarkup(HighlightText({ text: "Stand at bay", query: "a bay" }));
+    expect(other.match(/bg-overlay-medium/g)).toHaveLength(1);
   });
 });
 

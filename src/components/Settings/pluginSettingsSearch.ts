@@ -70,6 +70,7 @@ export function buildPluginSettingsSearchEntries(
     const view = settingsViewOf(plugin);
     const viewHomes = settingsViewHomesOf(plugin);
     const forgeTab = forgeOwnsProjectSettings(plugin);
+    const builtinForgeTab = forgeTab && plugin.isBuiltin;
     for (const home of ["manager", "project"] as const) {
       if (!homeHasSettings(plugin, home)) continue;
       const scope = HOME_SCOPE[home];
@@ -123,11 +124,12 @@ export function buildPluginSettingsSearchEntries(
         );
       }
       for (const def of settingsForHome(plugin, home)) {
-        // A forge provider that ships its own Code forge tab takes its credentials
-        // there, checked and stored with what they're for; a secret field the form
-        // also shows is storage, and a token typed into it is ignored (GitHub's
-        // Enterprise Server token), so it is no place to send a search.
-        if (forgeTab && def.type === "secret") continue;
+        // A builtin forge provider's own Code forge tab takes its credentials, checked
+        // and stored with what they're for; a secret field the form also shows is that
+        // tab's storage, and a token typed into it is ignored (GitHub's Enterprise
+        // Server token), so it is no place to send a search. Only a builtin's tab can
+        // render — the slot is a host-bundled view — so another plugin's secret stays.
+        if (builtinForgeTab && def.type === "secret") continue;
         const { title, description, keywords } = pluginSettingSearchText(def);
         entries.push(row(def.id, title, description, { settingId: def.id }, keywords));
       }
@@ -197,9 +199,6 @@ export function usePluginSettingsSearchIndex(enabled: boolean): SettingsSearchEn
   useEffect(() => {
     if (!enabled) return;
     let cancelled = false;
-    // Reads overlap when provenance changes arrive close together; only the latest
-    // answers, so a slow older one can't bring back a provider just disabled.
-    let forgeRead = 0;
     const load = () => {
       window.electron.plugin
         .list()
@@ -209,17 +208,6 @@ export function usePluginSettingsSearchIndex(enabled: boolean): SettingsSearchEn
         .catch((err) => {
           if (!cancelled) logError("Failed to load plugins for settings search", err);
         });
-      const read = ++forgeRead;
-      window.electron.forge
-        .getProviders()
-        .then((providers) => {
-          if (!cancelled && read === forgeRead) setForgeProviders(providers);
-        })
-        .catch((err) => {
-          if (!cancelled && read === forgeRead) {
-            logError("Failed to load forge providers for settings search", err);
-          }
-        });
     };
     load();
     const unsubscribe = window.electron.plugin.onProvenanceChanged(load);
@@ -228,6 +216,37 @@ export function usePluginSettingsSearchIndex(enabled: boolean): SettingsSearchEn
       unsubscribe();
     };
   }, [enabled, projectPlugins]);
+
+  // The forge registry changes only with a plugin's provenance, never with a project
+  // plugin's lifecycle. Reads can still overlap: a reply is kept only when it's newer
+  // than the one already shown, so a slow older read can't bring back a provider just
+  // disabled, and a newer read that fails doesn't throw away an older one's answer.
+  useEffect(() => {
+    if (!enabled) return;
+    let cancelled = false;
+    let issued = 0;
+    let shown = 0;
+    const load = () => {
+      issued += 1;
+      const read = issued;
+      window.electron.forge
+        .getProviders()
+        .then((providers) => {
+          if (cancelled || read < shown) return;
+          shown = read;
+          setForgeProviders(providers);
+        })
+        .catch((err) => {
+          if (!cancelled) logError("Failed to load forge providers for settings search", err);
+        });
+    };
+    load();
+    const unsubscribe = window.electron.plugin.onProvenanceChanged(load);
+    return () => {
+      cancelled = true;
+      unsubscribe();
+    };
+  }, [enabled]);
 
   return useMemo(() => {
     const entries = [

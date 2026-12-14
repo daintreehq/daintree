@@ -102,17 +102,26 @@ function modifiedPredicate(
   return (entry) => tabs.has(entry.tab);
 }
 
+/** The whole words of lowercased text, split on anything but letters and digits. */
+function words(text: string): Set<string> {
+  return new Set(text.split(/[^\p{L}\p{N}]+/u).filter(Boolean));
+}
+
 export function filterSettings(
   index: readonly SettingsSearchEntry[],
   query: string,
   options?: FilterSettingsOptions
 ): SettingsSearchResult[] {
   const { cleanQuery, tokens: queryTokens, filterModified } = parseQuery(query);
-  // A word shorter than the matcher's minimum can never match, and inside the
-  // all-words query it failed every row: "get a token" found nothing. Alongside
-  // longer words it says nothing a row could be ranked on, so it is left out.
+  // A word shorter than the matcher's minimum can never match in Fuse, and inside
+  // the all-words query it failed every row: "get a token" found nothing. Beside
+  // longer words it is matched as a whole word instead — a ranking bonus on the
+  // title and a requirement of the literal pass — so "x token" still prefers the
+  // row named "X token" and "a" doesn't count for every row with an "a" in it.
   const longTokens = queryTokens.filter((token) => token.length >= MIN_MATCH_CHARS);
   const tokens = longTokens.length > 0 ? longTokens : queryTokens;
+  const shortWords =
+    longTokens.length > 0 ? queryTokens.filter((token) => token.length < MIN_MATCH_CHARS) : [];
 
   if (!cleanQuery && !filterModified) return [];
 
@@ -169,6 +178,10 @@ export function filterSettings(
     for (const token of tokens) {
       if (titleLower.includes(token)) score += 3;
       if (keywordsLower.includes(token)) score += 1;
+    }
+    if (shortWords.length > 0) {
+      const titleWords = words(titleLower);
+      for (const word of shortWords) if (titleWords.has(word)) score += 3;
     }
 
     // A subtab shown as a page of its own (a forge provider's Code forge tab) is
@@ -233,18 +246,20 @@ export function filterSettings(
   // value of the feature, so it survives untouched. Every indexed field counts
   // as evidence, not just the title — a literal hit in a description is a real
   // reason to be in the list, and it is visible to the reader.
-  const containsEveryToken = (entry: SettingsSearchEntry): boolean =>
-    tokens.every((token) => {
-      const haystacks = [
-        entry.title,
-        entry.tabLabel,
-        entry.description ?? "",
-        entry.section ?? "",
-        entry.subtabLabel ?? "",
-        ...(entry.keywords ?? []),
-      ];
-      return haystacks.some((h) => h.toLowerCase().includes(token));
-    });
+  const containsEveryToken = (entry: SettingsSearchEntry): boolean => {
+    const haystacks = [
+      entry.title,
+      entry.tabLabel,
+      entry.description ?? "",
+      entry.section ?? "",
+      entry.subtabLabel ?? "",
+      ...(entry.keywords ?? []),
+    ].map((h) => h.toLowerCase());
+    if (!tokens.every((token) => haystacks.some((h) => h.includes(token)))) return false;
+    if (shortWords.length === 0) return true;
+    const entryWords = new Set(haystacks.flatMap((h) => [...words(h)]));
+    return shortWords.every((word) => entryWords.has(word));
+  };
 
   const literal = results.filter(containsEveryToken);
   if (literal.length > 0) results = literal;
@@ -276,13 +291,22 @@ export function HighlightText({ text, query }: HighlightTextProps) {
   if (!cleanQuery) return <span>{text}</span>;
 
   try {
-    const pattern = tokens.map(escapeRegex).join("|");
-    const parts = text.split(new RegExp(`(${pattern})`, "gi"));
+    // A one-letter word beside longer ones matched only as a whole word, so only
+    // that is marked; alone, it is the whole query and marks as before.
+    const hasLong = tokens.some((t) => t.length >= MIN_MATCH_CHARS);
+    const pattern = tokens
+      .map((t) =>
+        hasLong && t.length < MIN_MATCH_CHARS
+          ? `(?<![\\p{L}\\p{N}])${escapeRegex(t)}(?![\\p{L}\\p{N}])`
+          : escapeRegex(t)
+      )
+      .join("|");
+    const parts = text.split(new RegExp(`(${pattern})`, "giu"));
     const lowerTokens = tokens.map((t) => t.toLowerCase());
     return (
       <span>
         {parts.map((part, i) =>
-          lowerTokens.some((t) => part.toLowerCase() === t) ? (
+          i % 2 === 1 && lowerTokens.some((t) => part.toLowerCase() === t) ? (
             // Neutral band, matching `HighlightedText` — a query matching four
             // rows painted four accent runs across the results list. Not bold:
             // weight was removed here deliberately so the row does not reflow

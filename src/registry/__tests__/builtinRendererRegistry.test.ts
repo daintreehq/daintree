@@ -287,7 +287,8 @@ describe("builtinRendererRegistry", () => {
       const { renderHook, waitFor, act } = await import("@testing-library/react");
       seedKnownPlugins(GITHUB);
       const { result } = renderHook(() => useBuiltinViewSearch());
-      expect(result.current("github.forgeSettingsTab")).toBeNull();
+      const before = result.current;
+      expect(before("github.forgeSettingsTab")).toBeNull();
 
       act(() =>
         registerBuiltinView("github.forgeSettingsTab", StubComponent, {
@@ -295,7 +296,25 @@ describe("builtinRendererRegistry", () => {
           search: SEARCH,
         })
       );
-      await waitFor(() => expect(result.current("github.forgeSettingsTab")).toBe(SEARCH));
+      // A new resolver, so whatever a consumer memoised on the old one is rebuilt.
+      await waitFor(() => expect(result.current).not.toBe(before));
+      expect(result.current("github.forgeSettingsTab")).toBe(SEARCH);
+
+      const registered = result.current;
+      act(() => {
+        unregisterBuiltinView("github.forgeSettingsTab");
+      });
+      await waitFor(() => expect(result.current).not.toBe(registered));
+      expect(result.current("github.forgeSettingsTab")).toBeNull();
+    });
+
+    it("keeps the same resolver while nothing it reads changes", async () => {
+      const { renderHook } = await import("@testing-library/react");
+      seedKnownPlugins(GITHUB);
+      const { result, rerender } = renderHook(() => useBuiltinViewSearch());
+      const first = result.current;
+      rerender();
+      expect(result.current).toBe(first);
     });
   });
 

@@ -387,6 +387,64 @@ describe("CodeForgeSettingsTab deep links", () => {
     expect(document.activeElement?.id).toBe("settings-tab-code-forge");
   });
 
+  it("holds a link to a provider enabled while open until the refresh brings it", async () => {
+    install();
+    const listeners = new Set<() => void>();
+    const provenanceChanged = () => listeners.forEach((listener) => listener());
+    window.electron.plugin.onProvenanceChanged = vi.fn((listener: () => void) => {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    });
+    const { handled, link, pick } = renderTab();
+    await waitFor(() => expect(shownSubtab()).toBe(GITHUB_ID));
+    window.electron.forge.getProviders = vi.fn(async () => [GITHUB]);
+    await act(async () => provenanceChanged());
+    // GitLab's plugin is off: its id is stale, so General shows.
+    await pick(GITLAB_ID);
+    await waitFor(() => expect(screen.getByTestId("forge-integrations-tab")).toBeTruthy());
+    expect(screen.queryByTestId("gitlab-panel")).toBeNull();
+
+    // GitLab is enabled: search already lists it, the tab's own read is still out.
+    const refreshed = deferred<ForgeProviderEntry[]>();
+    window.electron.forge.getProviders = vi.fn(() => refreshed.promise);
+    await act(async () => provenanceChanged());
+    await link("gitlab-auth", null);
+    expect(screen.queryByTestId("forge-integrations-tab")).toBeNull();
+    expect(handled).not.toHaveBeenCalled();
+
+    await act(async () => {
+      refreshed.resolve([GITHUB, GITLAB]);
+    });
+    await waitFor(() => expect(handled).toHaveBeenCalled());
+    expect(handled).toHaveBeenCalledExactlyOnceWith("gitlab-auth", true);
+    expect(landedIn("gitlab-panel")).toBe(true);
+  });
+
+  it("keeps General up through a refresh when no link waits on a stale provider", async () => {
+    install();
+    const listeners = new Set<() => void>();
+    const provenanceChanged = () => listeners.forEach((listener) => listener());
+    window.electron.plugin.onProvenanceChanged = vi.fn((listener: () => void) => {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    });
+    // A provider remembered from before its plugin was disabled.
+    window.electron.forge.getProviders = vi.fn(async () => [GITHUB]);
+    renderTab({ subtab: GITLAB_ID });
+    await waitFor(() => expect(screen.getByTestId("forge-integrations-tab")).toBeTruthy());
+    const general = screen.getByTestId("forge-integrations-tab");
+
+    const refreshed = deferred<ForgeProviderEntry[]>();
+    window.electron.forge.getProviders = vi.fn(() => refreshed.promise);
+    await act(async () => provenanceChanged());
+    // The same General body, never unmounted while the read is out.
+    expect(screen.getByTestId("forge-integrations-tab")).toBe(general);
+    await act(async () => {
+      refreshed.resolve([GITHUB]);
+    });
+    expect(screen.getByTestId("forge-integrations-tab")).toBe(general);
+  });
+
   it("lands a provider heading result on the anchor its tab renders", async () => {
     install();
     const { handled } = renderTab({

@@ -137,4 +137,31 @@ describe("settings search links", () => {
     await waitFor(() => expect(seen.at(-1)?.sectionId).toBe(`forge-provider:${githubId}`));
     expect(subtabs.at(-1)).toBe(githubId);
   });
+
+  it("land a provider heading's result on the anchor its tab renders", async () => {
+    const github: ForgeProviderEntry = {
+      pluginId: "daintree.github",
+      contribution: {
+        id: "github",
+        name: "GitHub",
+        matches: ["github.com"],
+        slots: { settingsTab: "github.forgeSettingsTab" },
+      },
+    };
+    const githubId = makeForgeProviderId("daintree.github", "github");
+    searchIndex.extra = [
+      ...SETTINGS_SEARCH_INDEX,
+      ...buildForgeProviderSearchEntries([github], () => GITHUB_SETTINGS_SEARCH),
+    ];
+    render(<SettingsDialog isOpen onClose={vi.fn()} defaultTab="general" />);
+
+    fireEvent.change(searchBox(), { target: { value: "enterprise token" } });
+    await screen.findAllByRole("option");
+    await act(async () => {
+      fireEvent.keyDown(searchBox(), { key: "Enter" });
+    });
+
+    await waitFor(() => expect(seen.at(-1)?.sectionId).toBe("github-enterprise"));
+    expect(subtabs.at(-1)).toBe(githubId);
+  });
 });

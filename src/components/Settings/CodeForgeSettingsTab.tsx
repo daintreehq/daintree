@@ -109,15 +109,21 @@ export function CodeForgeSettingsTab({ activeSubtab, onSubtabChange }: CodeForge
   // Sequence overlapping fetches (initial load + provenance refetches) so a
   // slow older response can't overwrite a newer provider list.
   const providersSeqRef = useRef(0);
+  // Whether the latest read is still out: a link to a provider the list doesn't hold
+  // yet (enabled while Settings is open) waits for it rather than landing on General.
+  const [providersPending, setProvidersPending] = useState(false);
 
   const loadProviders = useCallback(async () => {
     const seq = ++providersSeqRef.current;
+    setProvidersPending(true);
     try {
       const loaded = await window.electron.forge.getProviders();
       if (seq === providersSeqRef.current) setProviders(loaded);
     } catch (err) {
       logError("Failed to load forge providers for CodeForgeSettingsTab", err);
       throw err;
+    } finally {
+      if (seq === providersSeqRef.current) setProvidersPending(false);
     }
   }, []);
 
@@ -293,11 +299,18 @@ export function CodeForgeSettingsTab({ activeSubtab, onSubtabChange }: CodeForge
   const isKnownSubtab =
     activeSubtab !== null &&
     (activeSubtab === GENERAL_ID || providerOptions.some((p) => p.id === activeSubtab));
-  // A provider asked for by id (a search result for its tab) before the first list
-  // arrives: neither General nor a provider shows until it does, then the
-  // stale-subtab fallback applies. Later refreshes keep showing General for a stale
-  // id, so a plugin toggle doesn't blank the page.
-  const awaitingSubtab = activeSubtab !== null && !isKnownSubtab && isLoading;
+  // A link from search lands on the provider it's about, so it waits for the provider
+  // list, and for a credentials link the provider the active project routes to.
+  const deepLink = useSettingsDeepLink();
+  // A provider asked for by id (a search result for its tab) that the list doesn't
+  // hold yet: neither General nor a provider shows until the first list arrives, or,
+  // for a link still waiting to land, until a refresh in flight answers. Then the
+  // stale-subtab fallback applies. A refresh with no link waiting keeps General up,
+  // so a plugin toggle doesn't blank the page for a remembered stale id.
+  const awaitingSubtab =
+    activeSubtab !== null &&
+    !isKnownSubtab &&
+    (isLoading || (providersPending && deepLink.request !== null));
   const effectiveSubtab = isKnownSubtab
     ? (activeSubtab as string)
     : awaitingSubtab
@@ -308,9 +321,6 @@ export function CodeForgeSettingsTab({ activeSubtab, onSubtabChange }: CodeForge
 
   useSettingsTabValidation("code-forge", Boolean(loadError));
 
-  // A link from search lands on the provider it's about, so it waits for the provider
-  // list, and for a credentials link the provider the active project routes to.
-  const deepLink = useSettingsDeepLink();
   const currentProjectId = useProjectStore((s) => s.currentProject?.id ?? null);
   const projectForge = useResolvedForgeProvider(currentProjectId);
   const credentialsLink = deepLink.sectionId === TOKEN_LINK_ID;
