@@ -14,6 +14,7 @@ interface Terminal {
   agent?: string;
   isExited?: boolean;
   typedAt?: number;
+  promptAt?: number;
 }
 
 function client(terminals: Record<string, Terminal>) {
@@ -29,6 +30,7 @@ function client(terminals: Record<string, Terminal>) {
           isExited: terminal.isExited,
           detectedAgentId: terminal.agent,
           lastTypedInputAt: terminal.typedAt,
+          lastForeignPromptInputAt: terminal.promptAt,
         }
       : null;
   });
@@ -43,20 +45,34 @@ function states(readings: Array<{ runId: string; state: string }>): Record<strin
 }
 
 describe("readInputLines", () => {
-  it("carries when input last went in, so a paste its screen can't show still counts (#18494)", async () => {
-    const { ptyClient } = client({
+  it("carries the input its host recorded, so a paste or send its screen can't show still counts (#18494)", async () => {
+    const terminals: Record<string, Terminal> = {
       pasted: { spawnedAt: 1, agent: "pi", screen: "nothing a rule can read", typedAt: 42 },
+      sent: { spawnedAt: 1, agent: "pi", screen: "nothing a rule can read", promptAt: 30 },
       untouched: { spawnedAt: 1, agent: "claude", screen: screen("❯ ") },
       respawned: { spawnedAt: 2, agent: "claude", screen: screen("❯ "), typedAt: 7 },
+    };
+    const { ptyClient, getSerializedStateAsync } = client(terminals);
+    // A paste lands while the screen is being read: the later record carries it.
+    getSerializedStateAsync.mockImplementationOnce(async () => {
+      terminals.pasted!.typedAt = 43;
+      return { data: terminals.pasted!.screen, cols: 80, rows: 24 };
     });
     const readings = await readInputLines(ptyClient, [
       { runId: "pasted", spawnedAt: 1 },
+      { runId: "sent", spawnedAt: 1 },
       { runId: "untouched", spawnedAt: 1 },
       { runId: "respawned", spawnedAt: 1 },
     ]);
     const byId = new Map(readings.map((reading) => [reading.runId, reading]));
-    expect(byId.get("pasted")).toEqual({ runId: "pasted", state: "unknown", typedAt: 42 });
-    expect(byId.get("untouched")).toEqual({ runId: "untouched", state: "empty" });
+    expect(byId.get("pasted")).toEqual({
+      runId: "pasted",
+      state: "unknown",
+      mark: { typedAt: 43 },
+    });
+    expect(byId.get("sent")).toEqual({ runId: "sent", state: "unknown", mark: { promptAt: 30 } });
+    // Read, and nothing ever went in: a mark with nothing in it, not none.
+    expect(byId.get("untouched")).toEqual({ runId: "untouched", state: "empty", mark: {} });
     // Another incarnation's input is none of this one's.
     expect(byId.get("respawned")).toEqual({ runId: "respawned", state: "unknown" });
   });

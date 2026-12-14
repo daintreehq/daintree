@@ -91,6 +91,7 @@ import { CanopyBulkTrashDialog, type BulkTrashEntry } from "./CanopyBulkTrashDia
 import { hasReplyDraft } from "./canopyBulkTrash";
 import { useTerminalInputStore } from "@/store/terminalInputStore";
 import { useCanopyTrashReviewStore } from "@/store/canopyTrashReviewStore";
+import { useFleetSnapshotStore } from "@/store/fleetSnapshotStore";
 import { CANOPY_TRASH_LIMIT } from "@shared/config/trash";
 import type { BulkTarget } from "@shared/utils/canopyBulkEnable";
 import { canopyBulkTransport, unlessHostDisconnected } from "./canopyHostSource";
@@ -904,7 +905,7 @@ function CanopyInbox({
     entries: readonly BulkTrashEntry[];
     more: number;
     /** The global Assistant's picks (#18494): how many it named that aren't listed. */
-    handed?: { missing: number };
+    handed?: { id: number; missing: number };
   } | null>(null);
   const bulkTrashable = searching && visible.length > 0;
   const openBulkTrash = () => {
@@ -922,45 +923,49 @@ function CanopyInbox({
     });
   };
   // A review is of runs on the host it was opened on, while the panel is open.
+  // A handed one reset here (the panel moving to All hosts as the host list
+  // arrives, say) opens again below: its request goes only as it closes.
   useEffect(() => {
     setBulkTrash(null);
   }, [hostId, isOpen]);
   // The runs the global Assistant handed over (#18494), as listed here when
   // the review opens: this machine's, in the incarnation it named, so a panel
   // showing one other host comes back to this one first. One already open is
-  // the person's, so a newer set waits for it to close.
+  // the person's, so a newer set waits for it to close; the request stays
+  // until its review closes.
   const handedRequest = useCanopyTrashReviewStore((s) => s.request);
+  const ownFleet = useFleetSnapshotStore((s) => s.snapshot);
   useEffect(() => {
     if (handedRequest === null || bulkTrash !== null || !isOpen) return;
     if (hostId !== null && !everyHost) {
       useCanopyStore.getState().setHostId(null);
       return;
     }
-    if (fleet === null) return;
-    const named = new Map(
-      handedRequest.runs.map((run) => [`${run.workspaceId}\u0000${run.runId}`, run.spawnedAt])
+    // This machine's list, whole: All hosts can list others' before it.
+    if (fleet === null || ownFleet === null || ownFleet.degraded) return;
+    const named = new Set(
+      handedRequest.runs.map((run) => `${run.workspaceId}\u0000${run.runId}\u0000${run.spawnedAt}`)
     );
     const drafts = useTerminalInputStore.getState().draftInputs;
     const listedHere = baseItems.filter((item) => {
       const place = placeOf(item, hostId, ownHostId);
       return (
         place.hostId === null &&
-        named.get(`${place.workspaceId}\u0000${place.runId}`) === item.row.run.spawnedAt
+        named.has(`${place.workspaceId}\u0000${place.runId}\u0000${item.row.run.spawnedAt}`)
       );
     });
     const shown = listedHere.slice(0, CANOPY_TRASH_LIMIT);
-    useCanopyTrashReviewStore.getState().settle(handedRequest.id);
     setBulkTrash({
       query: "",
       more: 0,
-      handed: { missing: handedRequest.runs.length - shown.length },
+      handed: { id: handedRequest.id, missing: handedRequest.runs.length - shown.length },
       entries: shown.map((item) => ({
         item,
         host: item.workspace.host || null,
         replyDraft: hasReplyDraft(drafts, item, hostId, ownHostId),
       })),
     });
-  }, [handedRequest, bulkTrash, isOpen, hostId, everyHost, fleet, baseItems, ownHostId]);
+  }, [handedRequest, bulkTrash, isOpen, hostId, everyHost, fleet, ownFleet, baseItems, ownHostId]);
   // Each handed run as listed now, so the review sees what changes while it is open.
   const liveById = new Map(baseItems.map((item) => [item.runId, item]));
 
@@ -2551,7 +2556,10 @@ function CanopyInbox({
       )}
       <CanopyBulkTrashDialog
         isOpen={bulkTrash !== null}
-        onClose={() => setBulkTrash(null)}
+        onClose={() => {
+          if (bulkTrash?.handed) useCanopyTrashReviewStore.getState().settle(bulkTrash.handed.id);
+          setBulkTrash(null);
+        }}
         query={bulkTrash?.query ?? ""}
         entries={bulkTrash?.entries ?? NO_BULK_TRASH}
         more={bulkTrash?.more ?? 0}

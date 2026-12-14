@@ -1,4 +1,8 @@
-import type { CanopyInputLineReading, CanopyRunTarget } from "../../../shared/types/ipc/canopy.js";
+import type {
+  CanopyInputLineReading,
+  CanopyInputMark,
+  CanopyRunTarget,
+} from "../../../shared/types/ipc/canopy.js";
 import {
   inputSuggestionRuleFor,
   observeInputLine,
@@ -10,9 +14,25 @@ const READ_CONCURRENCY = 4;
 
 export type InputLinePtyClient = Pick<PtyClient, "getTerminalAsync" | "getSerializedStateAsync">;
 
+/** The input a terminal's record says it took (#18494), for a later record to be held against. */
+export function inputMarkOf(record: {
+  lastTypedInputAt?: number;
+  lastOwnedPromptInput?: { at: number };
+  lastForeignPromptInputAt?: number;
+}): CanopyInputMark {
+  const prompts = [record.lastOwnedPromptInput?.at, record.lastForeignPromptInputAt].filter(
+    (at): at is number => at !== undefined
+  );
+  return {
+    ...(record.lastTypedInputAt !== undefined ? { typedAt: record.lastTypedInputAt } : {}),
+    ...(prompts.length > 0 ? { promptAt: Math.max(...prompts) } : {}),
+  };
+}
+
 /**
- * What one run's input box holds, read off its screen alone. A run that is
- * gone, respawned, exited or unreadable reads as `unknown`: nothing was seen.
+ * What one run's input box holds, read off its screen, with the input its
+ * host recorded as of the read. A run that is gone, respawned, exited or
+ * unreadable reads as `unknown`: nothing was seen.
  */
 async function readInputLine(
   ptyClient: InputLinePtyClient,
@@ -23,19 +43,21 @@ async function readInputLine(
   if (!record || record.spawnedAt !== target.spawnedAt || record.isExited === true) {
     return unknown;
   }
-  // Taken before the screen, so input landing during the read moves it on the next one.
-  const typedAt = record.lastTypedInputAt;
-  const seen = typedAt !== undefined ? { ...unknown, typedAt } : unknown;
   const snapshot = await ptyClient
     .getSerializedStateAsync(target.runId, { tailRows: 0 })
     .catch(() => null);
-  if (!snapshot) return seen;
+  if (!snapshot) return { ...unknown, mark: inputMarkOf(record) };
   // The two RPCs resolve the id separately: a respawn between them would hand
   // back another terminal's screen.
   const after = await ptyClient.getTerminalAsync(target.runId).catch(() => null);
   if (!after || after.spawnedAt !== target.spawnedAt || after.isExited === true) return unknown;
   const rule = inputSuggestionRuleFor(after.detectedAgentId ?? after.launchAgentId);
-  return { ...seen, state: observeInputLine(snapshot.data, rule).inputLine.state };
+  // As of the later record, so input that landed while the screen was read is in it.
+  return {
+    runId: target.runId,
+    state: observeInputLine(snapshot.data, rule).inputLine.state,
+    mark: inputMarkOf(after),
+  };
 }
 
 /**

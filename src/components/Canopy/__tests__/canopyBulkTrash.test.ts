@@ -179,6 +179,7 @@ describe("hostRefusal", () => {
 
 describe("a handed run's review (#18494)", () => {
   const stopped = (overrides: Record<string, unknown> = {}) =>
+    // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- a run's row alone stands in for the item
     ({
       runId: "r",
       workspaceId: "p1",
@@ -193,6 +194,7 @@ describe("a handed run's review (#18494)", () => {
     expect(handedRunChange(opened, stopped({ agentState: "working", since: 200 }))).toBe("working");
     expect(handedRunChange(opened, stopped({ agentState: "directing" }))).toBe("working");
     expect(handedRunChange(opened, stopped({ waitingReason: "approval" }))).toBe("asking");
+    expect(handedRunChange(opened, stopped({ waitingReason: "question" }))).toBe("asking");
     expect(handedRunChange(opened, stopped({ questionAttention: 1 }))).toBe("asking");
     expect(handedRunChange(opened, stopped({ answerAttention: 1 }))).toBe("asking");
     expect(handedRunChange(opened, stopped({ since: 300 }))).toBe("moved");
@@ -202,28 +204,39 @@ describe("a handed run's review (#18494)", () => {
     expect(handedRunChange(approving, stopped({ waitingReason: "approval" }))).toBeNull();
   });
 
-  it("keeps out a run seen typed into, by its screen or by input its host recorded since", () => {
-    const opened = { runId: "r", state: "unknown" as const, typedAt: 50 };
-    expect(handedRunTyped(opened, { ...opened }, 0)).toBeNull();
-    expect(handedRunTyped(opened, { ...opened, typedAt: 60 }, 0)).toBe("typed");
-    expect(handedRunTyped(opened, { ...opened, state: "typed" }, 0)).toBe("typed");
-    expect(handedRunTyped(opened, undefined, 0)).toBe("recheck");
-    expect(handedRunTyped(opened, { runId: "r", state: "unknown" }, 0)).toBe("recheck");
-    // Never read when the review opened: judged by input after it opened.
-    expect(handedRunTyped(undefined, undefined, 55)).toBeNull();
-    expect(handedRunTyped(undefined, { runId: "r", state: "empty", typedAt: 50 }, 55)).toBeNull();
-    expect(handedRunTyped(undefined, { runId: "r", state: "empty", typedAt: 60 }, 55)).toBe(
-      "typed"
-    );
+  it("keeps out a run typed into since the review opened, by its screen or its host's record", () => {
+    const openedAt = 55;
+    const read = (mark: { typedAt?: number; promptAt?: number }, state = "unknown" as const) => ({
+      runId: "r",
+      state,
+      mark,
+    });
+    // Input before the review opened is the run as handed over.
+    expect(handedRunTyped(read({ typedAt: 50, promptAt: 40 }), openedAt)).toBeNull();
+    expect(handedRunTyped(read({}), openedAt)).toBeNull();
+    // A paste or keys its screen can't show, and a prompt sent to it, after it opened.
+    expect(handedRunTyped(read({ typedAt: 60 }), openedAt)).toBe("typed");
+    expect(handedRunTyped(read({ typedAt: 50, promptAt: 56 }), openedAt)).toBe("typed");
+    // At the very instant it opened is still before anything the person did in it.
+    expect(handedRunTyped(read({ typedAt: openedAt }), openedAt)).toBeNull();
+    expect(handedRunTyped({ runId: "r", state: "typed", mark: {} }, openedAt)).toBe("typed");
+    // Not read now, or read with no record behind it: it couldn't be checked, so it stays.
+    expect(handedRunTyped(undefined, openedAt)).toBe("recheck");
+    expect(handedRunTyped({ runId: "r", state: "unknown" }, openedAt)).toBe("recheck");
   });
 
   it("keeps a run seen working, asking or typed into out of reach, but not one only unread", () => {
-    expect(handedRunBlocked("working")).toBe(true);
-    expect(handedRunBlocked("question")).toBe(true);
-    expect(handedRunBlocked("typed")).toBe(true);
-    expect(handedRunBlocked(undefined)).toBe(false);
-    expect(handedRunBlocked("unreadable")).toBe(false);
-    expect(handedRunBlocked("uncommitted")).toBe(false);
-    expect(handedRunBlocked("reply")).toBe(false);
+    const waiting = stopped();
+    for (const hold of ["working", "answer", "question", "typed"] as const) {
+      expect(handedRunBlocked(hold, waiting)).toBe(true);
+    }
+    expect(handedRunBlocked(undefined, waiting)).toBe(false);
+    expect(handedRunBlocked("unreadable", waiting)).toBe(false);
+    expect(handedRunBlocked("uncommitted", waiting)).toBe(false);
+    expect(handedRunBlocked("reply", waiting)).toBe(false);
+    // At its own approval or question when handed over, with nothing in Decisions.
+    expect(handedRunBlocked(undefined, stopped({ waitingReason: "approval" }))).toBe(true);
+    expect(handedRunBlocked(undefined, stopped({ waitingReason: "question" }))).toBe(true);
+    expect(handedRunBlocked(undefined, stopped({ waitingReason: "prompt" }))).toBe(false);
   });
 });

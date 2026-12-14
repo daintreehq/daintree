@@ -153,12 +153,20 @@ export const BULK_TRASH_DROP_LABEL: Record<BulkTrashDrop, string> = {
 
 /**
  * The holds that keep a handed run out of the review from the start: it was
- * seen working, asking, or with text in its input box. A worktree's facts, a
- * reply drafted here, or input that couldn't be read are for the person to
- * weigh, so those rows stay theirs to tick.
+ * seen working, at an approval or question, or with text in its input box. A
+ * worktree's facts, a reply drafted here, or input that couldn't be read are
+ * for the person to weigh, so those rows stay theirs to tick.
  */
-export function handedRunBlocked(hold: BulkTrashHold | undefined): boolean {
-  return hold === "working" || hold === "answer" || hold === "question" || hold === "typed";
+export function handedRunBlocked(hold: BulkTrashHold | undefined, item: CanopyItem): boolean {
+  const waiting = item.row.run.waitingReason;
+  return (
+    hold === "working" ||
+    hold === "answer" ||
+    hold === "question" ||
+    hold === "typed" ||
+    waiting === "approval" ||
+    waiting === "question"
+  );
 }
 
 /**
@@ -189,22 +197,25 @@ export function handedRunChange(
 }
 
 /**
- * Whether anything went into a handed run's terminal since the review read it,
- * checked again as the person presses Trash: text on its screen, or input its
- * host recorded later, a paste a blank screen can't show included. A run read
- * at the start and not answered for now couldn't be checked, so it stays out;
- * one never read is judged by input after the review opened.
+ * Whether anything went into a handed run's terminal since its review opened,
+ * read again as the person presses Trash: text on its screen, or input or a
+ * prompt its host recorded since, a paste a blank screen can't show included.
+ * A run that couldn't be read now stays out. Main holds the run to this same
+ * reading as it trashes, so nothing landing after it slips through either.
  */
 export function handedRunTyped(
-  opened: CanopyInputLineReading | undefined,
   now: CanopyInputLineReading | undefined,
   openedAt: number
 ): BulkTrashDrop | null {
-  if (now === undefined) return opened === undefined ? null : "recheck";
+  if (now?.mark === undefined) return "recheck";
   if (now.state === "typed") return "typed";
-  if (opened === undefined)
-    return now.typedAt !== undefined && now.typedAt > openedAt ? "typed" : null;
-  if (now.typedAt !== opened.typedAt) return now.typedAt === undefined ? "recheck" : "typed";
+  const { typedAt, promptAt } = now.mark;
+  if (
+    (typedAt !== undefined && typedAt > openedAt) ||
+    (promptAt !== undefined && promptAt > openedAt)
+  ) {
+    return "typed";
+  }
   return null;
 }
 

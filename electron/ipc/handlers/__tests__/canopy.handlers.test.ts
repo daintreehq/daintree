@@ -1645,6 +1645,64 @@ describe("canopy IPC", () => {
       expect(view.send).toHaveBeenCalledWith("canopy:trash-requested", { runId: "run-0" });
     });
 
+    it("trashes a handed-over run only as its host records it now, as the person reviewed it (#18494)", async () => {
+      fleetOf(8);
+      const reviewed = { typedAt: 50, promptAt: 40 };
+      const asReviewed = { spawnedAt: 100, lastTypedInputAt: 50, lastForeignPromptInputAt: 40 };
+      const records: Record<string, Record<string, unknown>> = {
+        "run-0": asReviewed,
+        // A paste, keys, or a prompt sent to it since: none shows on a blank Pi screen.
+        "run-1": { ...asReviewed, lastTypedInputAt: 60 },
+        "run-2": { ...asReviewed, lastOwnedPromptInput: { owner: "a", at: 70 } },
+        "run-3": { ...asReviewed, hasPendingSubmission: true },
+        "run-4": { ...asReviewed, agentState: "working" },
+        "run-5": { ...asReviewed, agentState: "waiting", waitingReason: "approval" },
+        // Never typed into, as reviewed.
+        "run-6": { spawnedAt: 100 },
+        // No mark: a search's bulk trash, held to nothing new.
+        "run-7": { ...asReviewed, lastTypedInputAt: 99 },
+      };
+      const targets = [
+        ...["run-0", "run-1", "run-2", "run-3", "run-4", "run-5"].map((runId) => ({
+          runId,
+          spawnedAt: 100,
+          unchanged: reviewed,
+        })),
+        { runId: "run-6", spawnedAt: 100, unchanged: {} },
+        { runId: "run-7", spawnedAt: 100 },
+      ];
+      const outcomes = await withRecords(
+        records as Record<string, { spawnedAt: number }>,
+        async () =>
+          answer<Outcome[]>(await invoke(CANOPY_METHOD_CHANNELS.trashBatch, fakeSender(1), targets))
+      );
+      const byRun = new Map(outcomes.map((outcome) => [outcome.runId, outcome]));
+      expect(byRun.get("run-1")!.error).toMatch(/went into its terminal/);
+      expect(byRun.get("run-2")!.error).toMatch(/went into its terminal/);
+      expect(byRun.get("run-3")!.error).toMatch(/went into its terminal/);
+      expect(byRun.get("run-4")!.error).toMatch(/started working/);
+      expect(byRun.get("run-5")!.error).toMatch(/approval or a question/);
+      expect(ptyClient.trash.mock.calls.map(([runId]) => runId)).toEqual([
+        "run-0",
+        "run-6",
+        "run-7",
+      ]);
+    });
+
+    it("refuses a handed-over mark that isn't times, before trashing any of it", async () => {
+      fleetOf(2);
+      for (const unchanged of [{ typedAt: "50" }, { typedAt: Number.NaN }, { sentAt: 1 }, [1]]) {
+        const refused = await outcome(
+          invoke(CANOPY_METHOD_CHANNELS.trashBatch, fakeSender(1), [
+            { runId: "run-0", spawnedAt: 100 },
+            { runId: "run-1", spawnedAt: 100, unchanged },
+          ])
+        );
+        expect(refused.ok).toBe(false);
+      }
+      expect(ptyClient.trash).not.toHaveBeenCalled();
+    });
+
     it("refuses a set larger than the Trash lists, before trashing any of it", async () => {
       const targets = fleetOf(51);
       const refused = await outcome(

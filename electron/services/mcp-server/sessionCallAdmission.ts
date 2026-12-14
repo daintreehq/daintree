@@ -35,6 +35,7 @@ import {
 } from "./tierAuth.js";
 import { ASSISTANT_CONTROL_TOOL_IDS } from "../../../shared/types/assistantControl.js";
 import { HOST_CONTROL_TOOL_IDS } from "../../../shared/types/hostControl.js";
+import { sessionListsGlobalOnlyTool } from "../../../shared/config/globalAssistant.js";
 import type { SessionServerDeps } from "./sessionServerDepsContract.js";
 import type { GrantCache } from "./grantCache.js";
 import type { SessionStore } from "./sessionStore.js";
@@ -60,6 +61,8 @@ export function buildCallIntrospectionSurface(
     readonly confirmationPolicy: AssistantConfirmationPolicy;
     readonly searchLimit: ReturnType<typeof readSearchLimit>;
     readonly listPaging: ReturnType<typeof readListPaging>;
+    /** The global Assistant's session: only it finds the tools kept for it (#18494). */
+    readonly globalSession?: boolean;
   }
 ) {
   const { sessionId, args, tier, rendererOwnedOrigin } = facts;
@@ -106,6 +109,9 @@ export function buildCallIntrospectionSurface(
   // whatever its tier or grants; discovery agrees.
   if (!hostCallOffered()) {
     for (const id of HOST_CONTROL_TOOL_IDS) permittedActionIds.delete(id);
+  }
+  for (const id of [...permittedActionIds]) {
+    if (!sessionListsGlobalOnlyTool(id, call.globalSession === true)) permittedActionIds.delete(id);
   }
   // A grant never makes the command runner callable, so it never makes it findable;
   // a relayed session that may run it finds it, whatever its tier list says.

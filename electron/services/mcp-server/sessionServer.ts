@@ -1471,6 +1471,7 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
             confirmationPolicy,
             searchLimit,
             listPaging,
+            globalSession: isGlobalSession(),
           }
         )
       : null;

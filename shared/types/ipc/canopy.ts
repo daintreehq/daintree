@@ -658,6 +658,23 @@ export interface CanopyScreenSearchTarget extends CanopyTarget {
 /** A run a bulk action names, in the incarnation the panel listed. */
 export interface CanopyRunTarget extends CanopyTarget {
   runId: string;
+  /**
+   * For a bulk trash of runs the global Assistant handed over (#18494): what
+   * its input box had taken when the person reviewed it. The run goes only if
+   * its host records the same now, and it isn't working, asking or sending.
+   */
+  unchanged?: CanopyInputMark;
+}
+
+/**
+ * When input last went into a terminal, as its host recorded it (#18494):
+ * anything that could have put text in its input box, and anything its agent
+ * could have taken as a prompt. Held against a later record, a paste or a send
+ * its screen can't show still counts. Absent fields were never recorded.
+ */
+export interface CanopyInputMark {
+  typedAt?: number;
+  promptAt?: number;
 }
 
 /**
@@ -667,13 +684,8 @@ export interface CanopyRunTarget extends CanopyTarget {
 export interface CanopyInputLineReading {
   runId: string;
   state: TerminalInputLineState;
-  /**
-   * When anything last went into the terminal that could have put text in its
-   * input box, as its host recorded it (#18494): a review compares two
-   * readings, so a paste its screen can't show still counts. Absent when none
-   * was recorded or the run wasn't read.
-   */
-  typedAt?: number;
+  /** Its input as its host recorded it when read (#18494); absent when the run wasn't read. */
+  mark?: CanopyInputMark;
 }
 
 /** One run a Trash review names: an agent terminal on this machine, in one incarnation. */

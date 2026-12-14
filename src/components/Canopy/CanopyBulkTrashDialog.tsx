@@ -7,6 +7,7 @@ import { pluralize } from "@/lib/pluralize";
 import { CANOPY_TRASH_LIMIT } from "@shared/config/trash";
 import type {
   CanopyInputLineReading,
+  CanopyInputMark,
   CanopyRunTarget,
   CanopyTrashOutcome,
   CanopyWorktreeReading,
@@ -121,7 +122,11 @@ export function CanopyBulkTrashDialog({
   more: number;
   readInputLines: (targets: CanopyRunTarget[]) => Promise<CanopyInputLineReading[]>;
   readWorktrees: (targets: CanopyRunTarget[]) => Promise<CanopyWorktreeReading[]>;
-  onTrash: (items: readonly CanopyItem[]) => Promise<CanopyTrashOutcome[]>;
+  /** `unchanged` holds each handed run to the input it was trashed on (#18494). */
+  onTrash: (
+    items: readonly CanopyItem[],
+    unchanged?: ReadonlyMap<string, CanopyInputMark>
+  ) => Promise<CanopyTrashOutcome[]>;
   restoreFocusTo?: () => HTMLElement | null;
   handed?: BulkTrashHanded;
 }) {
@@ -129,9 +134,10 @@ export function CanopyBulkTrashDialog({
   const [review, setReview] = useState<Review | null>(null);
   const [ticked, setTicked] = useState<ReadonlySet<string>>(new Set());
   const [failures, setFailures] = useState<ReadonlyMap<string, string>>(new Map());
-  // Handed runs that took input since their first reading, seen as Trash was pressed.
   const [sentIds, setSentIds] = useState<ReadonlySet<string>>(new Set());
-  const [typedDrops, setTypedDrops] = useState<ReadonlyMap<string, BulkTrashDrop>>(new Map());
+  // Handed runs out of the review for good: once dropped, a run stays out even
+  // when what dropped it clears (a question answered elsewhere, say).
+  const [heldDrops, setHeldDrops] = useState<ReadonlyMap<string, BulkTrashDrop>>(new Map());
   // Each opening is a generation: an answer for an earlier one changes nothing.
   const generationRef = useRef(0);
   const readEntries = useEffectEvent(() => ({
@@ -161,7 +167,7 @@ export function CanopyBulkTrashDialog({
     setTicked(new Set());
     setFailures(new Map());
     setSentIds(new Set());
-    setTypedDrops(new Map());
+    setHeldDrops(new Map());
     let timer: ReturnType<typeof setTimeout> | null = null;
     const timedOut = new Promise<null>((resolve) => {
       timer = setTimeout(() => resolve(null), BULK_TRASH_CHECK_MS);
@@ -215,10 +221,20 @@ export function CanopyBulkTrashDialog({
     }
     return drops;
   }
-  const drops = dropsOf(typedDrops);
+  const drops = dropsOf(heldDrops);
+  const holdDrops = useEffectEvent(() => {
+    if (handed === undefined || phase === "done") return;
+    const fresh = [...drops].filter(([runId]) => !heldDrops.has(runId) && !sentIds.has(runId));
+    if (fresh.length > 0) setHeldDrops(new Map([...heldDrops, ...fresh]));
+  });
+  useEffect(() => holdDrops(), [handed?.live, phase]);
   // A handed run seen working, asking or typed into, or changed since, can't be ticked.
-  const blocked = (runId: string) =>
-    handed !== undefined && (drops.has(runId) || handedRunBlocked(review?.holds.get(runId)));
+  const blocked = (runId: string) => {
+    if (handed === undefined) return false;
+    if (drops.has(runId)) return true;
+    const opened = entries.find(({ item }) => item.runId === runId)?.item;
+    return opened !== undefined && handedRunBlocked(review?.holds.get(runId), opened);
+  };
   const isTicked = (runId: string) => ticked.has(runId) && !blocked(runId);
 
   const toggle = (runId: string, on: boolean) =>
@@ -232,10 +248,14 @@ export function CanopyBulkTrashDialog({
   const tickAll = (on: boolean) =>
     setTicked(on ? new Set(entries.map(({ item }) => item.runId)) : new Set());
 
-  const send = (chosen: readonly CanopyItem[], generation: number) => {
+  const send = (
+    chosen: readonly CanopyItem[],
+    generation: number,
+    unchanged?: ReadonlyMap<string, CanopyInputMark>
+  ) => {
     // What went, fixed as sent: a trashed run then leaves the list it was in.
     setSentIds(new Set(chosen.map((item) => item.runId)));
-    void onTrash(chosen).then((outcomes) => {
+    void onTrash(chosen, unchanged).then((outcomes) => {
       if (generationRef.current !== generation) return;
       const failed = new Map(
         outcomes.flatMap((outcome) =>
@@ -254,7 +274,8 @@ export function CanopyBulkTrashDialog({
 
   /**
    * A handed run goes only if nothing went into its terminal since the review
-   * read it, checked again now: its screen, and the input its host recorded.
+   * opened, read again now: its screen, and the input its host recorded. Main
+   * holds each to the reading it goes on.
    */
   const recheck = (chosen: readonly CanopyItem[], generation: number, opened: Review) => {
     let timer: ReturnType<typeof setTimeout> | null = null;
@@ -270,16 +291,12 @@ export function CanopyBulkTrashDialog({
       if (timer !== null) clearTimeout(timer);
       if (generationRef.current !== generation) return;
       const now = inputReadingsByRun(readings ?? []);
-      const typed = new Map(typedDrops);
+      const typed = new Map(heldDrops);
       for (const item of chosen) {
-        const drop = handedRunTyped(
-          opened.readings.get(item.runId),
-          now.get(item.runId),
-          opened.openedAt
-        );
+        const drop = handedRunTyped(now.get(item.runId), opened.openedAt);
         if (drop !== null) typed.set(item.runId, drop);
       }
-      setTypedDrops(typed);
+      setHeldDrops(typed);
       const going = chosen.filter(
         (item) =>
           !typed.has(item.runId) && handedRunChange(item, liveRef.current?.get(item.runId)) === null
@@ -289,7 +306,12 @@ export function CanopyBulkTrashDialog({
         return;
       }
       setTicked(new Set(going.map((item) => item.runId)));
-      send(going, generation);
+      const marks = new Map<string, CanopyInputMark>();
+      for (const item of going) {
+        const mark = now.get(item.runId)?.mark;
+        if (mark !== undefined) marks.set(item.runId, mark);
+      }
+      send(going, generation, marks);
     });
   };
 
