@@ -151,7 +151,15 @@ export type AssistantLaunchResult =
       ready: boolean;
       notReadyReason: "timed-out" | "agent-error" | null;
     }
-  | { status: "refused"; reason: AssistantLaunchRefusal };
+  | {
+      status: "refused";
+      reason: AssistantLaunchRefusal;
+      /**
+       * A launch-failed start whose lane keeps a pointer afterwards (#18497):
+       * the attempt may have left it, and only someone who looks can tell.
+       */
+      keptSlot?: number;
+    };
 
 export interface AssistantLaunchDeps {
   getProject(projectId: string): { id: string; path: string } | null;
@@ -192,9 +200,14 @@ export interface AssistantLaunchDeps {
     mcpUrl: string | null;
   } | null>;
   revoke(sessionId: string): Promise<void>;
+  /**
+   * Give back a lane the session took while vacant, its spawn proven never to
+   * have run (#18497), before its revoke; resolves whether it did.
+   */
+  releaseUnstarted?(sessionId: string): Promise<boolean>;
   /** The flags a launch of the assistant as `agentId` carries: its saved model, its custom args. */
   launchFlags(agentId: string): Promise<string[]>;
-  /** Spawn the assistant's PTY; false when nothing started. */
+  /** Spawn the assistant's PTY, with how it went. */
   spawn(
     project: { id: string; path: string },
     spec: {
@@ -210,7 +223,7 @@ export interface AssistantLaunchDeps {
       resumeAgentSessionId?: string;
       exactResume?: true;
     }
-  ): Promise<boolean>;
+  ): Promise<SpawnOutcome>;
   /** Whether the session is still the one running in its lane. */
   isRunning(projectId: string, slot: number, sessionId: string): boolean;
   /** A resumed run reached its prompt: its lane's pointer may take today's date (#18358). */
@@ -230,6 +243,17 @@ const refused = (reason: AssistantLaunchRefusal): AssistantLaunchResult => ({
   status: "refused",
   reason,
 });
+
+/**
+ * Refusals that prove the spawn never ran (#18497): PtyClient refused it before
+ * sending it, or the host before any PTY existed. A bare host error can come
+ * after the PTY was made, so it proves nothing.
+ */
+const NEVER_RAN_SPAWN_CODES: ReadonlySet<SpawnErrorCode> = new Set([
+  "PENDING_SPAWNS_CAPPED",
+  "PROJECT_NOT_READY",
+  "TERMINAL_ALREADY_LIVE",
+]);
 
 /**
  * Start an assistant in one of this machine's projects with no view, for the
@@ -357,10 +381,21 @@ export async function startAssistantWithoutView(
         ? { resumeAgentSessionId: resume.agentSessionId, exactResume: true as const }
         : {}),
     })
-    .catch(() => false);
-  if (!spawned) {
+    .catch((): SpawnOutcome => ({ started: false }));
+  // A pointer this attempt left in the lane is named, so it can be found and let go.
+  const laneSlot = slot;
+  const launchFailed = (): AssistantLaunchResult => {
+    const keptSlot = deps.keptSlots?.(project.id).includes(laneSlot) ? laneSlot : undefined;
+    return keptSlot !== undefined
+      ? { status: "refused", reason: "launch-failed", keptSlot }
+      : refused("launch-failed");
+  };
+  if (!spawned.started) {
+    if (spawned.code !== undefined && NEVER_RAN_SPAWN_CODES.has(spawned.code)) {
+      await deps.releaseUnstarted?.(session.sessionId).catch(() => false);
+    }
     await deps.revoke(session.sessionId).catch(() => {});
-    return refused("launch-failed");
+    return launchFailed();
   }
 
   const { sessionId } = session;
@@ -390,7 +425,7 @@ export async function startAssistantWithoutView(
     now,
     sleep,
   });
-  if (ready === "consent-withdrawn" || !stillOurs()) return refused("launch-failed");
+  if (ready === "consent-withdrawn" || !stillOurs()) return launchFailed();
   if (resume && ready === "ready") await deps.confirmResume?.(sessionId).catch(() => {});
   return {
     status: "started",
@@ -482,6 +517,7 @@ export async function liveAssistantLaunchDeps(): Promise<AssistantLaunchDeps> {
     keptSlots: (projectId) => helpSessionService.listPendingHibernationSlots(projectId),
     provision: (input) => helpSessionService.provisionSession(input),
     revoke: (sessionId) => helpSessionService.revokeSession(sessionId),
+    releaseUnstarted: (sessionId) => helpSessionService.releaseUnstartedLane(sessionId),
     launchFlags: async (agentId) => {
       const settings = (store.get("helpAssistant") ?? {}) as AssistantLaunchSettings;
       if (!assistantModelNeedsCatalog(agentId, settings)) {
@@ -498,7 +534,7 @@ export async function liveAssistantLaunchDeps(): Promise<AssistantLaunchDeps> {
       );
     },
     spawn: (project, spec) =>
-      spawnAndConfirm(getPtyClient(), () => spawnHostAssistantLive(project, spec), spec.terminalId),
+      spawnAndReport(getPtyClient(), () => spawnHostAssistantLive(project, spec), spec.terminalId),
     isRunning: (projectId, slot, sessionId) =>
       helpSessionService.getRunningLaneSession(projectId, slot)?.sessionId === sessionId,
     confirmResume: (sessionId) => helpSessionService.confirmLaneResume(sessionId),

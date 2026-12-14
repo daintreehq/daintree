@@ -15,6 +15,7 @@ import {
   viewlessLaunchableAgents,
   type AssistantLaunchDeps,
   type AssistantLaunchRequest,
+  type SpawnOutcome,
 } from "../assistantLaunch.js";
 
 const PROJECT = { id: "proj-1", path: "/repos/one" };
@@ -76,7 +77,7 @@ describe("startAssistantWithoutView (#13511, #13496)", () => {
       })),
       revoke: vi.fn(async () => {}),
       launchFlags: async () => ["--model", "gpt-6.1"],
-      spawn: vi.fn(async () => true),
+      spawn: vi.fn(async (): Promise<SpawnOutcome> => ({ started: true })),
       isRunning: () => running,
       serializedState: async () => ({ data: screens[0]! }),
       // A key moves the CLI on to its next screen.
@@ -256,9 +257,87 @@ describe("startAssistantWithoutView (#13511, #13496)", () => {
   });
 
   it("revokes the session it provisioned when nothing spawned", async () => {
-    deps.spawn.mockResolvedValueOnce(false);
+    deps.spawn.mockResolvedValueOnce({ started: false });
     await expect(start()).resolves.toEqual({ status: "refused", reason: "launch-failed" });
     expect(deps.revoke).toHaveBeenCalledWith("session-1");
+  });
+
+  describe("a start whose spawn failed after its lane recorded a pointer (#18497)", () => {
+    let kept: number[];
+    let releaseUnstarted: ReturnType<typeof vi.fn>;
+
+    beforeEach(() => {
+      kept = [];
+      // The spawn handler writes the lane's pointer as it hands the spawn off.
+      deps.spawn.mockImplementation(async (): Promise<SpawnOutcome> => {
+        kept = [1];
+        return { started: false, code: "PENDING_SPAWNS_CAPPED" };
+      });
+      deps.keptSlots = () => kept;
+      releaseUnstarted = vi.fn(async () => {
+        kept = [];
+        return true;
+      });
+      deps.releaseUnstarted = releaseUnstarted;
+    });
+
+    it.each(["PENDING_SPAWNS_CAPPED", "PROJECT_NOT_READY", "TERMINAL_ALREADY_LIVE"] as const)(
+      "gives the lane back before its revoke when %s proves the spawn never ran",
+      async (code) => {
+        deps.spawn.mockImplementationOnce(async (): Promise<SpawnOutcome> => {
+          kept = [1];
+          return { started: false, code };
+        });
+        await expect(start()).resolves.toEqual({ status: "refused", reason: "launch-failed" });
+        expect(releaseUnstarted).toHaveBeenCalledExactlyOnceWith("session-1");
+        expect(releaseUnstarted.mock.invocationCallOrder[0]).toBeLessThan(
+          deps.revoke.mock.invocationCallOrder[0]!
+        );
+      }
+    );
+
+    it.each([
+      ["a bare host error", { started: false, code: "ENOENT" }],
+      ["an unknown host error", { started: false, code: "UNKNOWN" }],
+      ["no code at all", { started: false }],
+    ] as const)("keeps the lane and names it after %s", async (_label, outcome) => {
+      occupied = [0];
+      deps.spawn.mockImplementationOnce(async (): Promise<SpawnOutcome> => {
+        kept = [deps.provision.mock.calls.at(-1)![0].slot];
+        return outcome;
+      });
+      // The slot the start settled on, though none was named.
+      await expect(start({ slot: undefined })).resolves.toEqual({
+        status: "refused",
+        reason: "launch-failed",
+        keptSlot: 1,
+      });
+      expect(releaseUnstarted).not.toHaveBeenCalled();
+      expect(deps.revoke).toHaveBeenCalledWith("session-1");
+    });
+
+    it("names the lane a pointer still holds when its release was refused", async () => {
+      releaseUnstarted.mockResolvedValueOnce(false);
+      await expect(start()).resolves.toEqual({
+        status: "refused",
+        reason: "launch-failed",
+        keptSlot: 1,
+      });
+    });
+
+    it("names the lane a run that lost it after spawning left kept", async () => {
+      deps.spawn.mockImplementationOnce(async (): Promise<SpawnOutcome> => {
+        kept = [1];
+        return { started: true };
+      });
+      running = false;
+      await expect(start()).resolves.toEqual({
+        status: "refused",
+        reason: "launch-failed",
+        keptSlot: 1,
+      });
+      expect(releaseUnstarted).not.toHaveBeenCalled();
+    });
   });
 
   it("stops typing, and reports no start, once the run is no longer its slot's", async () => {
@@ -356,7 +435,7 @@ describe("startAssistantWithoutView (#13511, #13496)", () => {
       expect(confirmResume).toHaveBeenCalledOnce();
 
       confirmResume.mockClear();
-      deps.spawn.mockResolvedValueOnce(false);
+      deps.spawn.mockResolvedValueOnce({ started: false });
       await expect(start(request)).resolves.toMatchObject({ status: "refused" });
       screens = ["Error: no conversation found"];
       await expect(start(request)).resolves.toMatchObject({ status: "started", ready: false });

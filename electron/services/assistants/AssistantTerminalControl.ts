@@ -331,7 +331,15 @@ function reachesGlobal(caller: AssistantCaller): boolean {
   return caller.kind === "local" && !isGlobalAssistantId(caller.projectId);
 }
 
-function startRefusalMessage(reason: AssistantLaunchRefusal, slot: number | undefined): string {
+function startRefusalMessage(
+  reason: AssistantLaunchRefusal,
+  slot: number | undefined,
+  keptSlot?: number
+): string {
+  // The attempt may have left the lane's pointer (#18497): say where, and how to let it go.
+  if (reason === "launch-failed" && keptSlot !== undefined) {
+    return `The assistant couldn't be confirmed as started in slot ${keptSlot}, and nothing is running for it. The attempt may have left slot ${keptSlot} kept: 'assistant.list' shows it under keptSlots. If that entry holds nothing worth keeping, free the slot with 'assistant.forget' {"slot":${keptSlot}} and confirm.`;
+  }
   switch (reason) {
     case "no-project":
       return "This machine has no such project. Nothing was started.";
@@ -717,7 +725,7 @@ export class AssistantTerminalControl {
     if (result.status === "refused") {
       throw new AssistantTargetError(
         ASSISTANT_TARGET_REFUSALS.startRefused,
-        startRefusalMessage(result.reason, args.slot)
+        startRefusalMessage(result.reason, args.slot, result.keptSlot)
       );
     }
     return this.started(caller, result);
