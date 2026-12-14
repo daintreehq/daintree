@@ -49,6 +49,8 @@ const GENERAL_ID = "general";
 const TOKEN_LINK_ID = "forge-access-token";
 const PAGE_LINK_ID = "tab-nav-code-forge";
 const CREDENTIAL_RESULT_DISPLAY_MS = 5000;
+/** The longest one provider-list read holds a waiting link, as long as the tab's load timeout. */
+const PROVIDERS_HOLD_MS = 10_000;
 const EXPORT_FEEDBACK_MS = 2000;
 
 function searchWords(text: string): string {
@@ -106,24 +108,43 @@ interface CodeForgeSettingsTabProps {
 
 export function CodeForgeSettingsTab({ activeSubtab, onSubtabChange }: CodeForgeSettingsTabProps) {
   const [providers, setProviders] = useState<ForgeProviderEntry[]>([]);
-  // Sequence overlapping fetches (initial load + provenance refetches) so a
-  // slow older response can't overwrite a newer provider list.
-  const providersSeqRef = useRef(0);
-  // Whether the latest read is still out: a link to a provider the list doesn't hold
-  // yet (enabled while Settings is open) waits for it rather than landing on General.
-  const [providersPending, setProvidersPending] = useState(false);
+  // Sequence overlapping fetches (initial load + provenance refetches): a reply is
+  // kept only when it's newer than the list showing, so a slow older one can't
+  // overwrite a newer list, and a newer read that fails doesn't discard an older
+  // one's answer. Settings search keeps its own provider list the same way, so the
+  // two agree on which providers exist.
+  const providersIssuedRef = useRef(0);
+  const providersShownRef = useRef(0);
+  // Reads still out, each counted for at most PROVIDERS_HOLD_MS: a link to a
+  // provider the list doesn't hold yet (enabled while Settings is open) waits for
+  // them rather than landing on General, and a read that never answers can't hold it
+  // for good.
+  const [providersInFlight, setProvidersInFlight] = useState(0);
+  const providersPending = providersInFlight > 0;
 
   const loadProviders = useCallback(async () => {
-    const seq = ++providersSeqRef.current;
-    setProvidersPending(true);
+    providersIssuedRef.current += 1;
+    const seq = providersIssuedRef.current;
+    let counted = true;
+    const release = () => {
+      if (!counted) return;
+      counted = false;
+      setProvidersInFlight((n) => n - 1);
+    };
+    setProvidersInFlight((n) => n + 1);
+    const holdTimer = setTimeout(release, PROVIDERS_HOLD_MS);
     try {
       const loaded = await window.electron.forge.getProviders();
-      if (seq === providersSeqRef.current) setProviders(loaded);
+      if (seq > providersShownRef.current) {
+        providersShownRef.current = seq;
+        setProviders(loaded);
+      }
     } catch (err) {
       logError("Failed to load forge providers for CodeForgeSettingsTab", err);
       throw err;
     } finally {
-      if (seq === providersSeqRef.current) setProvidersPending(false);
+      clearTimeout(holdTimer);
+      release();
     }
   }, []);
 

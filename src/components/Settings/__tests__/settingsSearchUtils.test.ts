@@ -545,28 +545,43 @@ describe("subtab pages", () => {
 
 describe("one-letter words beside longer ones", () => {
   const index = [
-    entry({ id: "generic", title: "Code forge access token", keywords: ["token"] }),
-    entry({ id: "x-token", title: "X token" }),
-    entry({ id: "get-token", title: "Get a token" }),
+    entry({ id: "generic", title: "Token", keywords: ["token"] }),
+    entry({ id: "x-token", title: "X token", keywords: ["token"] }),
+    entry({ id: "get-token", title: "Get a token", keywords: ["token"] }),
   ];
 
   it("no longer fail every row", () => {
     expect(filterSettings(index, "get a token").map((e) => e.id)).toEqual(["get-token"]);
   });
 
-  it("still pick out the row they name as a word", () => {
+  it("rank first the row with a word they start", () => {
     expect(filterSettings(index, "x token")[0]?.id).toBe("x-token");
+    // Without the letter, the row named just "Token" is ahead.
+    expect(filterSettings(index, "token")[0]?.id).toBe("generic");
+    expect(filterSettings(index, "a token")[0]?.id).toBe("get-token");
   });
 
-  it("count only as a whole word, not as a letter inside one", () => {
-    // "a" is inside "access" but is no word of the generic row's.
-    expect(filterSettings(index, "a token").map((e) => e.id)).toEqual(["get-token"]);
+  it("never drop a row, since a lone letter is as often half a word", () => {
+    const typing = [
+      entry({
+        id: "dictation",
+        title: "Dictating answers",
+        description: "Voice that isn't sent",
+      }),
+      entry({ id: "transcription", title: "Voice transcription", keywords: ["voice"] }),
+      entry({ id: "voice-other", title: "Voice input", keywords: ["voice"] }),
+    ];
+    const results = filterSettings(typing, "voice t").map((e) => e.id);
+    expect(results[0]).toBe("transcription");
+    expect(results).toContain("voice-other");
+    expect(filterSettings(index, "2 token").map((e) => e.id)).toHaveLength(3);
   });
 
-  it("are marked only where they stand as a word", () => {
+  it("are marked only where they start a word", () => {
     const html = renderToStaticMarkup(HighlightText({ text: "Get a token", query: "get a token" }));
     expect(html.match(/bg-overlay-medium/g)).toHaveLength(3);
-    const other = renderToStaticMarkup(HighlightText({ text: "Stand at bay", query: "a bay" }));
+    // The "a" inside "Stand" is no word's start.
+    const other = renderToStaticMarkup(HighlightText({ text: "Stand by", query: "a by" }));
     expect(other.match(/bg-overlay-medium/g)).toHaveLength(1);
   });
 });

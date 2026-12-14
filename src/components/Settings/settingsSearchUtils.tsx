@@ -102,9 +102,9 @@ function modifiedPredicate(
   return (entry) => tabs.has(entry.tab);
 }
 
-/** The whole words of lowercased text, split on anything but letters and digits. */
-function words(text: string): Set<string> {
-  return new Set(text.split(/[^\p{L}\p{N}]+/u).filter(Boolean));
+/** The words of lowercased text, split on anything but letters and digits. */
+function words(text: string): string[] {
+  return text.split(/[^\p{L}\p{N}]+/u).filter(Boolean);
 }
 
 export function filterSettings(
@@ -115,9 +115,10 @@ export function filterSettings(
   const { cleanQuery, tokens: queryTokens, filterModified } = parseQuery(query);
   // A word shorter than the matcher's minimum can never match in Fuse, and inside
   // the all-words query it failed every row: "get a token" found nothing. Beside
-  // longer words it is matched as a whole word instead — a ranking bonus on the
-  // title and a requirement of the literal pass — so "x token" still prefers the
-  // row named "X token" and "a" doesn't count for every row with an "a" in it.
+  // longer words it only ranks: a title with it as a word, or a word starting with
+  // it, earns a bonus, so "x token" prefers the row named "X token" and "voice t" the voice rows
+  // starting a word with "t" while the rest is still being typed. It never filters,
+  // since a lone letter is as often half a word, a digit or a script without spaces.
   const longTokens = queryTokens.filter((token) => token.length >= MIN_MATCH_CHARS);
   const tokens = longTokens.length > 0 ? longTokens : queryTokens;
   const shortWords =
@@ -181,7 +182,11 @@ export function filterSettings(
     }
     if (shortWords.length > 0) {
       const titleWords = words(titleLower);
-      for (const word of shortWords) if (titleWords.has(word)) score += 3;
+      // A word of its own is what was typed; a word it starts is likely mid-typing.
+      for (const short of shortWords) {
+        if (titleWords.includes(short)) score += 5;
+        else if (titleWords.some((word) => word.startsWith(short))) score += 2;
+      }
     }
 
     // A subtab shown as a page of its own (a forge provider's Code forge tab) is
@@ -246,20 +251,18 @@ export function filterSettings(
   // value of the feature, so it survives untouched. Every indexed field counts
   // as evidence, not just the title — a literal hit in a description is a real
   // reason to be in the list, and it is visible to the reader.
-  const containsEveryToken = (entry: SettingsSearchEntry): boolean => {
-    const haystacks = [
-      entry.title,
-      entry.tabLabel,
-      entry.description ?? "",
-      entry.section ?? "",
-      entry.subtabLabel ?? "",
-      ...(entry.keywords ?? []),
-    ].map((h) => h.toLowerCase());
-    if (!tokens.every((token) => haystacks.some((h) => h.includes(token)))) return false;
-    if (shortWords.length === 0) return true;
-    const entryWords = new Set(haystacks.flatMap((h) => [...words(h)]));
-    return shortWords.every((word) => entryWords.has(word));
-  };
+  const containsEveryToken = (entry: SettingsSearchEntry): boolean =>
+    tokens.every((token) => {
+      const haystacks = [
+        entry.title,
+        entry.tabLabel,
+        entry.description ?? "",
+        entry.section ?? "",
+        entry.subtabLabel ?? "",
+        ...(entry.keywords ?? []),
+      ];
+      return haystacks.some((h) => h.toLowerCase().includes(token));
+    });
 
   const literal = results.filter(containsEveryToken);
   if (literal.length > 0) results = literal;
@@ -291,13 +294,13 @@ export function HighlightText({ text, query }: HighlightTextProps) {
   if (!cleanQuery) return <span>{text}</span>;
 
   try {
-    // A one-letter word beside longer ones matched only as a whole word, so only
-    // that is marked; alone, it is the whole query and marks as before.
+    // A one-letter word beside longer ones counts only at the start of a word, so
+    // only there is it marked; alone, it is the whole query and marks as before.
     const hasLong = tokens.some((t) => t.length >= MIN_MATCH_CHARS);
     const pattern = tokens
       .map((t) =>
         hasLong && t.length < MIN_MATCH_CHARS
-          ? `(?<![\\p{L}\\p{N}])${escapeRegex(t)}(?![\\p{L}\\p{N}])`
+          ? `(?<![\\p{L}\\p{N}])${escapeRegex(t)}`
           : escapeRegex(t)
       )
       .join("|");

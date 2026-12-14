@@ -420,6 +420,69 @@ describe("CodeForgeSettingsTab deep links", () => {
     expect(landedIn("gitlab-panel")).toBe(true);
   });
 
+  it("takes an older refresh's answer when a newer one fails, as search does", async () => {
+    install();
+    const listeners = new Set<() => void>();
+    const provenanceChanged = () => listeners.forEach((listener) => listener());
+    window.electron.plugin.onProvenanceChanged = vi.fn((listener: () => void) => {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    });
+    window.electron.forge.getProviders = vi.fn(async () => [GITHUB]);
+    const { handled, link, pick } = renderTab({ subtab: GITHUB_ID });
+    await waitFor(() => expect(screen.getByTestId("github-panel")).toBeTruthy());
+
+    const older = deferred<ForgeProviderEntry[]>();
+    const newer = deferred<ForgeProviderEntry[]>();
+    window.electron.forge.getProviders = vi.fn(() => older.promise);
+    await act(async () => provenanceChanged());
+    window.electron.forge.getProviders = vi.fn(() => newer.promise);
+    await act(async () => provenanceChanged());
+    await pick(GITLAB_ID);
+    await link("gitlab-auth", null);
+
+    await act(async () => {
+      newer.reject(new Error("ipc"));
+    });
+    // The older read is still out, so the link still waits for it.
+    expect(handled).not.toHaveBeenCalled();
+    await act(async () => {
+      older.resolve([GITHUB, GITLAB]);
+    });
+    await waitFor(() => expect(handled).toHaveBeenCalledExactlyOnceWith("gitlab-auth", true));
+    expect(landedIn("gitlab-panel")).toBe(true);
+  });
+
+  it("lets a waiting link go once a refresh has held it too long", async () => {
+    install();
+    const listeners = new Set<() => void>();
+    const provenanceChanged = () => listeners.forEach((listener) => listener());
+    window.electron.plugin.onProvenanceChanged = vi.fn((listener: () => void) => {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    });
+    window.electron.forge.getProviders = vi.fn(async () => [GITHUB]);
+    const { handled, link, pick } = renderTab({ subtab: GITHUB_ID });
+    await waitFor(() => expect(screen.getByTestId("github-panel")).toBeTruthy());
+
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      // A read that never answers.
+      window.electron.forge.getProviders = vi.fn(() => new Promise<ForgeProviderEntry[]>(() => {}));
+      await act(async () => provenanceChanged());
+      await pick(GITLAB_ID);
+      await link("gitlab-auth", null);
+      expect(handled).not.toHaveBeenCalled();
+      await act(async () => {
+        vi.advanceTimersByTime(10_000);
+      });
+    } finally {
+      vi.useRealTimers();
+    }
+    await waitFor(() => expect(handled).toHaveBeenCalledExactlyOnceWith("gitlab-auth", false));
+    expect(screen.getByTestId("forge-integrations-tab")).toBeTruthy();
+  });
+
   it("keeps General up through a refresh when no link waits on a stale provider", async () => {
     install();
     const listeners = new Set<() => void>();
