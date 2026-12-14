@@ -1,5 +1,6 @@
 import { lazy } from "react";
 import { registerBuiltinView } from "@/registry/builtinRendererRegistry";
+import { GITLAB_SETTINGS_SEARCH } from "./settingsSearch";
 import { GitLabIcon } from "@/components/icons/brands";
 
 // The kit loads with the tab: its components render nothing until it is ready,
@@ -16,5 +17,6 @@ const GitLabSettingsTab = lazy(() =>
 // rendered. The ids must match the manifest's `slots` values exactly.
 registerBuiltinView("gitlab.forgeSettingsTab", GitLabSettingsTab, {
   pluginId: "daintree.gitlab",
+  search: GITLAB_SETTINGS_SEARCH,
 });
 registerBuiltinView("gitlab.providerIcon", GitLabIcon, { pluginId: "daintree.gitlab" });

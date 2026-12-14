@@ -1,5 +1,6 @@
 import { lazy } from "react";
 import { registerBuiltinView } from "@/registry/builtinRendererRegistry";
+import { JIRA_SETTINGS_SEARCH } from "./settingsSearch";
 import { JiraIcon } from "@/components/icons/brands";
 
 // The kit loads with the tab: its components render nothing until it is ready,
@@ -14,5 +15,8 @@ const JiraSettingsTab = lazy(() =>
 
 // The ids must match the manifest's `slots` values exactly. The project key is a
 // project setting, so the host's own form edits it.
-registerBuiltinView("jira.forgeSettingsTab", JiraSettingsTab, { pluginId: "daintree.jira" });
+registerBuiltinView("jira.forgeSettingsTab", JiraSettingsTab, {
+  pluginId: "daintree.jira",
+  search: JIRA_SETTINGS_SEARCH,
+});
 registerBuiltinView("jira.providerIcon", JiraIcon, { pluginId: "daintree.jira" });

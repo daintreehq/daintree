@@ -238,6 +238,35 @@ describe("buildPluginSettingsSearchEntries", () => {
     expect(entries.some((e) => e.id === "plugin:acme.gitlab:host")).toBe(true);
   });
 
+  it("leaves out the secret fields of a forge plugin whose Code forge tab takes its credentials", () => {
+    const fields = [
+      { id: "host", type: "string", label: "Host" },
+      { id: "token", type: "secret", label: "Token" },
+    ] as SettingDefinition[];
+    const withTab = buildPluginSettingsSearchEntries([
+      {
+        name: "Forge",
+        plugin: plugin("acme.forge", fields, "global", {
+          forgeProviders: [{ id: "forge", name: "Forge", slots: { settingsTab: "forge.tab" } }],
+        }),
+      },
+    ]);
+    expect(fieldRows(withTab).map((e) => e.id)).toEqual(["plugin:acme.forge:host"]);
+    // Without a tab of its own, the form is where its secret is set.
+    const withoutTab = buildPluginSettingsSearchEntries([
+      {
+        name: "Forge",
+        plugin: plugin("acme.forge", fields, "global", {
+          forgeProviders: [{ id: "forge", name: "Forge" }],
+        }),
+      },
+    ]);
+    expect(fieldRows(withoutTab).map((e) => e.id)).toEqual([
+      "plugin:acme.forge:host",
+      "plugin:acme.forge:token",
+    ]);
+  });
+
   it("indexes no account endpoint, client id or setup check", () => {
     const entries = buildPluginSettingsSearchEntries([
       {

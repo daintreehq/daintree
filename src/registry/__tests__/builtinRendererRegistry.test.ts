@@ -9,6 +9,7 @@ import {
   unregisterBuiltinView,
   useBuiltinPanelView,
   useBuiltinView,
+  useBuiltinViewSearch,
 } from "../builtinRendererRegistry";
 import { usePluginRuntimeStore } from "@/store/pluginRuntimeStore";
 
@@ -240,6 +241,61 @@ describe("builtinRendererRegistry", () => {
       await waitFor(() => {
         expect(result.current).toBe(resolved);
       });
+    });
+  });
+
+  describe("useBuiltinViewSearch", () => {
+    const SEARCH = {
+      sections: [{ id: "token", title: "GitHub personal access token" }],
+    };
+
+    it("answers a slot's search metadata only while its view would resolve", async () => {
+      const { renderHook, waitFor, act } = await import("@testing-library/react");
+      registerBuiltinView("github.forgeSettingsTab", StubComponent, {
+        pluginId: GITHUB,
+        search: SEARCH,
+      });
+
+      const { result } = renderHook(() => useBuiltinViewSearch());
+      // Enablement not known yet: the tab wouldn't show, so neither does its search.
+      expect(result.current("github.forgeSettingsTab")).toBeNull();
+
+      act(() => seedKnownPlugins(GITHUB));
+      await waitFor(() => expect(result.current("github.forgeSettingsTab")).toBe(SEARCH));
+
+      act(() => {
+        usePluginRuntimeStore.setState({
+          disabledPluginIds: new Set([GITHUB]),
+        });
+      });
+      await waitFor(() => expect(result.current("github.forgeSettingsTab")).toBeNull());
+    });
+
+    it("tells a resolving slot with nothing declared from one that doesn't resolve", async () => {
+      const { renderHook } = await import("@testing-library/react");
+      registerBuiltinView("gitlab.forgeSettingsTab", StubComponent, {
+        pluginId: "daintree.gitlab",
+      });
+      seedKnownPlugins("daintree.gitlab");
+
+      const { result } = renderHook(() => useBuiltinViewSearch());
+      expect(result.current("gitlab.forgeSettingsTab")).toEqual({});
+      expect(result.current("never.registered")).toBeNull();
+    });
+
+    it("picks up a slot registered after the consumer mounted", async () => {
+      const { renderHook, waitFor, act } = await import("@testing-library/react");
+      seedKnownPlugins(GITHUB);
+      const { result } = renderHook(() => useBuiltinViewSearch());
+      expect(result.current("github.forgeSettingsTab")).toBeNull();
+
+      act(() =>
+        registerBuiltinView("github.forgeSettingsTab", StubComponent, {
+          pluginId: GITHUB,
+          search: SEARCH,
+        })
+      );
+      await waitFor(() => expect(result.current("github.forgeSettingsTab")).toBe(SEARCH));
     });
   });
 

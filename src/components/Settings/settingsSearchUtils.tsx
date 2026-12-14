@@ -107,7 +107,12 @@ export function filterSettings(
   query: string,
   options?: FilterSettingsOptions
 ): SettingsSearchResult[] {
-  const { cleanQuery, tokens, filterModified } = parseQuery(query);
+  const { cleanQuery, tokens: queryTokens, filterModified } = parseQuery(query);
+  // A word shorter than the matcher's minimum can never match, and inside the
+  // all-words query it failed every row: "get a token" found nothing. Alongside
+  // longer words it says nothing a row could be ranked on, so it is left out.
+  const longTokens = queryTokens.filter((token) => token.length >= MIN_MATCH_CHARS);
+  const tokens = longTokens.length > 0 ? longTokens : queryTokens;
 
   if (!cleanQuery && !filterModified) return [];
 
@@ -166,7 +171,13 @@ export function filterSettings(
       if (keywordsLower.includes(token)) score += 1;
     }
 
-    if (tabLabelLower === normalized) {
+    // A subtab shown as a page of its own (a forge provider's Code forge tab) is
+    // named by its subtab, so that is the label an exact query earns the page bonus on.
+    const pageLabelLower =
+      entry.kind === "tab-nav" && entry.subtabLabel
+        ? entry.subtabLabel.toLowerCase()
+        : tabLabelLower;
+    if (pageLabelLower === normalized) {
       score += 5;
       if (entry.kind === "tab-nav") {
         // Only stack the extra tab-nav bonus when the entry is in the

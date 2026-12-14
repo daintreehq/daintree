@@ -358,6 +358,7 @@ export function GitLabSettingsTab() {
       )}
 
       <SettingsSection
+        id="gitlab-authentication"
         title="Authentication"
         description="Used for repository statistics, issue and merge request detection, and linking worktrees to GitLab"
       >

@@ -16,8 +16,11 @@ import {
 import type { SettingRef } from "@/hooks/useSettingsOwner";
 import type { PluginSettingsHome } from "@/store/pluginManagerStore";
 import { declaredPluginConnections } from "@shared/utils/pluginConnections";
+import type { ForgeProviderEntry } from "@shared/types";
+import { useBuiltinViewSearch } from "@/registry/builtinRendererRegistry";
 import { useProjectPluginStore } from "@/store/projectPluginStore";
 import { logError } from "@/utils/logger";
+import { buildForgeProviderSearchEntries } from "./forgeProviderSettingsSearch";
 import { pluginSettingSearchText } from "./pluginSettingFieldSearch";
 import { SETTINGS_SEARCH_INDEX, type SettingsSearchEntry } from "./settingsSearchIndex";
 
@@ -66,6 +69,7 @@ export function buildPluginSettingsSearchEntries(
     const setup = plugin.manifest.contributes.setup ?? [];
     const view = settingsViewOf(plugin);
     const viewHomes = settingsViewHomesOf(plugin);
+    const forgeTab = forgeOwnsProjectSettings(plugin);
     for (const home of ["manager", "project"] as const) {
       if (!homeHasSettings(plugin, home)) continue;
       const scope = HOME_SCOPE[home];
@@ -88,8 +92,7 @@ export function buildPluginSettingsSearchEntries(
       });
       // A forge plugin that keeps its settings in Code forge shows only a
       // pointer there: the home is still a result, nothing inside it is.
-      const homeOnly =
-        home === "project" && plugin.origin !== "project" && forgeOwnsProjectSettings(plugin);
+      const homeOnly = home === "project" && plugin.origin !== "project" && forgeTab;
       entries.push(
         row(
           `@home:${home}`,
@@ -120,6 +123,11 @@ export function buildPluginSettingsSearchEntries(
         );
       }
       for (const def of settingsForHome(plugin, home)) {
+        // A forge provider that ships its own Code forge tab takes its credentials
+        // there, checked and stored with what they're for; a secret field the form
+        // also shows is storage, and a token typed into it is ignored (GitHub's
+        // Enterprise Server token), so it is no place to send a search.
+        if (forgeTab && def.type === "secret") continue;
         const { title, description, keywords } = pluginSettingSearchText(def);
         entries.push(row(def.id, title, description, { settingId: def.id }, keywords));
       }
@@ -173,17 +181,25 @@ export function selectSearchablePlugins(
   return result;
 }
 
-/** The static index plus the visible plugins' settings; the same array until they change. */
+/**
+ * The static index plus the visible plugins' settings and every forge provider's
+ * own Code forge tab; the same array until they change.
+ */
 export function usePluginSettingsSearchIndex(enabled: boolean): SettingsSearchEntry[] {
   const projectPlugins = useProjectPluginStore((s) => s.plugins);
   const folderTrusted = useProjectPluginStore((s) => s.trust?.enabled === true);
   const [loaded, setLoaded] = useState<LoadedPluginInfo[]>([]);
+  const [forgeProviders, setForgeProviders] = useState<ForgeProviderEntry[]>([]);
+  const resolveViewSearch = useBuiltinViewSearch();
 
   // Pull-and-resubscribe like the plugin pages: install, uninstall and enable
   // arrive as provenance changes, a project plugin's own lifecycle as a store change.
   useEffect(() => {
     if (!enabled) return;
     let cancelled = false;
+    // Reads overlap when provenance changes arrive close together; only the latest
+    // answers, so a slow older one can't bring back a provider just disabled.
+    let forgeRead = 0;
     const load = () => {
       window.electron.plugin
         .list()
@@ -192,6 +208,17 @@ export function usePluginSettingsSearchIndex(enabled: boolean): SettingsSearchEn
         })
         .catch((err) => {
           if (!cancelled) logError("Failed to load plugins for settings search", err);
+        });
+      const read = ++forgeRead;
+      window.electron.forge
+        .getProviders()
+        .then((providers) => {
+          if (!cancelled && read === forgeRead) setForgeProviders(providers);
+        })
+        .catch((err) => {
+          if (!cancelled && read === forgeRead) {
+            logError("Failed to load forge providers for settings search", err);
+          }
         });
     };
     load();
@@ -203,9 +230,12 @@ export function usePluginSettingsSearchIndex(enabled: boolean): SettingsSearchEn
   }, [enabled, projectPlugins]);
 
   return useMemo(() => {
-    const entries = buildPluginSettingsSearchEntries(
-      selectSearchablePlugins(loaded, projectPlugins, folderTrusted)
-    );
+    const entries = [
+      ...buildForgeProviderSearchEntries(forgeProviders, resolveViewSearch),
+      ...buildPluginSettingsSearchEntries(
+        selectSearchablePlugins(loaded, projectPlugins, folderTrusted)
+      ),
+    ];
     return entries.length === 0 ? SETTINGS_SEARCH_INDEX : [...SETTINGS_SEARCH_INDEX, ...entries];
-  }, [loaded, projectPlugins, folderTrusted]);
+  }, [loaded, projectPlugins, folderTrusted, forgeProviders, resolveViewSearch]);
 }

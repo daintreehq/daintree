@@ -360,6 +360,45 @@ describe("CodeForgeSettingsTab deep links", () => {
     expect(scrolledTo()?.id).toBe("github-token");
   });
 
+  it("opens a provider's own tab from its search result without showing General first", async () => {
+    const providers = deferred<ForgeProviderEntry[]>();
+    install();
+    window.electron.forge.getProviders = vi.fn(() => providers.promise);
+    // What a provider page result sends: its subtab, and an id that is no section.
+    const resultId = `forge-provider:${GITLAB_ID}`;
+    const { handled } = renderTab({
+      sectionId: resultId,
+      subtab: GITLAB_ID,
+      query: "github",
+    });
+    expect(screen.queryByTestId("forge-integrations-tab")).toBeNull();
+    expect(handled).not.toHaveBeenCalled();
+
+    await act(async () => {
+      providers.resolve([GITHUB, GITLAB]);
+    });
+
+    await waitFor(() => expect(handled).toHaveBeenCalled());
+    expect(handled).toHaveBeenCalledExactlyOnceWith(resultId, false);
+    // The explicit pick wins over a query naming another provider.
+    expect(shownSubtab()).toBe(GITLAB_ID);
+    expect(screen.getByTestId("gitlab-panel")).toBeTruthy();
+    expect(screen.queryByTestId("forge-integrations-tab")).toBeNull();
+    expect(document.activeElement?.id).toBe("settings-tab-code-forge");
+  });
+
+  it("lands a provider heading result on the anchor its tab renders", async () => {
+    install();
+    const { handled } = renderTab({
+      sectionId: "gitlab-auth",
+      subtab: GITLAB_ID,
+    });
+
+    await waitFor(() => expect(handled).toHaveBeenCalled());
+    expect(handled).toHaveBeenCalledExactlyOnceWith("gitlab-auth", true);
+    expect(landedIn("gitlab-panel")).toBe(true);
+  });
+
   it("opens the provider a search for the page names, then lands on the page's nav tab", async () => {
     install();
     const { handled } = renderTab({ sectionId: "tab-nav-code-forge", query: "gitlab" });

@@ -293,11 +293,18 @@ export function CodeForgeSettingsTab({ activeSubtab, onSubtabChange }: CodeForge
   const isKnownSubtab =
     activeSubtab !== null &&
     (activeSubtab === GENERAL_ID || providerOptions.some((p) => p.id === activeSubtab));
+  // A provider asked for by id (a search result for its tab) before the first list
+  // arrives: neither General nor a provider shows until it does, then the
+  // stale-subtab fallback applies. Later refreshes keep showing General for a stale
+  // id, so a plugin toggle doesn't blank the page.
+  const awaitingSubtab = activeSubtab !== null && !isKnownSubtab && isLoading;
   const effectiveSubtab = isKnownSubtab
     ? (activeSubtab as string)
-    : activeSubtab !== null
-      ? GENERAL_ID
-      : ((providerOptions.find((p) => !p.unavailable) ?? providerOptions[0])?.id ?? GENERAL_ID);
+    : awaitingSubtab
+      ? (activeSubtab as string)
+      : activeSubtab !== null
+        ? GENERAL_ID
+        : ((providerOptions.find((p) => !p.unavailable) ?? providerOptions[0])?.id ?? GENERAL_ID);
 
   useSettingsTabValidation("code-forge", Boolean(loadError));
 
@@ -307,7 +314,7 @@ export function CodeForgeSettingsTab({ activeSubtab, onSubtabChange }: CodeForge
   const currentProjectId = useProjectStore((s) => s.currentProject?.id ?? null);
   const projectForge = useResolvedForgeProvider(currentProjectId);
   const credentialsLink = deepLink.sectionId === TOKEN_LINK_ID;
-  const routing = isLoading || (credentialsLink && projectForge.loading);
+  const routing = isLoading || awaitingSubtab || (credentialsLink && projectForge.loading);
   // Routed once per link: a subtab picked while the provider's panel is still loading
   // in is the user's, not one to switch back. Kept by the link's identity, so a new
   // link to the same section routes afresh, and the same link shown again doesn't.

@@ -1,5 +1,6 @@
 import { lazy } from "react";
 import { registerBuiltinView } from "@/registry/builtinRendererRegistry";
+import { GITHUB_SETTINGS_SEARCH } from "./settingsSearch";
 import { GitHubIcon } from "@/components/icons/brands";
 import {
   LazyGitHubStatsDropdown,
@@ -36,6 +37,7 @@ registerBuiltinView("github.issueSelector", IssueSelector, {
 registerBuiltinView("github.forgeSettingsTab", GitHubSettingsTab, {
   pluginId: "daintree.github",
   label: "GitHub settings",
+  search: GITHUB_SETTINGS_SEARCH,
 });
 registerBuiltinView("github.providerIcon", GitHubIcon, {
   pluginId: "daintree.github",
