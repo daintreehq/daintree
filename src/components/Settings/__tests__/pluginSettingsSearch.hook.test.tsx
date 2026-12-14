@@ -99,8 +99,10 @@ describe("usePluginSettingsSearchIndex forge provider rows", () => {
     await provenanceChanged();
     const [older, newer] = reads.slice(-2);
 
-    await act(async () => newer!.reject(new Error("ipc")));
+    // The older reply lands while the latest read is still out: it never shows.
     await act(async () => older!.resolve([GITHUB, GITLAB]));
+    expect(pages(result.current)).toEqual([pageOf(GITHUB)]);
+    await act(async () => newer!.reject(new Error("ipc")));
     // Code forge drops the older reply too, so search lists nothing it can't open.
     expect(pages(result.current)).toEqual([pageOf(GITHUB)]);
   });
