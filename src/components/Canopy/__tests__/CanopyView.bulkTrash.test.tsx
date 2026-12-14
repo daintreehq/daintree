@@ -872,19 +872,19 @@ describe("CanopyView Trash review handed over by the global Assistant (#18494)",
 
   it("reopens a review reset under it as of when the person first saw it, a paste since left out", async () => {
     const canopy = await open(mixedFleet());
-    let pastedAt: number | undefined;
+    const paste: { at?: number } = {};
     canopy.readInputLines.mockImplementation(async (targets) =>
       targets.map((target) => ({
         runId: target.runId,
         state: "unknown" as const,
-        mark: target.runId === "done-2" && pastedAt !== undefined ? { typedAt: pastedAt } : {},
+        mark: target.runId === "done-2" && paste.at !== undefined ? { typedAt: paste.at } : {},
       }))
     );
     await hand([{ runId: "done-1" }, { runId: "done-2" }]);
     const firstSeen = useCanopyTrashReviewStore.getState().request?.openedAt;
     expect(firstSeen).toBeDefined();
     expect(row("done-2").getAttribute("data-drop")).toBeNull();
-    pastedAt = Date.now() + 1;
+    paste.at = Date.now() + 1;
     await act(async () => {
       useCanopyStore.setState({ isOpen: false });
     });
