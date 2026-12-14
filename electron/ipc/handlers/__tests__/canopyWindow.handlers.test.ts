@@ -422,6 +422,18 @@ describe("restoring the Canopy window at launch (#16336)", () => {
   describe("a Trash review the global Assistant handed over (#18494)", () => {
     const runs = [{ workspaceId: "p1", runId: "t1", spawnedAt: 5 }];
 
+    /** The op's answer, whether the handler hands it back bare or in its envelope. */
+    async function take(): Promise<{ runs: unknown } | null> {
+      const answer = (await invokeFrom(
+        CANOPY_VIEW_ID,
+        CANOPY_WINDOW_METHOD_CHANNELS.takeTrashReview
+      )) as { ok?: boolean; data?: unknown } | { runs: unknown } | null;
+      if (answer !== null && typeof answer === "object" && "ok" in answer) {
+        return (answer.data ?? null) as { runs: unknown } | null;
+      }
+      return answer as { runs: unknown } | null;
+    }
+
     function loadedView(loading = false) {
       const view = { isLoading: vi.fn(() => loading), send: vi.fn() };
       windowMock.canopyWindowWebContents.mockReturnValue(view);
@@ -434,27 +446,18 @@ describe("restoring the Canopy window at launch (#16336)", () => {
       expect(windowMock.openCanopyWindow).toHaveBeenCalledTimes(1);
       expect(view.send).toHaveBeenCalledWith("canopy-window:trash-review-offered");
       expect(await refused(invoke(CANOPY_WINDOW_METHOD_CHANNELS.takeTrashReview))).toBe(true);
-      const taken = (await invokeFrom(
-        CANOPY_VIEW_ID,
-        CANOPY_WINDOW_METHOD_CHANNELS.takeTrashReview
-      )) as { ok: boolean; data: { runs: unknown } | null };
-      expect(taken.data?.runs).toEqual(runs);
-      const again = (await invokeFrom(
-        CANOPY_VIEW_ID,
-        CANOPY_WINDOW_METHOD_CHANNELS.takeTrashReview
-      )) as { data: unknown };
-      expect(again.data).toBeNull();
+      const taken = await take();
+      expect(taken?.runs).toEqual(runs);
+      const again = await take();
+      expect(again).toBeNull();
     });
 
     it("leaves a loading window to take it on its first read", async () => {
       const view = loadedView(true);
       expect(offerCanopyTrashReview(runs)).toBe("ok");
       expect(view.send).not.toHaveBeenCalled();
-      const taken = (await invokeFrom(
-        CANOPY_VIEW_ID,
-        CANOPY_WINDOW_METHOD_CHANNELS.takeTrashReview
-      )) as { data: { runs: unknown } | null };
-      expect(taken.data?.runs).toEqual(runs);
+      const taken = await take();
+      expect(taken?.runs).toEqual(runs);
     });
 
     it.each(["unset", "hidden"])("holds nothing with Canopy %s", async (mode) => {
@@ -463,11 +466,8 @@ describe("restoring the Canopy window at launch (#16336)", () => {
       expect(offerCanopyTrashReview(runs)).toBe("canopy_off");
       expect(windowMock.openCanopyWindow).not.toHaveBeenCalled();
       state.mode = "on";
-      const taken = (await invokeFrom(
-        CANOPY_VIEW_ID,
-        CANOPY_WINDOW_METHOD_CHANNELS.takeTrashReview
-      )) as { data: unknown };
-      expect(taken.data).toBeNull();
+      const taken = await take();
+      expect(taken).toBeNull();
     });
 
     it("says so when no window could open", () => {
