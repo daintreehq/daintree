@@ -1077,17 +1077,6 @@ describe("TerminalResizeController", () => {
       expect(managed.terminal.scrollToBottom).not.toHaveBeenCalled();
     });
 
-    it("keeps both grids while a restore still holds live output for the pane", () => {
-      const { managed, controller } = setup();
-      (managed as { deferredOutput?: unknown[] }).deferredOutput = [{ data: "x", chunkCount: 1 }];
-
-      controller.applyDeferredResize("term-1");
-
-      expect(managed.terminal.resize).not.toHaveBeenCalled();
-      expect(resizeMock).not.toHaveBeenCalled();
-      expect(managed.revealPendingRepair).toBe(true);
-    });
-
     it("moves both grids once the output has parsed", () => {
       const { managed, controller } = setup();
 
@@ -3426,11 +3415,11 @@ describe("TerminalResizeController", () => {
       expect(managed.terminal.resize).not.toHaveBeenCalled();
     });
 
-    it("waits out a restore rather than converging on the replay grid", () => {
-      // xterm is parked at the capture grid, so matching it is not convergence
-      // (#11552). And the restore holds live output written for the pane's
-      // grid until its replay lands, so the PTY must not move under it either:
-      // the box commits once the restore is done.
+    it("records a restore target rather than converging on the replay grid", () => {
+      // The direct-commit twin of the measured path's restore case: xterm is
+      // parked at the capture grid, so matching it is not convergence — the box
+      // still has to reach resizeTerminal to become the geometry the replay
+      // normalizes to (#11552).
       const managed = createManagedTerminal();
       managed.isSerializedRestoreInProgress = true;
       managed.pendingRestoreGeometry = { cols: 100, rows: 30 };
@@ -3448,13 +3437,12 @@ describe("TerminalResizeController", () => {
       const parkedWidth = SCROLLBAR_PX + parkedCols * CELL.width;
       const parkedHeight = parkedRows * CELL.height;
 
-      expect(controller.applyBackgroundResize("term-1", parkedWidth, parkedHeight)).toBeNull();
-      vi.advanceTimersByTime(AUTOMATIC_RESIZE_RETRY_MS * 3);
+      expect(controller.applyBackgroundResize("term-1", parkedWidth, parkedHeight)).toEqual({
+        cols: parkedCols,
+        rows: parkedRows,
+      });
       expect(managed.terminal.resize).not.toHaveBeenCalled();
-      expect(resizeMock).not.toHaveBeenCalled();
-
-      managed.isSerializedRestoreInProgress = false;
-      vi.advanceTimersByTime(AUTOMATIC_RESIZE_RETRY_MS);
+      expect(managed.pendingRestoreGeometry).toEqual({ cols: parkedCols, rows: parkedRows });
       expect(resizeMock).toHaveBeenCalledWith("term-1", parkedCols, parkedRows);
     });
 
