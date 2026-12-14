@@ -182,6 +182,7 @@ import {
 import { setFleetArmedIdsAccessor, setFleetLastArmedIdAccessor } from "../storeAccessors";
 import { _resetHostPlatformForTests, setHostPlatformInfo } from "@/hooks/useHostPlatform";
 import { load as loadTerminalService } from "@/services/terminal/terminalInstanceServiceAccessor";
+import { getRecentViewSwitch, resetSwitchTraceForTesting } from "@/utils/switchTrace";
 
 let armedIdsForFleet = new Set<string>();
 setFleetArmedIdsAccessor(() => armedIdsForFleet);
@@ -397,6 +398,27 @@ describe("worktreeStore", () => {
     ]);
     expect(wakeMock).toHaveBeenCalledTimes(1);
     expect(wakeMock).toHaveBeenCalledWith("term-a");
+  });
+
+  it("records a switch only when the person is shown another worktree's panes", () => {
+    resetSwitchTraceForTesting();
+    try {
+      // Hydration from no worktree shows nothing that was on screen before.
+      useWorktreeSelectionStore.getState().setActiveWorktree("wt-a");
+      expect(getRecentViewSwitch(10_000)).toBeNull();
+
+      useWorktreeSelectionStore.getState().selectWorktree("wt-b");
+      expect(getRecentViewSwitch(10_000)?.kind).toBe("worktree");
+
+      // A fleet scope keeps its grid across selections.
+      resetSwitchTraceForTesting();
+      useWorktreeSelectionStore.getState().enterFleetScope();
+      useWorktreeSelectionStore.getState().selectWorktree("wt-a");
+      useWorktreeSelectionStore.getState().setActiveWorktree("wt-b");
+      expect(getRecentViewSwitch(10_000)).toBeNull();
+    } finally {
+      resetSwitchTraceForTesting();
+    }
   });
 
   it("applies renderer policy synchronously per selection, leaving the latest winner correct", async () => {

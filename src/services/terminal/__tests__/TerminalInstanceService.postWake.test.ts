@@ -236,9 +236,10 @@ describe("TerminalInstanceService post-wake handling", () => {
     const id = "term-post-wake-offscreen-ahead";
     if (!service) throw new Error("Service not initialized");
 
+    // Only the width is ahead: either axis alone splits the grids.
     const instance = makeInstance({
       latestCols: 120,
-      latestRows: 30,
+      latestRows: 24,
       hostElement: {
         getBoundingClientRect: () =>
           ({ left: 0, top: 0, width: 0, height: 0, right: 0, bottom: 0 }) as DOMRect,

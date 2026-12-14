@@ -32,6 +32,8 @@ import {
   REVEAL_REWRAP_QUIESCENT_MS,
   RESIZE_FLUSH_SYNC_BUDGET_BYTES,
   MIN_VIABLE_RESIZE_PX,
+  SETTLED_RESIZE_DELAY_MS,
+  AUTOMATIC_RESIZE_MAX_WAITS,
   type ResizeControllerDeps,
 } from "../TerminalResizeController";
 import { TERMINAL_SCROLLBAR_WIDTH } from "@/config/xtermConfig";
@@ -1021,6 +1023,7 @@ describe("TerminalResizeController", () => {
         pendingWrites?: number;
         queuedBytes?: number;
         synchronized?: boolean;
+        recentWrite?: boolean;
       } = {}
     ) {
       const managed = createManagedTerminal();
@@ -1029,10 +1032,11 @@ describe("TerminalResizeController", () => {
       managed.attachGeneration = 3;
       managed.isAltBuffer = opts.isAltBuffer ?? false;
       (managed as { pendingWrites?: number }).pendingWrites = opts.pendingWrites ?? 0;
-      // Quiet for longer than the #10863 window: only the unparsed output
-      // can hold the resize back.
-      (managed as { lastWriteAt?: number }).lastWriteAt =
-        Date.now() - REVEAL_REWRAP_QUIESCENT_MS - 1;
+      // Quiet for longer than the #10863 window unless the case says
+      // otherwise: only the condition under test can hold the resize back.
+      (managed as { lastWriteAt?: number }).lastWriteAt = opts.recentWrite
+        ? Date.now()
+        : Date.now() - REVEAL_REWRAP_QUIESCENT_MS - 1;
       if (opts.synchronized) {
         Object.assign(managed.terminal, { modes: { synchronizedOutputMode: true } });
       }
@@ -1052,6 +1056,7 @@ describe("TerminalResizeController", () => {
     it.each([
       ["main buffer, ingest bytes held", { queuedBytes: 512 }],
       ["main buffer, DEC 2026 frame open", { synchronized: true }],
+      ["main buffer, parsed but inside the quiet window", { recentWrite: true }],
       ["alt buffer, ingest bytes held", { isAltBuffer: true, queuedBytes: 512 }],
       ["alt buffer, a batch still parsing", { isAltBuffer: true, pendingWrites: 1 }],
       ["alt buffer, DEC 2026 frame open", { isAltBuffer: true, synchronized: true }],
@@ -2715,6 +2720,102 @@ describe("TerminalResizeController", () => {
     }
   });
 
+  describe("automatic applyResize", () => {
+    function setup(opts: { settled?: boolean; queuedBytes?: number } = {}) {
+      const managed = createManagedTerminal();
+      if (opts.settled) {
+        managed.runtimeAgentId = "codex";
+        getEffectiveAgentConfigMock.mockReturnValue({
+          capabilities: { resizeStrategy: "settled" },
+        });
+      }
+      const state = { queuedBytes: opts.queuedBytes ?? 0, synchronized: false };
+      Object.assign(managed.terminal, {
+        modes: {
+          get synchronizedOutputMode() {
+            return state.synchronized;
+          },
+        },
+      });
+      const dataBuffer = {
+        flushForTerminal: vi.fn(),
+        resetForTerminal: vi.fn(),
+        getQueuedBytes: vi.fn(() => state.queuedBytes),
+        resumeFlush: vi.fn(),
+      };
+      const controller = new TerminalResizeController({
+        getInstance: vi.fn(() => managed),
+        dataBuffer: dataBuffer as any,
+      });
+      return { managed, controller, dataBuffer, state };
+    }
+
+    it("waits for held output to parse before moving either grid", () => {
+      // An attach or wake resize nobody asked for: the held bytes were written
+      // for the grid the pane holds and must parse there first.
+      const { managed, controller, dataBuffer, state } = setup({ queuedBytes: 512 });
+
+      controller.applyResize("term-1", 120, 40, { automatic: true });
+      expect(managed.terminal.resize).not.toHaveBeenCalled();
+      expect(resizeMock).not.toHaveBeenCalled();
+      expect(dataBuffer.flushForTerminal).not.toHaveBeenCalled();
+      expect(controller.hasPendingResize("term-1")).toBe(true);
+
+      state.queuedBytes = 0;
+      vi.advanceTimersByTime(SETTLED_RESIZE_DELAY_MS);
+      expect(managed.terminal.resize).toHaveBeenCalledWith(120, 40);
+      expect(resizeMock).toHaveBeenCalledWith("term-1", 120, 40);
+    });
+
+    it("leaves a person's resize to go ahead, flushing first", () => {
+      const { managed, controller, dataBuffer } = setup({ queuedBytes: 512 });
+
+      controller.applyResize("term-1", 120, 40);
+
+      expect(dataBuffer.flushForTerminal).toHaveBeenCalledWith("term-1");
+      expect(managed.terminal.resize).toHaveBeenCalledWith(120, 40);
+      expect(resizeMock).toHaveBeenCalledWith("term-1", 120, 40);
+    });
+
+    it("re-checks a settled commit it scheduled, so a frame opened during the wait holds it", () => {
+      // Quiet when the fit ran, so the settled timer was scheduled; a DEC 2026
+      // frame opened in the 500ms since must not be cropped mid-paint.
+      const { managed, controller, state } = setup({ settled: true });
+
+      controller.applyResize("term-1", 120, 40, { automatic: true });
+      state.synchronized = true;
+      vi.advanceTimersByTime(SETTLED_RESIZE_DELAY_MS);
+      expect(managed.terminal.resize).not.toHaveBeenCalled();
+      expect(resizeMock).not.toHaveBeenCalled();
+
+      state.synchronized = false;
+      vi.advanceTimersByTime(SETTLED_RESIZE_DELAY_MS);
+      expect(managed.terminal.resize).toHaveBeenCalledWith(120, 40);
+      expect(resizeMock).toHaveBeenCalledWith("term-1", 120, 40);
+    });
+
+    it("keeps a person's settled commit unconditional", () => {
+      const { managed, controller, state } = setup({ settled: true });
+
+      controller.applyResize("term-1", 120, 40);
+      state.synchronized = true;
+      vi.advanceTimersByTime(SETTLED_RESIZE_DELAY_MS);
+
+      expect(managed.terminal.resize).toHaveBeenCalledWith(120, 40);
+    });
+
+    it("carries the flag from fit", () => {
+      const { managed, controller } = setup({ queuedBytes: 512 });
+      managed.fitAddon.proposeDimensions = vi.fn(() => ({ cols: 120, rows: 40 }));
+
+      controller.fit("term-1", { automatic: true });
+
+      expect(managed.terminal.resize).not.toHaveBeenCalled();
+      expect(managed.latestCols).toBe(120);
+      expect(controller.hasPendingResize("term-1")).toBe(true);
+    });
+  });
+
   describe("applyBackgroundResize", () => {
     function makeController(managed: ReturnType<typeof createManagedTerminal> | undefined) {
       return new TerminalResizeController({
@@ -2774,55 +2875,88 @@ describe("TerminalResizeController", () => {
         managed.isFocused = true;
         managed.isVisible = true;
         managed.lastAppliedTier = TerminalRefreshTier.FOCUSED;
-        managed.attachGeneration = 5;
         managed.lastWidth = 800;
         managed.lastHeight = 480;
         managed.latestCols = 80;
         managed.latestRows = 24;
-        managed.latestWasAtBottom = false;
-        (managed as { pendingWrites?: number }).pendingWrites = opts.pendingWrites ?? 0;
-        if (opts.synchronized) {
-          Object.assign(managed.terminal, { modes: { synchronizedOutputMode: true } });
-        }
+        const state = {
+          pendingWrites: opts.pendingWrites ?? 0,
+          queuedBytes: opts.queuedBytes ?? 0,
+          synchronized: opts.synchronized ?? false,
+        };
+        Object.defineProperty(managed, "pendingWrites", { get: () => state.pendingWrites });
         Object.assign(managed.terminal, {
           _core: { _renderService: { dimensions: { css: { cell: { width: 10, height: 20 } } } } },
+          modes: {
+            get synchronizedOutputMode() {
+              return state.synchronized;
+            },
+          },
         });
         const dataBuffer = {
           flushForTerminal: vi.fn(),
           resetForTerminal: vi.fn(),
-          getQueuedBytes: vi.fn(() => opts.queuedBytes ?? 0),
+          getQueuedBytes: vi.fn(() => state.queuedBytes),
           resumeFlush: vi.fn(),
         };
         const controller = new TerminalResizeController({
           getInstance: vi.fn(() => managed),
           dataBuffer: dataBuffer as any,
         });
-        return { managed, controller, dataBuffer };
+        const parsed = () => {
+          state.pendingWrites = 0;
+          state.queuedBytes = 0;
+          state.synchronized = false;
+        };
+        return { managed, controller, dataBuffer, parsed };
       }
 
       it.each([
         ["ingest bytes held", { queuedBytes: 512 }],
         ["a batch still parsing", { pendingWrites: 1 }],
         ["a DEC 2026 frame open", { synchronized: true }],
-      ])("keeps both grids and its caches, and owes a reveal repair: %s", (_label, opts) => {
-        // A cached view's panes keep receiving output. Bytes written for the
-        // old grid would parse at the estimate's, and the caches go back so the
-        // observer's tick at reveal measures the box rather than dedup it, and
-        // nothing later asserts the never-applied grid to the PTY alone.
-        const { managed, controller, dataBuffer } = setup(opts);
+      ])(
+        "keeps both grids until the output has parsed, then moves them together: %s",
+        (_label, opts) => {
+          // A cached view's panes keep receiving output. Bytes written for the
+          // old grid would parse at the estimate's and land their cursor moves
+          // and erases on the wrong rows.
+          const { managed, controller, dataBuffer, parsed } = setup(opts);
 
-        expect(controller.applyBackgroundResize("term-1", 1600, 800)).toBeNull();
+          expect(controller.applyBackgroundResize("term-1", 1600, 800)).toBeNull();
+          expect(managed.terminal.resize).not.toHaveBeenCalled();
+          expect(resizeMock).not.toHaveBeenCalled();
+          expect(dataBuffer.flushForTerminal).not.toHaveBeenCalled();
 
+          // Still unparsed at the first settled tick: it waits again.
+          vi.advanceTimersByTime(SETTLED_RESIZE_DELAY_MS);
+          expect(managed.terminal.resize).not.toHaveBeenCalled();
+          expect(resizeMock).not.toHaveBeenCalled();
+
+          parsed();
+          const order: string[] = [];
+          managed.terminal.resize.mockImplementation(() => order.push("xterm"));
+          resizeMock.mockImplementation(() => order.push("pty"));
+          vi.advanceTimersByTime(SETTLED_RESIZE_DELAY_MS);
+          expect(managed.terminal.resize).toHaveBeenCalledWith(colsFor(1600), 40);
+          expect(resizeMock).toHaveBeenCalledWith("term-1", colsFor(1600), 40);
+          expect(order).toEqual(["xterm", "pty"]);
+        }
+      );
+
+      it("commits the way a person's resize does once output has kept arriving past its waits", () => {
+        // A pane whose output never stops still gets its grid; it just gets it
+        // flush-first, like a window drag, rather than never.
+        const { managed, controller, dataBuffer } = setup({ queuedBytes: 512 });
+
+        controller.applyBackgroundResize("term-1", 1600, 800);
+        vi.advanceTimersByTime(SETTLED_RESIZE_DELAY_MS * AUTOMATIC_RESIZE_MAX_WAITS);
         expect(managed.terminal.resize).not.toHaveBeenCalled();
-        expect(resizeMock).not.toHaveBeenCalled();
-        expect(dataBuffer.flushForTerminal).not.toHaveBeenCalled();
-        expect(managed.revealPendingRepair).toBe(true);
-        expect(managed.revealPendingGeneration).toBe(5);
-        expect(managed.lastWidth).toBe(800);
-        expect(managed.lastHeight).toBe(480);
-        expect(managed.latestCols).toBe(80);
-        expect(managed.latestRows).toBe(24);
-        expect(managed.latestWasAtBottom).toBe(false);
+
+        vi.advanceTimersByTime(SETTLED_RESIZE_DELAY_MS);
+        expect(dataBuffer.flushForTerminal).toHaveBeenCalledWith("term-1");
+        expect(managed.terminal.resize).toHaveBeenCalledWith(colsFor(1600), 40);
+        expect(resizeMock).toHaveBeenCalledWith("term-1", colsFor(1600), 40);
       });
 
       it("doesn't hold a parsed pane to the quiet window", () => {
@@ -2837,24 +2971,27 @@ describe("TerminalResizeController", () => {
         });
         expect(managed.terminal.resize).toHaveBeenCalledWith(colsFor(1600), 40);
         expect(resizeMock).toHaveBeenCalledWith("term-1", colsFor(1600), 40);
-        expect(managed.revealPendingRepair).toBeUndefined();
       });
 
-      it("holds the cancelled job's target back too while output is unparsed", () => {
+      it("holds the cancelled job's target back too, and commits it once parsed", () => {
         // The redundant-box branch commits the target a cancelled foreground
-        // job held; that is a grid change like any other.
-        const { managed, controller } = setup({ queuedBytes: 512 });
+        // job held; that is a grid change like any other, and dropping it
+        // would leave the box stamped as handled with the grid never moved.
+        const { managed, controller, parsed } = setup({ queuedBytes: 512 });
         managed.lastWidth = 1600;
         managed.lastHeight = 800;
         managed.latestCols = colsFor(1600);
         managed.latestRows = 40;
-        managed.resizeDebounceTimer = 1 as unknown as number;
+        managed.resizeDebounceTimer = setTimeout(() => {}, 10_000) as unknown as number;
 
         expect(controller.applyBackgroundResize("term-1", 1600, 800)).toBeNull();
-
         expect(managed.terminal.resize).not.toHaveBeenCalled();
         expect(resizeMock).not.toHaveBeenCalled();
-        expect(managed.revealPendingRepair).toBe(true);
+
+        parsed();
+        vi.advanceTimersByTime(SETTLED_RESIZE_DELAY_MS);
+        expect(managed.terminal.resize).toHaveBeenCalledWith(colsFor(1600), 40);
+        expect(resizeMock).toHaveBeenCalledWith("term-1", colsFor(1600), 40);
       });
     });
 

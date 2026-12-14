@@ -565,7 +565,7 @@ class TerminalInstanceService {
       reseedMirrorGeometry: (id, managed) =>
         this.workerIngestController.reseedMirrorGeometry(id, managed),
       applyRendererPolicy: (id, tier) => this.rendererPolicy.applyRendererPolicy(id, tier),
-      fit: (id) => this.resizeController.fit(id),
+      fit: (id) => this.resizeController.fit(id, { automatic: true }),
       fetchAndRestore: (id) => this.restoreController.fetchAndRestore(id),
       notifyAttachSettled: (id) => this.settleWaiters.notifyAttachSettledWaiters(id),
     });
@@ -1135,7 +1135,7 @@ class TerminalInstanceService {
     const slot = this.offscreenManager.getOrCreateOffscreenSlot(id, widthPx, heightPx);
     this.attach(id, slot);
 
-    this.resizeController.fit(id);
+    this.resizeController.fit(id, { automatic: true });
     return managed;
   }
 
@@ -2760,7 +2760,9 @@ class TerminalInstanceService {
         this.resizeController.lockResize(id, false);
       }
       try {
-        this.resizeController.applyResize(id, managed.targetCols, managed.targetRows);
+        this.resizeController.applyResize(id, managed.targetCols, managed.targetRows, {
+          automatic: true,
+        });
         managed.targetCols = undefined;
         managed.targetRows = undefined;
         earlyResizeApplied = true;
@@ -2892,11 +2894,13 @@ class TerminalInstanceService {
 
               try {
                 if (managed.targetCols && managed.targetRows) {
-                  this.resizeController.applyResize(id, managed.targetCols, managed.targetRows);
+                  this.resizeController.applyResize(id, managed.targetCols, managed.targetRows, {
+                    automatic: true,
+                  });
                   managed.targetCols = undefined;
                   managed.targetRows = undefined;
                 } else {
-                  this.resizeController.fit(id);
+                  this.resizeController.fit(id, { automatic: true });
                 }
               } finally {
                 if (needsLockBypass) {
@@ -3293,7 +3297,7 @@ class TerminalInstanceService {
     if (this.deferGridChangeForStream(managed, this.proposalDivergesFromGrid(managed))) {
       // Deferred to the watchdog — skip the fit.
     } else {
-      const fitResult = this.resizeController.fit(id);
+      const fitResult = this.resizeController.fit(id, { automatic: true });
       if (!fitResult) {
         // Fallback: fit() returned null (terminal offscreen, too small, or
         // resize-locked). PTY-only and lock-aware — it never re-wraps xterm or
@@ -3961,7 +3965,7 @@ class TerminalInstanceService {
         }
       } else if (!this.deferGridChangeForStream(managed, this.proposalDivergesFromGrid(managed))) {
         try {
-          this.resizeController.fit(id);
+          this.resizeController.fit(id, { automatic: true });
         } catch (error) {
           logError(`resetRenderer fit failed for ${id}`, error);
         }
@@ -4057,7 +4061,7 @@ class TerminalInstanceService {
     if (textMetricsChanged) {
       managed.lastWidth = 0;
       managed.lastHeight = 0;
-      this.resizeController.fit(id);
+      this.resizeController.fit(id, { automatic: true });
     }
     if ("theme" in options) {
       managed.terminal.refresh(0, managed.terminal.rows - 1);
@@ -4091,7 +4095,7 @@ class TerminalInstanceService {
       if (changedKeys.some(([key]) => textMetricKeys.includes(key))) {
         managed.lastWidth = 0;
         managed.lastHeight = 0;
-        this.resizeController.fit(id);
+        this.resizeController.fit(id, { automatic: true });
       }
       if (changedKeys.some(([key]) => key === "theme")) {
         managed.terminal.refresh(0, managed.terminal.rows - 1);
@@ -4124,7 +4128,7 @@ class TerminalInstanceService {
         // dedups by pixel size — reset so the next observation isn't suppressed.
         managed.lastWidth = 0;
         managed.lastHeight = 0;
-        this.resizeController.fit(id);
+        this.resizeController.fit(id, { automatic: true });
       } catch (error) {
         logError("Failed to repair terminal font grid", error, { id });
       }

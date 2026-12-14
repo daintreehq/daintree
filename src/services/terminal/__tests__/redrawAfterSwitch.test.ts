@@ -81,4 +81,15 @@ describe("logRedrawAfterSwitch", () => {
     expect(logInfoMock).not.toHaveBeenCalled();
     expect(readManaged).not.toHaveBeenCalled();
   });
+
+  it("never throws into the Redraw, whatever reading the pane does", () => {
+    noteViewSwitch("worktree");
+
+    expect(() =>
+      logRedrawAfterSwitch("term-1", () => {
+        throw new Error("pane gone");
+      })
+    ).not.toThrow();
+    expect(logInfoMock).not.toHaveBeenCalled();
+  });
 });

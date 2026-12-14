@@ -2349,7 +2349,11 @@ describe("agent dispatch target binding (#11532)", () => {
       await run("terminal.redraw", { terminalId: "explicit-panel" }, { dispatchSource: "agent" });
       expect(terminalInstanceServiceMock.get).not.toHaveBeenCalled();
 
-      await run("terminal.redraw", { terminalId: "explicit-panel" }, { dispatchSource: "user" });
+      await run(
+        "terminal.redraw",
+        { terminalId: "explicit-panel" },
+        { dispatchSource: "keybinding" }
+      );
       expect(terminalInstanceServiceMock.get).toHaveBeenCalledWith("explicit-panel");
       expect(terminalInstanceServiceMock.hardRedraw).toHaveBeenCalledWith("explicit-panel");
     } finally {

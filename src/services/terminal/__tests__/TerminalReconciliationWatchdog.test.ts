@@ -1356,6 +1356,27 @@ describe("TerminalReconciliationWatchdog", () => {
       expect(managed.revealPendingRepair).toBe(false);
     });
 
+    it("keeps the reveal-pending redraw armed over held ingest bytes, without stamping the cooldown", () => {
+      const managed = makeManaged({ isAltBuffer: false });
+      managed.revealPendingRepair = true;
+      managed.revealPendingGeneration = managed.attachGeneration;
+      setGrid(managed, { cols: 137, rows: 40 }, { cols: 100, rows: 40 });
+      instances.set("t1", managed);
+      let queuedBytes = 2048;
+      const deps = makeDeps(instances, { getQueuedBytes: vi.fn(() => queuedBytes) });
+      watchdog = new TerminalReconciliationWatchdog(deps);
+
+      vi.advanceTimersByTime(WATCHDOG_INTERVAL_MS);
+      expect(deps.reconcileRevealGeometry).not.toHaveBeenCalled();
+      expect(managed.revealPendingRepair).toBe(true);
+      expect(managed.lastWatchdogRepairAt).toBeUndefined();
+
+      queuedBytes = 0;
+      vi.advanceTimersByTime(WATCHDOG_INTERVAL_MS);
+      expect(deps.reconcileRevealGeometry).toHaveBeenCalledWith("t1");
+      expect(managed.revealPendingRepair).toBe(false);
+    });
+
     it("defers the reveal-pending redraw while a synchronized-output block is open", () => {
       const managed = makeManaged({ isAltBuffer: true });
       managed.revealPendingRepair = true;

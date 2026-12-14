@@ -14,16 +14,21 @@ export function logRedrawAfterSwitch(
   terminalId: string,
   readManaged: () => ManagedTerminal | null
 ): void {
-  const recent = getRecentViewSwitch(REDRAW_AFTER_SWITCH_WINDOW_MS);
-  if (!recent) return;
-  const managed = readManaged();
-  logInfo("[terminal.redraw] Redraw soon after a view switch", {
-    terminalId,
-    switchKind: recent.kind,
-    msSinceSwitch: recent.msSinceSwitch,
-    isAltBuffer: managed?.isAltBuffer ?? null,
-    agentId: managed?.runtimeAgentId ?? managed?.launchAgentId ?? null,
-    cols: managed?.terminal.cols ?? null,
-    rows: managed?.terminal.rows ?? null,
-  });
+  // A diagnostic must never cost the person their Redraw.
+  try {
+    const recent = getRecentViewSwitch(REDRAW_AFTER_SWITCH_WINDOW_MS);
+    if (!recent) return;
+    const managed = readManaged();
+    logInfo("[terminal.redraw] Redraw soon after a view switch", {
+      terminalId,
+      switchKind: recent.kind,
+      msSinceSwitch: recent.msSinceSwitch,
+      isAltBuffer: managed?.isAltBuffer ?? null,
+      agentId: managed?.runtimeAgentId ?? managed?.launchAgentId ?? null,
+      cols: managed?.terminal.cols ?? null,
+      rows: managed?.terminal.rows ?? null,
+    });
+  } catch {
+    // Nothing to report: the log line is all this would have produced.
+  }
 }
