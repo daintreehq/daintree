@@ -1167,6 +1167,28 @@ describe("TerminalReconciliationWatchdog", () => {
       expect(managed.geometryRepairAttempts).toBe(1);
     });
 
+    it("does not count a tick over held ingest bytes as a repair attempt", () => {
+      // reconcileGeometryFresh waits for a quiet main-buffer pane's held bytes
+      // to parse at the grid they were written for, so a repair issued now is
+      // a guaranteed no-op that would spend the breaker.
+      const managed = makeManaged({ isAltBuffer: false });
+      setRenderPaused(managed, false);
+      setGrid(managed, { cols: 137, rows: 40 }, { cols: 100, rows: 40 });
+      instances.set("t1", managed);
+      let queuedBytes = 2048;
+      const deps = makeDeps(instances, { getQueuedBytes: vi.fn(() => queuedBytes) });
+      watchdog = new TerminalReconciliationWatchdog(deps);
+
+      vi.advanceTimersByTime(WATCHDOG_INTERVAL_MS);
+      expect(deps.reconcileRevealGeometry).not.toHaveBeenCalled();
+      expect(managed.geometryRepairAttempts ?? 0).toBe(0);
+
+      queuedBytes = 0;
+      vi.advanceTimersByTime(WATCHDOG_INTERVAL_MS);
+      expect(deps.reconcileRevealGeometry).toHaveBeenCalledTimes(1);
+      expect(managed.geometryRepairAttempts).toBe(1);
+    });
+
     it("falls through to the paused-render recovery on a streaming-deferred tick", () => {
       // Deferring the geometry repair must not starve the cheaper layers: a
       // streaming pane whose renderer is paused still needs the unpause.

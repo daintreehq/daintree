@@ -77,8 +77,29 @@ export function markSwitch(mark: string, meta?: Record<string, unknown>): void {
   markRendererPerformance(mark, { ...(trace ?? {}), ...(meta ?? {}) });
 }
 
+/** What last changed which panes this view shows. */
+export type ViewSwitchKind = "worktree" | "project";
+
+let lastViewSwitch: { kind: ViewSwitchKind; at: number } | null = null;
+
+/** Record that this view just showed a different worktree, or was revealed. */
+export function noteViewSwitch(kind: ViewSwitchKind): void {
+  lastViewSwitch = { kind, at: now() };
+}
+
+/** The last switch, if it happened within `withinMs`. */
+export function getRecentViewSwitch(
+  withinMs: number
+): { kind: ViewSwitchKind; msSinceSwitch: number } | null {
+  if (!lastViewSwitch) return null;
+  const msSinceSwitch = now() - lastViewSwitch.at;
+  if (msSinceSwitch < 0 || msSinceSwitch > withinMs) return null;
+  return { kind: lastViewSwitch.kind, msSinceSwitch: Math.round(msSinceSwitch) };
+}
+
 /** Test-only reset. */
 export function resetSwitchTraceForTesting(): void {
   pending = null;
   active = null;
+  lastViewSwitch = null;
 }

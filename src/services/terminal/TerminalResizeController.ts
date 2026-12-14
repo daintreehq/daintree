@@ -345,6 +345,32 @@ export function altFrameInFlight(managed: ManagedTerminal, queuedBytes: number):
   );
 }
 
+/**
+ * True while an AUTOMATIC grid change on a main-buffer pane must wait: output
+ * not yet parsed (held ingest bytes or a batch still parsing) or an open DEC
+ * 2026 frame. Those bytes were written for the grid the pane holds now. Flushing
+ * them ahead of the resize, as a person's resize does, isn't enough here:
+ * xterm's resize() parses them and moves the grid in the same task, so a frame
+ * they open is finished at the new grid and its cursor moves and erases land on
+ * the wrong rows, which no later reflow or SIGWINCH repaint undoes.
+ * `requireQuiet` adds #10863's quiet window, which every out-of-band wake and
+ * reveal writer waits for; a hidden pane following its box doesn't. Shared with
+ * the watchdog so a deferral there burns no breaker attempt.
+ */
+export function mainGridChangeDeferred(
+  managed: ManagedTerminal,
+  queuedBytes: number,
+  now: number,
+  requireQuiet = true
+): boolean {
+  return (
+    managed.terminal.modes?.synchronizedOutputMode === true ||
+    queuedBytes > 0 ||
+    (managed.pendingWrites ?? 0) > 0 ||
+    (requireQuiet && hasStreamingWrites(managed, now))
+  );
+}
+
 interface SettledResizeRequest {
   timer: number;
   cols: number;
@@ -908,12 +934,27 @@ export class TerminalResizeController {
         managed.latestCols > 0 &&
         managed.latestRows > 0
       ) {
+        if (
+          (managed.latestCols !== managed.terminal.cols ||
+            managed.latestRows !== managed.terminal.rows) &&
+          this.automaticGridChangeDeferred(id, managed, false)
+        ) {
+          this.deferAutomaticGridChange(managed);
+          return null;
+        }
         this.commitResize(id, managed.latestCols, managed.latestRows);
       }
       return null;
     }
     const buffer = managed.terminal.buffer.active;
     const wasAtBottom = buffer.viewportY >= buffer.baseY;
+    const cachedBefore = {
+      lastWidth: managed.lastWidth,
+      lastHeight: managed.lastHeight,
+      latestCols: managed.latestCols,
+      latestRows: managed.latestRows,
+      latestWasAtBottom: managed.latestWasAtBottom,
+    };
     const grid = this.resizeGridFromCachedCellMetrics(managed, width, height, wasAtBottom);
     if (!grid) return null;
     if (grid.converged) {
@@ -928,6 +969,15 @@ export class TerminalResizeController {
       if (grid.cacheWasStale || managed.reassertPtyGrid) {
         this.postPtyResize(managed, id, grid.cols, grid.rows);
       }
+      return null;
+    }
+    if (this.automaticGridChangeDeferred(id, managed, false)) {
+      // Both grids stay where they are, so the app keeps writing for the grid
+      // the parser holds. The caches go back too: left on the estimate, the
+      // observer's tick at reveal would dedup this box away, and a PTY-only
+      // re-assert would send the PTY a grid xterm never adopted.
+      Object.assign(managed, cachedBefore);
+      this.deferAutomaticGridChange(managed);
       return null;
     }
     this.clearSettledTimer(id);
@@ -1165,9 +1215,10 @@ export class TerminalResizeController {
     // fresh atomic reconcile once the stream quiesces. The ResizeObserver-
     // driven resize/applyResize flow does not pass through this method and is
     // deliberately untouched (user-visible layout changes must keep flowing).
-    if (!managed.isAltBuffer && hasStreamingWrites(managed, Date.now())) {
-      managed.revealPendingRepair = true;
-      managed.revealPendingGeneration = managed.attachGeneration;
+    // Output that hasn't reached xterm's buffer yet defers it too, on either
+    // buffer: it was written for the grid the pane holds now (#16359).
+    if (this.automaticGridChangeDeferred(id, managed, true)) {
+      this.deferAutomaticGridChange(managed);
       return true;
     }
 
@@ -1259,7 +1310,8 @@ export class TerminalResizeController {
     // stays truthful) and let the reveal sweep retry; the reconciliation
     // watchdog picks up a pane that outlasts the sweep at its first quiet
     // tick. A no-drift pass falls through: the PTY re-assert below is
-    // dedupe-safe and never re-wraps.
+    // dedupe-safe and never re-wraps. Output not yet parsed and an open DEC
+    // 2026 frame defer it too ({@link mainGridChangeDeferred}).
     //
     // `force` (#11638) is the one exemption: an explicit user Redraw. A busy
     // agent repaints its status line several times a second and never opens the
@@ -1279,12 +1331,13 @@ export class TerminalResizeController {
     // parser catch up would otherwise strand Redraw too — but still waits out
     // a block it can see open.
     const gridChanges = managed.terminal.cols !== cols || managed.terminal.rows !== rows;
-    if (managed.isAltBuffer) {
-      const midFrame = options.force
-        ? managed.terminal.modes?.synchronizedOutputMode === true
-        : altFrameInFlight(managed, this.deps.dataBuffer.getQueuedBytes(id));
-      if (gridChanges && midFrame) return false;
-    } else if (!options.force && gridChanges && hasStreamingWrites(managed, Date.now())) {
+    if (managed.isAltBuffer && options.force) {
+      if (gridChanges && managed.terminal.modes?.synchronizedOutputMode === true) return false;
+    } else if (
+      !options.force &&
+      gridChanges &&
+      this.automaticGridChangeDeferred(id, managed, true)
+    ) {
       return false;
     }
 
@@ -1387,6 +1440,28 @@ export class TerminalResizeController {
       this.deps.dataBuffer.resumeFlush(id);
     }
     this.pinToBottomAfterResize(managed);
+  }
+
+  /**
+   * The check every AUTOMATIC grid change shares: {@link altFrameInFlight} for
+   * an alt-screen pane, {@link mainGridChangeDeferred} for a main-buffer one.
+   * A person's resize and an explicit Redraw take the flush-first path instead.
+   */
+  private automaticGridChangeDeferred(
+    id: string,
+    managed: ManagedTerminal,
+    requireQuiet: boolean
+  ): boolean {
+    const queuedBytes = this.deps.dataBuffer.getQueuedBytes(id);
+    return managed.isAltBuffer
+      ? altFrameInFlight(managed, queuedBytes)
+      : mainGridChangeDeferred(managed, queuedBytes, Date.now(), requireQuiet);
+  }
+
+  /** Hands a deferred grid change to the watchdog's reveal repair (#10632). */
+  private deferAutomaticGridChange(managed: ManagedTerminal): void {
+    managed.revealPendingRepair = true;
+    managed.revealPendingGeneration = managed.attachGeneration;
   }
 
   /**

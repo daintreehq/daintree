@@ -40,7 +40,7 @@ import {
   sharedTerminalOptions,
   type TerminalLinkTarget,
 } from "./terminalLinkSurface";
-import { TerminalResizeController, hasStreamingWrites } from "./TerminalResizeController";
+import { TerminalResizeController, mainGridChangeDeferred } from "./TerminalResizeController";
 import { TerminalRendererPolicy } from "./TerminalRendererPolicy";
 import { TerminalWebGLManager } from "./TerminalWebGLManager";
 import { TerminalWebGLPolicy } from "./TerminalWebGLPolicy";
@@ -3297,8 +3297,20 @@ class TerminalInstanceService {
       if (!fitResult) {
         // Fallback: fit() returned null (terminal offscreen, too small, or
         // resize-locked). PTY-only and lock-aware — it never re-wraps xterm or
-        // bypasses an in-flight layout transition.
-        this.resizeController.forceImmediateResize(id);
+        // bypasses an in-flight layout transition. So it only re-asserts the
+        // grid xterm holds: a target xterm never adopted (a deferred wake
+        // resync leaves one) would split the two grids, and the app would
+        // write for a width the parser doesn't have. That pane goes to the
+        // reveal repair, which moves both together.
+        if (
+          managed.latestCols === managed.terminal.cols &&
+          managed.latestRows === managed.terminal.rows
+        ) {
+          this.resizeController.forceImmediateResize(id);
+        } else {
+          managed.revealPendingRepair = true;
+          managed.revealPendingGeneration = managed.attachGeneration;
+        }
       }
     }
 
@@ -3586,7 +3598,9 @@ class TerminalInstanceService {
    * geometry writer (fullWakeForVisibilityRestore, handlePostWake,
    * resetRenderer): a fit/deferred-resize that would CHANGE the grid of a
    * still-streaming main-buffer pane re-wraps committed scrollback under the
-   * CLI's cursor-relative repaint — the assistant boot corruption. When that
+   * CLI's cursor-relative repaint — the assistant boot corruption — and one
+   * over output not yet parsed, or inside an open DEC 2026 frame, lands that
+   * output on the wrong rows ({@link mainGridChangeDeferred}). When that
    * hazard is live this arms the reveal-pending obligation (the watchdog's
    * reveal branch runs the fresh atomic reconcile once the stream quiesces)
    * and returns true so the caller skips its geometry step. The
@@ -3599,7 +3613,11 @@ class TerminalInstanceService {
    * decided the pane is broken.
    */
   private deferGridChangeForStream(managed: ManagedTerminal, gridWouldChange: boolean): boolean {
-    if (!gridWouldChange || managed.isAltBuffer || !hasStreamingWrites(managed, Date.now())) {
+    if (
+      !gridWouldChange ||
+      managed.isAltBuffer ||
+      !mainGridChangeDeferred(managed, this.dataBuffer.getQueuedBytes(managed.id), Date.now())
+    ) {
       return false;
     }
     managed.revealPendingRepair = true;

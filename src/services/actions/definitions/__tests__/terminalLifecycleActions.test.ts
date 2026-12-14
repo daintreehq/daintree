@@ -10,6 +10,7 @@ const terminalInstanceServiceMock = vi.hoisted(() => ({
   onPanelBackgrounded: vi.fn(),
   resetRenderer: vi.fn(),
   hardRedraw: vi.fn().mockResolvedValue(undefined),
+  get: vi.fn((_id: string) => null),
 }));
 const terminalClientMock = vi.hoisted(() => ({
   killTerminal: vi.fn().mockResolvedValue(undefined),
@@ -96,6 +97,7 @@ import { TerminalInOtherProjectError } from "@shared/utils/terminalInOtherProjec
 import { UnactionableTargetError } from "@/services/actions/unactionableTarget";
 import { ConfirmationStagedError } from "@/services/actions/confirmationStaged";
 import { load as loadTerminalService } from "@/services/terminal/terminalInstanceServiceAccessor";
+import { noteViewSwitch, resetSwitchTraceForTesting } from "@/utils/switchTrace";
 
 // The service mock never evaluates the real module, so nothing registers it;
 // loading caches the mock for the synchronous peek() call sites.
@@ -2337,6 +2339,23 @@ describe("agent dispatch target binding (#11532)", () => {
       expect(redrawFlashes(spies)).toEqual([]);
     }
   );
+
+  it("reads a person's Redraw pane for the switch log only, never an automatic one's", async () => {
+    setGuardState();
+    const run = setupActions();
+    terminalInstanceServiceMock.get.mockClear();
+    noteViewSwitch("worktree");
+    try {
+      await run("terminal.redraw", { terminalId: "explicit-panel" }, { dispatchSource: "agent" });
+      expect(terminalInstanceServiceMock.get).not.toHaveBeenCalled();
+
+      await run("terminal.redraw", { terminalId: "explicit-panel" }, { dispatchSource: "user" });
+      expect(terminalInstanceServiceMock.get).toHaveBeenCalledWith("explicit-panel");
+      expect(terminalInstanceServiceMock.hardRedraw).toHaveBeenCalledWith("explicit-panel");
+    } finally {
+      resetSwitchTraceForTesting();
+    }
+  });
 
   it("keeps automatic Redraws on the light repair, with no flash", async () => {
     const spies = setGuardState();

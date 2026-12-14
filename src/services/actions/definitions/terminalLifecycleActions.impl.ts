@@ -39,6 +39,7 @@ import {
 } from "./terminalPlacement";
 import { isForegroundDispatch } from "./dispatchSource";
 import { emitTerminalRedrawFlash } from "@/services/terminal/redrawFlash";
+import { logRedrawAfterSwitch } from "@/services/terminal/redrawAfterSwitch";
 import { panelKindHasPty } from "@shared/config/panelKindRegistry";
 import { readTerminalPaneInfo } from "@/services/terminal/readTerminalPaneInfo";
 import {
@@ -489,7 +490,9 @@ export const terminalLifecycleActionRuns = {
       const panel = usePanelStore.getState().panelsById[targetId];
       if (!panel || !panelKindHasPty(panel.kind ?? "terminal")) return;
       emitTerminalRedrawFlash(targetId);
-      void peekTerminalService()?.hardRedraw(targetId);
+      const service = peekTerminalService();
+      logRedrawAfterSwitch(targetId, () => service?.get(targetId) ?? null);
+      void service?.hardRedraw(targetId);
       return;
     }
     // A plugin or agent driving this on a timer is the automatic writer
