@@ -842,6 +842,34 @@ describe("CanopyView Trash review handed over by the global Assistant (#18494)",
     expect(canopy.trashBatch.mock.calls[0]![0].map((target) => target.runId)).toEqual(["done-1"]);
   });
 
+  it("keeps out a run dropped while the Trash-time read waits, though what dropped it cleared", async () => {
+    const canopy = await open(mixedFleet());
+    await hand([{ runId: "done-1" }, { runId: "done-2" }]);
+    await tick("done-1", "done-2");
+    let answer: (readings: CanopyInputLineReading[]) => void = () => {};
+    canopy.readInputLines.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          answer = resolve;
+        })
+    );
+    await act(async () => {
+      fireEvent.click(dialogButton("Trash 2 agents"));
+    });
+    await publish(
+      mixedFleet().map((candidate) =>
+        candidate.runId === "done-2" ? { ...candidate, questionAttention: 1 } : candidate
+      ),
+      NOW + 1
+    );
+    await publish(mixedFleet(), NOW + 2);
+    await act(async () => {
+      answer(["done-1", "done-2"].map((runId) => ({ runId, state: "empty" as const, mark: {} })));
+    });
+    await frames();
+    expect(canopy.trashBatch.mock.calls[0]![0].map((target) => target.runId)).toEqual(["done-1"]);
+  });
+
   it("goes back to the review, sending nothing, when every ticked run took input", async () => {
     const canopy = await open(mixedFleet());
     let typed = false;

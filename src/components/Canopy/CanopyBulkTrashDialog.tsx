@@ -148,8 +148,10 @@ export function CanopyBulkTrashDialog({
   }));
   // Each run as listed now, read after an await: what changed meanwhile counts too.
   const liveRef = useRef<ReadonlyMap<string, CanopyItem> | undefined>(undefined);
+  const heldRef = useRef<ReadonlyMap<string, BulkTrashDrop>>(new Map());
   useLayoutEffect(() => {
     liveRef.current = handed?.live;
+    heldRef.current = heldDrops;
   });
 
   useEffect(() => {
@@ -225,7 +227,8 @@ export function CanopyBulkTrashDialog({
   const holdDrops = useEffectEvent(() => {
     if (handed === undefined || phase === "done") return;
     const fresh = [...drops].filter(([runId]) => !heldDrops.has(runId) && !sentIds.has(runId));
-    if (fresh.length > 0) setHeldDrops(new Map([...heldDrops, ...fresh]));
+    // Onto what's held now: a review that just opened has cleared it.
+    if (fresh.length > 0) setHeldDrops((current) => new Map([...fresh, ...current]));
   });
   useEffect(() => holdDrops(), [handed?.live, phase]);
   // A handed run seen working, asking or typed into, or changed since, can't be ticked.
@@ -291,10 +294,11 @@ export function CanopyBulkTrashDialog({
       if (timer !== null) clearTimeout(timer);
       if (generationRef.current !== generation) return;
       const now = inputReadingsByRun(readings ?? []);
-      const typed = new Map(heldDrops);
+      // As held now: a run dropped while this read waited stays dropped.
+      const typed = new Map(heldRef.current);
       for (const item of chosen) {
         const drop = handedRunTyped(now.get(item.runId), opened.openedAt);
-        if (drop !== null) typed.set(item.runId, drop);
+        if (drop !== null && !typed.has(item.runId)) typed.set(item.runId, drop);
       }
       setHeldDrops(typed);
       const going = chosen.filter(

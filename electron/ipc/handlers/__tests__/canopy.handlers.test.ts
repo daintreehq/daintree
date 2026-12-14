@@ -376,6 +376,7 @@ import type { ClientEndpoint } from "../../endpoint.js";
 import { CHANNELS } from "../../channels.js";
 import { readPluginTerminalScreen } from "../../../services/plugin/pluginTerminalScreenRead.js";
 import { redrawFor } from "../../../services/__tests__/answerRedraw.js";
+import { setDecisionAttention } from "../../../services/runAnswerAttentionSource.js";
 import {
   CANOPY_SEARCH_MAX_ALTERNATIVES,
   CANOPY_SEARCH_MAX_TERM_LENGTH,
@@ -1646,9 +1647,14 @@ describe("canopy IPC", () => {
     });
 
     it("trashes a handed-over run only as its host records it now, as the person reviewed it (#18494)", async () => {
-      fleetOf(8);
-      const reviewed = { typedAt: 50, promptAt: 40 };
-      const asReviewed = { spawnedAt: 100, lastTypedInputAt: 50, lastForeignPromptInputAt: 40 };
+      fleetOf(12);
+      const reviewed = { typedAt: 50, promptAt: 40, stateAt: 30 };
+      const asReviewed = {
+        spawnedAt: 100,
+        lastTypedInputAt: 50,
+        lastForeignPromptInputAt: 40,
+        lastStateChange: 30,
+      };
       const records: Record<string, Record<string, unknown>> = {
         "run-0": asReviewed,
         // A paste, keys, or a prompt sent to it since: none shows on a blank Pi screen.
@@ -1661,37 +1667,63 @@ describe("canopy IPC", () => {
         "run-6": { spawnedAt: 100 },
         // No mark: a search's bulk trash, held to nothing new.
         "run-7": { ...asReviewed, lastTypedInputAt: 99 },
+        "run-8": { ...asReviewed, agentState: "directing" },
+        // Worked and settled again since: only its transition says so.
+        "run-9": { ...asReviewed, lastStateChange: 35 },
+        // A question opened in Decisions, its terminal untouched.
+        "run-10": asReviewed,
+        "run-11": { ...asReviewed, agentState: "waiting", waitingReason: "question" },
       };
+      const handed = (runId: string, unchanged: Record<string, number> = reviewed) => ({
+        runId,
+        spawnedAt: 100,
+        unchanged,
+      });
       const targets = [
-        ...["run-0", "run-1", "run-2", "run-3", "run-4", "run-5"].map((runId) => ({
-          runId,
-          spawnedAt: 100,
-          unchanged: reviewed,
-        })),
-        { runId: "run-6", spawnedAt: 100, unchanged: {} },
+        ...["run-0", "run-1", "run-2", "run-3", "run-4", "run-5"].map((runId) => handed(runId)),
+        handed("run-6", {}),
         { runId: "run-7", spawnedAt: 100 },
+        ...["run-8", "run-9", "run-10", "run-11"].map((runId) => handed(runId)),
       ];
-      const outcomes = await withRecords(
-        records as Record<string, { spawnedAt: number }>,
-        async () =>
-          answer<Outcome[]>(await invoke(CANOPY_METHOD_CHANNELS.trashBatch, fakeSender(1), targets))
-      );
-      const byRun = new Map(outcomes.map((outcome) => [outcome.runId, outcome]));
-      expect(byRun.get("run-1")!.error).toMatch(/went into its terminal/);
-      expect(byRun.get("run-2")!.error).toMatch(/went into its terminal/);
-      expect(byRun.get("run-3")!.error).toMatch(/went into its terminal/);
-      expect(byRun.get("run-4")!.error).toMatch(/started working/);
-      expect(byRun.get("run-5")!.error).toMatch(/approval or a question/);
-      expect(ptyClient.trash.mock.calls.map(([runId]) => runId)).toEqual([
-        "run-0",
-        "run-6",
-        "run-7",
-      ]);
+      setDecisionAttention(new Map([["run-10", { answers: 0, questions: 1 }]]));
+      try {
+        const outcomes = await withRecords(
+          records as Record<string, { spawnedAt: number }>,
+          async () =>
+            answer<Outcome[]>(
+              await invoke(CANOPY_METHOD_CHANNELS.trashBatch, fakeSender(1), targets)
+            )
+        );
+        const byRun = new Map(outcomes.map((outcome) => [outcome.runId, outcome]));
+        for (const runId of ["run-1", "run-2", "run-3"]) {
+          expect(byRun.get(runId)!.error).toMatch(/went into its terminal/);
+        }
+        expect(byRun.get("run-4")!.error).toMatch(/started working/);
+        expect(byRun.get("run-8")!.error).toMatch(/started working/);
+        for (const runId of ["run-5", "run-10", "run-11"]) {
+          expect(byRun.get(runId)!.error).toMatch(/approval or a question/);
+        }
+        expect(byRun.get("run-9")!.error).toMatch(/state changed/);
+        expect(ptyClient.trash.mock.calls.map(([runId]) => runId)).toEqual([
+          "run-0",
+          "run-6",
+          "run-7",
+        ]);
+      } finally {
+        setDecisionAttention(new Map());
+      }
     });
 
     it("refuses a handed-over mark that isn't times, before trashing any of it", async () => {
       fleetOf(2);
-      for (const unchanged of [{ typedAt: "50" }, { typedAt: Number.NaN }, { sentAt: 1 }, [1]]) {
+      for (const unchanged of [
+        { typedAt: "50" },
+        { typedAt: Number.NaN },
+        { stateAt: Number.POSITIVE_INFINITY },
+        { sentAt: 1 },
+        [1],
+        null,
+      ]) {
         const refused = await outcome(
           invoke(CANOPY_METHOD_CHANNELS.trashBatch, fakeSender(1), [
             { runId: "run-0", spawnedAt: 100 },
@@ -1699,6 +1731,7 @@ describe("canopy IPC", () => {
           ])
         );
         expect(refused.ok).toBe(false);
+        expect(refused.message).toMatch(/Invalid input mark/);
       }
       expect(ptyClient.trash).not.toHaveBeenCalled();
     });

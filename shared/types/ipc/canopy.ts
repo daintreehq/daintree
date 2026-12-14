@@ -667,14 +667,16 @@ export interface CanopyRunTarget extends CanopyTarget {
 }
 
 /**
- * When input last went into a terminal, as its host recorded it (#18494):
- * anything that could have put text in its input box, and anything its agent
- * could have taken as a prompt. Held against a later record, a paste or a send
- * its screen can't show still counts. Absent fields were never recorded.
+ * When input last went into a terminal, and its agent state last changed, as
+ * its host recorded them (#18494): anything that could have put text in its
+ * input box, and anything its agent could have taken as a prompt. Held against
+ * a later record, a paste or a send its screen can't show still counts.
+ * Absent fields were never recorded.
  */
 export interface CanopyInputMark {
   typedAt?: number;
   promptAt?: number;
+  stateAt?: number;
 }
 
 /**

@@ -218,7 +218,10 @@ describe("a handed run's review (#18494)", () => {
     expect(handedRunTyped(read({ typedAt: 60 }), openedAt)).toBe("typed");
     expect(handedRunTyped(read({ typedAt: 50, promptAt: 56 }), openedAt)).toBe("typed");
     // At the very instant it opened is still before anything the person did in it.
-    expect(handedRunTyped(read({ typedAt: openedAt }), openedAt)).toBeNull();
+    expect(handedRunTyped(read({ typedAt: openedAt, promptAt: openedAt }), openedAt)).toBeNull();
+    // A transition since it opened, its input untouched: it worked and settled again.
+    expect(handedRunTyped(read({ typedAt: 50, stateAt: 56 }), openedAt)).toBe("moved");
+    expect(handedRunTyped(read({ stateAt: openedAt }), openedAt)).toBeNull();
     expect(handedRunTyped({ runId: "r", state: "typed", mark: {} }, openedAt)).toBe("typed");
     // Not read now, or read with no record behind it: it couldn't be checked, so it stays.
     expect(handedRunTyped(undefined, openedAt)).toBe("recheck");

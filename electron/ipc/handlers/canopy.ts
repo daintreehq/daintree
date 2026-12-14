@@ -65,6 +65,10 @@ import { attributeClose } from "../../services/pty/closeAttribution.js";
 import { getAgentAvailabilityStore } from "../../services/AgentAvailabilityStore.js";
 import { searchScreens } from "../../services/canopy/canopyScreenSearch.js";
 import { inputMarkOf, readInputLines } from "../../services/canopy/canopyInputLines.js";
+import {
+  answerAttentionFor,
+  questionAttentionFor,
+} from "../../services/runAnswerAttentionSource.js";
 import { readRunWorktrees } from "../../services/canopy/canopyWorktrees.js";
 import { isCanopyMode, readCanopyMode } from "../../services/canopy/canopyMode.js";
 import { CanopyLocalReader, tryReaderModel } from "../../services/canopy/canopyLocalReader.js";
@@ -682,11 +686,14 @@ function assertRunTargets(value: unknown): asserts value is CanopyRunTarget[] {
     if (typeof target !== "object" || target === null || Array.isArray(target)) {
       throw new Error("Invalid run");
     }
-    assertRunId((target as Record<string, unknown>).runId);
+    const fields = target as Record<string, unknown>;
+    assertRunId(fields.runId);
+    assertInputMark(fields.unchanged);
     assertTarget(target);
-    assertInputMark((target as Record<string, unknown>).unchanged);
   }
 }
+
+const INPUT_MARK_KEYS: ReadonlySet<string> = new Set(["typedAt", "promptAt", "stateAt"]);
 
 /** A run's input mark, when a target carries one: finite times or nothing. */
 function assertInputMark(value: unknown): void {
@@ -695,11 +702,7 @@ function assertInputMark(value: unknown): void {
     throw new Error("Invalid input mark");
   }
   for (const [key, at] of Object.entries(value)) {
-    if (
-      (key !== "typedAt" && key !== "promptAt") ||
-      typeof at !== "number" ||
-      !Number.isFinite(at)
-    ) {
+    if (!INPUT_MARK_KEYS.has(key) || typeof at !== "number" || !Number.isFinite(at)) {
       throw new Error("Invalid input mark");
     }
   }
@@ -707,21 +710,32 @@ function assertInputMark(value: unknown): void {
 
 /**
  * Why a run the person reviewed from a hand-over (#18494) stays, read off the
- * record its host gave just now: it took input since, or is working, asking
- * or being sent to. Null when it's as it was reviewed. The trash follows with
- * nothing awaited in between, so what the host records next is all it misses.
+ * record its host gave just now and Decisions' counts: it took input or moved
+ * since, or is working, asking or being sent to. A handed run can only be
+ * ticked with nothing in Decisions, so any count there is new. Null when it's
+ * as it was reviewed. The trash follows with nothing awaited in between, so
+ * what the host records next is all it misses.
  */
 function changedSinceReview(
+  runId: string,
   record: NonNullable<Awaited<ReturnType<PtyClient["getTerminalAsync"]>>>,
   unchanged: CanopyInputMark
 ): string | null {
   if (record.agentState === "working" || record.agentState === "directing") {
     return "It started working since you reviewed it, so it stayed.";
   }
-  if (record.waitingReason === "approval" || record.waitingReason === "question") {
+  if (
+    record.waitingReason === "approval" ||
+    record.waitingReason === "question" ||
+    answerAttentionFor(runId) !== undefined ||
+    questionAttentionFor(runId) !== undefined
+  ) {
     return "It's waiting on an approval or a question, so it stayed.";
   }
   const now = inputMarkOf(record);
+  if (now.stateAt !== unchanged.stateAt) {
+    return "Its state changed since you reviewed it, so it stayed.";
+  }
   if (
     record.hasPendingSubmission === true ||
     now.typedAt !== unchanged.typedAt ||
@@ -2402,7 +2416,9 @@ export const canopyNamespace = defineIpcNamespace({
             const { run, projectId, record } = await assertSameIncarnation(target.runId, target);
             // A hand-over's run, held to what the person reviewed (#18494).
             const changed =
-              target.unchanged !== undefined ? changedSinceReview(record, target.unchanged) : null;
+              target.unchanged !== undefined
+                ? changedSinceReview(target.runId, record, target.unchanged)
+                : null;
             if (changed !== null) throw new Error(changed);
             // As the lease gate finds a terminal's project, and checked with
             // nothing awaited after it: control can move while the host is asked.

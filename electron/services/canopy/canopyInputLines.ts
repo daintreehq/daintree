@@ -19,6 +19,7 @@ export function inputMarkOf(record: {
   lastTypedInputAt?: number;
   lastOwnedPromptInput?: { at: number };
   lastForeignPromptInputAt?: number;
+  lastStateChange?: number;
 }): CanopyInputMark {
   const prompts = [record.lastOwnedPromptInput?.at, record.lastForeignPromptInputAt].filter(
     (at): at is number => at !== undefined
@@ -26,6 +27,7 @@ export function inputMarkOf(record: {
   return {
     ...(record.lastTypedInputAt !== undefined ? { typedAt: record.lastTypedInputAt } : {}),
     ...(prompts.length > 0 ? { promptAt: Math.max(...prompts) } : {}),
+    ...(record.lastStateChange !== undefined ? { stateAt: record.lastStateChange } : {}),
   };
 }
 
@@ -46,7 +48,8 @@ async function readInputLine(
   const snapshot = await ptyClient
     .getSerializedStateAsync(target.runId, { tailRows: 0 })
     .catch(() => null);
-  if (!snapshot) return { ...unknown, mark: inputMarkOf(record) };
+  // No screen, no mark: a draft already there couldn't be ruled out.
+  if (!snapshot) return unknown;
   // The two RPCs resolve the id separately: a respawn between them would hand
   // back another terminal's screen.
   const after = await ptyClient.getTerminalAsync(target.runId).catch(() => null);

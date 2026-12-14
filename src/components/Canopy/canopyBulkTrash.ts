@@ -197,9 +197,10 @@ export function handedRunChange(
 }
 
 /**
- * Whether anything went into a handed run's terminal since its review opened,
- * read again as the person presses Trash: text on its screen, or input or a
- * prompt its host recorded since, a paste a blank screen can't show included.
+ * Whether anything went into a handed run's terminal, or its state moved, since
+ * its review opened, read again as the person presses Trash: text on its
+ * screen, or input, a prompt or a transition its host recorded since, a paste a
+ * blank screen can't show included.
  * A run that couldn't be read now stays out. Main holds the run to this same
  * reading as it trashes, so nothing landing after it slips through either.
  */
@@ -209,14 +210,14 @@ export function handedRunTyped(
 ): BulkTrashDrop | null {
   if (now?.mark === undefined) return "recheck";
   if (now.state === "typed") return "typed";
-  const { typedAt, promptAt } = now.mark;
+  const { typedAt, promptAt, stateAt } = now.mark;
   if (
     (typedAt !== undefined && typedAt > openedAt) ||
     (promptAt !== undefined && promptAt > openedAt)
   ) {
     return "typed";
   }
-  return null;
+  return stateAt !== undefined && stateAt > openedAt ? "moved" : null;
 }
 
 /** The readings as a lookup, whole, so a later one can be held against them. */
