@@ -2,10 +2,15 @@ import { create } from "zustand";
 import type { CanopyTrashReviewRequest } from "@shared/types/ipc/canopy";
 import { safeFireAndForget } from "@/utils/safeFireAndForget";
 
+/** A hand-over as the panel holds it: when the person first saw it, once they have. */
+export type HeldCanopyTrashReview = CanopyTrashReviewRequest & { openedAt?: number };
+
 interface CanopyTrashReviewState {
   /** The review the global Assistant handed over, until the person closes it (#18494). */
-  request: CanopyTrashReviewRequest | null;
+  request: HeldCanopyTrashReview | null;
   offer: (request: CanopyTrashReviewRequest) => void;
+  /** The panel showed it: the first time only, so a review opened again keeps it. */
+  noteOpened: (id: number, at: number) => void;
   /** The person closed its review: only that one goes, never a newer one. */
   settle: (id: number) => void;
 }
@@ -17,6 +22,12 @@ export const useCanopyTrashReviewStore = create<CanopyTrashReviewState>((set) =>
   offer: (request) =>
     set((state) =>
       state.request !== null && state.request.id >= request.id ? state : { request }
+    ),
+  noteOpened: (id, at) =>
+    set((state) =>
+      state.request?.id === id && state.request.openedAt === undefined
+        ? { request: { ...state.request, openedAt: at } }
+        : state
     ),
   settle: (id) => set((state) => (state.request?.id === id ? { request: null } : state)),
 }));

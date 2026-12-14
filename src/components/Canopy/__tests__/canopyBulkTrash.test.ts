@@ -14,6 +14,7 @@ import {
 } from "../canopyBulkTrash";
 import { hostRefusal, refusedOutcomes } from "../canopyHostSource";
 import type { CanopyItem } from "../canopyModel";
+import type { CanopyInputMark } from "@shared/types/ipc/canopy";
 
 function item(
   runId: string,
@@ -206,7 +207,7 @@ describe("a handed run's review (#18494)", () => {
 
   it("keeps out a run typed into since the review opened, by its screen or its host's record", () => {
     const openedAt = 55;
-    const read = (mark: { typedAt?: number; promptAt?: number }, state = "unknown" as const) => ({
+    const read = (mark: CanopyInputMark, state = "unknown" as const) => ({
       runId: "r",
       state,
       mark,

@@ -54,6 +54,12 @@ export interface BulkTrashHanded {
   /** Each run as the panel lists it now, by its id here. */
   live: ReadonlyMap<string, CanopyItem>;
   goTo?: (item: CanopyItem) => void;
+  /**
+   * When the person first saw this hand-over: input or a transition after it
+   * keeps a run out, even when the review opens again (the panel moving to All
+   * hosts as the host list arrives, say).
+   */
+  openedAt?: number;
 }
 
 type Phase = "checking" | "review" | "running" | "done";
@@ -145,6 +151,7 @@ export function CanopyBulkTrashDialog({
     readInputLines,
     readWorktrees,
     picked: handed !== undefined,
+    handedAt: handed?.openedAt,
   }));
   // Each run as listed now, read after an await: what changed meanwhile counts too.
   const liveRef = useRef<ReadonlyMap<string, CanopyItem> | undefined>(undefined);
@@ -162,8 +169,9 @@ export function CanopyBulkTrashDialog({
       readInputLines: read,
       readWorktrees: readTrees,
       picked,
+      handedAt,
     } = readEntries();
-    const openedAt = Date.now();
+    const openedAt = handedAt ?? Date.now();
     setPhase("checking");
     setReview(null);
     setTicked(new Set());
@@ -202,6 +210,17 @@ export function CanopyBulkTrashDialog({
           else holds.set(item.runId, hold);
         }
         setReview({ holds, readings: lines, openedAt, unchecked, worktrees });
+        // A handed run that took input or moved since the person first saw it,
+        // a draft typed while this read ran included, is out from the start.
+        if (picked) {
+          const early = new Map<string, BulkTrashDrop>();
+          for (const reading of lines.values()) {
+            if (reading.mark === undefined || reading.state === "typed") continue;
+            const drop = handedRunTyped(reading, openedAt);
+            if (drop !== null) early.set(reading.runId, drop);
+          }
+          if (early.size > 0) setHeldDrops((current) => new Map([...early, ...current]));
+        }
         // The Assistant picked these, so the person ticks each one themselves.
         setTicked(picked ? new Set() : ticks);
         setPhase("review");
@@ -227,10 +246,14 @@ export function CanopyBulkTrashDialog({
   const holdDrops = useEffectEvent(() => {
     if (handed === undefined || phase === "done") return;
     const fresh = [...drops].filter(([runId]) => !heldDrops.has(runId) && !sentIds.has(runId));
+    if (fresh.length === 0) return;
+    // Seen by a Trash-time read now, before React commits it.
+    heldRef.current = new Map([...fresh, ...heldRef.current]);
     // Onto what's held now: a review that just opened has cleared it.
-    if (fresh.length > 0) setHeldDrops((current) => new Map([...fresh, ...current]));
+    setHeldDrops((current) => new Map([...fresh, ...current]));
   });
-  useEffect(() => holdDrops(), [handed?.live, phase]);
+  // As the render showing the change commits, so a read resolving next sees it.
+  useLayoutEffect(() => holdDrops(), [handed?.live, phase]);
   // A handed run seen working, asking or typed into, or changed since, can't be ticked.
   const blocked = (runId: string) => {
     if (handed === undefined) return false;

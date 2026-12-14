@@ -870,6 +870,34 @@ describe("CanopyView Trash review handed over by the global Assistant (#18494)",
     expect(canopy.trashBatch.mock.calls[0]![0].map((target) => target.runId)).toEqual(["done-1"]);
   });
 
+  it("reopens a review reset under it as of when the person first saw it, a paste since left out", async () => {
+    const canopy = await open(mixedFleet());
+    let pastedAt: number | undefined;
+    canopy.readInputLines.mockImplementation(async (targets) =>
+      targets.map((target) => ({
+        runId: target.runId,
+        state: "unknown" as const,
+        mark: target.runId === "done-2" && pastedAt !== undefined ? { typedAt: pastedAt } : {},
+      }))
+    );
+    await hand([{ runId: "done-1" }, { runId: "done-2" }]);
+    const firstSeen = useCanopyTrashReviewStore.getState().request?.openedAt;
+    expect(firstSeen).toBeDefined();
+    expect(row("done-2").getAttribute("data-drop")).toBeNull();
+    pastedAt = Date.now() + 1;
+    await act(async () => {
+      useCanopyStore.setState({ isOpen: false });
+    });
+    await act(async () => {
+      useCanopyStore.setState({ isOpen: true });
+    });
+    await frames();
+    expect(useCanopyTrashReviewStore.getState().request?.openedAt).toBe(firstSeen);
+    expect(row("done-2").getAttribute("data-drop")).toBe("typed");
+    expect(disabled(row("done-2"))).toBe(true);
+    expect(disabled(row("done-1"))).toBe(false);
+  });
+
   it("goes back to the review, sending nothing, when every ticked run took input", async () => {
     const canopy = await open(mixedFleet());
     let typed = false;

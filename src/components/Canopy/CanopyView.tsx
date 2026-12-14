@@ -905,7 +905,7 @@ function CanopyInbox({
     entries: readonly BulkTrashEntry[];
     more: number;
     /** The global Assistant's picks (#18494): how many it named that aren't listed. */
-    handed?: { id: number; missing: number };
+    handed?: { id: number; missing: number; openedAt: number };
   } | null>(null);
   const bulkTrashable = searching && visible.length > 0;
   const openBulkTrash = () => {
@@ -955,10 +955,16 @@ function CanopyInbox({
       );
     });
     const shown = listedHere.slice(0, CANOPY_TRASH_LIMIT);
+    const openedAt = handedRequest.openedAt ?? Date.now();
+    useCanopyTrashReviewStore.getState().noteOpened(handedRequest.id, openedAt);
     setBulkTrash({
       query: "",
       more: 0,
-      handed: { id: handedRequest.id, missing: handedRequest.runs.length - shown.length },
+      handed: {
+        id: handedRequest.id,
+        missing: handedRequest.runs.length - shown.length,
+        openedAt,
+      },
       entries: shown.map((item) => ({
         item,
         host: item.workspace.host || null,
@@ -2570,6 +2576,7 @@ function CanopyInbox({
           bulkTrash?.handed
             ? {
                 missing: bulkTrash.handed.missing,
+                openedAt: bulkTrash.handed.openedAt,
                 live: liveById,
                 ...(frame.goToRun ? { goTo: (item: CanopyItem) => handlers.onOpen(item) } : {}),
               }
