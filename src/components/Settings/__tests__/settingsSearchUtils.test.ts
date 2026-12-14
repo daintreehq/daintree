@@ -583,6 +583,13 @@ describe("one-letter words beside longer ones", () => {
     // The "a" inside "Stand" is no word's start.
     const other = renderToStaticMarkup(HighlightText({ text: "Stand by", query: "a by" }));
     expect(other.match(/bg-overlay-medium/g)).toHaveLength(1);
+    // The longer word wins where both start, and a letter may start a word.
+    const longer = renderToStaticMarkup(
+      HighlightText({ text: "Keyboard shortcuts", query: "s shortcuts" })
+    );
+    expect(longer).toContain(">shortcuts</span>");
+    const start = renderToStaticMarkup(HighlightText({ text: "Set token", query: "s token" }));
+    expect(start).toContain(">S</span>");
   });
 });
 

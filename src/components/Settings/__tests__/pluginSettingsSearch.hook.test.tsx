@@ -92,7 +92,7 @@ describe("usePluginSettingsSearchIndex forge provider rows", () => {
     expect(pages(result.current)).toEqual([pageOf(GITHUB)]);
   });
 
-  it("keeps an older read's answer when the newer read fails", async () => {
+  it("keeps the list showing when the latest read fails, ignoring an older reply", async () => {
     const { result } = renderHook(() => usePluginSettingsSearchIndex(true));
     await act(async () => reads[0]!.resolve([GITHUB]));
     await provenanceChanged();
@@ -101,7 +101,8 @@ describe("usePluginSettingsSearchIndex forge provider rows", () => {
 
     await act(async () => newer!.reject(new Error("ipc")));
     await act(async () => older!.resolve([GITHUB, GITLAB]));
-    expect(pages(result.current)).toEqual([pageOf(GITHUB), pageOf(GITLAB)]);
+    // Code forge drops the older reply too, so search lists nothing it can't open.
+    expect(pages(result.current)).toEqual([pageOf(GITHUB)]);
   });
 
   it("reads nothing while the dialog is closed", () => {

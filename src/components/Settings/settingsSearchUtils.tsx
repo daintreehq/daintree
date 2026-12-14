@@ -297,7 +297,9 @@ export function HighlightText({ text, query }: HighlightTextProps) {
     // A one-letter word beside longer ones counts only at the start of a word, so
     // only there is it marked; alone, it is the whole query and marks as before.
     const hasLong = tokens.some((t) => t.length >= MIN_MATCH_CHARS);
-    const pattern = tokens
+    // Longest first, so a one-letter word can't claim the start of a longer one.
+    const pattern = [...tokens]
+      .sort((a, b) => b.length - a.length)
       .map((t) =>
         hasLong && t.length < MIN_MATCH_CHARS
           ? `(?<![\\p{L}\\p{N}])${escapeRegex(t)}`

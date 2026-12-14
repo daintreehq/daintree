@@ -218,23 +218,20 @@ export function usePluginSettingsSearchIndex(enabled: boolean): SettingsSearchEn
   }, [enabled, projectPlugins]);
 
   // The forge registry changes only with a plugin's provenance, never with a project
-  // plugin's lifecycle. Reads can still overlap: a reply is kept only when it's newer
-  // than the one already shown, so a slow older read can't bring back a provider just
-  // disabled, and a newer read that fails doesn't throw away an older one's answer.
+  // plugin's lifecycle. Only the latest read's reply counts, as in Code forge's own
+  // list, so a slow older read can't bring back a provider just disabled and the two
+  // agree on which providers exist; a failed read keeps the list showing.
   useEffect(() => {
     if (!enabled) return;
     let cancelled = false;
-    let issued = 0;
-    let shown = 0;
+    let latest = 0;
     const load = () => {
-      issued += 1;
-      const read = issued;
+      latest += 1;
+      const read = latest;
       window.electron.forge
         .getProviders()
         .then((providers) => {
-          if (cancelled || read < shown) return;
-          shown = read;
-          setForgeProviders(providers);
+          if (!cancelled && read === latest) setForgeProviders(providers);
         })
         .catch((err) => {
           if (!cancelled) logError("Failed to load forge providers for settings search", err);

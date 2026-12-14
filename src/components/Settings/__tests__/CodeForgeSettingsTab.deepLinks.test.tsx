@@ -420,7 +420,7 @@ describe("CodeForgeSettingsTab deep links", () => {
     expect(landedIn("gitlab-panel")).toBe(true);
   });
 
-  it("takes an older refresh's answer when a newer one fails, as search does", async () => {
+  it("waits only on the latest refresh, ignoring an older reply as search does", async () => {
     install();
     const listeners = new Set<() => void>();
     const provenanceChanged = () => listeners.forEach((listener) => listener());
@@ -440,17 +440,18 @@ describe("CodeForgeSettingsTab deep links", () => {
     await act(async () => provenanceChanged());
     await pick(GITLAB_ID);
     await link("gitlab-auth", null);
-
-    await act(async () => {
-      newer.reject(new Error("ipc"));
-    });
-    // The older read is still out, so the link still waits for it.
     expect(handled).not.toHaveBeenCalled();
+
+    // The latest read answering, not the older one, releases the link.
+    await act(async () => {
+      newer.resolve([GITHUB]);
+    });
+    await waitFor(() => expect(handled).toHaveBeenCalledExactlyOnceWith("gitlab-auth", false));
     await act(async () => {
       older.resolve([GITHUB, GITLAB]);
     });
-    await waitFor(() => expect(handled).toHaveBeenCalledExactlyOnceWith("gitlab-auth", true));
-    expect(landedIn("gitlab-panel")).toBe(true);
+    expect(screen.queryByTestId("gitlab-panel")).toBeNull();
+    expect(screen.getByTestId("forge-integrations-tab")).toBeTruthy();
   });
 
   it("lets a waiting link go once a refresh has held it too long", async () => {
