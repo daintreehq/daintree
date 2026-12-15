@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { inputRowShapeFor, readInputRow } from "../inputRowEvidence.js";
+import { endsOnEmptyBand, inputRowShapeFor, readInputRow } from "../inputRowEvidence.js";
 
 const RULE = "─".repeat(60);
 
@@ -306,5 +306,77 @@ describe("readInputRow (#18018)", () => {
 
   it("reads its own hints only, never the universal approval hints beside them", () => {
     expect(read("codex", ["❯ codex", "  Allow once", ""])).toBeNull();
+  });
+});
+
+describe("endsOnEmptyBand (#18502)", () => {
+  // Codex 0.177 as the serializer draws it: the tinted band with its pad rows, then the footer.
+  const TINT = "\x1b[48;2;30;30;30m";
+  const PAD = " \x1b[99X";
+  const band = (
+    box = "\x1b[2mAsk Codex to do anything\x1b[22m",
+    footer = ["  ? for shortcuts"]
+  ) => [
+    "• Ran the tests.",
+    "",
+    `${TINT}${PAD}`,
+    `\x1b[1m›\x1b[22m ${box}\x1b[50X`,
+    PAD,
+    ...footer.map((row) => `\x1b[0m${row}`),
+    "",
+    "",
+  ];
+
+  it("reads Codex's empty composer under each footer it draws", () => {
+    for (const footer of [
+      ["  ? for shortcuts"],
+      ["  gpt-5.5 high · 62% context left · ~/proj"],
+      ["  Plan mode (shift+tab to cycle)", "  100% context left"],
+      ["  Goal paused (/goal resume)", "  Plan mode (shift+tab to cycle)", "  100% context left"],
+      ["  gpt-5.5 high · Ready?"],
+    ]) {
+      expect(endsOnEmptyBand(band(undefined, footer), "codex")).toBe(true);
+    }
+  });
+
+  it("never reads a draft or a bare glyph as empty", () => {
+    expect(endsOnEmptyBand(band("fix the flaky test"), "codex")).toBe(false);
+    expect(endsOnEmptyBand(band("Ask Codex to do anything now"), "codex")).toBe(false);
+    expect(endsOnEmptyBand(band(""), "codex")).toBe(false);
+  });
+
+  it("never reads a band with a selector under it as empty", () => {
+    for (const under of [
+      ["› Allow", "  Deny"],
+      ["  1. Allow", "  2. Deny"],
+    ]) {
+      expect(endsOnEmptyBand(band(undefined, under), "codex")).toBe(false);
+    }
+  });
+
+  it("never reads a band left above a newer dialog, or a footer too tall to be one", () => {
+    const dialog = [
+      "",
+      "  Approaching rate limits",
+      "  Switch to gpt-5.5-codex-mini for lower credit usage?",
+      "",
+      "› 1. Switch to gpt-5.5-codex-mini",
+      "  2. Keep current model",
+    ];
+    expect(endsOnEmptyBand([...band(), ...dialog], "codex")).toBe(false);
+    expect(endsOnEmptyBand(band(undefined, ["  a", "  b", "  c", "  d"]), "codex")).toBe(false);
+  });
+
+  it("never reads the placeholder as empty once enough was typed to have drawn it", () => {
+    const length = "Ask Codex to do anything".length;
+    expect(endsOnEmptyBand(band(), "codex", 1)).toBe(true);
+    expect(endsOnEmptyBand(band(), "codex", length - 1)).toBe(true);
+    expect(endsOnEmptyBand(band(), "codex", length)).toBe(false);
+    expect(endsOnEmptyBand(band(), "codex", length + 6)).toBe(false);
+  });
+
+  it("reads nothing for an agent whose input box is not a band", () => {
+    expect(endsOnEmptyBand(band(), "claude")).toBe(false);
+    expect(endsOnEmptyBand(band(), undefined)).toBe(false);
   });
 });

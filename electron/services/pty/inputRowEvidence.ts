@@ -184,3 +184,49 @@ export function readInputRow(
   }
   return framed ?? (shape.declared ? null : "drawn");
 }
+
+/** The most rows a band's footer runs to under its bottom pad row. */
+const BAND_FOOTER_ROWS = 3;
+/** A selector's row: a highlighted one or a numbered or lettered option, as a footer row never is. */
+export const SELECTOR_ROW = /^\s*(?:[❯›▶➜→●>]\s*\S|(?:\d+|[A-Za-z])[.)]\s)/;
+
+/**
+ * Whether the last thing drawn is the empty input row of an agent whose input
+ * box is a band with no rules around it (#18502), the composer Codex draws:
+ * its prompt row holding the placeholder it always shows when empty, a blank
+ * pad row under it, and only a short footer below that. A bare glyph proves
+ * nothing, since such a box never draws one empty, and neither does a row
+ * with a selector drawn anywhere under it. Plain text can't tell the
+ * placeholder from its own words typed in, so `typedChars`, the characters
+ * typed since the last Enter, must be too few to have drawn it: a selector
+ * picked by its number leaves one.
+ */
+export function endsOnEmptyBand(
+  lines: readonly string[],
+  agentId: string | undefined,
+  typedChars = 0
+): boolean {
+  const box = agentId === undefined ? undefined : getEffectiveAgentConfig(agentId)?.inputSuggestion;
+  if (box?.frame !== "band" || box.emptyShowsPlaceholder !== true) return false;
+  const [rowPattern] = compilePatterns([box.promptRowPattern], agentId, "input box");
+  const placeholders = compilePatterns(box.placeholderPatterns ?? [], agentId, "input placeholder");
+  if (rowPattern === undefined || placeholders.length === 0) return false;
+
+  const clean = lines.map((line) => stripAnsi(line).trimEnd());
+  let end = clean.length;
+  while (end > 0 && clean[end - 1] === "") end--;
+  // Bottom up: the footer, the blank pad row, then the prompt row above it.
+  let row = end - 1;
+  while (row >= 0 && clean[row] !== "") row--;
+  if (row < 0 || end - 1 - row > BAND_FOOTER_ROWS) return false;
+  while (row >= 0 && clean[row] === "") row--;
+  if (row < 0) return false;
+  const text = clean[row]!.trimStart();
+  const match = text.match(rowPattern);
+  if (match?.index !== 0) return false;
+  const typed = text.slice(match[0].length).trim();
+  if (typedChars >= typed.length || !placeholders.some((pattern) => pattern.test(typed))) {
+    return false;
+  }
+  return !clean.slice(row + 1, end).some((under) => SELECTOR_ROW.test(under));
+}

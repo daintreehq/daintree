@@ -49,7 +49,12 @@ import {
   WAITING_REASON_CHECKLIST_ROWS,
   WAITING_REASON_SCAN_LINE_COUNT,
 } from "./pty/WaitingReasonClassifier.js";
-import { inputRowShapeFor, readInputRow } from "./pty/inputRowEvidence.js";
+import {
+  SELECTOR_ROW,
+  endsOnEmptyBand,
+  inputRowShapeFor,
+  readInputRow,
+} from "./pty/inputRowEvidence.js";
 import { CpuHighStateTracker } from "./pty/CpuHighStateTracker.js";
 import { WaitingWatchdog } from "./pty/WaitingWatchdog.js";
 import type { ApprovalKind, WaitingReason } from "../../shared/types/agent.js";
@@ -251,8 +256,6 @@ const WHOLE_VIEWPORT_ROWS = 1000;
 /** The most rows an input row's block runs to: its frame and the footer rows under it. */
 const DRAWN_COMPOSER_BLOCK_ROWS = 8;
 
-/** A selector's row: a highlighted one or a numbered or lettered option, as a footer row never is. */
-const SELECTOR_ROW = /^\s*(?:[❯›▶➜→●>]\s*\S|(?:\d+|[A-Za-z])[.)]\s)/;
 /** A row's box borders, drawn on both sides of a dialog's rows. */
 const BOX_EDGES = /^\s*[│┃║]|[│┃║]\s*$/g;
 
@@ -1179,7 +1182,10 @@ export class ActivityMonitor {
         read !== lines && read.length < wanted ? read : this.getVisibleLines(WHOLE_VIEWPORT_ROWS);
       viewportRead = viewport;
       drawnSelector = endsOnDrawnSelector(viewport, this.agentId);
-      drawnComposer = !drawnSelector && endsOnEmptyComposer(viewport, patterns);
+      drawnComposer =
+        !drawnSelector &&
+        (endsOnEmptyComposer(viewport, patterns) ||
+          endsOnEmptyBand(viewport, this.agentId, this.inputTracker.pendingTextLength()));
       if (!drawnSelector) promptDrawn = readInputRow(viewport, inputRowShapeFor(this.agentId));
     }
     // Named off the rows that gave the reason (#18170): everything drawn for a

@@ -16,6 +16,11 @@ export class InputTracker {
   private partialEscape = "";
   private pasteStartTime = 0;
   private pendingInputChars = 0;
+  // Characters that may still sit in the input row since the last Enter. Only
+  // a deletion whose reach is known takes any off: a word erased, or a Ctrl+C
+  // that may clear the row or only cancel a search over it, leaves an unknown
+  // remainder.
+  private composerChars = 0;
   lastUserInputAt = 0;
   pendingInputUntil = 0;
   pendingInputWasNonEmpty = false;
@@ -96,6 +101,7 @@ export class InputTracker {
       if (this.inBracketedPaste) {
         if (char !== "\r" && char !== "\n") {
           this.pendingInputChars = Math.max(1, this.pendingInputChars + 1);
+          this.composerChars += 1;
         }
         continue;
       }
@@ -108,14 +114,17 @@ export class InputTracker {
 
       if (char === "\x7f" || char === "\b") {
         this.pendingInputChars = Math.max(0, this.pendingInputChars - 1);
+        this.composerChars = Math.max(0, this.composerChars - 1);
         continue;
       }
       if (char === "\x15" || char === "\x17") {
         this.pendingInputChars = 0;
+        if (char === "\x15") this.composerChars = 0;
         continue;
       }
       if (char >= " " || char === "\t") {
         this.pendingInputChars += 1;
+        this.composerChars += 1;
       }
     }
 
@@ -124,7 +133,16 @@ export class InputTracker {
     }
 
     this.pendingInputChars = 0;
+    this.composerChars = 0;
     return { kind: "enter", hadText: inputHadText };
+  }
+
+  /**
+   * How many characters typed since the last Enter may still be in the input
+   * row: more than are there when a deletion's reach wasn't known.
+   */
+  pendingTextLength(): number {
+    return this.composerChars;
   }
 
   isRecentUserInput(now: number): boolean {
