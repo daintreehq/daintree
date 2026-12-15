@@ -585,6 +585,7 @@ describe("GitHubTokenHealthService", () => {
     afterEach(() => {
       vi.unstubAllGlobals();
       _resetEnterpriseHostForTests();
+      GitHubAuth._resetSessionsForTests();
     });
 
     const badCredentials = () =>
@@ -663,7 +664,7 @@ describe("GitHubTokenHealthService", () => {
     });
 
     it("hears a REST write's answer, on a host that polls nothing", async () => {
-      const repo = { host: "github.com", owner: "acme", repo: "widgets" };
+      const repo = { host: "github.com", owner: "acme", repo: "widgets", rawData: null };
       requestFetch.mockResolvedValueOnce(badCredentials());
       await expect(closePRImpl(repo, 7)).rejects.toThrow("HTTP 401 — ");
       expect(gitHubTokenHealthService.getState().status).toBe("unhealthy");
@@ -699,6 +700,7 @@ describe("GitHubTokenHealthService", () => {
         throw hostile;
       });
       expect((await answer(notModified())).status).toBe(304);
+      expect(listener).toHaveBeenCalledTimes(1);
     });
 
     it("recovers when the rejected token is replaced", async () => {
@@ -785,12 +787,12 @@ describe("GitHubTokenHealthService", () => {
       expect(gitHubTokenHealthService.getState().status).toBe("unhealthy");
 
       const settleRejected = await sendPending();
-      const settleRejectedLater = await sendPending();
       await answer(notModified());
       await settleRejected(badCredentials());
       expect(gitHubTokenHealthService.getState().status).toBe("healthy");
 
       // A newer answer that only repeats the verdict still outranks it.
+      const settleRejectedLater = await sendPending();
       await answer(notModified());
       await settleRejectedLater(badCredentials());
       expect(gitHubTokenHealthService.getState().status).toBe("healthy");
