@@ -766,7 +766,7 @@ describe("ActivityMonitor and Codex's unframed input row (#18502)", () => {
   function codexRecord(id: string) {
     const pane = startClaude(id, ["waiting 0"], { agentId: "codex" });
     const service = new AgentStateService();
-    const terminal = {
+    const fields: Partial<TerminalInfo> = {
       id,
       cwd: "/repo",
       shell: "/bin/zsh",
@@ -783,7 +783,8 @@ describe("ActivityMonitor and Codex's unframed input row (#18502)", () => {
       agentState: "working",
       ptyProcess: {} as never,
       semanticBuffer: [],
-    } as TerminalInfo;
+    };
+    const terminal = fields as TerminalInfo;
     pane.onStateChange.mockImplementation((_id, _spawnedAt, state, metadata) =>
       service.handleActivityState(terminal, state, metadata)
     );
