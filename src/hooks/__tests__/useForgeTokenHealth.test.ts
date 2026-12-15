@@ -452,11 +452,29 @@ describe("useForgeTokenHealth", () => {
     expect(useNotificationHistoryStore.getState().entries).toHaveLength(3);
   });
 
+  /** Holds the provider's name back, so a row waits on it, until the returned call. */
+  function holdProviderName(): () => Promise<void> {
+    const providers = window.electron.forge.getProviders();
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => (release = resolve));
+    window.electron.forge.getProviders = () => held.then(() => providers);
+    return () => act(async () => release());
+  }
+
+  it("files nothing for a rejection that was over before its row could be filed", async () => {
+    const releaseName = holdProviderName();
+    renderHook(() => useForgeTokenHealth());
+    await act(async () => {});
+
+    act(() => healthListener?.(payload("unhealthy")));
+    act(() => healthListener?.(payload("healthy")));
+    await releaseName();
+    await act(async () => {});
+    expect(useNotificationHistoryStore.getState().entries).toEqual([]);
+  });
+
   it("keeps a rejection whose project switched to another forge before the row was filed", async () => {
-    let answer!: (entries: unknown[]) => void;
-    window.electron.forge.getProviders = vi.fn(
-      () => new Promise((resolve) => (answer = resolve as typeof answer))
-    ) as unknown as typeof window.electron.forge.getProviders;
+    const releaseName = holdProviderName();
     getTokenHealthMock.mockResolvedValue(null);
     const { rerender } = renderHook(() => useForgeTokenHealth());
     await act(async () => {});
@@ -464,14 +482,8 @@ describe("useForgeTokenHealth", () => {
     act(() => healthListener?.(payload("unhealthy")));
     resolvedProviderId = "daintree.gitlab.gitlab";
     rerender();
-    await act(async () =>
-      answer([
-        {
-          pluginId: "daintree.github",
-          contribution: { id: "github", name: "GitHub", matches: ["github.com"] },
-        },
-      ])
-    );
+    await releaseName();
+    await act(async () => {});
     expect(getTokenHealthMock).toHaveBeenLastCalledWith("daintree.gitlab.gitlab");
     expect(activeTitles()).toEqual(["GitHub token rejected"]);
   });

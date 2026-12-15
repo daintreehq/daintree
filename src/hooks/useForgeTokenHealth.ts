@@ -122,7 +122,6 @@ export function useForgeTokenHealth(): void {
       });
 
       if (isUnhealthy && !wasUnhealthy) {
-        inboxedRef.current.add(id);
         // Inbox-only signal (priority "low" → no toast) for a rejected token.
         // The probe sees a 401, which an expired and a revoked token both get,
         // so the row says rejected and never why.
@@ -137,6 +136,10 @@ export function useForgeTokenHealth(): void {
         // alone.
         void resolveProviderMeta(id).then(({ name }) => {
           if (unmountedRef.current) return;
+          // Recovered while the name resolved: filed now, it would retire a
+          // recovery row another view has already written.
+          if (!useForgeProviderHealthStore.getState().providers[id]?.tokenUnhealthy) return;
+          inboxedRef.current.add(id);
           const display = name ?? id;
           const supersedeKey = forgeTokenSupersedeKey(id);
           notify({
