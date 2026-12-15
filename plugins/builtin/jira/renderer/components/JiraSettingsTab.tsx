@@ -306,6 +306,7 @@ export function JiraSettingsTab() {
       )}
 
       <SettingsSection
+        id="jira-authentication"
         title="Authentication"
         description={
           isCloud

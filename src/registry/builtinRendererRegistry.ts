@@ -1,4 +1,4 @@
-import { createElement, useEffect, useSyncExternalStore, type ComponentType } from "react";
+import { createElement, useEffect, useMemo, useSyncExternalStore, type ComponentType } from "react";
 import { usePluginRuntimeStore } from "@/store/pluginRuntimeStore";
 import { ErrorBoundary } from "@/components/ErrorBoundary";
 import type { PanelViewProps } from "@shared/types/plugin";
@@ -59,6 +59,32 @@ interface SlotEntry {
   label: string | undefined;
   /** Starts loading a deferred view's chunk; absent for views bundled eagerly. */
   preload: (() => Promise<unknown>) | undefined;
+  /** What settings search finds the view by, for a view shown as a settings page. */
+  search: BuiltinViewSearch | undefined;
+}
+
+/**
+ * A heading on a slot view that settings search lists as a result of its own. Only
+ * what the view itself shows: a title the page renders, the words that lead to it,
+ * and the DOM id of the element the result lands on.
+ */
+export interface BuiltinViewSearchSection {
+  /** Unique within the view; the search result's id is built from it. */
+  id: string;
+  title: string;
+  description?: string;
+  keywords?: readonly string[];
+  /** The DOM id the result scrolls to; the page's top when absent or not rendered. */
+  anchor?: string;
+}
+
+/**
+ * Settings search metadata for a slot view that renders as a settings page (a forge
+ * provider's Code forge tab). Read without mounting the view, which loads lazily.
+ */
+export interface BuiltinViewSearch {
+  keywords?: readonly string[];
+  sections?: readonly BuiltinViewSearchSection[];
 }
 
 const REGISTRY = new Map<string, SlotEntry>();
@@ -69,8 +95,19 @@ const REGISTRY = new Map<string, SlotEntry>();
 // than reading it once.
 const registryListeners = new Set<() => void>();
 
+// An immutable copy of the registry for consumers that resolve many slots at once,
+// rebuilt on the first read after a change: its identity is what tells them a
+// registration happened.
+let registrySnapshot: ReadonlyMap<string, SlotEntry> | null = null;
+
 function notifyRegistryChanged(): void {
+  registrySnapshot = null;
   for (const listener of registryListeners) listener();
+}
+
+function readRegistrySnapshot(): ReadonlyMap<string, SlotEntry> {
+  registrySnapshot ??= new Map(REGISTRY);
+  return registrySnapshot;
 }
 
 function subscribeRegistry(listener: () => void): () => void {
@@ -116,7 +153,12 @@ function guardSlot(slotId: string, entry: SlotEntry): AnyComponent {
 export function registerBuiltinView(
   slotId: string,
   component: AnyComponent,
-  opts?: { pluginId?: string; label?: string; preload?: () => Promise<unknown> }
+  opts?: {
+    pluginId?: string;
+    label?: string;
+    preload?: () => Promise<unknown>;
+    search?: BuiltinViewSearch;
+  }
 ): void {
   if (REGISTRY.has(slotId)) {
     console.warn(`[builtinRendererRegistry] Slot "${slotId}" already registered, overwriting`);
@@ -126,6 +168,7 @@ export function registerBuiltinView(
     pluginId: opts?.pluginId ?? null,
     label: opts?.label,
     preload: opts?.preload,
+    search: opts?.search,
   });
   guarded.delete(slotId);
   notifyRegistryChanged();
@@ -222,6 +265,32 @@ export function useBuiltinView<P>(slotId: string): ComponentType<P> | null {
   return entry ? (guardSlot(slotId, entry) as ComponentType<P>) : null;
 }
 
+/**
+ * The search metadata of every slot that resolves right now, keyed by slot id: a
+ * slot whose plugin is disabled or not yet known is left out, like its view. A
+ * resolving slot that declares no metadata maps to an empty object, so a caller can
+ * tell "shows, with nothing to index" from "doesn't show". Re-renders on a
+ * registration and on the owner's enable state, like {@link useBuiltinView}.
+ */
+export function useBuiltinViewSearch(): (slotId: string) => BuiltinViewSearch | null {
+  const registry = useSyncExternalStore(
+    subscribeRegistry,
+    readRegistrySnapshot,
+    readRegistrySnapshot
+  );
+  const knownPluginIds = usePluginRuntimeStore((s) => s.pluginMetaById);
+  const disabledPluginIds = usePluginRuntimeStore((s) => s.disabledPluginIds);
+  const init = usePluginRuntimeStore((s) => s.init);
+  useEffect(() => init(), [init]);
+  return useMemo(
+    () => (slotId: string) => {
+      const entry = resolveEntry(slotId, registry.get(slotId), knownPluginIds, disabledPluginIds);
+      return entry ? (entry.search ?? {}) : null;
+    },
+    [registry, knownPluginIds, disabledPluginIds]
+  );
+}
+
 export type BuiltinPanelViewResolution =
   | { status: "none" }
   | { status: "disabled" }
@@ -268,6 +337,7 @@ export function useBuiltinPanelView(
 
 export function __resetBuiltinRendererRegistryForTests(): void {
   REGISTRY.clear();
+  registrySnapshot = null;
   warnedMissingSlots.clear();
   guarded.clear();
 }

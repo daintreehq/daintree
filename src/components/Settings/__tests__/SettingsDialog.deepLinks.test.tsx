@@ -11,10 +11,11 @@ vi.mock("@/hooks/useProjectSettingsForm", () => ({
   }),
 }));
 vi.mock("@/components/Hosts/hostList", () => ({ useHostList: () => ({ hosts: [] }) }));
-// The search index without any plugin's settings.
+// The search index without any plugin's settings, unless a test adds some.
+const searchIndex = vi.hoisted(() => ({ extra: null as unknown[] | null }));
 vi.mock("../pluginSettingsSearch", async () => {
   const { SETTINGS_SEARCH_INDEX } = await import("../settingsSearchIndex");
-  return { usePluginSettingsSearchIndex: () => SETTINGS_SEARCH_INDEX };
+  return { usePluginSettingsSearchIndex: () => searchIndex.extra ?? SETTINGS_SEARCH_INDEX };
 });
 vi.mock("../GeneralTab", () => ({ GeneralTab: () => <p>General page</p> }));
 vi.mock("@/clients", async (importOriginal) => ({
@@ -25,19 +26,26 @@ vi.mock("@/clients", async (importOriginal) => ({
 // Code forge as a page still loading in: it keeps every link waiting and records
 // each link that reaches it.
 const seen = vi.hoisted(() => [] as Array<{ sectionId: string | null; query: string | null }>);
+const subtabs = vi.hoisted(() => [] as Array<string | null>);
 vi.mock("../CodeForgeSettingsTab", async () => {
   const { useHoldSettingsDeepLink, useSettingsDeepLink } = await import("../settingsDeepLink");
   return {
-    CodeForgeSettingsTab: () => {
+    CodeForgeSettingsTab: ({ activeSubtab }: { activeSubtab: string | null }) => {
       const { sectionId, query } = useSettingsDeepLink();
       useHoldSettingsDeepLink(true);
       seen.push({ sectionId, query });
+      subtabs.push(activeSubtab);
       return <p>Code forge page</p>;
     },
   };
 });
 
+import type { ForgeProviderEntry } from "@shared/types";
+import { makeForgeProviderId } from "@shared/utils/forgeProviderIds";
+import { GITHUB_SETTINGS_SEARCH } from "../../../../plugins/builtin/github/renderer/index";
+import { buildForgeProviderSearchEntries } from "../forgeProviderSettingsSearch";
 import { SettingsDialog } from "../SettingsDialog";
+import { SETTINGS_SEARCH_INDEX } from "../settingsSearchIndex";
 
 vi.stubGlobal("requestIdleCallback", () => 0);
 vi.stubGlobal("cancelIdleCallback", () => {});
@@ -52,6 +60,8 @@ vi.stubGlobal(
 
 beforeEach(() => {
   seen.length = 0;
+  subtabs.length = 0;
+  searchIndex.extra = null;
   Object.defineProperty(window, "electron", {
     configurable: true,
     writable: true,
@@ -97,5 +107,61 @@ describe("settings search links", () => {
     await waitFor(() => expect(seen.at(-1)?.sectionId).toBe("forge-default-provider"));
     // The first link never reaches the page again once search hands it the second.
     expect(seen.some((link) => link.sectionId === "forge-access-token")).toBe(false);
+  });
+
+  it("open a forge provider's own tab when its name is searched and Enter pressed", async () => {
+    const github: ForgeProviderEntry = {
+      pluginId: "daintree.github",
+      contribution: {
+        id: "github",
+        name: "GitHub",
+        matches: ["github.com"],
+        slots: { settingsTab: "github.forgeSettingsTab" },
+      },
+    };
+    const githubId = makeForgeProviderId("daintree.github", "github");
+    searchIndex.extra = [
+      ...SETTINGS_SEARCH_INDEX,
+      ...buildForgeProviderSearchEntries([github], () => GITHUB_SETTINGS_SEARCH),
+    ];
+    render(<SettingsDialog isOpen onClose={vi.fn()} defaultTab="general" />);
+
+    fireEvent.change(searchBox(), { target: { value: "github" } });
+    const [first] = await screen.findAllByRole("option");
+    expect(first?.textContent).toContain("Code forge");
+    expect(first?.textContent).toContain("GitHub");
+    await act(async () => {
+      fireEvent.keyDown(searchBox(), { key: "Enter" });
+    });
+
+    await waitFor(() => expect(seen.at(-1)?.sectionId).toBe(`forge-provider:${githubId}`));
+    expect(subtabs.at(-1)).toBe(githubId);
+  });
+
+  it("land a provider heading's result on the anchor its tab renders", async () => {
+    const github: ForgeProviderEntry = {
+      pluginId: "daintree.github",
+      contribution: {
+        id: "github",
+        name: "GitHub",
+        matches: ["github.com"],
+        slots: { settingsTab: "github.forgeSettingsTab" },
+      },
+    };
+    const githubId = makeForgeProviderId("daintree.github", "github");
+    searchIndex.extra = [
+      ...SETTINGS_SEARCH_INDEX,
+      ...buildForgeProviderSearchEntries([github], () => GITHUB_SETTINGS_SEARCH),
+    ];
+    render(<SettingsDialog isOpen onClose={vi.fn()} defaultTab="general" />);
+
+    fireEvent.change(searchBox(), { target: { value: "enterprise token" } });
+    await screen.findAllByRole("option");
+    await act(async () => {
+      fireEvent.keyDown(searchBox(), { key: "Enter" });
+    });
+
+    await waitFor(() => expect(seen.at(-1)?.sectionId).toBe("github-enterprise"));
+    expect(subtabs.at(-1)).toBe(githubId);
   });
 });

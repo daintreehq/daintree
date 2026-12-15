@@ -32,6 +32,11 @@ export interface SettingsSearchEntry {
   subtab?: string;
   /** Human-readable subtab label used in search breadcrumbs and haystack. */
   subtabLabel?: string;
+  /**
+   * The DOM id opening the result scrolls to, when it isn't the entry's own id: a
+   * heading on a forge provider's tab, whose result ids are namespaced by provider.
+   */
+  anchor?: string;
   section: string;
   title: string;
   description: string;

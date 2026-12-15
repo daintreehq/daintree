@@ -862,7 +862,7 @@ function SettingsDialogInner({
     const result = searchResults[action.index];
     if (result) {
       handleResultClick(
-        { tab: result.tab, subtab: result.subtab, sectionId: result.id },
+        { tab: result.tab, subtab: result.subtab, sectionId: result.anchor ?? result.id },
         result.requiresEnabled,
         result.plugin
       );
@@ -2441,7 +2441,8 @@ export function resultBreadcrumb(result: {
   section: string;
   title: string;
 }): string[] {
-  if (result.kind === "tab-nav") return ["Page"];
+  // A subtab shown as a page of its own (a forge provider's tab) is filed under its page.
+  if (result.kind === "tab-nav") return result.subtabLabel ? [result.tabLabel] : ["Page"];
   const crumbs = [result.tabLabel];
   const seen = new Set([result.tabLabel.toLowerCase(), result.title.toLowerCase()]);
   for (const part of [result.subtabLabel, result.section]) {
@@ -2655,7 +2656,7 @@ export function SearchResults({
               }
               onClick={() =>
                 onResultClick(
-                  { tab: result.tab, subtab: result.subtab, sectionId: result.id },
+                  { tab: result.tab, subtab: result.subtab, sectionId: result.anchor ?? result.id },
                   result.requiresEnabled,
                   result.plugin
                 )

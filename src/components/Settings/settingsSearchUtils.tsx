@@ -102,12 +102,27 @@ function modifiedPredicate(
   return (entry) => tabs.has(entry.tab);
 }
 
+/** The words of lowercased text, split on anything but letters and digits. */
+function words(text: string): string[] {
+  return text.split(/[^\p{L}\p{N}]+/u).filter(Boolean);
+}
+
 export function filterSettings(
   index: readonly SettingsSearchEntry[],
   query: string,
   options?: FilterSettingsOptions
 ): SettingsSearchResult[] {
-  const { cleanQuery, tokens, filterModified } = parseQuery(query);
+  const { cleanQuery, tokens: queryTokens, filterModified } = parseQuery(query);
+  // A word shorter than the matcher's minimum can never match in Fuse, and inside
+  // the all-words query it failed every row: "get a token" found nothing. Beside
+  // longer words it only ranks: a title with it as a word, or a word starting with
+  // it, earns a bonus, so "x token" prefers the row named "X token" and "voice t" the voice rows
+  // starting a word with "t" while the rest is still being typed. It never filters,
+  // since a lone letter is as often half a word, a digit or a script without spaces.
+  const longTokens = queryTokens.filter((token) => token.length >= MIN_MATCH_CHARS);
+  const tokens = longTokens.length > 0 ? longTokens : queryTokens;
+  const shortWords =
+    longTokens.length > 0 ? queryTokens.filter((token) => token.length < MIN_MATCH_CHARS) : [];
 
   if (!cleanQuery && !filterModified) return [];
 
@@ -165,8 +180,22 @@ export function filterSettings(
       if (titleLower.includes(token)) score += 3;
       if (keywordsLower.includes(token)) score += 1;
     }
+    if (shortWords.length > 0) {
+      const titleWords = words(titleLower);
+      // A word of its own is what was typed; a word it starts is likely mid-typing.
+      for (const short of shortWords) {
+        if (titleWords.includes(short)) score += 5;
+        else if (titleWords.some((word) => word.startsWith(short))) score += 2;
+      }
+    }
 
-    if (tabLabelLower === normalized) {
+    // A subtab shown as a page of its own (a forge provider's Code forge tab) is
+    // named by its subtab, so that is the label an exact query earns the page bonus on.
+    const pageLabelLower =
+      entry.kind === "tab-nav" && entry.subtabLabel
+        ? entry.subtabLabel.toLowerCase()
+        : tabLabelLower;
+    if (pageLabelLower === normalized) {
       score += 5;
       if (entry.kind === "tab-nav") {
         // Only stack the extra tab-nav bonus when the entry is in the
@@ -265,13 +294,24 @@ export function HighlightText({ text, query }: HighlightTextProps) {
   if (!cleanQuery) return <span>{text}</span>;
 
   try {
-    const pattern = tokens.map(escapeRegex).join("|");
-    const parts = text.split(new RegExp(`(${pattern})`, "gi"));
+    // A one-letter word beside longer ones counts only at the start of a word, so
+    // only there is it marked; alone, it is the whole query and marks as before.
+    const hasLong = tokens.some((t) => t.length >= MIN_MATCH_CHARS);
+    // Longest first, so a one-letter word can't claim the start of a longer one.
+    const pattern = [...tokens]
+      .sort((a, b) => b.length - a.length)
+      .map((t) =>
+        hasLong && t.length < MIN_MATCH_CHARS
+          ? `(?<![\\p{L}\\p{N}])${escapeRegex(t)}`
+          : escapeRegex(t)
+      )
+      .join("|");
+    const parts = text.split(new RegExp(`(${pattern})`, "giu"));
     const lowerTokens = tokens.map((t) => t.toLowerCase());
     return (
       <span>
         {parts.map((part, i) =>
-          lowerTokens.some((t) => part.toLowerCase() === t) ? (
+          i % 2 === 1 && lowerTokens.some((t) => part.toLowerCase() === t) ? (
             // Neutral band, matching `HighlightedText` — a query matching four
             // rows painted four accent runs across the results list. Not bold:
             // weight was removed here deliberately so the row does not reflow

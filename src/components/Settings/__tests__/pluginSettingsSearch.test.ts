@@ -238,6 +238,39 @@ describe("buildPluginSettingsSearchEntries", () => {
     expect(entries.some((e) => e.id === "plugin:acme.gitlab:host")).toBe(true);
   });
 
+  it("leaves out the secret fields of a builtin forge plugin whose Code forge tab takes its credentials", () => {
+    const fields = [
+      { id: "host", type: "string", label: "Host" },
+      { id: "token", type: "secret", label: "Token" },
+    ] as SettingDefinition[];
+    const forge = (isBuiltin: boolean, settingsTab?: string) => ({
+      name: "Forge",
+      plugin: {
+        ...plugin("acme.forge", fields, "global", {
+          forgeProviders: [
+            { id: "forge", name: "Forge", ...(settingsTab ? { slots: { settingsTab } } : {}) },
+          ],
+        }),
+        isBuiltin,
+      },
+    });
+    const ids = (entries: ReturnType<typeof buildPluginSettingsSearchEntries>) =>
+      fieldRows(entries).map((e) => e.id);
+    expect(ids(buildPluginSettingsSearchEntries([forge(true, "forge.tab")]))).toEqual([
+      "plugin:acme.forge:host",
+    ]);
+    // Without a tab of its own, the form is where its secret is set.
+    expect(ids(buildPluginSettingsSearchEntries([forge(true)]))).toEqual([
+      "plugin:acme.forge:host",
+      "plugin:acme.forge:token",
+    ]);
+    // Another plugin's slot can never render, so its form keeps the secret.
+    expect(ids(buildPluginSettingsSearchEntries([forge(false, "forge.tab")]))).toEqual([
+      "plugin:acme.forge:host",
+      "plugin:acme.forge:token",
+    ]);
+  });
+
   it("indexes no account endpoint, client id or setup check", () => {
     const entries = buildPluginSettingsSearchEntries([
       {

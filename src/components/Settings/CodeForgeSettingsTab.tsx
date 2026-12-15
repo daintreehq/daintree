@@ -49,6 +49,8 @@ const GENERAL_ID = "general";
 const TOKEN_LINK_ID = "forge-access-token";
 const PAGE_LINK_ID = "tab-nav-code-forge";
 const CREDENTIAL_RESULT_DISPLAY_MS = 5000;
+/** The longest one provider-list read holds a waiting link, as long as the tab's load timeout. */
+const PROVIDERS_HOLD_MS = 10_000;
 const EXPORT_FEEDBACK_MS = 2000;
 
 function searchWords(text: string): string {
@@ -106,18 +108,33 @@ interface CodeForgeSettingsTabProps {
 
 export function CodeForgeSettingsTab({ activeSubtab, onSubtabChange }: CodeForgeSettingsTabProps) {
   const [providers, setProviders] = useState<ForgeProviderEntry[]>([]);
-  // Sequence overlapping fetches (initial load + provenance refetches) so a
-  // slow older response can't overwrite a newer provider list.
+  // Sequence overlapping fetches (initial load + provenance refetches): only the
+  // latest read's reply counts, so a slow older one can't bring back a provider just
+  // disabled, and a failed read keeps the list showing. Settings search keeps its
+  // provider list by the same rule, so the two agree on which providers exist.
   const providersSeqRef = useRef(0);
+  // The latest read while it's out, for at most PROVIDERS_HOLD_MS: a link to a
+  // provider the list doesn't hold yet (enabled while Settings is open) waits for it
+  // rather than landing on General, and a read that never answers can't hold it for
+  // good. 0 when nothing is out.
+  const [pendingRead, setPendingRead] = useState(0);
+  const providersPending = pendingRead !== 0;
 
   const loadProviders = useCallback(async () => {
-    const seq = ++providersSeqRef.current;
+    providersSeqRef.current += 1;
+    const seq = providersSeqRef.current;
+    const settle = () => setPendingRead((current) => (current === seq ? 0 : current));
+    setPendingRead(seq);
+    const holdTimer = setTimeout(settle, PROVIDERS_HOLD_MS);
     try {
       const loaded = await window.electron.forge.getProviders();
       if (seq === providersSeqRef.current) setProviders(loaded);
     } catch (err) {
       logError("Failed to load forge providers for CodeForgeSettingsTab", err);
       throw err;
+    } finally {
+      clearTimeout(holdTimer);
+      settle();
     }
   }, []);
 
@@ -293,21 +310,32 @@ export function CodeForgeSettingsTab({ activeSubtab, onSubtabChange }: CodeForge
   const isKnownSubtab =
     activeSubtab !== null &&
     (activeSubtab === GENERAL_ID || providerOptions.some((p) => p.id === activeSubtab));
-  const effectiveSubtab = isKnownSubtab
-    ? (activeSubtab as string)
-    : activeSubtab !== null
-      ? GENERAL_ID
-      : ((providerOptions.find((p) => !p.unavailable) ?? providerOptions[0])?.id ?? GENERAL_ID);
-
-  useSettingsTabValidation("code-forge", Boolean(loadError));
-
   // A link from search lands on the provider it's about, so it waits for the provider
   // list, and for a credentials link the provider the active project routes to.
   const deepLink = useSettingsDeepLink();
+  // A provider asked for by id (a search result for its tab) that the list doesn't
+  // hold yet: neither General nor a provider shows until the first list arrives, or,
+  // for a link still waiting to land, until a refresh in flight answers. Then the
+  // stale-subtab fallback applies. A refresh with no link waiting keeps General up,
+  // so a plugin toggle doesn't blank the page for a remembered stale id.
+  const awaitingSubtab =
+    activeSubtab !== null &&
+    !isKnownSubtab &&
+    (isLoading || (providersPending && deepLink.request !== null));
+  const effectiveSubtab = isKnownSubtab
+    ? (activeSubtab as string)
+    : awaitingSubtab
+      ? (activeSubtab as string)
+      : activeSubtab !== null
+        ? GENERAL_ID
+        : ((providerOptions.find((p) => !p.unavailable) ?? providerOptions[0])?.id ?? GENERAL_ID);
+
+  useSettingsTabValidation("code-forge", Boolean(loadError));
+
   const currentProjectId = useProjectStore((s) => s.currentProject?.id ?? null);
   const projectForge = useResolvedForgeProvider(currentProjectId);
   const credentialsLink = deepLink.sectionId === TOKEN_LINK_ID;
-  const routing = isLoading || (credentialsLink && projectForge.loading);
+  const routing = isLoading || awaitingSubtab || (credentialsLink && projectForge.loading);
   // Routed once per link: a subtab picked while the provider's panel is still loading
   // in is the user's, not one to switch back. Kept by the link's identity, so a new
   // link to the same section routes afresh, and the same link shown again doesn't.
