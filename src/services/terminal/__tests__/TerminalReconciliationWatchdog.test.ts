@@ -10,6 +10,7 @@ import {
 import { __resetProjectViewCacheStateForTests } from "@/lib/viewCacheState";
 import {
   TerminalReconciliationWatchdog,
+  GRID_SPLIT_REPAIR_ATTEMPTS,
   WATCHDOG_INTERVAL_MS,
   WATCHDOG_MAX_GEOMETRY_REPAIR_ATTEMPTS,
   WATCHDOG_MAX_HEAVY_REPAIRS_PER_TICK,
@@ -2250,5 +2251,260 @@ describe("TerminalReconciliationWatchdog missing-output probe (#12754)", () => {
     vi.advanceTimersByTime(WATCHDOG_INTERVAL_MS);
     expect(deps.setVisible).toHaveBeenCalledWith("t1");
     expect(probeMissingOutput).not.toHaveBeenCalled();
+  });
+});
+
+describe("TerminalReconciliationWatchdog — PTY/xterm split repair", () => {
+  let watchdog: TerminalReconciliationWatchdog | undefined;
+  let instances: Map<string, ManagedTerminal>;
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    instances = new Map();
+    setDocumentVisibility("visible");
+    __resetSidebarLayoutTransitionLockForTests();
+    __resetSidebarHydrationLockForTests();
+    unlockSidebarHydration();
+  });
+
+  afterEach(() => {
+    watchdog?.dispose();
+    watchdog = undefined;
+    document.body.innerHTML = "";
+    __resetSidebarLayoutTransitionLockForTests();
+    __resetSidebarHydrationLockForTests();
+    vi.useRealTimers();
+    vi.clearAllMocks();
+  });
+
+  function splitPane(
+    xterm: { cols: number; rows: number },
+    pty: { cols: number; rows: number },
+    proposal: { cols: number; rows: number },
+    lastSent: { cols: number; rows: number } = pty,
+    id = "t1"
+  ): ManagedTerminal {
+    const managed = makeManaged();
+    setGrid(managed, xterm, proposal);
+    managed.lastPtyResizeResult = {
+      launchGeneration: 1,
+      requestedCols: pty.cols,
+      requestedRows: pty.rows,
+      appliedCols: pty.cols,
+      appliedRows: pty.rows,
+      outcome: "unchanged",
+    };
+    managed.ptyReplyCurrent = true;
+    managed.ptyCols = lastSent.cols;
+    managed.ptyRows = lastSent.rows;
+    instances.set(id, managed);
+    return managed;
+  }
+
+  const WEBGL = { cols: 302, rows: 90 };
+  const DOM = { cols: 294, rows: 90 };
+
+  it("moves the off half to the container's grid while an agent keeps writing", () => {
+    const managed = splitPane(DOM, WEBGL, WEBGL);
+    // A status line repainting every 100ms never leaves the quiet window the
+    // container branch waits for.
+    const streaming = setInterval(() => {
+      managed.lastWriteAt = Date.now();
+    }, 100);
+    const repairGridSplit = vi.fn(() => true);
+    const deps = makeDeps(instances, { repairGridSplit });
+    watchdog = new TerminalReconciliationWatchdog(deps);
+
+    vi.advanceTimersByTime(WATCHDOG_INTERVAL_MS);
+    clearInterval(streaming);
+
+    expect(repairGridSplit).toHaveBeenCalledTimes(1);
+    expect(repairGridSplit).toHaveBeenCalledWith("t1", 302, 90);
+    expect(deps.reconcileRevealGeometry).not.toHaveBeenCalled();
+  });
+
+  it("targets the container's grid, not the PTY's, when the two differ", () => {
+    splitPane({ cols: 119, rows: 40 }, { cols: 116, rows: 40 }, { cols: 119, rows: 41 });
+    const repairGridSplit = vi.fn(() => true);
+    watchdog = new TerminalReconciliationWatchdog(makeDeps(instances, { repairGridSplit }));
+
+    vi.advanceTimersByTime(WATCHDOG_INTERVAL_MS);
+
+    expect(repairGridSplit).toHaveBeenCalledWith("t1", 119, 41);
+  });
+
+  it("repairs a split in rows alone", () => {
+    splitPane({ cols: 119, rows: 41 }, { cols: 119, rows: 40 }, { cols: 119, rows: 41 });
+    const repairGridSplit = vi.fn(() => true);
+    watchdog = new TerminalReconciliationWatchdog(makeDeps(instances, { repairGridSplit }));
+
+    vi.advanceTimersByTime(WATCHDOG_INTERVAL_MS);
+
+    expect(repairGridSplit).toHaveBeenCalledWith("t1", 119, 41);
+  });
+
+  it("falls back to the PTY's grid when the container measures to an unusable one", () => {
+    splitPane(DOM, WEBGL, { cols: 2, rows: 90 });
+    const repairGridSplit = vi.fn(() => true);
+    watchdog = new TerminalReconciliationWatchdog(makeDeps(instances, { repairGridSplit }));
+
+    vi.advanceTimersByTime(WATCHDOG_INTERVAL_MS);
+
+    expect(repairGridSplit).toHaveBeenCalledWith("t1", 302, 90);
+  });
+
+  it.each([
+    ["columns", { cols: 300, rows: 90 }],
+    ["rows", { cols: 302, rows: 89 }],
+  ])("leaves alone a reply a newer resize will overtake (%s)", (_axis, lastSent) => {
+    splitPane(DOM, WEBGL, WEBGL, lastSent);
+    const repairGridSplit = vi.fn(() => true);
+    watchdog = new TerminalReconciliationWatchdog(makeDeps(instances, { repairGridSplit }));
+
+    vi.advanceTimersByTime(WATCHDOG_INTERVAL_MS);
+
+    expect(repairGridSplit).not.toHaveBeenCalled();
+  });
+
+  it("leaves alone a reply from before the grid was last sent or invalidated", () => {
+    const managed = splitPane(DOM, WEBGL, WEBGL);
+    managed.ptyReplyCurrent = false;
+    const repairGridSplit = vi.fn(() => true);
+    watchdog = new TerminalReconciliationWatchdog(makeDeps(instances, { repairGridSplit }));
+
+    vi.advanceTimersByTime(WATCHDOG_INTERVAL_MS);
+    expect(repairGridSplit).not.toHaveBeenCalled();
+
+    managed.ptyReplyCurrent = true;
+    // Past the cooldown the container branch's own repair of this tick stamped.
+    vi.advanceTimersByTime(WATCHDOG_REPAIR_COOLDOWN_MS);
+    expect(repairGridSplit).toHaveBeenCalledWith("t1", 302, 90);
+  });
+
+  it("has nothing to repair when the PTY and xterm agree", () => {
+    splitPane(WEBGL, WEBGL, DOM);
+    const repairGridSplit = vi.fn(() => true);
+    watchdog = new TerminalReconciliationWatchdog(makeDeps(instances, { repairGridSplit }));
+
+    vi.advanceTimersByTime(WATCHDOG_INTERVAL_MS);
+
+    expect(repairGridSplit).not.toHaveBeenCalled();
+  });
+
+  it("waits while a resize is already on its way", () => {
+    splitPane(DOM, WEBGL, WEBGL);
+    const repairGridSplit = vi.fn(() => true);
+    watchdog = new TerminalReconciliationWatchdog(
+      makeDeps(instances, { repairGridSplit, isResizeTransitioning: vi.fn(() => true) })
+    );
+
+    vi.advanceTimersByTime(WATCHDOG_INTERVAL_MS);
+
+    expect(repairGridSplit).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    [
+      "a frame is open",
+      (m: ManagedTerminal) => {
+        (m.terminal.modes as { synchronizedOutputMode: boolean }).synchronizedOutputMode = true;
+      },
+      0,
+    ],
+    [
+      "writes are still parsing",
+      (m: ManagedTerminal) => {
+        m.pendingWrites = 1;
+      },
+      0,
+    ],
+    ["output is still queued", () => {}, 4096],
+  ])("waits while %s, and repairs once it isn't", (_why, arrange, queued) => {
+    const managed = splitPane(DOM, WEBGL, WEBGL);
+    arrange(managed);
+    let queuedBytes = queued;
+    const repairGridSplit = vi.fn(() => true);
+    watchdog = new TerminalReconciliationWatchdog(
+      makeDeps(instances, { repairGridSplit, getQueuedBytes: vi.fn(() => queuedBytes) })
+    );
+
+    vi.advanceTimersByTime(WATCHDOG_INTERVAL_MS);
+    expect(repairGridSplit).not.toHaveBeenCalled();
+
+    (managed.terminal.modes as { synchronizedOutputMode: boolean }).synchronizedOutputMode = false;
+    managed.pendingWrites = 0;
+    queuedBytes = 0;
+    vi.advanceTimersByTime(WATCHDOG_INTERVAL_MS);
+    expect(repairGridSplit).toHaveBeenCalledWith("t1", 302, 90);
+  });
+
+  it("spends no budget or cooldown on a repair the controller refuses", () => {
+    // xterm already fits its container, so a refused pane has no container
+    // repair below to spend the budget on either.
+    splitPane(DOM, WEBGL, DOM, WEBGL, "a");
+    splitPane(DOM, WEBGL, DOM, WEBGL, "b");
+    splitPane(DOM, WEBGL, DOM, WEBGL, "c");
+    const repairGridSplit = vi.fn((id: string) => id !== "a");
+    watchdog = new TerminalReconciliationWatchdog(makeDeps(instances, { repairGridSplit }));
+
+    vi.advanceTimersByTime(WATCHDOG_INTERVAL_MS);
+
+    expect(repairGridSplit.mock.calls.map((call) => call[0])).toEqual(["a", "b", "c"]);
+    expect(instances.get("a")?.lastWatchdogRepairAt).toBeUndefined();
+    expect(instances.get("b")?.gridSplitRepairAttempts).toBe(1);
+  });
+
+  it("stops repairing a split that keeps coming back, and lets the branches below run", () => {
+    splitPane(DOM, WEBGL, WEBGL);
+    const repairGridSplit = vi.fn(() => true);
+    const deps = makeDeps(instances, { repairGridSplit });
+    watchdog = new TerminalReconciliationWatchdog(deps);
+
+    vi.advanceTimersByTime(WATCHDOG_REPAIR_COOLDOWN_MS * (GRID_SPLIT_REPAIR_ATTEMPTS + 3));
+
+    expect(repairGridSplit).toHaveBeenCalledTimes(GRID_SPLIT_REPAIR_ATTEMPTS);
+    expect(deps.reconcileRevealGeometry).toHaveBeenCalled();
+  });
+
+  it("counts a new split afresh", () => {
+    const managed = splitPane(DOM, WEBGL, WEBGL);
+    const repairGridSplit = vi.fn(() => true);
+    watchdog = new TerminalReconciliationWatchdog(makeDeps(instances, { repairGridSplit }));
+    vi.advanceTimersByTime(WATCHDOG_REPAIR_COOLDOWN_MS * (GRID_SPLIT_REPAIR_ATTEMPTS + 3));
+    repairGridSplit.mockClear();
+
+    (managed.terminal as unknown as { cols: number }).cols = 290;
+    vi.advanceTimersByTime(WATCHDOG_REPAIR_COOLDOWN_MS);
+
+    expect(repairGridSplit).toHaveBeenCalledTimes(1);
+  });
+
+  it("logs which renderer each grid was counted for", () => {
+    const managed = splitPane(DOM, WEBGL, WEBGL, { cols: 300, rows: 90 });
+    (managed.terminal as unknown as Record<string, unknown>)._core = {
+      _renderService: { dimensions: { css: { cell: { width: 7.7, height: 17 } } } },
+      _charSizeService: { width: 7.7, height: 17 },
+      _coreBrowserService: { dpr: 2 },
+    };
+    (managed.terminal as unknown as Record<string, unknown>).options = {};
+    managed.rendersWithWebGLWhenShown = () => true;
+    watchdog = new TerminalReconciliationWatchdog(
+      makeDeps(instances, { repairGridSplit: vi.fn(() => true), isWebGLActive: vi.fn(() => false) })
+    );
+
+    vi.advanceTimersByTime(WATCHDOG_INTERVAL_MS);
+
+    const warning = vi
+      .mocked(logWarn)
+      .mock.calls.find((call) => String(call[0]).includes("PTY grid disagrees with xterm"));
+    expect(warning?.[1]).toMatchObject({
+      webglActive: false,
+      gridForWebGL: true,
+      liveCellWidth: 7.7,
+      gridCellWidth: 7.5,
+      appliedCols: 302,
+      lastSentCols: 300,
+      lastSentRows: 90,
+    });
   });
 });

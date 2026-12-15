@@ -41,6 +41,7 @@ import {
   type TerminalLinkTarget,
 } from "./terminalLinkSurface";
 import { TerminalResizeController, mainGridChangeDeferred } from "./TerminalResizeController";
+import { getGridCellDimensions, proposeGridDimensions } from "./terminalGridMetrics";
 import { TerminalRendererPolicy } from "./TerminalRendererPolicy";
 import { TerminalWebGLManager } from "./TerminalWebGLManager";
 import { TerminalWebGLPolicy } from "./TerminalWebGLPolicy";
@@ -309,6 +310,7 @@ class TerminalInstanceService {
 
   constructor() {
     TerminalInstanceService.liveServices.add(this);
+    this.webGLManager.onGridRendererChange((ids) => this.remeasureForGridRenderer(ids));
     // Subscribed before the reflow controller and watchdog so it runs first:
     // their `revealed` sweeps would otherwise find panes still suspended and
     // spend renderer-unpause repair attempts on them. `active` and `revealed`
@@ -602,6 +604,7 @@ class TerminalInstanceService {
       shouldHaveWebGL: (managed) => this.webGLPolicy.shouldHaveActiveWebGL(managed),
       ensureWebGL: (id, managed) => this.webGLManager.ensureContext(id, managed),
       reconcileRevealGeometry: (id) => this.reconcileRevealGeometry(id),
+      repairGridSplit: (id, cols, rows) => this.resizeController.repairGridSplit(id, cols, rows),
       isStoreBackgrounded: (id) => usePanelStore.getState().backgroundedTerminals.has(id),
       isStoreHidden: (id) => usePanelStore.getState().panelsById[id]?.isVisible === false,
       repairStoreVisibility: (id) => usePanelStore.getState().updateVisibility(id, true),
@@ -1409,6 +1412,7 @@ class TerminalInstanceService {
       managed.ptyGeometryDivergenceSignature = undefined;
     }
     managed.lastPtyResizeResult = result;
+    managed.ptyReplyCurrent = true;
 
     if (this.watchHolds.has(id) && result.appliedCols !== null && result.appliedRows !== null) {
       this.watchEchoSeq.set(id, (this.watchEchoSeq.get(id) ?? 0) + 1);
@@ -2102,6 +2106,13 @@ class TerminalInstanceService {
       id,
       terminal,
       kind,
+      // A finished agent's pane is kept on its tier's DOM renderer once it's
+      // been hidden, and nothing writes to it, so its grid follows DOM cells.
+      rendersWithWebGLWhenShown: () =>
+        !managed.ptyExited &&
+        managed.agentState !== "completed" &&
+        managed.agentState !== "exited" &&
+        this.webGLManager.rendersWithWebGLWhenShown(id),
       launchAgentId,
       runtimeAgentId: launchAgentId,
       agentState: undefined,
@@ -3583,12 +3594,47 @@ class TerminalInstanceService {
   }
 
   /**
+   * The renderer these panes are shown with changed (a settled DOM-mode flip,
+   * a pin moving, WebGL lost or failing to attach), so the cell their grids
+   * are counted in did too, with no box changing to say so. Each is marked for
+   * a fresh measurement, which no pixel dedup can skip, and the ones on screen
+   * are measured now as an automatic fit: a grid change waits for output
+   * already on its way to parse and for an open frame to close. A hidden one
+   * is measured when it's revealed. Deferred a microtask: this arrives from
+   * inside the WebGL manager's mode and pin bookkeeping.
+   */
+  private remeasureForGridRenderer(ids: string[] | null): void {
+    const targets = ids ?? [...this.instances.keys()];
+    for (const id of targets) {
+      const managed = this.instances.get(id);
+      if (!managed) continue;
+      managed.gridCellDirty = true;
+      // A hidden pane's queued grid was counted in the old cell; its reveal
+      // measures again.
+      if (!managed.isVisible) this.resizeController.cancelPendingResize(id);
+    }
+    void (async () => {
+      await Promise.resolve();
+      for (const id of targets) {
+        const managed = this.instances.get(id);
+        if (!managed?.gridCellDirty || !managed.isVisible) continue;
+        try {
+          this.resizeController.fit(id, { automatic: true });
+        } catch (error) {
+          logError("grid re-measure after a renderer change failed", error, { id });
+        }
+        await yieldToScheduler();
+      }
+    })();
+  }
+
+  /**
    * True when the container proposes a grid DIFFERENT from the live xterm grid
    * — i.e. a fit() here would actually re-wrap the buffer, not just re-assert.
    * Shared divergence probe for the out-of-band geometry writers below.
    */
   private proposalDivergesFromGrid(managed: ManagedTerminal): boolean {
-    const proposal = managed.fitAddon?.proposeDimensions?.();
+    const proposal = proposeGridDimensions(managed);
     return (
       proposal !== undefined &&
       proposal.cols > 1 &&
@@ -4682,17 +4728,42 @@ function attachE2ETerminalBridges(terminalInstanceService: TerminalPaintPlane): 
   // alongside the grid the terminal is ACTUALLY rendering at. The E2E
   // project-switch garble guard compares the two: after a switch-back the grid
   // must match the container, else the buffer is wrapping at the wrong column.
+  // Also the grid last sent to the PTY and the one it last reported holding,
+  // the capacity counted in the attached renderer's cells, and each renderer's
+  // cell width, for the renderer-swap spec.
   (window as unknown as Record<string, unknown>).__daintreeProposeTerminalDimensions = (
     panelId: string
-  ): { cols: number; rows: number; proposedCols: number; proposedRows: number } | null => {
+  ): {
+    cols: number;
+    rows: number;
+    proposedCols: number;
+    proposedRows: number;
+    ptyCols: number | null;
+    ptyRows: number | null;
+    ptyAppliedCols: number | null;
+    ptyAppliedRows: number | null;
+    liveProposedCols: number | null;
+    domCellWidth: number | null;
+    webglCellWidth: number | null;
+  } | null => {
     const managed = terminalInstanceService.getInstanceForE2E(panelId);
     if (!managed) return null;
-    const proposal = managed.fitAddon.proposeDimensions?.();
+    const proposal = proposeGridDimensions(managed);
+    const cellWidth = (webgl: boolean) =>
+      getGridCellDimensions({ terminal: managed.terminal, rendersWithWebGLWhenShown: () => webgl })
+        ?.width ?? null;
     return {
       cols: managed.terminal.cols,
       rows: managed.terminal.rows,
       proposedCols: proposal?.cols ?? -1,
       proposedRows: proposal?.rows ?? -1,
+      ptyCols: managed.ptyCols ?? null,
+      ptyRows: managed.ptyRows ?? null,
+      ptyAppliedCols: managed.lastPtyResizeResult?.appliedCols ?? null,
+      ptyAppliedRows: managed.lastPtyResizeResult?.appliedRows ?? null,
+      liveProposedCols: managed.fitAddon?.proposeDimensions()?.cols ?? null,
+      domCellWidth: cellWidth(false),
+      webglCellWidth: cellWidth(true),
     };
   };
 
