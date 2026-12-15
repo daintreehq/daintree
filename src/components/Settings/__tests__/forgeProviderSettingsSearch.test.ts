@@ -7,9 +7,9 @@ import githubManifest from "../../../../plugins/builtin/github/plugin.json";
 import gitlabManifest from "../../../../plugins/builtin/gitlab/plugin.json";
 import jiraManifest from "../../../../plugins/builtin/jira/plugin.json";
 import linearManifest from "../../../../plugins/builtin/linear/plugin.json";
-import { GITHUB_SETTINGS_SEARCH } from "../../../../plugins/builtin/github/renderer/settingsSearch";
-import { GITLAB_SETTINGS_SEARCH } from "../../../../plugins/builtin/gitlab/renderer/settingsSearch";
-import { JIRA_SETTINGS_SEARCH } from "../../../../plugins/builtin/jira/renderer/settingsSearch";
+import { GITHUB_SETTINGS_SEARCH } from "../../../../plugins/builtin/github/renderer/index";
+import { GITLAB_SETTINGS_SEARCH } from "../../../../plugins/builtin/gitlab/renderer/index";
+import { JIRA_SETTINGS_SEARCH } from "../../../../plugins/builtin/jira/renderer/index";
 import {
   buildForgeProviderSearchEntries,
   FORGE_PROVIDER_RESULT_PREFIX,

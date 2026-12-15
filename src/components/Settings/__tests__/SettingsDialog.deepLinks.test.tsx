@@ -42,7 +42,7 @@ vi.mock("../CodeForgeSettingsTab", async () => {
 
 import type { ForgeProviderEntry } from "@shared/types";
 import { makeForgeProviderId } from "@shared/utils/forgeProviderIds";
-import { GITHUB_SETTINGS_SEARCH } from "../../../../plugins/builtin/github/renderer/settingsSearch";
+import { GITHUB_SETTINGS_SEARCH } from "../../../../plugins/builtin/github/renderer/index";
 import { buildForgeProviderSearchEntries } from "../forgeProviderSettingsSearch";
 import { SettingsDialog } from "../SettingsDialog";
 import { SETTINGS_SEARCH_INDEX } from "../settingsSearchIndex";
