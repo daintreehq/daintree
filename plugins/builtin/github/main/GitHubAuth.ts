@@ -147,6 +147,53 @@ export function getLastAuthMetadata(): GitHubAuthMetadata | null {
   return snapshot;
 }
 
+/** What one github.com response proved about the configured token. */
+export interface CredentialVerdict {
+  accepted: boolean;
+  tokenVersion: number;
+  /** {@link nextRequestOrder} of the request that got the answer. */
+  requestOrder: number;
+}
+
+let requestOrder = 0;
+
+/**
+ * Position of a request among all those sent, taken as it is sent. Responses
+ * arrive out of order, so verdicts are compared by this rather than by arrival.
+ */
+export function nextRequestOrder(): number {
+  return ++requestOrder;
+}
+
+let credentialVerdictListener: ((verdict: CredentialVerdict) => void) | null = null;
+
+/**
+ * Hear what ordinary requests prove about the configured github.com token.
+ * `GitHubTokenHealthService` is the one consumer; it registers itself here
+ * because it already imports this module.
+ */
+export function setCredentialVerdictListener(
+  listener: ((verdict: CredentialVerdict) => void) | null
+): void {
+  credentialVerdictListener = listener;
+}
+
+/**
+ * `null` when the response says nothing certain about the token: 403, 404, 5xx,
+ * and a 401 without GitHub's "Bad credentials" (an auth-service blip). A 304
+ * counts as accepted: GitHub checks the token before the ETag, and an idle
+ * repository's polls answer with nothing else.
+ */
+async function tokenAcceptedBy(response: Response): Promise<boolean | null> {
+  if (response.ok || response.status === 304) return true;
+  if (response.status !== 401) return null;
+  try {
+    return (await response.clone().text()).includes("Bad credentials") ? false : null;
+  } catch {
+    return null;
+  }
+}
+
 export interface GitHubTokenConfig {
   hasToken: boolean;
   scopes?: string[];
@@ -788,6 +835,8 @@ export async function rateLimitAwareFetch(
       }
     }
 
+    const order = nextRequestOrder();
+    const verdictListener = requestHost === GITHUB_COM_HOST ? credentialVerdictListener : null;
     const response = await globalThis.fetch(input, fetchInit);
     if (detached || !rateLimits) return response;
 
@@ -830,6 +879,22 @@ export async function rateLimitAwareFetch(
       } catch {
         // Cloning can fail on aborted streams; header-only classification
         // already covered the headered case.
+      }
+    }
+
+    if (verdictListener) {
+      const accepted = await tokenAcceptedBy(response);
+      // Checked after the body read, so a token replaced meanwhile isn't judged
+      // by it. The version alone isn't enough: the request may carry a candidate
+      // token, or one that was replaced while it queued for a slot. A listener
+      // that changed means the plugin was turned off, and perhaps on again.
+      if (
+        accepted !== null &&
+        verdictListener === credentialVerdictListener &&
+        GitHubAuth.getTokenVersion() === versionAtStart &&
+        bearerTokenOf(init?.headers) === GitHubAuth.getToken()
+      ) {
+        verdictListener({ accepted, tokenVersion: versionAtStart, requestOrder: order });
       }
     }
 

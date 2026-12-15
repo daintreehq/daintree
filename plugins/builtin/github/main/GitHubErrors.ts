@@ -107,10 +107,9 @@ export function parseGitHubError(error: unknown, host: string = "github.com"): s
     if (status === 401) {
       // GitHub's API contract returns "Bad credentials" for genuinely
       // revoked or malformed tokens. Anything else at 401 is treated as a
-      // transient auth-service blip — `GitHubTokenHealthService`'s 30-min
-      // probe will independently confirm an unhealthy token if the failure
-      // persists, so we err on the side of not flipping the dropdown into
-      // reconnect-mode on a single ambiguous 401.
+      // transient auth-service blip, so a single ambiguous 401 doesn't flip
+      // the dropdown into reconnect-mode. `rateLimitAwareFetch` draws the same
+      // line when it reports a verdict to `GitHubTokenHealthService`.
       if (message.includes("Bad credentials")) {
         return "Invalid GitHub token. Please update in Settings.";
       }

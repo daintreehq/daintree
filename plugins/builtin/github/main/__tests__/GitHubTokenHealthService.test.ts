@@ -1,6 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from "vitest";
 
-import { GitHubAuth, getLastAuthMetadata } from "../GitHubAuth.js";
+import { GitHubAuth, getLastAuthMetadata, rateLimitAwareFetch } from "../GitHubAuth.js";
+import { gitHubRateLimitService } from "../GitHubRateLimitService.js";
+import { _resetEnterpriseHostForTests, setEnterpriseHost } from "../GitHubHost.js";
 import {
   gitHubTokenHealthService,
   HEALTH_CHECK_FOCUS_COOLDOWN_MS,
@@ -250,7 +252,10 @@ describe("GitHubTokenHealthService", () => {
 
     /** A fetch stub whose every call stays pending until settled by index. */
     function deferredFetch() {
-      const settlers: Array<{ resolve: (r: Response) => void; reject: (e: unknown) => void }> = [];
+      const settlers: Array<{
+        resolve: (r: Response) => void;
+        reject: (e: unknown) => void;
+      }> = [];
       fetchMock.mockImplementation(
         () =>
           new Promise<Response>((resolve, reject) => {
@@ -290,7 +295,9 @@ describe("GitHubTokenHealthService", () => {
       expect(fetchMock).toHaveBeenLastCalledWith(
         "https://api.github.com/rate_limit",
         expect.objectContaining({
-          headers: expect.objectContaining({ Authorization: `Bearer ${TOKEN_B}` }),
+          headers: expect.objectContaining({
+            Authorization: `Bearer ${TOKEN_B}`,
+          }),
         })
       );
 
@@ -406,7 +413,9 @@ describe("GitHubTokenHealthService", () => {
       expect(fetchMock).toHaveBeenLastCalledWith(
         "https://api.github.com/rate_limit",
         expect.objectContaining({
-          headers: expect.objectContaining({ Authorization: `Bearer ${TOKEN_C}` }),
+          headers: expect.objectContaining({
+            Authorization: `Bearer ${TOKEN_C}`,
+          }),
         })
       );
 
@@ -548,6 +557,224 @@ describe("GitHubTokenHealthService", () => {
       // the user just turned off.
       expect(gitHubTokenHealthService.getState().status).toBe("unknown");
       expect(listener).not.toHaveBeenCalledWith(expect.objectContaining({ status: "unhealthy" }));
+    });
+  });
+
+  describe("verdicts from ordinary requests (#18504)", () => {
+    const TOKEN = "ghp_testtoken0000000000000000000000000000000";
+    const OTHER_TOKEN = "ghp_othertoken000000000000000000000000000000";
+    const API_URL = "https://api.github.com/repos/acme/widgets/pulls";
+    let requestFetch: Mock;
+
+    beforeEach(() => {
+      gitHubRateLimitService._resetForTests();
+      requestFetch = vi.fn();
+      vi.stubGlobal("fetch", requestFetch);
+      GitHubAuth.setToken(TOKEN);
+      // Offline probe: only the request path can produce a verdict here.
+      fetchMock.mockRejectedValue(new Error("ENOTFOUND"));
+      gitHubTokenHealthService.start();
+    });
+
+    afterEach(() => {
+      vi.unstubAllGlobals();
+      _resetEnterpriseHostForTests();
+    });
+
+    const badCredentials = () =>
+      new Response(JSON.stringify({ message: "Bad credentials", status: "401" }), { status: 401 });
+    const notModified = () => new Response(null, { status: 304 });
+
+    const send = (
+      token: string = TOKEN,
+      init: { daintreeDetached?: boolean } = {},
+      url = API_URL
+    ) =>
+      rateLimitAwareFetch(url, {
+        ...init,
+        headers: { Authorization: `Bearer ${token}` },
+      });
+
+    const answer = async (response: Response) => {
+      requestFetch.mockResolvedValueOnce(response);
+      return send();
+    };
+
+    /** Start a request whose response arrives only when `settle` is called. */
+    async function sendPending(token: string = TOKEN) {
+      let settle!: (response: Response) => void;
+      requestFetch.mockImplementationOnce(
+        () => new Promise<Response>((resolve) => (settle = resolve))
+      );
+      const calls = requestFetch.mock.calls.length;
+      const done = send(token);
+      await vi.waitFor(() => expect(requestFetch.mock.calls.length).toBe(calls + 1));
+      return (response: Response) => {
+        settle(response);
+        return done;
+      };
+    }
+
+    it("turns unhealthy on a rejected request, then healthy once GitHub accepts the token", async () => {
+      await answer(new Response("[]", { status: 200 }));
+      expect(gitHubTokenHealthService.getState().status).toBe("healthy");
+      listener.mockClear();
+      fetchMock.mockClear();
+
+      const rejected = await answer(badCredentials());
+      expect(gitHubTokenHealthService.getState().status).toBe("unhealthy");
+      // The caller still gets a readable body to classify.
+      expect(await rejected.text()).toContain("Bad credentials");
+
+      await answer(badCredentials());
+      await answer(notModified());
+      expect(gitHubTokenHealthService.getState().status).toBe("healthy");
+
+      expect(listener.mock.calls.map(([state]) => state.status)).toEqual(["unhealthy", "healthy"]);
+      expect(fetchMock).not.toHaveBeenCalled();
+    });
+
+    it("sees a rejection and the recovery of a GraphQL query", async () => {
+      requestFetch.mockResolvedValueOnce(
+        new Response(JSON.stringify({ message: "Bad credentials" }), {
+          status: 401,
+          headers: { "content-type": "application/json" },
+        })
+      );
+      await expect(GitHubAuth.createClient()!("{ viewer { login } }")).rejects.toThrow(
+        "Bad credentials"
+      );
+      expect(gitHubTokenHealthService.getState().status).toBe("unhealthy");
+
+      requestFetch.mockResolvedValueOnce(
+        new Response(JSON.stringify({ data: { viewer: { login: "octocat" } } }), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        })
+      );
+      await GitHubAuth.createClient()!("{ viewer { login } }");
+      expect(gitHubTokenHealthService.getState().status).toBe("healthy");
+    });
+
+    it("recovers when the rejected token is replaced", async () => {
+      await answer(badCredentials());
+      GitHubAuth.setToken(OTHER_TOKEN);
+
+      requestFetch.mockResolvedValueOnce(notModified());
+      await send(OTHER_TOKEN);
+
+      const state = gitHubTokenHealthService.getState();
+      expect(state.status).toBe("healthy");
+      expect(state.tokenVersion).toBe(GitHubAuth.getTokenVersion());
+    });
+
+    it.each([
+      ["a 403", () => new Response("Resource not accessible", { status: 403 })],
+      ["a 404", () => new Response("Not Found", { status: 404 })],
+      ["a 5xx", () => new Response("Bad Gateway", { status: 502 })],
+      ["a 401 that isn't about the token", () => new Response("<html></html>", { status: 401 })],
+    ])("leaves either verdict untouched on %s", async (_label, response) => {
+      for (const [settled, status] of [
+        [notModified(), "healthy"],
+        [badCredentials(), "unhealthy"],
+      ] as const) {
+        await answer(settled);
+        await answer(response());
+        expect(gitHubTokenHealthService.getState().status).toBe(status);
+      }
+    });
+
+    it("leaves the verdict untouched when the request never reaches GitHub", async () => {
+      await answer(notModified());
+      requestFetch.mockRejectedValueOnce(new TypeError("fetch failed"));
+      await expect(send()).rejects.toThrow("fetch failed");
+      expect(gitHubTokenHealthService.getState().status).toBe("healthy");
+    });
+
+    it("ignores tokens that aren't the configured one", async () => {
+      await answer(notModified());
+
+      requestFetch.mockImplementation(() => Promise.resolve(badCredentials()));
+      await send(OTHER_TOKEN);
+      await send(TOKEN, { daintreeDetached: true });
+      await rateLimitAwareFetch(API_URL);
+
+      expect(gitHubTokenHealthService.getState().status).toBe("healthy");
+    });
+
+    it("ignores an Enterprise Server's answer", async () => {
+      await answer(notModified());
+      setEnterpriseHost("ghe.acme.test");
+      // Even the same token value: the verdict is about github.com's copy.
+      GitHubAuth.setMemoryToken(OTHER_TOKEN, "ghe.acme.test");
+
+      requestFetch.mockResolvedValueOnce(badCredentials());
+      await send(OTHER_TOKEN, {}, "https://ghe.acme.test/api/v3/user");
+
+      expect(gitHubTokenHealthService.getState().status).toBe("healthy");
+    });
+
+    it("ignores a response that outlived its token, even when the same value is saved again", async () => {
+      const settle = await sendPending();
+      GitHubAuth.setToken(TOKEN);
+      await settle(badCredentials());
+      expect(gitHubTokenHealthService.getState().status).toBe("unknown");
+    });
+
+    it("doesn't let a slow answer overturn one to a later request", async () => {
+      const settleAccepted = await sendPending();
+      await answer(badCredentials());
+      await settleAccepted(notModified());
+      expect(gitHubTokenHealthService.getState().status).toBe("unhealthy");
+
+      const settleRejected = await sendPending();
+      await answer(notModified());
+      await settleRejected(badCredentials());
+      expect(gitHubTokenHealthService.getState().status).toBe("healthy");
+    });
+
+    it("doesn't let a slow probe overturn a later request's rejection", async () => {
+      let settleProbe!: (response: Response) => void;
+      fetchMock.mockImplementation(
+        () => new Promise<Response>((resolve) => (settleProbe = resolve))
+      );
+      // Let the offline start() probe finish so this one isn't folded into it.
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      const probe = gitHubTokenHealthService.refresh({ force: true });
+
+      await answer(badCredentials());
+      settleProbe(buildResponse(200));
+      await probe;
+
+      expect(gitHubTokenHealthService.getState().status).toBe("unhealthy");
+    });
+
+    it("keeps the focus probe on its own cooldown", async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      await answer(badCredentials());
+
+      fetchMock.mockClear();
+      fetchMock.mockResolvedValue(buildResponse(200));
+      await gitHubTokenHealthService.refresh();
+
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      expect(gitHubTokenHealthService.getState().status).toBe("healthy");
+    });
+
+    it("stays silent while stopped and resumes after a restart", async () => {
+      const settleWhileStopped = await sendPending();
+      const settleAfterRestart = await sendPending();
+      gitHubTokenHealthService.stop();
+      await settleWhileStopped(badCredentials());
+      await answer(badCredentials());
+
+      gitHubTokenHealthService.start();
+      await settleAfterRestart(badCredentials());
+      expect(gitHubTokenHealthService.getState().status).toBe("unknown");
+
+      await answer(badCredentials());
+      expect(gitHubTokenHealthService.getState().status).toBe("unhealthy");
+      expect(listener).toHaveBeenCalledTimes(1);
     });
   });
 });

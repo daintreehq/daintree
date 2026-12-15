@@ -1,6 +1,12 @@
 import type { GitHubTokenHealthPayload, GitHubTokenHealthStatus } from "../shared/types.js";
 import { logDebug, logInfo, logWarn } from "../../../../electron/utils/logger.js";
-import { GitHubAuth, captureAuthMetadata, getLastAuthMetadata } from "./GitHubAuth.js";
+import {
+  GitHubAuth,
+  captureAuthMetadata,
+  getLastAuthMetadata,
+  nextRequestOrder,
+  setCredentialVerdictListener,
+} from "./GitHubAuth.js";
 import { gitHubRateLimitService } from "./GitHubRateLimitService.js";
 import { formatErrorMessage } from "../../../../shared/utils/errorMessage.js";
 
@@ -25,9 +31,14 @@ interface GitHubTokenHealthServiceOptions {
 }
 
 /**
- * Background health check for the configured GitHub personal access token.
+ * Health of the configured GitHub personal access token.
  *
- * GitHub's `GET /rate_limit` endpoint is the ideal probe here:
+ * Verdicts come from two places: the answers ordinary requests get (reported by
+ * `rateLimitAwareFetch`), and a probe at start, focus, wake and credential
+ * change. Only the first works on a host machine nobody sits at, where no
+ * window is ever focused (#18504).
+ *
+ * For the probe, GitHub's `GET /rate_limit` endpoint is ideal:
  *   - Returns HTTP 200 and is exempt from primary quota accounting when the
  *     token is valid (zero-quota, safe to poll indefinitely).
  *   - Returns HTTP 401 "Bad credentials" when the token is expired, revoked,
@@ -43,6 +54,10 @@ interface GitHubTokenHealthServiceOptions {
 class GitHubTokenHealthServiceImpl {
   private status: GitHubTokenHealthStatus = "unknown";
   private lastCheckedAt = 0;
+  /** Last conclusive probe. Separate from `lastCheckedAt` so request traffic can't hold off a focus probe. */
+  private lastProbeAt = 0;
+  /** Send order of the request behind the current verdict; an older request can't overturn it. */
+  private verdictOrder = 0;
   private tokenVersionAtLastCheck = -1;
   private pendingCheck: Promise<void> | null = null;
   /** Token version the in-flight probe was started for; `-1` while idle. */
@@ -96,9 +111,13 @@ class GitHubTokenHealthServiceImpl {
    * The recurring interval timer previously installed here was removed (#9054):
    * cold-start, focus, and wake probes cover token-revocation detection, and
    * GitHub guidance is to use response headers rather than polling `/rate_limit`.
+   * Between those probes the requests Daintree makes anyway supply the verdict.
    */
   start(): void {
     this.started = true;
+    setCredentialVerdictListener(({ accepted, tokenVersion, requestOrder }) =>
+      this.applyVerdict(accepted ? "healthy" : "unhealthy", tokenVersion, requestOrder, "request")
+    );
     void this.runCheck({ reason: "start" });
   }
 
@@ -109,6 +128,7 @@ class GitHubTokenHealthServiceImpl {
    */
   stop(): void {
     this.started = false;
+    setCredentialVerdictListener(null);
   }
 
   /** Full teardown for app shutdown — also clears host transport listeners. */
@@ -130,8 +150,8 @@ class GitHubTokenHealthServiceImpl {
     }
     const force = options.force === true;
     if (!force) {
-      const elapsed = this.now() - this.lastCheckedAt;
-      if (this.lastCheckedAt > 0 && elapsed < HEALTH_CHECK_FOCUS_COOLDOWN_MS) {
+      const elapsed = this.now() - this.lastProbeAt;
+      if (this.lastProbeAt > 0 && elapsed < HEALTH_CHECK_FOCUS_COOLDOWN_MS) {
         logDebug("GitHub token health: skipping refresh within cooldown", { elapsed });
         return Promise.resolve();
       }
@@ -148,6 +168,7 @@ class GitHubTokenHealthServiceImpl {
     if (this.status === "unknown" && this.lastCheckedAt === 0) return;
     this.status = "unknown";
     this.lastCheckedAt = 0;
+    this.lastProbeAt = 0;
     this.tokenVersionAtLastCheck = -1;
     this.notifyListeners();
   }
@@ -157,6 +178,7 @@ class GitHubTokenHealthServiceImpl {
     this.listeners.clear();
     this.status = "unknown";
     this.lastCheckedAt = 0;
+    this.lastProbeAt = 0;
     this.tokenVersionAtLastCheck = -1;
     this.pendingCheck = null;
     this.pendingVersion = -1;
@@ -164,6 +186,7 @@ class GitHubTokenHealthServiceImpl {
     // Reset into the operational (started) posture: probe-behavior tests
     // exercise a running service; the lifecycle gate has its own tests.
     this.started = true;
+    setCredentialVerdictListener(null);
   }
 
   /** Test-only helper. */
@@ -227,6 +250,7 @@ class GitHubTokenHealthServiceImpl {
     }
 
     const versionAtStart = GitHubAuth.getTokenVersion();
+    const order = nextRequestOrder();
     this.pendingVersion = versionAtStart;
 
     this.pendingCheck = (async () => {
@@ -274,12 +298,14 @@ class GitHubTokenHealthServiceImpl {
         }
 
         if (response.status === 401) {
-          this.transitionTo("unhealthy", versionAtStart);
+          this.lastProbeAt = this.now();
+          this.applyVerdict("unhealthy", versionAtStart, order, "/rate_limit");
           return;
         }
 
         if (response.status >= 200 && response.status < 300) {
-          this.transitionTo("healthy", versionAtStart);
+          this.lastProbeAt = this.now();
+          this.applyVerdict("healthy", versionAtStart, order, "/rate_limit");
           return;
         }
 
@@ -307,22 +333,26 @@ class GitHubTokenHealthServiceImpl {
     return this.pendingCheck;
   }
 
-  private transitionTo(status: GitHubTokenHealthStatus, tokenVersion: number): void {
+  private applyVerdict(
+    status: GitHubTokenHealthStatus,
+    tokenVersion: number,
+    requestOrder: number,
+    source: "/rate_limit" | "request"
+  ): void {
+    if (requestOrder < this.verdictOrder) return;
     const previous = this.status;
     this.status = status;
+    this.verdictOrder = requestOrder;
     this.lastCheckedAt = this.now();
     this.tokenVersionAtLastCheck = tokenVersion;
+    if (previous === status) return;
 
-    if (previous !== status) {
-      if (status === "unhealthy") {
-        logInfo("GitHub token health: unhealthy (401 from /rate_limit)");
-      } else if (status === "healthy") {
-        logInfo("GitHub token health: healthy");
-      }
-      this.notifyListeners();
+    if (status === "unhealthy") {
+      logInfo(`GitHub token health: unhealthy (401 from ${source})`);
     } else {
-      logDebug("GitHub token health: unchanged", { status });
+      logInfo("GitHub token health: healthy");
     }
+    this.notifyListeners();
   }
 
   private notifyListeners(): void {
