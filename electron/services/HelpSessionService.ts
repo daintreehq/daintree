@@ -699,6 +699,19 @@ export class HelpSessionService {
   // relaunch and discard (#13205). Shutdown's late captures compare it, so one
   // can't land on a conversation that replaced the one it was captured from.
   private readonly laneRevisionBySlotKey = new Map<string, number>();
+  // The latest launch into each lane that kept nothing, with the pointer it
+  // wrote and the revision after it (#18497). Held apart from the session, so
+  // a spawn proven never to have run can give the lane back after a view's
+  // probe revoked its session. Any later launch in the lane replaces it.
+  private readonly vacantLaneLaunches = new Map<
+    string,
+    {
+      sessionId: string;
+      terminalId: string | undefined;
+      entry: PendingHelpHibernation;
+      revision: number;
+    }
+  >();
   // #10815: per-project assistant-panel visibility, reported by the renderer
   // whenever its `isOpen` changes. Read at capture time to stamp
   // `panelWasOpen` onto the eviction hibernation entry so cold switch-back can
@@ -2375,7 +2388,9 @@ export class HelpSessionService {
             heldCapturedAt,
             ...(kept?.panelWasOpen !== undefined ? { heldPanelWasOpen: kept.panelWasOpen } : {}),
           }
-        : options
+        : kept === null
+          ? { ...options, intoVacantLane: true }
+          : options
     );
   }
 
@@ -2393,6 +2408,7 @@ export class HelpSessionService {
       spawnRefused?: true;
       heldCapturedAt?: number;
       heldPanelWasOpen?: boolean;
+      intoVacantLane?: true;
     }
   ): Promise<void> {
     const store = this.pendingHibernationStore;
@@ -2426,6 +2442,16 @@ export class HelpSessionService {
     const written = store.isKeptRunning(slotKey)
       ? store.set(slotKey, entry, this.laneRuns.get(slotKey)?.confirmed === true)
       : store.set(slotKey, entry);
+    if (options?.intoVacantLane === true) {
+      this.vacantLaneLaunches.set(slotKey, {
+        sessionId: record.sessionId,
+        terminalId: this.terminalBySessionId.get(record.sessionId),
+        entry,
+        revision: this.laneRevisionBySlotKey.get(slotKey) ?? 0,
+      });
+    } else {
+      this.vacantLaneLaunches.delete(slotKey);
+    }
     if (conversationOwnershipId !== undefined) {
       try {
         this.conversationOwnership?.bind(record.sessionId, conversationOwnershipId);
@@ -2434,6 +2460,57 @@ export class HelpSessionService {
       }
     }
     return written;
+  }
+
+  /**
+   * Give back the lane a launch took while it kept nothing, once its spawn is
+   * proven never to have run (#18497): an id-less pointer would otherwise
+   * strand the slot as kept, though no conversation or work came of it. Only
+   * while the pointer is still the one its launch wrote and no other session
+   * runs in the lane, so a takeover, a capture or a resume claim keeps it. The
+   * session itself may already be revoked. Resolves whether the lane was freed.
+   */
+  releaseUnstartedLane(sessionId: string): Promise<boolean> {
+    const store = this.pendingHibernationStore;
+    const slotKey = [...this.vacantLaneLaunches].find(
+      ([, launch]) => launch.sessionId === sessionId
+    )?.[0];
+    if (!store || slotKey === undefined) return Promise.resolve(false);
+    return this.withLaneLock(slotKey, async () => {
+      const launch = this.vacantLaneLaunches.get(slotKey);
+      const record = this.sessionsById.get(sessionId);
+      const occupant = [...this.sessionsByToken.values()].find(
+        (other) => !other.revoked && assistantSlotKey(other.projectId, other.slot) === slotKey
+      );
+      if (
+        launch?.sessionId !== sessionId ||
+        (occupant !== undefined && occupant.sessionId !== sessionId) ||
+        store.get(slotKey) !== launch.entry ||
+        (this.laneRevisionBySlotKey.get(slotKey) ?? 0) !== launch.revision ||
+        this.claimsBySlotKey.has(slotKey) ||
+        this.resumingSlotKeys.has(slotKey) ||
+        this.pendingCapturesBySlotKey.has(slotKey)
+      ) {
+        return false;
+      }
+      this.vacantLaneLaunches.delete(slotKey);
+      this.bumpLaneRevision(slotKey);
+      if (
+        launch.terminalId !== undefined &&
+        this.laneRuns.get(slotKey)?.terminalId === launch.terminalId
+      ) {
+        this.laneRuns.delete(slotKey);
+      }
+      if (record) {
+        record.agentSessionId = undefined;
+        record.conversationOwnershipId = undefined;
+      }
+      if (launch.entry.conversationOwnershipId !== undefined) {
+        this.forgetConversationOwnership(launch.entry.conversationOwnershipId);
+      }
+      await store.clear(slotKey, { keepRunningChoice: true });
+      return true;
+    });
   }
 
   /**

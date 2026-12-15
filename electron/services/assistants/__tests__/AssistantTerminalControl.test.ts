@@ -1364,6 +1364,25 @@ describe("AssistantTerminalControl (#13496)", () => {
       });
       expect(mocks.launch).toHaveBeenCalledTimes(1);
     });
+
+    it("names the slot a failed start may have left kept, and how to free it (#18497)", async () => {
+      for (const keptSlot of [4, 0]) {
+        mocks.launch.mockResolvedValue({ status: "refused", reason: "launch-failed", keptSlot });
+        const refusal = await control.start(LOCAL, {}).catch((err: Error) => err);
+        expect(refusal).toMatchObject({ code: "ASSISTANT_START_REFUSED" });
+        const { message } = refusal as Error;
+        expect(message).toContain(`slot ${keptSlot}`);
+        expect(message).toContain(`'assistant.forget' {"slot":${keptSlot}}`);
+        expect(message).toContain("assistant.list");
+        // What ran is unknown: nothing is claimed either way.
+        expect(message).not.toMatch(/nothing is running|Nothing was started/i);
+      }
+
+      mocks.launch.mockResolvedValue({ status: "refused", reason: "launch-failed" });
+      await expect(control.start(LOCAL, { slot: 4 })).rejects.toMatchObject({
+        message: expect.not.stringMatching(/assistant\.forget/),
+      });
+    });
   });
 
   describe("resume (#16763)", () => {
