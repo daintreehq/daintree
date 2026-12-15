@@ -652,3 +652,193 @@ describe("ActivityMonitor and a CLI's folder-trust prompt (#18170)", () => {
     });
   });
 });
+
+describe("ActivityMonitor and Codex's unframed input row (#18502)", () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+  });
+
+  afterEach(() => {
+    for (const monitor of monitors.splice(0)) monitor.dispose();
+    vi.useRealTimers();
+    vi.clearAllTimers();
+    vi.restoreAllMocks();
+  });
+
+  const TRANSCRIPT = ["• Ran the tests; all 42 pass.", ""];
+  // Codex 0.177 after a turn: the composer's tinted band, with no rules around it.
+  const band = (row = "› Ask Codex to do anything") => [
+    "",
+    row,
+    "",
+    "  gpt-5.5 high · 62% context left · ~/proj",
+  ];
+  const SWITCH_MODEL = [
+    "  Approaching rate limits",
+    "  Switch to gpt-5.5-codex-mini for lower credit usage?",
+    "",
+    "› 1. Switch to gpt-5.5-codex-mini  Optimized for codex. Cheaper, faster, but less capable.",
+    "  2. Keep current model",
+    "  3. Keep current model (never show again)  Hide future rate limit reminders about",
+    "     switching models.",
+    "",
+    "  Press enter to confirm or esc to go back",
+  ];
+
+  function settleCodexOn(id: string, screen: string[], reason: string) {
+    const pane = startClaude(id, ["waiting 0"], { agentId: "codex" });
+    pane.show(screen);
+    vi.advanceTimersByTime(8200);
+    expect(pane.monitor.getState()).toBe("idle");
+    expect(pane.onStateChange).toHaveBeenLastCalledWith(
+      id,
+      1000,
+      "idle",
+      expect.objectContaining({ waitingReason: reason })
+    );
+    pane.onStateChange.mockClear();
+    return pane;
+  }
+
+  it("re-reads its prompt once Keep current model closes the selector into the empty input row", () => {
+    const { monitor, onStateChange, show } = settleCodexOn(
+      "codex-keep-model",
+      [...TRANSCRIPT, ...SWITCH_MODEL],
+      "approval"
+    );
+
+    monitor.onInput("\x1b[B");
+    monitor.onData("cursor moved");
+    show([
+      ...TRANSCRIPT,
+      ...SWITCH_MODEL.map((l) =>
+        l.replace(/^[› ] ([12])\./, (_, n) => (n === "1" ? "  1." : "› 2."))
+      ),
+    ]);
+    vi.advanceTimersByTime(5000);
+    expect(reasonUpdates(onStateChange)).toEqual([]);
+
+    monitor.onInput("\r");
+    monitor.onData("selector closed");
+    show([...TRANSCRIPT, ...band()]);
+    vi.advanceTimersByTime(5000);
+
+    expect(monitor.getState()).toBe("idle");
+    expect(reasonUpdates(onStateChange)).toEqual(["prompt"]);
+    expect(onStateChange).toHaveBeenLastCalledWith(
+      "codex-keep-model",
+      1000,
+      "idle",
+      expect.objectContaining({ waitingReason: "prompt", inputRowEmpty: true })
+    );
+  });
+
+  it("holds the approval while the input row holds a draft, and reads it once emptied", () => {
+    const { monitor, onStateChange, show } = settleCodexOn(
+      "codex-keep-model-draft",
+      [...TRANSCRIPT, ...SWITCH_MODEL],
+      "approval"
+    );
+
+    // Typed while the selector closed: the redraw lands with the draft in it.
+    monitor.onInput("\r");
+    monitor.onData("selector closed");
+    monitor.onInput("fix the flaky test");
+    monitor.onData("fix the flaky test");
+    show([...TRANSCRIPT, ...band("› fix the flaky test")]);
+    vi.advanceTimersByTime(5000);
+    expect(reasonUpdates(onStateChange)).toEqual([]);
+
+    monitor.onData("\x15");
+    show([...TRANSCRIPT, ...band()]);
+    vi.advanceTimersByTime(5000);
+    expect(reasonUpdates(onStateChange)).toEqual(["prompt"]);
+  });
+
+  it("re-reads its prompt after an option picked by its number", () => {
+    const { monitor, onStateChange, show } = settleCodexOn(
+      "codex-keep-model-digit",
+      [...TRANSCRIPT, ...SWITCH_MODEL],
+      "approval"
+    );
+
+    monitor.onInput("2");
+    monitor.onData("selector closed");
+    show([...TRANSCRIPT, ...band()]);
+    vi.advanceTimersByTime(5000);
+    expect(reasonUpdates(onStateChange)).toEqual(["prompt"]);
+  });
+
+  it("never reads the placeholder's words typed into the input row as empty", () => {
+    const { monitor, onStateChange, show } = settleCodexOn(
+      "codex-typed-placeholder",
+      [...TRANSCRIPT, ...SWITCH_MODEL],
+      "approval"
+    );
+
+    monitor.onInput("\r");
+    monitor.onData("selector closed");
+    vi.advanceTimersByTime(1000);
+    monitor.onInput("Ask Codex to do anything");
+    monitor.onData("Ask Codex to do anything");
+    show([...TRANSCRIPT, ...band("› Ask Codex to do anything")]);
+    vi.advanceTimersByTime(5000);
+    expect(reasonUpdates(onStateChange)).toEqual([]);
+
+    // Cleared, it is the empty row again.
+    monitor.onInput("\x15");
+    monitor.onData("cleared");
+    show([...TRANSCRIPT, ...band()]);
+    vi.advanceTimersByTime(5000);
+    expect(reasonUpdates(onStateChange)).toEqual(["prompt"]);
+  });
+
+  it("never re-reads a prompt off a bare glyph row", () => {
+    const { monitor, onStateChange, show } = settleCodexOn(
+      "codex-bare-glyph",
+      [...TRANSCRIPT, ...SWITCH_MODEL],
+      "approval"
+    );
+
+    monitor.onData("redraw");
+    show([...TRANSCRIPT, ...band("›")]);
+    vi.advanceTimersByTime(5000);
+    expect(reasonUpdates(onStateChange)).toEqual([]);
+  });
+
+  it("keeps a selector replaced by another at approval", () => {
+    const { monitor, onStateChange, show } = settleCodexOn(
+      "codex-selector-swap",
+      [...TRANSCRIPT, ...SWITCH_MODEL],
+      "approval"
+    );
+
+    monitor.onData("another selector");
+    show([
+      ...TRANSCRIPT,
+      "  Would you like to run the following command?",
+      "",
+      "  $ npm test",
+      "",
+      "› 1. Yes, proceed (y)",
+      "  2. No, and tell Codex what to do differently (esc)",
+      "",
+      "  Press enter to confirm or esc to cancel",
+    ]);
+    vi.advanceTimersByTime(5000);
+    expect(reasonUpdates(onStateChange)).toEqual([]);
+  });
+
+  it("never re-reads a prompt off an input row with a selector drawn under it", () => {
+    const { monitor, onStateChange, show } = settleCodexOn(
+      "codex-selector-under-band",
+      [...TRANSCRIPT, ...SWITCH_MODEL],
+      "approval"
+    );
+
+    monitor.onData("selector under the band");
+    show([...TRANSCRIPT, ...band(), "", "› 1. Allow", "  2. Deny"]);
+    vi.advanceTimersByTime(5000);
+    expect(reasonUpdates(onStateChange)).toEqual([]);
+  });
+});

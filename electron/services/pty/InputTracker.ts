@@ -127,6 +127,11 @@ export class InputTracker {
     return { kind: "enter", hadText: inputHadText };
   }
 
+  /** Printable characters typed since the last Enter and not erased, as far as keys show. */
+  pendingTextLength(): number {
+    return this.pendingInputChars;
+  }
+
   isRecentUserInput(now: number): boolean {
     return this.lastUserInputAt > 0 && now - this.lastUserInputAt < this.INPUT_ECHO_WINDOW_MS;
   }

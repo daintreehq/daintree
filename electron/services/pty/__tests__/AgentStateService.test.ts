@@ -458,6 +458,30 @@ describe("AgentStateService", () => {
       expect(evaluateWakeGate(terminal, ASSISTANT_SEND_GATE)).toEqual({ kind: "ready" });
     });
 
+    it("admits a send once a selector answered with keys is re-read at the empty prompt (#18502)", () => {
+      const { service, terminal } = settledOnError("approval");
+      // Down and Enter picked "Keep current model".
+      terminal.lastTypedInputAt = 2_000;
+      expect(evaluateWakeGate(terminal, ASSISTANT_SEND_GATE)).toEqual({
+        kind: "blocked",
+        reason: "approval",
+      });
+
+      service.handleActivityState(terminal, "idle", {
+        trigger: "pattern",
+        waitingReason: "prompt",
+        rereadAt: 3_500,
+        promptDrawnAt: 3_500,
+        inputRowEmpty: true,
+      });
+
+      expect(terminal.waitingReason).toBe("prompt");
+      expect(terminal.lastStateChange).toBe(3_500);
+      expect(evaluateWakeGate(terminal, ASSISTANT_SEND_GATE)).toEqual({
+        kind: "ready",
+      });
+    });
+
     it("still holds a send for input that landed after the screen was read", () => {
       const { service, terminal } = settledOnError();
       terminal.lastTypedInputAt = 4_000;
