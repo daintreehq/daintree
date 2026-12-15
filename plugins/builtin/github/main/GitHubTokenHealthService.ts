@@ -34,7 +34,7 @@ interface GitHubTokenHealthServiceOptions {
  * Health of the configured GitHub personal access token.
  *
  * Verdicts come from two places: the answers ordinary requests get (reported by
- * `rateLimitAwareFetch`), and a probe at start, focus, wake and credential
+ * `rateLimitAwareFetch` and `tokenVerdictFetch`), and a probe at start, focus, wake and credential
  * change. Only the first works on a host machine nobody sits at, where no
  * window is ever focused (#18504).
  *

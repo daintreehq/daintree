@@ -786,6 +786,52 @@ function safeOrigin(url: string): string {
   }
 }
 
+/**
+ * Start watching one request for what its answer proves about the configured
+ * github.com token. Call as the request is sent, then pass the response to the
+ * returned reporter, which never throws.
+ */
+function beginTokenVerdict(
+  requestHost: string,
+  headers: HeadersInit | undefined
+): (response: Response) => Promise<void> {
+  const listener = requestHost === GITHUB_COM_HOST ? credentialVerdictListener : null;
+  const requestOrder = nextRequestOrder();
+  const tokenVersion = GitHubAuth.getTokenVersion();
+  return async (response) => {
+    if (!listener) return;
+    try {
+      const accepted = await tokenAcceptedBy(response);
+      // Checked after the body read, so a token replaced meanwhile isn't judged
+      // by it. The version alone isn't enough: the request may carry a candidate
+      // token, or one that was replaced while it queued for a slot. A listener
+      // that changed means the plugin was turned off, and perhaps on again.
+      if (
+        accepted !== null &&
+        listener === credentialVerdictListener &&
+        GitHubAuth.getTokenVersion() === tokenVersion &&
+        bearerTokenOf(headers) === GitHubAuth.getToken()
+      ) {
+        listener({ accepted, tokenVersion, requestOrder });
+      }
+    } catch {
+      // Health bookkeeping must never break the underlying request.
+    }
+  };
+}
+
+/**
+ * Plain `fetch` that still reports its token verdict. For the REST writes,
+ * which skip the breaker and the concurrency cap: on a host that isn't polling,
+ * a write can be the only request that shows the token was rejected.
+ */
+export async function tokenVerdictFetch(url: string, init: RequestInit): Promise<Response> {
+  const reportVerdict = beginTokenVerdict(apiHostOf(url) ?? GITHUB_COM_HOST, init.headers);
+  const response = await globalThis.fetch(url, init);
+  await reportVerdict(response);
+  return response;
+}
+
 export async function rateLimitAwareFetch(
   input: RequestInfo | URL,
   init?: RateLimitAwareFetchInit
@@ -835,8 +881,7 @@ export async function rateLimitAwareFetch(
       }
     }
 
-    const order = nextRequestOrder();
-    const verdictListener = requestHost === GITHUB_COM_HOST ? credentialVerdictListener : null;
+    const reportVerdict = beginTokenVerdict(requestHost, init?.headers);
     const response = await globalThis.fetch(input, fetchInit);
     if (detached || !rateLimits) return response;
 
@@ -882,21 +927,10 @@ export async function rateLimitAwareFetch(
       }
     }
 
-    if (verdictListener) {
-      const accepted = await tokenAcceptedBy(response);
-      // Checked after the body read, so a token replaced meanwhile isn't judged
-      // by it. The version alone isn't enough: the request may carry a candidate
-      // token, or one that was replaced while it queued for a slot. A listener
-      // that changed means the plugin was turned off, and perhaps on again.
-      if (
-        accepted !== null &&
-        verdictListener === credentialVerdictListener &&
-        GitHubAuth.getTokenVersion() === versionAtStart &&
-        bearerTokenOf(init?.headers) === GitHubAuth.getToken()
-      ) {
-        verdictListener({ accepted, tokenVersion: versionAtStart, requestOrder: order });
-      }
-    }
+    // Off the slot first: this reads a 401's body, and a few stalled ones would
+    // otherwise keep a replacement token from being validated.
+    release();
+    await reportVerdict(response);
 
     return response;
   } finally {

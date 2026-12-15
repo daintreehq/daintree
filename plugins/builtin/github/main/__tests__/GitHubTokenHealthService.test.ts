@@ -1,7 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from "vitest";
 
-import { GitHubAuth, getLastAuthMetadata, rateLimitAwareFetch } from "../GitHubAuth.js";
+import {
+  GitHubAuth,
+  GITHUB_FETCH_CONCURRENCY,
+  getLastAuthMetadata,
+  rateLimitAwareFetch,
+} from "../GitHubAuth.js";
 import { gitHubRateLimitService } from "../GitHubRateLimitService.js";
+import { closePRImpl } from "../mutations.js";
 import { _resetEnterpriseHostForTests, setEnterpriseHost } from "../GitHubHost.js";
 import {
   gitHubTokenHealthService,
@@ -656,8 +662,48 @@ describe("GitHubTokenHealthService", () => {
       expect(gitHubTokenHealthService.getState().status).toBe("healthy");
     });
 
+    it("hears a REST write's answer, on a host that polls nothing", async () => {
+      const repo = { host: "github.com", owner: "acme", repo: "widgets" };
+      requestFetch.mockResolvedValueOnce(badCredentials());
+      await expect(closePRImpl(repo, 7)).rejects.toThrow("HTTP 401 — ");
+      expect(gitHubTokenHealthService.getState().status).toBe("unhealthy");
+
+      requestFetch.mockResolvedValueOnce(new Response("{}", { status: 200 }));
+      await expect(closePRImpl(repo, 7)).rejects.toThrow("missing PR number");
+      expect(gitHubTokenHealthService.getState().status).toBe("healthy");
+    });
+
+    it("frees request slots while rejected bodies are still arriving", async () => {
+      const finish: Array<() => void> = [];
+      const stalled = Array.from({ length: GITHUB_FETCH_CONCURRENCY }, () => {
+        const body = new ReadableStream({ start: (c) => void finish.push(() => c.close()) });
+        requestFetch.mockResolvedValueOnce(new Response(body, { status: 401 }));
+        return send();
+      });
+
+      await answer(notModified());
+      expect(gitHubTokenHealthService.getState().status).toBe("healthy");
+
+      finish.forEach((close) => close());
+      await Promise.all(stalled);
+    });
+
+    it("doesn't fail a request when a health subscriber throws", async () => {
+      const hostile = new Error();
+      Object.defineProperty(hostile, "message", {
+        get() {
+          throw new Error("unreadable");
+        },
+      });
+      listener.mockImplementationOnce(() => {
+        throw hostile;
+      });
+      expect((await answer(notModified())).status).toBe(304);
+    });
+
     it("recovers when the rejected token is replaced", async () => {
       await answer(badCredentials());
+      expect(gitHubTokenHealthService.getState().status).toBe("unhealthy");
       GitHubAuth.setToken(OTHER_TOKEN);
 
       requestFetch.mockResolvedValueOnce(notModified());
@@ -669,10 +715,17 @@ describe("GitHubTokenHealthService", () => {
     });
 
     it.each([
-      ["a 403", () => new Response("Resource not accessible", { status: 403 })],
+      ["a 403", () => new Response("Bad credentials", { status: 403 })],
       ["a 404", () => new Response("Not Found", { status: 404 })],
-      ["a 5xx", () => new Response("Bad Gateway", { status: 502 })],
+      ["a 5xx", () => new Response("Bad credentials", { status: 502 })],
       ["a 401 that isn't about the token", () => new Response("<html></html>", { status: 401 })],
+      [
+        "a 401 whose body is cut off",
+        () => {
+          const body = new ReadableStream({ start: (c) => c.error(new Error("aborted")) });
+          return new Response(body, { status: 401 });
+        },
+      ],
     ])("leaves either verdict untouched on %s", async (_label, response) => {
       for (const [settled, status] of [
         [notModified(), "healthy"],
@@ -703,15 +756,19 @@ describe("GitHubTokenHealthService", () => {
     });
 
     it("ignores an Enterprise Server's answer", async () => {
-      await answer(notModified());
+      // Same token value and version on both hosts, so only the host tells them
+      // apart. The server's session comes first, or the token is held to
+      // github.com and the request is refused.
+      GitHubAuth._resetSessionsForTests();
       setEnterpriseHost("ghe.acme.test");
-      // Even the same token value: the verdict is about github.com's copy.
-      GitHubAuth.setMemoryToken(OTHER_TOKEN, "ghe.acme.test");
+      GitHubAuth.setMemoryToken(TOKEN, "ghe.acme.test");
+      GitHubAuth.setMemoryToken(TOKEN);
 
       requestFetch.mockResolvedValueOnce(badCredentials());
-      await send(OTHER_TOKEN, {}, "https://ghe.acme.test/api/v3/user");
+      await send(TOKEN, {}, "https://ghe.acme.test/api/v3/user");
 
-      expect(gitHubTokenHealthService.getState().status).toBe("healthy");
+      expect(requestFetch).toHaveBeenCalledTimes(1);
+      expect(gitHubTokenHealthService.getState().status).toBe("unknown");
     });
 
     it("ignores a response that outlived its token, even when the same value is saved again", async () => {
@@ -728,8 +785,14 @@ describe("GitHubTokenHealthService", () => {
       expect(gitHubTokenHealthService.getState().status).toBe("unhealthy");
 
       const settleRejected = await sendPending();
+      const settleRejectedLater = await sendPending();
       await answer(notModified());
       await settleRejected(badCredentials());
+      expect(gitHubTokenHealthService.getState().status).toBe("healthy");
+
+      // A newer answer that only repeats the verdict still outranks it.
+      await answer(notModified());
+      await settleRejectedLater(badCredentials());
       expect(gitHubTokenHealthService.getState().status).toBe("healthy");
     });
 
@@ -752,6 +815,7 @@ describe("GitHubTokenHealthService", () => {
     it("keeps the focus probe on its own cooldown", async () => {
       await new Promise((resolve) => setTimeout(resolve, 0));
       await answer(badCredentials());
+      expect(gitHubTokenHealthService.getState().status).toBe("unhealthy");
 
       fetchMock.mockClear();
       fetchMock.mockResolvedValue(buildResponse(200));
