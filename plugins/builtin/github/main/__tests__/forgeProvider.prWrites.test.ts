@@ -11,6 +11,7 @@ vi.mock("../GitHubAuth.js", () => ({
     getConfigAsync: (...args: unknown[]) => mockGetConfigAsync(...args),
   },
   GITHUB_API_TIMEOUT_MS: 5000,
+  tokenVerdictFetch: (url: string, init: RequestInit) => globalThis.fetch(url, init),
 }));
 
 vi.mock("../GitHubStats.js", () => ({

@@ -147,6 +147,53 @@ export function getLastAuthMetadata(): GitHubAuthMetadata | null {
   return snapshot;
 }
 
+/** What one github.com response proved about the configured token. */
+export interface CredentialVerdict {
+  accepted: boolean;
+  tokenVersion: number;
+  /** {@link nextRequestOrder} of the request that got the answer. */
+  requestOrder: number;
+}
+
+let requestOrder = 0;
+
+/**
+ * Position of a request among all those sent, taken as it is sent. Responses
+ * arrive out of order, so verdicts are compared by this rather than by arrival.
+ */
+export function nextRequestOrder(): number {
+  return ++requestOrder;
+}
+
+let credentialVerdictListener: ((verdict: CredentialVerdict) => void) | null = null;
+
+/**
+ * Hear what ordinary requests prove about the configured github.com token.
+ * `GitHubTokenHealthService` is the one consumer; it registers itself here
+ * because it already imports this module.
+ */
+export function setCredentialVerdictListener(
+  listener: ((verdict: CredentialVerdict) => void) | null
+): void {
+  credentialVerdictListener = listener;
+}
+
+/**
+ * `null` when the response says nothing certain about the token: 403, 404, 5xx,
+ * and a 401 without GitHub's "Bad credentials" (an auth-service blip). A 304
+ * counts as accepted: GitHub checks the token before the ETag, and an idle
+ * repository's polls answer with nothing else.
+ */
+async function tokenAcceptedBy(response: Response): Promise<boolean | null> {
+  if (response.ok || response.status === 304) return true;
+  if (response.status !== 401) return null;
+  try {
+    return (await response.clone().text()).includes("Bad credentials") ? false : null;
+  } catch {
+    return null;
+  }
+}
+
 export interface GitHubTokenConfig {
   hasToken: boolean;
   scopes?: string[];
@@ -739,6 +786,52 @@ function safeOrigin(url: string): string {
   }
 }
 
+/**
+ * Start watching one request for what its answer proves about the configured
+ * github.com token. Call as the request is sent, then pass the response to the
+ * returned reporter, which never throws.
+ */
+function beginTokenVerdict(
+  requestHost: string,
+  headers: HeadersInit | undefined
+): (response: Response) => Promise<void> {
+  const listener = requestHost === GITHUB_COM_HOST ? credentialVerdictListener : null;
+  const requestOrder = nextRequestOrder();
+  const tokenVersion = GitHubAuth.getTokenVersion();
+  return async (response) => {
+    if (!listener) return;
+    try {
+      const accepted = await tokenAcceptedBy(response);
+      // Checked after the body read, so a token replaced meanwhile isn't judged
+      // by it. The version alone isn't enough: the request may carry a candidate
+      // token, or one that was replaced while it queued for a slot. A listener
+      // that changed means the plugin was turned off, and perhaps on again.
+      if (
+        accepted !== null &&
+        listener === credentialVerdictListener &&
+        GitHubAuth.getTokenVersion() === tokenVersion &&
+        bearerTokenOf(headers) === GitHubAuth.getToken()
+      ) {
+        listener({ accepted, tokenVersion, requestOrder });
+      }
+    } catch {
+      // Health bookkeeping must never break the underlying request.
+    }
+  };
+}
+
+/**
+ * Plain `fetch` that still reports its token verdict. For the REST writes,
+ * which skip the breaker and the concurrency cap: on a host that isn't polling,
+ * a write can be the only request that shows the token was rejected.
+ */
+export async function tokenVerdictFetch(url: string, init: RequestInit): Promise<Response> {
+  const reportVerdict = beginTokenVerdict(apiHostOf(url) ?? GITHUB_COM_HOST, init.headers);
+  const response = await globalThis.fetch(url, init);
+  await reportVerdict(response);
+  return response;
+}
+
 export async function rateLimitAwareFetch(
   input: RequestInfo | URL,
   init?: RateLimitAwareFetchInit
@@ -788,6 +881,7 @@ export async function rateLimitAwareFetch(
       }
     }
 
+    const reportVerdict = beginTokenVerdict(requestHost, init?.headers);
     const response = await globalThis.fetch(input, fetchInit);
     if (detached || !rateLimits) return response;
 
@@ -832,6 +926,11 @@ export async function rateLimitAwareFetch(
         // already covered the headered case.
       }
     }
+
+    // Off the slot first: this reads a 401's body, and a few stalled ones would
+    // otherwise keep a replacement token from being validated.
+    release();
+    await reportVerdict(response);
 
     return response;
   } finally {
