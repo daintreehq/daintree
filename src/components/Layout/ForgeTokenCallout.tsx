@@ -34,7 +34,7 @@ const ANCHOR_RECHECK_MS = 500;
 const UNSTORED_FINGERPRINT = "unstored";
 
 const COPY: Record<Exclude<ForgeTokenErrorKind, "not-configured">, (name: string) => string> = {
-  invalid: (name) => `${name} token expired`,
+  invalid: (name) => `${name} token rejected`,
   permissions: (name) => `${name} token is missing permissions`,
   sso: (name) => `${name} token needs SSO authorization`,
 };

@@ -391,7 +391,7 @@ describe("GlobalBannerCoordinator", () => {
   });
 
   it("claims no global banner for an unhealthy forge token", () => {
-    // An expired token points at the forge pill instead (#12831).
+    // A rejected token points at the forge pill instead (#12831).
     setForgeTokenUnhealthy(true);
 
     const { container } = render(<GlobalBannerCoordinator />);
@@ -430,7 +430,7 @@ describe("GlobalBannerCoordinator", () => {
     render(<GlobalBannerCoordinator />);
 
     expect(screen.getByText(cloudSyncTitle)).toBeTruthy();
-    expect(screen.queryByText("GitHub token expired")).toBeNull();
+    expect(screen.queryByText("GitHub token rejected")).toBeNull();
   });
 
   it("suppresses cloud-sync while restore is active", () => {
