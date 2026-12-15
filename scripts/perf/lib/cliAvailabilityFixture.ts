@@ -17,8 +17,9 @@ import { createPerfTempRoot } from "./tempRoots";
  * per agent, and `which` again on every miss — 37 subprocess starts every three
  * seconds on a first run, happening exactly while a brand-new user watches the
  * app decide what they have installed. The PATH probe now searches PATH
- * in-process on every platform, so a refresh's only start is
- * `npm config get prefix`, and on Windows only when PATH holds an npm to run.
+ * in-process on every platform. Subprocesses come from version identity
+ * checks on found agents and from `npm config get prefix` on npm misses.
+ * On Windows the prefix lookup starts only when PATH holds an npm to run.
  *
  * WHAT IS REAL
  *   - `electron/services/CliAvailabilityService.ts` unmodified, driven through
@@ -616,6 +617,8 @@ function hasNpmPackage(config: AgentConfig): boolean {
  *   - the PATH probe searches PATH in-process on every platform (the
  *     `findAllOnPath` walk on POSIX, the directory scan on Windows), so a PATH
  *     hit and a PATH miss both cost 0
+ *   - each planted agent with a version identity rule starts one probe. The
+ *     shims emit no version output, so subsequent checks probe them again.
  *   - plus 1 for `npm config get prefix`, once per refresh (it is cached
  *     against `checkId`, which `refresh()` bumps), if any MISSING agent
  *     declares an npm package and the arm starts that lookup at all
@@ -626,12 +629,14 @@ export function expectedSpawnsFor(
   plantedIds: readonly string[],
   npmPrefixStarts: boolean
 ): number {
-  if (!npmPrefixStarts) return 0;
   const planted = new Set(plantedIds);
-  const missingDeclaresNpm = Object.entries(registry).some(
-    ([id, config]) => !planted.has(id) && hasNpmPackage(config)
-  );
-  return missingDeclaresNpm ? 1 : 0;
+  const agents = Object.entries(registry);
+  const versionProbes = agents.filter(
+    ([id, config]) => planted.has(id) && config.version?.incompatible && config.version.args
+  ).length;
+  const startsPrefixLookup =
+    npmPrefixStarts && agents.some(([id, config]) => !planted.has(id) && hasNpmPackage(config));
+  return versionProbes + Number(startsPrefixLookup);
 }
 
 /** The extensions a Windows PATH search starts a bare name as, in PATHEXT order. */
