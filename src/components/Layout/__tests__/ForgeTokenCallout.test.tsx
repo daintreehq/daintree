@@ -109,11 +109,11 @@ describe("ForgeTokenCallout", () => {
     cleanup();
   });
 
-  it("points at the pill when a request failed on an expired token", async () => {
+  it("points at the pill when a request failed on a rejected token", async () => {
     render(<Harness errorKind="invalid" />);
     await flush();
 
-    expect(screen.getByText("GitHub token expired")).toBeTruthy();
+    expect(screen.getByText("GitHub token rejected")).toBeTruthy();
     expect(getCredentialStatus).toHaveBeenCalledWith(PROVIDER_ID);
   });
 
@@ -123,7 +123,7 @@ describe("ForgeTokenCallout", () => {
     try {
       render(<Harness errorKind="invalid" />);
       await flush();
-      expect(screen.getByText("GitHub token expired on studio-01")).toBeTruthy();
+      expect(screen.getByText("GitHub token rejected on studio-01")).toBeTruthy();
     } finally {
       delete window.__DAINTREE_HOST_ID__;
       _resetHostPlatformForTests();
@@ -203,7 +203,7 @@ describe("ForgeTokenCallout", () => {
     rerender(<Harness errorKind="invalid" validating={false} />);
     await flush();
 
-    expect(screen.getByText("GitHub token expired")).toBeTruthy();
+    expect(screen.getByText("GitHub token rejected")).toBeTruthy();
   });
 
   it("does not blame a token saved mid-request for that request's failure", async () => {

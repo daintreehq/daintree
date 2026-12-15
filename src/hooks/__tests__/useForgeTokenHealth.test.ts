@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { describe, it, expect, beforeEach, vi } from "vitest";
+import { describe, it, expect, afterEach, beforeEach, vi } from "vitest";
 import { renderHook, act } from "@testing-library/react";
 import type { ForgeTokenHealthChangedPayload } from "@shared/types/ipc/forge";
 import type { ForgeTokenHealthState } from "@shared/types/forge";
@@ -50,6 +50,7 @@ import {
 } from "@/store/forgeProviderHealthStore";
 import { useNotificationHistoryStore } from "@/store/slices/notificationHistorySlice";
 import { useNotificationSettingsStore } from "@/store/notificationSettingsStore";
+import { _resetHostPlatformForTests, setHostPlatformInfo } from "@/hooks/useHostPlatform";
 
 function payload(status: "unknown" | "healthy" | "unhealthy"): ForgeTokenHealthChangedPayload {
   return {
@@ -66,7 +67,25 @@ function isUnhealthy(): boolean {
   );
 }
 
+function attachToHost(id: string, hostName: string | null): void {
+  window.__DAINTREE_HOST_ID__ = { id };
+  setHostPlatformInfo({ hostName });
+}
+
+function activeTitles(): (string | undefined)[] {
+  return useNotificationHistoryStore
+    .getState()
+    .entries.filter((e) => e.supersedeKey?.startsWith("forge-token:") && !e.archivedAt)
+    .map((e) => e.title)
+    .sort();
+}
+
 describe("useForgeTokenHealth", () => {
+  afterEach(() => {
+    delete window.__DAINTREE_HOST_ID__;
+    _resetHostPlatformForTests();
+  });
+
   beforeEach(() => {
     healthListener = null;
     onTokenHealthChangedMock.mockClear();
@@ -171,7 +190,7 @@ describe("useForgeTokenHealth", () => {
       .getState()
       .entries.find((e) => e.supersedeKey === SUPERSEDE_KEY);
     expect(entry?.supersedeKey).toBe(SUPERSEDE_KEY);
-    expect(entry?.title).toBe("GitHub token expired");
+    expect(entry?.title).toBe("GitHub token rejected");
     // Inbox-only backstop: must not surface as a toast, must not bump the badge.
     expect(entry?.seenAsToast).toBe(false);
     expect(entry?.countable).toBe(false);
@@ -238,7 +257,7 @@ describe("useForgeTokenHealth", () => {
       .getState()
       .entries.find(
         (e) =>
-          e.supersedeKey === SUPERSEDE_KEY && e.title === "GitHub token expired" && !e.archivedAt
+          e.supersedeKey === SUPERSEDE_KEY && e.title === "GitHub token rejected" && !e.archivedAt
       );
     expect(active).toBeDefined();
     expect(active?.seenAsToast).toBe(false);
@@ -272,13 +291,13 @@ describe("useForgeTokenHealth", () => {
     act(() => healthListener?.(payload("unhealthy")));
     await act(async () => {});
 
-    // Two distinct "token expired" warning rows were written — one per failure
+    // Two distinct "token rejected" warning rows were written — one per failure
     // cycle. (A recovery "token validated" row sits between them, also sharing
     // the supersedeKey, so filter by title to assert the re-arm specifically.)
-    const expired = useNotificationHistoryStore
+    const rejected = useNotificationHistoryStore
       .getState()
-      .entries.filter((e) => e.title === "GitHub token expired");
-    expect(expired).toHaveLength(2);
+      .entries.filter((e) => e.title === "GitHub token rejected");
+    expect(rejected).toHaveLength(2);
   });
 
   it("emits an inbox-only recovery row on the unhealthy → healthy transition", async () => {
@@ -318,6 +337,83 @@ describe("useForgeTokenHealth", () => {
 
     const entries = useNotificationHistoryStore.getState().entries;
     expect(entries.filter((e) => e.supersedeKey === SUPERSEDE_KEY)).toHaveLength(0);
+  });
+
+  it("does not call a cleared token working again, but acknowledges the next one that is", async () => {
+    renderHook(() => useForgeTokenHealth());
+    await act(async () => {});
+
+    act(() => healthListener?.(payload("unhealthy")));
+    await act(async () => {});
+    act(() => healthListener?.(payload("unknown")));
+    await act(async () => {});
+    act(() => healthListener?.({ providerId: PROVIDER_ID, isUnhealthy: false }));
+    await act(async () => {});
+    expect(activeTitles()).toEqual(["GitHub token rejected"]);
+
+    act(() => healthListener?.(payload("healthy")));
+    await act(async () => {});
+    expect(activeTitles()).toEqual(["GitHub token validated"]);
+  });
+
+  it("names the remote host whose token was rejected, and again when it recovers", async () => {
+    attachToHost("studio", "studio-01");
+    renderHook(() => useForgeTokenHealth());
+    await act(async () => {});
+
+    act(() => healthListener?.(payload("unhealthy")));
+    await act(async () => {});
+    expect(activeTitles()).toEqual(["GitHub token rejected on studio-01"]);
+
+    act(() => healthListener?.(payload("healthy")));
+    await act(async () => {});
+    expect(activeTitles()).toEqual(["GitHub token validated on studio-01"]);
+  });
+
+  it("falls back to the host's id until its name is known", async () => {
+    attachToHost("studio", null);
+    renderHook(() => useForgeTokenHealth());
+    await act(async () => {});
+
+    act(() => healthListener?.(payload("unhealthy")));
+    await act(async () => {});
+    expect(activeTitles()).toEqual(["GitHub token rejected on studio"]);
+  });
+
+  it("never claims an expiry, which a rejection alone doesn't show", async () => {
+    renderHook(() => useForgeTokenHealth());
+    await act(async () => {});
+
+    act(() => healthListener?.(payload("unhealthy")));
+    await act(async () => {});
+
+    const [row] = useNotificationHistoryStore.getState().entries;
+    expect(row?.title).toBe("GitHub token rejected");
+    expect(String(row?.message)).not.toMatch(/expire/i);
+  });
+
+  it("leaves one machine's row alone when another machine's token recovers", async () => {
+    const local = renderHook(() => useForgeTokenHealth());
+    await act(async () => {});
+    act(() => healthListener?.(payload("unhealthy")));
+    await act(async () => {});
+    local.unmount();
+
+    // A host's view is a renderer of its own, sharing only the persisted inbox.
+    useForgeProviderHealthStore.setState({ providers: {} });
+    attachToHost("studio", "studio-01");
+    renderHook(() => useForgeTokenHealth());
+    await act(async () => {});
+    act(() => healthListener?.(payload("unhealthy")));
+    await act(async () => {});
+    expect(activeTitles()).toEqual(["GitHub token rejected", "GitHub token rejected on studio-01"]);
+
+    act(() => healthListener?.(payload("healthy")));
+    await act(async () => {});
+    expect(activeTitles()).toEqual([
+      "GitHub token rejected",
+      "GitHub token validated on studio-01",
+    ]);
   });
 
   it("does not emit a recovery row when unmounted before the async notify runs", async () => {

@@ -96,7 +96,12 @@ beforeEach(() => {
     throw new Error(`unexpected channel ${channel}`);
   });
   window.electron = {
-    forge: { setCredential, clearCredential },
+    forge: {
+      setCredential,
+      clearCredential,
+      getTokenHealth: vi.fn(async () => null),
+      onTokenHealthChanged: vi.fn(() => () => {}),
+    },
     plugin: { invoke },
   } as unknown as typeof window.electron;
   vi.mocked(useGitHubConfigStore).mockReturnValue({

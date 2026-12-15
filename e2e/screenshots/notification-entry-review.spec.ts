@@ -189,8 +189,8 @@ function buildFixture(now: number): SeedHistoryEntry[] {
     {
       id: "warn-connectivity-bare",
       type: "warning" as const,
-      title: "GitHub token expired",
-      message: "GitHub token expired — reconnect to restore GitHub features.",
+      title: "GitHub token rejected",
+      message: "Reconnect to restore GitHub features.",
       // Older than `info-bare` above it: `seedHistory` preserves input order and
       // the chronological list does not re-sort, so a newer entry here would
       // render an impossible 5-day -> 3-day sequence in every other capture.

@@ -11,6 +11,7 @@ import {
   SettingsSection,
 } from "@daintreehq/plugin-ui";
 import { useGitHubConfigStore } from "../stores/githubConfigStore";
+import { useGitHubTokenRejected } from "../hooks/useGitHubTokenRejected";
 import { actionService } from "@/services/ActionService";
 import { BUILTIN_GITHUB_PROVIDER_ID } from "@shared/utils/forgeProviderIds";
 import type { GitHubTokenValidation } from "../../shared/types.js";
@@ -54,6 +55,7 @@ const SCOPE_DESCRIPTIONS: Record<(typeof GITHUB_REQUIRED_SCOPES)[number], string
 export function GitHubSettingsTab() {
   // The token is the host's own sign-in in a window attached to another host.
   const remoteHostName = useRemoteHostName();
+  const { tokenRejected, onTokenAccepted } = useGitHubTokenRejected();
   const {
     config: githubConfig,
     error: storeError,
@@ -127,6 +129,7 @@ export function GitHubSettingsTab() {
       if (validation.valid) {
         setGithubToken("");
         setValidationResult("success");
+        onTokenAccepted();
         updateConfig({
           hasToken: true,
           ...(validation.account ? { username: validation.account } : {}),
@@ -255,6 +258,7 @@ export function GitHubSettingsTab() {
       setGithubToken("");
       setErrorMessage(null);
       setValidationResult("success");
+      onTokenAccepted();
       updateConfig({ hasToken: true, username: result.account, scopes: result.scopes });
       void actionService.dispatch("worktree.refresh", undefined, {
         source: "user",
@@ -316,15 +320,21 @@ export function GitHubSettingsTab() {
               label="Status"
               control={
                 <span className="flex items-center gap-1 text-xs text-text-secondary">
-                  {githubConfig.hasToken && <Icon name="check" className="w-3 h-3" />}
+                  {githubConfig.hasToken &&
+                    (tokenRejected ? (
+                      <Icon
+                        name="alert-triangle"
+                        className="w-3 h-3 shrink-0 text-status-warning"
+                      />
+                    ) : (
+                      <Icon name="check" className="w-3 h-3" />
+                    ))}
                   {!githubConfig.hasToken
                     ? remoteHostName === null
                       ? "No token saved"
                       : forgeNotConnectedLabel("GitHub", remoteHostName)
-                    : `${
-                        githubConfig.username
-                          ? `Token saved for @${githubConfig.username}`
-                          : "Token saved"
+                    : `${tokenRejected ? "GitHub rejected the token" : "Token saved"}${
+                        githubConfig.username ? ` for @${githubConfig.username}` : ""
                       }${remoteHostName === null ? "" : ` on ${remoteHostName}`}`}
                 </span>
               }

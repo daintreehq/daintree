@@ -396,8 +396,8 @@ test.describe.serial("Panels: Forge stats pill lifecycle", () => {
             const start = performance.now();
             const tick = () => {
               if (document.querySelector(calloutSelector)) return resolve("pill callout");
-              if (document.body.innerText.includes("GitHub token expired")) {
-                return resolve("token-expired banner");
+              if (document.body.innerText.includes("GitHub token rejected")) {
+                return resolve("token-rejected banner");
               }
               if (performance.now() - start >= dwellMs) return resolve(null);
               requestAnimationFrame(tick);
@@ -407,7 +407,7 @@ test.describe.serial("Panels: Forge stats pill lifecycle", () => {
         { calloutSelector: SEL.github.tokenCallout, dwellMs: TOKEN_HEALTH_DWELL_MS }
       );
       expect(firstSeen, "token-health push must not surface UI").toBeNull();
-      await expect(window.getByText("GitHub token expired")).toHaveCount(0, { timeout: T_MEDIUM });
+      await expect(window.getByText("GitHub token rejected")).toHaveCount(0, { timeout: T_MEDIUM });
       await expect(window.locator(SEL.github.tokenCallout)).toHaveCount(0);
 
       await pushTokenHealthHealthy(ctx!.app);
