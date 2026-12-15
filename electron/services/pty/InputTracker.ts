@@ -17,8 +17,9 @@ export class InputTracker {
   private pasteStartTime = 0;
   private pendingInputChars = 0;
   // Characters that may still sit in the input row since the last Enter. Only
-  // a deletion whose reach is known takes any off: a word or a selection
-  // erased by other keys leaves an unknown remainder.
+  // a deletion whose reach is known takes any off: a word erased, or a Ctrl+C
+  // that may clear the row or only cancel a search over it, leaves an unknown
+  // remainder.
   private composerChars = 0;
   lastUserInputAt = 0;
   pendingInputUntil = 0;
@@ -119,11 +120,6 @@ export class InputTracker {
       if (char === "\x15" || char === "\x17") {
         this.pendingInputChars = 0;
         if (char === "\x15") this.composerChars = 0;
-        continue;
-      }
-      // Ctrl+C clears a CLI's input row.
-      if (char === "\x03") {
-        this.composerChars = 0;
         continue;
       }
       if (char >= " " || char === "\t") {

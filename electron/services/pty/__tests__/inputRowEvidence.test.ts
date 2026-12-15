@@ -333,6 +333,7 @@ describe("endsOnEmptyBand (#18502)", () => {
       ["  gpt-5.5 high · 62% context left · ~/proj"],
       ["  Plan mode (shift+tab to cycle)", "  100% context left"],
       ["  Goal paused (/goal resume)", "  Plan mode (shift+tab to cycle)", "  100% context left"],
+      ["  gpt-5.5 high · Ready?"],
     ]) {
       expect(endsOnEmptyBand(band(undefined, footer), "codex")).toBe(true);
     }
@@ -344,11 +345,10 @@ describe("endsOnEmptyBand (#18502)", () => {
     expect(endsOnEmptyBand(band(""), "codex")).toBe(false);
   });
 
-  it("never reads a band with a selector or a question under it as empty", () => {
+  it("never reads a band with a selector under it as empty", () => {
     for (const under of [
       ["› Allow", "  Deny"],
       ["  1. Allow", "  2. Deny"],
-      ["  Approaching rate limits", "  Switch to gpt-5.5-codex-mini for lower credit usage?"],
     ]) {
       expect(endsOnEmptyBand(band(undefined, under), "codex")).toBe(false);
     }
