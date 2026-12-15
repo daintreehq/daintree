@@ -332,16 +332,26 @@ describe("endsOnEmptyBand (#18502)", () => {
       ["  ? for shortcuts"],
       ["  gpt-5.5 high · 62% context left · ~/proj"],
       ["  Plan mode (shift+tab to cycle)", "  100% context left"],
+      ["  Goal paused (/goal resume)", "  Plan mode (shift+tab to cycle)", "  100% context left"],
     ]) {
       expect(endsOnEmptyBand(band(undefined, footer), "codex")).toBe(true);
     }
   });
 
-  it("never reads a draft, a bare glyph or a band with a selector under it as empty", () => {
+  it("never reads a draft or a bare glyph as empty", () => {
     expect(endsOnEmptyBand(band("fix the flaky test"), "codex")).toBe(false);
+    expect(endsOnEmptyBand(band("Ask Codex to do anything now"), "codex")).toBe(false);
     expect(endsOnEmptyBand(band(""), "codex")).toBe(false);
-    expect(endsOnEmptyBand(band(undefined, ["› 1. Allow", "  2. Deny"]), "codex")).toBe(false);
-    expect(endsOnEmptyBand(band(undefined, ["", "  1. Allow", "  2. Deny"]), "codex")).toBe(false);
+  });
+
+  it("never reads a band with a selector or a question under it as empty", () => {
+    for (const under of [
+      ["› Allow", "  Deny"],
+      ["  1. Allow", "  2. Deny"],
+      ["  Approaching rate limits", "  Switch to gpt-5.5-codex-mini for lower credit usage?"],
+    ]) {
+      expect(endsOnEmptyBand(band(undefined, under), "codex")).toBe(false);
+    }
   });
 
   it("never reads a band left above a newer dialog, or a footer too tall to be one", () => {
@@ -358,8 +368,11 @@ describe("endsOnEmptyBand (#18502)", () => {
   });
 
   it("never reads the placeholder as empty once enough was typed to have drawn it", () => {
+    const length = "Ask Codex to do anything".length;
     expect(endsOnEmptyBand(band(), "codex", 1)).toBe(true);
-    expect(endsOnEmptyBand(band(), "codex", "Ask Codex to do anything".length)).toBe(false);
+    expect(endsOnEmptyBand(band(), "codex", length - 1)).toBe(true);
+    expect(endsOnEmptyBand(band(), "codex", length)).toBe(false);
+    expect(endsOnEmptyBand(band(), "codex", length + 6)).toBe(false);
   });
 
   it("reads nothing for an agent whose input box is not a band", () => {

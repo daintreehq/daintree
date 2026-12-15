@@ -1,5 +1,8 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { ActivityMonitor } from "../ActivityMonitor.js";
+import { AgentStateService } from "../pty/AgentStateService.js";
+import type { TerminalInfo } from "../pty/types.js";
+import { ASSISTANT_SEND_GATE, evaluateWakeGate } from "../../../shared/utils/terminalWakeGate.js";
 import {
   WAITING_REASON_CHECKLIST_ROWS,
   WAITING_REASON_SCAN_LINE_COUNT,
@@ -753,6 +756,101 @@ describe("ActivityMonitor and Codex's unframed input row (#18502)", () => {
     show([...TRANSCRIPT, ...band()]);
     vi.advanceTimersByTime(5000);
     expect(reasonUpdates(onStateChange)).toEqual(["prompt"]);
+  });
+
+  /**
+   * A Codex pane whose readings reach the agent-state service, with every key
+   * stamped as the input controller stamps typing, and the send an assistant
+   * would make judged off that record.
+   */
+  function codexRecord(id: string) {
+    const pane = startClaude(id, ["waiting 0"], { agentId: "codex" });
+    const service = new AgentStateService();
+    const terminal = {
+      id,
+      cwd: "/repo",
+      shell: "/bin/zsh",
+      spawnedAt: 1000,
+      analysisEnabled: false,
+      lastInputTime: 0,
+      lastOutputTime: 0,
+      lastCheckTime: 0,
+      agentIncarnation: 0,
+      restartCount: 0,
+      launchAgentId: "codex",
+      detectedAgentId: "codex",
+      hasPty: true,
+      agentState: "working",
+      ptyProcess: {} as never,
+      semanticBuffer: [],
+    } as TerminalInfo;
+    pane.onStateChange.mockImplementation((_id, _spawnedAt, state, metadata) =>
+      service.handleActivityState(terminal, state, metadata)
+    );
+    return {
+      ...pane,
+      terminal,
+      type: (keys: string) => {
+        terminal.lastTypedInputAt = Date.now();
+        pane.monitor.onInput(keys);
+      },
+      send: () => evaluateWakeGate(terminal, ASSISTANT_SEND_GATE),
+    };
+  }
+
+  it("admits an ordinary send once the selector closes into the empty input row, and not before", () => {
+    const pane = codexRecord("codex-send");
+    pane.show([...TRANSCRIPT, ...SWITCH_MODEL]);
+    vi.advanceTimersByTime(8200);
+    expect(pane.terminal.waitingReason).toBe("approval");
+    expect(pane.send()).toEqual({ kind: "blocked", reason: "approval" });
+
+    pane.type("\x1b[B");
+    pane.type("\r");
+    pane.monitor.onData("selector closed");
+    pane.show([...TRANSCRIPT, ...band()]);
+    vi.advanceTimersByTime(5000);
+
+    expect(pane.terminal.agentState).toBe("waiting");
+    expect(pane.terminal.waitingReason).toBe("prompt");
+    expect(pane.send()).toEqual({ kind: "ready" });
+  });
+
+  it("keeps sends refused over a draft typed during the redraw until it is cleared", () => {
+    const pane = codexRecord("codex-send-draft");
+    pane.show([...TRANSCRIPT, ...SWITCH_MODEL]);
+    vi.advanceTimersByTime(8200);
+
+    pane.type("\r");
+    pane.monitor.onData("selector closed");
+    pane.type("fix the flaky test");
+    pane.monitor.onData("fix the flaky test");
+    pane.show([...TRANSCRIPT, ...band("› fix the flaky test")]);
+    vi.advanceTimersByTime(5000);
+    expect(pane.send()).toEqual({ kind: "blocked", reason: "approval" });
+
+    pane.type("\x15");
+    pane.monitor.onData("cleared");
+    pane.show([...TRANSCRIPT, ...band()]);
+    vi.advanceTimersByTime(5000);
+    expect(pane.send()).toEqual({ kind: "ready" });
+  });
+
+  it("keeps sends refused when a word erased off a draft leaves the placeholder's words", () => {
+    const pane = codexRecord("codex-send-word-erased");
+    pane.show([...TRANSCRIPT, ...SWITCH_MODEL]);
+    vi.advanceTimersByTime(8200);
+
+    pane.type("\r");
+    pane.monitor.onData("selector closed");
+    vi.advanceTimersByTime(1000);
+    pane.type("Ask Codex to do anything extra");
+    pane.type("\x17");
+    pane.monitor.onData("Ask Codex to do anything ");
+    pane.show([...TRANSCRIPT, ...band("› Ask Codex to do anything")]);
+    vi.advanceTimersByTime(5000);
+    expect(pane.terminal.waitingReason).toBe("approval");
+    expect(pane.send()).toEqual({ kind: "blocked", reason: "approval" });
   });
 
   it("re-reads its prompt after an option picked by its number", () => {

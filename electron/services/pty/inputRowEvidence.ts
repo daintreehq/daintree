@@ -194,7 +194,7 @@ export const SELECTOR_ROW = /^\s*(?:[❯›▶➜→●>]\s*\S|(?:\d+|[A-Za-z])[
  * Whether the last thing drawn is the empty input row of an agent whose input
  * box is a band with no rules around it (#18502), the composer Codex draws:
  * its prompt row holding the placeholder it always shows when empty, a blank
- * pad row under it, and only a short footer below that. A bare glyph proves
+ * pad row under it, and only a short footer below that, with no question in it. A bare glyph proves
  * nothing, since such a box never draws one empty, and neither does a row
  * with a selector drawn anywhere under it. Plain text can't tell the
  * placeholder from its own words typed in, so `typedChars`, the characters
@@ -228,5 +228,7 @@ export function endsOnEmptyBand(
   if (typedChars >= typed.length || !placeholders.some((pattern) => pattern.test(typed))) {
     return false;
   }
-  return !clean.slice(row + 1, end).some((under) => SELECTOR_ROW.test(under));
+  return !clean
+    .slice(row + 1, end)
+    .some((under) => SELECTOR_ROW.test(under) || under.endsWith("?"));
 }

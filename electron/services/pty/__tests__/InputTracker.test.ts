@@ -202,3 +202,34 @@ describe("InputTracker", () => {
     });
   });
 });
+
+describe("InputTracker.pendingTextLength (#18502)", () => {
+  it("counts what may still be in the input row since the last Enter", () => {
+    const tracker = new InputTracker();
+    tracker.process("2", 1);
+    expect(tracker.pendingTextLength()).toBe(1);
+    tracker.process("\r", 2);
+    expect(tracker.pendingTextLength()).toBe(0);
+
+    tracker.process("hello", 3);
+    tracker.process("\x7f\x7f", 4);
+    expect(tracker.pendingTextLength()).toBe(3);
+    tracker.process("\x1b[200~pasted\x1b[201~", 5);
+    expect(tracker.pendingTextLength()).toBe(9);
+  });
+
+  it("clears on a line kill or Ctrl+C, and keeps the count over a deletion of unknown reach", () => {
+    const tracker = new InputTracker();
+    tracker.process("Ask Codex to do anything extra", 1);
+    // A word erased by Ctrl+W or Option+Backspace: how much is gone isn't known.
+    tracker.process("\x17", 2);
+    tracker.process("\x1b\x7f", 3);
+    expect(tracker.pendingTextLength()).toBe(30);
+    tracker.process("\x15", 4);
+    expect(tracker.pendingTextLength()).toBe(0);
+
+    tracker.process("draft", 5);
+    tracker.process("\x03", 6);
+    expect(tracker.pendingTextLength()).toBe(0);
+  });
+});
