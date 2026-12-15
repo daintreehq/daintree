@@ -55,7 +55,7 @@ const SCOPE_DESCRIPTIONS: Record<(typeof GITHUB_REQUIRED_SCOPES)[number], string
 export function GitHubSettingsTab() {
   // The token is the host's own sign-in in a window attached to another host.
   const remoteHostName = useRemoteHostName();
-  const { tokenRejected, onTokenAccepted } = useGitHubTokenRejected();
+  const tokenRejected = useGitHubTokenRejected();
   const {
     config: githubConfig,
     error: storeError,
@@ -129,7 +129,6 @@ export function GitHubSettingsTab() {
       if (validation.valid) {
         setGithubToken("");
         setValidationResult("success");
-        onTokenAccepted();
         updateConfig({
           hasToken: true,
           ...(validation.account ? { username: validation.account } : {}),
@@ -258,7 +257,6 @@ export function GitHubSettingsTab() {
       setGithubToken("");
       setErrorMessage(null);
       setValidationResult("success");
-      onTokenAccepted();
       updateConfig({ hasToken: true, username: result.account, scopes: result.scopes });
       void actionService.dispatch("worktree.refresh", undefined, {
         source: "user",

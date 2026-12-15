@@ -17,6 +17,14 @@ import type { ForgeTokenHealthState } from "@shared/types/forge";
 export const forgeTokenSupersedeKey = (providerId: string): string =>
   isRemoteWindow() ? `forge-token:${providerId}:${currentHostId()}` : `forge-token:${providerId}`;
 
+/**
+ * One inbox row per verdict: main pushes it to every view at once, and each
+ * files its own. A state with no check time can't name one.
+ */
+function healthRowId(key: string, state: ForgeTokenHealthState | undefined): string | undefined {
+  return state && state.checkedAt > 0 ? `${key}:${state.status}:${state.checkedAt}` : undefined;
+}
+
 /** " on <host>" in a view of a remote host, worded as the forge pill's callout words it. */
 function onRemoteHost(): string {
   const hostName = getRemoteHostName();
@@ -77,6 +85,15 @@ export function useForgeTokenHealth(): void {
   // latch behavior (the removed `useForgeTokenExpiryNotification` shared it);
   // acceptable for an inbox-only row.
   const inboxedRef = useRef<Set<string>>(new Set());
+  // A row waiting on its provider's name outlives a project switch, which
+  // re-runs the effect below; by then the store already counts it as seen.
+  const unmountedRef = useRef(false);
+  useEffect(() => {
+    unmountedRef.current = false;
+    return () => {
+      unmountedRef.current = true;
+    };
+  }, []);
 
   useEffect(() => {
     let cancelled = false;
@@ -104,7 +121,7 @@ export function useForgeTokenHealth(): void {
           .setProviderMeta(id, { providerName: meta.name, pluginId: meta.pluginId });
       });
 
-      if (isUnhealthy && !wasUnhealthy && !inboxedRef.current.has(id)) {
+      if (isUnhealthy && !wasUnhealthy) {
         inboxedRef.current.add(id);
         // Inbox-only signal (priority "low" → no toast) for a rejected token.
         // The probe sees a 401, which an expired and a revoked token both get,
@@ -119,14 +136,16 @@ export function useForgeTokenHealth(): void {
         // un-snooze re-toast path. The supersede dedup runs on `supersedeKey`
         // alone.
         void resolveProviderMeta(id).then(({ name }) => {
-          if (cancelled) return;
+          if (unmountedRef.current) return;
           const display = name ?? id;
+          const supersedeKey = forgeTokenSupersedeKey(id);
           notify({
             type: "warning",
             priority: "low",
             title: `${display} token rejected${onRemoteHost()}`,
             message: `Reconnect to restore ${display} features.`,
-            supersedeKey: forgeTokenSupersedeKey(id),
+            supersedeKey,
+            historyId: healthRowId(supersedeKey, state),
             countable: false,
             context: { eventKind: "connectivity" },
           });
@@ -143,14 +162,16 @@ export function useForgeTokenHealth(): void {
         // row, leaving one resolved row per rejection/recovery cycle so
         // keyboard/screen-reader users get an explicit "working again" signal.
         void resolveProviderMeta(id).then(({ name }) => {
-          if (cancelled) return;
+          if (unmountedRef.current) return;
           const display = name ?? id;
+          const supersedeKey = forgeTokenSupersedeKey(id);
           notify({
             type: "success",
             priority: "low",
             title: `${display} token validated${onRemoteHost()}`,
             message: `Your ${display} token is working again.`,
-            supersedeKey: forgeTokenSupersedeKey(id),
+            supersedeKey,
+            historyId: healthRowId(supersedeKey, state),
             countable: false,
             context: { eventKind: "connectivity" },
           });

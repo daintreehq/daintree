@@ -366,7 +366,11 @@ describe("GitHubSettingsTab in a window attached to another host", () => {
 });
 
 describe("GitHubSettingsTab token status", () => {
-  const REJECTED: ForgeTokenHealthState = { status: "unhealthy", tokenVersion: 1, checkedAt: 1 };
+  const health = (status: ForgeTokenHealthState["status"]): ForgeTokenHealthState => ({
+    status,
+    tokenVersion: 1,
+    checkedAt: 1,
+  });
 
   beforeEach(() => {
     vi.clearAllMocks();
@@ -383,104 +387,114 @@ describe("GitHubSettingsTab token status", () => {
       </SettingsValidationProvider>
     );
 
-  const saveToken = (token: string) => {
-    fireEvent.change(screen.getByLabelText(/github personal access token/i), {
-      target: { value: token },
-    });
-    fireEvent.click(screen.getByRole("button", { name: "Save token" }));
-  };
+  const settle = () => act(async () => {});
 
-  it("says GitHub rejected the token when it opens on one", async () => {
-    getTokenHealthMock.mockResolvedValue(REJECTED);
+  const SAVED = "Token saved for @greg";
+  const REJECTED = "GitHub rejected the token for @greg";
+
+  function expectStatus(text: string) {
+    const status = screen.getByText(text);
+    const warned = status.querySelector(".text-status-warning") !== null;
+    expect(status.querySelectorAll("svg")).toHaveLength(1);
+    expect(warned).toBe(text.startsWith("GitHub rejected"));
+    expect(screen.queryByText(text.startsWith(SAVED) ? REJECTED : SAVED)).toBeNull();
+  }
+
+  it.each([
+    ["unhealthy", REJECTED],
+    ["healthy", SAVED],
+    ["unknown", SAVED],
+  ] as const)("opens on a token whose health is %s", async (status, text) => {
+    getTokenHealthMock.mockResolvedValue(health(status));
     renderTab();
+    await settle();
 
-    expect(await screen.findByText("GitHub rejected the token for @greg")).toBeTruthy();
-    expect(screen.queryByText(/token saved/i)).toBeNull();
+    expectStatus(text);
     expect(getTokenHealthMock).toHaveBeenCalledWith({ providerId: "daintree.github.github" });
   });
 
-  it("follows a rejection while open, and goes back once the token works", () => {
+  it("follows GitHub's token while open, and no other forge's", async () => {
     renderTab();
-    expect(screen.getByText("Token saved for @greg")).toBeTruthy();
+    await settle();
 
+    pushTokenHealth(true, "daintree.gitlab.gitlab");
+    expectStatus(SAVED);
     pushTokenHealth(true);
-    expect(screen.getByText("GitHub rejected the token for @greg")).toBeTruthy();
-
+    expectStatus(REJECTED);
+    pushTokenHealth(false, "daintree.gitlab.gitlab");
+    expectStatus(REJECTED);
     pushTokenHealth(false);
-    expect(screen.getByText("Token saved for @greg")).toBeTruthy();
+    expectStatus(SAVED);
   });
 
-  it("names the host whose token was rejected", () => {
-    window.__DAINTREE_HOST_ID__ = { id: "studio" };
-    setHostPlatformInfo({ hostName: "studio-01" });
+  it.each(["studio-01", "attic"])("names the host whose token was rejected (%s)", async (name) => {
+    window.__DAINTREE_HOST_ID__ = { id: "host-a" };
+    setHostPlatformInfo({ hostName: name });
     try {
       renderTab();
+      await settle();
       pushTokenHealth(true);
-      expect(screen.getByText("GitHub rejected the token for @greg on studio-01")).toBeTruthy();
+      expectStatus(`${REJECTED} on ${name}`);
     } finally {
       delete window.__DAINTREE_HOST_ID__;
       _resetHostPlatformForTests();
     }
   });
 
-  it("ignores another forge's rejected token", () => {
-    renderTab();
-    pushTokenHealth(true, "daintree.gitlab.gitlab");
-    expect(screen.getByText("Token saved for @greg")).toBeTruthy();
-  });
-
   it("keeps a pushed state over a slower first read", async () => {
     let answer!: (state: ForgeTokenHealthState) => void;
     getTokenHealthMock.mockReturnValue(new Promise((resolve) => (answer = resolve)));
     renderTab();
-    pushTokenHealth(false);
-    await act(async () => answer(REJECTED));
-    expect(screen.getByText("Token saved for @greg")).toBeTruthy();
+    pushTokenHealth(true);
+    await act(async () => answer(health("healthy")));
+    expectStatus(REJECTED);
   });
 
-  it("goes back as soon as a new token is saved, before the next probe answers", async () => {
-    getTokenHealthMock.mockResolvedValue(REJECTED);
+  it("goes back once the saved replacement is seen working, not before", async () => {
+    getTokenHealthMock.mockResolvedValue(health("unhealthy"));
     setCredentialMock.mockResolvedValue({ valid: true, scopes: [], account: "greg" });
     mockedDispatch.mockResolvedValue({ ok: true, result: undefined } as never);
     renderTab();
-    await screen.findByText("GitHub rejected the token for @greg");
+    await settle();
 
-    saveToken("ghp_working");
-    expect(await screen.findByText("Token saved for @greg")).toBeTruthy();
-  });
+    fireEvent.change(screen.getByLabelText(/github personal access token/i), {
+      target: { value: "ghp_working" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Save token" }));
+    await screen.findByText("Checked and saved");
+    expectStatus(REJECTED);
 
-  it("keeps the rejection when the replacement is refused too", async () => {
-    getTokenHealthMock.mockResolvedValue(REJECTED);
-    setCredentialMock.mockResolvedValue({ valid: false, scopes: [], error: "Invalid token" });
-    renderTab();
-    await screen.findByText("GitHub rejected the token for @greg");
-
-    saveToken("ghp_bad");
-    await waitFor(() => expectTokenFieldError(/invalid token/i));
-    expect(screen.getByText("GitHub rejected the token for @greg")).toBeTruthy();
+    pushTokenHealth(false);
+    expectStatus(SAVED);
   });
 
   it("reads again when a host's link comes back, since a push may have been lost", async () => {
-    renderTab();
-    expect(screen.getByText("Token saved for @greg")).toBeTruthy();
+    const { unmount } = renderTab();
+    await settle();
+    expectStatus(SAVED);
 
-    getTokenHealthMock.mockResolvedValue(REJECTED);
-    act(() => notifyHostResync());
-    expect(await screen.findByText("GitHub rejected the token for @greg")).toBeTruthy();
+    getTokenHealthMock.mockResolvedValue(health("unhealthy"));
+    await act(async () => notifyHostResync());
+    expectStatus(REJECTED);
+
+    getTokenHealthMock.mockResolvedValue(health("healthy"));
+    await act(async () => notifyHostResync());
+    expectStatus(SAVED);
+
+    unmount();
+    getTokenHealthMock.mockClear();
+    notifyHostResync();
+    expect(getTokenHealthMock).not.toHaveBeenCalled();
+    expect(healthListeners.size).toBe(0);
   });
 
-  it("says no token is saved once a rejected one is cleared", () => {
+  it("says no token is saved, whatever GitHub made of the last one", async () => {
     setupStore({ config: { hasToken: false } });
     renderTab();
+    await settle();
     pushTokenHealth(true);
     expect(screen.getByText("No token saved")).toBeTruthy();
-  });
-
-  it("stops listening when it closes", () => {
-    const { unmount } = renderTab();
-    expect(healthListeners.size).toBe(1);
-    unmount();
-    expect(healthListeners.size).toBe(0);
+    expect(screen.queryByText(/github rejected/i)).toBeNull();
   });
 });
 
