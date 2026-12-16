@@ -258,6 +258,26 @@ describe("watchGlobalAssistantUsageLimits (#18510)", () => {
     expect(h.armed).toEqual(["t-0", "t-2", "t-1"]);
   });
 
+  it("offers a session started since the last sync, arming it first", async () => {
+    const h = harness("ask");
+    h.runs.delete(1);
+    h.runs.delete(2);
+    h.runsChanged();
+    // Session 2 starts, and the coordinator stops before its run is announced.
+    h.runs.set(1, { sessionId: "s-1b", terminalId: "t-1b" });
+    h.limitStop("t-0");
+    await h.settle();
+    expect(h.armed).toContain("t-1b");
+    expect(offerOf(h.toasts.at(-1))).toEqual({ from: 0, to: 1 });
+  });
+
+  it("never offers a session whose arming failed", async () => {
+    const h = harness("ask", { failArming: "t-1" });
+    h.limitStop("t-0");
+    await h.settle();
+    expect(offerOf(h.toasts.at(-1))).toEqual({ from: 0, to: 2 });
+  });
+
   it("acts on nothing when the agent works again while its screen is read", async () => {
     const h = harness("ask");
     let release!: () => void;

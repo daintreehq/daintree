@@ -97,6 +97,8 @@ const stopKey = (stop: GlobalAssistantLimitStop) => `${stop.run}:${stop.seq}`;
 export function watchGlobalAssistantUsageLimits(deps: GlobalAssistantUsageLimitDeps): () => void {
   const watched = new Map<string, Watched>();
   const armed = new Set<string>();
+  /** Terminals whose arming threw: no stop of theirs could be heard. */
+  const armFailed = new Set<string>();
 
   const runFor = (terminalId: string) =>
     deps.runs().find((run) => run.terminalId === terminalId) ?? null;
@@ -112,7 +114,7 @@ export function watchGlobalAssistantUsageLimits(deps: GlobalAssistantUsageLimitD
   };
   /** A session no stop could be heard from is never handed the work. */
   const usable = (run: RunRef) => {
-    if (!armed.has(run.terminalId)) return false;
+    if (armFailed.has(run.terminalId)) return false;
     const seen = watched.get(run.terminalId);
     return seen === undefined || (seen.stopped === null && !seen.exited && !seen.erroredAfterLimit);
   };
@@ -149,14 +151,21 @@ export function watchGlobalAssistantUsageLimits(deps: GlobalAssistantUsageLimitD
     for (const terminalId of [...armed]) {
       if (!live.has(terminalId)) armed.delete(terminalId);
     }
+    for (const terminalId of [...armFailed]) {
+      if (!live.has(terminalId)) armFailed.delete(terminalId);
+    }
     for (const terminalId of live) {
       if (armed.has(terminalId)) continue;
       try {
         deps.armStopReports(terminalId);
         armed.add(terminalId);
+        armFailed.delete(terminalId);
       } catch (err) {
         // Asked again at the next sync; until then it never takes the work.
-        console.warn("[GlobalAssistant] A session's limit stops couldn't be watched:", err);
+        if (!armFailed.has(terminalId)) {
+          console.warn("[GlobalAssistant] A session's limit stops couldn't be watched:", err);
+        }
+        armFailed.add(terminalId);
       }
     }
   };
@@ -170,6 +179,8 @@ export function watchGlobalAssistantUsageLimits(deps: GlobalAssistantUsageLimitD
     const historyId = `global-assistant-usage-limit:${stopKey(stop)}`;
     // The report's locator can find an older banner above a newer error.
     if (!(await confirmStop(stop))) return;
+    // A session started since the last sync is armed before it can be chosen.
+    sync();
     let behavior: HelpAssistantCoordinatorUsageLimit;
     try {
       behavior = await deps.behavior();
@@ -252,5 +263,6 @@ export function watchGlobalAssistantUsageLimits(deps: GlobalAssistantUsageLimitD
     offProcess();
     watched.clear();
     armed.clear();
+    armFailed.clear();
   };
 }
