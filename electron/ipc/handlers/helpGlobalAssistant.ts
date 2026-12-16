@@ -553,7 +553,9 @@ export async function handleSetGlobalAssistantCoordinator(
   if (!isGlobalAssistantSlot(slot) || (from !== undefined && !isGlobalAssistantSlot(from))) {
     throw new AppError({ code: "VALIDATION", message: "Invalid global assistant session." });
   }
-  await handGlobalAssistantCoordination(slot, from);
+  await (from === undefined
+    ? handGlobalAssistantCoordination(slot)
+    : handGlobalAssistantCoordination(slot, from));
   return GLOBAL_ASSISTANT_SLOTS.map((at) => globalAssistantView(service(at)));
 }
 
