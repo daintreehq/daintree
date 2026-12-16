@@ -229,6 +229,7 @@ export function sanitizeMermaidSvg(purify: DOMPurify, svg: string): string | nul
     FORBID_TAGS,
     RETURN_DOM_FRAGMENT: true,
   });
+  if (!fragment) return null;
   const root = fragment.firstElementChild;
   if (!root || root.localName !== "svg" || fragment.childElementCount !== 1) return null;
   const rootId = root.getAttribute("id") ?? "";

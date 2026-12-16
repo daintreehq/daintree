@@ -261,7 +261,7 @@ describe("the Vue extractor against a dev build", () => {
     });
     expect(evidenceOf(observation)).toMatchObject({
       instanceLookup: "element",
-      version: "3.5.44",
+      version: (await loadRuntime("dev")).version,
       elementStamp: null,
     });
   });
@@ -578,7 +578,7 @@ describe("the Vue extractor on a page with no dev metadata", () => {
     });
     expect(evidenceOf(observation)).toMatchObject({
       instanceLookup: "none",
-      version: "3.5.44",
+      version: (await loadRuntime("prod")).version,
       appInstanceExposed: false,
     });
   });

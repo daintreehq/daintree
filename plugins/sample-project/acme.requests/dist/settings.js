@@ -1,7 +1,7 @@
-import { t as CHANNELS } from "./contracts-Bojho-XK.js";
-import { n as useConnection, t as call } from "./data-DYsOgj87.js";
 import { Button, Input, SettingsRow, Text } from "@daintreehq/plugin-ui";
 import { useEffect, useRef, useState } from "react";
+import { t as CHANNELS } from "./contracts-Bojho-XK.js";
+import { n as useConnection, t as call } from "./data-v2UPpAlk.js";
 import { jsx, jsxs } from "react/jsx-runtime";
 var WORKSPACE_SETTING = "providerWorkspace";
 /**

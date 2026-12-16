@@ -1,5 +1,5 @@
-import { n as EVENTS, t as CHANNELS } from "./contracts-Bojho-XK.js";
 import { useCallback, useEffect, useRef, useSyncExternalStore } from "react";
+import { n as EVENTS, t as CHANNELS } from "./contracts-Bojho-XK.js";
 function getPluginHostBridge() {
 	const bridge = globalThis.electron?.plugin;
 	if (!bridge) throw new Error("@daintreehq/plugin-sdk/react: window.electron.plugin is unavailable — these hooks run only inside a Daintree plugin renderer view.");
