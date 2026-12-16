@@ -1396,7 +1396,8 @@ export class ActivityMonitor {
     signalKind?: AgentActivitySignalKind
   ): void {
     const fresh = snapshot !== this.choiceClockFrame;
-    const wasTicking = this.choiceClockTick;
+    // Live, not just set: once the clock has stopped, the floor counts as usual.
+    const wasTicking = this.isChoiceClockTicking(now);
     const unchanged = this.readChoiceClockTick(snapshot, now);
     if (fresh && unchanged) {
       // Every byte so far moved only the clock, or nothing: none of it is work.
@@ -1416,6 +1417,8 @@ export class ActivityMonitor {
       }
       // Whatever the bucket holds came with the clock; work streaming on refills it.
       this.simpleOutputVolumeDetector?.reset();
+      this.heldVolumeFireAt = 0;
+    } else if (fresh && !this.choiceClockTick) {
       this.heldVolumeFireAt = 0;
     }
     this.applySimpleOutputTemperature(
