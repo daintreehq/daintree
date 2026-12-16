@@ -1,0 +1,275 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { AnalysisSession } from "../analysis/AnalysisSession.js";
+import { AgentStateService } from "../AgentStateService.js";
+import { events } from "../../events.js";
+import type { TerminalInfo } from "../types.js";
+import type { WorkerToHostMessage } from "../analysisWorkerProtocol.js";
+import { getSubmitEnterDelay } from "../terminalInput.js";
+
+const COLS = 120;
+const ROWS = 40;
+const RULE = "─".repeat(COLS);
+const HISTORY = ["● The parser now handles empty input, and its tests pass.", ""];
+const COMMAND = "preview the sample document";
+
+
+
+/** Claude Code's live area at its input row. */
+function promptArea(draft = ""): string[] {
+  return [RULE, `❯ ${draft}`, RULE, "  ? for shortcuts"];
+}
+
+/**
+ * An Ink renderer: the history is written once, and each live-area frame
+ * erases the one before it and redraws in place.
+ */
+function inkRenderer(history: string[]) {
+  let drawn = 0;
+  return (lines: string[]): string => {
+    const lead = drawn === 0 ? history.map((line) => `${line}\r\n`).join("") : "";
+    const erase = drawn === 0 ? "" : "\x1b[2K\x1b[1A".repeat(drawn - 1) + "\x1b[2K\x1b[G";
+    drawn = lines.length;
+    return `\x1b[?2026h${lead}${erase}${lines.join("\r\n")}\x1b[?2026l`;
+  };
+}
+
+/** A Claude pane already published as waiting at its empty input row. */
+function settledInfo(): TerminalInfo {
+  return {
+    id: "timed-approval",
+    cwd: "/repo",
+    shell: "/bin/zsh",
+    spawnedAt: 1,
+    analysisEnabled: true,
+    lastInputTime: 0,
+    lastOutputTime: 0,
+    lastCheckTime: 0,
+    agentIncarnation: 0,
+    restartCount: 0,
+    launchAgentId: "claude",
+    detectedAgentId: "claude",
+    agentState: "waiting",
+    waitingReason: "prompt",
+    lastStateChange: 0,
+    ptyProcess: {} as never,
+    semanticBuffer: [],
+  } as unknown as TerminalInfo;
+}
+
+const sessions: AnalysisSession[] = [];
+const unsubscribers: Array<() => void> = [];
+
+/** A worker-side Claude pane, idle at its input row, whose activity reaches a real AgentStateService. */
+async function claudePaneAtPrompt(pollingIntervalMs: number) {
+  const info = settledInfo();
+  const service = new AgentStateService();
+  const session = new AnalysisSession(
+    {
+      terminalId: info.id,
+      cols: COLS,
+      rows: ROWS,
+      scrollback: 1000,
+      restore: false,
+      spawnedAt: info.spawnedAt,
+      epoch: 1,
+    },
+    (message: WorkerToHostMessage) => {
+      if (message.type === "activity-state") {
+        service.handleActivityState(info, message.state, message.metadata);
+      }
+    }
+  );
+  sessions.push(session);
+  const render = inkRenderer(HISTORY);
+  const draw = (lines: string[]) =>
+    session.feedChunk(render(lines), { agentLive: true, agentState: info.agentState });
+  const published = () => ({ agentState: info.agentState, waitingReason: info.waitingReason });
+
+  draw(promptArea());
+  await vi.advanceTimersByTimeAsync(100);
+  session.startMonitor({
+    agentId: "claude",
+    initialState: "idle",
+    skipInitialStateEmit: true,
+    hasProcessValidator: false,
+    pollingIntervalMs,
+  });
+  await vi.advanceTimersByTimeAsync(5_000);
+  expect(published()).toEqual({ agentState: "waiting", waitingReason: "prompt" });
+  return { info, session, draw, published };
+}
+
+type Pane = Awaited<ReturnType<typeof claudePaneAtPrompt>>;
+
+/**
+ * As `terminal.sendCommand` delivers it on an idle lane: the submission noted at
+ * enqueue and again as it runs, one body write, then Enter after the submit delay.
+ */
+async function sendCommand(pane: Pane) {
+  pane.session.notifySubmission();
+  pane.session.notifySubmission();
+  pane.session.notifyInput(COMMAND);
+  expect(pane.published().agentState).toBe("working");
+  await vi.advanceTimersByTimeAsync(5);
+  pane.draw(promptArea(COMMAND));
+  await vi.advanceTimersByTimeAsync(getSubmitEnterDelay(pane.info) - 5);
+  pane.session.notifyInput("\r");
+}
+
+afterEach(() => {
+  while (sessions.length) sessions.pop()?.free();
+  while (unsubscribers.length) unsubscribers.pop()?.();
+  vi.useRealTimers();
+});
+
+function clock(seconds: number): string {
+  return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
+}
+
+/**
+ * Claude Code 2.1.348's permission request with its expiry countdown, drawn in
+ * place of the input row and redrawn once a second as the clock runs (#18515).
+ */
+function permissionArea(secondsLeft: number): string[] {
+  return [
+    RULE,
+    " Permission request",
+    " Preview a sample document",
+    ` Claude Code will automatically block this request in ${clock(secondsLeft)}`,
+    "",
+    " Do you want to proceed?",
+    " ❯ 1. Yes",
+    "   2. No",
+    "",
+    " tab to amend · ctrl+x r to report unwanted prompt · esc to cancel",
+  ];
+}
+
+/** Claude Code's working line: a spinner and an elapsed clock, redrawn once a second. */
+function workingArea(elapsed: number): string[] {
+  const spinner = ["✻", "✽", "✶", "✳", "✢", "·"][elapsed % 6];
+  return [
+    `${spinner} Previewing… (${elapsed}s · esc to interrupt)`,
+    "",
+    RULE,
+    "❯ ",
+    RULE,
+    "  ? for shortcuts",
+  ];
+}
+
+describe("Claude Code's timed permission request (#18515)", () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.setSystemTime(Date.UTC(2026, 11, 16, 3, 0));
+  });
+
+  /** Every published change from here on, as [state, waitingReason]. */
+  function recordChanges(): Array<[string, string | undefined]> {
+    const changes: Array<[string, string | undefined]> = [];
+    unsubscribers.push(
+      events.on("agent:state-changed", (payload) =>
+        changes.push([payload.state, payload.waitingReason])
+      )
+    );
+    return changes;
+  }
+
+  /** A working turn that opens the request; returns the seconds left on its clock. */
+  async function openRequest(pane: Pane): Promise<{ drawnAt: number; tick: () => Promise<void> }> {
+    await sendCommand(pane);
+    for (let s = 0; s < 4; s++) {
+      pane.draw(workingArea(s));
+      await vi.advanceTimersByTimeAsync(1_000);
+    }
+    expect(pane.published().agentState).toBe("working");
+    let secondsLeft = 65;
+    pane.draw(permissionArea(secondsLeft));
+    return {
+      drawnAt: Date.now(),
+      tick: async () => {
+        await vi.advanceTimersByTimeAsync(1_000);
+        pane.draw(permissionArea(--secondsLeft));
+      },
+    };
+  }
+
+  it.each([50, 500])(
+    "publishes an approval wait while the expiry countdown ticks, then the prompt it expires to (%i ms polling)",
+    async (pollingIntervalMs) => {
+      const pane = await claudePaneAtPrompt(pollingIntervalMs);
+      const changes = recordChanges();
+      const request = await openRequest(pane);
+      while (Date.now() - request.drawnAt < 10_000) await request.tick();
+      expect(pane.published()).toEqual({ agentState: "waiting", waitingReason: "approval" });
+
+      // The clock runs on to 0:00 without moving the reading.
+      for (let s = 10; s < 65; s++) {
+        await request.tick();
+        await vi.advanceTimersByTimeAsync(pollingIntervalMs);
+        expect(pane.published()).toEqual({ agentState: "waiting", waitingReason: "approval" });
+      }
+
+      // Claude Code blocks the request at expiry and draws its input row again.
+      await vi.advanceTimersByTimeAsync(1_000);
+      pane.draw(["  ⎿  Permission request timed out", "", ...promptArea()]);
+      await vi.advanceTimersByTimeAsync(3_000);
+      expect(pane.published()).toEqual({ agentState: "waiting", waitingReason: "prompt" });
+      expect(changes).toEqual([
+        ["working", undefined],
+        ["waiting", "approval"],
+        ["waiting", "prompt"],
+      ]);
+    }
+  );
+
+  it.each([50, 500])(
+    "reads the turn as working again once the request gives way to work (%i ms polling)",
+    async (pollingIntervalMs) => {
+      const pane = await claudePaneAtPrompt(pollingIntervalMs);
+      const request = await openRequest(pane);
+      while (Date.now() - request.drawnAt < 10_000) await request.tick();
+      expect(pane.published()).toEqual({ agentState: "waiting", waitingReason: "approval" });
+
+      // Answered elsewhere: the menu closes and the turn runs on in one burst.
+      pane.draw(workingArea(14));
+      for (let s = 15; s < 20; s++) {
+        await vi.advanceTimersByTimeAsync(1_000);
+        pane.draw(workingArea(s));
+      }
+      await vi.advanceTimersByTimeAsync(pollingIntervalMs);
+      expect(pane.published()).toEqual({ agentState: "working", waitingReason: undefined });
+    }
+  );
+
+  it.each([50, 500])(
+    "keeps a working line with an elapsed clock reading as working (%i ms polling)",
+    async (pollingIntervalMs) => {
+      const pane = await claudePaneAtPrompt(pollingIntervalMs);
+      const changes = recordChanges();
+      await sendCommand(pane);
+      for (let s = 0; s < 70; s++) {
+        pane.draw(workingArea(s));
+        await vi.advanceTimersByTimeAsync(1_000);
+        if (s >= 4) expect(pane.published().agentState).toBe("working");
+      }
+      expect(changes).toEqual([["working", undefined]]);
+    }
+  );
+
+  it.each([50, 500])(
+    "keeps working while the request's text scrolls past in output (%i ms polling)",
+    async (pollingIntervalMs) => {
+      const pane = await claudePaneAtPrompt(pollingIntervalMs);
+      const changes = recordChanges();
+      await sendCommand(pane);
+      for (let s = 0; s < 70; s++) {
+        // A transcript line quoting the request, above the working line.
+        pane.draw([...permissionArea(65 - s).slice(1), "", ...workingArea(s)]);
+        await vi.advanceTimersByTimeAsync(1_000);
+        if (s >= 4) expect(pane.published().agentState).toBe("working");
+      }
+      expect(changes).toEqual([["working", undefined]]);
+    }
+  );
+});

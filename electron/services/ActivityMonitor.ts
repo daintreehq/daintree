@@ -77,6 +77,8 @@ const SIMPLE_COMPLETION_MIN_QUIET_MS = 1500;
 // resize/focus-triggered redraw) to land before a frame is latched.
 const SIMPLE_SNAPSHOT_SETTLE_MS = 1000;
 const SIMPLE_SNAPSHOT_MIN_INTERVAL_MS = 250;
+// A running clock (1:05, 0:00:31) as a selector draws it beside its choices.
+const CHOICE_CLOCK_RE = /\b\d{1,2}(?::\d{2}){1,2}\b/g;
 // Above the hysteresis threshold, so moving an agent misread as waiting back to busy is never dropped.
 const WORKING_DIALOG_CONFIDENCE = 0.95;
 // Idle-agent polling backoff (#10906). Once a simple-output agent has settled
@@ -312,6 +314,17 @@ export class ActivityMonitor {
   // Stays 0 — and thus inert — for any monitor whose volume detector never
   // fires, so non-agent and unconfigured paths are unaffected.
   private lastSimpleOutputVolumeAt = 0;
+  // A selector that ends the screen while only a clock on it runs, such as
+  // Claude Code's permission request counting down to its expiry (#18515):
+  // the polled frame it was read from, that frame with its clocks masked, and
+  // whether it differed from the frame before only by a clock. A volume-floor
+  // fire during such a tick waits, in `volumeFireDeferred`, for the next frame
+  // read to say whether the bytes were the clock or new work.
+  private choiceClockFrame: VisibleContentSnapshot | undefined;
+  private choiceClockKey: string | undefined;
+  private choiceClockRaw: string | undefined;
+  private choiceClockTick = false;
+  private volumeFireDeferred = false;
   private readonly highOutputDetector: HighOutputDetector;
   private readonly workingSignalDebouncer: WorkingSignalDebouncer;
   // Dedicated debouncer for the idle-state cosmetic-redraw recovery path
@@ -836,9 +849,10 @@ export class ActivityMonitor {
           !this.inputTracker.isRecentUserInput(now) &&
           this.bootDetector.hasExitedBootState
         ) {
-          this.lastSimpleOutputVolumeAt = now;
-          if (this.state === "idle") {
-            this.becomeBusy({ trigger: "output" }, now);
+          if (this.choiceClockTick) {
+            this.volumeFireDeferred = true;
+          } else {
+            this.noteSimpleOutputVolume(now);
           }
         }
       }
@@ -1347,10 +1361,61 @@ export class ActivityMonitor {
     now: number,
     signalKind?: AgentActivitySignalKind
   ): void {
+    // Only a frame read after the bytes that fired it can tell them apart.
+    const fresh = snapshot !== this.choiceClockFrame;
+    const unchanged = this.readChoiceClockTick(snapshot);
+    if (fresh && unchanged) {
+      // The clock's own bytes: neither a fire they made nor what they left in the bucket is work.
+      this.simpleOutputVolumeDetector?.reset();
+      this.volumeFireDeferred = false;
+    } else if (fresh && this.volumeFireDeferred) {
+      // Dated when the frame shows it, so no clock this fire moves runs backward.
+      this.volumeFireDeferred = false;
+      this.noteSimpleOutputVolume(now);
+    }
     this.applySimpleOutputTemperature(
-      this.simpleOutputTemperature.observeSnapshot(now, snapshot, { signalKind }),
+      this.simpleOutputTemperature.observeSnapshot(now, snapshot, { signalKind, unchanged }),
       now
     );
+  }
+
+  /**
+   * Whether a polled frame changed from the one before it only in a clock on
+   * a selector that ends the screen (#18515). A permission request counting
+   * down to its expiry redraws once a second while it waits on a choice, so
+   * the quiet that settles any other dialog never comes. Everything else
+   * drawn must be the same, so a spinner or a line of output beside the menu
+   * still reads as work, and a working line's elapsed time ends on no menu.
+   */
+  private readChoiceClockTick(snapshot: VisibleContentSnapshot): boolean {
+    if (snapshot === this.choiceClockFrame || !this.getVisibleLines) return this.choiceClockTick;
+    this.choiceClockFrame = snapshot;
+    const lines = this.getVisibleLines(WHOLE_VIEWPORT_ROWS).map((line) => stripAnsi(line));
+    const raw = lines.join("\n");
+    const key = raw.replace(CHOICE_CLOCK_RE, "#");
+    const previous = this.choiceClockKey;
+    this.choiceClockKey = key;
+    this.choiceClockTick =
+      key === previous &&
+      raw !== this.choiceClockRaw &&
+      endsOnDrawnSelector(lines, this.agentId);
+    this.choiceClockRaw = raw;
+    return this.choiceClockTick;
+  }
+
+  private forgetChoiceClock(): void {
+    this.choiceClockFrame = undefined;
+    this.choiceClockKey = undefined;
+    this.choiceClockRaw = undefined;
+    this.choiceClockTick = false;
+    this.volumeFireDeferred = false;
+  }
+
+  private noteSimpleOutputVolume(now: number): void {
+    this.lastSimpleOutputVolumeAt = now;
+    if (this.state === "idle") {
+      this.becomeBusy({ trigger: "output" }, now);
+    }
   }
 
   private applySimpleOutputTemperature(result: AgentActivityObservationResult, now: number): void {
@@ -1443,6 +1508,7 @@ export class ActivityMonitor {
     this.structuralRecoveryDebouncer.reset();
     this.visibleWorkingDebouncer.reset();
     this.simpleOutputTemperature.reset();
+    this.forgetChoiceClock();
     this.simpleSnapshotCache = undefined;
     this.simpleSnapshotCacheKey = 0;
     this.simpleSnapshotCapturedAt = 0;
@@ -1494,6 +1560,7 @@ export class ActivityMonitor {
     // signal that the agent identity changed — discard accumulated state.
     this.synchronizedFrameAnalyzer.reset();
     this.simpleOutputTemperature.reset();
+    this.forgetChoiceClock();
     this.invalidateSimpleSnapshotCache();
     // Another agent's run: its input row hasn't been seen, whatever the last one showed (#18018).
     this.idlePromptDrawn = false;
@@ -1583,6 +1650,7 @@ export class ActivityMonitor {
     // from the pre-promotion lull would otherwise hint "idle" at the first
     // poll after the 1.5s working hold and bounce the FSM straight back.
     this.simpleOutputTemperature.reset();
+    this.forgetChoiceClock();
     this.invalidateSimpleSnapshotCache();
     if (this.state !== "busy") {
       this.state = "busy";
@@ -1637,6 +1705,7 @@ export class ActivityMonitor {
     // fresh baseline. Unlike resize, focus does not invalidate cell ring-buffer
     // history or the high-output window — those stay intact.
     this.simpleOutputTemperature.reset();
+    this.forgetChoiceClock();
     this.invalidateSimpleSnapshotCache();
   }
 
