@@ -377,22 +377,70 @@ describe("Claude Code's timed permission request (#18515)", () => {
   );
 
   it.each([50, 500])(
-    "reads work that comes in the same burst as a tick as work (%i ms polling)",
+    "reads output that starts in the same burst as a tick as work (%i ms polling)",
     async (pollingIntervalMs) => {
       const pane = await claudePaneAtPrompt(pollingIntervalMs);
       const request = await openRequest(pane);
       while (Date.now() - request.drawnAt < 10_000) await request.tick();
       expect(pane.published()).toEqual({ agentState: "waiting", waitingReason: "approval" });
 
-      // One chunk moves the clock and prints output above the request, and a
-      // second follows at once: together they fill the byte floor while the
-      // last frame read was a tick.
+      // One chunk moves the clock and prints output above the request, a
+      // second follows at once, and the output streams on under the open
+      // request. Nothing but the byte floor reads it: the request stays drawn.
       await vi.advanceTimersByTimeAsync(1_000);
       const output = (from: number) =>
         Array.from({ length: 6 }, (_, i) => `  ⎿  Read src/parser/part${from + i}.ts`);
       pane.draw(permissionArea(54), output(0));
-      pane.draw(permissionArea(54), output(6));
-      await vi.advanceTimersByTimeAsync(1_000);
+      for (let chunk = 1; chunk <= 6; chunk++) {
+        await vi.advanceTimersByTimeAsync(chunk === 1 ? 0 : 200);
+        pane.draw(permissionArea(54), output(chunk * 6));
+      }
+      await vi.advanceTimersByTimeAsync(pollingIntervalMs);
+      expect(pane.published()).toEqual({ agentState: "working", waitingReason: undefined });
+    }
+  );
+
+  it.each([50, 500])(
+    "settles while the request is restyled between ticks (%i ms polling)",
+    async (pollingIntervalMs) => {
+      const pane = await claudePaneAtPrompt(pollingIntervalMs);
+      let secondsLeft = 65;
+      const restyled = () =>
+        permissionArea(secondsLeft).map((row) =>
+          row.includes("❯ 1. Yes") ? `\x1b[36m${row}\x1b[39m` : row
+        );
+      await sendCommand(pane);
+      for (let s = 0; s < 4; s++) {
+        pane.draw(workingArea(s));
+        await vi.advanceTimersByTimeAsync(1_000);
+      }
+      pane.draw(permissionArea(secondsLeft));
+      const drawnAt = Date.now();
+      while (Date.now() - drawnAt < 10_000) {
+        await vi.advanceTimersByTimeAsync(500);
+        pane.draw(restyled());
+        await vi.advanceTimersByTimeAsync(500);
+        pane.draw(permissionArea(--secondsLeft));
+      }
+      expect(pane.published()).toEqual({ agentState: "waiting", waitingReason: "approval" });
+    }
+  );
+
+  it.each([50, 500])(
+    "reads a byte stream as work again once the clock has stopped (%i ms polling)",
+    async (pollingIntervalMs) => {
+      const pane = await claudePaneAtPrompt(pollingIntervalMs);
+      const request = await openRequest(pane);
+      while (Date.now() - request.drawnAt < 10_000) await request.tick();
+      expect(pane.published()).toEqual({ agentState: "waiting", waitingReason: "approval" });
+
+      // The clock stops; three seconds on, the same frame is written over and
+      // over, which only the byte floor reads.
+      await vi.advanceTimersByTimeAsync(3_000);
+      for (let i = 0; i < 20; i++) {
+        pane.draw(permissionArea(55));
+        await vi.advanceTimersByTimeAsync(100);
+      }
       expect(pane.published()).toEqual({ agentState: "working", waitingReason: undefined });
     }
   );

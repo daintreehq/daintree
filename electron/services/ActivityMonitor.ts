@@ -337,9 +337,9 @@ export class ActivityMonitor {
   // A selector that ends the screen while only a clock on it runs, such as
   // Claude Code's permission request counting down to its expiry (#18515):
   // the polled frame it was read from, its rows, and whether the last change
-  // to them was only a clock, and when. A volume-floor fire during such a
-  // tick waits, in `volumeFireDeferredChunk`, for a frame read after its
-  // bytes parse to say whether they were the clock or new work.
+  // to them was only a clock, and when. While the clock is moving, a
+  // volume-floor fire is the clock's own redraws: work that comes with it
+  // changes the screen, which ends the tick at the next read.
   private choiceClockFrame: VisibleContentSnapshot | undefined;
   private choiceClockRows: string[] | undefined;
   private choiceClockTick = false;
@@ -349,12 +349,6 @@ export class ActivityMonitor {
   // first while nothing came after the second.
   private choiceClockSince = 0;
   private choiceClockDataAt = 0;
-  // The chunk count that fired the floor during a tick, 0 when none waits.
-  private volumeFireDeferredChunk = 0;
-  // Chunks handed to `onData`, and chunks the mirror has reported parsed:
-  // both backends report every chunk, in order, once it has parsed.
-  private receivedChunks = 0;
-  private parsedChunks = 0;
   private readonly highOutputDetector: HighOutputDetector;
   private readonly workingSignalDebouncer: WorkingSignalDebouncer;
   // Dedicated debouncer for the idle-state cosmetic-redraw recovery path
@@ -807,7 +801,6 @@ export class ActivityMonitor {
 
   onData(data?: string): void {
     if (this.isDisposed) return;
-    this.receivedChunks += 1;
     const now = Date.now();
 
     if (this.simpleOutputState) {
@@ -878,14 +871,12 @@ export class ActivityMonitor {
           !this.isResizeSuppressed(now) &&
           !this.isFocusSuppressed(now) &&
           !this.inputTracker.isRecentUserInput(now) &&
-          this.bootDetector.hasExitedBootState
+          this.bootDetector.hasExitedBootState &&
+          !this.isChoiceClockTicking(now)
         ) {
-          // Unaged: a held fire is always settled by the next parsed frame,
-          // so a mirror running behind never lets the clock's bytes through.
-          if (this.choiceClockTick) {
-            this.volumeFireDeferredChunk = this.receivedChunks;
-          } else {
-            this.noteSimpleOutputVolume(now);
+          this.lastSimpleOutputVolumeAt = now;
+          if (this.state === "idle") {
+            this.becomeBusy({ trigger: "output" }, now);
           }
         }
       }
@@ -1402,38 +1393,13 @@ export class ActivityMonitor {
     signalKind?: AgentActivitySignalKind
   ): void {
     const fresh = snapshot !== this.choiceClockFrame;
-    const moved = this.readChoiceClockTick(snapshot, now);
-    // Set until a frame changes by more than the clock.
-    const ticking = this.choiceClockTick;
-    // Only a frame read once the mirror has parsed the bytes that fired the
-    // floor can tell the clock from work that came with them.
-    if (
-      fresh &&
-      this.volumeFireDeferredChunk > 0 &&
-      this.hasParsedThrough(this.volumeFireDeferredChunk)
-    ) {
-      this.volumeFireDeferredChunk = 0;
-      // Dated when the frame shows it, so no clock this fire moves runs backward.
-      if (!ticking) this.noteSimpleOutputVolume(now);
-    }
-    if (fresh && ticking && this.hasParsedThrough(this.receivedChunks)) {
-      // Every byte so far is on screen and moved only the clock: what the
-      // clock left in the bucket is not work.
-      this.simpleOutputVolumeDetector?.reset();
-      this.choiceClockDataAt = this.lastDataTimestamp;
-    }
+    const unchanged = this.readChoiceClockTick(snapshot, now);
+    // The last byte so far is one this tick's read accounted for.
+    if (fresh && unchanged) this.choiceClockDataAt = this.lastDataTimestamp;
     this.applySimpleOutputTemperature(
-      this.simpleOutputTemperature.observeSnapshot(now, snapshot, {
-        signalKind,
-        unchanged: moved,
-      }),
+      this.simpleOutputTemperature.observeSnapshot(now, snapshot, { signalKind, unchanged }),
       now
     );
-  }
-
-  /** A mirror that never reports its parses is read as having parsed everything. */
-  private hasParsedThrough(chunk: number): boolean {
-    return this.parsedChunks === 0 || this.parsedChunks >= chunk;
   }
 
   /**
@@ -1476,14 +1442,6 @@ export class ActivityMonitor {
     this.choiceClockTickAt = 0;
     this.choiceClockSince = 0;
     this.choiceClockDataAt = 0;
-    this.volumeFireDeferredChunk = 0;
-  }
-
-  private noteSimpleOutputVolume(now: number): void {
-    this.lastSimpleOutputVolumeAt = now;
-    if (this.state === "idle") {
-      this.becomeBusy({ trigger: "output" }, now);
-    }
   }
 
   private applySimpleOutputTemperature(result: AgentActivityObservationResult, now: number): void {
@@ -1638,9 +1596,6 @@ export class ActivityMonitor {
   /** The mirror finished parsing a chunk: the screen may show it only now. */
   noteParsed(now: number = Date.now()): void {
     this.lastParsedAt = now;
-    // A chunk queued before this monitor started can report here; never
-    // count past what was received, so that lead drains with the queue.
-    this.parsedChunks = Math.min(this.parsedChunks + 1, this.receivedChunks);
   }
 
   notifySubmission(): void {
