@@ -344,6 +344,10 @@ export function routeHostEvent(event: PtyHostEvent, deps: PtyEventRouterDeps): b
       broker.resolve(event.requestId, event.reset === true);
       return true;
 
+    case "check-limit-stop-result":
+      broker.resolve(event.requestId, event.shown === true);
+      return true;
+
     case "continue-codex-limit-result":
       broker.resolve(event.requestId, event.result);
       return true;

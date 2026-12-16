@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest";
 import {
-  HAND_COORDINATION_TOAST_CHANNEL,
   watchGlobalAssistantUsageLimits,
   type GlobalAssistantLimitStop,
   type GlobalAssistantUsageLimitDeps,
@@ -26,10 +25,15 @@ function harness(behavior: HelpAssistantCoordinatorUsageLimit = "hand-over") {
     gate: null as Promise<void> | null,
     /** The registry refuses the move, as it does while a session starts or stops. */
     refuse: false,
+    /** Terminals whose screen no longer shows the stop they reported. */
+    hidden: new Set<string>(),
+    /** Holds every screen check until released. */
+    screenGate: null as Promise<void> | null,
   };
   const toasts: MainProcessToastPayload[] = [];
   const handOvers: Array<{ slot: GlobalAssistantSlot; sessionId: string }> = [];
   const armed: string[] = [];
+  const checked: GlobalAssistantLimitStop[] = [];
   const listeners = {
     runs: null as (() => void) | null,
     stopped: null as ((stop: GlobalAssistantLimitStop) => void) | null,
@@ -48,6 +52,11 @@ function harness(behavior: HelpAssistantCoordinatorUsageLimit = "hand-over") {
   const deps: GlobalAssistantUsageLimitDeps = {
     runs: () => [...runs].map(([slot, run]) => ({ slot, ...run })),
     armStopReports: (terminalId) => armed.push(terminalId),
+    stopShown: async (shown) => {
+      checked.push(shown);
+      await state.screenGate;
+      return !state.hidden.has(shown.terminalId);
+    },
     coordinatorSlot: () => state.coordinator,
     successorSlot,
     behavior: async () => state.behavior,
@@ -87,6 +96,7 @@ function harness(behavior: HelpAssistantCoordinatorUsageLimit = "hand-over") {
     toasts,
     handOvers,
     armed,
+    checked,
     stop,
     limitStop: (terminalId: string, seq = 1, run = "r1") =>
       listeners.stopped?.({ terminalId, run, seq }),
@@ -103,7 +113,7 @@ function harness(behavior: HelpAssistantCoordinatorUsageLimit = "hand-over") {
 }
 
 const offerOf = (toast: MainProcessToastPayload | undefined): unknown =>
-  JSON.parse(toast?.action?.data ?? "null");
+  toast?.coordinatorHandover ?? null;
 
 describe("watchGlobalAssistantUsageLimits (#18510)", () => {
   it("arms every running session's terminal once, a new run's too, and a respawned process again", () => {
@@ -141,11 +151,36 @@ describe("watchGlobalAssistantUsageLimits (#18510)", () => {
     expect(offer).toMatchObject({
       type: "warning",
       title: "Session 1 stopped at a usage limit",
-      action: { label: "Hand to Session 2", ipcChannel: HAND_COORDINATION_TOAST_CHANNEL },
     });
+    expect(offer.action).toBeUndefined();
     // A toast the person sees, never an inbox-only row.
     expect(offer.priority).toBeUndefined();
     expect(offerOf(offer)).toEqual({ from: 0, to: 1 });
+  });
+
+  it("acts on nothing once the screen no longer shows the stop reported", async () => {
+    for (const behavior of ["hand-over", "ask"] as const) {
+      const h = harness(behavior);
+      h.state.hidden.add("t-0");
+      h.limitStop("t-0", 4, "r9");
+      await h.settle();
+      expect(h.checked).toEqual([{ terminalId: "t-0", run: "r9", seq: 4 }]);
+      expect(h.handOvers).toEqual([]);
+      expect(h.toasts).toEqual([]);
+      expect(h.state.coordinator).toBe(0);
+    }
+  });
+
+  it("acts on nothing when the agent works again while its screen is read", async () => {
+    const h = harness("ask");
+    let release!: () => void;
+    h.state.screenGate = new Promise((resolve) => (release = resolve));
+    h.limitStop("t-0");
+    await h.settle();
+    h.agent("t-0", "working");
+    release();
+    await h.settle();
+    expect(h.toasts).toEqual([]);
   });
 
   it("offers the hand-over instead when the registry refuses the move now", async () => {

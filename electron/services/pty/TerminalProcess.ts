@@ -3111,6 +3111,40 @@ export class TerminalProcess {
   }
 
   /**
+   * Whether the pane still shows the limit stop it reported (#18510): the same
+   * process and sighting, the agent settled, and on a screen read now the stop
+   * the last thing above its composer. The report's locator can find an older
+   * banner above a newer error; this is the check continuing makes before it
+   * types. A draft or an unfamiliar footer still shows the stop. Types nothing.
+   */
+  async limitStopShown(stop: CodexLimitStopRef): Promise<boolean> {
+    const held = () => {
+      const t = this.terminalInfo;
+      if (stop.run !== this.codexLimitRun) return null;
+      if (!this.lifecycle.isAlive || t.isExited || !this.isAgentLive) return null;
+      if (t.agentState === "working") return null;
+      const current = this.heldLimitStop();
+      return current !== null &&
+        current.seq === stop.seq &&
+        current.incarnation === (t.agentIncarnation ?? 0) &&
+        current.shown
+        ? current
+        : null;
+    };
+    if (held() === null) return false;
+    const streamOffset = this.emittedBytes;
+    const snapshot = await this.getSerializedStateAsync().catch(() => null);
+    const after = held();
+    if (after === null || snapshot?.continuation?.streamOffset !== streamOffset) return false;
+    if (this.emittedBytes !== streamOffset) return false;
+    const cols = readPtyDimension(() => this.terminalInfo.ptyProcess.cols, null) ?? undefined;
+    const verdict = after.judge(snapshot.data, cols);
+    return (
+      !("skip" in verdict) || verdict.skip === "draft" || verdict.skip === "unrecognized-footer"
+    );
+  }
+
+  /**
    * Type the line that continues this pane's Codex run after its usage limit
    * reset (#17909), only if the pane is still where the limit left it: the
    * same process and sighting, no input written and no choice dialog seen

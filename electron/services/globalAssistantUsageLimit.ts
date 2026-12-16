@@ -6,9 +6,6 @@ import type { AgentState, WaitingReason } from "../../shared/types/agent.js";
 import type { HelpAssistantCoordinatorUsageLimit } from "../../shared/types/ipc/api.js";
 import type { MainProcessToastPayload } from "../../shared/types/ipc/maps.js";
 
-/** The channel the person's own panel handover goes through, which the toast's button calls. */
-export const HAND_COORDINATION_TOAST_CHANNEL = "help:global-assistant-set-coordinator";
-
 /** What the offer's button carries: the session it hands from, and the one it hands to. */
 export interface HandCoordinationOffer {
   from: GlobalAssistantSlot;
@@ -30,6 +27,11 @@ export interface GlobalAssistantUsageLimitDeps {
   runs(): Run[];
   /** Ask the pty host to report this terminal's settled usage-limit stops. */
   armStopReports(terminalId: string): void;
+  /**
+   * Whether the pane still shows `stop`, read off its screen now: the report's
+   * locator can find an older banner above a newer error.
+   */
+  stopShown(stop: GlobalAssistantLimitStop): Promise<boolean>;
   coordinatorSlot(): GlobalAssistantSlot;
   successorSlot(
     slot: GlobalAssistantSlot,
@@ -122,6 +124,12 @@ export function watchGlobalAssistantUsageLimits(deps: GlobalAssistantUsageLimitD
     if (deps.coordinatorSlot() !== slot) return;
     const holds = () =>
       watched.get(terminalId)?.stopped === stop && runFor(terminalId)?.sessionId === sessionId;
+    try {
+      if (!(await deps.stopShown(stop))) return;
+    } catch {
+      return;
+    }
+    if (!holds() || deps.coordinatorSlot() !== slot) return;
     const replaceKey = `global-assistant-usage-limit:${slot}`;
     const historyId = `global-assistant-usage-limit:${stopKey(stop)}`;
     try {
@@ -151,11 +159,7 @@ export function watchGlobalAssistantUsageLimits(deps: GlobalAssistantUsageLimitD
       type: "warning",
       title: `${sessionName(slot)} stopped at a usage limit`,
       message: `It still coordinates the workers, so they wait on it. Hand coordination to ${sessionName(to)} to keep them going.`,
-      action: {
-        label: `Hand to ${sessionName(to)}`,
-        ipcChannel: HAND_COORDINATION_TOAST_CHANNEL,
-        data: JSON.stringify(offer),
-      },
+      coordinatorHandover: offer,
       replaceKey,
       historyId,
     });

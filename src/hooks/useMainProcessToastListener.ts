@@ -11,8 +11,8 @@ import { useToolbarPreferencesStore } from "@/store/toolbarPreferencesStore";
 import type { NotificationAction } from "@/store/notificationStore";
 import type { ActionId } from "@shared/types/actions";
 import {
+  globalAssistantSessionNumber,
   isGlobalAssistantSlot,
-  type GlobalAssistantSlot,
 } from "@shared/config/globalAssistantSessions";
 
 const TRUSTED_EXTERNAL_HOST = "daintree.org";
@@ -164,42 +164,31 @@ function canOpenNotificationCenter(): boolean {
   );
 }
 
-interface HandCoordinationOffer {
-  from: GlobalAssistantSlot;
-  to: GlobalAssistantSlot;
-}
-
-function parseHandCoordinationOffer(data: string | undefined): HandCoordinationOffer | null {
-  if (!data) return null;
-  try {
-    const parsed: unknown = JSON.parse(data);
-    if (!parsed || typeof parsed !== "object") return null;
-    const { from, to } = parsed as Record<string, unknown>;
-    if (!isGlobalAssistantSlot(from) || !isGlobalAssistantSlot(to) || from === to) return null;
-    return { from, to };
-  } catch {
-    return null;
-  }
-}
-
 /**
- * The person's own handover, offered when the coordinating session stopped at
- * a usage limit (#18510), from the session the offer names only: main refuses
- * once another one coordinates, and the person hears why.
+ * The coordinating session stopped at a usage limit (#18510): the offer's
+ * button, an action so the inbox row keeps it once the toast is gone. Null for
+ * an offer that names no two sessions.
  */
-async function handCoordinationAsOffered(offer: HandCoordinationOffer): Promise<void> {
-  try {
-    await window.electron.help.setGlobalAssistantCoordinator(offer.to, offer.from);
-  } catch (err) {
-    notify({
-      type: "info",
-      title: "Coordination not handed over",
-      message:
-        (isClientAppError(err) ? err.userMessage : undefined) ??
-        "Daintree couldn't hand coordination over. Try again from the assistant panel.",
-      context: { eventKind: "uiFeedback" },
-    });
-  }
+function toHandCoordinationAction(
+  offer: NonNullable<MainProcessToastPayload["coordinatorHandover"]>
+): NotificationAction | null {
+  const { from, to } = offer;
+  if (!isGlobalAssistantSlot(from) || !isGlobalAssistantSlot(to) || from === to) return null;
+  const args = { from, to };
+  return {
+    label: `Hand to Session ${globalAssistantSessionNumber(to)}`,
+    variant: "primary",
+    actionId: "help.handGlobalCoordination",
+    actionArgs: args,
+    onClick: async () => {
+      const result = await actionService.dispatch("help.handGlobalCoordination", args, {
+        source: "user",
+      });
+      if (!result.ok) {
+        console.warn("[MainProcessToast] Couldn't hand coordination over:", result.error);
+      }
+    },
+  };
 }
 
 export function useMainProcessToastListener(): void {
@@ -246,17 +235,6 @@ export function useMainProcessToastListener(): void {
                 safeFireAndForget(window.electron.clipboard.writeText(data), {
                   context: "Writing clipboard text from toast action",
                 });
-              } else if (ipcChannel === "help:global-assistant-set-coordinator") {
-                const offer = parseHandCoordinationOffer(data);
-                if (!offer) {
-                  console.warn(
-                    "[MainProcessToast] help:global-assistant-set-coordinator bad offer"
-                  );
-                  return;
-                }
-                safeFireAndForget(handCoordinationAsOffered(offer), {
-                  context: "Handing coordination over from toast action",
-                });
               } else if (ipcChannel === "remote-hosts:switch-window-host") {
                 // Retry for a window main couldn't put back on its host at launch.
                 const target = parseHostProjectTarget(data);
@@ -294,7 +272,9 @@ export function useMainProcessToastListener(): void {
         priority: payload.priority,
         action: payload.agentCliCopies
           ? toAgentCliCopiesAction(payload.agentCliCopies.agentId)
-          : action,
+          : payload.coordinatorHandover
+            ? (toHandCoordinationAction(payload.coordinatorHandover) ?? undefined)
+            : action,
         ...(payload.urgent !== undefined ? { urgent: payload.urgent } : {}),
         ...(pluginActions ? { actions: pluginActions, urgent: false } : {}),
         ...(payload.replaceKey !== undefined ? { replaceKey: payload.replaceKey } : {}),

@@ -161,6 +161,17 @@ export function createTerminalIOHandlers(ctx: HostContext): HandlerMap {
         .then(send, () => send({ status: "skipped", reason: "not-delivered" }));
     },
 
+    "check-limit-stop": (msg) => {
+      const stop = codexLimitStopOf(msg.stop);
+      const send = (shown: boolean) =>
+        sendEvent({ type: "check-limit-stop-result", requestId: msg.requestId, shown });
+      if (stop === null) {
+        send(false);
+        return;
+      }
+      void ptyManager.limitStopShown(msg.id, stop).then(send, () => send(false));
+    },
+
     "withdraw-submission": (msg) => {
       if (typeof msg.submissionToken !== "string") return;
       ptyManager.withdrawGuardedSubmission(msg.id, msg.submissionToken);

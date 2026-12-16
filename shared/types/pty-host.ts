@@ -513,6 +513,13 @@ export type PtyHostRequest =
     }
   | { type: "replay-history"; id: string; maxLines: number; requestId: string }
   | { type: "reset-terminal-modes"; id: string; requestId: string }
+  /** Whether the pane still shows the limit stop it reported, read off a fresh screen (#18510). Types nothing. */
+  | {
+      type: "check-limit-stop";
+      id: string;
+      requestId: string;
+      stop: import("./codexLimitContinuation.js").CodexLimitStopRef;
+    }
   | {
       type: "get-serialized-state";
       id: string;
@@ -1126,6 +1133,7 @@ export type PtyHostEvent =
     }
   | { type: "replay-history-result"; requestId: string; replayed: number }
   | { type: "reset-terminal-modes-result"; requestId: string; reset: boolean }
+  | { type: "check-limit-stop-result"; requestId: string; shown: boolean }
   | {
       type: "continue-codex-limit-result";
       requestId: string;

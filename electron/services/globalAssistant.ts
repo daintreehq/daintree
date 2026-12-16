@@ -312,6 +312,8 @@ function startUsageLimitWatch(): void {
       return watchGlobalAssistantUsageLimits({
         runs: globalAssistantRuns,
         armStopReports: (terminalId) => pty?.setCodexLimitContinue(terminalId, true),
+        stopShown: async ({ terminalId, run, seq }) =>
+          (await pty?.limitStopShownAsync(terminalId, { run, seq })) === true,
         coordinatorSlot: globalAssistantCoordinatorSlot,
         successorSlot: globalAssistantLimitSuccessorSlot,
         behavior: () =>

@@ -232,6 +232,31 @@ export function registerHelpActions(actions: ActionRegistry, callbacks: ActionCa
     run: (args, ctx) => runHelpAction("help.replaceGlobalAssistant", args, ctx, callbacks),
   }));
 
+  actions.set("help.handGlobalCoordination", () => ({
+    id: "help.handGlobalCoordination",
+    title: "Hand coordination to another global session",
+    description:
+      "Hand coordination from one global Daintree Assistant session to another, as a usage-limit notice offers",
+    category: "help",
+    kind: "command",
+    // The person's own click on a notice they were shown (#18510); the panel
+    // hands over the same way, and hands back with one click.
+    danger: "safe",
+    scope: "renderer",
+    nonRepeatable: true,
+    denyPluginDispatch: true,
+    mcpVisibility: "hidden",
+    palette: { mode: "hidden" },
+    keywords: ["assistant", "global", "coordinate", "usage limit"],
+    argsSchema: z
+      .object({
+        from: z.literal(GLOBAL_ASSISTANT_SLOTS),
+        to: z.literal(GLOBAL_ASSISTANT_SLOTS),
+      })
+      .refine(({ from, to }) => from !== to, { message: "A session can't hand to itself" }),
+    run: (args, ctx) => runHelpAction("help.handGlobalCoordination", args, ctx, callbacks),
+  }));
+
   actions.set("help.resumeGlobalConversation", () => ({
     id: "help.resumeGlobalConversation",
     title: "Resume earlier global assistant conversation",
