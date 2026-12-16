@@ -169,7 +169,16 @@ export function createTerminalIOHandlers(ctx: HostContext): HandlerMap {
         send(false);
         return;
       }
-      void ptyManager.limitStopShown(msg.id, stop).then(send, () => send(false));
+      // Output held unread may already say the pane moved on.
+      const paused = readsPausedFor(msg.id);
+      if (paused()) {
+        send(false);
+        return;
+      }
+      void ptyManager.limitStopShown(msg.id, stop).then(
+        (shown) => send(shown && !paused()),
+        () => send(false)
+      );
     },
 
     "withdraw-submission": (msg) => {

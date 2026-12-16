@@ -383,7 +383,7 @@ export interface MainProcessToastPayload {
    * renderer turns it into a button handing coordination from `from` to `to`
    * through an action, so it stays on the inbox row too.
    */
-  coordinatorHandover?: { from: number; to: number };
+  coordinatorHandover?: { from: number; to: number; fromSession: string; toSession: string };
   /**
    * Threaded through to `notify({ context })`: what a plugin's toast or
    * notification is about and which plugin raised it (#13818). Main sets every

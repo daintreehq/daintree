@@ -1183,7 +1183,12 @@ export const helpActionRuns = {
     ),
   "help.handGlobalCoordination": async (args) =>
     handGlobalCoordinationAsOffered(
-      readArgs<{ from: GlobalAssistantSlot; to: GlobalAssistantSlot }>(args)
+      readArgs<{
+        from: GlobalAssistantSlot;
+        to: GlobalAssistantSlot;
+        fromSession: string;
+        toSession: string;
+      }>(args)
     ),
   "help.resumeGlobalConversation": async (args, ctx) =>
     requestGlobalAssistantResume(

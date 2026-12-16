@@ -102,7 +102,13 @@ vi.mock("../viewless/index.js", () => ({
   },
 }));
 vi.mock("../../window/serviceRefs.js", () => ({
-  getPtyClient: () => ({ on: () => {}, kill: () => {}, cancelPendingInput: () => {} }),
+  getPtyClient: () => ({
+    on: () => {},
+    off: () => {},
+    kill: () => {},
+    cancelPendingInput: () => {},
+    setCodexLimitContinue: () => {},
+  }),
 }));
 vi.mock("../../window/windowRef.js", () => ({ getWindowRegistry: () => null }));
 

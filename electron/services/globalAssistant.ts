@@ -301,8 +301,8 @@ function startUsageLimitWatch(): void {
     import("./globalAssistantUsageLimit.js"),
     import("./events.js"),
     import("../window/serviceRefs.js"),
-  ]).then(
-    ([{ watchGlobalAssistantUsageLimits }, { events }, { getPtyClient }]) => {
+  ])
+    .then(([{ watchGlobalAssistantUsageLimits }, { events }, { getPtyClient }]) => {
       if (shuttingDown) return null;
       const pty = getPtyClient();
       const onPty = <A extends unknown[]>(event: string, listener: (...args: A) => void) => {
@@ -314,6 +314,7 @@ function startUsageLimitWatch(): void {
         armStopReports: (terminalId) => pty?.setCodexLimitContinue(terminalId, true),
         stopShown: async ({ terminalId, run, seq }) =>
           (await pty?.limitStopShownAsync(terminalId, { run, seq })) === true,
+        delay: (ms) => new Promise((resolve) => setTimeout(resolve, ms).unref?.()),
         coordinatorSlot: globalAssistantCoordinatorSlot,
         successorSlot: globalAssistantLimitSuccessorSlot,
         behavior: () =>
@@ -364,12 +365,12 @@ function startUsageLimitWatch(): void {
           };
         },
       });
-    },
-    (err: unknown) => {
+    })
+    // Failing to start, or in its first arming, leaves sessions as they were.
+    .catch((err: unknown) => {
       console.warn("[GlobalAssistant] The usage-limit watch didn't start:", err);
       return null;
-    }
-  );
+    });
 }
 
 /** Every session the machine may hold, created as needed: a read of one never starts it. */
@@ -644,7 +645,8 @@ function moveCoordination(
  */
 export async function handGlobalAssistantCoordination(
   slot: GlobalAssistantSlot,
-  from?: GlobalAssistantSlot
+  from?: GlobalAssistantSlot,
+  runs?: { from: string; to: string }
 ): Promise<void> {
   if (shuttingDown) throw shuttingDownError();
   if (!(await whenGlobalAssistantSessionsReadable())) throw stillStarting();
@@ -663,6 +665,19 @@ export async function handGlobalAssistantCoordination(
   if (coordinator === slot) return;
   const source = getGlobalAssistantService(coordinator);
   const target = getGlobalAssistantService(slot);
+  // An offer names the runs it was made for: a conversation replaced or
+  // stopped since never takes the work it didn't see offered.
+  if (
+    runs !== undefined &&
+    (source.getRunningSession()?.sessionId !== runs.from ||
+      target.getRunningSession()?.sessionId !== runs.to)
+  ) {
+    throw new AppError({
+      code: "VALIDATION",
+      message: "A global assistant session's run changed since the handover was offered.",
+      userMessage: `${sessionName(from ?? coordinator)} or ${sessionName(slot)} changed since this was offered, so nothing was handed over.`,
+    });
+  }
   if (!target.isOccupied()) {
     throw new AppError({
       code: "VALIDATION",

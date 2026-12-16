@@ -29,6 +29,8 @@ function harness(behavior: HelpAssistantCoordinatorUsageLimit = "hand-over") {
     hidden: new Set<string>(),
     /** Holds every screen check until released. */
     screenGate: null as Promise<void> | null,
+    /** Reads a repaint spoils before the screen is read right. */
+    spoiledReads: 0,
   };
   const toasts: MainProcessToastPayload[] = [];
   const handOvers: Array<{ slot: GlobalAssistantSlot; sessionId: string }> = [];
@@ -55,8 +57,13 @@ function harness(behavior: HelpAssistantCoordinatorUsageLimit = "hand-over") {
     stopShown: async (shown) => {
       checked.push(shown);
       await state.screenGate;
+      if (state.spoiledReads > 0) {
+        state.spoiledReads--;
+        return false;
+      }
       return !state.hidden.has(shown.terminalId);
     },
+    delay: async () => {},
     coordinatorSlot: () => state.coordinator,
     successorSlot,
     behavior: async () => state.behavior,
@@ -112,8 +119,10 @@ function harness(behavior: HelpAssistantCoordinatorUsageLimit = "hand-over") {
   };
 }
 
-const offerOf = (toast: MainProcessToastPayload | undefined): unknown =>
-  toast?.coordinatorHandover ?? null;
+const offerOf = (toast: MainProcessToastPayload | undefined): unknown => {
+  const offer = toast?.coordinatorHandover;
+  return offer ? { from: offer.from, to: offer.to } : null;
+};
 
 describe("watchGlobalAssistantUsageLimits (#18510)", () => {
   it("arms every running session's terminal once, a new run's too, and a respawned process again", () => {
@@ -164,11 +173,49 @@ describe("watchGlobalAssistantUsageLimits (#18510)", () => {
       h.state.hidden.add("t-0");
       h.limitStop("t-0", 4, "r9");
       await h.settle();
-      expect(h.checked).toEqual([{ terminalId: "t-0", run: "r9", seq: 4 }]);
+      // Asked again, as a repaint spoils a read, then given up on.
+      expect(h.checked).toEqual(Array(3).fill({ terminalId: "t-0", run: "r9", seq: 4 }));
       expect(h.handOvers).toEqual([]);
       expect(h.toasts).toEqual([]);
       expect(h.state.coordinator).toBe(0);
     }
+  });
+
+  it("acts on a stop whose first reads a repaint spoiled", async () => {
+    const h = harness("hand-over");
+    h.state.spoiledReads = 2;
+    h.limitStop("t-0");
+    await h.settle();
+    expect(h.state.coordinator).toBe(1);
+  });
+
+  it("offers the runs it was made for, so a click once either moved on hands nothing over", async () => {
+    const h = harness("ask");
+    h.limitStop("t-0");
+    await h.settle();
+    expect(h.toasts[0]!.coordinatorHandover).toEqual({
+      from: 0,
+      to: 1,
+      fromSession: "s-0",
+      toSession: "s-1",
+    });
+  });
+
+  it("reads another session's recorded stop again before ruling it out", async () => {
+    const h = harness("ask");
+    // Session 2's report was an older banner above a newer error.
+    h.limitStop("t-1");
+    h.state.hidden.add("t-1");
+    h.limitStop("t-0");
+    await h.settle();
+    expect(offerOf(h.toasts.at(-1))).toEqual({ from: 0, to: 1 });
+
+    // One still at its stop stays ruled out.
+    const held = harness("ask");
+    held.limitStop("t-1");
+    held.limitStop("t-0");
+    await held.settle();
+    expect(offerOf(held.toasts.at(-1))).toEqual({ from: 0, to: 2 });
   });
 
   it("acts on nothing when the agent works again while its screen is read", async () => {

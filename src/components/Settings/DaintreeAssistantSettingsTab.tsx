@@ -772,24 +772,27 @@ export function DaintreeAssistantSettingsTab() {
         </SettingsGroup>
       </SettingsSection>
 
-      <SettingsSection title="Global sessions">
-        {saveError("sessions")}
-        <SettingsGroup>
-          <SettingsPresetGroup<HelpAssistantCoordinatorUsageLimit>
-            id="assistant-coordinator-usage-limit"
-            label="When the coordinator hits a usage limit"
-            description={COORDINATOR_USAGE_LIMIT_DESCRIPTIONS[settings.coordinatorUsageLimit]}
-            options={COORDINATOR_USAGE_LIMIT_OPTIONS}
-            value={settings.coordinatorUsageLimit}
-            onChange={(value) => void persist({ coordinatorUsageLimit: value })}
-            disabled={settingsUnavailable}
-            isModified={settings.coordinatorUsageLimit !== DEFAULT_SETTINGS.coordinatorUsageLimit}
-            onReset={() =>
-              void persist({ coordinatorUsageLimit: DEFAULT_SETTINGS.coordinatorUsageLimit })
-            }
-          />
-        </SettingsGroup>
-      </SettingsSection>
+      {/* A host from before #18510 has no such setting, and would ignore a save of it. */}
+      {settings.coordinatorUsageLimit !== undefined && (
+        <SettingsSection title="Global sessions">
+          {saveError("sessions")}
+          <SettingsGroup>
+            <SettingsPresetGroup<HelpAssistantCoordinatorUsageLimit>
+              id="assistant-coordinator-usage-limit"
+              label="When the coordinator hits a usage limit"
+              description={COORDINATOR_USAGE_LIMIT_DESCRIPTIONS[settings.coordinatorUsageLimit]}
+              options={COORDINATOR_USAGE_LIMIT_OPTIONS}
+              value={settings.coordinatorUsageLimit}
+              onChange={(value) => void persist({ coordinatorUsageLimit: value })}
+              disabled={settingsUnavailable}
+              isModified={settings.coordinatorUsageLimit !== DEFAULT_SETTINGS.coordinatorUsageLimit}
+              onReset={() =>
+                void persist({ coordinatorUsageLimit: DEFAULT_SETTINGS.coordinatorUsageLimit })
+              }
+            />
+          </SettingsGroup>
+        </SettingsSection>
+      )}
 
       <SettingsSection
         title="Security"

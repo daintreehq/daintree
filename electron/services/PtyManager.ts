@@ -929,7 +929,8 @@ export class PtyManager extends EventEmitter {
   async limitStopShown(id: string, stop: CodexLimitStopRef): Promise<boolean> {
     const terminal = this.registry.get(id);
     if (!terminal || this.isInTrash(id)) return false;
-    return terminal.limitStopShown(stop);
+    const shown = await terminal.limitStopShown(stop);
+    return shown && !this.isInTrash(id);
   }
 
   /** Undefined when the registry holds no such terminal. */

@@ -4,15 +4,21 @@ import { isClientAppError } from "@/utils/clientAppError";
 
 /**
  * The person's own handover, offered when the coordinating session stopped at
- * a usage limit (#18510), from the session the offer names only: main refuses
- * once another one coordinates, and the person hears why.
+ * a usage limit (#18510), between the runs the offer names only: main refuses
+ * once another session coordinates or either run changed, and the person hears
+ * why.
  */
 export async function handGlobalCoordinationAsOffered(offer: {
   from: GlobalAssistantSlot;
   to: GlobalAssistantSlot;
+  fromSession: string;
+  toSession: string;
 }): Promise<void> {
   try {
-    await window.electron.help.setGlobalAssistantCoordinator(offer.to, offer.from);
+    await window.electron.help.setGlobalAssistantCoordinator(offer.to, offer.from, {
+      from: offer.fromSession,
+      to: offer.toSession,
+    });
   } catch (err) {
     notify({
       type: "info",

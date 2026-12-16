@@ -694,6 +694,29 @@ describe("global assistant sessions (#18142)", () => {
         expect(coordinating()).toEqual([false, true, false]);
       });
 
+      it("hands over between the runs an offer names only, never to a run started since (#18510)", async () => {
+        const [first, second] = await threeRunning();
+        const runs = {
+          from: first.getRunningSession()!.sessionId,
+          to: second.getRunningSession()!.sessionId,
+        };
+
+        await expect(
+          registry.handGlobalAssistantCoordination(1, 0, { ...runs, to: "an-earlier-run" })
+        ).rejects.toMatchObject({
+          code: "VALIDATION",
+          userMessage:
+            "Session 1 or Session 2 changed since this was offered, so nothing was handed over.",
+        });
+        await expect(
+          registry.handGlobalAssistantCoordination(1, 0, { ...runs, from: "an-earlier-run" })
+        ).rejects.toMatchObject({ code: "VALIDATION" });
+        expect(coordinating()).toEqual([true, false, false]);
+
+        await registry.handGlobalAssistantCoordination(1, 0, runs);
+        expect(coordinating()).toEqual([false, true, false]);
+      });
+
       it("keeps the first coordinating as two more start, and hands it to any of them", async () => {
         const [, , third] = await threeRunning();
         expect(coordinating()).toEqual([true, false, false]);

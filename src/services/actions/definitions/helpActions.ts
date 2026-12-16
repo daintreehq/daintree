@@ -252,6 +252,9 @@ export function registerHelpActions(actions: ActionRegistry, callbacks: ActionCa
       .object({
         from: z.literal(GLOBAL_ASSISTANT_SLOTS),
         to: z.literal(GLOBAL_ASSISTANT_SLOTS),
+        // The runs the offer was made for: a click once either changed hands nothing over.
+        fromSession: z.string().min(1).max(200),
+        toSession: z.string().min(1).max(200),
       })
       .refine(({ from, to }) => from !== to, { message: "A session can't hand to itself" }),
     run: (args, ctx) => runHelpAction("help.handGlobalCoordination", args, ctx, callbacks),

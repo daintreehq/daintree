@@ -244,7 +244,12 @@ describe("useMainProcessToastListener", () => {
 
   it("turns a usage-limit offer into a hand-over action the inbox keeps (#18510)", async () => {
     renderHook(() => useMainProcessToastListener());
-    const show = (coordinatorHandover: { from: number; to: number }) => {
+    const show = (coordinatorHandover: {
+      from: number;
+      to: number;
+      fromSession: string;
+      toSession: string;
+    }) => {
       act(() => {
         capturedCallback!({
           type: "warning",
@@ -256,24 +261,25 @@ describe("useMainProcessToastListener", () => {
       return notifyMock.mock.calls.at(-1)![0].action;
     };
 
-    const action = show({ from: 0, to: 2 })!;
+    const offer = { from: 0, to: 2, fromSession: "s-a", toSession: "s-b" };
+    const action = show(offer)!;
     expect(action).toMatchObject({
       label: "Hand to Session 3",
       actionId: "help.handGlobalCoordination",
-      actionArgs: { from: 0, to: 2 },
+      actionArgs: offer,
     });
     await act(async () => action.onClick!());
-    expect(dispatchMock).toHaveBeenCalledWith(
-      "help.handGlobalCoordination",
-      { from: 0, to: 2 },
-      { source: "user" }
-    );
+    expect(dispatchMock).toHaveBeenCalledWith("help.handGlobalCoordination", offer, {
+      source: "user",
+    });
 
     // An offer that names no two sessions gets no button.
     for (const bad of [
-      { from: 0, to: 7 },
-      { from: 1, to: 1 },
-      { from: -1, to: 0 },
+      { ...offer, to: 7 },
+      { ...offer, from: 2 },
+      { ...offer, from: -1, to: 0 },
+      { ...offer, fromSession: "" },
+      { ...offer, toSession: "x".repeat(201) },
     ]) {
       expect(show(bad)).toBeUndefined();
     }

@@ -248,8 +248,26 @@ describe("global assistant IPC handlers", () => {
     it("passes on the session a usage-limit offer hands from, and refuses one that isn't a session (#18510)", async () => {
       await handlers.handleSetGlobalAssistantCoordinator(ctx(10, 1), 2, 0);
       expect(registry.hand).toHaveBeenLastCalledWith(2, 0);
+      await handlers.handleSetGlobalAssistantCoordinator(ctx(10, 1), 2, 0, { from: "a", to: "b" });
+      expect(registry.hand).toHaveBeenLastCalledWith(2, 0, { from: "a", to: "b" });
 
       registry.hand.mockClear();
+      for (const runs of [{ from: "", to: "b" }, { from: "a" }, "a"]) {
+        await expect(
+          handlers.handleSetGlobalAssistantCoordinator(
+            ctx(10, 1),
+            2,
+            0,
+            runs as unknown as { from: string; to: string }
+          )
+        ).rejects.toMatchObject({ code: "VALIDATION" });
+      }
+      await expect(
+        handlers.handleSetGlobalAssistantCoordinator(ctx(10, 1), 2, undefined, {
+          from: "a",
+          to: "b",
+        })
+      ).rejects.toMatchObject({ code: "VALIDATION" });
       await expect(
         handlers.handleSetGlobalAssistantCoordinator(ctx(10, 1), 2, 9)
       ).rejects.toMatchObject({ code: "VALIDATION" });

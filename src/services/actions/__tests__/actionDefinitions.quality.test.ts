@@ -1722,6 +1722,8 @@ describe("plugin-dispatch injection guard (#10558)", () => {
       queuedSendToken: "q-placeholder",
       from: 0,
       to: 1,
+      fromSession: "s-placeholder",
+      toSession: "s-placeholder-2",
     };
     // ...except where a schema is strict, which the union above cannot satisfy:
     // the extra keys are themselves a VALIDATION_ERROR, so dispatch would never

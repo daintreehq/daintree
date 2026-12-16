@@ -172,9 +172,11 @@ function canOpenNotificationCenter(): boolean {
 function toHandCoordinationAction(
   offer: NonNullable<MainProcessToastPayload["coordinatorHandover"]>
 ): NotificationAction | null {
-  const { from, to } = offer;
+  const { from, to, fromSession, toSession } = offer;
   if (!isGlobalAssistantSlot(from) || !isGlobalAssistantSlot(to) || from === to) return null;
-  const args = { from, to };
+  const sessionId = (id: unknown) => typeof id === "string" && id.length > 0 && id.length <= 200;
+  if (!sessionId(fromSession) || !sessionId(toSession)) return null;
+  const args = { from, to, fromSession, toSession };
   return {
     label: `Hand to Session ${globalAssistantSessionNumber(to)}`,
     variant: "primary",

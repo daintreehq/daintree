@@ -17,9 +17,11 @@ describe("handGlobalCoordinationAsOffered (#18510)", () => {
     };
   });
 
-  it("hands over from the session the offer names, saying nothing when it moved", async () => {
-    await handGlobalCoordinationAsOffered({ from: 0, to: 2 });
-    expect(setCoordinator).toHaveBeenCalledWith(2, 0);
+  const offer = { from: 1, to: 2, fromSession: "s-a", toSession: "s-b" } as const;
+
+  it("hands over between the runs the offer names, saying nothing when it moved", async () => {
+    await handGlobalCoordinationAsOffered(offer);
+    expect(setCoordinator).toHaveBeenCalledWith(2, 1, { from: "s-a", to: "s-b" });
     expect(notifyMock).not.toHaveBeenCalled();
   });
 
@@ -29,7 +31,7 @@ describe("handGlobalCoordinationAsOffered (#18510)", () => {
     setCoordinator.mockRejectedValueOnce(
       new Error(`[AppError|VALIDATION|${encodeURIComponent(userMessage)}] moved`)
     );
-    await handGlobalCoordinationAsOffered({ from: 0, to: 2 });
+    await handGlobalCoordinationAsOffered(offer);
     expect(notifyMock).toHaveBeenCalledWith(
       expect.objectContaining({
         title: "Coordination not handed over",
@@ -40,7 +42,9 @@ describe("handGlobalCoordinationAsOffered (#18510)", () => {
 
   it("falls back to its own words for a failure that carries none", async () => {
     setCoordinator.mockRejectedValueOnce(new Error("Host unreachable"));
-    await handGlobalCoordinationAsOffered({ from: 1, to: 0 });
-    expect(notifyMock.mock.calls[0]![0].message).toContain("Try again from the assistant panel");
+    await handGlobalCoordinationAsOffered(offer);
+    expect(notifyMock.mock.calls[0]![0].message).toBe(
+      "Daintree couldn't hand coordination over. Try again from the assistant panel."
+    );
   });
 });

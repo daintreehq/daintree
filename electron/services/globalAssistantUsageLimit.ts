@@ -6,11 +6,21 @@ import type { AgentState, WaitingReason } from "../../shared/types/agent.js";
 import type { HelpAssistantCoordinatorUsageLimit } from "../../shared/types/ipc/api.js";
 import type { MainProcessToastPayload } from "../../shared/types/ipc/maps.js";
 
-/** What the offer's button carries: the session it hands from, and the one it hands to. */
+/**
+ * What the offer's button carries: the session it hands from and the one it
+ * hands to, each with the run it had then, so a click once either has moved
+ * on hands nothing over.
+ */
 export interface HandCoordinationOffer {
   from: GlobalAssistantSlot;
   to: GlobalAssistantSlot;
+  fromSession: string;
+  toSession: string;
 }
+
+/** How often a screen check spoiled by a repaint is asked again, and how long apart. */
+const SHOWN_ATTEMPTS = 3;
+const SHOWN_RETRY_MS = 2_000;
 
 type Run = { slot: GlobalAssistantSlot; sessionId: string; terminalId: string };
 type RunRef = { sessionId: string; terminalId: string };
@@ -32,6 +42,7 @@ export interface GlobalAssistantUsageLimitDeps {
    * locator can find an older banner above a newer error.
    */
   stopShown(stop: GlobalAssistantLimitStop): Promise<boolean>;
+  delay(ms: number): Promise<void>;
   coordinatorSlot(): GlobalAssistantSlot;
   successorSlot(
     slot: GlobalAssistantSlot,
@@ -104,6 +115,36 @@ export function watchGlobalAssistantUsageLimits(deps: GlobalAssistantUsageLimitD
     return seen === undefined || (seen.stopped === null && !seen.exited && !seen.erroredAfterLimit);
   };
 
+  /**
+   * Whether `stop` is still on its pane's screen. A report outlives a repaint
+   * by its same sighting, which spoils a read, so a no is asked again a few
+   * times while the stop is still the one recorded. A stop found gone is
+   * forgotten, so its session counts again.
+   */
+  const confirmStop = async (stop: GlobalAssistantLimitStop): Promise<boolean> => {
+    const recorded = () => watched.get(stop.terminalId)?.stopped === stop;
+    for (let attempt = 0; attempt < SHOWN_ATTEMPTS && recorded(); attempt++) {
+      if (attempt > 0) await deps.delay(SHOWN_RETRY_MS);
+      if (!recorded()) return false;
+      try {
+        if (await deps.stopShown(stop)) return recorded();
+      } catch {
+        // A failed read says nothing either way: ask again.
+      }
+    }
+    const seen = watched.get(stop.terminalId);
+    if (seen?.stopped === stop) seen.stopped = null;
+    return false;
+  };
+
+  /** Read again every other session's recorded stop, so a stale report never rules one out. */
+  const confirmOthers = async (terminalId: string): Promise<void> => {
+    const others = [...watched]
+      .filter(([id, seen]) => id !== terminalId && seen.stopped !== null)
+      .map(([, seen]) => seen.stopped!);
+    await Promise.all(others.map((stop) => confirmStop(stop)));
+  };
+
   const sync = (): void => {
     const live = new Set(deps.runs().map((run) => run.terminalId));
     for (const terminalId of [...watched.keys()]) {
@@ -124,16 +165,21 @@ export function watchGlobalAssistantUsageLimits(deps: GlobalAssistantUsageLimitD
     if (deps.coordinatorSlot() !== slot) return;
     const holds = () =>
       watched.get(terminalId)?.stopped === stop && runFor(terminalId)?.sessionId === sessionId;
-    try {
-      if (!(await deps.stopShown(stop))) return;
-    } catch {
-      return;
-    }
-    if (!holds() || deps.coordinatorSlot() !== slot) return;
     const replaceKey = `global-assistant-usage-limit:${slot}`;
     const historyId = `global-assistant-usage-limit:${stopKey(stop)}`;
+    let behavior: HelpAssistantCoordinatorUsageLimit;
     try {
-      if ((await deps.behavior()) === "hand-over") {
+      behavior = await deps.behavior();
+    } catch (err) {
+      console.warn("[GlobalAssistant] The usage-limit setting couldn't be read:", err);
+      behavior = "ask";
+    }
+    // Read as late as can be, next to the move: the report's locator can
+    // find an older banner above a newer error.
+    const [shown] = await Promise.all([confirmStop(stop), confirmOthers(terminalId)]);
+    if (!shown || !holds() || deps.coordinatorSlot() !== slot) return;
+    try {
+      if (behavior === "hand-over") {
         const to = await deps.handOver(slot, sessionId, holds, usable);
         if (to !== null) {
           deps.notify({
@@ -153,8 +199,14 @@ export function watchGlobalAssistantUsageLimits(deps: GlobalAssistantUsageLimitD
     // Asked, or the hand-over couldn't happen now: the person decides.
     if (!holds() || deps.coordinatorSlot() !== slot) return;
     const to = deps.successorSlot(slot, usable);
-    if (to === null) return;
-    const offer: HandCoordinationOffer = { from: slot, to };
+    const toRun = to === null ? null : deps.runs().find((candidate) => candidate.slot === to);
+    if (to === null || !toRun) return;
+    const offer: HandCoordinationOffer = {
+      from: slot,
+      to,
+      fromSession: sessionId,
+      toSession: toRun.sessionId,
+    };
     deps.notify({
       type: "warning",
       title: `${sessionName(slot)} stopped at a usage limit`,
