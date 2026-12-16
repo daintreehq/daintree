@@ -285,7 +285,7 @@ function liveRequestRuleFor(agentId: string | undefined): LiveRequestRule | null
   const config = getEffectiveAgentConfig(agentId);
   const live = config?.liveRequestStatus;
   const box = config?.inputSuggestion;
-  if (live === undefined || box === undefined) return null;
+  if (live === undefined || box === undefined || !("promptRowPattern" in box)) return null;
   const key = [
     agentId,
     live.rowPattern,
@@ -316,36 +316,49 @@ export function hasLiveRequestStatus(agentId: string | undefined): boolean {
 }
 
 const MAX_LIVE_REQUEST_BOX_ROWS = 20;
+// Rows the CLI draws under its box (the interrupt hint, mode and status lines),
+// and rows the status can take above it once a narrow pane wraps it.
+const LIVE_REQUEST_FOOTER_ROWS = 3;
+const LIVE_REQUEST_STATUS_ROWS = 3;
+
+/** The last input box on screen, `top` and `bottom` its borders. */
+function lastPromptBox(
+  rows: readonly string[],
+  rule: LiveRequestRule
+): { top: number; bottom: number } | null {
+  candidates: for (let top = rows.length - 2; top >= 0; top--) {
+    if (!rule.border.test(rows[top]!) || !rule.promptRow.test(rows[top + 1]!)) continue;
+    for (let r = top + 2; r < rows.length && r <= top + 1 + MAX_LIVE_REQUEST_BOX_ROWS; r++) {
+      if (rule.border.test(rows[r]!)) return { top, bottom: r };
+      if (rows[r] !== "" && !/^\s/u.test(rows[r]!)) continue candidates;
+    }
+  }
+  return null;
+}
 
 /**
  * Whether `lines`, the whole viewport, show a request `agentId`'s CLI is still
- * waiting on (#18516): its status row directly above the input box, blank rows
- * aside, and its interrupt hint under the box. The CLI repaints that row in
- * place, so a copy left in the transcript is never right above the live box,
- * and a turn that ended with it drops the hint.
+ * waiting on (#18516): its status row right above the last input box, past at
+ * most one blank spacer, and its interrupt hint among the few footer rows that
+ * are all there is under the box, a task checklist aside. The CLI repaints that
+ * row in place, so a copy left in the transcript is never right above the live
+ * box, and a turn that ended with it drops the hint. A dialog drawn under an
+ * old frame's box is more than a footer, so it is read as the wait it is.
  */
 export function showsLiveRequest(lines: string[], agentId: string | undefined): boolean {
   const rule = liveRequestRuleFor(agentId);
   if (rule === null) return false;
-  const rows = lines.map((l) => stripAnsi(l).replace(/\s+$/u, ""));
-  candidates: for (let top = rows.length - 2; top >= 0; top--) {
-    if (!rule.border.test(rows[top]!) || !rule.promptRow.test(rows[top + 1]!)) continue;
-    let bottom = -1;
-    for (let r = top + 2; r < rows.length && r <= top + 1 + MAX_LIVE_REQUEST_BOX_ROWS; r++) {
-      if (rule.border.test(rows[r]!)) {
-        bottom = r;
-        break;
-      }
-      if (rows[r] !== "" && !/^\s/u.test(rows[r]!)) continue candidates;
-    }
-    if (bottom === -1) continue;
-    const below = rows.slice(bottom + 1).filter((row) => row !== "");
-    if (!below.some((row) => rule.footer.test(row.trim()))) return false;
-    for (let r = top - 1; r >= 0; r--) {
-      if (rows[r] === "") continue;
-      return rule.status.test(rows[r]!.trim());
-    }
-    return false;
+  const plain = lines.map((l) => stripAnsi(l).replace(/\s+$/u, ""));
+  const rows = withoutTrailingChecklist(plain, plain.length);
+  const box = lastPromptBox(rows, rule);
+  if (box === null) return false;
+  const under = rows.slice(box.bottom + 1).filter((row) => row !== "");
+  if (under.length > LIVE_REQUEST_FOOTER_ROWS) return false;
+  if (!under.some((row) => rule.footer.test(row.trim()))) return false;
+  let r = box.top - 1;
+  if (r >= 0 && rows[r] === "") r--;
+  for (let n = 0; n < LIVE_REQUEST_STATUS_ROWS && r >= 0 && rows[r] !== ""; n++, r--) {
+    if (rule.status.test(rows[r]!.trim())) return true;
   }
   return false;
 }

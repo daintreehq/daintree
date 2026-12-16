@@ -2251,6 +2251,8 @@ export class ActivityMonitor {
   private holdForLiveRequest(now: number): boolean {
     if (!this.seesLiveRequest(now)) return false;
     if (this.state !== "busy") {
+      // A redraw for a resize or a focus change can bring a banner left from a broken frame back.
+      if (this.isResizeSuppressed(now) || this.isFocusSuppressed(now)) return false;
       this.becomeBusy({ trigger: "pattern", patternConfidence: LIVE_REQUEST_CONFIDENCE }, now);
     }
     return true;
