@@ -90,7 +90,7 @@ interface Watched {
 }
 
 const sessionName = (slot: GlobalAssistantSlot) => `Session ${globalAssistantSessionNumber(slot)}`;
-const stopKey = (stop: GlobalAssistantLimitStop) => `${stop.run}:${stop.seq}`;
+const stopKey = (stop: GlobalAssistantLimitStop) => `${stop.terminalId}:${stop.run}:${stop.seq}`;
 
 export interface GlobalAssistantUsageLimitWatch {
   dispose(): void;
