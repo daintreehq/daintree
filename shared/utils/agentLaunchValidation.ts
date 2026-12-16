@@ -13,6 +13,7 @@ import {
   getAgentPromptForm,
   getEffectiveAgentConfig,
 } from "../config/agentRegistry.js";
+import { assignmentReopensSession } from "../types/agentSettings.js";
 
 /**
  * Sanitize an assistant-supplied string for use as a panel title or an echoed
@@ -134,4 +135,40 @@ export function launchPromptFormRefusal(
   if (!getAgentPromptForm(agentId, mode).args.includes("--")) return undefined;
   const name = getEffectiveAgentConfig(agentId)?.name ?? agentId;
   return `${name}'s ${mode} prompt form holds "--", and agentLaunchFlags follow the form, so the agent would read them as prompt text. Launch without the prompt, then send it with terminal.sendCommand.`;
+}
+
+/** Whether `run` appears in the option words of `flags`, before any standalone `--`. */
+function passesFlagRun(flags: readonly string[] | undefined, run: readonly string[]): boolean {
+  if (run.length === 0) return false;
+  const words = (flags ?? []).filter(Boolean);
+  const end = words.indexOf("--");
+  const options = end === -1 ? words : words.slice(0, end);
+  for (let at = 0; at + run.length <= options.length; at++) {
+    if (run.every((token, offset) => options[at + offset] === token)) return true;
+  }
+  return false;
+}
+
+/**
+ * Why a launch's verbatim flags would ask for the agent's latest conversation
+ * beside the id Daintree assigns it, or `undefined` when they wouldn't
+ * (#18512). An agent whose assigning args are also its resume args (Pi's
+ * `--session-id`) reads the assigned id as the conversation to open or create,
+ * so the declared `resumeLatestArgs` beside it is a second, contradictory
+ * selector and the CLI exits before the first prompt. Refused rather than
+ * resolved either way: dropping the flag loses the caller's intent, and
+ * dropping the id could continue another conversation than the one meant.
+ * Matched on the declared selector among the flags only, never prompt text.
+ */
+export function launchConversationSelectorRefusal(
+  agentId: string,
+  launch: { agentLaunchFlags?: readonly string[] }
+): string | undefined {
+  if (!launch.agentLaunchFlags?.some(Boolean)) return undefined;
+  if (!assignmentReopensSession(agentId)) return undefined;
+  const resume = getEffectiveAgentConfig(agentId)?.resume;
+  const latest = resume?.kind === "session-id" ? (resume.resumeLatestArgs ?? []) : [];
+  if (!passesFlagRun(launch.agentLaunchFlags, latest)) return undefined;
+  const name = getEffectiveAgentConfig(agentId)?.name ?? agentId;
+  return `agentLaunchFlags asks ${name} to continue its latest conversation (${latest.join(" ")}), but every new ${name} pane is assigned its own session id, and ${name} refuses both at once. Launch without ${latest.join(" ")} to start a new conversation, or resume a known session by its id.`;
 }

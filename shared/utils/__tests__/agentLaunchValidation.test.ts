@@ -4,7 +4,10 @@ import {
   registerPluginAgents,
 } from "../../config/pluginAgentRegistry.js";
 import type { PluginAgentContribution } from "../../types/plugin.js";
-import { launchPromptFormRefusal } from "../agentLaunchValidation.js";
+import {
+  launchConversationSelectorRefusal,
+  launchPromptFormRefusal,
+} from "../agentLaunchValidation.js";
 
 function register(initialPromptForm?: PluginAgentContribution["initialPromptForm"]) {
   registerPluginAgents("acme.agents", [
@@ -126,6 +129,99 @@ describe("launchPromptFormRefusal (#18469)", () => {
   it("allows caller flags on a built-in agent", () => {
     expect(
       launchPromptFormRefusal("claude", { prompt: "READY", agentLaunchFlags: FLAGS })
+    ).toBeUndefined();
+  });
+});
+
+describe("launchConversationSelectorRefusal (#18512)", () => {
+  afterEach(() => clearPluginAgentRegistryForTests());
+
+  function registerPi(resume: NonNullable<PluginAgentContribution["resume"]>) {
+    registerPluginAgents("acme.pi", [
+      {
+        id: "pi",
+        name: "Pi",
+        command: "pi",
+        color: "#3366ff",
+        iconId: "claude",
+        resume,
+      },
+    ]);
+  }
+
+  type Resume = NonNullable<PluginAgentContribution["resume"]>;
+  const piResume = (overrides: Partial<Extract<Resume, { kind: "session-id" }>> = {}): Resume => ({
+    kind: "session-id",
+    args: ["--session-id", "{sessionId}"],
+    assignSessionIdArgs: ["--session-id", "{sessionId}"],
+    resumeLatestArgs: ["--continue"],
+    ...overrides,
+  });
+
+  describe("for an agent whose assigning args reopen the session", () => {
+    beforeEach(() => registerPi(piResume()));
+
+    it.each([
+      ["the selector alone", ["--continue"]],
+      ["the selector among other flags", ["--no-banner", "--continue", "--thinking", "high"]],
+      ["the selector beside empty flags", ["", "--continue"]],
+    ])("refuses %s", (_label, agentLaunchFlags) => {
+      const refusal = launchConversationSelectorRefusal("pi", {
+        agentLaunchFlags,
+      });
+      expect(refusal).toMatch(/continue its latest conversation \(--continue\)/);
+      expect(refusal).toMatch(/assigned its own session id/);
+    });
+
+    it.each<[string, string[] | undefined]>([
+      ["no flags", undefined],
+      ["empty flags", ["", ""]],
+      ["unrelated flags", ["--no-banner", "--thinking", "high"]],
+      ["the selector only after --", ["--no-banner", "--", "--continue"]],
+      ["a fused form the agent never declared", ["--continue=true"]],
+      ["the selector inside another word", ["--continue-on-error"]],
+    ])("allows %s", (_label, agentLaunchFlags) => {
+      expect(launchConversationSelectorRefusal("pi", { agentLaunchFlags })).toBeUndefined();
+    });
+
+    it("matches a multiword selector only as one run", () => {
+      registerPi(piResume({ resumeLatestArgs: ["--resume", "latest"] }));
+      expect(
+        launchConversationSelectorRefusal("pi", {
+          agentLaunchFlags: ["--resume", "latest"],
+        })
+      ).toMatch(/\(--resume latest\)/);
+      expect(
+        launchConversationSelectorRefusal("pi", {
+          agentLaunchFlags: ["--resume", "--profile", "latest"],
+        })
+      ).toBeUndefined();
+    });
+  });
+
+  it("allows the selector for an agent whose assigning args differ from its resume args", () => {
+    registerPi(piResume({ args: ["--resume", "{sessionId}"] }));
+    expect(
+      launchConversationSelectorRefusal("pi", {
+        agentLaunchFlags: ["--continue"],
+      })
+    ).toBeUndefined();
+  });
+
+  it("allows the selector for an agent that assigns no id", () => {
+    registerPi(piResume({ assignSessionIdArgs: undefined }));
+    expect(
+      launchConversationSelectorRefusal("pi", {
+        agentLaunchFlags: ["--continue"],
+      })
+    ).toBeUndefined();
+  });
+
+  it("leaves Claude's --continue to the CLI, which can fork it into the assigned id", () => {
+    expect(
+      launchConversationSelectorRefusal("claude", {
+        agentLaunchFlags: ["--continue", "--fork-session"],
+      })
     ).toBeUndefined();
   });
 });

@@ -500,6 +500,65 @@ describe("agent.launch with no frontend", () => {
     expect(spawned(invoke).command).toMatch(/ --query 'READY' --thinking high$/);
   });
 
+  describe("a plugin agent whose assigning args reopen its session (#18512)", () => {
+    beforeEach(() =>
+      registerPluginAgents("acme.pi", [
+        {
+          id: "pi",
+          name: "Pi",
+          command: "pi",
+          color: "#3366ff",
+          iconId: "claude",
+          resume: {
+            kind: "session-id",
+            args: ["--session-id", "{sessionId}"],
+            assignSessionIdArgs: ["--session-id", "{sessionId}"],
+            resumeLatestArgs: ["--continue"],
+          },
+        },
+      ])
+    );
+
+    it("refuses its resume-latest flag beside the assigned id before anything launches", async () => {
+      const { deps, invoke } = launchDeps();
+
+      const result = await executeViewlessAction(
+        request("agent.launch", {
+          agentId: "pi",
+          prompt: "Carry on with the task",
+          agentLaunchFlags: ["--continue"],
+        }),
+        deps
+      );
+
+      expect(result).toMatchObject({
+        ok: false,
+        error: {
+          code: "VALIDATION_ERROR",
+          message: expect.stringMatching(/Pi to continue its latest conversation \(--continue\)/),
+        },
+      });
+      expect(invoke.mock.calls.some(([, channel]) => channel === CHANNELS.TERMINAL_SPAWN)).toBe(
+        false
+      );
+    });
+
+    it("assigns one id to an ordinary launch and records it on the pane", async () => {
+      const { deps, invoke } = launchDeps();
+
+      const result = await executeViewlessAction(
+        request("agent.launch", { agentId: "pi", agentLaunchFlags: ["--no-banner"] }),
+        deps
+      );
+
+      expect(result).toMatchObject({ ok: true });
+      const payload = spawned(invoke);
+      const ids = [...String(payload.command).matchAll(/--session-id (\S+)/g)].map((m) => m[1]);
+      expect(ids).toEqual([payload.agentSessionId]);
+      expect(payload.command).not.toContain("--continue");
+    });
+  });
+
   it("records a headless Vibe run's model where its command selects it (#15569)", async () => {
     const { deps, invoke, store } = launchDeps();
 

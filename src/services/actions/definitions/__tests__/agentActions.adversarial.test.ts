@@ -656,6 +656,55 @@ describe("agentActions adversarial", () => {
     });
   });
 
+  describe("a plugin agent whose assigning args reopen its session (#18512)", () => {
+    beforeEach(() =>
+      registerPluginAgents("acme.pi", [
+        {
+          id: "pi",
+          name: "Pi",
+          command: "pi",
+          color: "#3366ff",
+          iconId: "claude",
+          resume: {
+            kind: "session-id",
+            args: ["--session-id", "{sessionId}"],
+            assignSessionIdArgs: ["--session-id", "{sessionId}"],
+            resumeLatestArgs: ["--continue"],
+          },
+        },
+      ])
+    );
+    afterEach(() => clearPluginAgentRegistryForTests());
+
+    it("agent.launch refuses its resume-latest flag beside the assigned id, before launching", async () => {
+      const callbacks = makeCallbacks();
+      const actions = setupActions(callbacks);
+
+      const launch = callAction(actions, "agent.launch", {
+        agentId: "pi",
+        prompt: "Carry on with the task",
+        agentLaunchFlags: ["--continue"],
+      });
+      await expect(launch).rejects.toBeInstanceOf(UnactionableTargetError);
+      await expect(launch).rejects.toThrow(/Pi to continue its latest conversation \(--continue\)/);
+      expect(callbacks.onLaunchAgent).not.toHaveBeenCalled();
+    });
+
+    it("agent.launch passes other flags through", async () => {
+      const callbacks = makeCallbacks();
+      const actions = setupActions(callbacks);
+
+      await callAction(actions, "agent.launch", {
+        agentId: "pi",
+        agentLaunchFlags: ["--no-banner"],
+      });
+      expect(callbacks.onLaunchAgent).toHaveBeenCalledWith(
+        "pi",
+        expect.objectContaining({ agentLaunchFlags: ["--no-banner"] })
+      );
+    });
+  });
+
   it("agent.launch passes a Vibe model through for a headless run with a prompt", async () => {
     const callbacks = makeCallbacks();
     const actions = setupActions(callbacks);
