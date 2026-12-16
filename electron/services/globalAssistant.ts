@@ -315,6 +315,7 @@ function startUsageLimitWatch(): void {
         stopShown: async ({ terminalId, run, seq }) =>
           (await pty?.limitStopShownAsync(terminalId, { run, seq })) === true,
         delay: (ms) => new Promise((resolve) => setTimeout(resolve, ms).unref?.()),
+        now: () => Date.now(),
         coordinatorSlot: globalAssistantCoordinatorSlot,
         successorSlot: globalAssistantLimitSuccessorSlot,
         behavior: () =>

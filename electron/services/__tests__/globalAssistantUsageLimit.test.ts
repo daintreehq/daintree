@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  WATCHED_BEFORE_SUCCESSION_MS,
   watchGlobalAssistantUsageLimits,
   type GlobalAssistantLimitStop,
   type GlobalAssistantUsageLimitDeps,
@@ -36,6 +37,7 @@ function harness(
     spoiledReads: 0,
     /** A terminal whose arming throws. */
     failArming,
+    now: 0,
   };
   const toasts: MainProcessToastPayload[] = [];
   const handOvers: Array<{ slot: GlobalAssistantSlot; sessionId: string }> = [];
@@ -72,6 +74,7 @@ function harness(
       return !state.hidden.has(shown.terminalId);
     },
     delay: async () => {},
+    now: () => state.now,
     coordinatorSlot: () => state.coordinator,
     successorSlot,
     behavior: async () => state.behavior,
@@ -105,6 +108,8 @@ function harness(
     },
   };
   const stop = watchGlobalAssistantUsageLimits(deps);
+  // Long enough watched to take the work.
+  state.now = WATCHED_BEFORE_SUCCESSION_MS;
   return {
     runs,
     state,
@@ -258,17 +263,31 @@ describe("watchGlobalAssistantUsageLimits (#18510)", () => {
     expect(h.armed).toEqual(["t-0", "t-2", "t-1"]);
   });
 
-  it("offers a session started since the last sync, arming it first", async () => {
+  it("never hands the work to a session watched too briefly to have reported its own stop", async () => {
     const h = harness("ask");
-    h.runs.delete(1);
-    h.runs.delete(2);
-    h.runsChanged();
-    // Session 2 starts, and the coordinator stops before its run is announced.
     h.runs.set(1, { sessionId: "s-1b", terminalId: "t-1b" });
+    h.runsChanged();
+    h.state.now += WATCHED_BEFORE_SUCCESSION_MS - 1;
     h.limitStop("t-0");
     await h.settle();
-    expect(h.armed).toContain("t-1b");
-    expect(offerOf(h.toasts.at(-1))).toEqual({ from: 0, to: 1 });
+    expect(offerOf(h.toasts.at(-1))).toEqual({ from: 0, to: 2 });
+
+    // One not yet watched at all is no successor either.
+    const fresh = harness("ask");
+    fresh.runs.set(1, { sessionId: "s-1b", terminalId: "t-1b" });
+    fresh.runs.delete(2);
+    fresh.limitStop("t-0");
+    await fresh.settle();
+    expect(fresh.toasts).toEqual([]);
+
+    // Watched long enough, it is.
+    const settled = harness("ask");
+    settled.runs.set(1, { sessionId: "s-1b", terminalId: "t-1b" });
+    settled.runsChanged();
+    settled.state.now += WATCHED_BEFORE_SUCCESSION_MS;
+    settled.limitStop("t-0");
+    await settled.settle();
+    expect(offerOf(settled.toasts.at(-1))).toEqual({ from: 0, to: 1 });
   });
 
   it("never offers a session whose arming failed", async () => {

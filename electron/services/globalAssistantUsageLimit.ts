@@ -21,6 +21,12 @@ export interface HandCoordinationOffer {
 /** How often a screen check spoiled by a repaint is asked again, and how long apart. */
 const SHOWN_ATTEMPTS = 3;
 const SHOWN_RETRY_MS = 2_000;
+/**
+ * How long a session is watched before it can take the work: past the pty
+ * host's settle (3 s) before it reports a stop already on screen, with room
+ * for the report to arrive.
+ */
+export const WATCHED_BEFORE_SUCCESSION_MS = 10_000;
 
 type Run = { slot: GlobalAssistantSlot; sessionId: string; terminalId: string };
 type RunRef = { sessionId: string; terminalId: string };
@@ -43,6 +49,7 @@ export interface GlobalAssistantUsageLimitDeps {
    */
   stopShown(stop: GlobalAssistantLimitStop): Promise<boolean>;
   delay(ms: number): Promise<void>;
+  now(): number;
   coordinatorSlot(): GlobalAssistantSlot;
   successorSlot(
     slot: GlobalAssistantSlot,
@@ -96,8 +103,9 @@ const stopKey = (stop: GlobalAssistantLimitStop) => `${stop.run}:${stop.seq}`;
  */
 export function watchGlobalAssistantUsageLimits(deps: GlobalAssistantUsageLimitDeps): () => void {
   const watched = new Map<string, Watched>();
-  const armed = new Set<string>();
-  /** Terminals whose arming threw: no stop of theirs could be heard. */
+  /** When each terminal was armed: only one armed a while can have reported its stop. */
+  const armedAt = new Map<string, number>();
+  /** Terminals whose arming threw, warned about once. */
   const armFailed = new Set<string>();
 
   const runFor = (terminalId: string) =>
@@ -112,9 +120,15 @@ export function watchGlobalAssistantUsageLimits(deps: GlobalAssistantUsageLimitD
     watched.set(terminalId, seen);
     return seen;
   };
-  /** A session no stop could be heard from is never handed the work. */
+  /**
+   * A session is handed the work only once any stop it was already at has had
+   * time to be heard: one armed just now, or whose arming failed, never is.
+   * Missing one costs an offer the panel still gives; taking a limited one
+   * would stall the workers again.
+   */
   const usable = (run: RunRef) => {
-    if (armFailed.has(run.terminalId)) return false;
+    const at = armedAt.get(run.terminalId);
+    if (at === undefined || deps.now() - at < WATCHED_BEFORE_SUCCESSION_MS) return false;
     const seen = watched.get(run.terminalId);
     return seen === undefined || (seen.stopped === null && !seen.exited && !seen.erroredAfterLimit);
   };
@@ -148,17 +162,17 @@ export function watchGlobalAssistantUsageLimits(deps: GlobalAssistantUsageLimitD
     for (const terminalId of [...watched.keys()]) {
       if (!live.has(terminalId)) watched.delete(terminalId);
     }
-    for (const terminalId of [...armed]) {
-      if (!live.has(terminalId)) armed.delete(terminalId);
+    for (const terminalId of [...armedAt.keys()]) {
+      if (!live.has(terminalId)) armedAt.delete(terminalId);
     }
     for (const terminalId of [...armFailed]) {
       if (!live.has(terminalId)) armFailed.delete(terminalId);
     }
     for (const terminalId of live) {
-      if (armed.has(terminalId)) continue;
+      if (armedAt.has(terminalId)) continue;
       try {
         deps.armStopReports(terminalId);
-        armed.add(terminalId);
+        armedAt.set(terminalId, deps.now());
         armFailed.delete(terminalId);
       } catch (err) {
         // Asked again at the next sync; until then it never takes the work.
@@ -179,8 +193,6 @@ export function watchGlobalAssistantUsageLimits(deps: GlobalAssistantUsageLimitD
     const historyId = `global-assistant-usage-limit:${stopKey(stop)}`;
     // The report's locator can find an older banner above a newer error.
     if (!(await confirmStop(stop))) return;
-    // A session started since the last sync is armed before it can be chosen.
-    sync();
     let behavior: HelpAssistantCoordinatorUsageLimit;
     try {
       behavior = await deps.behavior();
@@ -252,7 +264,7 @@ export function watchGlobalAssistantUsageLimits(deps: GlobalAssistantUsageLimitD
   });
   const offProcess = deps.onProcessChanged((terminalId) => {
     watched.delete(terminalId);
-    armed.delete(terminalId);
+    armedAt.delete(terminalId);
     sync();
   });
   sync();
@@ -262,7 +274,7 @@ export function watchGlobalAssistantUsageLimits(deps: GlobalAssistantUsageLimitD
     offState();
     offProcess();
     watched.clear();
-    armed.clear();
+    armedAt.clear();
     armFailed.clear();
   };
 }
