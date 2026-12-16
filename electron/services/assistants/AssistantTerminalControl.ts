@@ -1071,6 +1071,10 @@ export class AssistantTerminalControl {
     // The read was async: the run must still be the one the caller named.
     this.requireGeneration(caller, target, request.generation);
     const { text, handbackCode } = this.prepareLine(caller, target, request);
+    // A peer's message is stamped with the side its sender wrote from (#18509),
+    // which a handover can swap before it is typed.
+    const sentAsSlot = target.scope === "global-peer" ? this.callerGlobalSlot(caller) : null;
+    const sentAsRole = sentAsSlot === null ? null : this.globalRoleOf(sentAsSlot);
     let held: ReturnType<WorkerSteerQueue["hold"]>;
     try {
       held = queue!.hold({
@@ -1098,13 +1102,21 @@ export class AssistantTerminalControl {
         ...(handbackCode !== undefined ? { handbackCode } : {}),
         ttlSeconds: whenBusy.queue.ttlSeconds,
         // Still the session the caller named, and still one it reaches.
-        authorize: () =>
-          this.resolve(caller, terminalId)?.sessionId === target.sessionId
-            ? whenBusy.authorize()
-            : {
-                code: ASSISTANT_TARGET_REFUSALS.notFound,
-                message: "The assistant it was held for is gone.",
-              },
+        authorize: () => {
+          if (this.resolve(caller, terminalId)?.sessionId !== target.sessionId) {
+            return {
+              code: ASSISTANT_TARGET_REFUSALS.notFound,
+              message: "The assistant it was held for is gone.",
+            };
+          }
+          if (sentAsSlot !== null && this.globalRoleOf(sentAsSlot) !== sentAsRole) {
+            return {
+              code: ASSISTANT_TARGET_REFUSALS.notFound,
+              message: "Coordination moved since it was held, so its stamp no longer holds.",
+            };
+          }
+          return whenBusy.authorize();
+        },
         isWriting: () => this.writing.has(terminalId),
         ...(whenBusy.takeNotice !== undefined ? { takeNotice: whenBusy.takeNotice } : {}),
         ...(whenBusy.onWritten !== undefined ? { onWritten: whenBusy.onWritten } : {}),

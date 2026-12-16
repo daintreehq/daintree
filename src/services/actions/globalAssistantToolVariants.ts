@@ -1,14 +1,14 @@
 import { z } from "zod";
-import type { ActionDefinition } from "@shared/types/actions";
 import { GLOBAL_PEER_SEND_TOOL, GLOBAL_PEER_STATUS_TOOL } from "@shared/config/globalAssistant";
 import {
   QueueTtlSecondsArgSchema,
   QueuedSendRecordSchema,
   QueuedSendTokenArgSchema,
 } from "@shared/types/queuedSend";
+import type { AnyActionDefinition } from "./actionTypes";
 import { TerminalSendCommandOwnedResultSchema } from "./definitions/schemas";
 
-type Variant = (definition: ActionDefinition) => ActionDefinition;
+type Variant = (definition: AnyActionDefinition) => AnyActionDefinition;
 
 /**
  * How the global assistant's root tools that a project's sessions also list
@@ -28,7 +28,16 @@ export const GLOBAL_ASSISTANT_TOOL_VARIANTS: Readonly<Record<string, Variant>> =
       ...definition,
       description:
         'Send a message to another global session in `assistant.list`\'s `assistants`. Returns once accepted, not delivered. Mid-turn it is refused, or with `whenBusy: "queue"` held for its next prompt: read what became of it with `terminal.getStatus` and its `queuedSendToken`, or withdraw it with `terminal.cancelQueuedSend`.',
-      argsSchema: args.extend({
+      // Only what the send between sessions takes: no notice, reply wait or
+      // handback, and always the run it names.
+      argsSchema: z.object({
+        terminalId: args.shape.terminalId,
+        command: args.shape.command,
+        generation: z
+          .number()
+          .int()
+          .min(0)
+          .describe("The session's `generation` from `assistant.list`'s `assistants`."),
         whenBusy: z
           .enum(["refuse", "queue"])
           .optional()
@@ -37,7 +46,14 @@ export const GLOBAL_ASSISTANT_TOOL_VARIANTS: Readonly<Record<string, Variant>> =
           ),
         queueTtlSeconds: QueueTtlSecondsArgSchema,
       }),
-      resultSchema: TerminalSendCommandOwnedResultSchema,
+      resultSchema: TerminalSendCommandOwnedResultSchema.extend({
+        submissionToken: z
+          .string()
+          .optional()
+          .describe(
+            "The line's own token, which a global session can't read back. Absent when held."
+          ),
+      }),
     };
   },
   [GLOBAL_PEER_STATUS_TOOL]: (definition) => ({

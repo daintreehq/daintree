@@ -3303,38 +3303,11 @@ export const MCP_GLOBAL_ASSISTANT_BASE_MANIFEST: readonly ActionManifestEntry[] 
           description:
             "A shell command or the agent's next prompt. Multi-line text goes in atomically with one Enter.",
         },
-        handback: {
-          description:
-            "Ask the agent to end its reply with a Daintree marker, read back as `lastHandback`. Agent panels only.",
-          type: "boolean",
-        },
         generation: {
-          description: "Run you read: assistant-listing generation or host-listing incarnation.",
           type: "integer",
           minimum: 0,
           maximum: 9007199254740991,
-        },
-        notify: {
-          description:
-            "When this agent next stops, Daintree types its handback summary, else its screen, into your prompt; may be missed: poll too. Agent panes and assistants only.",
-          type: "boolean",
-        },
-        replyLines: {
-          description:
-            "With notify: screen lines quoted (default 40, 0 for none); with handback, up to the marker. Set, it quotes despite a summary.",
-          type: "integer",
-          minimum: 0,
-          maximum: 200,
-        },
-        waitForReply: {
-          description: "Hold the call until the agent finishes; its reply comes back in `reply`.",
-          type: "boolean",
-        },
-        waitSeconds: {
-          description: "Longest wait, 1-1800 s (default 300).",
-          type: "integer",
-          minimum: 1,
-          maximum: 1800,
+          description: "The session's `generation` from `assistant.list`'s `assistants`.",
         },
         whenBusy: {
           description:
@@ -3349,7 +3322,7 @@ export const MCP_GLOBAL_ASSISTANT_BASE_MANIFEST: readonly ActionManifestEntry[] 
           maximum: 3600,
         },
       },
-      required: ["terminalId", "command"],
+      required: ["terminalId", "command", "generation"],
     },
     kind: "command",
     name: "terminal.sendCommand",
@@ -3370,7 +3343,7 @@ export const MCP_GLOBAL_ASSISTANT_BASE_MANIFEST: readonly ActionManifestEntry[] 
         },
         submissionToken: {
           description:
-            "Pass with `terminalId` to a status read to see how far it got. Kept for the last 32 per terminal; lost on restart. Absent when held.",
+            "The line's own token, which a global session can't read back. Absent when held.",
           type: "string",
         },
         message: {

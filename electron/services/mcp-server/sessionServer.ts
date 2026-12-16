@@ -2375,7 +2375,7 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
           emitToolCallStarted(false, false);
           const read = globalPeerStatusArgs(args);
           if (!read.ok) {
-            const error = { code: "VALIDATION_ERROR", message: read.message };
+            const error = { code: "VALIDATION_ERROR" as const, message: read.message };
             outcome = { kind: "result", value: { ok: false, error } };
             return buildToolError(error);
           }

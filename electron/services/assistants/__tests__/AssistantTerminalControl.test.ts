@@ -2081,6 +2081,8 @@ describe("AssistantTerminalControl (#13496)", () => {
             generation: 7,
             ttlSeconds: 600,
             promptAsWritten: "The person wants the GPU run on studio-02.",
+            // What someone else typed before it was held, so later input drops it.
+            run: { lastForeignPromptInputAt: 500 },
           });
           expect(request.handbackCode).toBeUndefined();
           expect(request.text).toMatch(
@@ -2100,6 +2102,25 @@ describe("AssistantTerminalControl (#13496)", () => {
             1
           );
           expect(authorize()).toMatchObject({ code: "ASSISTANT_NOT_FOUND" });
+        });
+
+        it("drops it once the peer's session is replaced", async () => {
+          await sendUp();
+          const { authorize } = hold.mock.calls[0]![0];
+          lanes.find((lane) => lane.running.terminalId === "t-global")!.running.sessionId =
+            "global-session-replaced";
+          expect(authorize()).toMatchObject({ code: "ASSISTANT_NOT_FOUND" });
+        });
+
+        it("drops it once a handover swaps the side its stamp names", async () => {
+          await sendUp();
+          const { authorize, text } = hold.mock.calls[0]![0];
+          expect(text).toMatch(/conversation session \(slot 1\)/);
+          // Same sessions, same runs: only which one coordinates moved.
+          coordinator = 1;
+          expect(authorize()).toMatchObject({ code: "ASSISTANT_NOT_FOUND" });
+          coordinator = GLOBAL_ASSISTANT_SLOT;
+          expect(authorize()).toBeNull();
         });
 
         it("still refuses one whose peer has a draft typed since it settled", async () => {
