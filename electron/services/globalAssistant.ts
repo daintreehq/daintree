@@ -31,6 +31,7 @@ import {
 import { onAgentDefaultsChanged } from "./agentDefaults.js";
 import type { HelpSessionService } from "./HelpSessionService.js";
 import type { PtyClient } from "./PtyClient.js";
+import type { GlobalAssistantUsageLimitWatch } from "./globalAssistantUsageLimit.js";
 import { getWindowRegistry } from "../window/windowRef.js";
 
 /** A keep-running choice that didn't reach disk (#18177): held, and saved again with the next write. */
@@ -275,7 +276,9 @@ export function getGlobalAssistantService(
   return service;
 }
 
-let usageLimitWatch: Promise<(() => void) | null> | null = null;
+let usageLimitWatch: Promise<GlobalAssistantUsageLimitWatch | null> | null = null;
+/** The watch once started, for a handover offered from it to ask whether its target stopped since. */
+let liveUsageLimitWatch: GlobalAssistantUsageLimitWatch | null = null;
 /** Told when any session's run starts, ends or settles, for the usage-limit watch. */
 const runListeners = new Set<() => void>();
 
@@ -309,13 +312,14 @@ function startUsageLimitWatch(): void {
         pty?.on(event, listener as (...args: unknown[]) => void);
         return () => void pty?.off(event, listener as (...args: unknown[]) => void);
       };
-      return watchGlobalAssistantUsageLimits({
+      liveUsageLimitWatch = watchGlobalAssistantUsageLimits({
         runs: globalAssistantRuns,
         armStopReports: (terminalId) => pty?.setCodexLimitContinue(terminalId, true),
         stopShown: async ({ terminalId, run, seq }) =>
           (await pty?.limitStopShownAsync(terminalId, { run, seq })) === true,
         delay: (ms) => new Promise((resolve) => setTimeout(resolve, ms).unref?.()),
-        now: () => Date.now(),
+        // Monotonic: a clock set forward never ages a session into taking the work.
+        now: () => performance.now(),
         coordinatorSlot: globalAssistantCoordinatorSlot,
         successorSlot: globalAssistantLimitSuccessorSlot,
         behavior: () =>
@@ -366,6 +370,7 @@ function startUsageLimitWatch(): void {
           };
         },
       });
+      return liveUsageLimitWatch;
     })
     // Failing to start, or in its first arming, leaves sessions as they were.
     .catch((err: unknown) => {
@@ -679,6 +684,15 @@ export async function handGlobalAssistantCoordination(
       userMessage: `${sessionName(from ?? coordinator)} or ${sessionName(slot)} changed since this was offered, so nothing was handed over.`,
     });
   }
+  // Offered while it ran clear; a limit it hit since would stall the workers again.
+  const targetRun = target.getRunningSession();
+  if (runs !== undefined && targetRun && liveUsageLimitWatch?.isLimited(targetRun.terminalId)) {
+    throw new AppError({
+      code: "VALIDATION",
+      message: "The offered global assistant session is at a usage limit.",
+      userMessage: `${sessionName(slot)} stopped at a usage limit too, so nothing was handed over.`,
+    });
+  }
   if (!target.isOccupied()) {
     throw new AppError({
       code: "VALIDATION",
@@ -984,7 +998,8 @@ async function liveAgentUsable(agentId: string): Promise<boolean> {
  */
 export function beginGlobalAssistantShutdown(): Promise<void> {
   shuttingDown = true;
-  void usageLimitWatch?.then((stop) => stop?.());
+  liveUsageLimitWatch = null;
+  void usageLimitWatch?.then((watch) => watch?.dispose());
   return Promise.all(peekGlobalAssistantServices().map((service) => service.shutdown())).then(
     () => undefined
   );

@@ -91,6 +91,12 @@ interface Watched {
 const sessionName = (slot: GlobalAssistantSlot) => `Session ${globalAssistantSessionNumber(slot)}`;
 const stopKey = (stop: GlobalAssistantLimitStop) => `${stop.run}:${stop.seq}`;
 
+export interface GlobalAssistantUsageLimitWatch {
+  dispose(): void;
+  /** Whether the terminal's session is at a usage limit, as far as its reports say. */
+  isLimited(terminalId: string): boolean;
+}
+
 /**
  * Watch every global session's run for a stop on a usage limit (#18510), and
  * when the one that coordinates stops, do what the person chose once in
@@ -99,9 +105,11 @@ const stopKey = (stop: GlobalAssistantLimitStop) => `${stop.run}:${stop.seq}`;
  * Codex): its own reading of the agent's limit banner, settled with the agent
  * not working, reported once per sighting. A run's terminal is armed for
  * those reports while it runs; nothing continues it. The stop lasts until its
- * agent works again. Answers the unsubscribe.
+ * agent works again.
  */
-export function watchGlobalAssistantUsageLimits(deps: GlobalAssistantUsageLimitDeps): () => void {
+export function watchGlobalAssistantUsageLimits(
+  deps: GlobalAssistantUsageLimitDeps
+): GlobalAssistantUsageLimitWatch {
   const watched = new Map<string, Watched>();
   /** When each terminal was armed: only one armed a while can have reported its stop. */
   const armedAt = new Map<string, number>();
@@ -268,13 +276,19 @@ export function watchGlobalAssistantUsageLimits(deps: GlobalAssistantUsageLimitD
     sync();
   });
   sync();
-  return () => {
-    offRuns();
-    offStopped();
-    offState();
-    offProcess();
-    watched.clear();
-    armedAt.clear();
-    armFailed.clear();
+  return {
+    dispose: () => {
+      offRuns();
+      offStopped();
+      offState();
+      offProcess();
+      watched.clear();
+      armedAt.clear();
+      armFailed.clear();
+    },
+    isLimited: (terminalId) => {
+      const seen = watched.get(terminalId);
+      return seen !== undefined && (seen.stopped !== null || seen.erroredAfterLimit);
+    },
   };
 }

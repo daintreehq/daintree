@@ -118,9 +118,11 @@ vi.mock("../assistants/assistantLaunch.js", () => ({
   },
 }));
 vi.mock("../viewless/index.js", () => ({ spawnHostAssistantLive: async () => ({}) }));
+const ptyListeners = vi.hoisted(() => new Map<string, (...args: unknown[]) => void>());
 vi.mock("../../window/serviceRefs.js", () => ({
   getPtyClient: () => ({
-    on: () => {},
+    on: (event: string, listener: (...args: unknown[]) => void) =>
+      ptyListeners.set(event, listener),
     off: () => {},
     setCodexLimitContinue: () => {},
     kill: () => {},
@@ -148,6 +150,7 @@ beforeEach(async () => {
   help.keepSaves = true;
   help.discards = [];
   work.moved = [];
+  ptyListeners.clear();
   vi.resetModules();
   registry = await import("../globalAssistant.js");
 });
@@ -714,6 +717,29 @@ describe("global assistant sessions (#18142)", () => {
         expect(coordinating()).toEqual([true, false, false]);
 
         await registry.handGlobalAssistantCoordination(1, 0, runs);
+        expect(coordinating()).toEqual([false, true, false]);
+      });
+
+      it("refuses an offered handover to a session that stopped at a limit since (#18510)", async () => {
+        const [first, second] = await threeRunning();
+        const runs = {
+          from: first.getRunningSession()!.sessionId,
+          to: second.getRunningSession()!.sessionId,
+        };
+        await vi.waitFor(() => expect(ptyListeners.has("codex-limit-stopped")).toBe(true));
+        ptyListeners.get("codex-limit-stopped")!({
+          terminalId: second.getRunningSession()!.terminalId,
+          run: "r1",
+          seq: 1,
+        });
+
+        await expect(registry.handGlobalAssistantCoordination(1, 0, runs)).rejects.toMatchObject({
+          code: "VALIDATION",
+          userMessage: "Session 2 stopped at a usage limit too, so nothing was handed over.",
+        });
+        expect(coordinating()).toEqual([true, false, false]);
+        // The person's own choice in the panel still goes through.
+        await registry.handGlobalAssistantCoordination(1);
         expect(coordinating()).toEqual([false, true, false]);
       });
 

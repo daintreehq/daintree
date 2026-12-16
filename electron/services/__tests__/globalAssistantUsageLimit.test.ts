@@ -107,7 +107,7 @@ function harness(
       return () => (listeners.process = null);
     },
   };
-  const stop = watchGlobalAssistantUsageLimits(deps);
+  const watch = watchGlobalAssistantUsageLimits(deps);
   // Long enough watched to take the work.
   state.now = WATCHED_BEFORE_SUCCESSION_MS;
   return {
@@ -117,7 +117,8 @@ function harness(
     handOvers,
     armed,
     checked,
-    stop,
+    stop: () => watch.dispose(),
+    isLimited: (terminalId: string) => watch.isLimited(terminalId),
     limitStop: (terminalId: string, seq = 1, run = "r1") =>
       listeners.stopped?.({ terminalId, run, seq }),
     agent: (terminalId: string, agentState: AgentState, waitingReason?: WaitingReason) =>
@@ -445,7 +446,11 @@ describe("watchGlobalAssistantUsageLimits (#18510)", () => {
   it("forgets a stop when its process is replaced", async () => {
     const h = harness("ask");
     h.limitStop("t-1");
+    expect(h.isLimited("t-1")).toBe(true);
     h.processChanged("t-1");
+    expect(h.isLimited("t-1")).toBe(false);
+    // The new process is watched afresh before it can take the work.
+    h.state.now += WATCHED_BEFORE_SUCCESSION_MS;
     h.limitStop("t-0");
     await h.settle();
     expect(offerOf(h.toasts.at(-1))).toEqual({ from: 0, to: 1 });
