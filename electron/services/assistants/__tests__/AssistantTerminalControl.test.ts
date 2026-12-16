@@ -242,9 +242,12 @@ describe("AssistantTerminalControl (#13496)", () => {
     it("reports a usage-limit sighting on an entry and on self, and leaves it out when none is held (#18511)", async () => {
       addLane(0, "t-hub", {
         sessionId: "hub-session",
-        record: atPrompt({ usageLimitObservedAt: 4_000 }),
+        record: atPrompt({ agentState: "idle", usageLimitObservedAt: 4_000 }),
       });
-      addLane(1, "t-one", { record: atPrompt({ usageLimitObservedAt: 5_000 }) });
+      // Held whatever the state: a pane keeps it until its agent works again.
+      addLane(1, "t-one", {
+        record: atPrompt({ agentState: "working", usageLimitObservedAt: 5_000 }),
+      });
       addLane(2, "t-two");
 
       const listed = await control.list(LOCAL);
@@ -1638,12 +1641,15 @@ describe("AssistantTerminalControl (#13496)", () => {
     });
 
     it("reports the global's usage-limit sighting on its pointer (#18511)", async () => {
-      addGlobal({ generation: 7, record: atPrompt({ usageLimitObservedAt: 6_000 }) });
+      addGlobal({
+        generation: 7,
+        record: atPrompt({ agentState: "exited", usageLimitObservedAt: 6_000 }),
+      });
 
       expect((await control.list(LOCAL)).global).toEqual({
         terminalId: "t-global",
         generation: 7,
-        agentState: "waiting",
+        agentState: "exited",
         usageLimitObservedAt: 6_000,
       });
     });
@@ -1826,8 +1832,14 @@ describe("AssistantTerminalControl (#13496)", () => {
       });
 
       it("reports each session's usage-limit sighting: self, peers and `global` (#18511)", async () => {
-        byTerminal("t-global-0")!.record = atPrompt({ usageLimitObservedAt: 7_000 });
-        byTerminal("t-global-1")!.record = atPrompt({ usageLimitObservedAt: 8_000 });
+        byTerminal("t-global-0")!.record = atPrompt({
+          agentState: "working",
+          usageLimitObservedAt: 7_000,
+        });
+        byTerminal("t-global-1")!.record = atPrompt({
+          agentState: "idle",
+          usageLimitObservedAt: 8_000,
+        });
 
         const listed = await control.list(callerAt(1));
         expect(listed.self).toMatchObject({ slot: 1, usageLimitObservedAt: 8_000 });

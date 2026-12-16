@@ -317,6 +317,11 @@ describe("mapTerminalInfo", () => {
     expect(
       mapTerminalInfo(makeTerminal({ usageLimitObservedAt: 6_000 }), ctx).usageLimitObservedAt
     ).toBe(6_000);
+    // A status read that asked after a submission gets it too.
+    expect(
+      mapTerminalInfo(makeTerminal({ usageLimitObservedAt: 6_000 }), ctx, "tok-1")
+        .usageLimitObservedAt
+    ).toBe(6_000);
     expect(mapTerminalInfo(makeTerminal(), ctx).usageLimitObservedAt).toBeUndefined();
   });
 

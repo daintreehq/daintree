@@ -3200,6 +3200,9 @@ export const MCP_EXTERNAL_BASE_MANIFEST: readonly ActionManifestEntry[] = [
           },
           required: ["message", "observedAt", "truncated"],
         },
+        usageLimitObservedAt: {
+          type: "number",
+        },
         exitCode: {
           type: ["number", "null"],
           description:
@@ -3335,6 +3338,9 @@ export const MCP_EXTERNAL_BASE_MANIFEST: readonly ActionManifestEntry[] = [
                   },
                 },
                 required: ["message", "observedAt", "truncated"],
+              },
+              usageLimitObservedAt: {
+                type: "number",
               },
               exitCode: {
                 type: ["number", "null"],

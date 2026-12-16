@@ -1206,4 +1206,37 @@ describe("lastHandback on wait results (#12488)", () => {
     expect(result.lastOutputChangeAt).toBe(5);
     expect(result).not.toHaveProperty("lastHandback");
   });
+
+  it("attaches each terminal's own usage-limit sighting, single and batched (#18511)", async () => {
+    const single = nextIds();
+    seedWorkingAgent(single.terminalId, single.agentId);
+    installPtyClient(async () => ({ usageLimitObservedAt: 7_000 }) as never);
+    const pending = handleWaitUntilIdle(
+      { terminalId: single.terminalId, timeoutMs: 10_000 },
+      new AbortController().signal,
+      { maxTimeoutMs: 5_000 }
+    );
+    await new Promise((r) => setTimeout(r, 10));
+    emitIdle(single.terminalId, single.agentId);
+    expect(await pending).toMatchObject({ busyState: "idle", usageLimitObservedAt: 7_000 });
+
+    const asked = nextIds();
+    const other = nextIds();
+    seedWorkingAgent(asked.terminalId, asked.agentId);
+    seedWorkingAgent(other.terminalId, other.agentId);
+    installPtyClient(
+      async (id) => (id === asked.terminalId ? { usageLimitObservedAt: 8_000 } : {}) as never
+    );
+    const batch = handleWaitUntilIdleBatch(
+      { terminalIds: [asked.terminalId, other.terminalId], mode: "all", timeoutMs: 10_000 },
+      new AbortController().signal,
+      { maxTimeoutMs: 5_000 }
+    );
+    await new Promise((r) => setTimeout(r, 10));
+    emitIdle(asked.terminalId, asked.agentId);
+    emitIdle(other.terminalId, other.agentId);
+    const byId = new Map((await batch).results.map((entry) => [entry.terminalId, entry]));
+    expect(byId.get(asked.terminalId)?.usageLimitObservedAt).toBe(8_000);
+    expect(byId.get(other.terminalId)).not.toHaveProperty("usageLimitObservedAt");
+  });
 });

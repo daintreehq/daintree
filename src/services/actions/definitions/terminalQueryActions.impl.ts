@@ -45,6 +45,13 @@ import {
 const OUTPUT_ACTIVITY_IDS_PER_READ = 256;
 
 /**
+ * Ceiling on the usage-limit read a status call without output makes (#18511),
+ * like the wait's own pty-host lookup: a stalled shard costs the caller the
+ * sighting, never the panel's answer or `host.status`'s whole budget.
+ */
+const USAGE_LIMIT_READ_TIMEOUT_MS = 500;
+
+/**
  * The panel when restore held it rather than launched it (#18171). `addPanel`
  * commits the hold and returns before any spawn, so the pty-host has nothing to
  * answer for it. Not a type guard: a PTY panel that isn't held is still one.
@@ -269,6 +276,9 @@ export const terminalQueryActionRuns = {
     // reported only when output was asked for (#12495). The same batched read
     // runs on every call for the usage-limit sighting (#18511), which the
     // panel never holds; it reads plain record fields and no pty grid (#17809).
+    // Without output the read is best-effort: bounded, and a failure leaves the
+    // sighting out rather than putting an error on a row whose agent the panel
+    // still answers for, which a delivery would take for a stopped agent.
     let activity: Record<string, TerminalOutputActivityLookup> | null = null;
     let activityError: string | undefined;
     // A held pane has no process to read, so it is left out of every pty-host
@@ -284,14 +294,43 @@ export const terminalQueryActionRuns = {
     // rejection like any other failure, rather than escaping the call.
     const readOutputs = async (): Promise<Record<string, SerializedTerminalSnapshot | null>> =>
       idsToFetch.length > 0 ? window.electron.terminal.getSerializedStates(idsToFetch) : {};
-    // Chunked to the lookup's id cap: the default poll lists every pane in the view.
-    const readActivity = async (): Promise<Record<string, TerminalOutputActivityLookup>> => {
+    // Chunked to the lookup's id cap: the default poll lists every pane in the
+    // view. A chunk that fails leaves its own ids unread, and only a read that
+    // failed whole fails the batch.
+    const readActivityChunks = async (): Promise<Record<string, TerminalOutputActivityLookup>> => {
       const chunks: string[][] = [];
       for (let i = 0; i < activityIds.length; i += OUTPUT_ACTIVITY_IDS_PER_READ) {
         chunks.push(activityIds.slice(i, i + OUTPUT_ACTIVITY_IDS_PER_READ));
       }
-      const reads = await Promise.all(chunks.map((ids) => terminalClient.getOutputActivity(ids)));
-      return Object.assign({}, ...reads);
+      const reads = await Promise.allSettled(
+        chunks.map(async (ids) => terminalClient.getOutputActivity(ids))
+      );
+      const firstFailure = reads.find((read) => read.status === "rejected");
+      if (firstFailure !== undefined && reads.every((read) => read.status === "rejected")) {
+        throw firstFailure.reason;
+      }
+      const merged: Record<string, TerminalOutputActivityLookup> = {};
+      reads.forEach((read, index) => {
+        if (read.status === "fulfilled") Object.assign(merged, read.value);
+        else for (const id of chunks[index]!) merged[id] = { status: "unreadable" };
+      });
+      return merged;
+    };
+    const readActivity = async (): Promise<Record<string, TerminalOutputActivityLookup>> => {
+      if (activityIds.length === 0) return {};
+      if (includeOutput) return readActivityChunks();
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const deadline = new Promise<never>((_, reject) => {
+        timer = setTimeout(
+          () => reject(new Error("Usage-limit read timed out")),
+          USAGE_LIMIT_READ_TIMEOUT_MS
+        );
+      });
+      try {
+        return await Promise.race([readActivityChunks(), deadline]);
+      } finally {
+        clearTimeout(timer);
+      }
     };
     // Independent reads, run side by side so the activity hop adds no
     // latency on top of serialization, and settled separately so either
@@ -464,18 +503,13 @@ export const terminalQueryActionRuns = {
 
       if (isPtyPanel(terminal)) {
         if (activityError !== undefined) {
-          appendError(activityError);
+          if (includeOutput) appendError(activityError);
         } else if (activity !== null) {
           const lookup = activity[terminal.id] ?? { status: "unreadable" as const };
           if (lookup.status === "unreadable") {
             // Nothing was read. Left silent, a missing timestamp would pass
-            // for a screen that never changed, or a pane that never showed a
-            // usage limit.
-            appendError(
-              includeOutput
-                ? "Output activity unavailable for this terminal"
-                : "Usage-limit observation unavailable for this terminal"
-            );
+            // for a screen that never changed.
+            if (includeOutput) appendError("Output activity unavailable for this terminal");
           } else {
             if (includeOutput && lookup.lastOutputChangeAt !== undefined) {
               entry.lastOutputChangeAt = lookup.lastOutputChangeAt;

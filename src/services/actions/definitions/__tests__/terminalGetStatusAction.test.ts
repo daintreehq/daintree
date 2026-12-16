@@ -26,6 +26,7 @@ import type { TerminalStatusResult } from "@shared/types/terminalStatus";
 import { MCP_RESPONSE_TEXT_MAX_BYTES } from "@shared/config/mcpLimits";
 import { registerTerminalQueryActions } from "../terminalQueryActions";
 import { TerminalStatusResultSchema } from "../schemas";
+import { TerminalStatusEntrySchema } from "@shared/types/terminalStatusSchemas";
 
 /**
  * Snapshots cross IPC bundled with the grid they were captured at (#11552).
@@ -1172,6 +1173,8 @@ describe("terminal.getStatus output activity (#12495)", () => {
       submissionToken: "tok-1",
     });
 
+    expect(tokened.terminals[0]?.submission).toEqual({ token: "tok-1", phase: "unknown" });
+    expect(plain.terminals[0]).not.toHaveProperty("submission");
     // One status-fields read per call, which touches no pty grid (#17809).
     expect(terminalClientMock.getOutputActivity.mock.calls).toEqual([[["t1"]], [["t1"]]]);
     expect(getSerializedStatesMock).not.toHaveBeenCalled();
@@ -1192,23 +1195,32 @@ describe("terminal.getStatus output activity (#12495)", () => {
   it("reports a pane's usage-limit sighting with or without output, and none it didn't hold (#18511)", async () => {
     panels(
       { id: "t1", kind: "terminal", location: "grid", agentState: "waiting" },
-      { id: "t2", kind: "terminal", location: "grid", agentState: "idle" }
+      { id: "t2", kind: "terminal", location: "grid", agentState: "idle" },
+      { id: "t3", kind: "terminal", location: "grid", agentState: "working" }
     );
-    getSerializedStatesMock.mockResolvedValue(snapshotMap({ t1: "alpha", t2: "beta" }));
+    getSerializedStatesMock.mockResolvedValue(snapshotMap({ t1: "alpha", t2: "beta", t3: "c" }));
     terminalClientMock.getOutputActivity.mockResolvedValue({
       t1: { status: "read", usageLimitObservedAt: 9_000 },
       t2: { status: "read" },
+      t3: { status: "read", usageLimitObservedAt: 9_500 },
     });
 
     for (const args of [{}, { includeOutput: {} }]) {
       const result = await callGetStatus(setupActions(), args);
-      expect(result.terminals[0]?.usageLimitObservedAt).toBe(9_000);
+      expect(result.terminals.map((entry) => entry.usageLimitObservedAt)).toEqual([
+        9_000,
+        undefined,
+        9_500,
+      ]);
       expect(result.terminals[1]).not.toHaveProperty("usageLimitObservedAt");
       expect(result.unavailableFields).not.toContain("usageLimitObservedAt");
+      expect(TerminalStatusEntrySchema.parse(result.terminals[2])).toMatchObject({
+        usageLimitObservedAt: 9_500,
+      });
     }
   });
 
-  it("says when a default poll couldn't read the sighting, rather than reading as none (#18511)", async () => {
+  it("leaves a sighting it couldn't read out of a default poll, with no row error (#18511)", async () => {
     panels(
       { id: "t1", kind: "terminal", location: "grid", agentState: "working" },
       { id: "t2", kind: "terminal", location: "grid", agentState: "working" }
@@ -1216,20 +1228,31 @@ describe("terminal.getStatus output activity (#12495)", () => {
     terminalClientMock.getOutputActivity.mockResolvedValue({ t1: { status: "unreadable" } });
 
     const result = await callGetStatus(setupActions());
-    expect(result.terminals[0]?.error).toBe(
-      "Usage-limit observation unavailable for this terminal"
-    );
-    expect(result.terminals[1]?.error).toBe(
-      "Usage-limit observation unavailable for this terminal"
-    );
-
     terminalClientMock.getOutputActivity.mockRejectedValue(new Error("activity died"));
     const failed = await callGetStatus(setupActions());
-    expect(failed.terminals[0]?.error).toBe("activity died");
-    expect(failed.terminals[0]).not.toHaveProperty("usageLimitObservedAt");
+
+    // A row error reads as a stopped agent to a delivery, which the panel still answers for.
+    for (const answer of [result, failed]) {
+      expect(answer.terminals.map((entry) => entry.error)).toEqual([undefined, undefined]);
+      expect(answer.terminals.map((entry) => entry.agentState)).toEqual(["working", "working"]);
+      for (const entry of answer.terminals) {
+        expect(entry).not.toHaveProperty("usageLimitObservedAt");
+      }
+    }
   });
 
-  it("splits the default poll's read at the lookup's id cap", async () => {
+  it("stops waiting on a stalled sighting read, and still answers (#18511)", async () => {
+    panels({ id: "t1", kind: "terminal", location: "grid", agentState: "idle" });
+    terminalClientMock.getOutputActivity.mockReturnValue(new Promise(() => {}));
+
+    const result = await callGetStatus(setupActions());
+
+    expect(result.terminals[0]).toMatchObject({ terminalId: "t1", agentState: "idle" });
+    expect(result.terminals[0]?.error).toBeUndefined();
+    expect(result.terminals[0]).not.toHaveProperty("usageLimitObservedAt");
+  });
+
+  it("splits the read at the lookup's id cap, keeping each chunk's answer apart", async () => {
     panels(
       ...Array.from({ length: 300 }, (_, i) => ({
         id: `t${i}`,
@@ -1238,13 +1261,30 @@ describe("terminal.getStatus output activity (#12495)", () => {
         agentState: "idle" as const,
       }))
     );
+    terminalClientMock.getOutputActivity.mockImplementation(async (ids: string[]) =>
+      Object.fromEntries(ids.map((id) => [id, { status: "read", usageLimitObservedAt: 1 }]))
+    );
 
     const result = await callGetStatus(setupActions());
 
     expect(terminalClientMock.getOutputActivity.mock.calls.map(([ids]) => ids.length)).toEqual([
       256, 44,
     ]);
-    expect(result.terminals.every((entry) => entry.error === undefined)).toBe(true);
+    expect(result.terminals).toHaveLength(300);
+    expect(result.terminals.every((entry) => entry.usageLimitObservedAt === 1)).toBe(true);
+
+    // One chunk failing costs only its own rows, never the other chunk's reads.
+    terminalClientMock.getOutputActivity.mockImplementation(async (ids: string[]) => {
+      if (ids.length === 44) throw new Error("second chunk died");
+      return Object.fromEntries(ids.map((id) => [id, { status: "read", usageLimitObservedAt: 1 }]));
+    });
+    getSerializedStatesMock.mockResolvedValue({});
+    const partial = await callGetStatus(setupActions(), { includeOutput: {} });
+    expect(partial.terminals.slice(0, 256).every((entry) => entry.usageLimitObservedAt === 1)).toBe(
+      true
+    );
+    expect(partial.terminals[0]?.error).toBeUndefined();
+    expect(partial.terminals[299]?.error).toBe("Output activity unavailable for this terminal");
   });
 
   it("fills the host's timestamp for working and settled terminals alike", async () => {

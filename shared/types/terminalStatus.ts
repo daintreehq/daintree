@@ -165,9 +165,10 @@ export interface TerminalStatusEntry {
   updateInstalled?: UpdateInstalledObservation;
   /**
    * When the pane last showed an agent's usage-limit banner, held until its
-   * agent works again or a new session starts (#16136, #18511). An
-   * observation of printed text, not an account fact, and never a reason to
-   * act on its own. Read off the pty-host record on both surfaces.
+   * agent is seen working again (#16136, #18511): a new session in the same
+   * pane keeps it. An observation of printed text, not an account fact, and
+   * never a reason to act on its own. Read off the pty-host record; the
+   * `renderer` answer reads it best-effort, so absent there is "none read".
    */
   usageLimitObservedAt?: number;
   recentOutput?: string | null;

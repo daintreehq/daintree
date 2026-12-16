@@ -270,7 +270,14 @@ describe("collectAgentDirectory (#14160)", () => {
               waitingReason: "prompt",
               usageLimitObservedAt: 9_000,
             }),
-            terminal({ id: "w2", projectId: "p1", detectedAgentId: "codex" }),
+            terminal({
+              id: "w2",
+              projectId: "p1",
+              detectedAgentId: "codex",
+              agentState: "working",
+              usageLimitObservedAt: 9_500,
+            }),
+            terminal({ id: "w3", projectId: "p1", detectedAgentId: "codex" }),
           ],
           degraded: false,
         }),
@@ -281,13 +288,17 @@ describe("collectAgentDirectory (#14160)", () => {
         (entry) => entry.state === "live" && entry.subject.terminalId === id
       );
     expect(live("w1")).toMatchObject({ waitingReason: "prompt", usageLimitObservedAt: 9_000 });
-    expect(live("w2")).not.toHaveProperty("usageLimitObservedAt");
+    expect(live("w2")).toMatchObject({ agentState: "working", usageLimitObservedAt: 9_500 });
+    expect(live("w3")).not.toHaveProperty("usageLimitObservedAt");
     // A malformed value from a later host is read as none, keeping the row.
     const bent = directory.entries.map((entry) =>
       entry.state === "live" ? { ...entry, usageLimitObservedAt: "soon" } : entry
     );
     const reread = AgentDirectorySchema.parse({ ...directory, entries: bent });
     expect(reread.entries).toHaveLength(directory.entries.length);
+    for (const entry of reread.entries) {
+      if (entry.state === "live") expect(entry.usageLimitObservedAt).toBeUndefined();
+    }
   });
 
   it("reads a directory entry with a kind a later host adds as one with none (#18170)", async () => {
