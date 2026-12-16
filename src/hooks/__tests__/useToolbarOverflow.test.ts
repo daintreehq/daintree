@@ -20,7 +20,13 @@ function makeWidths(ids: ToolbarButtonId[], width = 36): Map<string, number> {
 }
 
 describe("computeOverflow", () => {
-  const ids: ToolbarButtonId[] = ["terminal", "browser", "forge-stats", "settings", "resume-sessions"];
+  const ids: ToolbarButtonId[] = [
+    "terminal",
+    "browser",
+    "forge-stats",
+    "settings",
+    "resume-sessions",
+  ];
 
   it("returns all visible at exact fit", () => {
     const widths = makeWidths(ids, 36); // 5 * 36 = 180
@@ -110,7 +116,12 @@ describe("computeOverflow", () => {
 
   describe("pinnedIds — issue #8158", () => {
     it("non-pinned items still overflow normally when pinned IDs are present", () => {
-      const ordered: ToolbarButtonId[] = ["voice-recording", "terminal", "settings", "resume-sessions"];
+      const ordered: ToolbarButtonId[] = [
+        "voice-recording",
+        "terminal",
+        "settings",
+        "resume-sessions",
+      ];
       const widths = makeWidths(ordered, 40);
       // Pinned 40 → availableWidth = 110-40 = 70. Removable = terminal, settings,
       // copy-tree → 120 > 70. target = 70.
@@ -197,7 +208,13 @@ describe("computeOverflow", () => {
 });
 
 describe("computeGuardedOverflow", () => {
-  const ids: ToolbarButtonId[] = ["terminal", "browser", "forge-stats", "settings", "resume-sessions"];
+  const ids: ToolbarButtonId[] = [
+    "terminal",
+    "browser",
+    "forge-stats",
+    "settings",
+    "resume-sessions",
+  ];
 
   it("delegates to computeOverflow on the first call (null previous)", () => {
     const widths = makeWidths(ids, 36);

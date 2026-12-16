@@ -76,11 +76,7 @@ import {
 } from "@/hooks/useToolbarOverflow";
 import { useProjectToolbarOverlay, useResolvedPresentation } from "@/hooks/useResolvedPresentation";
 import { useWindowFullscreen } from "@/hooks/useWindowFullscreen";
-import {
-  useAriaKeyshortcuts,
-  useEffectiveCombo,
-  useShortcutHintHover,
-} from "@/hooks";
+import { useAriaKeyshortcuts, useEffectiveCombo, useShortcutHintHover } from "@/hooks";
 import type { UseProjectSwitcherPaletteReturn } from "@/hooks";
 import { useProjectStore } from "@/store/projectStore";
 import { useScratchStore } from "@/store/scratchStore";

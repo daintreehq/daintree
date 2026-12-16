@@ -319,9 +319,9 @@ describe("project toolbar (#13783)", () => {
     expect(setProjectPresentationLevel(PROJECT_A, "devServer", "hidden").useProjectToolbar).toBe(
       false
     );
-    expect(setProjectPresentationLevel(PROJECT_A, "resumeSessions", "demoted").useProjectToolbar).toBe(
-      null
-    );
+    expect(
+      setProjectPresentationLevel(PROJECT_A, "resumeSessions", "demoted").useProjectToolbar
+    ).toBe(null);
   });
 
   it("keeps the project's dev preview choice when its toolbar is reset", () => {

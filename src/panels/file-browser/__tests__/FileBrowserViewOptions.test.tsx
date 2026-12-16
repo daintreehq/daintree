@@ -94,9 +94,13 @@ vi.mock("@/components/ui/tooltip", () => ({
 
 // The submenu's own body is covered in CopyTreeRecentsPanel.test.tsx.
 vi.mock("@/components/CopyTree/CopyTreeRecentsPanel", () => ({
-  CopyTreeSubmenu: ({ copyLabel, "data-testid": testId }: { copyLabel: string; "data-testid"?: string }) => (
-    <div data-testid={testId}>{copyLabel}</div>
-  ),
+  CopyTreeSubmenu: ({
+    copyLabel,
+    "data-testid": testId,
+  }: {
+    copyLabel: string;
+    "data-testid"?: string;
+  }) => <div data-testid={testId}>{copyLabel}</div>,
 }));
 
 // Context, not a module-level stash: there are two radio groups (key and
@@ -240,9 +244,7 @@ describe("FileBrowserViewOptions dotfile filter", () => {
 describe("FileBrowserViewOptions Copy context (#18514)", () => {
   it("offers the tree's Copy context submenu when the host hands one over", () => {
     renderMenu({ copyContext: { copyLabel: "Copy folder context", onCopy: vi.fn() } });
-    expect(screen.getByTestId("file-browser-copy-context").textContent).toBe(
-      "Copy folder context"
-    );
+    expect(screen.getByTestId("file-browser-copy-context").textContent).toBe("Copy folder context");
   });
 
   it("leaves it out where the host has no tree to copy", () => {

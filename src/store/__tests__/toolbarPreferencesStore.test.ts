@@ -884,7 +884,9 @@ describe("toolbarPreferencesStore", () => {
     it("sanitizeButtonList strips assistant-toggle when set via setRightButtons", async () => {
       const store = await loadStore();
 
-      store.getState().setRightButtons(["settings", "assistant-toggle" as never, "notification-center"]);
+      store
+        .getState()
+        .setRightButtons(["settings", "assistant-toggle" as never, "notification-center"]);
 
       const { layout } = store.getState();
       expect(layout.rightButtons).not.toContain("assistant-toggle");
@@ -895,14 +897,18 @@ describe("toolbarPreferencesStore", () => {
     it("sanitizeButtonList dedupes repeated ids when set via setRightButtons (#10937)", async () => {
       const store = await loadStore();
 
-      store.getState().setRightButtons(["settings", "forge-stats", "forge-stats", "notification-center"]);
+      store
+        .getState()
+        .setRightButtons(["settings", "forge-stats", "forge-stats", "notification-center"]);
 
       const { rightButtons } = store.getState().layout;
       expect(rightButtons.filter((id) => id === "forge-stats")).toHaveLength(1);
       // Non-duplicated ids all survive, in first-occurrence order.
       expect(rightButtons).toContain("notification-center");
       expect(rightButtons.indexOf("settings")).toBeLessThan(rightButtons.indexOf("forge-stats"));
-      expect(rightButtons.indexOf("forge-stats")).toBeLessThan(rightButtons.indexOf("notification-center"));
+      expect(rightButtons.indexOf("forge-stats")).toBeLessThan(
+        rightButtons.indexOf("notification-center")
+      );
     });
 
     it("migrates v0 state through all migrations", async () => {
@@ -1295,7 +1301,11 @@ describe("toolbarPreferencesStore", () => {
               layout: {
                 leftButtons: ["terminal", "browser", "file-browser", "dev-server"],
                 rightButtons: ["settings"],
-                pinnedButtons: { "file-browser": false, "notification-center": false, "acme.tool": true },
+                pinnedButtons: {
+                  "file-browser": false,
+                  "notification-center": false,
+                  "acme.tool": true,
+                },
               },
               launcher: { alwaysShowDevServer: false },
             },
@@ -1834,7 +1844,9 @@ describe("toolbarPreferencesStore", () => {
 
       const store = await loadStore();
       const { leftButtons, rightButtons } = store.getState().layout;
-      expect([...leftButtons, ...rightButtons].filter((id) => id === "notification-center")).toHaveLength(1);
+      expect(
+        [...leftButtons, ...rightButtons].filter((id) => id === "notification-center")
+      ).toHaveLength(1);
       expect(leftButtons).toContain("notification-center");
       expect(rightButtons).not.toContain("notification-center");
     });
@@ -2252,7 +2264,11 @@ describe("toolbarPreferencesStore cross-view write merge (#11351)", () => {
     backing.set(
       STORAGE_KEY,
       siblingBlob({
-        layout: { leftButtons: [], rightButtons: [], pinnedButtons: { "notification-center": false } },
+        layout: {
+          leftButtons: [],
+          rightButtons: [],
+          pinnedButtons: { "notification-center": false },
+        },
       })
     );
 

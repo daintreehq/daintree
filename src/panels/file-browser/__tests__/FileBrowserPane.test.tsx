@@ -563,9 +563,11 @@ const { recentRecord } = vi.hoisted(() => ({
   },
 }));
 vi.mock("@/components/CopyTree/CopyTreeRecentsPanel", () => ({
-  CopyTreeSubmenu: (props: import("@/components/CopyTree/CopyTreeRecentsPanel").CopyTreeMenuItemsProps & {
-    "data-testid"?: string;
-  }) => (
+  CopyTreeSubmenu: (
+    props: import("@/components/CopyTree/CopyTreeRecentsPanel").CopyTreeMenuItemsProps & {
+      "data-testid"?: string;
+    }
+  ) => (
     <div data-testid={props["data-testid"]}>
       <button
         type="button"

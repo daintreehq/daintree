@@ -17,7 +17,10 @@ import { SpinningIcon } from "@/components/ui/SpinningIcon";
 import type { FileBrowserSortKey } from "@shared/types/panel";
 import type { FileBrowserSortOrder, HiddenRowCounts } from "./fileBrowserTree";
 import { PANE_TOOLBAR_ICON_BUTTON_CLASS } from "@/components/ui/paneToolbarStyles";
-import { CopyTreeSubmenu, type CopyTreeMenuItemsProps } from "@/components/CopyTree/CopyTreeRecentsPanel";
+import {
+  CopyTreeSubmenu,
+  type CopyTreeMenuItemsProps,
+} from "@/components/CopyTree/CopyTreeRecentsPanel";
 
 const SORT_OPTIONS: ReadonlyArray<{ value: FileBrowserSortKey; label: string }> = [
   { value: "name", label: "Name" },

@@ -96,7 +96,11 @@ describe("resolvePresentation", () => {
   });
 
   it("draws every toolbar feature at its default while the project's toolbar is off", () => {
-    const levels = { resumeSessions: "demoted", forgeStats: "hidden", gitDetail: "demoted" } as const;
+    const levels = {
+      resumeSessions: "demoted",
+      forgeStats: "hidden",
+      gitDetail: "demoted",
+    } as const;
     const on = resolvePresentation(levels, { gitBacked: true });
     expect(on.resumeSessions).toBe("demoted");
     expect(on.forgeStats).toBe("hidden");
@@ -193,9 +197,13 @@ describe("the dev preview (#14069)", () => {
   });
 
   it("holds its level while the project's toolbar is off, and never turns it on", () => {
-    const off = resolvePresentation({ devServer: "hidden", resumeSessions: "demoted" }, offered(true), {
-      toolbar: false,
-    });
+    const off = resolvePresentation(
+      { devServer: "hidden", resumeSessions: "demoted" },
+      offered(true),
+      {
+        toolbar: false,
+      }
+    );
     expect(off.devServer).toBe("hidden");
     expect(off.resumeSessions).toBe("shown");
     const profile = {

@@ -151,9 +151,9 @@ describe("resolveToolbarButtonMetadata", () => {
     expect(resolveToolbarButtonMetadata("terminal", METADATA, { terminal: meta("Shadow") })).toBe(
       METADATA.terminal
     );
-    expect(resolveToolbarButtonMetadata("resume-sessions", METADATA, { "resume-sessions": pluginMeta })).toBe(
-      pluginMeta
-    );
+    expect(
+      resolveToolbarButtonMetadata("resume-sessions", METADATA, { "resume-sessions": pluginMeta })
+    ).toBe(pluginMeta);
   });
 
   it("ignores entries the lookup tables only inherit", () => {

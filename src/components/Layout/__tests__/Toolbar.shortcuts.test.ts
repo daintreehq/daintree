@@ -2,8 +2,6 @@ import { describe, it, expect, beforeEach } from "vitest";
 import fs from "fs/promises";
 import path from "path";
 import { readToolbarCss } from "@/__tests__/support/cssManifest";
-import { extractAtRuleBlocks } from "./cssBlocks";
-import { readIndexCss } from "@/__tests__/support/hostCss";
 import { readToolbarSource } from "./toolbarSource";
 
 const PROBLEMS_BUTTON_PATH = path.resolve(__dirname, "../ToolbarProblemsButton.tsx");
@@ -12,10 +10,6 @@ const LAUNCHER_BUTTON_PATH = path.resolve(__dirname, "../ToolbarLauncherButton.t
 const AGENT_BUTTON_PATH = path.resolve(__dirname, "../AgentButton.tsx");
 const VOICE_RECORDING_PATH = path.resolve(__dirname, "../VoiceRecordingToolbarButton.tsx");
 const PLUGIN_TRAY_PATH = path.resolve(__dirname, "../PluginTrayButton.tsx");
-const COPY_TREE_ACTION_PATH = path.resolve(
-  __dirname,
-  "../../../services/actions/definitions/worktreeContextActions.ts"
-);
 
 describe("Toolbar shortcut tooltips — issue #3443", () => {
   let source: string;

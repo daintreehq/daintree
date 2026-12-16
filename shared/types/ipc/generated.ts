@@ -4109,7 +4109,6 @@ export interface GeneratedIpcInvokeMap {
     args: [
       feature:
         | "forgeStats"
-        | "copyTree"
         | "resumeSessions"
         | "terminal"
         | "fileBrowser"
