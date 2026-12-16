@@ -440,6 +440,8 @@ export class TerminalProcess {
     /** When a look last showed it, and when one first stopped showing it (null while shown). */
     lastSeenAt: number;
     hiddenSince: number | null;
+    /** Since when looks have shown no banner at all, unreadable ones included (null while any shows). */
+    absentSince: number | null;
     /** What has happened to the pane since this stop first showed (#17909). */
     guard: CodexStopGuard;
     /** {@link HeldLimitStop.identity}. */
@@ -2578,7 +2580,11 @@ export class TerminalProcess {
     // the one held: a repaint that passes through it may bring that one back.
     if (banner === null || banner.kind === "unreadable") {
       this.codexLimitLook = banner === null ? "none" : "unreadable";
-      if (held) held.hiddenSince ??= now;
+      if (held) {
+        held.hiddenSince ??= now;
+        if (banner === null) held.absentSince ??= now;
+        else held.absentSince = null;
+      }
       this.trackCodexStop();
       return;
     }
@@ -2604,6 +2610,7 @@ export class TerminalProcess {
       held.observedSince === observedSince
     ) {
       held.hiddenSince = null;
+      held.absentSince = null;
       held.lastSeenAt = now;
       this.trackCodexStop();
       return;
@@ -2619,6 +2626,7 @@ export class TerminalProcess {
       observedSince,
       lastSeenAt: now,
       hiddenSince: null,
+      absentSince: null,
       guard: this.codexStopGuardFor(
         // Narrowed by the readable-banner branch above.
         `${key}\u0000${codexStopContext(lines, located!.start)}`
@@ -2989,11 +2997,9 @@ export class TerminalProcess {
       incarnation: held.incarnation,
       observedSince: held.observedSince,
       shown: this.codexLimitLook === "banner" && held.hiddenSince === null,
-      // An unreadable banner is still a banner: hidden only while none shows.
+      // No banner at all, not even an unreadable one, for longer than a repaint takes.
       gone:
-        this.codexLimitLook === "none" &&
-        held.hiddenSince !== null &&
-        Date.now() - held.hiddenSince >= CODEX_LIMIT_REPAINT_GRACE_MS,
+        held.absentSince !== null && Date.now() - held.absentSince >= CODEX_LIMIT_REPAINT_GRACE_MS,
       goneReason: "banner-gone",
       guard: held.guard,
       judge: (serialized, cols) => judgeCodexLimitScreen(serialized, cols, held.key),
