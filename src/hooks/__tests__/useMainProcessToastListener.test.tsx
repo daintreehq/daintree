@@ -242,33 +242,52 @@ describe("useMainProcessToastListener", () => {
     warn.mockRestore();
   });
 
-  it("hands coordination to the session a usage-limit toast names, and ignores a bad slot (#18510)", async () => {
+  it("hands coordination over as a usage-limit toast offers, only while its session still coordinates (#18510)", async () => {
+    let coordinator = 0;
     const setCoordinator = vi.fn<(slot: number) => Promise<unknown[]>>(() => Promise.resolve([]));
+    const listSessions = vi.fn(() =>
+      Promise.resolve([0, 1, 2].map((slot) => ({ slot, coordinating: slot === coordinator })))
+    );
     (window.electron as unknown as { help: unknown }).help = {
       setGlobalAssistantCoordinator: setCoordinator,
+      listGlobalAssistantSessions: listSessions,
     };
     renderHook(() => useMainProcessToastListener());
-    const fire = (data?: string) =>
+    const click = async (data?: string) => {
       act(() => {
         capturedCallback!({
           type: "warning",
-          title: "Session 1 hit a usage limit",
-          message: "It still coordinates the workers.",
+          title: "Session 1 stopped at a usage limit",
+          message: "It still coordinates the workers, so they wait on it.",
           action: {
-            label: "Hand to Session 2",
+            label: "Hand to Session 3",
             ipcChannel: "help:global-assistant-set-coordinator",
             data,
           },
         });
       });
+      const action = notifyMock.mock.calls.at(-1)![0].action!;
+      await act(async () => action.onClick!());
+    };
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
-    fire("1");
-    await act(async () => notifyMock.mock.calls.at(-1)![0].action!.onClick!());
-    expect(setCoordinator).toHaveBeenCalledWith(1);
-    for (const bad of [undefined, "7", "one"]) {
-      fire(bad);
-      await act(async () => notifyMock.mock.calls.at(-1)![0].action!.onClick!());
+
+    await click(JSON.stringify({ from: 0, to: 2 }));
+    await vi.waitFor(() => expect(setCoordinator).toHaveBeenCalledWith(2));
+
+    for (const bad of [undefined, "2", "not json", JSON.stringify({ from: 0, to: 7 })]) {
+      await click(bad);
     }
+    expect(setCoordinator).toHaveBeenCalledTimes(1);
+
+    // Coordination moved since the offer: its button hands nothing over.
+    coordinator = 1;
+    notifyMock.mockClear();
+    await click(JSON.stringify({ from: 0, to: 2 }));
+    await vi.waitFor(() =>
+      expect(
+        notifyMock.mock.calls.some(([payload]) => payload.title === "Coordination already moved")
+      ).toBe(true)
+    );
     expect(setCoordinator).toHaveBeenCalledTimes(1);
     warn.mockRestore();
   });

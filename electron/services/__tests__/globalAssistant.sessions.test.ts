@@ -122,6 +122,7 @@ vi.mock("../../window/serviceRefs.js", () => ({
   getPtyClient: () => ({
     on: () => {},
     off: () => {},
+    setCodexLimitContinue: () => {},
     kill: () => {},
     cancelPendingInput: () => {},
   }),

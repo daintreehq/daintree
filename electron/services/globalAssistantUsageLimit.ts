@@ -2,34 +2,34 @@ import {
   globalAssistantSessionNumber,
   type GlobalAssistantSlot,
 } from "../../shared/config/globalAssistantSessions.js";
-import type { AgentState, WaitingReason } from "../../shared/types/agent.js";
+import type { AgentState } from "../../shared/types/agent.js";
 import type { HelpAssistantCoordinatorUsageLimit } from "../../shared/types/ipc/api.js";
 import type { MainProcessToastPayload } from "../../shared/types/ipc/maps.js";
 
 /** The channel the person's own panel handover goes through, which the toast's button calls. */
 export const HAND_COORDINATION_TOAST_CHANNEL = "help:global-assistant-set-coordinator";
 
+/** What the offer's button carries: the session it hands from, and the one it hands to. */
+export interface HandCoordinationOffer {
+  from: GlobalAssistantSlot;
+  to: GlobalAssistantSlot;
+}
+
+type Run = { slot: GlobalAssistantSlot; sessionId: string; terminalId: string };
 type RunRef = { sessionId: string; terminalId: string };
 
-/**
- * How long a pane holds back a second `agent:rate-limit-observed` after one
- * (`RATE_LIMIT_OBSERVATION_COOLDOWN_MS` in `TerminalProcess`): a banner seen
- * again sooner goes unreported, so a sighting this fresh still stands for a
- * new turn that hits the same limit.
- */
-export const LIMIT_BANNER_REPORT_GAP_MS = 60_000;
-
-export interface GlobalAssistantStateChange {
+/** A stop the pty host reported: which process, and which sighting in it. */
+export interface GlobalAssistantLimitStop {
   terminalId: string;
-  state: AgentState;
-  trigger: string;
-  waitingReason?: WaitingReason;
-  terminalClosing?: true;
+  run: string;
+  seq: number;
 }
 
 export interface GlobalAssistantUsageLimitDeps {
-  /** The global session whose confirmed run is on this terminal, or null. */
-  sessionForTerminal(terminalId: string): { slot: GlobalAssistantSlot; sessionId: string } | null;
+  /** Every global session's confirmed run. */
+  runs(): Run[];
+  /** Ask the pty host to report this terminal's settled usage-limit stops. */
+  armStopReports(terminalId: string): void;
   coordinatorSlot(): GlobalAssistantSlot;
   successorSlot(
     slot: GlobalAssistantSlot,
@@ -39,76 +39,78 @@ export interface GlobalAssistantUsageLimitDeps {
   handOver(
     slot: GlobalAssistantSlot,
     sessionId: string,
-    stillLimited: () => boolean,
+    stillStopped: () => boolean,
     usable: (run: RunRef) => boolean
   ): Promise<GlobalAssistantSlot | null>;
   notify(toast: MainProcessToastPayload): void;
-  onRateLimitObserved(listener: (terminalId: string) => void): () => void;
-  onStateChanged(listener: (change: GlobalAssistantStateChange) => void): () => void;
-  /** A PTY the pty host lost: one started again under its id is a new run of the agent. */
-  onIncarnationLost(listener: (terminalId: string) => void): () => void;
-  now(): number;
+  /** A session's run started, ended or settled. */
+  onRunsChanged(listener: () => void): () => void;
+  /** A terminal's agent settled at a usage-limit stop (the pty host's `codex-limit-stopped`). */
+  onLimitStopped(listener: (stop: GlobalAssistantLimitStop) => void): () => void;
+  onStateChanged(listener: (change: { terminalId: string; state: AgentState }) => void): () => void;
+  /** A PTY the pty host lost or started again: its new process starts unarmed. */
+  onProcessChanged(listener: (terminalId: string) => void): () => void;
 }
 
-interface Sighting {
-  /** When a depletion banner was last reported, while it still counts. */
-  bannerAt: number | null;
-  /** This stop was acted on; only a new turn from input lets another count. */
-  acted: boolean;
-  state?: AgentState;
-  waitingReason?: WaitingReason;
+interface Watched {
+  /** The stop it is at now, until its agent works again. */
+  stopped: GlobalAssistantLimitStop | null;
+  /** The last stop acted on, so its report coming again is never a second stop. */
+  acted: string | null;
+  exited: boolean;
 }
 
 const sessionName = (slot: GlobalAssistantSlot) => `Session ${globalAssistantSessionNumber(slot)}`;
+const stopKey = (stop: GlobalAssistantLimitStop) => `${stop.run}:${stop.seq}`;
 
 /**
  * Watch every global session's run for a stop on a usage limit (#18510), and
- * when the one that coordinates is seen stopped, do what the person chose
- * once in Settings: hand coordination on, or offer to. A stop is a limit
- * banner sighted on the pane together with its agent settled waiting on an
- * error, observed in either order. The banner counts until the run takes a
- * new turn from input, unless it was reported too recently for a sighting of
- * it again to be reported, so a repaint is never a second stop and a retry
- * that hits the same limit is. Each stop is acted on once, when it begins.
- * Answers the unsubscribe.
+ * when the one that coordinates stops, do what the person chose once in
+ * Settings: hand coordination on, or offer to. The stop is the one the pty
+ * host already reads for continuation at a limit's reset (Claude Code and
+ * Codex): its own reading of the agent's limit banner, settled with the agent
+ * not working, reported once per sighting. A run's terminal is armed for
+ * those reports while it runs; nothing continues it. The stop lasts until its
+ * agent works again. Answers the unsubscribe.
  */
 export function watchGlobalAssistantUsageLimits(deps: GlobalAssistantUsageLimitDeps): () => void {
-  const sightings = new Map<string, Sighting>();
+  const watched = new Map<string, Watched>();
+  const armed = new Set<string>();
 
-  const limited = (terminalId: string): boolean => {
-    const seen = sightings.get(terminalId);
-    return seen?.bannerAt != null && seen.state === "waiting" && seen.waitingReason === "error";
+  const runFor = (terminalId: string) =>
+    deps.runs().find((run) => run.terminalId === terminalId) ?? null;
+  const seenFor = (terminalId: string): Watched => {
+    const seen = watched.get(terminalId) ?? { stopped: null, acted: null, exited: false };
+    watched.set(terminalId, seen);
+    return seen;
   };
-  const usable = (run: RunRef) => !limited(run.terminalId);
-
-  const update = (terminalId: string, change: (seen: Sighting) => void): void => {
-    // Only the runs of global sessions are kept, and only while they run.
-    for (const known of sightings.keys()) {
-      if (known !== terminalId && deps.sessionForTerminal(known) === null) sightings.delete(known);
-    }
-    const session = deps.sessionForTerminal(terminalId);
-    if (session === null) {
-      sightings.delete(terminalId);
-      return;
-    }
-    const seen = sightings.get(terminalId) ?? { bannerAt: null, acted: false };
-    sightings.set(terminalId, seen);
-    change(seen);
-    if (seen.acted || !limited(terminalId)) return;
-    seen.acted = true;
-    void stopped(terminalId, session.slot, session.sessionId);
+  const usable = (run: RunRef) => {
+    const seen = watched.get(run.terminalId);
+    return seen === undefined || (seen.stopped === null && !seen.exited);
   };
 
-  const stillLimited = (terminalId: string, sessionId: string) => () =>
-    limited(terminalId) && deps.sessionForTerminal(terminalId)?.sessionId === sessionId;
+  const sync = (): void => {
+    const live = new Set(deps.runs().map((run) => run.terminalId));
+    for (const terminalId of [...watched.keys()]) {
+      if (!live.has(terminalId)) watched.delete(terminalId);
+    }
+    for (const terminalId of [...armed]) {
+      if (!live.has(terminalId)) armed.delete(terminalId);
+    }
+    for (const terminalId of live) {
+      if (armed.has(terminalId)) continue;
+      armed.add(terminalId);
+      deps.armStopReports(terminalId);
+    }
+  };
 
-  const stopped = async (
-    terminalId: string,
-    slot: GlobalAssistantSlot,
-    sessionId: string
-  ): Promise<void> => {
+  const act = async (run: Run, stop: GlobalAssistantLimitStop): Promise<void> => {
+    const { slot, sessionId, terminalId } = run;
     if (deps.coordinatorSlot() !== slot) return;
-    const holds = stillLimited(terminalId, sessionId);
+    const holds = () =>
+      watched.get(terminalId)?.stopped === stop && runFor(terminalId)?.sessionId === sessionId;
+    const replaceKey = `global-assistant-usage-limit:${slot}`;
+    const historyId = `global-assistant-usage-limit:${stopKey(stop)}`;
     try {
       if ((await deps.behavior()) === "hand-over") {
         const to = await deps.handOver(slot, sessionId, holds, usable);
@@ -116,9 +118,10 @@ export function watchGlobalAssistantUsageLimits(deps: GlobalAssistantUsageLimitD
           deps.notify({
             type: "info",
             title: "Coordination handed over",
-            message: `${sessionName(slot)} hit a usage limit, so ${sessionName(to)} now coordinates the workers. ${sessionName(slot)}'s conversation stays open.`,
+            message: `${sessionName(slot)} stopped at a usage limit, so ${sessionName(to)} now coordinates the workers. ${sessionName(slot)}'s conversation stays open.`,
             priority: "low",
-            replaceKey: `global-assistant-usage-limit:${slot}`,
+            replaceKey,
+            historyId,
           });
           return;
         }
@@ -130,45 +133,49 @@ export function watchGlobalAssistantUsageLimits(deps: GlobalAssistantUsageLimitD
     if (!holds() || deps.coordinatorSlot() !== slot) return;
     const to = deps.successorSlot(slot, usable);
     if (to === null) return;
+    const offer: HandCoordinationOffer = { from: slot, to };
     deps.notify({
       type: "warning",
-      title: `${sessionName(slot)} hit a usage limit`,
-      message: `It still coordinates the workers but can't act on them until its limit resets. Hand coordination to ${sessionName(to)} to keep them going.`,
+      title: `${sessionName(slot)} stopped at a usage limit`,
+      message: `It still coordinates the workers, so they wait on it. Hand coordination to ${sessionName(to)} to keep them going.`,
       action: {
         label: `Hand to ${sessionName(to)}`,
         ipcChannel: HAND_COORDINATION_TOAST_CHANNEL,
-        data: String(to),
+        data: JSON.stringify(offer),
       },
-      replaceKey: `global-assistant-usage-limit:${slot}`,
+      replaceKey,
+      historyId,
     });
   };
 
-  const offBanner = deps.onRateLimitObserved((terminalId) =>
-    update(terminalId, (seen) => {
-      seen.bannerAt = deps.now();
-    })
-  );
-  const offState = deps.onStateChanged((change) => {
-    if (change.terminalClosing === true) {
-      sightings.delete(change.terminalId);
-      return;
-    }
-    update(change.terminalId, (seen) => {
-      if (change.state === "working" && change.trigger === "input") {
-        seen.acted = false;
-        if (seen.bannerAt !== null && deps.now() - seen.bannerAt >= LIMIT_BANNER_REPORT_GAP_MS) {
-          seen.bannerAt = null;
-        }
-      }
-      seen.state = change.state;
-      seen.waitingReason = change.waitingReason;
-    });
+  const offRuns = deps.onRunsChanged(sync);
+  const offStopped = deps.onLimitStopped((stop) => {
+    const run = runFor(stop.terminalId);
+    if (run === null) return;
+    const seen = seenFor(stop.terminalId);
+    seen.stopped = stop;
+    if (seen.acted === stopKey(stop)) return;
+    seen.acted = stopKey(stop);
+    void act(run, stop);
   });
-  const offLost = deps.onIncarnationLost((terminalId) => sightings.delete(terminalId));
+  const offState = deps.onStateChanged(({ terminalId, state }) => {
+    if (runFor(terminalId) === null) return;
+    const seen = seenFor(terminalId);
+    seen.exited = state === "exited";
+    if (state === "working" || state === "exited") seen.stopped = null;
+  });
+  const offProcess = deps.onProcessChanged((terminalId) => {
+    watched.delete(terminalId);
+    armed.delete(terminalId);
+    sync();
+  });
+  sync();
   return () => {
-    offBanner();
+    offRuns();
+    offStopped();
     offState();
-    offLost();
-    sightings.clear();
+    offProcess();
+    watched.clear();
+    armed.clear();
   };
 }

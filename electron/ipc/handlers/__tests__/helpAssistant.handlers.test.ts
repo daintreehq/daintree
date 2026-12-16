@@ -280,7 +280,7 @@ describe("registerHelpAssistantHandlers", () => {
     const set = ipcMainMock._handlers.get(SET_CHANNEL)!;
     expect(await get(null)).toMatchObject({ coordinatorUsageLimit: "hand-over" });
 
-    storeMock.get.mockReturnValue({ coordinatorUsageLimit: "steal" });
+    storeMock.get.mockReturnValue({ coordinatorUsageLimit: "steal" as unknown as "ask" });
     expect(await get(null)).toMatchObject({ coordinatorUsageLimit: "ask" });
 
     storeMock.get.mockReturnValue({});
@@ -288,6 +288,12 @@ describe("registerHelpAssistantHandlers", () => {
     expect(storeMock.set).toHaveBeenCalledWith(
       "helpAssistant",
       expect.objectContaining({ coordinatorUsageLimit: "hand-over" })
+    );
+    storeMock.set.mockClear();
+    await set(null, { coordinatorUsageLimit: "ask" });
+    expect(storeMock.set).toHaveBeenCalledWith(
+      "helpAssistant",
+      expect.objectContaining({ coordinatorUsageLimit: "ask" })
     );
     storeMock.set.mockClear();
     await set(null, { coordinatorUsageLimit: "always" as unknown as "ask" });

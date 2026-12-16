@@ -1401,7 +1401,7 @@ export const SETTINGS_REGISTRY = [
         section: "Global sessions",
         title: "When the coordinator hits a usage limit",
         description:
-          "Ask before handing coordination on, or hand it and its workers to the next running session",
+          "When a coordinating Claude or Codex session stops at its usage limit: offer the handover, or hand coordination to the next running session",
         keywords: [
           "assistant",
           "coordinator",

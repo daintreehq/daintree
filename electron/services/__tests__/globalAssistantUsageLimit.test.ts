@@ -1,12 +1,12 @@
 import { describe, expect, it } from "vitest";
 import {
   HAND_COORDINATION_TOAST_CHANNEL,
-  LIMIT_BANNER_REPORT_GAP_MS,
   watchGlobalAssistantUsageLimits,
-  type GlobalAssistantStateChange,
+  type GlobalAssistantLimitStop,
   type GlobalAssistantUsageLimitDeps,
 } from "../globalAssistantUsageLimit.js";
 import type { GlobalAssistantSlot } from "../../../shared/config/globalAssistantSessions.js";
+import type { AgentState } from "../../../shared/types/agent.js";
 import type { MainProcessToastPayload } from "../../../shared/types/ipc/maps.js";
 import type { HelpAssistantCoordinatorUsageLimit } from "../../../shared/types/ipc/api.js";
 
@@ -24,13 +24,18 @@ function harness(behavior: HelpAssistantCoordinatorUsageLimit = "hand-over") {
     behavior,
     /** Holds every hand-over until released, so a change can land while it waits. */
     gate: null as Promise<void> | null,
-    now: 1_000_000,
+    /** The registry refuses the move, as it does while a session starts or stops. */
+    refuse: false,
   };
   const toasts: MainProcessToastPayload[] = [];
   const handOvers: Array<{ slot: GlobalAssistantSlot; sessionId: string }> = [];
-  let banner: ((terminalId: string) => void) | null = null;
-  let changed: ((change: GlobalAssistantStateChange) => void) | null = null;
-  let lost: ((terminalId: string) => void) | null = null;
+  const armed: string[] = [];
+  const listeners = {
+    runs: null as (() => void) | null,
+    stopped: null as ((stop: GlobalAssistantLimitStop) => void) | null,
+    state: null as ((change: { terminalId: string; state: AgentState }) => void) | null,
+    process: null as ((terminalId: string) => void) | null,
+  };
 
   const successorSlot = (slot: GlobalAssistantSlot, usable: (run: RunRef) => boolean) =>
     ([0, 1, 2] as const).find((at) => {
@@ -39,19 +44,16 @@ function harness(behavior: HelpAssistantCoordinatorUsageLimit = "hand-over") {
     }) ?? null;
 
   const deps: GlobalAssistantUsageLimitDeps = {
-    sessionForTerminal: (terminalId) => {
-      for (const [slot, run] of runs) {
-        if (run.terminalId === terminalId) return { slot, sessionId: run.sessionId };
-      }
-      return null;
-    },
+    runs: () => [...runs].map(([slot, run]) => ({ slot, ...run })),
+    armStopReports: (terminalId) => armed.push(terminalId),
     coordinatorSlot: () => state.coordinator,
     successorSlot,
     behavior: async () => state.behavior,
-    handOver: async (slot, sessionId, stillLimited, usable) => {
+    handOver: async (slot, sessionId, stillStopped, usable) => {
       await state.gate;
+      if (state.refuse) throw new Error("A global assistant session is starting or stopping.");
       if (state.coordinator !== slot || runs.get(slot)?.sessionId !== sessionId) return null;
-      if (!stillLimited()) return null;
+      if (!stillStopped()) return null;
       const to = successorSlot(slot, usable);
       if (to === null) return null;
       handOvers.push({ slot, sessionId });
@@ -59,41 +61,59 @@ function harness(behavior: HelpAssistantCoordinatorUsageLimit = "hand-over") {
       return to;
     },
     notify: (toast) => toasts.push(toast),
-    onRateLimitObserved: (listener) => {
-      banner = listener;
-      return () => (banner = null);
+    onRunsChanged: (listener) => {
+      listeners.runs = listener;
+      return () => (listeners.runs = null);
+    },
+    onLimitStopped: (listener) => {
+      listeners.stopped = listener;
+      return () => (listeners.stopped = null);
     },
     onStateChanged: (listener) => {
-      changed = listener;
-      return () => (changed = null);
+      listeners.state = listener;
+      return () => (listeners.state = null);
     },
-    onIncarnationLost: (listener) => {
-      lost = listener;
-      return () => (lost = null);
+    onProcessChanged: (listener) => {
+      listeners.process = listener;
+      return () => (listeners.process = null);
     },
-    now: () => state.now,
   };
   const stop = watchGlobalAssistantUsageLimits(deps);
-  const limitStop = (terminalId: string) => {
-    banner?.(terminalId);
-    changed?.({ terminalId, state: "waiting", trigger: "output", waitingReason: "error" });
-  };
   return {
     runs,
     state,
     toasts,
     handOvers,
+    armed,
     stop,
-    limitStop,
-    banner: (terminalId: string) => banner?.(terminalId),
-    change: (c: GlobalAssistantStateChange) => changed?.(c),
-    lose: (terminalId: string) => lost?.(terminalId),
+    limitStop: (terminalId: string, seq = 1, run = "r1") =>
+      listeners.stopped?.({ terminalId, run, seq }),
+    agent: (terminalId: string, agentState: AgentState) =>
+      listeners.state?.({ terminalId, state: agentState }),
+    runsChanged: () => listeners.runs?.(),
+    processChanged: (terminalId: string) => listeners.process?.(terminalId),
     settle: () => new Promise((resolve) => setTimeout(resolve, 0)),
   };
 }
 
+const offerOf = (toast: MainProcessToastPayload | undefined): unknown =>
+  JSON.parse(toast?.action?.data ?? "null");
+
 describe("watchGlobalAssistantUsageLimits (#18510)", () => {
-  it("hands coordination to the next session when the coordinator stops on a usage limit", async () => {
+  it("arms every running session's terminal once, a new run's too, and a respawned process again", () => {
+    const h = harness();
+    expect(h.armed).toEqual(["t-0", "t-1", "t-2"]);
+    h.runsChanged();
+    expect(h.armed).toHaveLength(3);
+    h.runs.set(1, { sessionId: "s-1b", terminalId: "t-1b" });
+    h.runsChanged();
+    expect(h.armed.at(-1)).toBe("t-1b");
+    h.processChanged("t-0");
+    expect(h.armed.at(-1)).toBe("t-0");
+    expect(h.armed).toHaveLength(5);
+  });
+
+  it("hands coordination to the next session when the coordinator stops at a usage limit", async () => {
     const h = harness("hand-over");
     h.limitStop("t-0");
     await h.settle();
@@ -111,31 +131,30 @@ describe("watchGlobalAssistantUsageLimits (#18510)", () => {
     expect(h.handOvers).toEqual([]);
     expect(h.state.coordinator).toBe(0);
     expect(h.toasts).toHaveLength(1);
-    expect(h.toasts[0]).toMatchObject({
+    const offer = h.toasts[0]!;
+    expect(offer).toMatchObject({
       type: "warning",
-      title: "Session 1 hit a usage limit",
-      action: {
-        label: "Hand to Session 2",
-        ipcChannel: HAND_COORDINATION_TOAST_CHANNEL,
-        data: "1",
-      },
+      title: "Session 1 stopped at a usage limit",
+      action: { label: "Hand to Session 2", ipcChannel: HAND_COORDINATION_TOAST_CHANNEL },
     });
+    // A toast the person sees, never an inbox-only row.
+    expect(offer.priority).toBeUndefined();
+    expect(offerOf(offer)).toEqual({ from: 0, to: 1 });
   });
 
-  it("reads the stop in either order, banner after the error wait too", async () => {
+  it("offers the hand-over instead when the registry refuses the move now", async () => {
     const h = harness("hand-over");
-    h.change({ terminalId: "t-0", state: "waiting", trigger: "output", waitingReason: "error" });
+    h.state.refuse = true;
+    h.limitStop("t-0");
     await h.settle();
     expect(h.handOvers).toEqual([]);
-    h.banner("t-0");
-    await h.settle();
-    expect(h.state.coordinator).toBe(1);
+    expect(offerOf(h.toasts[0])).toEqual({ from: 0, to: 1 });
   });
 
-  it("never acts on an error wait with no limit banner, such as an auth failure", async () => {
+  it("offers nothing once the person moved coordination before the move", async () => {
     const h = harness("hand-over");
-    h.change({ terminalId: "t-0", state: "waiting", trigger: "output", waitingReason: "error" });
-    h.banner("t-9");
+    h.limitStop("t-0");
+    h.state.coordinator = 2;
     await h.settle();
     expect(h.handOvers).toEqual([]);
     expect(h.toasts).toEqual([]);
@@ -149,91 +168,108 @@ describe("watchGlobalAssistantUsageLimits (#18510)", () => {
     expect(h.state.coordinator).toBe(0);
   });
 
-  it("acts once per stop: a repaint or a flap of the agent's state is not a second stop", async () => {
-    const h = harness("ask");
-    h.limitStop("t-0");
-    await h.settle();
-    h.banner("t-0");
-    h.change({ terminalId: "t-0", state: "working", trigger: "output" });
-    h.change({ terminalId: "t-0", state: "waiting", trigger: "output", waitingReason: "error" });
-    await h.settle();
-    expect(h.toasts).toHaveLength(1);
-  });
-
-  it("counts a new stop once the run takes a new turn from input", async () => {
-    const h = harness("ask");
-    h.limitStop("t-0");
-    await h.settle();
-    h.state.now += LIMIT_BANNER_REPORT_GAP_MS;
-    h.change({ terminalId: "t-0", state: "working", trigger: "input" });
-    h.change({ terminalId: "t-0", state: "waiting", trigger: "output", waitingReason: "error" });
-    await h.settle();
-    expect(h.toasts).toHaveLength(1);
-    h.limitStop("t-0");
-    await h.settle();
-    expect(h.toasts).toHaveLength(2);
-  });
-
-  it("counts a retry that hits the same limit before the pane can report its banner again", async () => {
-    const h = harness("ask");
-    h.limitStop("t-0");
-    await h.settle();
-    h.state.now += LIMIT_BANNER_REPORT_GAP_MS - 1;
-    h.change({ terminalId: "t-0", state: "working", trigger: "input" });
-    h.change({ terminalId: "t-0", state: "waiting", trigger: "output", waitingReason: "error" });
-    await h.settle();
-    expect(h.toasts).toHaveLength(2);
-  });
-
-  it("forgets a sighting when the pty host loses the PTY, so a recovered run starts clean", async () => {
+  it("ignores a stop on a terminal no session runs on", async () => {
     const h = harness("hand-over");
-    h.banner("t-0");
-    h.lose("t-0");
-    h.change({ terminalId: "t-0", state: "waiting", trigger: "output", waitingReason: "error" });
+    h.limitStop("t-9");
     await h.settle();
     expect(h.handOvers).toEqual([]);
+    expect(h.toasts).toEqual([]);
   });
 
-  it("skips a successor that is stopped on its own limit", async () => {
+  it("acts once per stop: the same report again is never a second stop, a new one is", async () => {
+    const h = harness("ask");
+    h.limitStop("t-0", 1);
+    await h.settle();
+    h.limitStop("t-0", 1);
+    await h.settle();
+    expect(h.toasts).toHaveLength(1);
+    h.agent("t-0", "working");
+    h.limitStop("t-0", 2);
+    await h.settle();
+    expect(h.toasts).toHaveLength(2);
+    expect(h.toasts[1]!.historyId).not.toBe(h.toasts[0]!.historyId);
+  });
+
+  it("skips a successor stopped at its own limit, until it works again", async () => {
     const h = harness("hand-over");
     h.limitStop("t-1");
     await h.settle();
     h.limitStop("t-0");
     await h.settle();
     expect(h.state.coordinator).toBe(2);
+
+    const again = harness("hand-over");
+    again.limitStop("t-1");
+    again.agent("t-1", "working");
+    again.limitStop("t-0");
+    await again.settle();
+    expect(again.state.coordinator).toBe(1);
   });
 
-  it("does nothing when no other session can take over", async () => {
+  it("skips a successor whose agent has exited, leaving its shell", async () => {
     const h = harness("ask");
-    h.runs.delete(1);
-    h.runs.delete(2);
+    h.agent("t-1", "exited");
+    h.limitStop("t-0");
+    await h.settle();
+    expect(offerOf(h.toasts[0])).toEqual({ from: 0, to: 2 });
+  });
+
+  it("does nothing when every other session is stopped too", async () => {
+    const h = harness("ask");
+    h.limitStop("t-1");
+    h.limitStop("t-2");
+    await h.settle();
     h.limitStop("t-0");
     await h.settle();
     expect(h.toasts).toEqual([]);
   });
 
-  it("moves nothing when the run starts working again while the hand-over waits", async () => {
+  it("moves nothing, and offers nothing, once the agent works again while the hand-over waits", async () => {
     const h = harness("hand-over");
     let release!: () => void;
     h.state.gate = new Promise((resolve) => (release = resolve));
     h.limitStop("t-0");
     await h.settle();
-    h.state.now += LIMIT_BANNER_REPORT_GAP_MS;
-    h.change({ terminalId: "t-0", state: "working", trigger: "input" });
+    h.agent("t-0", "working");
     release();
     await h.settle();
     await h.settle();
     expect(h.handOvers).toEqual([]);
     expect(h.state.coordinator).toBe(0);
-    // No longer stopped, so nothing is offered either.
     expect(h.toasts).toEqual([]);
+  });
+
+  it("moves nothing for a run replaced on the same terminal while the hand-over waits", async () => {
+    const h = harness("hand-over");
+    let release!: () => void;
+    h.state.gate = new Promise((resolve) => (release = resolve));
+    h.limitStop("t-0");
+    await h.settle();
+    h.runs.set(0, { sessionId: "s-0b", terminalId: "t-0" });
+    release();
+    await h.settle();
+    await h.settle();
+    expect(h.handOvers).toEqual([]);
+    expect(h.toasts).toEqual([]);
+  });
+
+  it("forgets a stop when its process is replaced", async () => {
+    const h = harness("ask");
+    h.limitStop("t-1");
+    h.processChanged("t-1");
+    h.limitStop("t-0");
+    await h.settle();
+    expect(offerOf(h.toasts.at(-1))).toEqual({ from: 0, to: 1 });
   });
 
   it("hears nothing once stopped", async () => {
     const h = harness("hand-over");
     h.stop();
     h.limitStop("t-0");
+    h.runsChanged();
+    h.processChanged("t-0");
     await h.settle();
     expect(h.handOvers).toEqual([]);
+    expect(h.armed).toHaveLength(3);
   });
 });

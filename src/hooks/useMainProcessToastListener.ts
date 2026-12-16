@@ -10,7 +10,11 @@ import { useUIStore } from "@/store/uiStore";
 import { useToolbarPreferencesStore } from "@/store/toolbarPreferencesStore";
 import type { NotificationAction } from "@/store/notificationStore";
 import type { ActionId } from "@shared/types/actions";
-import { isGlobalAssistantSlot } from "@shared/config/globalAssistantSessions";
+import {
+  globalAssistantSessionNumber,
+  isGlobalAssistantSlot,
+  type GlobalAssistantSlot,
+} from "@shared/config/globalAssistantSessions";
 
 const TRUSTED_EXTERNAL_HOST = "daintree.org";
 
@@ -161,6 +165,45 @@ function canOpenNotificationCenter(): boolean {
   );
 }
 
+interface HandCoordinationOffer {
+  from: GlobalAssistantSlot;
+  to: GlobalAssistantSlot;
+}
+
+function parseHandCoordinationOffer(data: string | undefined): HandCoordinationOffer | null {
+  if (!data) return null;
+  try {
+    const parsed: unknown = JSON.parse(data);
+    if (!parsed || typeof parsed !== "object") return null;
+    const { from, to } = parsed as Record<string, unknown>;
+    if (!isGlobalAssistantSlot(from) || !isGlobalAssistantSlot(to) || from === to) return null;
+    return { from, to };
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The person's own handover, offered when the coordinating session stopped at
+ * a usage limit (#18510). Only while the session the offer names still
+ * coordinates: once coordination has moved, the offer is about work that
+ * isn't there anymore.
+ */
+async function handCoordinationAsOffered(offer: HandCoordinationOffer): Promise<void> {
+  const sessions = await window.electron.help.listGlobalAssistantSessions();
+  const coordinator = sessions.find((session) => session.coordinating)?.slot;
+  if (coordinator !== offer.from) {
+    notify({
+      type: "info",
+      title: "Coordination already moved",
+      message: `Session ${globalAssistantSessionNumber(offer.from)} no longer coordinates, so nothing was handed over.`,
+      context: { eventKind: "uiFeedback" },
+    });
+    return;
+  }
+  await window.electron.help.setGlobalAssistantCoordinator(offer.to);
+}
+
 export function useMainProcessToastListener(): void {
   useEffect(() => {
     if (!window.electron?.notification?.onShowToast) return;
@@ -206,14 +249,14 @@ export function useMainProcessToastListener(): void {
                   context: "Writing clipboard text from toast action",
                 });
               } else if (ipcChannel === "help:global-assistant-set-coordinator") {
-                // The person's own handover, offered when the coordinating
-                // session stopped on a usage limit (#18510).
-                const slot = Number(data);
-                if (!isGlobalAssistantSlot(slot)) {
-                  console.warn("[MainProcessToast] help:global-assistant-set-coordinator bad slot");
+                const offer = parseHandCoordinationOffer(data);
+                if (!offer) {
+                  console.warn(
+                    "[MainProcessToast] help:global-assistant-set-coordinator bad offer"
+                  );
                   return;
                 }
-                safeFireAndForget(window.electron.help.setGlobalAssistantCoordinator(slot), {
+                safeFireAndForget(handCoordinationAsOffered(offer), {
                   context: "Handing coordination over from toast action",
                 });
               } else if (ipcChannel === "remote-hosts:switch-window-host") {

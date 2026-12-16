@@ -150,9 +150,9 @@ const COORDINATOR_USAGE_LIMIT_OPTIONS = [
 ] as const satisfies readonly { value: HelpAssistantCoordinatorUsageLimit; label: string }[];
 
 const COORDINATOR_USAGE_LIMIT_DESCRIPTIONS: Record<HelpAssistantCoordinatorUsageLimit, string> = {
-  ask: "A notification offers to hand coordination to the next running session",
+  ask: "When a Claude or Codex coordinator stops at its usage limit and another session is running, a notification offers to hand coordination to it",
   "hand-over":
-    "The next running session takes coordination and the workers at once. The limited conversation stays open, and coordination never comes back on its own",
+    "When a Claude or Codex coordinator stops at its usage limit, the next running session takes coordination and the workers. The limited conversation stays open, and coordination never comes back on its own",
 };
 
 const tierBoundsNewSessions = (

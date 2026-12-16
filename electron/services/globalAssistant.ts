@@ -254,7 +254,16 @@ export function getGlobalAssistantService(
   fenceInputOnOwnerChange(service, () =>
     import("../window/serviceRefs.js").then(({ getPtyClient }) => getPtyClient())
   );
-  service.onChange(() => settleCoordinator());
+  service.onChange(() => {
+    settleCoordinator();
+    for (const listener of [...runListeners]) {
+      try {
+        listener();
+      } catch (err) {
+        console.warn("[GlobalAssistant] A run listener threw:", err);
+      }
+    }
+  });
   // A session told before the pointers were in may have said it keeps nothing:
   // it says its state again once they are, however late.
   void help()
@@ -267,6 +276,20 @@ export function getGlobalAssistantService(
 }
 
 let usageLimitWatch: Promise<(() => void) | null> | null = null;
+/** Told when any session's run starts, ends or settles, for the usage-limit watch. */
+const runListeners = new Set<() => void>();
+
+/** Every session's confirmed run, first session first. */
+function globalAssistantRuns(): Array<{
+  slot: GlobalAssistantSlot;
+  sessionId: string;
+  terminalId: string;
+}> {
+  return peekGlobalAssistantServices().flatMap((service) => {
+    const run = service.getRunningSession();
+    return run ? [{ slot: service.slot, ...run }] : [];
+  });
+}
 
 /**
  * Watch the sessions' runs for a coordinator stopped on a usage limit
@@ -277,17 +300,18 @@ function startUsageLimitWatch(): void {
   usageLimitWatch = Promise.all([
     import("./globalAssistantUsageLimit.js"),
     import("./events.js"),
+    import("../window/serviceRefs.js"),
   ]).then(
-    ([{ watchGlobalAssistantUsageLimits }, { events }]) => {
+    ([{ watchGlobalAssistantUsageLimits }, { events }, { getPtyClient }]) => {
       if (shuttingDown) return null;
+      const pty = getPtyClient();
+      const onPty = <A extends unknown[]>(event: string, listener: (...args: A) => void) => {
+        pty?.on(event, listener as (...args: unknown[]) => void);
+        return () => void pty?.off(event, listener as (...args: unknown[]) => void);
+      };
       return watchGlobalAssistantUsageLimits({
-        sessionForTerminal: (terminalId) => {
-          const service = peekGlobalAssistantServiceForTerminal(terminalId);
-          const run = service?.getRunningSession() ?? null;
-          return service && run?.terminalId === terminalId
-            ? { slot: service.slot, sessionId: run.sessionId }
-            : null;
-        },
+        runs: globalAssistantRuns,
+        armStopReports: (terminalId) => pty?.setCodexLimitContinue(terminalId, true),
         coordinatorSlot: globalAssistantCoordinatorSlot,
         successorSlot: globalAssistantLimitSuccessorSlot,
         behavior: () =>
@@ -296,39 +320,40 @@ function startUsageLimitWatch(): void {
           ),
         handOver: handOverLimitedGlobalAssistantCoordination,
         notify: (toast) => {
-          void Promise.all([import("../ipc/utils.js"), import("../ipc/channels.js")]).then(
-            ([{ broadcastToVisibleRenderersOrAll }, { CHANNELS }]) =>
-              broadcastToVisibleRenderersOrAll(CHANNELS.NOTIFICATION_SHOW_TOAST, toast),
+          void import("./globalAssistantNotice.js").then(
+            ({ sendGlobalAssistantNotice }) => sendGlobalAssistantNotice(toast),
             (err: unknown) => {
               console.warn("[GlobalAssistant] A usage-limit notice wasn't sent:", err);
             }
           );
         },
-        onRateLimitObserved: (listener) =>
-          events.on("agent:rate-limit-observed", ({ terminalId }) => listener(terminalId)),
-        onIncarnationLost: (listener) => {
-          const onLost = (fact: { terminalId: string }) => listener(fact.terminalId);
-          const pty = import("../window/serviceRefs.js").then(({ getPtyClient }) => {
-            const client = getPtyClient();
-            client?.on("incarnation-lost", onLost);
-            return client;
-          });
-          return () => void pty.then((client) => client?.off("incarnation-lost", onLost));
+        onRunsChanged: (listener) => {
+          runListeners.add(listener);
+          return () => void runListeners.delete(listener);
         },
-        now: Date.now,
+        onLimitStopped: (listener) =>
+          onPty("codex-limit-stopped", (fact: { terminalId: string; run: string; seq: number }) =>
+            listener({ terminalId: fact.terminalId, run: fact.run, seq: fact.seq })
+          ),
         onStateChanged: (listener) =>
           events.on("agent:state-changed", (change) => {
-            if (!change.terminalId) return;
-            listener({
-              terminalId: change.terminalId,
-              state: change.state,
-              trigger: change.trigger,
-              ...(change.waitingReason !== undefined
-                ? { waitingReason: change.waitingReason }
-                : {}),
-              ...(change.terminalClosing === true ? { terminalClosing: true as const } : {}),
-            });
+            if (change.terminalId) listener({ terminalId: change.terminalId, state: change.state });
           }),
+        onProcessChanged: (listener) => {
+          const offLost = onPty("incarnation-lost", (fact: { terminalId: string }) =>
+            listener(fact.terminalId)
+          );
+          const offSpawn = onPty(
+            "spawn-result",
+            (terminalId: string, result: { success: boolean }) => {
+              if (result.success) listener(terminalId);
+            }
+          );
+          return () => {
+            offLost();
+            offSpawn();
+          };
+        },
       });
     },
     (err: unknown) => {
