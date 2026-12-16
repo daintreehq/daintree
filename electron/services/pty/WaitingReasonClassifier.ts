@@ -318,7 +318,8 @@ export function hasLiveRequestStatus(agentId: string | undefined): boolean {
 const MAX_LIVE_REQUEST_BOX_ROWS = 20;
 // Rows the CLI draws under its box (the interrupt hint, mode and status lines),
 // and rows the status can take above it once a narrow pane wraps it.
-const LIVE_REQUEST_FOOTER_ROWS = 3;
+const LIVE_REQUEST_FOOTER_ROWS = 6;
+const LIVE_REQUEST_SPACER_ROWS = 2;
 const LIVE_REQUEST_STATUS_ROWS = 3;
 
 /** The last input box on screen, `top` and `bottom` its borders. */
@@ -339,11 +340,11 @@ function lastPromptBox(
 /**
  * Whether `lines`, the whole viewport, show a request `agentId`'s CLI is still
  * waiting on (#18516): its status row right above the last input box, past at
- * most one blank spacer, and its interrupt hint among the few footer rows that
+ * most two blank spacers, and its interrupt hint among the few footer rows that
  * are all there is under the box, a task checklist aside. The CLI repaints that
  * row in place, so a copy left in the transcript is never right above the live
  * box, and a turn that ended with it drops the hint. A dialog drawn under an
- * old frame's box is more than a footer, so it is read as the wait it is.
+ * old frame's box is no footer, so it is read as the wait it is.
  */
 export function showsLiveRequest(lines: string[], agentId: string | undefined): boolean {
   const rule = liveRequestRuleFor(agentId);
@@ -352,11 +353,12 @@ export function showsLiveRequest(lines: string[], agentId: string | undefined): 
   const rows = withoutTrailingChecklist(plain, plain.length);
   const box = lastPromptBox(rows, rule);
   if (box === null) return false;
-  const under = rows.slice(box.bottom + 1).filter((row) => row !== "");
-  if (under.length > LIVE_REQUEST_FOOTER_ROWS) return false;
+  const below = rows.slice(box.bottom + 1);
+  const under = below.filter((row) => row !== "");
+  if (under.length > LIVE_REQUEST_FOOTER_ROWS || endsOnChoiceDialog(below)) return false;
   if (!under.some((row) => rule.footer.test(row.trim()))) return false;
   let r = box.top - 1;
-  if (r >= 0 && rows[r] === "") r--;
+  for (let blank = 0; blank < LIVE_REQUEST_SPACER_ROWS && r >= 0 && rows[r] === ""; blank++) r--;
   for (let n = 0; n < LIVE_REQUEST_STATUS_ROWS && r >= 0 && rows[r] !== ""; n++, r--) {
     if (rule.status.test(rows[r]!.trim())) return true;
   }

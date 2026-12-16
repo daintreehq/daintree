@@ -118,6 +118,19 @@ describe("showsLiveRequest (#18516)", () => {
     ).toBe(true);
   });
 
+  it("reads the banner past two blank spacers, over a few footer rows", () => {
+    const [box, footer] = [BANNER_EMPTY.slice(5, 8), BANNER_EMPTY[8]!];
+    const banner = BANNER_EMPTY[3]!;
+    expect(showsLiveRequest([...TRANSCRIPT, banner, "", "", ...box, footer], "claude")).toBe(true);
+    expect(showsLiveRequest([...TRANSCRIPT, banner, "", "", "", ...box, footer], "claude")).toBe(
+      false
+    );
+    const status = ["  ⏵⏵ accept edits on", "  main · ~/repo", "  Opus · 41% context"];
+    expect(showsLiveRequest([...TRANSCRIPT, banner, ...box, footer, ...status], "claude")).toBe(
+      true
+    );
+  });
+
   it("reads the hint over Claude Code's task checklist under the box", () => {
     expect(
       showsLiveRequest(
