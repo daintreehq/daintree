@@ -70,18 +70,6 @@ function plainRows(serialized: string): string[] {
 }
 
 /**
- * Whether a Codex pane's screen shows no usage-limit banner at all (#18510):
- * an unreadable one, half drawn or wrapped past reading, still counts as one.
- */
-export function codexScreenShowsNoLimitBanner(
-  serialized: string,
-  cols: number | undefined
-): boolean {
-  const rows = plainRows(serialized).filter((row) => row.trim() !== "");
-  return locateCodexLimitBanner(rows, cols) === null;
-}
-
-/**
  * Whether a Codex pane's screen is still the one its usage limit left (#17909),
  * and the line that continues it: the stop banner `bannerKey` names, the last
  * thing above an empty composer that is the last thing on screen but its

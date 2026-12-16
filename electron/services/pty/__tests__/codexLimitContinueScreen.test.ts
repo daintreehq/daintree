@@ -1,9 +1,5 @@
 import { describe, expect, it } from "vitest";
-import {
-  codexScreenShowsNoLimitBanner,
-  codexStopContext,
-  judgeCodexLimitScreen,
-} from "../codexLimitContinueScreen.js";
+import { codexStopContext, judgeCodexLimitScreen } from "../codexLimitContinueScreen.js";
 import { scanCodexLimitBanner } from "../CodexUsageLimit.js";
 
 // A Codex 0.170 screen in the serializer's shape: the stop banner as the last
@@ -151,20 +147,5 @@ describe("codexStopContext (#17909)", () => {
     expect(codexStopContext([...other, BANNER], 3)).not.toBe(
       codexStopContext([...history, BANNER], 3)
     );
-  });
-});
-
-describe("codexScreenShowsNoLimitBanner (#18510)", () => {
-  it("says so only of a screen with no limit banner at all", () => {
-    expect(codexScreenShowsNoLimitBanner(screen(), 80)).toBe(false);
-    expect(codexScreenShowsNoLimitBanner("• Ran the tests.\r\n\r\n› ", 80)).toBe(true);
-  });
-
-  it("counts an unreadable banner as one", () => {
-    const unreadable = screen({
-      banner: "■ You’ve hit your usage limit. Try again at 3:40 PM. Odd.",
-    });
-    expect(judgeCodexLimitScreen(unreadable, 80, KEY)).toEqual({ skip: "banner-gone" });
-    expect(codexScreenShowsNoLimitBanner(unreadable, 80)).toBe(false);
   });
 });

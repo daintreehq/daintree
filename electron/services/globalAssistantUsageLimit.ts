@@ -91,11 +91,6 @@ interface Watched {
   last: GlobalAssistantLimitStop | null;
   /** The stop its screen was last read to show; cleared by a read that didn't. */
   shown: string | null;
-  /**
-   * The stop was taken back from `last` on an error, not reported: a read
-   * that says no of it forgets it, since that error was another one.
-   */
-  reinstated: boolean;
   exited: boolean;
 }
 
@@ -154,7 +149,6 @@ export function watchGlobalAssistantUsageLimits(
       stopped: null,
       last: null,
       shown: null,
-      reinstated: false,
       exited: false,
     };
     watched.set(terminalId, seen);
@@ -177,35 +171,6 @@ export function watchGlobalAssistantUsageLimits(
     } catch (err) {
       console.warn("[GlobalAssistant] The usage-limit setting couldn't be read:", err);
       return "ask";
-    }
-  };
-
-  /**
-   * A read that didn't show the stop: it is no longer confirmed. A reported
-   * stop stays, since a repaint or a screen its readers don't know can say
-   * no of one still there; one only reinstated on an error goes on a no.
-   */
-  const unconfirm = (seen: Watched, shown: boolean | null): void => {
-    seen.shown = null;
-    if (shown === false && seen.reinstated) seen.stopped = null;
-  };
-
-  /**
-   * Read the screens of the other sessions whose stop was only taken back on
-   * an error, before one is chosen to take the work: a no there was another
-   * error, and that session can take the work again.
-   */
-  const readReinstated = async (except: string): Promise<void> => {
-    for (const [terminalId, seen] of [...watched]) {
-      const stop = seen.stopped;
-      if (terminalId === except || !stop || !seen.reinstated) continue;
-      let shown: boolean | null;
-      try {
-        shown = await deps.stopShown(stop);
-      } catch {
-        shown = null;
-      }
-      if (watched.get(terminalId) === seen && seen.stopped === stop) unconfirm(seen, shown);
     }
   };
 
@@ -252,13 +217,11 @@ export function watchGlobalAssistantUsageLimits(
       deps.coordinatorSlot() === slot &&
       watched.get(run.terminalId)?.stopped === stop &&
       runFor(run.terminalId)?.sessionId === run.sessionId;
-    // The others first, so the coordinator's own read is the last before acting.
-    await readReinstated(run.terminalId);
-    if (!holds()) return;
     // Read again before every act: the screen can move on without the agent
-    // working, and a read made before is no read of now. Only a yes acts; a
-    // no forgets nothing, since a repaint or a screen its readers don't know
-    // can say no of a stop still there, and the next look reads it again.
+    // working, and a read made before is no read of now. Only a yes acts. No
+    // read forgets a stop: a repaint, a sampled look lagging the screen, or a
+    // screen its readers don't know can say no of one still there. A stop
+    // goes only when its agent works or exits, or its process changes.
     let shown: boolean | null;
     try {
       shown = await deps.stopShown(stop);
@@ -267,7 +230,7 @@ export function watchGlobalAssistantUsageLimits(
     }
     if (!holds()) return;
     if (shown !== true) {
-      unconfirm(seen, shown);
+      seen.shown = null;
       return;
     }
     seen.shown = key;
@@ -361,7 +324,6 @@ export function watchGlobalAssistantUsageLimits(
     if (seen.last !== null && stopKey(seen.last) === stopKey(stop)) return;
     seen.last = stop;
     seen.stopped = stop;
-    seen.reinstated = false;
     judge();
   });
   const offState = deps.onStateChanged(({ terminalId, state, waitingReason }) => {
@@ -374,7 +336,6 @@ export function watchGlobalAssistantUsageLimits(
     if (state === "waiting" && waitingReason === "error" && seen.last && !seen.stopped) {
       seen.stopped = seen.last;
       seen.shown = null;
-      seen.reinstated = true;
     }
     judge();
   });
@@ -419,7 +380,7 @@ export function watchGlobalAssistantUsageLimits(
       const seen = watched.get(terminalId);
       if (seen?.stopped !== stop) return false;
       if (shown !== true) {
-        unconfirm(seen, shown);
+        seen.shown = null;
         return false;
       }
       seen.shown = stopKey(stop);

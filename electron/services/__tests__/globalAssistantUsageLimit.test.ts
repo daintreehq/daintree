@@ -320,35 +320,20 @@ describe("watchGlobalAssistantUsageLimits (#18510)", () => {
     expect(offerOf(h.toasts.at(-1))).toEqual({ from: 0, to: 1 });
   });
 
-  it("forgets a stop taken back on an error once a read says no of it, so its session can take work", async () => {
-    const h = harness("ask");
-    h.limitStop("t-0");
-    await h.settle();
-    h.agent("t-0", "working");
-    // An unrelated error later, with no limit banner on screen.
-    h.state.hidden.add("t-0");
-    h.agent("t-0", "waiting", "error");
-    await h.settle();
-    expect(h.mayTakeOver("t-0")).toBe(true);
-    h.state.coordinator = 1;
-    h.limitStop("t-1");
-    await h.settle();
-    expect(offerOf(h.toasts.at(-1))).toEqual({ from: 1, to: 0 });
-  });
-
-  it("reads a standby's stop taken back on an error before choosing, and hands it the work once that reads as gone", async () => {
+  it("keeps a session whose stop was taken back on an error out of the work until it works again", async () => {
     const h = harness("hand-over");
     h.runs.delete(2);
     h.limitStop("t-1");
     h.agent("t-1", "working");
+    // An error later, the screen read as showing no limit: no read clears it.
     h.state.hidden.add("t-1");
     h.agent("t-1", "waiting", "error");
-    await h.settle();
-    expect(h.mayTakeOver("t-1")).toBe(false);
     h.limitStop("t-0");
     await h.settle();
-    // The standby read first, so the coordinator's own read is the last before the move.
-    expect(h.checked.map((stop) => stop.terminalId)).toEqual(["t-1", "t-0"]);
+    expect(h.state.coordinator).toBe(0);
+    expect(h.checked.map((stop) => stop.terminalId)).toEqual(["t-0"]);
+    h.agent("t-1", "working");
+    await h.settle();
     expect(h.state.coordinator).toBe(1);
   });
 

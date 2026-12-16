@@ -2104,8 +2104,7 @@ describe("TerminalProcess continuing at a Codex limit's reset (#17909)", () => {
     const { terminal, seen, typed } = await stoppedPane();
     const stop = stopOf(seen);
     expect(await shown(terminal, stop)).toBe(true);
-    // Another sighting than the one held: unread, its own report still to come.
-    expect(await shown(terminal, { ...stop, seq: stop.seq + 1 })).toBeNull();
+    expect(await shown(terminal, { ...stop, seq: stop.seq + 1 })).toBe(false);
     expect(await shown(terminal, { ...stop, run: "another-run" })).toBe(false);
     expect(typed()).toBe("");
     terminal.dispose();
@@ -2126,17 +2125,6 @@ describe("TerminalProcess continuing at a Codex limit's reset (#17909)", () => {
     const stop = stopOf(seen);
     ptyOnDataCallback!("\x1b[2J\x1b[H");
     expect(await shown(terminal, stop)).toBeNull();
-    terminal.dispose();
-  });
-
-  it("says the stop is gone once its banner stays away past a repaint's time (#18510)", async () => {
-    const { terminal, seen } = await stoppedPane();
-    const stop = stopOf(seen);
-    ptyOnDataCallback!("\x1b[2J\x1b[H");
-    await vi.advanceTimersByTimeAsync(6_000);
-    expect(await shown(terminal, stop)).toBe(false);
-    // Gone for good, it holds nothing for any other sighting either.
-    expect(await shown(terminal, { ...stop, seq: stop.seq + 1 })).toBe(false);
     terminal.dispose();
   });
 
