@@ -123,7 +123,8 @@ describe("HostDetail forge connections", () => {
       <HostDetail entry={{ ...stale, connection: { status: "disconnected" } }} onBack={() => {}} />
     );
     expect(accounts()).toContain("Connect to studio-01 to see its forge connections");
-    expect(accounts()).not.toContain("GitHub");
+    // The section's description names GitHub; the stale row must not appear.
+    expect(accounts()).not.toContain("greg");
   });
 
   it("says GitHub uses this computer's account when the host has none of its own", () => {
