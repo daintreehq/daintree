@@ -22,7 +22,9 @@ let ptyWriteMock: ReturnType<typeof vi.fn<(data: string) => void>>;
 let ptyOnDataCallback: ((data: string) => void) | null = null;
 
 vi.mock("../../../utils/windowsTreeKill.js", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("../../../utils/windowsTreeKill.js")>()),
+  ...(await importOriginal<
+    typeof import("../../../utils/windowsTreeKill.js")
+  >()),
   killWindowsProcessTrees: vi.fn(async () => []),
   killWindowsProcessTreesSync: vi.fn(() => []),
 }));
@@ -58,7 +60,7 @@ type TerminalProcessOptions = ConstructorParameters<typeof TerminalProcess>[1];
 
 function createTerminal(
   options?: Partial<TerminalProcessOptions>,
-  onSubmitStatus?: (id: string, state: string) => void
+  onSubmitStatus?: (id: string, state: string) => void,
 ): TerminalProcess {
   const merged = {
     cwd: process.cwd(),
@@ -78,7 +80,7 @@ function createTerminal(
       processTreeCache: null,
     },
     defaultSpawnContext(),
-    createMockPty()
+    createMockPty(),
   );
 }
 
@@ -129,7 +131,8 @@ describe("TerminalProcess submission tracking (#12337)", () => {
     vi.useFakeTimers();
     const terminal = createTerminal();
     ptyWriteMock.mockImplementation((data) => {
-      if (data === "\r") throw Object.assign(new Error("write EPIPE"), { code: "EPIPE" });
+      if (data === "\r")
+        throw Object.assign(new Error("write EPIPE"), { code: "EPIPE" });
     });
 
     terminal.submit("test\n", "tok-1");
@@ -146,7 +149,8 @@ describe("TerminalProcess submission tracking (#12337)", () => {
     vi.useFakeTimers();
     const terminal = createTerminal();
     ptyWriteMock.mockImplementation((data) => {
-      if (data === "test") throw Object.assign(new Error("write EIO"), { code: "EIO" });
+      if (data === "test")
+        throw Object.assign(new Error("write EIO"), { code: "EIO" });
     });
 
     terminal.submit("test\n", "tok-1");
@@ -226,9 +230,12 @@ describe("TerminalProcess submission tracking (#12337)", () => {
   it("surfaces an untracked submit's synchronous write error as a failed status", async () => {
     vi.useFakeTimers();
     const statuses: string[] = [];
-    const terminal = createTerminal(undefined, (_id, state) => statuses.push(state));
+    const terminal = createTerminal(undefined, (_id, state) =>
+      statuses.push(state),
+    );
     ptyWriteMock.mockImplementation((data) => {
-      if (data === "\r") throw Object.assign(new Error("write EPIPE"), { code: "EPIPE" });
+      if (data === "\r")
+        throw Object.assign(new Error("write EPIPE"), { code: "EPIPE" });
     });
 
     // No token: this is in-app typing / fleet broadcast. Before the strict
@@ -268,14 +275,18 @@ describe("TerminalProcess submission output observation (#12478)", () => {
     expect(ptyWriteMock).toHaveBeenLastCalledWith("\r");
     expect(terminal.getSubmission("tok-1")?.phase).toBe("pty_written");
     // Accepted, and a screen that never moved: the reported loss.
-    expect(terminal.getSubmission("tok-1")).not.toHaveProperty("outputChangeAfterWriteAt");
+    expect(terminal.getSubmission("tok-1")).not.toHaveProperty(
+      "outputChangeAfterWriteAt",
+    );
 
     ptyOnDataCallback!("● Looking into the bug now.\r\n");
     await vi.advanceTimersByTimeAsync(250);
 
     const changedAt = terminal.getPublicState().lastOutputChangeAt;
     expect(changedAt).toBeDefined();
-    expect(terminal.getSubmission("tok-1")?.outputChangeAfterWriteAt).toBe(changedAt);
+    expect(terminal.getSubmission("tok-1")?.outputChangeAfterWriteAt).toBe(
+      changedAt,
+    );
     terminal.dispose();
   });
 
@@ -296,7 +307,9 @@ describe("TerminalProcess submission output observation (#12478)", () => {
     // Stamped after the Enter but inside the margin — the one case a bare
     // after-the-write comparison would misreport as the agent responding.
     expect(changedAt).toBeGreaterThan(record!.at!);
-    expect(changedAt).toBeLessThanOrEqual(record!.at! + OUTPUT_PROGRESS_SAMPLE_MS);
+    expect(changedAt).toBeLessThanOrEqual(
+      record!.at! + OUTPUT_PROGRESS_SAMPLE_MS,
+    );
     expect(record).not.toHaveProperty("outputChangeAfterWriteAt");
     terminal.dispose();
   });
@@ -353,7 +366,10 @@ describe("TerminalProcess handback requests (#12488)", () => {
   it("drops the last handback once a later plain submission reaches the pty (#13128)", async () => {
     vi.useFakeTimers();
     ptyOnDataCallback = null;
-    const terminal = createTerminal({ launchAgentId: "claude", handbackCode: "k7f3qa" });
+    const terminal = createTerminal({
+      launchAgentId: "claude",
+      handbackCode: "k7f3qa",
+    });
     terminal.getInfo().agentState = "waiting";
 
     ptyOnDataCallback!("DAINTREE-DONE-k7f3qa: reviewed END-k7f3qa\r\n");
@@ -485,7 +501,9 @@ describe("TerminalProcess handback requests (#12488)", () => {
     terminal.write("\x1b[200~context");
     info.lastHandback = handback;
     const controller = (
-      terminal as unknown as { inputController: { writeStrict(d: string): boolean } }
+      terminal as unknown as {
+        inputController: { writeStrict(d: string): boolean };
+      }
     ).inputController;
     controller.writeStrict("\x1b[201~");
     expect(info.lastHandback).toBe(handback);
@@ -534,9 +552,15 @@ describe("TerminalProcess handback requests (#12488)", () => {
     ptyOnDataCallback = null;
     const seen: Array<{ terminalId: string; message: string | null }> = [];
     const off = events.on("agent:handback-observed", (payload) =>
-      seen.push({ terminalId: payload.terminalId, message: payload.handback.message })
+      seen.push({
+        terminalId: payload.terminalId,
+        message: payload.handback.message,
+      }),
     );
-    const terminal = createTerminal({ launchAgentId: "claude", handbackCode: "k7f3qa" });
+    const terminal = createTerminal({
+      launchAgentId: "claude",
+      handbackCode: "k7f3qa",
+    });
 
     ptyOnDataCallback!("● Fact: honey never spoils.\r\n");
     await vi.advanceTimersByTimeAsync(300);
@@ -561,18 +585,25 @@ describe("TerminalProcess handback requests (#12488)", () => {
     ptyOnDataCallback = null;
     const seen: Array<string | null> = [];
     const off = events.on("agent:handback-observed", (payload) =>
-      seen.push(payload.handback.message)
+      seen.push(payload.handback.message),
     );
-    const terminal = createTerminal({ launchAgentId: "claude", handbackCode: "k7f3qa" });
+    const terminal = createTerminal({
+      launchAgentId: "claude",
+      handbackCode: "k7f3qa",
+    });
     terminal.getInfo().agentState = "working";
 
     ptyOnDataCallback!("DAINTREE-DONE-k7f3qa: ... END-k7f3qa\r\n");
     await vi.advanceTimersByTimeAsync(2_000);
     expect(seen).toEqual([]);
     expect(terminal.getInfo().lastHandback).toBeUndefined();
-    expect(terminal.getInfo().handbackTracker?.deliveredRequests()).toHaveLength(1);
+    expect(
+      terminal.getInfo().handbackTracker?.deliveredRequests(),
+    ).toHaveLength(1);
 
-    ptyOnDataCallback!("DAINTREE-DONE-k7f3qa: wrote the migration END-k7f3qa\r\n");
+    ptyOnDataCallback!(
+      "DAINTREE-DONE-k7f3qa: wrote the migration END-k7f3qa\r\n",
+    );
     await vi.advanceTimersByTimeAsync(300);
     expect(seen).toEqual(["wrote the migration"]);
     off();
@@ -585,9 +616,12 @@ describe("TerminalProcess handback requests (#12488)", () => {
     ptyOnDataCallback = null;
     const seen: Array<string | null> = [];
     const off = events.on("agent:handback-observed", (payload) =>
-      seen.push(payload.handback.message)
+      seen.push(payload.handback.message),
     );
-    const terminal = createTerminal({ launchAgentId: "claude", handbackCode: "k7f3qa" });
+    const terminal = createTerminal({
+      launchAgentId: "claude",
+      handbackCode: "k7f3qa",
+    });
     terminal.getInfo().agentState = "working";
 
     ptyOnDataCallback!("DAINTREE-DONE-k7f3qa: \u2026 END-k7f3qa\r\n");
@@ -607,8 +641,12 @@ describe("TerminalProcess handback requests (#12488)", () => {
   it("reports a scheduled run's launch marker only once it retires the code (#15982)", async () => {
     vi.useFakeTimers();
     ptyOnDataCallback = null;
-    const runs: Array<{ code: string; report: string; message: string | null; spawnedAt: number }> =
-      [];
+    const runs: Array<{
+      code: string;
+      report: string;
+      message: string | null;
+      spawnedAt: number;
+    }> = [];
     const ordinary: Array<string | null> = [];
     const offRun = events.on("agent:run-handback-observed", (payload) =>
       runs.push({
@@ -616,10 +654,10 @@ describe("TerminalProcess handback requests (#12488)", () => {
         report: payload.report,
         message: payload.message,
         spawnedAt: payload.spawnedAt,
-      })
+      }),
     );
     const offOrdinary = events.on("agent:handback-observed", (payload) =>
-      ordinary.push(payload.handback.message)
+      ordinary.push(payload.handback.message),
     );
     const terminal = createTerminal({
       launchAgentId: "grok",
@@ -636,7 +674,9 @@ describe("TerminalProcess handback requests (#12488)", () => {
     expect(runs).toEqual([]);
 
     terminal.getInfo().agentState = "waiting";
-    ptyOnDataCallback!("  DAINTREE-NEEDS-YOU-k7f3qa: the deploy key expired END-k7f3qa\r\n");
+    ptyOnDataCallback!(
+      "  DAINTREE-NEEDS-YOU-k7f3qa: the deploy key expired END-k7f3qa\r\n",
+    );
     await vi.advanceTimersByTimeAsync(300);
 
     expect(runs).toEqual([
@@ -661,7 +701,9 @@ describe("TerminalProcess handback requests (#12488)", () => {
     vi.useFakeTimers();
     ptyOnDataCallback = null;
     const runs: Array<string | null> = [];
-    const off = events.on("agent:run-handback-observed", (payload) => runs.push(payload.message));
+    const off = events.on("agent:run-handback-observed", (payload) =>
+      runs.push(payload.message),
+    );
     const terminal = createTerminal({
       launchAgentId: "claude",
       handbackCode: "k7f3qa",
@@ -688,14 +730,30 @@ describe("TerminalProcess handback requests (#12488)", () => {
     ptyOnDataCallback = null;
     const runs: Array<{ code: string; report: string }> = [];
     const off = events.on("agent:run-handback-observed", (payload) =>
-      runs.push({ code: payload.code, report: payload.report })
+      runs.push({ code: payload.code, report: payload.report }),
     );
     const terminal = createTerminal({ launchAgentId: "claude" });
     terminal.getInfo().agentState = "waiting";
 
-    terminal.submit("first", "tok-1", "aaaaaa", undefined, undefined, undefined, "run");
+    terminal.submit(
+      "first",
+      "tok-1",
+      "aaaaaa",
+      undefined,
+      undefined,
+      undefined,
+      "run",
+    );
     await vi.advanceTimersByTimeAsync(250);
-    terminal.submit("second", "tok-2", "bbbbbb", undefined, undefined, undefined, "run");
+    terminal.submit(
+      "second",
+      "tok-2",
+      "bbbbbb",
+      undefined,
+      undefined,
+      undefined,
+      "run",
+    );
     await vi.advanceTimersByTimeAsync(250);
 
     // The first request was retired when the second reached the pty, so its
@@ -716,7 +774,15 @@ describe("TerminalProcess handback requests (#12488)", () => {
     await vi.advanceTimersByTimeAsync(300);
     expect(runs).toHaveLength(1);
 
-    terminal.submit("third", "tok-3", "cccccc", undefined, undefined, undefined, "run");
+    terminal.submit(
+      "third",
+      "tok-3",
+      "cccccc",
+      undefined,
+      undefined,
+      undefined,
+      "run",
+    );
     await vi.advanceTimersByTimeAsync(250);
     ptyOnDataCallback!("DAINTREE-DONE-cccccc: all done END-cccccc\r\n");
     await vi.advanceTimersByTimeAsync(300);
@@ -733,8 +799,13 @@ describe("TerminalProcess handback requests (#12488)", () => {
     vi.useFakeTimers();
     ptyOnDataCallback = null;
     const runs: unknown[] = [];
-    const off = events.on("agent:run-handback-observed", (payload) => runs.push(payload));
-    const terminal = createTerminal({ launchAgentId: "claude", handbackCode: "k7f3qa" });
+    const off = events.on("agent:run-handback-observed", (payload) =>
+      runs.push(payload),
+    );
+    const terminal = createTerminal({
+      launchAgentId: "claude",
+      handbackCode: "k7f3qa",
+    });
     terminal.getInfo().agentState = "waiting";
 
     ptyOnDataCallback!("DAINTREE-NEEDS-YOU-k7f3qa: stuck END-k7f3qa\r\n");
@@ -753,9 +824,12 @@ describe("TerminalProcess handback requests (#12488)", () => {
     ptyOnDataCallback = null;
     const seen: Array<number | undefined> = [];
     const off = events.on("agent:handback-observed", (payload) =>
-      seen.push(payload.lastStateChange)
+      seen.push(payload.lastStateChange),
     );
-    const terminal = createTerminal({ launchAgentId: "grok", handbackCode: "k7f3qa" });
+    const terminal = createTerminal({
+      launchAgentId: "grok",
+      handbackCode: "k7f3qa",
+    });
     const workingSince = Date.now() - 42_000;
     terminal.getInfo().agentState = "working";
     terminal.getInfo().lastStateChange = workingSince;
@@ -774,16 +848,21 @@ describe("TerminalProcess handback requests (#12488)", () => {
     ptyOnDataCallback = null;
     const seen: Array<string | null> = [];
     const off = events.on("agent:handback-observed", (payload) =>
-      seen.push(payload.handback.message)
+      seen.push(payload.handback.message),
     );
-    const terminal = createTerminal({ launchAgentId: "grok", handbackCode: "k7f3qa" });
+    const terminal = createTerminal({
+      launchAgentId: "grok",
+      handbackCode: "k7f3qa",
+    });
     terminal.getInfo().agentState = "working";
 
     // A drafted marker in a thinking preview, before the reply itself prints.
     ptyOnDataCallback!("  draft: DAINTREE-DONE-k7f3qa: Voted A END-k7f3qa\r\n");
     await vi.advanceTimersByTimeAsync(300);
     expect(seen).toEqual(["Voted A"]);
-    expect(terminal.getInfo().handbackTracker?.deliveredRequests()).toHaveLength(1);
+    expect(
+      terminal.getInfo().handbackTracker?.deliveredRequests(),
+    ).toHaveLength(1);
     const firstObservedAt = terminal.getInfo().lastHandback?.observedAt;
 
     // The same screen sampled again reports nothing new.
@@ -791,10 +870,14 @@ describe("TerminalProcess handback requests (#12488)", () => {
     await vi.advanceTimersByTimeAsync(300);
     expect(seen).toHaveLength(1);
 
-    ptyOnDataCallback!("  DAINTREE-DONE-k7f3qa: Voted A, runner-up C. END-k7f3qa\r\n");
+    ptyOnDataCallback!(
+      "  DAINTREE-DONE-k7f3qa: Voted A, runner-up C. END-k7f3qa\r\n",
+    );
     await vi.advanceTimersByTimeAsync(300);
     expect(seen).toEqual(["Voted A", "Voted A, runner-up C."]);
-    expect(terminal.getInfo().lastHandback?.message).toBe("Voted A, runner-up C.");
+    expect(terminal.getInfo().lastHandback?.message).toBe(
+      "Voted A, runner-up C.",
+    );
     // Input typed between the two captures must still read as after the handback (#13128).
     expect(terminal.getInfo().lastHandback?.observedAt).toBe(firstObservedAt);
 
@@ -814,9 +897,12 @@ describe("TerminalProcess handback requests (#12488)", () => {
     ptyOnDataCallback = null;
     const seen: Array<string | undefined> = [];
     const off = events.on("agent:handback-observed", (payload) =>
-      seen.push(payload.handback.report)
+      seen.push(payload.handback.report),
     );
-    const terminal = createTerminal({ launchAgentId: "grok", handbackCode: "k7f3qa" });
+    const terminal = createTerminal({
+      launchAgentId: "grok",
+      handbackCode: "k7f3qa",
+    });
     terminal.getInfo().agentState = "working";
 
     ptyOnDataCallback!("  DAINTREE-DONE-k7f3qa: deploy pushed END-k7f3qa\r\n");
@@ -824,7 +910,9 @@ describe("TerminalProcess handback requests (#12488)", () => {
     const firstObservedAt = terminal.getInfo().lastHandback?.observedAt;
 
     // The reply settles on the other form, with the same summary.
-    ptyOnDataCallback!("  DAINTREE-NEEDS-YOU-k7f3qa: deploy pushed END-k7f3qa\r\n");
+    ptyOnDataCallback!(
+      "  DAINTREE-NEEDS-YOU-k7f3qa: deploy pushed END-k7f3qa\r\n",
+    );
     await vi.advanceTimersByTimeAsync(300);
     ptyOnDataCallback!("\r\n");
     await vi.advanceTimersByTimeAsync(300);
@@ -843,9 +931,9 @@ describe("TerminalProcess handback requests (#12488)", () => {
   it("registers a launch prompt's code as delivered at spawn", () => {
     const terminal = createTerminal({ handbackCode: "launch" });
 
-    expect(terminal.getInfo().handbackTracker?.deliveredRequests()).toMatchObject([
-      { code: "launch", delivered: true },
-    ]);
+    expect(
+      terminal.getInfo().handbackTracker?.deliveredRequests(),
+    ).toMatchObject([{ code: "launch", delivered: true }]);
     terminal.dispose();
   });
 });
@@ -869,7 +957,9 @@ describe("TerminalProcess first prompt (#15521)", () => {
     vi.useRealTimers();
   });
 
-  function createAgentTerminal(options?: Partial<TerminalProcessOptions>): TerminalProcess {
+  function createAgentTerminal(
+    options?: Partial<TerminalProcessOptions>,
+  ): TerminalProcess {
     return new TerminalProcess(
       "t1",
       {
@@ -883,7 +973,8 @@ describe("TerminalProcess first prompt (#15521)", () => {
       {
         emitData: () => {},
         onExit: () => {},
-        onFirstPromptWritten: (id, firstPrompt) => offered.push({ id, firstPrompt }),
+        onFirstPromptWritten: (id, firstPrompt) =>
+          offered.push({ id, firstPrompt }),
       },
       {
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -892,7 +983,7 @@ describe("TerminalProcess first prompt (#15521)", () => {
         processTreeCache: null,
       },
       defaultSpawnContext(),
-      createMockPty()
+      createMockPty(),
     );
   }
 
@@ -904,23 +995,41 @@ describe("TerminalProcess first prompt (#15521)", () => {
     });
     const terminal = createAgentTerminal();
 
-    terminal.submit("Fix the login bug", "tok-1", undefined, undefined, undefined, candidate);
+    terminal.submit(
+      "Fix the login bug",
+      "tok-1",
+      undefined,
+      undefined,
+      undefined,
+      candidate,
+    );
     expect(offered).toEqual([]);
 
     await vi.advanceTimersByTimeAsync(250);
     expect(enterAt).toBeGreaterThan(10_000);
     expect(offered).toEqual([
-      { id: "t1", firstPrompt: { text: "Fix the login bug", via: "send", at: enterAt } },
+      {
+        id: "t1",
+        firstPrompt: { text: "Fix the login bug", via: "send", at: enterAt },
+      },
     ]);
   });
 
   it("offers nothing when the Enter write throws", async () => {
     const terminal = createAgentTerminal();
     ptyWriteMock.mockImplementation((data) => {
-      if (data === "\r") throw Object.assign(new Error("write EPIPE"), { code: "EPIPE" });
+      if (data === "\r")
+        throw Object.assign(new Error("write EPIPE"), { code: "EPIPE" });
     });
 
-    terminal.submit("Fix the login bug", "tok-1", undefined, undefined, undefined, candidate);
+    terminal.submit(
+      "Fix the login bug",
+      "tok-1",
+      undefined,
+      undefined,
+      undefined,
+      candidate,
+    );
     await vi.advanceTimersByTimeAsync(250);
 
     expect(terminal.getSubmission("tok-1")?.phase).toBe("failed");
@@ -929,14 +1038,28 @@ describe("TerminalProcess first prompt (#15521)", () => {
 
   it("offers nothing when the Enter is abandoned or the send is refused", async () => {
     const abandoned = createAgentTerminal();
-    abandoned.submit("Fix the login bug", "tok-1", undefined, undefined, undefined, candidate);
+    abandoned.submit(
+      "Fix the login bug",
+      "tok-1",
+      undefined,
+      undefined,
+      undefined,
+      candidate,
+    );
     acquireInputLock(abandoned);
     await vi.advanceTimersByTimeAsync(250);
     expect(abandoned.getSubmission("tok-1")?.phase).toBe("cancelled");
 
     const refused = createAgentTerminal();
     acquireInputLock(refused);
-    refused.submit("Fix the login bug", "tok-2", undefined, undefined, undefined, candidate);
+    refused.submit(
+      "Fix the login bug",
+      "tok-2",
+      undefined,
+      undefined,
+      undefined,
+      candidate,
+    );
     await vi.advanceTimersByTimeAsync(250);
 
     expect(offered).toEqual([]);
@@ -946,7 +1069,14 @@ describe("TerminalProcess first prompt (#15521)", () => {
     const terminal = createAgentTerminal();
     // Launch affinity alone would still call this an agent.
     terminal.getInfo().agentState = "exited";
-    terminal.submit("ls", undefined, undefined, undefined, undefined, candidate);
+    terminal.submit(
+      "ls",
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      candidate,
+    );
     await vi.advanceTimersByTimeAsync(250);
 
     expect(ptyWriteMock).toHaveBeenLastCalledWith("\r");

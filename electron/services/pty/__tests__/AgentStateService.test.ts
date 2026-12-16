@@ -1,5 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { AgentStateService, USAGE_LIMIT_WORK_HOLD_MS } from "../AgentStateService.js";
+import {
+  AgentStateService,
+  USAGE_LIMIT_WORK_HOLD_MS,
+} from "../AgentStateService.js";
 import { events } from "../../events.js";
 import { HandbackTracker } from "../HandbackTracker.js";
 import type { TerminalInfo } from "../types.js";
@@ -12,7 +15,8 @@ import {
 } from "../../../../shared/utils/terminalWakeGate.js";
 
 vi.mock("../HandbackDetector.js", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("../HandbackDetector.js")>();
+  const actual =
+    await importOriginal<typeof import("../HandbackDetector.js")>();
   return { ...actual, findHandback: vi.fn(actual.findHandback) };
 });
 
@@ -55,7 +59,7 @@ describe("AgentStateService", () => {
       { type: "busy" },
       "heuristic",
       2.5,
-      terminal.spawnedAt
+      terminal.spawnedAt,
     );
 
     expect(changed).toBe(true);
@@ -67,16 +71,23 @@ describe("AgentStateService", () => {
   it("marks transitions made while Daintree ends the terminal, and only those (#17193)", () => {
     const service = new AgentStateService();
     const closing: Array<boolean | undefined> = [];
-    events.on("agent:state-changed", (payload) => closing.push(payload.terminalClosing));
+    events.on("agent:state-changed", (payload) =>
+      closing.push(payload.terminalClosing),
+    );
 
     // An ordinary settle, and the FSM kill an unregistered agent's revocation
     // uses while the shell lives on, are not the terminal closing.
     const live = createTerminal({ agentState: "working" });
     service.updateAgentState(live, { type: "prompt" });
-    service.updateAgentState(createTerminal({ agentState: "working" }), { type: "kill" });
+    service.updateAgentState(createTerminal({ agentState: "working" }), {
+      type: "kill",
+    });
 
     // The graceful quit ahead of a kill, and the kill itself.
-    const quitting = createTerminal({ agentState: "working", gracefullyClosing: true });
+    const quitting = createTerminal({
+      agentState: "working",
+      gracefullyClosing: true,
+    });
     service.updateAgentState(quitting, { type: "prompt" });
     const killed = createTerminal({ agentState: "working", wasKilled: true });
     service.updateAgentState(killed, { type: "kill" });
@@ -93,7 +104,13 @@ describe("AgentStateService", () => {
       stateChanges.push(payload);
     });
 
-    const changed = service.transitionState(terminal, { type: "busy" }, "output", 1.0, 999);
+    const changed = service.transitionState(
+      terminal,
+      { type: "busy" },
+      "output",
+      1.0,
+      999,
+    );
 
     expect(changed).toBe(false);
     expect(stateChanges).toHaveLength(0);
@@ -105,7 +122,10 @@ describe("AgentStateService", () => {
     const terminal = createTerminal({ agentState: "working" });
 
     // SIGSEGV: exit code 139 = 128 + 11
-    const changed = service.updateAgentState(terminal, { type: "exit", code: 139 });
+    const changed = service.updateAgentState(terminal, {
+      type: "exit",
+      code: 139,
+    });
 
     expect(changed).toBe(true);
     expect(terminal.agentState).toBe("exited");
@@ -114,8 +134,11 @@ describe("AgentStateService", () => {
   it("threads exitCode and exitSignal onto the exited state-changed payload (#10638)", () => {
     const service = new AgentStateService();
     const terminal = createTerminal({ agentState: "working" });
-    const stateChanges: Array<{ state: string; exitCode?: number | null; exitSignal?: number }> =
-      [];
+    const stateChanges: Array<{
+      state: string;
+      exitCode?: number | null;
+      exitSignal?: number;
+    }> = [];
 
     events.on("agent:state-changed", (payload) => {
       stateChanges.push({
@@ -136,10 +159,16 @@ describe("AgentStateService", () => {
   it("carries exitCode 0 without an exitSignal on a clean exit (#10638)", () => {
     const service = new AgentStateService();
     const terminal = createTerminal({ agentState: "working" });
-    const stateChanges: Array<{ exitCode?: number | null; exitSignal?: number }> = [];
+    const stateChanges: Array<{
+      exitCode?: number | null;
+      exitSignal?: number;
+    }> = [];
 
     events.on("agent:state-changed", (payload) => {
-      stateChanges.push({ exitCode: payload.exitCode, exitSignal: payload.exitSignal });
+      stateChanges.push({
+        exitCode: payload.exitCode,
+        exitSignal: payload.exitSignal,
+      });
     });
 
     service.updateAgentState(terminal, { type: "exit", code: 0 });
@@ -169,7 +198,11 @@ describe("AgentStateService", () => {
   it("transitions idle → exited on graceful agent exit detected from idle (Issue #5767)", () => {
     const service = new AgentStateService();
     const terminal = createTerminal({ agentState: "idle" });
-    const stateChanges: Array<{ state: string; previousState: string; trigger: string }> = [];
+    const stateChanges: Array<{
+      state: string;
+      previousState: string;
+      trigger: string;
+    }> = [];
 
     events.on("agent:state-changed", (payload) => {
       stateChanges.push({
@@ -179,7 +212,10 @@ describe("AgentStateService", () => {
       });
     });
 
-    const changed = service.updateAgentState(terminal, { type: "exit", code: 0 });
+    const changed = service.updateAgentState(terminal, {
+      type: "exit",
+      code: 0,
+    });
 
     expect(changed).toBe(true);
     expect(terminal.agentState).toBe("exited");
@@ -202,7 +238,10 @@ describe("AgentStateService", () => {
       dropped.push(payload);
     });
 
-    const changed = service.updateAgentState(terminal, { type: "exit", code: 0 });
+    const changed = service.updateAgentState(terminal, {
+      type: "exit",
+      code: 0,
+    });
 
     expect(changed).toBe(false);
     expect(terminal.agentState).toBe("exited");
@@ -216,9 +255,14 @@ describe("AgentStateService", () => {
     // a pty that never restarted. Carried on the transition itself so a
     // subscriber applies the session and the state it belongs to together.
     const service = new AgentStateService();
-    const terminal = createTerminal({ agentState: "exited", agentIncarnation: 0 });
+    const terminal = createTerminal({
+      agentState: "exited",
+      agentIncarnation: 0,
+    });
     const counts: Array<number | undefined> = [];
-    events.on("agent:state-changed", (payload) => counts.push(payload.agentIncarnation));
+    events.on("agent:state-changed", (payload) =>
+      counts.push(payload.agentIncarnation),
+    );
 
     expect(service.updateAgentState(terminal, { type: "respawn" })).toBe(true);
 
@@ -228,9 +272,14 @@ describe("AgentStateService", () => {
 
   it("leaves the session count alone on ordinary transitions", () => {
     const service = new AgentStateService();
-    const terminal = createTerminal({ agentState: "idle", agentIncarnation: 2 });
+    const terminal = createTerminal({
+      agentState: "idle",
+      agentIncarnation: 2,
+    });
     const counts: Array<number | undefined> = [];
-    events.on("agent:state-changed", (payload) => counts.push(payload.agentIncarnation));
+    events.on("agent:state-changed", (payload) =>
+      counts.push(payload.agentIncarnation),
+    );
 
     service.updateAgentState(terminal, { type: "busy" });
     service.updateAgentState(terminal, { type: "prompt" });
@@ -244,7 +293,10 @@ describe("AgentStateService", () => {
     // that moved for a transition nobody published would name a session that
     // never started.
     const service = new AgentStateService();
-    const terminal = createTerminal({ agentState: "working", agentIncarnation: 1 });
+    const terminal = createTerminal({
+      agentState: "working",
+      agentIncarnation: 1,
+    });
 
     expect(service.updateAgentState(terminal, { type: "respawn" })).toBe(false);
 
@@ -254,7 +306,11 @@ describe("AgentStateService", () => {
   it("transitions exited → idle on respawn (Issue #5767 — agent re-detected in same PTY)", () => {
     const service = new AgentStateService();
     const terminal = createTerminal({ agentState: "exited" });
-    const stateChanges: Array<{ state: string; previousState: string; trigger: string }> = [];
+    const stateChanges: Array<{
+      state: string;
+      previousState: string;
+      trigger: string;
+    }> = [];
 
     events.on("agent:state-changed", (payload) => {
       stateChanges.push({
@@ -278,7 +334,10 @@ describe("AgentStateService", () => {
     const service = new AgentStateService();
     const terminal = createTerminal({ agentState: "working" });
 
-    const changed = service.updateAgentState(terminal, { type: "error", error: "transient error" });
+    const changed = service.updateAgentState(terminal, {
+      type: "error",
+      error: "transient error",
+    });
 
     expect(changed).toBe(false);
     expect(terminal.agentState).toBe("working");
@@ -287,7 +346,11 @@ describe("AgentStateService", () => {
   it("handleActivityState with timeout trigger transitions working to waiting", () => {
     const service = new AgentStateService();
     const terminal = createTerminal({ agentState: "working" });
-    const stateChanges: Array<{ trigger: string; confidence: number; state: string }> = [];
+    const stateChanges: Array<{
+      trigger: string;
+      confidence: number;
+      state: string;
+    }> = [];
 
     events.on("agent:state-changed", (payload) => {
       stateChanges.push({
@@ -312,10 +375,19 @@ describe("AgentStateService", () => {
     const stateChanges: Array<{ state: string; waitingReason?: string }> = [];
 
     events.on("agent:state-changed", (payload) => {
-      stateChanges.push({ state: payload.state, waitingReason: payload.waitingReason });
+      stateChanges.push({
+        state: payload.state,
+        waitingReason: payload.waitingReason,
+      });
     });
 
-    service.updateAgentState(terminal, { type: "prompt" }, "activity", 1.0, "prompt");
+    service.updateAgentState(
+      terminal,
+      { type: "prompt" },
+      "activity",
+      1.0,
+      "prompt",
+    );
 
     expect(terminal.agentState).toBe("waiting");
     expect(terminal.waitingReason).toBe("prompt");
@@ -331,7 +403,10 @@ describe("AgentStateService", () => {
     const activityEvents: unknown[] = [];
 
     events.on("agent:state-changed", (payload) => {
-      stateChanges.push({ state: payload.state, waitingReason: payload.waitingReason });
+      stateChanges.push({
+        state: payload.state,
+        waitingReason: payload.waitingReason,
+      });
     });
     events.on("terminal:activity", (payload) => {
       activityEvents.push(payload);
@@ -342,7 +417,7 @@ describe("AgentStateService", () => {
       { type: "prompt" },
       "activity",
       1.0,
-      "question"
+      "question",
     );
 
     expect(changed).toBe(false);
@@ -359,7 +434,10 @@ describe("AgentStateService", () => {
     const stateChanges: Array<{ state: string; waitingReason?: string }> = [];
 
     events.on("agent:state-changed", (payload) => {
-      stateChanges.push({ state: payload.state, waitingReason: payload.waitingReason });
+      stateChanges.push({
+        state: payload.state,
+        waitingReason: payload.waitingReason,
+      });
     });
 
     service.updateAgentState(terminal, { type: "input" });
@@ -376,7 +454,10 @@ describe("AgentStateService", () => {
     const stateChanges: Array<{ state: string; waitingReason?: string }> = [];
 
     events.on("agent:state-changed", (payload) => {
-      stateChanges.push({ state: payload.state, waitingReason: payload.waitingReason });
+      stateChanges.push({
+        state: payload.state,
+        waitingReason: payload.waitingReason,
+      });
     });
 
     service.handleActivityState(terminal, "idle", {
@@ -413,32 +494,36 @@ describe("AgentStateService", () => {
       ["error", "prompt"],
       ["prompt", "error"],
       ["question", "approval"],
-    ] as const)("publishes %s → %s as a waiting → waiting change", (from, to) => {
-      const { service, terminal, stateChanges, activityEvents } = settledOnError(from);
+    ] as const)(
+      "publishes %s → %s as a waiting → waiting change",
+      (from, to) => {
+        const { service, terminal, stateChanges, activityEvents } =
+          settledOnError(from);
 
-      service.handleActivityState(terminal, "idle", {
-        trigger: "pattern",
-        waitingReason: to,
-        rereadAt: 5_000,
-      });
-
-      expect(terminal.agentState).toBe("waiting");
-      expect(terminal.waitingReason).toBe(to);
-      expect(terminal.lastStateChange).toBe(5_000);
-      expect(stateChanges).toEqual([
-        expect.objectContaining({
-          terminalId: terminal.id,
-          state: "waiting",
-          previousState: "waiting",
+        service.handleActivityState(terminal, "idle", {
+          trigger: "pattern",
           waitingReason: to,
-          timestamp: 5_000,
-          trigger: "heuristic",
-          confidence: 0.9,
-          agentIncarnation: 0,
-        }),
-      ]);
-      expect(activityEvents).toHaveLength(1);
-    });
+          rereadAt: 5_000,
+        });
+
+        expect(terminal.agentState).toBe("waiting");
+        expect(terminal.waitingReason).toBe(to);
+        expect(terminal.lastStateChange).toBe(5_000);
+        expect(stateChanges).toEqual([
+          expect.objectContaining({
+            terminalId: terminal.id,
+            state: "waiting",
+            previousState: "waiting",
+            waitingReason: to,
+            timestamp: 5_000,
+            trigger: "heuristic",
+            confidence: 0.9,
+            agentIncarnation: 0,
+          }),
+        ]);
+        expect(activityEvents).toHaveLength(1);
+      },
+    );
 
     it("admits a send typed after the error settle once the prompt is re-read", () => {
       const { service, terminal } = settledOnError();
@@ -455,7 +540,9 @@ describe("AgentStateService", () => {
         rereadAt: 3_500,
       });
 
-      expect(evaluateWakeGate(terminal, ASSISTANT_SEND_GATE)).toEqual({ kind: "ready" });
+      expect(evaluateWakeGate(terminal, ASSISTANT_SEND_GATE)).toEqual({
+        kind: "ready",
+      });
     });
 
     it("admits a send once a selector answered with keys is re-read at the empty prompt (#18502)", () => {
@@ -496,7 +583,12 @@ describe("AgentStateService", () => {
     });
 
     it.each([
-      ["the agent is not waiting", { agentState: "working" as const }, "prompt" as const, 5_000],
+      [
+        "the agent is not waiting",
+        { agentState: "working" as const },
+        "prompt" as const,
+        5_000,
+      ],
       ["the reason is unchanged", {}, "error" as const, 5_000],
       [
         "a later settle already read the screen",
@@ -511,11 +603,14 @@ describe("AgentStateService", () => {
         5_000,
       ],
     ])("changes nothing when %s", (_label, overrides, reason, observedAt) => {
-      const { service, terminal, stateChanges, activityEvents } = settledOnError();
+      const { service, terminal, stateChanges, activityEvents } =
+        settledOnError();
       Object.assign(terminal, overrides);
       const before = { ...terminal };
 
-      expect(service.updateWaitingReason(terminal, reason, observedAt)).toBe(false);
+      expect(service.updateWaitingReason(terminal, reason, observedAt)).toBe(
+        false,
+      );
 
       expect(terminal.agentState).toBe(before.agentState);
       expect(terminal.waitingReason).toBe(before.waitingReason);
@@ -544,7 +639,9 @@ describe("AgentStateService", () => {
   describe("the kind of an approval wait (#18170)", () => {
     function capture() {
       const changes: Array<Record<string, unknown>> = [];
-      events.on("agent:state-changed", (payload) => changes.push({ ...payload }));
+      events.on("agent:state-changed", (payload) =>
+        changes.push({ ...payload }),
+      );
       return changes;
     }
 
@@ -615,7 +712,10 @@ describe("AgentStateService", () => {
       expect(terminal.waitingReason).toBe("approval");
       expect(terminal.approvalKind).toBeUndefined();
       expect(changes).toHaveLength(1);
-      expect(changes[0]).toMatchObject({ previousState: "waiting", waitingReason: "approval" });
+      expect(changes[0]).toMatchObject({
+        previousState: "waiting",
+        waitingReason: "approval",
+      });
       expect(changes[0]).not.toHaveProperty("approvalKind");
       expect(evaluateWakeGate(terminal, ASSISTANT_SEND_GATE)).toEqual({
         kind: "blocked",
@@ -650,7 +750,9 @@ describe("AgentStateService", () => {
         }),
       ]);
       // A read no newer than that one is refused, kind and all.
-      expect(service.updateWaitingReason(terminal, "approval", 5_000)).toBe(false);
+      expect(service.updateWaitingReason(terminal, "approval", 5_000)).toBe(
+        false,
+      );
       expect(terminal.approvalKind).toBe("trust");
     });
 
@@ -711,7 +813,10 @@ describe("AgentStateService", () => {
 
       const tied = record(2_000);
       settle(tied, 2_000);
-      expect(tied).toMatchObject({ waitingReason: "approval", approvalKind: "trust" });
+      expect(tied).toMatchObject({
+        waitingReason: "approval",
+        approvalKind: "trust",
+      });
 
       // The pane went working and settled again after this screen was read.
       const newer = record(2_000);
@@ -734,7 +839,7 @@ describe("AgentStateService", () => {
       } as Partial<TerminalInfo>);
       const gateAtEvent: Array<ReturnType<typeof evaluateWakeGate>> = [];
       events.on("agent:state-changed", () =>
-        gateAtEvent.push(evaluateWakeGate(terminal, DECISION_GATE))
+        gateAtEvent.push(evaluateWakeGate(terminal, DECISION_GATE)),
       );
       return { service, terminal, gateAtEvent };
     }
@@ -744,7 +849,7 @@ describe("AgentStateService", () => {
       service: AgentStateService,
       terminal: TerminalInfo,
       reason: "prompt" | "question",
-      at = Date.now()
+      at = Date.now(),
     ): boolean {
       return service.updateAgentState(
         terminal,
@@ -755,7 +860,7 @@ describe("AgentStateService", () => {
         undefined,
         undefined,
         undefined,
-        at
+        at,
       );
     }
 
@@ -768,10 +873,15 @@ describe("AgentStateService", () => {
 
       expect(terminal.promptUnseen).toBeUndefined();
       // What a gate reading the record at each announcement saw.
-      expect(gateAtEvent).toEqual([{ kind: "hold", reason: "working" }, { kind: "ready" }]);
+      expect(gateAtEvent).toEqual([
+        { kind: "hold", reason: "working" },
+        { kind: "ready" },
+      ]);
       // Its next turn is a turn: a CLI that queues input takes the line mid-turn again.
       service.updateAgentState(terminal, { type: "input" }, "input", 1);
-      expect(evaluateWakeGate(terminal, DECISION_GATE)).toEqual({ kind: "ready" });
+      expect(evaluateWakeGate(terminal, DECISION_GATE)).toEqual({
+        kind: "ready",
+      });
     });
 
     it("counts a question asked in prose as its prompt", () => {
@@ -787,20 +897,38 @@ describe("AgentStateService", () => {
     it("still awaits its prompt after a settle that didn't show its input row (#18018)", () => {
       const { service, terminal, gateAtEvent } = starting();
       service.updateAgentState(terminal, { type: "busy" });
-      service.updateAgentState(terminal, { type: "prompt" }, "heuristic", 0.9, "prompt");
+      service.updateAgentState(
+        terminal,
+        { type: "prompt" },
+        "heuristic",
+        0.9,
+        "prompt",
+      );
 
       expect(terminal.agentState).toBe("waiting");
       expect(terminal.promptUnseen).toBe(true);
-      expect(gateAtEvent.at(-1)).toEqual({ kind: "blocked", reason: "not-at-prompt" });
+      expect(gateAtEvent.at(-1)).toEqual({
+        kind: "blocked",
+        reason: "not-at-prompt",
+      });
 
       // The CLI then draws its prompt without going busy: the re-read is its first sight.
       const drawnAt = Date.now() + 1_000;
-      expect(service.updateWaitingReason(terminal, "prompt", drawnAt, drawnAt)).toBe(true);
+      expect(
+        service.updateWaitingReason(terminal, "prompt", drawnAt, drawnAt),
+      ).toBe(true);
       expect(terminal.promptUnseen).toBeUndefined();
       expect(terminal.lastStateChange).toBe(drawnAt);
       expect(gateAtEvent.at(-1)).toEqual({ kind: "ready" });
       // Once seen, a same-reason re-read is nothing new.
-      expect(service.updateWaitingReason(terminal, "prompt", drawnAt + 1, drawnAt + 1)).toBe(false);
+      expect(
+        service.updateWaitingReason(
+          terminal,
+          "prompt",
+          drawnAt + 1,
+          drawnAt + 1,
+        ),
+      ).toBe(false);
     });
 
     it("never takes an input row read before the run began as its prompt (#18018)", () => {
@@ -812,11 +940,23 @@ describe("AgentStateService", () => {
       // The previous run's settle, read just before another agent took the PTY.
       settleAtInputRow(service, terminal, "prompt", began - 1);
       expect(terminal.promptUnseen).toBe(true);
-      expect(gateAtEvent.at(-1)).toEqual({ kind: "blocked", reason: "not-at-prompt" });
-      expect(service.updateWaitingReason(terminal, "prompt", began + 10_000, began)).toBe(false);
+      expect(gateAtEvent.at(-1)).toEqual({
+        kind: "blocked",
+        reason: "not-at-prompt",
+      });
+      expect(
+        service.updateWaitingReason(terminal, "prompt", began + 10_000, began),
+      ).toBe(false);
       expect(terminal.promptUnseen).toBe(true);
 
-      expect(service.updateWaitingReason(terminal, "prompt", began + 10_000, began + 1)).toBe(true);
+      expect(
+        service.updateWaitingReason(
+          terminal,
+          "prompt",
+          began + 10_000,
+          began + 1,
+        ),
+      ).toBe(true);
       expect(terminal.promptUnseen).toBeUndefined();
       expect(terminal.promptUnseenAt).toBeUndefined();
       expect(gateAtEvent.at(-1)).toEqual({ kind: "ready" });
@@ -903,9 +1043,17 @@ describe("AgentStateService", () => {
       service.updateAgentState(terminal, { type: "busy" });
       const readAt = Date.now() - 50;
       // A selector drawn after the read settled as an approval.
-      service.updateAgentState(terminal, { type: "prompt" }, "heuristic", 0.9, "approval");
+      service.updateAgentState(
+        terminal,
+        { type: "prompt" },
+        "heuristic",
+        0.9,
+        "approval",
+      );
 
-      expect(service.updateWaitingReason(terminal, "prompt", readAt, readAt)).toBe(false);
+      expect(
+        service.updateWaitingReason(terminal, "prompt", readAt, readAt),
+      ).toBe(false);
       expect(terminal.waitingReason).toBe("approval");
       expect(terminal.promptUnseen).toBe(true);
     });
@@ -930,24 +1078,39 @@ describe("AgentStateService", () => {
       ["a startup selector", "approval"],
       ["an error", "error"],
       ["no classified reason", undefined],
-    ] as const)("still awaits its prompt after settling at %s", (_label, reason) => {
-      const { service, terminal } = starting();
-      service.updateAgentState(terminal, { type: "busy" });
-      service.updateAgentState(terminal, { type: "prompt" }, "heuristic", 0.9, reason);
+    ] as const)(
+      "still awaits its prompt after settling at %s",
+      (_label, reason) => {
+        const { service, terminal } = starting();
+        service.updateAgentState(terminal, { type: "busy" });
+        service.updateAgentState(
+          terminal,
+          { type: "prompt" },
+          "heuristic",
+          0.9,
+          reason,
+        );
 
-      expect(terminal.promptUnseen).toBe(true);
-      // Answered, the selector gives way to more startup, never to a turn.
-      service.updateAgentState(terminal, { type: "input" }, "input", 1);
-      expect(evaluateWakeGate(terminal, DECISION_GATE)).toEqual({
-        kind: "hold",
-        reason: "working",
-      });
-    });
+        expect(terminal.promptUnseen).toBe(true);
+        // Answered, the selector gives way to more startup, never to a turn.
+        service.updateAgentState(terminal, { type: "input" }, "input", 1);
+        expect(evaluateWakeGate(terminal, DECISION_GATE)).toEqual({
+          kind: "hold",
+          reason: "working",
+        });
+      },
+    );
 
     it("takes a selector re-read as its prompt, without the agent going busy", () => {
       const { service, terminal, gateAtEvent } = starting();
       service.updateAgentState(terminal, { type: "busy" });
-      service.updateAgentState(terminal, { type: "prompt" }, "heuristic", 0.9, "approval");
+      service.updateAgentState(
+        terminal,
+        { type: "prompt" },
+        "heuristic",
+        0.9,
+        "approval",
+      );
 
       const rereadAt = Date.now() + 1_000;
       service.updateWaitingReason(terminal, "prompt", rereadAt, rereadAt);
@@ -1045,7 +1208,11 @@ describe("AgentStateService", () => {
         detectedAgentId: undefined,
         agentState: "idle",
       });
-      const stateChanges: Array<{ state: string; agentId?: string; trigger: string }> = [];
+      const stateChanges: Array<{
+        state: string;
+        agentId?: string;
+        trigger: string;
+      }> = [];
 
       events.on("agent:state-changed", (payload) => {
         stateChanges.push({
@@ -1074,7 +1241,10 @@ describe("AgentStateService", () => {
       const activityEvents: Array<{ headline: string; status: string }> = [];
 
       events.on("terminal:activity", (payload) => {
-        activityEvents.push({ headline: payload.headline, status: payload.status });
+        activityEvents.push({
+          headline: payload.headline,
+          status: payload.status,
+        });
       });
 
       service.emitTerminalActivity(terminal);
@@ -1104,7 +1274,10 @@ describe("AgentStateService", () => {
         activityEvents.push({ headline: payload.headline });
       });
 
-      const changed = service.updateAgentState(terminal, { type: "exit", code: 0 });
+      const changed = service.updateAgentState(terminal, {
+        type: "exit",
+        code: 0,
+      });
 
       expect(changed).toBe(true);
       expect(terminal.agentState).toBe("exited");
@@ -1142,7 +1315,13 @@ describe("AgentStateService", () => {
       });
 
       // High-confidence busy heuristic (0.9) transitions idle → working and locks
-      service.transitionState(terminal, { type: "busy" }, "heuristic", 0.9, terminal.spawnedAt);
+      service.transitionState(
+        terminal,
+        { type: "busy" },
+        "heuristic",
+        0.9,
+        terminal.spawnedAt,
+      );
       expect(terminal.agentState).toBe("working");
 
       // 200ms later, prompt heuristic at 0.75 → suppressed
@@ -1152,7 +1331,7 @@ describe("AgentStateService", () => {
         { type: "prompt" },
         "heuristic",
         0.75,
-        terminal.spawnedAt
+        terminal.spawnedAt,
       );
 
       expect(changed).toBe(false);
@@ -1174,7 +1353,7 @@ describe("AgentStateService", () => {
         { type: "prompt" },
         "activity",
         1.0,
-        terminal.spawnedAt
+        terminal.spawnedAt,
       );
 
       expect(changed).toBe(true);
@@ -1189,7 +1368,10 @@ describe("AgentStateService", () => {
       expect(terminal.agentState).toBe("working");
 
       vi.advanceTimersByTime(100);
-      const changed = service.updateAgentState(terminal, { type: "exit", code: 0 });
+      const changed = service.updateAgentState(terminal, {
+        type: "exit",
+        code: 0,
+      });
 
       expect(changed).toBe(true);
       expect(terminal.agentState).toBe("exited");
@@ -1279,7 +1461,9 @@ describe("AgentStateService", () => {
       events.on("terminal:activity", (payload) => activityEvents.push(payload));
 
       vi.advanceTimersByTime(100);
-      const changed = service.handleActivityState(terminal, "idle", { trigger: "timeout" });
+      const changed = service.handleActivityState(terminal, "idle", {
+        trigger: "timeout",
+      });
 
       expect(changed).toBeUndefined();
       expect(terminal.agentState).toBe(stateSnapshot);
@@ -1300,13 +1484,17 @@ describe("AgentStateService", () => {
 
       // Strictly inside the window — `now < lockedUntil` is true.
       vi.advanceTimersByTime((lockedUntil ?? 0) - 1);
-      let changed = service.handleActivityState(terminal, "idle", { trigger: "timeout" });
+      let changed = service.handleActivityState(terminal, "idle", {
+        trigger: "timeout",
+      });
       expect(changed).toBeUndefined();
       expect(terminal.agentState).toBe("working");
 
       // At the boundary — `now < lockedUntil` is false, transition allowed.
       vi.advanceTimersByTime(1);
-      changed = service.handleActivityState(terminal, "idle", { trigger: "timeout" });
+      changed = service.handleActivityState(terminal, "idle", {
+        trigger: "timeout",
+      });
       expect(changed).toBeUndefined();
       expect(terminal.agentState).toBe("waiting");
     });
@@ -1315,7 +1503,13 @@ describe("AgentStateService", () => {
       // 0.85 sets the lock — armed transition through a passive→active boundary.
       const a = new AgentStateService();
       const t1 = createTerminal({ agentState: "idle" });
-      a.transitionState(t1, { type: "busy" }, "ai-classification", 0.85, t1.spawnedAt);
+      a.transitionState(
+        t1,
+        { type: "busy" },
+        "ai-classification",
+        0.85,
+        t1.spawnedAt,
+      );
       expect(t1.agentState).toBe("working");
       expect(t1.hysteresisLockedUntil).toBeDefined();
 
@@ -1329,7 +1523,7 @@ describe("AgentStateService", () => {
         { type: "busy" },
         "heuristic",
         0.849,
-        t2.spawnedAt
+        t2.spawnedAt,
       );
       expect(changedFresh).toBe(true);
       expect(t2.agentState).toBe("working");
@@ -1343,7 +1537,7 @@ describe("AgentStateService", () => {
         { type: "prompt" },
         "heuristic",
         0.849,
-        t1.spawnedAt
+        t1.spawnedAt,
       );
       expect(changedSuppressed).toBe(false);
       expect(t1.agentState).toBe("working");
@@ -1352,11 +1546,17 @@ describe("AgentStateService", () => {
 
   it("emits completed event with non-negative duration", () => {
     const service = new AgentStateService();
-    const terminal = createTerminal({ spawnedAt: Date.now() + 10_000, agentState: "working" });
+    const terminal = createTerminal({
+      spawnedAt: Date.now() + 10_000,
+      agentState: "working",
+    });
     const completedPayloads: Array<{ duration: number; exitCode: number }> = [];
 
     events.on("agent:completed", (payload) => {
-      completedPayloads.push({ duration: payload.duration, exitCode: payload.exitCode });
+      completedPayloads.push({
+        duration: payload.duration,
+        exitCode: payload.exitCode,
+      });
     });
 
     service.emitAgentCompleted(terminal, 0);
@@ -1384,7 +1584,10 @@ describe("AgentStateService", () => {
 
       // working + output → working (no-op). `data` is required on the output
       // event shape; the no-op branch doesn't read it, so an empty string is fine.
-      const changed = service.updateAgentState(terminal, { type: "output", data: "" });
+      const changed = service.updateAgentState(terminal, {
+        type: "output",
+        data: "",
+      });
 
       expect(changed).toBe(false);
       expect(dropped).toHaveLength(1);
@@ -1416,7 +1619,7 @@ describe("AgentStateService", () => {
         { type: "prompt" },
         "heuristic",
         0.6,
-        terminal.spawnedAt
+        terminal.spawnedAt,
       );
 
       expect(changed).toBe(false);
@@ -1442,7 +1645,13 @@ describe("AgentStateService", () => {
         dropped.push(payload as unknown as Record<string, unknown>);
       });
 
-      const changed = service.transitionState(terminal, { type: "busy" }, "output", 1.0, 999);
+      const changed = service.transitionState(
+        terminal,
+        { type: "busy" },
+        "output",
+        1.0,
+        999,
+      );
 
       expect(changed).toBe(false);
       expect(dropped).toHaveLength(1);
@@ -1480,7 +1689,7 @@ describe("AgentStateService", () => {
         "activity",
         1.0,
         undefined,
-        -1
+        -1,
       );
 
       expect(changed).toBe(false);
@@ -1494,7 +1703,9 @@ describe("AgentStateService", () => {
         attemptedState: "completed",
       });
       expect(Array.isArray(dropped[0]?.validationErrors)).toBe(true);
-      expect((dropped[0]?.validationErrors as string[]).length).toBeGreaterThan(0);
+      expect((dropped[0]?.validationErrors as string[]).length).toBeGreaterThan(
+        0,
+      );
     });
 
     it("includes temperature/heatAdded/changedChars on accepted agent:state-changed when observation is provided", () => {
@@ -1522,7 +1733,7 @@ describe("AgentStateService", () => {
           temperature: 73.5,
           suppressed: true, // intentionally present — must NOT leak onto the event
           seeded: false,
-        }
+        },
       );
 
       expect(changed).toBe(true);
@@ -1550,7 +1761,7 @@ describe("AgentStateService", () => {
         { type: "busy" },
         "output",
         1.0,
-        terminal.spawnedAt
+        terminal.spawnedAt,
       );
 
       expect(changed).toBe(true);
@@ -1664,7 +1875,11 @@ describe("AgentStateService", () => {
       const service = new AgentStateService();
       const terminal = createTerminal({ agentState: "working" });
       const stateChanges: unknown[] = [];
-      const dropped: Array<{ outcome: string; reason?: string; currentState: string }> = [];
+      const dropped: Array<{
+        outcome: string;
+        reason?: string;
+        currentState: string;
+      }> = [];
 
       events.on("agent:state-changed", (payload) => {
         stateChanges.push(payload);
@@ -1684,7 +1899,9 @@ describe("AgentStateService", () => {
       expect(dropped).toHaveLength(1);
       expect(dropped[0]?.outcome).toBe("no-op");
       expect(dropped[0]?.currentState).toBe("working");
-      expect(dropped[0]?.reason).toBe("dispose observation suppressed at teardown");
+      expect(dropped[0]?.reason).toBe(
+        "dispose observation suppressed at teardown",
+      );
     });
 
     it("is a no-op for a dispose observation from an idle terminal", () => {
@@ -1710,7 +1927,11 @@ describe("AgentStateService", () => {
     it("does not race the authoritative exit/kill transition — that path is unaffected", () => {
       const service = new AgentStateService();
       const terminal = createTerminal({ agentState: "working" });
-      const stateChanges: Array<{ state: string; previousState: string; trigger: string }> = [];
+      const stateChanges: Array<{
+        state: string;
+        previousState: string;
+        trigger: string;
+      }> = [];
 
       events.on("agent:state-changed", (payload) => {
         stateChanges.push({
@@ -1743,13 +1964,18 @@ describe("AgentStateService", () => {
       const payloads: Array<{ lastCheckResult?: unknown }> = [];
       events.on("agent:state-changed", (payload) => payloads.push(payload));
 
-      service.updateAgentState(terminal, { type: "prompt" }, "activity", 1.0, "prompt");
+      service.updateAgentState(
+        terminal,
+        { type: "prompt" },
+        "activity",
+        1.0,
+        "prompt",
+      );
 
       expect(terminal.agentState).toBe("waiting");
       expect(payloads).toHaveLength(1);
       const result = payloads[0]?.lastCheckResult as
-        | { passed: boolean; command: string | null }
-        | undefined;
+        { passed: boolean; command: string | null } | undefined;
       expect(result?.passed).toBe(true);
       expect(result?.command).toContain("tsc");
       // Stored on the terminal for getPublicState() hydration.
@@ -1760,12 +1986,21 @@ describe("AgentStateService", () => {
       const service = new AgentStateService();
       const terminal = createTerminal({
         agentState: "working",
-        semanticBuffer: ["just some agent narration", "no structured summary here"],
+        semanticBuffer: [
+          "just some agent narration",
+          "no structured summary here",
+        ],
       });
       const payloads: Array<{ lastCheckResult?: unknown }> = [];
       events.on("agent:state-changed", (payload) => payloads.push(payload));
 
-      service.updateAgentState(terminal, { type: "prompt" }, "activity", 1.0, "prompt");
+      service.updateAgentState(
+        terminal,
+        { type: "prompt" },
+        "activity",
+        1.0,
+        "prompt",
+      );
 
       expect(payloads).toHaveLength(1);
       expect(payloads[0]?.lastCheckResult).toBeUndefined();
@@ -1782,17 +2017,32 @@ describe("AgentStateService", () => {
       events.on("agent:state-changed", (payload) => payloads.push(payload));
 
       // working → waiting (first detection)
-      service.updateAgentState(terminal, { type: "prompt" }, "activity", 1.0, "prompt");
+      service.updateAgentState(
+        terminal,
+        { type: "prompt" },
+        "activity",
+        1.0,
+        "prompt",
+      );
       // waiting → working (no detection; not a settle state)
       service.updateAgentState(terminal, { type: "busy" }, "activity", 1.0);
       // working → waiting again, same buffer (deduped — no new attach)
-      service.updateAgentState(terminal, { type: "prompt" }, "activity", 1.0, "prompt");
-
-      const withResult = payloads.filter((p) => p.lastCheckResult !== undefined);
-      expect(withResult).toHaveLength(1);
-      expect((withResult[0]?.lastCheckResult as { passed: boolean } | undefined)?.passed).toBe(
-        false
+      service.updateAgentState(
+        terminal,
+        { type: "prompt" },
+        "activity",
+        1.0,
+        "prompt",
       );
+
+      const withResult = payloads.filter(
+        (p) => p.lastCheckResult !== undefined,
+      );
+      expect(withResult).toHaveLength(1);
+      expect(
+        (withResult[0]?.lastCheckResult as { passed: boolean } | undefined)
+          ?.passed,
+      ).toBe(false);
     });
 
     it("clears the stored result on respawn and does not re-detect the old buffer", () => {
@@ -1848,7 +2098,10 @@ describe("AgentStateService handback detection (#12488)", () => {
   }
 
   /** A terminal holding one delivered request, whose screen reads `screen`. */
-  function askedTerminal(screen: string[], overrides: Partial<TerminalInfo> = {}) {
+  function askedTerminal(
+    screen: string[],
+    overrides: Partial<TerminalInfo> = {},
+  ) {
     const tracker = new HandbackTracker(() => screen);
     tracker.registerDelivered(CODE);
     return createTerminal({ handbackTracker: tracker, ...overrides });
@@ -1870,7 +2123,13 @@ describe("AgentStateService handback detection (#12488)", () => {
     const terminal = askedTerminal([ECHO, "⏺ Done.", `  ${MARKER}`, "> "]);
     const payloads = capturePayloads();
 
-    service.updateAgentState(terminal, { type: "prompt" }, "activity", 1.0, "prompt");
+    service.updateAgentState(
+      terminal,
+      { type: "prompt" },
+      "activity",
+      1.0,
+      "prompt",
+    );
 
     const expected = {
       message: "fixed the race in the retry loop",
@@ -1882,6 +2141,29 @@ describe("AgentStateService handback detection (#12488)", () => {
     expect(terminal.lastHandback).toEqual(expected);
   });
 
+  it("publishes an ellipsis-only marker as the agent settles: a stopped agent may mean it (#18508)", () => {
+    const service = new AgentStateService();
+    const terminal = askedTerminal([
+      "⏺ Done.",
+      `  DAINTREE-DONE-${CODE}: ... END-${CODE}`,
+      "> ",
+    ]);
+    const payloads = capturePayloads();
+
+    service.updateAgentState(
+      terminal,
+      { type: "prompt" },
+      "activity",
+      1.0,
+      "prompt",
+    );
+
+    expect(payloads[0]?.lastHandback).toMatchObject({
+      message: "...",
+      report: "done",
+    });
+  });
+
   it("publishes a needs-you marker on an ordinary request, with no report to the runs (#16190)", () => {
     const service = new AgentStateService();
     const terminal = askedTerminal([
@@ -1891,9 +2173,17 @@ describe("AgentStateService handback detection (#12488)", () => {
     ]);
     const payloads = capturePayloads();
     const reports: unknown[] = [];
-    events.on("agent:run-handback-observed", (payload) => reports.push(payload));
+    events.on("agent:run-handback-observed", (payload) =>
+      reports.push(payload),
+    );
 
-    service.updateAgentState(terminal, { type: "prompt" }, "activity", 1.0, "prompt");
+    service.updateAgentState(
+      terminal,
+      { type: "prompt" },
+      "activity",
+      1.0,
+      "prompt",
+    );
 
     const expected = {
       message: "approve the deployment",
@@ -1913,11 +2203,22 @@ describe("AgentStateService handback detection (#12488)", () => {
       `  DAINTREE-NEEDS-YOU-${CODE}: two labels need a call END-${CODE}`,
     ]);
     tracker.registerDelivered(CODE, "run");
-    const terminal = createTerminal({ handbackTracker: tracker, spawnedAt: 4_200 });
+    const terminal = createTerminal({
+      handbackTracker: tracker,
+      spawnedAt: 4_200,
+    });
     const reports: unknown[] = [];
-    events.on("agent:run-handback-observed", (payload) => reports.push(payload));
+    events.on("agent:run-handback-observed", (payload) =>
+      reports.push(payload),
+    );
 
-    service.updateAgentState(terminal, { type: "prompt" }, "activity", 1.0, "prompt");
+    service.updateAgentState(
+      terminal,
+      { type: "prompt" },
+      "activity",
+      1.0,
+      "prompt",
+    );
 
     expect(reports).toEqual([
       {
@@ -1937,11 +2238,21 @@ describe("AgentStateService handback detection (#12488)", () => {
     const service = new AgentStateService();
     const terminal = askedTerminal([ECHO, `  ${MARKER}`]);
     const reports: unknown[] = [];
-    events.on("agent:run-handback-observed", (payload) => reports.push(payload));
+    events.on("agent:run-handback-observed", (payload) =>
+      reports.push(payload),
+    );
 
-    service.updateAgentState(terminal, { type: "prompt" }, "activity", 1.0, "prompt");
+    service.updateAgentState(
+      terminal,
+      { type: "prompt" },
+      "activity",
+      1.0,
+      "prompt",
+    );
 
-    expect(terminal.lastHandback?.message).toBe("fixed the race in the retry loop");
+    expect(terminal.lastHandback?.message).toBe(
+      "fixed the race in the retry loop",
+    );
     expect(reports).toEqual([]);
   });
 
@@ -1951,7 +2262,13 @@ describe("AgentStateService handback detection (#12488)", () => {
     tracker.noteSubmission(CODE, "token-1")?.();
     const terminal = createTerminal({ handbackTracker: tracker });
 
-    service.updateAgentState(terminal, { type: "prompt" }, "activity", 1.0, "prompt");
+    service.updateAgentState(
+      terminal,
+      { type: "prompt" },
+      "activity",
+      1.0,
+      "prompt",
+    );
 
     expect(terminal.lastHandback?.submissionToken).toBe("token-1");
   });
@@ -1961,11 +2278,25 @@ describe("AgentStateService handback detection (#12488)", () => {
     const terminal = askedTerminal([MARKER]);
     const payloads = capturePayloads();
 
-    service.updateAgentState(terminal, { type: "prompt" }, "activity", 1.0, "prompt");
+    service.updateAgentState(
+      terminal,
+      { type: "prompt" },
+      "activity",
+      1.0,
+      "prompt",
+    );
     service.updateAgentState(terminal, { type: "busy" }, "activity", 1.0);
-    service.updateAgentState(terminal, { type: "prompt" }, "activity", 1.0, "prompt");
+    service.updateAgentState(
+      terminal,
+      { type: "prompt" },
+      "activity",
+      1.0,
+      "prompt",
+    );
 
-    expect(payloads.filter((p) => p.lastHandback !== undefined)).toHaveLength(1);
+    expect(payloads.filter((p) => p.lastHandback !== undefined)).toHaveLength(
+      1,
+    );
     expect(terminal.handbackTracker?.hasRequests()).toBe(false);
   });
 
@@ -1974,15 +2305,32 @@ describe("AgentStateService handback detection (#12488)", () => {
     // the renderer's lastHandback still has to learn of it.
     const service = new AgentStateService();
     const early = { message: "fixed it", observedAt: 1, truncated: false };
-    const terminal = createTerminal({ lastHandback: early, lastHandbackUnpublished: true });
+    const terminal = createTerminal({
+      lastHandback: early,
+      lastHandbackUnpublished: true,
+    });
     const payloads = capturePayloads();
 
-    service.updateAgentState(terminal, { type: "prompt" }, "activity", 1.0, "prompt");
+    service.updateAgentState(
+      terminal,
+      { type: "prompt" },
+      "activity",
+      1.0,
+      "prompt",
+    );
     service.updateAgentState(terminal, { type: "busy" }, "activity", 1.0);
-    service.updateAgentState(terminal, { type: "prompt" }, "activity", 1.0, "prompt");
+    service.updateAgentState(
+      terminal,
+      { type: "prompt" },
+      "activity",
+      1.0,
+      "prompt",
+    );
 
     expect(payloads[0]?.lastHandback).toEqual(early);
-    expect(payloads.filter((p) => p.lastHandback !== undefined)).toHaveLength(1);
+    expect(payloads.filter((p) => p.lastHandback !== undefined)).toHaveLength(
+      1,
+    );
   });
 
   it("keeps the first observation of a capture already seen mid-turn (#13128)", () => {
@@ -1999,7 +2347,13 @@ describe("AgentStateService handback detection (#12488)", () => {
     });
     const payloads = capturePayloads();
 
-    service.updateAgentState(terminal, { type: "prompt" }, "activity", 1.0, "prompt");
+    service.updateAgentState(
+      terminal,
+      { type: "prompt" },
+      "activity",
+      1.0,
+      "prompt",
+    );
 
     expect(terminal.lastHandback).toBe(early);
     expect(payloads[0]?.lastHandback).toEqual(early);
@@ -2019,7 +2373,13 @@ describe("AgentStateService handback detection (#12488)", () => {
       lastHandbackUnpublished: true,
     });
 
-    service.updateAgentState(terminal, { type: "prompt" }, "activity", 1.0, "prompt");
+    service.updateAgentState(
+      terminal,
+      { type: "prompt" },
+      "activity",
+      1.0,
+      "prompt",
+    );
 
     expect(terminal.lastHandback).toEqual({
       message: "fixed the race in the retry loop",
@@ -2038,11 +2398,19 @@ describe("AgentStateService handback detection (#12488)", () => {
       truncated: false,
     };
     const terminal = askedTerminal(
-      [`DAINTREE-NEEDS-YOU-${CODE}: fixed the race in the retry loop END-${CODE}`],
-      { lastHandback: early, lastHandbackUnpublished: true }
+      [
+        `DAINTREE-NEEDS-YOU-${CODE}: fixed the race in the retry loop END-${CODE}`,
+      ],
+      { lastHandback: early, lastHandbackUnpublished: true },
     );
 
-    service.updateAgentState(terminal, { type: "prompt" }, "activity", 1.0, "prompt");
+    service.updateAgentState(
+      terminal,
+      { type: "prompt" },
+      "activity",
+      1.0,
+      "prompt",
+    );
 
     expect(terminal.lastHandback).toEqual({ ...early, report: "needs-you" });
   });
@@ -2052,7 +2420,13 @@ describe("AgentStateService handback detection (#12488)", () => {
     const terminal = askedTerminal([ECHO, "⏺ Looking into it…"]);
     const payloads = capturePayloads();
 
-    service.updateAgentState(terminal, { type: "prompt" }, "activity", 1.0, "prompt");
+    service.updateAgentState(
+      terminal,
+      { type: "prompt" },
+      "activity",
+      1.0,
+      "prompt",
+    );
 
     expect(payloads[0]?.lastHandback).toBeUndefined();
     expect(terminal.lastHandback).toBeUndefined();
@@ -2061,9 +2435,18 @@ describe("AgentStateService handback detection (#12488)", () => {
 
   it("publishes nothing for a half-streamed marker", () => {
     const service = new AgentStateService();
-    const terminal = askedTerminal([ECHO, `⏺ DAINTREE-DONE-${CODE}: fixed the ra`]);
+    const terminal = askedTerminal([
+      ECHO,
+      `⏺ DAINTREE-DONE-${CODE}: fixed the ra`,
+    ]);
 
-    service.updateAgentState(terminal, { type: "prompt" }, "activity", 1.0, "prompt");
+    service.updateAgentState(
+      terminal,
+      { type: "prompt" },
+      "activity",
+      1.0,
+      "prompt",
+    );
 
     expect(terminal.lastHandback).toBeUndefined();
   });
@@ -2076,7 +2459,13 @@ describe("AgentStateService handback detection (#12488)", () => {
       "⏺ Working on it",
     ]);
 
-    service.updateAgentState(terminal, { type: "prompt" }, "activity", 1.0, "prompt");
+    service.updateAgentState(
+      terminal,
+      { type: "prompt" },
+      "activity",
+      1.0,
+      "prompt",
+    );
 
     expect(terminal.lastHandback).toBeUndefined();
   });
@@ -2098,7 +2487,12 @@ describe("AgentStateService handback detection (#12488)", () => {
     const terminal = askedTerminal([MARKER], { agentState: "waiting" });
 
     // waiting → idle is a settle state, but not one the agent worked into.
-    service.updateAgentState(terminal, { type: "watchdog-timeout" }, "timeout", 0.6);
+    service.updateAgentState(
+      terminal,
+      { type: "watchdog-timeout" },
+      "timeout",
+      0.6,
+    );
 
     expect(terminal.agentState).toBe("idle");
     expect(terminal.lastHandback).toBeUndefined();
@@ -2111,7 +2505,13 @@ describe("AgentStateService handback detection (#12488)", () => {
     tracker.noteSubmission(CODE);
     const terminal = createTerminal({ handbackTracker: tracker });
 
-    service.updateAgentState(terminal, { type: "prompt" }, "activity", 1.0, "prompt");
+    service.updateAgentState(
+      terminal,
+      { type: "prompt" },
+      "activity",
+      1.0,
+      "prompt",
+    );
 
     expect(terminal.lastHandback).toBeUndefined();
     expect(detector.findHandback).not.toHaveBeenCalled();
@@ -2120,10 +2520,18 @@ describe("AgentStateService handback detection (#12488)", () => {
   it("falls back to the raw semantic buffer, keeping cursor-painted gaps as spaces", () => {
     const service = new AgentStateService();
     const terminal = askedTerminal([], {
-      semanticBuffer: [`\x1b[1m⏺\x1b[0m DAINTREE-DONE-${CODE}:\x1b[1Cfixed\x1b[1Cit END-${CODE}`],
+      semanticBuffer: [
+        `\x1b[1m⏺\x1b[0m DAINTREE-DONE-${CODE}:\x1b[1Cfixed\x1b[1Cit END-${CODE}`,
+      ],
     });
 
-    service.updateAgentState(terminal, { type: "prompt" }, "activity", 1.0, "prompt");
+    service.updateAgentState(
+      terminal,
+      { type: "prompt" },
+      "activity",
+      1.0,
+      "prompt",
+    );
 
     expect(terminal.lastHandback?.message).toBe("fixed it");
   });
@@ -2138,7 +2546,9 @@ describe("AgentStateService handback detection (#12488)", () => {
     service.updateAgentState(terminal, { type: "exit", code: 0 });
 
     expect(terminal.agentState).toBe("exited");
-    expect(terminal.lastHandback?.message).toBe("fixed the race in the retry loop");
+    expect(terminal.lastHandback?.message).toBe(
+      "fixed the race in the retry loop",
+    );
     expect(tracker.hasRequests()).toBe(false);
   });
 
@@ -2164,7 +2574,13 @@ describe("AgentStateService handback detection (#12488)", () => {
     const terminal = createTerminal({ semanticBuffer: [MARKER] });
     const payloads = capturePayloads();
 
-    service.updateAgentState(terminal, { type: "prompt" }, "activity", 1.0, "prompt");
+    service.updateAgentState(
+      terminal,
+      { type: "prompt" },
+      "activity",
+      1.0,
+      "prompt",
+    );
     service.updateAgentState(terminal, { type: "busy" }, "activity", 1.0);
     service.updateAgentState(terminal, { type: "exit", code: 0 });
 
@@ -2207,20 +2623,35 @@ describe("usage-limit memory (#16136)", () => {
     terminal: TerminalInfo,
     changingFor: number,
     waitingReason: WaitingReason,
-    settleAfter = changingFor + 8_000
+    settleAfter = changingFor + 8_000,
   ) {
     service.updateAgentState(terminal, { type: "input" });
     terminal.lastOutputChangeAt = Date.now() + changingFor;
     vi.advanceTimersByTime(settleAfter);
-    service.updateAgentState(terminal, { type: "prompt" }, "activity", 1.0, waitingReason);
+    service.updateAgentState(
+      terminal,
+      { type: "prompt" },
+      "activity",
+      1.0,
+      waitingReason,
+    );
   }
 
   it("holds while the pane sits on the limit, however long", () => {
     const service = new AgentStateService();
-    const terminal = limitedPane({ agentState: "working", lastStateChange: BANNER_AT - 60_000 });
+    const terminal = limitedPane({
+      agentState: "working",
+      lastStateChange: BANNER_AT - 60_000,
+    });
 
     vi.advanceTimersByTime(10_000);
-    service.updateAgentState(terminal, { type: "prompt" }, "activity", 1.0, "error");
+    service.updateAgentState(
+      terminal,
+      { type: "prompt" },
+      "activity",
+      1.0,
+      "error",
+    );
     vi.advanceTimersByTime(8 * 60 * 60_000);
     service.updateAgentState(terminal, { type: "watchdog-timeout" });
 
@@ -2258,22 +2689,40 @@ describe("usage-limit memory (#16136)", () => {
 
   it("counts a limit retried and lifted within one turn", () => {
     const service = new AgentStateService();
-    const terminal = limitedPane({ agentState: "working", lastStateChange: BANNER_AT - 5_000 });
+    const terminal = limitedPane({
+      agentState: "working",
+      lastStateChange: BANNER_AT - 5_000,
+    });
 
     terminal.lastOutputChangeAt = BANNER_AT + USAGE_LIMIT_WORK_HOLD_MS;
     vi.advanceTimersByTime(10_000);
-    service.updateAgentState(terminal, { type: "prompt" }, "activity", 1.0, "prompt");
+    service.updateAgentState(
+      terminal,
+      { type: "prompt" },
+      "activity",
+      1.0,
+      "prompt",
+    );
 
     expect(terminal.usageLimitObservedAt).toBeUndefined();
   });
 
   it("measures the hold from the banner when it lands mid-turn", () => {
     const service = new AgentStateService();
-    const terminal = limitedPane({ agentState: "working", lastStateChange: BANNER_AT - 60_000 });
+    const terminal = limitedPane({
+      agentState: "working",
+      lastStateChange: BANNER_AT - 60_000,
+    });
 
     terminal.lastOutputChangeAt = BANNER_AT + USAGE_LIMIT_WORK_HOLD_MS - 1;
     vi.advanceTimersByTime(10_000);
-    service.updateAgentState(terminal, { type: "prompt" }, "activity", 1.0, "prompt");
+    service.updateAgentState(
+      terminal,
+      { type: "prompt" },
+      "activity",
+      1.0,
+      "prompt",
+    );
 
     expect(terminal.usageLimitObservedAt).toBe(BANNER_AT);
   });
@@ -2320,7 +2769,13 @@ describe("AgentStateService update-installed observation (#17905)", () => {
     const cleared = collectClears();
 
     service.updateAgentState(terminal, { type: "input" });
-    service.updateAgentState(terminal, { type: "prompt" }, "activity", 1.0, "prompt");
+    service.updateAgentState(
+      terminal,
+      { type: "prompt" },
+      "activity",
+      1.0,
+      "prompt",
+    );
     service.updateAgentState(terminal, { type: "busy" });
 
     expect(terminal.updateInstalled).toEqual(OBSERVED);
@@ -2348,12 +2803,19 @@ describe("AgentStateService and a menu over a running turn (#18167)", () => {
     events.removeAllListeners();
   });
 
-  const OPEN = { trigger: "pattern", patternConfidence: 0.95, workingDialog: true } as const;
+  const OPEN = {
+    trigger: "pattern",
+    patternConfidence: 0.95,
+    workingDialog: true,
+  } as const;
   const CLOSE = { trigger: "pattern", workingDialog: false } as const;
 
   it("marks a working agent under the menu without a transition of its own", () => {
     const service = new AgentStateService();
-    const terminal = createTerminal({ agentState: "working", lastStateChange: 1_000 });
+    const terminal = createTerminal({
+      agentState: "working",
+      lastStateChange: 1_000,
+    });
     const changes: string[] = [];
     events.on("agent:state-changed", (payload) => changes.push(payload.state));
 
@@ -2367,7 +2829,10 @@ describe("AgentStateService and a menu over a running turn (#18167)", () => {
 
   it("moves an agent misread as waiting back to working under the menu", () => {
     const service = new AgentStateService();
-    const terminal = createTerminal({ agentState: "waiting", waitingReason: "approval" });
+    const terminal = createTerminal({
+      agentState: "waiting",
+      waitingReason: "approval",
+    });
 
     service.handleActivityState(terminal, "busy", OPEN);
 
@@ -2378,7 +2843,10 @@ describe("AgentStateService and a menu over a running turn (#18167)", () => {
 
   it("ends the hold on close and leaves the agent working as it was", () => {
     const service = new AgentStateService();
-    const terminal = createTerminal({ agentState: "working", lastStateChange: 1_000 });
+    const terminal = createTerminal({
+      agentState: "working",
+      lastStateChange: 1_000,
+    });
     service.handleActivityState(terminal, "busy", OPEN);
     const changes: string[] = [];
     events.on("agent:state-changed", (payload) => changes.push(payload.state));
@@ -2393,7 +2861,10 @@ describe("AgentStateService and a menu over a running turn (#18167)", () => {
 
   it("leaves an agent that isn't working as it is on a close", () => {
     const service = new AgentStateService();
-    const terminal = createTerminal({ agentState: "waiting", waitingReason: "approval" });
+    const terminal = createTerminal({
+      agentState: "waiting",
+      waitingReason: "approval",
+    });
 
     service.handleActivityState(terminal, "busy", CLOSE);
 
@@ -2439,7 +2910,10 @@ describe("AgentStateService and a menu over a running turn (#18167)", () => {
     const queued = { acceptWorking: true };
 
     service.handleActivityState(terminal, "busy", OPEN);
-    expect(evaluateWakeGate(snapshot(), queued)).toEqual({ kind: "hold", reason: "working" });
+    expect(evaluateWakeGate(snapshot(), queued)).toEqual({
+      kind: "hold",
+      reason: "working",
+    });
     service.handleActivityState(terminal, "busy", CLOSE);
     expect(evaluateWakeGate(snapshot(), queued)).toEqual({ kind: "ready" });
   });

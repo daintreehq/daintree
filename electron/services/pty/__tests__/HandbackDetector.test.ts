@@ -51,16 +51,25 @@ describe("detectHandback", () => {
   it("ignores an echo repainted with gutter or status text around the placeholder", () => {
     // A raw stream painted by cursor addressing has no newline between rows,
     // so another row's gutter or a status line can land inside the capture.
-    expect(detectHandback("DAINTREE-DONE-k7f3qa: │ ▌ <summary> END-k7f3qa", CODE)).toBeNull();
     expect(
-      detectHandback("DAINTREE-DONE-k7f3qa: <summary> esc to interrupt END-k7f3qa", CODE)
+      detectHandback("DAINTREE-DONE-k7f3qa: │ ▌ <summary> END-k7f3qa", CODE),
+    ).toBeNull();
+    expect(
+      detectHandback(
+        "DAINTREE-DONE-k7f3qa: <summary> esc to interrupt END-k7f3qa",
+        CODE,
+      ),
     ).toBeNull();
   });
 
   it("ignores an echo whose placeholder's closing bracket wrapped onto a quote gutter", () => {
     // Stripping the `>` gutter would also strip the placeholder's `>`.
-    expect(detectHandback("DAINTREE-DONE-k7f3qa: <summary\n  > END-k7f3qa", CODE)).toBeNull();
-    expect(detectHandback("DAINTREE-DONE-k7f3qa: <sum\n  > mary> END-k7f3qa", CODE)).toBeNull();
+    expect(
+      detectHandback("DAINTREE-DONE-k7f3qa: <summary\n  > END-k7f3qa", CODE),
+    ).toBeNull();
+    expect(
+      detectHandback("DAINTREE-DONE-k7f3qa: <sum\n  > mary> END-k7f3qa", CODE),
+    ).toBeNull();
   });
 
   it("ignores a capture spanning a line the semantic buffer cut short", () => {
@@ -82,7 +91,9 @@ describe("detectHandback", () => {
   });
 
   it("ignores a marker cut short by an ellipsis", () => {
-    expect(detectHandback("  DAINTREE-DONE-k7f3qa: Drafting END-k7f3qa…", CODE)).toBeNull();
+    expect(
+      detectHandback("  DAINTREE-DONE-k7f3qa: Drafting END-k7f3qa…", CODE),
+    ).toBeNull();
   });
 
   it("finds the real reply once it prints above a spinner still showing a marker", () => {
@@ -95,9 +106,10 @@ describe("detectHandback", () => {
   });
 
   it("keeps a marker followed by a single full stop", () => {
-    expect(detectHandback("  DAINTREE-DONE-k7f3qa: fixed it END-k7f3qa.", CODE)?.message).toBe(
-      "fixed it"
-    );
+    expect(
+      detectHandback("  DAINTREE-DONE-k7f3qa: fixed it END-k7f3qa.", CODE)
+        ?.message,
+    ).toBe("fixed it");
   });
 
   it("finds a marker the TUI split at a hyphen", () => {
@@ -107,7 +119,9 @@ describe("detectHandback", () => {
       "  k7f3qa: fixed the flaky retry test END-",
       "  k7f3qa",
     ].join("\n");
-    expect(detectHandback(text, CODE)?.message).toBe("fixed the flaky retry test");
+    expect(detectHandback(text, CODE)?.message).toBe(
+      "fixed the flaky retry test",
+    );
   });
 
   it("finds the real marker after the echoed instruction", () => {
@@ -120,7 +134,8 @@ describe("detectHandback", () => {
   });
 
   it("does not fire on a mid-task mention with no closing marker", () => {
-    const text = "I'll print DAINTREE-DONE-k7f3qa when I finish.\nWorking on it...";
+    const text =
+      "I'll print DAINTREE-DONE-k7f3qa when I finish.\nWorking on it...";
     expect(detectHandback(text, CODE)).toBeNull();
   });
 
@@ -170,12 +185,17 @@ describe("detectHandback", () => {
 
   it("keeps a leading dash on a continuation row", () => {
     const text = "DAINTREE-DONE-k7f3qa: renamed the\n  --force flag END-k7f3qa";
-    expect(detectHandback(text, CODE)?.message).toBe("renamed the --force flag");
+    expect(detectHandback(text, CODE)?.message).toBe(
+      "renamed the --force flag",
+    );
   });
 
   it("caps a long message and flags it truncated", () => {
     const long = "word ".repeat(200).trim();
-    const result = detectHandback(`DAINTREE-DONE-k7f3qa: ${long} END-k7f3qa`, CODE);
+    const result = detectHandback(
+      `DAINTREE-DONE-k7f3qa: ${long} END-k7f3qa`,
+      CODE,
+    );
     expect(result?.truncated).toBe(true);
     expect(result?.message).toHaveLength(HANDBACK_MESSAGE_MAX_CHARS);
     expect(long.startsWith(result?.message ?? "missing")).toBe(true);
@@ -183,7 +203,10 @@ describe("detectHandback", () => {
 
   it("never leaves half a surrogate pair at the cap", () => {
     const message = `${"a".repeat(HANDBACK_MESSAGE_MAX_CHARS - 1)}😀 tail`;
-    const result = detectHandback(`DAINTREE-DONE-k7f3qa: ${message} END-k7f3qa`, CODE);
+    const result = detectHandback(
+      `DAINTREE-DONE-k7f3qa: ${message} END-k7f3qa`,
+      CODE,
+    );
     expect(result?.truncated).toBe(true);
     expect(result?.message).toBe("a".repeat(HANDBACK_MESSAGE_MAX_CHARS - 1));
   });
@@ -200,13 +223,26 @@ describe("isProvisionalHandbackMessage (#18508)", () => {
       const message = detectHandback(text, CODE, rendered)?.message ?? null;
       expect(isProvisionalHandbackMessage(message)).toBe(true);
     }
-    for (const message of ["\u2026", "....", ". . .", "\u2026.", "\u2026 \u2026"]) {
+    for (const message of [
+      "\u2026",
+      "....",
+      ". . .",
+      "\u2026.",
+      "\u2026 \u2026",
+    ]) {
       expect(isProvisionalHandbackMessage(message)).toBe(true);
     }
   });
 
   it("keeps real summaries, short dots and the bare handback", () => {
-    for (const message of ["Done...", "fixed it.", "...and more", "..", ".", "?"]) {
+    for (const message of [
+      "Done...",
+      "fixed it.",
+      "...and more",
+      "..",
+      ".",
+      "?",
+    ]) {
       expect(isProvisionalHandbackMessage(message)).toBe(false);
     }
     expect(isProvisionalHandbackMessage(null)).toBe(false);
@@ -214,10 +250,13 @@ describe("isProvisionalHandbackMessage (#18508)", () => {
 });
 
 describe("detectHandback over the raw stream", () => {
-  const raw = (...rows: string[]) => detectHandback(rawHandbackText(rows), CODE, false);
+  const raw = (...rows: string[]) =>
+    detectHandback(rawHandbackText(rows), CODE, false);
 
   it("keeps one-cell cursor-forward gaps as spaces", () => {
-    expect(raw("⏺ DAINTREE-DONE-k7f3qa:\x1b[1Cfixed\x1b[Cit END-k7f3qa")?.message).toBe("fixed it");
+    expect(
+      raw("⏺ DAINTREE-DONE-k7f3qa:\x1b[1Cfixed\x1b[Cit END-k7f3qa")?.message,
+    ).toBe("fixed it");
   });
 
   it("does not trust a capture a repaint skipped cells inside", () => {
@@ -256,7 +295,7 @@ describe("findHandback", () => {
         { read: () => raw, rendered: false },
       ],
       [request],
-      1
+      1,
     );
     expect(hit).toBeUndefined();
   });
@@ -265,10 +304,13 @@ describe("findHandback", () => {
     const hit = findHandback(
       [
         { read: () => "• thinking", rendered: true },
-        { read: () => "DAINTREE-DONE-k7f3qa: done END-k7f3qa", rendered: false },
+        {
+          read: () => "DAINTREE-DONE-k7f3qa: done END-k7f3qa",
+          rendered: false,
+        },
       ],
       [request],
-      1
+      1,
     );
     expect(hit?.handback.message).toBe("done");
   });
@@ -280,27 +322,42 @@ describe("findHandback", () => {
       { read: () => screen, rendered: true },
       { read: () => raw, rendered: false },
     ];
-    expect(findHandback(sources(both, ""), [request], 1)?.handback.message).toBe("...");
     expect(
-      findHandback(sources(both, ""), [request], 1, { skipProvisional: true })?.handback.message
+      findHandback(sources(both, ""), [request], 1)?.handback.message,
+    ).toBe("...");
+    expect(
+      findHandback(sources(both, ""), [request], 1, { skipProvisional: true })
+        ?.handback.message,
     ).toBe("renamed the flag");
     expect(
-      findHandback(sources(dots, both), [request], 1, { skipProvisional: true })?.handback.message
+      findHandback(sources(dots, both), [request], 1, { skipProvisional: true })
+        ?.handback.message,
     ).toBe("renamed the flag");
-    expect(findHandback(sources(dots, dots), [request], 1, { skipProvisional: true })).toBeUndefined();
+    expect(
+      findHandback(sources(dots, dots), [request], 1, {
+        skipProvisional: true,
+      }),
+    ).toBeUndefined();
   });
 });
 
 describe("findHandback for a scheduled run's launch (#15982)", () => {
-  const runRequest = { code: CODE, seq: 1, delivered: true, instruction: "run" as const };
+  const runRequest = {
+    code: CODE,
+    seq: 1,
+    delivered: true,
+    instruction: "run" as const,
+  };
   const screen = (text: string) => [{ read: () => text, rendered: true }];
 
   it("reads either report the run's instruction offered, with its summary", () => {
     const echo = `> Triage the issues ${buildHandbackInstruction(CODE, "run")}`;
     const needsYou = findHandback(
-      screen(`${echo}\n⏺ DAINTREE-NEEDS-YOU-k7f3qa: two issues need a label call END-k7f3qa`),
+      screen(
+        `${echo}\n⏺ DAINTREE-NEEDS-YOU-k7f3qa: two issues need a label call END-k7f3qa`,
+      ),
       [runRequest],
-      1
+      1,
     );
     expect(needsYou).toMatchObject({
       code: CODE,
@@ -311,7 +368,7 @@ describe("findHandback for a scheduled run's launch (#15982)", () => {
     const done = findHandback(
       screen(`${echo}\n⏺ DAINTREE-DONE-k7f3qa: triaged all six END-k7f3qa`),
       [runRequest],
-      1
+      1,
     );
     expect(done).toMatchObject({
       report: "done",
@@ -327,7 +384,9 @@ describe("findHandback for a scheduled run's launch (#15982)", () => {
 
   it("finds a needs-you report for any request, and reports it to the runs only for a run's (#16190)", () => {
     const text = "⏺ DAINTREE-NEEDS-YOU-k7f3qa: approve the deploy END-k7f3qa";
-    expect(findHandback(screen(text), [{ code: CODE, seq: 1, delivered: true }], 1)).toMatchObject({
+    expect(
+      findHandback(screen(text), [{ code: CODE, seq: 1, delivered: true }], 1),
+    ).toMatchObject({
       report: "needs-you",
       run: false,
       handback: { message: "approve the deploy", report: "needs-you" },
@@ -375,14 +434,19 @@ describe("findHandback for a scheduled run's launch (#15982)", () => {
     const hit = findHandback(
       screen("DAINTREE-DONE-k7f3qa: done END-k7f3qa"),
       [{ code: CODE, seq: 1, delivered: true }],
-      1
+      1,
     );
     expect(hit).toMatchObject({ report: "done", run: false });
   });
 });
 
 describe("keepFirstObservation (#13128)", () => {
-  const held = { message: "draft", observedAt: 1_000, submissionToken: "tok-1", truncated: false };
+  const held = {
+    message: "draft",
+    observedAt: 1_000,
+    submissionToken: "tok-1",
+    truncated: false,
+  };
 
   it("records the fresh capture when nothing is held", () => {
     const next = { ...held, observedAt: 2_000 };
@@ -390,11 +454,19 @@ describe("keepFirstObservation (#13128)", () => {
   });
 
   it("keeps the held object for an unchanged capture", () => {
-    expect(keepFirstObservation(held, { ...held, observedAt: 2_000 })).toBe(held);
+    expect(keepFirstObservation(held, { ...held, observedAt: 2_000 })).toBe(
+      held,
+    );
   });
 
   it("takes a changed capture but keeps the first observation", () => {
-    expect(keepFirstObservation(held, { ...held, message: "final", observedAt: 2_000 })).toEqual({
+    expect(
+      keepFirstObservation(held, {
+        ...held,
+        message: "final",
+        observedAt: 2_000,
+      }),
+    ).toEqual({
       ...held,
       message: "final",
     });
@@ -407,8 +479,12 @@ describe("keepFirstObservation (#13128)", () => {
 
   it("takes a capture whose report alone changed, keeping the first observation (#16190)", () => {
     const done = { ...held, report: "done" as const };
-    expect(keepFirstObservation(done, { ...done, report: "needs-you", observedAt: 2_000 })).toEqual(
-      { ...done, report: "needs-you" }
-    );
+    expect(
+      keepFirstObservation(done, {
+        ...done,
+        report: "needs-you",
+        observedAt: 2_000,
+      }),
+    ).toEqual({ ...done, report: "needs-you" });
   });
 });

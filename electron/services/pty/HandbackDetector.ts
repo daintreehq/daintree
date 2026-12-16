@@ -54,8 +54,15 @@ const SPINNER_GLYPH_RE = /[\u2800-\u28ff]/u;
  * instruction asks for the marker as the last line exactly, so neither is a
  * reply: a spinner row is transient, and an ellipsis means a title cut short.
  */
-function isStatusLineMarker(text: string, openAt: number, closeEnd: number): boolean {
-  const rowStart = Math.max(text.lastIndexOf("\n", openAt - 1), text.lastIndexOf("\r", openAt - 1));
+function isStatusLineMarker(
+  text: string,
+  openAt: number,
+  closeEnd: number,
+): boolean {
+  const rowStart = Math.max(
+    text.lastIndexOf("\n", openAt - 1),
+    text.lastIndexOf("\r", openAt - 1),
+  );
   if (SPINNER_GLYPH_RE.test(text.slice(rowStart + 1, openAt))) return true;
   const after = text.slice(closeEnd, closeEnd + 3);
   return after === "..." || after.startsWith("\u2026");
@@ -81,7 +88,9 @@ function normalizeCapture(raw: string): string {
   const rows = raw.replace(/^\s*:/, "").split("\n");
   const cleaned = rows.map((row, index) => {
     const withoutBorder = row.replace(TRAILING_BORDER_RE, "");
-    return index === 0 ? withoutBorder : withoutBorder.replace(CONTINUATION_GUTTER_RE, "");
+    return index === 0
+      ? withoutBorder
+      : withoutBorder.replace(CONTINUATION_GUTTER_RE, "");
   });
   return cleaned.join(" ").replace(/\s+/g, " ").trim();
 }
@@ -118,7 +127,8 @@ export function rejoinHyphenRowBreaks(text: string): string {
 
 function capMessage(message: string): HandbackMatch {
   if (message.length === 0) return { message: null, truncated: false };
-  if (message.length <= HANDBACK_MESSAGE_MAX_CHARS) return { message, truncated: false };
+  if (message.length <= HANDBACK_MESSAGE_MAX_CHARS)
+    return { message, truncated: false };
   let end = HANDBACK_MESSAGE_MAX_CHARS;
   // Never leave half a surrogate pair at the cut.
   const last = message.charCodeAt(end - 1);
@@ -146,7 +156,11 @@ export function isProvisionalHandbackMessage(message: string | null): boolean {
  * real wrap point, so only then are markers split at a hyphen rejoined — in a
  * raw stream a newline can sit between fragments painted anywhere.
  */
-export function detectHandback(input: string, code: string, rendered = true): HandbackMatch | null {
+export function detectHandback(
+  input: string,
+  code: string,
+  rendered = true,
+): HandbackMatch | null {
   return scanHandback(input, code, rendered, false).match;
 }
 
@@ -188,8 +202,12 @@ function scanHandback(
   input: string,
   code: string,
   rendered: boolean,
-  skipProvisional: boolean
-): { match: HandbackMatch | null; report: HandbackReport; statusLine: boolean } {
+  skipProvisional: boolean,
+): {
+  match: HandbackMatch | null;
+  report: HandbackReport;
+  statusLine: boolean;
+} {
   if (!input) return { match: null, report: "done", statusLine: false };
   const text = rendered ? rejoinHyphenRowBreaks(input) : input;
   const end = handbackEndMarker(code);
@@ -211,8 +229,13 @@ function scanHandback(
     }
     const closeEnd = closeAt + end.length;
     if (isStatusLineMarker(text, open.at, closeEnd)) statusLine = true;
-    else captures.push({ body: text.slice(bodyStart, closeAt), report: open.report });
-    while (index < openings.length && openings[index]!.at < closeEnd) index += 1;
+    else
+      captures.push({
+        body: text.slice(bodyStart, closeAt),
+        report: open.report,
+      });
+    while (index < openings.length && openings[index]!.at < closeEnd)
+      index += 1;
   }
 
   for (const { body: capture, report } of captures.reverse()) {
@@ -262,7 +285,7 @@ export function rawHandbackText(semanticBuffer: readonly string[]): string {
   const moves = tail
     .join("\n")
     .replace(CURSOR_MOVE_RE, (_sequence, count: string, op: string) =>
-      op === "C" && Number(count || "1") <= 1 ? " " : RAW_CELLS_SKIPPED
+      op === "C" && Number(count || "1") <= 1 ? " " : RAW_CELLS_SKIPPED,
     );
   return stripAnsiCodes(moves);
 }
@@ -288,9 +311,13 @@ export interface HandbackHit {
  */
 export function keepFirstObservation(
   previous: TerminalHandback | undefined,
-  next: TerminalHandback
+  next: TerminalHandback,
 ): TerminalHandback {
-  if (previous === undefined || previous.submissionToken !== next.submissionToken) return next;
+  if (
+    previous === undefined ||
+    previous.submissionToken !== next.submissionToken
+  )
+    return next;
   if (
     previous.message === next.message &&
     previous.truncated === next.truncated &&
@@ -298,7 +325,10 @@ export function keepFirstObservation(
   ) {
     return previous;
   }
-  return { ...next, observedAt: Math.min(previous.observedAt, next.observedAt) };
+  return {
+    ...next,
+    observedAt: Math.min(previous.observedAt, next.observedAt),
+  };
 }
 
 /**
@@ -321,7 +351,7 @@ export function findHandback(
   sources: readonly HandbackTextSource[],
   requests: readonly HandbackRequest[],
   observedAt: number,
-  options: { skipProvisional?: boolean } = {}
+  options: { skipProvisional?: boolean } = {},
 ): HandbackHit | undefined {
   if (requests.length === 0) return undefined;
   // Codes the rendered screen shows only on a status line. The raw stream is
@@ -339,7 +369,7 @@ export function findHandback(
         text,
         request.code,
         source.rendered,
-        options.skipProvisional === true
+        options.skipProvisional === true,
       );
       if (!match) {
         if (source.rendered && statusLine) statusLineOnly.add(request.code);
