@@ -585,6 +585,7 @@ const ENTERPRISE_CREDENTIAL_CHANNELS: ReadonlySet<string> = new Set([
 ]);
 
 const ENTERPRISE_STATUS = "enterprise.status";
+const ENTERPRISE_SAVE_TOKEN = "enterprise.saveToken";
 
 function enterpriseServer(status: unknown): string | null | undefined {
   if (!status || typeof status !== "object") return undefined;
@@ -592,27 +593,40 @@ function enterpriseServer(status: unknown): string | null | undefined {
   return typeof host === "string" || host === null ? host : undefined;
 }
 
-/** Bumped by every explicit server change, so an older status read never undoes one. */
-let enterpriseServerChanges = 0;
-
 /**
  * The host recognises an Enterprise Server's remotes only by the server's
- * name, so a host that doesn't have this computer's is given it when the
- * account is shown. In the background: the status answer never waits on the
- * host. A host left with a server of its own while this computer has none
- * keeps it, for when no computer is connected.
+ * name. A host with none is given this computer's when the account is shown,
+ * in the background so the answer never waits on the host; a server the host
+ * already has is changed only by setting one, never by a read.
  */
-function syncEnterpriseServer(status: unknown, remote: Parameters<HybridSplit>[0]["remote"]): void {
+function fillEnterpriseServer(status: unknown, remote: Parameters<HybridSplit>[0]["remote"]): void {
   const server = enterpriseServer(status);
   if (typeof server !== "string") return;
-  const generation = enterpriseServerChanges;
   void (async () => {
     const hosts = await remote(CHANNELS.PLUGIN_INVOKE, [GITHUB_PLUGIN_ID, ENTERPRISE_STATUS, {}]);
-    if (enterpriseServer(hosts) === server || generation !== enterpriseServerChanges) return;
+    if (enterpriseServer(hosts) !== null) return;
     await remote(CHANNELS.PLUGIN_INVOKE, [GITHUB_PLUGIN_ID, ENTERPRISE_SET_HOST, { host: server }]);
   })().catch(() => {
-    // The host catches up the next time the account is shown.
+    // The host is given it the next time the account is shown.
   });
+}
+
+/** A saved token's server, set on the host too so its remotes resolve before the next refresh. */
+async function setEnterpriseServerForSave(
+  args: readonly unknown[],
+  result: unknown,
+  remote: Parameters<HybridSplit>[0]["remote"]
+): Promise<void> {
+  if (!result || typeof result !== "object" || (result as { valid?: unknown }).valid !== true) {
+    return;
+  }
+  const server = (args[2] as { host?: unknown } | undefined)?.host;
+  if (typeof server !== "string") return;
+  try {
+    await remote(CHANNELS.PLUGIN_INVOKE, [GITHUB_PLUGIN_ID, ENTERPRISE_SET_HOST, { host: server }]);
+  } catch {
+    // Saved here either way; showing the account fills an empty host later.
+  }
 }
 
 /**
@@ -627,12 +641,16 @@ const pluginInvoke: HybridSplit = async ({ args, local, remote }) => {
   if (pluginId !== GITHUB_PLUGIN_ID || typeof channel !== "string") return remote();
   if (channel === ENTERPRISE_STATUS) {
     const status = await local();
-    syncEnterpriseServer(status, remote);
+    fillEnterpriseServer(status, remote);
     return status;
+  }
+  if (channel === ENTERPRISE_SAVE_TOKEN) {
+    const result = await local();
+    await setEnterpriseServerForSave(args, result, remote);
+    return result;
   }
   if (ENTERPRISE_CREDENTIAL_CHANNELS.has(channel)) return local();
   if (channel !== ENTERPRISE_SET_HOST) return remote();
-  enterpriseServerChanges++;
   const result = await local();
   await remote();
   return result;

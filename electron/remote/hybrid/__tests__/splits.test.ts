@@ -1459,7 +1459,7 @@ describe("forge credentials from a remote window (#18513)", () => {
     }
   });
 
-  it("gives the host this computer's Enterprise server when the account is shown", async () => {
+  it("gives a host with no Enterprise server this computer's, and leaves a set one alone", async () => {
     const status = (host: string | null) => ({ host, hasToken: false, staleTokenHost: null });
     const run = async (here: string | null, there: string | null) => {
       const local = vi.fn(async () => status(here));
@@ -1487,35 +1487,50 @@ describe("forge credentials from a remote window (#18513)", () => {
       ],
     ]);
     expect((await run("ghe.acme.test", "ghe.acme.test")).setHost).toEqual([]);
-    // A host with another server is given this computer's.
-    expect((await run("ghe.acme.test", "ghe.other.test")).setHost).toHaveLength(1);
-    // The host keeps a server of its own while this computer has none.
+    // A read never changes a server the host already has, nor clears one.
+    expect((await run("ghe.acme.test", "ghe.other.test")).setHost).toEqual([]);
     expect((await run(null, "ghe.other.test")).setHost).toEqual([]);
   });
 
-  it("answers the status without waiting on the host, and never undoes a server change", async () => {
-    const split = HYBRID_SPLITS[CHANNELS.PLUGIN_INVOKE] as HybridSplit;
-    let answerHost!: (status: unknown) => void;
-    const remote = vi.fn((_channel?: string, replacement?: unknown[]) =>
-      replacement?.[1] === "enterprise.status"
-        ? new Promise((resolve) => (answerHost = resolve))
-        : Promise.resolve({ ok: true, host: "ghe.new.test" })
-    );
-    const call = (args: unknown[], local: () => Promise<unknown>) =>
-      split({ hostId: "studio", webContentsId: REMOTE_SENDER, args, local, remote });
-
+  it("answers the status without waiting on the host", async () => {
+    const remote = vi.fn(() => new Promise(() => {}));
     await expect(
-      call(["daintree.github", "enterprise.status", {}], async () => ({ host: "ghe.old.test" }))
-    ).resolves.toEqual({ host: "ghe.old.test" });
-    await call(["daintree.github", "enterprise.setHost", { host: "ghe.new.test" }], async () => ({
-      ok: true,
-      host: "ghe.new.test",
-    }));
-    answerHost({ host: null });
-    await new Promise((resolve) => setTimeout(resolve, 0));
-    // The explicit change reached the host; the older read's sync didn't follow it.
-    expect(remote.mock.calls.filter(([, r]) => r === undefined)).toHaveLength(1);
-    expect(remote.mock.calls.filter(([, r]) => r?.[1] === "enterprise.setHost")).toEqual([]);
+      (HYBRID_SPLITS[CHANNELS.PLUGIN_INVOKE] as HybridSplit)({
+        hostId: "studio",
+        webContentsId: REMOTE_SENDER,
+        args: ["daintree.github", "enterprise.status", {}],
+        local: async () => ({ host: "ghe.acme.test" }),
+        remote,
+      })
+    ).resolves.toEqual({ host: "ghe.acme.test" });
+  });
+
+  it("sets a saved Enterprise token's server on the host before answering, never the token", async () => {
+    const save = async (valid: boolean) => {
+      const remote = vi.fn(async () => ({ ok: true, host: "ghe.acme.test" }));
+      const answer = await (HYBRID_SPLITS[CHANNELS.PLUGIN_INVOKE] as HybridSplit)({
+        hostId: "studio",
+        webContentsId: REMOTE_SENDER,
+        args: [
+          "daintree.github",
+          "enterprise.saveToken",
+          { token: "secret", host: "ghe.acme.test" },
+        ],
+        local: async () => ({ valid }),
+        remote,
+      });
+      return { answer, remote };
+    };
+
+    const saved = await save(true);
+    expect(saved.answer).toEqual({ valid: true });
+    expect(saved.remote.mock.calls).toEqual([
+      [
+        CHANNELS.PLUGIN_INVOKE,
+        ["daintree.github", "enterprise.setHost", { host: "ghe.acme.test" }],
+      ],
+    ]);
+    expect((await save(false)).remote).not.toHaveBeenCalled();
   });
 
   it("sets the Enterprise server on both machines, answering with this one's result", async () => {
