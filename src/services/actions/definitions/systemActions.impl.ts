@@ -345,17 +345,20 @@ export const systemActionRuns: {
     }
     throwOnCopyTreeFailure(result);
     const { filePath, outputBytes } = requireGeneratedFile(result);
-    // Announced for every dispatch source but one, not just agents. The old
-    // agent-only gate assumed a person who triggered this already knows
-    // their clipboard changed — true of a button with inline feedback, but
-    // this action's other human routes (the palette) leave nothing on screen
-    // at all (#11735). The one exception is "context-menu":
-    // `replayCopyTreeWithFeedback`, the file browser's recents replay, owns a
-    // progress toast it updates in place, so announcing here too would report
-    // the copy twice — the same split `worktree.copyTree` makes. Ordered after
-    // the failure checks so a failed generate or a failed clipboard write can
-    // never announce success.
-    if (ctx.dispatchSource !== "context-menu") {
+    // Announced for every route but one, not just agents. The old agent-only
+    // gate assumed a person who triggered this already knows their clipboard
+    // changed — true of a button with inline feedback, but this action's other
+    // human routes (the palette, a plugin's menu row) leave nothing on screen
+    // at all (#11735). The one exception is the file browser's recents replay
+    // (`replayCopyTreeWithFeedback`): it owns a progress toast it updates in
+    // place, so announcing here too would report the copy twice. Matched on
+    // both halves, since a plugin row in a context menu also dispatches as
+    // "context-menu" and has no toast of its own. Ordered after the failure
+    // checks so a failed generate or a failed clipboard write can never
+    // announce success.
+    const ownsFeedback =
+      ctx.dispatchSource === "context-menu" && ctx.copyTreeRunSource === "file-browser";
+    if (!ownsFeedback) {
       announceCopyTreeCopy(
         {
           // Matches the title every other copy-tree completion uses for this

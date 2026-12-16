@@ -506,10 +506,9 @@ describe("systemActions adversarial", () => {
     });
 
     it("leaves the completion to the file browser's replay toast when dispatched from its menu (#18514)", async () => {
-      // `replayCopyTreeWithFeedback` dispatches as "context-menu" and updates
-      // its own progress toast; announcing here too would report it twice.
-      // Every other source still announces, so a regression that silenced the
-      // action for all of them fails the second half.
+      // `replayCopyTreeWithFeedback` dispatches as "context-menu" from the file
+      // browser and updates its own progress toast; announcing here too would
+      // report it twice.
       const { run } = setupActions();
       const presenter = vi.fn(() => true);
       const restore = registerCopyTreeNoticePresenter(presenter);
@@ -517,17 +516,23 @@ describe("systemActions adversarial", () => {
         await run(
           "copyTree.generateAndCopyFile",
           { worktreeId: "wt-1" },
-          { dispatchSource: "context-menu" }
+          { dispatchSource: "context-menu", copyTreeRunSource: "file-browser" }
         );
         expect(presenter).not.toHaveBeenCalled();
         expect(notifyMock).not.toHaveBeenCalled();
 
-        await run(
-          "copyTree.generateAndCopyFile",
-          { worktreeId: "wt-1" },
-          { dispatchSource: "user" }
-        );
-        expect(presenter.mock.calls.length + notifyMock.mock.calls.length).toBe(1);
+        // A plugin's context-menu row dispatches as "context-menu" too, with
+        // no toast of its own, and a "user" dispatch can carry the same run
+        // source: both still announce.
+        for (const ctx of [
+          { dispatchSource: "context-menu" as const },
+          { dispatchSource: "user" as const, copyTreeRunSource: "file-browser" as const },
+        ]) {
+          presenter.mockClear();
+          notifyMock.mockClear();
+          await run("copyTree.generateAndCopyFile", { worktreeId: "wt-1" }, ctx);
+          expect(presenter.mock.calls.length + notifyMock.mock.calls.length).toBe(1);
+        }
       } finally {
         restore();
         _resetCopyTreeNoticePresenterForTest();
