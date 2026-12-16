@@ -126,6 +126,18 @@ function capMessage(message: string): HandbackMatch {
   return { message: message.slice(0, end), truncated: true };
 }
 
+/** Nothing but full stops and ellipses, with at least an ellipsis' worth of them. */
+const ELLIPSIS_ONLY_RE = /^(?=[\s.]*(?:…|\.\s*\.\s*\.))[\s.…]+$/u;
+
+/**
+ * A summary that is only an ellipsis: what a TUI paints in the marker while
+ * the reply is still being written (#18508), so it is no answer while the
+ * agent works. A settled agent may still mean it.
+ */
+export function isProvisionalHandbackMessage(message: string | null): boolean {
+  return message !== null && ELLIPSIS_ONLY_RE.test(message);
+}
+
 /**
  * The most recent complete, non-echo marker pair for `code` in `text`, which
  * must already be plain text (no ANSI) with rows separated by `\n`.
@@ -135,7 +147,7 @@ function capMessage(message: string): HandbackMatch {
  * raw stream a newline can sit between fragments painted anywhere.
  */
 export function detectHandback(input: string, code: string, rendered = true): HandbackMatch | null {
-  return scanHandback(input, code, rendered).match;
+  return scanHandback(input, code, rendered, false).match;
 }
 
 interface Opening {
@@ -175,7 +187,8 @@ function openingsOf(text: string, code: string): Opening[] {
 function scanHandback(
   input: string,
   code: string,
-  rendered: boolean
+  rendered: boolean,
+  skipProvisional: boolean
 ): { match: HandbackMatch | null; report: HandbackReport; statusLine: boolean } {
   if (!input) return { match: null, report: "done", statusLine: false };
   const text = rendered ? rejoinHyphenRowBreaks(input) : input;
@@ -212,6 +225,9 @@ function scanHandback(
     // `>` gutter, while the raw capture keeps a `>` that closes the placeholder
     // at the start of a continuation row, which gutter stripping removes.
     if (isEchoedInstruction(capture) || isEchoedInstruction(message)) continue;
+    // Passed over rather than ending the scan, so an earlier real summary, or
+    // the raw stream's, still answers.
+    if (skipProvisional && isProvisionalHandbackMessage(message)) continue;
     return { match: capMessage(message), report, statusLine };
   }
   return { match: null, report: "done", statusLine };
@@ -292,7 +308,8 @@ export function keepFirstObservation(
  * shows, so a TUI that paints by cursor addressing or cell diffs still reads
  * as text. The raw semantic buffer follows as the fallback for a screen that
  * has not caught up with the last chunk. Neither can manufacture a false hit —
- * the code is fresh — so reading both only adds recall.
+ * the code is fresh — so reading both only adds recall. `skipProvisional`
+ * passes over ellipsis-only summaries, for a sample taken while the agent works.
  */
 export interface HandbackTextSource {
   read: () => string;
@@ -303,7 +320,8 @@ export interface HandbackTextSource {
 export function findHandback(
   sources: readonly HandbackTextSource[],
   requests: readonly HandbackRequest[],
-  observedAt: number
+  observedAt: number,
+  options: { skipProvisional?: boolean } = {}
 ): HandbackHit | undefined {
   if (requests.length === 0) return undefined;
   // Codes the rendered screen shows only on a status line. The raw stream is
@@ -317,7 +335,12 @@ export function findHandback(
     for (const request of [...requests].reverse()) {
       if (!source.rendered && statusLineOnly.has(request.code)) continue;
       const run = request.instruction === "run";
-      const { match, report, statusLine } = scanHandback(text, request.code, source.rendered);
+      const { match, report, statusLine } = scanHandback(
+        text,
+        request.code,
+        source.rendered,
+        options.skipProvisional === true
+      );
       if (!match) {
         if (source.rendered && statusLine) statusLineOnly.add(request.code);
         continue;

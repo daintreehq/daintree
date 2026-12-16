@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   detectHandback,
   findHandback,
+  isProvisionalHandbackMessage,
   keepFirstObservation,
   rawHandbackText,
 } from "../HandbackDetector.js";
@@ -192,6 +193,26 @@ describe("detectHandback", () => {
   });
 });
 
+describe("isProvisionalHandbackMessage (#18508)", () => {
+  it("reads an ellipsis-only capture, raw or rendered, as provisional", () => {
+    const text = "DAINTREE-DONE-k7f3qa: ... END-k7f3qa";
+    for (const rendered of [true, false]) {
+      const message = detectHandback(text, CODE, rendered)?.message ?? null;
+      expect(isProvisionalHandbackMessage(message)).toBe(true);
+    }
+    for (const message of ["\u2026", "....", ". . .", "\u2026.", "\u2026 \u2026"]) {
+      expect(isProvisionalHandbackMessage(message)).toBe(true);
+    }
+  });
+
+  it("keeps real summaries, short dots and the bare handback", () => {
+    for (const message of ["Done...", "fixed it.", "...and more", "..", ".", "?"]) {
+      expect(isProvisionalHandbackMessage(message)).toBe(false);
+    }
+    expect(isProvisionalHandbackMessage(null)).toBe(false);
+  });
+});
+
 describe("detectHandback over the raw stream", () => {
   const raw = (...rows: string[]) => detectHandback(rawHandbackText(rows), CODE, false);
 
@@ -250,6 +271,23 @@ describe("findHandback", () => {
       1
     );
     expect(hit?.handback.message).toBe("done");
+  });
+
+  it("passes over an ellipsis-only summary only when asked, to an earlier one or the raw stream (#18508)", () => {
+    const dots = "DAINTREE-DONE-k7f3qa: ... END-k7f3qa";
+    const both = `DAINTREE-DONE-k7f3qa: renamed the flag END-k7f3qa\n${dots}`;
+    const sources = (screen: string, raw: string) => [
+      { read: () => screen, rendered: true },
+      { read: () => raw, rendered: false },
+    ];
+    expect(findHandback(sources(both, ""), [request], 1)?.handback.message).toBe("...");
+    expect(
+      findHandback(sources(both, ""), [request], 1, { skipProvisional: true })?.handback.message
+    ).toBe("renamed the flag");
+    expect(
+      findHandback(sources(dots, both), [request], 1, { skipProvisional: true })?.handback.message
+    ).toBe("renamed the flag");
+    expect(findHandback(sources(dots, dots), [request], 1, { skipProvisional: true })).toBeUndefined();
   });
 });
 

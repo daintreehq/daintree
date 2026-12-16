@@ -37,7 +37,11 @@ import { AgentOutputForwarder } from "./AgentOutputForwarder.js";
 import { TerminalInputController } from "./TerminalInputController.js";
 import { HandbackTracker } from "./HandbackTracker.js";
 import { SubmissionOutputLedger } from "./SubmissionOutputLedger.js";
-import { findHandback, keepFirstObservation, rawHandbackText } from "./HandbackDetector.js";
+import {
+  findHandback,
+  keepFirstObservation,
+  rawHandbackText,
+} from "./HandbackDetector.js";
 import { reportRunHandback } from "./runHandback.js";
 import { PtyDataPipeline } from "./PtyDataPipeline.js";
 import { resolveLaunchClaudeConfigDir } from "../claude/claudeConfigDir.js";
@@ -2357,7 +2361,10 @@ export class TerminalProcess {
         { read: () => rawHandbackText(t.semanticBuffer), rendered: false },
       ],
       delivered,
-      now
+      now,
+      // An ellipsis in place of the summary is the reply still being written
+      // (#18508): reporting it would end a wait on it. A settle still takes it.
+      { skipProvisional: t.agentState === "working" }
     );
     if (hit === undefined) return;
     const changed = tracker.noteReported(
