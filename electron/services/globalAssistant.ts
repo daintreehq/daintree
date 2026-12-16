@@ -337,7 +337,14 @@ function startUsageLimitWatch(): void {
           ),
         onStateChanged: (listener) =>
           events.on("agent:state-changed", (change) => {
-            if (change.terminalId) listener({ terminalId: change.terminalId, state: change.state });
+            if (!change.terminalId) return;
+            listener({
+              terminalId: change.terminalId,
+              state: change.state,
+              ...(change.waitingReason !== undefined
+                ? { waitingReason: change.waitingReason }
+                : {}),
+            });
           }),
         onProcessChanged: (listener) => {
           const offLost = onPty("incarnation-lost", (fact: { terminalId: string }) =>
@@ -629,18 +636,30 @@ function moveCoordination(
 /**
  * Hand coordination to the session at `slot`, as the person asked (#18143).
  * The session handing it over keeps its conversation and can read, but acts
- * on no worker until coordination comes back to it.
+ * on no worker until coordination comes back to it. `from`, when given, is the
+ * session the person was offered to hand from (#18510): once another one
+ * coordinates, nothing moves and the call is refused.
  */
-export async function handGlobalAssistantCoordination(slot: GlobalAssistantSlot): Promise<void> {
+export async function handGlobalAssistantCoordination(
+  slot: GlobalAssistantSlot,
+  from?: GlobalAssistantSlot
+): Promise<void> {
   if (shuttingDown) throw shuttingDownError();
   if (!(await whenGlobalAssistantSessionsReadable())) throw stillStarting();
   const mcp = await loadMcpServer();
   if (shuttingDown) throw shuttingDownError();
   const help = loadedHelp;
   if (!help) throw stillStarting();
-  const from = globalAssistantCoordinatorSlot();
-  if (from === slot) return;
-  const source = getGlobalAssistantService(from);
+  const coordinator = globalAssistantCoordinatorSlot();
+  if (from !== undefined && coordinator !== from) {
+    throw new AppError({
+      code: "VALIDATION",
+      message: "Coordination already moved from that global assistant session.",
+      userMessage: `${sessionName(from)} no longer coordinates, so nothing was handed over.`,
+    });
+  }
+  if (coordinator === slot) return;
+  const source = getGlobalAssistantService(coordinator);
   const target = getGlobalAssistantService(slot);
   if (!target.isOccupied()) {
     throw new AppError({

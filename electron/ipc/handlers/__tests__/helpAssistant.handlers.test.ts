@@ -283,11 +283,11 @@ describe("registerHelpAssistantHandlers", () => {
     storeMock.get.mockReturnValue({ coordinatorUsageLimit: "steal" as unknown as "ask" });
     expect(await get(null)).toMatchObject({ coordinatorUsageLimit: "ask" });
 
-    storeMock.get.mockReturnValue({});
+    storeMock.get.mockReturnValue({ acceptRemoteControl: false });
     await set(null, { coordinatorUsageLimit: "hand-over" });
     expect(storeMock.set).toHaveBeenCalledWith(
       "helpAssistant",
-      expect.objectContaining({ coordinatorUsageLimit: "hand-over" })
+      expect.objectContaining({ coordinatorUsageLimit: "hand-over", acceptRemoteControl: false })
     );
     storeMock.set.mockClear();
     await set(null, { coordinatorUsageLimit: "ask" });

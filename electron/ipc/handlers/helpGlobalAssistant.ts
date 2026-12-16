@@ -541,18 +541,19 @@ export async function handleDiscardGlobalAssistant(
 
 /**
  * Hand coordination to the session at `slot`, as the person asked in this
- * window (#18143). Answers with every session, each saying whether it
- * coordinates now.
+ * window (#18143), from the session at `from` only, when given (#18510).
+ * Answers with every session, each saying whether it coordinates now.
  */
 export async function handleSetGlobalAssistantCoordinator(
   ctx: IpcContext,
-  slot: number
+  slot: number,
+  from?: number
 ): Promise<GlobalAssistantView[]> {
   requireWindow(ctx);
-  if (!isGlobalAssistantSlot(slot)) {
+  if (!isGlobalAssistantSlot(slot) || (from !== undefined && !isGlobalAssistantSlot(from))) {
     throw new AppError({ code: "VALIDATION", message: "Invalid global assistant session." });
   }
-  await handGlobalAssistantCoordination(slot);
+  await handGlobalAssistantCoordination(slot, from);
   return GLOBAL_ASSISTANT_SLOTS.map((at) => globalAssistantView(service(at)));
 }
 

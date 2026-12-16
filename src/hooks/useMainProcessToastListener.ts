@@ -2,7 +2,7 @@ import { useEffect } from "react";
 import { notify, type CoalesceOptions } from "@/lib/notify";
 import { pluralize } from "@/lib/pluralize";
 import { safeFireAndForget } from "@/utils/safeFireAndForget";
-import { ClientAppError } from "@/utils/clientAppError";
+import { ClientAppError, isClientAppError } from "@/utils/clientAppError";
 import type { MainProcessToastPayload } from "@shared/types/ipc/maps";
 import { useDistributionStore } from "@/store/distributionStore";
 import { actionService } from "@/services/ActionService";
@@ -11,7 +11,6 @@ import { useToolbarPreferencesStore } from "@/store/toolbarPreferencesStore";
 import type { NotificationAction } from "@/store/notificationStore";
 import type { ActionId } from "@shared/types/actions";
 import {
-  globalAssistantSessionNumber,
   isGlobalAssistantSlot,
   type GlobalAssistantSlot,
 } from "@shared/config/globalAssistantSessions";
@@ -185,23 +184,22 @@ function parseHandCoordinationOffer(data: string | undefined): HandCoordinationO
 
 /**
  * The person's own handover, offered when the coordinating session stopped at
- * a usage limit (#18510). Only while the session the offer names still
- * coordinates: once coordination has moved, the offer is about work that
- * isn't there anymore.
+ * a usage limit (#18510), from the session the offer names only: main refuses
+ * once another one coordinates, and the person hears why.
  */
 async function handCoordinationAsOffered(offer: HandCoordinationOffer): Promise<void> {
-  const sessions = await window.electron.help.listGlobalAssistantSessions();
-  const coordinator = sessions.find((session) => session.coordinating)?.slot;
-  if (coordinator !== offer.from) {
+  try {
+    await window.electron.help.setGlobalAssistantCoordinator(offer.to, offer.from);
+  } catch (err) {
     notify({
       type: "info",
-      title: "Coordination already moved",
-      message: `Session ${globalAssistantSessionNumber(offer.from)} no longer coordinates, so nothing was handed over.`,
+      title: "Coordination not handed over",
+      message:
+        (isClientAppError(err) ? err.userMessage : undefined) ??
+        "Daintree couldn't hand coordination over. Try again from the assistant panel.",
       context: { eventKind: "uiFeedback" },
     });
-    return;
   }
-  await window.electron.help.setGlobalAssistantCoordinator(offer.to);
 }
 
 export function useMainProcessToastListener(): void {

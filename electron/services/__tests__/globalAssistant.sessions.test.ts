@@ -680,6 +680,20 @@ describe("global assistant sessions (#18142)", () => {
         });
       });
 
+      it("hands over from the session an offer names only while it still coordinates (#18510)", async () => {
+        await threeRunning();
+        await registry.handGlobalAssistantCoordination(2);
+
+        await expect(registry.handGlobalAssistantCoordination(1, 0)).rejects.toMatchObject({
+          code: "VALIDATION",
+          userMessage: "Session 1 no longer coordinates, so nothing was handed over.",
+        });
+        expect(coordinating()).toEqual([false, false, true]);
+
+        await registry.handGlobalAssistantCoordination(1, 2);
+        expect(coordinating()).toEqual([false, true, false]);
+      });
+
       it("keeps the first coordinating as two more start, and hands it to any of them", async () => {
         const [, , third] = await threeRunning();
         expect(coordinating()).toEqual([true, false, false]);

@@ -6,7 +6,7 @@ import {
   type GlobalAssistantUsageLimitDeps,
 } from "../globalAssistantUsageLimit.js";
 import type { GlobalAssistantSlot } from "../../../shared/config/globalAssistantSessions.js";
-import type { AgentState } from "../../../shared/types/agent.js";
+import type { AgentState, WaitingReason } from "../../../shared/types/agent.js";
 import type { MainProcessToastPayload } from "../../../shared/types/ipc/maps.js";
 import type { HelpAssistantCoordinatorUsageLimit } from "../../../shared/types/ipc/api.js";
 
@@ -33,7 +33,9 @@ function harness(behavior: HelpAssistantCoordinatorUsageLimit = "hand-over") {
   const listeners = {
     runs: null as (() => void) | null,
     stopped: null as ((stop: GlobalAssistantLimitStop) => void) | null,
-    state: null as ((change: { terminalId: string; state: AgentState }) => void) | null,
+    state: null as
+      | ((change: { terminalId: string; state: AgentState; waitingReason?: WaitingReason }) => void)
+      | null,
     process: null as ((terminalId: string) => void) | null,
   };
 
@@ -88,8 +90,12 @@ function harness(behavior: HelpAssistantCoordinatorUsageLimit = "hand-over") {
     stop,
     limitStop: (terminalId: string, seq = 1, run = "r1") =>
       listeners.stopped?.({ terminalId, run, seq }),
-    agent: (terminalId: string, agentState: AgentState) =>
-      listeners.state?.({ terminalId, state: agentState }),
+    agent: (terminalId: string, agentState: AgentState, waitingReason?: WaitingReason) =>
+      listeners.state?.({
+        terminalId,
+        state: agentState,
+        ...(waitingReason ? { waitingReason } : {}),
+      }),
     runsChanged: () => listeners.runs?.(),
     processChanged: (terminalId: string) => listeners.process?.(terminalId),
     settle: () => new Promise((resolve) => setTimeout(resolve, 0)),
@@ -188,6 +194,11 @@ describe("watchGlobalAssistantUsageLimits (#18510)", () => {
     await h.settle();
     expect(h.toasts).toHaveLength(2);
     expect(h.toasts[1]!.historyId).not.toBe(h.toasts[0]!.historyId);
+    // A new process's first sighting is a new stop, though its count starts again.
+    h.agent("t-0", "working");
+    h.limitStop("t-0", 2, "r2");
+    await h.settle();
+    expect(h.toasts).toHaveLength(3);
   });
 
   it("skips a successor stopped at its own limit, until it works again", async () => {
@@ -204,6 +215,23 @@ describe("watchGlobalAssistantUsageLimits (#18510)", () => {
     again.limitStop("t-0");
     await again.settle();
     expect(again.state.coordinator).toBe(1);
+  });
+
+  it("skips a successor that retried into an error after its limit, though no new stop was reported", async () => {
+    const h = harness("ask");
+    h.limitStop("t-1");
+    h.agent("t-1", "working");
+    h.agent("t-1", "waiting", "error");
+    h.limitStop("t-0");
+    await h.settle();
+    expect(offerOf(h.toasts.at(-1))).toEqual({ from: 0, to: 2 });
+
+    // An error with no limit behind it never rules a session out.
+    const fresh = harness("ask");
+    fresh.agent("t-1", "waiting", "error");
+    fresh.limitStop("t-0");
+    await fresh.settle();
+    expect(offerOf(fresh.toasts.at(-1))).toEqual({ from: 0, to: 1 });
   });
 
   it("skips a successor whose agent has exited, leaving its shell", async () => {

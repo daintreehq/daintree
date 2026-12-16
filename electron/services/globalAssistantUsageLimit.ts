@@ -2,7 +2,7 @@ import {
   globalAssistantSessionNumber,
   type GlobalAssistantSlot,
 } from "../../shared/config/globalAssistantSessions.js";
-import type { AgentState } from "../../shared/types/agent.js";
+import type { AgentState, WaitingReason } from "../../shared/types/agent.js";
 import type { HelpAssistantCoordinatorUsageLimit } from "../../shared/types/ipc/api.js";
 import type { MainProcessToastPayload } from "../../shared/types/ipc/maps.js";
 
@@ -47,7 +47,13 @@ export interface GlobalAssistantUsageLimitDeps {
   onRunsChanged(listener: () => void): () => void;
   /** A terminal's agent settled at a usage-limit stop (the pty host's `codex-limit-stopped`). */
   onLimitStopped(listener: (stop: GlobalAssistantLimitStop) => void): () => void;
-  onStateChanged(listener: (change: { terminalId: string; state: AgentState }) => void): () => void;
+  onStateChanged(
+    listener: (change: {
+      terminalId: string;
+      state: AgentState;
+      waitingReason?: WaitingReason;
+    }) => void
+  ): () => void;
   /** A PTY the pty host lost or started again: its new process starts unarmed. */
   onProcessChanged(listener: (terminalId: string) => void): () => void;
 }
@@ -55,9 +61,11 @@ export interface GlobalAssistantUsageLimitDeps {
 interface Watched {
   /** The stop it is at now, until its agent works again. */
   stopped: GlobalAssistantLimitStop | null;
-  /** The last stop acted on, so its report coming again is never a second stop. */
+  /** The last stop reported, so its report coming again is never a second stop. */
   acted: string | null;
   exited: boolean;
+  /** Stopped at a limit since this process started, and settled on an error now. */
+  erroredAfterLimit: boolean;
 }
 
 const sessionName = (slot: GlobalAssistantSlot) => `Session ${globalAssistantSessionNumber(slot)}`;
@@ -80,13 +88,18 @@ export function watchGlobalAssistantUsageLimits(deps: GlobalAssistantUsageLimitD
   const runFor = (terminalId: string) =>
     deps.runs().find((run) => run.terminalId === terminalId) ?? null;
   const seenFor = (terminalId: string): Watched => {
-    const seen = watched.get(terminalId) ?? { stopped: null, acted: null, exited: false };
+    const seen = watched.get(terminalId) ?? {
+      stopped: null,
+      acted: null,
+      exited: false,
+      erroredAfterLimit: false,
+    };
     watched.set(terminalId, seen);
     return seen;
   };
   const usable = (run: RunRef) => {
     const seen = watched.get(run.terminalId);
-    return seen === undefined || (seen.stopped === null && !seen.exited);
+    return seen === undefined || (seen.stopped === null && !seen.exited && !seen.erroredAfterLimit);
   };
 
   const sync = (): void => {
@@ -158,11 +171,15 @@ export function watchGlobalAssistantUsageLimits(deps: GlobalAssistantUsageLimitD
     seen.acted = stopKey(stop);
     void act(run, stop);
   });
-  const offState = deps.onStateChanged(({ terminalId, state }) => {
+  const offState = deps.onStateChanged(({ terminalId, state, waitingReason }) => {
     if (runFor(terminalId) === null) return;
     const seen = seenFor(terminalId);
     seen.exited = state === "exited";
     if (state === "working" || state === "exited") seen.stopped = null;
+    // A retry into the same limit may show the same banner, which the pty
+    // host reads as the stop it already reported: never hand work to it.
+    seen.erroredAfterLimit =
+      seen.acted !== null && state === "waiting" && waitingReason === "error";
   });
   const offProcess = deps.onProcessChanged((terminalId) => {
     watched.delete(terminalId);

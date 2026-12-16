@@ -2721,7 +2721,7 @@ export interface GeneratedIpcInvokeMap {
     result: import("./help.js").GlobalAssistantView;
   };
   "help:global-assistant-set-coordinator": {
-    args: [slot: number];
+    args: [slot: number, from?: number | undefined];
     result: import("./help.js").GlobalAssistantView[];
   };
   "help:global-assistant-set-keep-running": {

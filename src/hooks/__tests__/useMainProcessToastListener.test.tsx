@@ -242,15 +242,12 @@ describe("useMainProcessToastListener", () => {
     warn.mockRestore();
   });
 
-  it("hands coordination over as a usage-limit toast offers, only while its session still coordinates (#18510)", async () => {
-    let coordinator = 0;
-    const setCoordinator = vi.fn<(slot: number) => Promise<unknown[]>>(() => Promise.resolve([]));
-    const listSessions = vi.fn(() =>
-      Promise.resolve([0, 1, 2].map((slot) => ({ slot, coordinating: slot === coordinator })))
+  it("hands coordination over as a usage-limit toast offers, from the session it names (#18510)", async () => {
+    const setCoordinator = vi.fn<(slot: number, from?: number) => Promise<unknown[]>>(() =>
+      Promise.resolve([])
     );
     (window.electron as unknown as { help: unknown }).help = {
       setGlobalAssistantCoordinator: setCoordinator,
-      listGlobalAssistantSessions: listSessions,
     };
     renderHook(() => useMainProcessToastListener());
     const click = async (data?: string) => {
@@ -272,23 +269,34 @@ describe("useMainProcessToastListener", () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
 
     await click(JSON.stringify({ from: 0, to: 2 }));
-    await vi.waitFor(() => expect(setCoordinator).toHaveBeenCalledWith(2));
+    await vi.waitFor(() => expect(setCoordinator).toHaveBeenCalledWith(2, 0));
 
-    for (const bad of [undefined, "2", "not json", JSON.stringify({ from: 0, to: 7 })]) {
+    for (const bad of [
+      undefined,
+      "2",
+      "not json",
+      JSON.stringify({ from: 0, to: 7 }),
+      JSON.stringify({ from: 1, to: 1 }),
+    ]) {
       await click(bad);
     }
     expect(setCoordinator).toHaveBeenCalledTimes(1);
 
-    // Coordination moved since the offer: its button hands nothing over.
-    coordinator = 1;
+    // Main refuses once coordination has moved: the person hears why.
+    setCoordinator.mockRejectedValueOnce(
+      Object.assign(new Error("moved"), {
+        name: "AppError",
+        code: "VALIDATION",
+        userMessage: "Session 1 no longer coordinates, so nothing was handed over.",
+      })
+    );
     notifyMock.mockClear();
     await click(JSON.stringify({ from: 0, to: 2 }));
     await vi.waitFor(() =>
-      expect(
-        notifyMock.mock.calls.some(([payload]) => payload.title === "Coordination already moved")
-      ).toBe(true)
+      expect(notifyMock.mock.calls.map(([payload]) => payload.message)).toContain(
+        "Session 1 no longer coordinates, so nothing was handed over."
+      )
     );
-    expect(setCoordinator).toHaveBeenCalledTimes(1);
     warn.mockRestore();
   });
 
