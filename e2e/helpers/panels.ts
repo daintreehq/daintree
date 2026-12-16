@@ -10,7 +10,6 @@ const toolbarOverflowLabels: Record<string, string> = {
   "Open browser": "Browser",
   "Open settings": "Settings",
   "Open dev preview": "Dev preview",
-  "Copy context": "Copy context",
   Notifications: "Notifications",
 };
 
@@ -19,7 +18,6 @@ const toolbarButtonIds: Record<string, string> = {
   "Open browser": "browser",
   "Open settings": "settings",
   "Open dev preview": "dev-server",
-  "Copy context": "copy-tree",
   Notifications: "notification-center",
 };
 
@@ -52,7 +50,6 @@ const toolbarShortcuts: Record<string, string> = {
   "Open terminal": NEW_TERMINAL_CHORD,
   "Open browser": `${mod}+Alt+b`,
   "Open settings": `${mod}+,`,
-  "Copy context": `${mod}+Shift+c`,
 };
 
 function escapeRegExp(value: string): string {
@@ -417,27 +414,22 @@ export async function clickToolbarButton(
 }
 
 /**
- * Copy the active worktree's full context from the toolbar (#11733).
+ * Copy the active worktree's full context from the file browser (#18514).
  *
- * The visible copy-tree button no longer copies — it opens a utility menu
- * whose first entry does. Every other route still copies on the spot: the
- * overflow row and the `Cmd+Shift+C` fallback both bypass the menu by design.
- *
- * Branching on the returned route rather than probing for the menu is what
- * makes this deterministic. `locator.isVisible()` does not wait — its `timeout`
- * option is a no-op — so a probe would race the menu's open and silently return
- * having copied nothing, leaving the caller's clipboard assertion to pass on
- * whatever was there before.
- *
- * The entry is matched by prefix: the keybinding hint renders inside the
- * menuitem, so it is part of the accessible name.
+ * Copy context left the main toolbar for File tree options: open the browser,
+ * open the options menu, then the Copy context submenu, and pick its first
+ * entry. Each step waits on the control it clicks, so a menu that has not
+ * opened yet fails here rather than leaving the caller's clipboard assertion
+ * to pass on whatever was there before.
  */
-export async function copyFullContextFromToolbar(page: Page, timeout = 5000): Promise<void> {
-  const route = await clickToolbarButton(page, SEL.toolbar.copyContext, timeout);
-  if (route !== "visible") return;
+export async function copyFullContextFromFileBrowser(page: Page, timeout = 5000): Promise<void> {
+  await clickToolbarButton(page, SEL.toolbar.browseFiles, timeout);
+
+  await page.getByTestId("file-browser-view-options").first().click({ timeout });
+  await page.getByTestId("file-browser-copy-context").click({ timeout });
 
   const menu = page.getByRole("menu", { name: "Copy context" });
-  const fullCopyItem = menu.getByRole("menuitem", { name: /^Copy full context/ });
+  const fullCopyItem = menu.getByRole("menuitem", { name: "Copy full context" });
   await fullCopyItem.waitFor({ state: "visible", timeout });
   await fullCopyItem.click({ timeout });
 }

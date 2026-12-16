@@ -22,8 +22,7 @@ import {
   waitForTerminalText,
 } from "../../helpers/terminal";
 import {
-  copyFullContextFromToolbar,
-  expectToolbarButtonReachable,
+  copyFullContextFromFileBrowser,
   getDockPanelCount,
   getFirstGridPanel,
   getGridPanelCount,
@@ -1251,8 +1250,6 @@ test.describe("Core: Terminal pane", () => {
     test("Copy Context puts a file reference to the generated bundle on the clipboard", async () => {
       const { app, window } = ctx;
 
-      await expectToolbarButtonReachable(window, SEL.toolbar.copyContext, T_MEDIUM);
-
       // `clear()` rather than `writeText("")` — writing empty text still
       // installs a text format, so the reset would satisfy the check itself.
       await app.evaluate(({ clipboard }) => clipboard.clear());
@@ -1263,10 +1260,11 @@ test.describe("Core: Terminal pane", () => {
         })
         .toBe(0);
 
-      // The trigger opens a recents menu (#11733); the helper follows through
-      // to its "Copy full context" row.
-      await copyFullContextFromToolbar(window, T_MEDIUM);
-      await expectToolbarButtonReachable(window, SEL.toolbar.copyContext, T_LONG);
+      // Copy context lives in the file browser's File tree options (#18514);
+      // the helper follows through to its submenu's "Copy full context" row.
+      await copyFullContextFromFileBrowser(window, T_MEDIUM);
+      // With no toolbar button to pin it to, the completion is a toast.
+      await expect(window.getByText("Context copied").first()).toBeVisible({ timeout: T_LONG });
 
       await expect
         .poll(() => clipboardPayloadBytes(app), {

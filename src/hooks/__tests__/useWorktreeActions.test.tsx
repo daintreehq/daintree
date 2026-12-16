@@ -185,7 +185,7 @@ describe("useWorktreeActions", () => {
       dispatchMock.mockResolvedValueOnce({ ok: true, result: {} });
 
       const { result } = renderHook(() => useWorktreeActions());
-      await result.current.handleCopyTreeWithOptions(worktree, storedOptions, "toolbar");
+      await result.current.handleCopyTreeWithOptions(worktree.id, storedOptions, "file-browser");
 
       const [actionId, args] = dispatchMock.mock.calls[0]!;
       expect(actionId).toBe("copyTree.generateAndCopyFile");
@@ -203,7 +203,7 @@ describe("useWorktreeActions", () => {
       dispatchMock.mockResolvedValueOnce({ ok: true, result: {} });
 
       const { result } = renderHook(() => useWorktreeActions());
-      await result.current.handleCopyTreeWithOptions(worktree, storedOptions);
+      await result.current.handleCopyTreeWithOptions(worktree.id, storedOptions);
 
       expect(dispatchMock.mock.calls[0]![1].worktreeId).toBe(worktree.id);
     });
@@ -212,22 +212,22 @@ describe("useWorktreeActions", () => {
       dispatchMock.mockResolvedValueOnce({ ok: true, result: {} });
 
       const { result } = renderHook(() => useWorktreeActions());
-      await result.current.handleCopyTreeWithOptions(null, storedOptions, "toolbar");
+      await result.current.handleCopyTreeWithOptions(null, storedOptions, "file-browser");
 
       const [actionId, args] = dispatchMock.mock.calls[0]!;
       expect(actionId).toBe("copyTree.generateAndCopyFile");
       expect(args).toEqual({ options: storedOptions });
     });
 
-    it("forwards the run source so history attributes the replay to the toolbar", async () => {
+    it("forwards the run source so history attributes the replay to the file browser", async () => {
       dispatchMock.mockResolvedValueOnce({ ok: true, result: {} });
 
       const { result } = renderHook(() => useWorktreeActions());
-      await result.current.handleCopyTreeWithOptions(worktree, storedOptions, "toolbar");
+      await result.current.handleCopyTreeWithOptions(worktree.id, storedOptions, "file-browser");
 
       expect(dispatchMock.mock.calls[0]![2]).toEqual({
         source: "user",
-        copyTreeRunSource: "toolbar",
+        copyTreeRunSource: "file-browser",
       });
     });
 
@@ -236,7 +236,7 @@ describe("useWorktreeActions", () => {
       // either. Compared side by side rather than restated, so a change to one
       // path's classification without the other fails here. `source` is the one
       // field that legitimately differs — the Problems panel shows it verbatim,
-      // and the replay only ever comes from the toolbar.
+      // and the replay only ever comes from the file browser.
       const failure = { ok: false, error: { message: "permission denied" } };
 
       const { result } = renderHook(() => useWorktreeActions());
@@ -246,7 +246,7 @@ describe("useWorktreeActions", () => {
       const fullCopyError = addErrorMock.mock.calls.at(-1)![0];
 
       dispatchMock.mockResolvedValueOnce(failure);
-      await result.current.handleCopyTreeWithOptions(worktree, storedOptions);
+      await result.current.handleCopyTreeWithOptions(worktree.id, storedOptions);
       const replayError = addErrorMock.mock.calls.at(-1)![0];
 
       // `correlationId` is a fresh UUID per report and `details` is a stack
@@ -271,7 +271,7 @@ describe("useWorktreeActions", () => {
 
       const { result } = renderHook(() => useWorktreeActions());
       await expect(
-        result.current.handleCopyTreeWithOptions(worktree, storedOptions)
+        result.current.handleCopyTreeWithOptions(worktree.id, storedOptions)
       ).resolves.toBeUndefined();
       expect(addErrorMock).toHaveBeenCalled();
     });
@@ -358,6 +358,25 @@ describe("copyContextWithFeedback", () => {
     expect(updateNotificationMock).toHaveBeenCalledWith(
       "toast-123",
       expect.objectContaining({ type: "success", duration: 3000 })
+    );
+  });
+
+  it("names no worktree when copying a workspace root, so main resolves the view's own (#13210, #18514)", async () => {
+    dispatchMock.mockResolvedValueOnce({
+      ok: true,
+      result: { fileCount: 4, stats: null, format: "xml" },
+    });
+
+    await copyContextWithFeedback(null, "context-menu", undefined, "file-browser");
+
+    const [actionId, args, options] = dispatchMock.mock.calls[0]!;
+    expect(actionId).toBe("worktree.copyTree");
+    expect(args).not.toHaveProperty("worktreeId");
+    expect(options).toEqual({ source: "context-menu", copyTreeRunSource: "file-browser" });
+    expect(addNotificationMock.mock.calls[0]![0].context).toEqual({});
+    expect(updateNotificationMock).toHaveBeenCalledWith(
+      "toast-123",
+      expect.objectContaining({ type: "success", title: "Context copied" })
     );
   });
 

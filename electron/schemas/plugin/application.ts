@@ -11,6 +11,7 @@ import {
 import {
   PRESENTATION_FEATURE_IDS,
   PRESENTATION_LEVELS,
+  RETIRED_PRESENTATION_FEATURE_IDS,
   isLevelAllowed,
   isPresentationFeatureId,
 } from "../../../shared/config/presentationProfile.js";
@@ -143,6 +144,7 @@ export const PluginApplicationSchema = z
       });
     }
     for (const [feature, level] of Object.entries(application.presentation ?? {})) {
+      if (RETIRED_PRESENTATION_FEATURE_IDS.has(feature)) continue;
       if (!isPresentationFeatureId(feature)) {
         ctx.addIssue({
           code: z.ZodIssueCode.custom,

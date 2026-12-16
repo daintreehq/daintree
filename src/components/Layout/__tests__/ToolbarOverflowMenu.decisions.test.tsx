@@ -42,7 +42,6 @@ function renderMenu(
       decisionsStoppedCount={decisionsStoppedCount}
       agentObservations={[]}
       agentAttentionStates={new Map()}
-      canCopyTree={false}
       forgeStatsRef={{ current: null }}
       forgeProviderName={null}
       overflowActions={{ "decisions-inbox": openInbox }}

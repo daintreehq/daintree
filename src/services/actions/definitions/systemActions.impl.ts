@@ -324,12 +324,12 @@ export const systemActionRuns: {
       requireExplicitWorktreeForAgentDispatch("copyTree.generateAndCopyFile", args, ctx);
       worktreeId = requireWorktreeId(args, ctx);
     }
-    // Bracketed for the toolbar's Copy context spinner — this is the action
-    // MCP clipboard copies and the recents replay land on, and both should
-    // spin the button exactly like a direct click (the other clipboard
+    // Bracketed in the run store — this is the action MCP clipboard copies
+    // and the recents replay land on, and both should hold back File tree
+    // options' Copy context exactly like a direct click (the other clipboard
     // route, worktree.copyTree, brackets itself the same way). The
     // temp-file and terminal-injection siblings deliberately don't: the
-    // button advertises a clipboard copy, and neither touches the clipboard.
+    // store counts clipboard copies, and neither touches the clipboard.
     const runStore = useCopyTreeRunStore.getState();
     runStore.beginRun();
     let result: CopyTreeResult;
@@ -349,9 +349,8 @@ export const systemActionRuns: {
     // agent-only gate assumed a person who triggered this already knows
     // their clipboard changed — true of a button with inline feedback, but
     // this action's other human routes (palette, recents replay) leave
-    // nothing on screen at all (#11735). The announcement is a transient
-    // tooltip on the toolbar's Copy context button, with a toast fallback
-    // when that button isn't visible. Ordered after the failure checks so a
+    // nothing on screen at all (#11735). The announcement is a toast (an
+    // inbox row while the window is blurred). Ordered after the failure checks so a
     // failed generate or a failed clipboard write can never announce
     // success.
     announceCopyTreeCopy(

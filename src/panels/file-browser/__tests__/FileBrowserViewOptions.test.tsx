@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { createContext, useContext, type ReactNode } from "react";
+import { createContext, useContext, type ComponentProps, type ReactNode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import type { FileBrowserSortOrder, HiddenRowCounts } from "../fileBrowserTree";
@@ -92,6 +92,13 @@ vi.mock("@/components/ui/tooltip", () => ({
   TooltipContent: ({ children }: { children: ReactNode }) => <>{children}</>,
 }));
 
+// The submenu's own body is covered in CopyTreeRecentsPanel.test.tsx.
+vi.mock("@/components/CopyTree/CopyTreeRecentsPanel", () => ({
+  CopyTreeSubmenu: ({ copyLabel, "data-testid": testId }: { copyLabel: string; "data-testid"?: string }) => (
+    <div data-testid={testId}>{copyLabel}</div>
+  ),
+}));
+
 // Context, not a module-level stash: there are two radio groups (key and
 // direction), and a single shared handler would route every click to whichever
 // group rendered last — passing the tests for the wrong reason.
@@ -106,6 +113,7 @@ function renderMenu(
     hideDotfiles?: boolean;
     onHideDotfilesChange?: (hide: boolean) => void;
     hiddenCounts?: HiddenRowCounts;
+    copyContext?: ComponentProps<typeof FileBrowserViewOptions>["copyContext"];
   } = {}
 ) {
   return render(
@@ -119,6 +127,7 @@ function renderMenu(
       isRefreshing={false}
       onCollapseAll={vi.fn()}
       canCollapseAll={false}
+      copyContext={overrides.copyContext}
     />
   );
 }
@@ -225,5 +234,19 @@ describe("FileBrowserViewOptions dotfile filter", () => {
     );
 
     expect(screen.getByTestId("file-browser-show-dotfiles").textContent).toContain("4");
+  });
+});
+
+describe("FileBrowserViewOptions Copy context (#18514)", () => {
+  it("offers the tree's Copy context submenu when the host hands one over", () => {
+    renderMenu({ copyContext: { copyLabel: "Copy folder context", onCopy: vi.fn() } });
+    expect(screen.getByTestId("file-browser-copy-context").textContent).toBe(
+      "Copy folder context"
+    );
+  });
+
+  it("leaves it out where the host has no tree to copy", () => {
+    renderMenu();
+    expect(screen.queryByTestId("file-browser-copy-context")).toBeNull();
   });
 });

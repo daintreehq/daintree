@@ -20,10 +20,8 @@ import {
   Settings,
   CircleStop,
   X,
-  Check,
 } from "lucide-react";
-import { Spinner } from "@/components/ui/Spinner";
-import { BrandSurface, CalendarClock, FolderTree, Folders } from "@/components/icons";
+import { BrandSurface, CalendarClock, FolderTree } from "@/components/icons";
 import { buildPluginToolbarMeta } from "./pluginToolbarMeta";
 import { getToolbarDividerAfterIds, toolbarDividerRun } from "./toolbarButtonGrouping";
 import { ToolbarContextMenuItems } from "./ToolbarContextMenuItems";
@@ -64,7 +62,6 @@ import { pluginManifestIdFromInstanceKey } from "@shared/types/plugin";
 import { useProjectPresentationStore } from "@/store/projectPresentationStore";
 import { ProjectPluginMenuItems } from "@/components/Plugin/ProjectPluginMenuItems";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
-import { DropdownMenu, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import {
   ContextMenu,
   ContextMenuContent,
@@ -78,11 +75,9 @@ import {
   withLitSignalPriorities,
 } from "@/hooks/useToolbarOverflow";
 import { useProjectToolbarOverlay, useResolvedPresentation } from "@/hooks/useResolvedPresentation";
-import { useWorktreeActions } from "@/hooks/useWorktreeActions";
 import { useWindowFullscreen } from "@/hooks/useWindowFullscreen";
 import {
   useAriaKeyshortcuts,
-  useDohertyGate,
   useEffectiveCombo,
   useShortcutHintHover,
 } from "@/hooks";
@@ -137,10 +132,6 @@ import { BulkWorktreeRunIndicator } from "./BulkWorktreeRunIndicator";
 import { useHostMemoryPauseStore } from "@/store/hostMemoryPauseStore";
 import { ToolbarAssistantButton } from "./ToolbarAssistantButton";
 import { type OverflowBadgeSeverity } from "./useOverflowBadgeSeverity";
-import { CopyTreeMenuContent } from "@/components/CopyTree/CopyTreeRecentsPanel";
-import { useCopyTreeCompletionNotice } from "@/hooks/useCopyTreeCompletionNotice";
-import { useCopyTreeRunStore } from "@/store/copyTreeRunStore";
-import type { CopyTreeHistoryRecord } from "@shared/types";
 
 import { BUILT_IN_AGENT_IDS } from "@shared/config/agentIds";
 import { toolbarIconButtonClass } from "./toolbarItemClasses";
@@ -255,14 +246,6 @@ export function Toolbar({
   const activeWorktree = useWorktreeStore((state) =>
     activeWorktreeId ? state.worktrees.get(activeWorktreeId) : null
   );
-  // Copy context's target: the active worktree, or else the workspace root of
-  // a scratch or a project whose worktree list loaded empty — a non-git folder
-  // (#13210). A git project still loading has neither yet.
-  const worktreeListEmpty = useWorktreeStore(
-    (state) => state.isInitialized && state.worktrees.size === 0
-  );
-  const canCopyTree =
-    Boolean(activeWorktree) || (hasWorkspace && (!currentProject || worktreeListEmpty));
   const branchName = activeWorktree?.branch;
   const watcherDegraded = useWorktreeStore((state) => state.watcherDegraded);
   const topologyWatcherDark = useWorktreeStore((state) => state.topologyWatcherDark);
@@ -340,45 +323,6 @@ export function Toolbar({
   const agentPins = useAgentToolbarPinsStore((s) => s.pins);
 
   const isFullscreen = useWindowFullscreen();
-  // Store-derived rather than local click state so every clipboard copy spins
-  // the button — an MCP or assistant dispatch runs the same bracketed actions
-  // a click does, and this button is the one place that work is visible.
-  const isCopyingTree = useCopyTreeRunStore((s) => s.activeRunCount > 0);
-  const showCopyingSpinner = useDohertyGate(isCopyingTree);
-  // The tooltip's ordinary hover state — the Radix root is controlled with the
-  // union of this and the completion notice below, so a completion can force
-  // it open while hover keeps working through onOpenChange.
-  const [copyTreeTooltipHovered, setCopyTreeTooltipHovered] = useState(false);
-  // Local to the toolbar — the panel has no palette entry or action of its own,
-  // so nothing outside this component needs to open it (#11733).
-  const [copyTreeOpen, setCopyTreeOpen] = useState(false);
-  const copyTreeButtonRef = useRef<HTMLButtonElement>(null);
-  // Completion feedback for copy-tree runs — the clipboard copies and the
-  // temp-file bundle agents generate: the action layer announces every finished
-  // run (announceCopyTreeCopy) and this hook's presenter pins it to the button
-  // as a short-lived tooltip, falling back to notify() whenever the button
-  // can't anchor one. Suppressed while the recents panel is open — both portal
-  // to the same anchor, and an MCP completion landing mid-browse would stack
-  // the tooltip on the panel.
-  const {
-    notice: copyTreeNotice,
-    announcement: copyTreeAnnouncement,
-    clearNotice: clearCopyTreeNotice,
-  } = useCopyTreeCompletionNotice(copyTreeButtonRef, { suppress: copyTreeOpen });
-  // A new run supersedes the last one's confirmation — from every route, not
-  // just this button's menu, which already clears it on open. Left standing, a
-  // run that then fails would hand the check back to the earlier success. On
-  // the store's own start rather than the rendered flag, so a run that begins
-  // and settles before a render still retires it, and the clear can't land
-  // after that run's own announcement.
-  useEffect(
-    () =>
-      useCopyTreeRunStore.subscribe((state, prev) => {
-        if (state.activeRunCount > prev.activeRunCount) clearCopyTreeNotice();
-      }),
-    [clearCopyTreeNotice]
-  );
-
   // A session another view is running counts too: the button is where this
   // view reveals, pauses or stops it.
   const hasActiveVoiceRecording = useVoiceRecordingStore(
@@ -408,22 +352,14 @@ export function Toolbar({
   const forgeStatsRef = useRef<ForgeStatsHandle>(null);
   const [forgeDataUnavailable, setForgeDataUnavailable] = useState(false);
 
-  const { handleCopyTree, handleCopyTreeWithOptions } = useWorktreeActions();
   const sidebarShortcut = useEffectiveCombo("nav.toggleSidebar");
-  const copyTreeCombo = useEffectiveCombo("worktree.copyTree");
   const devServerCombo = useEffectiveCombo("devServer.start");
   const fileBrowserCombo = useEffectiveCombo("worktree.openFileBrowserPanel");
   const sidebarAriaShortcut = useAriaKeyshortcuts("nav.toggleSidebar");
-  const copyTreeAriaShortcut = useAriaKeyshortcuts("worktree.copyTree");
   const fileBrowserAriaShortcut = useAriaKeyshortcuts("worktree.openFileBrowserPanel");
 
   const sidebarHintHover = useShortcutHintHover("nav.toggleSidebar");
   const devServerHintHover = useShortcutHintHover("devServer.start");
-  // No hover hint for copy-tree: the action sets `suppressShortcutHint`, and
-  // per that field's contract an opted-out button skips this hook too — the
-  // hover path teaches the same hint the dispatch path was opted out of, and an
-  // already-shown one isn't dismissed by the click, so it would sit beside the
-  // completion toast in the same corner. The tooltip still shows the shortcut.
   const fileBrowserHintHover = useShortcutHintHover("worktree.openFileBrowserPanel");
 
   // The shared launcher's own inventory and workspace context (#11691). The
@@ -492,98 +428,6 @@ export function Toolbar({
     branchName,
     branchChipDemoted,
   });
-
-  // Feedback is owned by the action layer, not inline state here: the
-  // `worktree.copyTree` action brackets the shared run store (which drives the
-  // spinner above) and announces its completion through the button's transient
-  // tooltip, so every route — this handler, the overflow item, Cmd+Shift+C,
-  // the palette, MCP — reports identically (#11735). This handler only guards
-  // and dispatches.
-  // With no worktree — a non-git project or a scratch — the copy targets the
-  // workspace root instead (#13210); only "nothing to copy yet" declines.
-  const handleCopyTreeClick = useCallback(() => {
-    if (isCopyingTree || !canCopyTree) return;
-    return handleCopyTree(activeWorktree ?? null, "toolbar");
-  }, [isCopyingTree, canCopyTree, activeWorktree, handleCopyTree]);
-
-  // The visible button opens the menu; it no longer copies. Every immediate
-  // route is deliberately left alone: `Cmd+Shift+C` dispatches
-  // `worktree.copyTree` without passing through here at all, and the overflow
-  // item calls `handleCopyTreeClick` directly — a nested menu inside the
-  // overflow menu isn't worth it (#11733).
-  //
-  // The guard sits on the open transition rather than on the trigger's
-  // `disabled`: the button is deliberately `aria-disabled` so its tooltip
-  // explaining why still shows on hover, and a truly disabled trigger
-  // would fire no pointer events for it. Close is always honoured; the menu
-  // primitive owns close-time focus, so nothing here restores it.
-  const handleCopyTreeOpenChange = useCallback(
-    (open: boolean) => {
-      if (open) {
-        if (isCopyingTree || !canCopyTree) return;
-        // A lingering completion tooltip and the opening menu would anchor to
-        // the same button; the click is also an acknowledgement of the notice.
-        clearCopyTreeNotice();
-      }
-      setCopyTreeOpen(open);
-    },
-    [isCopyingTree, canCopyTree, clearCopyTreeNotice]
-  );
-
-  // Where focus goes when the menu closes because its button was evicted to
-  // the overflow menu — set by the eviction effect, consumed once here.
-  const copyTreeEvictionFocusRef = useRef<HTMLElement | null>(null);
-  const handleCopyTreeCloseAutoFocus = useCallback((event: Event) => {
-    const target = copyTreeEvictionFocusRef.current;
-    if (!target) return;
-    copyTreeEvictionFocusRef.current = null;
-    // Radix would restore to the trigger, which is invisible by now. Deferred
-    // a frame so it lands after the shared handler has armed tooltip
-    // suppression — the wrapper runs this callback before that handler, and a
-    // focus placed earlier would drag the overflow trigger's tooltip open.
-    event.preventDefault();
-    requestAnimationFrame(() => target.focus({ preventScroll: true }));
-  }, []);
-  const recordCopyTreeEvictionFocus = useCallback((target: HTMLElement | null) => {
-    copyTreeEvictionFocusRef.current = target;
-  }, []);
-
-  // The menu's pinned entry: the old one-click behavior, now one row deeper.
-  // Radix closes the menu on select; the handlers only dispatch.
-  const handleCopyTreeFullContext = useCallback(() => {
-    void handleCopyTreeClick();
-  }, [handleCopyTreeClick]);
-
-  // Project settings, on the Context tab — where the excludes, always-include
-  // lists and size budgets that shape every copy actually live. Same
-  // CustomEvent the `project.settings.open` action uses.
-  const handleOpenContextSettings = useCallback(() => {
-    window.dispatchEvent(
-      new CustomEvent("daintree:open-settings-tab", { detail: { tab: "project:context" } })
-    );
-  }, []);
-
-  // A recent entry. Replayed against the ACTIVE worktree — or the workspace
-  // root when there is none — never the worktree stored on the record — the history dedupe key covers options alone, so a
-  // record's worktree is whichever one ran it last rather than a stable target,
-  // and it may name a worktree that has since been removed.
-  const handleCopyTreeRunRecent = useCallback(
-    (record: CopyTreeHistoryRecord) => {
-      if (isCopyingTree || !canCopyTree) return;
-      void handleCopyTreeWithOptions(activeWorktree ?? null, record.options, "toolbar");
-    },
-    [isCopyingTree, canCopyTree, activeWorktree, handleCopyTreeWithOptions]
-  );
-
-  // The anchor stops being interactive with nothing to copy or while a copy is
-  // in flight (aria-disabled for the first, busy for the second), and the menu's entries
-  // decline in both states — leaving it open would strand a dead menu over the
-  // toolbar. The in-flight half matters because copies start without the
-  // trigger: MCP and assistant dispatches, Cmd+Shift+C, and the palette can
-  // all begin one while the menu is open.
-  useEffect(() => {
-    if ((!canCopyTree || isCopyingTree) && copyTreeOpen) setCopyTreeOpen(false);
-  }, [canCopyTree, isCopyingTree, copyTreeOpen]);
 
   const getToolbarItems = useCallback(
     () =>
@@ -1072,114 +916,6 @@ export function Toolbar({
         ),
         isAvailable: notificationsEnabled,
       },
-      "copy-tree": {
-        render: () => (
-          <div className="relative">
-            {/* ContextMenu outermost and DropdownMenu inside it, both triggers
-                composed straight onto the Button. The two wrappers publish the
-                same OverlayFocusRestoreContext and a trigger registers with
-                the NEAREST provider — so with ContextMenu nested inside
-                DropdownMenu (the PluginTrayButton shape) the dropdown's trigger
-                lands on the context menu's restore state, and a pointer pick
-                in the menu drops focus on <body>. This order gives the
-                dropdown — the button's whole job — the correct provider. */}
-            <ContextMenu>
-              <DropdownMenu open={copyTreeOpen} onOpenChange={handleCopyTreeOpenChange}>
-                {/* Controlled union: hover opens through onOpenChange as
-                    normal, while a completion notice forces the tooltip open
-                    for its short display window — the whole feedback for a
-                    finished copy, in place of a toast. Close requests clear
-                    the notice too, so Escape, a click, and the shared
-                    dialog-transition dismissal can end the window early
-                    instead of being overridden by the forced half of the
-                    union. The shared auto-dismiss is off while a notice is up:
-                    its timer arms on the open transition, so a completion that
-                    lands mid-hover would inherit whatever's left of the hover
-                    window instead of getting the notice's own. Hover-only opens
-                    keep the shared window. */}
-                <Tooltip
-                  autoDismiss={copyTreeNotice === null}
-                  open={copyTreeTooltipHovered || copyTreeNotice !== null}
-                  onOpenChange={(open) => {
-                    setCopyTreeTooltipHovered(open);
-                    if (!open) clearCopyTreeNotice();
-                  }}
-                >
-                  <TooltipTrigger asChild>
-                    <DropdownMenuTrigger asChild>
-                      <ContextMenuTrigger asChild>
-                        <Button
-                          ref={copyTreeButtonRef}
-                          variant="ghost"
-                          size="icon"
-                          data-toolbar-item=""
-                          // Busy is the spinner, not a dim: a copy in flight keeps
-                          // the button at full strength and the handlers veto a
-                          // second run. Only "nothing to copy" is unavailable.
-                          aria-disabled={!canCopyTree || undefined}
-                          aria-busy={isCopyingTree || undefined}
-                          className={cn(
-                            toolbarIconButtonClass,
-                            "aria-disabled:opacity-50 aria-disabled:cursor-not-allowed"
-                          )}
-                          aria-label={isCopyingTree ? "Copying…" : "Copy context"}
-                          aria-keyshortcuts={copyTreeAriaShortcut}
-                        >
-                          {showCopyingSpinner ? (
-                            <Spinner />
-                          ) : copyTreeNotice && !isCopyingTree ? (
-                            // Same Copy→Check swap as CopyButton, held for the
-                            // notice's window so the glyph and the tooltip
-                            // clear together.
-                            <Check className="animate-checkbox-check" />
-                          ) : (
-                            <Folders />
-                          )}
-                        </Button>
-                      </ContextMenuTrigger>
-                    </DropdownMenuTrigger>
-                  </TooltipTrigger>
-                  <TooltipContent side="bottom">
-                    {copyTreeNotice ? (
-                      <span className="flex flex-col gap-0.5">
-                        <span className="font-medium">{copyTreeNotice.title}</span>
-                        <span className="text-text-secondary">{copyTreeNotice.message}</span>
-                      </span>
-                    ) : isCopyingTree ? (
-                      "Copying…"
-                    ) : !hasWorkspace ? (
-                      "Open a project or scratch first"
-                    ) : !canCopyTree ? (
-                      "Open a worktree first"
-                    ) : (
-                      createTooltipContent("Copy context", copyTreeCombo)
-                    )}
-                  </TooltipContent>
-                </Tooltip>
-                <CopyTreeMenuContent
-                  shortcut={copyTreeCombo}
-                  onCopyFullContext={handleCopyTreeFullContext}
-                  onRunRecent={handleCopyTreeRunRecent}
-                  onOpenContextSettings={currentProject ? handleOpenContextSettings : undefined}
-                  onCloseAutoFocus={handleCopyTreeCloseAutoFocus}
-                />
-              </DropdownMenu>
-              <ContextMenuContent className="max-h-[var(--radix-context-menu-content-available-height)] overflow-y-auto">
-                <ToolbarContextMenuItems buttonId="copy-tree" side="right" />
-              </ContextMenuContent>
-            </ContextMenu>
-            {/* The toast this tooltip replaced was announced by assistive
-                tech; a forced-open tooltip isn't, so the notice is mirrored
-                into a live region. The hook toggles a zero-width space onto
-                identical back-to-back completions so the second overwrite
-                still announces. */}
-            <span role="status" className="sr-only">
-              {copyTreeAnnouncement}
-            </span>
-          </div>
-        ),
-        isAvailable: true,
-      },
       "command-palette": {
         render: () => <ToolbarCommandPaletteButton key="command-palette" data-toolbar-item="" />,
         isAvailable: true,
@@ -1288,7 +1024,6 @@ export function Toolbar({
       isFocusMode,
       onToggleFocusMode,
       hasWorkspace,
-      canCopyTree,
       agentAvailability,
       agentPins,
       onLaunchAgent,
@@ -1300,22 +1035,8 @@ export function Toolbar({
       sidebarShortcut,
       sidebarAriaShortcut,
       sidebarHintHover,
-      copyTreeCombo,
-      copyTreeAriaShortcut,
       currentProject,
       forgeStatsLevel,
-      handleCopyTreeOpenChange,
-      handleCopyTreeFullContext,
-      handleCopyTreeRunRecent,
-      handleOpenContextSettings,
-      handleCopyTreeCloseAutoFocus,
-      copyTreeOpen,
-      copyTreeNotice,
-      copyTreeAnnouncement,
-      copyTreeTooltipHovered,
-      clearCopyTreeNotice,
-      isCopyingTree,
-      showCopyingSpinner,
       onSettings,
       onPreloadSettings,
       onToggleProblems,
@@ -1472,10 +1193,6 @@ export function Toolbar({
     pinnedButtons,
   });
 
-  // Read from the side lists, not measured overflow: a demoted button never
-  // reaches the overflow hook.
-  const copyTreeOnRight = rightOverflow.includes("copy-tree");
-
   const leftVisibleSet = useMemo(() => new Set<AnyToolbarButtonId>(leftVisible), [leftVisible]);
   const rightVisibleSet = useMemo(() => new Set<AnyToolbarButtonId>(rightVisible), [rightVisible]);
 
@@ -1483,11 +1200,7 @@ export function Toolbar({
     measuredLeftOverflow,
     measuredRightOverflow,
     demotedIds,
-    copyTreeOnRight,
-    toolbarRef,
     forgeStatsRef,
-    recordCopyTreeEvictionFocus,
-    setCopyTreeOpen,
   });
 
   const renderGroupedButtons = (
@@ -1589,9 +1302,6 @@ export function Toolbar({
       "decisions-inbox": () => {
         void actionService.dispatch("decisions.openInbox", undefined, { source: "user" });
       },
-      "copy-tree": () => {
-        void handleCopyTreeClick();
-      },
       "command-palette": () => {
         void actionService.dispatch("action.palette.open", undefined, { source: "user" });
       },
@@ -1630,7 +1340,6 @@ export function Toolbar({
     }),
     [
       onLaunchAgent,
-      handleCopyTreeClick,
       onSettings,
       onToggleProblems,
       pluginButtonIds,
@@ -1700,7 +1409,6 @@ export function Toolbar({
       watcherStatus={watcherStatus}
       agentObservations={agentObservations}
       agentAttentionStates={agentAttentionStates}
-      canCopyTree={canCopyTree}
       forgeStatsRef={forgeStatsRef}
       forgeProviderName={forgeProviderName}
       forgeDataUnavailable={forgeDataUnavailable}

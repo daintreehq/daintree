@@ -32,7 +32,10 @@ export { describeEmptyFileCopy, describeEmptyFolderCopy, formatCopyResultMessage
  * so the compiler — not a convention — is what rules it out (#11735).
  */
 export async function copyContextWithFeedback(
-  worktreeId: string,
+  // Null copies the workspace root of a scratch or a non-git project (#13210);
+  // the caller gates it on the view having no worktree the action could fall
+  // back to instead.
+  worktreeId: string | null,
   source: Extract<ActionSource, "context-menu">,
   options?: {
     modified?: boolean;
@@ -70,14 +73,14 @@ export async function copyContextWithFeedback(
           : "Copying context…",
     priority: "high",
     duration: 0,
-    context: { worktreeId },
+    context: worktreeId ? { worktreeId } : {},
   });
 
   try {
     const result = await actionService.dispatch(
       "worktree.copyTree",
       {
-        worktreeId,
+        ...(worktreeId ? { worktreeId } : {}),
         modified: options?.modified,
         includePaths: options?.includePaths,
         scopePaths: options?.scopePaths,
@@ -154,7 +157,7 @@ export async function copyContextWithFeedback(
       message: `Copy context failed: ${message}`,
       details: e instanceof Error ? e.stack : undefined,
       source: "WorktreeCard",
-      context: { worktreeId },
+      context: worktreeId ? { worktreeId } : {},
       retryability: "auto",
       correlationId: crypto.randomUUID(),
     });
@@ -167,8 +170,9 @@ export interface WorktreeActions {
     worktree: WorktreeSnapshot | null,
     copyTreeRunSource?: CopyTreeRunSource
   ) => Promise<void>;
+  /** A null worktree id replays against the workspace root (#13210). */
   handleCopyTreeWithOptions: (
-    worktree: WorktreeSnapshot | null,
+    worktreeId: string | null,
     options: CopyTreeOptions,
     copyTreeRunSource?: CopyTreeRunSource
   ) => Promise<void>;
@@ -244,10 +248,11 @@ export function useWorktreeActions(): WorktreeActions {
   );
 
   /**
-   * Re-run a stored option set — the toolbar's recents rows (#11733).
+   * Re-run a stored option set — the recents rows of the file browser's Copy
+   * context submenu (#11733, #18514).
    *
-   * Reported against the toolbar rather than the worktree card, which is the
-   * only surface that reaches this path — the Problems panel shows that source
+   * Reported against the file browser rather than the worktree card: the file
+   * browser is the only surface that reaches this path — the Problems panel shows that source
    * verbatim, so inheriting the full-copy helper's label would point at a
    * component the user never touched.
    *
@@ -264,29 +269,29 @@ export function useWorktreeActions(): WorktreeActions {
    * at the validated boundary; normalizing them here would reintroduce exactly
    * the fail-open this repo already fixed once.
    *
-   * The target is the worktree the caller hands over — the active one — rather
-   * than `record.worktreeId`. The dedupe key covers options alone, so a record's
+   * The target is the worktree the caller hands over — the one the file
+   * browser shows — rather than `record.worktreeId`. The dedupe key covers options alone, so a record's
    * `worktreeId` adopts whichever worktree ran it last: it is provenance, not a
    * stable original target, and may name a worktree that no longer exists.
    * With no worktree at all the replay lands on the workspace root (#13210).
    */
   const handleCopyTreeWithOptions = useCallback(
     async (
-      worktree: WorktreeSnapshot | null,
+      worktreeId: string | null,
       options: CopyTreeOptions,
       copyTreeRunSource?: CopyTreeRunSource
     ): Promise<void> => {
       try {
         const result = await actionService.dispatch(
           "copyTree.generateAndCopyFile",
-          worktree ? { worktreeId: worktree.id, options } : { options },
+          worktreeId ? { worktreeId, options } : { options },
           { source: "user", copyTreeRunSource }
         );
         if (!result.ok) {
           throw new Error(result.error.message);
         }
       } catch (e) {
-        reportCopyFailure(worktree?.id, e, "Toolbar");
+        reportCopyFailure(worktreeId ?? undefined, e, "File browser");
       }
     },
     [reportCopyFailure]

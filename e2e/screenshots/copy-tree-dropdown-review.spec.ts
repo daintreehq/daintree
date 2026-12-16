@@ -1,8 +1,9 @@
 /**
- * Copy-context toolbar dropdown visual-review harness.
+ * Copy context submenu visual-review harness.
  *
  * Boots a fixture repo, stubs the per-project copy-tree history handler, then
- * drives the toolbar's copy-context button and writes PNGs of every state the
+ * opens the file browser's File tree options and its Copy context submenu
+ * (#18514; it was a toolbar dropdown before) and writes PNGs of every state the
  * panel has — skeleton, empty, the two-recent shape a fresh project actually
  * has, a full five-row list with names long enough to truncate, hover, and
  * keyboard focus — so design work on the panel can be judged against real
@@ -38,6 +39,8 @@ import { openAndOnboardProject } from "../helpers/project";
 import { dismissBlockingPalette } from "../helpers/overlays";
 import { setAppTheme } from "../helpers/theme";
 import { T_MEDIUM } from "../helpers/timeouts";
+import { clickToolbarButton } from "../helpers/panels";
+import { SEL } from "../helpers/selectors";
 import type { CopyTreeHistoryRecord } from "../../shared/types";
 
 const ENABLED = Boolean(process.env.DAINTREE_SHOT_COPYTREE);
@@ -245,16 +248,18 @@ async function step(name: string, fn: () => Promise<void>): Promise<void> {
 }
 
 const PANEL = "[data-copy-tree-panel]";
-const TRIGGER = 'button[aria-label="Copy context"]';
+const OPTIONS_TRIGGER = '[data-testid="file-browser-view-options"]';
+const SUBMENU_TRIGGER = '[data-testid="file-browser-copy-context"]';
 
 function panel(page: Page): Locator {
   return page.locator(PANEL);
 }
 
 async function openPanel(page: Page): Promise<void> {
-  const trigger = page.locator(TRIGGER);
+  const trigger = page.locator(OPTIONS_TRIGGER).first();
   await trigger.waitFor({ state: "visible", timeout: T_MEDIUM });
   await trigger.click();
+  await page.locator(SUBMENU_TRIGGER).click({ timeout: T_MEDIUM });
   await page.locator(PANEL).waitFor({ state: "visible", timeout: T_MEDIUM });
 }
 
@@ -283,6 +288,8 @@ async function expectRows(page: Page, expected: number): Promise<void> {
 }
 
 async function closePanel(page: Page): Promise<void> {
+  // The submenu, then File tree options itself.
+  await page.keyboard.press("Escape").catch(() => {});
   await page.keyboard.press("Escape").catch(() => {});
   await page
     .locator(PANEL)
@@ -304,9 +311,8 @@ test("copy-tree dropdown review — recents panel states", async () => {
   try {
     /* No explicit `userDataDir`: `launchApp` skips its window-sizing pass
        whenever one is supplied (it preserves persisted window state for the
-       restart specs), and the default 1200x800 window overflows the copy-context
-       button out of the toolbar and into the "..." menu, where none of these
-       steps can reach it. Letting the helper own the profile also lets it size
+       restart specs), and a larger window gives the file browser and its
+       submenu room to render at full width. Letting the helper own the profile also lets it size
        the window up and clean the directory up. */
     ctx = await launchApp({
       screenshotScale: SCALE,
@@ -325,16 +331,18 @@ test("copy-tree dropdown review — recents panel states", async () => {
     await settle(page, 1200);
     await dismissBlockingPalette(page);
 
-    /* Fail loudly and specifically if the trigger is not on the toolbar. The
-       button overflows into the "..." menu on a narrow window, and every step
-       below would otherwise time out identically with nothing naming the cause. */
+    /* The submenu lives in the file browser's File tree options, so open the
+       browser first and fail loudly if its options control never appears:
+       every step below would otherwise time out identically with nothing
+       naming the cause. */
+    await clickToolbarButton(page, SEL.toolbar.browseFiles, T_MEDIUM);
     await page
-      .locator(TRIGGER)
+      .locator(OPTIONS_TRIGGER)
+      .first()
       .waitFor({ state: "visible", timeout: T_MEDIUM })
       .catch(() => {
         throw new Error(
-          `[copytree-shots] the copy-context trigger (${TRIGGER}) is not visible on the toolbar — ` +
-            `the window is probably too narrow and the button has overflowed into the "..." menu`
+          `[copytree-shots] the file browser's options control (${OPTIONS_TRIGGER}) never appeared`
         );
       });
 

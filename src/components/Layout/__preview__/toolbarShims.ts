@@ -169,8 +169,6 @@ installPreviewShims({
     listCommits: listCommitsFrom(COMMITS_FIXTURES.few!),
     listPushCommits: listPushCommitsFrom(COMMITS_FIXTURES.few!),
   }),
-  // The copy-context menu reads its recents on open.
-  copyTreeHistory: withFallback({ getRecords: async () => [] }),
   // The assistant button reads the MCP runtime snapshot on render; the inert
   // shim would hand it `undefined` and take the whole strip down with it.
   remoteHosts: withFallback({

@@ -2,7 +2,6 @@ import { useEffect, useState } from "react";
 import type React from "react";
 import { Button } from "@/components/ui/button";
 import { CircleDot, Ellipsis, GitCommit, GitPullRequest, TriangleAlert } from "lucide-react";
-import { Spinner } from "@/components/ui/Spinner";
 import { BrandMark, GitBranch } from "@/components/icons";
 import {
   TOOLBAR_BUTTON_METADATA,
@@ -40,7 +39,6 @@ import {
   DropdownMenuShortcut,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { useDohertyGate } from "@/hooks";
 import { useAriaKeyshortcuts, useEffectiveCombo } from "@/hooks/useKeybinding";
 import type { AnyToolbarButtonId } from "@shared/types/toolbar";
 import {
@@ -51,7 +49,6 @@ import {
 import type { ForgeRepositoryStats } from "@shared/types/ipc/forge";
 import type { ForgeStatsHandle } from "./ForgeStatsToolbarButton";
 import type { OverflowBadgeSeverity } from "./useOverflowBadgeSeverity";
-import { useCopyTreeRunStore } from "@/store/copyTreeRunStore";
 import { useUIStore } from "@/store/uiStore";
 import { useDiagnosticsStore } from "@/store/diagnosticsStore";
 import { useCanopyStore } from "@/store/canopyStore";
@@ -73,7 +70,6 @@ for (const [id, meta] of Object.entries(TOOLBAR_BUTTON_METADATA)) {
 // The action behind each overflow item's shortcut: the same binding its
 // visible button shows.
 export const OVERFLOW_KEYBINDING_BY_ID: Partial<Record<string, string>> = {
-  "copy-tree": "worktree.copyTree",
   "notification-center": "notifications.toggle",
   canopy: "canopy.toggle",
   "decisions-inbox": "decisions.openInbox",
@@ -110,7 +106,6 @@ export interface OverflowMenuProps {
   // the same rule as `severity`, so the name never says less than the dot.
   agentObservations: readonly string[];
   agentAttentionStates: Map<string, AttentionAgentState | null>;
-  canCopyTree: boolean;
   forgeStatsRef: React.RefObject<ForgeStatsHandle | null>;
   // Display name of the resolved forge provider, or null when none resolves
   // (no matching plugin / owning plugin disabled) — the stats group is
@@ -174,7 +169,6 @@ export function OverflowMenu({
   triggerClassName,
   agentObservations,
   agentAttentionStates,
-  canCopyTree,
   forgeStatsRef,
   forgeProviderName,
   forgeDataUnavailable = false,
@@ -191,11 +185,6 @@ export function OverflowMenu({
   unavailableReasonById,
 }: OverflowMenuProps) {
   const [open, setOpen] = useState(false);
-  // Read here rather than threaded through props: the overflow copy-tree item
-  // mirrors the visible button's disabled states, and in-flight copies can
-  // start from routes that never touch this menu (MCP, Cmd+Shift+C).
-  const isCopyingTree = useCopyTreeRunStore((s) => s.activeRunCount > 0);
-  const showCopyingSpinner = useDohertyGate(isCopyingTree);
   // Snapshot of the repo stats taken when the menu opens. The stats live in
   // ForgeStatsToolbarButton's hook and are exposed through its imperative
   // handle, so they can't be read during render (refs aren't reactive — the
@@ -551,20 +540,8 @@ export function OverflowMenu({
       ];
     }
     const Icon = meta.icon;
-    // Mirror the visible copy-tree button, which declines both when there
-    // is nothing to copy yet (no workspace, or a project's worktrees still
-    // loading) and while a copy is in flight — without this the overflow item would
-    // look live yet silently close with no feedback, since its handler
-    // guards on the same two conditions.
     const unavailableReason = unavailableReasonById[id];
-    const disabled =
-      (id === "copy-tree" && (!canCopyTree || isCopyingTree)) || unavailableReason !== undefined;
-    // The in-flight reason is spelled out, as the visible button's
-    // spinner and "Copying…" name do — a greyed row alone reads as
-    // unavailable rather than busy. The label carries it rather than a
-    // trailing meta, which would widen the open menu and snap it back
-    // narrower the moment the copy lands.
-    const copying = id === "copy-tree" && isCopyingTree;
+    const disabled = unavailableReason !== undefined;
     const count = overflowCount(id);
     const mark = signalMark(id);
     const brandColor = getToolbarButtonBrandColor(id);
@@ -592,9 +569,7 @@ export function OverflowMenu({
             menu: its label lines up with the plain rows' labels, so it
             carries no glyph, and a mark it would have worn on the glyph
             trails the label instead. */}
-        {isToggle ? null : copying && showCopyingSpinner ? (
-          <Spinner size="sm" className="mr-2" rootAttributes={{ "data-menu-icon": "" }} />
-        ) : mark ? (
+        {isToggle ? null : mark ? (
           // The mark the button itself would wear, on the row's glyph.
           <span
             data-menu-icon=""
@@ -612,24 +587,12 @@ export function OverflowMenu({
             <Icon className="mr-2 h-3.5 w-3.5" />
           </BrandMark>
         )}
-        {id === "copy-tree" ? (
-          // Both labels share one grid cell so the row is always as wide
-          // as the longer one: the open menu keeps its width when a copy
-          // starts or lands under the pointer.
-          <span className="grid flex-1">
-            <span className="[grid-area:1/1]">{copying ? "Copying context…" : meta.label}</span>
-            <span aria-hidden="true" className="invisible [grid-area:1/1]">
-              Copying context…
-            </span>
-          </span>
-        ) : (
-          <span className="flex-1">
-            {meta.label}
-            {/* The mark is aria-hidden; the row's name says what it draws,
-                with its unit, in the buttons' own "— 3 errors" form. */}
-            {mark && <span className="sr-only">{` — ${mark.spoken}`}</span>}
-          </span>
-        )}
+        <span className="flex-1">
+          {meta.label}
+          {/* The mark is aria-hidden; the row's name says what it draws,
+              with its unit, in the buttons' own "— 3 errors" form. */}
+          {mark && <span className="sr-only">{` — ${mark.spoken}`}</span>}
+        </span>
         {isToggle && mark && renderPip(mark, "ml-2 inline-block shrink-0")}
         {count !== null && (
           <DropdownMenuMeta aria-hidden={mark !== null ? true : false}>{count}</DropdownMenuMeta>

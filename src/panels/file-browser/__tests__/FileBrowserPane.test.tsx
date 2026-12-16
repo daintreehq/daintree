@@ -544,6 +544,54 @@ vi.mock("@/hooks/useExternalChangeTick", () => ({
     enabled ? externalChangeTickMock(root, paths) : undefined,
 }));
 
+// File tree options' Copy context submenu (#18514). Its menu body is covered in
+// CopyTreeRecentsPanel.test.tsx; here it is a row of buttons wired straight to
+// the callbacks the pane hands it, so what is under test is which tree a copy
+// targets.
+const { recentRecord } = vi.hoisted(() => ({
+  recentRecord: {
+    id: "r1",
+    dedupeKey: "key-r1",
+    name: "src/auth",
+    options: { scopePaths: ["src/auth"], format: "markdown" as const },
+    source: "file-browser" as const,
+    worktreeId: "wt-gone",
+    stats: { fileCount: 2 },
+    createdAt: 0,
+    lastUsedAt: 0,
+    runCount: 1,
+  },
+}));
+vi.mock("@/components/CopyTree/CopyTreeRecentsPanel", () => ({
+  CopyTreeSubmenu: (props: import("@/components/CopyTree/CopyTreeRecentsPanel").CopyTreeMenuItemsProps & {
+    "data-testid"?: string;
+  }) => (
+    <div data-testid={props["data-testid"]}>
+      <button
+        type="button"
+        data-testid="copy-tree-root"
+        disabled={!props.onCopy || props.busy}
+        onClick={props.onCopy}
+      >
+        {props.copyLabel}
+      </button>
+      <button
+        type="button"
+        data-testid="copy-tree-recent"
+        disabled={!props.onRunRecent || props.busy}
+        onClick={() => props.onRunRecent?.(recentRecord)}
+      />
+      {props.onOpenContextSettings ? (
+        <button
+          type="button"
+          data-testid="copy-tree-settings"
+          onClick={props.onOpenContextSettings}
+        />
+      ) : null}
+    </div>
+  ),
+}));
+
 const { copyContextWithFeedbackMock } = vi.hoisted(() => ({
   copyContextWithFeedbackMock: vi.fn<
     typeof import("@/hooks/useWorktreeActions").copyContextWithFeedback
@@ -596,6 +644,8 @@ vi.mock("@/components/Html/HtmlViewer", () => ({ HtmlViewer: () => null }));
 
 import { FileBrowserPane } from "../FileBrowserPane";
 import { useAnnouncerStore } from "@/store/accessibilityAnnouncerStore";
+import { useProjectStore } from "@/store/projectStore";
+import { useCopyTreeRunStore } from "@/store/copyTreeRunStore";
 import { UI_ACTION_SUCCESS_DWELL_MS } from "@/lib/animationUtils";
 import {
   FILE_BROWSER_SIDEBAR_DEFAULT_WIDTH as DEFAULT_W,
@@ -3804,5 +3854,91 @@ describe("closing the viewer's subject (#13194)", () => {
 
     fireEvent.click(await screen.findByRole("button", { name: "Close folder" }));
     expect(closeWrites()).toEqual([null]);
+  });
+});
+
+describe("File tree options' Copy context (#18514)", () => {
+  afterEach(() => {
+    useProjectStore.setState({ currentProject: null });
+  });
+
+  const rootItem = () => screen.getByTestId("copy-tree-root") as HTMLButtonElement;
+
+  it("copies the whole worktree the tree browses at its root", () => {
+    renderPane();
+    expect(screen.getByTestId("file-browser-copy-context")).toBeTruthy();
+    expect(rootItem().textContent).toBe("Copy full context");
+    fireEvent.click(rootItem());
+    expect(copyContextWithFeedbackMock).toHaveBeenCalledTimes(1);
+    expect(copyContextWithFeedbackMock).toHaveBeenCalledWith(
+      "wt-1",
+      "context-menu",
+      undefined,
+      "file-browser"
+    );
+  });
+
+  it("copies only the folder a re-rooted tree shows", () => {
+    mockPanel.browserRootPath = "src/components";
+    renderPane();
+    expect(rootItem().textContent).toBe("Copy folder context");
+    fireEvent.click(rootItem());
+    expect(copyContextWithFeedbackMock).toHaveBeenCalledWith(
+      "wt-1",
+      "context-menu",
+      { scopePaths: ["src/components"], scopeKind: "folder" },
+      "file-browser"
+    );
+  });
+
+  it("replays a recent against the tree's worktree, never the record's", async () => {
+    renderPane();
+    await act(async () => {
+      fireEvent.click(screen.getByTestId("copy-tree-recent"));
+    });
+    expect(dispatchMock).toHaveBeenCalledWith(
+      "copyTree.generateAndCopyFile",
+      { worktreeId: "wt-1", options: recentRecord.options },
+      { source: "user", copyTreeRunSource: "file-browser" }
+    );
+  });
+
+  it("copies a scratch's workspace root by naming no worktree (#13210)", () => {
+    workspaceRootPathMock.mockReturnValue("/scratches/one");
+    mockPanel.browserWorkspaceRooted = true;
+    renderPane();
+    fireEvent.click(rootItem());
+    expect(copyContextWithFeedbackMock).toHaveBeenCalledWith(
+      null,
+      "context-menu",
+      undefined,
+      "file-browser"
+    );
+    // A scratch has no project settings to open.
+    expect(screen.queryByTestId("copy-tree-settings")).toBeNull();
+  });
+
+  it("offers no copy from a workspace-rooted tree in a project that has worktrees", () => {
+    // Naming no worktree there falls back to the active one: a different
+    // folder from the one on screen. Settings stay reachable.
+    useProjectStore.setState({
+      currentProject: { id: "p1", name: "P", path: "/projects/a" } as never,
+    });
+    workspaceRootPathMock.mockReturnValue("/projects/a");
+    mockPanel.browserWorkspaceRooted = true;
+    renderPane();
+    expect(rootItem().disabled).toBe(true);
+    expect((screen.getByTestId("copy-tree-recent") as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.getByTestId("copy-tree-settings")).toBeTruthy();
+  });
+
+  it("declines a second copy while one is in flight", () => {
+    useCopyTreeRunStore.getState().beginRun();
+    try {
+      renderPane();
+      expect(rootItem().disabled).toBe(true);
+    } finally {
+      useCopyTreeRunStore.getState().endRun();
+    }
   });
 });

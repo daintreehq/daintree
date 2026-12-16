@@ -55,10 +55,6 @@ describe("Toolbar shortcut tooltips — issue #3443", () => {
       expect(problemsSource).toContain('useEffectiveCombo("panel.toggleDiagnostics")');
     });
 
-    it("uses dynamic hook for worktree.copyTree", () => {
-      expect(source).toContain('useEffectiveCombo("worktree.copyTree")');
-    });
-
     it("uses dynamic hook for app.settings", () => {
       expect(settingsSource).toContain('useEffectiveCombo("app.settings")');
     });
@@ -118,10 +114,6 @@ describe("Toolbar shortcut tooltips — issue #3443", () => {
       expect(problemsSource).toMatch(/createTooltipContent\([\s\S]*?diagnosticsShortcut\s*\)/);
     });
 
-    it("uses createTooltipContent for copy-tree tooltip", () => {
-      expect(source).toContain('createTooltipContent("Copy context", copyTreeCombo)');
-    });
-
     it("uses createTooltipContent for dev-server tooltip", () => {
       expect(source).toContain('createTooltipContent("Open dev preview", devServerCombo)');
     });
@@ -143,12 +135,12 @@ describe("Toolbar shortcut tooltips — issue #3443", () => {
   describe("aria-keyshortcuts exposure (issue #6874)", () => {
     it("Toolbar.tsx calls useAriaKeyshortcuts for each direct toolbar button", () => {
       expect(source).toContain('useAriaKeyshortcuts("nav.toggleSidebar")');
-      expect(source).toContain('useAriaKeyshortcuts("worktree.copyTree")');
+      expect(source).toContain('useAriaKeyshortcuts("worktree.openFileBrowserPanel")');
     });
 
     it("Toolbar.tsx renders aria-keyshortcuts on its direct buttons", () => {
       expect(source).toContain("aria-keyshortcuts={sidebarAriaShortcut}");
-      expect(source).toContain("aria-keyshortcuts={copyTreeAriaShortcut}");
+      expect(source).toContain("aria-keyshortcuts={fileBrowserAriaShortcut}");
     });
 
     it("ToolbarProblemsButton renders aria-keyshortcuts", () => {
@@ -173,177 +165,14 @@ describe("Toolbar shortcut tooltips — issue #3443", () => {
     });
   });
 
-  describe("copy-tree button polish — issue #8179", () => {
-    it("derives showCopyingSpinner via useDohertyGate at the Doherty threshold", () => {
-      expect(source).toContain("const showCopyingSpinner = useDohertyGate(isCopyingTree);");
-    });
-
-    it("gates the spinner glyph on showCopyingSpinner, not raw isCopyingTree", () => {
-      const copyTreeBlock = source.match(/"copy-tree":\s*\{[\s\S]*?isAvailable/);
-      expect(copyTreeBlock).not.toBeNull();
-      // The Doherty gate is the point: the raw in-flight flag must never drive
-      // the glyph directly, or a sub-400ms copy flashes a spinner.
-      expect(copyTreeBlock![0]).toMatch(/showCopyingSpinner \?\s*\(?\s*<Spinner \/>/);
-      expect(copyTreeBlock![0]).not.toMatch(/isCopyingTree \?\s*\(?\s*<Spinner \/>/);
-      expect(copyTreeBlock![0]).toContain("<Folders />");
-    });
-
-    it("presents completion as the button's transient tooltip", () => {
-      // Completion feedback is a short-lived tooltip pinned to the button (the
-      // toast it replaced felt heavy for a one-second copy). The presenter,
-      // hide timer, and decline rules are useCopyTreeCompletionNotice's and
-      // are behavior-tested in its own suite; the toolbar's half of the
-      // contract — asserted here — is the wiring: the hook feeds the tooltip's
-      // controlled `open` as a union with ordinary hover, close requests clear
-      // the notice too (Escape and dialog transitions must be able to end the
-      // display window early), and the notice is mirrored into a live region,
-      // since tooltips aren't announced the way the old toast was.
-      const copyTreeBlock = source.match(/"copy-tree":\s*\{[\s\S]*?isAvailable/);
-      expect(copyTreeBlock).not.toBeNull();
-      expect(copyTreeBlock![0]).toMatch(
-        /open=\{copyTreeTooltipHovered \|\| copyTreeNotice !== null\}/
-      );
-      expect(copyTreeBlock![0]).toContain("if (!open) clearCopyTreeNotice()");
-      expect(copyTreeBlock![0]).toContain('role="status"');
-      expect(copyTreeBlock![0]).toContain("{copyTreeAnnouncement}");
-      expect(source).toContain("useCopyTreeCompletionNotice(copyTreeButtonRef");
-    });
-
-    it("holds the success glyph for exactly the notice's window, spinner first", async () => {
-      // The check is the CopyButton swap, but it rides the notice rather than
-      // state of its own: a separate flag and timer (the pre-#11735 version)
-      // drifted from the tooltip and only lit for clicks. Gating on the notice
-      // means every route the notice covers lights it, every path that clears
-      // the notice clears it, and a declined notice (evicted, blurred) never
-      // leaves a check with nothing to explain it. An in-flight copy outranks
-      // a finished one, so the spinner branch must come first.
-      const copyTreeBlock = source.match(/"copy-tree":\s*\{[\s\S]*?isAvailable/);
-      expect(copyTreeBlock).not.toBeNull();
-      const glyphs = copyTreeBlock![0].match(
-        /\{showCopyingSpinner \?[\s\S]*?<Spinner \/>[\s\S]*?: (\w+) && !isCopyingTree \?[\s\S]*?<Check className="([^"]+)" \/>[\s\S]*?<Folders \/>/
-      );
-      expect(glyphs).not.toBeNull();
-      expect(glyphs![1]).toBe("copyTreeNotice");
-      // Neutral, like CopyButton: the glyph carries the confirmation.
-      expect(copyTreeBlock![0]).not.toContain("text-status-success");
-
-      // A run starting from any route retires the previous confirmation, so a
-      // retry that fails can't surface the earlier success's check again. It
-      // hangs off the store's own start, not the rendered flag, which a run
-      // that begins and settles within one render never flips.
-      expect(source).toMatch(
-        /useCopyTreeRunStore\.subscribe\(\(state, prev\) => \{\s*if \(state\.activeRunCount > prev\.activeRunCount\) clearCopyTreeNotice\(\);/
-      );
-
-      // Whatever entry motion the check uses must be one reduced motion strips.
-      const css = readIndexCss();
-      const reduced = extractAtRuleBlocks(css, "@variant reduce-motion").join("\n");
-      for (const cls of glyphs![2]!.split(/\s+/).filter((c) => c.startsWith("animate-"))) {
-        expect(reduced).toContain(`.${cls}`);
-      }
-    });
-
-    it("suppresses the completion tooltip while the recents panel holds the anchor", () => {
-      // Both surfaces portal to the same button; an MCP completion landing
-      // mid-browse would stack the tooltip on the open panel.
-      expect(source).toMatch(
-        /useCopyTreeCompletionNotice\(copyTreeButtonRef,\s*\{\s*suppress:\s*copyTreeOpen\s*\}\)/
-      );
-    });
-
-    it("skips the hover hint, matching the action's suppressShortcutHint opt-out", async () => {
-      // Relational, across two files: `suppressShortcutHint` only blocks the
-      // hint ActionService emits after dispatch, and its own contract says an
-      // opted-out button must skip `useShortcutHintHover` too — the hover path
-      // teaches the same hint and a shown one survives the click, landing
-      // beside the completion toast in the same corner. Reading the action
-      // definition here is what makes this an agreement check rather than a
-      // restatement of either side.
-      const definitionSource = await fs.readFile(COPY_TREE_ACTION_PATH, "utf-8");
-      const copyTreeAction = definitionSource.match(/id: "worktree\.copyTree"[\s\S]*?run:/);
-      expect(copyTreeAction).not.toBeNull();
-      if (!copyTreeAction![0].includes("suppressShortcutHint: true")) return;
-
-      const copyTreeBlock = source.match(/"copy-tree":\s*\{[\s\S]*?isAvailable/);
-      expect(copyTreeBlock).not.toBeNull();
-      expect(copyTreeBlock![0]).not.toMatch(/\{\.\.\.\w*[Hh]intHover\}/);
-    });
-
-    it("retires the inline-feedback state and its reset timer entirely", () => {
-      // Component-wide, not block-scoped: leftover state or a dangling timeout
-      // would keep the removed behavior alive outside the render block.
-      for (const symbol of [
-        "treeCopied",
-        "copyFeedback",
-        "treeCopyTimeoutRef",
-        "COPY_TREE_FEEDBACK_RESET_MS",
-      ]) {
-        expect(source).not.toContain(symbol);
-      }
-    });
-  });
-
-  describe("copy-tree recents dropdown — issue #11733", () => {
-    // Only invariants that can't be reached from a render live here; the
-    // panel's own dialog role, focus handling and row behavior are covered
-    // behaviorally in CopyTreeRecentsPanel.test.tsx. Toolbar.tsx is too large
-    // to mount in jsdom, which is the reason this file reads source at all.
-
-    it("never replays a recent against the worktree stored on the record", () => {
-      // The history dedupe key covers options alone, so `record.worktreeId` is
-      // whichever worktree ran it last — provenance, not a stable target, and
-      // possibly one that no longer exists. File-wide rather than block-scoped:
-      // the field must not be read anywhere in the toolbar, however the handler
-      // is later refactored or extracted.
-      expect(source).toContain("handleCopyTreeWithOptions(activeWorktree ?? null, record.options");
-      expect(source).not.toContain("record.worktreeId");
-    });
-
-    it("closes the panel wherever a sibling dropdown is closed on overflow eviction", () => {
-      // Relational, and the reason it matters: the panel is portaled to
-      // document.body, so the wrapper's `invisible absolute` eviction styles
-      // never reach it. Whatever set of ids that effect closes, copy-tree
-      // belongs in it — asserted against its neighbours rather than as a
-      // standalone literal, so deleting the effect fails here too.
-      const evictionEffect = source.match(
-        /Close open dropdowns when their buttons move into overflow[\s\S]*?\}, \[\s*measuredLeftOverflow,\s*measuredRightOverflow,\s*demotedIds[^\]]*\]\);/
-      );
-      expect(evictionEffect).not.toBeNull();
-      expect(evictionEffect![0]).toContain('overflowSet.has("notification-center")');
-      expect(evictionEffect![0]).toContain('overflowSet.has("copy-tree")');
-    });
-
-    it("gates opening the panel on the same condition the trigger reports as disabled", () => {
-      // The shared Button doesn't suppress clicks on aria-disabled alone, so a
-      // trigger that announces "disabled" while copying must also refuse to
-      // open — otherwise the panel appears and every row silently declines.
-      const copyTreeBlock = source.match(/"copy-tree":\s*\{[\s\S]*?isAvailable/);
-      expect(copyTreeBlock).not.toBeNull();
-      const ariaDisabled = copyTreeBlock![0].match(/aria-disabled=\{([^}]+)\}/);
-      expect(ariaDisabled).not.toBeNull();
-
-      // `undefined` is the JSX spelling of "not disabled", not a condition.
-      const disablingTerms = ariaDisabled![1]!
-        .split("||")
-        .map((t) => t.trim().replace(/^!/, ""))
-        .filter((t) => t !== "undefined" && t !== "");
-      // Guard against a vacuous pass: an expression that yielded no terms would
-      // make the loop below assert nothing at all.
-      expect(disablingTerms.length).toBeGreaterThan(0);
-
-      // Read the early-return condition specifically, not the whole callback —
-      // its dependency array names the same identifiers, so a body-wide
-      // substring check would still pass with the guard deleted.
-      // The guard lives on the open transition: the trigger is aria-disabled
-      // rather than disabled so its tooltip still shows, so refusing to open
-      // is what keeps a "disabled" button from producing a live menu.
-      const earlyReturn = source.match(
-        /const handleCopyTreeOpenChange = useCallback\(\s*\(open: boolean\) => \{\s*if \(open\) \{\s*if \(([^)]+)\) return;/
-      );
-      expect(earlyReturn).not.toBeNull();
-      for (const term of disablingTerms) {
-        expect(earlyReturn![1]).toContain(term);
-      }
+  // Copy context left the toolbar for the file browser's File tree options
+  // (#18514); nothing of the button may linger in the toolbar.
+  describe("Copy context is no longer a toolbar button — issue #18514", () => {
+    it("keeps no copy-tree entry, handler or completion notice", () => {
+      expect(source).not.toMatch(/"copy-tree"/);
+      expect(source).not.toContain("CopyTreeMenuContent");
+      expect(source).not.toContain("useCopyTreeCompletionNotice");
+      expect(source).not.toContain("worktree.copyTree");
     });
   });
 

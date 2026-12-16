@@ -301,11 +301,11 @@ describe("project toolbar (#13783)", () => {
   });
 
   it("keeps every toolbar choice while the toggle is off", () => {
-    setProjectPresentationLevel(PROJECT_A, "copyTree", "demoted");
+    setProjectPresentationLevel(PROJECT_A, "resumeSessions", "demoted");
     setProjectPluginButtonPromoted(PROJECT_A, own(1), true);
     const off = setProjectToolbarEnabled(PROJECT_A, false);
     expect(off.useProjectToolbar).toBe(false);
-    expect(off.levels).toEqual({ copyTree: "demoted" });
+    expect(off.levels).toEqual({ resumeSessions: "demoted" });
     expect(off.promotedPluginButtons).toEqual([own(1)]);
   });
 
@@ -319,13 +319,13 @@ describe("project toolbar (#13783)", () => {
     expect(setProjectPresentationLevel(PROJECT_A, "devServer", "hidden").useProjectToolbar).toBe(
       false
     );
-    expect(setProjectPresentationLevel(PROJECT_A, "copyTree", "demoted").useProjectToolbar).toBe(
+    expect(setProjectPresentationLevel(PROJECT_A, "resumeSessions", "demoted").useProjectToolbar).toBe(
       null
     );
   });
 
   it("keeps the project's dev preview choice when its toolbar is reset", () => {
-    setProjectPresentationLevel(PROJECT_A, "copyTree", "demoted");
+    setProjectPresentationLevel(PROJECT_A, "resumeSessions", "demoted");
     setProjectPresentationLevel(PROJECT_A, "devServer", "hidden");
     expect(resetProjectToolbar(PROJECT_A).levels).toEqual({ devServer: "hidden" });
   });
@@ -333,11 +333,11 @@ describe("project toolbar (#13783)", () => {
   it("resets only the toolbar, keeping answers, other projects and the revision count", () => {
     const suggestion = suggest({ forgeStats: "hidden" });
     answerProjectPresentationSuggestion(PROJECT_A, suggestion, suggestion.hash, "declined", 5);
-    setProjectPresentationLevel(PROJECT_A, "copyTree", "demoted");
+    setProjectPresentationLevel(PROJECT_A, "resumeSessions", "demoted");
     setProjectPresentationLevel(PROJECT_A, "gitDetail", "demoted");
     setProjectPluginButtonPromoted(PROJECT_A, own(1), true);
     setProjectToolbarEnabled(PROJECT_A, true);
-    setProjectPresentationLevel(PROJECT_B, "copyTree", "demoted");
+    setProjectPresentationLevel(PROJECT_B, "resumeSessions", "demoted");
     const before = getProjectPresentation(PROJECT_A).revision;
 
     const reset = resetProjectToolbar(PROJECT_A);
@@ -346,12 +346,12 @@ describe("project toolbar (#13783)", () => {
     expect(reset.useProjectToolbar).toBeNull();
     expect(reset.suggestionAnswers[suggestion.hash]?.answer).toBe("declined");
     expect(reset.revision).toBe(before + 1);
-    expect(getProjectPresentation(PROJECT_B).levels).toEqual({ copyTree: "demoted" });
+    expect(getProjectPresentation(PROJECT_B).levels).toEqual({ resumeSessions: "demoted" });
   });
 
   it("keeps a level from a newer build through a toolbar reset", () => {
     storeMock.data.set("projectPresentation", {
-      [PROJECT_A]: { levels: { copyTree: "demoted", futureFeature: "demoted" } },
+      [PROJECT_A]: { levels: { resumeSessions: "demoted", futureFeature: "demoted" } },
     });
     resetProjectToolbar(PROJECT_A);
     const raw = storeMock.data.get("projectPresentation") as Record<

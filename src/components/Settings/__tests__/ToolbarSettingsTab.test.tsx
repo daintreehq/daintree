@@ -41,7 +41,7 @@ function makeToolbarState(
   layout: ToolbarState["layout"] = {
     // Mix of agent IDs and non-agent IDs so we can test both branches.
     leftButtons: ["launcher", "claude", "gemini", "terminal"],
-    rightButtons: ["copy-tree", "settings"],
+    rightButtons: ["resume-sessions", "settings"],
     pinnedButtons: {},
   }
 ): ToolbarState {
@@ -414,10 +414,10 @@ describe("ToolbarSettingsTab — agent visibility routing", () => {
     // silently swallow the right-side branch — both columns are nominally
     // identical today but each is independently wired.
     const { getByLabelText } = render(<ToolbarSettingsTab />);
-    fireEvent.click(getByLabelText(switchName("Copy context")));
+    fireEvent.click(getByLabelText(switchName("Resume session")));
 
     expect(toggleButtonVisibilityMock).toHaveBeenCalledTimes(1);
-    expect(toggleButtonVisibilityMock).toHaveBeenCalledWith("copy-tree", "right");
+    expect(toggleButtonVisibilityMock).toHaveBeenCalledWith("resume-sessions", "right");
   });
 
   it("shows a hidden file browser with its switch off (#11495)", () => {
@@ -515,7 +515,7 @@ describe("ToolbarSettingsTab — one row per button", () => {
     // not installed.
     mockToolbarState = makeToolbarState({
       leftButtons: ["launcher", "claude", "gemini", "codex", "terminal"],
-      rightButtons: ["copy-tree", "settings"],
+      rightButtons: ["resume-sessions", "settings"],
       pinnedButtons: {},
     });
     mockAgentPins = {
@@ -775,7 +775,7 @@ describe("ToolbarSettingsTab — drag reordering and cross-side moves", () => {
   it("moves the only button off a side, leaving it empty", () => {
     mockToolbarState = makeToolbarState({
       leftButtons: ["terminal"],
-      rightButtons: ["copy-tree"],
+      rightButtons: ["resume-sessions"],
       pinnedButtons: {},
     });
 
@@ -784,9 +784,9 @@ describe("ToolbarSettingsTab — drag reordering and cross-side moves", () => {
     fire("onDragStart", { active: { id: "terminal" } });
     fire("onDragOver", {
       active: { id: "terminal", rect: { current: { translated: { top: 1000, height: 20 } } } },
-      over: { id: "copy-tree", rect: { top: 0, height: 100 } },
+      over: { id: "resume-sessions", rect: { top: 0, height: 100 } },
     });
-    fire("onDragEnd", { active: { id: "terminal" }, over: { id: "copy-tree" } });
+    fire("onDragEnd", { active: { id: "terminal" }, over: { id: "resume-sessions" } });
 
     expect(moveButtonMock).toHaveBeenCalledTimes(1);
     expect(moveButtonMock).toHaveBeenCalledWith("terminal", "left", "right", 1);
