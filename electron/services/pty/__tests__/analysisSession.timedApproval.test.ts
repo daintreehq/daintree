@@ -10,6 +10,11 @@ const COLS = 120;
 const ROWS = 40;
 const RULE = "─".repeat(COLS);
 const HISTORY = ["● The parser now handles empty input, and its tests pass.", ""];
+/** A session long enough to fill the pane, so the live area sits at its bottom. */
+const FILLED_HISTORY = Array.from(
+  { length: ROWS * 2 },
+  (_, i) => `  ⎿  Read src/parser/part${i}.ts`
+);
 const COMMAND = "preview the sample document";
 
 /** Claude Code's live area at its input row. */
@@ -61,7 +66,7 @@ const sessions: AnalysisSession[] = [];
 const unsubscribers: Array<() => void> = [];
 
 /** A worker-side Claude pane, idle at its input row, whose activity reaches a real AgentStateService. */
-async function claudePaneAtPrompt(pollingIntervalMs: number) {
+async function claudePaneAtPrompt(pollingIntervalMs: number, history = HISTORY) {
   const info = settledInfo();
   const service = new AgentStateService();
   const session = new AnalysisSession(
@@ -81,7 +86,7 @@ async function claudePaneAtPrompt(pollingIntervalMs: number) {
     }
   );
   sessions.push(session);
-  const render = inkRenderer(HISTORY);
+  const render = inkRenderer(history);
   const draw = (lines: string[], printed?: string[]) =>
     session.feedChunk(render(lines, printed), { agentLive: true, agentState: info.agentState });
   const published = () => ({ agentState: info.agentState, waitingReason: info.waitingReason });
@@ -322,6 +327,34 @@ describe("Claude Code's timed permission request (#18515)", () => {
       }
       expect(pane.published()).toEqual({ agentState: "waiting", waitingReason: "approval" });
       expect(changes).toEqual([["waiting", "approval"]]);
+    }
+  );
+
+  it.each([50, 500])(
+    "reads a request drawn while a finished turn's completion is held as an approval wait (%i ms polling)",
+    async (pollingIntervalMs) => {
+      const pane = await claudePaneAtPrompt(pollingIntervalMs, FILLED_HISTORY);
+      const changes = recordChanges();
+      await sendCommand(pane);
+      for (let s = 0; s < 4; s++) {
+        pane.draw(workingArea(s));
+        await vi.advanceTimersByTimeAsync(1_000);
+      }
+      // The turn's completion line, then the request while that settle is held.
+      pane.draw(["✻ Worked for 4s", "", ...promptArea()]);
+      const shownAt = Date.now();
+      while (!changes.some(([state]) => state === "completed") && Date.now() - shownAt < 4_000) {
+        await vi.advanceTimersByTimeAsync(10);
+      }
+      expect(changes.map(([state]) => state)).toEqual(["working", "completed"]);
+      let secondsLeft = 65;
+      pane.draw(["✻ Worked for 4s", ...permissionArea(secondsLeft)]);
+      const drawnAt = Date.now();
+      while (Date.now() - drawnAt < 10_000) {
+        await vi.advanceTimersByTimeAsync(1_000);
+        pane.draw(["✻ Worked for 4s", ...permissionArea(--secondsLeft)]);
+      }
+      expect(pane.published()).toEqual({ agentState: "waiting", waitingReason: "approval" });
     }
   );
 
