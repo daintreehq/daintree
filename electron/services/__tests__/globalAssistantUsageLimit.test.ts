@@ -12,7 +12,10 @@ import type { HelpAssistantCoordinatorUsageLimit } from "../../../shared/types/i
 type RunRef = { sessionId: string; terminalId: string };
 
 /** Three sessions, each running on `t-<slot>` as `s-<slot>`, Session 1 coordinating. */
-function harness(behavior: HelpAssistantCoordinatorUsageLimit = "hand-over") {
+function harness(
+  behavior: HelpAssistantCoordinatorUsageLimit = "hand-over",
+  { failArming }: { failArming?: string } = {}
+) {
   const runs = new Map<GlobalAssistantSlot, RunRef>([
     [0, { sessionId: "s-0", terminalId: "t-0" }],
     [1, { sessionId: "s-1", terminalId: "t-1" }],
@@ -53,7 +56,10 @@ function harness(behavior: HelpAssistantCoordinatorUsageLimit = "hand-over") {
 
   const deps: GlobalAssistantUsageLimitDeps = {
     runs: () => [...runs].map(([slot, run]) => ({ slot, ...run })),
-    armStopReports: (terminalId) => armed.push(terminalId),
+    armStopReports: (terminalId) => {
+      if (terminalId === failArming) throw new Error("pty host gone");
+      armed.push(terminalId);
+    },
     stopShown: async (shown) => {
       checked.push(shown);
       await state.screenGate;
@@ -201,21 +207,45 @@ describe("watchGlobalAssistantUsageLimits (#18510)", () => {
     });
   });
 
-  it("reads another session's recorded stop again before ruling it out", async () => {
+  it("keeps a standby's reported stop as reported, never reading its screen", async () => {
     const h = harness("ask");
-    // Session 2's report was an older banner above a newer error.
     h.limitStop("t-1");
     h.state.hidden.add("t-1");
     h.limitStop("t-0");
     await h.settle();
-    expect(offerOf(h.toasts.at(-1))).toEqual({ from: 0, to: 1 });
+    expect(h.checked.map((stop) => stop.terminalId)).toEqual(["t-0"]);
+    expect(offerOf(h.toasts.at(-1))).toEqual({ from: 0, to: 2 });
+  });
 
-    // One still at its stop stays ruled out.
-    const held = harness("ask");
-    held.limitStop("t-1");
-    held.limitStop("t-0");
-    await held.settle();
-    expect(offerOf(held.toasts.at(-1))).toEqual({ from: 0, to: 2 });
+  it("forgets the coordinator's own stop once its screen no longer shows it, so it can take work later", async () => {
+    const h = harness("ask");
+    h.state.hidden.add("t-1");
+    h.limitStop("t-1");
+    h.state.coordinator = 1;
+    h.limitStop("t-1", 2);
+    await h.settle();
+    expect(h.toasts).toEqual([]);
+    h.state.coordinator = 0;
+    h.limitStop("t-0");
+    await h.settle();
+    expect(offerOf(h.toasts.at(-1))).toEqual({ from: 0, to: 1 });
+  });
+
+  it("keeps checking the stop it has when the same sighting is reported again", async () => {
+    const h = harness("ask");
+    let release!: () => void;
+    h.state.screenGate = new Promise((resolve) => (release = resolve));
+    h.limitStop("t-0");
+    await h.settle();
+    h.limitStop("t-0");
+    release();
+    await h.settle();
+    expect(h.toasts).toHaveLength(1);
+  });
+
+  it("watches the other sessions when arming one fails", () => {
+    const h = harness("ask", { failArming: "t-0" });
+    expect(h.armed).toEqual(["t-1", "t-2"]);
   });
 
   it("acts on nothing when the agent works again while its screen is read", async () => {

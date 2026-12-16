@@ -119,7 +119,9 @@ export function watchGlobalAssistantUsageLimits(deps: GlobalAssistantUsageLimitD
    * Whether `stop` is still on its pane's screen. A report outlives a repaint
    * by its same sighting, which spoils a read, so a no is asked again a few
    * times while the stop is still the one recorded. A stop found gone is
-   * forgotten, so its session counts again.
+   * forgotten, so its session counts again. Only the coordinator's own stop
+   * is read again: a standby's stays as reported, since a read that only
+   * failed would otherwise hand the work to a session still at its limit.
    */
   const confirmStop = async (stop: GlobalAssistantLimitStop): Promise<boolean> => {
     const recorded = () => watched.get(stop.terminalId)?.stopped === stop;
@@ -137,14 +139,6 @@ export function watchGlobalAssistantUsageLimits(deps: GlobalAssistantUsageLimitD
     return false;
   };
 
-  /** Read again every other session's recorded stop, so a stale report never rules one out. */
-  const confirmOthers = async (terminalId: string): Promise<void> => {
-    const others = [...watched]
-      .filter(([id, seen]) => id !== terminalId && seen.stopped !== null)
-      .map(([, seen]) => seen.stopped!);
-    await Promise.all(others.map((stop) => confirmStop(stop)));
-  };
-
   const sync = (): void => {
     const live = new Set(deps.runs().map((run) => run.terminalId));
     for (const terminalId of [...watched.keys()]) {
@@ -156,7 +150,11 @@ export function watchGlobalAssistantUsageLimits(deps: GlobalAssistantUsageLimitD
     for (const terminalId of live) {
       if (armed.has(terminalId)) continue;
       armed.add(terminalId);
-      deps.armStopReports(terminalId);
+      try {
+        deps.armStopReports(terminalId);
+      } catch (err) {
+        console.warn("[GlobalAssistant] A session's limit stops couldn't be watched:", err);
+      }
     }
   };
 
@@ -167,6 +165,8 @@ export function watchGlobalAssistantUsageLimits(deps: GlobalAssistantUsageLimitD
       watched.get(terminalId)?.stopped === stop && runFor(terminalId)?.sessionId === sessionId;
     const replaceKey = `global-assistant-usage-limit:${slot}`;
     const historyId = `global-assistant-usage-limit:${stopKey(stop)}`;
+    // The report's locator can find an older banner above a newer error.
+    if (!(await confirmStop(stop))) return;
     let behavior: HelpAssistantCoordinatorUsageLimit;
     try {
       behavior = await deps.behavior();
@@ -174,10 +174,7 @@ export function watchGlobalAssistantUsageLimits(deps: GlobalAssistantUsageLimitD
       console.warn("[GlobalAssistant] The usage-limit setting couldn't be read:", err);
       behavior = "ask";
     }
-    // Read as late as can be, next to the move: the report's locator can
-    // find an older banner above a newer error.
-    const [shown] = await Promise.all([confirmStop(stop), confirmOthers(terminalId)]);
-    if (!shown || !holds() || deps.coordinatorSlot() !== slot) return;
+    if (!holds() || deps.coordinatorSlot() !== slot) return;
     try {
       if (behavior === "hand-over") {
         const to = await deps.handOver(slot, sessionId, holds, usable);
@@ -222,8 +219,10 @@ export function watchGlobalAssistantUsageLimits(deps: GlobalAssistantUsageLimitD
     const run = runFor(stop.terminalId);
     if (run === null) return;
     const seen = seenFor(stop.terminalId);
-    seen.stopped = stop;
+    // The same sighting again keeps the stop already recorded, which a
+    // check still running holds on to.
     if (seen.acted === stopKey(stop)) return;
+    seen.stopped = stop;
     seen.acted = stopKey(stop);
     void act(run, stop);
   });
