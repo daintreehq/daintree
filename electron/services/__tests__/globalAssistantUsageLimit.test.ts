@@ -615,11 +615,12 @@ describe("watchGlobalAssistantUsageLimits (#18510)", () => {
     h.limitStop("t-0");
     await h.settle();
     expect(await h.stillLimited("t-0")).toBe(true);
-    // Unread now: no, but the stop stays for the next look.
+    // Unread now: no, and unconfirmed until a read shows it again; the stop stays.
     h.state.unreadable.add("t-0");
     expect(await h.stillLimited("t-0")).toBe(false);
-    expect(h.isLimited("t-0")).toBe(true);
+    expect(h.isLimited("t-0")).toBe(false);
     h.state.unreadable.clear();
+    expect(await h.stillLimited("t-0")).toBe(true);
     h.state.hidden.add("t-0");
     expect(await h.stillLimited("t-0")).toBe(false);
     expect(h.isLimited("t-0")).toBe(false);
