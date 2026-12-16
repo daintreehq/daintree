@@ -880,7 +880,9 @@ export class ActivityMonitor {
           !this.inputTracker.isRecentUserInput(now) &&
           this.bootDetector.hasExitedBootState
         ) {
-          if (this.isChoiceClockTicking(now)) {
+          // Unaged: a held fire is always settled by the next parsed frame,
+          // so a mirror running behind never lets the clock's bytes through.
+          if (this.choiceClockTick) {
             this.volumeFireDeferredChunk = this.receivedChunks;
           } else {
             this.noteSimpleOutputVolume(now);
@@ -1401,7 +1403,8 @@ export class ActivityMonitor {
   ): void {
     const fresh = snapshot !== this.choiceClockFrame;
     const moved = this.readChoiceClockTick(snapshot, now);
-    const ticking = this.isChoiceClockTicking(now);
+    // Set until a frame changes by more than the clock.
+    const ticking = this.choiceClockTick;
     // Only a frame read once the mirror has parsed the bytes that fired the
     // floor can tell the clock from work that came with them.
     if (
@@ -1441,7 +1444,8 @@ export class ActivityMonitor {
    * Everything else drawn must stay put, so output scrolling past, a spinner,
    * or a second clock moving still reads as work, and a row the agent's own
    * patterns read as a working line never counts as the clock. A frame whose
-   * text is unchanged leaves the reading as it was.
+   * text is unchanged, such as a restyled redraw, leaves the reading as it
+   * was, and is no change while the clock is still moving.
    */
   private readChoiceClockTick(snapshot: VisibleContentSnapshot, now: number): boolean {
     if (snapshot === this.choiceClockFrame || !this.getVisibleLines) return false;
@@ -1450,7 +1454,7 @@ export class ActivityMonitor {
     const previous = this.choiceClockRows;
     this.choiceClockRows = rows;
     const changedRow = previous === undefined ? -2 : onlyChangedRow(previous, rows);
-    if (changedRow === -1) return false;
+    if (changedRow === -1) return this.isChoiceClockTicking(now);
     const before = previous?.[changedRow];
     const after = rows[changedRow];
     this.choiceClockTick =
@@ -1634,7 +1638,9 @@ export class ActivityMonitor {
   /** The mirror finished parsing a chunk: the screen may show it only now. */
   noteParsed(now: number = Date.now()): void {
     this.lastParsedAt = now;
-    this.parsedChunks += 1;
+    // A chunk queued before this monitor started can report here; never
+    // count past what was received, so that lead drains with the queue.
+    this.parsedChunks = Math.min(this.parsedChunks + 1, this.receivedChunks);
   }
 
   notifySubmission(): void {
