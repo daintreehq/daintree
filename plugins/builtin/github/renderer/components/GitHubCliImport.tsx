@@ -37,12 +37,10 @@ export function useGitHubCliAvailable(): boolean {
 }
 
 const FAILURE_MESSAGES: Record<ForgeCredentialImportFailureReason, string> = {
-  "cli-not-found":
-    "GitHub CLI not found. Install gh, or paste a token instead.",
+  "cli-not-found": "GitHub CLI not found. Install gh, or paste a token instead.",
   "cli-timeout":
     "GitHub CLI didn't respond. If it asked for keychain access, allow it and try again.",
-  "not-signed-in":
-    "GitHub CLI isn't signed in to github.com. Run gh auth login, then try again.",
+  "not-signed-in": "GitHub CLI isn't signed in to github.com. Run gh auth login, then try again.",
   "invalid-output": "GitHub CLI didn't return a usable token.",
   "cli-failed": "Couldn't read the GitHub CLI token.",
   "validation-failed":
@@ -51,8 +49,7 @@ const FAILURE_MESSAGES: Record<ForgeCredentialImportFailureReason, string> = {
     "GitHub CLI switched accounts since the preview. Import again to review the new account.",
   cancelled: "Import took too long. Try again.",
   "invalid-request": "Couldn't import token.",
-  "provider-unavailable":
-    "GitHub provider isn't available — check it's enabled in Plugins.",
+  "provider-unavailable": "GitHub provider isn't available — check it's enabled in Plugins.",
   unsupported: "GitHub provider can't import tokens.",
   "save-failed": "Couldn't save the imported token.",
 };
@@ -60,7 +57,7 @@ const FAILURE_MESSAGES: Record<ForgeCredentialImportFailureReason, string> = {
 /** `host` names the GitHub host the import read from, when it isn't github.com. */
 export function describeImportFailure(
   reason: ForgeCredentialImportFailureReason,
-  host?: string,
+  host?: string
 ): string {
   if (host && reason === "not-signed-in") {
     return `GitHub CLI isn't signed in to ${host}. Run gh auth login --hostname ${host}, then try again.`;
@@ -104,10 +101,7 @@ export function GitHubCliImportDetails({
           Scopes: <ScopeList scopes={scopes} />
         </p>
       ) : (
-        <p>
-          GitHub didn't report scopes for this token, so Daintree can't check
-          them.
-        </p>
+        <p>GitHub didn't report scopes for this token, so Daintree can't check them.</p>
       )}
       {extraScopes.length > 0 && (
         <p>
@@ -119,9 +113,8 @@ export function GitHubCliImportDetails({
         <p className="flex items-start gap-1 text-status-warning">
           <Icon name="alert-triangle" className="w-3 h-3 shrink-0 mt-0.5" />
           <span>
-            Missing <ScopeList scopes={missingScopes} /> — some GitHub features
-            won't work until the token has{" "}
-            {missingScopes.length === 1 ? "it" : "them"}.
+            Missing <ScopeList scopes={missingScopes} /> — some GitHub features won't work until the
+            token has {missingScopes.length === 1 ? "it" : "them"}.
           </span>
         </p>
       )}

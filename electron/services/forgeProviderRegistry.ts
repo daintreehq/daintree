@@ -30,9 +30,7 @@ export type { ForgeProviderMatcher } from "../../shared/utils/forgeHostnames.js"
 const REGISTRY_CHANGE_LISTENERS = new Set<() => void>();
 const MATCHER_CHANGE_LISTENERS = new Set<() => void>();
 
-export function onForgeProviderRegistryChanged(
-  listener: () => void,
-): () => void {
+export function onForgeProviderRegistryChanged(listener: () => void): () => void {
   REGISTRY_CHANGE_LISTENERS.add(listener);
   return () => {
     REGISTRY_CHANGE_LISTENERS.delete(listener);
@@ -44,9 +42,7 @@ export function onForgeProviderRegistryChanged(
  * Runtime impl binding is intentionally excluded: it changes health/RPC
  * availability, but cannot change the manifest-owned matcher table.
  */
-export function onForgeProviderMatchersChanged(
-  listener: () => void,
-): () => void {
+export function onForgeProviderMatchersChanged(listener: () => void): () => void {
   MATCHER_CHANGE_LISTENERS.add(listener);
   return () => {
     MATCHER_CHANGE_LISTENERS.delete(listener);
@@ -136,7 +132,7 @@ export function registerForgeProviders(
     builtin?: boolean;
     /** Each `matchesSettingRef` contribution's current hostname, by contribution id. */
     settingMatches?: ReadonlyMap<string, string | null>;
-  } = {},
+  } = {}
 ): void {
   if (typeof pluginId !== "string" || pluginId.length === 0) return;
   if (!Array.isArray(contributions) || contributions.length === 0) {
@@ -148,7 +144,7 @@ export function registerForgeProviders(
   const declared = contributions.map(freezeContribution);
   PLUGIN_FORGE_PROVIDERS.set(pluginId, {
     contributions: declared.map((c) =>
-      withSettingMatch(c, options.settingMatches?.get(c.id) ?? null),
+      withSettingMatch(c, options.settingMatches?.get(c.id) ?? null)
     ),
     declared,
     builtin: options.builtin !== false,
@@ -164,18 +160,14 @@ export function registerForgeProviders(
  */
 function withSettingMatch(
   declared: ForgeProviderContribution,
-  hostname: string | null,
+  hostname: string | null
 ): ForgeProviderContribution {
-  const host = declared.matchesSettingRef
-    ? normalizeConfiguredForgeHost(hostname)
-    : null;
+  const host = declared.matchesSettingRef ? normalizeConfiguredForgeHost(hostname) : null;
   if (host === null) return declared;
   const normalizedHost = normalizeHostname(host);
   if (
     normalizedHost !== null &&
-    declared.matches.some(
-      (pattern) => normalizeHostname(pattern) === normalizedHost,
-    )
+    declared.matches.some((pattern) => normalizeHostname(pattern) === normalizedHost)
   ) {
     return declared;
   }
@@ -195,7 +187,7 @@ function withSettingMatch(
 export function setForgeProviderSettingMatch(
   pluginId: string,
   contributionId: string,
-  hostname: string | null,
+  hostname: string | null
 ): boolean {
   const registered = PLUGIN_FORGE_PROVIDERS.get(pluginId);
   if (!registered) return false;
@@ -219,9 +211,7 @@ export function setForgeProviderSettingMatch(
   return true;
 }
 
-function freezeContribution(
-  c: ForgeProviderContribution,
-): ForgeProviderContribution {
+function freezeContribution(c: ForgeProviderContribution): ForgeProviderContribution {
   const frozen: ForgeProviderContribution = {
     ...c,
     matches: Object.freeze([...c.matches]) as unknown as string[],
@@ -235,9 +225,7 @@ function freezeContribution(
     frozen.viewRefs = Object.freeze([...c.viewRefs]) as unknown as string[];
   }
   if (c.roles) {
-    frozen.roles = Object.freeze([
-      ...c.roles,
-    ]) as unknown as ForgeProviderContribution["roles"];
+    frozen.roles = Object.freeze([...c.roles]) as unknown as ForgeProviderContribution["roles"];
   }
   return Object.freeze(frozen);
 }
@@ -265,7 +253,7 @@ export function clearForgeProviderRegistry(): void {
 export function registerForgeProviderImpl(
   pluginId: string,
   contributionId: string,
-  impl: AnyForgeProviderImpl,
+  impl: AnyForgeProviderImpl
 ): void {
   if (typeof pluginId !== "string" || pluginId.length === 0) return;
   if (typeof contributionId !== "string" || contributionId.length === 0) return;
@@ -287,7 +275,7 @@ export function registerForgeProviderImpl(
 export function unregisterForgeProviderImpl(
   pluginId: string,
   contributionId: string,
-  expected?: AnyForgeProviderImpl,
+  expected?: AnyForgeProviderImpl
 ): void {
   if (typeof pluginId !== "string" || pluginId.length === 0) return;
   if (typeof contributionId !== "string" || contributionId.length === 0) return;
@@ -327,14 +315,11 @@ export function unregisterForgeProviderImpls(pluginId: string): void {
  * surface to serve. Callers must treat `undefined` as "no impl currently
  * available" and avoid throwing.
  */
-export function getForgeProviderImpl(
-  namespacedId: string,
-): ForgeProviderImpl | undefined {
+export function getForgeProviderImpl(namespacedId: string): ForgeProviderImpl | undefined {
   const impl = lookupImpl(namespacedId);
   if (!impl) return undefined;
   const contribution = findContribution(namespacedId);
-  if (contribution && !forgeProviderServesRole(contribution, "code"))
-    return undefined;
+  if (contribution && !forgeProviderServesRole(contribution, "code")) return undefined;
   // Registration checked this impl against its manifest roles, and a provider
   // serving code serves both (`validateForgeImplRoles`).
   return impl as ForgeProviderImpl;
@@ -342,13 +327,12 @@ export function getForgeProviderImpl(
 
 /** The issues-role lookup: any bound impl whose manifest roles include issues. */
 export function getForgeIssueProviderImpl(
-  namespacedId: string,
+  namespacedId: string
 ): ForgeIssueProviderImpl | undefined {
   const impl = lookupImpl(namespacedId);
   if (!impl) return undefined;
   const contribution = findContribution(namespacedId);
-  if (contribution && !forgeProviderServesRole(contribution, "issues"))
-    return undefined;
+  if (contribution && !forgeProviderServesRole(contribution, "issues")) return undefined;
   return impl as ForgeIssueProviderImpl;
 }
 
@@ -357,9 +341,7 @@ export function getForgeIssueProviderImpl(
  * identity, health events. Credential save and token health must reach an
  * issues-only provider too.
  */
-export function getForgeProviderBaseImpl(
-  namespacedId: string,
-): ForgeProviderBaseImpl | undefined {
+export function getForgeProviderBaseImpl(namespacedId: string): ForgeProviderBaseImpl | undefined {
   return lookupImpl(namespacedId);
 }
 
@@ -378,9 +360,7 @@ export interface ForgeProviderImplRouter {
 
 let implRouter: ForgeProviderImplRouter | null = null;
 
-export function setForgeProviderImplRouter(
-  router: ForgeProviderImplRouter,
-): () => void {
+export function setForgeProviderImplRouter(router: ForgeProviderImplRouter): () => void {
   implRouter = router;
   return () => {
     if (implRouter === router) implRouter = null;
@@ -391,21 +371,15 @@ export function setForgeProviderImplRouter(
  * Whether a provider's operations for `repo` are made by another machine, so
  * a missing credential here says nothing about whether they can run.
  */
-export function forgeProviderRunsElsewhere(
-  namespacedId: string,
-  repo: RepoRef,
-): Promise<boolean> {
-  return implRouter
-    ? implRouter.runsElsewhere(namespacedId, repo)
-    : Promise.resolve(false);
+export function forgeProviderRunsElsewhere(namespacedId: string, repo: RepoRef): Promise<boolean> {
+  return implRouter ? implRouter.runsElsewhere(namespacedId, repo) : Promise.resolve(false);
 }
 
 /** The impl exactly as its plugin bound it, for the machine answering another's routed call. */
 export function getUnroutedForgeProviderImpl(
-  namespacedId: string,
+  namespacedId: string
 ): AnyForgeProviderImpl | undefined {
-  if (typeof namespacedId !== "string" || namespacedId.length === 0)
-    return undefined;
+  if (typeof namespacedId !== "string" || namespacedId.length === 0) return undefined;
   return PLUGIN_FORGE_PROVIDER_IMPLS.get(namespacedId);
 }
 
@@ -414,13 +388,10 @@ function lookupImpl(namespacedId: string): AnyForgeProviderImpl | undefined {
   return impl && implRouter ? implRouter.route(namespacedId, impl) : impl;
 }
 
-function findContribution(
-  namespacedId: string,
-): ForgeProviderContribution | undefined {
+function findContribution(namespacedId: string): ForgeProviderContribution | undefined {
   for (const [pluginId, { contributions }] of PLUGIN_FORGE_PROVIDERS) {
     for (const contribution of contributions) {
-      if (makeForgeProviderId(pluginId, contribution.id) === namespacedId)
-        return contribution;
+      if (makeForgeProviderId(pluginId, contribution.id) === namespacedId) return contribution;
     }
   }
   return undefined;
@@ -438,7 +409,7 @@ function findContribution(
  */
 export function getForgeProviderUnavailableError(
   providerId: string,
-  role?: ForgeProviderRole,
+  role?: ForgeProviderRole
 ): string | null {
   if (typeof providerId !== "string" || providerId.length === 0) return null;
   // First match in registration order, like the resolver's `findById`, so a
@@ -464,15 +435,11 @@ export function getForgeProviderUnavailableError(
 function toEntry(
   pluginId: string,
   contribution: ForgeProviderContribution,
-  builtin: boolean,
+  builtin: boolean
 ): RegisteredForgeProvider {
   return builtin
     ? { pluginId, contribution }
-    : {
-        pluginId,
-        contribution,
-        unavailableReason: INSTALLED_FORGE_PROVIDER_REASON,
-      };
+    : { pluginId, contribution, unavailableReason: INSTALLED_FORGE_PROVIDER_REASON };
 }
 
 const ISSUE_ROLE_METHODS = [
@@ -491,11 +458,7 @@ const ISSUE_ROLE_METHODS = [
   "removeIssueLabel",
 ] as const;
 
-const BASE_METHODS = [
-  "getCredentials",
-  "validateCredentials",
-  "validateToken",
-] as const;
+const BASE_METHODS = ["getCredentials", "validateCredentials", "validateToken"] as const;
 
 const CODE_ROLE_METHODS = [
   "parseRemote",
@@ -529,13 +492,12 @@ const CODE_ROLE_METHODS = [
  */
 export function validateForgeImplRoles(
   contribution: Pick<ForgeProviderContribution, "roles">,
-  impl: AnyForgeProviderImpl,
+  impl: AnyForgeProviderImpl
 ): string | null {
   const record = impl as unknown as Record<string, unknown>;
   const required: string[] = [...BASE_METHODS];
   const servesCode = forgeProviderServesRole(contribution, "code");
-  if (forgeProviderServesRole(contribution, "issues"))
-    required.push(...ISSUE_ROLE_METHODS);
+  if (forgeProviderServesRole(contribution, "issues")) required.push(...ISSUE_ROLE_METHODS);
   if (servesCode) required.push(...CODE_ROLE_METHODS);
   // An issues-only provider has no remote for the host to parse, so it must
   // build its own repository reference.
@@ -565,9 +527,7 @@ export function clearForgeProviderImplRegistry(): void {
  * Snapshot of every bound impl keyed by canonical provider id. Used by the
  * provider-health relay to diff subscriptions on registry changes.
  */
-export function getForgeProviderImplEntries(): Array<
-  [string, AnyForgeProviderImpl]
-> {
+export function getForgeProviderImplEntries(): Array<[string, AnyForgeProviderImpl]> {
   return [...PLUGIN_FORGE_PROVIDER_IMPLS.entries()];
 }
 
@@ -606,23 +566,15 @@ export function getRegisteredForgeProviders(): RegisteredForgeProvider[] {
   return result;
 }
 
-export function listMatchingProviders(
-  remoteUrl: string,
-): RegisteredForgeProvider[] {
+export function listMatchingProviders(remoteUrl: string): RegisteredForgeProvider[] {
   const hostname = extractHostname(remoteUrl);
   if (hostname === null) return [];
   return listProvidersByHostname(hostname);
 }
 
-export function getActiveProvider(
-  remoteUrl: string,
-): RegisteredForgeProvider | undefined;
-export function getActiveProvider(
-  repoRef: RepoRef,
-): RegisteredForgeProvider | undefined;
-export function getActiveProvider(
-  arg: string | RepoRef,
-): RegisteredForgeProvider | undefined {
+export function getActiveProvider(remoteUrl: string): RegisteredForgeProvider | undefined;
+export function getActiveProvider(repoRef: RepoRef): RegisteredForgeProvider | undefined;
+export function getActiveProvider(arg: string | RepoRef): RegisteredForgeProvider | undefined {
   if (typeof arg === "string") {
     return listMatchingProviders(arg)[0];
   }

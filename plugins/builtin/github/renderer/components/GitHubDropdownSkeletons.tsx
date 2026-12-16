@@ -1,11 +1,4 @@
-import {
-  Search,
-  ExternalLink,
-  Plus,
-  SlidersHorizontal,
-  RefreshCw,
-  X,
-} from "lucide-react";
+import { Search, ExternalLink, Plus, SlidersHorizontal, RefreshCw, X } from "lucide-react";
 import { ListChecks } from "@/components/icons";
 import { cn } from "@/lib/utils";
 import { useSkeletonGate } from "@/hooks/useDeferredLoading";
@@ -152,19 +145,17 @@ const SCOPE_PHRASE: Record<PRScopeFilter, string> = {
 export function effectiveResourceScope(
   type: "issue" | "pr",
   scope: PRScopeFilter,
-  numberQuery: NumberQuery | null,
+  numberQuery: NumberQuery | null
 ): PRScopeFilter {
   if (type !== "pr") return "all";
-  return numberQuery === null || numberQuery.kind === "open-ended"
-    ? scope
-    : "all";
+  return numberQuery === null || numberQuery.kind === "open-ended" ? scope : "all";
 }
 
 /** "merged pull requests by you" — the narrowed view, finishing "Showing …". */
 export function describeResourceFilter(
   type: "issue" | "pr",
   state: IssueStateFilter | PRStateFilter,
-  scope: PRScopeFilter,
+  scope: PRScopeFilter
 ): string {
   const noun = type === "issue" ? "issues" : "pull requests";
   return `${state} ${noun}${type === "pr" ? SCOPE_PHRASE[scope] : ""}`;
@@ -173,13 +164,13 @@ export function describeResourceFilter(
 /** The ghost `xs` `Button` that clears the filters, at rest. */
 const FILTER_CLEAR_STAND_IN = cn(
   "inline-flex items-center justify-center whitespace-nowrap h-6 px-2.5 py-0.5 text-2xs leading-none font-medium rounded-[var(--radius-md)] shrink-0",
-  CONTROL_STAND_IN,
+  CONTROL_STAND_IN
 );
 
 /** A header icon slot: the `IconButton` at its default 32px size. */
 const HEADER_ICON_SLOT = cn(
   "flex items-center justify-center w-8 h-8 rounded-[var(--radius-md)] shrink-0 text-text-secondary",
-  CONTROL_STAND_IN,
+  CONTROL_STAND_IN
 );
 
 /**
@@ -189,7 +180,7 @@ const HEADER_ICON_SLOT = cn(
  */
 const FOOTER_ACTION = cn(
   "inline-flex items-center justify-center whitespace-nowrap h-7 px-3 gap-1.5 text-xs font-medium rounded-[var(--radius-md)] text-text-secondary [&_svg]:size-3.5 [&_svg]:shrink-0",
-  CONTROL_STAND_IN,
+  CONTROL_STAND_IN
 );
 
 /**
@@ -236,27 +227,19 @@ export function GitHubResourceListSkeleton({
   // The loaded header draws the filter, sort and query the panel was last left
   // on, so this does too. Drawing the defaults moved the filter's thumb and
   // changed the field's text whenever the panel reopened somewhere else.
-  const filterState = useGitHubFilterStore((s) =>
-    type === "issue" ? s.issueFilter : s.prFilter,
-  );
+  const filterState = useGitHubFilterStore((s) => (type === "issue" ? s.issueFilter : s.prFilter));
   const sortOrder = useGitHubFilterStore((s) =>
-    type === "issue" ? s.issueSortOrder : s.prSortOrder,
+    type === "issue" ? s.issueSortOrder : s.prSortOrder
   );
   const prScope = useGitHubFilterStore((s) => s.prScope);
   const searchQuery = useGitHubFilterStore((s) =>
-    type === "issue" ? s.issueSearchQuery : s.prSearchQuery,
+    type === "issue" ? s.issueSearchQuery : s.prSearchQuery
   );
 
   const viewCustomized =
-    filterState !== "open" ||
-    (type === "pr" && prScope !== "all") ||
-    sortOrder !== "created";
+    filterState !== "open" || (type === "pr" && prScope !== "all") || sortOrder !== "created";
   // The same rule the loaded header applies, so the line does not change on handoff.
-  const shownScope = effectiveResourceScope(
-    type,
-    prScope,
-    parseNumberQuery(searchQuery),
-  );
+  const shownScope = effectiveResourceScope(type, prScope, parseNumberQuery(searchQuery));
   const filtersActive = filterState !== "open" || shownScope !== "all";
 
   return (
@@ -305,19 +288,13 @@ export function GitHubResourceListSkeleton({
           {/* Lifted under a non-default view, as the loaded trigger is. */}
           <div
             data-header-slot="view-options"
-            className={cn(
-              HEADER_ICON_SLOT,
-              viewCustomized && "bg-overlay-soft text-text-primary",
-            )}
+            className={cn(HEADER_ICON_SLOT, viewCustomized && "bg-overlay-soft text-text-primary")}
           >
             <SlidersHorizontal className="w-3.5 h-3.5" />
           </div>
           {/* Dimmed: the loaded trigger is disabled until rows arrive, so it
               would otherwise dim and come back the moment the list mounted. */}
-          <div
-            data-header-slot="select"
-            className={cn(HEADER_ICON_SLOT, "opacity-50")}
-          >
+          <div data-header-slot="select" className={cn(HEADER_ICON_SLOT, "opacity-50")}>
             <ListChecks className="w-3.5 h-3.5" />
           </div>
         </div>
@@ -325,11 +302,7 @@ export function GitHubResourceListSkeleton({
         {/* The filter line the loaded header shows while the view is
             narrowed, at the same height, so the rows do not move on load. */}
         {filtersActive && (
-          <div
-            data-filter-summary=""
-            className={RESOURCE_FILTER_SUMMARY}
-            aria-hidden="true"
-          >
+          <div data-filter-summary="" className={RESOURCE_FILTER_SUMMARY} aria-hidden="true">
             <span className="min-w-0 flex-1 truncate select-none">
               Showing{" "}
               <span className="text-text-primary">
@@ -342,17 +315,8 @@ export function GitHubResourceListSkeleton({
       </div>
 
       {/* List skeleton rows */}
-      <div
-        className={cn(
-          "relative overflow-hidden flex-1 min-h-0",
-          RESOURCE_LIST_GUTTER,
-        )}
-      >
-        <GitHubResourceRowsSkeleton
-          count={renderCount}
-          immediate={showImmediate}
-          type={type}
-        />
+      <div className={cn("relative overflow-hidden flex-1 min-h-0", RESOURCE_LIST_GUTTER)}>
+        <GitHubResourceRowsSkeleton count={renderCount} immediate={showImmediate} type={type} />
         {/* Same fade the loaded list uses, so a skeleton row cut by the panel
             edge dissolves instead of being guillotined. */}
         <div
@@ -377,15 +341,9 @@ export function GitHubResourceListSkeleton({
   );
 }
 
-export function GitHubResourceRowsSkeleton({
-  count,
-  immediate,
-  type,
-}: ResourceRowsSkeletonProps) {
+export function GitHubResourceRowsSkeleton({ count, immediate, type }: ResourceRowsSkeletonProps) {
   const renderCount = normalizeCount(count);
-  const pulseClass = immediate
-    ? "animate-pulse-immediate"
-    : "animate-pulse-delayed";
+  const pulseClass = immediate ? "animate-pulse-immediate" : "animate-pulse-delayed";
 
   return (
     <div aria-hidden="true">
@@ -401,7 +359,7 @@ export function GitHubResourceRowsSkeleton({
             className={cn(
               "w-4 h-4 bg-tint/[0.1]",
               RESOURCE_ROW_STATE_MARK,
-              RESOURCE_STATE_BONE[type],
+              RESOURCE_STATE_BONE[type]
             )}
           />
           <div className="flex-1 min-w-0">
@@ -419,15 +377,8 @@ export function GitHubResourceRowsSkeleton({
                   const slot = RESOURCE_RAIL_SLOT[id];
                   if (!slot.bone) return null;
                   return (
-                    <span
-                      key={id}
-                      data-rail-slot={id}
-                      className={cn(RAIL_SLOT, slot.box)}
-                    >
-                      <span
-                        data-skeleton-bone=""
-                        className={cn("bg-tint/[0.1]", slot.bone)}
-                      />
+                    <span key={id} data-rail-slot={id} className={cn(RAIL_SLOT, slot.box)}>
+                      <span data-skeleton-bone="" className={cn("bg-tint/[0.1]", slot.bone)} />
                     </span>
                   );
                 })}
@@ -464,24 +415,19 @@ const OPTION_BONE_WIDTHS = ["w-3/5", "w-4/5", "w-2/3"];
  */
 export function ForgeOptionRowsSkeleton({ count, immediate }: SkeletonProps) {
   const renderCount = normalizeCount(count);
-  const pulseClass = immediate
-    ? "animate-pulse-immediate"
-    : "animate-pulse-delayed";
+  const pulseClass = immediate ? "animate-pulse-immediate" : "animate-pulse-delayed";
 
   return (
     <div aria-hidden="true">
       {Array.from({ length: renderCount }).map((_, i) => (
         <div key={i} className={cn(FORGE_OPTION_ROW, pulseClass)}>
-          <div
-            data-skeleton-bone=""
-            className="w-3 h-3 rounded-full bg-tint/[0.1] shrink-0"
-          />
+          <div data-skeleton-bone="" className="w-3 h-3 rounded-full bg-tint/[0.1] shrink-0" />
           <div data-option-line className={FORGE_OPTION_LINE}>
             <div
               data-skeleton-bone=""
               className={cn(
                 "h-4 bg-tint/[0.1] rounded-[var(--radius-xs)]",
-                OPTION_BONE_WIDTHS[i % OPTION_BONE_WIDTHS.length],
+                OPTION_BONE_WIDTHS[i % OPTION_BONE_WIDTHS.length]
               )}
             />
           </div>
@@ -494,9 +440,7 @@ export function ForgeOptionRowsSkeleton({ count, immediate }: SkeletonProps) {
 export function CommitListSkeleton({ count, immediate }: SkeletonProps) {
   const renderCount = normalizeCount(count);
   const showImmediate = useSkeletonGate(Boolean(immediate));
-  const pulseClass = showImmediate
-    ? "animate-pulse-immediate"
-    : "animate-pulse-delayed";
+  const pulseClass = showImmediate ? "animate-pulse-immediate" : "animate-pulse-delayed";
 
   // The whole panel, not just rows: the list's code loads behind this on a
   // first open, and a bare stack of rows made the panel change height and move
@@ -509,14 +453,8 @@ export function CommitListSkeleton({ count, immediate }: SkeletonProps) {
       aria-label="Loading commits"
     >
       <span className="sr-only">Loading commits</span>
-      <div
-        className="p-3 border-b border-[var(--border-divider)] shrink-0"
-        aria-hidden="true"
-      >
-        <div
-          className="search-field h-8 text-sm cursor-default"
-          data-size="compact"
-        >
+      <div className="p-3 border-b border-[var(--border-divider)] shrink-0" aria-hidden="true">
+        <div className="search-field h-8 text-sm cursor-default" data-size="compact">
           <Search className="search-field-icon" aria-hidden="true" />
           <span className="flex-1 min-w-0 truncate text-text-secondary select-none">
             Search commits…

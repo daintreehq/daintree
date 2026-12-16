@@ -1,8 +1,5 @@
 import type { HostForgeObservation } from "@shared/types/remoteHosts";
-import {
-  BUILTIN_GITHUB_PROVIDER_ID,
-  normalizeProviderId,
-} from "@shared/utils/forgeProviderIds";
+import { BUILTIN_GITHUB_PROVIDER_ID, normalizeProviderId } from "@shared/utils/forgeProviderIds";
 
 /**
  * A host's forge connections as the host itself reports them. Each host signs
@@ -16,10 +13,7 @@ import {
  */
 
 /** One provider, as a full sentence naming the host. */
-export function describeHostForge(
-  forge: HostForgeObservation,
-  hostName: string,
-): string {
+export function describeHostForge(forge: HostForgeObservation, hostName: string): string {
   if (normalizeProviderId(forge.providerId) === BUILTIN_GITHUB_PROVIDER_ID) {
     if (!forge.hasCredential) return "Uses the GitHub account on this computer";
     const own = forge.account
@@ -27,8 +21,7 @@ export function describeHostForge(
       : `${hostName}'s own saved credential`;
     return `Uses the GitHub account on this computer, and ${own} when no computer is connected`;
   }
-  if (!forge.hasCredential)
-    return `${forge.name} isn't connected on ${hostName}`;
+  if (!forge.hasCredential) return `${forge.name} isn't connected on ${hostName}`;
   if (forge.account) return `Signed in as ${forge.account} on ${hostName}`;
   return `A credential is saved on ${hostName}, and it hasn't reported an account`;
 }

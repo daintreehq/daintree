@@ -24,24 +24,13 @@ import {
   type EnterpriseStatus,
   type EnterpriseTokenResult,
 } from "../../shared/enterprise.js";
-import {
-  GitHubCliImportDetails,
-  describeImportFailure,
-} from "./GitHubCliImport";
-import {
-  GhCliSignInConfirm,
-  GhCliSignInRow,
-  useGhCliSignIn,
-} from "./GitHubCliSignIn";
+import { GitHubCliImportDetails, describeImportFailure } from "./GitHubCliImport";
+import { GhCliSignInConfirm, GhCliSignInRow, useGhCliSignIn } from "./GitHubCliSignIn";
 import { useRemoteHostName } from "@/hooks/useSettingsOwner";
 
 function invoke<T>(channel: string, args?: unknown): Promise<T> {
   try {
-    return window.electron.plugin.invoke(
-      GITHUB_PLUGIN_ID,
-      channel,
-      args,
-    ) as Promise<T>;
+    return window.electron.plugin.invoke(GITHUB_PLUGIN_ID, channel, args) as Promise<T>;
   } catch (error) {
     return Promise.reject(error);
   }
@@ -84,13 +73,9 @@ export function GitHubEnterpriseSection({
     token: "",
   });
   const [tokenFeedback, setTokenFeedback] = useState<TokenFeedback>(null);
-  const [busy, setBusy] = useState<
-    "test" | "save" | "clear" | "preview" | "commit" | null
-  >(null);
+  const [busy, setBusy] = useState<"test" | "save" | "clear" | "preview" | "commit" | null>(null);
   const [confirmingClear, setConfirmingClear] = useState(false);
-  const [importPreview, setImportPreview] = useState<ImportPreview | null>(
-    null,
-  );
+  const [importPreview, setImportPreview] = useState<ImportPreview | null>(null);
   const [importError, setImportError] = useState<string | null>(null);
   const machine = useRemoteHostName() ?? "this machine";
 
@@ -109,9 +94,7 @@ export function GitHubEnterpriseSection({
 
   useEffect(() => {
     let cancelled = false;
-    void invoke<EnterpriseStatus>(ENTERPRISE_CHANNELS.status, {
-      withAccount: true,
-    })
+    void invoke<EnterpriseStatus>(ENTERPRISE_CHANNELS.status, { withAccount: true })
       .then((next) => {
         if (cancelled) return;
         setStatus(next);
@@ -126,8 +109,7 @@ export function GitHubEnterpriseSection({
   }, []);
 
   useEffect(() => {
-    if (tokenFeedback?.kind !== "saved" && tokenFeedback?.kind !== "tested")
-      return;
+    if (tokenFeedback?.kind !== "saved" && tokenFeedback?.kind !== "tested") return;
     const timer = setTimeout(() => setTokenFeedback(null), 5000);
     return () => clearTimeout(timer);
   }, [tokenFeedback]);
@@ -143,21 +125,16 @@ export function GitHubEnterpriseSection({
 
   const afterTokenChange = () => {
     onTokenChanged();
-    void actionService.dispatch("worktree.refresh", undefined, {
-      source: "user",
-    });
+    void actionService.dispatch("worktree.refresh", undefined, { source: "user" });
   };
 
   const handleSaveHost = async () => {
     setIsSavingHost(true);
     setHostError(null);
     try {
-      const result = await invoke<EnterpriseSetHostResult>(
-        ENTERPRISE_CHANNELS.setHost,
-        {
-          host: hostDraft,
-        },
-      );
+      const result = await invoke<EnterpriseSetHostResult>(ENTERPRISE_CHANNELS.setHost, {
+        host: hostDraft,
+      });
       if (!result.ok) {
         setHostError(result.error);
         return;
@@ -187,13 +164,10 @@ export function GitHubEnterpriseSection({
       // another window has pointed the account at a different server since.
       const result = await invoke<EnterpriseTokenResult>(
         save ? ENTERPRISE_CHANNELS.saveToken : ENTERPRISE_CHANNELS.testToken,
-        { token: token.trim(), host },
+        { token: token.trim(), host }
       );
       if (!result.valid) {
-        setTokenFeedback({
-          kind: "error",
-          message: result.error || "Invalid token",
-        });
+        setTokenFeedback({ kind: "error", message: result.error || "Invalid token" });
         // A refusal can mean the host moved under this form; show where it points now.
         void refreshStatus();
         return;
@@ -206,10 +180,7 @@ export function GitHubEnterpriseSection({
         await refreshStatus();
         afterTokenChange();
       } else {
-        setTokenFeedback({
-          kind: "tested",
-          message: "Token works — not saved yet",
-        });
+        setTokenFeedback({ kind: "tested", message: "Token works — not saved yet" });
       }
     } catch (error) {
       logError("Failed to check GitHub Enterprise Server token", error);
@@ -226,10 +197,7 @@ export function GitHubEnterpriseSection({
     setConfirmingClear(false);
     setBusy("clear");
     try {
-      const result = await invoke<{ cleared: boolean }>(
-        ENTERPRISE_CHANNELS.clearToken,
-        { host },
-      );
+      const result = await invoke<{ cleared: boolean }>(ENTERPRISE_CHANNELS.clearToken, { host });
       if (!result.cleared) {
         setTokenFeedback({
           kind: "error",
@@ -258,14 +226,11 @@ export function GitHubEnterpriseSection({
     setBusy("preview");
     try {
       const preview = await invoke<EnterpriseImportPreviewResult>(
-        ENTERPRISE_CHANNELS.previewImport,
+        ENTERPRISE_CHANNELS.previewImport
       );
       if (!preview.ok) {
         setImportError(
-          describeImportFailure(
-            preview.reason as ForgeCredentialImportFailureReason,
-            host,
-          ),
+          describeImportFailure(preview.reason as ForgeCredentialImportFailureReason, host)
         );
         return;
       }
@@ -282,22 +247,16 @@ export function GitHubEnterpriseSection({
     if (!importPreview || busy === "commit") return;
     setBusy("commit");
     try {
-      const result = await invoke<EnterpriseImportCommitResult>(
-        ENTERPRISE_CHANNELS.commitImport,
-        {
-          account: importPreview.account,
-          host: importPreview.host,
-        },
-      );
+      const result = await invoke<EnterpriseImportCommitResult>(ENTERPRISE_CHANNELS.commitImport, {
+        account: importPreview.account,
+        host: importPreview.host,
+      });
       setImportPreview(null);
       if (!result.ok) {
         setImportError(
           result.reason === "host-changed"
             ? "The Enterprise Server host changed since the preview. Import again."
-            : describeImportFailure(
-                result.reason as ForgeCredentialImportFailureReason,
-                host ?? "",
-              ),
+            : describeImportFailure(result.reason as ForgeCredentialImportFailureReason, host ?? "")
         );
         return;
       }
@@ -315,8 +274,7 @@ export function GitHubEnterpriseSection({
     }
   };
 
-  const tokenError =
-    tokenFeedback?.kind === "error" ? tokenFeedback.message : undefined;
+  const tokenError = tokenFeedback?.kind === "error" ? tokenFeedback.message : undefined;
   const tokenStatus =
     tokenFeedback && tokenFeedback.kind !== "error" ? (
       <span className="flex items-center gap-1">
@@ -400,9 +358,7 @@ export function GitHubEnterpriseSection({
               label="Status"
               control={
                 <span className="flex items-center gap-1 text-xs text-text-secondary select-text">
-                  {status?.hasToken && (
-                    <Icon name="check" className="w-3 h-3" />
-                  )}
+                  {status?.hasToken && <Icon name="check" className="w-3 h-3" />}
                   {statusText}
                 </span>
               }
@@ -429,9 +385,7 @@ export function GitHubEnterpriseSection({
                     void runTokenCheck(true);
                   }}
                   placeholder={
-                    status?.hasToken
-                      ? "Enter new token to replace"
-                      : "ghp_... or github_pat_..."
+                    status?.hasToken ? "Enter new token to replace" : "ghp_... or github_pat_..."
                   }
                   aria-label={`Personal access token for ${host}`}
                   aria-labelledby={labelId}
@@ -444,11 +398,7 @@ export function GitHubEnterpriseSection({
                 />
               )}
             />
-            <GhCliSignInRow
-              signIn={ghSignIn}
-              machine={machine}
-              disabled={working}
-            />
+            <GhCliSignInRow signIn={ghSignIn} machine={machine} disabled={working} />
             <SettingsActions
               status={
                 tokenStatus || ghSignIn.status ? (
@@ -517,10 +467,8 @@ export function GitHubEnterpriseSection({
                     onClick={() =>
                       void actionService.dispatch(
                         "system.openExternal",
-                        {
-                          url: newClassicTokenUrl(host, GITHUB_REQUIRED_SCOPES),
-                        },
-                        { source: "user" },
+                        { url: newClassicTokenUrl(host, GITHUB_REQUIRED_SCOPES) },
+                        { source: "user" }
                       )
                     }
                     variant="outline"

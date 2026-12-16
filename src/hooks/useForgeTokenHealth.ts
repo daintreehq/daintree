@@ -18,10 +18,7 @@ import type { ForgeTokenHealthState } from "@shared/types/forge";
  * computer's in every window: a host's GitHub requests are made here (#18513).
  */
 function tokenIsHosts(providerId: string): boolean {
-  return (
-    isRemoteWindow() &&
-    normalizeProviderId(providerId) !== BUILTIN_GITHUB_PROVIDER_ID
-  );
+  return isRemoteWindow() && normalizeProviderId(providerId) !== BUILTIN_GITHUB_PROVIDER_ID;
 }
 
 /**
@@ -38,13 +35,8 @@ export const forgeTokenSupersedeKey = (providerId: string): string =>
  * One inbox row per verdict: main pushes it to every view at once, and each
  * files its own. A state with no check time can't name one.
  */
-function healthRowId(
-  key: string,
-  state: ForgeTokenHealthState | undefined,
-): string | undefined {
-  return state && state.checkedAt > 0
-    ? `${key}:${state.status}:${state.checkedAt}`
-    : undefined;
+function healthRowId(key: string, state: ForgeTokenHealthState | undefined): string | undefined {
+  return state && state.checkedAt > 0 ? `${key}:${state.status}:${state.checkedAt}` : undefined;
 }
 
 /** " on <host>" for a host's token, worded as the forge pill's callout words it. */
@@ -56,13 +48,10 @@ function onRemoteHost(providerId: string): string {
 // Registration metadata (display name, owning plugin) per canonical provider
 // id, resolved once and shared across windows of this renderer. Failed lookups
 // are not cached so a later push can retry.
-const metaPromises = new Map<
-  string,
-  Promise<{ name: string | null; pluginId: string | null }>
->();
+const metaPromises = new Map<string, Promise<{ name: string | null; pluginId: string | null }>>();
 
 function resolveProviderMeta(
-  providerId: string,
+  providerId: string
 ): Promise<{ name: string | null; pluginId: string | null }> {
   const cached = metaPromises.get(providerId);
   if (cached) return cached;
@@ -70,8 +59,7 @@ function resolveProviderMeta(
     .getProviders()
     .then((entries) => {
       const entry = entries.find(
-        (e) =>
-          makeForgeProviderId(e.pluginId, e.contribution.id) === providerId,
+        (e) => makeForgeProviderId(e.pluginId, e.contribution.id) === providerId
       );
       if (!entry) {
         metaPromises.delete(providerId);
@@ -129,7 +117,7 @@ export function useForgeTokenHealth(): void {
       id: string,
       isUnhealthy: boolean,
       state: ForgeTokenHealthState | undefined,
-      source: "push" | "replay",
+      source: "push" | "replay"
     ) => {
       if (cancelled) return;
       // If a live push already updated state, ignore a stale initial-replay
@@ -144,10 +132,7 @@ export function useForgeTokenHealth(): void {
       void resolveProviderMeta(id).then((meta) => {
         useForgeProviderHealthStore
           .getState()
-          .setProviderMeta(id, {
-            providerName: meta.name,
-            pluginId: meta.pluginId,
-          });
+          .setProviderMeta(id, { providerName: meta.name, pluginId: meta.pluginId });
       });
 
       if (isUnhealthy && !wasUnhealthy) {
@@ -167,11 +152,7 @@ export function useForgeTokenHealth(): void {
           if (unmountedRef.current) return;
           // Recovered while the name resolved: filed now, it would retire a
           // recovery row another view has already written.
-          if (
-            !useForgeProviderHealthStore.getState().providers[id]
-              ?.tokenUnhealthy
-          )
-            return;
+          if (!useForgeProviderHealthStore.getState().providers[id]?.tokenUnhealthy) return;
           inboxedRef.current.add(id);
           const display = name ?? id;
           const supersedeKey = forgeTokenSupersedeKey(id);
@@ -216,7 +197,7 @@ export function useForgeTokenHealth(): void {
     };
 
     const cleanup = forgeClient.onTokenHealthChanged((payload) =>
-      apply(payload.providerId, payload.isUnhealthy, payload.state, "push"),
+      apply(payload.providerId, payload.isUnhealthy, payload.state, "push")
     );
 
     // Replay current state on mount so secondary windows / late mounts see the

@@ -19,23 +19,14 @@ interface CommitListProps {
  * Mounted only while the dropdown is open: the commits pill does not keep its
  * content mounted, so `open` is always true here.
  */
-export function CommitList({
-  projectPath,
-  branch,
-  onClose,
-  initialCount,
-}: CommitListProps) {
+export function CommitList({ projectPath, branch, onClose, initialCount }: CommitListProps) {
   const handleViewOnGitHub = () => {
     // dispatch() resolves `{ ok: false }` rather than throwing, so an unchecked
     // result is a button that closes the panel and silently does nothing — the
     // same recovery the issue and pull request footers give.
     const open = () => {
       void actionService
-        .dispatch(
-          "forge.openCommits",
-          { projectPath, branch },
-          { source: "user" },
-        )
+        .dispatch("forge.openCommits", { projectPath, branch }, { source: "user" })
         .then((result) => {
           if (!result.ok) {
             notify({

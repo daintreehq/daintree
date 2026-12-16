@@ -32,11 +32,7 @@ import {
   RESOURCE_RAIL_SLOT,
   RESOURCE_ROW_STATE_MARK,
 } from "./GitHubDropdownSkeletons";
-import {
-  deriveRowModel,
-  describeWorktree,
-  type ForgeRowPrimaryAction,
-} from "./forgeRowModel";
+import { deriveRowModel, describeWorktree, type ForgeRowPrimaryAction } from "./forgeRowModel";
 
 interface GitHubListItemProps {
   item: Issue | PR;
@@ -83,12 +79,7 @@ function StateGlyph({
   isDraft?: boolean;
 }) {
   if (type === "issue") {
-    return (
-      <Icon
-        name={state === "open" ? "circle-dot" : "circle-check"}
-        className="h-4 w-4"
-      />
-    );
+    return <Icon name={state === "open" ? "circle-dot" : "circle-check"} className="h-4 w-4" />;
   }
   // The PR half of this map now lives in `@/lib/prStateGlyph`, because the two
   // PR badges in `src/` were each carrying their own colour-only version of it.
@@ -103,15 +94,10 @@ const getStateColor = getPrStateColor;
  * distinction from an open one is that glyph — was indistinguishable to a
  * screen reader from the PR beside it.
  */
-function getStateLabel(
-  state: string,
-  type: "issue" | "pr",
-  isDraft?: boolean,
-): string {
+function getStateLabel(state: string, type: "issue" | "pr", isDraft?: boolean): string {
   if (type === "issue") return state === "open" ? "Open issue" : "Closed issue";
   if (state === "merged") return "Merged pull request";
-  if (state === "open")
-    return isDraft ? "Draft pull request" : "Open pull request";
+  if (state === "open") return isDraft ? "Draft pull request" : "Open pull request";
   return "Closed pull request";
 }
 
@@ -179,20 +165,14 @@ export function GitHubListItem({
     (rowModel.primaryAction.kind === "create" && !onCreateWorktree)
       ? { kind: "open" }
       : rowModel.primaryAction;
-  const worktreeDescription = worktree
-    ? describeWorktree(worktree, isActiveWorktree)
-    : null;
+  const worktreeDescription = worktree ? describeWorktree(worktree, isActiveWorktree) : null;
 
   const handleOpenExternal = () => {
     if (onOpenExternalUrl) {
       onOpenExternalUrl(item.url);
       return;
     }
-    void actionService.dispatch(
-      "system.openExternal",
-      { url: item.url },
-      { source: "user" },
-    );
+    void actionService.dispatch("system.openExternal", { url: item.url }, { source: "user" });
   };
 
   const handleCopyNumber = async () => {
@@ -209,7 +189,7 @@ export function GitHubListItem({
       setCopiedNumber(number);
       copyTimeoutRef.current = window.setTimeout(
         () => setCopiedNumber(null),
-        UI_ACTION_SUCCESS_DWELL_MS,
+        UI_ACTION_SUCCESS_DWELL_MS
       );
     } catch {
       // The clipboard can refuse. Say so rather than flashing a success tick
@@ -266,23 +246,15 @@ export function GitHubListItem({
       onOpenExternalUrl(linked.url);
       return;
     }
-    void actionService.dispatch(
-      "system.openExternal",
-      { url: linked.url },
-      { source: "user" },
-    );
+    void actionService.dispatch("system.openExternal", { url: linked.url }, { source: "user" });
   };
 
-  const issueLabels: ForgeLabel[] =
-    !isItemPR && "labels" in item ? (item.labels ?? []) : [];
+  const issueLabels: ForgeLabel[] = !isItemPR && "labels" in item ? (item.labels ?? []) : [];
   const [firstLabel, ...restLabels] = issueLabels;
   const assignees = !isItemPR ? item.assignees : [];
-  const { faces: assigneeFaces, hidden: hiddenAssignees } =
-    assigneeStack(assignees);
+  const { faces: assigneeFaces, hidden: hiddenAssignees } = assigneeStack(assignees);
   const assigneeLabel =
-    assigneeFaces.length > 0
-      ? `Assigned to ${assignees.map((a) => a.login).join(", ")}`
-      : null;
+    assigneeFaces.length > 0 ? `Assigned to ${assignees.map((a) => a.login).join(", ")}` : null;
 
   const linkedPR = !isItemPR && "linkedPR" in item ? item.linkedPR : undefined;
 
@@ -294,8 +266,7 @@ export function GitHubListItem({
   // One literal rather than pushes: the entries close over a ref-holding copy
   // handler, and handing those closures to a function during render is, to the
   // compiler, a ref read during render.
-  const worktreeId =
-    primaryAction.kind === "switch" ? primaryAction.worktreeId : null;
+  const worktreeId = primaryAction.kind === "switch" ? primaryAction.worktreeId : null;
   const menuItems: DropdownMenuEntry[] = [
     ...(worktreeId !== null && onSwitchToWorktree && !isActiveWorktree
       ? [
@@ -323,11 +294,7 @@ export function GitHubListItem({
       shortcut: primaryAction.kind === "open" ? "Enter" : "Cmd+Enter",
       onSelect: () => handleOpenExternal(),
     },
-    {
-      label: "Copy number",
-      icon: "copy",
-      onSelect: () => void handleCopyNumber(),
-    },
+    { label: "Copy number", icon: "copy", onSelect: () => void handleCopyNumber() },
     ...(linkedPR
       ? [
           {
@@ -356,7 +323,7 @@ export function GitHubListItem({
   const linkedPRCIVisual = linkedPR
     ? getPRStatusVisual(
         linkedPR.ciStatus,
-        linkedPR.state === "open" ? linkedPR.mergeState : undefined,
+        linkedPR.state === "open" ? linkedPR.mergeState : undefined
       )
     : null;
 
@@ -369,11 +336,7 @@ export function GitHubListItem({
    * a decision is not.
    */
   const reviewDecision = isItemPR ? item.reviewDecision : undefined;
-  const reviewVisual: {
-    glyph: ReactNode;
-    label: string;
-    colorClass: string;
-  } | null =
+  const reviewVisual: { glyph: ReactNode; label: string; colorClass: string } | null =
     reviewDecision === "CHANGES_REQUESTED"
       ? {
           glyph: <CircleAlert className="w-3 h-3" aria-hidden="true" />,
@@ -416,7 +379,7 @@ export function GitHubListItem({
         // the filled checkbox and nothing else: a second fill would sit a step
         // away from the cursor's and the two would be read as one another. No
         // accent anywhere (the search field owns the one focus anchor here).
-        isActive && "bg-overlay-highlight",
+        isActive && "bg-overlay-highlight"
       )}
       onPointerMove={!isActive ? onPointerActivate : undefined}
       // The row draws to exactly the height Virtuoso lays it out on, so the
@@ -436,10 +399,7 @@ export function GitHubListItem({
         runPrimaryAction();
       }}
     >
-      <div
-        role="gridcell"
-        className="flex items-start gap-2.5 px-3 py-2.5 h-full"
-      >
+      <div role="gridcell" className="flex items-start gap-2.5 px-3 py-2.5 h-full">
         {/* The one thing nothing else in the row carries: what activating it
             will do. State and worktree are named by their own elements, so
             repeating them here made the row announce each of them twice. */}
@@ -447,28 +407,19 @@ export function GitHubListItem({
         {onToggleSelect ? (
           <span
             data-state-mark
-            className={cn(
-              "group/icon relative w-4 h-4",
-              RESOURCE_ROW_STATE_MARK,
-            )}
+            className={cn("group/icon relative w-4 h-4", RESOURCE_ROW_STATE_MARK)}
           >
             {/* State icon: visible by default, hidden on hover or when selection active */}
             <span
               className={cn(
                 "absolute inset-0",
                 stateColor,
-                isSelectionActive || isSelected
-                  ? "hidden"
-                  : "group-hover/icon:hidden",
+                isSelectionActive || isSelected ? "hidden" : "group-hover/icon:hidden"
               )}
               role="img"
               aria-label={stateLabel}
             >
-              <StateGlyph
-                state={item.state}
-                type={type}
-                isDraft={isItemPR && item.isDraft}
-              />
+              <StateGlyph state={item.state} type={type} isDraft={isItemPR && item.isDraft} />
             </span>
             {/* Checkbox: hidden by default, visible on hover or when selection active.
                 Pointer convenience only — the same command is a named item in the
@@ -490,9 +441,7 @@ export function GitHubListItem({
               }}
               className={cn(
                 "absolute inset-0 cursor-pointer",
-                isSelectionActive || isSelected
-                  ? "flex"
-                  : "hidden group-hover/icon:flex",
+                isSelectionActive || isSelected ? "flex" : "hidden group-hover/icon:flex"
               )}
             />
           </span>
@@ -503,11 +452,7 @@ export function GitHubListItem({
             role="img"
             aria-label={stateLabel}
           >
-            <StateGlyph
-              state={item.state}
-              type={type}
-              isDraft={isItemPR && item.isDraft}
-            />
+            <StateGlyph state={item.state} type={type} isDraft={isItemPR && item.isDraft} />
           </span>
         )}
 
@@ -517,11 +462,7 @@ export function GitHubListItem({
             {/* At 450px most titles truncate. The elaborate tooltips used to
                 be on the trivia while the one line you actually need to read
                 had none. */}
-            <TruncatedTooltip
-              content={item.title}
-              side="bottom"
-              focusable={false}
-            >
+            <TruncatedTooltip content={item.title} side="bottom" focusable={false}>
               {/* The title is the resource's own name, so it goes where the
                   resource lives. The row around it is about running the work
                   locally; the text itself is the link out to the forge. */}
@@ -547,7 +488,7 @@ export function GitHubListItem({
                 className={cn(
                   "flex-1 min-w-0 text-sm font-medium text-text-primary truncate text-left",
                   "cursor-pointer rounded-[var(--radius-sm)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent-primary focus-visible:outline-offset-2",
-                  !isSelectionActive && "hover:underline",
+                  !isSelectionActive && "hover:underline"
                 )}
               >
                 {item.title}
@@ -574,14 +515,8 @@ export function GitHubListItem({
                 item.state === "open" &&
                 (item.ciStatus || item.mergeState) &&
                 (() => {
-                  const ciVisual = getPRStatusVisual(
-                    item.ciStatus,
-                    item.mergeState,
-                  );
-                  const ciTooltip = getPRStatusTooltip(
-                    item.ciStatus,
-                    item.mergeState,
-                  );
+                  const ciVisual = getPRStatusVisual(item.ciStatus, item.mergeState);
+                  const ciTooltip = getPRStatusTooltip(item.ciStatus, item.mergeState);
                   if (!ciVisual || !ciTooltip) return null;
                   return (
                     <Tooltip content={ciTooltip} side="bottom">
@@ -600,7 +535,7 @@ export function GitHubListItem({
                           <span
                             className={cn(
                               "status-mark block w-2 h-2 rounded-full",
-                              ciVisual.colorClass,
+                              ciVisual.colorClass
                             )}
                           />
                         )}
@@ -616,7 +551,7 @@ export function GitHubListItem({
                     className={cn(
                       RAIL_SLOT,
                       RESOURCE_RAIL_SLOT.assignee.box,
-                      ASSIGNEE_STACK_OVERLAP,
+                      ASSIGNEE_STACK_OVERLAP
                     )}
                     role="img"
                     aria-label={assigneeLabel}
@@ -629,9 +564,7 @@ export function GitHubListItem({
                         size="xs"
                         decorative
                         className={
-                          index < assigneeFaces.length - 1
-                            ? ASSIGNEE_STACK_CUTOUT
-                            : undefined
+                          index < assigneeFaces.length - 1 ? ASSIGNEE_STACK_CUTOUT : undefined
                         }
                       />
                     ))}
@@ -681,7 +614,7 @@ export function GitHubListItem({
                       "rounded-lg text-text-secondary",
                       "hover:bg-overlay-hover hover:text-text-primary",
                       "transition-[background-color,color] duration-150 ease-out",
-                      "focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent-primary focus-visible:outline-offset-2",
+                      "focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent-primary focus-visible:outline-offset-2"
                     )}
                     aria-label={`Actions for #${item.number}`}
                   >
@@ -716,7 +649,7 @@ export function GitHubListItem({
                   "shrink-0 inline-flex items-center tabular-nums rounded-lg cursor-pointer",
                   "hover:text-text-primary transition-colors duration-150 ease-out",
                   "focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent-primary focus-visible:-outline-offset-2",
-                  copied && "text-text-primary",
+                  copied && "text-text-primary"
                 )}
                 aria-label={`Copy number ${item.number}`}
               >
@@ -761,7 +694,7 @@ export function GitHubListItem({
                           // Forced-colors strips the hue, so the distinction moves
                           // to `Highlight`, the one system colour that survives it.
                           "text-status-info forced-colors:text-[color:Highlight]"
-                        : "text-text-secondary",
+                        : "text-text-secondary"
                     )}
                     role="img"
                     aria-label={worktreeDescription}
@@ -775,10 +708,7 @@ export function GitHubListItem({
 
               {reviewVisual && (
                 <span
-                  className={cn(
-                    "shrink-0 inline-flex items-center gap-1",
-                    reviewVisual.colorClass,
-                  )}
+                  className={cn("shrink-0 inline-flex items-center gap-1", reviewVisual.colorClass)}
                   role="img"
                   aria-label={`Review: ${reviewVisual.label}`}
                 >
@@ -801,13 +731,8 @@ export function GitHubListItem({
                 <span className="shrink-0" aria-hidden="true">
                   &middot;
                 </span>
-                <Tooltip
-                  content={item.author?.login ?? "unknown"}
-                  side="bottom"
-                >
-                  <span className="truncate">
-                    {item.author?.login ?? "unknown"}
-                  </span>
+                <Tooltip content={item.author?.login ?? "unknown"} side="bottom">
+                  <span className="truncate">{item.author?.login ?? "unknown"}</span>
                 </Tooltip>
               </span>
 
@@ -827,20 +752,14 @@ export function GitHubListItem({
 
               {(item.commentCount ?? 0) >= 1 && (
                 <Tooltip
-                  content={
-                    item.commentCount === 1
-                      ? "1 comment"
-                      : `${item.commentCount} comments`
-                  }
+                  content={item.commentCount === 1 ? "1 comment" : `${item.commentCount} comments`}
                   side="bottom"
                 >
                   <span
                     className="inline-flex items-center gap-1.5 shrink-0 tabular-nums"
                     role="img"
                     aria-label={
-                      item.commentCount === 1
-                        ? "1 comment"
-                        : `${item.commentCount} comments`
+                      item.commentCount === 1 ? "1 comment" : `${item.commentCount} comments`
                     }
                   >
                     <span aria-hidden="true">&middot;</span>
@@ -884,11 +803,8 @@ export function GitHubListItem({
                   <Tooltip
                     content={
                       <>
-                        Pull request #{linkedPR.number} &middot;{" "}
-                        {linkedPR.state}
-                        {linkedPRCIVisual
-                          ? ` · ${linkedPRCIVisual.ariaLabel}`
-                          : ""}
+                        Pull request #{linkedPR.number} &middot; {linkedPR.state}
+                        {linkedPRCIVisual ? ` · ${linkedPRCIVisual.ariaLabel}` : ""}
                       </>
                     }
                     side="bottom"
@@ -904,16 +820,14 @@ export function GitHubListItem({
                       className={cn(
                         "shrink-0 inline-flex items-center gap-0.5 tabular-nums rounded-lg cursor-pointer",
                         "hover:text-text-primary transition-colors duration-150 ease-out",
-                        "focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent-primary focus-visible:-outline-offset-2",
+                        "focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent-primary focus-visible:-outline-offset-2"
                       )}
                       aria-label={
                         // The linked PR's own state and checks arrive with the
                         // issue and used to be thrown away: a merged linkage and
                         // one with failing checks rendered identically.
                         `Open linked pull request #${linkedPR.number} (${linkedPR.state}${
-                          linkedPRCIVisual
-                            ? `, ${linkedPRCIVisual.ariaLabel}`
-                            : ""
+                          linkedPRCIVisual ? `, ${linkedPRCIVisual.ariaLabel}` : ""
                         })`
                       }
                     >
@@ -926,16 +840,13 @@ export function GitHubListItem({
                         (linkedPRCIVisual.kind === "icon" ? (
                           <Icon
                             name={linkedPRCIVisual.icon}
-                            className={cn(
-                              "w-3 h-3 ms-0.5",
-                              linkedPRCIVisual.colorClass,
-                            )}
+                            className={cn("w-3 h-3 ms-0.5", linkedPRCIVisual.colorClass)}
                           />
                         ) : (
                           <span
                             className={cn(
                               "status-mark block w-1.5 h-1.5 rounded-full ms-0.5",
-                              linkedPRCIVisual.colorClass,
+                              linkedPRCIVisual.colorClass
                             )}
                             aria-hidden="true"
                           />
@@ -946,10 +857,7 @@ export function GitHubListItem({
               )}
 
               {firstLabel && (
-                <Tooltip
-                  content={issueLabels.map((l) => l.name).join(", ")}
-                  side="bottom"
-                >
+                <Tooltip content={issueLabels.map((l) => l.name).join(", ")} side="bottom">
                   {/* One complete label plus a count. A label clipped to
                       "enhanceme…" reads as broken data, and the labels past
                       the second used to vanish with nothing to say so. */}
@@ -972,10 +880,7 @@ export function GitHubListItem({
                       {firstLabel.name}
                     </span>
                     {restLabels.length > 0 && (
-                      <span
-                        className="shrink-0 tabular-nums"
-                        aria-hidden="true"
-                      >
+                      <span className="shrink-0 tabular-nums" aria-hidden="true">
                         +{restLabels.length}
                       </span>
                     )}

@@ -6,10 +6,7 @@ import {
   getFleetSnapshotService,
   getProjectStatsService,
 } from "../../ipc/handlers/projectCrud/index.js";
-import {
-  createDriveLeaseGate,
-  getDriveLeaseService,
-} from "../../services/DriveLeaseService.js";
+import { createDriveLeaseGate, getDriveLeaseService } from "../../services/DriveLeaseService.js";
 import { createLeaseTargetResolvers } from "../../services/driveLeaseTargetResolvers.js";
 import { getIpcDispatcher } from "../../ipc/dispatcher.js";
 import { getEndpointRegistry } from "../../ipc/endpointRegistry.js";
@@ -20,26 +17,14 @@ import {
 } from "../../services/mcp-server/driveTarget.js";
 import { relayWriteStandingNow } from "../../services/mcp-server/relayWriteRule.js";
 import type { AttachedClientInfo } from "../../../shared/types/ipc/hostMode.js";
-import {
-  attachHostFiles,
-  installHostFileService,
-} from "../files/hostInstall.js";
-import {
-  attachHostUploads,
-  installHostUploadService,
-} from "../files/uploadHostInstall.js";
+import { attachHostFiles, installHostFileService } from "../files/hostInstall.js";
+import { attachHostUploads, installHostUploadService } from "../files/uploadHostInstall.js";
 import { getLocalHandshakeInfo } from "../handshakeInfo.js";
-import {
-  admitHybridHostLegs,
-  installNotificationPolicyHost,
-} from "../hybrid/index.js";
+import { admitHybridHostLegs, installNotificationPolicyHost } from "../hybrid/index.js";
 import { Lane } from "../link/frames.js";
 import { ControlKind, type LinkClientInfo } from "../link/messages.js";
 import type { LinkSession } from "../link/session.js";
-import {
-  attachHostPluginAssets,
-  installPluginHost,
-} from "../plugins/install.js";
+import { attachHostPluginAssets, installPluginHost } from "../plugins/install.js";
 import { installGitHubHostRelay } from "../forge/githubHostRelay.js";
 import { installPluginParityHost } from "../plugins/parity/install.js";
 import { installSettingsCopyHost } from "../settingsCopy/install.js";
@@ -54,10 +39,7 @@ import {
   detachTerminalBridge,
   disposeAllTerminalBridges,
 } from "../terminal/hostAttach.js";
-import {
-  attachWorktreePortBridge,
-  detachWorktreePortBridge,
-} from "../worktreePort/attach.js";
+import { attachWorktreePortBridge, detachWorktreePortBridge } from "../worktreePort/attach.js";
 import { HostServer } from "./HostServer.js";
 import { getHostPreviousEnd } from "../../services/hostPreviousEnd.js";
 import { hostLaunchCommand, hostLocation } from "./hostLocation.js";
@@ -76,14 +58,8 @@ import { installDeviceAnswerHost } from "../deviceAnswer/hostInstall.js";
 import { installDecisionsHost } from "../decisions/hostInstall.js";
 import { installVoicePaneHost } from "../voice/hostInstall.js";
 import { installAssistantSenderHost } from "../assistant/hostSenders.js";
-import {
-  installHostMcpRelay,
-  relayCallerOf,
-} from "../assistant/hostMcpRelay.js";
-import {
-  HostWorkerOffers,
-  workerOfferDriverOf,
-} from "../assistant/hostWorkerOffers.js";
+import { installHostMcpRelay, relayCallerOf } from "../assistant/hostMcpRelay.js";
+import { HostWorkerOffers, workerOfferDriverOf } from "../assistant/hostWorkerOffers.js";
 import { createHostPluginTools } from "../assistant/hostPluginTools.js";
 import { installHostPluginControlHost } from "../pluginControl/hostInstall.js";
 import {
@@ -136,7 +112,7 @@ export { hostLocation } from "./hostLocation.js";
 function attachHostStreams(
   session: LinkSession,
   endpoint: RemoteViewEndpoint,
-  onInput: () => void,
+  onInput: () => void
 ): void {
   attachTerminalBridge(session, endpoint, { onInput });
   attachWorktreePortBridge(session, endpoint);
@@ -182,11 +158,7 @@ async function runTeardowns(teardowns: Teardown[]): Promise<void> {
  * failure anywhere in setup undoes whatever was already registered.
  */
 export async function startHostListener(
-  options: {
-    signal?: AbortSignal;
-    now?: () => number;
-    location?: HostSocketLocation;
-  } = {},
+  options: { signal?: AbortSignal; now?: () => number; location?: HostSocketLocation } = {}
 ): Promise<HostListener> {
   const teardowns: Teardown[] = [];
   try {
@@ -198,12 +170,8 @@ export async function startHostListener(
 }
 
 async function buildHostListener(
-  options: {
-    signal?: AbortSignal;
-    now?: () => number;
-    location?: HostSocketLocation;
-  },
-  teardowns: Teardown[],
+  options: { signal?: AbortSignal; now?: () => number; location?: HostSocketLocation },
+  teardowns: Teardown[]
 ): Promise<HostListener> {
   const now = options.now ?? Date.now;
   let stopped = false;
@@ -241,19 +209,15 @@ async function buildHostListener(
 
   teardowns.push(
     admitHybridHostLegs({
-      onTransportChange: (listener) =>
-        host.sessionHost.onTransportChange(listener),
-    }),
+      onTransportChange: (listener) => host.sessionHost.onTransportChange(listener),
+    })
   );
 
   // Each attached Shell's own alert choices, for what this host sends its views (#14701).
   teardowns.push(installNotificationPolicyHost(server));
   // Summaries to every attached Shell, and the overview's and fleet's session methods.
   teardowns.push(
-    await installHostMetricsHost(
-      server,
-      () => getHelpAssistantSettings().acceptRemoteControl,
-    ),
+    await installHostMetricsHost(server, () => getHelpAssistantSettings().acceptRemoteControl)
   );
   // Canopy for Shells reading this host from a view bound elsewhere.
   teardowns.push(installCanopyHost(server));
@@ -274,11 +238,10 @@ async function buildHostListener(
       return standing.kind === "vacant" || standing.kind === "own-view";
     },
     createTools: async (policy) => {
-      const [{ createGlobalAssistantPluginTools }, { mcpServerService }] =
-        await Promise.all([
-          import("../../services/pluginAgentMcp/globalAssistantTools.js"),
-          import("../../services/McpServerService.js"),
-        ]);
+      const [{ createGlobalAssistantPluginTools }, { mcpServerService }] = await Promise.all([
+        import("../../services/pluginAgentMcp/globalAssistantTools.js"),
+        import("../../services/McpServerService.js"),
+      ]);
       return createGlobalAssistantPluginTools({
         activatePlugin: (pluginInstanceId) =>
           mcpServerService.activateAgentMcpPlugin(pluginInstanceId),
@@ -292,39 +255,28 @@ async function buildHostListener(
   // grants hold, queued work included.
   teardowns.push(
     onHelpAssistantSettingsChanged(() => {
-      if (!getHelpAssistantSettings().acceptRemoteControl)
-        pluginTools.consentWithdrawn();
-    }),
+      if (!getHelpAssistantSettings().acceptRemoteControl) pluginTools.consentWithdrawn();
+    })
   );
-  teardowns.push(
-    onMcpDriveTargetChange(() => pluginTools.driveTargetChanged()),
-  );
+  teardowns.push(onMcpDriveTargetChange(() => pluginTools.driveTargetChanged()));
   // A driving view closing on a live link reserves the lease with no holder change to say so.
-  teardowns.push(
-    getEndpointRegistry().onChange(() => pluginTools.driveTargetChanged()),
-  );
+  teardowns.push(getEndpointRegistry().onChange(() => pluginTools.driveTargetChanged()));
   // This host's own tools, run for a Shell's assistant through this host's MCP gates (#13493).
   const relay = installHostMcpRelay(server, {
     senders: () => getRemoteService("assistantSenderSessions"),
     acceptsRemoteControl: () => getHelpAssistantSettings().acceptRemoteControl,
-    hasProject: async (projectId) =>
-      projectStore.getProjectById(projectId) !== null,
+    hasProject: async (projectId) => projectStore.getProjectById(projectId) !== null,
     throwawayRuns: () => getRemoteService("hostThrowawayRuns") ?? null,
     endHeldSends: (senderId, helpSessionId) => {
       void import("../../services/McpServerService.js")
-        .then(({ mcpServerService }) =>
-          mcpServerService.endRelayHeldSends(senderId, helpSessionId),
-        )
+        .then(({ mcpServerService }) => mcpServerService.endRelayHeldSends(senderId, helpSessionId))
         .catch((error: unknown) => {
-          logger.warn("Couldn't drop an ended session's held messages", {
-            error,
-          });
+          logger.warn("Couldn't drop an ended session's held messages", { error });
         });
     },
     endPluginGrants: (senderId, helpSessionId) =>
       pluginTools.endHelpSession(senderId, helpSessionId),
-    expirePluginGrants: (linkSessionId) =>
-      pluginTools.expireLink(linkSessionId),
+    expirePluginGrants: (linkSessionId) => pluginTools.expireLink(linkSessionId),
     // Loaded on the first read: a host no Shell's assistant lists reads none.
     readAgents: async (options) => {
       const { getLocalAgentDirectory } =
@@ -333,10 +285,7 @@ async function buildHostListener(
     },
     // A Shell's watch leaves a wait to the lane here that its route takes it to (#18343).
     heldForLane: (terminalId, incarnation) =>
-      getRemoteService("workerWaitRoute")?.holdForLane(
-        terminalId,
-        incarnation,
-      ) === true,
+      getRemoteService("workerWaitRoute")?.holdForLane(terminalId, incarnation) === true,
     openSession: async (spec) => {
       const [{ mcpServerService }, { helpSessionService }] = await Promise.all([
         import("../../services/McpServerService.js"),
@@ -355,11 +304,7 @@ async function buildHostListener(
     retirePrincipal: (senderId, helpSessionId, keepConversation) => {
       void import("../../services/McpServerService.js")
         .then(({ mcpServerService }) =>
-          mcpServerService.retireRelayPrincipal(
-            senderId,
-            helpSessionId,
-            keepConversation,
-          ),
+          mcpServerService.retireRelayPrincipal(senderId, helpSessionId, keepConversation)
         )
         .catch((error: unknown) => {
           logger.warn("Couldn't retire a relay principal", { error });
@@ -368,15 +313,14 @@ async function buildHostListener(
     forgetConversation: (senderId, conversationId) => {
       void import("../../services/McpServerService.js")
         .then(({ mcpServerService }) =>
-          mcpServerService.forgetRelayConversation(senderId, conversationId),
+          mcpServerService.forgetRelayConversation(senderId, conversationId)
         )
         .catch((error: unknown) => {
           logger.warn("Couldn't forget a relay conversation", { error });
         });
     },
     watchingNoticeCalls: async (senderId, helpSessionId) => {
-      const { mcpServerService } =
-        await import("../../services/McpServerService.js");
+      const { mcpServerService } = await import("../../services/McpServerService.js");
       return mcpServerService.relayNoticeCallsWatching(senderId, helpSessionId);
     },
     // What another machine's conversation launched here before a restart
@@ -431,11 +375,7 @@ async function buildHostListener(
   teardowns.push(registerRemoteService("agentForwardingHost", agentForwarding));
   // A Shell's assistant bringing a project here asks under the same setting (#14140).
   teardowns.push(
-    installProjectsHost(
-      server,
-      undefined,
-      () => getHelpAssistantSettings().acceptRemoteControl,
-    ),
+    installProjectsHost(server, undefined, () => getHelpAssistantSettings().acceptRemoteControl)
   );
   // Plugin inventory for attached Shells, and installs one sends on request.
   teardowns.push(installPluginParityHost(server));
@@ -462,28 +402,22 @@ async function buildHostListener(
     installGitHubHostRelay({
       remoteDriverFor: async (projectPath) => {
         const { projectStore } = await import("../../services/ProjectStore.js");
-        const project = await projectStore
-          .getProjectByPath(projectPath)
-          .catch(() => null);
+        const project = await projectStore.getProjectByPath(projectPath).catch(() => null);
         if (!project) return null;
         const target = lease.getDriveTarget(project.id);
         return target.kind === "live" && target.endpoint.kind === "remote-view"
           ? target.endpoint
           : null;
       },
-    }),
+    })
   );
   // Only the holder changes a project: the channels that do are refused to
   // everyone else, from a link or from this machine's own views, on whichever
   // project the call targets.
   const resolvers = createLeaseTargetResolvers();
-  teardowns.push(
-    getIpcDispatcher().setLeaseGate(createDriveLeaseGate(lease, resolvers)),
-  );
+  teardowns.push(getIpcDispatcher().setLeaseGate(createDriveLeaseGate(lease, resolvers)));
   // A remote view reads only its own project's terminals, images and history.
-  teardowns.push(
-    getIpcDispatcher().setScopeGate(createRemoteScopeGate(resolvers)),
-  );
+  teardowns.push(getIpcDispatcher().setScopeGate(createRemoteScopeGate(resolvers)));
   teardowns.push(
     setMcpDriveTargetResolver((projectId, change) => {
       const target = lease.getDriveTarget(projectId);
@@ -491,16 +425,12 @@ async function buildHostListener(
         lease.noteSessionChange(projectId, change.linkSessionId);
       }
       if (target.kind === "live") {
-        return {
-          state: "live",
-          endpoint: target.endpoint,
-          holderName: target.holder.clientName,
-        };
+        return { state: "live", endpoint: target.endpoint, holderName: target.holder.clientName };
       }
       return target.kind === "vacant"
         ? { state: "vacant" }
         : { state: "unavailable", reason: "reserved" };
-    }),
+    })
   );
   // The lease's release grace starts when a holder's link drops, not when its
   // session finally expires, and a resume inside it keeps the lease.
@@ -511,7 +441,7 @@ async function buildHostListener(
       // back, which the lease tells only the project's views, not its holder
       // listeners.
       notifyMcpDriveTargetChange();
-    }),
+    })
   );
 
   const endpointsBySession = new Map<string, Map<string, RemoteViewEndpoint>>();
@@ -537,13 +467,11 @@ async function buildHostListener(
 
       const link = handle.link();
       if (link) {
-        attachHostStreams(link, endpoint, () =>
-          host.sessionHost.noteActivity(handle.sessionId),
-        );
+        attachHostStreams(link, endpoint, () => host.sessionHost.noteActivity(handle.sessionId));
       }
       replaySnapshots(endpoint);
       notify();
-    }),
+    })
   );
 
   // A view's resync refetches what it can ask for, but not the memory episode
@@ -563,7 +491,7 @@ async function buildHostListener(
       } finally {
         replayingMemory = false;
       }
-    }),
+    })
   );
 
   // A resumed session is a new LinkSession under the same id; its endpoints
@@ -571,19 +499,17 @@ async function buildHostListener(
   teardowns.push(
     server.onSession((ctx) => {
       clientsBySession.set(ctx.sessionId, ctx.client);
-      if (!connectedAtBySession.has(ctx.sessionId))
-        connectedAtBySession.set(ctx.sessionId, now());
+      if (!connectedAtBySession.has(ctx.sessionId)) connectedAtBySession.set(ctx.sessionId, now());
       notify();
       if (!ctx.resumed) return;
-      for (const endpoint of endpointsBySession.get(ctx.sessionId)?.values() ??
-        []) {
+      for (const endpoint of endpointsBySession.get(ctx.sessionId)?.values() ?? []) {
         if (!endpoint.isClosed()) {
           attachHostStreams(ctx.session, endpoint, () =>
-            host.sessionHost.noteActivity(ctx.sessionId),
+            host.sessionHost.noteActivity(ctx.sessionId)
           );
         }
       }
-    }),
+    })
   );
 
   // A Shell whose link dropped is no longer attached, though it may resume:
@@ -602,7 +528,7 @@ async function buildHostListener(
         detachWorktreePortBridge(endpointId);
       }
       notify();
-    }),
+    })
   );
 
   // A Shell showing the project hears of every holder change, beside the
@@ -611,25 +537,20 @@ async function buildHostListener(
     lease.onChange((state) => {
       for (const [sessionId, endpoints] of endpointsBySession) {
         const showsProject = [...endpoints.values()].some(
-          (endpoint) =>
-            !endpoint.isClosed() && endpoint.projectId === state.projectId,
+          (endpoint) => !endpoint.isClosed() && endpoint.projectId === state.projectId
         );
         if (!showsProject) continue;
         try {
           linksBySession
             .get(sessionId)?.()
-            ?.post({
-              lane: Lane.CONTROL,
-              kind: ControlKind.LEASE_CHANGED,
-              body: state,
-            });
+            ?.post({ lane: Lane.CONTROL, kind: ControlKind.LEASE_CHANGED, body: state });
         } catch {
           // A closing link; its Shell resyncs on the way back.
         }
       }
       notifyMcpDriveTargetChange();
       notify();
-    }),
+    })
   );
 
   // What a Shell's view of this host shows of its links, drivers and attached Shells.
@@ -643,27 +564,25 @@ async function buildHostListener(
         commit,
         history: server.linkHistory(),
         leases: lease.snapshotLeases(),
-        projectName: (projectId) =>
-          projectStore.getProjectById(projectId)?.name ?? null,
+        projectName: (projectId) => projectStore.getProjectById(projectId)?.name ?? null,
         sessions: server.sessions.map((ctx) => ({
           sessionId: ctx.sessionId,
           client: ctx.client,
           connectedAt: connectedAtBySession.get(ctx.sessionId) ?? now(),
         })),
       });
-    }),
+    })
   );
 
   // What a Shell's Processes view of this host lists, read only when it asks.
   teardowns.push(
     installProcessInventoryHost(server, async () => {
-      const [{ readLocalProcessInventory }, { getPtyClient }] =
-        await Promise.all([
-          import("../../services/localProcessInventory.js"),
-          import("../../window/serviceRefs.js"),
-        ]);
+      const [{ readLocalProcessInventory }, { getPtyClient }] = await Promise.all([
+        import("../../services/localProcessInventory.js"),
+        import("../../window/serviceRefs.js"),
+      ]);
       return readLocalProcessInventory(getPtyClient);
-    }),
+    })
   );
 
   const listener: HostListener = {
@@ -696,8 +615,7 @@ async function buildHostListener(
           const projectId = endpoint.projectId;
           if (endpoint.isClosed() || !projectId) continue;
           if (lease.getHolder(projectId)?.clientId !== info.clientId) continue;
-          if (!info.drivingProjectIds.includes(projectId))
-            info.drivingProjectIds.push(projectId);
+          if (!info.drivingProjectIds.includes(projectId)) info.drivingProjectIds.push(projectId);
         }
       }
       return [...byClient.values()];
@@ -724,10 +642,7 @@ async function buildHostListener(
 
   if (options.signal) {
     if (options.signal.aborted) void listener.stop();
-    else
-      options.signal.addEventListener("abort", () => void listener.stop(), {
-        once: true,
-      });
+    else options.signal.addEventListener("abort", () => void listener.stop(), { once: true });
   }
 
   // A server closed before it listened would otherwise start afresh.

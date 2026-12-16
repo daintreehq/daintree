@@ -20,9 +20,7 @@ export type GitHubRelayAccess = "read" | "write";
  * the host as it always did: URL builders, remote parsing, and the credential
  * and health surface, which each machine keeps for its own credential.
  */
-export const GITHUB_RELAY_OPERATIONS: Readonly<
-  Record<string, GitHubRelayAccess>
-> = {
+export const GITHUB_RELAY_OPERATIONS: Readonly<Record<string, GitHubRelayAccess>> = {
   listIssues: "read",
   listPRs: "read",
   getIssue: "read",
@@ -77,7 +75,7 @@ export const GITHUB_RELAY_OPERATIONS: Readonly<
 export const GITHUB_RELAY_CAPABILITIES: ReadonlySet<string> = new Set(
   Object.keys(GITHUB_RELAY_OPERATIONS)
     .filter((path) => path.includes("."))
-    .map((path) => path.slice(0, path.indexOf("."))),
+    .map((path) => path.slice(0, path.indexOf(".")))
 );
 
 /**
@@ -93,9 +91,7 @@ const MAX_ARGS = 4;
 
 export const GitHubRelayRequestSchema = z
   .object({
-    path: z
-      .string()
-      .refine((path) => Object.hasOwn(GITHUB_RELAY_OPERATIONS, path)),
+    path: z.string().refine((path) => Object.hasOwn(GITHUB_RELAY_OPERATIONS, path)),
     args: z.array(z.unknown()).max(MAX_ARGS),
   })
   .strict();
@@ -108,7 +104,8 @@ export type GitHubRelayRequest = z.infer<typeof GitHubRelayRequestSchema>;
  * thrown instead, as the error the local call would have thrown.
  */
 export type GitHubRelayAnswer =
-  { ok: true; value: unknown } | { ok: false; reason: "no-credential" };
+  | { ok: true; value: unknown }
+  | { ok: false; reason: "no-credential" };
 
 const NAME = /^[A-Za-z0-9_.-]{1,100}$/;
 // A hostname with an optional port: the API host the provider resolves the token for.
@@ -125,7 +122,6 @@ export function relayRepoRef(value: unknown): RepoRef | null {
   if (typeof host !== "string" || !HOST.test(host)) return null;
   if (typeof owner !== "string" || !NAME.test(owner)) return null;
   if (typeof repo !== "string" || !NAME.test(repo)) return null;
-  if (owner === "." || owner === ".." || repo === "." || repo === "..")
-    return null;
+  if (owner === "." || owner === ".." || repo === "." || repo === "..") return null;
   return { host, owner, repo, rawData: null };
 }

@@ -27,9 +27,7 @@ const forwardObservers = new Set<(call: ForwardedInvoke) => void>();
  * Shell-side records of what its views had a host create (a dev preview's
  * origin, for one). A refused or failed call is never reported.
  */
-export function observeForwardedInvokes(
-  observer: (call: ForwardedInvoke) => void,
-): () => void {
+export function observeForwardedInvokes(observer: (call: ForwardedInvoke) => void): () => void {
   forwardObservers.add(observer);
   return () => forwardObservers.delete(observer);
 }
@@ -48,9 +46,7 @@ const forwardInterceptors = new Set<ForwardInterceptor>();
  * Shell-side answers a host may only get while one of this machine's views is
  * asking it for something (a GitHub write made with this machine's credential).
  */
-export function interceptForwardedInvokes(
-  interceptor: ForwardInterceptor,
-): () => void {
+export function interceptForwardedInvokes(interceptor: ForwardInterceptor): () => void {
   forwardInterceptors.add(interceptor);
   return () => forwardInterceptors.delete(interceptor);
 }
@@ -89,7 +85,7 @@ export class RemoteRouterImpl implements RemoteRouter {
   constructor(
     private readonly manager: RemoteHostManager,
     private readonly bindings: WindowHostBinding,
-    private readonly senders: SenderLookup,
+    private readonly senders: SenderLookup
   ) {}
 
   hostForSender(webContentsId: number): HostId | null {
@@ -101,11 +97,7 @@ export class RemoteRouterImpl implements RemoteRouter {
     const windowId = this.senders.windowIdFor(webContentsId);
     if (windowId === null) return last?.hostId ?? null;
     const hostId = this.bindings.get(windowId);
-    return this.retain(
-      webContentsId,
-      isLocalHostId(hostId) ? null : hostId,
-      null,
-    );
+    return this.retain(webContentsId, isLocalHostId(hostId) ? null : hostId, null);
   }
 
   /**
@@ -115,21 +107,18 @@ export class RemoteRouterImpl implements RemoteRouter {
    * a host would otherwise follow the window there.
    */
   learn(webContentsIds: Iterable<number>): void {
-    for (const webContentsId of webContentsIds)
-      this.hostForSender(webContentsId);
+    for (const webContentsId of webContentsIds) this.hostForSender(webContentsId);
   }
 
   forwardInvoke(
     hostId: HostId,
     webContentsId: number,
     channel: string,
-    args: unknown[],
+    args: unknown[]
   ): Promise<IpcEnvelope> {
     const connection = this.manager.get(hostId);
     if (!connection) {
-      return Promise.resolve(
-        hostDisconnectedEnvelope(`host ${hostId} is not connected`),
-      );
+      return Promise.resolve(hostDisconnectedEnvelope(`host ${hostId} is not connected`));
     }
     const hostProjectId = this.hostProjectId(webContentsId);
     const releases: Array<() => void> = [];
@@ -163,15 +152,8 @@ export class RemoteRouterImpl implements RemoteRouter {
     });
   }
 
-  forwardSend(
-    hostId: HostId,
-    webContentsId: number,
-    channel: string,
-    args: unknown[],
-  ): void {
-    this.manager
-      .get(hostId)
-      ?.send(webContentsId, this.hostProjectId(webContentsId), channel, args);
+  forwardSend(hostId: HostId, webContentsId: number, channel: string, args: unknown[]): void {
+    this.manager.get(hostId)?.send(webContentsId, this.hostProjectId(webContentsId), channel, args);
   }
 
   /** The project id as the host knows it: the bare id inside the view's key. */
@@ -184,11 +166,7 @@ export class RemoteRouterImpl implements RemoteRouter {
   }
 
   /** Kept for the life of the sender's WebContents, and dropped with it. */
-  private retain(
-    webContentsId: number,
-    hostId: HostId | null,
-    projectKey: string | null,
-  ) {
+  private retain(webContentsId: number, hostId: HostId | null, projectKey: string | null) {
     const known = this.retained.get(webContentsId);
     if (known) {
       known.hostId = hostId;
@@ -196,9 +174,7 @@ export class RemoteRouterImpl implements RemoteRouter {
       return hostId;
     }
     this.retained.set(webContentsId, { hostId, projectKey });
-    this.senders.onGone?.(webContentsId, () =>
-      this.retained.delete(webContentsId),
-    );
+    this.senders.onGone?.(webContentsId, () => this.retained.delete(webContentsId));
     return hostId;
   }
 }

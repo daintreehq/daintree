@@ -1,8 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import type {
-  AnyForgeProviderImpl,
-  RepoRef,
-} from "../../../../shared/types/forge.js";
+import type { AnyForgeProviderImpl, RepoRef } from "../../../../shared/types/forge.js";
 import { BUILTIN_GITHUB_PROVIDER_ID } from "../../../../shared/utils/forgeProviderIds.js";
 import type { ClientEndpoint } from "../../../ipc/endpoint.js";
 import { createGitHubHostRouter } from "../githubHostRelay.js";
@@ -32,9 +29,7 @@ function fakeImpl() {
   };
 }
 
-function driver(
-  answer: (method: string, payload: unknown) => Promise<unknown>,
-) {
+function driver(answer: (method: string, payload: unknown) => Promise<unknown>) {
   const request = vi.fn(answer);
   return {
     endpoint: { kind: "remote-view", request } as unknown as ClientEndpoint,
@@ -42,15 +37,12 @@ function driver(
   };
 }
 
-function route(
-  impl: ReturnType<typeof fakeImpl>,
-  remote: ClientEndpoint | null,
-) {
+function route(impl: ReturnType<typeof fakeImpl>, remote: ClientEndpoint | null) {
   const remoteDriverFor = vi.fn(async () => remote);
   const router = createGitHubHostRouter({ remoteDriverFor });
   const routed = router.route(
     BUILTIN_GITHUB_PROVIDER_ID,
-    impl as unknown as AnyForgeProviderImpl,
+    impl as unknown as AnyForgeProviderImpl
   ) as unknown as ReturnType<typeof fakeImpl>;
   return { router, routed, remoteDriverFor };
 }
@@ -89,7 +81,7 @@ describe("GitHub host router", () => {
           { fresh: true },
         ],
       },
-      expect.objectContaining({ timeoutMs: expect.any(Number) }),
+      expect.objectContaining({ timeoutMs: expect.any(Number) })
     );
   });
 
@@ -101,13 +93,13 @@ describe("GitHub host router", () => {
     }));
     const { routed } = route(impl, endpoint);
     await expect(routed.batchLookups.getCIStatuses(REPO, [7])).resolves.toBe(
-      "batchLookups.getCIStatuses",
+      "batchLookups.getCIStatuses"
     );
     await expect(routed.mergePR(REPO, 7)).resolves.toBe("mergePR");
     // The avatar lookup names its repository second.
-    await expect(
-      routed.avatars.resolveAuthorAvatar("a@example.com", REPO),
-    ).resolves.toBe("avatars.resolveAuthorAvatar");
+    await expect(routed.avatars.resolveAuthorAvatar("a@example.com", REPO)).resolves.toBe(
+      "avatars.resolveAuthorAvatar"
+    );
     expect(request.mock.calls[2]![1]).toEqual({
       path: "avatars.resolveAuthorAvatar",
       args: [
@@ -124,9 +116,7 @@ describe("GitHub host router", () => {
       value: null,
     }));
     const { routed } = route(impl, endpoint);
-    expect(routed.buildPRUrl(REPO, 7)).toBe(
-      "https://github.com/acme/widgets/pull/7",
-    );
+    expect(routed.buildPRUrl(REPO, 7)).toBe("https://github.com/acme/widgets/pull/7");
     await routed.getCredentials();
     expect(routed.avatars.getCacheGeneration()).toBe(3);
     expect(request).not.toHaveBeenCalled();
@@ -150,9 +140,7 @@ describe("GitHub host router", () => {
     const unsupported = driver(async () => {
       throw Object.assign(new Error("No handler"), { code: "UNSUPPORTED" });
     });
-    await expect(
-      route(impl, unsupported.endpoint).routed.getPR(REPO, 7),
-    ).resolves.toEqual({
+    await expect(route(impl, unsupported.endpoint).routed.getPR(REPO, 7)).resolves.toEqual({
       number: 7,
       source: "host",
     });
@@ -160,9 +148,9 @@ describe("GitHub host router", () => {
     const failing = driver(async () => {
       throw new Error("Bad credentials");
     });
-    await expect(
-      route(impl, failing.endpoint).routed.getPR(REPO, 7),
-    ).rejects.toThrow("Bad credentials");
+    await expect(route(impl, failing.endpoint).routed.getPR(REPO, 7)).rejects.toThrow(
+      "Bad credentials"
+    );
     expect(impl.getPR).toHaveBeenCalledTimes(1);
   });
 
@@ -185,7 +173,7 @@ describe("GitHub host router", () => {
     const asImpl = impl as unknown as AnyForgeProviderImpl;
     expect(router.route("acme.gitlab.gitlab", asImpl)).toBe(asImpl);
     expect(router.route(BUILTIN_GITHUB_PROVIDER_ID, asImpl)).toBe(
-      router.route(BUILTIN_GITHUB_PROVIDER_ID, asImpl),
+      router.route(BUILTIN_GITHUB_PROVIDER_ID, asImpl)
     );
   });
 
@@ -193,14 +181,8 @@ describe("GitHub host router", () => {
     const { endpoint } = driver(async () => null);
     const remote = route(fakeImpl(), endpoint).router;
     const local = route(fakeImpl(), null).router;
-    await expect(
-      remote.runsElsewhere(BUILTIN_GITHUB_PROVIDER_ID, REPO),
-    ).resolves.toBe(true);
-    await expect(
-      remote.runsElsewhere("acme.gitlab.gitlab", REPO),
-    ).resolves.toBe(false);
-    await expect(
-      local.runsElsewhere(BUILTIN_GITHUB_PROVIDER_ID, REPO),
-    ).resolves.toBe(false);
+    await expect(remote.runsElsewhere(BUILTIN_GITHUB_PROVIDER_ID, REPO)).resolves.toBe(true);
+    await expect(remote.runsElsewhere("acme.gitlab.gitlab", REPO)).resolves.toBe(false);
+    await expect(local.runsElsewhere(BUILTIN_GITHUB_PROVIDER_ID, REPO)).resolves.toBe(false);
   });
 });

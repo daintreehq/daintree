@@ -1,8 +1,5 @@
 import type { AnyForgeProviderImpl } from "../../../shared/types/forge.js";
-import {
-  parseHostScopedKey,
-  type HostId,
-} from "../../../shared/types/remoteHosts.js";
+import { parseHostScopedKey, type HostId } from "../../../shared/types/remoteHosts.js";
 import { BUILTIN_GITHUB_PROVIDER_ID } from "../../../shared/utils/forgeProviderIds.js";
 import { CHANNELS } from "../../ipc/channels.js";
 import { getUnroutedForgeProviderImpl } from "../../services/forgeProviderRegistry.js";
@@ -79,16 +76,12 @@ export interface GitHubShellRelayDeps {
 }
 
 async function defaultResolveImpl(): Promise<AnyForgeProviderImpl | undefined> {
-  const { getImplForNamespaceActivating } =
-    await import("../../ipc/handlers/forgeResolution.js");
+  const { getImplForNamespaceActivating } = await import("../../ipc/handlers/forgeResolution.js");
   await getImplForNamespaceActivating(BUILTIN_GITHUB_PROVIDER_ID);
   return getUnroutedForgeProviderImpl(BUILTIN_GITHUB_PROVIDER_ID);
 }
 
-function refuse(
-  message: string,
-  code: "VALIDATION" | "PERMISSION" = "VALIDATION",
-): AppError {
+function refuse(message: string, code: "VALIDATION" | "PERMISSION" = "VALIDATION"): AppError {
   return new AppError({ code, message });
 }
 
@@ -109,17 +102,13 @@ function requireHostView(request: ViewReverseRequest): void {
 
 function operation(
   impl: AnyForgeProviderImpl,
-  path: string,
+  path: string
 ): { target: object; method: (...args: unknown[]) => unknown } | null {
   const dot = path.indexOf(".");
   const target: unknown =
-    dot === -1
-      ? impl
-      : (impl as unknown as Record<string, unknown>)[path.slice(0, dot)];
+    dot === -1 ? impl : (impl as unknown as Record<string, unknown>)[path.slice(0, dot)];
   if (!target || typeof target !== "object") return null;
-  const method = (target as Record<string, unknown>)[
-    dot === -1 ? path : path.slice(dot + 1)
-  ];
+  const method = (target as Record<string, unknown>)[dot === -1 ? path : path.slice(dot + 1)];
   return typeof method === "function"
     ? { target, method: method as (...args: unknown[]) => unknown }
     : null;
@@ -133,19 +122,16 @@ function operation(
  */
 export async function answerGitHubRelay(
   request: ViewReverseRequest,
-  deps: GitHubShellRelayDeps = { resolveImpl: defaultResolveImpl },
+  deps: GitHubShellRelayDeps = { resolveImpl: defaultResolveImpl }
 ): Promise<GitHubRelayAnswer> {
   const parsed = GitHubRelayRequestSchema.safeParse(request.payload);
   if (!parsed.success) throw refuse("Malformed GitHub request");
   const { path, args } = parsed.data;
   requireHostView(request);
-  if (
-    GITHUB_RELAY_OPERATIONS[path] === "write" &&
-    !writesInFlight.has(request.hostId)
-  ) {
+  if (GITHUB_RELAY_OPERATIONS[path] === "write" && !writesInFlight.has(request.hostId)) {
     throw refuse(
       "GitHub changes for a host's project are made only when a window on this computer asks for them",
-      "PERMISSION",
+      "PERMISSION"
     );
   }
   const index = repoArgIndex(path);
@@ -168,14 +154,14 @@ export async function answerGitHubRelay(
 
 /** Shell-side boot hook: answer hosts' GitHub operations with this machine's credential. */
 export function installGitHubShellRelay(
-  deps: GitHubShellRelayDeps = { resolveImpl: defaultResolveImpl },
+  deps: GitHubShellRelayDeps = { resolveImpl: defaultResolveImpl }
 ): () => void {
   const disposers = [
     registerReverseRequestMethod(GITHUB_RELAY_METHOD, (request) =>
-      answerGitHubRelay(request, deps),
+      answerGitHubRelay(request, deps)
     ),
     interceptForwardedInvokes(({ hostId, channel }) =>
-      FORGE_WRITE_CHANNELS.has(channel) ? expectForgeWrite(hostId) : undefined,
+      FORGE_WRITE_CHANNELS.has(channel) ? expectForgeWrite(hostId) : undefined
     ),
   ];
   return () => {

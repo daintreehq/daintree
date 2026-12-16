@@ -30,12 +30,8 @@ export function BulkActionBar({
   onClear,
   onCloseDropdown,
 }: BulkActionBarProps) {
-  const openBulkCreateDialog = useWorktreeSelectionStore(
-    (s) => s.openBulkCreateDialog,
-  );
-  const openBulkCreateDialogForPRs = useWorktreeSelectionStore(
-    (s) => s.openBulkCreateDialogForPRs,
-  );
+  const openBulkCreateDialog = useWorktreeSelectionStore((s) => s.openBulkCreateDialog);
+  const openBulkCreateDialogForPRs = useWorktreeSelectionStore((s) => s.openBulkCreateDialogForPRs);
 
   const count = selectedCount;
 
@@ -62,8 +58,7 @@ export function BulkActionBar({
   if (count <= 0) return null;
 
   const noun = mode === "pr" ? "pull request" : "issue";
-  const hiddenNote =
-    hiddenCount > 0 ? ` · ${hiddenCount.toLocaleString()} not shown` : "";
+  const hiddenNote = hiddenCount > 0 ? ` · ${hiddenCount.toLocaleString()} not shown` : "";
 
   return (
     /* This REPLACES the standard footer rather than stacking under it. The bar
@@ -80,9 +75,7 @@ export function BulkActionBar({
       <span className="ps-2 text-xs text-text-secondary tabular-nums truncate">
         {/* Neutral count. A `status-info` chip on a multi-select membership
             total was reading as an alert about nothing. */}
-        <span className="font-medium text-text-primary">
-          {count.toLocaleString()}
-        </span>{" "}
+        <span className="font-medium text-text-primary">{count.toLocaleString()}</span>{" "}
         {pluralNoun(count, noun)} selected{hiddenNote}
       </span>
       <div className="flex-1" />

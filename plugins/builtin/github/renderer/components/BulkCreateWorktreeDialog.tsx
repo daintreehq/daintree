@@ -1,19 +1,5 @@
-import {
-  useCallback,
-  useRef,
-  useMemo,
-  useEffect,
-  useLayoutEffect,
-  useState,
-} from "react";
-import {
-  Avatar,
-  Badge,
-  Button,
-  Checkbox,
-  Dialog,
-  Icon,
-} from "@daintreehq/plugin-ui";
+import { useCallback, useRef, useMemo, useEffect, useLayoutEffect, useState } from "react";
+import { Avatar, Badge, Button, Checkbox, Dialog, Icon } from "@daintreehq/plugin-ui";
 // The primary stays focusable while unavailable (`aria-disabled`), and a kit
 // Button can only be natively disabled, so it takes the host's disabled look.
 import { ARIA_DISABLED_CLASSES } from "@/components/ui/ariaDisabled";
@@ -39,17 +25,9 @@ import {
   type BranchOption,
   type BranchWorktreeRef,
 } from "@/components/Worktree/branchPickerUtils";
-import {
-  FormGrid,
-  FormRow,
-  FormSection,
-} from "@/components/Worktree/views/WorktreeFormLayout";
+import { FormGrid, FormRow, FormSection } from "@/components/Worktree/views/WorktreeFormLayout";
 import { useNewWorktreeProjectSettings } from "@/components/Worktree/hooks/useNewWorktreeProjectSettings";
-import {
-  collectGitHubIssueNumbers,
-  planIssueWorktrees,
-  planPRWorktrees,
-} from "./bulkCreateUtils";
+import { collectGitHubIssueNumbers, planIssueWorktrees, planPRWorktrees } from "./bulkCreateUtils";
 import { startBulkCreateRun, useBulkCreateRunStore } from "./bulkCreateRunner";
 import type { ForgeBulkCreateWorktreeDialogProps } from "@/types/forgeSlotProps";
 import type { BranchInfo } from "@shared/types";
@@ -74,55 +52,38 @@ export function BulkCreateWorktreeDialog({
   const prevIsOpenRef = useRef(false);
 
   // Shared preferences (same store as single create dialog)
-  const assignWorktreeToSelf = usePreferencesStore(
-    (s) => s.assignWorktreeToSelf,
-  );
-  const setAssignWorktreeToSelf = usePreferencesStore(
-    (s) => s.setAssignWorktreeToSelf,
-  );
+  const assignWorktreeToSelf = usePreferencesStore((s) => s.assignWorktreeToSelf);
+  const setAssignWorktreeToSelf = usePreferencesStore((s) => s.setAssignWorktreeToSelf);
   const lastSelectedWorktreeRecipeIdByProject = usePreferencesStore(
-    (s) => s.lastSelectedWorktreeRecipeIdByProject,
+    (s) => s.lastSelectedWorktreeRecipeIdByProject
   );
   const setLastSelectedWorktreeRecipeIdByProject = usePreferencesStore(
-    (s) => s.setLastSelectedWorktreeRecipeIdByProject,
+    (s) => s.setLastSelectedWorktreeRecipeIdByProject
   );
 
   const { recipes } = useRecipeStore();
   const currentProject = useProjectStore((s) => s.currentProject);
   const projectId = currentProject?.id ?? "";
-  const lastSelectedWorktreeRecipeId =
-    lastSelectedWorktreeRecipeIdByProject[projectId];
+  const lastSelectedWorktreeRecipeId = lastSelectedWorktreeRecipeIdByProject[projectId];
 
   // Viewer identity through the forge identity capability — drives the
   // "assign to me" affordance and the run-loop assignment below.
-  const [viewer, setViewer] = useState<{
-    login: string;
-    avatarUrl?: string;
-  } | null>(null);
+  const [viewer, setViewer] = useState<{ login: string; avatarUrl?: string } | null>(null);
   // A null viewer means two different things — still looking, and looked and
   // found nothing — and only the second one should read as a dead end.
   const [viewerResolved, setViewerResolved] = useState(false);
   // Undefined until the lookup answers; null once it found no account.
-  const viewerRef = useRef<
-    { login: string; avatarUrl?: string } | null | undefined
-  >(undefined);
+  const viewerRef = useRef<{ login: string; avatarUrl?: string } | null | undefined>(undefined);
   const currentUser = viewer?.login;
   const currentUserAvatar = viewer?.avatarUrl;
   const assignUnavailable = viewerResolved && !currentUser;
 
   const { projectSettings } = useNewWorktreeProjectSettings({ isOpen });
   const persistedDefaultRecipeId = projectSettings?.defaultWorktreeRecipeId;
-  const startingLayoutRecipes = useMemo(
-    () => recipes.filter((r) => !r.worktreeId),
-    [recipes],
-  );
+  const startingLayoutRecipes = useMemo(() => recipes.filter((r) => !r.worktreeId), [recipes]);
   const defaultRecipeId = useMemo(
-    () =>
-      resolveEligibleDefaultRecipeId(
-        startingLayoutRecipes,
-        persistedDefaultRecipeId,
-      ),
-    [startingLayoutRecipes, persistedDefaultRecipeId],
+    () => resolveEligibleDefaultRecipeId(startingLayoutRecipes, persistedDefaultRecipeId),
+    [startingLayoutRecipes, persistedDefaultRecipeId]
   );
 
   // Recipe picker (shared preferences with single create)
@@ -158,9 +119,7 @@ export function BulkCreateWorktreeDialog({
       .getCurrentUser(projectPath)
       .then((user) => {
         if (cancelled) return;
-        const next = user
-          ? { login: user.login, avatarUrl: user.avatarUrl }
-          : null;
+        const next = user ? { login: user.login, avatarUrl: user.avatarUrl } : null;
         setViewer(next);
         viewerRef.current = next;
         setViewerResolved(true);
@@ -186,10 +145,7 @@ export function BulkCreateWorktreeDialog({
   const [branchesLoading, setBranchesLoading] = useState(false);
   const [branchLoadFailed, setBranchLoadFailed] = useState(false);
   const [recentBranchNames, setRecentBranchNames] = useState<string[]>([]);
-  const [pickedBase, setPickedBase] = useState<{
-    name: string;
-    fromRemote: boolean;
-  } | null>(null);
+  const [pickedBase, setPickedBase] = useState<{ name: string; fromRemote: boolean } | null>(null);
 
   useEffect(() => {
     if (!isOpen || mode !== "issue" || !projectPath) return;
@@ -244,10 +200,8 @@ export function BulkCreateWorktreeDialog({
   }, [worktreeMap]);
   const baseBranch = useMemo(() => {
     if (pickedBase) return pickedBase;
-    if (mainWorktreeBranch)
-      return { name: mainWorktreeBranch, fromRemote: false };
-    const derived =
-      branches.length > 0 ? deriveDefaultBaseBranch(branches) : null;
+    if (mainWorktreeBranch) return { name: mainWorktreeBranch, fromRemote: false };
+    const derived = branches.length > 0 ? deriveDefaultBaseBranch(branches) : null;
     return derived?.name ? derived : null;
   }, [pickedBase, branches, mainWorktreeBranch]);
 
@@ -286,15 +240,12 @@ export function BulkCreateWorktreeDialog({
       }
       plan = planPRWorktrees(selectedPRs, existingPRNumbers);
     } else {
-      plan = planIssueWorktrees(
-        selectedIssues,
-        collectGitHubIssueNumbers(worktreeMap.values()),
-      );
+      plan = planIssueWorktrees(selectedIssues, collectGitHubIssueNumbers(worktreeMap.values()));
     }
     return plan.map((p) =>
       !p.skipped && inFlightNumbers.has(p.item.number)
         ? { ...p, skipped: true, skipReason: "Being created" }
-        : p,
+        : p
     );
   }, [mode, selectedIssues, selectedPRs, worktreeMap, inFlightNumbers]);
 
@@ -314,15 +265,12 @@ export function BulkCreateWorktreeDialog({
         // "selected" gives way to it: the title and the button already count.
         pluralize(selectedCount, itemNoun) +
         (creatableCount > 0 ? "" : " selected") +
-        (skippedCount > 0
-          ? ` \u00b7 ${skippedCount.toLocaleString()} skipped`
-          : "") +
+        (skippedCount > 0 ? ` \u00b7 ${skippedCount.toLocaleString()} skipped` : "") +
         (creatableCount > 0 ? " \u00b7 runs in the background" : "");
 
   // Nothing to cut issue branches from yet (detached main worktree, list still
   // loading or empty): hold Create rather than fail every item.
-  const createBlocked =
-    creatableCount === 0 || (mode === "issue" && !baseBranch);
+  const createBlocked = creatableCount === 0 || (mode === "issue" && !baseBranch);
 
   useLayoutEffect(() => {
     if (isOpen && !prevIsOpenRef.current) {
@@ -339,7 +287,7 @@ export function BulkCreateWorktreeDialog({
     if (mode === "issue" && !baseBranch) return;
     if (toCreate.length === 0) {
       console.warn(
-        "[BulkCreateWorktreeDialog] handleCreate called with no creatable items — guard fired",
+        "[BulkCreateWorktreeDialog] handleCreate called with no creatable items — guard fired"
       );
       return;
     }
@@ -352,13 +300,10 @@ export function BulkCreateWorktreeDialog({
     // The layout Clone was pressed with. A finished run selects a worktree it
     // created, so regenerating on retry would clone that one instead, and the
     // indices of the entries still to launch would point into a different layout.
-    const sourceWorktreeId =
-      useWorktreeSelectionStore.getState().activeWorktreeId;
+    const sourceWorktreeId = useWorktreeSelectionStore.getState().activeWorktreeId;
     const cloneTerminals =
       selectedRecipeId === CLONE_LAYOUT_ID && sourceWorktreeId
-        ? useRecipeStore
-            .getState()
-            .generateRecipeFromActiveTerminals(sourceWorktreeId)
+        ? useRecipeStore.getState().generateRecipeFromActiveTerminals(sourceWorktreeId)
         : null;
     startBulkCreateRun({
       projectId,
@@ -378,8 +323,7 @@ export function BulkCreateWorktreeDialog({
     // The batch is committed, so its selection is spent: clear it the way a
     // finished run's Done always did. Captured before onClose(), which is
     // wired to closeBulkCreateDialog upstream and zeroes the stored callback.
-    const storedOnComplete =
-      useWorktreeSelectionStore.getState().bulkCreateDialog.onComplete;
+    const storedOnComplete = useWorktreeSelectionStore.getState().bulkCreateDialog.onComplete;
     onComplete();
     onClose();
     storedOnComplete?.();
@@ -407,8 +351,7 @@ export function BulkCreateWorktreeDialog({
     (recipeId: string | null) => {
       markRecipeSelectionTouched();
       setSelectedRecipeId(recipeId);
-      if (projectId)
-        setLastSelectedWorktreeRecipeIdByProject(projectId, recipeId);
+      if (projectId) setLastSelectedWorktreeRecipeIdByProject(projectId, recipeId);
       setRecipePickerOpen(false);
     },
     [
@@ -417,7 +360,7 @@ export function BulkCreateWorktreeDialog({
       markRecipeSelectionTouched,
       projectId,
       setLastSelectedWorktreeRecipeIdByProject,
-    ],
+    ]
   );
 
   return (
@@ -427,11 +370,7 @@ export function BulkCreateWorktreeDialog({
       size="md"
       data-testid="bulk-create-worktree-dialog"
       icon={<Icon name="worktree" className="w-5 h-5 text-text-secondary" />}
-      title={
-        <span className="tabular-nums">
-          Create {pluralize(creatableCount, "worktree")}
-        </span>
-      }
+      title={<span className="tabular-nums">Create {pluralize(creatableCount, "worktree")}</span>}
       hint={batchSummary}
       footer={
         <>
@@ -442,10 +381,7 @@ export function BulkCreateWorktreeDialog({
             aria-disabled={createBlocked || undefined}
             variant="contrast"
             onClick={createBlocked ? undefined : handleCreate}
-            className={cn(
-              "min-w-[100px] tabular-nums",
-              createBlocked && ARIA_DISABLED_CLASSES,
-            )}
+            className={cn("min-w-[100px] tabular-nums", createBlocked && ARIA_DISABLED_CLASSES)}
             data-testid="bulk-create-confirm-button"
             icon="check"
           >
@@ -521,9 +457,7 @@ export function BulkCreateWorktreeDialog({
                 unavailableLabel={
                   branches.length === 0
                     ? (baseBranch?.name ??
-                      (branchesLoading
-                        ? "Loading branches\u2026"
-                        : "No base branch"))
+                      (branchesLoading ? "Loading branches\u2026" : "No base branch"))
                     : undefined
                 }
               />
@@ -555,7 +489,7 @@ export function BulkCreateWorktreeDialog({
                 key={item.item.number}
                 className={cn(
                   "px-3 py-2 flex items-center gap-3 text-sm",
-                  item.skipped && "opacity-50",
+                  item.skipped && "opacity-50"
                 )}
               >
                 <div className="flex-1 min-w-0">
@@ -563,16 +497,11 @@ export function BulkCreateWorktreeDialog({
                     <span className="text-text-secondary text-xs font-mono shrink-0">
                       #{item.item.number}
                     </span>
-                    <span className="text-text-primary truncate">
-                      {item.item.title}
-                    </span>
+                    <span className="text-text-primary truncate">{item.item.title}</span>
                   </div>
                   {!item.skipped && (
                     <div className="flex items-center gap-1.5 mt-0.5">
-                      <Icon
-                        name="worktree"
-                        className="w-3 h-3 text-text-secondary shrink-0"
-                      />
+                      <Icon name="worktree" className="w-3 h-3 text-text-secondary shrink-0" />
                       <span className="text-xs text-text-secondary font-mono truncate">
                         {item.branchName}
                       </span>

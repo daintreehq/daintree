@@ -15,10 +15,7 @@ import {
   stampIssueProvider,
   type ResolvedForgeContext,
 } from "./forgeResolution.js";
-import {
-  auditForgeCall,
-  summarizeForgeArgs,
-} from "../../services/forge/forgeAuditService.js";
+import { auditForgeCall, summarizeForgeArgs } from "../../services/forge/forgeAuditService.js";
 import {
   forgeProviderRunsElsewhere,
   getForgeProviderBaseImpl,
@@ -111,19 +108,14 @@ const loadProjectStore = (): Promise<ProjectStoreModule> =>
  * this is here to fix. The fallback still feeds the *returned* stats so the
  * toolbar keeps rendering a number through a transient git failure.
  */
-async function readCommitCount(
-  cwd: string,
-): Promise<{ count: number; reliable: boolean }> {
+async function readCommitCount(cwd: string): Promise<{ count: number; reliable: boolean }> {
   try {
     return { count: await getCommitCount(cwd), reliable: true };
   } catch {
     try {
       const { projectStore } = await loadProjectStore();
       const project = await projectStore.getProjectByPath(cwd);
-      return {
-        count: project?.lastKnownStats?.commitCount ?? 0,
-        reliable: false,
-      };
+      return { count: project?.lastKnownStats?.commitCount ?? 0, reliable: false };
     } catch {
       return { count: 0, reliable: false };
     }
@@ -141,7 +133,7 @@ async function readCommitCount(
  */
 async function persistRepoStats(
   cwd: string,
-  update: Parameters<ProjectStoreModule["projectStore"]["saveRepoStats"]>[1],
+  update: Parameters<ProjectStoreModule["projectStore"]["saveRepoStats"]>[1]
 ): Promise<void> {
   try {
     const { projectStore } = await loadProjectStore();
@@ -169,7 +161,7 @@ async function persistRepoStats(
 async function readIssueOverrideCount(
   cwd: string,
   mainWorktreePath: string | undefined,
-  bypassCache: boolean,
+  bypassCache: boolean
 ): Promise<
   | {
       count: number | null;
@@ -185,11 +177,7 @@ async function readIssueOverrideCount(
   try {
     context = await resolveIssueOverrideForCwd(cwd, mainWorktreePath);
   } catch (error) {
-    return {
-      count: null,
-      clean: false,
-      error: formatErrorMessage(error, "Issues unavailable"),
-    };
+    return { count: null, clean: false, error: formatErrorMessage(error, "Issues unavailable") };
   }
   if (!context) return undefined;
   const { impl, repoRef } = context;
@@ -201,17 +189,11 @@ async function readIssueOverrideCount(
   }
   try {
     if (impl.repoStats) {
-      const snapshot = await impl.repoStats.getRepoStats(repoRef, {
-        bypassCache,
-      });
-      const refreshedAt =
-        snapshot.counts.issueCountRefreshedAt ?? snapshot.counts.lastUpdated;
+      const snapshot = await impl.repoStats.getRepoStats(repoRef, { bypassCache });
+      const refreshedAt = snapshot.counts.issueCountRefreshedAt ?? snapshot.counts.lastUpdated;
       return {
         count: snapshot.counts.issueCount,
-        clean:
-          !snapshot.counts.stale &&
-          !snapshot.counts.error &&
-          snapshot.source !== "disk",
+        clean: !snapshot.counts.stale && !snapshot.counts.error && snapshot.source !== "disk",
         issuesUrl,
         ...(refreshedAt !== undefined ? { refreshedAt } : {}),
         ...(snapshot.counts.error ? { error: snapshot.counts.error } : {}),
@@ -219,19 +201,10 @@ async function readIssueOverrideCount(
     }
     // A page without a total can't be counted from its length — that's the
     // page size, not the open-issue count.
-    const page = await impl.listIssues(repoRef, {
-      state: "open",
-      perPage: 1,
-      bypassCache,
-    });
+    const page = await impl.listIssues(repoRef, { state: "open", perPage: 1, bypassCache });
     return page.totalCount === undefined
       ? { count: null, clean: false, issuesUrl }
-      : {
-          count: page.totalCount,
-          clean: true,
-          issuesUrl,
-          refreshedAt: Date.now(),
-        };
+      : { count: page.totalCount, clean: true, issuesUrl, refreshedAt: Date.now() };
   } catch (error) {
     return {
       count: null,
@@ -245,7 +218,7 @@ async function readIssueOverrideCount(
 /** Blend provider-reported forge counts with the host-computed commit count. */
 function buildForgeRepositoryStats(
   commitCount: number,
-  counts: ForgeRepoCounts,
+  counts: ForgeRepoCounts
 ): ForgeRepositoryStats {
   return {
     commitCount,
@@ -269,7 +242,7 @@ function buildForgeRepositoryStats(
  * be fetched. Local copy so this handler never imports plugin code.
  */
 function buildEmptyForgeProjectHealth(
-  opts: { error?: string; hasRemote?: boolean } = {},
+  opts: { error?: string; hasRemote?: boolean } = {}
 ): ForgeProjectHealthPayload {
   return {
     ciStatus: "none",
@@ -292,9 +265,7 @@ function buildEmptyForgeProjectHealth(
  * get the same `hasRemote: false` treatment.
  */
 function isNotForgeRepoError(error: string | undefined): boolean {
-  return (
-    typeof error === "string" && /^not a \S+ repository$/i.test(error.trim())
-  );
+  return typeof error === "string" && /^not a \S+ repository$/i.test(error.trim());
 }
 
 // Brief in-flight collapse window after a read resolves. These handlers are
@@ -313,10 +284,7 @@ const SINGLE_FLIGHT_TTL_MS = 150;
  */
 function createSingleFlight(retainMs = SINGLE_FLIGHT_TTL_MS) {
   const inflight = new Map<string, Promise<unknown>>();
-  return function singleFlight<T>(
-    key: string,
-    run: () => Promise<T>,
-  ): Promise<T> {
+  return function singleFlight<T>(key: string, run: () => Promise<T>): Promise<T> {
     const existing = inflight.get(key);
     if (existing) return existing as Promise<T>;
 
@@ -334,7 +302,7 @@ function createSingleFlight(retainMs = SINGLE_FLIGHT_TTL_MS) {
       },
       () => {
         if (inflight.get(key) === promise) inflight.delete(key);
-      },
+      }
     );
     return promise;
   };
@@ -382,95 +350,72 @@ export function registerForgeDataHandlers(): () => void {
         }
         const cwd = requireCwd(payload.cwd);
         const opts = payload.opts ?? {};
-        return coalesce(
-          `${cwd}::listIssues::${listOptionsKey(opts)}`,
-          async () => {
-            const context = await resolveForCwd(cwd, "issues");
-            const { impl, repoRef, namespaceId } = context;
-            return auditForgeCall(
-              {
-                providerId: namespaceId,
-                methodName: "listIssues",
-                repoOwner: repoRef.owner,
-                repoName: repoRef.repo,
-                argsSummary: summarizeForgeArgs("listIssues", opts),
-              },
-              async () =>
-                stampIssuePageProvider(
-                  context,
-                  await impl.listIssues(repoRef, opts),
-                ),
-            );
-          },
-        );
-      },
-    ),
-  );
-
-  cleanups.push(
-    typedHandle(
-      CHANNELS.FORGE_LIST_PRS,
-      async (payload: { cwd: string; opts?: ListOptions }) => {
-        checkRateLimit(CHANNELS.FORGE_LIST_PRS, 10, 10_000);
-        if (!payload || typeof payload !== "object") {
-          throw new Error("Invalid payload");
-        }
-        const cwd = requireCwd(payload.cwd);
-        const opts = payload.opts ?? {};
-        return coalesce(
-          `${cwd}::listPRs::${listOptionsKey(opts)}`,
-          async () => {
-            const { impl, repoRef, namespaceId } = await resolveForCwd(cwd);
-            return auditForgeCall(
-              {
-                providerId: namespaceId,
-                methodName: "listPRs",
-                repoOwner: repoRef.owner,
-                repoName: repoRef.repo,
-                argsSummary: summarizeForgeArgs("listPRs", opts),
-              },
-              () => impl.listPRs(repoRef, opts),
-            );
-          },
-        );
-      },
-    ),
-  );
-
-  cleanups.push(
-    typedHandle(
-      CHANNELS.FORGE_GET_ISSUE,
-      async (payload: { cwd: string; issueNumber: number }) => {
-        checkRateLimit(CHANNELS.FORGE_GET_ISSUE, 25, 10_000);
-        if (!payload || typeof payload !== "object") {
-          throw new Error("Invalid payload");
-        }
-        const cwd = requireCwd(payload.cwd);
-        const issueNumber = requirePositiveInt(
-          payload.issueNumber,
-          "issue number",
-        );
-        return coalesce(`${cwd}::getIssue::${issueNumber}`, async () => {
+        return coalesce(`${cwd}::listIssues::${listOptionsKey(opts)}`, async () => {
           const context = await resolveForCwd(cwd, "issues");
           const { impl, repoRef, namespaceId } = context;
           return auditForgeCall(
             {
               providerId: namespaceId,
-              methodName: "getIssue",
+              methodName: "listIssues",
               repoOwner: repoRef.owner,
               repoName: repoRef.repo,
-              argsSummary: summarizeForgeArgs("getIssue", issueNumber),
+              argsSummary: summarizeForgeArgs("listIssues", opts),
             },
-            async () =>
-              stampIssueProvider(
-                context,
-                await impl.getIssue(repoRef, issueNumber),
-              ),
-            (value) => (value === null ? "not-found" : "success"),
+            async () => stampIssuePageProvider(context, await impl.listIssues(repoRef, opts))
           );
         });
-      },
-    ),
+      }
+    )
+  );
+
+  cleanups.push(
+    typedHandle(CHANNELS.FORGE_LIST_PRS, async (payload: { cwd: string; opts?: ListOptions }) => {
+      checkRateLimit(CHANNELS.FORGE_LIST_PRS, 10, 10_000);
+      if (!payload || typeof payload !== "object") {
+        throw new Error("Invalid payload");
+      }
+      const cwd = requireCwd(payload.cwd);
+      const opts = payload.opts ?? {};
+      return coalesce(`${cwd}::listPRs::${listOptionsKey(opts)}`, async () => {
+        const { impl, repoRef, namespaceId } = await resolveForCwd(cwd);
+        return auditForgeCall(
+          {
+            providerId: namespaceId,
+            methodName: "listPRs",
+            repoOwner: repoRef.owner,
+            repoName: repoRef.repo,
+            argsSummary: summarizeForgeArgs("listPRs", opts),
+          },
+          () => impl.listPRs(repoRef, opts)
+        );
+      });
+    })
+  );
+
+  cleanups.push(
+    typedHandle(CHANNELS.FORGE_GET_ISSUE, async (payload: { cwd: string; issueNumber: number }) => {
+      checkRateLimit(CHANNELS.FORGE_GET_ISSUE, 25, 10_000);
+      if (!payload || typeof payload !== "object") {
+        throw new Error("Invalid payload");
+      }
+      const cwd = requireCwd(payload.cwd);
+      const issueNumber = requirePositiveInt(payload.issueNumber, "issue number");
+      return coalesce(`${cwd}::getIssue::${issueNumber}`, async () => {
+        const context = await resolveForCwd(cwd, "issues");
+        const { impl, repoRef, namespaceId } = context;
+        return auditForgeCall(
+          {
+            providerId: namespaceId,
+            methodName: "getIssue",
+            repoOwner: repoRef.owner,
+            repoName: repoRef.repo,
+            argsSummary: summarizeForgeArgs("getIssue", issueNumber),
+          },
+          async () => stampIssueProvider(context, await impl.getIssue(repoRef, issueNumber)),
+          (value) => (value === null ? "not-found" : "success")
+        );
+      });
+    })
   );
 
   cleanups.push(
@@ -498,44 +443,40 @@ export function registerForgeDataHandlers(): () => void {
               fresh
                 ? impl.getPR(repoRef, prNumber, { fresh: true })
                 : impl.getPR(repoRef, prNumber),
-            (value) => (value === null ? "not-found" : "success"),
+            (value) => (value === null ? "not-found" : "success")
           );
         };
         // A fresh read joins nothing: an earlier caller's answer, even one
         // still retained, may predate the write this caller is about to make.
         return fresh ? read() : coalesce(`${cwd}::getPR::${prNumber}`, read);
-      },
-    ),
+      }
+    )
   );
 
   cleanups.push(
-    typedHandle(
-      CHANNELS.FORGE_GET_REPO_METADATA,
-      async (payload: { cwd: string }) => {
-        checkRateLimit(CHANNELS.FORGE_GET_REPO_METADATA, 10, 10_000);
-        if (!payload || typeof payload !== "object") {
-          throw new Error("Invalid payload");
-        }
-        const cwd = requireCwd(payload.cwd);
-        const { impl, repoRef, namespaceId, providerName } =
-          await resolveForCwd(cwd);
-        return auditForgeCall(
-          {
-            providerId: namespaceId,
-            methodName: "getRepoMetadata",
-            repoOwner: repoRef.owner,
-            repoName: repoRef.repo,
-          },
-          async () => ({
-            ...(await impl.getRepoMetadata(repoRef)),
-            autoMergeSupported: Boolean(impl.autoMerge),
-            // Host-owned and written last: the name comes from the contribution
-            // that answered, never from the provider's own payload.
-            providerName,
-          }),
-        );
-      },
-    ),
+    typedHandle(CHANNELS.FORGE_GET_REPO_METADATA, async (payload: { cwd: string }) => {
+      checkRateLimit(CHANNELS.FORGE_GET_REPO_METADATA, 10, 10_000);
+      if (!payload || typeof payload !== "object") {
+        throw new Error("Invalid payload");
+      }
+      const cwd = requireCwd(payload.cwd);
+      const { impl, repoRef, namespaceId, providerName } = await resolveForCwd(cwd);
+      return auditForgeCall(
+        {
+          providerId: namespaceId,
+          methodName: "getRepoMetadata",
+          repoOwner: repoRef.owner,
+          repoName: repoRef.repo,
+        },
+        async () => ({
+          ...(await impl.getRepoMetadata(repoRef)),
+          autoMergeSupported: Boolean(impl.autoMerge),
+          // Host-owned and written last: the name comes from the contribution
+          // that answered, never from the provider's own payload.
+          providerName,
+        })
+      );
+    })
   );
 
   // Read probe — no audit envelope. Mirrors `getRateLimit` (a probe, not a
@@ -544,19 +485,16 @@ export function registerForgeDataHandlers(): () => void {
   // `ForgeProviderMethodName` union still carries the name so the
   // `summarizeForgeArgs` switch stays exhaustive.
   cleanups.push(
-    typedHandle(
-      CHANNELS.FORGE_GET_CURRENT_USER,
-      async (payload: { cwd: string }) => {
-        if (!payload || typeof payload !== "object") {
-          throw new Error("Invalid payload");
-        }
-        const cwd = requireCwd(payload.cwd);
-        // The viewer this answers for is the one "Assign to me" then assigns, so
-        // it must be the issues provider's account, not the code forge's.
-        const { impl, repoRef } = await resolveForCwd(cwd, "issues");
-        return impl.identity ? impl.identity.getCurrentUser(repoRef) : null;
-      },
-    ),
+    typedHandle(CHANNELS.FORGE_GET_CURRENT_USER, async (payload: { cwd: string }) => {
+      if (!payload || typeof payload !== "object") {
+        throw new Error("Invalid payload");
+      }
+      const cwd = requireCwd(payload.cwd);
+      // The viewer this answers for is the one "Assign to me" then assigns, so
+      // it must be the issues provider's account, not the code forge's.
+      const { impl, repoRef } = await resolveForCwd(cwd, "issues");
+      return impl.identity ? impl.identity.getCurrentUser(repoRef) : null;
+    })
   );
 
   cleanups.push(forgeCapabilityDataNamespace.register());
@@ -590,7 +528,7 @@ async function handleForgeGetRepoStats(payload: {
   // stat, not access: access accepts a dangling symlink on Windows.
   const cwdExists = await fs.stat(cwd).then(
     () => true,
-    () => false,
+    () => false
   );
   if (!cwdExists) {
     return buildForgeRepositoryStats(0, { issueCount: null, prCount: null });
@@ -608,10 +546,7 @@ async function handleForgeGetRepoStats(payload: {
     // survive. This branch also covers a provider that is merely mid-activation
     // — nulling its counts here would discard good data over a blip.
     if (reliable) await persistRepoStats(cwd, { commitCount: count });
-    return buildForgeRepositoryStats(count, {
-      issueCount: null,
-      prCount: null,
-    });
+    return buildForgeRepositoryStats(count, { issueCount: null, prCount: null });
   }
   const { impl, repoRef, namespaceId } = resolved;
   if (!impl.repoStats) {
@@ -645,24 +580,21 @@ async function handleForgeGetRepoStats(payload: {
         prs: undefined,
       }
     : codeSnapshot;
-  const { count: commitCount, reliable: commitReliable } =
-    await readCommitCount(cwd);
+  const { count: commitCount, reliable: commitReliable } = await readCommitCount(cwd);
   const stats = buildForgeRepositoryStats(commitCount, snapshot.counts);
   if (snapshot.source) stats.countsSource = snapshot.source;
   if (split) {
     // A successful payload skips the error envelope's scrubbing, and a
     // tracker's message can echo a setting back verbatim (a server URL with
     // credentials in it), so it is scrubbed here.
-    if (overrideIssues.error)
-      stats.issueError = sanitizeErrorMessage(overrideIssues.error);
+    if (overrideIssues.error) stats.issueError = sanitizeErrorMessage(overrideIssues.error);
     stats.issueStale = !overrideIssues.clean;
   }
   // A split blend's issue count belongs to another tracker, so no one key names
   // both counts' source.
   if (!split) stats.repoKey = repoKeyOf(repoRef);
 
-  const fresh =
-    snapshot.source === "network" && !snapshot.counts.stale && overrideClean;
+  const fresh = snapshot.source === "network" && !snapshot.counts.stale && overrideClean;
 
   // Persist the counts behind this poll (issue #11078). A stale/errored result
   // is a fallback, not an observation — its forge counts never replace what is
@@ -730,9 +662,7 @@ function repoKeyOf(repoRef: RepoRef): string {
  * without polling the forge, so a view switched to this host can show its
  * Shell's shared record before its first poll answers (#15546).
  */
-async function handleForgeGetRepoKey(payload: {
-  cwd: string;
-}): Promise<string | null> {
+async function handleForgeGetRepoKey(payload: { cwd: string }): Promise<string | null> {
   checkRateLimit(CHANNELS.FORGE_GET_REPO_KEY, 10, 10_000);
   if (!payload || typeof payload !== "object") return null;
   if (typeof payload.cwd !== "string" || !payload.cwd.trim()) return null;
@@ -742,10 +672,7 @@ async function handleForgeGetRepoKey(payload: {
     // to resolve (`readIssueOverrideCount` answers for it), so neither has one
     // origin behind both counts. Read from settings, so this never waits on the
     // tracker; unreadable settings share nothing.
-    const split = await hasIssueOverrideForCwd(
-      payload.cwd,
-      repoRef.projectPath,
-    ).catch(() => true);
+    const split = await hasIssueOverrideForCwd(payload.cwd, repoRef.projectPath).catch(() => true);
     return split ? null : repoKeyOf(repoRef);
   } catch {
     return null;
@@ -766,8 +693,7 @@ async function handleForgeGetFirstPageCache(payload: {
     // from the wrong tracker, so skip cold-start hydration and let the live
     // poll fill both in.
     const { impl, repoRef, namespaceId } = await resolveForCwd(payload.cwd);
-    if (await resolveIssueOverrideForCwd(payload.cwd, repoRef.projectPath))
-      return null;
+    if (await resolveIssueOverrideForCwd(payload.cwd, repoRef.projectPath)) return null;
     const snapshot = await impl.repoStats?.getFirstPageCache?.(repoRef);
     if (!snapshot) return null;
     // Blend in the host-computed commit count, exactly as the live-poll sibling
@@ -781,10 +707,7 @@ async function handleForgeGetFirstPageCache(payload: {
     // where a needless `rev-list` traversal of a large repo is exactly what we
     // cannot afford.
     const stats = snapshot.counts
-      ? {
-          ...snapshot.counts,
-          commitCount: (await readCommitCount(payload.cwd)).count,
-        }
+      ? { ...snapshot.counts, commitCount: (await readCommitCount(payload.cwd)).count }
       : undefined;
     return {
       providerId: namespaceId,
@@ -831,26 +754,18 @@ async function handleForgeGetProjectHealth(payload: {
       readIssueOverrideCount(cwd, repoRef.projectPath, bypassCache),
     ]);
     if (result.health) {
-      const health = {
-        ...result.health,
-        hasRemote: true,
-        loading: false,
-        error: result.error,
-      };
+      const health = { ...result.health, hasRemote: true, loading: false, error: result.error };
       if (!overrideIssues) return health;
       // The project's issues come from another tracker (#13744): the code
       // forge's count would disagree with the toolbar's, so take the issues
       // provider's count and list — or hide the chip when it has no count.
       // Without the tracker's own list the chip would open the code forge's,
       // so a count with nowhere to go hides like a missing count.
-      const usable =
-        overrideIssues.count !== null && overrideIssues.issuesUrl !== undefined;
+      const usable = overrideIssues.count !== null && overrideIssues.issuesUrl !== undefined;
       return {
         ...health,
         issueCount: overrideIssues.count ?? 0,
-        ...(usable
-          ? { issuesUrl: overrideIssues.issuesUrl }
-          : { issueCountUnavailable: true }),
+        ...(usable ? { issuesUrl: overrideIssues.issuesUrl } : { issueCountUnavailable: true }),
       };
     }
     return buildEmptyForgeProjectHealth({
@@ -868,7 +783,7 @@ async function handleForgeGetIssueTooltip(
   payload: {
     cwd: string;
     issueNumber: number;
-  } & IssueLinkTarget,
+  } & IssueLinkTarget
 ): Promise<IssueTooltipData | null> {
   checkRateLimit(CHANNELS.FORGE_GET_ISSUE_TOOLTIP, 20, 10_000);
   if (!payload || typeof payload !== "object") return null;
@@ -886,10 +801,7 @@ async function handleForgeGetIssueTooltip(
     const issue = await getIssueForLink(context, target);
     if (issue !== undefined) return issue ? issueToTooltipData(issue) : null;
     const { impl, repoRef } = context;
-    return (
-      (await impl.tooltips?.getIssueTooltip(repoRef, payload.issueNumber)) ??
-      null
-    );
+    return (await impl.tooltips?.getIssueTooltip(repoRef, payload.issueNumber)) ?? null;
   } catch {
     return null;
   }
@@ -911,9 +823,7 @@ async function handleForgeGetPRTooltip(payload: {
   }
   try {
     const { impl, repoRef } = await resolveForCwd(payload.cwd);
-    return (
-      (await impl.tooltips?.getPRTooltip(repoRef, payload.prNumber)) ?? null
-    );
+    return (await impl.tooltips?.getPRTooltip(repoRef, payload.prNumber)) ?? null;
   } catch {
     return null;
   }
@@ -928,7 +838,7 @@ async function handleForgeGetIssuesByNumbers(payload: {
   if (typeof payload.cwd !== "string" || !payload.cwd.trim()) return [];
   if (!Array.isArray(payload.numbers)) return [];
   const numbers = payload.numbers.filter(
-    (n): n is number => typeof n === "number" && Number.isInteger(n) && n > 0,
+    (n): n is number => typeof n === "number" && Number.isInteger(n) && n > 0
   );
   if (numbers.length === 0) return [];
   const context = await resolveForCwd(payload.cwd, "issues");
@@ -988,21 +898,13 @@ async function handleForgeGetPRsByNumbers(payload: {
     for (const n of numbers) {
       try {
         const pr = await impl.getPR(repoRef, n);
-        results.push(
-          pr
-            ? { number: n, status: "found", pr }
-            : { number: n, status: "not_found" },
-        );
+        results.push(pr ? { number: n, status: "found", pr } : { number: n, status: "not_found" });
       } catch {
         // `provider_unsupported`, not `provider_error`: this provider has no
         // batch lookup at all and the per-number fallback did not land either,
         // which is exactly the case the reason is defined for. Reporting it as
         // `provider_error` here left the advertised value unreachable.
-        results.push({
-          number: n,
-          status: "unresolved",
-          reason: "provider_unsupported",
-        });
+        results.push({ number: n, status: "unresolved", reason: "provider_unsupported" });
       }
     }
     return results;
@@ -1024,11 +926,7 @@ async function handleForgeGetPRsByNumbers(payload: {
     // `has` rather than a truthiness test: `null` is the provider's explicit
     // "no such PR", and only a missing key means the lookup never landed.
     if (!found.has(n)) {
-      return {
-        number: n,
-        status: "unresolved" as const,
-        reason: "provider_error" as const,
-      };
+      return { number: n, status: "unresolved" as const, reason: "provider_error" as const };
     }
     const pr = found.get(n);
     return pr
@@ -1096,12 +994,9 @@ function requireValidCIStatus(value: unknown, prNumber: number): CIStatus {
     !isCount(s.passed) ||
     !isCount(s.failed) ||
     !isCount(s.pending) ||
-    (s.requiredChecksPassing !== undefined &&
-      typeof s.requiredChecksPassing !== "boolean")
+    (s.requiredChecksPassing !== undefined && typeof s.requiredChecksPassing !== "boolean")
   ) {
-    throw new Error(
-      `Forge provider returned a malformed CI status for PR #${prNumber}`,
-    );
+    throw new Error(`Forge provider returned a malformed CI status for PR #${prNumber}`);
   }
   return s as CIStatus;
 }
@@ -1148,17 +1043,13 @@ async function handleForgeGetCIStatus(payload: {
         // being reported to the caller as a missing PR.
         return raw === null ? null : requireValidCIStatus(raw, prNumber);
       },
-      (value) => (value === null ? "not-found" : "success"),
+      (value) => (value === null ? "not-found" : "success")
     );
     return status === null ? null : projectCIStatus(status);
   });
 }
 
-const CHECK_RUN_STATUSES: ReadonlySet<string> = new Set([
-  "queued",
-  "in_progress",
-  "completed",
-]);
+const CHECK_RUN_STATUSES: ReadonlySet<string> = new Set(["queued", "in_progress", "completed"]);
 
 const CHECK_RUN_CONCLUSIONS: ReadonlySet<string> = new Set([
   "success",
@@ -1181,9 +1072,7 @@ const CHECK_RUN_CONCLUSIONS: ReadonlySet<string> = new Set([
 function requireValidChecks(value: unknown, prNumber: number): ForgeCheckRun[] {
   const raw = (value as { checks?: unknown } | null | undefined)?.checks;
   if (!Array.isArray(raw)) {
-    throw new Error(
-      `Forge provider returned a malformed check list for PR #${prNumber}`,
-    );
+    throw new Error(`Forge provider returned a malformed check list for PR #${prNumber}`);
   }
   return raw.map((entry) => {
     const c = entry as Partial<CheckRun> | null | undefined;
@@ -1197,8 +1086,7 @@ function requireValidChecks(value: unknown, prNumber: number): ForgeCheckRun[] {
       typeof c.status !== "string" ||
       !CHECK_RUN_STATUSES.has(c.status) ||
       (c.conclusion !== undefined &&
-        (typeof c.conclusion !== "string" ||
-          !CHECK_RUN_CONCLUSIONS.has(c.conclusion))) ||
+        (typeof c.conclusion !== "string" || !CHECK_RUN_CONCLUSIONS.has(c.conclusion))) ||
       // The contract states a conclusion exists only once a check completed.
       // Forwarding "running, and it passed" would tell an agent two contradictory
       // things under a schema that advertises neither as possible.
@@ -1208,9 +1096,7 @@ function requireValidChecks(value: unknown, prNumber: number): ForgeCheckRun[] {
       (c.workflow !== undefined && typeof c.workflow !== "string") ||
       (c.app !== undefined && typeof c.app !== "string")
     ) {
-      throw new Error(
-        `Forge provider returned a malformed check for PR #${prNumber}`,
-      );
+      throw new Error(`Forge provider returned a malformed check for PR #${prNumber}`);
     }
     return {
       name: c.name,
@@ -1256,9 +1142,7 @@ async function handleForgeGetChecks(payload: {
     const { impl, repoRef, namespaceId } = await resolveForCwd(cwd);
     const capability = impl.checks;
     if (!capability) {
-      throw new Error(
-        "The active forge provider does not support reading individual CI checks",
-      );
+      throw new Error("The active forge provider does not support reading individual CI checks");
     }
     return auditForgeCall(
       {
@@ -1270,11 +1154,9 @@ async function handleForgeGetChecks(payload: {
       },
       async () => {
         const raw = await capability.getChecks(repoRef, prNumber);
-        return raw === null
-          ? null
-          : { checks: requireValidChecks(raw, prNumber) };
+        return raw === null ? null : { checks: requireValidChecks(raw, prNumber) };
       },
-      (value) => (value === null ? "not-found" : "success"),
+      (value) => (value === null ? "not-found" : "success")
     );
   });
 }
@@ -1292,11 +1174,7 @@ const DEPLOYMENT_STATES: ReadonlySet<string> = new Set([
 const MAX_DEPLOYMENT_BRANCH_LENGTH = 1024;
 
 function requireDeploymentTarget(value: unknown): DeploymentTarget {
-  const target = value as {
-    kind?: unknown;
-    branch?: unknown;
-    prNumber?: unknown;
-  } | null;
+  const target = value as { kind?: unknown; branch?: unknown; prNumber?: unknown } | null;
   if (target && typeof target === "object") {
     const { kind, branch, prNumber } = target;
     if (
@@ -1329,10 +1207,8 @@ function openableDeploymentUrl(value: unknown): string | undefined {
   } catch {
     return undefined;
   }
-  if (parsed.protocol !== "https:" && parsed.protocol !== "http:")
-    return undefined;
-  if (!parsed.hostname || parsed.username !== "" || parsed.password !== "")
-    return undefined;
+  if (parsed.protocol !== "https:" && parsed.protocol !== "http:") return undefined;
+  if (!parsed.hostname || parsed.username !== "" || parsed.password !== "") return undefined;
   return parsed.href;
 }
 
@@ -1344,49 +1220,47 @@ function openableDeploymentUrl(value: unknown): string | undefined {
  * trusted to the provider, since the renderer contract promises that order.
  */
 function requireValidDeployments(value: unknown): ForgeDeployment[] {
-  const raw = (value as { deployments?: unknown } | null | undefined)
-    ?.deployments;
+  const raw = (value as { deployments?: unknown } | null | undefined)?.deployments;
   if (!Array.isArray(raw)) {
     throw new Error("Forge provider returned a malformed deployment list");
   }
   // By index, not by iteration: a hole (or an iterator that skips one) reads as
   // `undefined` and fails validation instead of silently dropping a row.
-  const rows: ForgeDeployment[] = Array.from(
-    { length: raw.length },
-    (_, index) => {
-      const d = (Object.hasOwn(raw, index) ? raw[index] : undefined) as
-        Partial<Deployment> | null | undefined;
-      if (
-        !d ||
-        typeof d !== "object" ||
-        typeof d.id !== "string" ||
-        !d.id ||
-        typeof d.environment !== "string" ||
-        !d.environment.trim() ||
-        typeof d.state !== "string" ||
-        !DEPLOYMENT_STATES.has(d.state) ||
-        typeof d.createdAt !== "number" ||
-        !Number.isFinite(d.createdAt) ||
-        typeof d.updatedAt !== "number" ||
-        !Number.isFinite(d.updatedAt) ||
-        (d.commitSha !== undefined && typeof d.commitSha !== "string") ||
-        (d.ref !== undefined && typeof d.ref !== "string")
-      ) {
-        throw new Error("Forge provider returned a malformed deployment");
-      }
-      const url = openableDeploymentUrl(d.url);
-      return {
-        id: d.id,
-        environment: d.environment,
-        state: d.state,
-        ...(url ? { url } : {}),
-        createdAt: d.createdAt,
-        updatedAt: d.updatedAt,
-        ...(d.commitSha ? { commitSha: d.commitSha } : {}),
-        ...(d.ref ? { ref: d.ref } : {}),
-      };
-    },
-  );
+  const rows: ForgeDeployment[] = Array.from({ length: raw.length }, (_, index) => {
+    const d = (Object.hasOwn(raw, index) ? raw[index] : undefined) as
+      | Partial<Deployment>
+      | null
+      | undefined;
+    if (
+      !d ||
+      typeof d !== "object" ||
+      typeof d.id !== "string" ||
+      !d.id ||
+      typeof d.environment !== "string" ||
+      !d.environment.trim() ||
+      typeof d.state !== "string" ||
+      !DEPLOYMENT_STATES.has(d.state) ||
+      typeof d.createdAt !== "number" ||
+      !Number.isFinite(d.createdAt) ||
+      typeof d.updatedAt !== "number" ||
+      !Number.isFinite(d.updatedAt) ||
+      (d.commitSha !== undefined && typeof d.commitSha !== "string") ||
+      (d.ref !== undefined && typeof d.ref !== "string")
+    ) {
+      throw new Error("Forge provider returned a malformed deployment");
+    }
+    const url = openableDeploymentUrl(d.url);
+    return {
+      id: d.id,
+      environment: d.environment,
+      state: d.state,
+      ...(url ? { url } : {}),
+      createdAt: d.createdAt,
+      updatedAt: d.updatedAt,
+      ...(d.commitSha ? { commitSha: d.commitSha } : {}),
+      ...(d.ref ? { ref: d.ref } : {}),
+    };
+  });
   return rows.sort((a, b) => b.createdAt - a.createdAt);
 }
 
@@ -1432,11 +1306,9 @@ async function handleForgeGetDeployments(payload: {
       },
       async () => {
         const raw = await capability.getDeployments(repoRef, target);
-        return raw === null
-          ? null
-          : { deployments: requireValidDeployments(raw) };
+        return raw === null ? null : { deployments: requireValidDeployments(raw) };
       },
-      (value) => (value === null ? "not-found" : "success"),
+      (value) => (value === null ? "not-found" : "success")
     );
   });
 }
@@ -1464,12 +1336,7 @@ async function handleForgeGetReferencesByNumbers(payload: {
   const numbers: number[] = [];
   for (const n of payload.numbers) {
     if (numbers.length >= MAX_REFERENCE_NUMBERS) break;
-    if (
-      typeof n !== "number" ||
-      !Number.isInteger(n) ||
-      n <= 0 ||
-      n > MAX_REFERENCE_NUMBER
-    ) {
+    if (typeof n !== "number" || !Number.isInteger(n) || n <= 0 || n > MAX_REFERENCE_NUMBER) {
       continue;
     }
     if (numbers.includes(n)) continue;
@@ -1490,7 +1357,7 @@ async function handleForgeGetReferencesByNumbers(payload: {
   // machine is looked up there, with that machine's credential (#18513).
   const runsElsewhere = await forgeProviderRunsElsewhere(
     context.namespaceId,
-    context.repoRef,
+    context.repoRef
   ).catch(() => false);
   if (!runsElsewhere) {
     const credentials = await context.impl.getCredentials().catch(() => null);
@@ -1541,9 +1408,7 @@ function normalizeCommentListOptions(value: unknown): ListOptions {
   if (!value || typeof value !== "object") return {};
   const raw = value as Record<string, unknown>;
   return {
-    ...(typeof raw.cursor === "string" && raw.cursor.trim()
-      ? { cursor: raw.cursor }
-      : {}),
+    ...(typeof raw.cursor === "string" && raw.cursor.trim() ? { cursor: raw.cursor } : {}),
     ...(typeof raw.perPage === "number" && Number.isFinite(raw.perPage)
       ? { perPage: raw.perPage }
       : {}),
@@ -1580,8 +1445,7 @@ async function handleForgeListIssueComments(payload: {
     // that failed, without matching the message.
     throw new AppError({
       code: "UNSUPPORTED",
-      message:
-        "The active forge provider does not support reading issue comments",
+      message: "The active forge provider does not support reading issue comments",
     });
   }
   return auditForgeCall(
@@ -1590,12 +1454,9 @@ async function handleForgeListIssueComments(payload: {
       methodName: "listIssueComments",
       repoOwner: repoRef.owner,
       repoName: repoRef.repo,
-      argsSummary: summarizeForgeArgs("listIssueComments", {
-        issueNumber,
-        ...opts,
-      }),
+      argsSummary: summarizeForgeArgs("listIssueComments", { issueNumber, ...opts }),
     },
-    () => capability.listIssueComments(repoRef, issueNumber, opts),
+    () => capability.listIssueComments(repoRef, issueNumber, opts)
   );
 }
 
@@ -1641,13 +1502,8 @@ async function handleForgeResolveAuthorAvatar(payload: {
   const generation = avatars.getCacheGeneration?.();
   if (generation === undefined) return lookup();
   return avatarSingleFlight(
-    JSON.stringify([
-      namespaceId,
-      repoRef.host.toLowerCase(),
-      generation,
-      email,
-    ]),
-    lookup,
+    JSON.stringify([namespaceId, repoRef.host.toLowerCase(), generation, email]),
+    lookup
   );
 }
 
@@ -1677,57 +1533,24 @@ export const forgeCapabilityDataNamespace = defineIpcNamespace({
   name: "forgeCapabilityData",
   ops: {
     getRepoStats: op(CHANNELS.FORGE_GET_REPO_STATS, handleForgeGetRepoStats),
-    getFirstPageCache: op(
-      CHANNELS.FORGE_GET_FIRST_PAGE_CACHE,
-      handleForgeGetFirstPageCache,
-    ),
+    getFirstPageCache: op(CHANNELS.FORGE_GET_FIRST_PAGE_CACHE, handleForgeGetFirstPageCache),
     getRepoKey: op(CHANNELS.FORGE_GET_REPO_KEY, handleForgeGetRepoKey),
-    getProjectHealth: op(
-      CHANNELS.FORGE_GET_PROJECT_HEALTH,
-      handleForgeGetProjectHealth,
-    ),
-    getIssueTooltip: op(
-      CHANNELS.FORGE_GET_ISSUE_TOOLTIP,
-      handleForgeGetIssueTooltip,
-    ),
+    getProjectHealth: op(CHANNELS.FORGE_GET_PROJECT_HEALTH, handleForgeGetProjectHealth),
+    getIssueTooltip: op(CHANNELS.FORGE_GET_ISSUE_TOOLTIP, handleForgeGetIssueTooltip),
     getPRTooltip: op(CHANNELS.FORGE_GET_PR_TOOLTIP, handleForgeGetPRTooltip),
     getCIStatus: op(CHANNELS.FORGE_GET_CI_STATUS, handleForgeGetCIStatus),
     getChecks: op(CHANNELS.FORGE_GET_CHECKS, handleForgeGetChecks),
-    getDeployments: op(
-      CHANNELS.FORGE_GET_DEPLOYMENTS,
-      handleForgeGetDeployments,
-    ),
-    getIssuesByNumbers: op(
-      CHANNELS.FORGE_GET_ISSUES_BY_NUMBERS,
-      handleForgeGetIssuesByNumbers,
-    ),
-    getPRsByNumbers: op(
-      CHANNELS.FORGE_GET_PRS_BY_NUMBERS,
-      handleForgeGetPRsByNumbers,
-    ),
+    getDeployments: op(CHANNELS.FORGE_GET_DEPLOYMENTS, handleForgeGetDeployments),
+    getIssuesByNumbers: op(CHANNELS.FORGE_GET_ISSUES_BY_NUMBERS, handleForgeGetIssuesByNumbers),
+    getPRsByNumbers: op(CHANNELS.FORGE_GET_PRS_BY_NUMBERS, handleForgeGetPRsByNumbers),
     getReferencesByNumbers: op(
       CHANNELS.FORGE_GET_REFERENCES_BY_NUMBERS,
-      handleForgeGetReferencesByNumbers,
+      handleForgeGetReferencesByNumbers
     ),
-    getPRReviewThreads: op(
-      CHANNELS.FORGE_GET_PR_REVIEW_THREADS,
-      handleForgeGetPRReviewThreads,
-    ),
-    listIssueComments: op(
-      CHANNELS.FORGE_LIST_ISSUE_COMMENTS,
-      handleForgeListIssueComments,
-    ),
-    resolveAuthorAvatar: op(
-      CHANNELS.FORGE_RESOLVE_AUTHOR_AVATAR,
-      handleForgeResolveAuthorAvatar,
-    ),
-    getTokenHealth: op(
-      CHANNELS.FORGE_GET_TOKEN_HEALTH,
-      handleForgeGetTokenHealth,
-    ),
-    getRateLimitDetails: op(
-      CHANNELS.FORGE_GET_RATE_LIMIT_DETAILS,
-      handleForgeGetRateLimitDetails,
-    ),
+    getPRReviewThreads: op(CHANNELS.FORGE_GET_PR_REVIEW_THREADS, handleForgeGetPRReviewThreads),
+    listIssueComments: op(CHANNELS.FORGE_LIST_ISSUE_COMMENTS, handleForgeListIssueComments),
+    resolveAuthorAvatar: op(CHANNELS.FORGE_RESOLVE_AUTHOR_AVATAR, handleForgeResolveAuthorAvatar),
+    getTokenHealth: op(CHANNELS.FORGE_GET_TOKEN_HEALTH, handleForgeGetTokenHealth),
+    getRateLimitDetails: op(CHANNELS.FORGE_GET_RATE_LIMIT_DETAILS, handleForgeGetRateLimitDetails),
   },
 });

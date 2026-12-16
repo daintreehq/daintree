@@ -4,12 +4,11 @@ import { lazyWithPreload, usePreloadedComponent } from "@/lib/lazyWithPreload";
 
 const PreloadableGitHubStatsDropdown = lazyWithPreload(
   () => import("./GitHubStatsDropdown"),
-  (m) => m.GitHubStatsDropdown,
+  (m) => m.GitHubStatsDropdown
 );
 
 /** Registered as the slot's `preload`, so the host's hover can warm this chunk. */
-export const preloadGitHubStatsDropdown =
-  PreloadableGitHubStatsDropdown.preload;
+export const preloadGitHubStatsDropdown = PreloadableGitHubStatsDropdown.preload;
 
 /**
  * What the renderer entry registers for `github.statsDropdown`. That entry is
@@ -21,9 +20,7 @@ export const preloadGitHubStatsDropdown =
 export function LazyGitHubStatsDropdown(props: ForgeStatsDropdownProps) {
   const load = usePreloadedComponent(PreloadableGitHubStatsDropdown);
   if (load.status === "failed") {
-    throw load.error instanceof Error
-      ? load.error
-      : new Error(String(load.error));
+    throw load.error instanceof Error ? load.error : new Error(String(load.error));
   }
   if (load.status === "loading") return <ForgeStatsDropdownLoading />;
   return <PreloadableGitHubStatsDropdown {...props} />;

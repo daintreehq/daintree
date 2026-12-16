@@ -11,10 +11,7 @@ import {
 import { isPointerClaimed } from "@/lib/pointerClaim";
 import { Virtuoso, type VirtuosoHandle } from "react-virtuoso";
 import { GitHubIcon } from "@/components/icons/brands";
-import {
-  isTokenRelatedError,
-  isTransientNetworkError,
-} from "@/lib/forgeErrors";
+import { isTokenRelatedError, isTransientNetworkError } from "@/lib/forgeErrors";
 import {
   Button,
   EmptyState,
@@ -137,9 +134,7 @@ const STALE_BANNER_CLASS =
   "px-3 py-2 border-b border-[var(--border-divider)] flex items-center gap-2 text-text-secondary bg-overlay-soft shrink-0";
 
 function sanitizeIpcError(message: string): string {
-  const cleaned = message
-    .replace(/^Error invoking remote method '[^']+': (?:Error: )?/, "")
-    .trim();
+  const cleaned = message.replace(/^Error invoking remote method '[^']+': (?:Error: )?/, "").trim();
   return cleaned.length > 120 ? cleaned.slice(0, 117) + "…" : cleaned;
 }
 
@@ -183,8 +178,7 @@ function LoadMoreFooter({ context }: { context?: LoadMoreFooterContext }) {
     onOpenSettings,
     onPointerActivate,
   } = context;
-  const isTokenError =
-    loadMoreError !== null && isTokenRelatedError(loadMoreError);
+  const isTokenError = loadMoreError !== null && isTokenRelatedError(loadMoreError);
   return (
     <div
       // The row, not its button, is what the cursor names — the same as a
@@ -202,18 +196,13 @@ function LoadMoreFooter({ context }: { context?: LoadMoreFooterContext }) {
           // offered a button guaranteed to fail again right below the one
           // that could actually fix it.
           <div className="p-2 rounded-[var(--radius-md)] bg-overlay-soft border border-[var(--border-divider)]">
-            <p className="text-xs text-text-secondary">
-              {sanitizeIpcError(loadMoreError)}
-            </p>
+            <p className="text-xs text-text-secondary">{sanitizeIpcError(loadMoreError)}</p>
             <Button
               variant="outline"
               size="xs"
               onClick={isTokenError ? onOpenSettings : onLoadMore}
               data-active={isLoadMoreActive ? "true" : undefined}
-              className={cn(
-                "forge-row mt-1",
-                isLoadMoreActive && "bg-overlay-highlight",
-              )}
+              className={cn("forge-row mt-1", isLoadMoreActive && "bg-overlay-highlight")}
               icon={isTokenError ? "settings" : undefined}
             >
               {isTokenError ? "Open GitHub settings" : "Retry"}
@@ -233,7 +222,7 @@ function LoadMoreFooter({ context }: { context?: LoadMoreFooterContext }) {
               // Neutral, not accent: the keyboard cursor uses the same neutral
               // lift here that it uses on a row, so the two can never both claim
               // the accent at once.
-              isLoadMoreActive && "bg-overlay-highlight text-text-primary",
+              isLoadMoreActive && "bg-overlay-highlight text-text-primary"
             )}
           >
             {showLoadingMoreSpinner ? (
@@ -282,16 +271,14 @@ export function GitHubResourceList({
   onCountUpdate,
 }: GitHubResourceListProps) {
   const searchQuery = useGitHubFilterStore((s) =>
-    type === "issue" ? s.issueSearchQuery : s.prSearchQuery,
+    type === "issue" ? s.issueSearchQuery : s.prSearchQuery
   );
   const setSearchQuery = useGitHubFilterStore((s) =>
-    type === "issue" ? s.setIssueSearchQuery : s.setPrSearchQuery,
+    type === "issue" ? s.setIssueSearchQuery : s.setPrSearchQuery
   ) as (q: string) => void;
-  const filterState = useGitHubFilterStore((s) =>
-    type === "issue" ? s.issueFilter : s.prFilter,
-  );
+  const filterState = useGitHubFilterStore((s) => (type === "issue" ? s.issueFilter : s.prFilter));
   const setFilterState = useGitHubFilterStore((s) =>
-    type === "issue" ? s.setIssueFilter : s.setPrFilter,
+    type === "issue" ? s.setIssueFilter : s.setPrFilter
   ) as (f: StateFilter) => void;
   const prScope = useGitHubFilterStore((s) => s.prScope);
   const setPrScope = useGitHubFilterStore((s) => s.setPrScope);
@@ -299,19 +286,17 @@ export function GitHubResourceList({
   const scopeActive = scope !== "all";
   const clearFilters = useGitHubFilterStore((s) => s.clearFilters);
   const sortOrder = useGitHubFilterStore((s) =>
-    type === "issue" ? s.issueSortOrder : s.prSortOrder,
+    type === "issue" ? s.issueSortOrder : s.prSortOrder
   );
   const setSortOrder = useGitHubFilterStore((s) =>
-    type === "issue" ? s.setIssueSortOrder : s.setPrSortOrder,
+    type === "issue" ? s.setIssueSortOrder : s.setPrSortOrder
   ) as (o: GitHubSortOrder) => void;
   const filtersActive = filterState !== "open" || scopeActive;
   const viewCustomized = filtersActive || sortOrder !== "created";
   const githubConfigInitialized = useGitHubConfigStore((s) => s.isInitialized);
   const githubConfig = useGitHubConfigStore((s) => s.config);
   const showNoTokenEmptyState =
-    githubConfigInitialized &&
-    githubConfig !== null &&
-    !hasAnyGitHubToken(githubConfig);
+    githubConfigInitialized && githubConfig !== null && !hasAnyGitHubToken(githubConfig);
 
   // Self-init the GitHub config store so the no-token empty state can render
   // before any other code path has triggered initialization. This mirrors the
@@ -369,9 +354,7 @@ export function GitHubResourceList({
    * open when the panel hides stays mounted on `document.body`, with stale
    * state and, once Floating UI loses its anchor, at (0,0).
    */
-  const [openRowMenuNumber, setOpenRowMenuNumber] = useState<number | null>(
-    null,
-  );
+  const [openRowMenuNumber, setOpenRowMenuNumber] = useState<number | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const virtuosoRef = useRef<VirtuosoHandle>(null);
 
@@ -381,12 +364,8 @@ export function GitHubResourceList({
   // an exemption — the button's own press state and the results grid's
   // immediate `aria-busy` flip are the acknowledgement.
   const [showSpinner, setShowSpinner] = useState(false);
-  const showSpinnerTimerRef = useRef<ReturnType<typeof setTimeout> | null>(
-    null,
-  );
-  const spinnerDwellTimerRef = useRef<ReturnType<typeof setTimeout> | null>(
-    null,
-  );
+  const showSpinnerTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const spinnerDwellTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const spinnerVisibleSinceRef = useRef<number | null>(null);
   const isManualRefreshRef = useRef(false);
   const mountedRef = useRef(true);
@@ -395,10 +374,8 @@ export function GitHubResourceList({
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
-      if (showSpinnerTimerRef.current)
-        clearTimeout(showSpinnerTimerRef.current);
-      if (spinnerDwellTimerRef.current)
-        clearTimeout(spinnerDwellTimerRef.current);
+      if (showSpinnerTimerRef.current) clearTimeout(showSpinnerTimerRef.current);
+      if (spinnerDwellTimerRef.current) clearTimeout(spinnerDwellTimerRef.current);
     };
   }, []);
 
@@ -490,24 +467,19 @@ export function GitHubResourceList({
   const handleOpenInGitHub = useCallback(() => {
     // An exact number lookup ignores the scope in the list, so the browser
     // page must too, or it would filter out the very PR the panel is showing.
-    const scopeApplies =
-      numberQuery === null || numberQuery.kind === "open-ended";
+    const scopeApplies = numberQuery === null || numberQuery.kind === "open-ended";
     const query =
-      [scopeApplies ? prScopeQualifier(scope) : "", searchQuery.trim()]
-        .filter(Boolean)
-        .join(" ") || undefined;
+      [scopeApplies ? prScopeQualifier(scope) : "", searchQuery.trim()].filter(Boolean).join(" ") ||
+      undefined;
     const state = filterState as string;
     // dispatch() never throws — failures come back as { ok: false }, so they
     // must be surfaced here or the click silently does nothing.
-    const actionId =
-      type === "issue"
-        ? ("forge.openIssues" as const)
-        : ("forge.openPRs" as const);
+    const actionId = type === "issue" ? ("forge.openIssues" as const) : ("forge.openPRs" as const);
     const open = () => {
       const dispatched = actionService.dispatch(
         actionId,
         { projectPath, query, state },
-        { source: "user" },
+        { source: "user" }
       );
       void dispatched.then((result) => {
         if (!result.ok) {
@@ -529,12 +501,7 @@ export function GitHubResourceList({
                 variant: "secondary",
                 onClick: () => {
                   void navigator.clipboard
-                    ?.writeText(
-                      safeStringify(
-                        { action: actionId, error: result.error },
-                        2,
-                      ),
-                    )
+                    ?.writeText(safeStringify({ action: actionId, error: result.error }, 2))
                     .catch(() => {
                       // Clipboard writes can reject in unfocused contexts; the
                       // toast already carries the friendly summary.
@@ -548,15 +515,7 @@ export function GitHubResourceList({
     };
     open();
     handleClose();
-  }, [
-    searchQuery,
-    filterState,
-    scope,
-    numberQuery,
-    type,
-    projectPath,
-    handleClose,
-  ]);
+  }, [searchQuery, filterState, scope, numberQuery, type, projectPath, handleClose]);
 
   /**
    * Open the forge's compose page. This used to call `handleOpenInGitHub()`,
@@ -572,9 +531,7 @@ export function GitHubResourceList({
    */
   const handleCreateNew = useCallback(() => {
     const repoRootFrom = (url: string): string | null => {
-      const match = /^(https?:\/\/[^/]+\/[^/]+\/[^/]+)\/(?:issues|pull)\//.exec(
-        url,
-      );
+      const match = /^(https?:\/\/[^/]+\/[^/]+\/[^/]+)\/(?:issues|pull)\//.exec(url);
       return match ? match[1]! : null;
     };
     void (async () => {
@@ -592,8 +549,7 @@ export function GitHubResourceList({
         handleOpenInGitHub();
         return;
       }
-      const target =
-        type === "issue" ? `${root}/issues/new` : `${root}/compare`;
+      const target = type === "issue" ? `${root}/issues/new` : `${root}/compare`;
       // dispatch() resolves `{ ok: false }` rather than throwing, so an ignored
       // result is a button that silently does nothing. The retry re-opens the
       // target already resolved rather than re-entering the handler: the root
@@ -608,9 +564,7 @@ export function GitHubResourceList({
               notify({
                 type: "error",
                 title:
-                  type === "issue"
-                    ? "Couldn't open new issue"
-                    : "Couldn't open new pull request",
+                  type === "issue" ? "Couldn't open new issue" : "Couldn't open new pull request",
                 message: `Daintree couldn't hand off to the browser. Open ${target} manually, or try again.`,
                 action: { label: "Try again", onClick: open },
               });
@@ -623,9 +577,7 @@ export function GitHubResourceList({
   }, [data, projectPath, type, handleOpenInGitHub, handleClose]);
 
   const openCreateDialog = useWorktreeSelectionStore((s) => s.openCreateDialog);
-  const openCreateDialogForPR = useWorktreeSelectionStore(
-    (s) => s.openCreateDialogForPR,
-  );
+  const openCreateDialogForPR = useWorktreeSelectionStore((s) => s.openCreateDialogForPR);
   const selectWorktree = useWorktreeSelectionStore((s) => s.selectWorktree);
 
   const handleCreateWorktree = useCallback(
@@ -637,7 +589,7 @@ export function GitHubResourceList({
       }
       handleClose();
     },
-    [openCreateDialog, openCreateDialogForPR, handleClose],
+    [openCreateDialog, openCreateDialogForPR, handleClose]
   );
 
   const handleSwitchToWorktree = useCallback(
@@ -645,7 +597,7 @@ export function GitHubResourceList({
       selectWorktree(worktreeId);
       handleClose();
     },
-    [selectWorktree, handleClose],
+    [selectWorktree, handleClose]
   );
 
   /**
@@ -660,14 +612,11 @@ export function GitHubResourceList({
   // surface down because it rendered without a worktree store would be a
   // crash over a detail it can do without. The selector returns the map's own
   // reference, which is the stability `useSyncExternalStore` requires.
-  const worktreeMap = useWorktreeStoreOptional(
-    (s) => s.worktrees,
-    EMPTY_WORKTREES,
-  );
+  const worktreeMap = useWorktreeStoreOptional((s) => s.worktrees, EMPTY_WORKTREES);
   const activeWorktreeId = useWorktreeSelectionStore((s) => s.activeWorktreeId);
   const worktreeIndex = useMemo(
     () => buildWorktreeIndex(worktreeMap.values(), type, activeWorktreeId),
-    [worktreeMap, type, activeWorktreeId],
+    [worktreeMap, type, activeWorktreeId]
   );
 
   /**
@@ -692,8 +641,7 @@ export function GitHubResourceList({
                 message: `Daintree couldn't hand off to the browser. Open ${url} manually, or try again.`,
                 coalesce: {
                   key: `forge-open-item-failed:${projectPath}`,
-                  buildMessage: () =>
-                    "Daintree couldn't hand off to the browser.",
+                  buildMessage: () => "Daintree couldn't hand off to the browser.",
                 },
                 action: { label: "Try again", onClick: open },
               });
@@ -703,7 +651,7 @@ export function GitHubResourceList({
       open();
       handleClose();
     },
-    [handleClose, projectPath],
+    [handleClose, projectPath]
   );
 
   /**
@@ -745,8 +693,7 @@ export function GitHubResourceList({
   const returnFocusToSearch = useCallback(() => {
     if (!isDropdownOpenRef.current) return;
     const active = document.activeElement;
-    const modal =
-      active instanceof Element ? active.closest('[aria-modal="true"]') : null;
+    const modal = active instanceof Element ? active.closest('[aria-modal="true"]') : null;
     if (modal && !rootRef.current?.contains(modal)) return;
     focusSearchInput();
   }, [focusSearchInput]);
@@ -811,18 +758,14 @@ export function GitHubResourceList({
     focusSearchInput();
   }, [setSearchQuery, focusSearchInput]);
 
-  const {
-    ref: scrollShadowRef,
-    topShadow,
-    bottomShadow,
-  } = useScrollShadowOverlays();
+  const { ref: scrollShadowRef, topShadow, bottomShadow } = useScrollShadowOverlays();
   // Virtuoso hands back `HTMLElement | Window | null`; the shadow hook only
   // ever wants the element.
   const handleScrollerRef = useCallback(
     (el: HTMLElement | Window | null) => {
       scrollShadowRef(el instanceof HTMLElement ? el : null);
     },
-    [scrollShadowRef],
+    [scrollShadowRef]
   );
 
   /**
@@ -853,7 +796,7 @@ export function GitHubResourceList({
   /** The selection as an array — the objects the bulk action will act on. */
   const selectedItems = useMemo(
     () => Array.from(selection.selectedItems.values()),
-    [selection.selectedItems],
+    [selection.selectedItems]
   );
 
   /**
@@ -891,8 +834,7 @@ export function GitHubResourceList({
   // something the hook would not do.
   const canLoadMore = hasMore && !isRateLimited;
   const maxIndex = data.length - 1 + (canLoadMore ? 1 : 0);
-  const activeItem =
-    activeIndex >= 0 && activeIndex < data.length ? data[activeIndex] : null;
+  const activeItem = activeIndex >= 0 && activeIndex < data.length ? data[activeIndex] : null;
   const isLoadMoreActive = canLoadMore && activeIndex === data.length;
   // The cursor can sit on Load more, and when it does `aria-activedescendant`
   // has to name it — leaving the attribute undefined told assistive tech the
@@ -951,13 +893,9 @@ export function GitHubResourceList({
     }
     if (previousData === data) return;
     const previousNumber =
-      activeIndexRef.current >= 0
-        ? previousData[activeIndexRef.current]?.number
-        : undefined;
+      activeIndexRef.current >= 0 ? previousData[activeIndexRef.current]?.number : undefined;
     const nextIndex =
-      previousNumber === undefined
-        ? -1
-        : data.findIndex((item) => item.number === previousNumber);
+      previousNumber === undefined ? -1 : data.findIndex((item) => item.number === previousNumber);
     followedIndexRef.current = nextIndex;
     setActiveIndex(nextIndex);
   }, [data, cursorScope]);
@@ -970,7 +908,7 @@ export function GitHubResourceList({
       revealSeenIndexRef.current = -1;
       followedIndexRef.current = null;
     },
-    [],
+    []
   );
 
   useEffect(() => {
@@ -983,21 +921,14 @@ export function GitHubResourceList({
     // a half-visible row out from under the pointer.
     // Found by grid position, not resource id, so a refresh that swaps the
     // resource in this slot doesn't re-run the reveal on its own.
-    const row = document.querySelector(
-      `#github-${type}-list [aria-rowindex="${activeIndex + 1}"]`,
-    );
+    const row = document.querySelector(`#github-${type}-list [aria-rowindex="${activeIndex + 1}"]`);
     if (isPointerClaimed(row)) return;
     if (isLoadMoreActive) {
-      document
-        .getElementById(`github-${type}-load-more`)
-        ?.scrollIntoView({ block: "nearest" });
+      document.getElementById(`github-${type}-load-more`)?.scrollIntoView({ block: "nearest" });
       return;
     }
     if (activeIndex < data.length) {
-      virtuosoRef.current?.scrollIntoView({
-        index: activeIndex,
-        behavior: "auto",
-      });
+      virtuosoRef.current?.scrollIntoView({ index: activeIndex, behavior: "auto" });
     }
   }, [activeIndex, data.length, isLoadMoreActive, type]);
 
@@ -1005,7 +936,7 @@ export function GitHubResourceList({
     void actionService.dispatch(
       "app.settings.openTab",
       { tab: "code-forge", subtab: "github", sectionId: "github-token" },
-      { source: "user" },
+      { source: "user" }
     );
     handleClose();
   }, [handleClose]);
@@ -1048,7 +979,7 @@ export function GitHubResourceList({
               const { primaryAction } = deriveRowModel(
                 activeItem,
                 worktreeIndex.get(activeItem.number),
-                activeWorktreeId,
+                activeWorktreeId
               );
               switch (primaryAction.kind) {
                 case "switch":
@@ -1119,21 +1050,15 @@ export function GitHubResourceList({
       searchQuery,
       setSearchQuery,
       selection,
-    ],
+    ]
   );
 
   // Pagination gets the same Doherty gate as everything else: a page that
   // arrives inside 400ms should not have flashed a spinner on the way, and one
   // that takes longer than five seconds should say so rather than spin
   // silently. `useDeferredLoading` owns the gate.
-  const showLoadingMoreSpinner = useDeferredLoading(
-    loadingMore,
-    UI_DOHERTY_THRESHOLD,
-  );
-  const isSlowLoadingMore = useDeferredLoading(
-    loadingMore,
-    UI_STILL_WORKING_MS,
-  );
+  const showLoadingMoreSpinner = useDeferredLoading(loadingMore, UI_DOHERTY_THRESHOLD);
+  const isSlowLoadingMore = useDeferredLoading(loadingMore, UI_STILL_WORKING_MS);
 
   const footerContext = useMemo<LoadMoreFooterContext>(
     () => ({
@@ -1160,7 +1085,7 @@ export function GitHubResourceList({
       data.length,
       handleLoadMore,
       handleOpenGitHubSettings,
-    ],
+    ]
   );
 
   /**
@@ -1178,9 +1103,7 @@ export function GitHubResourceList({
     //    the state tab too when that is also narrowing the view. The label says
     //    which, so the button never undoes more than it claims to.
     const hasQuery =
-      exactNumberNotFound !== null ||
-      numberQuery !== null ||
-      trimmedSearch.length > 0;
+      exactNumberNotFound !== null || numberQuery !== null || trimmedSearch.length > 0;
     if (hasQuery || scopeActive) {
       const filtersNarrow = filterState !== "open" || scopeActive;
       const title =
@@ -1203,8 +1126,7 @@ export function GitHubResourceList({
               variant="ghost"
               size="sm"
               onClick={() => {
-                if (filterState !== "open")
-                  setFilterState("open" as StateFilter);
+                if (filterState !== "open") setFilterState("open" as StateFilter);
                 if (scopeActive) setPrScope("all");
                 if (hasQuery) handleClearSearch();
               }}
@@ -1229,11 +1151,7 @@ export function GitHubResourceList({
           scale="canvas"
           title={`No ${filterState} ${resourceLabel}`}
           action={
-            <Button
-              variant="ghost"
-              size="sm"
-              onClick={() => setFilterState("open" as StateFilter)}
-            >
+            <Button variant="ghost" size="sm" onClick={() => setFilterState("open" as StateFilter)}>
               {`Show open ${resourceLabel}`}
             </Button>
           }
@@ -1254,12 +1172,7 @@ export function GitHubResourceList({
             : "Open a pull request when a branch is ready to review."
         }
         action={
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={handleCreateNew}
-            icon="plus"
-          >
+          <Button variant="outline" size="sm" onClick={handleCreateNew} icon="plus">
             {type === "issue" ? "New issue" : "New pull request"}
           </Button>
         }
@@ -1281,12 +1194,7 @@ export function GitHubResourceList({
           title="GitHub not connected"
           description="Add a personal access token to browse issues and pull requests for this project."
           action={
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={handleOpenGitHubSettings}
-              icon="settings"
-            >
+            <Button variant="outline" size="sm" onClick={handleOpenGitHubSettings} icon="settings">
               Add GitHub token
             </Button>
           }
@@ -1297,10 +1205,7 @@ export function GitHubResourceList({
   }
 
   return (
-    <div
-      ref={rootRef}
-      className={cn("relative flex flex-col", FORGE_DROPDOWN_PANEL_SIZE)}
-    >
+    <div ref={rootRef} className={cn("relative flex flex-col", FORGE_DROPDOWN_PANEL_SIZE)}>
       <div className={RESOURCE_PANEL_HEADER}>
         <div className="flex items-center gap-2">
           <SearchField
@@ -1353,8 +1258,7 @@ export function GitHubResourceList({
                 "Refreshing…"
               ) : lastUpdatedAt != null && !showStaleFreshness ? (
                 <>
-                  Refresh &middot; updated{" "}
-                  <LiveTimeAgo timestamp={lastUpdatedAt} />
+                  Refresh &middot; updated <LiveTimeAgo timestamp={lastUpdatedAt} />
                 </>
               ) : (
                 "Refresh"
@@ -1367,10 +1271,7 @@ export function GitHubResourceList({
               two permanent rows above the list — a quarter of the panel spent
               on controls that are rarely touched. What a narrowed view is
               doing is said in words under the search row instead. */}
-          <DropdownMenu
-            open={viewOptionsOpen}
-            onOpenChange={setViewOptionsOpen}
-          >
+          <DropdownMenu open={viewOptionsOpen} onOpenChange={setViewOptionsOpen}>
             <DropdownMenuTrigger asChild>
               <IconButton
                 variant="ghost"
@@ -1383,7 +1284,7 @@ export function GitHubResourceList({
                   "shrink-0 [&_svg]:size-3.5",
                   // A non-default view is a neutral lifted state, not a badge.
                   // The old blue dot read as unread activity.
-                  viewCustomized && "bg-overlay-soft text-text-primary",
+                  viewCustomized && "bg-overlay-soft text-text-primary"
                 )}
               />
             </DropdownMenuTrigger>
@@ -1409,9 +1310,7 @@ export function GitHubResourceList({
               <DropdownMenuRadioGroup
                 aria-label="State"
                 value={filterState}
-                onValueChange={(value: string) =>
-                  setFilterState(value as StateFilter)
-                }
+                onValueChange={(value: string) => setFilterState(value as StateFilter)}
               >
                 {stateTabs.map((tab) => (
                   <DropdownMenuRadioItem key={tab.value} value={tab.value}>
@@ -1427,20 +1326,13 @@ export function GitHubResourceList({
                     aria-label="Involvement"
                     value={prScope}
                     onValueChange={(value: string) => {
-                      if (
-                        value === "all" ||
-                        value === "mine" ||
-                        value === "needs-review"
-                      ) {
+                      if (value === "all" || value === "mine" || value === "needs-review") {
                         setPrScope(value);
                       }
                     }}
                   >
                     {SCOPE_OPTIONS.map((option) => (
-                      <DropdownMenuRadioItem
-                        key={option.value}
-                        value={option.value}
-                      >
+                      <DropdownMenuRadioItem key={option.value} value={option.value}>
                         {option.label}
                       </DropdownMenuRadioItem>
                     ))}
@@ -1453,16 +1345,11 @@ export function GitHubResourceList({
                 aria-label="Sort by"
                 value={sortOrder}
                 onValueChange={(value: string) => {
-                  if (value === "created" || value === "updated")
-                    setSortOrder(value);
+                  if (value === "created" || value === "updated") setSortOrder(value);
                 }}
               >
-                <DropdownMenuRadioItem value="created">
-                  Newest
-                </DropdownMenuRadioItem>
-                <DropdownMenuRadioItem value="updated">
-                  Recently updated
-                </DropdownMenuRadioItem>
+                <DropdownMenuRadioItem value="created">Newest</DropdownMenuRadioItem>
+                <DropdownMenuRadioItem value="updated">Recently updated</DropdownMenuRadioItem>
               </DropdownMenuRadioGroup>
             </DropdownMenuContent>
           </DropdownMenu>
@@ -1472,10 +1359,7 @@ export function GitHubResourceList({
               to the search query grew the stacked header on the first
               keystroke and shoved the list down. A trigger that is always
               present at a fixed size is neither. */}
-          <DropdownMenu
-            open={selectionMenuOpen}
-            onOpenChange={setSelectionMenuOpen}
-          >
+          <DropdownMenu open={selectionMenuOpen} onOpenChange={setSelectionMenuOpen}>
             <DropdownMenuTrigger asChild>
               {/* No lift while a selection is live: the bulk bar already
                   states the count, and a second membership signal here
@@ -1511,8 +1395,7 @@ export function GitHubResourceList({
               <DropdownMenuLabel>Select</DropdownMenuLabel>
               {(() => {
                 const allSelected =
-                  data.length > 0 &&
-                  data.every((item) => selection.selectedIds.has(item.number));
+                  data.length > 0 && data.every((item) => selection.selectedIds.has(item.number));
                 // Assignment, not worktree readiness — the two measure
                 // different things, so this one does NOT inherit the open
                 // filter below. `data` is already scoped by the state tab,
@@ -1521,16 +1404,13 @@ export function GitHubResourceList({
                 // absent for them rather than permanently empty.
                 const unassigned =
                   type === "issue"
-                    ? data.filter(
-                        (item) => (item as Issue).assignees.length === 0,
-                      )
+                    ? data.filter((item) => (item as Issue).assignees.length === 0)
                     : null;
                 // Open as well as worktree-less: the bulk planner skips
                 // closed issues and merged PRs outright, so selecting them
                 // would walk you into a dialog with nothing left to create.
                 const withoutWorktree = data.filter(
-                  (item) =>
-                    item.state === "open" && !worktreeIndex.has(item.number),
+                  (item) => item.state === "open" && !worktreeIndex.has(item.number)
                 );
 
                 const options: {
@@ -1709,18 +1589,9 @@ export function GitHubResourceList({
             leaving stale DOM trees with stale closures. See BulkActionBar. */}
         {loading && !data.length ? (
           <div key="github-skeleton" className="flex-1 min-h-0 flex flex-col">
-            <div
-              className={cn(
-                "flex-1 min-h-0 overflow-hidden",
-                RESOURCE_LIST_GUTTER,
-              )}
-            >
+            <div className={cn("flex-1 min-h-0 overflow-hidden", RESOURCE_LIST_GUTTER)}>
               <GitHubResourceRowsSkeleton
-                count={
-                  initialCount && initialCount > 0
-                    ? initialCount
-                    : MAX_SKELETON_ITEMS
-                }
+                count={initialCount && initialCount > 0 ? initialCount : MAX_SKELETON_ITEMS}
                 type={type}
               />
             </div>
@@ -1747,8 +1618,7 @@ export function GitHubResourceList({
                   {rateLimitResetAt != null ? (
                     <span className="whitespace-nowrap tabular-nums">
                       {" "}
-                      &middot; resumes{" "}
-                      <LiveRateLimitCountdown resetAt={rateLimitResetAt} />
+                      &middot; resumes <LiveRateLimitCountdown resetAt={rateLimitResetAt} />
                     </span>
                   ) : null}
                 </p>
@@ -1848,45 +1718,36 @@ export function GitHubResourceList({
             </div>
           </div>
         ) : null}
-        {!loading &&
-          !data.length &&
-          error &&
-          !isTokenError &&
-          !isRateLimited && (
-            /* An alert, like the stale-data banner: the shared status node stays
+        {!loading && !data.length && error && !isTokenError && !isRateLimited && (
+          /* An alert, like the stale-data banner: the shared status node stays
              quiet whenever an error is showing, so without this a cold-start
              failure was announced by nothing at all. The same composition as
              every other state the panel can be in, and as the commits list's
              failure, with a glyph for the cause rather than one for all. */
-            <div role="alert" className="contents">
-              <EmptyState
-                variant="zero-data"
-                scale="canvas"
-                icon={isTransientNetworkError(error) ? "wifi-off" : "circle-x"}
-                title={
-                  isTransientNetworkError(error)
-                    ? "Couldn't reach GitHub"
-                    : `Couldn't load ${type === "issue" ? "issues" : "pull requests"}`
-                }
-                description={
-                  isTransientNetworkError(error)
-                    ? "Check your connection, then retry."
-                    : sanitizeIpcError(error)
-                }
-                action={
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    onClick={handleRetry}
-                    icon="refresh"
-                  >
-                    Retry
-                  </Button>
-                }
-                className="flex-1 justify-center"
-              />
-            </div>
-          )}
+          <div role="alert" className="contents">
+            <EmptyState
+              variant="zero-data"
+              scale="canvas"
+              icon={isTransientNetworkError(error) ? "wifi-off" : "circle-x"}
+              title={
+                isTransientNetworkError(error)
+                  ? "Couldn't reach GitHub"
+                  : `Couldn't load ${type === "issue" ? "issues" : "pull requests"}`
+              }
+              description={
+                isTransientNetworkError(error)
+                  ? "Check your connection, then retry."
+                  : sanitizeIpcError(error)
+              }
+              action={
+                <Button variant="outline" size="sm" onClick={handleRetry} icon="refresh">
+                  Retry
+                </Button>
+              }
+              className="flex-1 justify-center"
+            />
+          </div>
+        )}
         {!loading && !data.length && error && isTokenError && (
           <div role="alert" className="contents">
             <EmptyState
@@ -1948,12 +1809,7 @@ export function GitHubResourceList({
           Hidden entirely while a selection is live: `BulkActionBar` takes over
           this band at the same height, so the panel never grows a second
           bottom bar or loses a row of list to one. */}
-      <div
-        className={cn(
-          RESOURCE_PANEL_FOOTER,
-          selection.selectedItems.size > 0 && "hidden",
-        )}
-      >
+      <div className={cn(RESOURCE_PANEL_FOOTER, selection.selectedItems.size > 0 && "hidden")}>
         <Button
           variant="ghost"
           size="sm"

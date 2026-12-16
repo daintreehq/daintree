@@ -1,10 +1,5 @@
 import { useLayoutEffect, useRef, useState } from "react";
-import {
-  Checkbox,
-  ConfirmDialog,
-  Icon,
-  SettingsRow,
-} from "@daintreehq/plugin-ui";
+import { Checkbox, ConfirmDialog, Icon, SettingsRow } from "@daintreehq/plugin-ui";
 import { logError } from "@/utils/logger";
 import { GITHUB_PLUGIN_ID } from "../../shared/enterprise.js";
 import {
@@ -17,11 +12,7 @@ import {
 
 function invoke<T>(channel: string, args: unknown): Promise<T> {
   try {
-    return window.electron.plugin.invoke(
-      GITHUB_PLUGIN_ID,
-      channel,
-      args,
-    ) as Promise<T>;
+    return window.electron.plugin.invoke(GITHUB_PLUGIN_ID, channel, args) as Promise<T>;
   } catch (error) {
     return Promise.reject(error);
   }
@@ -33,13 +24,8 @@ function invoke<T>(channel: string, args: unknown): Promise<T> {
  * plaintext isn't held here while the person decides.
  */
 async function digestToken(token: string): Promise<string> {
-  const bytes = await crypto.subtle.digest(
-    "SHA-256",
-    new TextEncoder().encode(token),
-  );
-  return Array.from(new Uint8Array(bytes), (byte) =>
-    byte.toString(16).padStart(2, "0"),
-  ).join("");
+  const bytes = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(token));
+  return Array.from(new Uint8Array(bytes), (byte) => byte.toString(16).padStart(2, "0")).join("");
 }
 
 /** A checked save, captured when it was submitted. */
@@ -65,7 +51,7 @@ const SAVED = "The token is saved in Daintree, but";
 function failureMessage(
   reason: GhSignInFailureReason,
   machine: string,
-  missingScopes?: string[],
+  missingScopes?: string[]
 ): string {
   switch (reason) {
     case "cli-not-found":
@@ -155,7 +141,7 @@ export function useGhCliSignIn(host: string | null, machine: string) {
     tokenDigest: string,
     account: string | null,
     expected: GhAccountObservation,
-    retried = false,
+    retried = false
   ): Promise<void> => {
     if (!isCurrent(attempt)) return;
     setPhase("signing-in");
@@ -168,10 +154,7 @@ export function useGhCliSignIn(host: string | null, machine: string) {
       });
     } catch (error) {
       logError("Failed to sign in GitHub CLI", error);
-      finish(attempt, {
-        tone: "error",
-        message: `${SAVED} GitHub CLI couldn't be signed in.`,
-      });
+      finish(attempt, { tone: "error", message: `${SAVED} GitHub CLI couldn't be signed in.` });
       return;
     }
     if (!isCurrent(attempt)) return;
@@ -187,7 +170,7 @@ export function useGhCliSignIn(host: string | null, machine: string) {
           : {
               tone: "warning",
               message: `GitHub CLI on ${machine} is signed in to ${target}${who}, but git isn't set up to use it. Run gh auth setup-git --hostname ${target} there.`,
-            },
+            }
       );
       return;
     }
@@ -204,20 +187,10 @@ export function useGhCliSignIn(host: string | null, machine: string) {
         return;
       }
       if (!retried) {
-        await commit(
-          attempt,
-          target,
-          tokenDigest,
-          account,
-          result.current,
-          true,
-        );
+        await commit(attempt, target, tokenDigest, account, result.current, true);
         return;
       }
-      finish(attempt, {
-        tone: "error",
-        message: `${SAVED} GitHub CLI's sign-in kept changing.`,
-      });
+      finish(attempt, { tone: "error", message: `${SAVED} GitHub CLI's sign-in kept changing.` });
       return;
     }
     finish(attempt, {
@@ -244,11 +217,7 @@ export function useGhCliSignIn(host: string | null, machine: string) {
       supersede();
       const attempt = generation.current.value;
       try {
-        return {
-          generation: attempt,
-          host,
-          tokenDigest: await digestToken(token),
-        };
+        return { generation: attempt, host, tokenDigest: await digestToken(token) };
       } catch (error) {
         logError("Failed to prepare the GitHub CLI sign-in", error);
         return { generation: attempt, host, tokenDigest: null };
@@ -256,42 +225,28 @@ export function useGhCliSignIn(host: string | null, machine: string) {
     },
 
     /** Call once the save validated. `account` is the token's, when the save named it. */
-    async afterSave(
-      ticket: GhSignInTicket | null,
-      account?: string,
-    ): Promise<void> {
+    async afterSave(ticket: GhSignInTicket | null, account?: string): Promise<void> {
       if (!ticket || !isCurrent(ticket.generation)) return;
       const attempt = ticket.generation;
       const target = ticket.host;
       const tokenDigest = ticket.tokenDigest;
       setChecked(false);
       if (!tokenDigest) {
-        finish(attempt, {
-          tone: "error",
-          message: `${SAVED} GitHub CLI couldn't be signed in.`,
-        });
+        finish(attempt, { tone: "error", message: `${SAVED} GitHub CLI couldn't be signed in.` });
         return;
       }
       setPhase("checking");
       let status: GhAccountStatus;
       try {
-        status = await invoke<GhAccountStatus>(GH_SIGN_IN_CHANNELS.status, {
-          host: target,
-        });
+        status = await invoke<GhAccountStatus>(GH_SIGN_IN_CHANNELS.status, { host: target });
       } catch (error) {
         logError("Failed to read the GitHub CLI sign-in", error);
-        finish(attempt, {
-          tone: "error",
-          message: `${SAVED} GitHub CLI couldn't be signed in.`,
-        });
+        finish(attempt, { tone: "error", message: `${SAVED} GitHub CLI couldn't be signed in.` });
         return;
       }
       if (!isCurrent(attempt)) return;
       if (!status.ok) {
-        finish(attempt, {
-          tone: "error",
-          message: failureMessage(status.reason, machine),
-        });
+        finish(attempt, { tone: "error", message: failureMessage(status.reason, machine) });
         return;
       }
       if (status.signedIn) {
@@ -300,17 +255,11 @@ export function useGhCliSignIn(host: string | null, machine: string) {
           host: target,
           tokenDigest,
           account: account ?? null,
-          current: {
-            signedIn: true,
-            account: status.account,
-            accounts: status.accounts,
-          },
+          current: { signedIn: true, account: status.account, accounts: status.accounts },
         });
         return;
       }
-      await commit(attempt, target, tokenDigest, account ?? null, {
-        signedIn: false,
-      });
+      await commit(attempt, target, tokenDigest, account ?? null, { signedIn: false });
     },
 
     /** The credential changed another way (Clear, Import): drop what an earlier save started. */
@@ -350,15 +299,8 @@ export function useGhCliSignIn(host: string | null, machine: string) {
     pending,
 
     async confirm(): Promise<void> {
-      if (!pending || phase !== "confirming" || !isCurrent(pending.generation))
-        return;
-      const {
-        generation: attempt,
-        host: target,
-        tokenDigest,
-        account,
-        current,
-      } = pending;
+      if (!pending || phase !== "confirming" || !isCurrent(pending.generation)) return;
+      const { generation: attempt, host: target, tokenDigest, account, current } = pending;
       setPending(null);
       await commit(attempt, target, tokenDigest, account, current);
     },
@@ -368,10 +310,7 @@ export function useGhCliSignIn(host: string | null, machine: string) {
       const attempt = pending.generation;
       setPending(null);
       // Only what Cancel establishes: gh may have changed elsewhere meanwhile.
-      finish(attempt, {
-        tone: "warning",
-        message: "GitHub CLI wasn't changed.",
-      });
+      finish(attempt, { tone: "warning", message: "GitHub CLI wasn't changed." });
     },
   };
 }
@@ -407,13 +346,7 @@ export function GhCliSignInRow({
 }
 
 /** Asks before gh's existing sign-in for the host is replaced. */
-export function GhCliSignInConfirm({
-  signIn,
-  machine,
-}: {
-  signIn: GhCliSignIn;
-  machine: string;
-}) {
+export function GhCliSignInConfirm({ signIn, machine }: { signIn: GhCliSignIn; machine: string }) {
   const pending = signIn.pending;
   const current = pending?.current.account ?? null;
   const incoming = pending?.account ?? null;
@@ -435,13 +368,11 @@ export function GhCliSignInConfirm({
         : `GitHub CLI on ${machine} already has a sign-in for ${host} that it doesn't name.`
     } Continuing signs it in with the token you just saved${asAccount(incoming)}, which gh then uses for ${host}.`;
     const heldInactive =
-      incoming !== null &&
-      (pending?.current.accounts ?? []).some((login) => same(login, incoming));
+      incoming !== null && (pending?.current.accounts ?? []).some((login) => same(login, incoming));
     if (heldInactive) {
       description += ` gh also holds an older token for @${incoming}, which this replaces.`;
     } else if (incoming === null) {
-      description +=
-        " Daintree couldn't tell which account that token belongs to.";
+      description += " Daintree couldn't tell which account that token belongs to.";
     }
   }
 

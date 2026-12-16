@@ -29,10 +29,7 @@ import { HostClipboardGrants } from "./HostClipboardGrants";
 import { HostPluginViewConsents } from "./HostPluginViewConsents";
 import { CloudMachineSection } from "./CloudMachineSection";
 import { RemoveCloudHostDialog } from "./RemoveCloudHostDialog";
-import {
-  cloudStatusFor,
-  useCloudHosts,
-} from "@/components/Hosts/cloud/cloudHostsState";
+import { cloudStatusFor, useCloudHosts } from "@/components/Hosts/cloud/cloudHostsState";
 import {
   canDeleteMachines,
   cloudProviderFor,
@@ -63,11 +60,7 @@ import { SshSignInDialog } from "./SshSignInDialog";
 import { HostAgentSignInDialog } from "./HostAgentSignInDialog";
 import { useSshSignIn } from "./useSshSignIn";
 import { describeHostForge } from "@/components/Hosts/hostForges";
-import {
-  cancelPlacement,
-  isSwitchFailure,
-  placeAgain,
-} from "@/components/Hosts/pendingPlacement";
+import { cancelPlacement, isSwitchFailure, placeAgain } from "@/components/Hosts/pendingPlacement";
 import { CancelCloudPlacementDialog } from "@/components/Hosts/CancelCloudPlacementDialog";
 import { isMadeForPlacement } from "@/components/Hosts/cloudWorktreePlacement";
 import { clientErrorText } from "@/utils/clientAppError";
@@ -99,10 +92,7 @@ interface HostDetailProps {
  * change made elsewhere (another window's rename) replaces a draft nobody
  * touched, and an edit begun before it is never written over it silently.
  */
-function useCommittedField(
-  current: string,
-  commit: (value: string) => Promise<unknown>,
-) {
+function useCommittedField(current: string, commit: (value: string) => Promise<unknown>) {
   const [draft, setDraft] = useState(current);
   /** The value the draft was started from. */
   const [base, setBase] = useState(current);
@@ -126,9 +116,7 @@ function useCommittedField(
     if (base !== current && current !== pending) {
       // Asked once: saving again keeps the edit, now made against the new value.
       setBase(current);
-      setError(
-        `Renamed to "${current}" in another window. Save again to use "${next}" instead`,
-      );
+      setError(`Renamed to "${current}" in another window. Save again to use "${next}" instead`);
       return;
     }
     setPending(next);
@@ -143,7 +131,7 @@ function useCommittedField(
       (err: unknown) => {
         settle();
         setError(clientErrorText(err, "Couldn't save"));
-      },
+      }
     );
   };
   return { draft, setDraft, error, save };
@@ -168,11 +156,7 @@ export function HostDetail({
 }: HostDetailProps) {
   const { descriptor, connection, summary } = entry;
   const hostName = descriptor.name;
-  const headerOwnsBack = useSettingsSubpage({
-    title: hostName,
-    parentLabel: "Hosts",
-    onBack,
-  });
+  const headerOwnsBack = useSettingsSubpage({ title: hostName, parentLabel: "Hosts", onBack });
   const [confirmRemove, setConfirmRemove] = useState(false);
   const cloudSnapshot = useCloudHosts().snapshot;
   const cloud = cloudStatusFor(cloudSnapshot, entry.descriptor.id);
@@ -182,18 +166,14 @@ export function HostDetail({
   const [removeError, setRemoveError] = useState<string | null>(null);
   // Why the update dialog is open, which names it: "Set up…" or "Check for update".
   const [updateOpen, setUpdateOpen] = useState<HostUpdateIntent | null>(
-    openUpdate === "setup" ? "setup" : openUpdate ? "update" : null,
+    openUpdate === "setup" ? "setup" : openUpdate ? "update" : null
   );
   const [connecting, setConnecting] = useState(false);
   // What a press of Connect or Disconnect said, kept with the connection it was pressed for:
   // a host pointed elsewhere since, or a reply that lands after, says nothing about this one.
   const connectionNow = JSON.stringify(descriptor.connection);
-  const [connectSaid, setConnectSaid] = useState<{
-    text: string;
-    connection: string;
-  } | null>(null);
-  const connectError =
-    connectSaid?.connection === connectionNow ? connectSaid.text : null;
+  const [connectSaid, setConnectSaid] = useState<{ text: string; connection: string } | null>(null);
+  const connectError = connectSaid?.connection === connectionNow ? connectSaid.text : null;
   const setConnectError = (text: string | null, connection = connectionNow) =>
     setConnectSaid(text === null ? null : { text, connection });
   // A worktree waiting for this host's setup to finish before it opens here.
@@ -208,7 +188,7 @@ export function HostDetail({
       return;
     }
     cancelPlacement(descriptor.id).catch((err: unknown) =>
-      setPlacementError(clientErrorText(err, "Couldn't cancel")),
+      setPlacementError(clientErrorText(err, "Couldn't cancel"))
     );
   };
   // A switch that already ran is asked for again; anything else goes through setup.
@@ -216,7 +196,7 @@ export function HostDetail({
     setPlacementError(null);
     if (placement && isSwitchFailure(placement)) {
       placeAgain(descriptor.id, placement).catch((err: unknown) =>
-        setPlacementError(clientErrorText(err, "Couldn't retry")),
+        setPlacementError(clientErrorText(err, "Couldn't retry"))
       );
       return;
     }
@@ -227,25 +207,16 @@ export function HostDetail({
   const bringing = bringBacks.isPending(descriptor.id);
   const bringBackSaid = bringing
     ? null
-    : bringBackMessage(
-        bringBacks.outcomeFor(descriptor),
-        descriptor,
-        connection,
-      );
+    : bringBackMessage(bringBacks.outcomeFor(descriptor), descriptor, connection);
   // A refused start's package install, wherever it shows here, is offered once as its own command.
   const statusFix = splitHostFix(connectionLabel(connection));
   const statusError = connectError ?? bringBackSaid;
   const statusErrorFix = statusError ? splitHostFix(statusError) : null;
-  const placementFix = placement?.failure
-    ? splitHostFix(placement.failure.message)
-    : null;
+  const placementFix = placement?.failure ? splitHostFix(placement.failure.message) : null;
   const rootCommand =
-    statusErrorFix?.rootCommand ??
-    statusFix.rootCommand ??
-    placementFix?.rootCommand ??
-    null;
+    statusErrorFix?.rootCommand ?? statusFix.rootCommand ?? placementFix?.rootCommand ?? null;
   const name = useCommittedField(descriptor.name, (value) =>
-    remoteHostsClient.update({ hostId: descriptor.id, name: value }),
+    remoteHostsClient.update({ hostId: descriptor.id, name: value })
   );
   // Only an ssh target can be changed here; another kind of connection is shown as it is.
   const sshTarget = sshTargetOf(descriptor.connection);
@@ -253,7 +224,7 @@ export function HostDetail({
   const removeOutcome = removeHostOutcome(
     descriptor.connection,
     hostName,
-    descriptor.startsOnConnect === true,
+    descriptor.startsOnConnect === true
   );
   const [changeTargetOpen, setChangeTargetOpen] = useState(false);
   const changeTargetButtonRef = useRef<HTMLButtonElement | null>(null);
@@ -266,31 +237,21 @@ export function HostDetail({
     connected ||
     connection.status === "connecting" ||
     connection.status === "driven-elsewhere" ||
-    (connection.status === "unreachable" &&
-      connection.stoppedRetrying !== true);
-  const hostModeOff =
-    connection.status === "unreachable" && connection.hostModeOff === true;
+    (connection.status === "unreachable" && connection.stoppedRetrying !== true);
+  const hostModeOff = connection.status === "unreachable" && connection.hostModeOff === true;
   const loginRefused = sshTarget !== null && isLoginRefused(connection);
   // Signed in, ssh's master is up: the link dials again in batch mode and rides it.
   const signIn = useSshSignIn(() => connect());
   const buildMismatch = connected ? (connection.buildMismatch ?? null) : null;
   const agentClis = [...(liveSummary?.agentClis ?? [])]
-    .map((cli) => ({
-      ...cli,
-      name: getAgentConfig(cli.agentId)?.name ?? cli.agentId,
-    }))
+    .map((cli) => ({ ...cli, name: getAgentConfig(cli.agentId)?.name ?? cli.agentId }))
     .sort((a, b) => nameCollator.compare(a.name, b.name));
   // The CLI whose own sign-in runs in a terminal on the host (#18196). A
   // dropped link ends it there, so it is put away rather than reopened later.
-  const [agentSignIn, setAgentSignIn] = useState<{
-    agentId: string;
-    name: string;
-  } | null>(null);
+  const [agentSignIn, setAgentSignIn] = useState<{ agentId: string; name: string } | null>(null);
   if (!connected && agentSignIn !== null) setAgentSignIn(null);
   const forges = liveSummary?.forges
-    ? [...liveSummary.forges].sort((a, b) =>
-        nameCollator.compare(a.name, b.name),
-      )
+    ? [...liveSummary.forges].sort((a, b) => nameCollator.compare(a.name, b.name))
     : liveSummary?.forges;
   const [notifyDraft, setNotifyDraft] = useState<boolean | null>(null);
   const [notifyError, setNotifyError] = useState<string | null>(null);
@@ -298,15 +259,13 @@ export function HostDetail({
   const setNotifications = (next: boolean) => {
     setNotifyDraft(next);
     setNotifyError(null);
-    remoteHostsClient
-      .update({ hostId: descriptor.id, notificationsEnabled: next })
-      .then(
-        () => setNotifyDraft(null),
-        (err: unknown) => {
-          setNotifyDraft(null);
-          setNotifyError(clientErrorText(err, "Couldn't save this setting"));
-        },
-      );
+    remoteHostsClient.update({ hostId: descriptor.id, notificationsEnabled: next }).then(
+      () => setNotifyDraft(null),
+      (err: unknown) => {
+        setNotifyDraft(null);
+        setNotifyError(clientErrorText(err, "Couldn't save this setting"));
+      }
+    );
   };
 
   const [controlDraft, setControlDraft] = useState<boolean | null>(null);
@@ -315,15 +274,13 @@ export function HostDetail({
   const setControl = (next: boolean) => {
     setControlDraft(next);
     setControlError(null);
-    remoteHostsClient
-      .update({ hostId: descriptor.id, assistantControlEnabled: next })
-      .then(
-        () => setControlDraft(null),
-        (err: unknown) => {
-          setControlDraft(null);
-          setControlError(clientErrorText(err, "Couldn't save this setting"));
-        },
-      );
+    remoteHostsClient.update({ hostId: descriptor.id, assistantControlEnabled: next }).then(
+      () => setControlDraft(null),
+      (err: unknown) => {
+        setControlDraft(null);
+        setControlError(clientErrorText(err, "Couldn't save this setting"));
+      }
+    );
   };
 
   useEffect(() => {
@@ -333,9 +290,7 @@ export function HostDetail({
     let frame = 0;
     let tries = 0;
     const attempt = () => {
-      const back = document.querySelector<HTMLElement>(
-        '[data-testid="settings-subpage-back"]',
-      );
+      const back = document.querySelector<HTMLElement>('[data-testid="settings-subpage-back"]');
       if (back && document.activeElement !== back) back.focus();
       if ((!back || document.activeElement !== back) && tries++ < 30) {
         frame = requestAnimationFrame(attempt);
@@ -346,8 +301,7 @@ export function HostDetail({
   }, [focusBackOnMount]);
 
   useEffect(() => {
-    if (focusSection)
-      document.getElementById(focusSection)?.scrollIntoView({ block: "start" });
+    if (focusSection) document.getElementById(focusSection)?.scrollIntoView({ block: "start" });
   }, [focusSection]);
 
   // A host added here that first connects after the add flow closed still
@@ -362,9 +316,7 @@ export function HostDetail({
 
   useEffect(() => {
     if (offered) {
-      document
-        .getElementById("host-copy-settings")
-        ?.scrollIntoView({ block: "start" });
+      document.getElementById("host-copy-settings")?.scrollIntoView({ block: "start" });
     }
   }, [offered]);
 
@@ -374,27 +326,22 @@ export function HostDetail({
     setConnectError(null);
     // Settled on what the link reports: dialling alone answers at once, so a
     // failure never rejected and "Couldn't connect" never showed.
-    remoteHostsClient
-      .connectAndSettle(descriptor.id, { restart: true, reconnect: true })
-      .then(
-        (state) => {
-          setConnecting(false);
-          // Host mode off and a mismatched build have their own words and actions above.
-          if (state.status === "unreachable" && !state.hostModeOff) {
-            setConnectError(
-              `Couldn't connect: ${state.detail ?? "the host didn't answer"}`,
-              pressedFor,
-            );
-          }
-        },
-        (err: unknown) => {
-          setConnecting(false);
+    remoteHostsClient.connectAndSettle(descriptor.id, { restart: true, reconnect: true }).then(
+      (state) => {
+        setConnecting(false);
+        // Host mode off and a mismatched build have their own words and actions above.
+        if (state.status === "unreachable" && !state.hostModeOff) {
           setConnectError(
-            `Couldn't connect: ${clientErrorText(err, "unknown error")}`,
-            pressedFor,
+            `Couldn't connect: ${state.detail ?? "the host didn't answer"}`,
+            pressedFor
           );
-        },
-      );
+        }
+      },
+      (err: unknown) => {
+        setConnecting(false);
+        setConnectError(`Couldn't connect: ${clientErrorText(err, "unknown error")}`, pressedFor);
+      }
+    );
   };
 
   // Closes the link; nothing on the host stops, and Connect brings it back.
@@ -408,9 +355,9 @@ export function HostDetail({
         setConnecting(false);
         setConnectError(
           `Couldn't disconnect: ${clientErrorText(err, "unknown error")}`,
-          pressedFor,
+          pressedFor
         );
-      },
+      }
     );
   };
 
@@ -427,7 +374,7 @@ export function HostDetail({
       (err: unknown) => {
         setRemoving(false);
         setRemoveError(clientErrorText(err, "Couldn't remove the host"));
-      },
+      }
     );
   };
 
@@ -435,11 +382,7 @@ export function HostDetail({
     <div className="space-y-8">
       {!headerOwnsBack && (
         <div>
-          <Button
-            variant="ghost"
-            size="sm"
-            onClick={(event) => onBack(event.detail === 0)}
-          >
+          <Button variant="ghost" size="sm" onClick={(event) => onBack(event.detail === 0)}>
             <ChevronLeft aria-hidden="true" />
             All hosts
           </Button>
@@ -496,9 +439,7 @@ export function HostDetail({
             description={statusFix.text}
             error={
               // Announced: it answers one press of Connect, Disconnect or Bring back.
-              statusErrorFix ? (
-                <span role="alert">{statusErrorFix.text}</span>
-              ) : undefined
+              statusErrorFix ? <span role="alert">{statusErrorFix.text}</span> : undefined
             }
             control={
               <div className="flex gap-2">
@@ -527,11 +468,7 @@ export function HostDetail({
                 )}
                 {hostModeOff && !placement && (
                   // Setting up turns Host mode on there; Retry checks again as it is.
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    onClick={() => setUpdateOpen("setup")}
-                  >
+                  <Button variant="outline" size="sm" onClick={() => setUpdateOpen("setup")}>
                     Set up…
                   </Button>
                 )}
@@ -553,9 +490,7 @@ export function HostDetail({
                     disabled={connecting}
                     aria-busy={connecting || undefined}
                   >
-                    {connectError || connection.status === "unreachable"
-                      ? "Retry"
-                      : "Connect"}
+                    {connectError || connection.status === "unreachable" ? "Retry" : "Connect"}
                   </Button>
                 )}
               </div>
@@ -565,9 +500,7 @@ export function HostDetail({
             <SettingsRow
               label="Install the missing libraries"
               layout="stacked"
-              control={
-                <HostRootCommand host={hostName} command={rootCommand} />
-              }
+              control={<HostRootCommand host={hostName} command={rootCommand} />}
             />
           )}
           {placement && (
@@ -615,11 +548,7 @@ export function HostDetail({
               </>
             }
             control={
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={() => setUpdateOpen("update")}
-              >
+              <Button variant="outline" size="sm" onClick={() => setUpdateOpen("update")}>
                 Check for update
               </Button>
             }
@@ -706,9 +635,7 @@ export function HostDetail({
                 : `Connect to ${hostName} to see its agent CLIs`}
             </SettingsEmptyRow>
           ) : agentClis.length === 0 ? (
-            <SettingsEmptyRow>
-              {hostName} reports no agent CLIs installed
-            </SettingsEmptyRow>
+            <SettingsEmptyRow>{hostName} reports no agent CLIs installed</SettingsEmptyRow>
           ) : (
             agentClis.map((cli) => (
               <SettingsRow
@@ -723,9 +650,7 @@ export function HostDetail({
                       variant="outline"
                       size="sm"
                       aria-label={`Sign in to ${cli.name} on ${hostName}`}
-                      onClick={() =>
-                        setAgentSignIn({ agentId: cli.agentId, name: cli.name })
-                      }
+                      onClick={() => setAgentSignIn({ agentId: cli.agentId, name: cli.name })}
                     >
                       Sign in
                     </Button>
@@ -749,9 +674,7 @@ export function HostDetail({
                 : `Connect to ${hostName} to see its forge connections`}
             </SettingsEmptyRow>
           ) : forges.length === 0 ? (
-            <SettingsEmptyRow>
-              No forge providers are enabled on {hostName}
-            </SettingsEmptyRow>
+            <SettingsEmptyRow>No forge providers are enabled on {hostName}</SettingsEmptyRow>
           ) : (
             forges.map((forge) => (
               <SettingsRow
@@ -779,9 +702,7 @@ export function HostDetail({
                 <Button
                   variant="outline"
                   size="sm"
-                  onClick={() =>
-                    useSettingsTargetStore.getState().setHostId(descriptor.id)
-                  }
+                  onClick={() => useSettingsTargetStore.getState().setHostId(descriptor.id)}
                 >
                   Edit work settings
                 </Button>
@@ -797,11 +718,7 @@ export function HostDetail({
         offered={offered}
         mayHaveSettings={mayHaveSettings}
       />
-      <HostPluginsSection
-        hostId={descriptor.id}
-        hostName={hostName}
-        connected={connected}
-      />
+      <HostPluginsSection hostId={descriptor.id} hostName={hostName} connected={connected} />
       <HostPluginViewConsents hostId={descriptor.id} hostName={hostName} />
       <HostClipboardGrants hostId={descriptor.id} hostName={hostName} />
 
@@ -818,11 +735,7 @@ export function HostDetail({
             }
             error={removeError ?? undefined}
             control={
-              <Button
-                variant="ghost-danger"
-                size="sm"
-                onClick={() => setConfirmRemove(true)}
-              >
+              <Button variant="ghost-danger" size="sm" onClick={() => setConfirmRemove(true)}>
                 Remove host
               </Button>
             }
