@@ -2135,6 +2135,8 @@ describe("TerminalProcess continuing at a Codex limit's reset (#17909)", () => {
     ptyOnDataCallback!("\x1b[2J\x1b[H");
     await vi.advanceTimersByTimeAsync(6_000);
     expect(await shown(terminal, stop)).toBe(false);
+    // Gone for good, it holds nothing for any other sighting either.
+    expect(await shown(terminal, { ...stop, seq: stop.seq + 1 })).toBe(false);
     terminal.dispose();
   });
 

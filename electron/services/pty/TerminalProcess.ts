@@ -3136,21 +3136,22 @@ export class TerminalProcess {
       if (!this.lifecycle.isAlive || t.isExited || !this.isAgentLive) return null;
       if (t.agentState === "working") return null;
       const current = this.heldLimitStop();
-      if (current === null) return null;
+      // A sighting gone for good holds nothing, whichever it was.
+      if (current === null || current.gone) return null;
       return current.seq === stop.seq && current.incarnation === (t.agentIncarnation ?? 0)
         ? current
         : "newer";
     };
     const first = held();
     if (first === "newer") return null;
-    if (first === null || first.gone) return false;
+    if (first === null) return false;
     // A banner a repaint hides for a moment keeps its sighting: unread, not gone.
     if (!first.shown) return null;
     const streamOffset = this.emittedBytes;
     const snapshot = await this.getSerializedStateAsync().catch(() => null);
     const after = held();
     if (after === "newer") return null;
-    if (after === null || after.gone) return false;
+    if (after === null) return false;
     if (!after.shown) return null;
     if (snapshot?.continuation?.streamOffset !== streamOffset) return null;
     if (this.emittedBytes !== streamOffset) return null;
