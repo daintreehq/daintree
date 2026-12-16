@@ -349,9 +349,15 @@ export class ActivityMonitor {
   // first while nothing came after the second.
   private choiceClockSince = 0;
   private choiceClockDataAt = 0;
-  // A byte-floor fire held while the clock moved, released if the next read
-  // shows the screen changed by more than the clock.
+  // A byte-floor fire held while the clock moved, released if a read shows
+  // the screen changed by more than the clock, and dropped once a read that
+  // shows only the clock was taken after its chunk parsed.
   private heldVolumeFireAt = 0;
+  private heldVolumeFireChunk = 0;
+  // Chunks handed to `onData`, and chunks the mirror has reported parsed:
+  // both backends report every chunk, in order, once it has parsed.
+  private receivedChunks = 0;
+  private parsedChunks = 0;
   private readonly highOutputDetector: HighOutputDetector;
   private readonly workingSignalDebouncer: WorkingSignalDebouncer;
   // Dedicated debouncer for the idle-state cosmetic-redraw recovery path
@@ -804,6 +810,7 @@ export class ActivityMonitor {
 
   onData(data?: string): void {
     if (this.isDisposed) return;
+    this.receivedChunks += 1;
     const now = Date.now();
 
     if (this.simpleOutputState) {
@@ -878,6 +885,7 @@ export class ActivityMonitor {
         ) {
           if (this.isChoiceClockTicking(now)) {
             this.heldVolumeFireAt = now;
+            this.heldVolumeFireChunk = this.receivedChunks;
           } else {
             this.noteSimpleOutputVolume(now);
           }
@@ -1403,9 +1411,10 @@ export class ActivityMonitor {
       // Every byte so far moved only the clock, or nothing: none of it is work.
       this.choiceClockDataAt = this.lastDataTimestamp;
       this.simpleOutputVolumeDetector?.reset();
-      this.heldVolumeFireAt = 0;
-    } else if (fresh && wasTicking && !this.choiceClockTick) {
-      // The bytes behind a fire held since the last such read changed more than the clock.
+      // Unless the bytes behind a held fire have yet to reach the screen.
+      if (this.hasParsedThrough(this.heldVolumeFireChunk)) this.forgetHeldVolumeFire();
+    } else if (fresh && !this.choiceClockTick) {
+      // The bytes behind a held fire changed more than the clock.
       if (
         this.heldVolumeFireAt > 0 &&
         now - this.heldVolumeFireAt <= CHOICE_CLOCK_LIVE_MS &&
@@ -1416,10 +1425,8 @@ export class ActivityMonitor {
         this.noteSimpleOutputVolume(now);
       }
       // Whatever the bucket holds came with the clock; work streaming on refills it.
-      this.simpleOutputVolumeDetector?.reset();
-      this.heldVolumeFireAt = 0;
-    } else if (fresh && !this.choiceClockTick) {
-      this.heldVolumeFireAt = 0;
+      if (wasTicking) this.simpleOutputVolumeDetector?.reset();
+      this.forgetHeldVolumeFire();
     }
     this.applySimpleOutputTemperature(
       this.simpleOutputTemperature.observeSnapshot(now, snapshot, { signalKind, unchanged }),
@@ -1467,7 +1474,17 @@ export class ActivityMonitor {
     this.choiceClockTickAt = 0;
     this.choiceClockSince = 0;
     this.choiceClockDataAt = 0;
+    this.forgetHeldVolumeFire();
+  }
+
+  private forgetHeldVolumeFire(): void {
     this.heldVolumeFireAt = 0;
+    this.heldVolumeFireChunk = 0;
+  }
+
+  /** A mirror that never reports its parses is read as having parsed everything. */
+  private hasParsedThrough(chunk: number): boolean {
+    return this.parsedChunks === 0 || this.parsedChunks >= chunk;
   }
 
   private noteSimpleOutputVolume(now: number): void {
@@ -1629,6 +1646,9 @@ export class ActivityMonitor {
   /** The mirror finished parsing a chunk: the screen may show it only now. */
   noteParsed(now: number = Date.now()): void {
     this.lastParsedAt = now;
+    // A chunk queued before this monitor started can report here; never
+    // count past what was received, so that lead drains with the queue.
+    this.parsedChunks = Math.min(this.parsedChunks + 1, this.receivedChunks);
   }
 
   notifySubmission(): void {
