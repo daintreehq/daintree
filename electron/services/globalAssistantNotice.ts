@@ -1,3 +1,4 @@
+import type { WebContents } from "electron";
 import { CHANNELS } from "../ipc/channels.js";
 import type { MainProcessToastPayload } from "../../shared/types/ipc/maps.js";
 import { getAllAppWebContents, isCachedViewWebContents } from "../window/webContentsRegistry.js";
@@ -9,8 +10,20 @@ import { isRemoteView } from "../window/webviewSrcGate.js";
  * view bound to a remote host is left out, since what it shows and what its
  * buttons reach are that host's sessions.
  */
+/** The crash-recovery page, which takes a send but shows no toast. */
+function onRecoveryPage(wc: WebContents): boolean {
+  try {
+    return new URL(wc.getURL()).pathname.endsWith("/recovery.html");
+  } catch {
+    return false;
+  }
+}
+
+/** Whether any view took the notice. */
 export function sendGlobalAssistantNotice(toast: MainProcessToastPayload): boolean {
-  const local = getAllAppWebContents().filter((wc) => !wc.isDestroyed() && !isRemoteView(wc.id));
+  const local = getAllAppWebContents().filter(
+    (wc) => !wc.isDestroyed() && !isRemoteView(wc.id) && !onRecoveryPage(wc)
+  );
   const shown = local.filter((wc) => !isCachedViewWebContents(wc.id));
   let sent = false;
   for (const wc of shown.length > 0 ? shown : local) {

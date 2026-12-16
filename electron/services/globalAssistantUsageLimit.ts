@@ -91,6 +91,11 @@ interface Watched {
   last: GlobalAssistantLimitStop | null;
   /** The stop its screen was last read to show; cleared by a read that didn't. */
   shown: string | null;
+  /**
+   * The stop was taken back from `last` on an error, not reported: a read
+   * that says no of it forgets it, since that error was another one.
+   */
+  reinstated: boolean;
   exited: boolean;
 }
 
@@ -149,6 +154,7 @@ export function watchGlobalAssistantUsageLimits(
       stopped: null,
       last: null,
       shown: null,
+      reinstated: false,
       exited: false,
     };
     watched.set(terminalId, seen);
@@ -172,6 +178,16 @@ export function watchGlobalAssistantUsageLimits(
       console.warn("[GlobalAssistant] The usage-limit setting couldn't be read:", err);
       return "ask";
     }
+  };
+
+  /**
+   * A read that didn't show the stop: it is no longer confirmed. A reported
+   * stop stays, since a repaint or a screen its readers don't know can say
+   * no of one still there; one only reinstated on an error goes on a no.
+   */
+  const unconfirm = (seen: Watched, shown: boolean | null): void => {
+    seen.shown = null;
+    if (shown === false && seen.reinstated) seen.stopped = null;
   };
 
   const sync = (): void => {
@@ -229,7 +245,7 @@ export function watchGlobalAssistantUsageLimits(
     }
     if (!holds()) return;
     if (shown !== true) {
-      seen.shown = null;
+      unconfirm(seen, shown);
       return;
     }
     seen.shown = key;
@@ -321,6 +337,7 @@ export function watchGlobalAssistantUsageLimits(
     if (seen.last !== null && stopKey(seen.last) === stopKey(stop)) return;
     seen.last = stop;
     seen.stopped = stop;
+    seen.reinstated = false;
     judge();
   });
   const offState = deps.onStateChanged(({ terminalId, state, waitingReason }) => {
@@ -333,6 +350,7 @@ export function watchGlobalAssistantUsageLimits(
     if (state === "waiting" && waitingReason === "error" && seen.last && !seen.stopped) {
       seen.stopped = seen.last;
       seen.shown = null;
+      seen.reinstated = true;
     }
     judge();
   });
@@ -377,7 +395,7 @@ export function watchGlobalAssistantUsageLimits(
       const seen = watched.get(terminalId);
       if (seen?.stopped !== stop) return false;
       if (shown !== true) {
-        seen.shown = null;
+        unconfirm(seen, shown);
         return false;
       }
       seen.shown = stopKey(stop);

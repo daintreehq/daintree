@@ -3156,9 +3156,12 @@ export class TerminalProcess {
     const verdict = after.judge(snapshot.data, cols);
     if (!("skip" in verdict)) return true;
     if (verdict.skip === "draft" || verdict.skip === "unrecognized-footer") return true;
-    // The banner with no composer its readers know under it still shows the
-    // stop; this asks what the pane shows, not whether a line could be typed.
-    if (verdict.skip === "no-composer") return true;
+    // Codex's banner with no composer its readers know under it still shows
+    // the stop: its judge has matched the banner and what follows it. Claude's
+    // says so before matching anything, so it says nothing either way.
+    if (verdict.skip === "no-composer") {
+      return getLiveAgentId(this.terminalInfo) === "claude" ? null : true;
+    }
     // No banner, where the pane's last look saw one, is a frame the look
     // hasn't caught up with: the look settles it within a repaint's time.
     if (verdict.skip === "banner-gone") return null;

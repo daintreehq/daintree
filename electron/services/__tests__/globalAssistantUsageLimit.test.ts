@@ -320,6 +320,22 @@ describe("watchGlobalAssistantUsageLimits (#18510)", () => {
     expect(offerOf(h.toasts.at(-1))).toEqual({ from: 0, to: 1 });
   });
 
+  it("forgets a stop taken back on an error once a read says no of it, so its session can take work", async () => {
+    const h = harness("ask");
+    h.limitStop("t-0");
+    await h.settle();
+    h.agent("t-0", "working");
+    // An unrelated error later, with no limit banner on screen.
+    h.state.hidden.add("t-0");
+    h.agent("t-0", "waiting", "error");
+    await h.settle();
+    expect(h.mayTakeOver("t-0")).toBe(true);
+    h.state.coordinator = 1;
+    h.limitStop("t-1");
+    await h.settle();
+    expect(offerOf(h.toasts.at(-1))).toEqual({ from: 1, to: 0 });
+  });
+
   it("makes an offer no window took again once one can take it", async () => {
     const h = harness("ask");
     h.state.windows = false;
