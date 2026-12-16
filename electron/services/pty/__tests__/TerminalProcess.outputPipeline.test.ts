@@ -2104,7 +2104,8 @@ describe("TerminalProcess continuing at a Codex limit's reset (#17909)", () => {
     const { terminal, seen, typed } = await stoppedPane();
     const stop = stopOf(seen);
     expect(await shown(terminal, stop)).toBe(true);
-    expect(await shown(terminal, { ...stop, seq: stop.seq + 1 })).toBe(false);
+    // Another sighting than the one held: unread, its own report still to come.
+    expect(await shown(terminal, { ...stop, seq: stop.seq + 1 })).toBeNull();
     expect(await shown(terminal, { ...stop, run: "another-run" })).toBe(false);
     expect(typed()).toBe("");
     terminal.dispose();

@@ -347,6 +347,8 @@ describe("watchGlobalAssistantUsageLimits (#18510)", () => {
     expect(h.mayTakeOver("t-1")).toBe(false);
     h.limitStop("t-0");
     await h.settle();
+    // The standby read first, so the coordinator's own read is the last before the move.
+    expect(h.checked.map((stop) => stop.terminalId)).toEqual(["t-1", "t-0"]);
     expect(h.state.coordinator).toBe(1);
   });
 
@@ -373,6 +375,8 @@ describe("watchGlobalAssistantUsageLimits (#18510)", () => {
     await h.settle();
     expect(h.handOvers).toEqual([]);
     expect(h.state.coordinator).toBe(0);
+    // Nor offers on the read that no longer holds.
+    expect(h.toasts).toEqual([]);
   });
 
   it("makes an offer no window took again once one can take it", async () => {

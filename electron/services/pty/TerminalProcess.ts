@@ -3125,7 +3125,8 @@ export class TerminalProcess {
    * banner above a newer error; this is the check continuing makes before it
    * types. A draft or an unfamiliar footer still shows the stop. Null when the
    * screen can't tell yet: a banner hidden only as long as a repaint takes, a
-   * frame read before the pane's own look caught up with it, or output since.
+   * frame read before the pane's own look caught up with it, output since, or
+   * a newer sighting held in its place, whose own report is still to come.
    * Types nothing.
    */
   async limitStopShown(stop: CodexLimitStopRef): Promise<boolean | null> {
@@ -3135,19 +3136,20 @@ export class TerminalProcess {
       if (!this.lifecycle.isAlive || t.isExited || !this.isAgentLive) return null;
       if (t.agentState === "working") return null;
       const current = this.heldLimitStop();
-      return current !== null &&
-        current.seq === stop.seq &&
-        current.incarnation === (t.agentIncarnation ?? 0)
+      if (current === null) return null;
+      return current.seq === stop.seq && current.incarnation === (t.agentIncarnation ?? 0)
         ? current
-        : null;
+        : "newer";
     };
     const first = held();
+    if (first === "newer") return null;
     if (first === null || first.gone) return false;
     // A banner a repaint hides for a moment keeps its sighting: unread, not gone.
     if (!first.shown) return null;
     const streamOffset = this.emittedBytes;
     const snapshot = await this.getSerializedStateAsync().catch(() => null);
     const after = held();
+    if (after === "newer") return null;
     if (after === null || after.gone) return false;
     if (!after.shown) return null;
     if (snapshot?.continuation?.streamOffset !== streamOffset) return null;

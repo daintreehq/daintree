@@ -252,6 +252,9 @@ export function watchGlobalAssistantUsageLimits(
       deps.coordinatorSlot() === slot &&
       watched.get(run.terminalId)?.stopped === stop &&
       runFor(run.terminalId)?.sessionId === run.sessionId;
+    // The others first, so the coordinator's own read is the last before acting.
+    await readReinstated(run.terminalId);
+    if (!holds()) return;
     // Read again before every act: the screen can move on without the agent
     // working, and a read made before is no read of now. Only a yes acts; a
     // no forgets nothing, since a repaint or a screen its readers don't know
@@ -268,14 +271,12 @@ export function watchGlobalAssistantUsageLimits(
       return;
     }
     seen.shown = key;
-    await readReinstated(run.terminalId);
-    if (!holds() || watched.get(run.terminalId)?.shown !== key) return;
+    const confirmed = () => holds() && watched.get(run.terminalId)?.shown === key;
     const replaceKey = `global-assistant-usage-limit:${slot}`;
     if (chosen() === "hand-over") {
       // Asked again at the move: the choice changed to Ask, or the stop no
       // longer confirmed on screen, moves nothing.
-      const handing = () =>
-        holds() && watched.get(run.terminalId)?.shown === key && chosen() === "hand-over";
+      const handing = () => confirmed() && chosen() === "hand-over";
       try {
         const to = await deps.handOver(slot, run.sessionId, handing, usable);
         if (to !== null) {
@@ -296,7 +297,7 @@ export function watchGlobalAssistantUsageLimits(
           err
         );
       }
-      if (!holds()) return;
+      if (!confirmed()) return;
     }
     // Asked, or the hand-over couldn't happen now: the person decides.
     const to = deps.successorSlot(slot, usable);
