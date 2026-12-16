@@ -2,7 +2,7 @@ import { useEffect } from "react";
 import { notify, type CoalesceOptions } from "@/lib/notify";
 import { pluralize } from "@/lib/pluralize";
 import { safeFireAndForget } from "@/utils/safeFireAndForget";
-import { ClientAppError, isClientAppError } from "@/utils/clientAppError";
+import { ClientAppError } from "@/utils/clientAppError";
 import type { MainProcessToastPayload } from "@shared/types/ipc/maps";
 import { useDistributionStore } from "@/store/distributionStore";
 import { actionService } from "@/services/ActionService";
