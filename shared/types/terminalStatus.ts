@@ -85,10 +85,6 @@ export const INPUT_LINE_TRUNCATED_DESCRIPTION = "`text` was cut to its first 200
 export const UPDATE_INSTALLED_DESCRIPTION =
   'Claude Code showed "Update installed" this run: when, and if its text named /restart.';
 
-/** Model-facing description of `usageLimitObservedAt` (#18511), wherever an agent's state is read. */
-export const USAGE_LIMIT_OBSERVED_AT_DESCRIPTION =
-  "Epoch ms its pane last showed a usage-limit banner; cleared once it works again.";
-
 /** Model-facing description of `approvalKind` (#18170), wherever an approval wait is reported. */
 export const APPROVAL_KIND_DESCRIPTION = "The CLI showed its own folder-trust prompt.";
 

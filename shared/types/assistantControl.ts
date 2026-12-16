@@ -6,7 +6,6 @@ import {
   CODEX_QUOTA_UNAVAILABLE_REASONS,
 } from "./ipc/agentQuota.js";
 import { KEPT_PREFERENCE_MAX_CHARS } from "./assistantKeptPreferences.js";
-import { USAGE_LIMIT_OBSERVED_AT_DESCRIPTION } from "./terminalStatus.js";
 
 /**
  * One assistant addressing another (#13496): a help session here, or another
@@ -66,10 +65,7 @@ const slotSchema = z
  * When its pane last showed a usage-limit banner, held until it works again
  * (#18511). Printed text, not an account fact; absent when not observed.
  */
-const usageLimitObservedAtSchema = z
-  .number()
-  .optional()
-  .describe(USAGE_LIMIT_OBSERVED_AT_DESCRIPTION);
+const usageLimitObservedAtSchema = z.number().optional();
 
 export const AssistantListArgsSchema = z.object({});
 export type AssistantListArgs = z.infer<typeof AssistantListArgsSchema>;

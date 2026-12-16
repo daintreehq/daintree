@@ -256,6 +256,40 @@ describe("collectAgentDirectory (#14160)", () => {
     ).not.toHaveProperty("approvalKind");
   });
 
+  it("carries a usage-limit sighting whatever the state, and survives the schema (#18511)", async () => {
+    const directory = await collectAgentDirectory(
+      sources({
+        getLiveGeneration: () => 1,
+        readTerminals: async () => ({
+          terminals: [
+            terminal({
+              id: "w1",
+              projectId: "p1",
+              detectedAgentId: "claude",
+              agentState: "waiting",
+              waitingReason: "prompt",
+              usageLimitObservedAt: 9_000,
+            }),
+            terminal({ id: "w2", projectId: "p1", detectedAgentId: "codex" }),
+          ],
+          degraded: false,
+        }),
+      })
+    );
+    const live = (id: string) =>
+      AgentDirectorySchema.parse(directory).entries.find(
+        (entry) => entry.state === "live" && entry.subject.terminalId === id
+      );
+    expect(live("w1")).toMatchObject({ waitingReason: "prompt", usageLimitObservedAt: 9_000 });
+    expect(live("w2")).not.toHaveProperty("usageLimitObservedAt");
+    // A malformed value from a later host is read as none, keeping the row.
+    const bent = directory.entries.map((entry) =>
+      entry.state === "live" ? { ...entry, usageLimitObservedAt: "soon" } : entry
+    );
+    const reread = AgentDirectorySchema.parse({ ...directory, entries: bent });
+    expect(reread.entries).toHaveLength(directory.entries.length);
+  });
+
   it("reads a directory entry with a kind a later host adds as one with none (#18170)", async () => {
     const directory = await collectAgentDirectory(sources());
     const entries = directory.entries.map((entry) =>

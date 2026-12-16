@@ -1159,9 +1159,12 @@ describe("terminal.getStatus output activity (#12495)", () => {
     });
   }
 
-  it("issues no activity read unless output was asked for", async () => {
+  it("reads the host's fields on the default poll, but reports its timestamps only with output (#18511)", async () => {
     panels({ id: "t1", kind: "terminal", location: "grid", agentState: "working" });
     terminalClientMock.getSubmissions.mockResolvedValue({ t1: { status: "absent" } });
+    terminalClientMock.getOutputActivity.mockResolvedValue({
+      t1: { status: "read", lastOutputChangeAt: 5_000, lastTypedInputAt: 6_000 },
+    });
 
     const plain = await callGetStatus(setupActions());
     const tokened = await callGetStatus(setupActions(), {
@@ -1169,18 +1172,79 @@ describe("terminal.getStatus output activity (#12495)", () => {
       submissionToken: "tok-1",
     });
 
-    // The default poll is the hot path; it must stay free of pty-host hops.
-    expect(terminalClientMock.getOutputActivity).not.toHaveBeenCalled();
+    // One status-fields read per call, which touches no pty grid (#17809).
+    expect(terminalClientMock.getOutputActivity.mock.calls).toEqual([[["t1"]], [["t1"]]]);
+    expect(getSerializedStatesMock).not.toHaveBeenCalled();
     for (const result of [plain, tokened]) {
       expect(result.unavailableFields).toEqual([
         "hasPty",
         "lastOutputChangeAt",
         "lastTypedInputAt",
       ]);
+      expect(result.terminals[0]?.error).toBeUndefined();
       expect(JSON.parse(JSON.stringify(result.terminals[0]))).not.toHaveProperty(
         "lastOutputChangeAt"
       );
+      expect(result.terminals[0]).not.toHaveProperty("lastTypedInputAt");
     }
+  });
+
+  it("reports a pane's usage-limit sighting with or without output, and none it didn't hold (#18511)", async () => {
+    panels(
+      { id: "t1", kind: "terminal", location: "grid", agentState: "waiting" },
+      { id: "t2", kind: "terminal", location: "grid", agentState: "idle" }
+    );
+    getSerializedStatesMock.mockResolvedValue(snapshotMap({ t1: "alpha", t2: "beta" }));
+    terminalClientMock.getOutputActivity.mockResolvedValue({
+      t1: { status: "read", usageLimitObservedAt: 9_000 },
+      t2: { status: "read" },
+    });
+
+    for (const args of [{}, { includeOutput: {} }]) {
+      const result = await callGetStatus(setupActions(), args);
+      expect(result.terminals[0]?.usageLimitObservedAt).toBe(9_000);
+      expect(result.terminals[1]).not.toHaveProperty("usageLimitObservedAt");
+      expect(result.unavailableFields).not.toContain("usageLimitObservedAt");
+    }
+  });
+
+  it("says when a default poll couldn't read the sighting, rather than reading as none (#18511)", async () => {
+    panels(
+      { id: "t1", kind: "terminal", location: "grid", agentState: "working" },
+      { id: "t2", kind: "terminal", location: "grid", agentState: "working" }
+    );
+    terminalClientMock.getOutputActivity.mockResolvedValue({ t1: { status: "unreadable" } });
+
+    const result = await callGetStatus(setupActions());
+    expect(result.terminals[0]?.error).toBe(
+      "Usage-limit observation unavailable for this terminal"
+    );
+    expect(result.terminals[1]?.error).toBe(
+      "Usage-limit observation unavailable for this terminal"
+    );
+
+    terminalClientMock.getOutputActivity.mockRejectedValue(new Error("activity died"));
+    const failed = await callGetStatus(setupActions());
+    expect(failed.terminals[0]?.error).toBe("activity died");
+    expect(failed.terminals[0]).not.toHaveProperty("usageLimitObservedAt");
+  });
+
+  it("splits the default poll's read at the lookup's id cap", async () => {
+    panels(
+      ...Array.from({ length: 300 }, (_, i) => ({
+        id: `t${i}`,
+        kind: "terminal" as const,
+        location: "grid" as const,
+        agentState: "idle" as const,
+      }))
+    );
+
+    const result = await callGetStatus(setupActions());
+
+    expect(terminalClientMock.getOutputActivity.mock.calls.map(([ids]) => ids.length)).toEqual([
+      256, 44,
+    ]);
+    expect(result.terminals.every((entry) => entry.error === undefined)).toBe(true);
   });
 
   it("fills the host's timestamp for working and settled terminals alike", async () => {

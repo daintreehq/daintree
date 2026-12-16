@@ -1210,7 +1210,12 @@ describe("MCP wire budget — aggregate ratchets (§9)", () => {
   // incarnation, bounded) and the shared outcome result, so the global
   // Assistant can hand agents to the person's Trash review. In-app only; its
   // description and field descriptions were trimmed first.
-  const MAX_COHORT_PAYLOAD_BYTES = 215_100;
+  // 215_100 → 215_400 for #18511, measured at 215_357 (+328 over 215_029):
+  // `usageLimitObservedAt` on `assistant.list`'s entries, self and global
+  // pointer, `terminal.getStatus`, and `host.list` agent entries, so an
+  // Assistant sees a pane stopped on a usage limit without reading its screen.
+  // Advertised with no field description, which would have cost ~700 more.
+  const MAX_COHORT_PAYLOAD_BYTES = 215_400;
 
   const wireBytes = (t: WireTool) => t.descriptionBytes + t.paramsBytes + t.outputBytes;
 

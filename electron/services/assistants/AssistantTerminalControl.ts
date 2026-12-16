@@ -1490,9 +1490,9 @@ export class AssistantTerminalControl {
 }
 
 /** The pane's usage-limit sighting (#18511), left out when none is held. */
-function usageLimitField(
-  record: AssistantTerminalRecord | null | undefined
-): { usageLimitObservedAt?: number } {
+function usageLimitField(record: AssistantTerminalRecord | null | undefined): {
+  usageLimitObservedAt?: number;
+} {
   const at = record?.usageLimitObservedAt;
   return at === undefined ? {} : { usageLimitObservedAt: at };
 }

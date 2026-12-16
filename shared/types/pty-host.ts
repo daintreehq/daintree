@@ -1438,7 +1438,12 @@ export interface OwnedTypedInput {
  */
 export type PtyHostTerminalStatusFields = Pick<
   PtyHostTerminalInfo,
-  "id" | "projectId" | "lastOutputChangeAt" | "lastTypedInputAt" | "usageLimitObservedAt" | "submission"
+  | "id"
+  | "projectId"
+  | "lastOutputChangeAt"
+  | "lastTypedInputAt"
+  | "usageLimitObservedAt"
+  | "submission"
 >;
 
 /** Terminal info sent from Host → Main for getTerminal queries */

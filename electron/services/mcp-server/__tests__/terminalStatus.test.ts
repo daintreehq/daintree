@@ -643,6 +643,21 @@ describe("buildViewlessTerminalStatus results", () => {
     expect(result.terminals[1]).not.toHaveProperty("updateInstalled");
   });
 
+  it("reports a pane's usage-limit sighting off the host record, whatever its state (#18511)", async () => {
+    const result = await buildViewlessTerminalStatus(
+      deps([
+        record({ id: "limited", agentState: "waiting", usageLimitObservedAt: 9_000 }),
+        record({ id: "plain" }),
+      ]),
+      WORKSPACE,
+      { terminalIds: ["limited", "plain"] }
+    );
+
+    expect(result.terminals[0]).toMatchObject({ usageLimitObservedAt: 9_000 });
+    expect(result.terminals[1]).not.toHaveProperty("usageLimitObservedAt");
+    expect(result.unavailableFields).not.toContain("usageLimitObservedAt");
+  });
+
   it("keeps hasPty through the output attachment, in both polarities", async () => {
     // `recentOutput` is assigned onto the entry after `buildEntry` returns, so
     // the two must not clobber each other.
