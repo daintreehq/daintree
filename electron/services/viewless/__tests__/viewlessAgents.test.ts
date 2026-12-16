@@ -553,7 +553,7 @@ describe("agent.launch with no frontend", () => {
 
       expect(result).toMatchObject({ ok: true });
       const payload = spawned(invoke);
-      const ids = [...String(payload.command).matchAll(/--session-id (\S+)/g)].map((m) => m[1]);
+      const ids = [...String(payload.command).matchAll(/--session-id '?([\w-]+)'?/g)].map((m) => m[1]);
       expect(ids).toEqual([payload.agentSessionId]);
       expect(payload.command).not.toContain("--continue");
     });
