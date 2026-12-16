@@ -50,6 +50,7 @@ type ToastCallback = (payload: {
   urgent?: boolean;
   action?: { label: string; ipcChannel: string; data?: string };
   agentCliCopies?: { agentId: string };
+  coordinatorHandover?: { from: number; to: number; fromSession: string; toSession: string };
   hostSwitchFailure?: {
     hostId: string;
     projectId: string;
