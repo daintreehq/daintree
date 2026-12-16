@@ -19,15 +19,18 @@ function promptArea(draft = ""): string[] {
 
 /**
  * An Ink renderer: the history is written once, and each live-area frame
- * erases the one before it and redraws in place.
+ * erases the one before it, prints any new transcript lines where it stood,
+ * and redraws below them, scrolling the pane as they fill it.
  */
 function inkRenderer(history: string[]) {
-  let drawn = 0;
-  return (lines: string[]): string => {
-    const lead = drawn === 0 ? history.map((line) => `${line}\r\n`).join("") : "";
-    const erase = drawn === 0 ? "" : "\x1b[2K\x1b[1A".repeat(drawn - 1) + "\x1b[2K\x1b[G";
+  let drawn: number | undefined;
+  return (lines: string[], printed: string[] = []): string => {
+    const lead = [...(drawn === undefined ? history : []), ...printed]
+      .map((line) => `${line}\r\n`)
+      .join("");
+    const erase = !drawn ? "" : "\x1b[2K\x1b[1A".repeat(drawn - 1) + "\x1b[2K\x1b[G";
     drawn = lines.length;
-    return `\x1b[?2026h${lead}${erase}${lines.join("\r\n")}\x1b[?2026l`;
+    return `\x1b[?2026h${erase}${lead}${lines.join("\r\n")}\x1b[?2026l`;
   };
 }
 
@@ -79,8 +82,8 @@ async function claudePaneAtPrompt(pollingIntervalMs: number) {
   );
   sessions.push(session);
   const render = inkRenderer(HISTORY);
-  const draw = (lines: string[]) =>
-    session.feedChunk(render(lines), { agentLive: true, agentState: info.agentState });
+  const draw = (lines: string[], printed?: string[]) =>
+    session.feedChunk(render(lines, printed), { agentLive: true, agentState: info.agentState });
   const published = () => ({ agentState: info.agentState, waitingReason: info.waitingReason });
 
   draw(promptArea());
@@ -256,18 +259,108 @@ describe("Claude Code's timed permission request (#18515)", () => {
   );
 
   it.each([50, 500])(
-    "keeps working while the request's text scrolls past in output (%i ms polling)",
+    "keeps working while copies of the request scroll past in output (%i ms polling)",
     async (pollingIntervalMs) => {
       const pane = await claudePaneAtPrompt(pollingIntervalMs);
       const changes = recordChanges();
       await sendCommand(pane);
-      for (let s = 0; s < 70; s++) {
-        // A transcript line quoting the request, above the working line.
-        pane.draw([...permissionArea(65 - s).slice(1), "", ...workingArea(s)]);
+      // Once the pane is full, each copy scrolls it by exactly one copy, so
+      // the screen differs from the one before only in its clocks.
+      for (let s = 0; s < 30; s++) {
+        pane.draw([], permissionArea(65 - s));
         await vi.advanceTimersByTimeAsync(1_000);
-        if (s >= 4) expect(pane.published().agentState).toBe("working");
+        expect(pane.published().agentState).toBe("working");
       }
       expect(changes).toEqual([["working", undefined]]);
+    }
+  );
+
+  it.each([50, 500])(
+    "keeps working while a working line's clock runs above the request's text (%i ms polling)",
+    async (pollingIntervalMs) => {
+      const pane = await claudePaneAtPrompt(pollingIntervalMs);
+      const changes = recordChanges();
+      await sendCommand(pane);
+      // The spinner holds its glyph, so only the elapsed clock moves.
+      for (let s = 0; s < 30; s++) {
+        pane.draw([`✻ Previewing… (${clock(s)})`, "", ...permissionArea(65).slice(1)]);
+        await vi.advanceTimersByTimeAsync(1_000);
+        expect(pane.published().agentState).toBe("working");
+      }
+      expect(changes).toEqual([["working", undefined]]);
+    }
+  );
+
+  it.each([50, 500])(
+    "keeps working while only a progress clock runs above the input row (%i ms polling)",
+    async (pollingIntervalMs) => {
+      const pane = await claudePaneAtPrompt(pollingIntervalMs);
+      const changes = recordChanges();
+      await sendCommand(pane);
+      for (let s = 0; s < 30; s++) {
+        pane.draw([
+          `  Downloading the sample document, ${clock(65 - s)} remaining`,
+          ...promptArea(),
+        ]);
+        await vi.advanceTimersByTimeAsync(1_000);
+        expect(pane.published().agentState).toBe("working");
+      }
+      expect(changes).toEqual([["working", undefined]]);
+    }
+  );
+
+  it.each([50, 500])(
+    "reads a request that opens on an idle pane as an approval wait (%i ms polling)",
+    async (pollingIntervalMs) => {
+      const pane = await claudePaneAtPrompt(pollingIntervalMs);
+      const changes = recordChanges();
+      // A clock running a little fast, so the pane never goes a second without a byte.
+      pane.draw(permissionArea(65));
+      for (let s = 1; s <= 11; s++) {
+        await vi.advanceTimersByTimeAsync(900);
+        pane.draw(permissionArea(65 - s));
+      }
+      expect(pane.published()).toEqual({ agentState: "waiting", waitingReason: "approval" });
+      expect(changes).toEqual([["waiting", "approval"]]);
+    }
+  );
+
+  it.each([50, 500])(
+    "holds the approval wait through a burst that only moves the clock (%i ms polling)",
+    async (pollingIntervalMs) => {
+      const pane = await claudePaneAtPrompt(pollingIntervalMs);
+      const request = await openRequest(pane);
+      while (Date.now() - request.drawnAt < 10_000) await request.tick();
+      expect(pane.published()).toEqual({ agentState: "waiting", waitingReason: "approval" });
+
+      // The tick drawn three times at once: enough bytes to fill the floor.
+      await vi.advanceTimersByTimeAsync(1_000);
+      for (let i = 0; i < 3; i++) pane.draw(permissionArea(54));
+      await vi.advanceTimersByTimeAsync(1_000);
+      pane.draw(permissionArea(53));
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(pane.published()).toEqual({ agentState: "waiting", waitingReason: "approval" });
+    }
+  );
+
+  it.each([50, 500])(
+    "reads work that comes in the same burst as a tick as work (%i ms polling)",
+    async (pollingIntervalMs) => {
+      const pane = await claudePaneAtPrompt(pollingIntervalMs);
+      const request = await openRequest(pane);
+      while (Date.now() - request.drawnAt < 10_000) await request.tick();
+      expect(pane.published()).toEqual({ agentState: "waiting", waitingReason: "approval" });
+
+      // One chunk moves the clock and prints output above the request, and a
+      // second follows at once: together they fill the byte floor while the
+      // last frame read was a tick.
+      await vi.advanceTimersByTimeAsync(1_000);
+      const output = (from: number) =>
+        Array.from({ length: 6 }, (_, i) => `  ⎿  Read src/parser/part${from + i}.ts`);
+      pane.draw(permissionArea(54), output(0));
+      pane.draw(permissionArea(54), output(6));
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(pane.published()).toEqual({ agentState: "working", waitingReason: undefined });
     }
   );
 });

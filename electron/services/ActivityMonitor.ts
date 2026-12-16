@@ -78,7 +78,24 @@ const SIMPLE_COMPLETION_MIN_QUIET_MS = 1500;
 const SIMPLE_SNAPSHOT_SETTLE_MS = 1000;
 const SIMPLE_SNAPSHOT_MIN_INTERVAL_MS = 250;
 // A running clock (1:05, 0:00:31) as a selector draws it beside its choices.
-const CHOICE_CLOCK_RE = /\b\d{1,2}(?::\d{2}){1,2}\b/g;
+const CHOICE_CLOCK_RE = /\b\d{1,2}(?::\d{2}){1,2}\b/;
+const CHOICE_CLOCKS_RE = new RegExp(CHOICE_CLOCK_RE.source, "g");
+
+function maskClocks(row: string): string {
+  return row.replace(CHOICE_CLOCKS_RE, "#");
+}
+
+/** The one row that differs between two reads of the screen: -1 for none, -2 for more than one. */
+function onlyChangedRow(before: string[], after: string[]): number {
+  if (before.length !== after.length) return -2;
+  let changed = -1;
+  for (let i = 0; i < after.length; i++) {
+    if (before[i] === after[i]) continue;
+    if (changed !== -1) return -2;
+    changed = i;
+  }
+  return changed;
+}
 // Above the hysteresis threshold, so moving an agent misread as waiting back to busy is never dropped.
 const WORKING_DIALOG_CONFIDENCE = 0.95;
 // Idle-agent polling backoff (#10906). Once a simple-output agent has settled
@@ -316,15 +333,19 @@ export class ActivityMonitor {
   private lastSimpleOutputVolumeAt = 0;
   // A selector that ends the screen while only a clock on it runs, such as
   // Claude Code's permission request counting down to its expiry (#18515):
-  // the polled frame it was read from, that frame with its clocks masked, and
-  // whether it differed from the frame before only by a clock. A volume-floor
-  // fire during such a tick waits, in `volumeFireDeferred`, for the next frame
-  // read to say whether the bytes were the clock or new work.
+  // the polled frame it was read from, its rows, and whether it differed from
+  // the frame before only by a clock. A volume-floor fire during such a tick
+  // waits, in `volumeFireDeferredAt`, for a frame read after its bytes parse
+  // to say whether they were the clock or new work.
   private choiceClockFrame: VisibleContentSnapshot | undefined;
-  private choiceClockKey: string | undefined;
-  private choiceClockRaw: string | undefined;
+  private choiceClockRows: string[] | undefined;
   private choiceClockTick = false;
-  private volumeFireDeferred = false;
+  // When the screen last changed by more than the clock, and the last byte a
+  // tick was confirmed to account for: the idle reread's quiet runs from the
+  // first while nothing came after the second.
+  private choiceClockSince = 0;
+  private choiceClockDataAt = 0;
+  private volumeFireDeferredAt = 0;
   private readonly highOutputDetector: HighOutputDetector;
   private readonly workingSignalDebouncer: WorkingSignalDebouncer;
   // Dedicated debouncer for the idle-state cosmetic-redraw recovery path
@@ -850,7 +871,7 @@ export class ActivityMonitor {
           this.bootDetector.hasExitedBootState
         ) {
           if (this.choiceClockTick) {
-            this.volumeFireDeferred = true;
+            this.volumeFireDeferredAt = now;
           } else {
             this.noteSimpleOutputVolume(now);
           }
@@ -1239,7 +1260,14 @@ export class ActivityMonitor {
   // settles, so no send lands over the draft meanwhile.
   private rereadWaitingReason(now: number): void {
     if (this.state !== "idle" || this.completionTimer.emitted || !this.getVisibleLines) return;
-    const changedAt = Math.max(this.lastDataTimestamp, this.simpleSnapshotSettleFrom);
+    // A selector's clock ticking (#18515) is no change to wait out: the last
+    // byte was a tick already read, so the screen settled when the clock alone
+    // began to move.
+    const dataChangedAt =
+      this.choiceClockTick && this.choiceClockDataAt === this.lastDataTimestamp
+        ? this.choiceClockSince
+        : this.lastDataTimestamp;
+    const changedAt = Math.max(dataChangedAt, this.simpleSnapshotSettleFrom);
     if (changedAt <= this.waitingReasonReadAt) return;
     // The snapshot cache's settle window: long enough for the headless
     // mirror to parse the last chunk and any redraw it set off.
@@ -1361,17 +1389,20 @@ export class ActivityMonitor {
     now: number,
     signalKind?: AgentActivitySignalKind
   ): void {
-    // Only a frame read after the bytes that fired it can tell them apart.
     const fresh = snapshot !== this.choiceClockFrame;
-    const unchanged = this.readChoiceClockTick(snapshot);
-    if (fresh && unchanged) {
-      // The clock's own bytes: neither a fire they made nor what they left in the bucket is work.
-      this.simpleOutputVolumeDetector?.reset();
-      this.volumeFireDeferred = false;
-    } else if (fresh && this.volumeFireDeferred) {
+    const unchanged = this.readChoiceClockTick(snapshot, now);
+    // Only a frame read once the mirror has parsed the bytes that fired the
+    // floor can tell the clock from work that came with it.
+    if (fresh && this.volumeFireDeferredAt > 0 && this.hasParsedSince(this.volumeFireDeferredAt)) {
+      this.volumeFireDeferredAt = 0;
       // Dated when the frame shows it, so no clock this fire moves runs backward.
-      this.volumeFireDeferred = false;
-      this.noteSimpleOutputVolume(now);
+      if (!unchanged) this.noteSimpleOutputVolume(now);
+    }
+    if (fresh && unchanged && this.hasParsedSince(this.lastDataTimestamp)) {
+      // Every byte so far is on screen and moved only the clock: what the
+      // clock left in the bucket is not work.
+      this.simpleOutputVolumeDetector?.reset();
+      this.choiceClockDataAt = this.lastDataTimestamp;
     }
     this.applySimpleOutputTemperature(
       this.simpleOutputTemperature.observeSnapshot(now, snapshot, { signalKind, unchanged }),
@@ -1379,34 +1410,49 @@ export class ActivityMonitor {
     );
   }
 
+  /** A mirror that never reports its parses is read as having parsed everything. */
+  private hasParsedSince(at: number): boolean {
+    return this.lastParsedAt === 0 || this.lastParsedAt >= at;
+  }
+
   /**
    * Whether a polled frame changed from the one before it only in a clock on
-   * a selector that ends the screen (#18515). A permission request counting
-   * down to its expiry redraws once a second while it waits on a choice, so
-   * the quiet that settles any other dialog never comes. Everything else
-   * drawn must be the same, so a spinner or a line of output beside the menu
-   * still reads as work, and a working line's elapsed time ends on no menu.
+   * one row, on a screen that ends on a selector (#18515). A permission
+   * request counting down to its expiry redraws once a second while it waits
+   * on a choice, so the quiet that settles any other dialog never comes.
+   * Everything else drawn must stay put, so output scrolling past, a spinner,
+   * or a second clock moving still reads as work, and a row the agent's own
+   * patterns read as a working line never counts as the clock.
    */
-  private readChoiceClockTick(snapshot: VisibleContentSnapshot): boolean {
+  private readChoiceClockTick(snapshot: VisibleContentSnapshot, now: number): boolean {
     if (snapshot === this.choiceClockFrame || !this.getVisibleLines) return this.choiceClockTick;
     this.choiceClockFrame = snapshot;
-    const lines = this.getVisibleLines(WHOLE_VIEWPORT_ROWS).map((line) => stripAnsi(line));
-    const raw = lines.join("\n");
-    const key = raw.replace(CHOICE_CLOCK_RE, "#");
-    const previous = this.choiceClockKey;
-    this.choiceClockKey = key;
+    const rows = this.getVisibleLines(WHOLE_VIEWPORT_ROWS).map((line) => stripAnsi(line));
+    const previous = this.choiceClockRows;
+    this.choiceClockRows = rows;
+    const changedRow = previous === undefined ? -2 : onlyChangedRow(previous, rows);
+    // The same text again moves nothing this reading depends on.
+    if (changedRow === -1) return this.choiceClockTick;
+    const before = previous?.[changedRow];
+    const after = rows[changedRow];
     this.choiceClockTick =
-      key === previous && raw !== this.choiceClockRaw && endsOnDrawnSelector(lines, this.agentId);
-    this.choiceClockRaw = raw;
+      before !== undefined &&
+      after !== undefined &&
+      CHOICE_CLOCK_RE.test(after) &&
+      maskClocks(before) === maskClocks(after) &&
+      this.patternDetector?.detectFromLines([after]).isWorking !== true &&
+      endsOnDrawnSelector(rows, this.agentId);
+    if (!this.choiceClockTick) this.choiceClockSince = now;
     return this.choiceClockTick;
   }
 
   private forgetChoiceClock(): void {
     this.choiceClockFrame = undefined;
-    this.choiceClockKey = undefined;
-    this.choiceClockRaw = undefined;
+    this.choiceClockRows = undefined;
     this.choiceClockTick = false;
-    this.volumeFireDeferred = false;
+    this.choiceClockSince = 0;
+    this.choiceClockDataAt = 0;
+    this.volumeFireDeferredAt = 0;
   }
 
   private noteSimpleOutputVolume(now: number): void {
@@ -1680,6 +1726,7 @@ export class ActivityMonitor {
     // first post-resize frame doesn't compare against pre-resize cells.
     this.synchronizedFrameAnalyzer.reset();
     this.simpleOutputTemperature.noteResize(Date.now(), suppressionMs);
+    this.forgetChoiceClock();
     this.invalidateSimpleSnapshotCache();
   }
 
@@ -1717,6 +1764,15 @@ export class ActivityMonitor {
   // (#10925). Mouse-report bytes from scrolling a TUI stamp lastUserInputAt.
   isRecentUserInput(now: number = Date.now()): boolean {
     return this.inputTracker.isRecentUserInput(now);
+  }
+
+  /**
+   * Whether the last frame read moved only a clock on a selector that ends
+   * the screen (#18515), for the backends' parallel promotion path: a
+   * countdown ticking at a little under a second is no more work there.
+   */
+  isChoiceClockTicking(): boolean {
+    return this.choiceClockTick;
   }
 
   getState(): "busy" | "idle" {
