@@ -1,10 +1,16 @@
 import path from "node:path";
 import { app } from "electron";
 import { formatErrorMessage } from "../../shared/utils/errorMessage.js";
-import { ensureWorkspaceClient, isWorkspaceClientStarting } from "../boot/hostServices.js";
+import {
+  ensureWorkspaceClient,
+  isWorkspaceClientStarting,
+} from "../boot/hostServices.js";
 import { notifyRemoteViewEndpointOpened } from "../ipc/hostSendRelay.js";
 import { setRemoteBoundViewFilter } from "../ipc/utils.js";
-import { releaseWindowTerminalPort, setRemoteViewHooks } from "../window/portDistribution.js";
+import {
+  releaseWindowTerminalPort,
+  setRemoteViewHooks,
+} from "../window/portDistribution.js";
 import { getPtyClient } from "../window/serviceRefs.js";
 import { onWebContentsDestroyed } from "../window/webContentsDestroyed.js";
 import { resolveLiveWebContents } from "../window/webContentsRegistry.js";
@@ -12,7 +18,10 @@ import { setSystemMemoryPressureRoute } from "../window/systemMemoryPressureDeli
 import { getWindowRegistry } from "../window/windowRef.js";
 import { toDisposable } from "../utils/lifecycle.js";
 import { isRemoteHostSupported } from "./buildGate.js";
-import { initRemoteHostsClient, type EnsureHostRunning } from "./client/initClient.js";
+import {
+  initRemoteHostsClient,
+  type EnsureHostRunning,
+} from "./client/initClient.js";
 import { defaultCommandRunner } from "./client/commandRunner.js";
 import { closeSshMasters, exitStaleSshMasters } from "./client/sshTransport.js";
 import { installViewReverseRequests } from "./client/viewRequests.js";
@@ -25,9 +34,16 @@ import { installCanopyHostsClient } from "./canopy/clientInstall.js";
 import { installDeviceAnswerHostsClient } from "./deviceAnswer/clientInstall.js";
 import { installDecisionsHostsClient } from "./decisions/clientInstall.js";
 import { installVoicePaneHostsClient } from "./voice/clientInstall.js";
-import { installHostControl, installHostControlLinkClient } from "./assistant/install.js";
+import {
+  installHostControl,
+  installHostControlLinkClient,
+} from "./assistant/install.js";
 import { installHostPluginControlClient } from "./pluginControl/install.js";
-import { getRemoteService, registerRemoteService, requireRemoteService } from "./runtime.js";
+import {
+  getRemoteService,
+  registerRemoteService,
+  requireRemoteService,
+} from "./runtime.js";
 import {
   acceptLocalPushForRemoteView,
   installHybridSplits,
@@ -38,7 +54,11 @@ import {
 import { installClipboardSplits } from "./hybrid/clipboard.js";
 import { installPickerSplits } from "./hybrid/pickers.js";
 import { installPluginClient } from "./plugins/install.js";
-import { installPluginInstallSplits, installPluginParityClient } from "./plugins/parity/install.js";
+import { installGitHubShellRelay } from "./forge/githubShellRelay.js";
+import {
+  installPluginInstallSplits,
+  installPluginParityClient,
+} from "./plugins/parity/install.js";
 import { installSettingsCopyClient } from "./settingsCopy/install.js";
 import { installSettingsControlClient } from "./settingsControl/install.js";
 import { installPortForwardClient } from "./ports/clientInstall.js";
@@ -97,7 +117,10 @@ export interface StartRemoteHostsOptions {
    * harness dials a local socket). `ensureRunning` is the start a transport
    * calls when ssh reaches the host with no Daintree serving.
    */
-  createTransport?: (descriptor: HostDescriptor, ensureRunning: EnsureHostRunning) => LinkTransport;
+  createTransport?: (
+    descriptor: HostDescriptor,
+    ensureRunning: EnsureHostRunning,
+  ) => LinkTransport;
   /** Where Host mode listens; the platform's socket path unless given. */
   hostLocation?: HostSocketLocation;
   /**
@@ -158,7 +181,7 @@ function startClient(options: StartRemoteHostsOptions): void {
       toDisposable(() => {
         visibilityWatched.delete(windowId);
         visibility.noteWindowClosed(windowId);
-      })
+      }),
     );
   };
 
@@ -184,36 +207,47 @@ function startClient(options: StartRemoteHostsOptions): void {
     teardowns.push(installHostUploadClient(endpointFeed, hostForView, packDir));
     // Host plugins' prompts, consent and view bundles for the views driving their projects.
     teardowns.push(
-      installPluginClient(endpointFeed, (webContentsId) => hostForView(webContentsId))
+      installPluginClient(endpointFeed, (webContentsId) =>
+        hostForView(webContentsId),
+      ),
     );
+    // GitHub requests for hosts' projects, made here with this machine's credential (#18513).
+    teardowns.push(installGitHubShellRelay());
     // This machine's agents, terminals and projects are not a remote view's.
     teardowns.push(
       setRemoteBoundViewFilter(
         (webContentsId, channel, args) =>
-          hostForView(webContentsId) === null || acceptLocalPushForRemoteView(channel, args)
-      )
+          hostForView(webContentsId) === null ||
+          acceptLocalPushForRemoteView(channel, args),
+      ),
     );
     // A remote view's memory notice is its host's, not this machine's (#18275).
-    teardowns.push(setSystemMemoryPressureRoute((webContentsId) => hostForView(webContentsId)));
+    teardowns.push(
+      setSystemMemoryPressureRoute((webContentsId) =>
+        hostForView(webContentsId),
+      ),
+    );
     teardowns.push(
       setRemoteViewHooks({
         isRemoteView: (wc) => hostForView(wc.id) !== null,
         redeliverWorktreePort: (wc) => redeliverClientWorktreePort(wc),
-      })
+      }),
     );
     // Relays are keyed by view and checked against its host, so re-attaching
     // on a resume moves the view's streams onto the new session and replays
     // what it missed, while a view that has since moved host gets none.
     teardowns.push(
-      client.onEndpointOpened((hostId, { session, webContentsId, endpointId }) => {
-        if (hostForView(webContentsId) !== hostId) return;
-        const wc = resolveLiveWebContents(webContentsId);
-        if (!wc) return;
-        visibility.noteEndpointOpened({ session, webContentsId, endpointId });
-        attachClientTerminalRelay(session, wc, endpointId, hostId);
-        attachClientWorktreeRelay(session, wc, endpointId, hostId);
-        notifyRemoteViewEndpointOpened(webContentsId);
-      })
+      client.onEndpointOpened(
+        (hostId, { session, webContentsId, endpointId }) => {
+          if (hostForView(webContentsId) !== hostId) return;
+          const wc = resolveLiveWebContents(webContentsId);
+          if (!wc) return;
+          visibility.noteEndpointOpened({ session, webContentsId, endpointId });
+          attachClientTerminalRelay(session, wc, endpointId, hostId);
+          attachClientWorktreeRelay(session, wc, endpointId, hostId);
+          notifyRemoteViewEndpointOpened(webContentsId);
+        },
+      ),
     );
     teardowns.push(
       client.onEndpointClosed((hostId, { webContentsId, endpointId }) => {
@@ -221,14 +255,14 @@ function startClient(options: StartRemoteHostsOptions): void {
         detachClientTerminalRelayFor(webContentsId, hostId, endpointId);
         detachClientWorktreeRelayFor(webContentsId, hostId, endpointId);
         releaseHostNotifications(hostId, webContentsId);
-      })
+      }),
     );
     // A fresh session reopens views without closing them first, but the host
     // dropped the old endpoints and with them any way to close their banners.
     teardowns.push(
       client.manager.onSessionAttached((hostId, { resumed }) => {
         if (!resumed) releaseHostNotifications(hostId);
-      })
+      }),
     );
     // Runs before the overrides are uninstalled (teardowns run in reverse).
     teardowns.push(() => {
@@ -253,7 +287,8 @@ function startClient(options: StartRemoteHostsOptions): void {
     },
     // The host hears its view went to the background, or it keeps counting
     // that project as on screen and refuses to close or background it.
-    onLocalViewActivated: (windowId, wc) => visibility.noteViewActivated(windowId, wc.id),
+    onLocalViewActivated: (windowId, wc) =>
+      visibility.noteViewActivated(windowId, wc.id),
   });
   hostForView = client.hostForView;
   teardowns.push(() => client.dispose());
@@ -269,7 +304,7 @@ function startClient(options: StartRemoteHostsOptions): void {
       client: client.client,
       sessionFor: usedSessionFor,
       holdHost: (hostId) => client.manager.hold(hostId),
-    })
+    }),
   );
   // Plugin comparison and install-on-host, reached from Settings with no view needed.
   teardowns.push(
@@ -277,7 +312,7 @@ function startClient(options: StartRemoteHostsOptions): void {
       client: client.client,
       sessionFor: usedSessionFor,
       holdHost: (hostId) => client.manager.hold(hostId),
-    })
+    }),
   );
   // This machine's settings copied to a host, from Settings with no view needed.
   teardowns.push(
@@ -285,7 +320,7 @@ function startClient(options: StartRemoteHostsOptions): void {
       client: client.client,
       sessionFor: usedSessionFor,
       holdHost: (hostId) => client.manager.hold(hostId),
-    })
+    }),
   );
   // A host's own settings read and changed by name, with no view needed (#14167).
   teardowns.push(
@@ -294,7 +329,7 @@ function startClient(options: StartRemoteHostsOptions): void {
       sessionFor: usedSessionFor,
       holdHost: (hostId) => client.manager.hold(hostId),
       onApplied: (hostId, settings) => client.idleTimePicked(hostId, settings),
-    })
+    }),
   );
   const hostEntry = (hostId: string) =>
     client.client.list().find((entry) => entry.descriptor.id === hostId);
@@ -304,12 +339,14 @@ function startClient(options: StartRemoteHostsOptions): void {
       hostForView: (webContentsId) => hostForView(webContentsId),
       // One being removed or re-pointed is gone already: nothing forwarded meanwhile reaches its old machine.
       isKnownHost: (hostId) =>
-        hostEntry(hostId) !== undefined && !client.client.isHostRetiring(hostId),
+        hostEntry(hostId) !== undefined &&
+        !client.client.isHostRetiring(hostId),
       onHostsChanged: (listener) => client.registry.onChange(listener),
       addUseCheck: (check) => client.manager.addUseCheck(check),
       onSessionOpened: (listener) => client.manager.onSessionOpened(listener),
       sessionFor: client.sessionFor,
-      connectionFor: (hostId) => hostEntry(hostId)?.descriptor.connection ?? null,
+      connectionFor: (hostId) =>
+        hostEntry(hostId)?.descriptor.connection ?? null,
       clientDir: path.join(app.getPath("userData"), "rh"),
       hostName: (hostId) => hostEntry(hostId)?.descriptor.name ?? null,
       watchView(webContentsId, onGone) {
@@ -318,7 +355,7 @@ function startClient(options: StartRemoteHostsOptions): void {
         queueMicrotask(onGone);
         return () => {};
       },
-    })
+    }),
   );
   // This machine's alert choices, sent to every host it opens a session to (#14701).
   teardowns.push(installNotificationPolicyPush(client.manager));
@@ -327,7 +364,7 @@ function startClient(options: StartRemoteHostsOptions): void {
     installAgentUsageDemandPush(client.manager, {
       read: isAgentUsageTrackingEnabled,
       onChanged: (listener) => onAgentUsageTrackingChanged(() => listener()),
-    })
+    }),
   );
   // This computer's ssh-agent for a host's terminals, where its switch is on (#17432).
   const agentForwarding = installAgentForwardingClient({
@@ -337,19 +374,25 @@ function startClient(options: StartRemoteHostsOptions): void {
     sessionFor: client.sessionFor,
   });
   teardowns.push(() => agentForwarding.dispose());
-  teardowns.push(registerRemoteService("agentForwardingClient", agentForwarding));
+  teardowns.push(
+    registerRemoteService("agentForwardingClient", agentForwarding),
+  );
   // Host summaries and notifications: dials only hosts whose notifications are on.
   teardowns.push(
     installHostMetricsClient({
       manager: client.manager,
       registry: client.registry,
       hostForView: client.hostForView,
-      openHostForNotice: (windowId, notice) => client.client.openHostForNotice(windowId, notice),
-    })
+      openHostForNotice: (windowId, notice) =>
+        client.client.openHostForNotice(windowId, notice),
+    }),
   );
   // Reads its summaries, so it goes before them on teardown.
   teardowns.push(
-    installIdleResourcePause({ registry: client.registry, sessionFor: client.sessionFor })
+    installIdleResourcePause({
+      registry: client.registry,
+      sessionFor: client.sessionFor,
+    }),
   );
   // Canopy reading a host the view isn't bound to, This Mac included.
   teardowns.push(
@@ -357,7 +400,7 @@ function startClient(options: StartRemoteHostsOptions): void {
       manager: client.manager,
       registry: client.registry,
       hostForView: client.hostForView,
-    })
+    }),
   );
   // A device paired here answers the agents on the hosts this Shell is connected to.
   teardowns.push(
@@ -365,7 +408,7 @@ function startClient(options: StartRemoteHostsOptions): void {
       registry: client.registry,
       manager: client.manager,
       sessionFor: client.sessionFor,
-    })
+    }),
   );
   // The Decisions owner here enrolls the hosts it connects to as devices (#16021).
   teardowns.push(
@@ -375,11 +418,14 @@ function startClient(options: StartRemoteHostsOptions): void {
       sessionFor: client.sessionFor,
       // A host's agents stopping, for the owner's phone (#17933): only links already up.
       onAgentStopChanges: (listener) =>
-        getRemoteService("hostMetrics")?.onAgentStopChanges(listener) ?? (() => {}),
-    })
+        getRemoteService("hostMetrics")?.onAgentStopChanges(listener) ??
+        (() => {}),
+    }),
   );
   // Dictation into a host's pane reads the pane's context from that host (#14782).
-  teardowns.push(installVoicePaneHostsClient({ sessionFor: client.sessionFor }));
+  teardowns.push(
+    installVoicePaneHostsClient({ sessionFor: client.sessionFor }),
+  );
   // The sidebar's usage readout takes in what every linked host reports (#17318).
   teardowns.push(
     getAgentUsageReadouts().setRemoteSource(
@@ -388,8 +434,8 @@ function startClient(options: StartRemoteHostsOptions): void {
         manager: client.manager,
         sessionFor: client.sessionFor,
         metrics: () => getRemoteService("hostMetrics"),
-      })
-    )
+      }),
+    ),
   );
   // This Shell's assistants' reach into its hosts: `host.list` and `host.call` (#13493).
   const observeHosts = () => {
@@ -398,7 +444,9 @@ function startClient(options: StartRemoteHostsOptions): void {
       // From metrics, not the list: the list leaves out an earlier link's, which is reported here as such.
       const summary = metrics?.latest(descriptor.id) ?? null;
       const onLink =
-        summary && metrics ? metrics.cameOn(summary, client.sessionFor(descriptor.id)) : null;
+        summary && metrics
+          ? metrics.cameOn(summary, client.sessionFor(descriptor.id))
+          : null;
       return {
         hostId: descriptor.id,
         name: descriptor.name,
@@ -408,7 +456,9 @@ function startClient(options: StartRemoteHostsOptions): void {
         summaryReceipt: summary ? (metrics?.receiptOf(summary) ?? null) : null,
         ...(onLink !== null ? { summaryFromCurrentLink: onLink } : {}),
         lastHandshake: descriptor.lastHandshake,
-        disconnectedByPerson: client.client.isDisconnectedByPerson(descriptor.id),
+        disconnectedByPerson: client.client.isDisconnectedByPerson(
+          descriptor.id,
+        ),
       };
     });
   };
@@ -423,7 +473,8 @@ function startClient(options: StartRemoteHostsOptions): void {
         await client.client.connectAndWait(hostId, timeoutMs);
       },
       // The same attempt the host's row joins (#16170).
-      bringBack: (hostId) => requireRemoteService("hostBringBack").bringBack(hostId),
+      bringBack: (hostId) =>
+        requireRemoteService("hostBringBack").bringBack(hostId),
       isHostControlEnabled: (hostId) =>
         client.registry.get(hostId)?.assistantControlEnabled === true,
       // What `host.watch` hears (#14463): nothing a host isn't already sending.
@@ -431,8 +482,9 @@ function startClient(options: StartRemoteHostsOptions): void {
         const offs = [
           client.registry.onChange(() => listener.changed()),
           client.manager.onStateChange(() => listener.changed()),
-          getRemoteService("hostMetrics")?.onSummary((hostId) => listener.summary(hostId)) ??
-            (() => {}),
+          getRemoteService("hostMetrics")?.onSummary((hostId) =>
+            listener.summary(hostId),
+          ) ?? (() => {}),
         ];
         return () => {
           for (const off of offs) off();
@@ -445,12 +497,15 @@ function startClient(options: StartRemoteHostsOptions): void {
       // read only over a link already up, so it never dials one.
       listAgentTargets: async (hostId) => {
         const metrics = getRemoteService("hostMetrics");
-        if (!metrics || client.manager.connectionState(hostId).status !== "connected") {
+        if (
+          !metrics ||
+          client.manager.connectionState(hostId).status !== "connected"
+        ) {
           return { targets: [], complete: false };
         }
         return metrics.listFleetTargets({ hostId });
       },
-    })
+    }),
   );
   // A host's open session for a call, connecting it if need be.
   const callSession = async (hostId: HostId) => {
@@ -475,9 +530,10 @@ function startClient(options: StartRemoteHostsOptions): void {
       knownHosts: () => client.registry.list().map((host) => host.id),
       onHostsChanged: (listener) => client.registry.onChange(listener),
       addUseCheck: (check) => client.manager.addUseCheck(check),
-      hostName: (hostId) => client.registry.get(hostId)?.name ?? "a removed host",
+      hostName: (hostId) =>
+        client.registry.get(hostId)?.name ?? "a removed host",
       isRetiring: (hostId) => client.client.isHostRetiring(hostId),
-    })
+    }),
   );
   // This Shell's installed plugins reaching its hosts as themselves (#16767):
   // nothing runs until a plugin the person let target hosts makes a call.
@@ -488,7 +544,9 @@ function startClient(options: StartRemoteHostsOptions): void {
           hostId: descriptor.id,
           name: descriptor.name,
           connection,
-          disconnectedByPerson: client.client.isDisconnectedByPerson(descriptor.id),
+          disconnectedByPerson: client.client.isDisconnectedByPerson(
+            descriptor.id,
+          ),
         })),
       listHostProjects: (hostId) => client.client.listHostProjects({ hostId }),
       connect: async (hostId, timeoutMs) => {
@@ -498,8 +556,9 @@ function startClient(options: StartRemoteHostsOptions): void {
       },
       session: callSession,
       credential: (hostId) =>
-        getRemoteService("hostControlLinkClient")?.pluginCredential(hostId) ?? null,
-    })
+        getRemoteService("hostControlLinkClient")?.pluginCredential(hostId) ??
+        null,
+    }),
   );
   // Answered only once a session exists, so registering costs nothing until then.
   teardowns.push(installViewReverseRequests());
@@ -512,12 +571,16 @@ function startClient(options: StartRemoteHostsOptions): void {
  */
 export class HostModeListenError extends Error {
   constructor(cause: unknown) {
-    super(formatErrorMessage(cause, "Host mode couldn't start listening"), { cause });
+    super(formatErrorMessage(cause, "Host mode couldn't start listening"), {
+      cause,
+    });
     this.name = "HostModeListenError";
   }
 }
 
-export async function startRemoteHosts(options: StartRemoteHostsOptions): Promise<void> {
+export async function startRemoteHosts(
+  options: StartRemoteHostsOptions,
+): Promise<void> {
   if (started) return;
   started = true;
   const halted = (): boolean => !started || options.halted?.() === true;
@@ -528,7 +591,9 @@ export async function startRemoteHosts(options: StartRemoteHostsOptions): Promis
     try {
       await ensureWorkspaceClient({});
     } catch (error) {
-      logger.warn("Workspace client failed; remote worktree ports are off", { error });
+      logger.warn("Workspace client failed; remote worktree ports are off", {
+        error,
+      });
     }
   }
   if (halted()) return;
@@ -538,13 +603,14 @@ export async function startRemoteHosts(options: StartRemoteHostsOptions): Promis
     await exitStaleSshMasters(
       defaultCommandRunner,
       path.join(app.getPath("userData"), "rh"),
-      MASTER_EXIT_TIMEOUT_MS
+      MASTER_EXIT_TIMEOUT_MS,
     );
     if (halted()) return;
   }
   // This machine's throwaway runs (#14445), for its own assistants and any
   // Shell's; owned by the host role, so a Shell restarted alone keeps them.
-  const { registerHostThrowawayRuns } = await import("../services/throwaway/index.js");
+  const { registerHostThrowawayRuns } =
+    await import("../services/throwaway/index.js");
   if (halted()) return;
   ownedBy("host").push(registerHostThrowawayRuns());
   startClient(options);
@@ -553,14 +619,19 @@ export async function startRemoteHosts(options: StartRemoteHostsOptions): Promis
     // A stop during the load already drained the ledger: nothing would tear a listener down.
     if (halted()) return;
     const host = ownedBy("host");
-    const listenError = await startHostRole(options, (teardown) => host.push(teardown));
+    const listenError = await startHostRole(options, (teardown) =>
+      host.push(teardown),
+    );
     if (listenError) throw new HostModeListenError(listenError.error);
   }
 }
 
 async function drain(role?: Role): Promise<void> {
-  const pending = ledger.filter((entry) => role === undefined || entry.role === role);
-  ledger = role === undefined ? [] : ledger.filter((entry) => entry.role !== role);
+  const pending = ledger.filter(
+    (entry) => role === undefined || entry.role === role,
+  );
+  ledger =
+    role === undefined ? [] : ledger.filter((entry) => entry.role !== role);
   for (const { teardown } of pending.reverse()) {
     try {
       await teardown();
@@ -586,9 +657,13 @@ export async function _stopRemoteShellForTesting(): Promise<void> {
 }
 
 /** @internal Tests only: the Shell launches again beside the Host that stayed up. */
-export function _startRemoteShellForTesting(options: StartRemoteHostsOptions): void {
+export function _startRemoteShellForTesting(
+  options: StartRemoteHostsOptions,
+): void {
   if (!started || shellLaunch !== null) {
-    throw new Error("Only a stopped Shell beside a running Host can start again");
+    throw new Error(
+      "Only a stopped Shell beside a running Host can start again",
+    );
   }
   startClient(options);
 }

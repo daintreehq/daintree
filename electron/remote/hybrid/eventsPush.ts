@@ -1,6 +1,13 @@
 import { CHANNELS } from "../../ipc/channels.js";
-import { EVENT_LOCALITY, getChannelLocality } from "../../ipc/channelLocality.js";
+import {
+  EVENT_LOCALITY,
+  getChannelLocality,
+} from "../../ipc/channelLocality.js";
 import { z } from "zod";
+import {
+  BUILTIN_GITHUB_PROVIDER_ID,
+  normalizeProviderId,
+} from "../../../shared/utils/forgeProviderIds.js";
 import type { SystemMemoryPressurePayload } from "../../../shared/types/ipc/system.js";
 
 /**
@@ -31,7 +38,8 @@ export function eventsPushSource(args: readonly unknown[]): Source {
   const envelope = args[0];
   if (!envelope || typeof envelope !== "object") return null;
   const name = (envelope as { name?: unknown }).name;
-  if (typeof name !== "string" || !Object.hasOwn(EVENT_LOCALITY, name)) return null;
+  if (typeof name !== "string" || !Object.hasOwn(EVENT_LOCALITY, name))
+    return null;
   const locality = EVENT_LOCALITY[name];
   return locality === "host" || locality === "shell" ? locality : null;
 }
@@ -53,7 +61,11 @@ const GROUP_FIELDS = ["key", "title", "singular", "plural"] as const;
 /** A toast group carries text and a key, and no button: anything else drops the toast. */
 function isToastGroup(group: unknown): boolean {
   if (!group || typeof group !== "object") return false;
-  if (!Object.keys(group).every((field) => (GROUP_FIELDS as readonly string[]).includes(field))) {
+  if (
+    !Object.keys(group).every((field) =>
+      (GROUP_FIELDS as readonly string[]).includes(field),
+    )
+  ) {
     return false;
   }
   return GROUP_FIELDS.every((field) => {
@@ -69,19 +81,35 @@ function isToastGroup(group: unknown): boolean {
  * an agent's copies but carries more than such a toast may, so it is neither
  * taken from a host nor sent from here to a remote view as an ordinary toast.
  */
-function agentCliCopiesToast(args: readonly unknown[]): "fits" | "misfit" | null {
+function agentCliCopiesToast(
+  args: readonly unknown[],
+): "fits" | "misfit" | null {
   const payload = args[0];
-  if (!payload || typeof payload !== "object" || !Object.hasOwn(payload, "agentCliCopies")) {
+  if (
+    !payload ||
+    typeof payload !== "object" ||
+    !Object.hasOwn(payload, "agentCliCopies")
+  ) {
     return null;
   }
-  if (!Object.keys(payload).every((field) => AGENT_CLI_COPIES_TOAST_FIELDS.has(field))) {
+  if (
+    !Object.keys(payload).every((field) =>
+      AGENT_CLI_COPIES_TOAST_FIELDS.has(field),
+    )
+  ) {
     return "misfit";
   }
-  if (Object.hasOwn(payload, "group") && !isToastGroup((payload as { group?: unknown }).group)) {
+  if (
+    Object.hasOwn(payload, "group") &&
+    !isToastGroup((payload as { group?: unknown }).group)
+  ) {
     return "misfit";
   }
-  const notice = (payload as { agentCliCopies?: { agentId?: unknown } }).agentCliCopies;
-  return typeof notice?.agentId === "string" && notice.agentId.length > 0 ? "fits" : "misfit";
+  const notice = (payload as { agentCliCopies?: { agentId?: unknown } })
+    .agentCliCopies;
+  return typeof notice?.agentId === "string" && notice.agentId.length > 0
+    ? "fits"
+    : "misfit";
 }
 
 /**
@@ -89,17 +117,42 @@ function agentCliCopiesToast(args: readonly unknown[]): "fits" | "misfit" | null
  * because a Shell from before it refuses the whole duplicate-install toast for
  * the unknown field; without it the toast shows on its own, as it always did.
  */
-export function pushForShellOnAnotherBuild(channel: string, args: unknown[]): unknown[] {
+export function pushForShellOnAnotherBuild(
+  channel: string,
+  args: unknown[],
+): unknown[] {
   if (channel !== CHANNELS.NOTIFICATION_SHOW_TOAST) return args;
   const payload = args[0];
-  if (!payload || typeof payload !== "object" || !Object.hasOwn(payload, "group")) return args;
+  if (
+    !payload ||
+    typeof payload !== "object" ||
+    !Object.hasOwn(payload, "group")
+  )
+    return args;
   const rest: Record<string, unknown> = { ...payload };
   delete rest.group;
   return [rest, ...args.slice(1)];
 }
 
+/**
+ * A token's health is reported by the machine holding the token: GitHub's by
+ * this Shell, which makes a host's GitHub requests with it (#18513), and every
+ * other provider's by the host.
+ */
+function tokenHealthSource(args: readonly unknown[]): Source {
+  const payload = args[0];
+  if (!payload || typeof payload !== "object") return null;
+  const providerId = normalizeProviderId(
+    (payload as { providerId?: unknown }).providerId,
+  );
+  if (providerId === null) return null;
+  return providerId === BUILTIN_GITHUB_PROVIDER_ID ? "shell" : "host";
+}
+
 function pushSource(channel: string, args: readonly unknown[]): Source {
   if (channel === CHANNELS.EVENTS_PUSH) return eventsPushSource(args);
+  if (channel === CHANNELS.FORGE_TOKEN_HEALTH_CHANGED)
+    return tokenHealthSource(args);
   if (channel === CHANNELS.NOTIFICATION_SHOW_TOAST) {
     const copies = agentCliCopiesToast(args);
     if (copies === "fits") return "host";
@@ -108,7 +161,9 @@ function pushSource(channel: string, args: readonly unknown[]): Source {
   const locality = getChannelLocality(channel);
   if (locality === "host" || locality === "shell") return locality;
   if (locality === "hybrid") {
-    return Object.hasOwn(HYBRID_PUSH_SOURCE, channel) ? HYBRID_PUSH_SOURCE[channel]! : null;
+    return Object.hasOwn(HYBRID_PUSH_SOURCE, channel)
+      ? HYBRID_PUSH_SOURCE[channel]!
+      : null;
   }
   return null;
 }
@@ -118,7 +173,10 @@ function pushSource(channel: string, args: readonly unknown[]): Source {
  * Shell-owned halves of hybrid ones are this machine's to say, so a host's
  * copy is dropped.
  */
-export function acceptHostPush(channel: string, args: readonly unknown[]): boolean {
+export function acceptHostPush(
+  channel: string,
+  args: readonly unknown[],
+): boolean {
   const source = pushSource(channel, args);
   return source === "host" || source === "both";
 }
@@ -128,14 +186,19 @@ export function acceptHostPush(channel: string, args: readonly unknown[]): boole
  * on another build sends one it added; null for every push this build knows,
  * including the Shell-owned ones {@link acceptHostPush} drops on purpose.
  */
-export function unclassifiedPushName(channel: string, args: readonly unknown[]): string | null {
+export function unclassifiedPushName(
+  channel: string,
+  args: readonly unknown[],
+): string | null {
   if (channel !== CHANNELS.EVENTS_PUSH) {
     return getChannelLocality(channel) === null ? channel : null;
   }
   const envelope = args[0];
   if (!envelope || typeof envelope !== "object") return null;
   const name = (envelope as { name?: unknown }).name;
-  return typeof name === "string" && !Object.hasOwn(EVENT_LOCALITY, name) ? name : null;
+  return typeof name === "string" && !Object.hasOwn(EVENT_LOCALITY, name)
+    ? name
+    : null;
 }
 
 /**
@@ -145,8 +208,12 @@ export function unclassifiedPushName(channel: string, args: readonly unknown[]):
  * stays here: every real channel has one, so an unknown one is never the
  * remote view's to hear.
  */
-export function acceptLocalPushForRemoteView(channel: string, args: readonly unknown[]): boolean {
-  if (channel === CHANNELS.EVENTS_PUSH) return eventsPushSource(args) === "shell";
+export function acceptLocalPushForRemoteView(
+  channel: string,
+  args: readonly unknown[],
+): boolean {
+  if (channel === CHANNELS.EVENTS_PUSH)
+    return eventsPushSource(args) === "shell";
   const locality = getChannelLocality(channel);
   if (locality === null) return false;
   const source = pushSource(channel, args);
@@ -177,7 +244,7 @@ const SystemMemoryEpisodeSchema = z
             projectName: z.string().nullable(),
             terminalCount: z.number(),
             memoryMb: z.number(),
-          })
+          }),
         ),
         agentsRunning: nullableNumber,
         memoryTotalMb: nullableNumber,
@@ -196,13 +263,20 @@ const SystemMemoryEpisodeSchema = z
  */
 export function systemMemoryEpisodeOf(
   channel: string,
-  args: readonly unknown[]
+  args: readonly unknown[],
 ): SystemMemoryPressurePayload | "unsupported" | null {
   if (channel !== CHANNELS.EVENTS_PUSH) return null;
-  const envelope = args[0] as { name?: unknown; payload?: unknown } | null | undefined;
-  if (!envelope || typeof envelope !== "object" || envelope.name !== "system:memory-pressure") {
+  const envelope = args[0] as
+    { name?: unknown; payload?: unknown } | null | undefined;
+  if (
+    !envelope ||
+    typeof envelope !== "object" ||
+    envelope.name !== "system:memory-pressure"
+  ) {
     return null;
   }
   const parsed = SystemMemoryEpisodeSchema.safeParse(envelope.payload);
-  return parsed.success ? (envelope.payload as SystemMemoryPressurePayload) : "unsupported";
+  return parsed.success
+    ? (envelope.payload as SystemMemoryPressurePayload)
+    : "unsupported";
 }

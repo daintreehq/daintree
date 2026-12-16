@@ -1,7 +1,10 @@
 import { useEffect, useState } from "react";
 import type { ForgeStatsDropdownProps } from "@/components/Layout/forgeStatsDropdownContract";
 import { retryableImport } from "@/lib/retryableImport";
-import { GitHubResourceListSkeleton, CommitListSkeleton } from "./GitHubDropdownSkeletons";
+import {
+  GitHubResourceListSkeleton,
+  CommitListSkeleton,
+} from "./GitHubDropdownSkeletons";
 import { useGitHubFilterStore } from "../stores/githubFilterStore";
 import { withPluginUi } from "../withPluginUi";
 
@@ -12,13 +15,16 @@ import { withPluginUi } from "../withPluginUi";
 // dropdown for the whole session with no way back. Each waits for the kit too,
 // so a cold open swaps the skeleton for rows whose kit controls are all drawn.
 const loadResourceList = retryableImport(() =>
-  withPluginUi(() => import("./GitHubResourceList")).then((m) => m.GitHubResourceList)
+  withPluginUi(() => import("./GitHubResourceList")).then(
+    (m) => m.GitHubResourceList,
+  ),
 );
 const loadCommitList = retryableImport(() =>
-  withPluginUi(() => import("./CommitList")).then((m) => m.CommitList)
+  withPluginUi(() => import("./CommitList")).then((m) => m.CommitList),
 );
 
-type ResourceListType = typeof import("./GitHubResourceList").GitHubResourceList;
+type ResourceListType =
+  typeof import("./GitHubResourceList").GitHubResourceList;
 type CommitListType = typeof import("./CommitList").CommitList;
 
 /**
@@ -43,16 +49,19 @@ export function GitHubStatsDropdown({
   onFreshFetch,
   onCountUpdate,
 }: ForgeStatsDropdownProps) {
-  const [ResourceList, setResourceList] = useState<ResourceListType | null>(() =>
-    loadResourceList.peek()
+  const [ResourceList, setResourceList] = useState<ResourceListType | null>(
+    () => loadResourceList.peek(),
   );
-  const [CommitList, setCommitList] = useState<CommitListType | null>(() => loadCommitList.peek());
+  const [CommitList, setCommitList] = useState<CommitListType | null>(() =>
+    loadCommitList.peek(),
+  );
   const [loadError, setLoadError] = useState<Error | null>(null);
   useEffect(() => {
     if (!open) return;
     let cancelled = false;
     const fail = (err: unknown) => {
-      if (!cancelled) setLoadError(err instanceof Error ? err : new Error(String(err)));
+      if (!cancelled)
+        setLoadError(err instanceof Error ? err : new Error(String(err)));
     };
     if (kind === "commits") {
       void loadCommitList().then((m) => {
@@ -72,7 +81,9 @@ export function GitHubStatsDropdown({
   // mounted behind a hidden Activity boundary, so unmount never fires). The
   // filter/sort selections intentionally persist across opens; only the typed
   // search is transient.
-  const setIssueSearchQuery = useGitHubFilterStore((s) => s.setIssueSearchQuery);
+  const setIssueSearchQuery = useGitHubFilterStore(
+    (s) => s.setIssueSearchQuery,
+  );
   const setPrSearchQuery = useGitHubFilterStore((s) => s.setPrSearchQuery);
   useEffect(() => {
     if (open) return;

@@ -1,7 +1,11 @@
 import { randomUUID } from "node:crypto";
 import fs from "node:fs/promises";
 import { clipboard, shell } from "electron";
-import type { AppState, BootResult, HydrateResult } from "../../../shared/types/ipc/app.js";
+import type {
+  AppState,
+  BootResult,
+  HydrateResult,
+} from "../../../shared/types/ipc/app.js";
 import type {
   ProjectFocusOnActivateIntent,
   ProjectSwitchPayload,
@@ -28,7 +32,10 @@ import { assertExtensionAllowed } from "../../utils/executablePathGuard.js";
 import { CHANNELS } from "../../ipc/channels.js";
 import type { HybridSplit } from "../../ipc/endpoint.js";
 import type { IpcContext } from "../../ipc/types.js";
-import { composeBootResult, readShellHydrateFields } from "../../ipc/handlers/app/state.js";
+import {
+  composeBootResult,
+  readShellHydrateFields,
+} from "../../ipc/handlers/app/state.js";
 import { readHydrateTerminalConfig } from "../../services/AppHydrationService.js";
 import { store } from "../../store.js";
 import {
@@ -49,6 +56,10 @@ import { mergeByOwnership, splitByOwnership } from "./fieldOwnership.js";
 import { sshTargetOf } from "../client/connection.js";
 import { expectAccountSignIn } from "../plugins/accountSignIn.js";
 import { wslUncPath } from "../../../shared/utils/wslPath.js";
+import {
+  BUILTIN_GITHUB_PROVIDER_ID,
+  normalizeProviderId,
+} from "../../../shared/utils/forgeProviderIds.js";
 import {
   pluginBrowseCatalog,
   pluginInstallFromCatalog,
@@ -94,7 +105,12 @@ const remoteOnly: HybridSplit = ({ remote }) => remote();
  * flight, and its loopback comes down when the call settles however it ends:
  * signed in, cancelled, superseded or a dropped link.
  */
-const pluginAccountConnect: HybridSplit = async ({ hostId, webContentsId, args, remote }) => {
+const pluginAccountConnect: HybridSplit = async ({
+  hostId,
+  webContentsId,
+  args,
+  remote,
+}) => {
   const [pluginId, connectionId] = args;
   if (
     typeof pluginId !== "string" ||
@@ -107,7 +123,7 @@ const pluginAccountConnect: HybridSplit = async ({ hostId, webContentsId, args, 
     hostId,
     webContentsId,
     pluginId,
-    connectionId ?? null
+    connectionId ?? null,
   );
   try {
     // The id rides along so the host's request names this click and no other.
@@ -125,21 +141,24 @@ function mergeHydrate(host: HydrateResult): HydrateResult {
     appState: mergeByOwnership<AppState>(
       store.get("appState"),
       host.appState,
-      APP_STATE_FIELD_OWNERSHIP
+      APP_STATE_FIELD_OWNERSHIP,
     ),
     terminalConfig: mergeByOwnership<HydrateResult["terminalConfig"]>(
       readHydrateTerminalConfig(),
       host.terminalConfig,
-      TERMINAL_CONFIG_FIELD_OWNERSHIP
+      TERMINAL_CONFIG_FIELD_OWNERSHIP,
     ),
   };
 }
 
-async function hostHydrate(remote: SplitCall["remote"]): Promise<HydrateResult> {
+async function hostHydrate(
+  remote: SplitCall["remote"],
+): Promise<HydrateResult> {
   return (await remote(CHANNELS.APP_HYDRATE, [])) as HydrateResult;
 }
 
-const appHydrate: HybridSplit = async ({ remote }) => mergeHydrate(await hostHydrate(remote));
+const appHydrate: HybridSplit = async ({ remote }) =>
+  mergeHydrate(await hostHydrate(remote));
 
 // The host's own crash gate describes the host process, never this window's.
 const appBoot: HybridSplit = async ({ remote }): Promise<BootResult> =>
@@ -170,10 +189,10 @@ const terminalConfigGet: HybridSplit = async ({ local, remote }) => {
  * still works and the host's own default never reaches this machine.
  */
 const editorGetConfig: HybridSplit = async ({ local, remote }) => {
-  const [device, host] = (await Promise.all([local([undefined]), remote()])) as [
-    EditorGetConfigResult,
-    EditorGetConfigResult,
-  ];
+  const [device, host] = (await Promise.all([
+    local([undefined]),
+    remote(),
+  ])) as [EditorGetConfigResult, EditorGetConfigResult];
   const preferredEditor = host.preferredEditor ?? null;
   const defaultEditor = device.defaultEditor ?? null;
   return {
@@ -204,11 +223,16 @@ function senderContext(webContentsId: number): IpcContext {
   return { webContentsId, senderWindow: null } as unknown as IpcContext;
 }
 
-function projectViewManagerOf(webContentsId: number): ProjectViewManager | null {
+function projectViewManagerOf(
+  webContentsId: number,
+): ProjectViewManager | null {
   const wc = resolveLiveWebContents(webContentsId);
   const win = wc ? getWindowForWebContents(wc) : null;
   if (!win || win.isDestroyed()) return null;
-  return getWindowRegistry()?.getByWindowId(win.id)?.services.projectViewManager ?? null;
+  return (
+    getWindowRegistry()?.getByWindowId(win.id)?.services.projectViewManager ??
+    null
+  );
 }
 
 interface SwitchOptions {
@@ -224,7 +248,12 @@ interface SwitchOptions {
  * view it lands on: hands it the focus intent and tells it, and only it, that
  * it was switched to.
  */
-const projectSwitch: HybridSplit = async ({ hostId, webContentsId, args, remote }) => {
+const projectSwitch: HybridSplit = async ({
+  hostId,
+  webContentsId,
+  args,
+  remote,
+}) => {
   const result = (await remote()) as ProjectSwitchResult;
   if (result.outcome !== "switched") return result;
   const client = getRemoteService("remoteHostsClient");
@@ -235,7 +264,9 @@ const projectSwitch: HybridSplit = async ({ hostId, webContentsId, args, remote 
     });
   }
   const projectId = args[0] as string;
-  const options = (args[2] && typeof args[2] === "object" ? args[2] : {}) as SwitchOptions;
+  const options = (
+    args[2] && typeof args[2] === "object" ? args[2] : {}
+  ) as SwitchOptions;
   const key = toHostScopedKey(hostId, projectId);
   const pvm = projectViewManagerOf(webContentsId);
   const cacheHit = hasLiveProjectView(pvm, key);
@@ -251,7 +282,7 @@ const projectSwitch: HybridSplit = async ({ hostId, webContentsId, args, remote 
       ...(result.project?.id === projectId && result.project.path
         ? { known: { path: result.project.path, name: result.project.name } }
         : {}),
-    }
+    },
   );
   // The asking view is still on screen unless this window really moved: a
   // window that already had the project came forward, or a newer navigation
@@ -263,7 +294,8 @@ const projectSwitch: HybridSplit = async ({ hostId, webContentsId, args, remote 
       targetWindowId: shown.targetWindowId,
     };
   }
-  if (shown.outcome !== "switched") return { outcome: "superseded", project: result.project };
+  if (shown.outcome !== "switched")
+    return { outcome: "superseded", project: result.project };
   const view = pvm?.getActiveProjectId() === key ? pvm.getActiveView() : null;
   const wc = view?.webContents;
   if (wc && !wc.isDestroyed()) {
@@ -287,10 +319,18 @@ const projectSwitch: HybridSplit = async ({ hostId, webContentsId, args, remote 
  * current-scratch pointer describes its own windows and is left alone. Null
  * when this window didn't move to it.
  */
-const scratchSwitch: HybridSplit = async ({ hostId, webContentsId, args, remote }) => {
+const scratchSwitch: HybridSplit = async ({
+  hostId,
+  webContentsId,
+  args,
+  remote,
+}) => {
   const scratch = (await remote()) as Scratch | null;
   if (!scratch || typeof scratch.id !== "string" || !scratch.id) {
-    throw new AppError({ code: "INTERNAL", message: "The host sent no scratch for the switch" });
+    throw new AppError({
+      code: "INTERNAL",
+      message: "The host sent no scratch for the switch",
+    });
   }
   const client = getRemoteService("remoteHostsClient");
   if (!client) {
@@ -299,7 +339,9 @@ const scratchSwitch: HybridSplit = async ({ hostId, webContentsId, args, remote 
       message: "Remote hosts client is not running",
     });
   }
-  const options = (args[1] && typeof args[1] === "object" ? args[1] : {}) as SwitchOptions;
+  const options = (
+    args[1] && typeof args[1] === "object" ? args[1] : {}
+  ) as SwitchOptions;
   const key = toHostScopedKey(hostId, scratch.id);
   const pvm = projectViewManagerOf(webContentsId);
   if (options.focusIntent) pvm?.setPendingFocusIntent(key, options.focusIntent);
@@ -312,8 +354,10 @@ const scratchSwitch: HybridSplit = async ({ hostId, webContentsId, args, remote 
       requesterReports: false,
       failureOnScreen: false,
       // The host's answer names the scratch's path there, so it isn't asked again.
-      ...(scratch.path ? { known: { path: scratch.path, name: scratch.name || scratch.id } } : {}),
-    }
+      ...(scratch.path
+        ? { known: { path: scratch.path, name: scratch.name || scratch.id } }
+        : {}),
+    },
   );
   // Another window had it and came forward, or a newer navigation here won:
   // the asking view still shows what it showed, so it must not adopt the scratch.
@@ -350,7 +394,10 @@ const PLAIN_AUTHORITY_TARGET = /^[A-Za-z0-9@._-]+$/;
  */
 function remoteSshAuthority(sshTarget: string): string {
   if (PLAIN_AUTHORITY_TARGET.test(sshTarget)) return `ssh-remote+${sshTarget}`;
-  const encoded = Buffer.from(JSON.stringify({ hostName: sshTarget }), "utf8").toString("hex");
+  const encoded = Buffer.from(
+    JSON.stringify({ hostName: sshTarget }),
+    "utf8",
+  ).toString("hex");
   return `ssh-remote+${encoded}`;
 }
 
@@ -392,11 +439,18 @@ function zedWouldMisread(path: string, line = 0, col = 0): boolean {
 type RemoteEditorHost = { sshTarget: string } | { wslDistro: string };
 
 /** The editor's remote URL up to the path, or null when it can't reach this host. */
-function remoteEditorRoot(editorId: EditorConfig["id"], host: RemoteEditorHost): string | null {
+function remoteEditorRoot(
+  editorId: EditorConfig["id"],
+  host: RemoteEditorHost,
+): string | null {
   if (editorId === "zed") {
     // Zed's WSL remote has no URL, only its CLI's `--wsl`.
     if ("wslDistro" in host) return null;
-    if (!isValidSshTarget(host.sshTarget) || !ZED_SSH_TARGET.test(host.sshTarget)) return null;
+    if (
+      !isValidSshTarget(host.sshTarget) ||
+      !ZED_SSH_TARGET.test(host.sshTarget)
+    )
+      return null;
     return `zed://ssh/${host.sshTarget}`;
   }
   const scheme = REMOTE_EDITOR_SCHEMES[editorId];
@@ -417,16 +471,22 @@ export function buildRemoteEditorUrl(
     path: string;
     line?: number;
     col?: number;
-  } & RemoteEditorHost
+  } & RemoteEditorHost,
 ): string | null {
   const editorId = options.editorId ?? "vscode";
   const root = remoteEditorRoot(editorId, options);
   if (!root) return null;
   // A lone surrogate has no encoding, so `encodeURIComponent` would throw on it below.
-  if (!options.path.startsWith("/") || /[\0\r\n\p{Cs}]/u.test(options.path)) return null;
-  const isPosition = (n: number | undefined) => n === undefined || (Number.isInteger(n) && n > 0);
+  if (!options.path.startsWith("/") || /[\0\r\n\p{Cs}]/u.test(options.path))
+    return null;
+  const isPosition = (n: number | undefined) =>
+    n === undefined || (Number.isInteger(n) && n > 0);
   if (!isPosition(options.line) || !isPosition(options.col)) return null;
-  if (editorId === "zed" && zedWouldMisread(options.path, options.line, options.col)) return null;
+  if (
+    editorId === "zed" &&
+    zedWouldMisread(options.path, options.line, options.col)
+  )
+    return null;
   // Per segment, so `?` and `#` in a file name stay part of the path.
   const encodedPath = options.path.split("/").map(encodeURIComponent).join("/");
   const position =
@@ -442,10 +502,14 @@ export function buildRemoteEditorUrl(
  */
 async function copyHostPathInstead(
   hostId: HostId,
-  hostPath: string
+  hostPath: string,
 ): Promise<SystemOpenInEditorFallback> {
   await clipboard.writeText(hostPath);
-  return { outcome: "copied-host-path", path: hostPath, hostName: hostLabel(hostId) };
+  return {
+    outcome: "copied-host-path",
+    path: hostPath,
+    hostName: hostLabel(hostId),
+  };
 }
 
 /**
@@ -461,7 +525,10 @@ const openInEditor: HybridSplit = async ({ hostId, args, remote }) => {
     projectId?: unknown;
   };
   if (typeof payload.path !== "string" || !payload.path.startsWith("/")) {
-    throw new AppError({ code: "VALIDATION", message: "An absolute host path is required" });
+    throw new AppError({
+      code: "VALIDATION",
+      message: "An absolute host path is required",
+    });
   }
   const hostPath = payload.path;
   const descriptor = hostDescriptor(hostId);
@@ -479,7 +546,8 @@ const openInEditor: HybridSplit = async ({ hostId, args, remote }) => {
     }
   }
   const { readDefaultEditor } = await import("../../services/defaultEditor.js");
-  const editorId = resolveEffectiveEditor(preferredEditor, readDefaultEditor())?.id ?? null;
+  const editorId =
+    resolveEffectiveEditor(preferredEditor, readDefaultEditor())?.id ?? null;
 
   // The editor's own remote: SSH for an ssh host, WSL for a distro on this PC.
   const sshTarget = sshTargetOf(descriptor.connection);
@@ -502,9 +570,15 @@ const openInEditor: HybridSplit = async ({ hostId, args, remote }) => {
 
 /** The host path an open or reveal names; the renderer sends it as a string or `{ path }`. */
 function requireHostPath(arg: unknown): string {
-  const targetPath = typeof arg === "string" ? arg : (arg as { path?: unknown } | undefined)?.path;
+  const targetPath =
+    typeof arg === "string"
+      ? arg
+      : (arg as { path?: unknown } | undefined)?.path;
   if (typeof targetPath !== "string" || !targetPath.startsWith("/")) {
-    throw new AppError({ code: "VALIDATION", message: "An absolute host path is required" });
+    throw new AppError({
+      code: "VALIDATION",
+      message: "An absolute host path is required",
+    });
   }
   return targetPath;
 }
@@ -550,8 +624,30 @@ const openForgePage: HybridSplit = async ({ hostId, remote }) => {
   return undefined;
 };
 
+/** A credential call's provider id: its first argument, or the `providerId` of its payload. */
+function credentialProviderId(args: readonly unknown[]): string | null {
+  const first = args[0];
+  if (typeof first === "string") return normalizeProviderId(first);
+  if (first && typeof first === "object") {
+    return normalizeProviderId((first as { providerId?: unknown }).providerId);
+  }
+  return null;
+}
+
+/**
+ * GitHub's credential is this machine's: a host's projects make their GitHub
+ * requests through this Shell with it (#18513), so a remote window shows,
+ * saves, imports, tests and reports the health of the one here. Every other
+ * provider's credential stays the host's.
+ */
+const githubCredentialHere: HybridSplit = ({ args, local, remote }) =>
+  credentialProviderId(args) === BUILTIN_GITHUB_PROVIDER_ID
+    ? local()
+    : remote();
+
 const refuseOpenOnHost = refuse(
-  (host) => `This file is on ${host}, not this computer. Use Copy host path instead.`
+  (host) =>
+    `This file is on ${host}, not this computer. Use Copy host path instead.`,
 );
 
 /**
@@ -563,7 +659,10 @@ const refuseOpenOnHost = refuse(
  */
 const openOnHost: HybridSplit = async (context) => {
   const arg = context.args[0];
-  const targetPath = typeof arg === "string" ? arg : (arg as { path?: unknown } | undefined)?.path;
+  const targetPath =
+    typeof arg === "string"
+      ? arg
+      : (arg as { path?: unknown } | undefined)?.path;
   const windowsPath =
     typeof targetPath === "string" && targetPath.startsWith("/")
       ? wslWindowsPath(context.hostId, targetPath)
@@ -584,7 +683,11 @@ const openOnHost: HybridSplit = async (context) => {
   assertExtensionAllowed(resolved);
   const failure = await shell.openPath(resolved);
   if (failure) {
-    throw new AppError({ code: "INTERNAL", message: failure, userMessage: failure });
+    throw new AppError({
+      code: "INTERNAL",
+      message: failure,
+      userMessage: failure,
+    });
   }
   return undefined;
 };
@@ -633,18 +736,27 @@ export const HYBRID_SPLITS: Readonly<Record<string, HybridSplit>> = {
   [CHANNELS.FORGE_OPEN_ISSUES]: openForgePage,
   [CHANNELS.FORGE_OPEN_COMMITS]: openForgePage,
   [CHANNELS.FORGE_OPEN_REPO]: openForgePage,
+  [CHANNELS.FORGE_GET_CREDENTIAL_STATUS]: githubCredentialHere,
+  [CHANNELS.FORGE_SET_CREDENTIAL]: githubCredentialHere,
+  [CHANNELS.FORGE_CLEAR_CREDENTIAL]: githubCredentialHere,
+  [CHANNELS.FORGE_PREVIEW_CREDENTIAL_IMPORT]: githubCredentialHere,
+  [CHANNELS.FORGE_COMMIT_CREDENTIAL_IMPORT]: githubCredentialHere,
+  [CHANNELS.FORGE_VALIDATE_TOKEN]: githubCredentialHere,
+  [CHANNELS.FORGE_GET_TOKEN_HEALTH]: githubCredentialHere,
   [CHANNELS.SYSTEM_OPEN_IN_EDITOR]: openInEditor,
   [CHANNELS.SYSTEM_OPEN_PATH]: openOnHost,
   [CHANNELS.SYSTEM_SHOW_ITEM_IN_FOLDER]: copyHostPath,
   [CHANNELS.SYSTEM_SHOW_ITEM_IN_FOLDER_UNCONFINED]: copyHostPath,
   [CHANNELS.CLIPBOARD_SAVE_IMAGE]: refuse(
-    (host) => `Pasting images into a terminal on ${host} isn't available yet.`
+    (host) => `Pasting images into a terminal on ${host} isn't available yet.`,
   ),
   [CHANNELS.CLIPBOARD_PICK_ATTACHMENTS]: refuse(
-    (host) => `Attaching files from this computer to ${host} isn't available yet.`
+    (host) =>
+      `Attaching files from this computer to ${host} isn't available yet.`,
   ),
   [CHANNELS.PROJECT_OPEN_GIT_INIT_DIALOG]: refuse(
-    (host) => `Opening a folder on ${host} from this window isn't available yet.`
+    (host) =>
+      `Opening a folder on ${host} from this window isn't available yet.`,
   ),
   [CHANNELS.SCRATCH_SWITCH]: scratchSwitch,
   // Which catalogs the person trusts is this machine's setting (#17434).
@@ -652,19 +764,24 @@ export const HYBRID_SPLITS: Readonly<Record<string, HybridSplit>> = {
   [CHANNELS.PLUGIN_PREVIEW_FROM_CATALOG]: pluginPreviewFromCatalog,
   [CHANNELS.PLUGIN_INSTALL_FROM_CATALOG]: pluginInstallFromCatalog,
   [CHANNELS.PLUGIN_INSTALL_FROM_FILE]: refuse(
-    (host) => `Installing a plugin file from this computer on ${host} isn't available yet.`
+    (host) =>
+      `Installing a plugin file from this computer on ${host} isn't available yet.`,
   ),
   [CHANNELS.PLUGIN_INSTALL_FROM_PATH]: refuse(
-    (host) => `Installing a plugin folder from this computer on ${host} isn't available yet.`
+    (host) =>
+      `Installing a plugin folder from this computer on ${host} isn't available yet.`,
   ),
   [CHANNELS.CONFIG_BUNDLE_EXPORT]: refuse(
-    (host) => `Export configuration from a window on this computer, not one attached to ${host}.`
+    (host) =>
+      `Export configuration from a window on this computer, not one attached to ${host}.`,
   ),
   [CHANNELS.CONFIG_BUNDLE_PREVIEW_IMPORT]: refuse(
-    (host) => `Import configuration from a window on this computer, not one attached to ${host}.`
+    (host) =>
+      `Import configuration from a window on this computer, not one attached to ${host}.`,
   ),
   [CHANNELS.CONFIG_BUNDLE_APPLY_IMPORT]: refuse(
-    (host) => `Import configuration from a window on this computer, not one attached to ${host}.`
+    (host) =>
+      `Import configuration from a window on this computer, not one attached to ${host}.`,
   ),
 };
 
@@ -711,4 +828,12 @@ export const HYBRID_HOST_LEGS: readonly string[] = [
   CHANNELS.FORGE_OPEN_ISSUES,
   CHANNELS.FORGE_OPEN_COMMITS,
   CHANNELS.FORGE_OPEN_REPO,
+  // Every provider's credential but GitHub's, which the Shell keeps (#18513).
+  CHANNELS.FORGE_GET_CREDENTIAL_STATUS,
+  CHANNELS.FORGE_SET_CREDENTIAL,
+  CHANNELS.FORGE_CLEAR_CREDENTIAL,
+  CHANNELS.FORGE_PREVIEW_CREDENTIAL_IMPORT,
+  CHANNELS.FORGE_COMMIT_CREDENTIAL_IMPORT,
+  CHANNELS.FORGE_VALIDATE_TOKEN,
+  CHANNELS.FORGE_GET_TOKEN_HEALTH,
 ];

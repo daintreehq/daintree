@@ -1,8 +1,17 @@
 import type React from "react";
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import { createPortal } from "react-dom";
 import { actionService } from "@/services/ActionService";
-import { InlineStatusBanner, type BannerAction } from "@/components/Terminal/InlineStatusBanner";
+import {
+  InlineStatusBanner,
+  type BannerAction,
+} from "@/components/Terminal/InlineStatusBanner";
 import { armTooltipFocusSuppression } from "@/lib/tooltipFocusSuppression";
 import { useAnimatedPresence } from "@/hooks/useAnimatedPresence";
 import {
@@ -19,6 +28,10 @@ import {
 } from "@/store/forgeProviderHealthStore";
 import { useForgeTokenCalloutStore } from "@/store/forgeTokenCalloutStore";
 import { useRemoteHostName } from "@/hooks/useSettingsOwner";
+import {
+  BUILTIN_GITHUB_PROVIDER_ID,
+  normalizeProviderId,
+} from "@shared/utils/forgeProviderIds";
 
 const CALLOUT_WIDTH = 320;
 const VIEWPORT_GUTTER = 8;
@@ -33,7 +46,10 @@ const ANCHOR_RECHECK_MS = 500;
 // token, say) still gets one dismissal; there is no record to fingerprint.
 const UNSTORED_FINGERPRINT = "unstored";
 
-const COPY: Record<Exclude<ForgeTokenErrorKind, "not-configured">, (name: string) => string> = {
+const COPY: Record<
+  Exclude<ForgeTokenErrorKind, "not-configured">,
+  (name: string) => string
+> = {
   invalid: (name) => `${name} token rejected`,
   permissions: (name) => `${name} token is missing permissions`,
   sso: (name) => `${name} token needs SSO authorization`,
@@ -44,8 +60,10 @@ const DESCRIPTION: Record<
   (restores: string) => string
 > = {
   invalid: (restores) => `Reconnect to restore ${restores}.`,
-  permissions: (restores) => `Update the token's access to restore ${restores}.`,
-  sso: (restores) => `Authorize the token for this organization to restore ${restores}.`,
+  permissions: (restores) =>
+    `Update the token's access to restore ${restores}.`,
+  sso: (restores) =>
+    `Authorize the token for this organization to restore ${restores}.`,
 };
 
 export interface ForgeTokenCalloutProps {
@@ -88,7 +106,7 @@ function useStartedRequestCount(validating: boolean): number {
 function useFailureFingerprint(
   providerId: string,
   active: boolean,
-  validating: boolean
+  validating: boolean,
 ): string | null {
   const started = useStartedRequestCount(validating);
   const settled = validating ? started - 1 : started;
@@ -109,7 +127,7 @@ function useFailureFingerprint(
           return next;
         });
       },
-      () => {}
+      () => {},
     );
   }, [providerId, started]);
 
@@ -127,19 +145,25 @@ function measure(anchor: HTMLElement): CalloutPosition | null {
   // aria-hidden invisible wrapper; a callout pointing at one points at nothing.
   if (anchor.closest('[aria-hidden="true"]') !== null) return null;
   const rect = anchor.getBoundingClientRect();
-  const maxLeft = Math.max(VIEWPORT_GUTTER, window.innerWidth - CALLOUT_WIDTH - VIEWPORT_GUTTER);
-  const left = Math.min(Math.max(rect.right - CALLOUT_WIDTH, VIEWPORT_GUTTER), maxLeft);
+  const maxLeft = Math.max(
+    VIEWPORT_GUTTER,
+    window.innerWidth - CALLOUT_WIDTH - VIEWPORT_GUTTER,
+  );
+  const left = Math.min(
+    Math.max(rect.right - CALLOUT_WIDTH, VIEWPORT_GUTTER),
+    maxLeft,
+  );
   const anchorCenter = rect.left + rect.width / 2;
   const arrowLeft = Math.min(
     Math.max(anchorCenter - left - ARROW_SIZE / 2, ARROW_INSET),
-    CALLOUT_WIDTH - ARROW_INSET - ARROW_SIZE
+    CALLOUT_WIDTH - ARROW_INSET - ARROW_SIZE,
   );
   return { top: rect.bottom + SIDE_OFFSET, left, arrowLeft };
 }
 
 function useAnchorPosition(
   anchorRef: React.RefObject<HTMLElement | null>,
-  open: boolean
+  open: boolean,
 ): CalloutPosition | null {
   const [position, setPosition] = useState<CalloutPosition | null>(null);
 
@@ -159,7 +183,7 @@ function useAnchorPosition(
           prev.left === next.left &&
           prev.arrowLeft === next.arrowLeft)
           ? prev
-          : next
+          : next,
       );
     };
     const schedule = () => {
@@ -169,7 +193,10 @@ function useAnchorPosition(
     window.addEventListener("resize", schedule);
     // The stats control animates its width as counts arrive, and the toolbar
     // reflows around it; either moves the pill without resizing the window.
-    const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(schedule);
+    const observer =
+      typeof ResizeObserver === "undefined"
+        ? null
+        : new ResizeObserver(schedule);
     observer?.observe(anchor);
     if (anchor.parentElement) observer?.observe(anchor.parentElement);
     const recheck = setInterval(schedule, ANCHOR_RECHECK_MS);
@@ -210,18 +237,34 @@ export function ForgeTokenCallout({
   onReconnect,
   onOpenChange,
 }: ForgeTokenCalloutProps) {
-  const reconnectKind = errorKind !== null && errorKind !== "not-configured" ? errorKind : null;
+  const reconnectKind =
+    errorKind !== null && errorKind !== "not-configured" ? errorKind : null;
   // A remote window's forge counts come from the host's own sign-in, so the
-  // failing token is named as the host's; Reconnect opens the host's connect flow.
-  const remoteHostName = useRemoteHostName();
-  const health = useForgeProviderHealthStore(selectForgeProviderHealth(providerId));
+  // failing token is named as the host's; Reconnect opens the host's connect
+  // flow. GitHub's token is this computer's in every window (#18513).
+  const windowHostName = useRemoteHostName();
+  const remoteHostName =
+    normalizeProviderId(providerId) === BUILTIN_GITHUB_PROVIDER_ID
+      ? null
+      : windowHostName;
+  const health = useForgeProviderHealthStore(
+    selectForgeProviderHealth(providerId),
+  );
   const reauthUrl = health.tokenHealth?.reauthUrl;
-  const fingerprint = useFailureFingerprint(providerId, reconnectKind !== null, validating);
-  const dismissedFingerprint = useForgeTokenCalloutStore((s) => s.dismissed[providerId]);
+  const fingerprint = useFailureFingerprint(
+    providerId,
+    reconnectKind !== null,
+    validating,
+  );
+  const dismissedFingerprint = useForgeTokenCalloutStore(
+    (s) => s.dismissed[providerId],
+  );
   const dismiss = useForgeTokenCalloutStore((s) => s.dismiss);
 
   const armed =
-    reconnectKind !== null && fingerprint !== null && dismissedFingerprint !== fingerprint;
+    reconnectKind !== null &&
+    fingerprint !== null &&
+    dismissedFingerprint !== fingerprint;
   const position = useAnchorPosition(anchorRef, armed);
   const open = armed && position !== null;
 
@@ -250,7 +293,9 @@ export function ForgeTokenCallout({
     if (!anchor?.isConnected) return;
     armTooltipFocusSuppression();
     anchor.focus(
-      viaPointer ? { preventScroll: true, focusVisible: false } : { preventScroll: true }
+      viaPointer
+        ? { preventScroll: true, focusVisible: false }
+        : { preventScroll: true },
     );
   }, [anchorRef, dismiss, fingerprint, providerId]);
 
@@ -283,12 +328,17 @@ export function ForgeTokenCallout({
       label: "Open reauthorization page",
       variant: "dismiss",
       onClick: () => {
-        void actionService.dispatch("system.openExternal", { url: reauthUrl }, { source: "user" });
+        void actionService.dispatch(
+          "system.openExternal",
+          { url: reauthUrl },
+          { source: "user" },
+        );
       },
     });
   }
 
-  const warningBorder = "color-mix(in oklab, var(--color-status-warning) 35%, transparent)";
+  const warningBorder =
+    "color-mix(in oklab, var(--color-status-warning) 35%, transparent)";
 
   return createPortal(
     <div
@@ -355,11 +405,12 @@ export function ForgeTokenCallout({
         <div
           className="absolute inset-0"
           style={{
-            backgroundColor: "color-mix(in oklab, var(--color-status-warning) 10%, transparent)",
+            backgroundColor:
+              "color-mix(in oklab, var(--color-status-warning) 10%, transparent)",
           }}
         />
       </div>
     </div>,
-    document.body
+    document.body,
   );
 }

@@ -2,7 +2,10 @@ import { useState, useEffect, useRef } from "react";
 import { useDebounce } from "@/hooks/useDebounce";
 import { useDeferredLoading } from "@/hooks/useDeferredLoading";
 import { useListboxCursor } from "@/hooks/useListboxCursor";
-import { UI_DOHERTY_THRESHOLD, UI_STILL_WORKING_MS } from "@/lib/animationUtils";
+import {
+  UI_DOHERTY_THRESHOLD,
+  UI_STILL_WORKING_MS,
+} from "@/lib/animationUtils";
 import {
   Button,
   Callout,
@@ -20,11 +23,22 @@ import type { ForgeIssueSelectorProps } from "@/types/forgeSlotProps";
 // The host popover: the panel anchors to the whole compound field (trigger and
 // clear), not the trigger alone, and it owns its open focus and Escape. The kit
 // Popover has no anchor and neither handler.
-import { PICKER_TRIGGER_GROUP, PickerChevron } from "@/components/ui/PickerChevron";
-import { Popover, PopoverAnchor, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import {
+  PICKER_TRIGGER_GROUP,
+  PickerChevron,
+} from "@/components/ui/PickerChevron";
+import {
+  Popover,
+  PopoverAnchor,
+  PopoverContent,
+  PopoverTrigger,
+} from "@/components/ui/popover";
 import { PALETTE_ROW_CLASS } from "@/components/ui/paletteRowStyles";
 import { FIELD_SURFACE } from "@/components/Worktree/views/WorktreeFormLayout";
-import { FORGE_OPTION_ROW, ForgeOptionRowsSkeleton } from "./GitHubDropdownSkeletons";
+import {
+  FORGE_OPTION_ROW,
+  ForgeOptionRowsSkeleton,
+} from "./GitHubDropdownSkeletons";
 import { logError } from "@/utils/logger";
 
 /** Conforms to the host's issue-selector slot contract (forge-normalized shapes). */
@@ -90,9 +104,10 @@ export function IssueSelector({
   // The query and project the rows on screen were fetched for, set only when a
   // first page lands. Enter acts on the rows only while this matches what is
   // typed: until then they answer an earlier search.
-  const [resultScope, setResultScope] = useState<{ query: string; projectPath: string } | null>(
-    null
-  );
+  const [resultScope, setResultScope] = useState<{
+    query: string;
+    projectPath: string;
+  } | null>(null);
   const requestGenRef = useRef(0);
   const prevProjectPathRef = useRef(projectPath);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -149,7 +164,9 @@ export function IssueSelector({
   }, [open, requestedQuery, projectPath, retryTick]);
 
   const resultsAreCurrent =
-    !loading && resultScope?.query === query && resultScope.projectPath === projectPath;
+    !loading &&
+    resultScope?.query === query &&
+    resultScope.projectPath === projectPath;
 
   // Enter typed faster than the search: run the query on screen now, or let the
   // request already scheduled or running for it land, rather than act on older
@@ -161,7 +178,14 @@ export function IssueSelector({
 
   const loadMore = () => {
     const run = runRef.current;
-    if (loading || nextCursor === null || !resultScope || !run || run.signal.aborted) return;
+    if (
+      loading ||
+      nextCursor === null ||
+      !resultScope ||
+      !run ||
+      run.signal.aborted
+    )
+      return;
     if (loadMoreRunRef.current === run) return;
     loadMoreRunRef.current = run;
     setLoadingMore(true);
@@ -189,7 +213,10 @@ export function IssueSelector({
   };
 
   const showLoadingMore = useDeferredLoading(loadingMore, UI_DOHERTY_THRESHOLD);
-  const isSlowLoadingMore = useDeferredLoading(loadingMore, UI_STILL_WORKING_MS);
+  const isSlowLoadingMore = useDeferredLoading(
+    loadingMore,
+    UI_STILL_WORKING_MS,
+  );
 
   const handleOpenChange = (nextOpen: boolean) => {
     setOpen(nextOpen);
@@ -213,24 +240,28 @@ export function IssueSelector({
   // A page can come back empty and still carry a cursor (a tracker that filters
   // after it pages, say), so the cursor alone says whether more exist.
   const hasMore = nextCursor !== null;
-  const { activeIndex, setActiveIndex, listRef, handleKeyDown } = useListboxCursor({
-    // Load more is the list's last option, so the cursor reaches it like a row.
-    itemCount: issues.length + (hasMore ? 1 : 0),
-    open,
-    // The rows are fetched, not filtered locally, so a new set replaces the
-    // whole list — the cursor rewinds when it lands rather than keeping a raw
-    // index that would resurface on an unrelated issue once the list widens.
-    resetKey: resultScope,
-    onSelect: (index) => {
-      const issue = issues[index];
-      if (issue) handleSelect(issue);
-      else if (hasMore && index === issues.length) loadMore();
-    },
-    onClose: () => handleOpenChange(false),
-  });
+  const { activeIndex, setActiveIndex, listRef, handleKeyDown } =
+    useListboxCursor({
+      // Load more is the list's last option, so the cursor reaches it like a row.
+      itemCount: issues.length + (hasMore ? 1 : 0),
+      open,
+      // The rows are fetched, not filtered locally, so a new set replaces the
+      // whole list — the cursor rewinds when it lands rather than keeping a raw
+      // index that would resurface on an unrelated issue once the list widens.
+      resetKey: resultScope,
+      onSelect: (index) => {
+        const issue = issues[index];
+        if (issue) handleSelect(issue);
+        else if (hasMore && index === issues.length) loadMore();
+      },
+      onClose: () => handleOpenChange(false),
+    });
 
-  const handleSearchKeyDown = (event: React.KeyboardEvent<HTMLInputElement>) => {
-    if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
+  const handleSearchKeyDown = (
+    event: React.KeyboardEvent<HTMLInputElement>,
+  ) => {
+    if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229)
+      return;
     // Consumed with no rows too: the popover portals out of the dialog, and an
     // early Enter must not submit it before the search has answered.
     if (
@@ -273,7 +304,7 @@ export function IssueSelector({
             FIELD_SURFACE,
             "flex h-8 items-center overflow-hidden",
             "hover:border-border-default",
-            disabled && "opacity-50"
+            disabled && "opacity-50",
           )}
         >
           <PopoverTrigger asChild>
@@ -288,10 +319,15 @@ export function IssueSelector({
               // the field's own name rides in front of it; empty, the visible
               // prompt already says what the field is.
               aria-label={
-                selectedIssue ? `Issue #${selectedIssue.number} ${selectedIssue.title}` : undefined
+                selectedIssue
+                  ? `Issue #${selectedIssue.number} ${selectedIssue.title}`
+                  : undefined
               }
               onKeyDown={(event) => {
-                if (!open && (event.key === "ArrowDown" || event.key === "ArrowUp")) {
+                if (
+                  !open &&
+                  (event.key === "ArrowDown" || event.key === "ArrowUp")
+                ) {
                   event.preventDefault();
                   handleOpenChange(true);
                 }
@@ -302,19 +338,24 @@ export function IssueSelector({
                 "text-sm text-text-primary transition-colors duration-150 ease-out",
                 "hover:bg-surface-hover",
                 "focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent-primary focus-visible:-outline-offset-2",
-                "disabled:cursor-not-allowed"
+                "disabled:cursor-not-allowed",
               )}
               disabled={disabled}
             >
               {selectedIssue ? (
                 <span className="flex items-center gap-2 truncate">
-                  <Icon name="circle-dot" className="w-3 h-3 text-pr-open shrink-0" />
+                  <Icon
+                    name="circle-dot"
+                    className="w-3 h-3 text-pr-open shrink-0"
+                  />
                   <span className="truncate">
                     #{selectedIssue.number} {selectedIssue.title}
                   </span>
                 </span>
               ) : (
-                <span className="text-text-secondary">Select an issue (optional)</span>
+                <span className="text-text-secondary">
+                  Select an issue (optional)
+                </span>
               )}
               <PickerChevron />
             </button>
@@ -335,7 +376,7 @@ export function IssueSelector({
                   "flex h-full w-8 shrink-0 items-center justify-center border-l border-border-subtle",
                   "text-text-secondary transition-colors duration-150 ease-out",
                   "hover:bg-overlay-hover hover:text-text-primary",
-                  "focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent-primary focus-visible:-outline-offset-2"
+                  "focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent-primary focus-visible:-outline-offset-2",
                 )}
               >
                 <Icon name="x" className="h-3.5 w-3.5" />
@@ -366,7 +407,9 @@ export function IssueSelector({
           aria-autocomplete="list"
           aria-controls={LIST_ID}
           aria-expanded
-          aria-activedescendant={activeIndex >= 0 ? `${OPTION_ID_PREFIX}${activeIndex}` : undefined}
+          aria-activedescendant={
+            activeIndex >= 0 ? `${OPTION_ID_PREFIX}${activeIndex}` : undefined
+          }
         />
         {loadFailed && (
           // Component-owned: the signal and its recovery both live here, so this
@@ -428,7 +471,11 @@ export function IssueSelector({
                 }
               />
             ) : (
-              <EmptyState variant="zero-data" scale="popover" title="No open issues" />
+              <EmptyState
+                variant="zero-data"
+                scale="popover"
+                title="No open issues"
+              />
             )
           ) : (
             issues.map((issue, index) => (
@@ -440,18 +487,30 @@ export function IssueSelector({
                 // The cursor, and only the cursor — the committed issue gets a
                 // check rather than a second competing background.
                 aria-selected={index === activeIndex}
-                aria-current={selectedIssue?.number === issue.number ? "true" : undefined}
+                aria-current={
+                  selectedIssue?.number === issue.number ? "true" : undefined
+                }
                 onPointerMove={() => setActiveIndex(index)}
                 onClick={() => handleSelect(issue)}
-                className={cn(PALETTE_ROW_CLASS, FORGE_OPTION_ROW, "cursor-pointer")}
+                className={cn(
+                  PALETTE_ROW_CLASS,
+                  FORGE_OPTION_ROW,
+                  "cursor-pointer",
+                )}
               >
-                <Icon name="circle-dot" className="w-3 h-3 text-pr-open shrink-0" />
+                <Icon
+                  name="circle-dot"
+                  className="w-3 h-3 text-pr-open shrink-0"
+                />
                 <span className="truncate flex-1 min-w-0">
                   #{issue.number} {issue.title}
                 </span>
                 {selectedIssue?.number === issue.number && (
                   <>
-                    <Icon name="check" className="h-4 w-4 shrink-0 text-text-primary" />
+                    <Icon
+                      name="check"
+                      className="h-4 w-4 shrink-0 text-text-primary"
+                    />
                     <span className="sr-only">Currently selected</span>
                   </>
                 )}
@@ -473,7 +532,7 @@ export function IssueSelector({
               className={cn(
                 PALETTE_ROW_CLASS,
                 FORGE_OPTION_ROW,
-                "cursor-pointer justify-center text-text-secondary"
+                "cursor-pointer justify-center text-text-secondary",
               )}
             >
               {loadMoreFailed ? (

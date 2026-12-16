@@ -27,14 +27,19 @@ import {
   useGitHubCliAvailable,
 } from "./GitHubCliImport";
 import { GitHubEnterpriseSection } from "./GitHubEnterpriseSection";
-import { GhCliSignInConfirm, GhCliSignInRow, useGhCliSignIn } from "./GitHubCliSignIn";
+import {
+  GhCliSignInConfirm,
+  GhCliSignInRow,
+  useGhCliSignIn,
+} from "./GitHubCliSignIn";
 import { useSettingsTabValidation } from "@/components/Settings/SettingsValidationRegistry";
 import { useTabLoad } from "@/hooks";
-import { forgeNotConnectedLabel, useRemoteHostName } from "@/hooks/useSettingsOwner";
+import { useRemoteHostName } from "@/hooks/useSettingsOwner";
 import { logError } from "@/utils/logger";
 import { isEnterToSubmit } from "@/lib/enterToSubmit";
 
-type ValidationResult = "success" | "error" | "test-success" | "test-error" | null;
+type ValidationResult =
+  "success" | "error" | "test-success" | "test-error" | null;
 
 // Holds no token — main discards it after validating — so it is safe to keep
 // in component state.
@@ -47,13 +52,18 @@ interface CliImportPreview {
 
 type CliImportPhase = "idle" | "previewing" | "confirming" | "committing";
 
-const SCOPE_DESCRIPTIONS: Record<(typeof GITHUB_REQUIRED_SCOPES)[number], string> = {
+const SCOPE_DESCRIPTIONS: Record<
+  (typeof GITHUB_REQUIRED_SCOPES)[number],
+  string
+> = {
   repo: "read repository data",
   "read:org": "see private repos in your organizations",
 };
 
 export function GitHubSettingsTab() {
-  // The token is the host's own sign-in in a window attached to another host.
+  // The token is this computer's, even in a window attached to another host:
+  // that host's GitHub requests are made here with it (#18513). Only the gh
+  // sign-in below is the host's, for the agents in its terminals.
   const remoteHostName = useRemoteHostName();
   const tokenRejected = useGitHubTokenRejected();
   const {
@@ -66,15 +76,19 @@ export function GitHubSettingsTab() {
   const [githubToken, setGithubToken] = useState("");
   const [isValidating, setIsValidating] = useState(false);
   const [isTesting, setIsTesting] = useState(false);
-  const [validationResult, setValidationResult] = useState<ValidationResult>(null);
+  const [validationResult, setValidationResult] =
+    useState<ValidationResult>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
-  const isGhAvailable = useGitHubCliAvailable();
+  // The probe asks the window's host about its gh, but the import runs on this
+  // computer, so a remote window offers it and the import reports a missing gh.
+  const isGhAvailable = useGitHubCliAvailable() || remoteHostName !== null;
   const [isClearing, setIsClearing] = useState(false);
   const [confirmingClear, setConfirmingClear] = useState(false);
   const [cliImportPhase, setCliImportPhase] = useState<CliImportPhase>("idle");
   // Kept after the dialog closes so its exit animation still shows what was
   // confirmed; replaced by the next preview.
-  const [cliImportPreview, setCliImportPreview] = useState<CliImportPreview | null>(null);
+  const [cliImportPreview, setCliImportPreview] =
+    useState<CliImportPreview | null>(null);
   // Unlike validation feedback this doesn't clear on a timer: it carries the
   // fix (e.g. "Run gh auth login"), which a user may still be reading.
   const [cliImportError, setCliImportError] = useState<string | null>(null);
@@ -96,7 +110,8 @@ export function GitHubSettingsTab() {
 
   // Only a success fades. An error carries the fix, so it stays until the token changes.
   useEffect(() => {
-    if (validationResult !== "success" && validationResult !== "test-success") return;
+    if (validationResult !== "success" && validationResult !== "test-success")
+      return;
     const timer = setTimeout(() => setValidationResult(null), 5000);
     return () => clearTimeout(timer);
   }, [validationResult]);
@@ -123,9 +138,12 @@ export function GitHubSettingsTab() {
       const ghTicket = await ghSignIn.capture(token);
       // The host's forge credential surface validates against GitHub before
       // persisting and delivers the token to the live provider impl.
-      const validation = await window.electron.forge.setCredential(BUILTIN_GITHUB_PROVIDER_ID, {
-        token,
-      });
+      const validation = await window.electron.forge.setCredential(
+        BUILTIN_GITHUB_PROVIDER_ID,
+        {
+          token,
+        },
+      );
       if (validation.valid) {
         setGithubToken("");
         setValidationResult("success");
@@ -183,7 +201,7 @@ export function GitHubSettingsTab() {
         // GitHub-pinned by design, so the test always validates against
         // GitHub regardless of the stored default forge (#9985).
         { providerId: BUILTIN_GITHUB_PROVIDER_ID, token: githubToken.trim() },
-        { source: "user" }
+        { source: "user" },
       );
       if (!result.ok) {
         throw new Error(result.error.message);
@@ -203,7 +221,11 @@ export function GitHubSettingsTab() {
   };
 
   const openTokenPage = (url: string) => {
-    void actionService.dispatch("system.openExternal", { url }, { source: "user" });
+    void actionService.dispatch(
+      "system.openExternal",
+      { url },
+      { source: "user" },
+    );
   };
 
   // Reading gh's token can raise an OS keychain prompt, so the preview runs
@@ -217,7 +239,7 @@ export function GitHubSettingsTab() {
     setCliImportPhase("previewing");
     try {
       const preview = await window.electron.forge.previewCredentialImport(
-        BUILTIN_GITHUB_PROVIDER_ID
+        BUILTIN_GITHUB_PROVIDER_ID,
       );
       if (preview.unavailable) {
         setCliImportPhase("idle");
@@ -244,7 +266,7 @@ export function GitHubSettingsTab() {
     try {
       const result = await window.electron.forge.commitCredentialImport(
         BUILTIN_GITHUB_PROVIDER_ID,
-        { account: cliImportPreview.account }
+        { account: cliImportPreview.account },
       );
       setCliImportPhase("idle");
       if (result.unavailable) {
@@ -257,7 +279,11 @@ export function GitHubSettingsTab() {
       setGithubToken("");
       setErrorMessage(null);
       setValidationResult("success");
-      updateConfig({ hasToken: true, username: result.account, scopes: result.scopes });
+      updateConfig({
+        hasToken: true,
+        username: result.account,
+        scopes: result.scopes,
+      });
       void actionService.dispatch("worktree.refresh", undefined, {
         source: "user",
       });
@@ -328,12 +354,12 @@ export function GitHubSettingsTab() {
                       <Icon name="check" className="w-3 h-3" />
                     ))}
                   {!githubConfig.hasToken
-                    ? remoteHostName === null
-                      ? "No token saved"
-                      : forgeNotConnectedLabel("GitHub", remoteHostName)
+                    ? "No token saved"
                     : `${tokenRejected ? "GitHub rejected the token" : "Token saved"}${
-                        githubConfig.username ? ` for @${githubConfig.username}` : ""
-                      }${remoteHostName === null ? "" : ` on ${remoteHostName}`}`}
+                        githubConfig.username
+                          ? ` for @${githubConfig.username}`
+                          : ""
+                      }`}
                 </span>
               }
             />
@@ -353,7 +379,8 @@ export function GitHubSettingsTab() {
                   onKeyDown={(e) => {
                     if (!isEnterToSubmit(e)) return;
                     e.preventDefault();
-                    if (isTesting || isValidating || isClearing || isImporting) return;
+                    if (isTesting || isValidating || isClearing || isImporting)
+                      return;
                     void handleSaveToken();
                   }}
                   placeholder={
@@ -390,7 +417,9 @@ export function GitHubSettingsTab() {
           >
             <Button
               onClick={handleTestToken}
-              disabled={isValidating || isClearing || isImporting || !githubToken.trim()}
+              disabled={
+                isValidating || isClearing || isImporting || !githubToken.trim()
+              }
               loading={isTesting}
               variant="outline"
               size="sm"
@@ -401,7 +430,9 @@ export function GitHubSettingsTab() {
             </Button>
             <Button
               onClick={handleSaveToken}
-              disabled={isTesting || isClearing || isImporting || !githubToken.trim()}
+              disabled={
+                isTesting || isClearing || isImporting || !githubToken.trim()
+              }
               loading={isValidating}
               variant="contrast"
               size="sm"
@@ -420,13 +451,16 @@ export function GitHubSettingsTab() {
                 {isGhAvailable
                   ? "Import the token the GitHub CLI already holds, or create one on GitHub with Daintree's permissions preselected. "
                   : "Opens GitHub in your browser with Daintree's permissions preselected. "}
-                A fine-grained token is limited to one owner and the repositories you pick; a
-                classic token spans organizations and needs{" "}
+                A fine-grained token is limited to one owner and the
+                repositories you pick; a classic token spans organizations and
+                needs{" "}
                 {GITHUB_REQUIRED_SCOPES.map((scope, index) => (
                   <span key={scope}>
                     {index > 0 && " and "}
-                    <code className="font-mono text-text-primary">{scope}</code> to{" "}
-                    {SCOPE_DESCRIPTIONS[scope]}
+                    <code className="font-mono text-text-primary">
+                      {scope}
+                    </code>{" "}
+                    to {SCOPE_DESCRIPTIONS[scope]}
                   </span>
                 ))}
                 .
@@ -446,7 +480,10 @@ export function GitHubSettingsTab() {
                   <Button
                     onClick={handlePreviewCliImport}
                     disabled={
-                      isValidating || isTesting || isClearing || cliImportPhase === "committing"
+                      isValidating ||
+                      isTesting ||
+                      isClearing ||
+                      cliImportPhase === "committing"
                     }
                     loading={cliImportPhase === "previewing"}
                     variant="outline"
@@ -466,7 +503,12 @@ export function GitHubSettingsTab() {
                 </Button>
                 <Button
                   onClick={() =>
-                    openTokenPage(newClassicTokenUrl(GITHUB_COM_HOST, GITHUB_REQUIRED_SCOPES))
+                    openTokenPage(
+                      newClassicTokenUrl(
+                        GITHUB_COM_HOST,
+                        GITHUB_REQUIRED_SCOPES,
+                      ),
+                    )
                   }
                   variant="outline"
                   size="sm"
@@ -521,7 +563,9 @@ export function GitHubSettingsTab() {
       <GhCliSignInConfirm signIn={ghSignIn} machine={machine} />
 
       <ConfirmDialog
-        open={cliImportPhase === "confirming" || cliImportPhase === "committing"}
+        open={
+          cliImportPhase === "confirming" || cliImportPhase === "committing"
+        }
         onClose={() => setCliImportPhase("idle")}
         title={`Import token for @${cliImportPreview?.account ?? ""}?`}
         description="Daintree saves its own copy of the token the GitHub CLI holds for this account, stored in plain text in Daintree's settings."
