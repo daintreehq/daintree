@@ -369,12 +369,12 @@ describe("watchGlobalAssistantUsageLimits (#18510)", () => {
     h.limitStop("t-0");
     await h.settle();
     expect(h.state.coordinator).toBe(1);
-    // Coordination comes back to it (the person, or Session 2 stopping) while its stop stands.
+    // Coordination comes back to it (the person, say) while its stop stands.
     h.state.coordinator = 0;
-    h.runs.delete(1);
     h.tick();
     await h.settle();
-    expect(h.state.coordinator).toBe(2);
+    expect(h.state.coordinator).toBe(1);
+    expect(h.handOvers).toHaveLength(2);
     expect(h.toasts[1]!.historyId).not.toBe(h.toasts[0]!.historyId);
   });
 
