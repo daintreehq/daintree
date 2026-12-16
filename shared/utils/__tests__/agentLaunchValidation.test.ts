@@ -188,7 +188,7 @@ describe("launchConversationSelectorRefusal (#18512)", () => {
       registerPi(piResume({ resumeLatestArgs: ["--resume", "latest"] }));
       expect(
         launchConversationSelectorRefusal("pi", {
-          agentLaunchFlags: ["--resume", "latest"],
+          agentLaunchFlags: ["--no-banner", "--resume", "latest"],
         })
       ).toMatch(/\(--resume latest\)/);
       expect(

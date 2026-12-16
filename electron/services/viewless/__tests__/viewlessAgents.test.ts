@@ -557,6 +557,7 @@ describe("agent.launch with no frontend", () => {
         (m) => m[1]
       );
       expect(ids).toEqual([payload.agentSessionId]);
+      expect(payload.command).toMatch(/ --no-banner$/);
       expect(payload.command).not.toContain("--continue");
     });
   });

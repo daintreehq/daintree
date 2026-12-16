@@ -690,12 +690,13 @@ describe("agentActions adversarial", () => {
       expect(callbacks.onLaunchAgent).not.toHaveBeenCalled();
     });
 
-    it("agent.launch passes other flags through", async () => {
+    it("agent.launch passes other flags through, whatever the prompt says", async () => {
       const callbacks = makeCallbacks();
       const actions = setupActions(callbacks);
 
       await callAction(actions, "agent.launch", {
         agentId: "pi",
+        prompt: "--continue where the last run stopped",
         agentLaunchFlags: ["--no-banner"],
       });
       expect(callbacks.onLaunchAgent).toHaveBeenCalledWith(
