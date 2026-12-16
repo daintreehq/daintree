@@ -697,12 +697,26 @@ describe("global assistant sessions (#18142)", () => {
         expect(coordinating()).toEqual([false, true, false]);
       });
 
+      /** The watch running, with the first session's stop reported and every session watched long enough. */
+      async function offeredFromALimit(first: {
+        getRunningSession(): { terminalId: string } | null;
+      }) {
+        await vi.waitFor(() => expect(ptyListeners.has("codex-limit-stopped")).toBe(true));
+        const reportStop = (terminalId: string) =>
+          ptyListeners.get("codex-limit-stopped")!({ terminalId, run: "r1", seq: 1 });
+        reportStop(first.getRunningSession()!.terminalId);
+        const now = performance.now();
+        vi.spyOn(performance, "now").mockReturnValue(now + 60_000);
+        return reportStop;
+      }
+
       it("hands over between the runs an offer names only, never to a run started since (#18510)", async () => {
         const [first, second] = await threeRunning();
         const runs = {
           from: first.getRunningSession()!.sessionId,
           to: second.getRunningSession()!.sessionId,
         };
+        await offeredFromALimit(first);
 
         await expect(
           registry.handGlobalAssistantCoordination(1, 0, { ...runs, to: "an-earlier-run" })
@@ -718,29 +732,42 @@ describe("global assistant sessions (#18142)", () => {
 
         await registry.handGlobalAssistantCoordination(1, 0, runs);
         expect(coordinating()).toEqual([false, true, false]);
+        vi.restoreAllMocks();
       });
 
-      it("refuses an offered handover to a session that stopped at a limit since (#18510)", async () => {
+      it("refuses an offer once its target stopped at a limit, or its source is past one (#18510)", async () => {
         const [first, second] = await threeRunning();
         const runs = {
           from: first.getRunningSession()!.sessionId,
           to: second.getRunningSession()!.sessionId,
         };
-        await vi.waitFor(() => expect(ptyListeners.has("codex-limit-stopped")).toBe(true));
-        ptyListeners.get("codex-limit-stopped")!({
-          terminalId: second.getRunningSession()!.terminalId,
-          run: "r1",
-          seq: 1,
-        });
+        const reportStop = await offeredFromALimit(first);
+        reportStop(second.getRunningSession()!.terminalId);
 
         await expect(registry.handGlobalAssistantCoordination(1, 0, runs)).rejects.toMatchObject({
           code: "VALIDATION",
-          userMessage: "Session 2 stopped at a usage limit too, so nothing was handed over.",
+          userMessage: "Session 2 can't take the work now, so nothing was handed over.",
         });
         expect(coordinating()).toEqual([true, false, false]);
         // The person's own choice in the panel still goes through.
         await registry.handGlobalAssistantCoordination(1);
         expect(coordinating()).toEqual([false, true, false]);
+        vi.restoreAllMocks();
+      });
+
+      it("refuses an offer once the session it was made for works again (#18510)", async () => {
+        const [first, second] = await threeRunning();
+        await vi.waitFor(() => expect(ptyListeners.has("codex-limit-stopped")).toBe(true));
+        await expect(
+          registry.handGlobalAssistantCoordination(1, 0, {
+            from: first.getRunningSession()!.sessionId,
+            to: second.getRunningSession()!.sessionId,
+          })
+        ).rejects.toMatchObject({
+          code: "VALIDATION",
+          userMessage: "Session 1 is past its usage limit, so nothing was handed over.",
+        });
+        expect(coordinating()).toEqual([true, false, false]);
       });
 
       it("keeps the first coordinating as two more start, and hands it to any of them", async () => {

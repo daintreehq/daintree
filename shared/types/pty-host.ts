@@ -1133,7 +1133,8 @@ export type PtyHostEvent =
     }
   | { type: "replay-history-result"; requestId: string; replayed: number }
   | { type: "reset-terminal-modes-result"; requestId: string; reset: boolean }
-  | { type: "check-limit-stop-result"; requestId: string; shown: boolean }
+  /** Null: the screen couldn't be read just now. */
+  | { type: "check-limit-stop-result"; requestId: string; shown: boolean | null }
   | {
       type: "continue-codex-limit-result";
       requestId: string;

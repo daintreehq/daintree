@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  RECHECK_MS,
   WATCHED_BEFORE_SUCCESSION_MS,
   watchGlobalAssistantUsageLimits,
   type GlobalAssistantLimitStop,
@@ -33,8 +34,8 @@ function harness(
     hidden: new Set<string>(),
     /** Holds every screen check until released. */
     screenGate: null as Promise<void> | null,
-    /** Reads a repaint spoils before the screen is read right. */
-    spoiledReads: 0,
+    /** Terminals whose screen can't be read just now. */
+    unreadable: new Set<string>(),
     /** A terminal whose arming throws. */
     failArming,
     now: 0,
@@ -50,6 +51,7 @@ function harness(
       | ((change: { terminalId: string; state: AgentState; waitingReason?: WaitingReason }) => void)
       | null,
     process: null as ((terminalId: string) => void) | null,
+    timer: null as (() => void) | null,
   };
 
   const successorSlot = (slot: GlobalAssistantSlot, usable: (run: RunRef) => boolean) =>
@@ -67,13 +69,14 @@ function harness(
     stopShown: async (shown) => {
       checked.push(shown);
       await state.screenGate;
-      if (state.spoiledReads > 0) {
-        state.spoiledReads--;
-        return false;
-      }
+      if (state.unreadable.has(shown.terminalId)) return null;
       return !state.hidden.has(shown.terminalId);
     },
-    delay: async () => {},
+    every: (ms, fn) => {
+      expect(ms).toBe(RECHECK_MS);
+      listeners.timer = fn;
+      return () => (listeners.timer = null);
+    },
     now: () => state.now,
     coordinatorSlot: () => state.coordinator,
     successorSlot,
@@ -129,6 +132,8 @@ function harness(
       }),
     runsChanged: () => listeners.runs?.(),
     processChanged: (terminalId: string) => listeners.process?.(terminalId),
+    /** The periodic look. */
+    tick: () => listeners.timer?.(),
     settle: () => new Promise((resolve) => setTimeout(resolve, 0)),
   };
 }
@@ -187,20 +192,69 @@ describe("watchGlobalAssistantUsageLimits (#18510)", () => {
       h.state.hidden.add("t-0");
       h.limitStop("t-0", 4, "r9");
       await h.settle();
-      // Asked again, as a repaint spoils a read, then given up on.
-      expect(h.checked).toEqual(Array(3).fill({ terminalId: "t-0", run: "r9", seq: 4 }));
+      h.tick();
+      await h.settle();
+      // Read once, found gone, and forgotten: no later look reads it again.
+      expect(h.checked).toEqual([{ terminalId: "t-0", run: "r9", seq: 4 }]);
+      expect(h.isLimited("t-0")).toBe(false);
       expect(h.handOvers).toEqual([]);
       expect(h.toasts).toEqual([]);
       expect(h.state.coordinator).toBe(0);
     }
   });
 
-  it("acts on a stop whose first reads a repaint spoiled", async () => {
+  it("reads a screen it couldn't read again at the next look, and acts then", async () => {
     const h = harness("hand-over");
-    h.state.spoiledReads = 2;
+    h.state.unreadable.add("t-0");
+    h.limitStop("t-0");
+    await h.settle();
+    expect(h.state.coordinator).toBe(0);
+    expect(h.isLimited("t-0")).toBe(true);
+    h.state.unreadable.clear();
+    h.tick();
+    await h.settle();
+    expect(h.state.coordinator).toBe(1);
+  });
+
+  it("hands on again when the session handed the work retries into its own limit's banner", async () => {
+    const h = harness("hand-over");
+    h.limitStop("t-1");
+    h.agent("t-1", "working");
     h.limitStop("t-0");
     await h.settle();
     expect(h.state.coordinator).toBe(1);
+    // Its retry ends on the banner it reported before: no new report comes.
+    h.agent("t-1", "waiting", "error");
+    await h.settle();
+    expect(h.state.coordinator).toBe(2);
+  });
+
+  it("offers the next session once the one offered stops at its own limit", async () => {
+    const h = harness("ask");
+    h.limitStop("t-0");
+    await h.settle();
+    expect(offerOf(h.toasts.at(-1))).toEqual({ from: 0, to: 1 });
+    h.limitStop("t-1");
+    await h.settle();
+    expect(offerOf(h.toasts.at(-1))).toEqual({ from: 0, to: 2 });
+    // The same offer is never made twice.
+    h.tick();
+    await h.settle();
+    expect(h.toasts).toHaveLength(2);
+  });
+
+  it("offers a session once it has been watched long enough, at a later look", async () => {
+    const h = harness("ask");
+    h.runs.delete(2);
+    h.runs.set(1, { sessionId: "s-1b", terminalId: "t-1b" });
+    h.runsChanged();
+    h.limitStop("t-0");
+    await h.settle();
+    expect(h.toasts).toEqual([]);
+    h.state.now += WATCHED_BEFORE_SUCCESSION_MS;
+    h.tick();
+    await h.settle();
+    expect(offerOf(h.toasts.at(-1))).toEqual({ from: 0, to: 1 });
   });
 
   it("offers the runs it was made for, so a click once either moved on hands nothing over", async () => {
@@ -462,6 +516,7 @@ describe("watchGlobalAssistantUsageLimits (#18510)", () => {
     h.limitStop("t-0");
     h.runsChanged();
     h.processChanged("t-0");
+    h.tick();
     await h.settle();
     expect(h.handOvers).toEqual([]);
     expect(h.armed).toHaveLength(3);

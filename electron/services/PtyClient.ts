@@ -3280,16 +3280,17 @@ export class PtyClient extends EventEmitter {
 
   /**
    * Whether the terminal still shows the limit stop its host reported
-   * (#18510), read off a fresh screen; false when the host didn't answer.
+   * (#18510), read off a fresh screen; null when it couldn't be read, or the
+   * host didn't answer.
    */
-  limitStopShownAsync(id: string, stop: CodexLimitStopRef): Promise<boolean> {
+  limitStopShownAsync(id: string, stop: CodexLimitStopRef): Promise<boolean | null> {
     const shard = this.shardForTerminal(id);
-    return sendPtyHostRpc<boolean>(
+    return sendPtyHostRpc<boolean | null>(
       shard,
       `check-limit-stop-${id}`,
       (requestId) => ({ type: "check-limit-stop", id, requestId, stop }),
       { method: "check-limit-stop", timeoutMs: CHECK_LIMIT_STOP_TIMEOUT_MS }
-    ).catch(() => false);
+    ).catch(() => null);
   }
 
   /** Replay terminal history */

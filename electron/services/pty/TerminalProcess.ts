@@ -3115,9 +3115,11 @@ export class TerminalProcess {
    * process and sighting, the agent settled, and on a screen read now the stop
    * the last thing above its composer. The report's locator can find an older
    * banner above a newer error; this is the check continuing makes before it
-   * types. A draft or an unfamiliar footer still shows the stop. Types nothing.
+   * types. A draft or an unfamiliar footer still shows the stop. Null when the
+   * screen couldn't be read as it stands: output since, or no composer to see.
+   * Types nothing.
    */
-  async limitStopShown(stop: CodexLimitStopRef): Promise<boolean> {
+  async limitStopShown(stop: CodexLimitStopRef): Promise<boolean | null> {
     const held = () => {
       const t = this.terminalInfo;
       if (stop.run !== this.codexLimitRun) return null;
@@ -3135,13 +3137,14 @@ export class TerminalProcess {
     const streamOffset = this.emittedBytes;
     const snapshot = await this.getSerializedStateAsync().catch(() => null);
     const after = held();
-    if (after === null || snapshot?.continuation?.streamOffset !== streamOffset) return false;
-    if (this.emittedBytes !== streamOffset) return false;
+    if (after === null) return false;
+    if (snapshot?.continuation?.streamOffset !== streamOffset) return null;
+    if (this.emittedBytes !== streamOffset) return null;
     const cols = readPtyDimension(() => this.terminalInfo.ptyProcess.cols, null) ?? undefined;
     const verdict = after.judge(snapshot.data, cols);
-    return (
-      !("skip" in verdict) || verdict.skip === "draft" || verdict.skip === "unrecognized-footer"
-    );
+    if (!("skip" in verdict)) return true;
+    if (verdict.skip === "draft" || verdict.skip === "unrecognized-footer") return true;
+    return verdict.skip === "no-composer" ? null : false;
   }
 
   /**

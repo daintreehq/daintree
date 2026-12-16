@@ -316,8 +316,12 @@ function startUsageLimitWatch(): void {
         runs: globalAssistantRuns,
         armStopReports: (terminalId) => pty?.setCodexLimitContinue(terminalId, true),
         stopShown: async ({ terminalId, run, seq }) =>
-          (await pty?.limitStopShownAsync(terminalId, { run, seq })) === true,
-        delay: (ms) => new Promise((resolve) => setTimeout(resolve, ms).unref?.()),
+          (await pty?.limitStopShownAsync(terminalId, { run, seq })) ?? null,
+        every: (ms, fn) => {
+          const timer = setInterval(fn, ms);
+          timer.unref?.();
+          return () => clearInterval(timer);
+        },
         // Monotonic: a clock set forward never ages a session into taking the work.
         now: () => performance.now(),
         coordinatorSlot: globalAssistantCoordinatorSlot,
@@ -684,14 +688,25 @@ export async function handGlobalAssistantCoordination(
       userMessage: `${sessionName(from ?? coordinator)} or ${sessionName(slot)} changed since this was offered, so nothing was handed over.`,
     });
   }
-  // Offered while it ran clear; a limit it hit since would stall the workers again.
+  // An offer stands only while what it was made for does: the source still
+  // at its limit, and the target still clear of one.
+  const sourceRun = source.getRunningSession();
   const targetRun = target.getRunningSession();
-  if (runs !== undefined && targetRun && liveUsageLimitWatch?.isLimited(targetRun.terminalId)) {
-    throw new AppError({
-      code: "VALIDATION",
-      message: "The offered global assistant session is at a usage limit.",
-      userMessage: `${sessionName(slot)} stopped at a usage limit too, so nothing was handed over.`,
-    });
+  if (runs !== undefined && liveUsageLimitWatch && sourceRun && targetRun) {
+    if (!liveUsageLimitWatch.isLimited(sourceRun.terminalId)) {
+      throw new AppError({
+        code: "VALIDATION",
+        message: "The offering global assistant session is no longer at a usage limit.",
+        userMessage: `${sessionName(coordinator)} is past its usage limit, so nothing was handed over.`,
+      });
+    }
+    if (!liveUsageLimitWatch.mayTakeOver(targetRun.terminalId)) {
+      throw new AppError({
+        code: "VALIDATION",
+        message: "The offered global assistant session can't take the work now.",
+        userMessage: `${sessionName(slot)} can't take the work now, so nothing was handed over.`,
+      });
+    }
   }
   if (!target.isOccupied()) {
     throw new AppError({
