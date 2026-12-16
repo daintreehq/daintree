@@ -1505,33 +1505,58 @@ describe("forge credentials from a remote window (#18513)", () => {
     ).resolves.toEqual({ host: "ghe.acme.test" });
   });
 
-  it("sets a saved Enterprise token's server on the host before answering, never the token", async () => {
-    const save = async (valid: boolean) => {
-      const remote = vi.fn(async () => ({ ok: true, host: "ghe.acme.test" }));
-      const answer = await (HYBRID_SPLITS[CHANNELS.PLUGIN_INVOKE] as HybridSplit)({
-        hostId: "studio",
-        webContentsId: REMOTE_SENDER,
-        args: [
-          "daintree.github",
-          "enterprise.saveToken",
-          { token: "secret", host: "ghe.acme.test" },
-        ],
-        local: async () => ({ valid }),
-        remote,
-      });
-      return { answer, remote };
-    };
+  it.each([
+    [
+      "enterprise.saveToken",
+      { token: "secret", host: "ghe.acme.test" },
+      { valid: true },
+      { valid: false },
+    ],
+    [
+      "enterprise.commitImport",
+      { account: "octo", host: "ghe.acme.test" },
+      { ok: true },
+      { ok: false },
+    ],
+  ])(
+    "sets the server of a token %s stored here on the host before answering, never the token",
+    async (channel, payload, stored, refused) => {
+      const save = async (result: unknown) => {
+        let finishHost!: () => void;
+        const remote = vi.fn(
+          () => new Promise((resolve) => (finishHost = () => resolve({ ok: true })))
+        );
+        let answered = false;
+        const reply = (HYBRID_SPLITS[CHANNELS.PLUGIN_INVOKE] as HybridSplit)({
+          hostId: "studio",
+          webContentsId: REMOTE_SENDER,
+          args: ["daintree.github", channel, payload],
+          local: async () => result,
+          remote,
+        }).then((answer) => {
+          answered = true;
+          return answer;
+        });
+        return { reply, remote, finishHost: () => finishHost(), answered: () => answered };
+      };
 
-    const saved = await save(true);
-    expect(saved.answer).toEqual({ valid: true });
-    expect(saved.remote.mock.calls).toEqual([
-      [
-        CHANNELS.PLUGIN_INVOKE,
-        ["daintree.github", "enterprise.setHost", { host: "ghe.acme.test" }],
-      ],
-    ]);
-    expect((await save(false)).remote).not.toHaveBeenCalled();
-  });
+      const saved = await save(stored);
+      await vi.waitFor(() => expect(saved.remote).toHaveBeenCalled());
+      expect(saved.answered()).toBe(false);
+      expect(saved.remote.mock.calls).toEqual([
+        [
+          CHANNELS.PLUGIN_INVOKE,
+          ["daintree.github", "enterprise.setHost", { host: "ghe.acme.test" }],
+        ],
+      ]);
+      saved.finishHost();
+      await expect(saved.reply).resolves.toEqual(stored);
+
+      const failed = await save(refused);
+      await expect(failed.reply).resolves.toEqual(refused);
+      expect(failed.remote).not.toHaveBeenCalled();
+    }
+  );
 
   it("sets the Enterprise server on both machines, answering with this one's result", async () => {
     const { answer, local, remote } = split(CHANNELS.PLUGIN_INVOKE, [

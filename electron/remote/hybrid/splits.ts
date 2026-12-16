@@ -586,6 +586,7 @@ const ENTERPRISE_CREDENTIAL_CHANNELS: ReadonlySet<string> = new Set([
 
 const ENTERPRISE_STATUS = "enterprise.status";
 const ENTERPRISE_SAVE_TOKEN = "enterprise.saveToken";
+const ENTERPRISE_COMMIT_IMPORT = "enterprise.commitImport";
 
 function enterpriseServer(status: unknown): string | null | undefined {
   if (!status || typeof status !== "object") return undefined;
@@ -611,15 +612,22 @@ function fillEnterpriseServer(status: unknown, remote: Parameters<HybridSplit>[0
   });
 }
 
-/** A saved token's server, set on the host too so its remotes resolve before the next refresh. */
+function savedCredential(result: unknown): boolean {
+  if (!result || typeof result !== "object") return false;
+  const answer = result as { valid?: unknown; ok?: unknown };
+  return answer.valid === true || answer.ok === true;
+}
+
+/**
+ * A saved or imported token's server, set on the host too so its remotes
+ * resolve before the next refresh.
+ */
 async function setEnterpriseServerForSave(
   args: readonly unknown[],
   result: unknown,
   remote: Parameters<HybridSplit>[0]["remote"]
 ): Promise<void> {
-  if (!result || typeof result !== "object" || (result as { valid?: unknown }).valid !== true) {
-    return;
-  }
+  if (!savedCredential(result)) return;
   const server = (args[2] as { host?: unknown } | undefined)?.host;
   if (typeof server !== "string") return;
   try {
@@ -644,7 +652,7 @@ const pluginInvoke: HybridSplit = async ({ args, local, remote }) => {
     fillEnterpriseServer(status, remote);
     return status;
   }
-  if (channel === ENTERPRISE_SAVE_TOKEN) {
+  if (channel === ENTERPRISE_SAVE_TOKEN || channel === ENTERPRISE_COMMIT_IMPORT) {
     const result = await local();
     await setEnterpriseServerForSave(args, result, remote);
     return result;
