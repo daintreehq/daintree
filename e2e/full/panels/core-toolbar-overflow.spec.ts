@@ -229,6 +229,13 @@ test.describe.serial("Core: Toolbar Overflow", () => {
     await expect(settingsItem).toBeVisible({ timeout: T_SHORT });
     await expect(window.getByRole("menuitem", { name: /^Copy context/i })).toHaveCount(0);
     await window.keyboard.press("Escape");
+    // Nor anywhere else on the toolbar, visible strip or left overflow.
+    await expect(toolbarItemWrapper(window, "copy-tree")).toHaveCount(0);
+    await expect(
+      window.getByRole("toolbar", { name: "Main toolbar" }).getByRole("button", {
+        name: /^Copy context/i,
+      })
+    ).toHaveCount(0);
   });
 
   test("overflow set is stable across 1px boundary jitter", async () => {

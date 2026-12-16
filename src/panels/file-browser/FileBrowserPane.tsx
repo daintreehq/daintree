@@ -31,7 +31,8 @@ import { logError } from "@/utils/logger";
 import { actionService } from "@/services/ActionService";
 import { useProjectStore } from "@/store/projectStore";
 import { useCopyTreeRunStore } from "@/store/copyTreeRunStore";
-import { copyContextWithFeedback, useWorktreeActions } from "@/hooks/useWorktreeActions";
+import { useWorktreeSelectionStore } from "@/store/worktreeStore";
+import { copyContextWithFeedback, replayCopyTreeWithFeedback } from "@/hooks/useWorktreeActions";
 import type { CopyTreeMenuItemsProps } from "@/components/CopyTree/CopyTreeRecentsPanel";
 import type { CopyTreeHistoryRecord } from "@shared/types";
 import { getFileDocumentProjection, useFileDocumentFlags } from "@/store/fileDocumentStore";
@@ -1159,23 +1160,27 @@ export function FileBrowserPane({
   //
   // A worktree-rooted tree copies its worktree. A workspace-rooted one copies
   // the workspace root only where the view has no worktree at all — a scratch,
-  // or a project whose worktree list loaded empty (#13210) — because a copy
-  // that names no worktree falls back to the focused or active one, which in a
-  // git project is a different folder from the one this tree shows.
+  // or a project whose worktree list loaded empty (#13210) — and nothing is
+  // focused or active: a copy that names no worktree falls back to the focused
+  // or active one, which would be a different folder from the one this tree
+  // shows. The selection half holds even if the project read failed and left
+  // the view looking projectless.
   const worktreeListEmpty = useWorktreeStore(
     (state) => state.isInitialized && state.worktrees.size === 0
+  );
+  const hasSelectedWorktree = useWorktreeSelectionStore(
+    (state) => state.activeWorktreeId !== null || state.focusedWorktreeId !== null
   );
   // A worktree source exists only once its path resolved, so a worktree that
   // is still loading or has gone has no copy target either.
   const copyTargetKind: "worktree" | "workspace" | null =
     source?.kind === "worktree"
       ? "worktree"
-      : source?.kind === "workspace" && (!project || worktreeListEmpty)
+      : source?.kind === "workspace" && !hasSelectedWorktree && (!project || worktreeListEmpty)
         ? "workspace"
         : null;
   const copyTargetWorktreeId = copyTargetKind === "worktree" ? (sourceWorktreeId ?? null) : null;
   const isCopyingTree = useCopyTreeRunStore((state) => state.activeRunCount > 0);
-  const { handleCopyTreeWithOptions } = useWorktreeActions();
 
   // A re-rooted tree copies the folder it is rooted at, the same scoped copy a
   // right-click on that folder's row takes; at the base it copies everything.
@@ -1194,14 +1199,20 @@ export function FileBrowserPane({
   // A recent replays its stored options verbatim against the tree's worktree
   // (or workspace root), never the worktree stored on the record: the history
   // dedupe key covers options alone, so that is whichever worktree ran it last.
-  // Not narrowed to a re-rooted tree's folder, since the options already say
-  // what they cover, relative to the worktree.
+  // Not narrowed to a re-rooted tree's folder: a recent is a named run the
+  // user picks for what it covers, relative to the worktree, and narrowing it
+  // would quietly copy something other than what its row says.
   const handleCopyTreeRunRecent = useCallback(
     (record: CopyTreeHistoryRecord) => {
       if (copyTargetKind === null || isCopyingTree) return;
-      void handleCopyTreeWithOptions(copyTargetWorktreeId, record.options, "file-browser");
+      void replayCopyTreeWithFeedback(
+        copyTargetWorktreeId,
+        record.options,
+        "context-menu",
+        "file-browser"
+      );
     },
-    [copyTargetKind, copyTargetWorktreeId, isCopyingTree, handleCopyTreeWithOptions]
+    [copyTargetKind, copyTargetWorktreeId, isCopyingTree]
   );
 
   // Project settings, on the Context tab — where the excludes, always-include
@@ -1217,6 +1228,7 @@ export function FileBrowserPane({
     (): CopyTreeMenuItemsProps => ({
       copyLabel: rootPath === "" ? "Copy full context" : "Copy folder context",
       onCopy: copyTargetKind === null ? undefined : handleCopyTreeRoot,
+      pinnedScopePath: rootPath === "" ? undefined : rootPath,
       onRunRecent: copyTargetKind === null ? undefined : handleCopyTreeRunRecent,
       busy: isCopyingTree,
       onOpenContextSettings: project ? handleOpenContextSettings : undefined,

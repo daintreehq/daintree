@@ -60,15 +60,27 @@ const EXPLICIT_EVEN_WHEN_EMPTY: ReadonlySet<string> = new Set(["exclude", "alway
  * equal to the default — the palette and MCP routes pass it where the menu
  * omits it, and the two mean the same run. An empty selection array is default
  * too, except for the two overrides above.
+ *
+ * In a re-rooted file browser the pinned entry copies that one folder, so the
+ * run it repeats is the folder-scoped one, and the full copy is a different
+ * run that stays listed.
  */
-function isPinnedDefault(record: CopyTreeHistoryRecord): boolean {
-  return Object.entries(record.options).every(([key, value]) => {
-    if (value === undefined || value === false) return true;
-    if (key === "format") return value === DEFAULT_COPYTREE_FORMAT;
-    if (EXPLICIT_EVEN_WHEN_EMPTY.has(key)) return false;
-    if (Array.isArray(value)) return value.length === 0;
-    return value === "";
-  });
+function isPinnedRun(record: CopyTreeHistoryRecord, pinnedScopePath?: string): boolean {
+  return (
+    Object.entries(record.options).every(([key, value]) => {
+      if (value === undefined || value === false) return true;
+      // A re-rooted file browser's pinned entry is the scoped copy of its root
+      // folder, the same run a right-click on that folder records (#18514).
+      if (key === "scopePaths" && pinnedScopePath !== undefined) {
+        return Array.isArray(value) && value.length === 1 && value[0] === pinnedScopePath;
+      }
+      if (key === "format") return value === DEFAULT_COPYTREE_FORMAT;
+      if (EXPLICIT_EVEN_WHEN_EMPTY.has(key)) return false;
+      if (Array.isArray(value)) return value.length === 0;
+      return value === "";
+    }) &&
+    (pinnedScopePath === undefined || record.options.scopePaths !== undefined)
+  );
 }
 
 /**
@@ -122,6 +134,11 @@ export interface CopyTreeMenuItemsProps {
   copyLabel: string;
   /** The first entry's copy. Absent while there is nothing to copy, which disables it. */
   onCopy?: () => void;
+  /**
+   * The folder the first entry copies, when it is scoped to one, so the recent
+   * that is the same run is not listed again beneath it. Absent for a full copy.
+   */
+  pinnedScopePath?: string;
   /** Re-run a stored option set. Absent while there is nothing to copy. */
   onRunRecent?: (record: CopyTreeHistoryRecord) => void;
   /** A copy is in flight: the entries that start one decline until it lands. */
@@ -186,6 +203,7 @@ export function CopyTreeSubmenu({ "data-testid": testId, ...items }: CopyTreeSub
 function CopyTreeMenuItems({
   copyLabel,
   onCopy,
+  pinnedScopePath,
   onRunRecent,
   busy = false,
   onOpenContextSettings,
@@ -208,8 +226,8 @@ function CopyTreeMenuItems({
   // filter comes before the cap, so dropping the duplicate frees a slot for a
   // real run rather than leaving a gap.
   const recents = useMemo(
-    () => records.filter((record) => !isPinnedDefault(record)).slice(0, RECENTS_LIMIT),
-    [records]
+    () => records.filter((record) => !isPinnedRun(record, pinnedScopePath)).slice(0, RECENTS_LIMIT),
+    [records, pinnedScopePath]
   );
 
   // The pinned entry is usable immediately; only the recents wait, and under

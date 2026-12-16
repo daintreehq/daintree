@@ -30,7 +30,7 @@
  * Output: <dir>/<NN-slug>[-tag].png (gitignored).
  */
 
-import { test, type Page, type Locator, type ElectronApplication } from "@playwright/test";
+import { expect, test, type Page, type Locator, type ElectronApplication } from "@playwright/test";
 import { mkdirSync, readdirSync } from "fs";
 import path from "path";
 import { launchApp, closeApp, type AppContext } from "../helpers/launch";
@@ -259,8 +259,18 @@ async function openPanel(page: Page): Promise<void> {
   const trigger = page.locator(OPTIONS_TRIGGER).first();
   await trigger.waitFor({ state: "visible", timeout: T_MEDIUM });
   await trigger.click();
-  await page.locator(SUBMENU_TRIGGER).click({ timeout: T_MEDIUM });
+  // Opened from the keyboard so focus lands inside the submenu: a click leaves
+  // it on the trigger, and the captures' ArrowDown presses would then walk
+  // File tree options instead of the panel's rows.
+  const submenuTrigger = page.locator(SUBMENU_TRIGGER);
+  await submenuTrigger.focus({ timeout: T_MEDIUM });
+  await page.keyboard.press("ArrowRight");
   await page.locator(PANEL).waitFor({ state: "visible", timeout: T_MEDIUM });
+  await expect
+    .poll(() => page.evaluate((sel) => !!document.activeElement?.closest(sel), PANEL), {
+      timeout: T_MEDIUM,
+    })
+    .toBe(true);
 }
 
 /**

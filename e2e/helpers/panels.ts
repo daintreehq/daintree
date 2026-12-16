@@ -34,7 +34,7 @@ const toolbarButtonIds: Record<string, string> = {
 const toolbarPanelTrayItemNames: Record<string, string> = {
   "Open browser": "Browser",
   "Open dev preview": "Dev preview",
-  "Browse files": "File Browser",
+  "Browse files": "File browser",
 };
 
 /**

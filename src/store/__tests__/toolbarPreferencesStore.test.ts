@@ -1637,9 +1637,16 @@ describe("toolbarPreferencesStore", () => {
 
     // The Portal toggle went with the dock (#17256); Copy context moved into
     // the file browser's File tree options (#18514).
+    type RetiredCase = [
+      retired: string,
+      pinned: boolean,
+      where: string,
+      leftButtons: string[],
+      rightButtons: string[],
+    ];
     it.each(
-      (["portal-toggle", "copy-tree"] as const).flatMap((retired) =>
-        [true, false].flatMap((pinned) => [
+      ["portal-toggle", "copy-tree"].flatMap((retired) =>
+        [true, false].flatMap((pinned): RetiredCase[] => [
           [
             retired,
             pinned,
@@ -1666,6 +1673,9 @@ describe("toolbarPreferencesStore", () => {
     )(
       "drops retired %s (pinned %s) saved %s and in the pin map, closing the gap",
       async (retired, pinned, _where, leftButtons, rightButtons) => {
+        // Guards the fixture: a row that left the id out would compare two
+        // identical blobs and prove nothing.
+        expect([...leftButtons, ...rightButtons]).toContain(retired);
         const blob = (withRetired: boolean) => {
           const live = (ids: string[]) => (withRetired ? ids : ids.filter((id) => id !== retired));
           return JSON.stringify({

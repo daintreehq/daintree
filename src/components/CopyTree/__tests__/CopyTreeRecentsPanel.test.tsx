@@ -278,6 +278,22 @@ describe("CopyTreeSubmenu", () => {
     expect(listed[0]).toContain("src");
   });
 
+  it("in a re-rooted tree, hides the copy of that folder and lists the full copy (#18514)", () => {
+    // The pinned entry there copies the root folder, so that is the run it
+    // repeats; the full copy is a different run.
+    seed([
+      makeRecord({ id: "d", name: "Full context", options: {} }),
+      makeRecord({ id: "s", name: "src", options: { scopePaths: ["src"] } }),
+      makeRecord({ id: "n", name: "src/a", options: { scopePaths: ["src/a"] } }),
+    ]);
+    renderMenu({ copyLabel: "Copy folder context", pinnedScopePath: "src" });
+
+    const listed = listedRecents().map((el) => el.textContent ?? "");
+    expect(listed).toHaveLength(2);
+    expect(listed.some((t) => t.includes("Full context"))).toBe(true);
+    expect(listed.some((t) => t.includes("src/a") || t.includes("/a"))).toBe(true);
+  });
+
   it("keeps a run that only shares the default's NAME", () => {
     // The guard against deduplicating by label: a record called "Full context"
     // that carries a format or a filter is a genuinely different run.
