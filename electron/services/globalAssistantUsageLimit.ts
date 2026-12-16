@@ -134,12 +134,12 @@ export function watchGlobalAssistantUsageLimits(
   const armFailed = new Set<string>();
   /** Terminals whose process the pty host lost, until a new one starts. */
   const lost = new Set<string>();
-  /** Stops coordination was already handed on from. */
-  const handedFrom = new Set<string>();
   /** The offer last made, so the same one is never made twice. */
   let offered: string | null = null;
   /** Offers made, so each is a row of its own, never one archived before. */
   let offers = 0;
+  /** Moves made, so each notice of one is a row of its own. */
+  let moves = 0;
   let disposed = false;
 
   const runFor = (terminalId: string) =>
@@ -212,7 +212,6 @@ export function watchGlobalAssistantUsageLimits(
     const stop = seen?.stopped;
     if (!seen || !stop) return;
     const key = stopKey(stop);
-    if (handedFrom.has(key)) return;
     const holds = () =>
       deps.coordinatorSlot() === slot &&
       watched.get(run.terminalId)?.stopped === stop &&
@@ -243,14 +242,14 @@ export function watchGlobalAssistantUsageLimits(
       try {
         const to = await deps.handOver(slot, run.sessionId, handing, usable);
         if (to !== null) {
-          handedFrom.add(key);
+          moves++;
           void deps.notify({
             type: "info",
             title: "Coordination handed over",
             message: `${sessionName(slot)} stopped at a usage limit, so ${sessionName(to)} now coordinates the workers. ${sessionName(slot)}'s conversation stays open.`,
             priority: "low",
             replaceKey,
-            historyId: `global-assistant-usage-limit:${key}`,
+            historyId: `global-assistant-usage-limit:${key}@${moves}`,
           });
           return;
         }
@@ -361,7 +360,6 @@ export function watchGlobalAssistantUsageLimits(
       armedAt.clear();
       armFailed.clear();
       lost.clear();
-      handedFrom.clear();
     },
     isLimited: (terminalId) => {
       const stop = watched.get(terminalId)?.stopped;

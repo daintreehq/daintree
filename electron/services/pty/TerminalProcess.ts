@@ -3148,10 +3148,14 @@ export class TerminalProcess {
     const verdict = after.judge(snapshot.data, cols);
     if (!("skip" in verdict)) return true;
     if (verdict.skip === "draft" || verdict.skip === "unrecognized-footer") return true;
-    // Codex's banner with no composer its readers know under it still shows
-    // the stop: its judge has matched the banner and what follows it. Claude's
-    // says so before matching anything, so it says nothing either way.
-    if (verdict.skip === "no-composer") return getLiveAgentId(t) === "claude" ? null : true;
+    // A banner with no composer its readers know under it still shows the
+    // stop: Codex's judge has matched the banner and what follows it by then.
+    // Claude's can say so before matching anything, so its own check of the
+    // banner, the one continuing makes at its Enter, decides.
+    if (verdict.skip === "no-composer") {
+      if (getLiveAgentId(t) !== "claude") return true;
+      return after.holdsAtEnter?.(snapshot.data) === true ? true : null;
+    }
     // No banner, where the pane's last look saw one, is a frame the look
     // hasn't caught up with.
     if (verdict.skip === "banner-gone") return null;

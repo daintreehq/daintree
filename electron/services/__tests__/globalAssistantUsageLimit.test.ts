@@ -364,6 +364,20 @@ describe("watchGlobalAssistantUsageLimits (#18510)", () => {
     expect(h.toasts).toEqual([]);
   });
 
+  it("hands on again from a session given the work back while still at the stop it was handed from", async () => {
+    const h = harness("hand-over");
+    h.limitStop("t-0");
+    await h.settle();
+    expect(h.state.coordinator).toBe(1);
+    // Coordination comes back to it (the person, or Session 2 stopping) while its stop stands.
+    h.state.coordinator = 0;
+    h.runs.delete(1);
+    h.tick();
+    await h.settle();
+    expect(h.state.coordinator).toBe(2);
+    expect(h.toasts[1]!.historyId).not.toBe(h.toasts[0]!.historyId);
+  });
+
   it("makes an offer no window took again once one can take it", async () => {
     const h = harness("ask");
     h.state.windows = false;
