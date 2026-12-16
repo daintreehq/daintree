@@ -190,6 +190,25 @@ export function watchGlobalAssistantUsageLimits(
     if (shown === false && seen.reinstated) seen.stopped = null;
   };
 
+  /**
+   * Read the screens of the other sessions whose stop was only taken back on
+   * an error, before one is chosen to take the work: a no there was another
+   * error, and that session can take the work again.
+   */
+  const readReinstated = async (except: string): Promise<void> => {
+    for (const [terminalId, seen] of [...watched]) {
+      const stop = seen.stopped;
+      if (terminalId === except || !stop || !seen.reinstated) continue;
+      let shown: boolean | null;
+      try {
+        shown = await deps.stopShown(stop);
+      } catch {
+        shown = null;
+      }
+      if (watched.get(terminalId) === seen && seen.stopped === stop) unconfirm(seen, shown);
+    }
+  };
+
   const sync = (): void => {
     const live = new Set(deps.runs().map((run) => run.terminalId));
     for (const terminalId of [...watched.keys()]) {
@@ -249,10 +268,14 @@ export function watchGlobalAssistantUsageLimits(
       return;
     }
     seen.shown = key;
+    await readReinstated(run.terminalId);
+    if (!holds() || watched.get(run.terminalId)?.shown !== key) return;
     const replaceKey = `global-assistant-usage-limit:${slot}`;
     if (chosen() === "hand-over") {
-      // The choice is asked again at the move: one changed to Ask meanwhile moves nothing.
-      const handing = () => holds() && chosen() === "hand-over";
+      // Asked again at the move: the choice changed to Ask, or the stop no
+      // longer confirmed on screen, moves nothing.
+      const handing = () =>
+        holds() && watched.get(run.terminalId)?.shown === key && chosen() === "hand-over";
       try {
         const to = await deps.handOver(slot, run.sessionId, handing, usable);
         if (to !== null) {

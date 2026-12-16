@@ -336,6 +336,45 @@ describe("watchGlobalAssistantUsageLimits (#18510)", () => {
     expect(offerOf(h.toasts.at(-1))).toEqual({ from: 1, to: 0 });
   });
 
+  it("reads a standby's stop taken back on an error before choosing, and hands it the work once that reads as gone", async () => {
+    const h = harness("hand-over");
+    h.runs.delete(2);
+    h.limitStop("t-1");
+    h.agent("t-1", "working");
+    h.state.hidden.add("t-1");
+    h.agent("t-1", "waiting", "error");
+    await h.settle();
+    expect(h.mayTakeOver("t-1")).toBe(false);
+    h.limitStop("t-0");
+    await h.settle();
+    expect(h.state.coordinator).toBe(1);
+  });
+
+  it("keeps a standby's reported stop through a read, so a no there never hands it the work", async () => {
+    const h = harness("ask");
+    h.runs.delete(2);
+    h.limitStop("t-1");
+    h.state.hidden.add("t-1");
+    h.limitStop("t-0");
+    await h.settle();
+    expect(h.toasts).toEqual([]);
+    expect(h.checked.map((stop) => stop.terminalId)).toEqual(["t-0"]);
+  });
+
+  it("moves nothing once the stop's confirmation is gone while the hand-over waits", async () => {
+    const h = harness("hand-over");
+    let release!: () => void;
+    h.state.gate = new Promise((resolve) => (release = resolve));
+    h.limitStop("t-0");
+    await h.settle();
+    h.state.hidden.add("t-0");
+    expect(await h.stillLimited("t-0")).toBe(false);
+    release();
+    await h.settle();
+    expect(h.handOvers).toEqual([]);
+    expect(h.state.coordinator).toBe(0);
+  });
+
   it("makes an offer no window took again once one can take it", async () => {
     const h = harness("ask");
     h.state.windows = false;

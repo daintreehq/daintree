@@ -10,19 +10,24 @@ import { isRemoteView } from "../window/webviewSrcGate.js";
  * view bound to a remote host is left out, since what it shows and what its
  * buttons reach are that host's sessions.
  */
-/** The crash-recovery page, which takes a send but shows no toast. */
-function onRecoveryPage(wc: WebContents): boolean {
+/**
+ * A view whose document can't show the notice: the crash-recovery page, or
+ * one that hasn't reached the app yet (a window opening is `about:blank`
+ * first), each of which takes a send and shows nothing.
+ */
+function showsNoNotices(wc: WebContents): boolean {
   try {
-    return new URL(wc.getURL()).pathname.endsWith("/recovery.html");
+    const url = new URL(wc.getURL());
+    return url.protocol === "about:" || url.pathname.endsWith("/recovery.html");
   } catch {
-    return false;
+    return true;
   }
 }
 
 /** Whether any view took the notice. */
 export function sendGlobalAssistantNotice(toast: MainProcessToastPayload): boolean {
   const local = getAllAppWebContents().filter(
-    (wc) => !wc.isDestroyed() && !isRemoteView(wc.id) && !onRecoveryPage(wc)
+    (wc) => !wc.isDestroyed() && !isRemoteView(wc.id) && !showsNoNotices(wc)
   );
   const shown = local.filter((wc) => !isCachedViewWebContents(wc.id));
   let sent = false;
