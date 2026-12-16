@@ -1241,6 +1241,40 @@ describe("terminal.getStatus output activity (#12495)", () => {
     }
   });
 
+  it("answers with each panel as it stands once the read returns, not as it was asked (#18511)", async () => {
+    panels(
+      {
+        id: "t1",
+        kind: "terminal",
+        location: "grid",
+        agentState: "waiting",
+        detectedAgentId: "claude",
+      },
+      { id: "t2", kind: "terminal", location: "grid", agentState: "idle" }
+    );
+    let answer!: (value: Record<string, unknown>) => void;
+    terminalClientMock.getOutputActivity.mockReturnValue(
+      new Promise((resolve) => {
+        answer = resolve;
+      })
+    );
+
+    const pending = callGetStatus(setupActions());
+    await vi.waitFor(() => expect(terminalClientMock.getOutputActivity).toHaveBeenCalled());
+    // The agent exits to its shell and t2's pane closes while the read is out.
+    panels({ id: "t1", kind: "terminal", location: "grid", agentState: "exited" });
+    answer({ t1: { status: "read", usageLimitObservedAt: 9_000 }, t2: { status: "read" } });
+    const result = await pending;
+
+    expect(result.terminals[0]).toMatchObject({
+      terminalId: "t1",
+      agentId: null,
+      agentState: "exited",
+      usageLimitObservedAt: 9_000,
+    });
+    expect(result.terminals[1]).toMatchObject({ terminalId: "t2", error: "Terminal not found" });
+  });
+
   it("stops waiting on a stalled sighting read, and still answers (#18511)", async () => {
     panels({ id: "t1", kind: "terminal", location: "grid", agentState: "idle" });
     terminalClientMock.getOutputActivity.mockReturnValue(new Promise(() => {}));

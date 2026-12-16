@@ -365,7 +365,17 @@ export const terminalQueryActionRuns = {
       }
     }
 
-    const entries: TerminalStatusEntry[] = resolved.map(({ id, terminal }) => {
+    // The reads above await, so each row is built from its panel as it stands
+    // now (#18511): an agent replaced or exited meanwhile must not answer with
+    // the identity and state it had before. The selection stays the one made.
+    const panelsNow = usePanelStore.getState().panelsById;
+    const current = resolved.map(({ id, terminal }) => {
+      if (terminal === undefined) return { id, terminal };
+      const now = getNarrowPanel(panelsNow, id);
+      return { id, terminal: now !== undefined && !isEphemeralPanel(now) ? now : undefined };
+    });
+
+    const entries: TerminalStatusEntry[] = current.map(({ id, terminal }) => {
       if (!terminal) {
         return {
           terminalId: id,
