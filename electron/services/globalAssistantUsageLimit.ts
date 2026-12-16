@@ -53,6 +53,8 @@ export interface GlobalAssistantUsageLimitDeps {
 interface Sighting {
   /** When a depletion banner was last reported, while it still counts. */
   bannerAt: number | null;
+  /** This stop was acted on; only a new turn from input lets another count. */
+  acted: boolean;
   state?: AgentState;
   waitingReason?: WaitingReason;
 }
@@ -89,11 +91,12 @@ export function watchGlobalAssistantUsageLimits(deps: GlobalAssistantUsageLimitD
       sightings.delete(terminalId);
       return;
     }
-    const was = limited(terminalId);
-    const seen = sightings.get(terminalId) ?? { bannerAt: null };
+    const seen = sightings.get(terminalId) ?? { bannerAt: null, acted: false };
     sightings.set(terminalId, seen);
     change(seen);
-    if (!was && limited(terminalId)) void stopped(terminalId, session.slot, session.sessionId);
+    if (seen.acted || !limited(terminalId)) return;
+    seen.acted = true;
+    void stopped(terminalId, session.slot, session.sessionId);
   };
 
   const stillLimited = (terminalId: string, sessionId: string) => () =>
@@ -151,13 +154,11 @@ export function watchGlobalAssistantUsageLimits(deps: GlobalAssistantUsageLimitD
       return;
     }
     update(change.terminalId, (seen) => {
-      if (
-        change.state === "working" &&
-        change.trigger === "input" &&
-        seen.bannerAt !== null &&
-        deps.now() - seen.bannerAt >= LIMIT_BANNER_REPORT_GAP_MS
-      ) {
-        seen.bannerAt = null;
+      if (change.state === "working" && change.trigger === "input") {
+        seen.acted = false;
+        if (seen.bannerAt !== null && deps.now() - seen.bannerAt >= LIMIT_BANNER_REPORT_GAP_MS) {
+          seen.bannerAt = null;
+        }
       }
       seen.state = change.state;
       seen.waitingReason = change.waitingReason;
