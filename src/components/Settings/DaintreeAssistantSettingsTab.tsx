@@ -21,6 +21,7 @@ import { SettingsChoicebox } from "./SettingsChoicebox";
 import { SettingsInput } from "./SettingsInput";
 import { SettingsSelect } from "./SettingsSelect";
 import { SettingsSwitchCard } from "./SettingsSwitchCard";
+import { SettingsPresetGroup } from "./SettingsPresetGroup";
 import { SettingsLoadErrorBanner } from "./SettingsLoadErrorBanner";
 import { AssistantIdentitySection } from "./Assistant/AssistantIdentitySection";
 import { AssistantConfirmationExceptions } from "./Assistant/AssistantConfirmationExceptions";
@@ -41,7 +42,11 @@ import {
   isHelpAssistantDaintreeConfirmations,
   resolveAssistantAgentSkip,
 } from "@shared/utils/assistantDaintreeConfirmations";
-import type { HelpAssistantIdleHibernateMinutes, HelpAssistantTier } from "@shared/types";
+import type {
+  HelpAssistantCoordinatorUsageLimit,
+  HelpAssistantIdleHibernateMinutes,
+  HelpAssistantTier,
+} from "@shared/types";
 import {
   HELP_TIER_CUMULATIVE,
   HELP_TIER_INCREMENTAL,
@@ -138,6 +143,17 @@ interface BypassCopy {
 // confirmations are skipped too, so the second sentence says that instead,
 // or names the ones handed over one by one (#16752).
 type ConfirmationsSkipped = "all" | "some" | "none";
+
+const COORDINATOR_USAGE_LIMIT_OPTIONS = [
+  { value: "ask", label: "Ask me" },
+  { value: "hand-over", label: "Hand over" },
+] as const satisfies readonly { value: HelpAssistantCoordinatorUsageLimit; label: string }[];
+
+const COORDINATOR_USAGE_LIMIT_DESCRIPTIONS: Record<HelpAssistantCoordinatorUsageLimit, string> = {
+  ask: "A notification offers to hand coordination to the next running session",
+  "hand-over":
+    "The next running session takes coordination and the workers at once. The limited conversation stays open, and coordination never comes back on its own",
+};
 
 const tierBoundsNewSessions = (
   tier: HelpAssistantTier,
@@ -753,6 +769,25 @@ export function DaintreeAssistantSettingsTab() {
               onReset={() => void persist({ runbookSearch: DEFAULT_SETTINGS.runbookSearch })}
             />
           </SettingsDependents>
+        </SettingsGroup>
+      </SettingsSection>
+
+      <SettingsSection title="Global sessions">
+        {saveError("sessions")}
+        <SettingsGroup>
+          <SettingsPresetGroup<HelpAssistantCoordinatorUsageLimit>
+            id="assistant-coordinator-usage-limit"
+            label="When the coordinator hits a usage limit"
+            description={COORDINATOR_USAGE_LIMIT_DESCRIPTIONS[settings.coordinatorUsageLimit]}
+            options={COORDINATOR_USAGE_LIMIT_OPTIONS}
+            value={settings.coordinatorUsageLimit}
+            onChange={(value) => void persist({ coordinatorUsageLimit: value })}
+            disabled={settingsUnavailable}
+            isModified={settings.coordinatorUsageLimit !== DEFAULT_SETTINGS.coordinatorUsageLimit}
+            onReset={() =>
+              void persist({ coordinatorUsageLimit: DEFAULT_SETTINGS.coordinatorUsageLimit })
+            }
+          />
         </SettingsGroup>
       </SettingsSection>
 

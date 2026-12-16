@@ -10,6 +10,7 @@ import { useUIStore } from "@/store/uiStore";
 import { useToolbarPreferencesStore } from "@/store/toolbarPreferencesStore";
 import type { NotificationAction } from "@/store/notificationStore";
 import type { ActionId } from "@shared/types/actions";
+import { isGlobalAssistantSlot } from "@shared/config/globalAssistantSessions";
 
 const TRUSTED_EXTERNAL_HOST = "daintree.org";
 
@@ -203,6 +204,17 @@ export function useMainProcessToastListener(): void {
                 }
                 safeFireAndForget(window.electron.clipboard.writeText(data), {
                   context: "Writing clipboard text from toast action",
+                });
+              } else if (ipcChannel === "help:global-assistant-set-coordinator") {
+                // The person's own handover, offered when the coordinating
+                // session stopped on a usage limit (#18510).
+                const slot = Number(data);
+                if (!isGlobalAssistantSlot(slot)) {
+                  console.warn("[MainProcessToast] help:global-assistant-set-coordinator bad slot");
+                  return;
+                }
+                safeFireAndForget(window.electron.help.setGlobalAssistantCoordinator(slot), {
+                  context: "Handing coordination over from toast action",
                 });
               } else if (ipcChannel === "remote-hosts:switch-window-host") {
                 // Retry for a window main couldn't put back on its host at launch.

@@ -6,6 +6,7 @@ import type { IpcContext } from "../types.js";
 import { HELP_ASSISTANT_METHOD_CHANNELS } from "./helpAssistant.preload.js";
 import type {
   HelpAssistantAuditRetention,
+  HelpAssistantCoordinatorUsageLimit,
   HelpAssistantIdleHibernateMinutes,
   HelpAssistantSettings,
   HelpSessionLiveStatus,
@@ -62,6 +63,7 @@ const HELP_ASSISTANT_DEFAULTS: HelpAssistantSettings = {
   daintreeConfirmations: "inherit",
   daintreeConfirmationsExcept: [],
   acceptRemoteControl: true,
+  coordinatorUsageLimit: "ask",
 };
 
 const HELP_ASSISTANT_KEYS = [
@@ -78,6 +80,7 @@ const HELP_ASSISTANT_KEYS = [
   "daintreeConfirmations",
   "daintreeConfirmationsExcept",
   "acceptRemoteControl",
+  "coordinatorUsageLimit",
 ] as const satisfies ReadonlyArray<keyof HelpAssistantSettings>;
 
 const KNOWN_KEYS: ReadonlySet<string> = new Set(HELP_ASSISTANT_KEYS);
@@ -112,6 +115,12 @@ function isValidIdleHibernateMinutes(value: unknown): value is HelpAssistantIdle
   );
 }
 
+function isValidCoordinatorUsageLimit(
+  value: unknown
+): value is HelpAssistantCoordinatorUsageLimit {
+  return value === "ask" || value === "hand-over";
+}
+
 function isValidHelpAssistantTier(value: unknown): value is HelpAssistantTier {
   return value === "core" || value === "full";
 }
@@ -136,6 +145,9 @@ function sanitizeStored(stored: unknown): Partial<HelpAssistantSettings> {
   }
   if (typeof record.acceptRemoteControl === "boolean") {
     out.acceptRemoteControl = record.acceptRemoteControl;
+  }
+  if (isValidCoordinatorUsageLimit(record.coordinatorUsageLimit)) {
+    out.coordinatorUsageLimit = record.coordinatorUsageLimit;
   }
   // Read-time migration from the legacy `skipPermissions` boolean: if the
   // new fields aren't stored, derive them from the old boolean. New writes
@@ -227,6 +239,7 @@ export const helpAssistantNamespace = defineIpcNamespace({
           if (field === "auditRetention" && !isValidAuditRetention(value)) continue;
           if (field === "idleHibernateMinutes" && !isValidIdleHibernateMinutes(value)) continue;
           if (field === "tier" && !isValidHelpAssistantTier(value)) continue;
+          if (field === "coordinatorUsageLimit" && !isValidCoordinatorUsageLimit(value)) continue;
           if (field === "daintreeConfirmations" && !isValidDaintreeConfirmations(value)) continue;
           if (field === "daintreeConfirmationsExcept" && !Array.isArray(value)) continue;
           if (
