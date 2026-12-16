@@ -110,7 +110,9 @@ export function watchGlobalAssistantUsageLimits(deps: GlobalAssistantUsageLimitD
     watched.set(terminalId, seen);
     return seen;
   };
+  /** A session no stop could be heard from is never handed the work. */
   const usable = (run: RunRef) => {
+    if (!armed.has(run.terminalId)) return false;
     const seen = watched.get(run.terminalId);
     return seen === undefined || (seen.stopped === null && !seen.exited && !seen.erroredAfterLimit);
   };
@@ -149,10 +151,11 @@ export function watchGlobalAssistantUsageLimits(deps: GlobalAssistantUsageLimitD
     }
     for (const terminalId of live) {
       if (armed.has(terminalId)) continue;
-      armed.add(terminalId);
       try {
         deps.armStopReports(terminalId);
+        armed.add(terminalId);
       } catch (err) {
+        // Asked again at the next sync; until then it never takes the work.
         console.warn("[GlobalAssistant] A session's limit stops couldn't be watched:", err);
       }
     }

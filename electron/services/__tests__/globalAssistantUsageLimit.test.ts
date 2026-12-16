@@ -34,6 +34,8 @@ function harness(
     screenGate: null as Promise<void> | null,
     /** Reads a repaint spoils before the screen is read right. */
     spoiledReads: 0,
+    /** A terminal whose arming throws. */
+    failArming,
   };
   const toasts: MainProcessToastPayload[] = [];
   const handOvers: Array<{ slot: GlobalAssistantSlot; sessionId: string }> = [];
@@ -57,7 +59,7 @@ function harness(
   const deps: GlobalAssistantUsageLimitDeps = {
     runs: () => [...runs].map(([slot, run]) => ({ slot, ...run })),
     armStopReports: (terminalId) => {
-      if (terminalId === failArming) throw new Error("pty host gone");
+      if (terminalId === state.failArming) throw new Error("pty host gone");
       armed.push(terminalId);
     },
     stopShown: async (shown) => {
@@ -243,9 +245,17 @@ describe("watchGlobalAssistantUsageLimits (#18510)", () => {
     expect(h.toasts).toHaveLength(1);
   });
 
-  it("watches the other sessions when arming one fails", () => {
-    const h = harness("ask", { failArming: "t-0" });
-    expect(h.armed).toEqual(["t-1", "t-2"]);
+  it("watches the others when arming one fails, never hands it the work, and arms it again", async () => {
+    const h = harness("hand-over", { failArming: "t-1" });
+    expect(h.armed).toEqual(["t-0", "t-2"]);
+    h.limitStop("t-0");
+    await h.settle();
+    expect(h.state.coordinator).toBe(2);
+    h.runsChanged();
+    expect(h.armed).toEqual(["t-0", "t-2"]);
+    h.state.failArming = undefined;
+    h.runsChanged();
+    expect(h.armed).toEqual(["t-0", "t-2", "t-1"]);
   });
 
   it("acts on nothing when the agent works again while its screen is read", async () => {
