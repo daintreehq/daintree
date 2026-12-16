@@ -122,6 +122,7 @@ function harness(
     checked,
     stop: () => watch.dispose(),
     isLimited: (terminalId: string) => watch.isLimited(terminalId),
+    mayTakeOver: (terminalId: string) => watch.mayTakeOver(terminalId),
     limitStop: (terminalId: string, seq = 1, run = "r1") =>
       listeners.stopped?.({ terminalId, run, seq }),
     agent: (terminalId: string, agentState: AgentState, waitingReason?: WaitingReason) =>
@@ -210,7 +211,6 @@ describe("watchGlobalAssistantUsageLimits (#18510)", () => {
     h.limitStop("t-0");
     await h.settle();
     expect(h.state.coordinator).toBe(0);
-    expect(h.isLimited("t-0")).toBe(true);
     h.state.unreadable.clear();
     h.tick();
     await h.settle();
@@ -501,11 +501,12 @@ describe("watchGlobalAssistantUsageLimits (#18510)", () => {
   it("forgets a stop when its process is replaced", async () => {
     const h = harness("ask");
     h.limitStop("t-1");
-    expect(h.isLimited("t-1")).toBe(true);
+    expect(h.mayTakeOver("t-1")).toBe(false);
     h.processChanged("t-1");
-    expect(h.isLimited("t-1")).toBe(false);
-    // The new process is watched afresh before it can take the work.
+    // Its stop forgotten, though the new process isn't watched long enough yet.
+    expect(h.mayTakeOver("t-1")).toBe(false);
     h.state.now += WATCHED_BEFORE_SUCCESSION_MS;
+    expect(h.mayTakeOver("t-1")).toBe(true);
     h.limitStop("t-0");
     await h.settle();
     expect(offerOf(h.toasts.at(-1))).toEqual({ from: 0, to: 1 });

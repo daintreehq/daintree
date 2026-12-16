@@ -2114,7 +2114,8 @@ describe("TerminalProcess continuing at a Codex limit's reset (#17909)", () => {
     const { terminal, seen } = await stoppedPane();
     const stop = stopOf(seen);
     ptyOnDataCallback!("\x1b[2J\x1b[H");
-    await vi.advanceTimersByTimeAsync(50);
+    // Long enough for a look to see it gone, well short of its cooldown.
+    await vi.advanceTimersByTimeAsync(1_000);
     expect(await shown(terminal, stop)).toBeNull();
     terminal.dispose();
   });

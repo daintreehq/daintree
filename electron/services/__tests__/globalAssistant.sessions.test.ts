@@ -119,12 +119,18 @@ vi.mock("../assistants/assistantLaunch.js", () => ({
 }));
 vi.mock("../viewless/index.js", () => ({ spawnHostAssistantLive: async () => ({}) }));
 const ptyListeners = vi.hoisted(() => new Map<string, (...args: unknown[]) => void>());
+/** Screen checks of a reported limit stop, each answering that it still shows. */
+const screenChecks = vi.hoisted(() => ({ count: 0 }));
 vi.mock("../../window/serviceRefs.js", () => ({
   getPtyClient: () => ({
     on: (event: string, listener: (...args: unknown[]) => void) =>
       ptyListeners.set(event, listener),
     off: () => {},
     setCodexLimitContinue: () => {},
+    limitStopShownAsync: async () => {
+      screenChecks.count++;
+      return true;
+    },
     kill: () => {},
     cancelPendingInput: () => {},
   }),
@@ -151,6 +157,7 @@ beforeEach(async () => {
   help.discards = [];
   work.moved = [];
   ptyListeners.clear();
+  screenChecks.count = 0;
   vi.resetModules();
   registry = await import("../globalAssistant.js");
 });
@@ -705,6 +712,9 @@ describe("global assistant sessions (#18142)", () => {
         const reportStop = (terminalId: string) =>
           ptyListeners.get("codex-limit-stopped")!({ terminalId, run: "r1", seq: 1 });
         reportStop(first.getRunningSession()!.terminalId);
+        // Its screen read to show the stop, as an offer stands on.
+        await vi.waitFor(() => expect(screenChecks.count).toBeGreaterThan(0));
+        await new Promise((resolve) => setTimeout(resolve, 0));
         const now = performance.now();
         vi.spyOn(performance, "now").mockReturnValue(now + 60_000);
         return reportStop;
