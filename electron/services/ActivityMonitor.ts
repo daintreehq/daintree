@@ -337,9 +337,9 @@ export class ActivityMonitor {
   // A selector that ends the screen while only a clock on it runs, such as
   // Claude Code's permission request counting down to its expiry (#18515):
   // the polled frame it was read from, its rows, and whether the last change
-  // to them was only a clock, and when. While the clock is moving, a
-  // volume-floor fire is the clock's own redraws: work that comes with it
-  // changes the screen, which ends the tick at the next read.
+  // to them was only a clock, and when. A read that confirms a tick drains the
+  // byte floor, since every byte before it moved only the clock; a floor fire
+  // after it is held until the next read says whether it was more than that.
   private choiceClockFrame: VisibleContentSnapshot | undefined;
   private choiceClockRows: string[] | undefined;
   private choiceClockTick = false;
@@ -349,6 +349,9 @@ export class ActivityMonitor {
   // first while nothing came after the second.
   private choiceClockSince = 0;
   private choiceClockDataAt = 0;
+  // A byte-floor fire held while the clock moved, released if the next read
+  // shows the screen changed by more than the clock.
+  private heldVolumeFireAt = 0;
   private readonly highOutputDetector: HighOutputDetector;
   private readonly workingSignalDebouncer: WorkingSignalDebouncer;
   // Dedicated debouncer for the idle-state cosmetic-redraw recovery path
@@ -871,12 +874,12 @@ export class ActivityMonitor {
           !this.isResizeSuppressed(now) &&
           !this.isFocusSuppressed(now) &&
           !this.inputTracker.isRecentUserInput(now) &&
-          this.bootDetector.hasExitedBootState &&
-          !this.isChoiceClockTicking(now)
+          this.bootDetector.hasExitedBootState
         ) {
-          this.lastSimpleOutputVolumeAt = now;
-          if (this.state === "idle") {
-            this.becomeBusy({ trigger: "output" }, now);
+          if (this.isChoiceClockTicking(now)) {
+            this.heldVolumeFireAt = now;
+          } else {
+            this.noteSimpleOutputVolume(now);
           }
         }
       }
@@ -1393,9 +1396,24 @@ export class ActivityMonitor {
     signalKind?: AgentActivitySignalKind
   ): void {
     const fresh = snapshot !== this.choiceClockFrame;
+    const wasTicking = this.choiceClockTick;
+    const tickReadAt = this.choiceClockTickAt;
     const unchanged = this.readChoiceClockTick(snapshot, now);
-    // The last byte so far is one this tick's read accounted for.
-    if (fresh && unchanged) this.choiceClockDataAt = this.lastDataTimestamp;
+    if (fresh && unchanged && this.choiceClockTickAt === now) {
+      // Every byte so far moved only the clock: none of it is work.
+      this.choiceClockDataAt = this.lastDataTimestamp;
+      this.simpleOutputVolumeDetector?.reset();
+    }
+    if (fresh && wasTicking && !this.choiceClockTick) {
+      // Bytes after the last tick read changed more than the clock.
+      if (
+        this.heldVolumeFireAt > tickReadAt &&
+        now - this.heldVolumeFireAt <= CHOICE_CLOCK_LIVE_MS
+      ) {
+        this.noteSimpleOutputVolume(now);
+      }
+      this.heldVolumeFireAt = 0;
+    }
     this.applySimpleOutputTemperature(
       this.simpleOutputTemperature.observeSnapshot(now, snapshot, { signalKind, unchanged }),
       now
@@ -1442,6 +1460,14 @@ export class ActivityMonitor {
     this.choiceClockTickAt = 0;
     this.choiceClockSince = 0;
     this.choiceClockDataAt = 0;
+    this.heldVolumeFireAt = 0;
+  }
+
+  private noteSimpleOutputVolume(now: number): void {
+    this.lastSimpleOutputVolumeAt = now;
+    if (this.state === "idle") {
+      this.becomeBusy({ trigger: "output" }, now);
+    }
   }
 
   private applySimpleOutputTemperature(result: AgentActivityObservationResult, now: number): void {

@@ -219,6 +219,9 @@ describe("Claude Code's timed permission request (#18515)", () => {
       // Claude Code blocks the request at expiry and draws its input row again.
       await vi.advanceTimersByTimeAsync(1_000);
       pane.draw(["  ⎿  Permission request timed out", "", ...promptArea()]);
+      // Redrawn once more as it settles: the countdown's bytes are not work.
+      await vi.advanceTimersByTimeAsync(550);
+      pane.draw(["  ⎿  Permission request timed out", "", ...promptArea()]);
       await vi.advanceTimersByTimeAsync(3_000);
       expect(pane.published()).toEqual({ agentState: "waiting", waitingReason: "prompt" });
       expect(changes).toEqual([
@@ -377,25 +380,22 @@ describe("Claude Code's timed permission request (#18515)", () => {
   );
 
   it.each([50, 500])(
-    "reads output that starts in the same burst as a tick as work (%i ms polling)",
+    "reads a burst of output that comes with a tick as work (%i ms polling)",
     async (pollingIntervalMs) => {
       const pane = await claudePaneAtPrompt(pollingIntervalMs);
       const request = await openRequest(pane);
       while (Date.now() - request.drawnAt < 10_000) await request.tick();
       expect(pane.published()).toEqual({ agentState: "waiting", waitingReason: "approval" });
 
-      // One chunk moves the clock and prints output above the request, a
-      // second follows at once, and the output streams on under the open
-      // request. Nothing but the byte floor reads it: the request stays drawn.
+      // One chunk moves the clock and prints output above the request, and a
+      // second follows at once: together they fill the byte floor while the
+      // clock is moving. Only the clock moves after them.
       await vi.advanceTimersByTimeAsync(1_000);
       const output = (from: number) =>
         Array.from({ length: 6 }, (_, i) => `  ⎿  Read src/parser/part${from + i}.ts`);
       pane.draw(permissionArea(54), output(0));
-      for (let chunk = 1; chunk <= 6; chunk++) {
-        await vi.advanceTimersByTimeAsync(chunk === 1 ? 0 : 200);
-        pane.draw(permissionArea(54), output(chunk * 6));
-      }
-      await vi.advanceTimersByTimeAsync(pollingIntervalMs);
+      pane.draw(permissionArea(54), output(6));
+      await vi.advanceTimersByTimeAsync(pollingIntervalMs + 300);
       expect(pane.published()).toEqual({ agentState: "working", waitingReason: undefined });
     }
   );
