@@ -39,6 +39,8 @@ function harness(
     /** A terminal whose arming throws. */
     failArming,
     now: 0,
+    /** Whether any window is open to take a notice. */
+    windows: true,
   };
   const toasts: MainProcessToastPayload[] = [];
   const handOvers: Array<{ slot: GlobalAssistantSlot; sessionId: string }> = [];
@@ -92,7 +94,11 @@ function harness(
       state.coordinator = to;
       return to;
     },
-    notify: (toast) => toasts.push(toast),
+    notify: async (toast) => {
+      if (!state.windows) return false;
+      toasts.push(toast);
+      return true;
+    },
     onRunsChanged: (listener) => {
       listeners.runs = listener;
       return () => (listeners.runs = null);
@@ -197,13 +203,26 @@ describe("watchGlobalAssistantUsageLimits (#18510)", () => {
       await h.settle();
       h.tick();
       await h.settle();
-      // Read once, found gone, and forgotten: no later look reads it again.
-      expect(h.checked).toEqual([{ terminalId: "t-0", run: "r9", seq: 4 }]);
+      // Read at every look, and never acted on while it reads as not shown.
+      expect(h.checked).toEqual(Array(2).fill({ terminalId: "t-0", run: "r9", seq: 4 }));
       expect(h.isLimited("t-0")).toBe(false);
       expect(h.handOvers).toEqual([]);
       expect(h.toasts).toEqual([]);
       expect(h.state.coordinator).toBe(0);
     }
+  });
+
+  it("keeps a stop a read said no of, and acts once a later look shows it", async () => {
+    const h = harness("hand-over");
+    h.state.hidden.add("t-0");
+    h.limitStop("t-0");
+    await h.settle();
+    expect(h.state.coordinator).toBe(0);
+    // A repaint, say, that its readers took for no stop.
+    h.state.hidden.clear();
+    h.tick();
+    await h.settle();
+    expect(h.state.coordinator).toBe(1);
   });
 
   it("reads a screen it couldn't read again at the next look, and acts then", async () => {
@@ -281,7 +300,7 @@ describe("watchGlobalAssistantUsageLimits (#18510)", () => {
     expect(offerOf(h.toasts.at(-1))).toEqual({ from: 0, to: 2 });
   });
 
-  it("forgets the coordinator's own stop once its screen no longer shows it, so it can take work later", async () => {
+  it("keeps a session whose stop read as gone out of the work until its agent works again", async () => {
     const h = harness("ask");
     h.state.hidden.add("t-1");
     h.limitStop("t-1");
@@ -292,7 +311,28 @@ describe("watchGlobalAssistantUsageLimits (#18510)", () => {
     h.state.coordinator = 0;
     h.limitStop("t-0");
     await h.settle();
+    expect(offerOf(h.toasts.at(-1))).toEqual({ from: 0, to: 2 });
+    h.agent("t-1", "working");
+    h.runs.delete(2);
+    await h.settle();
+    h.tick();
+    await h.settle();
     expect(offerOf(h.toasts.at(-1))).toEqual({ from: 0, to: 1 });
+  });
+
+  it("makes an offer no window took again once one can take it", async () => {
+    const h = harness("ask");
+    h.state.windows = false;
+    h.limitStop("t-0");
+    await h.settle();
+    expect(h.toasts).toEqual([]);
+    h.state.windows = true;
+    h.tick();
+    await h.settle();
+    expect(offerOf(h.toasts.at(-1))).toEqual({ from: 0, to: 1 });
+    h.tick();
+    await h.settle();
+    expect(h.toasts).toHaveLength(1);
   });
 
   it("keeps checking the stop it has when the same sighting is reported again", async () => {

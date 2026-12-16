@@ -64,7 +64,8 @@ export interface GlobalAssistantUsageLimitDeps {
     stillStopped: () => boolean,
     usable: (run: RunRef) => boolean
   ): Promise<GlobalAssistantSlot | null>;
-  notify(toast: MainProcessToastPayload): void;
+  /** Show a notice; whether any view took it. */
+  notify(toast: MainProcessToastPayload): Promise<boolean>;
   /** A session's run started, ended or settled, or coordination moved. */
   onRunsChanged(listener: () => void): () => void;
   /** A terminal's agent settled at a usage-limit stop (the pty host's `codex-limit-stopped`). */
@@ -84,11 +85,11 @@ export interface GlobalAssistantUsageLimitDeps {
 }
 
 interface Watched {
-  /** The stop it is at now, until its agent works again or its screen shows it gone. */
+  /** The stop it is at now, until its agent works or exits, or its process changes. */
   stopped: GlobalAssistantLimitStop | null;
   /** The last stop this process reported, so the same sighting is never a second stop. */
   last: GlobalAssistantLimitStop | null;
-  /** The stop its screen was last read to show, read again before each act. */
+  /** The stop its screen was last read to show; cleared by a read that didn't. */
   shown: string | null;
   exited: boolean;
 }
@@ -104,7 +105,7 @@ export interface GlobalAssistantUsageLimitWatch {
   mayTakeOver(terminalId: string): boolean;
   /**
    * Read the terminal's screen now: whether it still shows the stop recorded
-   * for it. A no forgets the stop; an unread screen answers false.
+   * for it. An unread screen answers false too.
    */
   stillLimited(terminalId: string): Promise<boolean>;
 }
@@ -217,7 +218,9 @@ export function watchGlobalAssistantUsageLimits(
       watched.get(run.terminalId)?.stopped === stop &&
       runFor(run.terminalId)?.sessionId === run.sessionId;
     // Read again before every act: the screen can move on without the agent
-    // working, and a read made before is no read of now.
+    // working, and a read made before is no read of now. Only a yes acts; a
+    // no forgets nothing, since a repaint or a screen its readers don't know
+    // can say no of a stop still there, and the next look reads it again.
     let shown: boolean | null;
     try {
       shown = await deps.stopShown(stop);
@@ -225,10 +228,7 @@ export function watchGlobalAssistantUsageLimits(
       shown = null;
     }
     if (!holds()) return;
-    // Unread now: the next look reads it again.
-    if (shown === null) return;
-    if (!shown) {
-      seen.stopped = null;
+    if (shown !== true) {
       seen.shown = null;
       return;
     }
@@ -241,7 +241,7 @@ export function watchGlobalAssistantUsageLimits(
         const to = await deps.handOver(slot, run.sessionId, handing, usable);
         if (to !== null) {
           handedFrom.add(key);
-          deps.notify({
+          void deps.notify({
             type: "info",
             title: "Coordination handed over",
             message: `${sessionName(slot)} stopped at a usage limit, so ${sessionName(to)} now coordinates the workers. ${sessionName(slot)}'s conversation stays open.`,
@@ -267,21 +267,24 @@ export function watchGlobalAssistantUsageLimits(
     if (offered === offerKey) return;
     offered = offerKey;
     offers++;
+    const madeAt = offers;
     const offer: HandCoordinationOffer = {
       from: slot,
       to,
       fromSession: run.sessionId,
       toSession: toRun.sessionId,
     };
-    deps.notify({
+    const delivered = await deps.notify({
       type: "warning",
       title: `${sessionName(slot)} stopped at a usage limit`,
       message: `It still coordinates the workers, so they wait on it. Hand coordination to ${sessionName(to)} to keep them going.`,
       coordinatorHandover: offer,
       replaceKey,
       // One row per offer, so a newer one retires the older one's button.
-      historyId: `global-assistant-usage-limit:${offerKey}#${offers}`,
+      historyId: `global-assistant-usage-limit:${offerKey}#${madeAt}`,
     });
+    // No window took it (all closed): made again once one can.
+    if (!delivered && offered === offerKey && offers === madeAt) offered = null;
   };
 
   // One judgement at a time; a change heard meanwhile is judged after it.
@@ -373,11 +376,10 @@ export function watchGlobalAssistantUsageLimits(
       }
       const seen = watched.get(terminalId);
       if (seen?.stopped !== stop) return false;
-      if (shown === false) {
-        seen.stopped = null;
+      if (shown !== true) {
         seen.shown = null;
+        return false;
       }
-      if (shown !== true) return false;
       seen.shown = stopKey(stop);
       return true;
     },

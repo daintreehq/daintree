@@ -330,10 +330,11 @@ function startUsageLimitWatch(): void {
         behavior: () => assistant.getHelpAssistantSettings().coordinatorUsageLimit,
         handOver: handOverLimitedGlobalAssistantCoordination,
         notify: (toast) => {
-          void import("./globalAssistantNotice.js")
+          return import("./globalAssistantNotice.js")
             .then(({ sendGlobalAssistantNotice }) => sendGlobalAssistantNotice(toast))
             .catch((err: unknown) => {
               console.warn("[GlobalAssistant] A usage-limit notice wasn't sent:", err);
+              return false;
             });
         },
         onRunsChanged: (listener) => {
