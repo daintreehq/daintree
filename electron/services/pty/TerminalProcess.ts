@@ -7,10 +7,7 @@ import type {
   TerminalSubmitGuard,
   TerminalSubmitStatusState,
 } from "../../../shared/types/pty-host.js";
-import type {
-  PanelTitleMode,
-  TerminalFirstPrompt,
-} from "../../../shared/types/panel.js";
+import type { PanelTitleMode, TerminalFirstPrompt } from "../../../shared/types/panel.js";
 import { getEffectiveAgentConfig } from "../../../shared/config/agentRegistry.js";
 import { PLAIN_SHELL_SCROLLBACK_MAX } from "../../../shared/config/scrollback.js";
 import { formatErrorMessage } from "../../../shared/utils/errorMessage.js";
@@ -40,11 +37,7 @@ import { AgentOutputForwarder } from "./AgentOutputForwarder.js";
 import { TerminalInputController } from "./TerminalInputController.js";
 import { HandbackTracker } from "./HandbackTracker.js";
 import { SubmissionOutputLedger } from "./SubmissionOutputLedger.js";
-import {
-  findHandback,
-  keepFirstObservation,
-  rawHandbackText,
-} from "./HandbackDetector.js";
+import { findHandback, keepFirstObservation, rawHandbackText } from "./HandbackDetector.js";
 import { reportRunHandback } from "./runHandback.js";
 import { PtyDataPipeline } from "./PtyDataPipeline.js";
 import { resolveLaunchClaudeConfigDir } from "../claude/claudeConfigDir.js";
@@ -57,10 +50,7 @@ import {
   resolveResetsAt,
   scanClaudeUsageMessages,
 } from "./ClaudeUsageWarnings.js";
-import {
-  hasClaudeComposer,
-  scanClaudeUpdateFooter,
-} from "./ClaudeUpdateFooter.js";
+import { hasClaudeComposer, scanClaudeUpdateFooter } from "./ClaudeUpdateFooter.js";
 import {
   clearUpdateInstalled,
   noteUpdateFooter,
@@ -93,52 +83,30 @@ import {
   judgeCodexLimitScreen,
   type CodexLimitScreenVerdict,
 } from "./codexLimitContinueScreen.js";
-import {
-  ClaudeLimitStopTracker,
-  type LimitStopGuard,
-} from "./ClaudeLimitStop.js";
-import {
-  judgeClaudeLimitScreen,
-  showsClaudeStop,
-} from "./claudeLimitStopScreen.js";
+import { ClaudeLimitStopTracker, type LimitStopGuard } from "./ClaudeLimitStop.js";
+import { judgeClaudeLimitScreen, showsClaudeStop } from "./claudeLimitStopScreen.js";
 import { limitStopIdentity } from "./limitStopIdentity.js";
 import type { ClaudeUsageWindow } from "../../../shared/types/ipc/agentQuota.js";
 import { AgentSpawnedSchema } from "../../schemas/agent.js";
-import {
-  destroyPty,
-  type PooledPtyDataHandoff,
-  type PtyPool,
-} from "../PtyPool.js";
+import { destroyPty, type PooledPtyDataHandoff, type PtyPool } from "../PtyPool.js";
 import { TERMINAL_SESSION_PERSISTENCE_ENABLED } from "./terminalSessionPersistence.js";
-import {
-  SessionSnapshotter,
-  createTerminalSessionSnapshotter,
-} from "./SessionSnapshotter.js";
+import { SessionSnapshotter, createTerminalSessionSnapshotter } from "./SessionSnapshotter.js";
 import { createProcessStateValidator } from "./terminalActivityPatterns.js";
 import { TerminalForensicsBuffer } from "./TerminalForensicsBuffer.js";
 import { encodeUtf8 } from "./encodeUtf8.js";
 import { SemanticBufferManager } from "./SemanticBufferManager.js";
-import {
-  ProcessTreeKiller,
-  type LineageKillSource,
-} from "./ProcessTreeKiller.js";
+import { ProcessTreeKiller, type LineageKillSource } from "./ProcessTreeKiller.js";
 import {
   logTerminalKill,
   scheduleSurvivorCheck,
   SURVIVOR_CHECK_DELAY_MS,
 } from "./terminalKillAudit.js";
-import {
-  IdentityWatcher,
-  type IdentityWatcherDelegate,
-} from "./IdentityWatcher.js";
+import { IdentityWatcher, type IdentityWatcherDelegate } from "./IdentityWatcher.js";
 import { hasAgentProcess } from "./agentProcessTree.js";
 import type { SpawnContext } from "./terminalSpawn.js";
 import { getLiveAgentId } from "./terminalTitle.js";
 import { AgentTitleObserver } from "./AgentTitleObserver.js";
-import {
-  serializeTerminal,
-  serializeForPersistence,
-} from "./terminalSerialization.js";
+import { serializeTerminal, serializeForPersistence } from "./terminalSerialization.js";
 import {
   ForegroundProcessGroupProbe,
   type ForegroundSnapshot,
@@ -152,10 +120,7 @@ import type {
   SerializeReadOptions,
   SerializedTerminalSnapshot,
 } from "../../../shared/types/terminal.js";
-import {
-  TerminalExitObservers,
-  type TerminalExitArgs,
-} from "./TerminalExitObservers.js";
+import { TerminalExitObservers, type TerminalExitArgs } from "./TerminalExitObservers.js";
 import { TerminalExitHandler } from "./TerminalExitHandler.js";
 import { gracefulShutdown as runGracefulShutdown } from "./TerminalGracefulShutdown.js";
 import {
@@ -228,11 +193,7 @@ class PromptSendTracker {
       } else if (data.startsWith(PASTE_END, i)) {
         this.pasteOpenIn = null;
         i += PASTE_END.length - 1;
-      } else if (
-        this.pasteOpenIn === null &&
-        data[i] === "\r" &&
-        data[i - 1] !== "\x1b"
-      ) {
+      } else if (this.pasteOpenIn === null && data[i] === "\r" && data[i - 1] !== "\x1b") {
         sends = true;
       }
     }
@@ -272,12 +233,7 @@ export interface TerminalProcessCallbacks {
    * output router does not encode it again; a standalone buffer the receiver
    * may keep.
    */
-  emitData: (
-    id: string,
-    data: string,
-    streamEnd: number,
-    encoded?: Uint8Array,
-  ) => void;
+  emitData: (id: string, data: string, streamEnd: number, encoded?: Uint8Array) => void;
   /**
    * Where this process's stream offsets start. The owner carries it over from
    * the previous process at the same id, so offsets never go backwards across
@@ -343,10 +299,7 @@ export interface TerminalProcessDependencies {
  * reports nonsense (the pty can be torn down between the resize and the
  * read-back) — an unknown geometry must never be reported as a known one.
  */
-export function readPtyDimension(
-  read: () => number,
-  fallback: number | null,
-): number | null {
+export function readPtyDimension(read: () => number, fallback: number | null): number | null {
   try {
     const value = read();
     return Number.isFinite(value) ? value : fallback;
@@ -373,9 +326,7 @@ export class TerminalProcess {
   // Every title the mirror parses, whether or not a view parses it too.
   private readonly titleObserver = new AgentTitleObserver({
     liveRun: () => {
-      const agentId = this.isAgentLive
-        ? getLiveAgentId(this.terminalInfo)
-        : undefined;
+      const agentId = this.isAgentLive ? getLiveAgentId(this.terminalInfo) : undefined;
       return agentId === undefined
         ? undefined
         : { agentId, incarnation: this.terminalInfo.agentIncarnation ?? 0 };
@@ -389,7 +340,7 @@ export class TerminalProcess {
         this.terminalInfo,
         state === "working" ? { type: "busy" } : { type: "prompt" },
         "title",
-        0.98,
+        0.98
       );
     },
   });
@@ -467,10 +418,7 @@ export class TerminalProcess {
    * screen for the cooldown since `hiddenSince`. A row of the same text drawn
    * while one is held is taken for the same row.
    */
-  private readonly claudeUsageReplayed = new Map<
-    string,
-    { hiddenSince: number | null }
-  >();
+  private readonly claudeUsageReplayed = new Map<string, { hiddenSince: number | null }>();
   /**
    * The Codex stop banner on screen (#17906), held from its first sighting,
    * which fixes the day a bare time is read on, for as long as it stays.
@@ -527,9 +475,7 @@ export class TerminalProcess {
    */
   private codexContinueArmed = false;
   /** An armed Claude Code pane's stop, once Claude's own wait for the reset is gone (#18192). */
-  private readonly claudeLimitStop = new ClaudeLimitStopTracker(
-    () => ++this.codexLimitSeq,
-  );
+  private readonly claudeLimitStop = new ClaudeLimitStopTracker(() => ++this.codexLimitSeq);
   /**
    * Spawned by a restore (#18193): until input reaches it, what its agent
    * shows is the history it resumed, so a stop drawn then is never a limit it
@@ -615,15 +561,11 @@ export class TerminalProcess {
       getSerializedState: () => parent.getSerializedState(),
       getSerializedStateAsync: () => parent.getSerializedStateAsync(),
       serializeForPersistence: () => parent.serializeForPersistence(),
-      serializeForPersistenceViaAnalysis: () =>
-        parent.analysis.serializeForPersistence(),
+      serializeForPersistenceViaAnalysis: () => parent.analysis.serializeForPersistence(),
     });
   }
 
-  private logWriteError(
-    error: unknown,
-    context: { operation: string; traceId?: string },
-  ): void {
+  private logWriteError(error: unknown, context: { operation: string; traceId?: string }): void {
     const now = Date.now();
     const THROTTLE_MS = 5000;
     if (now - this.lastWriteErrorLogTime < THROTTLE_MS) {
@@ -638,12 +580,12 @@ export class TerminalProcess {
     console.error(
       `[TerminalProcess] PTY ${context.operation} failed for ${this.id}` +
         (context.traceId ? ` traceId=${context.traceId}` : ""),
-      error,
+      error
     );
 
     if (suppressed > 0) {
       console.error(
-        `[TerminalProcess] Suppressed ${suppressed} additional PTY write errors for ${this.id} in the last ${THROTTLE_MS}ms`,
+        `[TerminalProcess] Suppressed ${suppressed} additional PTY write errors for ${this.id} in the last ${THROTTLE_MS}ms`
       );
     }
   }
@@ -663,7 +605,7 @@ export class TerminalProcess {
      * first user-typed chunk with the prelude. See PtyPool / acquirePtyProcess.
      */
     prelude: string = "",
-    dataHandoff?: PooledPtyDataHandoff,
+    dataHandoff?: PooledPtyDataHandoff
   ) {
     this.emittedBytes = callbacks.streamOffsetBase ?? 0;
     this.replyOwnership = new ReplyOwnership(this.emittedBytes);
@@ -680,9 +622,7 @@ export class TerminalProcess {
 
     // A plain shell's mirror holds no more than its renderer could ever show;
     // runtime promotion grows it (see TerminalAgentDetection). #14216
-    this._scrollback = hasLaunchHint
-      ? DEFAULT_SCROLLBACK
-      : PLAIN_SHELL_SCROLLBACK_MAX;
+    this._scrollback = hasLaunchHint ? DEFAULT_SCROLLBACK : PLAIN_SHELL_SCROLLBACK_MAX;
 
     this.terminalInfo = {
       id,
@@ -704,9 +644,7 @@ export class TerminalProcess {
       agentState: hasLaunchHint ? "idle" : undefined,
       lastStateChange: hasLaunchHint ? spawnedAt : undefined,
       // A resumed conversation opens on whatever its CLI shows first (#18014).
-      ...(hasLaunchHint
-        ? { promptUnseen: true as const, promptUnseenAt: spawnedAt }
-        : {}),
+      ...(hasLaunchHint ? { promptUnseen: true as const, promptUnseenAt: spawnedAt } : {}),
       lastInputTime: spawnedAt,
       lastOutputTime: spawnedAt,
       lastCheckTime: spawnedAt,
@@ -734,8 +672,7 @@ export class TerminalProcess {
       worktreeId: options.worktreeId,
       agentPresetId: options.agentPresetId,
       agentPresetColor: options.agentPresetColor,
-      originalAgentPresetId:
-        options.originalAgentPresetId ?? options.agentPresetId,
+      originalAgentPresetId: options.originalAgentPresetId ?? options.agentPresetId,
       agentAccountId: options.agentAccountId,
       fallbackChainIndex: options.fallbackChainIndex,
       launchGeneration: options.launchGeneration,
@@ -749,9 +686,7 @@ export class TerminalProcess {
     // rather than replaying a serialized buffer — session replay would show
     // stale agent output from the previous run.
     const restoreSession =
-      TERMINAL_SESSION_PERSISTENCE_ENABLED &&
-      !hasLaunchHint &&
-      options.restore !== false;
+      TERMINAL_SESSION_PERSISTENCE_ENABLED && !hasLaunchHint && options.restore !== false;
     const workerPool = deps.analysisWorkerPool ?? null;
     const workerBackend = workerPool
       ? workerPool.createBackend(
@@ -763,22 +698,19 @@ export class TerminalProcess {
             restore: restoreSession,
             spawnedAt,
           },
-          this.createWorkerAnalysisDelegate(),
+          this.createWorkerAnalysisDelegate()
         )
       : null;
     if (workerBackend) {
       this.analysis = workerBackend;
     } else {
-      this.inThreadAnalysis = this.createInThreadAnalysis(
-        options,
-        restoreSession,
-      );
+      this.inThreadAnalysis = this.createInThreadAnalysis(options, restoreSession);
       this.analysis = this.inThreadAnalysis;
     }
     if (options.handbackCode !== undefined) {
       this.ensureHandbackTracker().registerDelivered(
         options.handbackCode,
-        options.handbackInstruction,
+        options.handbackInstruction
       );
     }
 
@@ -803,7 +735,7 @@ export class TerminalProcess {
         panelKind: options.kind,
         launchAgentId,
         spawnedAt,
-      },
+      }
     );
     // eslint-disable-next-line @typescript-eslint/no-this-alias
     const self = this;
@@ -829,13 +761,10 @@ export class TerminalProcess {
       lastOutputChangeAt: () => this.terminalInfo.lastOutputChangeAt,
       performSubmit: (text, ctx) => this.performSubmit(text, ctx),
       onWriteError: (error, context) => this.logWriteError(error, context),
-      onSubmitStatus: (state) =>
-        this.callbacks.onSubmitStatus?.(this.id, state),
+      onSubmitStatus: (state) => this.callbacks.onSubmitStatus?.(this.id, state),
     });
     this.sessionSnapshotter = this.createSessionSnapshotter();
-    this.identityWatcher = new IdentityWatcher(
-      this.createIdentityWatcherDelegate(),
-    );
+    this.identityWatcher = new IdentityWatcher(this.createIdentityWatcherDelegate());
     this.inputController = new TerminalInputController({
       get id() {
         return self.id;
@@ -884,8 +813,7 @@ export class TerminalProcess {
       },
       emitData: (data) => self.emitData(data),
       queueAgentOutput: (agentId, data) => self.queueAgentOutput(agentId, data),
-      shouldDiscardCapturedChunk: (data) =>
-        self.gracefulCaptureLease?.shouldDiscard(data) ?? false,
+      shouldDiscardCapturedChunk: (data) => self.gracefulCaptureLease?.shouldDiscard(data) ?? false,
     });
     this.preservedSnapshotCapture = new PreservedSnapshotCapture({
       get id() {
@@ -943,8 +871,7 @@ export class TerminalProcess {
       shouldPreserveOnExit: (exitCode) => self.shouldPreserveOnExit(exitCode),
       snapshotAndDisposePreserved: () => self.snapshotAndDisposePreserved(),
       disposeHeadless: () => self.disposeHeadless(),
-      onExit: (id, exitCode, signal) =>
-        self.callbacks.onExit(id, exitCode, signal),
+      onExit: (id, exitCode, signal) => self.callbacks.onExit(id, exitCode, signal),
     });
 
     // Replay any output the pooled shell printed before we took ownership
@@ -973,10 +900,10 @@ export class TerminalProcess {
         },
         deps.processTreeCache,
         Boolean(this.terminalInfo.launchAgentId),
-        deps.imagePathProbe ?? null,
+        deps.imagePathProbe ?? null
       );
       this.processDetector.setAgentProcessObserver((observation, cbSpawnedAt) =>
-        this.handleAgentProcessObservation(observation, cbSpawnedAt),
+        this.handleAgentProcessObservation(observation, cbSpawnedAt)
       );
       this.terminalInfo.processDetector = this.processDetector;
       this.processDetector.start();
@@ -1008,7 +935,7 @@ export class TerminalProcess {
       } else {
         console.error(
           "[TerminalProcess] Invalid agent:spawned payload:",
-          z.prettifyError(validatedSpawned.error),
+          z.prettifyError(validatedSpawned.error)
         );
       }
     }
@@ -1021,7 +948,7 @@ export class TerminalProcess {
    */
   private createInThreadAnalysis(
     options: PtySpawnOptions,
-    restore: boolean,
+    restore: boolean
   ): InThreadAnalysisBackend {
     return new InThreadAnalysisBackend({
       terminalId: this.id,
@@ -1034,21 +961,16 @@ export class TerminalProcess {
       isAgentLive: () => this.isAgentLive,
       onActivityState: (spawnedAt, state, metadata) =>
         this.handleAnalysisActivityState(spawnedAt, state, metadata),
-      onWaitingTimeout: (spawnedAt) =>
-        this.handleAnalysisWaitingTimeout(spawnedAt),
+      onWaitingTimeout: (spawnedAt) => this.handleAnalysisWaitingTimeout(spawnedAt),
       onBootComplete: (timestamp) => this.recordBootComplete(timestamp),
       onReplyCandidate: (data, replyTag) => this.answerQuery(data, replyTag),
       onTitleChange: (title) => this.titleObserver.observe(title),
       onViewport: (lines) => this.noteOutputProgress(lines),
       onOutputPromotion: () => {
         this.flushAgentOutput();
-        this.deps.agentStateService.handleActivityState(
-          this.terminalInfo,
-          "busy",
-          {
-            trigger: "output",
-          },
-        );
+        this.deps.agentStateService.handleActivityState(this.terminalInfo, "busy", {
+          trigger: "output",
+        });
       },
     });
   }
@@ -1056,21 +978,17 @@ export class TerminalProcess {
   private handleAnalysisActivityState(
     spawnedAt: number,
     state: "busy" | "idle" | "completed",
-    metadata?: ActivityStateMetadata,
+    metadata?: ActivityStateMetadata
   ): void {
     if (this.terminalInfo.spawnedAt !== spawnedAt) {
       console.warn(
         `[TerminalProcess] Rejected stale activity state from old monitor ${this.id} ` +
-          `(session ${spawnedAt} vs current ${this.terminalInfo.spawnedAt})`,
+          `(session ${spawnedAt} vs current ${this.terminalInfo.spawnedAt})`
       );
       return;
     }
     this.flushAgentOutput();
-    this.deps.agentStateService.handleActivityState(
-      this.terminalInfo,
-      state,
-      metadata,
-    );
+    this.deps.agentStateService.handleActivityState(this.terminalInfo, state, metadata);
     this.noteCodexStopState();
   }
 
@@ -1095,7 +1013,7 @@ export class TerminalProcess {
     if (this.terminalInfo.spawnedAt !== spawnedAt) {
       console.warn(
         `[TerminalProcess] Rejected stale waiting-timeout from old monitor ${this.id} ` +
-          `(session ${spawnedAt} vs current ${this.terminalInfo.spawnedAt})`,
+          `(session ${spawnedAt} vs current ${this.terminalInfo.spawnedAt})`
       );
       return;
     }
@@ -1104,7 +1022,7 @@ export class TerminalProcess {
       this.terminalInfo,
       { type: "watchdog-timeout" },
       "timeout",
-      0.6,
+      0.6
     );
   }
 
@@ -1151,11 +1069,7 @@ export class TerminalProcess {
    * `owner` answers the queries in the granted ranges `confirmed`, except
    * those in `returned`, which the host answers (flat `[start, end, ...]`).
    */
-  settleReplies(
-    owner: number,
-    confirmed: readonly number[],
-    returned?: readonly number[],
-  ): void {
+  settleReplies(owner: number, confirmed: readonly number[], returned?: readonly number[]): void {
     this.writeReplies(this.replyOwnership.settle(owner, confirmed, returned));
   }
 
@@ -1173,15 +1087,14 @@ export class TerminalProcess {
     return {
       onActivityState: (spawnedAt, state, metadata) =>
         this.handleAnalysisActivityState(spawnedAt, state, metadata),
-      onWaitingTimeout: (spawnedAt) =>
-        this.handleAnalysisWaitingTimeout(spawnedAt),
+      onWaitingTimeout: (spawnedAt) => this.handleAnalysisWaitingTimeout(spawnedAt),
       onBootComplete: (timestamp) => this.recordBootComplete(timestamp),
       onReplyCandidate: (data, replyTag) => this.answerQuery(data, replyTag),
       onTitleChange: (title) => this.titleObserver.observe(title),
       getProcessState: () => {
         const validator = createProcessStateValidator(
           this.terminalInfo.ptyProcess.pid,
-          this.deps.processTreeCache,
+          this.deps.processTreeCache
         );
         if (!validator) return null;
         return {
@@ -1218,7 +1131,7 @@ export class TerminalProcess {
   private checkMirrorGeometry(
     mirrorCols: number,
     mirrorRows: number,
-    replayInFlight: boolean,
+    replayInFlight: boolean
   ): void {
     const terminal = this.terminalInfo;
     if (terminal.isExited) return;
@@ -1244,7 +1157,7 @@ export class TerminalProcess {
       console.warn(
         `[TerminalProcess] Mirror grid diverged from the pty for ${this.id}: ` +
           `mirror ${mirrorCols}x${mirrorRows} vs pty ${ptyCols}x${ptyRows} ` +
-          `(divergence #${this.mirrorDivergenceCount}); re-asserting the pty grid`,
+          `(divergence #${this.mirrorDivergenceCount}); re-asserting the pty grid`
       );
       // The repair reflows the mirror, so a snapshot taken against the pre-
       // repair buffer is stale. Bump once per episode, not once per sample:
@@ -1399,9 +1312,7 @@ export class TerminalProcess {
     const state = this.lifecycle.getState();
     const exitedState = state.kind === "exited" || state.kind === "disposed";
     const killReason =
-      (state.kind === "shutting-down" ||
-        state.kind === "exited" ||
-        state.kind === "disposed") &&
+      (state.kind === "shutting-down" || state.kind === "exited" || state.kind === "disposed") &&
       (state.reason === "kill" ||
         state.reason === "graceful-shutdown" ||
         state.reason === "dispose");
@@ -1515,11 +1426,9 @@ export class TerminalProcess {
    */
   noteLiveAgentSessionId(sessionId: string, launchGeneration: number): void {
     const info = this.terminalInfo;
-    if (info.launchGeneration !== launchGeneration || info.agentSessionId)
-      return;
+    if (info.launchGeneration !== launchGeneration || info.agentSessionId) return;
     if (info.agentIncarnation !== 0) return;
-    if ((info.detectedAgentId ?? info.launchAgentId) !== info.launchAgentId)
-      return;
+    if ((info.detectedAgentId ?? info.launchAgentId) !== info.launchAgentId) return;
     info.agentSessionId = sessionId;
   }
 
@@ -1565,10 +1474,7 @@ export class TerminalProcess {
    * through `logWriteError` rather than returning them; broadcast keystrokes
    * are always well under that, so the distinction never bites in practice.
    */
-  tryWrite(
-    data: string,
-    traceId?: string,
-  ): { ok: boolean; error?: NodeJS.ErrnoException } {
+  tryWrite(data: string, traceId?: string): { ok: boolean; error?: NodeJS.ErrnoException } {
     return this.inputController.tryWrite(data, traceId);
   }
 
@@ -1602,17 +1508,11 @@ export class TerminalProcess {
     firstPrompt?: FirstPromptCandidate,
     handbackInstruction?: "run",
     promptOwner?: string,
-    readsPaused?: () => boolean,
+    readsPaused?: () => boolean
   ): void {
     const tracker =
-      handbackCode !== undefined
-        ? this.ensureHandbackTracker()
-        : this.terminalInfo.handbackTracker;
-    const onTrackerWritten = tracker?.noteSubmission(
-      handbackCode,
-      token,
-      handbackInstruction,
-    );
+      handbackCode !== undefined ? this.ensureHandbackTracker() : this.terminalInfo.handbackTracker;
+    const onTrackerWritten = tracker?.noteSubmission(handbackCode, token, handbackInstruction);
     const onPtyWritten = (): void => {
       this.terminalInfo.lastHandback = undefined;
       this.terminalInfo.lastHandbackUnpublished = false;
@@ -1632,23 +1532,14 @@ export class TerminalProcess {
         });
       }
     };
-    this.inputController.submit(
-      text,
-      token,
-      onPtyWritten,
-      guard,
-      imagePaths,
-      readsPaused,
-    );
+    this.inputController.submit(text, token, onPtyWritten, guard, imagePaths, readsPaused);
   }
 
   private startSubmissionCapture(token: string, text: string): void {
     const ledger = this.submissionOutputs;
     const captureId = ledger.begin(token);
-    const started = this.analysis.startSubmissionCapture(
-      captureId,
-      text,
-      (id, output) => ledger.publish(id, output),
+    const started = this.analysis.startSubmissionCapture(captureId, text, (id, output) =>
+      ledger.publish(id, output)
     );
     // No mirror reads this terminal's output, so nothing was observed.
     if (!started) ledger.forget(token);
@@ -1656,7 +1547,7 @@ export class TerminalProcess {
 
   private ensureHandbackTracker(): HandbackTracker {
     this.terminalInfo.handbackTracker ??= new HandbackTracker((rows) =>
-      this.analysis.getViewportLines(rows),
+      this.analysis.getViewportLines(rows)
     );
     return this.terminalInfo.handbackTracker;
   }
@@ -1710,10 +1601,7 @@ export class TerminalProcess {
     this.inputController.stage(text);
   }
 
-  private async performSubmit(
-    text: string,
-    ctx: SubmitExecutionContext,
-  ): Promise<void> {
+  private async performSubmit(text: string, ctx: SubmitExecutionContext): Promise<void> {
     // What this terminal shows from here answers this submission, not the one
     // before it.
     this.analysis.closeSubmissionCapture();
@@ -1742,10 +1630,7 @@ export class TerminalProcess {
    * caller cannot otherwise distinguish "the PTY is at the geometry you asked
    * for" from "the PTY never moved" (#11641).
    */
-  resize(
-    cols: number,
-    rows: number,
-  ): Omit<TerminalResizeResult, "launchGeneration"> {
+  resize(cols: number, rows: number): Omit<TerminalResizeResult, "launchGeneration"> {
     if (
       !Number.isFinite(cols) ||
       !Number.isFinite(rows) ||
@@ -1754,9 +1639,7 @@ export class TerminalProcess {
       cols !== Math.floor(cols) ||
       rows !== Math.floor(rows)
     ) {
-      console.warn(
-        `Invalid terminal dimensions for ${this.id}: ${cols}x${rows}`,
-      );
+      console.warn(`Invalid terminal dimensions for ${this.id}: ${cols}x${rows}`);
       return {
         requestedCols: cols,
         requestedRows: rows,
@@ -1804,10 +1687,7 @@ export class TerminalProcess {
         try {
           this.analysis.resyncGeometry(cols, rows);
         } catch (error) {
-          console.error(
-            `Failed to resync mirror geometry for ${this.id}:`,
-            error,
-          );
+          console.error(`Failed to resync mirror geometry for ${this.id}:`, error);
         }
         return {
           requestedCols: cols,
@@ -1929,11 +1809,10 @@ export class TerminalProcess {
   kill(
     reason?: string,
     escalationDelayMs?: number,
-    options?: { skipFinalSessionPersist?: boolean },
+    options?: { skipFinalSessionPersist?: boolean }
   ): void {
     const terminal = this.terminalInfo;
-    const exitReason: ExitReason =
-      reason === "graceful-shutdown" ? "graceful-shutdown" : "kill";
+    const exitReason: ExitReason = reason === "graceful-shutdown" ? "graceful-shutdown" : "kill";
 
     // Flush session snapshot synchronously BEFORE teardown.
     // Once teardown disposes the writeQueue and processTreeKiller.abort() fires,
@@ -1946,9 +1825,7 @@ export class TerminalProcess {
     // about to delete the session anyway (skipFinalSessionPersist), skip the
     // deferred flush; the in-thread path keeps its sync persist-then-delete
     // ordering unchanged.
-    if (!(
-      options?.skipFinalSessionPersist && this.analysis.kind === "worker"
-    )) {
+    if (!(options?.skipFinalSessionPersist && this.analysis.kind === "worker")) {
       this.sessionSnapshotter.flushSyncOnKill();
     }
 
@@ -1989,26 +1866,16 @@ export class TerminalProcess {
    * only reach this after winning the teardown transition, so each terminal
    * logs its kill once however many paths race to tear it down.
    */
-  private auditKill(
-    reason: string,
-    targets: number[],
-    escalationDelayMs?: number,
-  ): void {
+  private auditKill(reason: string, targets: number[], escalationDelayMs?: number): void {
     const shellPid = this.terminalInfo.ptyProcess.pid;
     const verifiable = this.processTreeKiller.getKillIdentities().size > 0;
-    logTerminalKill(
-      this.id,
-      reason,
-      shellPid > 0 ? shellPid : undefined,
-      targets,
-      verifiable,
-    );
+    logTerminalKill(this.id, reason, shellPid > 0 ? shellPid : undefined, targets, verifiable);
     if (!verifiable) return;
     scheduleSurvivorCheck(
       this.id,
       reason,
       () => this.processTreeKiller.getKillIdentities(),
-      SURVIVOR_CHECK_DELAY_MS + (escalationDelayMs ?? 0),
+      SURVIVOR_CHECK_DELAY_MS + (escalationDelayMs ?? 0)
     );
   }
 
@@ -2092,28 +1959,18 @@ export class TerminalProcess {
       getProcessTreeSample: () => {
         const cache = tp.deps.processTreeCache;
         return cache
-          ? {
-              startedAt: cache.getLastSweepStartedAt(),
-              finishedAt: cache.getLastRefreshTime(),
-            }
+          ? { startedAt: cache.getLastSweepStartedAt(), finishedAt: cache.getLastRefreshTime() }
           : undefined;
       },
-      requestProcessTreeRefresh: () =>
-        tp.deps.processTreeCache?.requestRefresh(),
-      readForegroundProcessGroupSnapshot: () =>
-        tp.readForegroundProcessGroupSnapshot(),
-      handleAgentDetection: (result, cbSpawnedAt) =>
-        tp.handleAgentDetection(result, cbSpawnedAt),
+      requestProcessTreeRefresh: () => tp.deps.processTreeCache?.requestRefresh(),
+      readForegroundProcessGroupSnapshot: () => tp.readForegroundProcessGroupSnapshot(),
+      handleAgentDetection: (result, cbSpawnedAt) => tp.handleAgentDetection(result, cbSpawnedAt),
     };
   }
 
   private getPtyDescendantCount(): number | undefined {
     const ptyPid = this.terminalInfo.ptyProcess.pid;
-    if (
-      !Number.isInteger(ptyPid) ||
-      ptyPid <= 0 ||
-      !this.deps.processTreeCache
-    ) {
+    if (!Number.isInteger(ptyPid) || ptyPid <= 0 || !this.deps.processTreeCache) {
       return undefined;
     }
     return this.deps.processTreeCache.getDescendantPids(ptyPid).length;
@@ -2121,11 +1978,7 @@ export class TerminalProcess {
 
   private hasAgentProcess(agentId: string): boolean | undefined {
     const ptyPid = this.terminalInfo.ptyProcess.pid;
-    if (
-      !Number.isInteger(ptyPid) ||
-      ptyPid <= 0 ||
-      !this.deps.processTreeCache
-    ) {
+    if (!Number.isInteger(ptyPid) || ptyPid <= 0 || !this.deps.processTreeCache) {
       return undefined;
     }
     return hasAgentProcess(this.deps.processTreeCache, ptyPid, agentId);
@@ -2144,7 +1997,7 @@ export class TerminalProcess {
   }
 
   getSerializedStateAsync(
-    options?: SerializeReadOptions,
+    options?: SerializeReadOptions
   ): Promise<SerializedTerminalSnapshot | null> {
     const terminal = this.terminalInfo;
     // History rows are only ever read off a live mirror, never a preserved
@@ -2167,10 +2020,7 @@ export class TerminalProcess {
     const streamOffset = this.emittedBytes;
     return this.analysis.serialize(options).then((snapshot) => {
       if (!snapshot?.continuation) return snapshot;
-      return {
-        ...snapshot,
-        continuation: { ...snapshot.continuation, streamOffset },
-      };
+      return { ...snapshot, continuation: { ...snapshot.continuation, streamOffset } };
     });
   }
 
@@ -2211,8 +2061,7 @@ export class TerminalProcess {
    */
   resetTerminalModes(): boolean {
     const terminal = this.terminalInfo;
-    if (terminal.wasKilled || terminal.isExited || !this.lifecycle.isAlive)
-      return false;
+    if (terminal.wasKilled || terminal.isExited || !this.lifecycle.isAlive) return false;
     if (terminal.preservedSnapshot !== undefined) return false;
     if (!this.analysis.feedModeReset(TERMINAL_MODE_RESET)) return false;
     this.sessionSnapshotter.schedule();
@@ -2236,10 +2085,7 @@ export class TerminalProcess {
     // hint or runtime-promoted). Plain terminals exit-and-trash; terminals
     // that had an agent at some point stay around so the user can inspect
     // the final output before cleaning up.
-    if (
-      !this.terminalInfo.launchAgentId &&
-      !this.terminalInfo.everDetectedAgent
-    ) {
+    if (!this.terminalInfo.launchAgentId && !this.terminalInfo.everDetectedAgent) {
       return false;
     }
     if (this.terminalInfo.wasKilled) {
@@ -2274,10 +2120,10 @@ export class TerminalProcess {
         },
         this.deps.processTreeCache,
         Boolean(this.terminalInfo.launchAgentId),
-        this.deps.imagePathProbe ?? null,
+        this.deps.imagePathProbe ?? null
       );
       this.processDetector.setAgentProcessObserver((observation, cbSpawnedAt) =>
-        this.handleAgentProcessObservation(observation, cbSpawnedAt),
+        this.handleAgentProcessObservation(observation, cbSpawnedAt)
       );
       this.terminalInfo.processDetector = this.processDetector;
       this.processDetector.start();
@@ -2296,8 +2142,7 @@ export class TerminalProcess {
     if (this.analysis.hasMonitor()) return;
     const preserveState = options?.preserveState ?? false;
     const currentAgentState = this.terminalInfo.agentState;
-    const initialState =
-      preserveState && currentAgentState === "working" ? "busy" : "idle";
+    const initialState = preserveState && currentAgentState === "working" ? "busy" : "idle";
     this.analysis.startMonitor({
       agentId: getLiveAgentId(this.terminalInfo),
       initialState,
@@ -2309,10 +2154,7 @@ export class TerminalProcess {
     this.analysis.stopMonitor();
   }
 
-  setActivityMonitorTier(
-    tier: "active" | "background",
-    pollingIntervalMs: number,
-  ): void {
+  setActivityMonitorTier(tier: "active" | "background", pollingIntervalMs: number): void {
     // The tier is authoritative; the polling interval is only a cadence hint
     // (issue #8596 — VISIBLE-unfocused panes are "active" at 200ms). Output is
     // never coalesced anymore (it streams live through PtyDataPipeline), so this
@@ -2381,8 +2223,7 @@ export class TerminalProcess {
     // A prior kill() is the opposite case — the shell is alive and mid-way
     // through its 500ms escalation, which this call must complete synchronously
     // because `process.on("exit")` will not run the timer.
-    const alreadyExitedNaturally =
-      !wonTeardown && this.lifecycle.getExitReason() === "natural";
+    const alreadyExitedNaturally = !wonTeardown && this.lifecycle.getExitReason() === "natural";
     if (alreadyExitedNaturally) {
       this.processTreeKiller.reapAfterRootExit(true);
     } else {
@@ -2428,10 +2269,7 @@ export class TerminalProcess {
 
     const spawnedAt = terminal.spawnedAt;
     const firstByteAt = terminal.firstByteAt;
-    const cwdHash = createHash("md5")
-      .update(terminal.cwd)
-      .digest("hex")
-      .slice(0, 8);
+    const cwdHash = createHash("md5").update(terminal.cwd).digest("hex").slice(0, 8);
 
     const entry: Record<string, unknown> = {
       agentId,
@@ -2522,14 +2360,14 @@ export class TerminalProcess {
       now,
       // An ellipsis in place of the summary is the reply still being written
       // (#18508): reporting it would end a wait on it. A settle still takes it.
-      { skipProvisional: t.agentState === "working" },
+      { skipProvisional: t.agentState === "working" }
     );
     if (hit === undefined) return;
     const changed = tracker.noteReported(
       hit.code,
       hit.handback.message,
       hit.handback.truncated,
-      hit.report,
+      hit.report
     );
     // Retired outside `working` even when the capture repeats one already
     // reported, or the code would stay open until the next submission.
@@ -2548,9 +2386,7 @@ export class TerminalProcess {
       terminalId: this.id,
       handback,
       code: hit.code,
-      ...(t.lastStateChange !== undefined
-        ? { lastStateChange: t.lastStateChange }
-        : {}),
+      ...(t.lastStateChange !== undefined ? { lastStateChange: t.lastStateChange } : {}),
       timestamp: now,
     });
   }
@@ -2614,9 +2450,7 @@ export class TerminalProcess {
     const visible = new Set<ClaudeUsageWindow>();
     // Read off the PTY itself: it keeps its width after exit, where the
     // geometry read answers null, and the final frame is read after exit.
-    const cols =
-      readPtyDimension(() => this.terminalInfo.ptyProcess.cols, null) ??
-      undefined;
+    const cols = readPtyDimension(() => this.terminalInfo.ptyProcess.cols, null) ?? undefined;
     this.noteReplayedUsage(lines, cols, now);
     for (const message of scanClaudeUsageMessages(lines, cols)) {
       visible.add(message.window);
@@ -2625,8 +2459,7 @@ export class TerminalProcess {
       const fresh =
         last === undefined ||
         last.key !== key ||
-        (!last.visible &&
-          now - last.lastSeenAt >= RATE_LIMIT_OBSERVATION_COOLDOWN_MS);
+        (!last.visible && now - last.lastSeenAt >= RATE_LIMIT_OBSERVATION_COOLDOWN_MS);
       seen.set(message.window, {
         key,
         visible: true,
@@ -2658,19 +2491,14 @@ export class TerminalProcess {
    * one hides becomes its limit's reading again when that one clears. Nothing
    * runs once none is held.
    */
-  private noteReplayedUsage(
-    lines: readonly string[],
-    cols: number | undefined,
-    now: number,
-  ): void {
+  private noteReplayedUsage(lines: readonly string[], cols: number | undefined, now: number): void {
     const replayed = this.claudeUsageReplayed;
     const replaying = this.isReplaying();
     if (!replaying && replayed.size === 0) return;
     const shown = new Set(
       locateClaudeUsageMessages(lines, cols).map(
-        (row) =>
-          `${row.window}|${row.statement}|${row.usedPercent}|${row.resetText}`,
-      ),
+        (row) => `${row.window}|${row.statement}|${row.usedPercent}|${row.resetText}`
+      )
     );
     for (const [text, held] of replayed) {
       if (shown.has(text)) {
@@ -2707,17 +2535,10 @@ export class TerminalProcess {
   private observeUpdateFooter(lines: readonly string[], now: number): void {
     const t = this.terminalInfo;
     const cols = readPtyDimension(() => t.ptyProcess.cols, null) ?? undefined;
-    if (
-      t.detectedAgentId !== "claude" ||
-      !this.isAgentLive ||
-      this.samplingFinalFrame
-    ) {
+    if (t.detectedAgentId !== "claude" || !this.isAgentLive || this.samplingFinalFrame) {
       clearUpdateInstalled(t, now);
       // A fenced footer the shell scrolled away no longer belongs to anyone.
-      if (
-        t.updateFooterSighting?.fenced &&
-        scanClaudeUpdateFooter(lines, cols) === null
-      ) {
+      if (t.updateFooterSighting?.fenced && scanClaudeUpdateFooter(lines, cols) === null) {
         t.updateFooterSighting.fenced = false;
       }
       return;
@@ -2734,13 +2555,8 @@ export class TerminalProcess {
   private observeCodexUsageLimit(lines: readonly string[], now: number): void {
     const t = this.terminalInfo;
     const printedAfter = this.codexSettledLookAt ?? t.spawnedAt;
-    const live =
-      getLiveAgentId(t) === "codex" &&
-      this.isAgentLive &&
-      this.lifecycle.isAlive;
-    const cols = live
-      ? (readPtyDimension(() => t.ptyProcess.cols, null) ?? undefined)
-      : undefined;
+    const live = getLiveAgentId(t) === "codex" && this.isAgentLive && this.lifecycle.isAlive;
+    const cols = live ? (readPtyDimension(() => t.ptyProcess.cols, null) ?? undefined) : undefined;
     const located = live ? locateCodexLimitBanner(lines, cols) : null;
     const banner = located?.banner ?? null;
     this.codexLimitLookAt = now;
@@ -2773,13 +2589,12 @@ export class TerminalProcess {
     const promptedAt = Math.max(
       t.lastTypedInputAt ?? 0,
       t.lastOwnedPromptInput?.at ?? 0,
-      t.lastForeignPromptInputAt ?? 0,
+      t.lastForeignPromptInputAt ?? 0
     );
     const repaint =
       held !== null &&
       (held.hiddenSince === null ||
-        (now - held.hiddenSince < CODEX_LIMIT_REPAINT_GRACE_MS &&
-          promptedAt <= held.lastSeenAt));
+        (now - held.hiddenSince < CODEX_LIMIT_REPAINT_GRACE_MS && promptedAt <= held.lastSeenAt));
     if (
       repaint &&
       held.key === key &&
@@ -2804,7 +2619,7 @@ export class TerminalProcess {
       hiddenSince: null,
       guard: this.codexStopGuardFor(
         // Narrowed by the readable-banner branch above.
-        `${key}\u0000${codexStopContext(lines, located!.start)}`,
+        `${key}\u0000${codexStopContext(lines, located!.start)}`
       ),
       observation: {
         banner,
@@ -2828,12 +2643,8 @@ export class TerminalProcess {
    * without a gap (null while it isn't): a banner seen before a gap may have
    * been replaced unseen.
    */
-  answerCodexLimit(
-    query: CodexLimitQuery,
-    observedSince: number | null,
-  ): CodexLimitAnswer {
-    if (query.checkpoint === true)
-      return { checkpoint: this.limitCheckpoint(observedSince) };
+  answerCodexLimit(query: CodexLimitQuery, observedSince: number | null): CodexLimitAnswer {
+    if (query.checkpoint === true) return { checkpoint: this.limitCheckpoint(observedSince) };
     if (getLiveAgentId(this.terminalInfo) === "claude") {
       return this.answerClaudeLimit(query, observedSince);
     }
@@ -2842,12 +2653,8 @@ export class TerminalProcess {
     const unknown = (reason: CodexLimitUnknownReason): CodexLimitAnswer => ({
       reset: { status: "unknown", reason },
     });
-    const live =
-      getLiveAgentId(t) === "codex" &&
-      this.isAgentLive &&
-      this.lifecycle.isAlive;
-    if (live && this.codexLimitLook === "unreadable")
-      return unknown("unreadable-banner");
+    const live = getLiveAgentId(t) === "codex" && this.isAgentLive && this.lifecycle.isAlive;
+    if (live && this.codexLimitLook === "unreadable") return unknown("unreadable-banner");
     if (
       !live ||
       this.codexLimitLook !== "banner" ||
@@ -2870,10 +2677,7 @@ export class TerminalProcess {
     // The saved stop's redraw: its reset is the one saved, so nothing read now
     // is asked for, and what the banner reads as now is no substitute.
     if (this.isRestoredStop(held)) {
-      if (
-        query.seq !== undefined &&
-        (query.seq !== held.seq || query.run !== this.codexLimitRun)
-      ) {
+      if (query.seq !== undefined && (query.seq !== held.seq || query.run !== this.codexLimitRun)) {
         return unknown("banner-changed");
       }
       return {
@@ -2901,21 +2705,14 @@ export class TerminalProcess {
       return unknown("banner-changed");
     }
     const evidence = readCodexLimitEvidence(query.evidence);
-    return {
-      reset: resolveCodexLimitReset(observation, evidence, Date.now()),
-      stamp,
-    };
+    return { reset: resolveCodexLimitReset(observation, evidence, Date.now()), stamp };
   }
 
   /** The guard for a new sighting of `key`: the last stop's when it is the same banner again. */
   private codexStopGuardFor(key: string): CodexStopGuard {
     const kept = this.codexStopGuard;
     if (kept && kept.key === key) return kept;
-    const guard = {
-      key,
-      inputSeq: this.inputController.inputSequence,
-      dialogSeen: false,
-    };
+    const guard = { key, inputSeq: this.inputController.inputSequence, dialogSeen: false };
     this.codexStopGuard = guard;
     return guard;
   }
@@ -2925,15 +2722,11 @@ export class TerminalProcess {
    * after the stop, the stop already on screen is reported as first seen once
    * it has settled; disarmed, nothing more is reported.
    */
-  setCodexLimitContinueArmed(
-    armed: boolean,
-    restoreIdentity?: string | null,
-  ): void {
+  setCodexLimitContinueArmed(armed: boolean, restoreIdentity?: string | null): void {
     // A restored process may redraw the stop saved before a cold restart
     // (#18193); only that redraw stands in for it.
     if (!armed || restoreIdentity === null) this.restoreCandidate = null;
-    else if (restoreIdentity !== undefined)
-      this.restoreCandidate = restoreIdentity;
+    else if (restoreIdentity !== undefined) this.restoreCandidate = restoreIdentity;
     if (armed === this.codexContinueArmed) {
       if (restoreIdentity !== undefined) this.trackCodexStop();
       return;
@@ -2949,13 +2742,8 @@ export class TerminalProcess {
       const tick = performance.now();
       this.claudeLimitStop.arm(tick);
       if (getLiveAgentId(this.terminalInfo) === "claude") {
-        const rows =
-          readPtyDimension(() => this.terminalInfo.ptyProcess.rows, null) ?? 24;
-        this.observeClaudeLimitStop(
-          this.analysis.getViewportLines(rows),
-          Date.now(),
-          tick,
-        );
+        const rows = readPtyDimension(() => this.terminalInfo.ptyProcess.rows, null) ?? 24;
+        this.observeClaudeLimitStop(this.analysis.getViewportLines(rows), Date.now(), tick);
       }
     }
     this.trackCodexStop();
@@ -2976,16 +2764,10 @@ export class TerminalProcess {
   }
 
   /** Whether `held` is the restored process's redraw of the stop saved before the restart. */
-  private isRestoredStop(held: {
-    seq: number;
-    identity: string;
-    replay: boolean;
-  }): boolean {
+  private isRestoredStop(held: { seq: number; identity: string; replay: boolean }): boolean {
     return (
       held.seq === this.restoredSeq ||
-      (held.replay &&
-        this.restoredIdentity !== null &&
-        held.identity === this.restoredIdentity)
+      (held.replay && this.restoredIdentity !== null && held.identity === this.restoredIdentity)
     );
   }
 
@@ -2999,9 +2781,7 @@ export class TerminalProcess {
    * unless it is the redraw of the stop saved before the restart.
    */
   private reportsStop(held: HeldLimitStop): boolean {
-    return (
-      !held.replay || held.restored || held.identity === this.restoreCandidate
-    );
+    return !held.replay || held.restored || held.identity === this.restoreCandidate;
   }
 
   /**
@@ -3009,16 +2789,9 @@ export class TerminalProcess {
    * the stop it is still at with nothing written or shown since, or Claude
    * Code's own wait, which ends with its process.
    */
-  private limitCheckpoint(
-    observedSince: number | null,
-  ): CodexLimitCheckpoint | null {
+  private limitCheckpoint(observedSince: number | null): CodexLimitCheckpoint | null {
     const t = this.terminalInfo;
-    if (
-      !this.codexContinueArmed ||
-      !this.isAgentLive ||
-      !this.lifecycle.isAlive ||
-      t.isExited
-    ) {
+    if (!this.codexContinueArmed || !this.isAgentLive || !this.lifecycle.isAlive || t.isExited) {
       return null;
     }
     const agentId = getLiveAgentId(t);
@@ -3042,12 +2815,7 @@ export class TerminalProcess {
       inputSeq === this.guardInputSeq(held) &&
       observedSince === held.observedSince
     ) {
-      return {
-        kind: "stop",
-        seq: held.seq,
-        run: this.codexLimitRun,
-        identity: held.identity,
-      };
+      return { kind: "stop", seq: held.seq, run: this.codexLimitRun, identity: held.identity };
     }
     const own = agentId === "claude" ? this.claudeLimitStop.ownWait() : null;
     if (
@@ -3057,11 +2825,7 @@ export class TerminalProcess {
       own.inputSeq === inputSeq &&
       "resetsAt" in own.reset
     ) {
-      return {
-        kind: "own-wait",
-        identity: own.identity,
-        resetsAt: own.reset.resetsAt,
-      };
+      return { kind: "own-wait", identity: own.identity, resetsAt: own.reset.resetsAt };
     }
     return null;
   }
@@ -3070,19 +2834,11 @@ export class TerminalProcess {
   private noteLimitStopInput(data: string, owner: string | undefined): void {
     // A prompt sent to a restored process ends its replay; the saved stop's
     // redraw can no longer be told from a limit the prompt hit.
-    const armedClaude =
-      this.codexContinueArmed && getLiveAgentId(this.terminalInfo) === "claude";
-    const followsSends =
-      (this.restoredLaunch && this.launchInputDone) || armedClaude;
+    const armedClaude = this.codexContinueArmed && getLiveAgentId(this.terminalInfo) === "claude";
+    const followsSends = (this.restoredLaunch && this.launchInputDone) || armedClaude;
     const sends =
-      followsSends &&
-      this.promptSends.sends(data, this.terminalInfo.agentIncarnation ?? 0);
-    if (
-      this.restoredLaunch &&
-      this.launchInputDone &&
-      !this.submittedSinceRestore &&
-      sends
-    ) {
+      followsSends && this.promptSends.sends(data, this.terminalInfo.agentIncarnation ?? 0);
+    if (this.restoredLaunch && this.launchInputDone && !this.submittedSinceRestore && sends) {
       this.submittedSinceRestore = true;
       this.restoreCandidate = null;
       // A Codex banner held from the resumed history, other than the saved
@@ -3092,10 +2848,7 @@ export class TerminalProcess {
         this.codexLimit = null;
       }
     }
-    if (
-      this.codexContinueArmed &&
-      getLiveAgentId(this.terminalInfo) === "claude"
-    ) {
+    if (this.codexContinueArmed && getLiveAgentId(this.terminalInfo) === "claude") {
       this.claudeLimitStop.noteInput(data, owner, performance.now(), sends);
     }
   }
@@ -3107,7 +2860,7 @@ export class TerminalProcess {
   private observeClaudeLimitStop(
     lines: readonly string[],
     now: number,
-    tick = performance.now(),
+    tick = performance.now()
   ): void {
     const t = this.terminalInfo;
     const held = this.claudeLimitStop.held();
@@ -3136,9 +2889,7 @@ export class TerminalProcess {
       replay: this.isReplaying(),
       shownAt: (window, resetText) => {
         const last = seen.get(window);
-        return last?.key === `reached|null|${resetText}`
-          ? last.observedAt
-          : null;
+        return last?.key === `reached|null|${resetText}` ? last.observedAt : null;
       },
     });
     // A dialog on screen as the stop first shows marks it at once.
@@ -3149,7 +2900,7 @@ export class TerminalProcess {
   /** {@link answerCodexLimit} for a Claude Code pane's stop, read off its banner alone (#18192). */
   private answerClaudeLimit(
     query: CodexLimitQuery,
-    observedSince: number | null,
+    observedSince: number | null
   ): CodexLimitAnswer {
     const t = this.terminalInfo;
     const held = this.claudeLimitStop.held();
@@ -3169,10 +2920,7 @@ export class TerminalProcess {
     if (observedSince === null || observedSince !== held.observedSince) {
       return unknown("not-observed");
     }
-    if (
-      query.seq !== undefined &&
-      (query.seq !== held.seq || query.run !== this.codexLimitRun)
-    ) {
+    if (query.seq !== undefined && (query.seq !== held.seq || query.run !== this.codexLimitRun)) {
       return unknown("banner-changed");
     }
     const stamp = {
@@ -3190,11 +2938,7 @@ export class TerminalProcess {
             source: "banner",
             observedAt: held.observedAt,
           }
-        : {
-            status: "unknown",
-            reason: held.reset.reason,
-            observedAt: held.observedAt,
-          };
+        : { status: "unknown", reason: held.reset.reason, observedAt: held.observedAt };
     // The saved stop's redraw: the reset is the one saved, and a cancel notice
     // redrawn with it was judged before the restart (#18193).
     if (this.isRestoredStop(held)) return { reset, stamp, restored: true };
@@ -3218,8 +2962,7 @@ export class TerminalProcess {
         shown: held.shown,
         goneReason: held.ownWait ? "own-wait" : "banner-gone",
         guard: held.guard,
-        judge: (serialized, cols) =>
-          judgeClaudeLimitScreen(serialized, cols, held.bannerKey),
+        judge: (serialized, cols) => judgeClaudeLimitScreen(serialized, cols, held.bannerKey),
         // Claude can draw its own wait again between the line and its Enter.
         holdsAtEnter: (screenAtEnter) =>
           this.claudeLimitStop.held() === held &&
@@ -3227,9 +2970,8 @@ export class TerminalProcess {
           (screenAtEnter === undefined ||
             showsClaudeStop(
               screenAtEnter,
-              readPtyDimension(() => this.terminalInfo.ptyProcess.cols, null) ??
-                undefined,
-              held.bannerKey,
+              readPtyDimension(() => this.terminalInfo.ptyProcess.cols, null) ?? undefined,
+              held.bannerKey
             )),
         ...(held.skipAtStop !== null && { refusal: held.skipAtStop }),
       };
@@ -3246,8 +2988,7 @@ export class TerminalProcess {
       shown: this.codexLimitLook === "banner" && held.hiddenSince === null,
       goneReason: "banner-gone",
       guard: held.guard,
-      judge: (serialized, cols) =>
-        judgeCodexLimitScreen(serialized, cols, held.key),
+      judge: (serialized, cols) => judgeCodexLimitScreen(serialized, cols, held.key),
     };
   }
 
@@ -3270,8 +3011,7 @@ export class TerminalProcess {
       this.cancelCodexStopSettle();
       return;
     }
-    if (this.codexStopSettleTimer === null)
-      this.armCodexStopSettle(RATE_LIMIT_SETTLE_MS);
+    if (this.codexStopSettleTimer === null) this.armCodexStopSettle(RATE_LIMIT_SETTLE_MS);
   }
 
   private armCodexStopSettle(delayMs: number): void {
@@ -3312,21 +3052,14 @@ export class TerminalProcess {
       return;
     }
     // A byte the last look hasn't caught up with, or a turn still running.
-    if (
-      t.lastOutputTime > this.codexLimitLookAt ||
-      t.agentState === "working"
-    ) {
+    if (t.lastOutputTime > this.codexLimitLookAt || t.agentState === "working") {
       this.armCodexStopSettle(RATE_LIMIT_SETTLE_MS);
       return;
     }
     this.codexStopReportedSeq = held.seq;
     // The redraw of the stop saved before the restart is reported as that
     // stop, once: a later sighting with the same words is a limit of its own.
-    if (
-      !held.restored &&
-      held.replay &&
-      held.identity === this.restoreCandidate
-    ) {
+    if (!held.restored && held.replay && held.identity === this.restoreCandidate) {
       this.restoredSeq = held.seq;
       this.restoredIdentity = held.identity;
       this.restoreCandidate = null;
@@ -3354,39 +3087,28 @@ export class TerminalProcess {
   private codexContinueBlocker(
     stop: CodexLimitStopRef,
     inLane: boolean,
-    hostBlocker: () => CodexLimitContinueSkipReason | null,
+    hostBlocker: () => CodexLimitContinueSkipReason | null
   ): CodexLimitContinueSkipReason | null {
     const t = this.terminalInfo;
     if (stop.run !== this.codexLimitRun) return "process-changed";
     // Disarmed since main asked: the disarm reaches the host ahead of the write.
     if (!this.codexContinueArmed) return "disarmed";
-    if (!this.lifecycle.isAlive || t.isExited || !this.isAgentLive)
-      return "agent-gone";
+    if (!this.lifecycle.isAlive || t.isExited || !this.isAgentLive) return "agent-gone";
     if (!canContinueAtLimitReset(getLiveAgentId(t))) return "agent-gone";
     const held = this.heldLimitStop();
-    if (
-      held === null ||
-      held.seq !== stop.seq ||
-      held.incarnation !== (t.agentIncarnation ?? 0)
-    ) {
+    if (held === null || held.seq !== stop.seq || held.incarnation !== (t.agentIncarnation ?? 0)) {
       return "banner-changed";
     }
     if (!held.shown) return held.goneReason;
     if (!held.restored && held.refusal !== undefined) return held.refusal;
     // A banner seen before a gap in the read may have been replaced unseen.
-    if (this.analysis.observedSince() !== held.observedSince)
-      return "not-observed";
-    if (this.inputController.inputSequence !== this.guardInputSeq(held))
-      return "input-since";
-    if (
-      held.guard.dialogSeen ||
-      (t.agentState === "waiting" && t.waitingReason === "approval")
-    ) {
+    if (this.analysis.observedSince() !== held.observedSince) return "not-observed";
+    if (this.inputController.inputSequence !== this.guardInputSeq(held)) return "input-since";
+    if (held.guard.dialogSeen || (t.agentState === "waiting" && t.waitingReason === "approval")) {
       return "dialog-since";
     }
     if (this.inputController.isInputLocked) return "input-locked";
-    if (!inLane && this.writeQueue.hasPendingSubmission())
-      return "input-pending";
+    if (!inLane && this.writeQueue.hasPendingSubmission()) return "input-pending";
     if (t.agentState === "working") return "agent-working";
     return hostBlocker();
   }
@@ -3402,20 +3124,16 @@ export class TerminalProcess {
    */
   async continueAtCodexLimit(
     stop: CodexLimitStopRef,
-    outerBlocker: () => CodexLimitContinueSkipReason | null = () => null,
+    outerBlocker: () => CodexLimitContinueSkipReason | null = () => null
   ): Promise<CodexLimitContinueResult> {
-    const skipped = (
-      reason: CodexLimitContinueSkipReason,
-    ): CodexLimitContinueResult => ({
+    const skipped = (reason: CodexLimitContinueSkipReason): CodexLimitContinueResult => ({
       status: "skipped",
       reason,
     });
     // Disarmed and armed again meanwhile is another arming, not this one.
     const generation = this.codexContinueArmGeneration;
     const hostBlocker = () =>
-      this.codexContinueArmGeneration === generation
-        ? outerBlocker()
-        : "disarmed";
+      this.codexContinueArmGeneration === generation ? outerBlocker() : "disarmed";
     const before = this.codexContinueBlocker(stop, false, hostBlocker);
     if (before !== null) return skipped(before);
     const streamOffset = this.emittedBytes;
@@ -3425,11 +3143,8 @@ export class TerminalProcess {
     const after = this.codexContinueBlocker(stop, false, hostBlocker);
     if (after !== null) return skipped(after);
     if (this.emittedBytes !== streamOffset) return skipped("output-since");
-    if (snapshot?.continuation?.streamOffset !== streamOffset)
-      return skipped("unreadable-screen");
-    const cols =
-      readPtyDimension(() => this.terminalInfo.ptyProcess.cols, null) ??
-      undefined;
+    if (snapshot?.continuation?.streamOffset !== streamOffset) return skipped("unreadable-screen");
+    const cols = readPtyDimension(() => this.terminalInfo.ptyProcess.cols, null) ?? undefined;
     const held = this.heldLimitStop();
     if (held === null) return skipped("banner-changed");
     const verdict = held.judge(snapshot.data, cols);
@@ -3447,7 +3162,7 @@ export class TerminalProcess {
       };
       const timer = setTimeout(
         () => settle(skipped("not-delivered")),
-        CODEX_CONTINUE_LANE_TIMEOUT_MS,
+        CODEX_CONTINUE_LANE_TIMEOUT_MS
       );
       timer.unref?.();
       const admit = () => {
@@ -3468,7 +3183,7 @@ export class TerminalProcess {
         admit,
         undefined,
         undefined,
-        held.holdsAtEnter,
+        held.holdsAtEnter
       );
       // Runs once the lane is past the line, however it ended: refused,
       // abandoned before its Enter, or written (already settled).
@@ -3482,18 +3197,10 @@ export class TerminalProcess {
    * repaint restarts the settle without waiting a minute for a new observation.
    * Whether to act is the renderer's call, since only it reads the preset.
    */
-  private trackRateLimitSettle(
-    visible: boolean,
-    lines: readonly string[],
-  ): void {
+  private trackRateLimitSettle(visible: boolean, lines: readonly string[]): void {
     const t = this.terminalInfo;
     // The exit path's last frame belongs to the exit classifier, not to this.
-    if (
-      !visible ||
-      this.samplingFinalFrame ||
-      !t.launchAgentId ||
-      !t.agentPresetId
-    ) {
+    if (!visible || this.samplingFinalFrame || !t.launchAgentId || !t.agentPresetId) {
       this.cancelRateLimitSettle();
       if (!visible) {
         this.rateLimitFallbackDecided = false;
@@ -3506,11 +3213,7 @@ export class TerminalProcess {
     this.rateLimitLastSampleAt = now;
     if (this.rateLimitFallbackDecided) return;
     const fingerprint = lines.join("\n");
-    if (
-      fingerprint === this.rateLimitSettleFingerprint &&
-      this.rateLimitSettleTimer
-    )
-      return;
+    if (fingerprint === this.rateLimitSettleFingerprint && this.rateLimitSettleTimer) return;
     this.rateLimitSettleFingerprint = fingerprint;
     this.armRateLimitSettle(RATE_LIMIT_SETTLE_MS);
   }
@@ -3541,10 +3244,7 @@ export class TerminalProcess {
     // shell afterwards is not that conversation.
     if (!agentId || !presetId || getLiveAgentId(t) !== agentId) return;
     const now = Date.now();
-    if (
-      now - (this.rateLimitBannerSince ?? now) >=
-      RATE_LIMIT_SETTLE_DEADLINE_MS
-    ) {
+    if (now - (this.rateLimitBannerSince ?? now) >= RATE_LIMIT_SETTLE_DEADLINE_MS) {
       this.rateLimitFallbackDecided = true;
       this.rateLimitSettleFingerprint = null;
       return;
@@ -3557,10 +3257,7 @@ export class TerminalProcess {
       this.armRateLimitSettle(RATE_LIMIT_SETTLE_MS - quietFor);
       return;
     }
-    if (
-      t.lastOutputTime > this.rateLimitLastSampleAt ||
-      t.agentState === "working"
-    ) {
+    if (t.lastOutputTime > this.rateLimitLastSampleAt || t.agentState === "working") {
       this.armRateLimitSettle(RATE_LIMIT_SETTLE_MS);
       return;
     }
@@ -3589,14 +3286,9 @@ export class TerminalProcess {
     this.agentOutputForwarder.flush();
   }
 
-  private setupPtyHandlers(
-    ptyProcess: pty.IPty,
-    dataHandoff?: PooledPtyDataHandoff,
-  ): void {
+  private setupPtyHandlers(ptyProcess: pty.IPty, dataHandoff?: PooledPtyDataHandoff): void {
     const onData = (data: string) => this.handlePtyData(ptyProcess, data);
-    this.ptyDataDisposable = dataHandoff
-      ? dataHandoff.takeOver(onData)
-      : ptyProcess.onData(onData);
+    this.ptyDataDisposable = dataHandoff ? dataHandoff.takeOver(onData) : ptyProcess.onData(onData);
 
     ptyProcess.onExit(({ exitCode, signal }) => {
       // Ahead of the exit's final snapshot, which the worker answers after
@@ -3609,8 +3301,7 @@ export class TerminalProcess {
 
   /** Returns the stream offset just past `data`, the chunk's reply tag. */
   private emitData(data: string | Uint8Array): number {
-    const text =
-      typeof data === "string" ? data : this.textDecoder.decode(data);
+    const text = typeof data === "string" ? data : this.textDecoder.decode(data);
     return this.emitDataDirect(text);
   }
 
@@ -3631,10 +3322,7 @@ export class TerminalProcess {
    * when a typed command promotes the next run at once; that row belongs to
    * the run it was first seen in, and must not spend this run's one read.
    */
-  handleAgentProcessObservation(
-    observation: AgentProcessObservation,
-    spawnedAt: number,
-  ): void {
+  handleAgentProcessObservation(observation: AgentProcessObservation, spawnedAt: number): void {
     const info = this.terminalInfo;
     if (info.spawnedAt !== spawnedAt || info.wasKilled || info.isExited) return;
     if (info.detectedAgentId !== observation.agentType) return;
@@ -3649,12 +3337,7 @@ export class TerminalProcess {
     }
     if (this.argvReadRun === run) return;
     this.argvReadRun = run;
-    offerAgentRunArgvSession(
-      this.id,
-      info,
-      observation,
-      this.identityWatcher.submittedCommandText,
-    );
+    offerAgentRunArgvSession(this.id, info, observation, this.identityWatcher.submittedCommandText);
   }
 
   handleAgentDetection(result: DetectionResult, spawnedAt: number): void {
@@ -3667,8 +3350,7 @@ export class TerminalProcess {
     // not even that the footer is gone: it may still be what the shell left
     // before Claude's first frame reached the mirror.
     if (before !== "claude" && this.terminalInfo.detectedAgentId === "claude") {
-      const rows =
-        readPtyDimension(() => this.terminalInfo.ptyProcess.rows, null) ?? 24;
+      const rows = readPtyDimension(() => this.terminalInfo.ptyProcess.rows, null) ?? 24;
       const lines = this.analysis.getViewportLines(rows);
       if (hasClaudeComposer(lines)) this.observeUpdateFooter(lines, Date.now());
     }
@@ -3687,9 +3369,7 @@ export class TerminalProcess {
     // into this shell has to earn it again. Only when the committed agent was
     // the one revoked — a built-in that still owns the pane keeps its anchor.
     if (committed !== null && !isDetectableAgentId(committed)) {
-      this.processDetector?.setLaunchAnchored(
-        Boolean(this.terminalInfo.launchAgentId),
-      );
+      this.processDetector?.setLaunchAnchored(Boolean(this.terminalInfo.launchAgentId));
     }
     const detected = this.terminalInfo.detectedAgentId;
     if (detected === undefined || isDetectableAgentId(detected)) return;
