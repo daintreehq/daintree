@@ -121,13 +121,15 @@ async function openPalette(props: HarnessProps = {}) {
   return { ...utils, dialog, input, trigger, returnTarget };
 }
 
-/** The whole press: Radix holds a primary-button outside press until its click. */
-function pressOutside(target: Element) {
-  fireEvent.pointerDown(target, { button: 0, pointerType: "mouse" });
-  fireEvent.mouseDown(target, { button: 0 });
-  fireEvent.pointerUp(target, { button: 0, pointerType: "mouse" });
-  fireEvent.mouseUp(target, { button: 0 });
-  fireEvent.click(target, { button: 0, detail: 1 });
+// Radix dismisses the modal a microtask after a synthetic outside click.
+async function pressOutside(target: Element) {
+  await act(async () => {
+    fireEvent.pointerDown(target, { button: 0, pointerType: "mouse" });
+    fireEvent.mouseDown(target, { button: 0 });
+    fireEvent.pointerUp(target, { button: 0, pointerType: "mouse" });
+    fireEvent.mouseUp(target, { button: 0 });
+    fireEvent.click(target, { button: 0, detail: 1 });
+  });
 }
 
 /**
@@ -165,7 +167,7 @@ describe("modal palette dismissed by an outside press", () => {
     const { dialog, trigger } = await openPalette();
     const focusTrigger = vi.spyOn(trigger!, "focus");
 
-    pressOutside(document.body);
+    await pressOutside(document.body);
     expect(dialog.isConnected).toBe(false);
     await waitFor(() => expect(document.activeElement).toBe(trigger));
 
@@ -181,7 +183,7 @@ describe("modal palette dismissed by an outside press", () => {
     });
     const focusTarget = vi.spyOn(returnTarget!, "focus");
 
-    pressOutside(document.body);
+    await pressOutside(document.body);
     expect(dialog.isConnected).toBe(false);
     await waitFor(() => expect(document.activeElement).toBe(returnTarget));
 
@@ -193,7 +195,7 @@ describe("modal palette dismissed by an outside press", () => {
     const { dialog, trigger, returnTarget } = await openPalette({ withReturnTarget: true });
     const focusTrigger = vi.spyOn(trigger!, "focus");
 
-    pressOutside(document.body);
+    await pressOutside(document.body);
     expect(dialog.isConnected).toBe(false);
     await waitFor(() => expect(document.activeElement).toBe(returnTarget));
 
@@ -206,7 +208,7 @@ describe("modal palette dismissed by an outside press", () => {
     document.body.appendChild(outside);
     const focusTrigger = vi.spyOn(trigger!, "focus");
 
-    pressOutside(outside);
+    await pressOutside(outside);
     expect(dialog.isConnected).toBe(false);
     outside.focus();
     await settle();
@@ -220,7 +222,7 @@ describe("modal palette dismissed by an outside press", () => {
     const { dialog, trigger } = await openPalette({ restoreFocusOnPointerDismiss: true });
     const focusTrigger = vi.spyOn(trigger!, "focus");
 
-    pressOutside(document.body);
+    await pressOutside(document.body);
     expect(dialog.isConnected).toBe(false);
     await settle();
 
