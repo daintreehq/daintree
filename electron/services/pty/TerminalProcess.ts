@@ -156,6 +156,11 @@ interface HeldLimitStop {
   observedSince: number | null;
   /** The latest look showed it. */
   shown: boolean;
+  /**
+   * Off screen for good, not a repaint: a Codex banner hidden past the time
+   * the same sighting can come back, or a Claude one a turn was printed after.
+   */
+  gone: boolean;
   /** Why it can't be continued while it isn't shown. */
   goneReason: CodexLimitContinueSkipReason;
   guard: LimitStopGuard;
@@ -2957,6 +2962,7 @@ export class TerminalProcess {
         incarnation: held.incarnation,
         observedSince: held.observedSince,
         shown: held.shown,
+        gone: held.ended,
         goneReason: held.ownWait ? "own-wait" : "banner-gone",
         guard: held.guard,
         judge: (serialized, cols) => judgeClaudeLimitScreen(serialized, cols, held.bannerKey),
@@ -2983,6 +2989,8 @@ export class TerminalProcess {
       incarnation: held.incarnation,
       observedSince: held.observedSince,
       shown: this.codexLimitLook === "banner" && held.hiddenSince === null,
+      gone:
+        held.hiddenSince !== null && Date.now() - held.hiddenSince >= CODEX_LIMIT_REPAINT_GRACE_MS,
       goneReason: "banner-gone",
       guard: held.guard,
       judge: (serialized, cols) => judgeCodexLimitScreen(serialized, cols, held.key),
@@ -3116,8 +3124,9 @@ export class TerminalProcess {
    * the last thing above its composer. The report's locator can find an older
    * banner above a newer error; this is the check continuing makes before it
    * types. A draft or an unfamiliar footer still shows the stop. Null when the
-   * screen couldn't be read as it stands: output since, or no composer to see.
-   * Types nothing.
+   * screen can't tell yet: a banner hidden only as long as a repaint takes, a
+   * frame read before the pane's own look caught up with it, output since, or
+   * no composer to see. Types nothing.
    */
   async limitStopShown(stop: CodexLimitStopRef): Promise<boolean | null> {
     const held = () => {
@@ -3133,13 +3142,13 @@ export class TerminalProcess {
         : null;
     };
     const first = held();
-    if (first === null) return false;
+    if (first === null || first.gone) return false;
     // A banner a repaint hides for a moment keeps its sighting: unread, not gone.
     if (!first.shown) return null;
     const streamOffset = this.emittedBytes;
     const snapshot = await this.getSerializedStateAsync().catch(() => null);
     const after = held();
-    if (after === null) return false;
+    if (after === null || after.gone) return false;
     if (!after.shown) return null;
     if (snapshot?.continuation?.streamOffset !== streamOffset) return null;
     if (this.emittedBytes !== streamOffset) return null;
@@ -3147,7 +3156,10 @@ export class TerminalProcess {
     const verdict = after.judge(snapshot.data, cols);
     if (!("skip" in verdict)) return true;
     if (verdict.skip === "draft" || verdict.skip === "unrecognized-footer") return true;
-    return verdict.skip === "no-composer" ? null : false;
+    // No banner, where the pane's last look saw one, is a frame the look
+    // hasn't caught up with: the look settles it within a repaint's time.
+    if (verdict.skip === "banner-gone" || verdict.skip === "no-composer") return null;
+    return false;
   }
 
   /**

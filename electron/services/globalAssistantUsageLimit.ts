@@ -102,6 +102,11 @@ export interface GlobalAssistantUsageLimitWatch {
   isLimited(terminalId: string): boolean;
   /** Whether the terminal's session could take the work now. */
   mayTakeOver(terminalId: string): boolean;
+  /**
+   * Read the terminal's screen now: whether it still shows the stop recorded
+   * for it. A no forgets the stop; an unread screen answers false.
+   */
+  stillLimited(terminalId: string): Promise<boolean>;
 }
 
 /**
@@ -132,6 +137,8 @@ export function watchGlobalAssistantUsageLimits(
   const handedFrom = new Set<string>();
   /** The offer last made, so the same one is never made twice. */
   let offered: string | null = null;
+  /** Offers made, so each is a row of its own, never one archived before. */
+  let offers = 0;
   let disposed = false;
 
   const runFor = (terminalId: string) =>
@@ -259,6 +266,7 @@ export function watchGlobalAssistantUsageLimits(
     const offerKey = `${key}>${toRun.sessionId}`;
     if (offered === offerKey) return;
     offered = offerKey;
+    offers++;
     const offer: HandCoordinationOffer = {
       from: slot,
       to,
@@ -272,7 +280,7 @@ export function watchGlobalAssistantUsageLimits(
       coordinatorHandover: offer,
       replaceKey,
       // One row per offer, so a newer one retires the older one's button.
-      historyId: `global-assistant-usage-limit:${offerKey}`,
+      historyId: `global-assistant-usage-limit:${offerKey}#${offers}`,
     });
   };
 
@@ -354,5 +362,24 @@ export function watchGlobalAssistantUsageLimits(
       return stop != null && watched.get(terminalId)?.shown === stopKey(stop);
     },
     mayTakeOver: (terminalId) => usable({ terminalId }),
+    stillLimited: async (terminalId) => {
+      const stop = watched.get(terminalId)?.stopped;
+      if (!stop) return false;
+      let shown: boolean | null;
+      try {
+        shown = await deps.stopShown(stop);
+      } catch {
+        shown = null;
+      }
+      const seen = watched.get(terminalId);
+      if (seen?.stopped !== stop) return false;
+      if (shown === false) {
+        seen.stopped = null;
+        seen.shown = null;
+      }
+      if (shown !== true) return false;
+      seen.shown = stopKey(stop);
+      return true;
+    },
   };
 }

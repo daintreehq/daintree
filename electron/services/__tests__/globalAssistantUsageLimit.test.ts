@@ -123,6 +123,7 @@ function harness(
     stop: () => watch.dispose(),
     isLimited: (terminalId: string) => watch.isLimited(terminalId),
     mayTakeOver: (terminalId: string) => watch.mayTakeOver(terminalId),
+    stillLimited: (terminalId: string) => watch.stillLimited(terminalId),
     limitStop: (terminalId: string, seq = 1, run = "r1") =>
       listeners.stopped?.({ terminalId, run, seq }),
     agent: (terminalId: string, agentState: AgentState, waitingReason?: WaitingReason) =>
@@ -551,6 +552,38 @@ describe("watchGlobalAssistantUsageLimits (#18510)", () => {
     expect(h.toasts).toHaveLength(2);
     expect(h.toasts[1]!.historyId).not.toBe(h.toasts[0]!.historyId);
     expect(h.toasts[1]!.replaceKey).toBe(h.toasts[0]!.replaceKey);
+  });
+
+  it("files an offer made again as a new row, never the one archived before", async () => {
+    const h = harness("ask");
+    h.limitStop("t-0");
+    await h.settle();
+    h.limitStop("t-1");
+    await h.settle();
+    h.agent("t-1", "working");
+    await h.settle();
+    expect(h.toasts.map(offerOf)).toEqual([
+      { from: 0, to: 1 },
+      { from: 0, to: 2 },
+      { from: 0, to: 1 },
+    ]);
+    expect(new Set(h.toasts.map((toast) => toast.historyId)).size).toBe(3);
+  });
+
+  it("reads the screen again when asked whether a session is still limited", async () => {
+    const h = harness("ask");
+    h.limitStop("t-0");
+    await h.settle();
+    expect(await h.stillLimited("t-0")).toBe(true);
+    // Unread now: no, but the stop stays for the next look.
+    h.state.unreadable.add("t-0");
+    expect(await h.stillLimited("t-0")).toBe(false);
+    expect(h.isLimited("t-0")).toBe(true);
+    h.state.unreadable.clear();
+    h.state.hidden.add("t-0");
+    expect(await h.stillLimited("t-0")).toBe(false);
+    expect(h.isLimited("t-0")).toBe(false);
+    expect(await h.stillLimited("t-1")).toBe(false);
   });
 
   it("moves nothing once the person chose to be asked while the hand-over waited, and offers instead", async () => {

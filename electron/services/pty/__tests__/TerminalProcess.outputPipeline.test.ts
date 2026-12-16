@@ -2120,6 +2120,23 @@ describe("TerminalProcess continuing at a Codex limit's reset (#17909)", () => {
     terminal.dispose();
   });
 
+  it("says a frame the pane's look hasn't caught up with is unread (#18510)", async () => {
+    const { terminal, seen } = await stoppedPane();
+    const stop = stopOf(seen);
+    ptyOnDataCallback!("\x1b[2J\x1b[H");
+    expect(await shown(terminal, stop)).toBeNull();
+    terminal.dispose();
+  });
+
+  it("says the stop is gone once its banner stays away past a repaint's time (#18510)", async () => {
+    const { terminal, seen } = await stoppedPane();
+    const stop = stopOf(seen);
+    ptyOnDataCallback!("\x1b[2J\x1b[H");
+    await vi.advanceTimersByTimeAsync(6_000);
+    expect(await shown(terminal, stop)).toBe(false);
+    terminal.dispose();
+  });
+
   it("says the stop is gone once a newer error sits below its banner (#18510)", async () => {
     const { terminal, seen } = await stoppedPane();
     ptyOnDataCallback!(

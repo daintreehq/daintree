@@ -658,6 +658,16 @@ export async function handGlobalAssistantCoordination(
   if (shuttingDown) throw shuttingDownError();
   if (!(await whenGlobalAssistantSessionsReadable())) throw stillStarting();
   const mcp = await loadMcpServer();
+  // An offer stands on the source's screen read now, not on an older read:
+  // its banner can go without its agent working again.
+  const offeredFrom =
+    runs === undefined
+      ? null
+      : getGlobalAssistantService(globalAssistantCoordinatorSlot()).getRunningSession();
+  const shownNow =
+    offeredFrom && liveUsageLimitWatch
+      ? await liveUsageLimitWatch.stillLimited(offeredFrom.terminalId)
+      : false;
   if (shuttingDown) throw shuttingDownError();
   const help = loadedHelp;
   if (!help) throw stillStarting();
@@ -690,7 +700,11 @@ export async function handGlobalAssistantCoordination(
   const sourceRun = source.getRunningSession();
   const targetRun = target.getRunningSession();
   if (runs !== undefined && liveUsageLimitWatch && sourceRun && targetRun) {
-    if (!liveUsageLimitWatch.isLimited(sourceRun.terminalId)) {
+    if (
+      !shownNow ||
+      offeredFrom?.terminalId !== sourceRun.terminalId ||
+      !liveUsageLimitWatch.isLimited(sourceRun.terminalId)
+    ) {
       throw new AppError({
         code: "VALIDATION",
         message: "The offering global assistant session is no longer at a usage limit.",

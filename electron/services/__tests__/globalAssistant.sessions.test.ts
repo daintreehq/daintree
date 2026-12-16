@@ -120,7 +120,7 @@ vi.mock("../assistants/assistantLaunch.js", () => ({
 vi.mock("../viewless/index.js", () => ({ spawnHostAssistantLive: async () => ({}) }));
 const ptyListeners = vi.hoisted(() => new Map<string, (...args: unknown[]) => void>());
 /** Screen checks of a reported limit stop, each answering that it still shows. */
-const screenChecks = vi.hoisted(() => ({ count: 0 }));
+const screenChecks = vi.hoisted(() => ({ count: 0, shown: true }));
 vi.mock("../../window/serviceRefs.js", () => ({
   getPtyClient: () => ({
     on: (event: string, listener: (...args: unknown[]) => void) =>
@@ -129,7 +129,7 @@ vi.mock("../../window/serviceRefs.js", () => ({
     setCodexLimitContinue: () => {},
     limitStopShownAsync: async () => {
       screenChecks.count++;
-      return true;
+      return screenChecks.shown;
     },
     kill: () => {},
     cancelPendingInput: () => {},
@@ -158,6 +158,7 @@ beforeEach(async () => {
   work.moved = [];
   ptyListeners.clear();
   screenChecks.count = 0;
+  screenChecks.shown = true;
   vi.resetModules();
   registry = await import("../globalAssistant.js");
 });
@@ -762,6 +763,23 @@ describe("global assistant sessions (#18142)", () => {
         // The person's own choice in the panel still goes through.
         await registry.handGlobalAssistantCoordination(1);
         expect(coordinating()).toEqual([false, true, false]);
+        vi.restoreAllMocks();
+      });
+
+      it("refuses an offer once the source's screen no longer shows its stop (#18510)", async () => {
+        const [first, second] = await threeRunning();
+        const runs = {
+          from: first.getRunningSession()!.sessionId,
+          to: second.getRunningSession()!.sessionId,
+        };
+        await offeredFromALimit(first);
+        // Gone from the screen with no work since, so no state change said so.
+        screenChecks.shown = false;
+        await expect(registry.handGlobalAssistantCoordination(1, 0, runs)).rejects.toMatchObject({
+          code: "VALIDATION",
+          userMessage: "Session 1 is past its usage limit, so nothing was handed over.",
+        });
+        expect(coordinating()).toEqual([true, false, false]);
         vi.restoreAllMocks();
       });
 
