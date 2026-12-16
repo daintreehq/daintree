@@ -224,6 +224,12 @@ export const config: AgentConfig = {
     borderPattern: "^─{3,}",
     placeholderPatterns: ['^Try ".*"$'],
   },
+  // Captured from 2.1.348 (#18516): while a request waits on the API, the
+  // banner takes the working row's place and only its minute countdown moves.
+  liveRequestStatus: {
+    rowPattern: "^[·*✢✳✶✻✽●✼✾⟡◇◆○]?\\s*Waiting for API response\\b",
+    interruptFooterPattern: "^esc to interrupt\\b",
+  },
   resume: {
     kind: "session-id",
     args: (sessionId: string) => ["--resume", sessionId],

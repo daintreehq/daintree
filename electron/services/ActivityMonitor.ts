@@ -45,7 +45,9 @@ import {
   endsOnChoiceSelector,
   endsOnDrawnSelector,
   endsOnWorkingDialog,
+  hasLiveRequestStatus,
   hasWorkingDialog,
+  showsLiveRequest,
   WAITING_REASON_CHECKLIST_ROWS,
   WAITING_REASON_SCAN_LINE_COUNT,
 } from "./pty/WaitingReasonClassifier.js";
@@ -79,6 +81,7 @@ const SIMPLE_SNAPSHOT_SETTLE_MS = 1000;
 const SIMPLE_SNAPSHOT_MIN_INTERVAL_MS = 250;
 // Above the hysteresis threshold, so moving an agent misread as waiting back to busy is never dropped.
 const WORKING_DIALOG_CONFIDENCE = 0.95;
+const LIVE_REQUEST_CONFIDENCE = 0.95;
 // Idle-agent polling backoff (#10906). Once a simple-output agent has settled
 // into idle and stayed silent this long, drop the polling cadence to
 // FSM_IDLE_BACKOFF_POLLING_INTERVAL_MS so a prompt sitting idle for an hour
@@ -356,6 +359,9 @@ export class ActivityMonitor {
   // When the mirror last finished parsing a chunk: what is on screen can
   // change then, well after the bytes arrived (#18167).
   private lastParsedAt = 0;
+  // What the last read of the screen saw of a request still in flight (#18516), and when.
+  private liveRequestSeen = false;
+  private liveRequestReadAt = 0;
   private readonly lineRewriteDetector: LineRewriteDetector;
   private readonly completionTimer: CompletionTimer;
   private readonly bootDetector: BootDetector;
@@ -1498,6 +1504,8 @@ export class ActivityMonitor {
     // Another agent's run: its input row hasn't been seen, whatever the last one showed (#18018).
     this.idlePromptDrawn = false;
     this.forgetWorkingDialog();
+    this.liveRequestSeen = false;
+    this.liveRequestReadAt = 0;
   }
 
   /** The mirror finished parsing a chunk: the screen may show it only now. */
@@ -1754,6 +1762,7 @@ export class ActivityMonitor {
       if (this.state === "idle") {
         // A menu drawn over a turn that runs on (#18167), however the pane settled.
         if (this.holdForWorkingDialog(now)) return;
+        if (this.holdForLiveRequest(now)) return;
         this.recoverFromVisibleWorking(now);
         this.rereadWaitingReason(now);
       } else if (
@@ -2233,6 +2242,46 @@ export class ActivityMonitor {
   }
 
   /**
+   * A request the agent's CLI says it is still waiting on (#18516), such as
+   * Claude Code's API retry banner, holds the pane working: only its countdown
+   * moves, once a minute, so the screen goes quiet while the turn runs on. An
+   * idle agent that shows one is moved back to busy. Unlike the working
+   * dialog, sends are not held: the CLI queues them.
+   */
+  private holdForLiveRequest(now: number): boolean {
+    if (!this.seesLiveRequest(now)) return false;
+    if (this.state !== "busy") {
+      this.becomeBusy({ trigger: "pattern", patternConfidence: LIVE_REQUEST_CONFIDENCE }, now);
+    }
+    return true;
+  }
+
+  /**
+   * Whether the screen shows a request still in flight. Read again, at most
+   * every SIMPLE_SNAPSHOT_MIN_INTERVAL_MS unless `fresh`, until a read lands a
+   * settle window after the last change, as the working dialog is.
+   */
+  private seesLiveRequest(now: number, fresh = false): boolean {
+    if (!this.getVisibleLines || !hasLiveRequestStatus(this.agentId)) return false;
+    const changedAt = Math.max(
+      this.lastDataTimestamp,
+      this.simpleSnapshotSettleFrom,
+      this.lastParsedAt
+    );
+    if (
+      (fresh || now - this.liveRequestReadAt >= SIMPLE_SNAPSHOT_MIN_INTERVAL_MS) &&
+      this.liveRequestReadAt - changedAt < SIMPLE_SNAPSHOT_SETTLE_MS
+    ) {
+      this.liveRequestReadAt = now;
+      this.liveRequestSeen = showsLiveRequest(
+        this.getVisibleLines(WHOLE_VIEWPORT_ROWS),
+        this.agentId
+      );
+    }
+    return this.liveRequestSeen;
+  }
+
+  /**
    * The menu is gone, or no longer this monitor's to watch. A busy agent's
    * hold on sends ends with it; an agent going idle ends it by settling.
    */
@@ -2281,6 +2330,15 @@ export class ActivityMonitor {
         }
         return;
       }
+      // The request went on waiting after a completion line came into view:
+      // the completed state already published is undone.
+      if (this.seesLiveRequest(Date.now(), true)) {
+        this.onStateChange(this.terminalId, this.spawnedAt, "busy", {
+          trigger: "pattern",
+          patternConfidence: LIVE_REQUEST_CONFIDENCE,
+        });
+        return;
+      }
       this.state = "idle";
       this.forgetWorkingDialog();
       this.idleSince = Date.now();
@@ -2319,7 +2377,8 @@ export class ActivityMonitor {
       // must also block the scan via lastDataTimestamp.
       now - Math.max(this.lastActivityTimestamp, this.lastDataTimestamp) <
         SIMPLE_COMPLETION_MIN_QUIET_MS ||
-      now < this.workingHoldUntil
+      now < this.workingHoldUntil ||
+      this.seesLiveRequest(now)
     ) {
       return false;
     }
@@ -2349,6 +2408,7 @@ export class ActivityMonitor {
   private transitionSimpleToIdle(now: number): void {
     if (this.completionTimer.emitted) return;
     if (this.holdForWorkingDialog(now)) return;
+    if (this.holdForLiveRequest(now)) return;
     if (this.trySimpleCompletion(now)) return;
     this.state = "idle";
     this.forgetWorkingDialog();

@@ -271,6 +271,85 @@ export function endsOnWorkingDialog(lines: string[], agentId: string | undefined
   return endsOnNotedChoice(withoutTrailingChecklist(stripped, stripped.length), notes);
 }
 
+interface LiveRequestRule {
+  promptRow: RegExp;
+  border: RegExp;
+  status: RegExp;
+  footer: RegExp;
+}
+
+const liveRequestRuleCache = new Map<string, LiveRequestRule | null>();
+
+function liveRequestRuleFor(agentId: string | undefined): LiveRequestRule | null {
+  if (agentId === undefined) return null;
+  const config = getEffectiveAgentConfig(agentId);
+  const live = config?.liveRequestStatus;
+  const box = config?.inputSuggestion;
+  if (live === undefined || box === undefined) return null;
+  const key = [
+    agentId,
+    live.rowPattern,
+    live.interruptFooterPattern,
+    box.promptRowPattern,
+    box.borderPattern,
+  ].join("\0");
+  let rule = liveRequestRuleCache.get(key);
+  if (rule === undefined) {
+    try {
+      rule = {
+        promptRow: new RegExp(box.promptRowPattern, "u"),
+        border: new RegExp(box.borderPattern, "u"),
+        status: new RegExp(live.rowPattern, "iu"),
+        footer: new RegExp(live.interruptFooterPattern, "iu"),
+      };
+    } catch {
+      rule = null;
+    }
+    liveRequestRuleCache.set(key, rule);
+  }
+  return rule;
+}
+
+/** Whether `agentId`'s config names a status row for a request still in flight (#18516). */
+export function hasLiveRequestStatus(agentId: string | undefined): boolean {
+  return liveRequestRuleFor(agentId) !== null;
+}
+
+const MAX_LIVE_REQUEST_BOX_ROWS = 20;
+
+/**
+ * Whether `lines`, the whole viewport, show a request `agentId`'s CLI is still
+ * waiting on (#18516): its status row directly above the input box, blank rows
+ * aside, and its interrupt hint under the box. The CLI repaints that row in
+ * place, so a copy left in the transcript is never right above the live box,
+ * and a turn that ended with it drops the hint.
+ */
+export function showsLiveRequest(lines: string[], agentId: string | undefined): boolean {
+  const rule = liveRequestRuleFor(agentId);
+  if (rule === null) return false;
+  const rows = lines.map((l) => stripAnsi(l).replace(/\s+$/u, ""));
+  candidates: for (let top = rows.length - 2; top >= 0; top--) {
+    if (!rule.border.test(rows[top]!) || !rule.promptRow.test(rows[top + 1]!)) continue;
+    let bottom = -1;
+    for (let r = top + 2; r < rows.length && r <= top + 1 + MAX_LIVE_REQUEST_BOX_ROWS; r++) {
+      if (rule.border.test(rows[r]!)) {
+        bottom = r;
+        break;
+      }
+      if (rows[r] !== "" && !/^\s/u.test(rows[r]!)) continue candidates;
+    }
+    if (bottom === -1) continue;
+    const below = rows.slice(bottom + 1).filter((row) => row !== "");
+    if (!below.some((row) => rule.footer.test(row.trim()))) return false;
+    for (let r = top - 1; r >= 0; r--) {
+      if (rows[r] === "") continue;
+      return rule.status.test(rows[r]!.trim());
+    }
+    return false;
+  }
+  return false;
+}
+
 /**
  * Whether the bottom of the screen is a selector by its structure alone
  * (#16209): a numbered option list, or an unnumbered one under the footer

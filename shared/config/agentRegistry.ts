@@ -1181,6 +1181,17 @@ export interface AgentConfig {
   /** How the CLI draws its suggested next prompt; absent, its input box reads as `unknown`. */
   inputSuggestion?: AgentInputSuggestionConfig;
   /**
+   * The status row a CLI draws directly above its input box while a request
+   * it sent is still waiting on an answer, and the hint it draws under the box
+   * only while the turn runs (#18516). Seen together, the pane stays working
+   * however long that row sits unchanged. Read with `inputSuggestion`'s
+   * prompt row and border, which frame the box. Case-insensitive.
+   */
+  liveRequestStatus?: {
+    rowPattern: string;
+    interruptFooterPattern: string;
+  };
+  /**
    * Version detection configuration.
    */
   version?: {
