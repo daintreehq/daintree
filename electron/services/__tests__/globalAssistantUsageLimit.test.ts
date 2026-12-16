@@ -50,7 +50,7 @@ function harness(
     state: null as
       | ((change: { terminalId: string; state: AgentState; waitingReason?: WaitingReason }) => void)
       | null,
-    process: null as ((terminalId: string) => void) | null,
+    process: null as ((terminalId: string, started: boolean) => void) | null,
     timer: null as (() => void) | null,
   };
 
@@ -80,7 +80,7 @@ function harness(
     now: () => state.now,
     coordinatorSlot: () => state.coordinator,
     successorSlot,
-    behavior: async () => state.behavior,
+    behavior: () => state.behavior,
     handOver: async (slot, sessionId, stillStopped, usable) => {
       await state.gate;
       if (state.refuse) throw new Error("A global assistant session is starting or stopping.");
@@ -131,7 +131,8 @@ function harness(
         ...(waitingReason ? { waitingReason } : {}),
       }),
     runsChanged: () => listeners.runs?.(),
-    processChanged: (terminalId: string) => listeners.process?.(terminalId),
+    processChanged: (terminalId: string, started = true) =>
+      listeners.process?.(terminalId, started),
     /** The periodic look. */
     tick: () => listeners.timer?.(),
     settle: () => new Promise((resolve) => setTimeout(resolve, 0)),
@@ -508,6 +509,73 @@ describe("watchGlobalAssistantUsageLimits (#18510)", () => {
     h.limitStop("t-0");
     await h.settle();
     expect(offerOf(h.toasts.at(-1))).toEqual({ from: 0, to: 1 });
+  });
+
+  it("reads the screen again before acting, so a stop since gone from it is never acted on", async () => {
+    const h = harness("ask");
+    h.runs.delete(2);
+    h.runs.set(1, { sessionId: "s-1b", terminalId: "t-1b" });
+    h.runsChanged();
+    h.limitStop("t-0");
+    await h.settle();
+    expect(h.isLimited("t-0")).toBe(true);
+    // The banner gives way to something else while the agent stays put.
+    h.state.hidden.add("t-0");
+    h.state.now += WATCHED_BEFORE_SUCCESSION_MS;
+    h.tick();
+    await h.settle();
+    expect(h.toasts).toEqual([]);
+    expect(h.isLimited("t-0")).toBe(false);
+  });
+
+  it("counts a session limited for an offer only while its screen was last read to show the stop", async () => {
+    const h = harness("ask");
+    h.state.unreadable.add("t-0");
+    h.limitStop("t-0");
+    await h.settle();
+    // Reported, but not yet read: an old offer is no reason to move the work.
+    expect(h.isLimited("t-0")).toBe(false);
+    h.state.unreadable.clear();
+    h.tick();
+    await h.settle();
+    expect(h.isLimited("t-0")).toBe(true);
+  });
+
+  it("files each offer as its own row, so a newer offer retires the older one's button", async () => {
+    const h = harness("ask");
+    h.limitStop("t-0");
+    await h.settle();
+    h.limitStop("t-1");
+    await h.settle();
+    expect(h.toasts).toHaveLength(2);
+    expect(h.toasts[1]!.historyId).not.toBe(h.toasts[0]!.historyId);
+    expect(h.toasts[1]!.replaceKey).toBe(h.toasts[0]!.replaceKey);
+  });
+
+  it("moves nothing once the person chose to be asked while the hand-over waited, and offers instead", async () => {
+    const h = harness("hand-over");
+    let release!: () => void;
+    h.state.gate = new Promise((resolve) => (release = resolve));
+    h.limitStop("t-0");
+    await h.settle();
+    h.state.behavior = "ask";
+    release();
+    await h.settle();
+    expect(h.handOvers).toEqual([]);
+    expect(h.state.coordinator).toBe(0);
+    expect(offerOf(h.toasts.at(-1))).toEqual({ from: 0, to: 1 });
+  });
+
+  it("never arms or hands work to a lost process until its new one has started", async () => {
+    const h = harness("hand-over");
+    h.processChanged("t-1", false);
+    expect(h.armed).toEqual(["t-0", "t-1", "t-2"]);
+    h.state.now += WATCHED_BEFORE_SUCCESSION_MS;
+    h.limitStop("t-0");
+    await h.settle();
+    expect(h.state.coordinator).toBe(2);
+    h.processChanged("t-1", true);
+    expect(h.armed.at(-1)).toBe("t-1");
   });
 
   it("hears nothing once stopped", async () => {

@@ -3128,16 +3128,19 @@ export class TerminalProcess {
       const current = this.heldLimitStop();
       return current !== null &&
         current.seq === stop.seq &&
-        current.incarnation === (t.agentIncarnation ?? 0) &&
-        current.shown
+        current.incarnation === (t.agentIncarnation ?? 0)
         ? current
         : null;
     };
-    if (held() === null) return false;
+    const first = held();
+    if (first === null) return false;
+    // A banner a repaint hides for a moment keeps its sighting: unread, not gone.
+    if (!first.shown) return null;
     const streamOffset = this.emittedBytes;
     const snapshot = await this.getSerializedStateAsync().catch(() => null);
     const after = held();
     if (after === null) return false;
+    if (!after.shown) return null;
     if (snapshot?.continuation?.streamOffset !== streamOffset) return null;
     if (this.emittedBytes !== streamOffset) return null;
     const cols = readPtyDimension(() => this.terminalInfo.ptyProcess.cols, null) ?? undefined;

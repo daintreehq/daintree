@@ -56,7 +56,8 @@ export interface GlobalAssistantUsageLimitDeps {
     slot: GlobalAssistantSlot,
     usable: (run: RunRef) => boolean
   ): GlobalAssistantSlot | null;
-  behavior(): Promise<HelpAssistantCoordinatorUsageLimit>;
+  /** The person's choice as it stands now. */
+  behavior(): HelpAssistantCoordinatorUsageLimit;
   handOver(
     slot: GlobalAssistantSlot,
     sessionId: string,
@@ -75,8 +76,11 @@ export interface GlobalAssistantUsageLimitDeps {
       waitingReason?: WaitingReason;
     }) => void
   ): () => void;
-  /** A PTY the pty host lost or started again: its new process starts unarmed. */
-  onProcessChanged(listener: (terminalId: string) => void): () => void;
+  /**
+   * A PTY the pty host lost (`started` false) or started again: a lost one
+   * is armed again only once its new process has started, unarmed.
+   */
+  onProcessChanged(listener: (terminalId: string, started: boolean) => void): () => void;
 }
 
 interface Watched {
@@ -84,7 +88,7 @@ interface Watched {
   stopped: GlobalAssistantLimitStop | null;
   /** The last stop this process reported, so the same sighting is never a second stop. */
   last: GlobalAssistantLimitStop | null;
-  /** The stop its screen was last read to show. */
+  /** The stop its screen was last read to show, read again before each act. */
   shown: string | null;
   exited: boolean;
 }
@@ -94,7 +98,7 @@ const stopKey = (stop: GlobalAssistantLimitStop) => `${stop.terminalId}:${stop.r
 
 export interface GlobalAssistantUsageLimitWatch {
   dispose(): void;
-  /** Whether the terminal's session is at a usage limit, as far as its reports say. */
+  /** Whether the terminal's session is at a stop its screen was last read to show. */
   isLimited(terminalId: string): boolean;
   /** Whether the terminal's session could take the work now. */
   mayTakeOver(terminalId: string): boolean;
@@ -122,6 +126,8 @@ export function watchGlobalAssistantUsageLimits(
   const armedAt = new Map<string, number>();
   /** Terminals whose arming threw, warned about once. */
   const armFailed = new Set<string>();
+  /** Terminals whose process the pty host lost, until a new one starts. */
+  const lost = new Set<string>();
   /** Stops coordination was already handed on from. */
   const handedFrom = new Set<string>();
   /** The offer last made, so the same one is never made twice. */
@@ -151,6 +157,15 @@ export function watchGlobalAssistantUsageLimits(
     return seen === undefined || (seen.stopped === null && !seen.exited);
   };
 
+  const chosen = (): HelpAssistantCoordinatorUsageLimit => {
+    try {
+      return deps.behavior();
+    } catch (err) {
+      console.warn("[GlobalAssistant] The usage-limit setting couldn't be read:", err);
+      return "ask";
+    }
+  };
+
   const sync = (): void => {
     const live = new Set(deps.runs().map((run) => run.terminalId));
     for (const terminalId of [...watched.keys()]) {
@@ -162,8 +177,11 @@ export function watchGlobalAssistantUsageLimits(
     for (const terminalId of [...armFailed]) {
       if (!live.has(terminalId)) armFailed.delete(terminalId);
     }
+    for (const terminalId of [...lost]) {
+      if (!live.has(terminalId)) lost.delete(terminalId);
+    }
     for (const terminalId of live) {
-      if (armedAt.has(terminalId)) continue;
+      if (armedAt.has(terminalId) || lost.has(terminalId)) continue;
       try {
         deps.armStopReports(terminalId);
         armedAt.set(terminalId, deps.now());
@@ -191,35 +209,29 @@ export function watchGlobalAssistantUsageLimits(
       deps.coordinatorSlot() === slot &&
       watched.get(run.terminalId)?.stopped === stop &&
       runFor(run.terminalId)?.sessionId === run.sessionId;
-    if (seen.shown !== key) {
-      let shown: boolean | null;
-      try {
-        shown = await deps.stopShown(stop);
-      } catch {
-        shown = null;
-      }
-      if (!holds()) return;
-      // Unread now: the next look reads it again.
-      if (shown === null) return;
-      if (!shown) {
-        seen.stopped = null;
-        return;
-      }
-      seen.shown = key;
-    }
-    let behavior: HelpAssistantCoordinatorUsageLimit;
+    // Read again before every act: the screen can move on without the agent
+    // working, and a read made before is no read of now.
+    let shown: boolean | null;
     try {
-      behavior = await deps.behavior();
-    } catch (err) {
-      console.warn("[GlobalAssistant] The usage-limit setting couldn't be read:", err);
-      behavior = "ask";
+      shown = await deps.stopShown(stop);
+    } catch {
+      shown = null;
     }
     if (!holds()) return;
+    // Unread now: the next look reads it again.
+    if (shown === null) return;
+    if (!shown) {
+      seen.stopped = null;
+      seen.shown = null;
+      return;
+    }
+    seen.shown = key;
     const replaceKey = `global-assistant-usage-limit:${slot}`;
-    const historyId = `global-assistant-usage-limit:${key}`;
-    if (behavior === "hand-over") {
+    if (chosen() === "hand-over") {
+      // The choice is asked again at the move: one changed to Ask meanwhile moves nothing.
+      const handing = () => holds() && chosen() === "hand-over";
       try {
-        const to = await deps.handOver(slot, run.sessionId, holds, usable);
+        const to = await deps.handOver(slot, run.sessionId, handing, usable);
         if (to !== null) {
           handedFrom.add(key);
           deps.notify({
@@ -228,7 +240,7 @@ export function watchGlobalAssistantUsageLimits(
             message: `${sessionName(slot)} stopped at a usage limit, so ${sessionName(to)} now coordinates the workers. ${sessionName(slot)}'s conversation stays open.`,
             priority: "low",
             replaceKey,
-            historyId,
+            historyId: `global-assistant-usage-limit:${key}`,
           });
           return;
         }
@@ -259,7 +271,8 @@ export function watchGlobalAssistantUsageLimits(
       message: `It still coordinates the workers, so they wait on it. Hand coordination to ${sessionName(to)} to keep them going.`,
       coordinatorHandover: offer,
       replaceKey,
-      historyId,
+      // One row per offer, so a newer one retires the older one's button.
+      historyId: `global-assistant-usage-limit:${offerKey}`,
     });
   };
 
@@ -312,9 +325,11 @@ export function watchGlobalAssistantUsageLimits(
     }
     judge();
   });
-  const offProcess = deps.onProcessChanged((terminalId) => {
+  const offProcess = deps.onProcessChanged((terminalId, started) => {
     watched.delete(terminalId);
     armedAt.delete(terminalId);
+    if (started) lost.delete(terminalId);
+    else lost.add(terminalId);
     sync();
     judge();
   });
@@ -331,9 +346,13 @@ export function watchGlobalAssistantUsageLimits(
       watched.clear();
       armedAt.clear();
       armFailed.clear();
+      lost.clear();
       handedFrom.clear();
     },
-    isLimited: (terminalId) => watched.get(terminalId)?.stopped != null,
+    isLimited: (terminalId) => {
+      const stop = watched.get(terminalId)?.stopped;
+      return stop != null && watched.get(terminalId)?.shown === stopKey(stop);
+    },
     mayTakeOver: (terminalId) => usable({ terminalId }),
   };
 }

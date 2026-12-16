@@ -304,8 +304,9 @@ function startUsageLimitWatch(): void {
     import("./globalAssistantUsageLimit.js"),
     import("./events.js"),
     import("../window/serviceRefs.js"),
+    import("../ipc/handlers/helpAssistant.js"),
   ])
-    .then(([{ watchGlobalAssistantUsageLimits }, { events }, { getPtyClient }]) => {
+    .then(([{ watchGlobalAssistantUsageLimits }, { events }, { getPtyClient }, assistant]) => {
       if (shuttingDown) return null;
       const pty = getPtyClient();
       const onPty = <A extends unknown[]>(event: string, listener: (...args: A) => void) => {
@@ -326,10 +327,7 @@ function startUsageLimitWatch(): void {
         now: () => performance.now(),
         coordinatorSlot: globalAssistantCoordinatorSlot,
         successorSlot: globalAssistantLimitSuccessorSlot,
-        behavior: () =>
-          import("../ipc/handlers/helpAssistant.js").then(
-            (m) => m.getHelpAssistantSettings().coordinatorUsageLimit
-          ),
+        behavior: () => assistant.getHelpAssistantSettings().coordinatorUsageLimit,
         handOver: handOverLimitedGlobalAssistantCoordination,
         notify: (toast) => {
           void import("./globalAssistantNotice.js").then(
@@ -360,12 +358,12 @@ function startUsageLimitWatch(): void {
           }),
         onProcessChanged: (listener) => {
           const offLost = onPty("incarnation-lost", (fact: { terminalId: string }) =>
-            listener(fact.terminalId)
+            listener(fact.terminalId, false)
           );
           const offSpawn = onPty(
             "spawn-result",
             (terminalId: string, result: { success: boolean }) => {
-              if (result.success) listener(terminalId);
+              if (result.success) listener(terminalId, true);
             }
           );
           return () => {

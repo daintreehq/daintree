@@ -2110,6 +2110,15 @@ describe("TerminalProcess continuing at a Codex limit's reset (#17909)", () => {
     terminal.dispose();
   });
 
+  it("says a banner a repaint hides for a moment is unread, never gone (#18510)", async () => {
+    const { terminal, seen } = await stoppedPane();
+    const stop = stopOf(seen);
+    ptyOnDataCallback!("\x1b[2J\x1b[H");
+    await vi.advanceTimersByTimeAsync(50);
+    expect(await shown(terminal, stop)).toBeNull();
+    terminal.dispose();
+  });
+
   it("says the stop is gone once a newer error sits below its banner (#18510)", async () => {
     const { terminal, seen } = await stoppedPane();
     ptyOnDataCallback!(
