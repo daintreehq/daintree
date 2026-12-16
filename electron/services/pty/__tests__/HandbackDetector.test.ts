@@ -202,6 +202,10 @@ describe("isProvisionalHandbackMessage (#18508)", () => {
     }
     const rendered = detectHandback("DAINTREE-DONE-k7f3qa: \u2026 END-k7f3qa", CODE)?.message;
     expect(isProvisionalHandbackMessage(rendered ?? null)).toBe(true);
+    // The row wrapped inside the dots.
+    const wrapped = detectHandback("DAINTREE-DONE-k7f3qa: .\n.. END-k7f3qa", CODE)?.message;
+    expect(wrapped).toBe(". ..");
+    expect(isProvisionalHandbackMessage(wrapped ?? null)).toBe(true);
   });
 
   it("keeps real summaries, other runs of dots and the bare handback", () => {
@@ -210,8 +214,9 @@ describe("isProvisionalHandbackMessage (#18508)", () => {
       "fixed it.",
       "...and more",
       "..",
+      "",
       "....",
-      ". . .",
+      ". . . .",
       "\u2026.",
     ]) {
       expect(isProvisionalHandbackMessage(message)).toBe(false);

@@ -129,11 +129,14 @@ function capMessage(message: string): HandbackMatch {
 /**
  * A summary that is only an ellipsis: what a TUI paints in the marker while
  * the reply is still being written (#18508), so it is no answer while the
- * agent works. A settled agent may still mean it. Exactly the ellipsis: any
- * other run of dots could be an answer.
+ * agent works. A settled agent may still mean it. Exactly the ellipsis, once
+ * the spaces a wrapped row leaves in it are gone: any other run of dots could
+ * be an answer.
  */
 export function isProvisionalHandbackMessage(message: string | null): boolean {
-  return message === "..." || message === "\u2026";
+  if (message === null) return false;
+  const compact = message.replace(/\s+/g, "");
+  return compact === "..." || compact === "\u2026";
 }
 
 /**
