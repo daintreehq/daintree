@@ -533,6 +533,8 @@ describe("a send held for another global session mid-turn (#18509)", () => {
     const ajv = new Ajv2020({ strict: false });
     const send = tools.find((tool) => tool.name === "terminal.sendCommand")!;
     const admitsReceipt = ajv.compile(send.outputSchema!);
+    // Nothing of the peer's screen comes back.
+    expect(Object.keys(send.outputSchema?.properties ?? {})).not.toContain("reply");
     expect(admitsReceipt(HELD)).toBe(true);
     expect(
       admitsReceipt({

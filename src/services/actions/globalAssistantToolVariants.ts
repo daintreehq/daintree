@@ -46,7 +46,8 @@ export const GLOBAL_ASSISTANT_TOOL_VARIANTS: Readonly<Record<string, Variant>> =
           ),
         queueTtlSeconds: QueueTtlSecondsArgSchema,
       }),
-      resultSchema: TerminalSendCommandOwnedResultSchema.extend({
+      // No `reply`: a reply wait would quote the peer's screen, and is refused.
+      resultSchema: TerminalSendCommandOwnedResultSchema.omit({ reply: true }).extend({
         submissionToken: z
           .string()
           .optional()
