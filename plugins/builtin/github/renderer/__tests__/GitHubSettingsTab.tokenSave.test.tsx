@@ -341,27 +341,31 @@ describe("GitHubSettingsTab in a window attached to another host", () => {
       </SettingsValidationProvider>
     );
 
-  it("says GitHub isn't connected on that host, and names it when it is", () => {
+  // The token is this computer's in every window (#18513), so the host isn't named.
+  it("reports this computer's token, and offers no gh sign-in on the host", () => {
     window.__DAINTREE_HOST_ID__ = { id: "studio" };
     setHostPlatformInfo({ hostName: "studio-01" });
     try {
       setupStore();
       const { unmount } = renderTab();
-      expect(screen.getByText("GitHub isn't connected on studio-01")).toBeTruthy();
+      expect(screen.getByText("No token saved")).toBeTruthy();
+      expect(screen.queryByText(/studio-01/)).toBeNull();
+      expect(screen.queryByText(/Also sign in GitHub CLI/)).toBeNull();
       unmount();
       setupStore({ config: { hasToken: true, username: "greg" } });
       renderTab();
-      expect(screen.getByText("Token saved for @greg on studio-01")).toBeTruthy();
+      expect(screen.getByText("Token saved for @greg")).toBeTruthy();
     } finally {
       delete window.__DAINTREE_HOST_ID__;
       _resetHostPlatformForTests();
     }
   });
 
-  it("keeps the local wording in a local window", () => {
+  it("offers the gh sign-in in a local window", () => {
     setupStore();
     renderTab();
     expect(screen.getByText("No token saved")).toBeTruthy();
+    expect(screen.getByText("Also sign in GitHub CLI (gh) on this machine")).toBeTruthy();
   });
 });
 
@@ -427,14 +431,14 @@ describe("GitHubSettingsTab token status", () => {
     expectStatus(SAVED);
   });
 
-  it.each(["studio-01", "attic"])("names the host whose token was rejected (%s)", async (name) => {
+  it("reports this computer's rejected token in a window on another host", async () => {
     window.__DAINTREE_HOST_ID__ = { id: "host-a" };
-    setHostPlatformInfo({ hostName: name });
+    setHostPlatformInfo({ hostName: "attic" });
     try {
       renderTab();
       await settle();
       pushTokenHealth(true);
-      expectStatus(`${REJECTED} on ${name}`);
+      expectStatus(REJECTED);
     } finally {
       delete window.__DAINTREE_HOST_ID__;
       _resetHostPlatformForTests();

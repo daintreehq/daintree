@@ -562,7 +562,8 @@ export const CHANNEL_LOCALITY = {
   "forge:open-prs": "hybrid",
   "forge:open-repo": "hybrid",
   "forge:preview-credential-import": "hybrid",
-  "forge:rate-limit-changed": "host",
+  // GitHub's rate limit is the Shell's account's; other providers' the host's (#18513).
+  "forge:rate-limit-changed": "hybrid",
   "forge:remove-issue-label": "host",
   "forge:reopen-issue": "host",
   "forge:reopen-pr": "host",
@@ -915,7 +916,8 @@ export const CHANNEL_LOCALITY = {
   "plugin:install-from-path": "hybrid",
   "plugin:install-from-url": "host",
   "plugin:install-progress": "host",
-  "plugin:invoke": "host",
+  // GitHub Enterprise's account calls are the Shell's; every other call the host's (#18513).
+  "plugin:invoke": "hybrid",
   "plugin:keybindings": "host",
   "plugin:list": "host",
   "plugin:perf-snapshots-changed": "host",

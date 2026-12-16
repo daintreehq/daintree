@@ -103,11 +103,11 @@ export function pushForShellOnAnotherBuild(channel: string, args: unknown[]): un
 }
 
 /**
- * A token's health is reported by the machine holding the token: GitHub's by
- * this Shell, which makes a host's GitHub requests with it (#18513), and every
- * other provider's by the host.
+ * A token's health and rate limit are reported by the machine holding the
+ * token: GitHub's by this Shell, which makes a host's GitHub requests with it
+ * (#18513), and every other provider's by the host.
  */
-function tokenHealthSource(args: readonly unknown[]): Source {
+function credentialPushSource(args: readonly unknown[]): Source {
   const payload = args[0];
   if (!payload || typeof payload !== "object") return null;
   const providerId = normalizeProviderId((payload as { providerId?: unknown }).providerId);
@@ -117,7 +117,12 @@ function tokenHealthSource(args: readonly unknown[]): Source {
 
 function pushSource(channel: string, args: readonly unknown[]): Source {
   if (channel === CHANNELS.EVENTS_PUSH) return eventsPushSource(args);
-  if (channel === CHANNELS.FORGE_TOKEN_HEALTH_CHANGED) return tokenHealthSource(args);
+  if (
+    channel === CHANNELS.FORGE_TOKEN_HEALTH_CHANGED ||
+    channel === CHANNELS.FORGE_RATE_LIMIT_CHANGED
+  ) {
+    return credentialPushSource(args);
+  }
   if (channel === CHANNELS.NOTIFICATION_SHOW_TOAST) {
     const copies = agentCliCopiesToast(args);
     if (copies === "fits") return "host";

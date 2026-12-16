@@ -1,17 +1,21 @@
 import type { AnyForgeProviderImpl, RepoRef } from "../../../shared/types/forge.js";
 import { BUILTIN_GITHUB_PROVIDER_ID } from "../../../shared/utils/forgeProviderIds.js";
 import type { ClientEndpoint } from "../../ipc/endpoint.js";
+import { currentLinkCaller } from "../../ipc/linkCaller.js";
 import {
   setForgeProviderImplRouter,
   type ForgeProviderImplRouter,
 } from "../../services/forgeProviderRegistry.js";
+import { AppError } from "../../utils/errorTypes.js";
 import {
   GITHUB_RELAY_CAPABILITIES,
   GITHUB_RELAY_METHOD,
   GITHUB_RELAY_OPERATIONS,
   GITHUB_RELAY_TIMEOUT_MS,
+  noShellCredentialMessage,
   relayRepoRef,
   repoArgIndex,
+  repoIsOptional,
   type GitHubRelayAnswer,
 } from "./githubRelay.js";
 
@@ -22,6 +26,8 @@ export interface GitHubHostRelayDeps {
    * project is vacant, or its driver stepped away).
    */
   remoteDriverFor(projectPath: string): Promise<ClientEndpoint | null>;
+  /** The remote view whose call this work answers; defaults to the link call in progress. */
+  caller?: () => ClientEndpoint | null;
 }
 
 function errorCode(error: unknown): unknown {
@@ -34,36 +40,48 @@ function isAnswer(value: unknown): value is GitHubRelayAnswer {
   return answer.ok === true || (answer.ok === false && answer.reason === "no-credential");
 }
 
+function isRemoteView(endpoint: ClientEndpoint | null): endpoint is ClientEndpoint {
+  return endpoint !== null && endpoint.kind === "remote-view" && !endpoint.isClosed();
+}
+
 /**
- * Host side of #18513. GitHub operations for a project driven from another
+ * Host side of #18513. GitHub operations for a project worked on from another
  * machine are made by that machine's Shell, with its credential: the host
  * sends the operation, never a token, and the Shell's token never comes here.
  *
- * The host's own credential, if it has one, is the fallback: it answers for a
- * project nobody drives from elsewhere (background polling and viewless MCP
- * reads with no Shell attached), for a Shell with no GitHub credential, and
- * for a Shell from before the relay. With neither, the call fails with the
- * provider's own "not configured" error, never an empty answer.
+ * The Shell that answers is the one whose view made the call; work no remote
+ * call started (background polling, viewless MCP reads) goes to the Shell
+ * driving the project. With no Shell in either role, the host's own credential
+ * answers, the fallback for a host nobody is connected to. A connected Shell
+ * with no GitHub credential gets an error saying so, never the host's
+ * account. A Shell from before the relay leaves the host answering as it
+ * always did.
  */
 export function createGitHubHostRouter(deps: GitHubHostRelayDeps): ForgeProviderImplRouter {
   const routed = new WeakMap<object, AnyForgeProviderImpl>();
+  const caller = deps.caller ?? currentLinkCaller;
 
-  async function driverFor(repo: unknown): Promise<ClientEndpoint | null> {
+  async function shellFor(repo: unknown): Promise<ClientEndpoint | null> {
+    const asking = caller();
+    if (isRemoteView(asking)) return asking;
     const projectPath = (repo as Partial<RepoRef> | null | undefined)?.projectPath;
     if (typeof projectPath !== "string" || projectPath.length === 0) return null;
-    return deps.remoteDriverFor(projectPath);
+    const driver = await deps.remoteDriverFor(projectPath);
+    return isRemoteView(driver) ? driver : null;
   }
 
   async function call(path: string, args: unknown[], local: () => unknown): Promise<unknown> {
     const index = repoArgIndex(path);
-    const driver = await driverFor(args[index]);
-    if (!driver) return local();
-    const repo = relayRepoRef(args[index]);
-    if (!repo) return local();
+    const named = args[index];
+    const repo = named === undefined && repoIsOptional(path) ? undefined : relayRepoRef(named);
+    // A repository this can't describe safely stays with the host's provider.
+    if (repo === null) return local();
+    const shell = await shellFor(named);
+    if (!shell) return local();
     const sent = args.map((arg, i) => (i === index ? repo : arg));
     let answer: unknown;
     try {
-      answer = await driver.request(
+      answer = await shell.request(
         GITHUB_RELAY_METHOD,
         { path, args: sent },
         { timeoutMs: GITHUB_RELAY_TIMEOUT_MS }
@@ -74,7 +92,12 @@ export function createGitHubHostRouter(deps: GitHubHostRelayDeps): ForgeProvider
       throw error;
     }
     if (!isAnswer(answer)) throw new Error("The connected Shell sent an unreadable GitHub answer");
-    if (!answer.ok) return local();
+    if (!answer.ok) {
+      throw new AppError({
+        code: "PERMISSION",
+        message: noShellCredentialMessage(repo?.host ?? "github.com"),
+      });
+    }
     return answer.value;
   }
 
@@ -119,12 +142,12 @@ export function createGitHubHostRouter(deps: GitHubHostRelayDeps): ForgeProvider
     },
     async runsElsewhere(namespacedId, repo) {
       if (namespacedId !== BUILTIN_GITHUB_PROVIDER_ID) return false;
-      return (await driverFor(repo)) !== null;
+      return (await shellFor(repo)) !== null;
     },
   };
 }
 
-/** Host-mode boot hook: GitHub requests for remotely driven projects go to their Shell. */
+/** Host-mode boot hook: GitHub requests for remotely worked projects go to their Shell. */
 export function installGitHubHostRelay(deps: GitHubHostRelayDeps): () => void {
   return setForgeProviderImplRouter(createGitHubHostRouter(deps));
 }

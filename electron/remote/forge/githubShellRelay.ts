@@ -17,6 +17,7 @@ import {
   GitHubRelayRequestSchema,
   relayRepoRef,
   repoArgIndex,
+  repoIsOptional,
   type GitHubRelayAnswer,
 } from "./githubRelay.js";
 
@@ -135,21 +136,34 @@ export async function answerGitHubRelay(
     );
   }
   const index = repoArgIndex(path);
-  const repo = relayRepoRef(args[index]);
-  if (!repo) throw refuse("Malformed repository");
+  const named = args[index];
+  const repo = named === undefined && repoIsOptional(path) ? undefined : relayRepoRef(named);
+  if (repo === null) throw refuse("Malformed repository");
 
   const impl = await deps.resolveImpl();
   if (!impl) return { ok: false, reason: "no-credential" };
   const credentials = await impl.getCredentials().catch(() => null);
   if (!credentials) return { ok: false, reason: "no-credential" };
   const op = operation(impl, path);
-  if (!op)
-    throw new AppError({
-      code: "UNSUPPORTED",
-      message: `GitHub can't ${path}`,
-    });
+  if (!op) throw new AppError({ code: "UNSUPPORTED", message: `GitHub can't ${path}` });
   const callArgs = args.map((arg, i) => (i === index ? repo : arg));
-  return { ok: true, value: await op.method.apply(op.target, callArgs) };
+  try {
+    return { ok: true, value: await op.method.apply(op.target, callArgs) };
+  } catch (error) {
+    // A credential for one GitHub server isn't one for another: a github.com
+    // token can't answer for an Enterprise Server repository, or the reverse.
+    if (isMissingTokenError(error)) return { ok: false, reason: "no-credential" };
+    throw error;
+  }
+}
+
+/** The GitHub provider's own "no token for this server" failure (`missingTokenMessage`). */
+function isMissingTokenError(error: unknown): boolean {
+  const message = (error as { message?: unknown } | null)?.message;
+  return (
+    typeof message === "string" &&
+    /^(GitHub token not configured\.|No GitHub token for \S+\.)/.test(message)
+  );
 }
 
 /** Shell-side boot hook: answer hosts' GitHub operations with this machine's credential. */

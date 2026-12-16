@@ -77,7 +77,10 @@ export function GitHubEnterpriseSection({
   const [confirmingClear, setConfirmingClear] = useState(false);
   const [importPreview, setImportPreview] = useState<ImportPreview | null>(null);
   const [importError, setImportError] = useState<string | null>(null);
-  const machine = useRemoteHostName() ?? "this machine";
+  // The Enterprise token is this computer's in every window (#18513); a window
+  // on another host doesn't offer to put it in that host's gh.
+  const remoteHostName = useRemoteHostName();
+  const machine = remoteHostName ?? "this machine";
 
   const refreshStatus = async (): Promise<EnterpriseStatus | null> => {
     try {
@@ -398,7 +401,9 @@ export function GitHubEnterpriseSection({
                 />
               )}
             />
-            <GhCliSignInRow signIn={ghSignIn} machine={machine} disabled={working} />
+            {remoteHostName === null && (
+              <GhCliSignInRow signIn={ghSignIn} machine={machine} disabled={working} />
+            )}
             <SettingsActions
               status={
                 tokenStatus || ghSignIn.status ? (

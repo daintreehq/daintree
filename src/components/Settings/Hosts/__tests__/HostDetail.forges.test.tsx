@@ -117,14 +117,14 @@ describe("HostDetail forge connections", () => {
 
   it("never shows what a host reported before it disconnected as if it were current", () => {
     const stale = entry([
-      { providerId: "github", name: "GitHub", hasCredential: true, account: "greg" },
+      { providerId: "github", name: "GitHub", hasCredential: true, account: "stale-octocat" },
     ]);
     render(
       <HostDetail entry={{ ...stale, connection: { status: "disconnected" } }} onBack={() => {}} />
     );
     expect(accounts()).toContain("Connect to studio-01 to see its forge connections");
     // The section's description names GitHub; the stale row must not appear.
-    expect(accounts()).not.toContain("greg");
+    expect(accounts()).not.toContain("stale-octocat");
   });
 
   it("says GitHub uses this computer's account when the host has none of its own", () => {

@@ -46,6 +46,8 @@ export const GITHUB_RELAY_OPERATIONS: Readonly<Record<string, GitHubRelayAccess>
   "projectHealth.getProjectHealth": "read",
   "identity.getCurrentUser": "read",
   "avatars.resolveAuthorAvatar": "read",
+  getRateLimit: "read",
+  "healthEvents.getRateLimitDetails": "read",
   createIssue: "write",
   assignIssue: "write",
   unassignIssue: "write",
@@ -79,6 +81,21 @@ export const GITHUB_RELAY_CAPABILITIES: ReadonlySet<string> = new Set(
 );
 
 /**
+ * Operations that may name no repository: the account's own rate limit, and
+ * the signed-in user, which a caller may ask about without one. With no
+ * repository they are relayed only for a call a remote view made.
+ */
+const REPO_OPTIONAL: ReadonlySet<string> = new Set([
+  "getRateLimit",
+  "healthEvents.getRateLimitDetails",
+  "identity.getCurrentUser",
+]);
+
+export function repoIsOptional(path: string): boolean {
+  return REPO_OPTIONAL.has(path);
+}
+
+/**
  * Where the operation's repository argument sits. Every operation names its
  * repository first, except the avatar lookup, whose first argument is an email.
  */
@@ -100,8 +117,8 @@ export type GitHubRelayRequest = z.infer<typeof GitHubRelayRequestSchema>;
 
 /**
  * The Shell's answer. `no-credential` says the Shell has no GitHub credential
- * to lend, so the host may fall back to one of its own. A provider failure is
- * thrown instead, as the error the local call would have thrown.
+ * for the repository's server. A provider failure is thrown instead, as the
+ * error the local call would have thrown.
  */
 export type GitHubRelayAnswer =
   | { ok: true; value: unknown }
@@ -113,8 +130,9 @@ const HOST = /^[A-Za-z0-9.-]{1,253}(?::\d{1,5})?$/;
 
 /**
  * The repository a relayed operation names, checked and reduced to the fields
- * a network call reads (the GitHub provider reads no `rawData`). The host's checkout path stays on the host: it means
- * nothing on the Shell, and the Shell's own caches must not record it.
+ * a network call reads (the GitHub provider reads no `rawData`). The host's
+ * checkout path stays on the host: it means nothing on the Shell, and the
+ * Shell's own caches must not record it.
  */
 export function relayRepoRef(value: unknown): RepoRef | null {
   if (!value || typeof value !== "object") return null;
@@ -124,4 +142,11 @@ export function relayRepoRef(value: unknown): RepoRef | null {
   if (typeof repo !== "string" || !NAME.test(repo)) return null;
   if (owner === "." || owner === ".." || repo === "." || repo === "..") return null;
   return { host, owner, repo, rawData: null };
+}
+
+/** What the host tells the person when the Shell driving its work has no GitHub credential. */
+export function noShellCredentialMessage(host: string): string {
+  return host.toLowerCase() === "github.com"
+    ? "GitHub isn't signed in on the computer you're working from. Add a token under Settings, Code forge."
+    : `GitHub isn't signed in for ${host} on the computer you're working from. Add a token under Settings, Code forge.`;
 }

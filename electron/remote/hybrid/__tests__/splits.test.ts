@@ -1435,4 +1435,38 @@ describe("forge credentials from a remote window (#18513)", () => {
     await expect(answer).resolves.toBe("host");
     expect(local).not.toHaveBeenCalled();
   });
+
+  it("keeps the GitHub Enterprise token here and every other plugin call on the host", async () => {
+    expect(getChannelLocality(CHANNELS.PLUGIN_INVOKE)).toBe("hybrid");
+    expect(HYBRID_HOST_LEGS).toContain(CHANNELS.PLUGIN_INVOKE);
+    for (const channel of [
+      "enterprise.status",
+      "enterprise.saveToken",
+      "enterprise.commitImport",
+    ]) {
+      const { answer, remote } = split(CHANNELS.PLUGIN_INVOKE, ["daintree.github", channel, {}]);
+      await expect(answer).resolves.toBe("here");
+      expect(remote).not.toHaveBeenCalled();
+    }
+    for (const args of [
+      ["daintree.github", "issues.list", {}],
+      ["acme.graph", "enterprise.saveToken", {}],
+      [42, "enterprise.saveToken"],
+    ]) {
+      const { answer, local } = split(CHANNELS.PLUGIN_INVOKE, args);
+      await expect(answer).resolves.toBe("host");
+      expect(local).not.toHaveBeenCalled();
+    }
+  });
+
+  it("sets the Enterprise server on both machines, answering with this one's result", async () => {
+    const { answer, local, remote } = split(CHANNELS.PLUGIN_INVOKE, [
+      "daintree.github",
+      "enterprise.setHost",
+      { host: "ghe.acme.test" },
+    ]);
+    await expect(answer).resolves.toBe("here");
+    expect(local).toHaveBeenCalledTimes(1);
+    expect(remote).toHaveBeenCalledTimes(1);
+  });
 });

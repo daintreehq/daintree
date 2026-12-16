@@ -54,8 +54,7 @@ const SCOPE_DESCRIPTIONS: Record<(typeof GITHUB_REQUIRED_SCOPES)[number], string
 
 export function GitHubSettingsTab() {
   // The token is this computer's, even in a window attached to another host:
-  // that host's GitHub requests are made here with it (#18513). Only the gh
-  // sign-in below is the host's, for the agents in its terminals.
+  // that host's GitHub requests are made here with it (#18513).
   const remoteHostName = useRemoteHostName();
   const tokenRejected = useGitHubTokenRejected();
   const {
@@ -375,11 +374,15 @@ export function GitHubSettingsTab() {
               </div>
             )}
           />
-          <GhCliSignInRow
-            signIn={ghSignIn}
-            machine={machine}
-            disabled={isValidating || isTesting || isImporting}
-          />
+          {/* The token is saved on this computer, so a window on another host
+              doesn't offer to put it in that host's gh (#18513). */}
+          {remoteHostName === null && (
+            <GhCliSignInRow
+              signIn={ghSignIn}
+              machine={machine}
+              disabled={isValidating || isTesting || isImporting}
+            />
+          )}
           <SettingsActions
             status={
               tokenStatus || ghSignIn.status ? (

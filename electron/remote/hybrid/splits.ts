@@ -573,6 +573,35 @@ function credentialProviderId(args: readonly unknown[]): string | null {
 const githubCredentialHere: HybridSplit = ({ args, local, remote }) =>
   credentialProviderId(args) === BUILTIN_GITHUB_PROVIDER_ID ? local() : remote();
 
+/** The built-in GitHub plugin and its Enterprise Server account channels (plugins/builtin/github/shared/enterprise.ts). */
+const GITHUB_PLUGIN_ID = "daintree.github";
+const ENTERPRISE_SET_HOST = "enterprise.setHost";
+const ENTERPRISE_CREDENTIAL_CHANNELS: ReadonlySet<string> = new Set([
+  "enterprise.status",
+  "enterprise.testToken",
+  "enterprise.saveToken",
+  "enterprise.clearToken",
+  "enterprise.previewImport",
+  "enterprise.commitImport",
+]);
+
+/**
+ * A plugin call runs on the host, except the GitHub Enterprise Server account:
+ * its token is this machine's like github.com's (#18513), so it is tested,
+ * saved, imported and reported here. The server's name is set on both
+ * machines: this one makes the requests, and the host has to recognise the
+ * server's remotes to send them here. Its token never goes to the host.
+ */
+const pluginInvoke: HybridSplit = async ({ args, local, remote }) => {
+  const [pluginId, channel] = args;
+  if (pluginId !== GITHUB_PLUGIN_ID || typeof channel !== "string") return remote();
+  if (ENTERPRISE_CREDENTIAL_CHANNELS.has(channel)) return local();
+  if (channel !== ENTERPRISE_SET_HOST) return remote();
+  const result = await local();
+  await remote();
+  return result;
+};
+
 const refuseOpenOnHost = refuse(
   (host) => `This file is on ${host}, not this computer. Use Copy host path instead.`
 );
@@ -663,6 +692,7 @@ export const HYBRID_SPLITS: Readonly<Record<string, HybridSplit>> = {
   [CHANNELS.FORGE_COMMIT_CREDENTIAL_IMPORT]: githubCredentialHere,
   [CHANNELS.FORGE_VALIDATE_TOKEN]: githubCredentialHere,
   [CHANNELS.FORGE_GET_TOKEN_HEALTH]: githubCredentialHere,
+  [CHANNELS.PLUGIN_INVOKE]: pluginInvoke,
   [CHANNELS.SYSTEM_OPEN_IN_EDITOR]: openInEditor,
   [CHANNELS.SYSTEM_OPEN_PATH]: openOnHost,
   [CHANNELS.SYSTEM_SHOW_ITEM_IN_FOLDER]: copyHostPath,
@@ -749,4 +779,6 @@ export const HYBRID_HOST_LEGS: readonly string[] = [
   CHANNELS.FORGE_COMMIT_CREDENTIAL_IMPORT,
   CHANNELS.FORGE_VALIDATE_TOKEN,
   CHANNELS.FORGE_GET_TOKEN_HEALTH,
+  // Every plugin call but the GitHub Enterprise account's (#18513).
+  CHANNELS.PLUGIN_INVOKE,
 ];

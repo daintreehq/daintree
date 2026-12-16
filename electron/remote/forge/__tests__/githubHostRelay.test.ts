@@ -16,14 +16,18 @@ const REPO: RepoRef = {
 function fakeImpl() {
   return {
     getCredentials: vi.fn(async () => null),
-    getPR: vi.fn(async () => ({ number: 7, source: "host" })),
-    buildPRUrl: vi.fn(() => "https://github.com/acme/widgets/pull/7"),
-    mergePR: vi.fn(async () => ({ merged: true, source: "host" })),
+    getPR: vi.fn(async (_repo: RepoRef, _n: number, _options?: unknown) => ({
+      number: 7,
+      source: "host",
+    })),
+    buildPRUrl: vi.fn((_repo: RepoRef, _n: number) => "https://github.com/acme/widgets/pull/7"),
+    mergePR: vi.fn(async (_repo: RepoRef, _n: number) => ({ merged: true, source: "host" })),
+    getRateLimit: vi.fn(async () => ({ remaining: 4000, source: "host" })),
     batchLookups: {
-      getCIStatuses: vi.fn(async () => new Map([[7, null]])),
+      getCIStatuses: vi.fn(async (_repo: RepoRef, _ns: number[]) => new Map([[7, null]])),
     },
     avatars: {
-      resolveAuthorAvatar: vi.fn(async () => "host-avatar"),
+      resolveAuthorAvatar: vi.fn(async (_email: string, _repo: RepoRef) => "host-avatar"),
       getCacheGeneration: vi.fn(() => 3),
     },
   };
@@ -31,15 +35,27 @@ function fakeImpl() {
 
 function driver(answer: (method: string, payload: unknown) => Promise<unknown>) {
   const request = vi.fn(answer);
+  let closed = false;
   return {
-    endpoint: { kind: "remote-view", request } as unknown as ClientEndpoint,
+    endpoint: {
+      kind: "remote-view",
+      request,
+      isClosed: () => closed,
+    } as unknown as ClientEndpoint,
     request,
+    close: () => {
+      closed = true;
+    },
   };
 }
 
-function route(impl: ReturnType<typeof fakeImpl>, remote: ClientEndpoint | null) {
-  const remoteDriverFor = vi.fn(async () => remote);
-  const router = createGitHubHostRouter({ remoteDriverFor });
+function route(
+  impl: ReturnType<typeof fakeImpl>,
+  remote: ClientEndpoint | null,
+  caller: ClientEndpoint | null = null
+) {
+  const remoteDriverFor = vi.fn(async (_projectPath: string) => remote);
+  const router = createGitHubHostRouter({ remoteDriverFor, caller: () => caller });
   const routed = router.route(
     BUILTIN_GITHUB_PROVIDER_ID,
     impl as unknown as AnyForgeProviderImpl
@@ -122,15 +138,52 @@ describe("GitHub host router", () => {
     expect(request).not.toHaveBeenCalled();
   });
 
-  it("falls back to the host's own credential when the Shell has none", async () => {
+  it("says the connected Shell has no credential, never using the host's", async () => {
     const impl = fakeImpl();
     const { endpoint } = driver(async () => ({
       ok: false,
       reason: "no-credential",
     }));
     const { routed } = route(impl, endpoint);
-    await expect(routed.getPR(REPO, 7)).resolves.toEqual({
-      number: 7,
+    await expect(routed.getPR(REPO, 7)).rejects.toMatchObject({
+      code: "PERMISSION",
+      message: expect.stringContaining("Settings, Code forge"),
+    });
+    await expect(routed.getPR({ ...REPO, host: "ghe.acme.test" }, 7)).rejects.toThrow(
+      "ghe.acme.test"
+    );
+    expect(impl.getPR).not.toHaveBeenCalled();
+  });
+
+  it("asks the Shell whose view made the call, ahead of the project's driver", async () => {
+    const impl = fakeImpl();
+    const asking = driver(async () => ({ ok: true, value: "asking" }));
+    const driving = driver(async () => ({ ok: true, value: "driving" }));
+    const { routed, remoteDriverFor } = route(impl, driving.endpoint, asking.endpoint);
+    await expect(routed.getPR(REPO, 7)).resolves.toBe("asking");
+    expect(driving.request).not.toHaveBeenCalled();
+    expect(remoteDriverFor).not.toHaveBeenCalled();
+  });
+
+  it("goes to the driver once the asking view has closed", async () => {
+    const impl = fakeImpl();
+    const asking = driver(async () => ({ ok: true, value: "asking" }));
+    const driving = driver(async () => ({ ok: true, value: "driving" }));
+    asking.close();
+    const { routed } = route(impl, driving.endpoint, asking.endpoint);
+    await expect(routed.getPR(REPO, 7)).resolves.toBe("driving");
+  });
+
+  it("relays the account's rate limit for a remote call, and keeps it here otherwise", async () => {
+    const impl = fakeImpl();
+    const asking = driver(async () => ({ ok: true, value: { remaining: 12, source: "shell" } }));
+    await expect(route(impl, null, asking.endpoint).routed.getRateLimit()).resolves.toEqual({
+      remaining: 12,
+      source: "shell",
+    });
+    expect(asking.request.mock.calls[0]![1]).toEqual({ path: "getRateLimit", args: [] });
+    await expect(route(impl, null).routed.getRateLimit()).resolves.toEqual({
+      remaining: 4000,
       source: "host",
     });
   });

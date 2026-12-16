@@ -6,6 +6,8 @@ import type { ForgeTokenHealthState } from "@shared/types/forge";
 
 const PROVIDER_ID = "daintree.github.github";
 const SUPERSEDE_KEY = `forge-token:${PROVIDER_ID}`;
+// A forge whose token each host keeps for itself; GitHub's is the Shell's (#18513).
+const GITEA_ID = "acme.gitea.gitea";
 
 let healthListener: ((payload: ForgeTokenHealthChangedPayload) => void) | null = null;
 const cleanupMock = vi.fn();
@@ -54,9 +56,12 @@ import { useNotificationHistoryStore } from "@/store/slices/notificationHistoryS
 import { useNotificationSettingsStore } from "@/store/notificationSettingsStore";
 import { _resetHostPlatformForTests, setHostPlatformInfo } from "@/hooks/useHostPlatform";
 
-function payload(status: "unknown" | "healthy" | "unhealthy"): ForgeTokenHealthChangedPayload {
+function payload(
+  status: "unknown" | "healthy" | "unhealthy",
+  providerId = PROVIDER_ID
+): ForgeTokenHealthChangedPayload {
   return {
-    providerId: PROVIDER_ID,
+    providerId,
     isUnhealthy: status === "unhealthy",
     state: { status, tokenVersion: 0, checkedAt: 0 },
   };
@@ -103,6 +108,10 @@ describe("useForgeTokenHealth", () => {
           {
             pluginId: "daintree.github",
             contribution: { id: "github", name: "GitHub", matches: ["github.com"] },
+          },
+          {
+            pluginId: "acme.gitea",
+            contribution: { id: "gitea", name: "Gitea", matches: ["gitea.acme.test"] },
           },
         ]),
       },
@@ -379,17 +388,28 @@ describe("useForgeTokenHealth", () => {
     // Until the host reports its name, its id stands in.
     [null, "host-a"],
   ])("names the remote host in both rows (name %s)", async (hostName, shown) => {
+    resolvedProviderId = GITEA_ID;
     attachToHost("host-a", hostName);
+    renderHook(() => useForgeTokenHealth());
+    await act(async () => {});
+
+    act(() => healthListener?.(payload("unhealthy", GITEA_ID)));
+    await act(async () => {});
+    expect(activeTitles()).toEqual([`Gitea token rejected on ${shown}`]);
+
+    act(() => healthListener?.(payload("healthy", GITEA_ID)));
+    await act(async () => {});
+    expect(activeTitles()).toEqual([`Gitea token validated on ${shown}`]);
+  });
+
+  it("names no host for GitHub's token, which is this computer's in every window", async () => {
+    attachToHost("host-a", "studio-01");
     renderHook(() => useForgeTokenHealth());
     await act(async () => {});
 
     act(() => healthListener?.(payload("unhealthy")));
     await act(async () => {});
-    expect(activeTitles()).toEqual([`GitHub token rejected on ${shown}`]);
-
-    act(() => healthListener?.(payload("healthy")));
-    await act(async () => {});
-    expect(activeTitles()).toEqual([`GitHub token validated on ${shown}`]);
+    expect(activeTitles()).toEqual(["GitHub token rejected"]);
   });
 
   it("says what to do about it without claiming an expiry", async () => {
@@ -411,8 +431,10 @@ describe("useForgeTokenHealth", () => {
   async function inAnotherView(
     hostId: string | null,
     statuses: ("healthy" | "unhealthy")[],
-    checkedAt = 0
+    checkedAt = 0,
+    providerId = GITEA_ID
   ): Promise<void> {
+    resolvedProviderId = providerId;
     useForgeProviderHealthStore.setState({ providers: {} });
     if (hostId === null) delete window.__DAINTREE_HOST_ID__;
     else attachToHost(hostId, "studio");
@@ -421,7 +443,7 @@ describe("useForgeTokenHealth", () => {
     for (const status of statuses) {
       act(() =>
         healthListener?.({
-          providerId: PROVIDER_ID,
+          providerId,
           isUnhealthy: status === "unhealthy",
           state: { status, tokenVersion: 1, checkedAt },
         })
@@ -436,9 +458,9 @@ describe("useForgeTokenHealth", () => {
     await inAnotherView("host-a", ["unhealthy"]);
     await inAnotherView("host-b", ["unhealthy", "healthy"]);
     expect(activeTitles()).toEqual([
-      "GitHub token rejected",
-      "GitHub token rejected on studio",
-      "GitHub token validated on studio",
+      "Gitea token rejected",
+      "Gitea token rejected on studio",
+      "Gitea token validated on studio",
     ]);
   });
 
@@ -450,6 +472,13 @@ describe("useForgeTokenHealth", () => {
     await inAnotherView("host-b", ["unhealthy"], 1_000);
     await inAnotherView("host-a", ["unhealthy"], 2_000);
     expect(useNotificationHistoryStore.getState().entries).toHaveLength(3);
+  });
+
+  it("files one GitHub row for a verdict this computer's views hear, whichever host they show", async () => {
+    await inAnotherView(null, ["unhealthy"], 1_000, PROVIDER_ID);
+    await inAnotherView("host-a", ["unhealthy"], 1_000, PROVIDER_ID);
+    await inAnotherView("host-b", ["unhealthy"], 1_000, PROVIDER_ID);
+    expect(activeTitles()).toEqual(["GitHub token rejected"]);
   });
 
   /** Holds the provider's name back, so a row waits on it, until the returned call. */

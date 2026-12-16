@@ -21,6 +21,7 @@ import {
   getForgeProviderBaseImpl,
 } from "../../services/forgeProviderRegistry.js";
 import { getCommitCount } from "../../utils/git.js";
+import { currentLinkCaller } from "../linkCaller.js";
 import { logWarn } from "../../utils/logger.js";
 import { AppError } from "../../utils/errorTypes.js";
 import { formatErrorMessage } from "../../../shared/utils/errorMessage.js";
@@ -284,7 +285,11 @@ const SINGLE_FLIGHT_TTL_MS = 150;
  */
 function createSingleFlight(retainMs = SINGLE_FLIGHT_TTL_MS) {
   const inflight = new Map<string, Promise<unknown>>();
-  return function singleFlight<T>(key: string, run: () => Promise<T>): Promise<T> {
+  return function singleFlight<T>(callKey: string, run: () => Promise<T>): Promise<T> {
+    // A call from another machine may be answered with that machine's forge
+    // credential (#18513), so callers on different machines never share one.
+    const caller = currentLinkCaller();
+    const key = caller ? `${caller.clientId}\0${callKey}` : callKey;
     const existing = inflight.get(key);
     if (existing) return existing as Promise<T>;
 
