@@ -1389,3 +1389,50 @@ describe("plugin account sign-in from a remote window (#14111)", () => {
     expect(loopback.start).not.toHaveBeenCalled();
   });
 });
+
+describe("forge credentials from a remote window (#18513)", () => {
+  function split(channel: string, args: unknown[]) {
+    const local = vi.fn(async () => "here");
+    const remote = vi.fn(async () => "host");
+    const answer = (HYBRID_SPLITS[channel] as HybridSplit)({
+      hostId: "studio",
+      webContentsId: REMOTE_SENDER,
+      args,
+      local,
+      remote,
+    });
+    return { answer, local, remote };
+  }
+
+  it("answers GitHub's credential here, by any of its ids, and every other provider's on the host", async () => {
+    const positional = [
+      CHANNELS.FORGE_GET_CREDENTIAL_STATUS,
+      CHANNELS.FORGE_SET_CREDENTIAL,
+      CHANNELS.FORGE_CLEAR_CREDENTIAL,
+      CHANNELS.FORGE_PREVIEW_CREDENTIAL_IMPORT,
+      CHANNELS.FORGE_COMMIT_CREDENTIAL_IMPORT,
+    ];
+    for (const channel of positional) {
+      await expect(split(channel, ["daintree.github.github"]).answer).resolves.toBe("here");
+      await expect(split(channel, ["github"]).answer).resolves.toBe("here");
+      await expect(split(channel, ["acme.gitea.gitea"]).answer).resolves.toBe("host");
+      expect(HYBRID_HOST_LEGS).toContain(channel);
+      expect(getChannelLocality(channel)).toBe("hybrid");
+    }
+    for (const channel of [CHANNELS.FORGE_VALIDATE_TOKEN, CHANNELS.FORGE_GET_TOKEN_HEALTH]) {
+      await expect(
+        split(channel, [{ providerId: "daintree.github.github", token: "t" }]).answer
+      ).resolves.toBe("here");
+      await expect(split(channel, [{ providerId: "acme.gitea.gitea" }]).answer).resolves.toBe(
+        "host"
+      );
+      expect(HYBRID_HOST_LEGS).toContain(channel);
+    }
+  });
+
+  it("leaves a malformed call to the host, which refuses it", async () => {
+    const { answer, local } = split(CHANNELS.FORGE_SET_CREDENTIAL, [42]);
+    await expect(answer).resolves.toBe("host");
+    expect(local).not.toHaveBeenCalled();
+  });
+});
