@@ -2989,8 +2989,11 @@ export class TerminalProcess {
       incarnation: held.incarnation,
       observedSince: held.observedSince,
       shown: this.codexLimitLook === "banner" && held.hiddenSince === null,
+      // An unreadable banner is still a banner: hidden only while none shows.
       gone:
-        held.hiddenSince !== null && Date.now() - held.hiddenSince >= CODEX_LIMIT_REPAINT_GRACE_MS,
+        this.codexLimitLook === "none" &&
+        held.hiddenSince !== null &&
+        Date.now() - held.hiddenSince >= CODEX_LIMIT_REPAINT_GRACE_MS,
       goneReason: "banner-gone",
       guard: held.guard,
       judge: (serialized, cols) => judgeCodexLimitScreen(serialized, cols, held.key),
