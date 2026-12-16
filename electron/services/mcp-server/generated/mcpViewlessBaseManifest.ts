@@ -898,6 +898,9 @@ export const MCP_VIEWLESS_BASE_MANIFEST: readonly ActionManifestEntry[] = [
               type: "string",
               enum: ["coordinator", "conversation"],
             },
+            usageLimitObservedAt: {
+              type: "number",
+            },
           },
           required: ["slot", "agentId"],
           additionalProperties: false,
@@ -943,6 +946,9 @@ export const MCP_VIEWLESS_BASE_MANIFEST: readonly ActionManifestEntry[] = [
                     type: "null",
                   },
                 ],
+              },
+              usageLimitObservedAt: {
+                type: "number",
               },
               attached: {
                 type: "boolean",
@@ -1022,6 +1028,9 @@ export const MCP_VIEWLESS_BASE_MANIFEST: readonly ActionManifestEntry[] = [
                     },
                   ],
                   description: "As last observed; not proof of what it is doing.",
+                },
+                usageLimitObservedAt: {
+                  type: "number",
                 },
               },
               required: ["terminalId", "generation", "agentState"],
@@ -1113,6 +1122,9 @@ export const MCP_VIEWLESS_BASE_MANIFEST: readonly ActionManifestEntry[] = [
                   type: "null",
                 },
               ],
+            },
+            usageLimitObservedAt: {
+              type: "number",
             },
             attached: {
               type: "boolean",
@@ -1234,6 +1246,9 @@ export const MCP_VIEWLESS_BASE_MANIFEST: readonly ActionManifestEntry[] = [
                   type: "null",
                 },
               ],
+            },
+            usageLimitObservedAt: {
+              type: "number",
             },
             attached: {
               type: "boolean",

@@ -107,6 +107,9 @@ export const MCP_GLOBAL_ASSISTANT_BASE_MANIFEST: readonly ActionManifestEntry[] 
               type: "string",
               enum: ["coordinator", "conversation"],
             },
+            usageLimitObservedAt: {
+              type: "number",
+            },
           },
           required: ["slot", "agentId"],
           additionalProperties: false,
@@ -152,6 +155,9 @@ export const MCP_GLOBAL_ASSISTANT_BASE_MANIFEST: readonly ActionManifestEntry[] 
                     type: "null",
                   },
                 ],
+              },
+              usageLimitObservedAt: {
+                type: "number",
               },
               attached: {
                 type: "boolean",
@@ -231,6 +237,9 @@ export const MCP_GLOBAL_ASSISTANT_BASE_MANIFEST: readonly ActionManifestEntry[] 
                     },
                   ],
                   description: "As last observed; not proof of what it is doing.",
+                },
+                usageLimitObservedAt: {
+                  type: "number",
                 },
               },
               required: ["terminalId", "generation", "agentState"],
@@ -1101,6 +1110,9 @@ export const MCP_GLOBAL_ASSISTANT_BASE_MANIFEST: readonly ActionManifestEntry[] 
                             },
                             since: {
                               type: ["number", "null"],
+                            },
+                            usageLimitObservedAt: {
+                              type: "number",
                             },
                             label: {
                               type: ["string", "null"],
@@ -2156,6 +2168,9 @@ export const MCP_GLOBAL_ASSISTANT_BASE_MANIFEST: readonly ActionManifestEntry[] 
                 additionalProperties: false,
                 description:
                   'Claude Code showed "Update installed" this run: when, and if its text named /restart.',
+              },
+              usageLimitObservedAt: {
+                type: "number",
               },
               lastTransitionAt: {
                 type: "number",
