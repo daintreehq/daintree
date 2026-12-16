@@ -337,7 +337,7 @@ export class ActivityMonitor {
   // A selector that ends the screen while only a clock on it runs, such as
   // Claude Code's permission request counting down to its expiry (#18515):
   // the polled frame it was read from, its rows, and whether the last change
-  // to them was only a clock, and when. A read that confirms a tick drains the
+  // to them was only a clock, and when. A read the tick explains drains the
   // byte floor, since every byte before it moved only the clock; a floor fire
   // after it is held until the next read says whether it was more than that.
   private choiceClockFrame: VisibleContentSnapshot | undefined;
@@ -1397,21 +1397,25 @@ export class ActivityMonitor {
   ): void {
     const fresh = snapshot !== this.choiceClockFrame;
     const wasTicking = this.choiceClockTick;
-    const tickReadAt = this.choiceClockTickAt;
     const unchanged = this.readChoiceClockTick(snapshot, now);
-    if (fresh && unchanged && this.choiceClockTickAt === now) {
-      // Every byte so far moved only the clock: none of it is work.
+    if (fresh && unchanged) {
+      // Every byte so far moved only the clock, or nothing: none of it is work.
       this.choiceClockDataAt = this.lastDataTimestamp;
       this.simpleOutputVolumeDetector?.reset();
-    }
-    if (fresh && wasTicking && !this.choiceClockTick) {
-      // Bytes after the last tick read changed more than the clock.
+      this.heldVolumeFireAt = 0;
+    } else if (fresh && wasTicking && !this.choiceClockTick) {
+      // The bytes behind a fire held since the last such read changed more than the clock.
       if (
-        this.heldVolumeFireAt > tickReadAt &&
-        now - this.heldVolumeFireAt <= CHOICE_CLOCK_LIVE_MS
+        this.heldVolumeFireAt > 0 &&
+        now - this.heldVolumeFireAt <= CHOICE_CLOCK_LIVE_MS &&
+        !this.isResizeSuppressed(now) &&
+        !this.isFocusSuppressed(now) &&
+        !this.inputTracker.isRecentUserInput(now)
       ) {
         this.noteSimpleOutputVolume(now);
       }
+      // Whatever the bucket holds came with the clock; work streaming on refills it.
+      this.simpleOutputVolumeDetector?.reset();
       this.heldVolumeFireAt = 0;
     }
     this.applySimpleOutputTemperature(

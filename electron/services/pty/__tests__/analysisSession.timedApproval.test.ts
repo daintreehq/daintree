@@ -136,7 +136,7 @@ function clock(seconds: number): string {
  * Claude Code 2.1.348's permission request with its expiry countdown, drawn in
  * place of the input row and redrawn once a second as the clock runs (#18515).
  */
-function permissionArea(secondsLeft: number): string[] {
+function permissionArea(secondsLeft: number, selected: 1 | 2 = 1): string[] {
   return [
     RULE,
     " Permission request",
@@ -144,8 +144,8 @@ function permissionArea(secondsLeft: number): string[] {
     ` Claude Code will automatically block this request in ${clock(secondsLeft)}`,
     "",
     " Do you want to proceed?",
-    " ❯ 1. Yes",
-    "   2. No",
+    selected === 1 ? " ❯ 1. Yes" : "   1. Yes",
+    selected === 2 ? " ❯ 2. No" : "   2. No",
     "",
     " tab to amend · ctrl+x r to report unwanted prompt · esc to cancel",
   ];
@@ -216,8 +216,11 @@ describe("Claude Code's timed permission request (#18515)", () => {
         expect(pane.published()).toEqual({ agentState: "waiting", waitingReason: "approval" });
       }
 
-      // Claude Code blocks the request at expiry and draws its input row again.
-      await vi.advanceTimersByTimeAsync(1_000);
+      // 0:00 redrawn as the request closes, then Claude Code blocks it and
+      // draws its input row again.
+      await vi.advanceTimersByTimeAsync(300);
+      for (let i = 0; i < 3; i++) pane.draw(permissionArea(0));
+      await vi.advanceTimersByTimeAsync(700);
       pane.draw(["  ⎿  Permission request timed out", "", ...promptArea()]);
       // Redrawn once more as it settles: the countdown's bytes are not work.
       await vi.advanceTimersByTimeAsync(550);
@@ -442,6 +445,28 @@ describe("Claude Code's timed permission request (#18515)", () => {
         await vi.advanceTimersByTimeAsync(100);
       }
       expect(pane.published()).toEqual({ agentState: "working", waitingReason: undefined });
+    }
+  );
+
+  it.each([50, 500])(
+    "holds the approval wait when the person moves the selection after a redraw burst (%i ms polling)",
+    async (pollingIntervalMs) => {
+      const pane = await claudePaneAtPrompt(pollingIntervalMs);
+      const request = await openRequest(pane);
+      while (Date.now() - request.drawnAt < 10_000) await request.tick();
+      expect(pane.published()).toEqual({ agentState: "waiting", waitingReason: "approval" });
+
+      // Redraws enough to fill the byte floor, then Down moves the highlight.
+      await vi.advanceTimersByTimeAsync(1_000);
+      for (let i = 0; i < 3; i++) pane.draw(permissionArea(54));
+      pane.session.notifyInput("\x1b[B");
+      await vi.advanceTimersByTimeAsync(5);
+      pane.draw(permissionArea(54, 2));
+      for (let s = 53; s > 48; s--) {
+        await vi.advanceTimersByTimeAsync(1_000);
+        pane.draw(permissionArea(s, 2));
+        expect(pane.published()).toEqual({ agentState: "waiting", waitingReason: "approval" });
+      }
     }
   );
 });
