@@ -79,6 +79,7 @@ import {
   type CodexLimitStopRef,
 } from "../../../shared/types/codexLimitContinuation.js";
 import {
+  codexScreenShowsNoLimitBanner,
   codexStopContext,
   judgeCodexLimitScreen,
   type CodexLimitScreenVerdict,
@@ -3139,41 +3140,42 @@ export class TerminalProcess {
    * Types nothing.
    */
   async limitStopShown(stop: CodexLimitStopRef): Promise<boolean | null> {
+    const t = this.terminalInfo;
     const held = () => {
-      const t = this.terminalInfo;
       if (stop.run !== this.codexLimitRun) return null;
       if (!this.lifecycle.isAlive || t.isExited || !this.isAgentLive) return null;
       if (t.agentState === "working") return null;
-      const current = this.heldLimitStop();
-      // A sighting gone for good holds nothing, whichever it was.
-      if (current === null || current.gone) return null;
-      return current.seq === stop.seq && current.incarnation === (t.agentIncarnation ?? 0)
-        ? current
-        : "newer";
+      return this.heldLimitStop();
     };
+    const asked = (h: HeldLimitStop) =>
+      h.seq === stop.seq && h.incarnation === (t.agentIncarnation ?? 0);
+    const claude = getLiveAgentId(t) === "claude";
     const first = held();
-    if (first === "newer") return null;
     if (first === null) return false;
-    // A banner a repaint hides for a moment keeps its sighting: unread, not gone.
-    if (!first.shown) return null;
+    // A turn printed after Claude's banner, as the pane's own look saw it.
+    if (first.gone && claude) return false;
+    // A newer sighting held in its place, its own report still to come; or the
+    // asked one hidden for as long as a repaint takes.
+    if (!first.gone && (!asked(first) || !first.shown)) return null;
     const streamOffset = this.emittedBytes;
     const snapshot = await this.getSerializedStateAsync().catch(() => null);
     const after = held();
-    if (after === "newer") return null;
     if (after === null) return false;
-    if (!after.shown) return null;
+    if (after.seq !== first.seq || after.gone !== first.gone) return null;
+    if (!after.gone && !after.shown) return null;
     if (snapshot?.continuation?.streamOffset !== streamOffset) return null;
     if (this.emittedBytes !== streamOffset) return null;
-    const cols = readPtyDimension(() => this.terminalInfo.ptyProcess.cols, null) ?? undefined;
+    const cols = readPtyDimension(() => t.ptyProcess.cols, null) ?? undefined;
+    // Gone by the pane's sampled looks: only a screen read now with no banner
+    // at all agrees, since a look can lag a banner just drawn.
+    if (after.gone) return codexScreenShowsNoLimitBanner(snapshot.data, cols) ? false : null;
     const verdict = after.judge(snapshot.data, cols);
     if (!("skip" in verdict)) return true;
     if (verdict.skip === "draft" || verdict.skip === "unrecognized-footer") return true;
     // Codex's banner with no composer its readers know under it still shows
     // the stop: its judge has matched the banner and what follows it. Claude's
     // says so before matching anything, so it says nothing either way.
-    if (verdict.skip === "no-composer") {
-      return getLiveAgentId(this.terminalInfo) === "claude" ? null : true;
-    }
+    if (verdict.skip === "no-composer") return claude ? null : true;
     // No banner, where the pane's last look saw one, is a frame the look
     // hasn't caught up with: the look settles it within a repaint's time.
     if (verdict.skip === "banner-gone") return null;
